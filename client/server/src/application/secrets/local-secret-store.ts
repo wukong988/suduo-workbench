@@ -109,7 +109,7 @@ function readSecretFile(filePath: string): Partial<SecretFile> | null {
 }
 
 /** 密钥目录里 SuDuo 自己的文件：Key 本身与 Claude 的启动设置（暂存文件名是「文件名.<uuid>.tmp」，见 writePrivateJson）。 */
-const OWN_TEMP_FILE = /^(access|claude-launch|claude-launch-readonly)\.json\.[0-9a-f-]{36}\.tmp$/;
+const OWN_TEMP_FILE = /^(access|claude-launch(-[0-9a-f]{12})?(-readonly)?)\.json\.[0-9a-f-]{36}\.tmp$/;
 
 /** 清掉密钥目录里自己写到一半留下的暂存文件（进程在改名前崩溃时会留下）；别的文件不碰。 */
 export function removeStaleTempFiles(directory: string): void {
@@ -135,7 +135,7 @@ export function writeSecretFile(filePath: string, payload: unknown): void {
   writePrivateJson(filePath, payload);
 }
 
-/** 删密钥目录里的文件（没有就算了）。 */
+/** 删密钥目录里的文件（没有就算了；删不掉会抛错，调用方决定要不要接住）。 */
 export function removeSecretFile(filePath: string): void {
   if (existsSync(filePath)) removePrivateFile(filePath);
 }

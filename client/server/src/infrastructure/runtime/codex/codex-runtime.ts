@@ -127,6 +127,24 @@ export class CodexRuntime implements AgentRuntime {
   >();
   /** 被我们卸载、还没续接成功的线程（续接失败时下个回合再续）：线程 id → 连接 id 与续接参数。 */
   private readonly unloadedThreads = new Map<string, { connectionId: string; input: StartThreadInput }>();
+  /**
+   * 接入变了、换了 app-server 后要在用到时续接的线程（A2 第二轮复核）：线程 id → 续接参数，不论连接。
+   * 换连接是本运行时自己做的，监督器不知道（不走「连接断开 → 全量恢复」），所以续接放到这个线程下一次开回合时。
+   */
+  private readonly resumeOnUse = new Map<string, StartThreadInput>();
+  /** 建当前连接时的接入（JSON，只在内存里比较、不进日志）；和现在的接入不一样就要换一个 app-server。 */
+  private connectionAccess = "";
+  /** 当前连接上进行中的回合（turnId → threadId）；刚结束的回合 id（防「结束」通知比开回合的回包先到）。 */
+  private readonly activeTurns = new Map<string, string>();
+  private readonly finishedTurns = new Set<string>();
+  /** 已发出 turn/start、还没回包的回合数（这段时间也算有回合在跑）。 */
+  private startingTurns = 0;
+  /** 等「没有进行中的回合」的人（接入变了的新回合在这里排队，不拒绝，ADR-0004）。 */
+  private idleWaiters: Array<() => void> = [];
+  /** 正在换 app-server（换的期间其他调用先等它）。 */
+  private swapping: Promise<void> | null = null;
+  /** 因为换接入而主动关掉的连接：它的消息流结束不算断线，不发错误、不触发恢复。 */
+  private readonly swappedConnections = new Set<string>();
   private readonly pendingApprovals = new Map<string, PendingNativeApproval>();
   /** 还没回包的客户端自定义工具调用（ADR-0008），按 callRef 索引。 */
   private readonly pendingToolCalls = new Map<string, PendingToolCall>();
@@ -227,6 +245,7 @@ export class CodexRuntime implements AgentRuntime {
         accessModel: access?.model ?? null,
       });
       this.unloadedThreads.delete(threadId);
+      this.resumeOnUse.delete(threadId);
       // thread/start|resume 回报线程当前生效的模型与推理强度，作为粘性覆盖判断的起点。
       this.threadModels.recordThreadStart({
         connectionId: connection.connectionId,
@@ -252,7 +271,8 @@ export class CodexRuntime implements AgentRuntime {
   async startTurn(input: StartTurnInput): Promise<StartTurnResult> {
     const security = RUNTIME_APPROVAL_MODE_POLICIES[input.approvalMode];
     assertM1SecurityPolicy(security);
-    let connection = await this.ensureConnection();
+    // 接入变了：有回合在跑时先排队等它们结束，再换 app-server（同一个调用里串行做完），然后接着开（A2 第二轮复核）。
+    let connection = await this.ensureConnection({ waitForIdle: true });
     const loaded = this.loadedThreads.get(input.threadRef.threadId);
     const unloaded = this.unloadedThreads.get(input.threadRef.threadId);
     const reload =
@@ -260,12 +280,12 @@ export class CodexRuntime implements AgentRuntime {
         ? loaded.input
         : unloaded !== undefined && unloaded.connectionId === connection.connectionId
           ? unloaded.input
-          : null;
+          : (this.resumeOnUse.get(input.threadRef.threadId) ?? null);
     if (reload !== null) {
       // 跨了只读：所有者的 MCP 与连接器在只读时要关、回来要开，这是线程级配置，只能卸载后重新续接才生效。
       // 上次卸载后续接失败的线程也在这里续上。
-      // 接入（A2）改了不走这里：同一个 app-server 里线程还在内存中，卸载再续接也换不掉服务商与令牌（2026-10-12 实测），
-      // 由本机服务在没有进行中的 Codex 回合时重连 app-server（server-application.ts），重连后续接带上新的。
+      // 接入（A2）改了：同一个 app-server 里线程还在内存中，卸载再续接换不掉服务商与令牌（2026-10-12 实测），
+      // 所以上面 ensureConnection 换了一个 app-server，原来加载着的线程记在 resumeOnUse 里，用到时在这里续接。
       await this.startThread({ ...reload, mode: "resume", threadRef: input.threadRef, approvalMode: input.approvalMode });
       connection = await this.ensureConnection();
     }
@@ -289,6 +309,7 @@ export class CodexRuntime implements AgentRuntime {
     }
     const overrides = modelPlan.overrides;
     let result: JsonValue;
+    this.startingTurns += 1;
     try {
       result = await connection.request(
         "turn/start",
@@ -323,6 +344,8 @@ export class CodexRuntime implements AgentRuntime {
         overrides,
       );
       throw error;
+    } finally {
+      this.startingTurns -= 1;
     }
     this.threadModels.recordSent(
       connection.connectionId,
@@ -333,10 +356,13 @@ export class CodexRuntime implements AgentRuntime {
       requireObject(result, "turn response")["turn"],
       "turn",
     );
+    const turnId = requireString(turn["id"], "turn.id");
+    if (this.connection === connection && !this.finishedTurns.has(turnId)) this.activeTurns.set(turnId, input.threadRef.threadId);
+    this.notifyIfIdle();
     return {
       turnRef: {
         threadId: input.threadRef.threadId,
-        turnId: requireString(turn["id"], "turn.id"),
+        turnId,
       },
       acceptedAt: Date.now(),
     };
@@ -402,7 +428,18 @@ export class CodexRuntime implements AgentRuntime {
   async *subscribe(
     options: RuntimeSubscribeOptions,
   ): AsyncIterable<RuntimeEventDraft> {
-    const connection = await this.ensureConnection();
+    // 换接入时本运行时自己换了 app-server：接着读新连接，对上层像什么都没发生（不发错误、不触发全量恢复）。
+    for (;;) {
+      const connection = await this.ensureConnection();
+      yield* this.subscribeConnection(connection, options);
+      if (!this.swappedConnections.delete(connection.connectionId) || options.signal.aborted) return;
+    }
+  }
+
+  private async *subscribeConnection(
+    connection: RpcConnection,
+    options: RuntimeSubscribeOptions,
+  ): AsyncIterable<RuntimeEventDraft> {
     let connectionFailed = false;
     try {
       for await (const message of connection.messages({
@@ -412,6 +449,7 @@ export class CodexRuntime implements AgentRuntime {
         if (message.kind === "response") {
           continue;
         }
+        if (message.kind === "notification") this.trackTurn(connection, message.method, message.params);
         if (isApprovalServerRequest(message)) {
           const threadRef = extractThreadRef(this.runtimeId, message.params);
           if (!threadRef) {
@@ -579,6 +617,10 @@ export class CodexRuntime implements AgentRuntime {
         });
       }
     } catch (error) {
+      if (this.swappedConnections.has(connection.connectionId)) {
+        // 换接入主动关掉的：不是断线。
+        return;
+      }
       connectionFailed = true;
       if (!options.signal.aborted) {
         yield this.runtimeErrorEvent(
@@ -616,8 +658,78 @@ export class CodexRuntime implements AgentRuntime {
         this.connection = null;
         this.pendingApprovals.clear();
         this.pendingToolCalls.clear();
+        this.clearTurns();
       }
     }
+  }
+
+  /** 进行中的回合（换 app-server 只在没有回合在跑时做）：开回合通知记下，结束通知去掉。 */
+  private trackTurn(connection: RpcConnection, method: string, params: JsonValue | undefined): void {
+    if (connection !== this.connection) return;
+    const turnId = extractTurnRef(params)?.turnId;
+    if (turnId === undefined) return;
+    if (method === "turn/started") {
+      if (!this.finishedTurns.has(turnId)) this.activeTurns.set(turnId, extractThreadRef(this.runtimeId, params)?.threadId ?? "");
+    } else if (method === "turn/completed") {
+      this.activeTurns.delete(turnId);
+      this.finishedTurns.add(turnId);
+      // 只留最近一些，够防「结束通知比回包先到」就行。
+      if (this.finishedTurns.size > 500) this.finishedTurns.delete(this.finishedTurns.values().next().value!);
+      this.notifyIfIdle();
+    }
+  }
+
+  private isIdle(): boolean {
+    return this.activeTurns.size === 0 && this.startingTurns === 0;
+  }
+
+  private notifyIfIdle(): void {
+    if (!this.isIdle()) return;
+    for (const wake of this.idleWaiters.splice(0)) wake();
+  }
+
+  private clearTurns(): void {
+    this.activeTurns.clear();
+    this.finishedTurns.clear();
+    this.notifyIfIdle();
+  }
+
+  private accessChanged(): boolean {
+    return JSON.stringify(this.access()) !== this.connectionAccess;
+  }
+
+  /**
+   * 接入变了（方式、Key、地址、模型名）：关掉当前 app-server、起一个新的（建连接时记下新的接入）。只在没有回合在跑时调用。
+   * 原来加载着的线程在新 app-server 里没有加载，记进 resumeOnUse，下一次开回合时带着新的接入续接；不动监督器，不全量恢复。
+   */
+  private swapConnection(): Promise<void> {
+    this.swapping ??= (async () => {
+      const old = this.connection;
+      this.connection = null;
+      if (old !== null) {
+        for (const [threadId, loaded] of this.loadedThreads) {
+          if (loaded.connectionId !== old.connectionId) continue;
+          this.resumeOnUse.set(threadId, loaded.input);
+          this.loadedThreads.delete(threadId);
+        }
+        for (const [threadId, unloaded] of this.unloadedThreads) {
+          if (unloaded.connectionId !== old.connectionId) continue;
+          this.resumeOnUse.set(threadId, unloaded.input);
+          this.unloadedThreads.delete(threadId);
+        }
+        this.swappedConnections.add(old.connectionId);
+      }
+      this.pendingApprovals.clear();
+      this.pendingToolCalls.clear();
+      this.modelDefaultsCache = null;
+      this.clearTurns();
+      console.info(JSON.stringify({ event: "codex.connection_swapped", reason: "access changed", threads: this.resumeOnUse.size }));
+      if (old !== null) await old.close("codex access changed").catch(() => undefined);
+      await this.createConnection();
+    })().finally(() => {
+      this.swapping = null;
+    });
+    return this.swapping;
   }
 
   restoreThreadBinding(threadRef: ThreadRef, sessionId: string): void {
@@ -647,6 +759,7 @@ export class CodexRuntime implements AgentRuntime {
     this.pendingApprovals.clear();
     this.pendingToolCalls.clear();
     this.modelDefaultsCache = null;
+    this.clearTurns();
     if (connection) {
       await connection.close(reason);
     }
@@ -889,7 +1002,19 @@ export class CodexRuntime implements AgentRuntime {
     this.connection.kill("SIGKILL");
   }
 
-  private async ensureConnection(): Promise<RpcConnection> {
+  /**
+   * 拿当前连接；接入变了（A2 第二轮复核）且没有回合在跑时，在这次调用里先换一个 app-server。
+   * waitForIdle（开回合用）：有回合在跑时先排队等它们结束再换；其余调用（读配置、模型清单等）不等，照用当前连接。
+   */
+  private async ensureConnection(options: { waitForIdle?: boolean } = {}): Promise<RpcConnection> {
+    if (this.swapping !== null) await this.swapping.catch(() => undefined);
+    if (this.connection !== null && this.accessChanged()) {
+      if (options.waitForIdle === true && !this.isIdle()) {
+        await new Promise<void>((resolve) => this.idleWaiters.push(resolve));
+      }
+      if (this.swapping !== null) await this.swapping.catch(() => undefined);
+      if (this.connection !== null && this.isIdle() && this.accessChanged()) await this.swapConnection();
+    }
     if (this.connection) {
       return this.connection;
     }
@@ -916,6 +1041,7 @@ export class CodexRuntime implements AgentRuntime {
         clientVersion: "0.1.0",
       });
       this.connection = connection;
+      this.connectionAccess = JSON.stringify(this.access());
       // 重连后必须重放：extraRoots 是连接级状态，丢了 skill 就再次「查无此技能」。
       if (this.extraSkillRoots.length > 0) {
         await this.applyExtraSkillRoots(connection, this.extraSkillRoots);
@@ -1019,22 +1145,26 @@ export class CodexRuntime implements AgentRuntime {
 
   /**
    * 用户 Codex 配置里的服务商（`config/read` 的 model_provider，含项目层；没写为 Codex 的默认 openai）。
-   * 读不到时返回 null（不传服务商，退回 Codex 自己按线程记录来）。
+   * 读失败重试一次；还读不到返回 null（不传服务商，退回 Codex 按线程记录来；技术设计第十三节已知限制）。
    */
   private async configuredProvider(connection: RpcConnection, cwd: string): Promise<string | null> {
-    try {
-      const result = requireObject(
-        await connection.request("config/read", { includeLayers: false, cwd }, { timeoutMs: 10_000 }),
-        "config/read response",
-      );
-      return nonEmptyString(requireObject(result["config"], "config/read config")["model_provider"]) ?? CODEX_DEFAULT_PROVIDER_ID;
-    } catch (error) {
-      console.warn(JSON.stringify({
-        event: "codex.configured_provider_unavailable",
-        message: error instanceof Error ? error.message : String(error),
-      }));
-      return null;
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const result = requireObject(
+          await connection.request("config/read", { includeLayers: false, cwd }, { timeoutMs: 10_000 }),
+          "config/read response",
+        );
+        return nonEmptyString(requireObject(result["config"], "config/read config")["model_provider"]) ?? CODEX_DEFAULT_PROVIDER_ID;
+      } catch (error) {
+        lastError = error;
+      }
     }
+    console.warn(JSON.stringify({
+      event: "codex.configured_provider_unavailable",
+      message: lastError instanceof Error ? lastError.message : String(lastError),
+    }));
+    return null;
   }
 
   private async loadModelDefaults(

@@ -92,13 +92,16 @@ export function claudePermissionOptions(mode: RuntimeApprovalMode, protectedDirs
 
 /**
  * 绝对路径下整个目录的权限规则。Claude 的规则里绝对路径要以 `//` 开头（单斜杠开头按项目目录算，2026-10-12 实测不生效）；
- * Windows 的 `C:\x\y` 按 Claude 的写法换成 `//c/x/y`。
+ * Windows 的 `C:\x\y` 按 Claude 的写法换成 `//c/x/y`（未实测；`\\?\` 长路径前缀与 UNC 路径也未实测）。
+ * 路径里的通配与特殊字符（`[ ] { } ( ) * ? ! #`）各换成单字符通配 `?`：规则按 glob 匹配，`data [1]` 原样写会失效、
+ * 读得到密钥；反斜杠转义也不可靠（`\?`、`[1]` 与 `*` 混在一起时失效）；换成 `?` 在各种组合下都挡得住（2026-10-12 实测），
+ * 代价是同一位置换了别的字符的兄弟目录也一并拒读，只多挡、不少挡。
  */
 export function claudeAbsolutePathRule(tool: "Read", dir: string): string {
   const posix = dir.replace(/\\/g, "/").replace(/\/+$/, "");
   const drive = /^([A-Za-z]):\//.exec(posix);
   const path = drive === null ? posix.replace(/^\/+/, "") : `${drive[1]!.toLowerCase()}/${posix.slice(3)}`;
-  return `${tool}(//${path}/**)`;
+  return `${tool}(//${path.replace(/[[\]{}()*?!#]/g, "?")}/**)`;
 }
 
 /**

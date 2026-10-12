@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { JsonValue } from "@suduo/client-contracts";
 import type { ClaudeLaunch } from "../../infrastructure/runtime/claude/claude-runtime.js";
@@ -36,8 +37,16 @@ const CLAUDE_PROVIDER_SWITCHES = [
   "CLAUDE_CODE_USE_GATEWAY",
 ] as const;
 
-/** Claude 启动设置文件（flag 层，SDK 的 `settings: <路径>`）：普通档一份，只读档一份（多关 hooks）。 */
-const CLAUDE_LAUNCH_FILES = { normal: "claude-launch.json", readonly: "claude-launch-readonly.json" } as const;
+/**
+ * Claude 启动设置文件（flag 层，SDK 的 `settings: <路径>`）：`claude-launch-<接入指纹>.json`，只读档另一份
+ * `claude-launch-<接入指纹>-readonly.json`（多关 hooks）。按指纹命名：接入变了写新文件，写好后再清理旧的，
+ * 不会出现「刚生成给查询用、就被设置监听删掉」的竞态（A2 第二轮复核）。
+ */
+const CLAUDE_LAUNCH_FILE = /^claude-launch(-[0-9a-f]{12})?(-readonly)?\.json$/;
+
+function claudeLaunchFileName(fingerprint: string, readonly: boolean): string {
+  return `claude-launch-${fingerprint}${readonly ? "-readonly" : ""}.json`;
+}
 
 export interface LaunchAccessDeps {
   settings: { entry(agentId: string): AgentSettingEntry };
@@ -84,7 +93,9 @@ export class LaunchAccess {
   /**
    * Claude 的接入环境（放进 flag 层设置文件的 `env`，压过用户 ~/.claude/settings.json 的 env；2026-10-12 实测：只放进程环境时
    * 用户设置里的网关会接走 SuDuo 的 Key）。填了地址按网关用（BASE_URL + AUTH_TOKEN），没填按官方 API Key 用且把地址显式设为官方；
-   * 另一组设成空串（flag 层里空串有效）；换服务商的开关都关掉；`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` 让 Claude 跑的命令看不到这些变量。
+   * 另一组设成空串（flag 层里空串有效）；换服务商的开关都关掉；用户自己网关的自定义请求头（`ANTHROPIC_CUSTOM_HEADERS`）也清掉，
+   * 免得带去 SuDuo 的网关。不设 `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`：它会把权限档位强制成 default（CLI 2.1.284，复核实测）——
+   * 代价是非只读档里 Claude 跑的命令、hooks、MCP 子进程看得到 Key（技术设计第十三节已知风险）。
    */
   claudeLaunchEnv(): Record<string, string> | null {
     const access = this.suDuoKey("claude-code");
@@ -95,52 +106,65 @@ export class LaunchAccess {
         : { ANTHROPIC_BASE_URL: access.baseUrl, ANTHROPIC_AUTH_TOKEN: access.key, ANTHROPIC_API_KEY: "" };
     return {
       ...auth,
+      ANTHROPIC_CUSTOM_HEADERS: "",
       ...Object.fromEntries(CLAUDE_PROVIDER_SWITCHES.map((name) => [name, ""])),
-      CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1",
     };
   }
 
   /**
-   * Claude 启动查询时用：用 SuDuo 保管的 Key 时写好（内容变了才重写）这一档的设置文件并返回路径；
-   * 用 Claude 自己的时删掉两份文件、返回 null（行为与没有 A2 时一样）。只读档的文件里另有 `disableAllHooks`（S0）。
+   * Claude 启动查询时用：用 SuDuo 保管的 Key 时写好这一档、这个接入的设置文件（已有就不重写）并返回路径，再清理别的接入留下的；
+   * 用 Claude 自己的时删掉所有设置文件、返回 null（行为与没有 A2 时一样）。只读档的文件里另有 `disableAllHooks`（S0）。
    * `fingerprint` 是 env 的 JSON（只在内存里比较，不进日志），开回合时据此判断要不要重启查询。
    */
   claudeLaunch(readonly: boolean): ClaudeLaunch | null {
     const env = this.claudeLaunchEnv();
     const dir = this.deps.secretsDir;
     if (env === null || dir === null) {
-      this.removeClaudeLaunchFiles();
+      this.removeClaudeLaunchFiles(null);
       return null;
     }
-    const path = join(dir, readonly ? CLAUDE_LAUNCH_FILES.readonly : CLAUDE_LAUNCH_FILES.normal);
+    const fingerprint = JSON.stringify(env);
+    const hash = shortHash(fingerprint);
+    const path = join(dir, claudeLaunchFileName(hash, readonly));
     writeIfChanged(path, claudeLaunchSettings(env, readonly));
-    return { settingsPath: path, fingerprint: JSON.stringify(env) };
+    this.removeClaudeLaunchFiles(hash);
+    return { settingsPath: path, fingerprint };
   }
 
   /**
-   * 接入设置或 Key 变了（AgentCatalogService 的设置监听）：不再用 SuDuo 保管的 Key 时马上删掉 Claude 的启动设置文件；
-   * 还在用时把已有的文件换成新内容（新 Key、新地址），免得旧 Key 留在盘上。
+   * 接入设置或 Key 变了（AgentCatalogService 的设置监听）：清理不是当前接入的设置文件（不再用 SuDuo 保管的 Key 时全清），
+   * 免得旧 Key 留在盘上；当前接入的文件下次启动查询时按需生成。
    */
   syncClaudeLaunchFiles(): void {
     const env = this.claudeLaunchEnv();
-    const dir = this.deps.secretsDir;
-    if (dir === null) return;
-    if (env === null) {
-      this.removeClaudeLaunchFiles();
-      return;
-    }
-    for (const readonly of [false, true]) {
-      const path = join(dir, readonly ? CLAUDE_LAUNCH_FILES.readonly : CLAUDE_LAUNCH_FILES.normal);
-      if (readExisting(path) !== null) writeIfChanged(path, claudeLaunchSettings(env, readonly));
-    }
+    this.removeClaudeLaunchFiles(env === null ? null : shortHash(JSON.stringify(env)));
   }
 
-  private removeClaudeLaunchFiles(): void {
+  /** 删掉密钥目录里 Claude 的启动设置文件；keepHash 给了就留下这个接入的（普通档与只读档两份）。删不掉的（Windows 上被占用）下次再删。 */
+  private removeClaudeLaunchFiles(keepHash: string | null): void {
     const dir = this.deps.secretsDir;
     if (dir === null) return;
-    removeSecretFile(join(dir, CLAUDE_LAUNCH_FILES.normal));
-    removeSecretFile(join(dir, CLAUDE_LAUNCH_FILES.readonly));
+    let names: string[];
+    try {
+      names = readdirSync(dir);
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      if (!CLAUDE_LAUNCH_FILE.test(name)) continue;
+      if (keepHash !== null && (name === claudeLaunchFileName(keepHash, false) || name === claudeLaunchFileName(keepHash, true))) continue;
+      try {
+        removeSecretFile(join(dir, name));
+      } catch {
+        // 文件正被占用（Windows）：留到下次，别打断设置监听里的其他事。
+      }
+    }
   }
+}
+
+/** 接入指纹的短哈希（文件名用；12 位十六进制）。 */
+function shortHash(text: string): string {
+  return createHash("sha256").update(text).digest("hex").slice(0, 12);
 }
 
 /** 设置文件的内容：env，只读档另加 `disableAllHooks`（与 S0 的只读参数一致）。 */

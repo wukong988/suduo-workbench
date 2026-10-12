@@ -333,20 +333,20 @@ export function createSuDuoApplication(
   });
   // 用 ChatGPT 账号登录 Codex（桌面应用 D2）：每次登录单独起一个 app-server，环境同会话用的那份（含代理设置）。
   // 登录方式变了：会话用的 Codex 进程重连一次才用得上新的登录。重连会中断进行中的回合，所以等 Codex 的回合都结束。
-  let codexRestartPending: string | null = null;
-  const restartCodexWhenIdle = (reason = "codex account changed"): void => {
+  let codexRestartPending = false;
+  const restartCodexWhenIdle = (): void => {
     if (turnScheduler.snapshot().running.some((item) => item.agentId === "codex")) {
-      codexRestartPending = reason;
+      codexRestartPending = true;
       return;
     }
-    codexRestartPending = null;
-    void runtime.restartConnection(reason).catch(() => undefined);
+    codexRestartPending = false;
+    void runtime.restartConnection("codex account changed").catch(() => undefined);
   };
   const codexAccount = new CodexAccountService({
     transport: options.runtimeTransport ?? new StdioCodexTransport(),
     codexBin: options.codexBin,
     env: () => codexEnvironment,
-    onAccountChanged: () => restartCodexWhenIdle("codex account changed"),
+    onAccountChanged: () => restartCodexWhenIdle(),
   });
   const modelProviderService = new ModelProviderService({ controlPlane: runtime });
   const mcpService = new McpService({
@@ -555,15 +555,7 @@ export function createSuDuoApplication(
   // 接入或 Key 变了：Claude 的启动设置文件跟着换内容或删掉（不留旧 Key）。
   agentCatalog.onSettingsChanged(() => launchAccess.syncClaudeLaunchFiles());
   launchAccess.syncClaudeLaunchFiles();
-  // Codex 的接入变了（方式、Key、地址、模型名）：已加载的线程在 app-server 内存里记着旧服务商与令牌，卸载再续接换不掉，
-  // 要在没有进行中的 Codex 回合时重连 app-server，之后续接时带上新的（2026-10-12 实测）。只在内存里比 JSON，不进日志。
-  let codexAccessNow = JSON.stringify(launchAccess.codexAccess());
-  agentCatalog.onSettingsChanged(() => {
-    const next = JSON.stringify(launchAccess.codexAccess());
-    if (next === codexAccessNow) return;
-    codexAccessNow = next;
-    restartCodexWhenIdle("codex access changed");
-  });
+  // Codex 的接入变了由 CodexRuntime 自己处理：下一次用到连接时（没有回合在跑）换一个 app-server，用到的线程再续接。
   const releaseOnTurnEnd = broker.subscribeAll((event) => {
     if (event.turnRef === null) return;
     if (event.type === "turn.started") {
@@ -573,7 +565,7 @@ export function createSuDuoApplication(
     }
     if (event.type === "turn.completed" || event.type === "turn.interrupted") {
       turnScheduler.turnEnded(event.sessionId, event.turnRef.turnId);
-      if (codexRestartPending !== null) restartCodexWhenIdle(codexRestartPending);
+      if (codexRestartPending) restartCodexWhenIdle();
     }
   });
   const schedulerReconcile = setInterval(() => {

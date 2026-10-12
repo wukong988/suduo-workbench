@@ -73,10 +73,11 @@ describe("0.11.0 遗留检测", () => {
         model_provider: "suduo",
         model_providers: {
           suduo: {
-            base_url: "https://relay.example.com/v1",
+            base_url: "https://me:sk-in-url@relay.example.com/v1?key=sk-in-query&api-version=2025",
             env_key: "RELAY_KEY",
             experimental_bearer_token: "sk-should-not-leave",
             http_headers: { Authorization: "Bearer sk-x" },
+            query_params: { "api-key": "sk-in-params", "api-version": "2025" },
             auth: { command: "fetch-token", args: ["--aud", "codex"] },
           },
         },
@@ -87,12 +88,15 @@ describe("0.11.0 遗留检测", () => {
     expect(dto.model).toBe("from-project-layer");
     expect(dto.userLayer).toEqual({ modelProvider: "suduo", model: null, reasoningEffort: null, contextWindow: null });
     expect(dto.legacyProviderTable).toEqual({
-      base_url: "https://relay.example.com/v1",
+      base_url: "https://••••@relay.example.com/v1?key=••••&api-version=2025",
       env_key: "RELAY_KEY",
       experimental_bearer_token: "••••",
       http_headers: "••••",
+      query_params: { "api-key": "••••", "api-version": "2025" },
       auth: { command: "fetch-token", args: ["--aud", "codex"] },
     });
+    // 迁移提示里的地址同样遮住地址里的凭据。
+    expect(dto.baseUrl).not.toContain("sk-");
     expect(JSON.stringify(dto)).not.toContain("sk-");
   });
 

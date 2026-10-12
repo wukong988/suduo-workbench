@@ -72,7 +72,8 @@ export class ModelProviderService {
     const legacyProvider = userTable ?? providerConfig(result.config, LEGACY_PROVIDER_ID);
     return {
       legacyProviderPresent: user["model_provider"] === LEGACY_PROVIDER_ID || userTable !== null,
-      baseUrl: stringValue(legacyProvider?.["base_url"]) || null,
+      // 地址里带的账号密码与可疑查询参数不回给界面。
+      baseUrl: redactUrl(stringValue(legacyProvider?.["base_url"]) ?? "") || null,
       model: stringValue(result.config["model"]) || null,
       reasoningEffort: stringValue(result.config["model_reasoning_effort"]) || null,
       contextWindow: integerValue(result.config["model_context_window"]),
@@ -202,14 +203,42 @@ function integerValue(value: JsonValue | undefined): number | null {
   return typeof value === "number" && Number.isInteger(value) ? value : null;
 }
 
-/** 看起来像凭据的键（令牌、密钥、密码、请求头）：值不回给界面。`env_key` 是环境变量名，不算。 */
-const SECRET_KEY = /token|secret|password|authorization|header|api_?key/i;
+/**
+ * 看起来像凭据的键（令牌、密钥、密码、请求头、签名，以及 `key`、`api-key` 这类，含 `query_params` 里的）：值不回给界面。
+ * `env_key` 是环境变量名，不算。
+ */
+const SECRET_KEY = /token|secret|passw|authorization|header|cookie|signature|(^|[_-])(api[_-]?)?key$/i;
 
-/** 表里像凭据的值换成「••••」（含嵌套的表，如 `auth`、`http_headers`）。 */
+/** 表里像凭据的值换成「••••」（含嵌套的表，如 `auth`、`http_headers`、`query_params`）；地址里的账号密码与可疑查询参数也遮住。 */
 function redactSecrets(value: JsonValue): JsonValue {
   if (Array.isArray(value)) return value.map(redactSecrets);
+  if (typeof value === "string") return redactUrl(value);
   if (value === null || typeof value !== "object") return value;
   return Object.fromEntries(
     Object.entries(value).map(([key, item]) => [key, key !== "env_key" && SECRET_KEY.test(key) ? "••••" : redactSecrets(item)]),
   );
+}
+
+/** 像地址的字符串：`https://user:pass@host/…?key=…` 里的账号密码与可疑查询参数换成「••••」；不是地址原样返回。 */
+function redactUrl(value: string): string {
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) return value;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return value;
+  }
+  let changed = false;
+  if (url.username !== "" || url.password !== "") {
+    url.username = "••••";
+    url.password = "";
+    changed = true;
+  }
+  for (const name of [...url.searchParams.keys()]) {
+    if (SECRET_KEY.test(name)) {
+      url.searchParams.set(name, "••••");
+      changed = true;
+    }
+  }
+  return changed ? decodeURI(url.toString()) : value;
 }
