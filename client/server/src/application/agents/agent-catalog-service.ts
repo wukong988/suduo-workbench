@@ -77,7 +77,12 @@ export class AgentCatalogService {
   private readonly now: () => number;
   private readonly resolve: (names: readonly string[], options: ResolveExecutableOptions) => string | null;
   private readonly cache = new Map<string, CachedStatus>();
-  private readonly inflight = new Map<string, Promise<AgentDto>>();
+  private readonly inflight = new Map<string, { epoch: number; check: Promise<AgentDto> }>();
+  /**
+   * 每家一个代次（A3 复核）：作废缓存（forget、改接入、强制重新检测）时加一。之前开始的检测回来时代次已变，
+   * 结果照样回给等它的人，但不写缓存，也不再被后来的请求复用（免得登录前开始的检测把「需要登录」又写回去）。
+   */
+  private readonly epochs = new Map<string, number>();
   private readonly authFailures = new Set<string>();
   private readonly settingsListeners = new Set<() => void>();
   private readonly secrets: AgentSecretStore;
@@ -250,9 +255,18 @@ export class AgentCatalogService {
     return this.withSource(await this.status(this.descriptor(agentId), false));
   }
 
-  /** 丢掉这家的检测缓存（Codex 的 ChatGPT 登录成功、退出登录后），下次用到时重新检测。 */
+  /**
+   * 丢掉这家的检测缓存（Codex 的 ChatGPT 登录成功、退出登录、0.11.0 遗留配置还原后），下次用到时重新检测。
+   * 还在跑的检测作废（代次加一）：它回来时不写缓存。
+   */
   forget(agentId: string): void {
+    this.epochs.set(agentId, this.epochOf(agentId) + 1);
     this.cache.delete(agentId);
+    this.inflight.delete(agentId);
+  }
+
+  private epochOf(agentId: string): number {
+    return this.epochs.get(agentId) ?? 0;
   }
 
   /**
@@ -270,7 +284,7 @@ export class AgentCatalogService {
   }
 
   private accessChanged(agentId: string): void {
-    this.cache.delete(agentId);
+    this.forget(agentId);
     for (const listener of this.settingsListeners) listener();
   }
 
@@ -316,7 +330,7 @@ export class AgentCatalogService {
     const agents = input.agents?.map((change) => normalizeAccessChange(this.descriptor(change.id), change));
     this.options.store.update({ ...input, ...(agents === undefined ? {} : { agents }) });
     for (const change of input.agents ?? []) {
-      this.cache.delete(change.id);
+      this.forget(change.id);
     }
     for (const listener of this.settingsListeners) listener();
     return this.settings();
@@ -345,6 +359,8 @@ export class AgentCatalogService {
   markAuthRequired(agentId: string): void {
     this.authFailures.add(agentId);
     const cached = this.cache.get(agentId);
+    // 之前开始的检测作废（代次加一），免得它回来时把「已就绪」写回去。
+    this.forget(agentId);
     if (!cached) {
       return;
     }
@@ -364,7 +380,7 @@ export class AgentCatalogService {
     if (!this.authFailures.delete(agentId)) {
       return;
     }
-    this.cache.delete(agentId);
+    this.forget(agentId);
   }
 
   private status(descriptor: AgentDescriptor, force: boolean): Promise<AgentDto> {
@@ -372,23 +388,31 @@ export class AgentCatalogService {
     if (!force && cached && cached.expiresAt > this.now()) {
       return Promise.resolve(cached.dto);
     }
+    // 强制重新检测（用户点的、登录后的）不复用之前开始的检测：那时可能还没登录。
+    if (force) this.forget(descriptor.id);
+    const epoch = this.epochOf(descriptor.id);
     const running = this.inflight.get(descriptor.id);
-    if (running) {
-      return running;
+    if (running !== undefined && running.epoch === epoch) {
+      return running.check;
     }
-    const check = this.detect(descriptor)
+    const check: Promise<AgentDto> = this.detect(descriptor)
       .then((detected) => {
         // 检测命令看不出登录状态的 Agent：用运行中记下的登录失败。
         const dto: AgentDto =
           descriptor.auth === "acp-session-probe" && this.authFailures.has(descriptor.id) && (detected.status === "installed" || detected.status === "ready")
             ? { ...detected, status: "auth_required", reasonCode: "not_logged_in", actions: this.actionsFor(descriptor, "auth_required") }
             : detected;
-        const ready = dto.status === "ready" || dto.status === "installed";
-        this.cache.set(descriptor.id, { dto, expiresAt: this.now() + (ready ? READY_TTL_MS : NOT_READY_TTL_MS) });
+        // 没能确认登录状态（读账号、auth status 失败）按未就绪缓存 1 分钟，好得快（A3 复核）。
+        const ready = dto.status === "ready" || (dto.status === "installed" && dto.reasonCode !== "auth_check_failed");
+        if (this.epochOf(descriptor.id) === epoch) {
+          this.cache.set(descriptor.id, { dto, expiresAt: this.now() + (ready ? READY_TTL_MS : NOT_READY_TTL_MS) });
+        }
         return dto;
       })
-      .finally(() => this.inflight.delete(descriptor.id));
-    this.inflight.set(descriptor.id, check);
+      .finally(() => {
+        if (this.inflight.get(descriptor.id)?.check === check) this.inflight.delete(descriptor.id);
+      });
+    this.inflight.set(descriptor.id, { epoch, check });
     return check;
   }
 

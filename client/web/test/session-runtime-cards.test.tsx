@@ -27,6 +27,9 @@ const apiMocks = vi.hoisted(() => ({
   getRequirement: vi.fn(),
   gitStatus: vi.fn(),
   gitCheckpoints: vi.fn(),
+  listLocalAgentsDetected: vi.fn(),
+  recheckAgent: vi.fn(),
+  agentFolderTrust: vi.fn(),
 }));
 
 const cacheMocks = vi.hoisted(() => ({
@@ -378,5 +381,54 @@ describe("SessionRuntime 工具确认卡", () => {
     await settle();
     expect(apiMocks.decideApproval).toHaveBeenCalledWith("ap-tool", "accept");
     expect(q(node, "approval-card")).toBeNull();
+  });
+});
+
+describe("SessionRuntime 未就绪提示卡（Agent 接入整合 A3）", () => {
+  const claude = (status: string) => ({
+    id: "claude-code", displayName: "Claude Code", vendor: "Anthropic", channel: "claude-sdk", bundled: false, runtimeAvailable: true, enabled: true,
+    status, reasonCode: status === "auth_required" ? "not_logged_in" : null, reasonDetail: null, version: null, minVersion: null, verifiedVersions: [],
+    versionVerified: null, executablePath: null, actions: [], capabilities: [], readOnlyCapable: true, homepageUrl: "https://x.test", termsUrl: null,
+    checkedAt: 1, effectiveSource: "unknown",
+  });
+
+  it("卡放在输入框上方、不替换它：正在写的草稿、运行中的「停止」都还在；「仍然开工」只收起这张卡，状态变了再出", async () => {
+    apiMocks.getSession.mockResolvedValue({ ...session(), agentId: "claude-code" });
+    apiMocks.agentFolderTrust.mockResolvedValue({ state: "not_applicable" });
+    let resolveAgents: (value: unknown) => void = () => undefined;
+    apiMocks.listLocalAgentsDetected.mockImplementationOnce(() => new Promise((resolve) => (resolveAgents = resolve)));
+    const node = await render(<SessionRuntime projectId="p1" sessionId="s1" />);
+    await settle();
+    const textarea = q(node, "message-input") as HTMLTextAreaElement;
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+    await act(async () => {
+      setter?.call(textarea, "写到一半的草稿");
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(q(node, "interrupt-turn")).not.toBeNull();
+
+    await act(async () => resolveAgents({ defaultAgentId: "codex", agents: [claude("auth_required")] }));
+    await settle();
+    expect(q(node, "readiness-card")?.getAttribute("data-status")).toBe("auth_required");
+    expect((q(node, "message-input") as HTMLTextAreaElement | null)?.value).toBe("写到一半的草稿");
+    expect(q(node, "interrupt-turn")).not.toBeNull();
+
+    await act(async () => q(node, "readiness-proceed")?.click());
+    expect(q(node, "readiness-card")).toBeNull();
+    expect((q(node, "message-input") as HTMLTextAreaElement | null)?.value).toBe("写到一半的草稿");
+
+    // 回合因没登录失败：重取状态，状态变了（检测出错）卡再出现；输入框照旧在。
+    apiMocks.listLocalAgentsDetected.mockResolvedValue({ defaultAgentId: "codex", agents: [claude("error")] });
+    const stream = MockEventSource.instances.find((instance) => instance.url.includes("/events?after="));
+    if (stream === undefined) throw new Error("events stream not opened");
+    await act(async () => stream.emit("stream.live", {}));
+    await act(async () =>
+      stream.emit("turn.completed", envelope(5, "turn.completed", "T1", { turn: { id: "T1", status: "failed", error: null }, message: "Not logged in · Please run /login" })),
+    );
+    await settle();
+    expect(apiMocks.listLocalAgentsDetected).toHaveBeenCalledTimes(2);
+    expect(q(node, "readiness-card")?.getAttribute("data-status")).toBe("error");
+    expect(q(node, "turn-error-open-access")).not.toBeNull();
+    expect((q(node, "message-input") as HTMLTextAreaElement | null)?.value).toBe("写到一半的草稿");
   });
 });

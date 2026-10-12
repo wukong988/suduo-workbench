@@ -44,6 +44,8 @@ export interface ModelProviderServiceOptions {
   controlPlane: ModelProviderControlPlane;
   /** 每次取到 Codex 的模型清单后回调（A4：记进模型缓存，开回合时判断默认推理强度配不配得上所选模型）。 */
   onModelOptions?: (items: readonly CodexModelOptionDto[]) => void;
+  /** 还原改了 Codex 的配置之后（要不要 OpenAI 登录可能变了）：Codex 的检测缓存作废（A3 复核）。 */
+  onConfigChanged?: () => void;
 }
 
 /** SuDuo 0.11.0 的「模型服务」写进用户 config.toml 的服务商 id（scripts/templates 之外的、界面里第一次保存时建的那张表）。 */
@@ -112,6 +114,7 @@ export class ModelProviderService {
         edits: removed.map((keyPath) => ({ keyPath, mergeStrategy: "upsert", value: null })),
         reloadUserConfig: true,
       });
+      this.options.onConfigChanged?.();
     }
     return { removed, settings: await this.get() };
   }

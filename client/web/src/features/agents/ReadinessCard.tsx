@@ -13,7 +13,7 @@ import { showMessage } from "../../ui/message.js";
 import { agentAccessTarget, settingsHref, type SettingsTarget } from "../settings/sections.js";
 import { copyInstallCommand } from "../settings/sections/AgentsSection.js";
 import { canStartAnyway, needsAttention } from "./queries.js";
-import { useLoginWatch } from "./use-login-watch.js";
+import { terminalLoginWatch, useLoginWatch } from "./use-login-watch.js";
 
 /**
  * 未就绪提示卡（Agent 接入整合 A3，需求 4.5 / D4，技术设计 D-T8）：开工对话框选中、会话输入框所属的 Agent 没就绪时，
@@ -30,6 +30,7 @@ export function ReadinessCard({
   onAgentChange,
   onNavigate,
   onProceed,
+  proceedDisabled = false,
   projectPath = null,
   className,
 }: {
@@ -40,6 +41,8 @@ export function ReadinessCard({
   onNavigate(target: SettingsTarget): void;
   /** 「仍然开工」；不给就不显示（没装、版本过低时本来也不显示）。 */
   onProceed?: () => void;
+  /** 正在开工（建会话）时「仍然开工」不可点，免得连点建出两个。 */
+  proceedDisabled?: boolean;
   /** 项目目录（查 Gemini 的目录信任用）；不知道时为 null。 */
   projectPath?: string | null;
   className?: string;
@@ -48,12 +51,18 @@ export function ReadinessCard({
   const text = t.agents.readiness;
   const watch = useLoginWatch(agent.id, (next) => {
     onAgentChange(next);
-    if (!needsAttention(next)) showMessage(text.ready(next.displayName), "success");
+    // 只有确认就绪才说「已就绪」（ACP 的「已安装」不算登录成功）。
+    if (next.status === "ready") showMessage(text.ready(next.displayName), "success");
   });
   const [busy, setBusy] = useState<"login" | "recheck" | null>(null);
   const [authUrl, setAuthUrl] = useState<string | null>(null);
   const trust = useFolderTrust(agent, projectPath);
-  const attention = needsAttention(agent) || watch.phase !== "idle";
+  // 卡上的状态以 Agent 现在的状态为准：经别的途径变就绪了（如列表重取），等待中的检测也一并收起。
+  const attention = needsAttention(agent);
+  const stopWatch = watch.stop;
+  useEffect(() => {
+    if (!attention) stopWatch();
+  }, [attention, stopWatch]);
   if (!attention && (trust === null || trust === "trusted" || trust === "not_applicable")) return null;
 
   const install = agent.actions.find((action) => action.kind === "copy_install_command")?.command ?? null;
@@ -66,10 +75,8 @@ export function ReadinessCard({
     try {
       const next = await api.recheckAgent(agent.id);
       onAgentChange(next);
-      if (!needsAttention(next)) {
-        watch.stop();
-        showMessage(text.ready(next.displayName), "success");
-      }
+      if (!needsAttention(next)) watch.stop();
+      if (next.status === "ready") showMessage(text.ready(next.displayName), "success");
     } catch (cause) {
       reportFailure(cause, { surface: "action" });
     } finally {
@@ -82,15 +89,22 @@ export function ReadinessCard({
     try {
       if (agent.id === "codex") {
         // Codex：应用内发起 ChatGPT 登录，在浏览器里走 OpenAI 的官方页面（A2 已有的流程）。
+        // 之后轮询这次登录在服务端内存里的状态（不起 app-server），成功后取一次 Codex 的状态。
         const started = await api.startCodexLogin();
         setAuthUrl(started.authUrl);
         window.open(started.authUrl, "_blank", "noopener,noreferrer");
+        watch.start({ kind: "codex-login", loginId: started.loginId });
       } else {
         // 其他家：打开系统终端跑官方登录命令（ADR-0016），打不开时告诉用户自己运行哪条。
+        // Claude 之后每 5 秒重新检测；ACP 开工前看不出登录状态，登录好后由用户点「重新检测」。
         const result = await api.loginAgent(agent.id);
-        showMessage(result.opened ? text.loginOpened : t.agents.section.loginManual(result.command), result.opened ? "success" : "info");
+        const how = terminalLoginWatch(agent);
+        showMessage(
+          how.kind === "manual" ? text.loginOpenedManual : result.opened ? text.loginOpened : t.agents.section.loginManual(result.command),
+          result.opened ? "success" : "info",
+        );
+        watch.start(how);
       }
-      watch.start();
     } catch (cause) {
       reportFailure(cause, { surface: "action", title: text.loginFailed });
     } finally {
@@ -116,7 +130,7 @@ export function ReadinessCard({
         {text.actions.recheck}
       </Button>,
     );
-  } else if (watch.phase === "timeout") {
+  } else if (watch.phase === "timeout" || watch.phase === "manual") {
     actions.push(
       <Button key="recheck" size="sm" variant="primary" loading={busy === "recheck"} onClick={() => void recheck()} data-testid="readiness-recheck">
         <RotateCwIcon />
@@ -187,7 +201,7 @@ export function ReadinessCard({
   }
   if (onProceed !== undefined && canStartAnyway(agent)) {
     actions.push(
-      <Button key="proceed" size="sm" variant="secondary" className="ml-auto" onClick={onProceed} data-testid="readiness-proceed">
+      <Button key="proceed" size="sm" variant="secondary" className="ml-auto" disabled={proceedDisabled} onClick={onProceed} data-testid="readiness-proceed">
         {text.actions.proceed}
       </Button>,
     );
@@ -212,7 +226,13 @@ export function ReadinessCard({
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <p className="m-0 font-medium text-foreground">{titleOf(agent, text)}</p>
               <p className="m-0 text-muted-foreground" role="status">
-                {watch.phase === "watching" ? text.watching : watch.phase === "timeout" ? text.timeout : bodyOf(agent, install, t)}
+                {watch.phase === "watching"
+                  ? text.watching
+                  : watch.phase === "timeout"
+                    ? text.timeout
+                    : watch.phase === "manual"
+                      ? text.manual(agent.displayName)
+                      : bodyOf(agent, install, t)}
               </p>
               {agent.effectiveSource === "unknown" ? null : (
                 <p className="m-0 text-caption text-subtle-foreground" data-testid="readiness-source" data-source={agent.effectiveSource}>

@@ -359,7 +359,12 @@ export function createSuDuoApplication(
     },
   });
   // Codex 的模型清单取到就记进模型缓存（A4 复核中 2）：开回合解析「跟随默认」时，前后端用同一份清单判断默认推理强度配不配得上。
-  const modelProviderService = new ModelProviderService({ controlPlane: runtime, onModelOptions: (items) => agentModels.set("codex", items) });
+  // 还原 0.11.0 写进 ~/.codex 的服务商后，Codex 要不要 OpenAI 登录可能变了：检测缓存作废（A3 复核）。
+  const modelProviderService = new ModelProviderService({
+    controlPlane: runtime,
+    onModelOptions: (items) => agentModels.set("codex", items),
+    onConfigChanged: () => agentCatalog.forget("codex"),
+  });
   const mcpService = new McpService({
     controlPlane: runtime,
     codexBin: options.codexBin,

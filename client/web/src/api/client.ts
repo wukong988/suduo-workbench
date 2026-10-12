@@ -836,6 +836,8 @@ export const api = {
     request<AgentDto>(`/api/v1/agents/${encodeURIComponent(agentId)}/recheck`, { method: "POST", body: {} }),
   loginAgent: (agentId: string) =>
     request<AgentLoginResultDto>(`/api/v1/agents/${encodeURIComponent(agentId)}/login`, { method: "POST", body: {} }),
+  /** 一家的状态（有缓存用缓存，没有就检测一次；不强制重测）。 */
+  agentStatus: (agentId: string) => request<AgentDto>(`/api/v1/agents/${encodeURIComponent(agentId)}`),
   /** 这个目录有没有被这家 Agent 信任（A3，目前只有 Gemini 查）。 */
   agentFolderTrust: (agentId: string, path: string) =>
     request<AgentFolderTrustDto>(`/api/v1/agents/${encodeURIComponent(agentId)}/folder-trust?path=${encodeURIComponent(path)}`),

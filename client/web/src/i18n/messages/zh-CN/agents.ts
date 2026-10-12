@@ -292,10 +292,11 @@ export const agents = {
     watching: "正在等待登录完成，登录好后这里会自动刷新…",
     timeout: "等待登录完成：还没检测到登录。登录好后点「重新检测」。",
     loginOpened: "已打开终端，按提示登录；登录好后这里会自动刷新。",
+    loginOpenedManual: "已打开终端，按提示登录；登录好后回到这里点「重新检测」。",
+    /** ACP 各家开工前看不出登录状态，不自动检测（A3 复核）。 */
+    manual: (name: string) => `在终端里登录好后点「重新检测」：${name} 要到开工时才说得出有没有登录，SuDuo 没法自动发现。`,
     loginFailed: "没能发起登录",
     ready: (name: string) => `${name} 已就绪`,
-    /** 开工按钮在提示卡出现时不可点的原因。 */
-    startDisabled: "先处理上面的提示，或点「仍然开工」",
     /** 开工时 Agent 自己拒绝了（如 ACP 没登录时建不了会话）：回到选 Agent 这一步。 */
     startRefused: (message: string) => `这家 Agent 没能开工：${message}`,
     geminiTrust: {

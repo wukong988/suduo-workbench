@@ -287,9 +287,10 @@ export const agents = {
     watching: "Waiting for you to finish signing in; this updates by itself once you do…",
     timeout: "Still waiting for sign-in: it hasn't shown up yet. Once you've signed in, click Check again.",
     loginOpened: "A terminal is open. Follow the prompts to sign in; this updates by itself once you do.",
+    loginOpenedManual: "A terminal is open. Follow the prompts to sign in, then come back and click Check again.",
+    manual: (name: string) => `Once you've signed in, click Check again: ${name} only reports whether you're signed in when a session starts, so SuDuo can't detect it by itself.`,
     loginFailed: "Couldn't start sign-in",
     ready: (name: string) => `${name} is ready`,
-    startDisabled: "Handle the notice above first, or click Start anyway",
     startRefused: (message: string) => `Couldn't start with this agent: ${message}`,
     geminiTrust: {
       untrusted: "Gemini doesn't trust this project folder yet, so it can't reach SuDuo's tools.",

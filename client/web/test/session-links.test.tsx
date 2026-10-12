@@ -10,7 +10,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const navigateMock = vi.hoisted(() => vi.fn());
 const apiMocks = vi.hoisted(() => ({ getSession: vi.fn(), continueSession: vi.fn() }));
-vi.mock("../src/api/client.js", () => ({ api: apiMocks, ApiClientError: class ApiClientError extends Error {} }));
+const ApiClientErrorMock = vi.hoisted(
+  () =>
+    class ApiClientError extends Error {
+      constructor(
+        readonly status: number,
+        readonly code: string,
+        message: string,
+      ) {
+        super(message);
+      }
+    },
+);
+vi.mock("../src/api/client.js", () => ({ api: apiMocks, ApiClientError: ApiClientErrorMock }));
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ to, params, children, ...rest }: { to: string; params?: Record<string, string>; children?: ReactNode } & Record<string, unknown>) => {
     const href = Object.entries(params ?? {}).reduce((path, [key, value]) => path.replace(`$${key}`, value), to);
@@ -22,16 +34,26 @@ vi.mock("@tanstack/react-router", () => ({
   },
   useNavigate: () => navigateMock,
 }));
-// 开工选项另有测试：这里直接给一个选好的结果。
+// 开工选项另有测试：这里直接给一个选好的结果，并记下对话框交给它的参数（A3：提示卡的「仍然开工」、项目目录）。
+type StartOptionsProps = {
+  onChange(options: SessionStartOptions & { agentId: string }): void;
+  onStartAnyway?: (options: SessionStartOptions & { agentId: string }) => void;
+  projectPath?: string | null;
+  starting?: boolean;
+};
+const startOptionsProps = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock("../src/features/agents/StartOptions.js", async () => {
   const { useEffect } = await import("react");
   return {
-    StartOptions: ({ onChange }: { onChange(options: SessionStartOptions & { agentId: string }): void }) => {
+    StartOptions: (props: StartOptionsProps) => {
+      startOptionsProps.current = props;
+      const { onChange } = props;
       useEffect(() => onChange({ agentId: "claude-code", approvalMode: "auto" }), [onChange]);
       return <div data-testid="start-options" />;
     },
   };
 });
+const lastStartOptions = () => startOptionsProps.current as StartOptionsProps;
 
 const { sessionReadRef, sessionReadViewLabel } = await import("../src/event-projection/suduo-tools.js");
 const { buildTimeline } = await import("../src/event-projection/timeline.js");
@@ -71,11 +93,12 @@ function sessionFixture(patch: Partial<SessionDto> = {}): SessionDto {
 
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
+let client: QueryClient | null = null;
 async function render(node: ReactNode) {
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await act(async () => root?.render(<QueryClientProvider client={client}>{node}</QueryClientProvider>));
   for (let index = 0; index < 4; index += 1) {
     await act(async () => {
@@ -199,5 +222,30 @@ describe("接续关系", () => {
     await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="continue-session-start"]')?.click());
     expect(document.querySelector('[data-testid="inline-error"]')?.textContent).toContain("没能开新会话");
     expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it("接着做被拒（AGENT_NOT_READY）：重取 Agent 列表，提示卡按最新状态说；Gemini 信任按项目目录查（A3 复核）", async () => {
+    apiMocks.continueSession.mockRejectedValue(new ApiClientErrorMock(400, "AGENT_NOT_READY", "Gemini CLI 还没登录"));
+    await render(<ContinueSessionDialog session={sessionFixture()} open onOpenChange={vi.fn()} projectRoot="/code/p1" />);
+    expect(lastStartOptions().projectPath).toBe("/code/p1");
+    client?.setQueryData(["local-agents"], { defaultAgentId: "codex", agents: [] });
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="continue-session-start"]')?.click());
+    expect(client?.getQueryState(["local-agents"])?.isInvalidated).toBe(true);
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it("「仍然开工」连点只建一个会话，建的时候提示卡的按钮不可点", async () => {
+    let resolveCreate: (value: SessionDto) => void = () => undefined;
+    apiMocks.continueSession.mockImplementation(() => new Promise((resolve) => (resolveCreate = resolve)));
+    await render(<ContinueSessionDialog session={sessionFixture()} open onOpenChange={vi.fn()} />);
+    const anyway = lastStartOptions().onStartAnyway;
+    await act(async () => {
+      anyway?.({ agentId: "claude-code" });
+      anyway?.({ agentId: "claude-code" });
+    });
+    expect(apiMocks.continueSession).toHaveBeenCalledTimes(1);
+    expect(lastStartOptions().starting).toBe(true);
+    await act(async () => resolveCreate(sessionFixture({ id: "made" })));
+    expect(lastStartOptions().starting).toBe(false);
   });
 });

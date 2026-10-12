@@ -1190,10 +1190,19 @@ export function SessionRuntime(props: {
       cancelled = true;
     };
   }, [sessionAgentId, accessFailures]);
-  /** 点过「仍然开工」的会话：这次进会话期间不再挡在输入框前。 */
-  const [proceededSession, setProceededSession] = useState<string | null>(null);
+  /**
+   * 点过「仍然开工」收起的卡：记下当时的会话与状态，同一个会话里状态没变就不再出现（变了再出，A3 复核）。
+   * 卡放在输入框上方、不替换输入框：草稿、附件、停止与排队都还在。
+   */
+  const [dismissedReadiness, setDismissedReadiness] = useState<string | null>(null);
+  const readinessKey = sessionAgent === null ? null : `${props.sessionId}\n${sessionAgent.id}\n${sessionAgent.status}\n${sessionAgent.reasonCode ?? ""}`;
   const readiness =
-    session !== null && sessionAgent !== null && sessionAgent.id === session.agentId && session.state !== "deleted" && needsAttention(sessionAgent) && proceededSession !== props.sessionId
+    session !== null &&
+    sessionAgent !== null &&
+    sessionAgent.id === session.agentId &&
+    session.state !== "deleted" &&
+    needsAttention(sessionAgent) &&
+    readinessKey !== dismissedReadiness
       ? sessionAgent
       : null;
 
@@ -1237,7 +1246,9 @@ export function SessionRuntime(props: {
         ) : null}
         {session ? <SessionLinksBar links={session.links} /> : null}
         <RulesNotice status={rulesStatus} onApply={applyRules} />
-        {session ? <ContinueSessionDialog session={session} open={continueOpen} onOpenChange={setContinueOpen} /> : null}
+        {session ? (
+          <ContinueSessionDialog session={session} open={continueOpen} onOpenChange={setContinueOpen} projectRoot={projectRoot === "" ? null : projectRoot} />
+        ) : null}
         {session ? <ReviewDialog session={session} open={reviewOpen} onOpenChange={setReviewOpen} /> : null}
         <CascadeStopDialog
           open={cascadeTurn !== null}
@@ -1354,16 +1365,18 @@ export function SessionRuntime(props: {
                 )}
                 {roomTaskSession ? (
                   <RoomTaskReadonlyNotice roomTask={props.roomTask ?? null} onNavigate={navigateInApp} />
-                ) : readiness !== null ? (
-                  <ReadinessCard
-                    className="mx-auto w-full max-w-[760px]"
-                    agent={readiness}
-                    onAgentChange={setSessionAgent}
-                    onNavigate={(target) => navigateInApp(settingsHref(target))}
-                    onProceed={() => setProceededSession(props.sessionId)}
-                    projectPath={workRoot === "" ? null : workRoot}
-                  />
                 ) : (
+                  <>
+                  {readiness === null ? null : (
+                    <ReadinessCard
+                      className="mx-auto mb-2 w-full max-w-[760px]"
+                      agent={readiness}
+                      onAgentChange={setSessionAgent}
+                      onNavigate={(target) => navigateInApp(settingsHref(target))}
+                      onProceed={() => setDismissedReadiness(readinessKey)}
+                      projectPath={workRoot === "" ? null : workRoot}
+                    />
+                  )}
                   <Composer
                     disabled={!session}
                     projectId={props.projectId}
@@ -1450,6 +1463,7 @@ export function SessionRuntime(props: {
                     onSkillPath={setSkillPath}
                     onError={setPersistentError}
                   />
+                  </>
                 )}
               </div>
             </section>

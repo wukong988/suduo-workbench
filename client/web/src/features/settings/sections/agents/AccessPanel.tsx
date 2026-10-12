@@ -13,7 +13,7 @@ import type {
   JsonValue,
 } from "@suduo/client-contracts";
 import { AlertTriangleIcon, KeyRoundIcon, RotateCwIcon, TerminalIcon, Trash2Icon } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -28,8 +28,8 @@ import { messagesFor, type Messages } from "../../../../i18n/messages/index.js";
 import { useT } from "../../../../i18n/provider.js";
 import { showMessage } from "../../../../ui/message.js";
 import { usesSuDuoKey } from "../../../agents/access.js";
-import { localAgentsKey, putLocalAgent } from "../../../agents/queries.js";
-import { useLoginWatch } from "../../../agents/use-login-watch.js";
+import { localAgentsKey, needsAttention, putLocalAgent } from "../../../agents/queries.js";
+import { terminalLoginWatch, useLoginWatch } from "../../../agents/use-login-watch.js";
 import { configWarningOf, useCodexStatus } from "../../codex-status.js";
 import { SaveBar, useUnsavedChanges } from "../../components/frame.js";
 import { rowDescId, rowLabelId, SectionSkeleton, SettingsBlock, SettingsRow, StatusPill } from "../../components/kit.js";
@@ -681,6 +681,14 @@ export function AgentLoginRow({
   const command = agent?.actions.find((action) => action.kind === "open_terminal_login")?.command ?? null;
   const queryClient = useQueryClient();
   const watch = useLoginWatch(agentId, (next) => putLocalAgent(queryClient, next));
+  // 状态以这家现在的为准：从要提示变成不用提示（别处重新检测了、自动检测到了）时收起等待的说明（A3 复核）。
+  const attention = agent !== undefined && needsAttention(agent);
+  const wasAttention = useRef(attention);
+  const stopWatch = watch.stop;
+  useEffect(() => {
+    if (wasAttention.current && !attention) stopWatch();
+    wasAttention.current = attention;
+  }, [attention, stopWatch]);
   return (
     <SettingsRow anchor="agent-login" title={text.loginTitle} description={text.loginDescription}>
       {agent === undefined ? null : agent.status === "not_installed" ? (
@@ -701,7 +709,7 @@ export function AgentLoginRow({
               type="button"
               variant="secondary"
               size="sm"
-              onClick={() => void openTerminalLogin(agentId, section).then((opened) => opened && watch.start())}
+              onClick={() => void openTerminalLogin(agentId, section).then((opened) => opened && watch.start(terminalLoginWatch(agent)))}
               data-testid="agent-login"
             >
               <TerminalIcon />
@@ -714,7 +722,11 @@ export function AgentLoginRow({
           </div>
           {watch.phase === "idle" ? null : (
             <p className="m-0 text-caption text-muted-foreground" role="status" data-testid="agent-login-watch" data-phase={watch.phase}>
-              {watch.phase === "watching" ? t.agents.readiness.watching : t.agents.readiness.timeout}
+              {watch.phase === "watching"
+                ? t.agents.readiness.watching
+                : watch.phase === "timeout"
+                  ? t.agents.readiness.timeout
+                  : t.agents.readiness.manual(agent?.displayName ?? agentId)}
             </p>
           )}
         </>

@@ -11,6 +11,8 @@ const apiMocks = vi.hoisted(() => ({
   recheckAgent: vi.fn(),
   loginAgent: vi.fn(),
   startCodexLogin: vi.fn(),
+  codexLoginStatus: vi.fn(),
+  agentStatus: vi.fn(),
   agentFolderTrust: vi.fn(),
 }));
 vi.mock("../src/api/client.js", () => ({ api: apiMocks, ApiClientError: class ApiClientError extends Error {} }));
@@ -181,11 +183,11 @@ describe("登录后自动检测：每 5 秒、最多 3 分钟（R7 / D-T9）", (
     expect(apiMocks.recheckAgent).toHaveBeenCalledTimes(2);
   });
 
-  it("Codex：应用内发起 ChatGPT 登录并打开授权页；3 分钟没等到停在「等待登录完成」，保留「重新检测」", async () => {
+  it("Codex：应用内发起 ChatGPT 登录并打开授权页；轮询服务端的登录状态（不重新检测、不起 app-server），3 分钟没等到停在「等待登录完成」", async () => {
     vi.useFakeTimers();
     const open = vi.spyOn(window, "open").mockReturnValue(null);
     apiMocks.startCodexLogin.mockResolvedValue({ loginId: "l1", authUrl: "https://auth.openai.com/x" });
-    apiMocks.recheckAgent.mockResolvedValue(agent("codex", "auth_required"));
+    apiMocks.codexLoginStatus.mockResolvedValue({ status: "pending", error: null });
     await render(<ReadinessCard agent={agent("codex", "auth_required")} onAgentChange={() => undefined} onNavigate={() => undefined} />);
     await act(async () => q("readiness-login")?.click());
     await flush();
@@ -194,19 +196,111 @@ describe("登录后自动检测：每 5 秒、最多 3 分钟（R7 / D-T9）", (
       await act(async () => vi.advanceTimersByTime(LOGIN_WATCH_INTERVAL_MS));
       await flush(2);
     }
-    const calls = apiMocks.recheckAgent.mock.calls.length;
+    const calls = apiMocks.codexLoginStatus.mock.calls.length;
     expect(calls).toBe(LOGIN_WATCH_LIMIT_MS / LOGIN_WATCH_INTERVAL_MS);
+    expect(apiMocks.codexLoginStatus).toHaveBeenCalledWith("l1");
+    expect(apiMocks.recheckAgent).not.toHaveBeenCalled();
     expect(q("readiness-card")?.textContent).toContain("等待登录完成：还没检测到登录");
     expect(q("readiness-recheck")?.getAttribute("data-variant")).toBe("primary");
     await act(async () => vi.advanceTimersByTime(LOGIN_WATCH_INTERVAL_MS * 4));
-    expect(apiMocks.recheckAgent.mock.calls.length).toBe(calls);
+    expect(apiMocks.codexLoginStatus.mock.calls.length).toBe(calls);
+  });
+
+  it("Codex：登录成功后取一次状态（不强制重测），就绪即停", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(window, "open").mockReturnValue(null);
+    apiMocks.startCodexLogin.mockResolvedValue({ loginId: "l2", authUrl: "https://auth.openai.com/y" });
+    apiMocks.codexLoginStatus.mockResolvedValueOnce({ status: "pending", error: null }).mockResolvedValueOnce({ status: "succeeded", error: null });
+    apiMocks.agentStatus.mockResolvedValue(agent("codex", "ready", { effectiveSource: "subscription" }));
+    const changes: AgentDto[] = [];
+    await render(<ReadinessCard agent={agent("codex", "auth_required")} onAgentChange={(next) => changes.push(next)} onNavigate={() => undefined} />);
+    await act(async () => q("readiness-login")?.click());
+    await flush();
+    for (let tick = 0; tick < 3; tick += 1) {
+      await act(async () => vi.advanceTimersByTime(LOGIN_WATCH_INTERVAL_MS));
+      await flush(3);
+    }
+    expect(apiMocks.agentStatus).toHaveBeenCalledWith("codex");
+    expect(apiMocks.recheckAgent).not.toHaveBeenCalled();
+    expect(changes.at(-1)).toMatchObject({ status: "ready", effectiveSource: "subscription" });
+    expect(apiMocks.codexLoginStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it("ACP：开工前看不出登录状态——登录后不轮询、不清掉「需要登录」、不说「已就绪」，提示登录好后点「重新检测」", async () => {
+    vi.useFakeTimers();
+    apiMocks.loginAgent.mockResolvedValue({ opened: true, command: "opencode auth login" });
+    await render(<ReadinessCard agent={agent("opencode", "auth_required")} onAgentChange={() => undefined} onNavigate={() => undefined} />);
+    await act(async () => q("readiness-login")?.click());
+    await flush();
+    expect(q("readiness-card")?.textContent).toContain("opencode 要到开工时才说得出有没有登录");
+    expect(q("readiness-recheck")?.getAttribute("data-variant")).toBe("primary");
+    await act(async () => vi.advanceTimersByTime(LOGIN_WATCH_INTERVAL_MS * 6));
+    await flush();
+    expect(apiMocks.recheckAgent).not.toHaveBeenCalled();
+    expect(apiMocks.agentStatus).not.toHaveBeenCalled();
+  });
+
+  it("超时后经别的途径变就绪：卡按 Agent 现在的状态收起", async () => {
+    vi.useFakeTimers();
+    apiMocks.loginAgent.mockResolvedValue({ opened: true, command: "claude auth login" });
+    apiMocks.recheckAgent.mockResolvedValue(agent("claude-code", "auth_required"));
+    await render(<ReadinessCard agent={agent("claude-code", "auth_required")} onAgentChange={() => undefined} onNavigate={() => undefined} />);
+    await act(async () => q("readiness-login")?.click());
+    await flush();
+    for (let tick = 0; tick <= LOGIN_WATCH_LIMIT_MS / LOGIN_WATCH_INTERVAL_MS; tick += 1) {
+      await act(async () => vi.advanceTimersByTime(LOGIN_WATCH_INTERVAL_MS));
+      await flush(2);
+    }
+    expect(q("readiness-card")?.textContent).toContain("等待登录完成");
+    await act(async () => root?.render(<ReadinessCard agent={agent("claude-code", "ready")} onAgentChange={() => undefined} onNavigate={() => undefined} />));
+    expect(q("readiness-card")).toBeNull();
+    // 之后又要登录：卡按新状态说，不残留「等待登录完成」。
+    await act(async () => root?.render(<ReadinessCard agent={agent("claude-code", "auth_required")} onAgentChange={() => undefined} onNavigate={() => undefined} />));
+    expect(q("readiness-card")?.textContent).not.toContain("等待登录完成");
+    expect(q("readiness-login")).not.toBeNull();
+  });
+
+  it("登录请求在途时卸载：回来后不再起定时器", async () => {
+    vi.useFakeTimers();
+    let resolveLogin: (value: { opened: boolean; command: string }) => void = () => undefined;
+    apiMocks.loginAgent.mockImplementation(() => new Promise((resolve) => (resolveLogin = resolve)));
+    apiMocks.recheckAgent.mockResolvedValue(agent("claude-code", "auth_required"));
+    await render(<ReadinessCard agent={agent("claude-code", "auth_required")} onAgentChange={() => undefined} onNavigate={() => undefined} />);
+    await act(async () => q("readiness-login")?.click());
+    await act(async () => root?.unmount());
+    root = null;
+    await act(async () => resolveLogin({ opened: true, command: "claude auth login" }));
+    await act(async () => vi.advanceTimersByTime(LOGIN_WATCH_INTERVAL_MS * 3));
+    expect(apiMocks.recheckAgent).not.toHaveBeenCalled();
+  });
+
+  it("同一张卡换了 Agent：上一家在途的登录不会给新的一家开检测，上一家的检测结果也不再回报", async () => {
+    vi.useFakeTimers();
+    let resolveLogin: (value: { opened: boolean; command: string }) => void = () => undefined;
+    apiMocks.loginAgent.mockImplementation(() => new Promise((resolve) => (resolveLogin = resolve)));
+    apiMocks.recheckAgent.mockResolvedValue(agent("claude-code", "ready"));
+    const changes: AgentDto[] = [];
+    await render(<ReadinessCard agent={agent("claude-code", "auth_required")} onAgentChange={(next) => changes.push(next)} onNavigate={() => undefined} />);
+    await act(async () => q("readiness-login")?.click());
+    await act(async () => root?.render(<ReadinessCard agent={agent("codex", "auth_required")} onAgentChange={(next) => changes.push(next)} onNavigate={() => undefined} />));
+    await act(async () => resolveLogin({ opened: true, command: "claude auth login" }));
+    await act(async () => vi.advanceTimersByTime(LOGIN_WATCH_INTERVAL_MS * 3));
+    await flush();
+    expect(apiMocks.recheckAgent).not.toHaveBeenCalled();
+    expect(changes).toEqual([]);
+    expect(q("readiness-card")?.textContent).not.toContain("正在等待登录完成");
+  });
+
+  it("「仍然开工」在开工进行中不可点", async () => {
+    await render(<ReadinessCard agent={agent("claude-code", "auth_required")} onAgentChange={() => undefined} onNavigate={() => undefined} onProceed={() => undefined} proceedDisabled />);
+    expect((q("readiness-proceed") as HTMLButtonElement | null)?.disabled).toBe(true);
   });
 
   it("离开（卸载）就不再检测", async () => {
     vi.useFakeTimers();
-    apiMocks.loginAgent.mockResolvedValue({ opened: true, command: "gemini" });
-    apiMocks.recheckAgent.mockResolvedValue(agent("gemini", "auth_required"));
-    await render(<ReadinessCard agent={agent("gemini", "auth_required")} onAgentChange={() => undefined} onNavigate={() => undefined} />);
+    apiMocks.loginAgent.mockResolvedValue({ opened: true, command: "claude auth login" });
+    apiMocks.recheckAgent.mockResolvedValue(agent("claude-code", "auth_required"));
+    await render(<ReadinessCard agent={agent("claude-code", "auth_required")} onAgentChange={() => undefined} onNavigate={() => undefined} />);
     await act(async () => q("readiness-login")?.click());
     await flush();
     await act(async () => root?.unmount());

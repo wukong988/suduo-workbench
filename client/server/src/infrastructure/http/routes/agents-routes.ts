@@ -40,6 +40,9 @@ export function registerAgentsRoutes(server: FastifyInstance, dependencies: Agen
     agents.recheck(request.params.agentId),
   );
 
+  // 一家的状态（有没过期的缓存就用缓存，没有就检测一次；A3 复核：Codex 登录成功后取一次，不强制重测）。
+  server.get<{ Params: { agentId: string } }>("/api/v1/agents/:agentId", async (request) => agents.agentStatus(request.params.agentId));
+
   // 目录信任（A3，只有 Gemini 查）：只读 Agent 自己的信任清单，不替用户信任。
   server.get<{ Params: { agentId: string }; Querystring: { path?: string } }>("/api/v1/agents/:agentId/folder-trust", async (request) =>
     agents.folderTrust(request.params.agentId, request.query.path),

@@ -2,11 +2,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { AgentRuntime, CodexAccountDto, StartThreadResult, StartTurnResult } from "@suduo/client-contracts";
+import type { AgentRuntime, CodexAccountDto, JsonValue, StartThreadResult, StartTurnResult } from "@suduo/client-contracts";
 import { AgentCatalogService, codexSource, parseClaudeAuthMethod, parseClaudeLoggedIn } from "../src/application/agents/agent-catalog-service.js";
 import type { AgentExec, AgentExecResult } from "../src/application/agents/agent-exec.js";
 import { AgentSettingsStore } from "../src/application/agents/agent-settings-store.js";
 import { geminiFolderTrust } from "../src/application/agents/folder-trust.js";
+import { ModelProviderService, type ModelProviderControlPlane } from "../src/application/model-provider-service.js";
 import { agentKeyRef, LocalSecretStore } from "../src/application/secrets/local-secret-store.js";
 import { AgentNotReadyError } from "../src/infrastructure/runtime/agent-not-ready.js";
 import { createMinimalHttpContext, postJson } from "./helpers/minimal-http-context.js";
@@ -232,5 +233,87 @@ describe("未就绪不拒绝（A3，D4 / R6 / D-T8）", () => {
       code: "AGENT_NOT_READY",
       details: { agentId: "codex", reason: "not_installed" },
     });
+  });
+});
+
+describe("A3 复核：检测缓存的作废与在途检测", () => {
+  function deferred<T>() {
+    let resolve: (value: T) => void = () => undefined;
+    const promise = new Promise<T>((done) => (resolve = done));
+    return { promise, resolve };
+  }
+
+  it("forget 之前开始的检测：结果照样回给等它的人，但不写缓存，下次重新检测（登录前开始的检测不把「需要登录」写回去）", async () => {
+    const stale = deferred<Pick<CodexAccountDto, "mode" | "requiresOpenaiAuth">>();
+    let calls = 0;
+    const catalog = codexCatalog(() => {
+      calls += 1;
+      return calls === 1 ? stale.promise : Promise.resolve({ mode: "chatgpt", requiresOpenaiAuth: true });
+    });
+    const before = catalog.agents.agentStatus("codex");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    catalog.agents.forget("codex");
+    // 作废后再取：不复用旧的在途检测，重新读一次账号（已登录）。
+    expect(await catalog.agents.agentStatus("codex")).toMatchObject({ status: "ready", effectiveSource: "subscription" });
+    // 旧检测这时才回来（登录前读的）：回给它的调用方，但不写缓存。
+    stale.resolve({ mode: "none", requiresOpenaiAuth: true });
+    expect((await before).status).toBe("auth_required");
+    expect(await catalog.agents.agentStatus("codex")).toMatchObject({ status: "ready" });
+    expect(calls).toBe(2);
+  });
+
+  it("强制重新检测不复用之前开始的检测", async () => {
+    const slow = deferred<Pick<CodexAccountDto, "mode" | "requiresOpenaiAuth">>();
+    let calls = 0;
+    const catalog = codexCatalog(() => {
+      calls += 1;
+      return calls === 1 ? slow.promise : Promise.resolve({ mode: "chatgpt", requiresOpenaiAuth: true });
+    });
+    void catalog.agents.agentStatus("codex");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(await catalog.agents.recheck("codex")).toMatchObject({ status: "ready" });
+    expect(calls).toBe(2);
+    slow.resolve({ mode: "none", requiresOpenaiAuth: true });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(await catalog.agents.agentStatus("codex")).toMatchObject({ status: "ready" });
+  });
+
+  it("没能确认登录状态（auth_check_failed）按 1 分钟缓存", async () => {
+    let now = 1_000;
+    const catalog = codexCatalog(async () => {
+      throw new Error("app-server exited");
+    }, { now: () => now });
+    expect((await catalog.agents.agentStatus("codex")).reasonCode).toBe("auth_check_failed");
+    now += 30_000;
+    await catalog.agents.agentStatus("codex");
+    expect(catalog.reads()).toBe(1);
+    now += 31_000;
+    await catalog.agents.agentStatus("codex");
+    expect(catalog.reads()).toBe(2);
+  });
+
+  it("GET /api/v1/agents/:id：一家的状态，有缓存用缓存（不强制重测）", async () => {
+    const catalog = codexCatalog(async () => ({ mode: "chatgpt", requiresOpenaiAuth: true }));
+    const context = createMinimalHttpContext(new IdleRuntime(), { agents: catalog.agents });
+    contexts.push(context);
+    const get = (url: string) => context.server.inject({ method: "GET", url, headers: { host: "127.0.0.1:8790" } });
+    expect((await get("/api/v1/agents/codex")).json()).toMatchObject({ id: "codex", status: "ready", effectiveSource: "subscription" });
+    await get("/api/v1/agents/codex");
+    expect(catalog.reads()).toBe(1);
+    expect((await get("/api/v1/agents/nope")).statusCode).toBe(404);
+  });
+
+  it("还原 0.11.0 遗留配置：真删了东西才通知（服务端据此作废 Codex 的检测缓存）", async () => {
+    const changed: string[] = [];
+    const control = (user: Record<string, JsonValue>) =>
+      ({
+        configRead: async () => ({ config: user, origins: {}, layers: [{ name: { type: "user", file: "/u/config.toml" }, version: "v1", config: user }] }),
+        configBatchWrite: async () => ({ status: "ok" as const, version: "v2", overriddenMetadata: null }),
+        modelList: async () => ({ data: [], nextCursor: null }),
+      }) as unknown as ModelProviderControlPlane;
+    await new ModelProviderService({ controlPlane: control({ model_provider: "suduo" }), onConfigChanged: () => changed.push("codex") }).restore({ removeModelKeys: false });
+    expect(changed).toEqual(["codex"]);
+    await new ModelProviderService({ controlPlane: control({ model_provider: "mine" }), onConfigChanged: () => changed.push("codex") }).restore({ removeModelKeys: false });
+    expect(changed).toEqual(["codex"]);
   });
 });

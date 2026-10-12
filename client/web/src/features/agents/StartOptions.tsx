@@ -33,6 +33,7 @@ export function StartOptions({
   onStartAnyway,
   projectPath = null,
   initialAgentId = null,
+  starting = false,
 }: {
   onChange(options: SessionStartOptions & { agentId: string } | null): void;
   /** 点「管理 Agent」、提示卡去设置离开对话框前（对话框要先关掉，不然会盖在设置页上）。 */
@@ -45,6 +46,8 @@ export function StartOptions({
   projectPath?: string | null;
   /** 一开始选哪家（开工被 Agent 自己拒绝后回到这一步时，仍停在刚才选的那家）；不给按 R10 选。 */
   initialAgentId?: string | null;
+  /** 正在开工（建会话）：提示卡的「仍然开工」不可点，免得连点建出两个。 */
+  starting?: boolean;
 }) {
   const t = useT();
   const text = t.agents.picker;
@@ -177,6 +180,7 @@ export function StartOptions({
               openSettings(target);
             }}
             projectPath={projectPath}
+            proceedDisabled={starting}
             {...(onStartAnyway === undefined || chosenOptions === null ? {} : { onProceed: () => onStartAnyway(chosenOptions) })}
           />
         )}
