@@ -2,7 +2,9 @@
 
 [中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
+## 0.11.1 — 2026-10-12
+
+A bug-fix release for 0.11.0: read-only Claude Code sessions (reviews, room discussions) use the API key or LLM gateway you set up, Gemini CLI shared into a room can read requirements, and settings and error messages no longer talk only about Codex. Only the client changed.
 
 ### Fixed
 
@@ -20,6 +22,17 @@
 - Execution and safety, network proxy, About, and other text no longer talk only about Codex: the permission table says it shows Codex and explains how other agents differ; the MCP and Skills pages note that they apply only to Codex for now.
 - Settings search finds AI agents and the desktop app.
 - SuDuo identifies itself as SuDuo when it runs Claude Code (the Claude Agent SDK client identifier).
+
+### Upgrading
+
+- No server upgrade needed: this release changes only the client (the server's version number moves to 0.11.1, but its code is the same as 0.11.0).
+- Desktop app: 0.11.0 tells you about this version. On Windows, install it in the app. On macOS, download it from the Releases page, quit SuDuo from the menu bar, then replace SuDuo in Applications. Your data is kept.
+- Client run from source: `git fetch --tags && git checkout v0.11.1`, `pnpm install`, then `pnpm start`. There are no new database migrations.
+
+### Known limitations
+
+- Kimi Code shared into a room may still be refused when it reads requirements: how it reports tools hasn't been tested.
+- The other known limitations of 0.11.0 still apply (the desktop app is an unsigned trial; agents over ACP can't switch models yet; Codex can't post comments with files yet; the server has no admin or invite system).
 
 ## 0.11.0 — 2026-10-09
 
