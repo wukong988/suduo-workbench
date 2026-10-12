@@ -204,10 +204,12 @@ function integerValue(value: JsonValue | undefined): number | null {
 }
 
 /**
- * 看起来像凭据的键（令牌、密钥、密码、请求头、签名，以及 `key`、`api-key` 这类，含 `query_params` 里的）：值不回给界面。
- * `env_key` 是环境变量名，不算。
+ * 看起来像凭据的键（令牌、密钥、密码、凭据、请求头、签名，`key`、`api-key`、`accessKey`、`private_key`、`access_key_id` 这类，
+ * 含 `query_params` 里的）：值不回给界面。`env_key` 是环境变量名，不算；`auth` 是表时逐项看，是字符串时整个遮住。
  */
-const SECRET_KEY = /token|secret|passw|authorization|header|cookie|signature|(^|[_-])(api[_-]?)?key$/i;
+const SECRET_KEY = /token|secret|passw|credential|authorization|header|cookie|signature|api[_-]?key|access[_-]?key|private[_-]?key|(^|[_-])key$/i;
+/** 地址查询参数里另外算凭据的短名（签名、授权码）。 */
+const SECRET_QUERY = /^(sig|code)$/i;
 
 /** 表里像凭据的值换成「••••」（含嵌套的表，如 `auth`、`http_headers`、`query_params`）；地址里的账号密码与可疑查询参数也遮住。 */
 function redactSecrets(value: JsonValue): JsonValue {
@@ -215,7 +217,10 @@ function redactSecrets(value: JsonValue): JsonValue {
   if (typeof value === "string") return redactUrl(value);
   if (value === null || typeof value !== "object") return value;
   return Object.fromEntries(
-    Object.entries(value).map(([key, item]) => [key, key !== "env_key" && SECRET_KEY.test(key) ? "••••" : redactSecrets(item)]),
+    Object.entries(value).map(([key, item]) => [
+      key,
+      (key !== "env_key" && SECRET_KEY.test(key)) || (/^auth$/i.test(key) && typeof item === "string") ? "••••" : redactSecrets(item),
+    ]),
   );
 }
 
@@ -235,10 +240,21 @@ function redactUrl(value: string): string {
     changed = true;
   }
   for (const name of [...url.searchParams.keys()]) {
-    if (SECRET_KEY.test(name)) {
+    if (SECRET_KEY.test(name) || SECRET_QUERY.test(name)) {
       url.searchParams.set(name, "••••");
       changed = true;
     }
   }
-  return changed ? decodeURI(url.toString()) : value;
+  // 片段里的令牌（`#access_token=…` 这类）整段遮住。
+  if (url.hash !== "" && (SECRET_KEY.test(url.hash) || /[#&](sig|code)=/i.test(url.hash))) {
+    url.hash = "••••";
+    changed = true;
+  }
+  if (!changed) return value;
+  // 原样里有不合规的百分号转义（如 %ZZ）时 decodeURI 会抛错：退回编码后的写法，不让整个读接口失败。
+  try {
+    return decodeURI(url.toString());
+  } catch {
+    return url.toString();
+  }
 }

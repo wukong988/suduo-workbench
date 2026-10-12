@@ -170,7 +170,9 @@ export type RuntimeNoticeCode =
   | "connection-rebuilt"
   | "room-run-events-truncated"
   /** Agent 自己的会话记录找不到了（被清理或项目目录变了），只能新开；params.agent 为 Agent 名。 */
-  | "agent-history-missing";
+  | "agent-history-missing"
+  /** 接入（A2）改了，但还有这家 Agent 的回合在跑，这一回合仍用之前的接入；都结束后下一条消息起用新的。params.agent 为 Agent 名。 */
+  | "access-change-pending";
 
 /**
  * 带 code 的会话提示 payload：`message` 是英文兜底，给认不出 code 的旧客户端看。

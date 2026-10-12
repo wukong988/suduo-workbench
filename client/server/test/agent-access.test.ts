@@ -481,7 +481,7 @@ describe("Codex 线程参数", () => {
     expect(lines.join("\n")).not.toContain(KEY);
   });
 
-  it("接入改了、没有回合在跑：下一次开回合在同一个调用里换 app-server，这个线程带新令牌续接再开；订阅接着读新连接，不发错误", async () => {
+  it("接入改了、没有回合在跑：发消息时换 app-server，这个线程带新令牌续接再开（没经监督器时开回合自己续接）；订阅接着读新连接，不发错误", async () => {
     let access: CodexThreadAccess | null = { modelProvider: "suduo_key", config: { "model_providers.suduo_key": { experimental_bearer_token: "old-key-0001" } } };
     const { connections, runtime, events, abort } = swapCodex(() => access);
     try {
@@ -490,6 +490,7 @@ describe("Codex 线程参数", () => {
       connections[0]!.push(turnCompleted(threadRef.threadId, first.turnRef.turnId));
       await vi.waitFor(() => expect(events.some((event) => event.type === "turn.completed")).toBe(true));
       access = { modelProvider: "suduo_key", config: { "model_providers.suduo_key": { experimental_bearer_token: "new-key-1234" } } };
+      await runtime.prepareTurn();
       await runtime.startTurn(codexTurn(threadRef));
       expect(connections).toHaveLength(2);
       expect(connections[0]!.closed).toBe(true);
@@ -509,6 +510,7 @@ describe("Codex 线程参数", () => {
       // 切回 Codex 自己的：再换一次，续接显式传配置里的服务商（没写为 openai），不带旧令牌。
       second.push(turnCompleted(threadRef.threadId, "conn-2-turn-1"));
       access = null;
+      await runtime.prepareTurn();
       await runtime.startTurn(codexTurn(threadRef));
       expect(connections).toHaveLength(3);
       const resume = connections[2]!.of("thread/resume")[0]!.params;
@@ -542,9 +544,9 @@ describe("Codex 线程参数", () => {
     }
   });
 
-  it("接入改了、有回合在跑：新回合排队等它结束再换 app-server（不拒绝），读配置之类的调用不等、照用当前连接", async () => {
+  it("接入改了、有回合在跑：不等、不换，新回合照旧在旧连接上开（不挂起，委派给 Codex 不会互等）；都结束后下一次发消息时再换", async () => {
     let access: CodexThreadAccess | null = null;
-    const { connections, runtime, abort } = swapCodex(() => access);
+    const { connections, runtime, events, abort } = swapCodex(() => access);
     try {
       const start = async () =>
         (await runtime.startThread({ mode: "create", sessionId: "s-1", projectRoot: "/repo", workspaceRoots: ["/repo"], approvalMode: "ask" })).primaryThread.threadRef;
@@ -552,20 +554,49 @@ describe("Codex 线程参数", () => {
       const other = await start();
       const running = await runtime.startTurn(codexTurn(busy));
       access = { modelProvider: "suduo_key", config: { "model_providers.suduo_key": { experimental_bearer_token: "new-key-1234" } } };
-      let started = false;
-      const queued = runtime.startTurn(codexTurn(other)).then((result) => {
-        started = true;
-        return result;
-      });
-      await runtime.modelList({ limit: 1 });
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(started).toBe(false);
+      await runtime.prepareTurn();
+      const second = await runtime.startTurn(codexTurn(other));
       expect(connections).toHaveLength(1);
+      expect(connections[0]!.of("turn/start")).toHaveLength(2);
+      // 并入进行中回合：回包给的 id 不会再出现，不能让线程永远算「忙」。
+      await runtime.startTurn(codexTurn(busy));
       connections[0]!.push(turnCompleted(busy.threadId, running.turnRef.turnId));
-      await queued;
+      await vi.waitFor(() => expect(events.filter((event) => event.type === "turn.completed")).toHaveLength(1));
+      // 用旧接入开的回合在会话里说一声（ADR-0004 告知），每个回合一条。
+      const pending = events.filter((event) => event.type === "runtime.warning" && JSON.stringify(event.payload).includes("access-change-pending"));
+      expect(pending).toHaveLength(2);
+      await runtime.prepareTurn();
+      expect(connections).toHaveLength(1);
+      // 另一个线程没有结束通知、只有「不在运行」的状态通知，也算空闲。
+      connections[0]!.push({ kind: "notification", method: "thread/status/changed", params: { threadId: other.threadId, status: { type: "idle" } } });
+      await vi.waitFor(() => expect(events.some((event) => event.type === "thread.status-changed")).toBe(true));
+      void second;
+      await runtime.prepareTurn();
       expect(connections).toHaveLength(2);
-      expect(connections[1]!.of("thread/resume")[0]!.params).toMatchObject({ threadId: other.threadId, modelProvider: "suduo_key" });
-      expect(connections[1]!.of("turn/start")).toHaveLength(1);
+      expect(runtime.isThreadLoaded(busy)).toBe(false);
+      expect(runtime.isThreadLoaded(other)).toBe(false);
+    } finally {
+      abort.abort();
+    }
+  });
+
+  it("忙时按新接入建了线程、接入又改回原样：空闲后照样换一次（那个线程带着中间那份接入）", async () => {
+    const original: CodexThreadAccess | null = null;
+    let access: CodexThreadAccess | null = original;
+    const { connections, runtime, events, abort } = swapCodex(() => access);
+    try {
+      const busy = (await runtime.startThread({ mode: "create", sessionId: "s-1", projectRoot: "/repo", workspaceRoots: ["/repo"], approvalMode: "ask" })).primaryThread.threadRef;
+      const running = await runtime.startTurn(codexTurn(busy));
+      access = { modelProvider: "suduo_key", config: { "model_providers.suduo_key": { experimental_bearer_token: "mid-key-5678" } } };
+      const created = (await runtime.startThread({ mode: "create", sessionId: "s-2", projectRoot: "/repo", workspaceRoots: ["/repo"], approvalMode: "ask" })).primaryThread.threadRef;
+      expect(connections).toHaveLength(1);
+      expect(connections[0]!.of("thread/start")[1]!.params).toMatchObject({ modelProvider: "suduo_key" });
+      access = original;
+      connections[0]!.push(turnCompleted(busy.threadId, running.turnRef.turnId));
+      await vi.waitFor(() => expect(events.filter((event) => event.type === "turn.completed")).toHaveLength(1));
+      await runtime.prepareTurn();
+      expect(connections).toHaveLength(2);
+      expect(runtime.isThreadLoaded(created)).toBe(false);
     } finally {
       abort.abort();
     }

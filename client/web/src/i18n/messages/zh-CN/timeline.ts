@@ -87,6 +87,9 @@ export const timeline = {
     /** Agent 自己的会话记录找不到了，只能新开（code agent-history-missing）。 */
     historyMissing: (agent: string) =>
       `${agent} 找不到这个会话之前的记录（可能被清理了，或项目目录变了），这一轮从头开始，之前的上下文它看不到。`,
+    /** 接入改了但还有回合在跑，这一回合仍用之前的接入（code access-change-pending）。 */
+    accessChangePending: (agent: string) =>
+      `${agent} 的接入改动还没生效：还有 ${agent} 的回合在跑，这一回合仍用之前的接入；它们都结束后，再发的消息才用新的接入。`,
     skillsBudget:
       "可用 skill 较多，描述已按 Codex 的上下文预算自动缩短——每个 skill 仍可正常选用；在设置里停用不常用的 skill 可让描述更完整。",
     unknownModel:

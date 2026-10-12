@@ -100,6 +100,27 @@ describe("0.11.0 遗留检测", () => {
     expect(JSON.stringify(dto)).not.toContain("sk-");
   });
 
+  it("遮挡补全：凭据类键名、字符串形式的 auth、签名与授权码查询参数、片段里的令牌；畸形百分号转义不让读接口失败", async () => {
+    const control = new FakeControlPlane({
+      model_provider: "suduo",
+      model_providers: {
+        suduo: {
+          base_url: "https://u:p@relay.example.com/x?a=%ZZ&sig=sk-sig#access_token=sk-frag",
+          auth: "sk-auth-string",
+          credentials: { user: "sk-cred" },
+          accessKey: "sk-ak",
+          privateKey: "sk-pk",
+          access_key_id: "sk-akid",
+          openaiApiKey: "sk-oak",
+          extra: "https://relay.example.com/cb?code=sk-code",
+        },
+      },
+    });
+    const dto = await new ModelProviderService({ controlPlane: control }).get();
+    expect(JSON.stringify(dto)).not.toContain("sk-");
+    expect(dto.legacyProviderTable).toMatchObject({ auth: "••••", credentials: "••••", accessKey: "••••", privateKey: "••••", access_key_id: "••••", openaiApiKey: "••••" });
+  });
+
   it("用户自己的服务商（不是 suduo）不算遗留；只剩 [model_providers.suduo] 表也算", async () => {
     const own = new ModelProviderService({
       controlPlane: new FakeControlPlane({ model_provider: "mine", model_providers: { mine: { base_url: "https://mine.example.com/v1" } } }),

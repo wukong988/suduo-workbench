@@ -57,6 +57,8 @@ const RUNTIME_NOTICE_TEXT: {
     typeof omitted === "number" ? notice.runEventsTruncated(omitted) : null,
   "agent-history-missing": (notice, { agent }) =>
     typeof agent === "string" ? notice.historyMissing(agent) : null,
+  "access-change-pending": (notice, { agent }) =>
+    typeof agent === "string" ? notice.accessChangePending(agent) : null,
 };
 
 /**

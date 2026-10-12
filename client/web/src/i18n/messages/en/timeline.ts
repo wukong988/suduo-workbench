@@ -80,6 +80,8 @@ export const timeline = {
       })} left out (the beginning and end are kept). The full details are in the room task session on the owner's computer.`,
     historyMissing: (agent: string) =>
       `${agent} couldn't find its earlier record of this session (it may have been cleaned up, or the project folder moved). This turn starts fresh, so the agent can't see the earlier context.`,
+    accessChangePending: (agent: string) =>
+      `${agent}'s access change hasn't taken effect yet: other ${agent} turns are still running, so this turn uses the previous access. Messages sent after they finish use the new access.`,
     skillsBudget:
       "Many skills are available, so their descriptions were shortened to fit Codex's context budget. Every skill can still be used. Turn off skills you rarely use in Settings to keep descriptions complete.",
     unknownModel:
