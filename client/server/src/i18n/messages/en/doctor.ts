@@ -22,6 +22,7 @@ export const doctor = {
   codex: {
     invalidJson: (detail: string) => `codex doctor --json returned invalid JSON: ${detail}`,
     runFailed: (status: string, stderr: string) => `codex doctor --json failed with status=${status}; stderr: ${stderr}`,
+    timedOut: (seconds: number) => `codex doctor --json didn't finish within ${String(seconds)} seconds and was stopped`,
     mustBeObject: (label: string) => `${label} must be an object`,
     missingField: (field: string) => `codex doctor --json is missing ${field}`,
     noSummary: "No summary provided",

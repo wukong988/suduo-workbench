@@ -105,7 +105,7 @@ describe("诊断里的各家 Agent", () => {
         port: 1,
         codexHome: "/tmp/none",
         codexBin: "/bin/false",
-        codexDoctorRunner: () => ({ status: 1, stdout: null, stderr: Buffer.from("x") }),
+        codexDoctorRunner: async () => ({ status: 1, stdout: null, stderr: Buffer.from("x") }),
         linuxSandbox: { platform: "darwin" },
         agents: () => new Promise(() => undefined),
         agentsNow: () => ({ defaultAgentId: "codex", agents: [agent({ status: "checking", version: null })] }),

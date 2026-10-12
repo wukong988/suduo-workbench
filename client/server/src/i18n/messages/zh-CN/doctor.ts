@@ -25,6 +25,7 @@ export const doctor = {
   codex: {
     invalidJson: (detail: string) => `codex doctor --json 返回无效 JSON：${detail}`,
     runFailed: (status: string, stderr: string) => `codex doctor --json 执行失败 status=${status}；stderr：${stderr}`,
+    timedOut: (seconds: number) => `codex doctor --json ${String(seconds)} 秒内没有结束，已停止`,
     /** 解析官方 JSON 时的问题（拼在 invalidJson 里）；label、field 是协议里的名字。 */
     mustBeObject: (label: string) => `${label} 必须是 object`,
     missingField: (field: string) => `codex doctor --json 缺少 ${field}`,
