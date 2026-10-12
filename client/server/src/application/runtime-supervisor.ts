@@ -7,6 +7,7 @@ import {
   type RuntimeToolServer,
   type RuntimeToolSpec,
   type StartThreadResult,
+  type ThreadRef,
 } from "@suduo/client-contracts";
 import type { ToolTokenRegistry } from "../infrastructure/mcp/tool-tokens.js";
 import { AgentNotReadyError } from "../infrastructure/runtime/agent-not-ready.js";
@@ -118,7 +119,11 @@ export class RuntimeSupervisor {
   }): Promise<void> {
     const key = threadKey(input.binding.threadRef.runtimeId, input.binding.threadRef.threadId);
     if (this.readyThreads.has(key)) {
-      return;
+      if (!this.unloadedInRuntime(input.binding.threadRef)) {
+        return;
+      }
+      // 运行时自己换了连接（Codex 接入变了换 app-server）：这个线程不在新连接上，重新续接。
+      this.readyThreads.delete(key);
     }
     const existing = this.readiness.get(key);
     if (existing) {
@@ -149,6 +154,9 @@ export class RuntimeSupervisor {
      */
     rebuildSetup?: () => Promise<{ developerInstructions?: string; dynamicTools?: RuntimeToolSpec[] } | null>;
   }): Promise<StartThreadResult | null> {
+    // 先让运行时换掉过期的连接，再做就绪检查：换下来的线程在这里续接，续接失败（如从没跑过回合、Codex 没有会话记录）
+    // 就走下面的重建，而不是到开回合时才失败。换连接出错不在这里报，留给续接与开回合。
+    await this.prepareTurn(input.binding.threadRef);
     try {
       await this.ensureReady(input);
       return null;
@@ -193,6 +201,24 @@ export class RuntimeSupervisor {
       if (key.startsWith(runtimeId + ":")) {
         this.readyThreads.delete(key);
       }
+    }
+  }
+
+  private async prepareTurn(threadRef: ThreadRef): Promise<void> {
+    let runtime: AgentRuntime;
+    try {
+      runtime = this.runtimes.get(threadRef.runtimeId);
+    } catch {
+      return;
+    }
+    await runtime.prepareTurn?.(threadRef).catch(() => undefined);
+  }
+
+  private unloadedInRuntime(threadRef: ThreadRef): boolean {
+    try {
+      return this.runtimes.get(threadRef.runtimeId).isThreadLoaded?.(threadRef) === false;
+    } catch {
+      return false;
     }
   }
 

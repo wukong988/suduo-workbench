@@ -268,6 +268,19 @@ export class CodexRuntime implements AgentRuntime {
     }
   }
 
+  /**
+   * 发消息时监督器先调这里：接入变了就在这时换 app-server（有回合在跑先排队等），换下来的线程由 isThreadLoaded 报给监督器，
+   * 由监督器续接——续接失败（从没跑过回合的线程 Codex 不写会话记录，换 app-server 后报 no rollout found，2026-10-12 实测）
+   * 就按既有规则重建线程，而不是到开回合时才失败。
+   */
+  async prepareTurn(): Promise<void> {
+    await this.ensureConnection({ waitForIdle: true });
+  }
+
+  isThreadLoaded(threadRef: ThreadRef): boolean {
+    return !this.resumeOnUse.has(threadRef.threadId);
+  }
+
   async startTurn(input: StartTurnInput): Promise<StartTurnResult> {
     const security = RUNTIME_APPROVAL_MODE_POLICIES[input.approvalMode];
     assertM1SecurityPolicy(security);
@@ -285,7 +298,8 @@ export class CodexRuntime implements AgentRuntime {
       // 跨了只读：所有者的 MCP 与连接器在只读时要关、回来要开，这是线程级配置，只能卸载后重新续接才生效。
       // 上次卸载后续接失败的线程也在这里续上。
       // 接入（A2）改了：同一个 app-server 里线程还在内存中，卸载再续接换不掉服务商与令牌（2026-10-12 实测），
-      // 所以上面 ensureConnection 换了一个 app-server，原来加载着的线程记在 resumeOnUse 里，用到时在这里续接。
+      // 所以 ensureConnection 换了一个 app-server，原来加载着的线程记在 resumeOnUse 里。发消息时监督器在 prepareTurn 之后
+      // 已经续接过；这里兜的是监督器检查之后、开回合之前接入又变了（或排队等过）的情况。
       await this.startThread({ ...reload, mode: "resume", threadRef: input.threadRef, approvalMode: input.approvalMode });
       connection = await this.ensureConnection();
     }

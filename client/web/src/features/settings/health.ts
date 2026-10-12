@@ -136,9 +136,12 @@ export function codexSetting(settings: AgentSettingsDto | undefined): AgentSetti
   return settings?.agents.find((agent) => agent.id === "codex");
 }
 
-/** Codex 自己已登录（ChatGPT、API Key 或其他方式，包括 0.11.0 用 API Key 登录留下的）。读不到时按没登录算。 */
+/**
+ * Codex 自己能用：已登录（ChatGPT、API Key 或其他方式，包括 0.11.0 用 API Key 登录留下的），
+ * 或用的是不要 OpenAI 登录的自定义服务商（requiresOpenaiAuth = false，与服务端就绪判断一致）。读不到时按没登录算。
+ */
 export function codexSignedIn(account: CodexAccountDto | undefined): boolean {
-  return account !== undefined && account.mode !== "none";
+  return account !== undefined && (account.mode !== "none" || !account.requiresOpenaiAuth);
 }
 
 /**

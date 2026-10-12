@@ -506,6 +506,13 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 - ADR-0004：无新增拒绝式守卫（换 app-server 时新回合排队，不拒绝）。
 - 质量门（主仓库 `client/`）：typecheck、lint 通过；test 通过（contracts 12、desktop 47、server 916、web 993）；testid 无变化。
 
+**主线程实测与第三处修正**（2026-10-12，审 `8f5e415`；同分支再追加一个提交）
+- 分支栈（18788 + 19091，假服务 18871 / 18872，假 Key）重跑 `e2e-access.mjs`：Codex 存 Key 后第一条消息不再 409，回合打到假服务、Bearer 是新 Key；Claude 网关两路、只读评审、切回自己的登录（下一回合 0 次打到假服务）都通过；`CODEX_HOME` 的 config.toml / auth.json 哈希不变；SuDuo 的数据目录、CODEX_HOME 与本机服务日志里（`secrets/` 除外）搜不到两个 Key。
+- `e2e-switchback.mjs` 仍 409：**新建会话、还没跑过回合就换了接入**，第一条消息在 `startTurn` 里换 app-server 后续接失败。真实 codex 0.159.2 实测：从没跑过回合的线程不写会话记录，在另一个 app-server 上 `thread/resume` 报「no rollout found for thread id …」（`scratchpad/a2fix3/resume-probe.mjs`）。监督器本来有「续接失败就重建线程并改绑」（`ensureReadyOrRebuild`），但线程已记为就绪时直接跳过，换连接又发生在它之后的 `startTurn` 里。
+- 修法：契约 `AgentRuntime` 加两个可选方法——`prepareTurn(threadRef)`（发消息时、就绪检查之前调用；Codex 在这里按需换 app-server，有回合在跑先排队）与 `isThreadLoaded(threadRef)`（Codex：不在 `resumeOnUse` 里）；监督器 `ensureReadyOrRebuild` 先 `prepareTurn`，`ensureReady` 遇到「记为就绪但运行时说没加载」就丢掉记号重新续接，续接失败按既有规则重建（这种线程没有历史可丢）。`startTurn` 里的 `resumeOnUse` 续接保留为兜底（监督器检查之后、开回合之前接入又变了，或在本机队列里等过）。复测：新会话换接入后第一条消息 resume 失败 → create → 回合打到假服务；切回后第二回合正常完成；全程无 409。
+- 网页端 `codexSignedIn` 补「不要 OpenAI 登录的自定义服务商（`requiresOpenaiAuth = false`）也算能用」，与服务端就绪判断一致（之前这类用户会被标成「没接入」）。gate-c `settings-codex` 的「AI Agent」提示点改为等它亮（最多 30 秒）：提示点要等 Codex 的登录状态读回来（每次起一个临时 app-server），横幅可能先到，中文全量一轮因此失败。
+- 已知限制：在本机队列里排队期间接入变了、且这个会话从没跑过回合时，开回合里的兜底续接仍会失败（报「启动 turn 的结果不确定」，再发一次即走重建）。
+
 ---
 
 ## 变更记录

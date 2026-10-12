@@ -62,6 +62,8 @@ describe("「Codex 接入」几处共用的判定（A2 起：SuDuo 保管的 Key
     // 读不到登录状态（如没装 Codex）按没登录算
     expect(codexAccessState(own, { pending: false, error: new Error("x") }, false)).toBe("notNeeded");
     expect(codexAccessState(undefined, { pending: true }, true)).toBe("checking");
+    // 自定义服务商（不要 OpenAI 登录，如 0.11.0 写的或用户自己的）：没登录也算能用，与服务端就绪判断一致
+    expect(codexAccessState(own, { pending: false, data: { ...none, requiresOpenaiAuth: false } }, true)).toBe("ready");
   });
 
   it("选了 SuDuo 保管的 Key 却没填 Key：不算接入（会话用 Codex 自己的登录），也不算填了服务地址", () => {

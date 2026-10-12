@@ -40,9 +40,13 @@ export const settingsCodexStep: GateCStep = {
       throw new Error(`Codex 详情页的「接入」应显示 Codex 的配置提醒，实际：${warningText}`);
     }
     const agentsLink = nav.getByRole("link", { name: /^AI Agent/ });
-    const agentsLinkText = (await agentsLink.textContent()) ?? "";
-    if (!/需要留意|有问题/.test(agentsLinkText)) {
-      throw new Error(`有配置提醒时「AI Agent」分组应有提示点，实际：${agentsLinkText}`);
+    // 提示点要等 Codex 的登录状态读回来（每次读起一个临时 app-server，虚拟机里要几秒），横幅可能先到：等它亮，不只读一次。
+    const lit = await agentsLink
+      .filter({ hasText: /需要留意|有问题/ })
+      .waitFor({ timeout: 30_000 })
+      .then(() => true, () => false);
+    if (!lit) {
+      throw new Error(`有配置提醒时「AI Agent」分组应有提示点，实际：${(await agentsLink.textContent()) ?? ""}`);
     }
 
     // 2. 接入两种方式二选一（A2，需求 4.4）：只看、不切换（切换会改这台机器的接入设置）。
