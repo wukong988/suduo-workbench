@@ -16,8 +16,8 @@ export interface DoctorSummaryItem {
   title: string;
   status: SummaryStatus;
   detail: string;
-  /** 需要用户去设置里处理时给出的分组锚点。 */
-  settingsSection?: string;
+  /** 需要用户去设置里处理时给出的设置页地址（模型服务在 AI Agent › Codex 里，A1）。 */
+  settingsPath?: string;
 }
 
 const find = (checks: readonly DoctorCheck[], id: string) => checks.find((check) => check.id === id);
@@ -61,7 +61,7 @@ export function summarizeDoctor(checks: readonly DoctorCheck[], t: Messages = me
           title: titles.model,
           status: "warn",
           detail: text.modelMissing,
-          settingsSection: "model",
+          settingsPath: "/settings/agents/codex",
         },
   );
 
@@ -74,7 +74,7 @@ export function summarizeDoctor(checks: readonly DoctorCheck[], t: Messages = me
       title: titles.network,
       status: "fail",
       detail: text.networkUnreachable,
-      settingsSection: "proxy",
+      settingsPath: "/settings/proxy",
     });
   } else if (socket !== undefined && socket.status !== "pass") {
     items.push({ key: "network", title: titles.network, status: "ok", detail: text.networkViaHttps });

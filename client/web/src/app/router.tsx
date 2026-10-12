@@ -26,8 +26,10 @@ import { SettingsPage } from "../features/settings/SettingsPage.js";
 import {
   DEFAULT_SETTINGS_SECTION,
   isSettingsSection,
+  MODEL_SERVICE_TARGET,
   readLastSection,
-  sectionFromLegacyHash,
+  targetFromLegacyHash,
+  type SettingsTarget,
 } from "../features/settings/sections.js";
 import { BootFailure, BootSplash, RouteLoading } from "./pages/BootScreens.js";
 import { LoginPage } from "./pages/LoginPage.js";
@@ -392,19 +394,33 @@ const trialRoute = createRoute({ getParentRoute: () => shellRoute, path: "/trial
 
 // ---------- 设置 ----------
 
-/** `/settings` 与旧版 `/settings#组`：落到对应分组（没有锚点时回到上次看的分组）。 */
+/** 跳到设置里的一个位置（分组，或 AI Agent 下某家的详情页），可带行锚点。 */
+function SettingsTargetRedirect({ target, hash }: { target: SettingsTarget; hash?: string }) {
+  const anchor = hash === undefined || hash === "" ? {} : { hash };
+  if (target.agentId !== undefined) {
+    return <Navigate to="/settings/agents/$agentId" params={{ agentId: target.agentId }} {...anchor} replace />;
+  }
+  return <Navigate to="/settings/$section" params={{ section: target.section }} {...anchor} replace />;
+}
+
+/** `/settings` 与旧版 `/settings#组`：落到对应位置（没有锚点时回到上次看的分组）。 */
 function SettingsIndexRedirect() {
   // 取正在进入的地址（state.location）的锚点，只算一次：本组件首次渲染时 resolvedLocation 还是上一页，
   // 用它会在应用内跳转（从 /my 到 /settings#mcp）时丢掉锚点；下面的跳转发出后地址会变，所以只读首次。
   const hash = useRouterState({ select: (state) => state.location.hash });
-  const [section] = useState(() => sectionFromLegacyHash(hash) ?? readLastSection() ?? DEFAULT_SETTINGS_SECTION);
-  return <Navigate to="/settings/$section" params={{ section }} replace />;
+  const [target] = useState<SettingsTarget>(
+    () => targetFromLegacyHash(hash) ?? { section: readLastSection() ?? DEFAULT_SETTINGS_SECTION },
+  );
+  return <SettingsTargetRedirect target={target} />;
 }
 
 const settingsRoute = createRoute({ getParentRoute: () => shellRoute, path: "/settings", component: SettingsIndexRedirect });
 
 function SettingsSectionRoute() {
   const { section } = useParams({ strict: false }) as { section: string };
+  const hash = useRouterState({ select: (state) => state.location.hash });
+  // 原「模型服务」分组（0.11 及以前的链接、书签）：现在在 AI Agent › Codex 里，行锚点照带（A1，需求 4.11）。
+  if (section === "model") return <SettingsTargetRedirect target={MODEL_SERVICE_TARGET} hash={hash} />;
   if (!isSettingsSection(section)) {
     return <Navigate to="/settings/$section" params={{ section: DEFAULT_SETTINGS_SECTION }} replace />;
   }
@@ -415,6 +431,18 @@ const settingsSectionRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/settings/$section",
   component: SettingsSectionRoute,
+});
+
+/** AI Agent 下某家的详情页（A1）；不认识的 Agent 由详情页自己带回总览。 */
+function SettingsAgentRoute() {
+  const { agentId } = useParams({ strict: false }) as { agentId: string };
+  return <SettingsPage section="agents" agentId={agentId} />;
+}
+
+const settingsAgentRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/settings/agents/$agentId",
+  component: SettingsAgentRoute,
 });
 
 // ---------- 组装 ----------
@@ -434,6 +462,7 @@ const routeTree = rootRoute.addChildren([
     trialRoute,
     settingsRoute,
     settingsSectionRoute,
+    settingsAgentRoute,
   ]),
 ]);
 

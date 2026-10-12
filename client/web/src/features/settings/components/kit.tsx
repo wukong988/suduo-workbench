@@ -13,25 +13,74 @@ import { settingAnchorId, type SettingsSectionId } from "../sections.js";
 
 export function SettingsSection({
   id,
+  title,
+  breadcrumb,
   description,
   badge,
   actions,
   children,
 }: {
   id: SettingsSectionId;
+  /** 不用分组名做标题时（AI Agent 下某家的详情页用 Agent 的名字）。 */
+  title?: ReactNode;
+  /** 标题上方的返回路径（详情页回到分组）。 */
+  breadcrumb?: ReactNode;
   description?: ReactNode;
   badge?: ReactNode;
   actions?: ReactNode;
   children: ReactNode;
 }) {
-  const title = useT().settings.sections[id];
+  const sectionTitle = useT().settings.sections[id];
   return (
     <section aria-labelledby={`settings-${id}-title`} className="flex flex-col" data-testid={`settings-group-${id}`}>
       <header className="mb-2 flex flex-col gap-1">
+        {breadcrumb}
         <div className="flex min-h-8 flex-wrap items-center gap-2.5">
           <h2 id={`settings-${id}-title`} className="m-0 text-page font-semibold text-foreground">
-            {title}
+            {title ?? sectionTitle}
           </h2>
+          {badge}
+          {actions === undefined ? null : <div className="ml-auto flex items-center gap-2">{actions}</div>}
+        </div>
+        {description === undefined ? null : <p className="m-0 text-small text-muted-foreground">{description}</p>}
+      </header>
+      {children}
+    </section>
+  );
+}
+
+/**
+ * 分组里的一块（详情页的「状态与安装」「接入」「权限」等）：小标题 + 说明，下面照常是一行一项。
+ * `id` 同时是块的锚点（`#codex-access` 这类地址能直接落到块上）。
+ */
+export function SettingsBlock({
+  id,
+  title,
+  description,
+  badge,
+  actions,
+  children,
+  ...rest
+}: {
+  id: string;
+  title: ReactNode;
+  description?: ReactNode;
+  badge?: ReactNode;
+  actions?: ReactNode;
+  children: ReactNode;
+} & Omit<ComponentProps<"section">, "id" | "title" | "children">) {
+  return (
+    <section
+      id={settingAnchorId(id)}
+      aria-labelledby={`${settingAnchorId(id)}-title`}
+      className="mt-6 flex scroll-mt-6 flex-col"
+      {...rest}
+    >
+      <header className="flex flex-col gap-1 border-b border-border pb-2">
+        <div className="flex min-h-7 flex-wrap items-center gap-2.5">
+          <h3 id={`${settingAnchorId(id)}-title`} className="m-0 text-section font-semibold text-foreground">
+            {title}
+          </h3>
           {badge}
           {actions === undefined ? null : <div className="ml-auto flex items-center gap-2">{actions}</div>}
         </div>

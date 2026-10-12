@@ -20,7 +20,11 @@ import type { SettingsSectionId } from "./sections.js";
  */
 export type HealthStatus = "ok" | "warn" | "fail" | "checking" | "unknown";
 
-export type HealthFix = { label: string; section: SettingsSectionId } | { label: string; login: true };
+/** 修复入口：去某个分组、去某家 Agent 的详情页（模型服务在 Codex 的详情页里，A1），或去登录。 */
+export type HealthFix = { label: string; section: SettingsSectionId } | { label: string; agentId: string } | { label: string; login: true };
+
+/** 「模型服务」的修复入口：Codex 的详情页。 */
+const CODEX_FIX = "codex";
 
 export interface HealthItem {
   /** 各家 Agent 一项（多 Agent S12）：`agent:<id>`。 */
@@ -101,10 +105,9 @@ export function doctorHealth(
 
 /**
  * 各家 Agent（多 Agent S12）：自检里 Codex 以外的每家一项（启用了、装了的，没装的只在它是默认 Agent 时出现），
- * 结论与说明都来自服务端（命令行 doctor 同一份）。没通过的给「AI Agent」设置入口；自检还没出来时不占位。
+ * 结论与说明都来自服务端（命令行 doctor 同一份）。没通过的给这家 Agent 详情页的入口（A1）；自检还没出来时不占位。
  */
 export function agentHealthItems(probe: Probe<{ checks: DoctorCheck[] }>, t: Messages = messagesFor(currentLocale())): HealthItem[] {
-  const fix = { label: t.settings.health.fix.view, section: "agents" as const };
   return (probe.data?.checks ?? [])
     .filter((check) => check.id === SUDUO_DOCTOR_CHECK_IDS.agent && check.agentId !== undefined)
     .map((check) => ({
@@ -112,7 +115,7 @@ export function agentHealthItems(probe: Probe<{ checks: DoctorCheck[] }>, t: Mes
       title: check.name,
       status: check.status === "pass" ? "ok" : check.status,
       detail: check.message,
-      ...(check.status === "pass" ? {} : { fix }),
+      ...(check.status === "pass" ? {} : { fix: { label: t.settings.health.fix.view, agentId: check.agentId ?? "" } }),
     }));
 }
 
@@ -162,13 +165,13 @@ export function modelHealth(
   const title = text.titles.model;
   if (provider.pending) return { key: "model", title, status: "checking", detail: text.checking };
   if (provider.data === undefined) {
-    return { key: "model", title, status: "fail", detail: text.model.unreadable(classifyFailure(provider.error).message), fix: { label: text.fix.view, section: "model" } };
+    return { key: "model", title, status: "fail", detail: text.model.unreadable(classifyFailure(provider.error).message), fix: { label: text.fix.view, agentId: CODEX_FIX } };
   }
   // 没配服务地址时：用 ChatGPT 等方式登录了 Codex 也能用，接着看模型清单。
   const access = codexAccessState(provider.data, codex.account, codex.isDefault);
   if (access === "checking") return { key: "model", title, status: "checking", detail: text.checking };
   if (access === "missing") {
-    return { key: "model", title, status: "warn", detail: text.model.notConfigured, fix: { label: text.fix.configure, section: "model" } };
+    return { key: "model", title, status: "warn", detail: text.model.notConfigured, fix: { label: text.fix.configure, agentId: CODEX_FIX } };
   }
   if (access === "notNeeded") return { key: "model", title, status: "ok", detail: text.model.notNeeded };
   if (models.pending) return { key: "model", title, status: "checking", detail: text.model.verifying };
@@ -178,7 +181,7 @@ export function modelHealth(
       title,
       status: "fail",
       detail: text.model.listFailed(classifyFailure(models.error).message),
-      fix: { label: text.fix.check, section: "model" },
+      fix: { label: text.fix.check, agentId: CODEX_FIX },
     };
   }
   if (warning !== null) {
@@ -187,7 +190,7 @@ export function modelHealth(
       title,
       status: "warn",
       detail: text.model.configWarning(warning.summary),
-      fix: { label: text.fix.view, section: "model" },
+      fix: { label: text.fix.view, agentId: CODEX_FIX },
     };
   }
   return { key: "model", title, status: "ok", detail: text.model.ok(models.data.models.length) };

@@ -10,19 +10,21 @@ import {
   PuzzleIcon,
   ServerIcon,
   ShieldCheckIcon,
-  SparklesIcon,
   StethoscopeIcon,
   UserRoundIcon,
   type LucideIcon,
 } from "lucide-react";
 import { LOCALES } from "@suduo/client-contracts";
 import { desktopBridge } from "../../desktop/bridge.js";
+import { KNOWN_AGENTS } from "../agents/known-agents.js";
 import { currentLocale } from "../../i18n/locale.js";
 import { messagesFor, type Messages } from "../../i18n/messages/index.js";
 
 /**
- * 设置分组（需求 §4.7）。分组即路由：`/settings/$section`。
- * 顺序与分段按「谁拥有这项设置」：本机与团队（通用，含本机的 AI Agent）→ Codex → 排障与版本（其他）。
+ * 设置分组（需求 §4.7；Agent 接入整合 A1，需求 4.1）。分组即路由：`/settings/$section`；
+ * 每家 Agent 的详情页是 `/settings/agents/$agentId`（导航上仍落在「AI Agent」）。
+ * 分段：通用（本机与团队，含 AI Agent、对所有 Agent 生效的执行与安全、网络代理）→ 能力（Skills、MCP）→ 其他（排障与版本）。
+ * 原「Codex」一段拆掉：「模型服务」并入 AI Agent › Codex（旧地址 `/settings/model` 跳过去）。
  */
 export const SETTINGS_SECTION_IDS = [
   "appearance",
@@ -31,11 +33,10 @@ export const SETTINGS_SECTION_IDS = [
   "service",
   "workspace",
   "agents",
-  "model",
   "execution",
+  "proxy",
   "skills",
   "mcp",
-  "proxy",
   "desktop",
   "diagnostics",
   "about",
@@ -60,11 +61,10 @@ const SECTION_LAYOUT: readonly Omit<SettingsSectionMeta, "title">[] = [
   { id: "service", icon: ServerIcon, band: "general" },
   { id: "workspace", icon: FolderGit2Icon, band: "general" },
   { id: "agents", icon: BotIcon, band: "general" },
-  { id: "model", icon: SparklesIcon, band: "codex" },
-  { id: "execution", icon: ShieldCheckIcon, band: "codex" },
-  { id: "skills", icon: PuzzleIcon, band: "codex" },
-  { id: "mcp", icon: PlugIcon, band: "codex" },
-  { id: "proxy", icon: GlobeIcon, band: "codex" },
+  { id: "execution", icon: ShieldCheckIcon, band: "general" },
+  { id: "proxy", icon: GlobeIcon, band: "general" },
+  { id: "skills", icon: PuzzleIcon, band: "capabilities" },
+  { id: "mcp", icon: PlugIcon, band: "capabilities" },
   { id: "desktop", icon: MonitorIcon, band: "other" },
   { id: "diagnostics", icon: StethoscopeIcon, band: "other" },
   { id: "about", icon: InfoIcon, band: "other" },
@@ -89,29 +89,40 @@ export function sectionMeta(id: SettingsSectionId, t: Messages = messagesFor(cur
   return { ...layout, title: t.settings.sections[layout.id] };
 }
 
-/** 旧版 `/settings#组` 的锚点 → 新分组。 */
-const LEGACY_HASH: Readonly<Record<string, SettingsSectionId>> = {
-  account: "account",
-  workspace: "workspace",
-  model: "model",
-  capability: "skills",
-  security: "execution",
-  diagnostics: "diagnostics",
-  proxy: "proxy",
+/** 设置里的一个位置：一个分组，或 AI Agent 下某家的详情页。 */
+export interface SettingsTarget {
+  section: SettingsSectionId;
+  /** 只在 section 为 agents 时有：某家 Agent 的详情页。 */
+  agentId?: string;
+}
+
+/** 原「模型服务」分组（`/settings/model`、`/settings#model`）现在在 Codex 的详情页里（A1，需求 4.11）。 */
+export const MODEL_SERVICE_TARGET: Required<SettingsTarget> = { section: "agents", agentId: "codex" };
+
+/** 旧版 `/settings#组` 的锚点 → 新位置。 */
+const LEGACY_HASH: Readonly<Record<string, SettingsTarget>> = {
+  account: { section: "account" },
+  workspace: { section: "workspace" },
+  model: MODEL_SERVICE_TARGET,
+  capability: { section: "skills" },
+  security: { section: "execution" },
+  diagnostics: { section: "diagnostics" },
+  proxy: { section: "proxy" },
 };
 
-export function sectionFromLegacyHash(hash: string): SettingsSectionId | null {
+export function targetFromLegacyHash(hash: string): SettingsTarget | null {
   const raw = hash.replace(/^#/, "");
   if (raw === "") return null;
-  return LEGACY_HASH[raw] ?? (isSettingsSection(raw) ? raw : null);
+  return LEGACY_HASH[raw] ?? (isSettingsSection(raw) ? { section: raw } : null);
 }
 
 const LAST_SECTION_KEY = "suduo.settings.section";
 
-/** 从侧栏回到设置时落在上次看的分组。 */
+/** 从侧栏回到设置时落在上次看的分组（0.11 记下的「模型服务」现在在 AI Agent 里）。 */
 export function readLastSection(): SettingsSectionId | null {
   try {
     const raw = window.localStorage.getItem(LAST_SECTION_KEY);
+    if (raw === "model") return MODEL_SERVICE_TARGET.section;
     return isSettingsSection(raw) ? raw : null;
   } catch {
     return null;
@@ -134,15 +145,25 @@ export type SettingsSearchKey = keyof Messages["settings"]["search"];
 
 export interface SettingsSearchEntry {
   section: SettingsSectionId;
+  /** 这一行在某家 Agent 的详情页上（如 Codex 的模型服务各行）。 */
+  agentId?: string;
   anchor: string;
   key: SettingsSearchKey;
 }
 
 export interface SettingsSearchItem {
   section: SettingsSectionId;
+  agentId?: string;
   anchor: string;
   title: string;
+  /** 所在位置的名字：分组名，详情页上的行是「AI Agent › 某家」。 */
+  where: string;
 }
+
+/** 详情页最上面一行（状态）的锚点：搜 Agent 名字落在这里。 */
+export const AGENT_DETAIL_ANCHOR = "agent-status";
+
+const codex = MODEL_SERVICE_TARGET.agentId;
 
 export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   { section: "appearance", anchor: "theme", key: "theme" },
@@ -153,12 +174,14 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   { section: "account", anchor: "logout", key: "logout" },
   { section: "service", anchor: "service-url", key: "serviceUrl" },
   { section: "workspace", anchor: "mappings", key: "mappings" },
-  { section: "model", anchor: "model-url", key: "modelUrl" },
-  { section: "model", anchor: "api-key", key: "apiKey" },
-  { section: "model", anchor: "model-name", key: "modelName" },
-  { section: "model", anchor: "reasoning", key: "reasoning" },
-  { section: "model", anchor: "context-window", key: "contextWindow" },
-  { section: "model", anchor: "model-test", key: "modelTest" },
+  // 原「模型服务」各行：在 Codex 详情页的「接入」里（A1）。
+  { section: "agents", agentId: codex, anchor: "model-url", key: "modelUrl" },
+  { section: "agents", agentId: codex, anchor: "api-key", key: "apiKey" },
+  { section: "agents", agentId: codex, anchor: "model-chatgpt", key: "chatgptAccount" },
+  { section: "agents", agentId: codex, anchor: "model-name", key: "modelName" },
+  { section: "agents", agentId: codex, anchor: "reasoning", key: "reasoning" },
+  { section: "agents", agentId: codex, anchor: "context-window", key: "contextWindow" },
+  { section: "agents", agentId: codex, anchor: "model-test", key: "modelTest" },
   { section: "execution", anchor: "approval", key: "approval" },
   { section: "execution", anchor: "full-access", key: "fullAccess" },
   { section: "execution", anchor: "checkpoint", key: "checkpoint" },
@@ -180,8 +203,31 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   { section: "diagnostics", anchor: "all-checks", key: "allChecks" },
   { section: "about", anchor: "version", key: "version" },
   { section: "about", anchor: "license", key: "license" },
-  { section: "about", anchor: "config-file", key: "configFile" },
+  // 从「关于」挪到 Codex 详情页的「高级」（A1）。
+  { section: "agents", agentId: codex, anchor: "config-file", key: "configFile" },
+  // 各家 Agent 的详情页：标题是 Agent 的名字，关键词共用一条。
+  ...KNOWN_AGENTS.map((agent): SettingsSearchEntry => ({ section: "agents", agentId: agent.id, anchor: AGENT_DETAIL_ANCHOR, key: "agentDetail" })),
 ];
+
+/** 搜索结果与索引项的唯一键（同一锚点可以出现在不同 Agent 的详情页上）。 */
+export function searchEntryKey(entry: { section: SettingsSectionId; agentId?: string; anchor: string }): string {
+  return `${entry.agentId === undefined ? entry.section : `${entry.section}/${entry.agentId}`}#${entry.anchor}`;
+}
+
+function agentName(agentId: string): string {
+  return KNOWN_AGENTS.find((agent) => agent.id === agentId)?.name ?? agentId;
+}
+
+/** 位置的名字：分组名；详情页上的行是「AI Agent › 某家」（详情页本身那一条标题已是 Agent 名，只写分组名）。 */
+function whereOf(entry: SettingsSearchEntry, t: Messages): string {
+  const section = t.settings.sections[entry.section];
+  return entry.agentId === undefined || entry.key === "agentDetail" ? section : `${section} › ${agentName(entry.agentId)}`;
+}
+
+/** 显示的标题：详情页那一条用 Agent 的名字。 */
+function titleOf(entry: SettingsSearchEntry, t: Messages): string {
+  return entry.key === "agentDetail" && entry.agentId !== undefined ? agentName(entry.agentId) : t.settings.search[entry.key].title;
+}
 
 /**
  * 一项的搜索文本：所有语言的标题、分组名与关键词拼在一起，中文、英文都能搜到同一行；
@@ -189,9 +235,9 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
  */
 function searchText(entry: SettingsSearchEntry): string {
   return LOCALES.map((locale) => {
-    const text = messagesFor(locale).settings;
-    const item = text.search[entry.key];
-    return `${item.title} ${text.sections[entry.section]} ${item.keywords}`;
+    const t = messagesFor(locale);
+    const item = t.settings.search[entry.key];
+    return `${titleOf(entry, t)} ${whereOf(entry, t)} ${item.keywords}`;
   })
     .join(" ")
     .toLowerCase();
@@ -208,8 +254,20 @@ export function searchSettings(
   return SETTINGS_SEARCH_INDEX.filter((entry) => {
     if (!desktop && entry.section === "desktop") return false;
     const haystack = searchText(entry);
-    return terms.every((term) => haystack.includes(term));
-  }).map((entry) => ({ section: entry.section, anchor: entry.anchor, title: t.settings.search[entry.key].title }));
+    if (!terms.every((term) => haystack.includes(term))) return false;
+    // 各家详情页那一条要搜到 Agent 的名字才出现：只搜「登录」「路径」时不把八家都列出来（去总览挑）。
+    if (entry.key === "agentDetail" && entry.agentId !== undefined) {
+      const name = agentName(entry.agentId).toLowerCase();
+      return terms.some((term) => name.includes(term));
+    }
+    return true;
+  }).map((entry) => ({
+    section: entry.section,
+    ...(entry.agentId === undefined ? {} : { agentId: entry.agentId }),
+    anchor: entry.anchor,
+    title: titleOf(entry, t),
+    where: whereOf(entry, t),
+  }));
 }
 
 /** 行锚点在 DOM 里的 id。 */

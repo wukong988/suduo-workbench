@@ -106,7 +106,7 @@ export const timeline = {
         brief: "The model service is rate limiting requests (429)",
       },
       unauthorized: {
-        text: "Authentication failed (401). For Codex, check the credentials under Settings › Model service. For other agents, check the sign-in or key under Settings › AI agents.",
+        text: "Authentication failed (401). For Codex, check the model service credentials under Settings › AI agents › Codex. For other agents, check the sign-in or key under Settings › AI agents.",
         brief: "Authentication failed (401)",
       },
       notLoggedIn: {
@@ -139,7 +139,7 @@ export const timeline = {
         "This conversation is longer than the model's context window. Start a new session, or ask Codex to summarize before continuing.",
       usageLimitExceeded: "Model usage has reached its limit. Try again later, or ask your admin to raise the quota.",
       unauthorized:
-        "Model service authentication failed (401). Check the credentials under Model service in Settings, or ask your admin to set it up again.",
+        "Model service authentication failed (401). Check the model service credentials under Settings › AI agents › Codex, or ask your admin to set it up again.",
       serverOverloaded: "The model service is busy right now. Wait a moment and try again.",
       internalServerError: "The model service had a temporary error. Try again later.",
       badRequest: "The model service rejected this request. A parameter or attachment may not be supported.",

@@ -1,4 +1,4 @@
-/** 设置里与 Codex 怎么干活有关的分组：MCP 服务、Skills、执行与安全，以及本机的通知、外观。 */
+/** 设置里与 Agent 怎么干活有关的分组：MCP 服务、Skills、执行与安全（含各家 Agent 的权限效果），以及本机的通知、外观。 */
 export const settingsAgent = {
   mcp: {
     description: "MCP 服务给 Codex 接上外部工具（数据库、设计稿、内部系统等）。配置保存在这台电脑的 Codex 里，目前只对 Codex 会话生效。",
@@ -181,21 +181,8 @@ export const settingsAgent = {
       blockedBadge: "已限制",
       lockReason: (label: string) => `管理员已限制最高权限为「${label}」，更高的选项不可用。需要时请联系管理员。`,
     },
-    /** 三种方式的实际权限：让人看清「选了会发生什么」。 */
-    matrix: {
-      label: "三种方式在 Codex 上的实际权限",
-      /** 其他 Agent 按各自机制换算（按 Agent 分列的权限表随「AI Agent」详情页上线）。 */
-      otherAgents:
-        "上表是 Codex 的效果。其他 Agent 按各自的权限机制换算，效果不完全相同：例如在「越界时确认」下，Claude Code 在项目目录内改文件和常见的文件命令不再询问、其他命令仍会询问，OpenCode 会放行联网查资料。",
-      mode: "方式",
-      files: "文件",
-      network: "联网",
-      rows: {
-        ask: { files: "只读，写入前问你", network: "不允许" },
-        auto: { files: "代码目录内可写", network: "不允许" },
-        full: { files: "不受限制", network: "允许" },
-      },
-    },
+    /** 按 Agent 分列的实际效果表（数据与 Agent 详情页的权限表共用，见 permissions）。 */
+    matrixTitle: "在各家 Agent 上的实际效果",
     fullAccess: {
       title: "会话可切换到完全访问",
       description: "决定会话里能不能把确认方式切到「完全访问」。",
@@ -211,6 +198,58 @@ export const settingsAgent = {
       description: "新会话将不再询问，命令与网络全部放行。只在完全信任的代码目录里使用。",
       confirm: "设为完全访问",
     },
+  },
+  /**
+   * 四种确认方式在各家 Agent 上的实际效果（Agent 详情页的权限表与「执行与安全」的分列表共用；
+   * 结构见 features/settings/agent-permissions.ts）。按各家实际的换算写，改了换算要同步这里。
+   */
+  permissions: {
+    mode: "方式",
+    aspects: { files: "文件", commands: "命令", network: "联网" },
+    tableLabel: (agent: string) => `四种方式在 ${agent} 上的实际效果`,
+    matrixLabel: "四种方式在各家 Agent 上的实际效果",
+    effects: {
+      /** Codex：沙箱 + 审批策略。 */
+      codex: {
+        readonly: { files: "只读", commands: "只在只读沙箱里运行，不问你", network: "允许" },
+        ask: { files: "只读，写入前问你", commands: "在只读沙箱里运行，越界前问你", network: "沙箱内不可联网，需要时问你" },
+        auto: { files: "代码目录内可写", commands: "在代码目录内运行，越界前问你", network: "沙箱内不可联网，需要时问你" },
+        full: { files: "不受限制", commands: "不受限制", network: "允许" },
+      },
+      /** Claude Code：只读 = 只留看文件、搜索、联网；每步确认 = default；越界时确认 = acceptEdits；完全访问 = 跳过权限检查。 */
+      claude: {
+        readonly: { files: "只读", commands: "不运行", network: "允许（搜索、读网页）" },
+        ask: { files: "改文件前问你", commands: "运行命令前问你", network: "联网前问你" },
+        auto: { files: "项目目录内直接改，目录外问你", commands: "常见文件命令（如 mkdir、mv）不问，其他问你", network: "联网前问你" },
+        full: { files: "不受限制", commands: "不受限制", network: "允许" },
+      },
+      /** OpenCode：SuDuo 启动时按档位注入权限规则（edit / bash / webfetch）。 */
+      opencode: {
+        readonly: { files: "只读", commands: "不运行", network: "允许（读网页）" },
+        ask: { files: "改文件前问你", commands: "运行命令前问你", network: "联网前问你" },
+        auto: { files: "直接改", commands: "运行命令前问你", network: "允许" },
+        full: { files: "不受限制", commands: "不受限制", network: "允许" },
+      },
+    },
+    notes: {
+      codex: "Codex 在沙箱里执行；「越界」指要写代码目录以外的地方、联网或做沙箱不允许的事。",
+      claude: "除只读外，你在 Claude Code 自己设置里放行过的操作也不再询问。只读只留看文件、搜索和联网查资料，以及 SuDuo 自己的工具。",
+      opencode: "SuDuo 启动 OpenCode 时按这一档注入权限规则。只读只留看文件、搜索和联网查资料，以及 SuDuo 自己的工具。",
+    },
+    /** 其他 ACP Agent：按它自己的模式名换算，只给通用说明。 */
+    generic: {
+      column: "SuDuo 为它选的模式",
+      modes: {
+        readonly: "它的只读或计划模式（如 plan）",
+        ask: "它的默认模式（如 default）",
+        auto: "它的自动改文件模式（如 auto-edit）",
+        full: "它的不询问模式（如 yolo）",
+      },
+      note: "SuDuo 按档位选这家 Agent 自己最接近的模式，实际效果以它为准；它没有对应的模式时，只按 SuDuo 自己的确认处理。",
+    },
+    otherAgentsTitle: "其他 Agent",
+    otherAgents:
+      "Gemini CLI、GitHub Copilot CLI、Cursor CLI、Qwen Code、Kimi Code 等：SuDuo 按档位选它们自己最接近的模式（只读 → plan 一类，每步确认 → default 一类，越界时确认 → auto-edit 一类，完全访问 → yolo 一类），实际效果以各家为准。",
   },
   /** 设置 → 桌面应用（桌面应用 D2）。 */
   desktop: {

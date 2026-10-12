@@ -59,7 +59,7 @@ export function keyPageTargets(input: {
 /**
  * 英文视觉基线的页面（中英双语技术设计 §五：英文覆盖关键页的亮色 × 宽视口）：
  * 与中文同名的 7 个关键页（便于两种语言并排对照），再加英文最容易出问题的三处——
- * 讨论房间、设置 · 外观（语言选项在这里）、设置 · 模型服务。
+ * 讨论房间、设置 · 外观（语言选项在这里）、设置 · AI Agent › Codex（原「模型服务」，A1 起在 Codex 详情页；名字沿用便于对照）。
  */
 export function englishVisualTargets(input: {
   origin: string;
@@ -73,7 +73,7 @@ export function englishVisualTargets(input: {
     ...keyPageTargets(input),
     { name: "rooms", url: project + "/rooms/" + encodeURIComponent(input.roomId), ready: "room-view" },
     { name: "settings-appearance", url: input.origin + "/settings/appearance", ready: "settings-theme" },
-    { name: "settings-model", url: input.origin + "/settings/model", ready: "settings-page" },
+    { name: "settings-model", url: input.origin + "/settings/agents/codex", ready: "codex-access" },
   ];
 }
 

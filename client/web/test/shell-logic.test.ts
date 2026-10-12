@@ -56,7 +56,7 @@ describe("summarizeDoctor", () => {
       ["runtime", "warn"],
     ]);
     expect(summary[0]?.detail).toBe("已安装，版本 0.159.2");
-    expect(summary[1]?.settingsSection).toBe("model");
+    expect(summary[1]?.settingsPath).toBe("/settings/agents/codex");
   });
 
   it("新版官方诊断在可达性一项里报的 warning（桌面端更新 CDN 不可达）不算连不上模型服务", () => {
@@ -78,6 +78,6 @@ describe("summarizeDoctor", () => {
     const summary = summarizeDoctor([
       { id: "network.provider_reachability", name: "Codex · reachability · network.provider_reachability", status: "fail", message: "timeout" },
     ]);
-    expect(summary.find((item) => item.key === "network")).toMatchObject({ status: "fail", settingsSection: "proxy" });
+    expect(summary.find((item) => item.key === "network")).toMatchObject({ status: "fail", settingsPath: "/settings/proxy" });
   });
 });

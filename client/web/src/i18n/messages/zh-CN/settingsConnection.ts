@@ -19,7 +19,7 @@ export const settingsConnection = {
     invalidProxy: "当前启动环境里的代理变量无效，无法进行连通性检查",
     connectionFailed: "连接失败",
   },
-  /** 设置 › 模型服务。 */
+  /** 设置 › AI Agent › Codex 里的模型服务（A1 起并入 Codex 详情页的「接入」）。 */
   model: {
     /** 有未保存更改时，离开提示里的分组名。 */
     groupName: "模型服务",
@@ -179,7 +179,7 @@ export const settingsConnection = {
       descriptionSaved: "用已保存的代理试连 Codex 的模型服务。",
       fixFirst: "先改正上面标红的地址再测试。",
       noTarget: "还没有模型服务地址可以测：Codex 目前用的是内置的默认服务，或模型服务还没填地址。",
-      noTargetSuggestion: "在「模型服务」里填好地址后再来测代理。",
+      noTargetSuggestion: "在「AI Agent › Codex」的模型服务里填好地址后再来测代理。",
       viaProxy: "经代理",
       direct: "直连",
       /** target 为空时不写（没有可显示的目标地址）。 */

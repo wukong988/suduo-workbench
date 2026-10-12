@@ -10,7 +10,13 @@ import {
   serviceHealth,
   workspaceHealth,
 } from "../src/features/settings/health.js";
-import { searchSettings, sectionFromLegacyHash, SETTINGS_SEARCH_INDEX, settingsSections } from "../src/features/settings/sections.js";
+import {
+  searchEntryKey,
+  searchSettings,
+  SETTINGS_SEARCH_INDEX,
+  settingsSections,
+  targetFromLegacyHash,
+} from "../src/features/settings/sections.js";
 import { effortOptions, parseContextWindow, originLabel } from "../src/features/settings/sections/ModelSection.js";
 import { networkReason, validateProxyUrl } from "../src/features/settings/sections/ProxySection.js";
 import { validateServiceUrl } from "../src/features/settings/sections/ServiceSection.js";
@@ -26,32 +32,41 @@ const signedIn = {
 };
 
 describe("设置分组与搜索", () => {
-  it("旧版 /settings#组 映射到新分组", () => {
-    expect(sectionFromLegacyHash("#account")).toBe("account");
-    expect(sectionFromLegacyHash("#capability")).toBe("skills");
-    expect(sectionFromLegacyHash("#security")).toBe("execution");
-    expect(sectionFromLegacyHash("#diagnostics")).toBe("diagnostics");
-    expect(sectionFromLegacyHash("proxy")).toBe("proxy");
-    expect(sectionFromLegacyHash("")).toBeNull();
-    expect(sectionFromLegacyHash("#nope")).toBeNull();
+  it("旧版 /settings#组 映射到新位置；原「模型服务」落到 AI Agent › Codex（A1）", () => {
+    expect(targetFromLegacyHash("#account")).toEqual({ section: "account" });
+    expect(targetFromLegacyHash("#capability")).toEqual({ section: "skills" });
+    expect(targetFromLegacyHash("#security")).toEqual({ section: "execution" });
+    expect(targetFromLegacyHash("#diagnostics")).toEqual({ section: "diagnostics" });
+    expect(targetFromLegacyHash("proxy")).toEqual({ section: "proxy" });
+    expect(targetFromLegacyHash("#model")).toEqual({ section: "agents", agentId: "codex" });
+    expect(targetFromLegacyHash("#agents")).toEqual({ section: "agents" });
+    expect(targetFromLegacyHash("")).toBeNull();
+    expect(targetFromLegacyHash("#nope")).toBeNull();
   });
 
-  it("需求 §4.7 的分组都在，另有通知一组", () => {
-    expect(settingsSections().map((section) => section.title)).toEqual([
+  it("分组按 A1 的信息架构：通用（含 AI Agent、执行与安全、网络代理）· 能力（Skills、MCP）· 其他；没有「Codex」段与「模型服务」", () => {
+    const sections = settingsSections(undefined, true);
+    expect(sections.map((section) => section.title)).toEqual([
       "外观",
       "通知",
       "账号",
       "需求服务",
       "代码目录",
       "AI Agent",
-      "模型服务",
       "执行与安全",
+      "网络代理",
       "Skills",
       "MCP 服务",
-      "网络代理",
+      "桌面应用",
       "诊断",
       "关于",
     ]);
+    const band = (name: string) => sections.filter((section) => section.band === name).map((section) => section.id);
+    expect(band("general")).toEqual(["appearance", "notifications", "account", "service", "workspace", "agents", "execution", "proxy"]);
+    expect(band("capabilities")).toEqual(["skills", "mcp"]);
+    expect(band("other")).toEqual(["desktop", "diagnostics", "about"]);
+    expect(messagesFor("zh-CN").settings.bands).toEqual({ general: "通用", capabilities: "能力", other: "其他" });
+    expect(sections.map((section) => section.id)).not.toContain("model");
   });
 
   it("搜索按标题、分组名和关键词匹配，多个词需同时命中", () => {
@@ -64,9 +79,32 @@ describe("设置分组与搜索", () => {
     expect(searchSettings("并发").map((item) => item.anchor)).toEqual(["agents-concurrency"]);
     expect(searchSettings("开机", undefined, false)).toEqual([]);
     expect(searchSettings("开机", undefined, true).map((item) => item.anchor)).toEqual(["desktop-open-at-login"]);
-    // 索引里的锚点不重复，搜索结果跳转才不会落错行。
-    const anchors = SETTINGS_SEARCH_INDEX.map((item) => item.anchor);
-    expect(new Set(anchors).size).toBe(anchors.length);
+    // 索引里（位置, 锚点）不重复，搜索结果跳转才不会落错行。
+    const keys = SETTINGS_SEARCH_INDEX.map(searchEntryKey);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it("原「模型服务」各行与直接编辑配置文件指向 Codex 详情页的对应行；Agent 名字搜得到各家详情（A1）", () => {
+    const [url] = searchSettings("模型服务地址");
+    expect(url).toMatchObject({ section: "agents", agentId: "codex", anchor: "model-url", title: "模型服务地址", where: "AI Agent › Codex" });
+    expect(searchSettings("API").find((item) => item.anchor === "api-key")).toMatchObject({ agentId: "codex" });
+    expect(searchSettings("ChatGPT").map((item) => item.anchor)).toContain("model-chatgpt");
+    expect(searchSettings("配置文件")).toEqual([
+      { section: "agents", agentId: "codex", anchor: "config-file", title: "直接编辑 Codex 配置文件", where: "AI Agent › Codex" },
+    ]);
+    // 旧叫法也搜得到：「模型服务」这几个字落在 Codex 的那几行上，不再有单独的分组。
+    expect(searchSettings("模型服务").every((item) => item.agentId === "codex")).toBe(true);
+    expect(searchSettings("Gemini").find((item) => item.agentId === "gemini")).toMatchObject({
+      section: "agents",
+      anchor: "agent-status",
+      title: "Gemini CLI",
+      where: "AI Agent",
+    });
+    expect(searchSettings("OpenCode 路径").map((item) => item.agentId ?? item.anchor)).toEqual(["agents-list", "opencode"]);
+    expect(searchSettings("claude code").some((item) => item.agentId === "claude-code")).toBe(true);
+    // 只搜「路径」「诊断」这类词时不把八家详情都列出来。
+    expect(searchSettings("路径").map((item) => item.anchor)).toEqual(["mappings", "agents-list"]);
+    expect(searchSettings("诊断").map((item) => item.anchor)).toEqual(["health", "all-checks"]);
   });
 });
 
@@ -163,7 +201,7 @@ describe("诊断结论", () => {
     ];
     expect(agentHealthItems({ pending: false, data: { checks } })).toEqual([
       { key: "agent:opencode", title: "OpenCode", status: "ok", detail: "已安装" },
-      { key: "agent:claude-code", title: "Claude Code", status: "warn", detail: "需要登录", fix: { label: "查看", section: "agents" } },
+      { key: "agent:claude-code", title: "Claude Code", status: "warn", detail: "需要登录", fix: { label: "查看", agentId: "claude-code" } },
     ]);
     expect(agentHealthItems({ pending: true })).toEqual([]);
   });
@@ -189,7 +227,7 @@ describe("诊断结论", () => {
     };
     expect(modelHealth({ pending: false, data: { ...provider, apiKeyMasked: null } }, { pending: true }, null)).toMatchObject({
       status: "warn",
-      fix: { section: "model" },
+      fix: { agentId: "codex" },
     });
     expect(modelHealth({ pending: false, data: provider }, { pending: false, error: new Error("401") }, null).status).toBe("fail");
     expect(
@@ -209,7 +247,7 @@ describe("诊断结论", () => {
     // 都没配：默认 Agent 是 Codex 才提醒；不是时只是说明，不挂红点
     expect(
       modelHealth({ pending: false, data: unset }, { pending: false, error: new Error("x") }, null, { account: { pending: false, data: none }, isDefault: true }),
-    ).toMatchObject({ status: "warn", fix: { section: "model" } });
+    ).toMatchObject({ status: "warn", fix: { agentId: "codex" } });
     expect(
       modelHealth({ pending: false, data: unset }, { pending: false, error: new Error("x") }, null, { account: { pending: false, data: none }, isDefault: false }),
     ).toMatchObject({ status: "ok", detail: "Codex 还没配置；默认 Agent 不是 Codex，用到 Codex 时再配置" });

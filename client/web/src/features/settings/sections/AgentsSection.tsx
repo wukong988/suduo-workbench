@@ -1,19 +1,22 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CONCURRENCY_MAX, CONCURRENCY_MIN, type AgentActionDto, type AgentDto, type AgentStatus } from "@suduo/client-contracts";
+import type { AgentActionDto, AgentDto, AgentStatus } from "@suduo/client-contracts";
 import { CopyIcon, ExternalLinkIcon, RotateCwIcon, TerminalIcon } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api } from "../../../api/client.js";
-import { RegionError } from "../../../feedback/components/index.js";
 import { reportFailure } from "../../../feedback/report.js";
+import type { Messages } from "../../../i18n/messages/index.js";
 import { useT } from "../../../i18n/provider.js";
 import { showMessage } from "../../../ui/message.js";
-import { isUsable, localAgentsKey, localAgentsQuery } from "../../agents/queries.js";
-import { ItemList, ItemRow, rowLabelId, SaveStatus, SectionSkeleton, SettingsRow, SettingsSection, StatusPill, useSaveIndicator } from "../components/kit.js";
-import { useQueryFailure } from "../use-query-failure.js";
+import { localAgentsKey, localAgentsQuery } from "../../agents/queries.js";
+import { ItemRow, StatusPill, useSaveIndicator } from "../components/kit.js";
 
-const STATUS_TONE: Record<AgentStatus, "success" | "warning" | "danger" | "neutral"> = {
+/**
+ * AI Agent 的共用部件：状态胶囊、状态说明、检测与设默认、一行操作按钮。
+ * 设置里的总览与详情页在 `agents/`（Agent 接入整合 A1）；首启向导「连接 Agent」用这里的 AgentRow。
+ */
+
+export const STATUS_TONE: Record<AgentStatus, "success" | "warning" | "danger" | "neutral"> = {
   checking: "neutral",
   ready: "success",
   installed: "success",
@@ -22,6 +25,16 @@ const STATUS_TONE: Record<AgentStatus, "success" | "warning" | "danger" | "neutr
   version_unsupported: "warning",
   error: "danger",
 };
+
+/** 状态的补充说明（原因、最低版本、「登录状态第一次开工时确认」）；就绪且没有原因时为 null。 */
+export function agentStatusDetail(agent: AgentDto, text: Messages["agents"]["section"]): string | null {
+  if (agent.status === "installed") {
+    return agent.reasonCode === null ? text.installedHint : `${text.reason[agent.reasonCode]} · ${text.installedHint}`;
+  }
+  if (agent.status === "version_unsupported" && agent.minVersion !== null) return text.minVersion(agent.minVersion);
+  if (agent.reasonCode !== null && agent.status !== "ready") return text.reason[agent.reasonCode];
+  return null;
+}
 
 /** 检测与设默认（设置 › AI Agent 与首启向导「连接 Agent」共用，S12）。 */
 export function useAgentControls() {
@@ -49,130 +62,7 @@ export function useAgentControls() {
   return { agents, defaultSaved, rechecking, recheck, setDefault };
 }
 
-/** 设置 › AI Agent（需求 4.1）：本机能用哪些 Agent、怎么装、怎么登录，新会话默认用哪家。 */
-export function AgentsSection() {
-  const t = useT();
-  const text = t.agents.section;
-  const { agents, defaultSaved, rechecking, recheck, setDefault } = useAgentControls();
-  const failure = useQueryFailure(agents);
-
-  if (agents.isPending) {
-    return (
-      <SettingsSection id="agents" description={text.description}>
-        <SectionSkeleton rows={4} label={text.listLabel} />
-      </SettingsSection>
-    );
-  }
-  if (agents.isError) {
-    return (
-      <SettingsSection id="agents" description={text.description}>
-        <RegionError kind={failure?.kind ?? "unknown"} message={failure?.message ?? ""} busy={agents.isFetching} onRetry={() => void agents.refetch()} />
-      </SettingsSection>
-    );
-  }
-
-  const list = agents.data.agents;
-  const usable = list.filter(isUsable);
-  return (
-    <SettingsSection
-      id="agents"
-      description={text.description}
-      actions={
-        <Button variant="secondary" size="sm" loading={rechecking.size > 1} onClick={() => void recheck(list.map((agent) => agent.id))} data-testid="agents-recheck-all">
-          <RotateCwIcon />
-          {text.recheckAll}
-        </Button>
-      }
-    >
-      <SettingsRow anchor="agents-default" title={text.defaultTitle} description={text.defaultDescription} status={<SaveStatus state={defaultSaved} />}>
-        <Select value={agents.data.defaultAgentId} onValueChange={setDefault}>
-          <SelectTrigger className="w-64" aria-labelledby={rowLabelId("agents-default")} data-testid="agents-default">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {list.map((agent) => (
-              <SelectItem key={agent.id} value={agent.id} disabled={!isUsable(agent) && agent.id !== agents.data.defaultAgentId}>
-                {agent.displayName}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </SettingsRow>
-
-      <SettingsRow anchor="agents-list" title={text.listTitle} stacked>
-        <ItemList label={text.listLabel} data-testid="agents-list">
-          {list.map((agent) => (
-            <AgentRow
-              key={agent.id}
-              agent={agent}
-              isDefault={agent.id === agents.data.defaultAgentId}
-              canBeDefault={usable.includes(agent)}
-              rechecking={rechecking.has(agent.id)}
-              onRecheck={() => void recheck([agent.id])}
-              onSetDefault={() => setDefault(agent.id)}
-            />
-          ))}
-        </ItemList>
-        <p className="m-0 text-caption text-subtle-foreground">{text.termsNote}</p>
-      </SettingsRow>
-
-      <ConcurrencyRow agents={usable} />
-    </SettingsSection>
-  );
-}
-
-const CONCURRENCY_CHOICES = Array.from({ length: CONCURRENCY_MAX - CONCURRENCY_MIN + 1 }, (_, index) => CONCURRENCY_MIN + index);
-
-/** 同时运行的回合上限（多 Agent 协作 S8，需求 4.11）：每家一个、全部合计一个；超出的排队，不拒绝。 */
-function ConcurrencyRow({ agents }: { agents: readonly AgentDto[] }) {
-  const t = useT();
-  const text = t.collab.settings;
-  const queryClient = useQueryClient();
-  const settings = useQuery({ queryKey: ["agent-settings"], queryFn: () => api.agentSettings() });
-  const [saved, track] = useSaveIndicator();
-  if (settings.data === undefined) return null;
-  const data = settings.data;
-  const save = (body: Parameters<typeof api.updateAgentSettings>[0]) =>
-    track(api.updateAgentSettings(body).then((next) => queryClient.setQueryData(["agent-settings"], next)));
-  const concurrencyOf = (agentId: string) => data.agents.find((agent) => agent.id === agentId)?.concurrency ?? 2;
-  return (
-    <SettingsRow anchor="agents-concurrency" title={text.title} description={text.description} status={<SaveStatus state={saved} />} stacked>
-      <div className="flex flex-col gap-2" data-testid="agents-concurrency">
-        <NumberChoice label={text.global} value={data.globalConcurrency} onChange={(value) => save({ globalConcurrency: value })} testId="agents-concurrency-global" />
-        {agents.map((agent) => (
-          <NumberChoice
-            key={agent.id}
-            label={text.perAgent(agent.displayName)}
-            value={concurrencyOf(agent.id)}
-            onChange={(value) => save({ agents: [{ id: agent.id, concurrency: value }] })}
-            testId={`agents-concurrency-${agent.id}`}
-          />
-        ))}
-      </div>
-    </SettingsRow>
-  );
-}
-
-function NumberChoice({ label, value, onChange, testId }: { label: string; value: number; onChange(value: number): void; testId: string }) {
-  return (
-    <label className="flex items-center justify-between gap-3 text-small">
-      <span className="text-foreground">{label}</span>
-      <Select value={String(value)} onValueChange={(next) => onChange(Number(next))}>
-        <SelectTrigger className="w-20" data-testid={testId} aria-label={label}>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {CONCURRENCY_CHOICES.map((choice) => (
-            <SelectItem key={choice} value={String(choice)}>
-              {choice}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </label>
-  );
-}
-
+/** 首启向导里每家一行：状态、说明与操作（复制安装命令、在终端中登录、重新检测、官网、条款、设为默认）。 */
 export function AgentRow({
   agent,
   isDefault,
@@ -193,16 +83,7 @@ export function AgentRow({
 }) {
   const t = useT();
   const text = t.agents.section;
-  const detail =
-    agent.status === "installed"
-      ? agent.reasonCode === null
-        ? text.installedHint
-        : `${text.reason[agent.reasonCode]} · ${text.installedHint}`
-      : agent.status === "version_unsupported" && agent.minVersion !== null
-        ? text.minVersion(agent.minVersion)
-        : agent.reasonCode !== null && agent.status !== "ready"
-          ? text.reason[agent.reasonCode]
-          : null;
+  const detail = agentStatusDetail(agent, text);
   const meta = [text.channel[agent.channel], agent.version === null ? null : text.version(agent.version)].filter((part) => part !== null).join(" · ");
   /** 版本没在 SuDuo 验证过的范围里：只提示（S12，ADR-0004 不拦）。 */
   const unverified = agent.versionVerified === false ? text.unverified(agent.verifiedVersions.join(", ")) : null;
@@ -246,37 +127,35 @@ export function AgentRow({
   );
 }
 
-function AgentAction({ agentId, action, rechecking, onRecheck }: { agentId: string; action: AgentActionDto; rechecking: boolean; onRecheck(): void }) {
+/** 复制安装命令：写进剪贴板并提示到终端里粘贴运行。 */
+export function copyInstallCommand(command: string, text: Messages["agents"]["section"]): void {
+  void navigator.clipboard
+    .writeText(command)
+    .then(() => showMessage(text.copied, "success"))
+    .catch((cause: unknown) => reportFailure(cause, { surface: "action" }));
+}
+
+/** 打开系统终端跑官方登录命令（ADR-0016：登录在各家自己的流程里完成）；打不开终端时告诉用户自己运行哪条命令。 */
+export function openTerminalLogin(agentId: string, text: Messages["agents"]["section"]): void {
+  void api
+    .loginAgent(agentId)
+    .then((result) => showMessage(result.opened ? text.loginOpened : text.loginManual(result.command), result.opened ? "success" : "info"))
+    .catch((cause: unknown) => reportFailure(cause, { surface: "action" }));
+}
+
+export function AgentAction({ agentId, action, rechecking, onRecheck }: { agentId: string; action: AgentActionDto; rechecking: boolean; onRecheck(): void }) {
   const text = useT().agents.section;
   switch (action.kind) {
     case "copy_install_command":
       return (
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => {
-            void navigator.clipboard
-              .writeText(action.command ?? "")
-              .then(() => showMessage(text.copied, "success"))
-              .catch((cause: unknown) => reportFailure(cause, { surface: "action" }));
-          }}
-        >
+        <Button variant="secondary" size="sm" onClick={() => copyInstallCommand(action.command ?? "", text)}>
           <CopyIcon />
           {text.actions.copy_install_command}
         </Button>
       );
     case "open_terminal_login":
       return (
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => {
-            void api
-              .loginAgent(agentId)
-              .then((result) => showMessage(result.opened ? text.loginOpened : text.loginManual(result.command), result.opened ? "success" : "info"))
-              .catch((cause: unknown) => reportFailure(cause, { surface: "action" }));
-          }}
-        >
+        <Button variant="secondary" size="sm" onClick={() => openTerminalLogin(agentId, text)}>
           <TerminalIcon />
           {text.actions.open_terminal_login}
         </Button>

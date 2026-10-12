@@ -170,7 +170,7 @@ describe("设置页 · 保存与确认", () => {
   });
 
   it("上下文上限填非数字时标红且不提交（不再提交 NaN），改成整数后正常保存", async () => {
-    const { node } = await open("/settings/model");
+    const { node } = await open("/settings/agents/codex");
     const context = node.querySelector<HTMLInputElement>("#model-context");
     await act(async () => setInputValue(context, "20万"));
     expect(context?.getAttribute("aria-invalid")).toBe("true");
@@ -197,7 +197,7 @@ describe("设置页 · 保存与确认", () => {
       message: "ok",
       settings: modelProviderSettings({ baseUrl: "https://gateway.example.com/v1", providerId: "suduo" }),
     });
-    const { node } = await open("/settings/model");
+    const { node } = await open("/settings/agents/codex");
     expect(node.querySelector('[data-testid="model-first-time"]')?.textContent).toContain("内置的默认模型服务");
     // 没有地址时测试连接只看清单，不去实连。
     await click(buttonByText(node, "测试连接"));
@@ -232,7 +232,7 @@ describe("设置页 · 保存与确认", () => {
       message: "无法连接模型网关：ETIMEDOUT",
       failure: { reason: "unreachable", networkCode: "ETIMEDOUT" },
     });
-    const { node } = await open("/settings/model");
+    const { node } = await open("/settings/agents/codex");
     await act(async () => setInputValue(node.querySelector<HTMLInputElement>("#model-context"), "200000"));
     await click(document.querySelector('[data-testid="settings-save"]'));
     await settle();
@@ -244,7 +244,7 @@ describe("设置页 · 保存与确认", () => {
 
   it("Key 由配置里的取 Key 命令提供：说明来源，不给「更换」入口", async () => {
     apiMocks.modelProvider.mockResolvedValue(modelProviderSettings({ apiKeyMasked: "由本机命令提供（security）", apiKeySource: "command" }));
-    const { node } = await open("/settings/model");
+    const { node } = await open("/settings/agents/codex");
     expect(node.querySelector('[data-testid="model-api-key-masked"]')?.textContent).toBe("由本机命令提供（security）");
     expect(node.querySelector('[data-testid="model-api-key-external"]')?.textContent).toContain("取 Key 命令");
     expect(buttonByText(node, "更换")).toBeUndefined();
@@ -258,7 +258,7 @@ describe("设置页 · 保存与确认", () => {
       message: "无法连接模型网关：ECONNREFUSED",
       failure: { reason: "unreachable", networkCode: "ECONNREFUSED" },
     });
-    const { node } = await open("/settings/model");
+    const { node } = await open("/settings/agents/codex");
     await click(buttonByText(node, "测试连接"));
     await settle();
     const result = node.querySelector('[data-testid="settings-test-result"]');
@@ -267,7 +267,7 @@ describe("设置页 · 保存与确认", () => {
   });
 
   it("模型服务有未保存的更改时，测试连接说明原因且不可点", async () => {
-    const { node } = await open("/settings/model");
+    const { node } = await open("/settings/agents/codex");
     const test = buttonByText(node, "测试连接");
     expect(test?.disabled).toBe(false);
     await act(async () => setInputValue(node.querySelector<HTMLInputElement>("#model-base-url"), "https://other.example.com/v1"));
@@ -275,7 +275,7 @@ describe("设置页 · 保存与确认", () => {
   });
 
   it("模型服务测试连接：成功与失败两种样式，失败给出原因和建议", async () => {
-    const { node } = await open("/settings/model");
+    const { node } = await open("/settings/agents/codex");
     await click(buttonByText(node, "测试连接"));
     await settle();
     let result = node.querySelector('[data-testid="settings-test-result"]');
@@ -454,14 +454,15 @@ describe("设置页 · 测试连接、代理、通知、搜索", () => {
     expect(node.querySelector('[data-testid="settings-nav-mcp"]')?.textContent).toContain("有问题");
   });
 
-  it("Codex 的配置提醒出现在模型服务分组，并让导航亮起提示点", async () => {
-    const { node } = await open("/settings/model");
+  it("Codex 的配置提醒出现在 Codex 详情页的模型服务里，并让「AI Agent」导航亮起提示点", async () => {
+    const { node } = await open("/settings/agents/codex");
     await act(async () =>
       MockEventSource.instances[0]?.emit("status", {
         entries: [{ nativeType: "configWarning", payload: { summary: "未知的 service_tier", details: null }, receivedAt: 1 }],
       }),
     );
     expect(node.querySelector('[data-testid="model-config-warning"]')?.textContent).toContain("未知的 service_tier");
-    expect(node.querySelector('[data-testid="settings-nav-model"]')?.textContent).toContain("需要留意");
+    expect(node.querySelector('[data-testid="settings-nav-agents"]')?.textContent).toContain("需要留意");
+    expect(node.querySelector('[data-testid="settings-nav-model"]')).toBeNull();
   });
 });

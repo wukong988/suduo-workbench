@@ -83,7 +83,7 @@ export const setup = {
       title: "连接 AI Agent",
       description: "SuDuo 用你电脑上已经装好、登录好的 AI 编码工具干活。Codex 随 SuDuo 自带；其余的按需安装，在终端里用它自己的命令登录。",
       listLabel: "本机的 AI Agent",
-      note: "Codex 以外的 Agent，SuDuo 不读、不存它们的登录凭据（Codex 的模型服务在「设置 › 模型服务」里配置）。之后在「设置 › AI Agent」里随时可以重新检测、换默认。",
+      note: "Codex 以外的 Agent，SuDuo 不读、不存它们的登录凭据（Codex 的模型服务在「设置 › AI Agent › Codex」里配置）。之后在「设置 › AI Agent」里随时可以重新检测、换默认。",
       recheck: "重新检测",
       failed: (message: string) => `没能读到本机的 Agent：${message}`,
     },

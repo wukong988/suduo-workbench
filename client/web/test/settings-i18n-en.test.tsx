@@ -98,15 +98,15 @@ describe("设置页：英文界面", () => {
       "Requirements service",
       "Local folders",
       "AI agents",
-      "Model service",
       "Execution and safety",
+      "Network proxy",
       "Skills",
       "MCP servers",
-      "Network proxy",
       "Diagnostics",
       "About",
     ]);
     expect(nav?.textContent).toContain("General");
+    expect(nav?.textContent).toContain("Capabilities");
     expect(nav?.textContent).toContain("Other");
     expect(nav?.textContent).not.toMatch(CJK);
   });
@@ -136,7 +136,7 @@ describe("设置页：英文界面", () => {
     expect(nav?.querySelector('[role="status"]')?.textContent).toBe("No matching settings");
   });
 
-  it("关于：版本、许可与高级入口用英文", async () => {
+  it("关于：版本、许可与本机诊断页用英文（直接编辑 Codex 配置文件挪到了 Codex 详情页）", async () => {
     const { node } = await open("/settings/about");
     await vi.waitFor(() => expect(node.querySelector('[data-testid="settings-cloud-version"]')?.textContent).toBe(
       "Unknown (older servers don't report their version)",
@@ -148,7 +148,8 @@ describe("设置页：英文界面", () => {
     const links = [...(node.querySelector('[data-testid="settings-license"]')?.querySelectorAll("a") ?? [])].map((link) => link.textContent);
     expect(links).toContain("How to register (opens in a new tab)");
     expect(group?.textContent).toContain("Companies need to register within 30 days");
-    expect(buttonByText(node, "Open in editor")).toBeDefined();
+    expect(buttonByText(node, "Open in editor")).toBeUndefined();
+    expect(group?.textContent).toContain("Open diagnostics page");
     expect(group?.textContent).not.toMatch(CJK);
   });
 

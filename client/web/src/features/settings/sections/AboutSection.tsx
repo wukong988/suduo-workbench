@@ -1,14 +1,10 @@
 import { SUDUO_DOCTOR_CHECK_IDS } from "@suduo/client-contracts";
 import { useQuery } from "@tanstack/react-query";
-import { ExternalLinkIcon, FileCogIcon } from "lucide-react";
-import { useState } from "react";
+import { ExternalLinkIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { api } from "../../../api/client.js";
 import { settingsQuery } from "../../../app/queries.js";
-import { reportFailure } from "../../../feedback/report.js";
 import { useLocale, useT } from "../../../i18n/provider.js";
-import { showMessage } from "../../../ui/message.js";
 import { SettingsRow, SettingsSection } from "../components/kit.js";
 import { LICENSE_NAME, licenseLinks } from "../license.js";
 import { doctorQuery, serviceHealthQuery } from "../queries.js";
@@ -17,7 +13,7 @@ import { appVersion, builtVersion, compareWithCloud } from "../version.js";
 const LINK_CLASS =
   "rounded-xs text-primary-text underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring";
 
-/** 关于：版本、Codex 命令行版本、许可、高级入口（直接编辑 Codex 配置文件、本机诊断页）。 */
+/** 关于：版本、Codex 命令行版本、许可、本机诊断页（直接编辑 Codex 配置文件 A1 起挪到 AI Agent › Codex 的「高级」）。 */
 export function AboutSection() {
   const t = useT();
   const text = t.settings.about;
@@ -25,7 +21,6 @@ export function AboutSection() {
   const links = licenseLinks(locale);
   const doctor = useQuery(doctorQuery);
   const cli = doctor.data?.checks.find((check) => check.id === SUDUO_DOCTOR_CHECK_IDS.codexCli);
-  const [opening, setOpening] = useState(false);
   const settings = useQuery(settingsQuery);
   const baseUrl = settings.data?.configured === true ? (settings.data.baseUrl ?? "") : "";
   const service = useQuery({ ...serviceHealthQuery(baseUrl), enabled: baseUrl !== "" });
@@ -97,36 +92,6 @@ export function AboutSection() {
             <ExternalLink href={links.thirdParty}>{text.thirdPartyLink}</ExternalLink>
           </dd>
         </dl>
-      </SettingsRow>
-
-      <SettingsRow
-        anchor="config-file"
-        title={text.configFileTitle}
-        description={text.configFileDescription}
-      >
-        <div>
-          <Button
-            type="button"
-            loading={opening}
-            data-testid="settings-open-config-file"
-            onClick={() => {
-              void (async () => {
-                setOpening(true);
-                try {
-                  const result = await api.openCodexConfigFile();
-                  showMessage(text.configFileOpened(result.path), "success");
-                } catch (cause) {
-                  reportFailure(cause, { surface: "action", title: text.configFileOpenFailed });
-                } finally {
-                  setOpening(false);
-                }
-              })();
-            }}
-          >
-            <FileCogIcon />
-            {text.openInEditor}
-          </Button>
-        </div>
       </SettingsRow>
 
       <SettingsRow anchor="doctor-page" title={text.doctorPageTitle} description={text.doctorPageDescription}>

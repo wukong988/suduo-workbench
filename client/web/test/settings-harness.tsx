@@ -15,7 +15,7 @@ import { SettingsPage } from "../src/features/settings/SettingsPage.js";
 import type { SettingsSectionId } from "../src/features/settings/sections.js";
 
 /**
- * 设置页测试的最小路由：/settings/$section + 登录 / 我的工作两个占位页。
+ * 设置页测试的最小路由：/settings/$section、/settings/agents/$agentId + 登录 / 我的工作两个占位页。
  * 真实的外壳（侧栏、登录拦截）由 app-shell 测试覆盖，这里只关心设置页本身。
  */
 export interface SettingsHarness {
@@ -31,10 +31,16 @@ function SectionRoute() {
   return <SettingsPage section={section as SettingsSectionId} />;
 }
 
+function AgentRoute() {
+  const { agentId } = useParams({ strict: false }) as { agentId: string };
+  return <SettingsPage section="agents" agentId={agentId} />;
+}
+
 export async function renderSettings(path: string): Promise<SettingsHarness> {
   const rootRoute = createRootRoute({ component: () => <Outlet /> });
   const routeTree = rootRoute.addChildren([
     createRoute({ getParentRoute: () => rootRoute, path: "/settings/$section", component: SectionRoute }),
+    createRoute({ getParentRoute: () => rootRoute, path: "/settings/agents/$agentId", component: AgentRoute }),
     createRoute({ getParentRoute: () => rootRoute, path: "/login", component: () => <div data-testid="login-stub" /> }),
     createRoute({ getParentRoute: () => rootRoute, path: "/my", component: () => <div data-testid="my-stub" /> }),
   ]);

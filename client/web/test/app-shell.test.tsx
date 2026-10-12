@@ -100,7 +100,9 @@ vi.mock("../src/features/rooms/RoomsPage.js", () => ({
   }),
 }));
 vi.mock("../src/features/settings/SettingsPage.js", () => ({
-  SettingsPage: (props: { section: string }) => <div data-testid="settings-stub" data-section={props.section} />,
+  SettingsPage: (props: { section: string; agentId?: string }) => (
+    <div data-testid="settings-stub" data-section={props.section} data-agent={props.agentId ?? ""} />
+  ),
 }));
 
 import { AppRoot } from "../src/app/AppRoot.js";
@@ -363,6 +365,49 @@ describe("应用壳：路由与拦截", () => {
     node = await renderApp("/settings");
     expect(locationOf()).toBe("/settings/mcp");
     expect(node.querySelector('[data-testid="settings-stub"]')?.getAttribute("data-section")).toBe("mcp");
+    await act(async () => root?.unmount());
+    container?.remove();
+
+    // 0.11 记下的上次分组是「模型服务」：落到 AI Agent。
+    localStorage.setItem("suduo.settings.section", "model");
+    await renderApp("/settings");
+    expect(locationOf()).toBe("/settings/agents");
+  });
+
+  it("AI Agent 详情页按地址打开；原「模型服务」的旧地址与锚点都跳到 Codex 详情页（A1）", async () => {
+    let node = await renderApp("/settings/agents/claude-code");
+    expect(locationOf()).toBe("/settings/agents/claude-code");
+    let stub = node.querySelector('[data-testid="settings-stub"]');
+    expect([stub?.getAttribute("data-section"), stub?.getAttribute("data-agent")]).toEqual(["agents", "claude-code"]);
+    await act(async () => root?.unmount());
+    container?.remove();
+
+    node = await renderApp("/settings/model");
+    expect(locationOf()).toBe("/settings/agents/codex");
+    stub = node.querySelector('[data-testid="settings-stub"]');
+    expect([stub?.getAttribute("data-section"), stub?.getAttribute("data-agent")]).toEqual(["agents", "codex"]);
+    await act(async () => root?.unmount());
+    container?.remove();
+
+    // 带行锚点的旧链接（搜索结果、文档里的深链接）落到同一行。
+    await renderApp("/settings/model#api-key");
+    expect(`${locationOf()}${window.location.hash}`).toBe("/settings/agents/codex#api-key");
+    await act(async () => root?.unmount());
+    container?.remove();
+
+    await renderApp("/settings#model");
+    expect(locationOf()).toBe("/settings/agents/codex");
+    await act(async () => root?.unmount());
+    container?.remove();
+
+    // 执行与安全、网络代理挪到通用段，地址不变。
+    await renderApp("/settings/execution");
+    expect(locationOf()).toBe("/settings/execution");
+    await act(async () => root?.unmount());
+    container?.remove();
+
+    await renderApp("/settings/proxy");
+    expect(locationOf()).toBe("/settings/proxy");
   });
 
   it("应用内跳到旧版 /settings#组 时不丢锚点", async () => {

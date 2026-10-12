@@ -93,7 +93,9 @@ export interface GateUiText {
   };
   settings: {
     navLabel: string;
-    sections: { appearance: string; model: string; execution: string; diagnostics: string };
+    sections: { appearance: string; agents: string; execution: string; diagnostics: string };
+    /** AI Agent 详情页的「接入」一块（Codex 的模型服务在这里，A1）。 */
+    agentAccessTitle: string;
     localeTitle: string;
     localeOption: Readonly<Record<"system" | Locale, string>>;
     configWarningTitle: string;
@@ -190,10 +192,11 @@ function buildGateUiText(locale: Locale, dict: unknown): GateUiText {
       navLabel: text("settings.nav.label"),
       sections: {
         appearance: text("settings.sections.appearance"),
-        model: text("settings.sections.model"),
+        agents: text("settings.sections.agents"),
         execution: text("settings.sections.execution"),
         diagnostics: text("settings.sections.diagnostics"),
       },
+      agentAccessTitle: text("agents.detail.access.title"),
       localeTitle: text("settingsAgent.appearance.locale.title"),
       localeOption,
       configWarningTitle: text("settingsConnection.model.banner.warningTitle"),

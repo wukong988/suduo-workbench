@@ -318,8 +318,8 @@ export function SessionRuntime(props: {
     })();
   }, []);
 
-  // Codex 的全局默认在「模型服务」；其他 Agent 去「AI Agent」。
-  const openSettingsPage = useCallback((section: "model" | "agents") => navigateInApp(`/settings/${section}`), []);
+  // 去这家 Agent 的设置详情页：Codex 的全局默认与模型服务在 AI Agent › Codex 里（A1）。
+  const openSettingsPage = useCallback((agentId: string) => navigateInApp(`/settings/agents/${encodeURIComponent(agentId)}`), []);
   const [error, setError] = useState<RuntimeError | null>(null);
   /**
    * PR1：原来的 `busy` 被发送 / 上传 / 预览 / diff / 审批五件互不相干的事共用，

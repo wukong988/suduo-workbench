@@ -107,7 +107,7 @@ describe("英文界面：模型服务", () => {
     apiMocks.modelProvider.mockResolvedValue(
       modelProviderSettings({ origins: { providerId: user, baseUrl: managed, model: user, reasoningEffort: user, contextWindow: user } }),
     );
-    const { node } = await open("/settings/model");
+    const { node } = await open("/settings/agents/codex");
     expect(rowLabel(node, "model-url")).toBe("Service URL");
     expect(rowLabel(node, "api-key")).toBe("API key");
     expect(rowLabel(node, "model-name")).toBe("Default model");
@@ -124,7 +124,7 @@ describe("英文界面：模型服务", () => {
   });
 
   it("测试连接：成功按单复数写模型数，连不上时说明原因并给出去设置代理的入口", async () => {
-    const { node } = await open("/settings/model");
+    const { node } = await open("/settings/agents/codex");
     let result = await runTest(node, "model-test");
     expect(result?.textContent).toMatch(/^Connected · 1 model available · /);
 

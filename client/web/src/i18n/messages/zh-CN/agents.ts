@@ -6,7 +6,11 @@ export const agents = {
     defaultTitle: "新会话默认用",
     defaultDescription: "开工时默认选它；上次用过的 Agent 会优先。",
     listTitle: "本机的 Agent",
+    listDescription: "点一行查看详情：安装与登录、可执行文件路径，以及四种确认方式在它上面的实际效果。",
     listLabel: "AI Agent 列表",
+    /** 总览里每家一行（Agent 接入整合 A1）。 */
+    openDetail: (name: string) => `${name} 的详情`,
+    enable: (name: string) => `启用 ${name}`,
     recheckAll: "重新检测全部",
     termsNote: "服务地区与使用条款以各家官方为准。",
     channel: {
@@ -50,6 +54,74 @@ export const agents = {
     copied: "安装命令已复制，到终端里粘贴运行。",
     loginOpened: "已打开终端，按提示登录完成后点「重新检测」。",
     loginManual: (command: string) => `在终端里运行「${command}」，登录完成后点「重新检测」。`,
+  },
+  /** 设置 › AI Agent › 某家 Agent 的详情页（需求 4.3，Agent 接入整合 A1）。 */
+  detail: {
+    breadcrumb: "AI Agent",
+    backLabel: "返回 AI Agent 列表",
+    description: (vendor: string, channel: string) => `${vendor} · ${channel}`,
+    loading: "正在读取这家 Agent 的状态",
+    status: {
+      title: "状态与安装",
+      state: "状态",
+      stateDescription: "SuDuo 用这家 Agent 自己的命令检测它装好没有、能不能用。",
+      pathNotFound: "按你填的路径没有找到可执行文件",
+      install: "安装命令",
+      installDescription: "官方的安装命令，复制到终端里运行。SuDuo 不代装，也不替换你自己装的版本。",
+      upgradeDescription: "版本过低：用官方的安装命令升级，再点「重新检测」。",
+    },
+    enabled: {
+      title: "启用",
+      description: "停用后开工时不能选它，也不能委派、评审或共享到讨论里；已经开着的会话不受影响。",
+      defaultNote: "它是新会话的默认 Agent：停用后开工时会选第一家能用的。",
+    },
+    path: {
+      title: "可执行文件路径",
+      description: "留空时自动在 PATH 和常见安装目录里找；装在不常见的位置时填完整路径。",
+      autoPlaceholder: "自动查找",
+      found: (path: string) => `当前用的是 ${path}`,
+      bundled: "随 SuDuo 捆绑，不用设置路径。",
+      reset: "恢复自动查找",
+      saved: "已保存，正在重新检测。",
+    },
+    version: {
+      title: "版本",
+      unknown: "没读到版本",
+      verified: "SuDuo 验证过这个版本",
+    },
+    access: {
+      title: "接入",
+      description: (name: string) =>
+        `用 ${name} 自己的登录或配置（订阅登录，或它自己配置里的 Key 与网关）。SuDuo 不读取、不保存你的账号、令牌或密钥。`,
+      loginTitle: "登录",
+      loginDescription: "打开系统终端运行官方登录命令；在那里登录完，回到这里点「重新检测」。",
+      loginCommand: "登录命令",
+      signedIn: "已登录（以它自己的检测为准）。要换账号，可以在终端里重新登录。",
+      notInstalled: "先按上面的安装命令装好，再登录。",
+    },
+    permissions: {
+      title: "权限",
+      description: "四种确认方式在这家 Agent 上的实际效果。新会话默认用哪一种，在「执行与安全」里设。",
+      openExecution: "去执行与安全",
+    },
+    diagnostics: {
+      title: "诊断",
+      description: "诊断里这家 Agent 的检查项。",
+      label: "这家 Agent 的检查项",
+      none: "诊断里没有这家 Agent 的检查项：停用了、或者没装且不是默认 Agent 时不检查。",
+      open: "去诊断",
+    },
+    advanced: {
+      title: "高级",
+    },
+    /** 从「关于」挪来（A1）：直接编辑 Codex 的配置文件。 */
+    configFile: {
+      title: "直接编辑 Codex 配置文件",
+      description: "高级：绕过本页的检查直接改配置，改错可能导致会话无法启动。改完后到「诊断」确认一遍。",
+      opened: (path: string) => `已用系统编辑器打开：${path}`,
+      openFailed: "没能打开配置文件",
+      open: "用编辑器打开",
+    },
   },
   picker: {
     agent: "Agent",

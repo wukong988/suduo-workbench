@@ -442,19 +442,27 @@ export const englishSettingsStep: GateCStep = {
     await capture(context, "en-10-settings-appearance.png");
     await auditUntranslatedText(context, "settings-appearance", { mustCover: ["settings-theme", "settings-locale"] });
 
+    // 原「模型服务」在 AI Agent › Codex 的详情页里（A1）；名字沿用 settings-model 便于和以前的截图对照。
     await openKeyPage(page, {
       name: "settings-model",
-      url: context.origin + "/settings/model",
-      ready: "settings-page",
+      url: context.origin + "/settings/agents/codex",
+      ready: "codex-access",
     });
-    await page.getByRole("heading", { level: 2, name: text.sections.model, exact: true }).waitFor();
+    await page.getByRole("heading", { level: 2, name: "Codex", exact: true }).waitFor();
+    await page.getByTestId("codex-access").getByRole("heading", { level: 3, name: text.agentAccessTitle, exact: true }).waitFor();
+    if ((await nav.getByRole("link", { name: new RegExp(`^${escapeRegExp(text.sections.agents)}`, "u") }).getAttribute("aria-current")) !== "page") {
+      throw new Error(`在 Codex 详情页时，导航应停在「${text.sections.agents}」`);
+    }
     // 与中文 settings-codex 同一个前提：gate-c 的 CODEX_HOME 确定性地触发 Codex 配置提醒（gate-c-vm.sh 会加探针键）。
     const warning = page.getByTestId("model-config-warning");
     await warning.waitFor({ timeout: 30_000 });
-    await expectText(warning, text.configWarningTitle, "模型服务的 Codex 配置提醒");
+    await expectText(warning, text.configWarningTitle, "Codex 详情页「接入」里的配置提醒");
     await page.getByTestId("model-api-key-masked").waitFor();
+    await page.getByTestId("agent-permission-table").waitFor();
     await capture(context, "en-11-settings-model.png");
-    await auditUntranslatedText(context, "settings-model", { mustCover: ["model-config-warning", "model-api-key-masked"] });
+    await auditUntranslatedText(context, "settings-model", {
+      mustCover: ["model-config-warning", "model-api-key-masked", "settings-agent-detail", "agent-permission-table"],
+    });
 
     // gate-c 的服务以 SUDUO_MAX_APPROVAL_MODE=auto 启动：锁定说明是英文模板。
     await nav.getByRole("link", { name: new RegExp(`^${escapeRegExp(text.sections.execution)}`, "u") }).click();
@@ -464,7 +472,8 @@ export const englishSettingsStep: GateCStep = {
     if (!reason.includes(before.trim()) || !reason.includes(after.trim())) {
       throw new Error(`锁定说明应按英文模板「${before}…${after}」，实际为：${reason}`);
     }
-    await auditUntranslatedText(context, "settings-execution", { mustCover: ["settings-lock-reason"] });
+    await page.getByTestId("execution-permission-matrix").waitFor();
+    await auditUntranslatedText(context, "settings-execution", { mustCover: ["settings-lock-reason", "execution-permission-matrix"] });
 
     // 诊断：各项结论与处理建议来自本机服务（按请求语言生成），等全部检查落定再查。
     await nav.getByRole("link", { name: new RegExp(`^${escapeRegExp(text.sections.diagnostics)}`, "u") }).click();

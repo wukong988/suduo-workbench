@@ -76,8 +76,8 @@ export function SessionModelSwitcher({
   /** 全局默认（设置页里的 Codex 配置），用于说明「跟随默认」是什么。 */
   provider: ModelProviderSettingsDto | null;
   onChanged(next: SessionDto): void;
-  /** Codex 会话去「模型服务」（全局默认在那里），其他 Agent 去「AI Agent」。 */
-  onOpenSettings(section: "model" | "agents"): void;
+  /** 去这家 Agent 的设置详情页（Codex 的全局默认与模型服务在 AI Agent › Codex 里，A1）。 */
+  onOpenSettings(agentId: string): void;
   onError(cause: unknown): void;
 }) {
   const t = useT();
@@ -216,7 +216,7 @@ export function SessionModelSwitcher({
           </DropdownMenuSubContent>
         </DropdownMenuSub>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => onOpenSettings(isCodex ? "model" : "agents")}>
+        <DropdownMenuItem onSelect={() => onOpenSettings(session.agentId)}>
           <Settings2Icon />
           {isCodex ? text.openSettings : text.openAgentSettings}
         </DropdownMenuItem>
