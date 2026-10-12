@@ -27,7 +27,7 @@ export const conversation = {
       roomTasks: {
         title: "No room tasks in this project yet",
         description:
-          "When teammates @ the Codex you shared in this project's rooms, the tasks it runs on your computer show up here. You can view or stop them anytime.",
+          "When teammates @ the agent you shared in this project's rooms, the tasks it runs on your computer show up here. You can view or stop them anytime.",
       },
       sessions: {
         title: "No sessions in this project yet",
@@ -103,6 +103,7 @@ export const conversation = {
     loadFailed: "Couldn't load the model list. You can set up the model service in Settings.",
     isDefault: "Default",
     openSettings: "Global defaults and model service settings…",
+    openAgentSettings: "AI agent settings…",
   },
   approval: {
     label: "Waiting for you",

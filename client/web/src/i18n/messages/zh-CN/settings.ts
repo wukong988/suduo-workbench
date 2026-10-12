@@ -81,6 +81,11 @@ export const settings = {
     version: { title: "版本", keywords: "版本 关于 codex version" },
     license: { title: "许可", keywords: "许可 许可证 授权 商用 登记 源码 license commercial" },
     configFile: { title: "直接编辑 Codex 配置文件", keywords: "配置文件 config toml 高级" },
+    agentsDefault: { title: "新会话默认用", keywords: "默认 Agent AI Agent Codex Claude Code OpenCode Gemini Copilot Cursor Qwen Kimi 开工 agent default" },
+    agentsList: { title: "本机的 Agent", keywords: "AI Agent 安装 登录 状态 版本 Claude Code Codex OpenCode Gemini Copilot Cursor Qwen Kimi 未登录 agents login install" },
+    agentsConcurrency: { title: "同时运行", keywords: "并发 同时 运行 排队 上限 concurrency" },
+    desktopOpenAtLogin: { title: "开机自启", keywords: "开机 启动 自启动 登录时打开 桌面应用 open at login startup" },
+    desktopUpdates: { title: "更新", keywords: "更新 升级 新版本 检查更新 桌面应用 update" },
   },
   /** 有未保存的更改时，离开分组或页面前的提醒；titles 是各处登记的名字，为空时泛指「这里」。 */
   unsaved: {
@@ -158,7 +163,8 @@ export const settings = {
     },
     model: {
       unreadable: (message: string) => `读不到 Codex 的模型配置：${message}`,
-      notConfigured: "还没有配置服务地址或 API Key，开始会话前需要补上",
+      notConfigured: "Codex 还没登录 ChatGPT，也没配置服务地址与 API Key；用 Codex 开工前需要补上",
+      notNeeded: "Codex 还没配置；默认 Agent 不是 Codex，用到 Codex 时再配置",
       verifying: "正在验证…",
       listFailed: (message: string) => `Codex 没能取回模型清单：${message}`,
       configWarning: (summary: string | null) => `可用，但 Codex 对当前配置有提醒${summary === null ? "" : `：${summary}`}`,
@@ -289,7 +295,7 @@ export const settings = {
     },
   },
   about: {
-    description: "速舵 SuDuo：团队共享需求，本机 Codex 写代码。代码和对话只留在你的电脑上。",
+    description: "速舵 SuDuo：团队共享需求，本机的 AI Agent（Codex、Claude Code 等）写代码。代码和对话只留在你的电脑上。",
     versionTitle: "版本",
     codexCli: "Codex 命令行",
     cloud: "云端",

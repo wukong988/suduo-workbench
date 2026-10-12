@@ -6,7 +6,7 @@ const quoted = (names: readonly string[]) => names.map((name) => `“${name}”`
 export const settingsAgent = {
   mcp: {
     description:
-      "MCP servers connect Codex to external tools, such as databases, design files, and internal systems. The configuration is stored in Codex on this computer.",
+      "MCP servers connect Codex to external tools, such as databases, design files, and internal systems. The configuration is stored in Codex on this computer, and for now it applies only to Codex sessions.",
     addServer: "Add server",
     startup: {
       unknown: "Connection unconfirmed",
@@ -111,7 +111,7 @@ export const settingsAgent = {
   },
   skills: {
     description:
-      "Skills are instructions that tell Codex how to do things. The more that are available, the less room each one gets. Turn off the ones you rarely use so Codex understands the rest better.",
+      "Skills are instructions that tell Codex how to do things. For now they fully apply only to Codex sessions. The more that are available, the less room each one gets. Turn off the ones you rarely use so Codex understands the rest better.",
     scope: {
       user: "Personal",
       repo: "Project",
@@ -163,9 +163,9 @@ export const settingsAgent = {
     },
   },
   execution: {
-    description: "Choose how new sessions ask you to approve Codex's actions by default.",
+    description: "Choose how new sessions ask you to approve the AI agent's actions by default.",
     descriptionWithSessionNote:
-      "Choose how new sessions ask you to approve Codex's actions by default. You can change it for each session below the composer.",
+      "Choose how new sessions ask you to approve the AI agent's actions by default. You can change it for each session below the composer.",
     loading: "Loading execution and safety settings",
     loadFailed: (message: string) => `Couldn't load local settings: ${message}`,
     modes: {
@@ -197,7 +197,9 @@ export const settingsAgent = {
         `Your admin has limited the highest mode to “${label}”, so higher options aren't available. Contact your admin if you need them.`,
     },
     matrix: {
-      label: "What each mode allows",
+      label: "What each mode allows in Codex",
+      otherAgents:
+        "The table shows Codex. Other agents map these modes onto their own permission systems, so the effect isn't identical. For example, in “Ask when out of bounds”, Claude Code edits files and runs common file commands in the project folder without asking but still asks before other commands, and OpenCode allows web fetches.",
       mode: "Mode",
       files: "Files",
       network: "Network",

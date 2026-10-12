@@ -1,7 +1,7 @@
 /** 设置里与 Codex 怎么干活有关的分组：MCP 服务、Skills、执行与安全，以及本机的通知、外观。 */
 export const settingsAgent = {
   mcp: {
-    description: "MCP 服务给 Codex 接上外部工具（数据库、设计稿、内部系统等）。配置保存在这台电脑的 Codex 里。",
+    description: "MCP 服务给 Codex 接上外部工具（数据库、设计稿、内部系统等）。配置保存在这台电脑的 Codex 里，目前只对 Codex 会话生效。",
     addServer: "添加服务",
     /** 启动状态。unknown：列表里拿不到连接信息，可能没启动成功，也可能还没启动。 */
     startup: {
@@ -98,7 +98,7 @@ export const settingsAgent = {
     },
   },
   skills: {
-    description: "Skill 是给 Codex 的做事说明。可用的越多，每条说明能分到的篇幅越少——停用不常用的，常用的会被理解得更准。",
+    description: "Skill 是给 Codex 的做事说明，目前只对 Codex 会话完整生效。可用的越多，每条说明能分到的篇幅越少——停用不常用的，常用的会被理解得更准。",
     /** Skill 的来源：user=个人目录 / repo=项目内 / system=内置 / admin=管控；不认识的显示 scopeOther。 */
     scope: {
       user: "个人",
@@ -151,8 +151,8 @@ export const settingsAgent = {
     },
   },
   execution: {
-    description: "新会话默认用哪种方式确认 Codex 的操作。",
-    descriptionWithSessionNote: "新会话默认用哪种方式确认 Codex 的操作。每个会话都可以在输入框下方单独调整。",
+    description: "新会话默认用哪种方式确认 AI Agent 的操作。",
+    descriptionWithSessionNote: "新会话默认用哪种方式确认 AI Agent 的操作。每个会话都可以在输入框下方单独调整。",
     loading: "正在读取执行与安全设置",
     loadFailed: (message: string) => `没能读取本机设置：${message}`,
     /** 审批档的用户词表（需求 §5.1）。 */
@@ -183,7 +183,10 @@ export const settingsAgent = {
     },
     /** 三种方式的实际权限：让人看清「选了会发生什么」。 */
     matrix: {
-      label: "三种方式的实际权限",
+      label: "三种方式在 Codex 上的实际权限",
+      /** 其他 Agent 按各自机制换算（按 Agent 分列的权限表随「AI Agent」详情页上线）。 */
+      otherAgents:
+        "上表是 Codex 的效果。其他 Agent 按各自的权限机制换算，效果不完全相同：例如在「越界时确认」下，Claude Code 在项目目录内改文件和常见的文件命令不再询问、其他命令仍会询问，OpenCode 会放行联网查资料。",
       mode: "方式",
       files: "文件",
       network: "联网",

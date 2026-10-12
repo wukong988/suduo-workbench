@@ -52,6 +52,14 @@ export const codexAccountQuery = queryOptions({
   refetchOnWindowFocus: false,
 });
 
+/** 各家 Agent 的设置（默认 Agent、启用、并发）；与「AI Agent」分组共用缓存。 */
+export const agentSettingsQuery = queryOptions({
+  queryKey: ["agent-settings"] as const,
+  queryFn: () => api.agentSettings(),
+  staleTime: 30_000,
+  retry: false,
+});
+
 export const codexModelsQuery = queryOptions({
   queryKey: settingsKeys.codexModels,
   queryFn: () => api.codexModels(),

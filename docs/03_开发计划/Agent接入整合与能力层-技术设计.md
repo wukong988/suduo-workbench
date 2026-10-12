@@ -1,0 +1,425 @@
+---
+id: suduo-tech-design-agent-integration-capability-001
+title: Agent 接入整合与能力层 技术设计
+doc_type: technical_design
+requirement_id: suduo-requirement-agent-integration-001, suduo-requirement-capability-layer-001
+expression_spec: v1
+updated: 2026-10-10
+---
+
+# Agent 接入整合与能力层 技术设计
+
+> 一句话：在 0.11.0 多 Agent 架构上，按 Agent 加「接入方式 + 本机 Key」，会话启动时按各家的会话级通道注入，不再写 Agent 的配置文件；设置与首启改成以 Agent 为中心；再以本机工具服务为骨架做能力层一期（个人 MCP 转发、Skills 按会话挂载、写操作调用前确认）。尽量复用已有状态、端点与存储。｜最后更新：2026-10-11（用户确认，开始实施）
+>
+> 需求：[Agent 接入与设置整合](../02_需求设计/Agent接入与设置整合-需求.md)、[能力层（Skills、MCP 与插件）](../02_需求设计/能力层与插件-需求.md)。决策：[ADR-0018](../06_决策记录/ADR-0018-凭据边界修订-用户交给SuDuo的密钥本机代管且只注入SuDuo会话.md)、[ADR-0019](../06_决策记录/ADR-0019-能力层归属与按会话挂载-SuDuo托管的能力不写入Agent全局配置.md)、[ADR-0020](../06_决策记录/ADR-0020-工具写操作确认前移到调用之前.md)（均 accepted，2026-10-11）；前序 [多 Agent 接入与协作-技术设计](多Agent接入与协作-技术设计.md)。
+
+---
+
+## 一、设计概述
+
+**目标对齐**：
+- 0.11.0 的问题不在运行时（三条通道都跑通了），而在「配置从哪来、注入到哪去」：Codex 的接入写进用户的 `~/.codex`，Claude 的接入完全靠用户自己，Skills / MCP 只进 Codex。本设计把「SuDuo 里配的东西」收归 SuDuo（按 Agent 存、Key 本机保管），在会话启动时按各家的会话级通道注入，不再写 Agent 的配置文件。
+- 用户得到：一处配置每家 Agent 的接入与模型；没订阅也能用自己的 API Key（可带自定义 API 地址）跑 Claude；未就绪有唯一动作、登录后自动刷新、不拒绝开工；一处添加的 MCP / Skills 对所有 Agent 自动生效；写操作在调用之前确认。
+- 交付：**0.11.1** 缺陷修复（S0）→ **0.12.0** Agent 接入整合（A1–A5）→ **0.13.0** 能力层一期（C1）→ 二期插件与团队目录（C2）→ 三期（C3）。
+- 原则：复用已有的状态枚举、端点、设置文件；不为本设计新增数据库迁移（能力层一期的能力库表除外）。
+
+| 项 | 说明 |
+|----|------|
+| 名称 | Agent 接入整合与能力层 |
+| 核心职责 | 按 Agent 的接入方式与本机 Key；会话启动注入；就绪与登录；模型来源；设置与首启重排；能力层一期 |
+| 设计原则 | SuDuo 自身不写 Agent 配置文件（R1 / ADR-0019）；只注入 SuDuo 启动的进程（ADR-0018）；订阅凭据不碰（ADR-0016）；检测与告知、不拒绝（ADR-0004）；复用优先 |
+| 覆盖范围 | client（server / web / contracts / desktop）；二期起涉及 cloud |
+| 不覆盖 | 内嵌终端、跨协议转换网关、ACP 的 Key 保管、插件与团队目录（二期）、自带配置读取与导入（三期）、hooks、B 层系统互通 |
+
+---
+
+## 二、方案与架构
+
+```
+ web：设置（AI Agent 总览 / 详情 · 执行权限 · 出网代理 · 能力）· 首启 · 开工对话框 · 未就绪提示卡 · 确认卡
+        │  /api/v1/agents/*  /api/v1/settings/agents*  /api/v1/codex/account/*  /api/v1/capabilities/*（C1）
+ ┌──────▼─────────────────────────── 本机服务 client/server ───────────────────────────────┐
+ │ Agent 描述表(catalog) → 状态检测(agent-catalog-service) ← 登录发起(terminal-login / Codex 账号) │
+ │ Agent 设置(agent-settings.json，按 Agent 加字段) + 本机 Key(secrets/access.json, 600)          │
+ │        │                                                                                │
+ │        ▼  会话启动 / 续接时组装（launch-options）：接入 env / Codex 线程覆盖 · 模型 · 权限 · 能力   │
+ │  CodexRuntime            ClaudeRuntime                AcpRuntime                         │
+ │  thread/start|resume     query({env, model, effort,   session/new|load                   │
+ │  {modelProvider, config}   settingSources, plugins,      {mcpServers} + 子进程 env          │
+ │                            mcpServers})                                                  │
+ │        └───────────── 本机工具服务（ADR-0015）◀───────────┘                                 │
+ │          工具注册表：SuDuo 自带 + 我的 MCP（C1，命名空间）· 只读 / 写                         │
+ │          令牌 → 可见工具（会话类型 × 项目启用 × 房间）· 调用前确认 + 兜底 · 凭据注入 · 上游转发     │
+ └────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+| 关键原则 | 说明 |
+|----------|------|
+| 一处组装、三处翻译 | 「用哪个 Key、哪个模型、挂哪些能力」在启动组装函数里决定；三个运行时只把结果翻译成各家参数；续接与重建线程同样经过组装（拿当时的配置） |
+| Key 只在注入时取明文 | 本机 Key 只在组装时读出，经子进程环境变量（或实测确认不落盘的线程配置）交给 SuDuo 启动的进程；日志、诊断、DTO 一律掩码 |
+| 不写 Agent 配置文件 | 不再调用会写用户配置的操作（`codex login --with-api-key`、Codex 配置写入接口）；例外只有用户点「还原」，以及能力层一期上线前沿用的 0.11.0 Skills / MCP 页 |
+| 状态只来自官方 | Codex `account/read`；Claude `claude auth status`；ACP 以 `session/new` 结果为准；SuDuo 保管 Key 时加一次最小请求检测 |
+
+**与现有系统的关系 / 边界**：
+
+| 涉及模块 | 本设计如何动它 | 保留 / 不动什么 |
+|----------|----------------|------------------|
+| `application/agents/*` | 描述表加 2 个字段；检测结果加「生效来源」；设置按 Agent 加字段；模型来源改为会话中拿到的列表 | 已有 7 种状态、检测缓存、终端登录方式、`binOverride` / 启用（已有，补界面） |
+| `application/model-provider-service.ts` + `/api/v1/settings/model-provider` | A2 起不再写 `~/.codex`：只用于读取 0.11.0 写入的项（迁移提示）与「还原」 | Codex `config/read` 读默认模型 |
+| `application/codex-account-service.ts` + `/api/v1/codex/account/*` | 归入 Codex 详情页的「自己的登录」 | 每次单独起 app-server 的做法、网页版已可用 |
+| `infrastructure/runtime/{codex,claude,acp}` | 改为接收组装结果；Claude 只读档加载用户级配置；C1：三家走调用前确认 | 事件翻译、审批坞、回合管理 |
+| `infrastructure/mcp/*` + `application/session-tools/*` | C1：注册表接「我的 MCP」、可见工具裁剪、调用前确认与兜底、上游转发 | 令牌即身份、会话上下文、SuDuo 自带写工具的草稿语义 |
+| `application/skill-admin-service.ts`、MCP 设置 | 保留为「能力 › Codex 自带」 | 不搬动用户文件 |
+| web 设置、首启、开工、会话模型菜单 | 重排与新页面 | 外观、通知、账号、团队服务、代码目录、桌面应用 |
+| cloud | 只在二期（团队目录）新增 | 其余不动 |
+
+---
+
+## 三、关键决策与取舍
+
+- **D-T1 Codex 用 SuDuo 保管的 Key 时，按线程覆盖服务商，不写 `~/.codex`**：`thread/start` / `thread/resume` 支持 `modelProvider` 与 `config`（0.159.2 `ThreadStartParams` / `ThreadResumeParams` 已核对）。在 `config` 里放 `model_providers.suduo_key`（`base_url`、`wire_api = "responses"`、`env_key`），`modelProvider = "suduo_key"`；模型名与上下文窗口（0.11.0 模型服务的字段）同样放进线程覆盖。**Key 默认走 `env_key`**：指向一个不以 `SUDUO_` 开头的环境变量，在启动共享 app-server 时注入；换 Key 时重启 app-server（会话已有重连与重放）。把令牌直接放进线程配置的写法，只有在实测确认不会落进 Codex 的会话记录（`~/.codex/sessions`、状态库）后才用。没选「每个会话一个 CODEX_HOME」（Tutti 的做法）：SuDuo 共用一个 app-server，按会话拆主目录要改成每会话一个进程，且 ChatGPT 登录要软链 `auth.json`。
+- **D-T2 Codex 就绪 = `account/read` 或 SuDuo 保管了 Key**（A3，与「仍然开工」同时上线）：用 `account/read` 的 `requiresOpenaiAuth` 与账号信息判断；不读凭据文件。S0 不改（前端 `isUsable` 只认 `ready` / `installed`，提前改会让部分用户选不到 Codex）。
+- **D-T3 Claude 用 SuDuo 保管的 Key 时走 `query()` 的 `env`**：SDK 的 `env` 整体替换子进程环境，组装时在继承环境上叠加——填了地址：`ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN`；没填：`ANTHROPIC_API_KEY`；并清掉另一组，避免优先级歧义。所有 Claude 会话加 `CLAUDE_AGENT_SDK_CLIENT_APP=suduo/<版本>`（ADR-0016 第 5 条如实标识，S0）。
+- **D-T4 Claude 只读档（S0）**：`settingSources: ["user"]`（拿到用户级配置里的 Key / 网关 / apiKeyHelper），`settings: { disableAllHooks: true }`，`disallowedTools` 保留全部写工具，`strictMcpConfig: true`，环境加 `ENABLE_CLAUDEAI_MCP_SERVERS=false`（房间与只读会话）。不加载 `project`：项目的 `.claude/settings.json` 可带 `env` / `apiKeyHelper` 改变请求去向或执行命令，而只读档也用于别人触发的房间任务。S0 实测：用户级配置放行 `Bash(*)`、`Write` 时只读档仍拒绝；hooks 不执行；claude.ai 连接器不出现。
+- **D-T5 Claude 模型列表**：会话启动后调用 `supportedModels()`（返回模型与 `supportedEffortLevels`），按 Agent 缓存「上一次拿到的列表」；开工对话框用缓存，没有缓存用别名兜底并标注。不另起探测进程。
+- **D-T6 ACP 模型**：`session/new` 回包 `configOptions` 中 category 为 `model`、`thought_level` 的项，经 `session/set_config_option` 切换；同样按 Agent 缓存，开工对话框没有缓存时显示「开工后可选」。
+- **D-T7 本机 Key**：`<数据目录>/secrets/access.json`（数据目录已有 `secrets/`），600，暂存文件 + 改名原子写；DTO 只回掩码（后 4 位）；日志与诊断的脱敏清单加上这些字段。桌面版改系统钥匙串（Electron `safeStorage`）在 A5 评估，不阻塞。
+- **D-T8 未就绪不拒绝**：`startThread` 只在「未安装」时抛 `AGENT_NOT_READY`（沿用）；「需要登录」不拒绝。前端提示卡 + 「仍然开工」。认证失败在翻译层映射为各家自己的原因码与文案。
+- **D-T9 登录与自动检测**：Codex 走已有的 `/api/v1/codex/account/login`；其他走已有的 `/api/v1/agents/:id/login`（打开终端）。前端在提示卡或设置页停留期间每 5 秒调用已有的 `/recheck`，最多 3 分钟。
+- **D-T10 工具注册表与命名（C1）**：所有对 Agent 暴露的工具都经 SuDuo 的同一个 MCP 端点；「我的 MCP」的工具名为 `<短名>__<工具名>`，超过 64 字符截断加 6 位哈希；短名在添加时定、冲突时加序号。
+- **D-T11 只读 / 写（C1）**：MCP 工具 `readOnlyHint = true` → 只读；其余 → 写。SuDuo 自带工具按现有清单。转发给 Agent 的工具清单里，SuDuo 按自己的判定重写 `readOnlyHint`。
+- **D-T12 调用前确认（C1，ADR-0020）**：
+  - Codex：SuDuo 工具服务的 `default_tools_approval_mode` 由 `approve` 改为 `writes`（10-08 实测：只读不问、写弹征求同意），配合 D-T11 重写的标注；完整处理 `mcpServer/elicitation/request`（不再一律拒绝）→ 确认卡。
+  - Claude：`allowedTools` 不再整体放行 `mcp__suduo`（现 `claude-permissions.ts:33、37`），改由 `canUseTool` 判断：只读直接放行，写 → 确认卡。
+  - ACP：`session/request_permission` 识别为 SuDuo 工具时，只读回「允许一次」，写 → 确认卡 → 「允许一次」。顺带修掉询问档下 SuDuo 写工具的两次确认，以及只读档拒掉 Gemini / Kimi 的 SuDuo 读工具。
+  - 兜底（按会话档位静态决定，不做参数哈希）：会话处于 Agent 不会来问的档位（例如 Claude 完全访问）时，工具服务对「我的 MCP」的写调用直接挂起并弹确认卡，等待超时或回合中断按「未同意」返回；SuDuo 自带的需求写工具沿用 ADR-0015 的挂起 + 草稿。
+  - 确认卡提供「同意 / 完全同意 / 拒绝」（用户 2026-10-11）：「完全同意」由 SuDuo 按（会话, 工具）记住，之后该工具的写调用直接放行并在时间线标注；范围是否扩大到本会话全部写操作，C1 实施前与用户确认。
+- **D-T13 上游 MCP 连接池（C1）**：命令行方式每台机器每个服务一个进程、多会话共用，按需启动、空闲 10 分钟停（按 PID 管理）；凭据在启动时以环境变量注入（命令行）或在转发时加请求头（HTTP）。一期只转发 `tools/list` 与 `tools/call`。
+- **D-T14 Skills 挂载（C1）**：能力库目录 `<数据目录>/capabilities/skills/<名>/`。Codex：`skills/extraRoots/set` 是连接级，登记所有 SuDuo 托管的 Skill 根目录，再按线程用 `config` 覆盖关掉本项目未启用的（实测；不行则 Codex 上按全部项目启用并如实标注）。Claude：按「启用集合」生成只含 `skills/`（软链到能力库）的本地插件目录，经 `plugins: [{type: "local", path}]` 传入。ACP：`skill_list` / `skill_read` 两个 SuDuo 只读工具 + 开场说明里的目录。
+
+---
+
+## 四、核心流程 / 逻辑
+
+### 4.1 会话启动组装
+
+```
+startThread / resumeThread(sessionId)
+  → 读会话：agentId、项目、角色（主会话 / 评审 / 房间 / 只读）、档位
+  → Agent 设置[agentId]：接入方式、地址、默认模型 / 强度、路径
+  → 接入方式 = suduo_key → 本机 Key
+  → （C1）能力：本项目启用的我的 MCP 与 Skills；房间会话为空
+  → 签发工具令牌（上下文含可见工具清单）
+  → 翻译：
+       Codex  : thread/start|resume { modelProvider?, config: { model_providers.suduo_key?, mcp_servers.suduo, skills…? }, model?, effort? }
+       Claude : query({ env: 继承 + 接入 + 开关, model?, effort?, settingSources, settings?, plugins?, mcpServers: { suduo }, 权限… })
+       ACP    : session/new|load { mcpServers: [suduo http] } + 子进程 env（描述表开关）+ set_config_option(model)?
+```
+
+| 处理规则 | 说明 |
+|----------|------|
+| 续接重放 | 每次 `thread/resume`、Claude 重新 `query`、ACP `session/load` 都重新组装（新令牌、当时的接入）；Codex 续接必须重传 MCP 配置（10-08 实测） |
+| 进行中的回合 | 改接入方式不打断进行中的回合（界面告知） |
+| 失败处理 | 选了 SuDuo 保管的 Key 但 Key 缺失 → 返回原因码，前端显示「配置 Key」；能力挂载单项失败不阻断开会话，会话信息里标出 |
+| 可观测性 | 日志 `launch.assembled`（agent、接入方式、能力数、降级数），不含 Key 与参数 |
+
+### 4.2 就绪检测与登录
+
+```
+GET /api/v1/agents → 每家：路径 → 版本 → 登录状态（官方命令 / 接口）→ 状态（已有 7 种）+ 生效来源
+点「登录」→ Codex：POST /api/v1/codex/account/login → authUrl（桌面经外壳打开浏览器 / 网页 window.open）
+         其他 ：POST /api/v1/agents/:id/login → 打开系统终端跑官方命令
+停留在提示卡或设置页：每 5 秒 POST /recheck，≤ 3 分钟；ready 即刷新
+```
+
+| 处理规则 | 说明 |
+|----------|------|
+| 缓存 | 就绪 10 分钟、未就绪 1 分钟（沿用）；`/recheck` 绕过 |
+| Codex（A3） | `account/read` 的结果 + SuDuo 保管的 Key |
+| Claude | `claude auth status` 的 `loggedIn` 与 `authMethod`（只取枚举值）；SuDuo 保管 Key 时以「检测」的最小请求为准 |
+| Gemini | 额外查目录信任，未信任给提示（不自动信任） |
+
+### 4.3 工具调用（C1）
+
+```
+Agent 想调用 X（经 SuDuo MCP 端点）
+  ├─ Codex : X 只读 → 直接 tools/call；X 写 → mcpServer/elicitation/request → 确认卡
+  ├─ Claude: canUseTool(mcp__suduo__X) → 只读放行 / 写 → 确认卡
+  └─ ACP   : request_permission（识别为 SuDuo 工具）→ 只读「允许一次」/ 写 → 确认卡 →「允许一次」
+同意 → Agent 调用 tools/call → 端点注入凭据 → 上游转发 → 结果（来源标「我的 MCP 名」）
+兜底：会话处于 Agent 不会来问的档位 → 端点对写调用挂起 + 确认卡；超时 / 中断 → 返回「未同意」
+```
+
+**模拟示例**：Budi 在「商城」项目用 Claude Code 开工，他添加过 `jira` MCP（HTTP，令牌存本机）与 Skill `commit-style`。组装：接入 = Agent 自己的（订阅）；模型取设置里的默认；能力 = SuDuo 自带工具 + `jira__*` 8 个工具 + `commit-style`（Claude 原生：生成本地插件目录 `<数据目录>/capabilities/claude-plugins/<启用集合哈希>/skills/commit-style → 能力库`）。`query()` 带 `plugins` 与 `mcpServers.suduo`。Claude 调 `mcp__suduo__jira__create_issue` → `canUseTool` → SuDuo 判定为写 → 审批坞弹确认卡 → Budi 同意 → Claude 调用 → 端点从本机 Key 取 Jira 令牌、经上游连接池转发 → 结果回到时间线，来源标「我的 MCP jira」。
+
+---
+
+## 五、测试策略
+
+- [ ] 单元：启动组装各分支（接入方式 × 角色 × 房间）；三运行时的翻译（快照）；本机 Key 的脱敏与文件权限；就绪与生效来源判定；只读 / 写判定与标注重写；兜底挂起与超时；工具名截断与命名空间；Claude 插件目录结构。
+- [ ] 集成：假 ACP Agent（`fake-script-agent.mjs` 已有）+ 假上游 MCP（命令行与 HTTP 各一）+ 假 Anthropic 兼容服务（12.2 同款）跑通组装 → 调用 → 确认 → 转发；Codex 用真实 app-server + 假上游 MCP。
+- [ ] 真实端到端（每片在 18788 + 19091 分支栈上）：Codex 用 SuDuo 保管的 Key（用户自己的 API 地址，Key 从钥匙串取、不落文件）跑真实回合，前后对比 `~/.codex/config.toml` 与 `auth.json` 的哈希不变；Claude 订阅（本机已登录）与 SuDuo 保管 Key（假服务）两路；OpenCode；网关配置在用户级 Claude 配置时的只读评审会话可用；房间任务看不到我的 MCP 与 claude.ai 连接器。
+- [ ] gate-c：`settings-codex` 改为 Codex 详情页；`mcp-settings` 改为能力页（C1）；`settings-shell` 导航断言；英文冒烟的设置页文案；C1 新增一步「能力挂载」（假 Agent + 假上游 MCP，验证调用前确认）。
+- [ ] 迁移演练：临时 HOME 下放一份 0.11.0 写过 `model_provider = "suduo"` 的 `config.toml`，升级后看到提示；「还原」后只少了 `model_provider` 与 `[model_providers.suduo]`，其余项按用户选择处理。
+
+---
+
+## 六、数据设计
+
+| 实体 / 文件 | 关键字段 | 说明 |
+|------|----------|------|
+| `agent-settings.json`（已有，与 `settings.json` 同目录） | 已有：`defaultAgentId`、并发、各家 `enabled`、`binOverride`；新增各家 `access: "agent" \| "suduo_key"`、`baseUrl?`、Codex 的 `model?` / `contextWindow?`、`defaults: { model?, effort? }` | 现有读取能容忍新增字段（`agent-settings-store.ts:81-93`），不升版本、不改已有字段名，可回滚到 0.11 |
+| `secrets/access.json`（新，600） | `entries[ref]: { value, updatedAt }`；ref = `agent:<id>` / `capability:<id>:<字段>` | 明文只在这里 |
+| SQLite `capabilities`（C1，迁移 027） | `id, kind(mcp/skill), name, short_name, config_json, install_dir, created_at` | 我的能力库 |
+| SQLite `capability_projects`（C1） | `capability_id, project_id, enabled` | 无行 = 全部项目启用 |
+| cloud 插件包 / 版本 / 项目推荐（二期） | 发布人、sha256、变化说明、存储键 | 团队目录 |
+
+**状态 / 枚举**：
+
+| 字段 | 值 | 说明 |
+|------|----|------|
+| `AgentStatus` | 沿用 `checking / ready / installed / not_installed / auth_required / version_unsupported / error` | 不新增 |
+| `access` | `agent / suduo_key` | 用户配置 |
+| `effectiveSource`（只展示） | `subscription / agent_key / suduo_key / unknown` | 来自检测（Claude `authMethod`、Codex `account/read`） |
+| `support`（C1） | `native / degraded` | 能力对某家 Agent 的支持 |
+| `risk`（C1） | `read / write` | 工具风险 |
+
+---
+
+## 七、接口设计
+
+| 端点 | 方法 | 作用 | 状态 |
+|------|------|------|------|
+| `/api/v1/agents` | GET | 总览；返回加 `effectiveSource` | 已有，扩展 |
+| `/api/v1/agents/:id/recheck` | POST | 重新检测（自动检测也用它） | 已有 |
+| `/api/v1/agents/:id/login` | POST | 打开终端跑官方登录命令 | 已有 |
+| `/api/v1/agents/:id/models` | GET | 模型列表；返回加来源（agent / cached / fallback） | 已有，扩展 |
+| `/api/v1/settings/agents` | GET / PUT | 默认 Agent、并发、各家启用 / 路径 / 接入方式 / 地址 / 默认模型；Key 只回掩码 | 已有，扩展 |
+| `/api/v1/settings/agents/:id/key` | PUT / DELETE | 保存 / 删除 SuDuo 保管的 Key | 新增 |
+| `/api/v1/settings/agents/:id/check` | POST | 用当前接入检测（状态检查 + 最小请求） | 新增 |
+| `/api/v1/codex/account/*` | GET / POST | ChatGPT 登录、退出 | 已有 |
+| `/api/v1/settings/model-provider` | GET | 读出 0.11.0 写入 `~/.codex` 的项（迁移提示） | 已有，改用途 |
+| `/api/v1/settings/model-provider/restore` | POST | 删除 `model_provider = "suduo"` 与 `[model_providers.suduo]`，可选删同期写入的模型项 | 新增 |
+| `/api/v1/capabilities` 及子路径（C1） | 见能力层需求第十节 | 我的能力、测试、按项目启用 | 新增 |
+
+契约放 `client/contracts`（`agents.ts` 扩展；新增 `capabilities.ts`）；二期的放 `cloud/contracts`，两端都跑质量门。
+
+---
+
+## 八、文件结构 / 变更清单
+
+路径相对 `client/`。
+
+**S0（0.11.1）**——只修缺陷，不改现有行为
+- `[MODIFY] server/src/infrastructure/runtime/claude/claude-permissions.ts`：只读档 `settingSources: ["user"]` + `disableAllHooks` + `ENABLE_CLAUDEAI_MCP_SERVERS=false`（D-T4，先实测）
+- `[MODIFY] server/src/infrastructure/runtime/claude/claude-runtime.ts`：`CLAUDE_AGENT_SDK_CLIENT_APP`；续接找不到原记录时发告知事件
+- `[MODIFY] web/src/features/settings/sections/ModelSection.tsx`、`web/src/features/settings/health.ts`、`web/src/app/pages/doctor-summary.ts`：「已配置」= Codex 已登录（`/api/v1/codex/account`）或配了服务商；默认 Agent 不是 Codex 时降为提示
+- `[MODIFY] web/src/i18n/messages/{zh-CN,en}/settingsAgent.ts`、`settingsConnection.ts`、`workbench.ts`、`settings.ts`、`setup.ts`、`conversation.ts`，`server/src/i18n/messages/{zh-CN,en}/workspace.ts`、`session.ts`：去掉写死的 Codex；权限说明按 Agent；「填写路径」改为指向安装说明
+- `[MODIFY] web/src/features/settings/sections/ProxySection.tsx`：确认只计 Codex 会话，其他「下次生效」
+- `[MODIFY] web/src/features/sessions/SessionModelSwitcher.tsx`、`web/src/app/SessionRuntime.tsx`：非 Codex 会话不显示 Codex 默认值与「模型服务」链接
+- `[MODIFY] web/src/event-projection/shared.ts`、`web/src/i18n/messages/{zh-CN,en}/timeline.ts`：Claude 认证失败用自己的文案与「去 AI Agent 设置」
+- `[MODIFY] web/src/features/settings/sections.ts`：设置搜索收录 AI Agent、桌面应用
+- `[MODIFY] server/src/infrastructure/runtime/acp/acp-profiles.ts`：Kimi 设 `KIMI_MCP_TOOL_TIMEOUT_MS`
+- 不在 S0：Codex 真实就绪（A3）、默认 Agent 规则（待用户确认，A3）、ACP 只读档放行 SuDuo 读工具（随 C1 统一处理；S0 先核对 0.11.0 现状，确有拒绝再单独修）
+
+**A1 设置中枢**
+- `[MODIFY] web/src/features/settings/sections.ts`、`web/src/features/settings/SettingsPage.tsx`：新分组与旧地址跳转
+- `[NEW] web/src/features/settings/sections/agents/AgentsOverview.tsx`、`AgentDetail.tsx`、`AgentPermissionTable.tsx`
+- `[MODIFY] web/src/features/settings/sections/AgentsSection.tsx`（拆分）、`ExecutionSection.tsx`、`ProxySection.tsx`（挪段）、`AboutSection.tsx`、`SkillsSection.tsx` / `McpSection.tsx`（页头说明「只对 Codex 生效」）
+- `[MODIFY] server/src/application/agents/agent-settings-store.ts`（新增字段）、`server/src/infrastructure/http/routes/agents-routes.ts`；`contracts/src/agents.ts`
+
+**A2 接入与本机 Key**
+- `[NEW] server/src/application/secrets/local-secret-store.ts`
+- `[NEW] server/src/application/agents/launch-options.ts`（启动组装）
+- `[MODIFY] server/src/application/model-provider-service.ts`：不再写 `~/.codex`；读取与还原
+- `[MODIFY] server/src/infrastructure/runtime/codex/codex-runtime.ts`（线程级服务商、`env_key`）、`claude/claude-runtime.ts`（`env`）、`acp/acp-runtime.ts`（接收组装结果）
+- `[NEW] web/src/features/settings/sections/agents/AccessPanel.tsx`；`ChatGptAccount.tsx` 挪到 Codex 详情；迁移提示与还原对话框
+
+**A3 就绪与登录、首启**
+- `[MODIFY] server/src/application/agents/agent-catalog-service.ts`（Codex `account/read`、生效来源、Gemini 信任提示）
+- `[NEW] web/src/features/agents/ReadinessCard.tsx`；`[MODIFY] web/src/features/requirements/components/StartSessionDialog.tsx`、`web/src/features/agents/StartOptions.tsx`、`web/src/features/agents/queries.ts`（`isUsable`、默认 Agent 规则——待确认）、会话输入框
+- `[MODIFY] web/src/app/pages/SetupPage.tsx`（步骤重排）、`web/src/app/pages/setup-pending.ts`、`web/src/features/my-work/MyWorkPage.tsx`（待办实时）
+
+**A4 模型**
+- `[MODIFY] server/src/application/agents/agent-models.ts`：Claude 与 ACP 用缓存列表 + 兜底
+- `[MODIFY] server/src/infrastructure/runtime/claude/claude-runtime.ts`（会话启动后 `supportedModels()` 写缓存）、`acp/acp-runtime.ts`（`configOptions` 的 model / thought_level、`set_config_option`）
+- `[MODIFY] web/src/features/agents/StartOptions.tsx`、`web/src/features/sessions/SessionModelSwitcher.tsx`：按 Agent 的默认与档位、芯片显示实际模型
+
+**A5 收尾**
+- 诊断（`server/src/infrastructure/doctor/doctor-service.ts` 带生效来源）、gate-c（`server/test/gate-c/steps/settings-codex.ts`、`settings-shell.ts`、`english-smoke.ts`）、README / 总览 / CHANGELOG、桌面版 Key 改系统钥匙串评估
+
+**C1 能力层一期**
+- `[MODIFY] server/src/application/session-tools/catalog.ts`：注册表接「我的 MCP」、命名空间、只读 / 写
+- `[MODIFY] server/src/infrastructure/mcp/mcp-endpoint.ts`、`tool-tokens.ts`：可见工具 = 会话类型 × 项目 × 房间；标注重写；兜底挂起
+- `[MODIFY] server/src/infrastructure/runtime/codex/codex-runtime.ts`：`default_tools_approval_mode = "writes"`、处理 `mcpServer/elicitation/request`、Skill 根目录登记
+- `[MODIFY] server/src/infrastructure/runtime/claude/claude-permissions.ts`、`claude-runtime.ts`：`allowedTools` 不再整体放行 `mcp__suduo`、`canUseTool` 按只读 / 写、`plugins`
+- `[MODIFY] server/src/infrastructure/runtime/acp/acp-runtime.ts`：识别 SuDuo 工具、只读放行、写走确认卡、`skill_list` / `skill_read`
+- `[NEW] server/src/application/capabilities/{capability-store,upstream-mcp-pool,skill-mount}.ts`、`server/src/infrastructure/http/routes/capabilities-routes.ts`；迁移 `027_capabilities`
+- `[NEW] web/src/features/settings/sections/capabilities/*`；`[NEW] contracts/src/capabilities.ts`
+
+**C2 插件与团队目录（二期）**：`server/src/application/capabilities/plugin-package.ts`（Agent Plugins 1.0 + `dev.suduo`、sha256、安装前清单）；`cloud/server/src/…/plugins/*`、迁移、`cloud/contracts/src/plugins.ts`。
+
+---
+
+## 九、依赖与配置
+
+**Agent 描述表新增字段**（`application/agents/catalog.ts`；已有的 `auth`、`loginCommand`、`minVersion`、`channel` 等不重复加）：
+
+| 字段 | 说明 |
+|------|------|
+| `requiredEnv` | 必须设的环境开关，例如 Kimi `KIMI_MCP_TOOL_TIMEOUT_MS`；Claude 在房间 / 只读会话设 `ENABLE_CLAUDEAI_MCP_SERVERS=false` |
+| `trustCheck` | Gemini 目录信任检查 |
+
+| 依赖 | 调用方式 | 说明 |
+|------|----------|------|
+| Codex app-server 0.159.2 | `thread/start|resume`（`modelProvider`、`config`）、`account/*`、`skills/extraRoots/set`、`mcpServer/elicitation/request` | 锁定版本，升级时按 ADR-0007 比对 |
+| `@anthropic-ai/claude-agent-sdk` 0.3.293 | `query()` 的 `env`、`settingSources`、`settings.disableAllHooks`、`plugins`、`mcpServers`、`canUseTool`、`supportedModels()` | 驱动用户本机 `claude`（SDK 期望 CLI 2.1.293，实测 2.1.284 可用） |
+| `@agentclientprotocol/sdk` | `session/new|load`、`configOptions`、`set_config_option`、`request_permission` | — |
+
+| 配置 | 默认值 | 说明 |
+|----------|--------|------|
+| 登录后自动检测 | 5 秒 / 3 分钟 | 前端常量 |
+| 上游 MCP 空闲停止（C1） | 10 分钟 | 命令行方式 |
+| 工具名上限（C1） | 64 字符 | 超出截断加哈希 |
+
+---
+
+## 十、迁移影响与风险
+
+- **受影响**：设置路由与 gate-c 设置步骤；Codex 接入路径（不再写 `~/.codex`）；Claude 只读档参数；本机工具服务与三家审批处理（C1）。
+- **打法**：S0 只做局部修正、不改现有行为，单独发 0.11.1；A1–A5 在一个功能分支上分片提交、每片过质量门与真实端到端，合并后发 0.12.0；C1 发 0.13.0。
+- **兼容**：0.11.0 已有会话续接时按新组装；用户 `~/.codex` 里 0.11.0 写入的服务商项保留不动，直到用户点「还原」；0.11.0 经 SuDuo 装到 `~/.codex/skills` 的 Skills 与写进 Codex 配置的 MCP 照常对 Codex 生效（「Codex 自带」）。
+- **回滚 / 恢复**：设置文件只加字段，0.11 能读；删 `secrets/access.json` 即回到「用 Agent 自己的」；C1 的迁移只加表；能力挂载可整体关闭（调试开关）。
+
+| 风险 | 概率 | 影响 | 缓解 |
+|------|------|------|------|
+| Codex 换 Key 要重启 app-server | 中 | 进行中的 Codex 会话短暂重连 | 换 Key 时提示「正在重新连接 Codex」；只在空闲时重启或等回合结束 |
+| `settings.disableAllHooks` 在只读档不生效 | 低 | 用户级 hooks 在只读会话执行 | S0 实测；不生效则只读档退回 `settingSources: []`，并在只读会话注入 SuDuo 保管的 Key（A2）作为替代 |
+| Codex 线程覆盖不能按线程关 Skill | 中 | Codex 上不能按项目启用 Skills | 按全部项目启用并如实标注 |
+| Codex 在完全访问档不发征求同意 | 中 | 写调用不经确认 | 兜底挂起（D-T12）；C1 实测各档 |
+| 上游 MCP 进程泄漏 | 低 | 资源占用 | 连接池按 PID 管理、空闲停止、服务退出时按 PID 清理 |
+| 用户误以为在用订阅 | 中 | 产生 API 费用 | 详情页与开工对话框显示生效来源 |
+
+---
+
+## 十一、分片与交付
+
+| 片 | 内容 | 依赖 | 验收 | 发布 |
+|----|------|------|------|------|
+| **S0** | 第八节 S0 清单 | — | 两端质量门；真实端到端（网关配置在用户级 Claude 配置时的只读评审；房间任务的工具清单）；gate-c 中文全量 + 英文冒烟 | **0.11.1** |
+| **A1** | 设置中枢：信息架构、AI Agent 总览 / 详情、启用与路径、执行权限 / 出网代理挪段、设置搜索、旧地址跳转 | S0 | gate-c 设置步骤更新后通过 | 0.12.0 |
+| **A2** | 接入与本机 Key：启动组装、Codex 线程级服务商、Claude `env`、ChatGPT 登录挪位、迁移与还原 | A1 | Codex 用 SuDuo 保管的 Key 跑真实回合，`~/.codex/config.toml` 与 `auth.json` 哈希不变；Claude 两路；还原演练 | 0.12.0 |
+| **A3** | 提示卡与「仍然开工」、Codex 真实就绪、登录后自动检测、首启向导重排、待办实时、Gemini 提示、默认 Agent 规则（如用户确认） | A2 | 首启三种路径（Codex ChatGPT 登录、Claude 用 SuDuo 保管的 Key、只装 OpenCode）走通 | 0.12.0 |
+| **A4** | 模型：Claude `supportedModels()` 缓存、ACP 配置项、每家默认、芯片显示实际模型 | A2 | 三家模型切换真实回合 | 0.12.0 |
+| **A5** | 收尾：诊断、gate-c、文档、桌面版钥匙串评估 | A1–A4 | 发版流程（CI、gate-c 中英、升级演练） | **0.12.0** |
+| **C1** | 能力层一期：注册表与命名空间、可见工具裁剪、调用前确认（三家）与兜底、我的 MCP（命令行 / HTTP）、Skills 三种挂载、能力页 | A2 | 五家 Agent 对写工具调用前确认（挂 180 秒）；ACP 询问档不再两次确认；同一 MCP 与 Skill 在 Codex / Claude / OpenCode 会话可用；`~/.codex`、`~/.claude` 的配置文件无改动 | **0.13.0** |
+| **C2** | 二期：插件（Agent Plugins 1.0 + `dev.suduo`）、安装前清单、团队目录（cloud）、推荐与一键装齐、更新提示、插件 MCP 的 OAuth | C1 | 两成员两 Agent 端到端 | 0.14.0 |
+| **C3** | 三期：自带配置读取与导入、「直接交给 Agent」例外、改档界面、命令行转接（按需）、说明片段与模板、终端里的 Agent 接 SuDuo 工具服务 | C2 | 另定 | 之后 |
+
+每片按既有流程：实施 → 两端质量门按退出码 → 分支栈真实端到端 → gate-c（虚拟机）→ 独立 subagent 复核 → 修正 → 实施记录写入第十三节 → 本地提交；推送、合并、发版前问用户。用户未确认的决策（需求文档「歧义点」所列）不进实施。
+
+---
+
+## 十二、实测记录与证据
+
+### 12.1 2026-10-10 设置与接入审查（代码证据，路径相对 `client/`；独立复核抽查 15 处属实）
+
+| # | 现象 | 证据 |
+|---|---|---|
+| 1 | 模型服务「已配置」= 地址 + Key | `web/src/features/settings/sections/ModelSection.tsx:327`；`web/src/features/settings/health.ts:130` |
+| 2 | Codex 无条件 ready | `server/src/application/agents/agent-catalog-service.ts:342-343` |
+| 3 | 默认 CODEX_HOME = `~/.codex`；模型服务写入服务商、模型、推理强度、上下文窗口，并 `codex login --with-api-key` | `server/src/infrastructure/platform/host-platform.ts:61-82`；`server/src/application/model-provider-service.ts:193-245、419` |
+| 4 | Claude 只读档 `settingSources: []` | `server/src/infrastructure/runtime/claude/claude-permissions.ts:26-34` |
+| 5 | Claude 开会话只查可执行文件 | `server/src/infrastructure/runtime/claude/claude-runtime.ts:130-133` |
+| 6 | Claude 模型写死三个别名；ACP 返回空 | `server/src/application/agents/agent-models.ts:7-11、17-28` |
+| 7 | 推理强度「跟随默认」取 Codex 设置；菜单跳 `/settings/model` | `web/src/features/sessions/SessionModelSwitcher.tsx:202-205`；`web/src/app/SessionRuntime.tsx:321` |
+| 8 | MCP 只写 Codex；Claude / ACP 只拿 SuDuo 工具 | `server/src/server-application.ts:337`；`claude-runtime.ts:469-480`；`acp-runtime.ts:484-486` |
+| 9 | Skills 装到 `~/.codex/skills`；Claude 只收到「读这个路径」 | `server/src/application/skill-admin-service.ts:14-16`；`claude-runtime.ts:667-669` |
+| 10 | Codex 征求同意请求一律拒绝 | `server/src/infrastructure/runtime/codex/codex-runtime.ts:1235` |
+| 11 | 启用 / 路径覆盖只有接口 | `server/src/application/agents/agent-settings-store.ts:8、20-25`；`agents-routes.ts:43-50` |
+| 12 | 默认 Agent 被上次用的盖过 | `web/src/features/agents/queries.ts:52-54` |
+| 13 | Claude 整体放行 SuDuo 工具（`canUseTool` 不触发） | `claude-permissions.ts:33、37` |
+| 14 | 前端只把 `ready` / `installed` 当可用 | `web/src/features/agents/queries.ts:26-30` |
+
+### 12.2 2026-10-10 只读档实测
+
+隔离 `CLAUDE_CONFIG_DIR` / `HOME`，`settings.json` 的 `env` 指向本机假服务，出网代理指向不存在的端口（真实请求发不出去）；经 SDK 0.3.293 + CLI 2.1.284：
+
+| `settingSources` | 结果 |
+|---|---|
+| `[]`（只读档） | 「Not logged in · Please run /login」，假服务 0 次请求 |
+| `["user"]`（其他档） | 假服务收到 `POST /v1/messages`，返回 500 后 SDK 报「API Error: 500 fake relay」 |
+
+### 12.3 2026-10-08 五家 Agent 实测（插件机制讨论）
+
+- 工具调用在 MCP 里挂起：Codex 300 秒（`tool_timeout_sec` 可调）、Claude 60 秒（可调）、Kimi 60 秒（`KIMI_MCP_TOOL_TIMEOUT_MS`）、Qwen / Gemini 600 秒对传入服务不可调；Codex 等待期间每 20 秒轮询，5 分钟 13 次请求、14.5 万 token。
+- 调用前确认：Codex `mcpServer/elicitation/request`、Claude `canUseTool`、ACP `session/request_permission` 挂 180 秒均不超时、无额外模型请求；同场景 Codex 3 次请求、3.4 万 token；拒绝时工具不被调用，Qwen 结束回合，其余把拒绝交回模型。
+- Codex `default_tools_approval_mode`：`prompt` 只读也问；`writes` 只问写；不配时写问、读放行（推测，未单独测）。
+- Codex 按线程注入 MCP 可行，换进程续接必须重传配置；查询 MCP 状态会多建连接。
+- Claude：本地插件只认 `skills/`（根 `plugin.json` / `mcp.json` 被忽略）；插件 `.mcp.json` 的工具也进 `canUseTool`；claude.ai 连接器在 `settingSources: []` 下仍进入工具，需 `ENABLE_CLAUDEAI_MCP_SERVERS=false`；启动会更新 `~/.claude.json` 的使用统计。
+- ACP：三家都不能由客户端指定 Skill 目录；Gemini 目录未信任时不连传入的 MCP（`GEMINI_CLI_TRUST_WORKSPACE`）；Qwen「总是允许」写 `<cwd>/.qwen/settings.json`。
+
+### 12.4 2026-10-10 官方规范核对（Claude Code / Agent SDK）
+
+- 认证优先级：云厂商开关 → `ANTHROPIC_AUTH_TOKEN` → `ANTHROPIC_API_KEY` → apiKeyHelper → `CLAUDE_CODE_OAUTH_TOKEN` → 订阅登录（[Authentication](https://code.claude.com/docs/en/authentication)）；对包装 CLI 的 Agent SDK 同样适用；网关见 [LLM gateway](https://code.claude.com/docs/en/llm-gateway)。
+- Agent SDK overview：「Unless previously approved, Anthropic does not allow third party developers to offer claude.ai login or rate limits for their products, including agents built on the Claude Agent SDK. Use the API key authentication methods described in the Quickstart instead.」——SuDuo 的订阅接入属用户已接受的风险（ADR-0016 第 10 条）；本设计补齐的 API Key 路径是官方推荐路径。
+- `settingSources` 省略时等同 CLI（user / project / local）；`[]` 关闭全部；加载 CLAUDE.md 须含 `project`。TS 的 `env` 整体替换子进程环境。`supportedModels()`（含 `supportedEffortLevels`）、`setModel()`、`effort`、`settings.disableAllHooks`、`plugins` 为 0.3.293 类型中已有的接口。`claude auth status` 输出 JSON，`authMethod` 取值 `none / claude.ai / oauth_token / api_key / api_key_helper / third_party`。
+
+### 12.5 2026-10-10 Tutti 桌面版 0.2.33 实测（隔离 HOME）
+
+- 未就绪 Agent 的输入框换成提示页、只给一个主按钮；登录在内嵌终端跑官方命令，前端每 5 秒检测、最多 3 分钟。
+- 就绪五态（其「可连接」实为未安装）；环境向导逐步检查并给修复按钮。
+- 「模型方案」（协议 + 地址 + Key + 模型）只能挂在「自定义 Agent」上；Claude 用 `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN` 环境变量注入，Codex 每会话一个 CODEX_HOME（软链 `auth.json`、复制 `config.toml`）+ 本机转换网关。
+- 审批档位由各 Agent 声明、按会话存；「替我审批」= Codex 原生自动审查。
+- 不照搬：读钥匙串里的 Claude OAuth 令牌并调 Anthropic 用量接口；自家 CDN 分发 Claude 二进制且优先于用户自装版本；默认 AI 审批；Key 以主机名推导的密钥「加密」。
+
+### 12.6 2026-10-10 独立复核（规划文档）
+
+结论：方向对、事实基础扎实（抽查 15 处代码证据属实，SDK / Codex / ACP 接口用法与类型定义相符），但过度设计与几处回归需修订。已按复核修订：能力层一期收窄（插件与团队目录放二期，自带配置读取、导入、同名检测、改档界面、命令行转接、一次性许可放三期或按需）；沿用已有 7 种状态与已有端点；接入方式 2 种；不新增设置版本与会话迁移；S0 移出「Codex 真实就绪」与「默认 Agent 规则」；只读档只加载用户级配置；Codex Key 默认走 `env_key`；迁移「还原」范围写实；Codex 接入保留模型名与上下文窗口；写操作每次单独确认、插件写调用超时按未同意；Codex 确认只留「标注 + `writes`」一套；界面不用「中转站」一词；列出待用户确认项。
+
+---
+
+## 十三、实施记录
+
+### S0（0.11.1）——2026-10-12，分支 `fix/0.11.1-agent-integration-s0`
+
+**实施要点**
+- Claude 只读档（评审、讨论、房间任务）：`settingSources: ["user"]`、`settings: { disableAllHooks: true }`、`tools` 限定为只读内置工具（Read、Grep、Glob、LS、WebSearch、WebFetch、TodoWrite、ToolSearch）、`disallowedTools` 补全（PowerShell、Monitor、EnterWorktree、ExitWorktree、CronCreate、CronDelete、Workflow、Agent、Task、Skill）、环境 `ENABLE_CLAUDEAI_MCP_SERVERS=false`；所有 Claude 会话加 `CLAUDE_AGENT_SDK_CLIENT_APP=suduo`。
+- 续接找不到 Claude 自己的会话记录：新提示 code `agent-history-missing`（契约 + 前端渲染 + 中英文案）。判定「记录应当还在」：续接时监督器按会话有没有过消息传 `hasHistory`（`SessionRecord.lastMessageSeq`）；同一进程内收到过回合结果或确认过记录存在。
+- 契约 `RuntimeToolServer.tools`：令牌授予的工具（MCP 名），监督器签发时填上；ACP 只读档据此放行这个会话有权用的 SuDuo 工具（Gemini 把它们报成 `other`）。识别从严：工具类型为 `other` 或没报，标题正好是 `<工具> (suduo MCP Server)` 或 `mcp__suduo__<工具>`，且在授予清单里。
+- 「模型服务」判定 `codexAccessState`（ready / checking / missing / notNeeded），分组红点、诊断、模型服务页三处共用：配了服务地址或 Codex 已登录 = ready；都没有时只有默认 Agent 是 Codex 才标红。
+- 时间线新原因 `notLoggedIn`（Not logged in、Please run /login、登录过期、OAuth 令牌过期 / 吊销、authentication_failed），401 文案改为同时指向 Codex 的模型服务与其他 Agent 的 AI Agent 设置；不收「Invalid API key」（Codex 经网关 401 也这么说）。
+- 文案：执行权限（标题、权限表注明在 Codex 上的效果与其他 Agent 的差别）、出网代理（对所有 Agent 生效，其他 Agent 下次启动时生效；确认只计 Codex 会话）、关于、崩溃页、房间任务空态、会话审批档说明、未安装报错、MCP / Skills 页注明只对 Codex 生效。
+- 非 Codex 会话的模型菜单不显示 Codex 的全局默认强度，设置入口去 `/settings/agents`；设置搜索收录 AI Agent 与桌面应用（桌面应用只在安装版里搜得到）；Kimi Code 设 `KIMI_MCP_TOOL_TIMEOUT_MS=600000`。
+- CHANGELOG「未发布」一节（中英）。
+
+**实测**
+- 隔离实验（临时 `CLAUDE_CONFIG_DIR` / `HOME` + 本机假 Anthropic 服务，出网代理指向不存在的端口；SDK 0.3.293 + CLI 2.1.284）：用户设置放行 `Bash(*)`、`Write`、`PowerShell(*)`、`Monitor`、`CronCreate`、`Agent`，并配 SessionStart / PreToolUse hooks。只读档参数下网关生效、Bash 与 Write 未执行、hooks 未执行；初始化报告的内置工具只剩 Glob、Grep、Read、WebFetch、WebSearch。对照组不限定 `tools` 时内置工具含 Task、CronCreate、EnterWorktree、ExitWorktree、Skill、Workflow 等（独立复核指出的越权口子）；不关 hooks 时 hooks 会执行。
+- 真实端到端（分支栈 18788 + 19091，本机 Claude 订阅）：Claude 自动档写文件 → Claude 只读评审（`read_only=1`）经 SuDuo 工具交回 4 条意见 → 交回 1 条后修改通过；限定 `tools` 之后重跑同样通过（ToolSearch 加载 SuDuo 工具正常）。
+- 界面截图核对：执行权限的说明与标题、出网代理文案、诊断里的模型服务、Claude 会话的模型菜单（「AI Agent 设置…」）。
+- 质量门：client typecheck / lint / test（server 893、web 968、desktop 47、contracts 12）。gate-c：修正前中文全量 20 步、英文冒烟 8 步通过（首轮两次失败为虚拟机连中转站超时，重跑通过）；按复核修正后重跑，中文全量 20 步、英文冒烟 8 步通过。
+
+**独立复核（1 轮）与修正**
+- 【高】只读档加载用户设置后，`disallowedTools` 漏了 PowerShell、Monitor、Worktree、Cron、Workflow、Agent 等 → 加 `tools` 限定内置工具集合 + 补全拒绝清单（实测见上）。
+- 【高】ACP 只读档识别 SuDuo 工具只看标题、正则宽，标题伪造或撞名可放行写操作 → 改为类型 + 严格标题 + 授予清单三重条件，补 8 个正反例测试。
+- 【中】续接提示误报（建好线程没发过消息就重启、启动失败或开跑前中断）→ 改用 `hasHistory` 与「收到回合结果」判定。
+- 【中】模型服务三处判定不一致 → 抽 `codexAccessState` 共用。
+- 【中】「Invalid API key」会把 Codex 经网关的 401 改指向 AI Agent → 从 `notLoggedIn` 去掉。
+- 【低】代理文案「下一个回合起」不准（Claude 查询、ACP 进程沿用旧环境到下次启动）→ 改为「下次启动时」；权限表说明里 Claude 的「越界时确认」写准（acceptEdits：项目目录内改文件与常见文件命令不问）；补非 Codex 模型菜单的组件测试。
+- ADR-0004：无新增拒绝式守卫（代理确认收窄范围，ACP 是放宽）。
+
+**偏差**
+- `CLAUDE_AGENT_SDK_CLIENT_APP` 只写 `suduo`、不带版本（本机服务拿不到自己的版本号；D-T3 原写 `suduo/<版本>`），A 段有了版本来源再补。
+- ACP 只读档放行只按 Gemini 的标题写法与 `mcp__suduo__` 前缀实现；Kimi Code 的标题写法没有实测记录、本机未装，暂不覆盖（CHANGELOG 只写 Gemini）。
+- Codex「没配地址但已用 ChatGPT 登录」「默认 Agent 不是 Codex」两条判定只有单测，验证栈的 Codex 配了服务地址，未端到端。
+
+---
+
+## 变更记录
+
+| 日期 | 版本 | 变更 |
+|------|------|------|
+| 2026-10-10 | v1.0 | 初版 |
+| 2026-10-10 | v1.1 | 按独立复核修订（见 12.6） |
+| 2026-10-11 | v1.2 | 用户确认；写操作确认卡改为提供「完全同意」（ADR-0020 第 3 条）；开始实施 S0 |
+| 2026-10-12 | v1.3 | S0 实施记录（第十三节） |

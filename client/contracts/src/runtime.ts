@@ -40,6 +40,11 @@ export interface StartThreadBase {
    * 运行时按自己的通道注入（Codex 线程配置覆盖、Claude mcpServers、ACP session/new）。
    */
   toolServer?: RuntimeToolServer;
+  /**
+   * 续接时：这个会话以前有过消息，Agent 自己的会话记录应当还在。记录不在了（被清理、项目目录变了）时
+   * 运行时据此告诉用户之前的上下文 Agent 看不到了。新建线程不传。
+   */
+  hasHistory?: boolean;
 }
 
 /** SuDuo 本机 MCP 工具服务的连接信息（ADR-0015）。 */
@@ -50,6 +55,11 @@ export interface RuntimeToolServer {
   token: string;
   /** 给 Agent 配的工具超时（秒）：写工具会挂起等用户确认，服务端在它到达前转草稿。 */
   toolTimeoutSec: number;
+  /**
+   * 令牌授予这个会话的工具（MCP 名，不带 suduo_ 前缀）。运行时据此认出「这是 SuDuo 自己、且这个会话有权用的
+   * 工具」（例如 ACP 只读档放行 SuDuo 的读工具）；不传时运行时不做这种放行。
+   */
+  tools?: string[];
 }
 
 /** 客户端自定义工具的声明（对应 Codex `DynamicToolSpec` 的 function 形态）。 */

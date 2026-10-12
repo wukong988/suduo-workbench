@@ -29,7 +29,8 @@ import { rowDescId, rowLabelId, SectionSkeleton, SettingsRow, SettingsSection, S
 import { formatMs, TestConnection, timed, type TestOutcome } from "../components/TestConnection.js";
 import { networkReason } from "./ProxySection.js";
 import { ChatGptAccountRow } from "./ChatGptAccount.js";
-import { codexModelsQuery, modelProviderQuery, settingsKeys } from "../queries.js";
+import { codexAccessState } from "../health.js";
+import { agentSettingsQuery, codexAccountQuery, codexModelsQuery, modelProviderQuery, settingsKeys } from "../queries.js";
 import { useQueryFailure } from "../use-query-failure.js";
 import type { ProxyConnectivityDto } from "@suduo/client-contracts";
 import { currentLocale } from "../../../i18n/locale.js";
@@ -206,6 +207,8 @@ function ModelForm({
   onSaved(next: ModelProviderSettingsDto): void;
   onOpenProxy(): void;
 }) {
+  const account = useQuery(codexAccountQuery);
+  const agentSettings = useQuery(agentSettingsQuery);
   const t = useT();
   const text = t.settingsConnection.model;
   const queryClient = useQueryClient();
@@ -324,9 +327,18 @@ function ModelForm({
     }
   };
 
-  const configured = settings.baseUrl !== "" && settings.apiKeyMasked !== null;
-  const pill = !configured ? (
+  // 用 ChatGPT 等方式登录了 Codex、没配服务地址也算配好；默认 Agent 不是 Codex 时不标红（与诊断、分组红点同一判定）。
+  const access = codexAccessState(
+    settings,
+    { data: account.data, error: account.error, pending: account.isPending },
+    (agentSettings.data?.defaultAgentId ?? "codex") === "codex",
+  );
+  const pill = access === "checking" ? (
+    <StatusPill tone="neutral">{text.status.checking}</StatusPill>
+  ) : access === "missing" ? (
     <StatusPill tone="danger">{text.status.notConfigured}</StatusPill>
+  ) : access === "notNeeded" ? (
+    <StatusPill tone="neutral">{text.status.notConfigured}</StatusPill>
   ) : warning !== null ? (
     <StatusPill tone="warning">{text.status.warning}</StatusPill>
   ) : models.isError ? (

@@ -152,6 +152,8 @@ describe("档位与模式", () => {
     expect(rules.agent).toEqual({ plan: { permission: rules.permission, tools: rules.tools }, build: { permission: rules.permission, tools: rules.tools } });
     expect(readonly["OPENCODE_DISABLE_PROJECT_CONFIG"]).toBe("1");
     expect(acpProfile("opencode").env!("ask")).toEqual({ OPENCODE_CONFIG_CONTENT: JSON.stringify({ permission: { edit: "ask", bash: "ask", webfetch: "ask" } }) });
+    // Kimi Code 的 MCP 工具默认 60 秒超时：调到与 SuDuo 工具服务相同的上限
+    expect(acpProfile("kimi-code").env!("ask")).toEqual({ KIMI_MCP_TOOL_TIMEOUT_MS: "600000" });
     expect(isAuthError({ code: -32000, message: "Authentication required" })).toBe(true);
     expect(isAuthError(new Error("Gemini API key is missing or not configured."))).toBe(true);
     expect(isAuthError(new Error("boom"))).toBe(false);
@@ -183,7 +185,7 @@ function setup(options: { env?: Record<string, string>; agentId?: string; idleMs
   return { runtime, dir, events, ofType, calls, authRequired: () => authRequired };
 }
 
-const toolServer = { url: "http://127.0.0.1:8787/mcp", token: "tok-1", toolTimeoutSec: 600 };
+const toolServer = { url: "http://127.0.0.1:8787/mcp", token: "tok-1", toolTimeoutSec: 600, tools: ["requirement_get", "review_submit"] };
 const turn = (threadRef: ThreadRef, text: string, approvalMode: "ask" | "auto" | "full" | "readonly" = "ask") => ({
   sessionId: "s-1",
   threadRef,
@@ -257,6 +259,31 @@ describe("ACP 运行时（假 Agent 进程）", () => {
     const answers = context.calls().filter((call) => call["method"] === "permission-answer").map((call) => call["outcome"]);
     expect(answers).toEqual([{ outcome: "selected", optionId: "allow-once" }, { outcome: "selected", optionId: "reject-once" }]);
     expect(context.calls().filter((call) => call["method"] === "session/set_mode").map((call) => call["modeId"])).toEqual(["default", "yolo", "plan"]);
+  });
+
+  it("只读档：这个会话有权用的 SuDuo 工具即使报成 other 也放行；标题撞名、伪造、改文件跑命令、不在授予清单里的一律拒绝", async () => {
+    const context = setup();
+    const threadRef = await create(context, "readonly");
+    const cases: Array<[string, string]> = [
+      ["other|requirement_get (suduo MCP Server)", "allow-once"],
+      ["|mcp__suduo__review_submit", "allow-once"],
+      // 别家 MCP，或名字里带 suduo 的别家工具
+      ["other|create_issue (github MCP Server)", "reject-once"],
+      ["other|suduo_write (github MCP Server)", "reject-once"],
+      // 改文件、跑命令的标题里带 suduo 字样
+      ["edit|suduo/src/app.ts: a => b", "reject-once"],
+      ["execute|suduo.sh && rm -rf ~", "reject-once"],
+      ["execute|requirement_get (suduo MCP Server)", "reject-once"],
+      // 认得出是 SuDuo 的写法，但不在这个会话的授予清单里
+      ["other|comment_submit (suduo MCP Server)", "reject-once"],
+    ];
+    for (const [index, [spec]] of cases.entries()) {
+      await context.runtime.startTurn(turn(threadRef, `tool-permission ${spec}`, "readonly"));
+      await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(index + 1));
+    }
+    expect(context.ofType("approval.requested")).toHaveLength(0);
+    const answers = context.calls().filter((call) => call["method"] === "permission-answer").map((call) => (call["outcome"] as Record<string, string>)["optionId"]);
+    expect(answers).toEqual(cases.map(([, expected]) => expected));
   });
 
   it("自动档：工作目录里的编辑直接放行；越界或看不出改哪些文件（apply_patch 不带位置）照样出卡", async () => {

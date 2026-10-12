@@ -59,6 +59,11 @@ describe("设置分组与搜索", () => {
     expect(searchSettings("代理 socks").map((item) => item.anchor)).toEqual(["proxy-all"]);
     expect(searchSettings("API").some((item) => item.anchor === "api-key")).toBe(true);
     expect(searchSettings("   ")).toEqual([]);
+    // AI Agent 与桌面应用也搜得到；桌面应用只在安装版里出现
+    expect(searchSettings("Claude").map((item) => item.anchor)).toContain("agents-list");
+    expect(searchSettings("并发").map((item) => item.anchor)).toEqual(["agents-concurrency"]);
+    expect(searchSettings("开机", undefined, false)).toEqual([]);
+    expect(searchSettings("开机", undefined, true).map((item) => item.anchor)).toEqual(["desktop-open-at-login"]);
     // 索引里的锚点不重复，搜索结果跳转才不会落错行。
     const anchors = SETTINGS_SEARCH_INDEX.map((item) => item.anchor);
     expect(new Set(anchors).size).toBe(anchors.length);
@@ -193,6 +198,21 @@ describe("诊断结论", () => {
     expect(modelHealth({ pending: false, data: provider }, { pending: false, data: { models: ["a", "b"] } }, null).detail).toBe(
       "可用 · 2 个模型",
     );
+    // 没配服务地址：Codex 用 ChatGPT 登录了也算配好，接着看模型清单（与分组红点、模型服务页同一判定）
+    const unset = { ...provider, baseUrl: "", apiKeyMasked: null };
+    const chatgpt = { mode: "chatgpt" as const, email: "a@b.c", plan: "plus", requiresOpenaiAuth: true };
+    const none = { mode: "none" as const, email: null, plan: null, requiresOpenaiAuth: true };
+    expect(
+      modelHealth({ pending: false, data: unset }, { pending: false, data: { models: ["a"] } }, null, { account: { pending: false, data: chatgpt }, isDefault: true }),
+    ).toMatchObject({ status: "ok", detail: "可用 · 1 个模型" });
+    expect(modelHealth({ pending: false, data: unset }, { pending: true }, null, { account: { pending: true }, isDefault: true }).status).toBe("checking");
+    // 都没配：默认 Agent 是 Codex 才提醒；不是时只是说明，不挂红点
+    expect(
+      modelHealth({ pending: false, data: unset }, { pending: false, error: new Error("x") }, null, { account: { pending: false, data: none }, isDefault: true }),
+    ).toMatchObject({ status: "warn", fix: { section: "model" } });
+    expect(
+      modelHealth({ pending: false, data: unset }, { pending: false, error: new Error("x") }, null, { account: { pending: false, data: none }, isDefault: false }),
+    ).toMatchObject({ status: "ok", detail: "Codex 还没配置；默认 Agent 不是 Codex，用到 Codex 时再配置" });
   });
 
   it("网络、MCP、代码目录", () => {

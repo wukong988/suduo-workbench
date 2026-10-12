@@ -21,6 +21,7 @@ import {
   type RuntimeApprovalMode,
   type RuntimeEventDraft,
   type RuntimeInput,
+  type RuntimeNoticePayload,
   type RuntimeSubscribeOptions,
   type RuntimeToolServer,
   type StartThreadInput,
@@ -96,6 +97,11 @@ interface ClaudeSession {
   /** 最近一次 claude 的错误输出（启动失败时给出原因）。 */
   stderr: string[];
   idleTimer: NodeJS.Timeout | null;
+  /**
+   * Claude 自己的会话记录应当已经存在：续接来的线程，或本进程里跑完过回合。这时还找不到记录
+   * （被清理、项目目录变了），只能用同一 ID 新开，要告诉用户之前的上下文 Agent 看不到了。
+   */
+  historyExpected: boolean;
 }
 
 /** 档位与模型在回合真正开始时才生效（不改正在跑的回合，与 Codex 按回合下发一致）。 */
@@ -153,6 +159,7 @@ export class ClaudeRuntime implements AgentRuntime {
       approvals: new Map(),
       stderr: [],
       idleTimer: null,
+      historyExpected: input.mode === "resume" && input.hasHistory === true,
     };
     if (existing !== undefined) {
       if (input.toolServer !== undefined) {
@@ -344,6 +351,18 @@ export class ClaudeRuntime implements AgentRuntime {
     }
     const sdk = await this.sdk();
     const resume = await sdk.sessionExists(session.threadId, session.cwd).catch(() => false);
+    if (resume) session.historyExpected = true;
+    else if (session.historyExpected) {
+      // 前端按 code 用看的人的语言渲染；message 是给旧客户端的英文兜底。
+      this.emitRaw(session, {
+        type: "runtime.warning",
+        payload: {
+          code: "agent-history-missing",
+          message: "Claude Code could not find its earlier record of this session (it may have been cleaned up, or the project folder moved). This turn starts fresh; the agent cannot see the earlier context.",
+          params: { agent: "Claude Code" },
+        } satisfies RuntimeNoticePayload,
+      });
+    }
     const permissions = claudePermissionOptions(session.approvalMode);
     const connectionId = randomUUID();
     const input = new InputQueue();
@@ -351,12 +370,15 @@ export class ClaudeRuntime implements AgentRuntime {
     const options: Options = {
       cwd: session.cwd,
       pathToClaudeCodeExecutable: executable,
-      env: withLoopbackNoProxy(this.options.env()),
+      // 如实标识调用方（ADR-0016 第 5 条）；只读档的额外开关见 claudePermissionOptions。
+      env: withLoopbackNoProxy({ ...this.options.env(), CLAUDE_AGENT_SDK_CLIENT_APP: "suduo", ...permissions.env }),
       // 已有记录就续接；还没有（新会话，或建好后还没跑过回合）就用这个 ID 新开，线程 ID 前后一致。
       ...(resume ? { resume: session.threadId } : { sessionId: session.threadId }),
       permissionMode: permissions.permissionMode,
       ...(permissions.allowDangerouslySkipPermissions === true ? { allowDangerouslySkipPermissions: true } : {}),
       settingSources: permissions.settingSources,
+      ...(permissions.settings === undefined ? {} : { settings: permissions.settings }),
+      ...(permissions.tools === undefined ? {} : { tools: permissions.tools }),
       strictMcpConfig: permissions.strictMcpConfig,
       allowedTools: permissions.allowedTools,
       disallowedTools: permissions.disallowedTools,
@@ -390,6 +412,8 @@ export class ClaudeRuntime implements AgentRuntime {
         if (session.connectionId !== connectionId) break;
         const events = session.translator.translate(message);
         if ((message as { type?: unknown }).type === "result") {
+          // Claude 真跑完了一个回合：它自己的会话记录已经写下（启动失败、开跑前中断走 abortTurn，不算）。
+          session.historyExpected = true;
           this.finishTurn(session, events);
         } else {
           this.emit(session, events);

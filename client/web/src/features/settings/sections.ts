@@ -171,6 +171,11 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   { section: "proxy", anchor: "proxy-all", key: "proxyAll" },
   { section: "proxy", anchor: "no-proxy", key: "noProxy" },
   { section: "proxy", anchor: "proxy-test", key: "proxyTest" },
+  { section: "agents", anchor: "agents-default", key: "agentsDefault" },
+  { section: "agents", anchor: "agents-list", key: "agentsList" },
+  { section: "agents", anchor: "agents-concurrency", key: "agentsConcurrency" },
+  { section: "desktop", anchor: "desktop-open-at-login", key: "desktopOpenAtLogin" },
+  { section: "desktop", anchor: "desktop-updates", key: "desktopUpdates" },
   { section: "diagnostics", anchor: "health", key: "health" },
   { section: "diagnostics", anchor: "all-checks", key: "allChecks" },
   { section: "about", anchor: "version", key: "version" },
@@ -192,11 +197,16 @@ function searchText(entry: SettingsSearchEntry): string {
     .toLowerCase();
 }
 
-/** 搜索设置；结果的标题按调用时的界面语言取，组件里可以传入 useT() 拿到的字典。 */
-export function searchSettings(query: string, t: Messages = messagesFor(currentLocale())): SettingsSearchItem[] {
+/** 搜索设置；结果的标题按调用时的界面语言取，组件里可以传入 useT() 拿到的字典。「桌面应用」只在安装版里搜得到。 */
+export function searchSettings(
+  query: string,
+  t: Messages = messagesFor(currentLocale()),
+  desktop = desktopBridge() !== null,
+): SettingsSearchItem[] {
   const terms = query.trim().toLowerCase().split(/\s+/).filter((term) => term !== "");
   if (terms.length === 0) return [];
   return SETTINGS_SEARCH_INDEX.filter((entry) => {
+    if (!desktop && entry.section === "desktop") return false;
     const haystack = searchText(entry);
     return terms.every((term) => haystack.includes(term));
   }).map((entry) => ({ section: entry.section, anchor: entry.anchor, title: t.settings.search[entry.key].title }));

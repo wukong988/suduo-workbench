@@ -358,6 +358,24 @@ describe("会话区英文界面", () => {
     expect(effortLabel(null)).toBe("Default");
   });
 
+  it("非 Codex 会话：模型菜单的设置入口去「AI Agent」，不指向 Codex 的模型服务", async () => {
+    const session = { id: "s1", projectId: "p1", title: "x", state: "active", purpose: "general", approvalMode: "ask", agentId: "claude-code", model: null, reasoningEffort: null, createdAt: 1, updatedAt: 1, lastActivityAt: null, version: 1, threads: [] } as SessionDto;
+    const onOpenSettings = vi.fn();
+    const node = await render(<SessionModelSwitcher session={session} provider={null} onChanged={vi.fn()} onOpenSettings={onOpenSettings} onError={vi.fn()} />);
+    const chip = q(node, "model-chip");
+    await act(async () => {
+      chip?.focus();
+      chip?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const item = [...document.querySelectorAll('[role="menuitem"]')].find((element) => element.textContent?.includes("AI agent settings…"));
+    expect(item).toBeDefined();
+    expect(document.body.textContent).not.toContain("Global defaults and model service settings…");
+    await act(async () => {
+      item?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(onOpenSettings).toHaveBeenCalledWith("agents");
+  });
+
   it("状态行", () => {
     expect(stepText({ kind: "command", title: "Run command", detail: "pnpm test" })).toBe("Running pnpm test");
     expect(stepText({ kind: "file", title: "Edit files", detail: "" })).toBe("Updating files");

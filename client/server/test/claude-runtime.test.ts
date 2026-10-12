@@ -144,12 +144,24 @@ describe("Claude 消息翻译成 SuDuo 的条目", () => {
 });
 
 describe("权限档位与审批卡", () => {
-  it("四档映射；SuDuo 工具服务整个放行；只读不加载设置、只用 SuDuo 的 MCP、禁写", () => {
+  it("四档映射；SuDuo 工具服务整个放行；只读只加载用户级设置、关 hooks、只用 SuDuo 的 MCP、禁写", () => {
     expect(claudePermissionOptions("ask")).toMatchObject({ permissionMode: "default", settingSources: ["user", "project", "local"], strictMcpConfig: false, allowedTools: ["mcp__suduo"] });
     expect(claudePermissionOptions("auto")).toMatchObject({ permissionMode: "acceptEdits" });
     expect(claudePermissionOptions("full")).toMatchObject({ permissionMode: "bypassPermissions", allowDangerouslySkipPermissions: true });
     const readonly = claudePermissionOptions("readonly");
-    expect(readonly).toMatchObject({ permissionMode: "dontAsk", settingSources: [], strictMcpConfig: true });
+    // 用户级设置里的 Key / 网关要生效（否则评审、讨论报 Not logged in）；项目设置不加载，hooks 关掉（技术设计 D-T4）。
+    expect(readonly).toMatchObject({
+      permissionMode: "dontAsk",
+      settingSources: ["user"],
+      settings: { disableAllHooks: true },
+      strictMcpConfig: true,
+      env: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
+    });
+    expect(claudePermissionOptions("ask")).not.toHaveProperty("settings");
+    // 内置工具限定在只读集合：用户设置里攒下的放行规则（PowerShell、Monitor 等）找不到工具；ToolSearch 要留着，SuDuo 的 MCP 工具靠它加载
+    expect(readonly.tools).toEqual(["Read", "Grep", "Glob", "LS", "WebSearch", "WebFetch", "TodoWrite", "ToolSearch"]);
+    expect(readonly.disallowedTools).toEqual(expect.arrayContaining(["PowerShell", "Monitor", "EnterWorktree", "ExitWorktree", "CronCreate", "Workflow", "Agent", "Task"]));
+    expect(claudePermissionOptions("ask")).not.toHaveProperty("tools");
     expect(readonly.allowedTools).toEqual(expect.arrayContaining(["Read", "Grep", "Glob", "mcp__suduo"]));
     expect(readonly.allowedTools).not.toContain("Bash");
     expect(readonly.disallowedTools).toEqual(expect.arrayContaining(["Write", "Edit", "Bash"]));
@@ -311,7 +323,8 @@ describe("Claude 运行时", () => {
       mcpServers: { suduo: { type: "http", url: toolServer.url, headers: { Authorization: "Bearer tok-1" }, timeout: 600_000 } },
     });
     expect(options).not.toHaveProperty("resume");
-    expect(options.env).toMatchObject({ NO_PROXY: "127.0.0.1,localhost,::1", HTTPS_PROXY: "http://proxy.test:8080" });
+    expect(options.env).toMatchObject({ NO_PROXY: "127.0.0.1,localhost,::1", HTTPS_PROXY: "http://proxy.test:8080", CLAUDE_AGENT_SDK_CLIENT_APP: "suduo" });
+    expect(options.env).not.toHaveProperty("ENABLE_CLAUDEAI_MCP_SERVERS");
     await vi.waitFor(() => expect(context.queries[0]!.received).toHaveLength(1));
     expect(context.queries[0]!.received[0]!.message.content).toEqual([{ type: "text", text: "你好" }]);
     expect(context.ofType("turn.started")[0]).toMatchObject({ turnRef });
@@ -324,7 +337,38 @@ describe("Claude 运行时", () => {
     await vi.waitFor(() => expect(context.queries).toHaveLength(1));
     expect(context.queries[0]!.options).toMatchObject({ resume: "th-old" });
     expect(context.queries[0]!.options).not.toHaveProperty("sessionId");
+    // 记录还在：不提示
+    expect(context.ofType("runtime.warning")).toHaveLength(0);
     await expect(setup({ executable: null }).runtime.startThread({ mode: "create", sessionId: "s", projectRoot: "/r", workspaceRoots: ["/r"], approvalMode: "ask" })).rejects.toThrow(/not_installed/);
+  });
+
+  it("续接的会话找不到 Claude 自己的记录：用同一 ID 新开，并提示之前的上下文 Agent 看不到；新建的、没有过消息的会话不提示", async () => {
+    const context = setup({ exists: false });
+    const old = { runtimeId: "claude-local", runtimeKind: "claude-sdk", threadId: "th-gone" };
+    await context.runtime.startThread({ mode: "resume", sessionId: "s-1", threadRef: old, projectRoot: "/repo", workspaceRoots: ["/repo"], approvalMode: "ask", toolServer, hasHistory: true });
+    await context.runtime.startTurn(turnInput(old, "继续"));
+    await vi.waitFor(() => expect(context.queries).toHaveLength(1));
+    expect(context.queries[0]!.options).toMatchObject({ sessionId: "th-gone" });
+    await vi.waitFor(() => expect(context.ofType("runtime.warning")).toHaveLength(1));
+    expect(context.ofType("runtime.warning")[0]).toMatchObject({
+      payload: { code: "agent-history-missing", params: { agent: "Claude Code" } },
+      threadRef: old,
+      sessionHint: "s-1",
+    });
+
+    const fresh = setup({ exists: false });
+    const threadRef = await started(fresh);
+    await fresh.runtime.startTurn(turnInput(threadRef, "你好"));
+    await vi.waitFor(() => expect(fresh.queries).toHaveLength(1));
+    expect(fresh.ofType("runtime.warning")).toHaveLength(0);
+
+    // 建好线程、还没发过消息就重启：续接时没有历史，不提示
+    const empty = setup({ exists: false });
+    const idle = { runtimeId: "claude-local", runtimeKind: "claude-sdk", threadId: "th-idle" };
+    await empty.runtime.startThread({ mode: "resume", sessionId: "s-1", threadRef: idle, projectRoot: "/repo", workspaceRoots: ["/repo"], approvalMode: "ask", toolServer, hasHistory: false });
+    await empty.runtime.startTurn(turnInput(idle, "第一句"));
+    await vi.waitFor(() => expect(empty.queries).toHaveLength(1));
+    expect(empty.ofType("runtime.warning")).toHaveLength(0);
   });
 
   it("审批：卡片带中立字段；同意 / 本会话同意 / 拒绝 / 拒绝并停止各回给 Claude 对应结果", async () => {
@@ -428,7 +472,15 @@ describe("Claude 运行时", () => {
     await context.runtime.startTurn(turnInput(threadRef, "三", "readonly"));
     await vi.waitFor(() => expect(context.queries).toHaveLength(2));
     expect(context.queries[0]!.calls).toContain("close");
-    expect(context.queries[1]!.options).toMatchObject({ permissionMode: "dontAsk", strictMcpConfig: true, settingSources: [], mcpServers: { suduo: { headers: { Authorization: "Bearer tok-2" } } } });
+    expect(context.queries[1]!.options).toMatchObject({
+      permissionMode: "dontAsk",
+      strictMcpConfig: true,
+      settingSources: ["user"],
+      settings: { disableAllHooks: true },
+      tools: expect.arrayContaining(["Read", "ToolSearch"]),
+      env: { ENABLE_CLAUDEAI_MCP_SERVERS: "false", CLAUDE_AGENT_SDK_CLIENT_APP: "suduo" },
+      mcpServers: { suduo: { headers: { Authorization: "Bearer tok-2" } } },
+    });
   });
 
   it("本机图片转成 base64 内容块；技能提示去读说明", async () => {

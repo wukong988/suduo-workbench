@@ -76,6 +76,11 @@ export const settings = {
     version: { title: "Version", keywords: "about codex version" },
     license: { title: "License", keywords: "license licensing commercial registration source" },
     configFile: { title: "Edit the Codex config file directly", keywords: "config file toml advanced" },
+    agentsDefault: { title: "Default for new sessions", keywords: "default agent AI agents Codex Claude Code OpenCode Gemini Copilot Cursor Qwen Kimi start" },
+    agentsList: { title: "Agents on this computer", keywords: "AI agents install sign in login status version Claude Code Codex OpenCode Gemini Copilot Cursor Qwen Kimi" },
+    agentsConcurrency: { title: "Running at the same time", keywords: "concurrency parallel queue limit" },
+    desktopOpenAtLogin: { title: "Open at login", keywords: "startup launch at login desktop app" },
+    desktopUpdates: { title: "Updates", keywords: "update upgrade new version check for updates desktop app" },
   },
   unsaved: {
     title: "Unsaved changes",
@@ -148,7 +153,8 @@ export const settings = {
     },
     model: {
       unreadable: (message: string) => `Can't read Codex's model settings: ${message}`,
-      notConfigured: "The service URL or API key isn't set up yet. Add it before you start a session.",
+      notConfigured: "Codex isn't signed in to ChatGPT and has no service URL or API key yet. Set one up before you start a Codex session.",
+      notNeeded: "Codex isn't set up yet. It isn't your default agent, so you can set it up when you use it.",
       verifying: "Verifying…",
       listFailed: (message: string) => `Codex couldn't fetch the model list: ${message}`,
       configWarning: (summary: string | null) =>
@@ -288,7 +294,7 @@ export const settings = {
     },
   },
   about: {
-    description: "SuDuo: your team shares requirements, and Codex writes code locally. Code and sessions stay on your computer.",
+    description: "SuDuo: your team shares requirements, and AI agents such as Codex and Claude Code write code on your computer. Code and sessions stay on your computer.",
     versionTitle: "Version",
     codexCli: "Codex CLI",
     cloud: "Server",

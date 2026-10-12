@@ -310,7 +310,7 @@ describe("会话时间线 · Codex 错误说人话", () => {
     ]);
     const error = onlyTurn(projection.timeline).error;
     expect(error?.retrying).toBe(true);
-    expect(error?.message).toBe("模型服务认证失败（401），正在重连（第 2/5 次）…");
+    expect(error?.message).toBe("认证失败（401），正在重连（第 2/5 次）…");
   });
 
   it("没有原因的断线重连", () => {

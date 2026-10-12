@@ -29,7 +29,7 @@ export const conversation = {
     empty: {
       roomTasks: {
         title: "这个项目还没有房间任务",
-        description: "你共享到这个项目讨论里的 Codex 被同事 @ 后，它在你电脑上执行的任务会列在这里，可以随时查看或停止。",
+        description: "你共享到这个项目讨论里的 Agent 被同事 @ 后，它在你电脑上执行的任务会列在这里，可以随时查看或停止。",
       },
       sessions: {
         title: "这个项目还没有会话",
@@ -107,6 +107,8 @@ export const conversation = {
     loadFailed: "没能取到模型列表，可以到设置里配置模型服务",
     isDefault: "默认",
     openSettings: "全局默认与模型服务设置…",
+    /** 非 Codex 会话：这家 Agent 的设置在「AI Agent」。 */
+    openAgentSettings: "AI Agent 设置…",
   },
   /** 审批坞：普通审批与 SuDuo 写工具的确认卡。 */
   approval: {

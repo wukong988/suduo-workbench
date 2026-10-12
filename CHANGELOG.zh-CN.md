@@ -4,6 +4,25 @@
 
 > 本页为中文版。若与英文版 [CHANGELOG.md](CHANGELOG.md) 有出入，以英文版为准。
 
+## 未发布
+
+### 修复
+
+- Claude Code 的评审、讨论这类只读会话，现在也会用上你在 `~/.claude/settings.json` 里配的 API Key 或 LLM 网关；之前只读会话不读这份配置，会报「Not logged in」。只读会话仍然只有看文件、搜索、联网查资料这几样内置工具，配置里的放行规则不会让它写文件或跑命令，也不会执行你配置里的 hooks、挂上 claude.ai 账号里的连接器。
+- 讨论里共享的 Gemini CLI 能读到需求了：它把 SuDuo 自己的读工具报成「其他」，只读会话之前一律拒绝。现在只放行这个会话有权用的 SuDuo 工具，别家的工具照旧拒绝。
+- 「设置 → 模型服务」不再因为没填服务地址就一直标红：用 ChatGPT 登录了 Codex 也算配好；默认 Agent 不是 Codex 时，只提示「用到 Codex 时再配」。诊断与分组红点按同一规则。
+- Claude Code 续接时找不到它自己之前的会话记录（被清理了，或项目目录变了），会在时间线上说明这一轮从头开始，不再悄悄丢掉上下文。
+- Claude Code 没登录时，时间线说清是 Agent 没登录，并指向「设置 → AI Agent」，不再显示原始英文报错；认证失败（401）的说明同时写明 Codex 与其他 Agent 该去哪里检查。
+- Claude Code 等非 Codex 会话的模型菜单不再显示 Codex 的默认推理强度，「设置」去「AI Agent」。
+- 改出网代理时，「会中断」的提醒只算 Codex 会话（其他 Agent 下次启动时用新设置）。
+- Kimi Code 调用 SuDuo 工具的等待上限从 60 秒调到 10 分钟，等你确认的写操作不再超时失败。
+
+### 变更
+
+- 执行与安全、出网代理、关于页等文案不再只说 Codex：权限表注明是 Codex 上的效果，并说明其他 Agent 的差别；MCP、Skills 页注明目前只对 Codex 生效。
+- 设置搜索能搜到 AI Agent 与桌面应用。
+- SuDuo 调用 Claude Code 时如实标明自己是 SuDuo（Claude Agent SDK 的客户端标识）。
+
 ## 0.11.0 — 2026-10-09
 
 除了 Codex，还能用更多 AI 编码 Agent，并让它们在需求上协作。桌面应用会提示新版本（Windows 上可以在应用里安装）、可以用 ChatGPT 账号登录、可以开机自启。
