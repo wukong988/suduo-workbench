@@ -28,7 +28,7 @@ SuDuo 客户端运行在每个人自己的电脑上：一个只监听 `127.0.0.1
 需要知道的几点：
 
 - **关掉窗口不等于退出。** SuDuo 会留在菜单栏（macOS）或任务栏通知区域（Windows）继续运行，进行中的会话不会中断，房间里共享的 Agent 也会继续响应。从这个图标退出，或在 macOS 上按 ⌘Q。有进行中的会话时，SuDuo 会先问你。
-- **Codex。** 应用自带 SuDuo 测试过的 Codex CLI 版本，使用你的 `~/.codex`，已经登录过的 Codex 或配置好的模型服务可以直接用。否则在「设置 → 模型服务」里填 API Key，或在那里点「用 ChatGPT 账号登录」：在浏览器里完成授权，登录由 Codex 自己保存。
+- **AI Agent。** 应用自带 SuDuo 测试过的 Codex CLI 版本，使用你的 `~/.codex`，已经登录过的 Codex 或配置好的服务商可以直接用；SuDuo 不改这个目录。首次启动的设置向导里选你用的 Agent 并逐家接入：用它自己的登录（Codex 在那里点「用 ChatGPT 账号登录」，在浏览器里完成授权，登录由 Codex 自己保存），或者填你自己的 API Key，由 SuDuo 在本机保管。之后可以在「设置 → AI Agent」里改。
 - **开机自启**和数据、日志目录在「设置 → 桌面应用」里。开机自启默认关；打开后开机时在后台运行、不弹窗口。macOS 上可能还要在「系统设置 → 通用 → 登录项」里允许 SuDuo。
 - **数据位置**：macOS 在 `~/Library/Application Support/SuDuo Desktop`，Windows 在 `%LOCALAPPDATA%\SuDuo Desktop`。它和源码运行的数据分开；应用监听 8790 端口（源码运行是 8787），两者可以同时用。需求和房间都在团队的服务器上；源码运行里的会话仍留在源码运行那边。
 - **更新**：SuDuo 在启动时和每天检查一次有没有新版本（可以在「设置 → 桌面应用」里关掉或立即检查），有新版本时在窗口顶部提示，不会自己更新。Windows 上点「更新」：下载新版本，有进行中的会话时先问，然后退出、安装并重新打开。macOS（未签名的试用版不能替换自己）点「去下载」打开发布页：先从菜单栏退出 SuDuo，再替换「应用程序」里的 SuDuo。数据会保留。
@@ -65,14 +65,16 @@ pnpm start
 | `pnpm start --no-open` | 不自动打开浏览器 |
 | `pnpm start --rebuild` | 启动前重新构建 |
 
-## 配置 Codex
+## 接入 AI Agent
 
-SuDuo 使用 `client/` 里锁定版本的 Codex CLI，以及你自己在 `~/.codex` 里的 Codex 配置（和你自己的 Codex CLI 是同一个目录）。两种方式任选：
+SuDuo 使用 `client/` 里锁定版本的 Codex CLI，以及你自己在 `~/.codex` 里的 Codex 配置（和你自己的 Codex CLI 是同一个目录），SuDuo 不往里写。在 **设置 → AI Agent → Codex → 接入** 里二选一：
 
-- 在 `client/` 目录下登录：`pnpm exec codex login`；
-- 或在 SuDuo 的 **设置 → 模型服务** 里配置：SuDuo 把服务地址和 API Key 交给 Codex，由 Codex 存进 `~/.codex`。这会同时改变你自己的 Codex CLI 使用的配置，也可能替换原来的 ChatGPT 登录。
+- **用 Codex 自己的登录或配置**：在那里点「用 ChatGPT 账号登录」，或在 `client/` 目录下运行 `pnpm exec codex login`。你在 `~/.codex` 里配好的服务商照常可用。
+- **使用 SuDuo 保管的 Key**：填你自己的 API Key；用 LLM 网关的话再填它的 API 地址。SuDuo 把 Key 保管在本机（数据目录里的 `secrets/access.json`，只有你能读），界面只显示后 4 位，只注入 SuDuo 启动的会话，不影响你自己的 Codex CLI。「检测」只拉一次模型列表试一下，不发对话请求。
 
-SuDuo 自己不保存密钥副本，也不会把任何东西发给 SuDuo 的作者。
+Claude Code 也一样：用它自己的登录（`claude auth login`，或它自己的设置），或用 SuDuo 保管的 Key。其他 Agent 用它们自己的登录。每家 Agent 的页面都写明当前生效的是哪种。SuDuo 不读各家 Agent 的凭据文件，也不会把任何东西发给 SuDuo 的作者；Key 不会发到团队服务器。
+
+在 SuDuo 0.11.0 的 **设置 → 模型服务** 里配置过（那时会写进 `~/.codex`）的，Codex 的 **接入** 里会列出当时写入的内容，你可以保留，或只删掉 SuDuo 写过的那几项。
 
 ## 连接团队
 
@@ -102,7 +104,7 @@ $env:SUDUO_LOCALE = "zh-CN"; pnpm start      # Windows PowerShell（对当前窗
 
 ```bash
 git fetch --tags
-git checkout v0.11.1    # 团队使用的版本
+git checkout v0.12.0    # 团队使用的版本
 pnpm install
 pnpm start              # 会自动重新构建
 ```

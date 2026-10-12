@@ -26,7 +26,7 @@ The desktop app includes everything the client needs, so you don't need Node.js 
 Good to know:
 
 - **Closing the window doesn't quit SuDuo.** It keeps running in the menu bar (macOS) or the notification area (Windows), so sessions keep going and Agents you share in rooms keep responding. Quit from that icon, or with ⌘Q on macOS. If sessions are in progress, SuDuo asks first.
-- **Codex.** The app includes the Codex CLI version SuDuo is tested with and uses your `~/.codex`, so an existing Codex sign-in or model setup works as it is. Otherwise set an API key under **Settings → Model service**, or click **Sign in with ChatGPT** there: you authorize in your browser, and Codex keeps the sign-in itself.
+- **AI agents.** The app includes the Codex CLI version SuDuo is tested with and uses your `~/.codex`, so an existing Codex sign-in or setup works as it is; SuDuo doesn't change that folder. The first-run setup lets you pick the agents you use and connect each one: with its own sign-in (for Codex, click **Sign in with ChatGPT** there: you authorize in your browser, and Codex keeps the sign-in itself), or with your own API key that SuDuo keeps on this computer. You can change this later under **Settings → AI Agents**.
 - **Open at login** and the data and log folders are under **Settings → Desktop app**. Open at login is off by default; when it's on, SuDuo starts in the background without a window. On macOS you may also need to allow SuDuo under **System Settings → General → Login Items**.
 - **Your data** is kept in `~/Library/Application Support/SuDuo Desktop` (macOS) or `%LOCALAPPDATA%\SuDuo Desktop` (Windows). It is separate from a source run, and the app listens on port 8790 instead of 8787, so you can use both. Requirements and rooms are on your team's server either way; sessions you had in a source run stay there.
 - **Updating**: SuDuo checks for a new version when it starts and once a day (you can turn this off or check now under **Settings → Desktop app**), and shows a bar at the top of the window. It never updates on its own. On Windows, click **Update**: SuDuo downloads the new version, asks first if sessions are in progress, then quits, installs and reopens. On macOS (the unsigned trial can't replace itself), **Download** opens the release page: quit SuDuo from the menu bar, then replace it in Applications. Your data is kept.
@@ -63,14 +63,16 @@ Use the same release as your team's server. SuDuo shows a hint in **Settings →
 | `pnpm start --no-open` | Do not open the browser |
 | `pnpm start --rebuild` | Rebuild before starting |
 
-## Set up Codex
+## Connect your AI agents
 
-SuDuo runs the Codex CLI version pinned in `client/` with your own Codex configuration in `~/.codex`, the same directory your own Codex CLI uses. Either:
+SuDuo runs the Codex CLI version pinned in `client/` with your own Codex configuration in `~/.codex`, the same directory your own Codex CLI uses. SuDuo doesn't write to it. Under **Settings → AI Agents → Codex → Access**, choose one:
 
-- sign in from the `client/` directory: `pnpm exec codex login`; or
-- configure a model service in SuDuo under **Settings → Model service**: SuDuo passes the base URL and API key to Codex, which saves them in `~/.codex`. This changes the configuration your own Codex CLI uses too, and can replace an existing ChatGPT sign-in.
+- **Codex's own sign-in or configuration**: click **Sign in with ChatGPT** there, or sign in from the `client/` directory with `pnpm exec codex login`. A model provider you set up in `~/.codex` works as it is.
+- **A key kept by SuDuo**: enter your own API key and, if you use an LLM gateway, its API address. SuDuo keeps the key on this computer (`secrets/access.json` in its data folder, readable only by you), shows only its last 4 characters, and passes it only to sessions SuDuo starts. Your own Codex CLI is not affected. **Check** fetches the model list once to test it, without sending a chat request.
 
-SuDuo itself does not keep a copy of your key, and sends nothing to SuDuo's authors.
+Claude Code works the same way: its own sign-in (`claude auth login`, or its own settings), or a key kept by SuDuo. Other agents use their own sign-in. Each agent's page shows which source is in effect. SuDuo never reads agents' credential files and sends nothing to SuDuo's authors; keys never go to the team server.
+
+If you set a model service under **Settings → Model service** in SuDuo 0.11.0 (which wrote to `~/.codex`), Codex's **Access** section shows what was written and lets you keep it, or remove only the entries SuDuo wrote.
 
 ## Connect to your team
 
@@ -100,7 +102,7 @@ Stop SuDuo first (`Ctrl+C` in the window running `pnpm start`; on Windows `pnpm 
 
 ```bash
 git fetch --tags
-git checkout v0.11.1    # the release your team uses
+git checkout v0.12.0    # the release your team uses
 pnpm install
 pnpm start              # rebuilds automatically
 ```

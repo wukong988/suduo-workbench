@@ -2,7 +2,7 @@
 id: suduo-requirement-agent-integration-001
 title: Agent 接入与设置整合
 doc_type: requirement
-status: delivering
+status: delivered
 created: 2026-10-10
 ---
 
