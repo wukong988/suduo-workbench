@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type {
   RuntimeToolServer,
   AgentRuntime,
@@ -68,6 +68,11 @@ const CODEX_DEFAULT_PROVIDER_ID = "openai";
 /** 当前连接上的线程接入不一致（忙时按新接入建过线程）：和任何接入都不相等，下次空闲必换 app-server。 */
 const MIXED_ACCESS = "<mixed>";
 
+/** 接入的指纹（只用来比较是否变了）：内存里不留令牌明文。 */
+function accessFingerprint(access: CodexThreadAccess | null): string {
+  return createHash("sha256").update(JSON.stringify(access)).digest("hex");
+}
+
 /** 全局默认模型 / 强度的缓存时长；配置写入与重连会提前清空。 */
 const MODEL_DEFAULTS_TTL_MS = 60_000;
 
@@ -125,7 +130,7 @@ export class CodexRuntime implements AgentRuntime {
       readonly: boolean;
       /** 用 SuDuo 保管的 Key 时设的模型名：「跟随默认」要回到它，而不是 Codex 配置里的全局默认。 */
       accessModel: string | null;
-      /** 建线程 / 续接时的接入（JSON）：和现在的不一样，说明这个线程还用着之前的接入（等空闲换 app-server）。 */
+      /** 建线程 / 续接时的接入指纹：和现在的不一样，说明这个线程还用着之前的接入（等空闲换 app-server）。 */
       accessJson: string;
     }
   >();
@@ -268,12 +273,12 @@ export class CodexRuntime implements AgentRuntime {
         input,
         readonly: input.approvalMode === "readonly",
         accessModel: access?.model ?? null,
-        accessJson: JSON.stringify(access),
+        accessJson: accessFingerprint(access),
       });
       this.unloadedThreads.delete(threadId);
       this.resumeOnUse.delete(threadId);
       // 忙时没换成 app-server、按新接入在旧连接上建 / 续接了线程：下次空闲时必须换。
-      if (this.connection === connection && JSON.stringify(access) !== this.connectionAccess) this.connectionAccess = MIXED_ACCESS;
+      if (this.connection === connection && accessFingerprint(access) !== this.connectionAccess) this.connectionAccess = MIXED_ACCESS;
       // thread/start|resume 回报线程当前生效的模型与推理强度，作为粘性覆盖判断的起点。
       this.threadModels.recordThreadStart({
         connectionId: connection.connectionId,
@@ -411,11 +416,15 @@ export class CodexRuntime implements AgentRuntime {
       "turn",
     );
     const turnId = requireString(turn["id"], "turn.id");
-    // 开回合通知可能比回包晚到：回包这里先把线程记成忙（并入进行中回合时线程本来就忙，结束通知照样清掉）。
-    if (this.connection === connection && !this.finishedTurns.has(turnId)) this.busyThreads.add(input.threadRef.threadId);
+    // 开回合通知可能比回包晚到：回包说回合还在进行时先把线程记成忙（并入进行中回合时线程本来就忙，结束通知照样清掉）；
+    // 回包已是终态（completed / interrupted / failed）的不记。
+    const turnStatus = turn["status"];
+    if (this.connection === connection && !this.finishedTurns.has(turnId) && (turnStatus === undefined || turnStatus === "inProgress")) {
+      this.busyThreads.add(input.threadRef.threadId);
+    }
     // 这个线程还用着之前的接入（有别的回合在跑，没换成 app-server）：告诉会话，免得以为新接入已经生效（ADR-0004 告知）。
     const loadedAccess = this.loadedThreads.get(input.threadRef.threadId)?.accessJson;
-    if (loadedAccess !== undefined && loadedAccess !== JSON.stringify(this.access())) {
+    if (loadedAccess !== undefined && loadedAccess !== accessFingerprint(this.access())) {
       this.pendingNotices.push({
         source: "runtime:" + this.runtimeId,
         type: "runtime.warning",
@@ -737,11 +746,15 @@ export class CodexRuntime implements AgentRuntime {
     }
   }
 
-  /** 哪些线程有回合在跑（换 app-server 只在都没有时做）：开回合通知记上；结束通知、「不在运行」的状态通知清掉。 */
+  /** 哪些线程有回合在跑（换 app-server 只在都没有时做）：开回合通知记上；结束通知、「不在运行」的状态通知、线程关闭清掉。 */
   private trackTurn(connection: RpcConnection, method: string, params: JsonValue | undefined): void {
     if (connection !== this.connection) return;
     const threadId = extractThreadRef(this.runtimeId, params)?.threadId;
     if (threadId === undefined) return;
+    if (method === "thread/closed") {
+      this.busyThreads.delete(threadId);
+      return;
+    }
     if (method === "thread/status/changed") {
       const status = params !== null && typeof params === "object" && !Array.isArray(params) ? params["status"] : null;
       const type = status !== null && typeof status === "object" && !Array.isArray(status) ? status["type"] : null;
@@ -787,7 +800,7 @@ export class CodexRuntime implements AgentRuntime {
   }
 
   private accessChanged(): boolean {
-    return JSON.stringify(this.access()) !== this.connectionAccess;
+    return accessFingerprint(this.access()) !== this.connectionAccess;
   }
 
   /**
@@ -1124,7 +1137,7 @@ export class CodexRuntime implements AgentRuntime {
         clientVersion: "0.1.0",
       });
       this.connection = connection;
-      this.connectionAccess = JSON.stringify(this.access());
+      this.connectionAccess = accessFingerprint(this.access());
       // 重连后必须重放：extraRoots 是连接级状态，丢了 skill 就再次「查无此技能」。
       if (this.extraSkillRoots.length > 0) {
         await this.applyExtraSkillRoots(connection, this.extraSkillRoots);

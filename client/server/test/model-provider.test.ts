@@ -121,6 +121,15 @@ describe("0.11.0 遗留检测", () => {
     expect(dto.legacyProviderTable).toMatchObject({ auth: "••••", credentials: "••••", accessKey: "••••", privateKey: "••••", access_key_id: "••••", openaiApiKey: "••••" });
   });
 
+  it("env_ 开头的键值是环境变量名，不遮", async () => {
+    const control = new FakeControlPlane({
+      model_provider: "suduo",
+      model_providers: { suduo: { base_url: "https://relay.example.com/v1", env_key: "RELAY_KEY", env_key_instructions: "set RELAY_KEY", env_http_headers: { "X-Org": "ORG_ID_ENV" } } },
+    });
+    const dto = await new ModelProviderService({ controlPlane: control }).get();
+    expect(dto.legacyProviderTable).toMatchObject({ env_key: "RELAY_KEY", env_key_instructions: "set RELAY_KEY", env_http_headers: { "X-Org": "ORG_ID_ENV" } });
+  });
+
   it("用户自己的服务商（不是 suduo）不算遗留；只剩 [model_providers.suduo] 表也算", async () => {
     const own = new ModelProviderService({
       controlPlane: new FakeControlPlane({ model_provider: "mine", model_providers: { mine: { base_url: "https://mine.example.com/v1" } } }),

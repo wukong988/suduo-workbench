@@ -358,6 +358,8 @@ class SwapFakeConnection implements RpcConnection {
   private wake: (() => void) | null = null;
   private nextThread = 0;
   private nextTurn = 0;
+  /** turn/start 回包里的回合状态（不设 = 不带 status，按进行中算）。 */
+  turnStatus: string | undefined = undefined;
   closed = false;
   constructor(readonly connectionId: string) {}
   async request(method: string, params: JsonValue | undefined, options: RpcRequestOptions): Promise<JsonValue> {
@@ -366,7 +368,10 @@ class SwapFakeConnection implements RpcConnection {
     this.requests.push({ method, params: body });
     if (method === "thread/start") return { thread: { id: `thread-${String((this.nextThread += 1))}` }, model: "gpt-x", reasoningEffort: null };
     if (method === "thread/resume") return { thread: { id: String(body["threadId"]) }, model: "gpt-x", reasoningEffort: null };
-    if (method === "turn/start") return { turn: { id: `${this.connectionId}-turn-${String((this.nextTurn += 1))}` } };
+    if (method === "turn/start") {
+      const id = `${this.connectionId}-turn-${String((this.nextTurn += 1))}`;
+      return { turn: this.turnStatus === undefined ? { id } : { id, status: this.turnStatus } };
+    }
     if (method === "config/read") return { config: {}, origins: {}, layers: [] };
     if (method === "model/list") return { data: [], nextCursor: null };
     return {};
@@ -575,6 +580,31 @@ describe("Codex 线程参数", () => {
       expect(connections).toHaveLength(2);
       expect(runtime.isThreadLoaded(busy)).toBe(false);
       expect(runtime.isThreadLoaded(other)).toBe(false);
+    } finally {
+      abort.abort();
+    }
+  });
+
+  it("「忙」的记号：线程关闭（thread/closed）也清掉；开回合回包已是终态的不记忙", async () => {
+    let access: CodexThreadAccess | null = null;
+    const { connections, runtime, events, abort } = swapCodex(() => access);
+    try {
+      const threadRef = (await runtime.startThread({ mode: "create", sessionId: "s-1", projectRoot: "/repo", workspaceRoots: ["/repo"], approvalMode: "ask" })).primaryThread.threadRef;
+      await runtime.startTurn(codexTurn(threadRef));
+      access = { modelProvider: "suduo_key", config: { "model_providers.suduo_key": { experimental_bearer_token: "new-key-1234" } } };
+      await runtime.prepareTurn();
+      expect(connections).toHaveLength(1);
+      connections[0]!.push({ kind: "notification", method: "thread/closed", params: { threadId: threadRef.threadId } });
+      await vi.waitFor(() => expect(events.length).toBeGreaterThan(0));
+      await runtime.prepareTurn();
+      expect(connections).toHaveLength(2);
+      // 新连接上：回包已是 completed 的回合不把线程记成忙，接入再变也能马上换。
+      await runtime.startThread({ mode: "resume", sessionId: "s-1", threadRef, projectRoot: "/repo", workspaceRoots: ["/repo"], approvalMode: "ask" });
+      connections[1]!.turnStatus = "completed";
+      await runtime.startTurn(codexTurn(threadRef));
+      access = null;
+      await runtime.prepareTurn();
+      expect(connections).toHaveLength(3);
     } finally {
       abort.abort();
     }

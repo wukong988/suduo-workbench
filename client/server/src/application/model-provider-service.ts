@@ -205,7 +205,7 @@ function integerValue(value: JsonValue | undefined): number | null {
 
 /**
  * 看起来像凭据的键（令牌、密钥、密码、凭据、请求头、签名，`key`、`api-key`、`accessKey`、`private_key`、`access_key_id` 这类，
- * 含 `query_params` 里的）：值不回给界面。`env_key` 是环境变量名，不算；`auth` 是表时逐项看，是字符串时整个遮住。
+ * 含 `query_params` 里的）：值不回给界面。`env_` 开头的（`env_key`、`env_http_headers`）值是环境变量名，不算；`auth` 是表时逐项看，是字符串时整个遮住。
  */
 const SECRET_KEY = /token|secret|passw|credential|authorization|header|cookie|signature|api[_-]?key|access[_-]?key|private[_-]?key|(^|[_-])key$/i;
 /** 地址查询参数里另外算凭据的短名（签名、授权码）。 */
@@ -219,7 +219,8 @@ function redactSecrets(value: JsonValue): JsonValue {
   return Object.fromEntries(
     Object.entries(value).map(([key, item]) => [
       key,
-      (key !== "env_key" && SECRET_KEY.test(key)) || (/^auth$/i.test(key) && typeof item === "string") ? "••••" : redactSecrets(item),
+      // env_ 开头的（env_key、env_http_headers 等）值是环境变量名，不是凭据。
+      (!/^env_/i.test(key) && SECRET_KEY.test(key)) || (/^auth$/i.test(key) && typeof item === "string") ? "••••" : redactSecrets(item),
     ]),
   );
 }

@@ -129,6 +129,45 @@ describe("RuntimeSupervisor.ensureReadyOrRebuild", () => {
     expect(calls).toEqual(["prepare", "resume", "create"]);
   });
 
+  it("换了连接后续接失败：会话有历史且只是一时的错误 → 报错、保留原绑定（不重建）；Agent 没有记录或会话没历史 → 重建", async () => {
+    const calls: string[] = [];
+    let loaded = true;
+    let resumeError = new Error("timeout");
+    const registry = {
+      get: () => ({
+        prepareTurn: async () => undefined,
+        isThreadLoaded: () => loaded,
+        startThread: (threadInput: StartThreadInput): Promise<StartThreadResult> => {
+          calls.push(threadInput.mode);
+          if (threadInput.mode === "resume" && !loaded) return Promise.reject(resumeError);
+          return Promise.resolve(REBUILT);
+        },
+      }),
+    } as unknown as RuntimeRegistry;
+    const withHistory = { ...input, session: { id: "s1", lastMessageSeq: 7 } as SessionRecord };
+    const supervisor = new RuntimeSupervisor(registry);
+    await supervisor.ensureReadyOrRebuild(withHistory);
+    loaded = false;
+    calls.length = 0;
+    await expect(supervisor.ensureReadyOrRebuild(withHistory)).rejects.toThrow("恢复 runtime thread 失败");
+    expect(calls).toEqual(["resume"]);
+    // 下一条消息再续接；这次 Agent 说没有它的记录 → 重建。
+    resumeError = new Error("no rollout found for thread id t-old");
+    calls.length = 0;
+    expect((await supervisor.ensureReadyOrRebuild(withHistory))?.primaryThread.threadRef.threadId).toBe("t-new");
+    expect(calls).toEqual(["resume", "create"]);
+    // 没历史的会话：一时的错误也重建（没有可丢的上下文）。
+    const fresh = new RuntimeSupervisor(registry);
+    loaded = true;
+    const noHistory = { ...input, session: { id: "s1", lastMessageSeq: null } as SessionRecord };
+    await fresh.ensureReadyOrRebuild(noHistory);
+    loaded = false;
+    resumeError = new Error("timeout");
+    calls.length = 0;
+    expect(await fresh.ensureReadyOrRebuild(noHistory)).not.toBeNull();
+    expect(calls).toEqual(["resume", "create"]);
+  });
+
   it("续接时告诉运行时这个会话有没有过消息（Agent 自己的记录应不应该还在）", async () => {
     const seenInputs: StartThreadInput[] = [];
     const supervisor = makeSupervisor({ resumeFails: false, createFails: false, calls: [], seenInputs });

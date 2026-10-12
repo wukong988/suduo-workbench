@@ -107,7 +107,7 @@ export class MessageService {
         : { rebuildSetup: () => threadSetup.rebuildSetup(sessionId) }),
     });
     if (rebuilt) {
-      binding = this.rebindPrimary(sessionId, binding, rebuilt);
+      binding = this.rebindPrimary(sessionId, binding, rebuilt, (session.lastMessageSeq ?? null) !== null);
     }
     const runtimeInput = await mapContent(
       input.content,
@@ -286,6 +286,8 @@ export class MessageService {
     sessionId: string,
     oldBinding: SessionThreadRecord,
     started: StartThreadResult,
+    /** 会话发过消息：Agent 之前的上下文确实丢了，要在时间线上说一声；从没发过消息的不说（没有可丢的）。 */
+    hadHistory: boolean,
   ): SessionThreadRecord {
     this.threads.markDetached(oldBinding.id);
     let primaryRecord: SessionThreadRecord | null = null;
@@ -327,6 +329,7 @@ export class MessageService {
         dedupeKey: `rebind:${oldBinding.id}:${primaryRecord.threadRef.threadId}`,
       },
     });
+    if (!hadHistory) return primaryRecord;
     this.ledger.append({
       sessionId,
       sessionThreadId: primaryRecord.id,
