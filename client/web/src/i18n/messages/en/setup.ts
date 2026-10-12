@@ -1,4 +1,3 @@
-import { plural } from "@suduo/client-contracts";
 import type { Messages } from "../zh-CN/index.js";
 
 export const setup = {
@@ -45,10 +44,9 @@ export const setup = {
     intro: "Requirements live on a service your team shares. Your code and sessions stay on your own computer.",
     stepsLabel: "Setup steps",
     steps: {
-      service: { title: "Connect requirements service", hint: "Where your team's requirements live" },
-      login: { title: "Sign in", hint: "Use your team account" },
-      environment: { title: "Check local environment", hint: "Codex, model service, network" },
-      agents: { title: "Connect agents", hint: "Codex, Claude Code, and more" },
+      service: { title: "Connect team service", hint: "Service address and sign-in" },
+      agents: { title: "Choose AI agents", hint: "Detects what's installed" },
+      access: { title: "Finish access", hint: "Sign in or add a key; skippable" },
       project: { title: "Link project code", hint: "Choose a local folder" },
       done: { title: "Done", hint: "Start working" },
     },
@@ -66,31 +64,35 @@ export const setup = {
       testFailed: "Can't reach this address. Check the address and port, or make sure your computer is on the company network.",
       testFailedDetail: (message: string) => ` (${message})`,
       nextDisabled: "Test the connection first to make sure the address works",
+      connected: (url: string) => `Connected to ${url}`,
+      change: "Change",
+      cancel: "Cancel",
+      signedIn: (name: string) => `Signed in as ${name}`,
     },
     login: {
       title: "Sign in to SuDuo",
       description: "No account yet? Create one here.",
     },
-    environment: {
-      title: "Check local environment",
-      description: "SuDuo runs Codex on your computer. Once everything below is ready, you can start a session.",
-      failed: (message: string) => `Couldn't finish the check: ${message}`,
-      showAll: (count: number) =>
-        plural("en", count, { one: "View 1 check", other: `View all ${String(count)} checks` }),
-      problems: (count: number) =>
-        plural("en", count, {
-          one: "1 item needs attention. You can continue and handle it later in Settings.",
-          other: `${String(count)} items need attention. You can continue and handle them later in Settings.`,
-        }),
-      recheck: "Check again",
-    },
     agents: {
-      title: "Connect AI agents",
-      description: "SuDuo works through the AI coding tools already installed and signed in on your computer. Codex comes with SuDuo; install others as you need them and sign in with their own commands in a terminal.",
+      title: "Choose your AI agents",
+      description: "SuDuo works through the AI coding tools installed on your computer. Tick the ones you'll use (more than one is fine); the next step finishes sign-in or access for each. Codex comes with SuDuo.",
       listLabel: "AI agents on this computer",
-      note: "SuDuo never reads or stores any agent's subscription sign-in credentials. Without a subscription, Codex and Claude Code can use your own key instead, under Settings > AI agents > (agent) > Access (used only in sessions SuDuo starts). You can recheck or change the default anytime in Settings > AI Agents.",
+      pick: (name: string) => `Use ${name}`,
+      defaultLabel: "Default for new sessions",
+      note: "SuDuo never reads or stores any agent's subscription sign-in credentials. You can recheck or change the default anytime in Settings > AI agents.",
       recheck: "Check again",
       failed: (message: string) => `Couldn't read the agents on this computer: ${message}`,
+      noneSelected: "Choose at least one (you can change this in Settings later)",
+    },
+    access: {
+      title: "Finish access for the agents you chose",
+      description: "With a subscription, use the agent's own sign-in. Without one, Codex and Claude Code can use your own key (used only in sessions SuDuo starts). You can skip this and do it later in Settings > AI agents.",
+      listLabel: "Access for the agents you chose",
+      ready: "Ready",
+      expand: "Show access settings",
+      collapse: "Hide",
+      skip: "Skip for now",
+      none: "No agent chosen: go back and pick one, or skip for now.",
     },
     project: {
       title: "Choose a project and link your code",
@@ -112,6 +114,17 @@ export const setup = {
       title: "You're all set",
       description: "You're ready to go. To change anything later, go to Settings.",
       enter: "Go to My work",
+      agentsReady: (names: string) => `Agents ready to start: ${names}`,
+      noAgentTitle: "Setup is done, but no agent is ready yet",
+      noAgent: "No agent is ready yet. Install or sign in to one under Settings > AI agents before you start; anything you skipped stays at the top of My work.",
+      openAgents: "Go to AI agent settings",
+      environment: {
+        title: "Local environment",
+        checking: "Checking Node, Git, and the local service…",
+        failed: (message: string) => `Couldn't finish the check: ${message}`,
+        later: "You can go ahead and handle this later in Settings > Diagnostics; it stays at the top of My work.",
+        recheck: "Check again",
+      },
     },
   },
   doctor: {
@@ -138,6 +151,7 @@ export const setup = {
   pending: {
     mappingTitle: "Link local folder",
     mappingDetail: "SuDuo doesn't know where the project code is yet. Choose its folder before you start a session.",
+    agentTitle: (name: string) => `${name} access`,
   },
   router: {
     sessionMissing: "This session no longer exists or has been deleted",

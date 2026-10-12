@@ -34,8 +34,6 @@ interface LoginEntry {
 export class CodexAccountService {
   private readonly logins = new Map<string, LoginEntry>();
   private current: LoginEntry | null = null;
-  /** 最近一次读到的登录方式（A2：AI Agent 列表显示 Codex 的生效来源用，不为它另起 app-server）；登录、退出后作废。 */
-  private lastMode: CodexAccountDto["mode"] | null = null;
 
   constructor(
     private readonly deps: {
@@ -52,17 +50,6 @@ export class CodexAccountService {
   ) {}
 
   async account(): Promise<CodexAccountDto> {
-    const dto = await this.readAccount();
-    this.lastMode = dto.mode;
-    return dto;
-  }
-
-  /** 最近一次读到的登录方式；还没读过（或登录方式刚变过）为 null。不起进程。 */
-  lastKnownMode(): CodexAccountDto["mode"] | null {
-    return this.lastMode;
-  }
-
-  private async readAccount(): Promise<CodexAccountDto> {
     const result = await this.once((connection) => connection.request("account/read", { refreshToken: false }, { timeoutMs: REQUEST_TIMEOUT_MS }));
     const value = objectOf(result);
     const account = value["account"] === null || value["account"] === undefined ? null : objectOf(value["account"]);
@@ -121,7 +108,6 @@ export class CodexAccountService {
   }
 
   async logout(): Promise<CodexAccountDto> {
-    this.lastMode = null;
     await this.once((connection) => connection.request("account/logout", undefined, { timeoutMs: REQUEST_TIMEOUT_MS }));
     this.deps.onAccountChanged?.();
     return this.account();
@@ -174,10 +160,7 @@ export class CodexAccountService {
       await connection.close("login finished").catch(() => undefined);
     }
     if (this.current === entry) this.current = null;
-    if (status === "succeeded") {
-      this.lastMode = null;
-      this.deps.onAccountChanged?.();
-    }
+    if (status === "succeeded") this.deps.onAccountChanged?.();
     this.log({ event: "suduo.codex_account.login_finished", status });
   }
 

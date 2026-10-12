@@ -413,7 +413,7 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 - ACP 只读档放行只按 Gemini 的标题写法与 `mcp__suduo__` 前缀实现；Kimi Code 的标题写法没有实测记录、本机未装，暂不覆盖（CHANGELOG 只写 Gemini）。
 - Codex「没配地址但已用 ChatGPT 登录」「默认 Agent 不是 Codex」两条判定只有单测，验证栈的 Codex 配了服务地址，未端到端。
 
-### A1 设置中枢——2026-10-12，分支 `feat/a1-settings-hub`（基于 S0 `0e7db12`）【草稿：实测与复核待补】
+### A1 设置中枢——2026-10-12，分支 `feat/a1-settings-hub`（基于 S0 `0e7db12`）
 
 **实施要点**（路径相对 `client/`）
 - 信息架构（`web/src/features/settings/sections.ts`）：通用（外观、通知、账号、需求服务、代码目录、AI Agent、执行与安全、网络代理）· 能力（Skills、MCP 服务）· 其他（桌面应用、诊断、关于）；去掉「Codex」段与「模型服务」导航项；字典 `settings.bands` 改为 `general / capabilities / other`。「模型服务」的异常提示点改亮在「AI Agent」上（同一判定 `codexAccessState`）。
@@ -448,7 +448,7 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 - ADR-0004：无新增拒绝式守卫（路径输入只做整理不拦，开关回滚范围收窄）。
 - 质量门（`client/`）：typecheck、lint 通过；test 通过（contracts 12、desktop 47、server 894、web 989，新增 7 例：接入提示与导航同一判定、连续切两家的回滚、执行与安全列头与只读注、入口目标、名字来源、`codexAccessAlert`、路径整理）；testid 基线重生成（静态 478 对，动态 15 处）。gate-c 未跑（只看路径名，带锚点不影响）。
 
-### A2 接入与本机 Key——2026-10-12，分支 `feat/a2-access`（基于 A1 `48ad431`）【草稿：实测与复核待补】
+### A2 接入与本机 Key——2026-10-12，分支 `feat/a2-access`（基于 A1 `48ad431`）
 
 **实施要点**（路径相对 `client/`）
 - 本机 Key（D-T7）：`server/src/application/secrets/local-secret-store.ts`，`<数据目录>/secrets/access.json`（`main.ts` 传 `secretsFile`，没传时在数据库所在目录），写用 `writePrivateJson`（暂存文件 + fsync + 改名，文件 600、目录 700，Windows 改 ACL）；读每次读文件（不顺手改权限），手动删掉文件即回到「用 Agent 自己的」。`entries[ref] = { value, updatedAt }`，ref = `agent:<id>`。文件坏了读作空、写之前挪到 `access.json.unreadable-<时间>`（不覆盖读不懂的字节）。启动时与每次写之前清掉自己崩溃残留的 `*.json.<uuid>.tmp`。**日志一律不记**（取代 D-T7 的「脱敏清单」）：凡是碰 Key 的地方都不往日志里写参数，只记事件名（`launch.assembled` 只有 agent / access / sessionId）。
@@ -541,7 +541,7 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 - 测试：换连接后续接一时失败不重建、no rollout found 或没历史才重建；没历史的会话重建不发提示；`thread/closed` 清忙、终态回包不记忙；`env_` 键不遮。
 - 复测：质量门全过（contracts 12、desktop 47、server 924、web 993）；18788 重启等恢复跑完后 `e2e-busy`（B 发消息 2.4 秒返回、1 条提示、A 结束后 B 换到新接入）、`e2e-switchback`（新会话换接入后第一条消息重建、打到假服务；切回正常）、`e2e-access`（全部通过、Key 不出 `secrets/`、CODEX_HOME 不变）都通过，无 409。
 
-### A4 模型——2026-10-12，分支 `feat/a4-models`（基于 main `c234f4f`，含 S0 与 A1）【草稿：实测与复核待补】
+### A4 模型——2026-10-12，分支 `feat/a4-models`（基于 main `c234f4f`，含 S0 与 A1）
 
 **实施要点**（路径相对 `client/`）
 - 缓存（`server/src/application/agents/agent-model-cache.ts`，新）：每家 Agent「上一次报的模型列表」，内存一份 + 与 `settings.json` 同目录的 `agent-models.json`（600，暂存文件 + 改名）。格式 `{ schemaVersion: 1, agents: { <agentId>: { updatedAt, items: CodexModelOptionDto[] } } }`；`items` 为空 = 这家报过「没有模型可选」（与「还不知道」区分）。列表没变只刷新内存时间、不重写文件；读坏、写不进都当没有（不影响开工）。
@@ -579,6 +579,55 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 - 质量门（worktree `client/`）：typecheck、lint 通过；test 通过（contracts 12、desktop 47、server 945、web 1011）；testid 基线 499 对。
 - 「跟随默认」解析追加提交后：typecheck、lint、test 通过（contracts 12、desktop 47、server 913、web 1006；testid 基线静态 490 对、动态 15 处）；新增 `server/test/turn-model-defaults.test.ts`（规则单测 + 真的消息服务接真的委派、评审服务，证明走同一处解析）与前端「跟随默认」说明的用例。
 
+### A3 就绪与登录、首启——2026-10-12，分支 `feat/a3-readiness`（基于 A2 `6ea9f33`）
+
+**实施要点**（路径相对 `client/`）
+- Codex 真实就绪（D-T2，`server/src/application/agents/agent-catalog-service.ts`）：选了 SuDuo 保管的 Key 且 Key 在 → 就绪（不读 Codex 账号）；否则读一次 `account/read`（选项 `codexAccount` 取代 A2 的 `codexAccountMode`，`server-application.ts` 接 `CodexAccountService.account()`）：要 OpenAI 登录却没登录 → `auth_required` + `not_logged_in`；ChatGPT → 就绪 · 订阅；API Key / 其他 → 就绪 · Codex 自己的 Key；不要 OpenAI 登录的自定义服务商（0.11.0 遗留的 suduo 或用户自己的）→ 就绪 · Codex 自己的 Key 或网关；读失败或 12 秒没回 → `installed` + `auth_check_failed`（不挡人）。只在检测时读，结果随检测缓存（就绪 10 分钟、未就绪 1 分钟），列表请求不另起 app-server；ChatGPT 登录成功、退出登录时（`onAccountChanged`）丢掉 Codex 的检测缓存（新方法 `forget`）。
+- Claude 状态解析：`parseClaudeLoggedIn` / `parseClaudeAuthMethod` 取输出里第一个 `{` 到最后一个 `}` 再解析（前后夹着别的输出也能读）。
+- 未就绪不拒绝（D4 / R6 / D-T8）：服务端建会话、建线程本来就不看检测状态；`AGENT_NOT_READY` 只在真跑不起来时出现——找不到可执行文件（Claude、ACP 的 `not_installed`），或 ACP Agent 自己拒绝 `session/new`（没登录时它建不了会话，没有线程可绑，见偏差）；评审 / 试做 / 委派的 `AGENT_NOT_READY` 是「接不上、停用、做不到只读」，与检测状态无关，不动。前端 `isUsable` 改为「能开工」：没装、版本过低、还在检测、停用、接不上之外都能开工（`queries.ts`，另加 `needsAttention`、`canStartAnyway`、`putLocalAgent`）；委派、评审、试做、共享到讨论的选择里「需要登录」的能选并写明状态。开工对话框遇到 `AGENT_NOT_READY` 不再停在失败页，回到选 Agent 这一步（仍选刚才那家）并说「这家 Agent 没能开工：原因」，提示卡按最新状态给下一步。
+- 未就绪提示卡（`web/src/features/agents/ReadinessCard.tsx`，不依赖 QueryClient 与路由）：没装 → 复制安装命令（没有核实过的命令时去详情页填路径）/ 填写可执行文件路径；版本过低 → 复制升级命令；需要登录 → 登录（Codex 应用内发起 ChatGPT 登录并打开授权页，其他家 `/api/v1/agents/:id/login` 打开终端）+ Codex、Claude Code 的「使用 SuDuo 保管的 Key」（去详情页接入块）；检测出错 → 重新检测 / 查看原因；显示 `effectiveSource`；「仍然开工」只在需要登录、检测出错时有。开工对话框（`StartOptions` 选中的 Agent 下面）与会话输入框（`SessionRuntime`：所属 Agent 没就绪时输入框的位置换成提示卡，「仍然开工」后本次进会话期间不再挡；进会话时取一次状态，回合因登录或 Key 失败后再取）共用。提示卡出现时 `StartOptions` 不回报选项（对话框的「开工」不可点），「仍然开工」带着选项直接开工（`onStartAnyway`）；没装、版本过低的也能在下拉里选上看提示卡，停用、还在检测的不能选。
+- 登录后自动检测（R7 / D-T9，`web/src/features/agents/use-login-watch.ts`）：发起登录后每 5 秒 `POST /recheck`、最多 3 分钟；不用再提示了（就绪，或 ACP 这类开工前只知道「已安装」的）就停并刷新，超时停在「等待登录完成」、保留「重新检测」；卸载、换一家就停。提示卡与详情页的「在终端中登录」（`AccessPanel.tsx` 的 `AgentLoginRow`，Claude 与 ACP 各家）共用；Codex 详情页的 ChatGPT 登录沿用 A2 自己的登录状态轮询。
+- 第一个回合认证失败：时间线错误（`timeline.ts`）认出没登录、凭据失效、401（`shared.ts` 的 `turnErrorNeedsAccess`，Codex 看 `codexErrorInfo`）时带 `access`，错误卡旁「去接入」到这家详情页的接入块（`sections.ts` 的 `agentAccessTarget`：Codex `codex-access`，其他 `agent-access`）。
+- 默认 Agent（R10）：`preferredAgent` = 设置里的默认（需要登录也选它）→ 它没装 / 版本过低 / 停用时第一家就绪的 → 第一家能开工的；默认的那家还在检测时先等；删掉 `lastAgentId` / `rememberAgent`（开工对话框、接着做对话框）。`needsAgentChoice`：能开工（或还在检测）的不止一家、或只有一家却要提示、或一家都开不了工时停在选 Agent 这一步；只有一家且就绪才直接开工。设置里「新会话默认用」的说明同步改。
+- 首启向导（D7 / 4.9，`web/src/app/pages/SetupPage.tsx`）：连接团队服务（含登录：没连上填地址；连上了显示地址可更换，没登录就在这一步登录）→ 选择 AI Agent（检测本机已装的、可多选，默认勾装好了的；选了不止一家可改「新会话默认用」，改了才保存；没装的给复制安装命令）→ 完成接入（Codex、Claude Code 内嵌 A2 的接入面板，其他家要提示时是提示卡、否则是在终端中登录那一行，没装 / 版本过低给安装命令；就绪的收起；可「先跳过」）→ 关联项目代码（沿用）→ 完成（至少一家就绪时列出，没有就明确说「还差一个能用的 Agent」并给「去设置 AI Agent」；本机环境一行汇总 Node、Git、本机服务）。共 5 步（原 6 步），`?step=` 校验 1–5，未登录只能在第 1 步。原「检查本机环境」里只针对 Codex 的 Codex 命令行、模型服务、网络、沙箱几项不再出现在向导里（诊断里照旧）。
+- 「我的工作」首启待办实时（`setup-pending.ts`、`MyWorkPage.tsx`）：只记要盯的事（`runtime` / `agent:<id>` / `mapping`），不存当时的结论；本机环境看诊断、Agent 看检测状态（就绪即消失，「去接入」到接入块）、代码目录看实际关联。旧版存的 codex / model / network / sandbox 读的时候丢掉，旧版 runtime 按新方式实时检查。
+- Gemini 目录信任（需求 4.5 额外检查）：照 Gemini CLI 0.63 源码（`packages/core/src/utils/trust.js`）在 `server/src/application/agents/folder-trust.ts` 实现判定——环境变量 `GEMINI_RESTRICTED_MODE` / `GEMINI_CLI_TRUST_WORKSPACE` 优先；否则按 `~/.gemini/trustedFolders.json`（`GEMINI_CLI_HOME`、`GEMINI_CLI_TRUSTED_FOLDERS_PATH` 可改位置）最长匹配，`TRUST_PARENT` 指规则的上一级，macOS / Windows 不分大小写，没匹配为不信任（folder trust 默认开，没信任的目录里 Gemini 不连 MCP，SuDuo 工具用不上）。只在有把握时下结论：清单不存在、读不懂（带注释）、有系统级设置文件时为 unknown。不读 Gemini 的 settings.json（可能有 MCP 令牌，ADR-0016），不替用户信任。描述表加 `trustCheck: "gemini"`；新接口 `GET /api/v1/agents/:id/folder-trust?path=`（契约 `AgentFolderTrustDto`，别家 `not_applicable`）。提示卡按项目目录查：没信任 → 「这个项目目录还没被 Gemini 信任，SuDuo 的工具会连不上」+ 在 Gemini 里信任的方法（终端里进目录运行 gemini 选信任，或 `/permissions trust`）；unknown → 静态说明；Gemini 详情页的接入块只给静态说明（不针对某个项目）。
+- gate-c（只改，未跑）：`steps/helpers.ts` 的开工对话框——选 Agent 这一步出提示卡时点「仍然开工」，被 Agent 拒绝回到这一步时直接报错（`ui-text.ts` 加 `startSession.refused`）。gate-c 不走首启向导（`v2-user-path` 从登录页进），向导没有要改的步骤。testid 基线重生成（静态 511 对，动态仍 15 处）。
+
+**测试**：server 新增 `agent-readiness.test.ts`（Codex 就绪各分支、账号随检测缓存与 `forget`、Claude 带噪输出解析、Gemini 信任判定各分支与接口、需要登录照常建会话、没装照旧 400），`agent-access.test.ts` 跟着改选项名；web 新增 `agent-readiness.test.tsx`（提示卡各状态的主动作与「仍然开工」、Gemini 信任三种、自动检测的节奏 / 超时 / 卸载即停、认证失败的「去接入」），改 `multi-agent-ui`（能开工、要提示、默认规则、要不要先选）、`start-options`（R10 与「仍然开工」）、`app-shell`（不记上次用的；默认需要登录时的提示卡与「仍然开工」）、`i18n-setup`（新五步）、`my-work-page` / `my-work-i18n-en`（待办实时）、`room-share-panel`（需要登录的能共享）。
+
+**偏差**
+- ACP Agent 没登录时自己拒绝 `session/new`：没有线程可建，仍返回 `AGENT_NOT_READY`（reason `auth_required`）。这是 Agent 自己的拒绝、不是 SuDuo 的守卫；要「不拒绝」只能把 ACP 建会话推迟到第一个回合（线程 id 与 ACP 会话 id 要分开存、重启后续接要记映射），改动面大且与 A4 的 ACP 会话配置项交叠，没做。前端回到选 Agent 这一步、提示卡给登录。
+- 首启向导保留「关联项目代码」一步（需求 4.9 的流程里没写它）：没拿掉现有的引导，步数 6 → 5；要不要去掉请用户定。
+- 「版本过低」服务端没有检测前置拦截（所有 Agent 的 `minVersion` 都是 null，加了也是死代码）；前端按「跑不起来」处理（不能「仍然开工」）。
+- （原记的两条——还原后 Codex 检测缓存不作废、Codex 自动检测每 5 秒起临时 app-server——已在下面的复核修正里处理。）
+- 登录后自动检测对 ACP 各家不轮询（复核修正 1）：它们开工前只知道「已安装」，轮询看不出登录、还会把运行中记下的「需要登录」清掉；登录后提示「登录好后点重新检测」。R7 的自动检测实际覆盖 Claude Code（`claude auth status`）与 Codex（ChatGPT 登录状态）。
+
+
+**主线程实测**（2026-10-12，全新数据目录 + 空 CODEX_HOME + 空 CLAUDE_CONFIG_DIR，从 wt-a3 构建起 18789，团队服务 19091）
+- 首启向导五步走通：连接服务（测试连接 → 登录）→ 选择 AI Agent（Codex、Claude 显示「需要登录」并默认勾上，其余「未安装」给安装命令）→ 完成接入（两家各一个就地接入面板：两种方式、终端登录 / ChatGPT 登录、检测）→ 关联项目代码（可稍后）→ 完成（「还差一个能用的 Agent」+ 去设置 + 本机环境一行）。
+- 发现并修复：登录身份变化时 router 用 `removeQueries` 删掉正在显示的查询，向导登录后紧接着挂载的「选择 AI Agent」一直停在加载中（早就存在，A3 把登录挪进向导后暴露）→ 改 `resetQueries`。
+- 未登录的 Codex / Claude 开工不拒绝（建会话 201、发消息 202）；第一回合认证失败（Codex 401 重试后 failed，Claude「Not logged in」）后错误卡有「去接入」，点了到 `/settings/agents/codex#codex-access`、`/settings/agents/claude-code#agent-access`；会话输入框处出提示卡（原因、登录、使用 SuDuo 保管的 Key、仍然开工）。
+- 实测 Codex 只设 `OPENAI_API_KEY` 环境变量、没登录时 `account/read` 返回 `account: null, requiresOpenaiAuth: true`（与没设一样），会被判「需要登录」；回合里会不会用这个环境变量没测成（`OPENAI_BASE_URL` 指本机假服务没生效）→ 已知限制：这种用法会多一张提示卡（不挡开工）。
+
+**独立复核与修正**（2026-10-12，变基到 main `a4a3cd4` 后同分支追加；高 0，下列中、低都修）
+- 【中】ACP 自动检测误报就绪：没登录 → 开工被拒（记下需要登录）→ 卡上点「登录」→ 5 秒后自动 `recheck` 清掉记录 → 回「已安装」→ 弹「已就绪」、卡消失 → 再开工又被拒。→ 自动检测分三种（`use-login-watch.ts` 的 `LoginWatchHow`）：Claude 每 5 秒强制重测；Codex 见下；ACP 不轮询、不清记录，停在「登录好后点重新检测」（`manual`）。只有 `ready` 才说「已就绪」（ACP 的「已安装」不算登录成功）。
+- 【中】Codex 自动检测每 5 秒 `recheck` 都起临时 app-server → 改为每 5 秒问这次 ChatGPT 登录在服务端内存里的状态（`/api/v1/codex/account/login/:id`，不起进程）；成功时服务端已作废缓存，再取一次非强制状态（新接口 `GET /api/v1/agents/:id`，有缓存用缓存）；取消、失败停在「等待登录完成」。
+- 【中】0.11.0 遗留「还原」后 Codex 检测缓存不作废（A3 把生效来源改成随检测缓存后的回归）→ `ModelProviderService` 加 `onConfigChanged`，真删了东西才调，`server-application.ts` 接 `agentCatalog.forget("codex")`。
+- 【中】会话页提示卡整块替换输入框：回合因没登录失败后取回「需要登录」，正在写的草稿、已上传的附件丢了；有长回合在跑时看不到「停止」和排队 → 卡放在输入框上方、不替换；「仍然开工」只收起这张卡（按会话 + Agent + 状态 + 原因记，状态变了再出）。
+- 【低】`useLoginWatch.start()` 没有挂载与代次保护 → 加挂载标记与代次计数：登录请求在途时卸载、或同一张卡换了 Agent，回来的 `start` 什么也不做，上一家在途的检测结果不再回报、不动新一家的定时器。
+- 【低】超时后状态残留 → 卡的说法以 Agent 现在的状态为准：不用提示了就收起等待（`ReadinessCard` 与 `AgentLoginRow` 都是）。
+- 【低】`forget` 不管在途检测 → 每家一个代次（`epochs`）：作废缓存（`forget`、改接入、改设置、`markAuthOk` / `markAuthRequired`）与强制重新检测时加一；之前开始的检测回来时照样回给等它的人，但不写缓存、也不再被复用。
+- 【低】「接着做」对话框：`AGENT_NOT_READY` 时重取 Agent 列表让提示卡按最新状态说；「仍然开工」在建会话期间不可点（`StartOptions` 的 `starting` → 卡的 `proceedDisabled`），同步标记防连点建两个；Gemini 信任按项目目录查（普通会话的 `workspacePath` 是 null，`SessionRuntime` 传项目目录）。会话页的部分外壳不包 QueryClientProvider，对话框改用 `useContext(QueryClientContext)`，没有就不刷新。
+- 【低】`auth_check_failed` 按就绪缓存 10 分钟 → 按 1 分钟。
+- 字典删掉没用到的 `agents.readiness.startDisabled`（中英），加 `loginOpenedManual`、`manual`。
+- ADR-0004：无新增拒绝式守卫（「仍然开工」防连点只是同一次点击不重复提交）。
+- 测试：server `agent-readiness.test.ts` +5（forget 与在途检测竞态、强制重测不复用旧在途、`auth_check_failed` 1 分钟、`GET /api/v1/agents/:id`、还原后通知）；web `agent-readiness.test.tsx` +6（Codex 轮询登录状态与成功后取状态、ACP 不轮询不误报、超时后变就绪、在途卸载、换 Agent、「仍然开工」不可点），`session-runtime-cards.test.tsx` +1（卡在输入框上方，草稿与「停止」还在，收起后状态变了再出），`session-links.test.tsx` +2（接着做被拒重取列表与项目目录、连点只建一个）。
+- 质量门（worktree `client/`）：typecheck、lint 通过；test 通过（contracts 12、desktop 47、server 943、web 1022）；testid 基线不变（静态 512 对，动态 15 处）。
+
+**实测与复核**：待主线程补（分支栈：Codex 没登录 / ChatGPT / 自定义服务商 / SuDuo 保管 Key 四种状态；Claude 未登录时提示卡登录与自动检测；首启三种路径——Codex ChatGPT 登录、Claude 用 SuDuo 保管的 Key、只装 OpenCode；Gemini 未信任目录的提示；独立复核；gate-c）。
+- 质量门（worktree `client/`）：typecheck、lint 通过；test 通过（contracts 12、desktop 47、server 922、web 1011）。
+
 ---
 
 ## 变更记录
@@ -596,4 +645,5 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 | 2026-10-12 | v1.8 | A2 第二轮复核与修正（第十三节） |
 | 2026-10-12 | v1.9 | A2 主线程实测、第三轮复核与修正（第十三节） |
 | 2026-10-12 | v1.10 | A2 第四轮复核与修正（第十三节） |
-| 2026-10-12 | v2.0 | A4 实施记录草稿（第十三节） |
+| 2026-10-12 | v2.0 | A4 实施记录、变基到 A2 后的调整、实测与独立复核修正（第十三节） |
+| 2026-10-12 | v2.1 | A3 实施记录、主线程实测、独立复核与修正（第十三节） |

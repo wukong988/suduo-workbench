@@ -350,10 +350,17 @@ function AccessBlock({
   rechecking: boolean;
   onRecheck(): void;
 }) {
-  const text = useT().agents.detail.access;
+  const t = useT();
+  const text = t.agents.detail.access;
   return (
     <SettingsBlock id="agent-access" title={text.title} description={text.description(name)}>
       <AgentLoginRow agentId={agentId} agent={agent} rechecking={rechecking} onRecheck={onRecheck} />
+      {/* Gemini 只在它信任的目录里连 SuDuo 的工具（A3，需求 4.5）：这里不针对某个项目，只给静态说明；开工处按项目目录查。 */}
+      {agentId === "gemini" ? (
+        <p className="m-0 py-3 text-caption text-muted-foreground" data-testid="agent-trust-note">
+          {t.agents.readiness.geminiTrust.unknown}
+        </p>
+      ) : null}
     </SettingsBlock>
   );
 }

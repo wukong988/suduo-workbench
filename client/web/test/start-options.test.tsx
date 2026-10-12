@@ -108,7 +108,7 @@ describe("开工选项的模型（A4：列表来自 Agent，按这家的默认�
   const latest = (chosen: Array<(SessionStartOptions & { agentId: string }) | null>) => chosen.at(-1);
 
   it("Claude：按设置里的默认模型与推理强度预选；兜底列表标「兜底」", async () => {
-    localStorage.setItem("suduo.lastAgentId", "claude-code");
+    apiMocks.listLocalAgents.mockResolvedValue({ defaultAgentId: "claude-code", agents: [agent("codex", "Codex"), agent("claude-code", "Claude Code")] });
     apiMocks.agentSettings.mockResolvedValue(settingsWith({ "claude-code": { model: "sonnet", effort: "high" }, codex: { model: "gpt-x", effort: "low" } }));
     apiMocks.agentModels.mockImplementation(async (id: string) =>
       id === "claude-code"
@@ -132,7 +132,7 @@ describe("开工选项的模型（A4：列表来自 Agent，按这家的默认�
   });
 
   it("设置里的默认模型不在这次的列表里：照样预选（以 Agent 认不认为准）；它不支持的推理强度不带", async () => {
-    localStorage.setItem("suduo.lastAgentId", "claude-code");
+    apiMocks.listLocalAgents.mockResolvedValue({ defaultAgentId: "claude-code", agents: [agent("codex", "Codex"), agent("claude-code", "Claude Code")] });
     apiMocks.agentSettings.mockResolvedValue(settingsWith({ "claude-code": { model: "opus[1m]", effort: "max" } }));
     apiMocks.agentModels.mockResolvedValue({ models: ["opus"], items: [item("opus", ["low", "high"], true)], source: "cached", updatedAt: 1 });
     const chosen: Array<(SessionStartOptions & { agentId: string }) | null> = [];
@@ -142,8 +142,7 @@ describe("开工选项的模型（A4：列表来自 Agent，按这家的默认�
   });
 
   it("ACP 还不知道模型：写「开工后可选」，不带预选值", async () => {
-    localStorage.setItem("suduo.lastAgentId", "gemini");
-    apiMocks.listLocalAgents.mockResolvedValue({ defaultAgentId: "codex", agents: [agent("codex", "Codex"), agent("gemini", "Gemini CLI")] });
+    apiMocks.listLocalAgents.mockResolvedValue({ defaultAgentId: "gemini", agents: [agent("codex", "Codex"), agent("gemini", "Gemini CLI")] });
     apiMocks.agentSettings.mockResolvedValue(settingsWith({ gemini: { model: "gemini-pro", effort: null } }));
     apiMocks.agentModels.mockResolvedValue({ models: [], items: [], source: "none", updatedAt: null });
     const chosen: Array<(SessionStartOptions & { agentId: string }) | null> = [];
@@ -151,5 +150,39 @@ describe("开工选项的模型（A4：列表来自 Agent，按这家的默认�
     expect(latest(chosen)).toMatchObject({ agentId: "gemini", model: null, reasoningEffort: null });
     expect(container?.querySelector('[data-testid="start-model-later"]')?.textContent).toBe("模型：开工后可选");
     expect(container?.querySelector('[data-testid="start-model"]')).toBeNull();
+  });
+});
+
+describe("默认 Agent 规则与提示卡（A3，R10 / 需求 4.5）", () => {
+  it("默认选设置里的默认，不看本机记的「上次用的」", async () => {
+    localStorage.setItem("suduo.lastAgentId", "claude-code");
+    const chosen: Array<(SessionStartOptions & { agentId: string }) | null> = [];
+    await render(<StartOptions onChange={(options) => chosen.push(options)} onNavigate={() => undefined} />);
+    expect(chosen.at(-1)?.agentId).toBe("codex");
+  });
+
+  it("默认的那家没装：选第一家就绪的", async () => {
+    apiMocks.listLocalAgents.mockResolvedValue({
+      defaultAgentId: "claude-code",
+      agents: [{ ...agent("claude-code", "Claude Code"), status: "not_installed" }, agent("codex", "Codex")],
+    });
+    const chosen: Array<(SessionStartOptions & { agentId: string }) | null> = [];
+    await render(<StartOptions onChange={(options) => chosen.push(options)} onNavigate={() => undefined} />);
+    expect(chosen.at(-1)?.agentId).toBe("codex");
+  });
+
+  it("默认的那家需要登录：照样选它，出提示卡，不回报选项；「仍然开工」带着选项开工", async () => {
+    apiMocks.listLocalAgents.mockResolvedValue({
+      defaultAgentId: "claude-code",
+      agents: [agent("codex", "Codex"), { ...agent("claude-code", "Claude Code"), status: "auth_required", reasonCode: "not_logged_in" }],
+    });
+    const chosen: Array<(SessionStartOptions & { agentId: string }) | null> = [];
+    const anyway: Array<SessionStartOptions & { agentId: string }> = [];
+    await render(<StartOptions onChange={(options) => chosen.push(options)} onNavigate={() => undefined} onStartAnyway={(options) => anyway.push(options)} />);
+    expect(chosen.at(-1) ?? null).toBeNull();
+    const card = container?.querySelector('[data-testid="readiness-card"]');
+    expect(card?.getAttribute("data-agent-id")).toBe("claude-code");
+    await act(async () => container?.querySelector<HTMLButtonElement>('[data-testid="readiness-proceed"]')?.click());
+    expect(anyway).toEqual([{ agentId: "claude-code", model: null, reasoningEffort: null }]);
   });
 });

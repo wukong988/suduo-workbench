@@ -41,6 +41,7 @@ export const http = {
   agentSuDuoKeyUnsupported: (name: string) => `${name} 暂不支持使用 SuDuo 保管的 Key，请用它自己的登录或配置`,
   agentModelCodexOnly: "模型名与上下文上限只对 Codex 生效",
   agentLoginUnsupported: (name: string) => `${name} 的登录在它自己的设置里管理，SuDuo 不提供登录入口`,
+  agentTrustPathInvalid: "目录要写完整路径（从根目录或盘符写起）",
   skillSourceInvalid: 'source 必须为 "zip" 或 "folder"',
   openModeInvalid: "mode 必须为 open/reveal/vscode/terminal 之一",
   lineInvalid: "line 必须是正整数",

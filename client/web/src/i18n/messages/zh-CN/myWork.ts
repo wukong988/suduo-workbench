@@ -107,6 +107,8 @@ export const myWork = {
     dismiss: "不再提示",
     link: "去关联",
     recheck: "重新检查",
+    /** 向导里选了、还没就绪的 Agent：去它详情页的「接入」（A3）。 */
+    openAccess: "去接入",
   },
   fixMapping: {
     title: "重新选择本机代码目录",

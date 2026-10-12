@@ -184,7 +184,7 @@ describe("生效来源（只展示）", () => {
         if (args[0] === "--version") return execResult("2.1.284 (Claude Code)");
         return execResult(JSON.stringify({ loggedIn: true, authMethod: options.authMethod ?? "claude.ai" }));
       }) as unknown as AgentExec,
-      ...(options.codexMode === undefined ? {} : { codexAccountMode: () => options.codexMode! }),
+      ...(options.codexMode === undefined ? {} : { codexAccount: async () => ({ mode: options.codexMode!, requiresOpenaiAuth: true }) }),
     });
     return { agents, calls };
   };

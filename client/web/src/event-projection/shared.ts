@@ -163,6 +163,24 @@ export function localizeTurnError(text: string, t: Messages = messagesFor(curren
   return text === "" ? t.timeline.error.unknown : text;
 }
 
+/**
+ * 这次失败是不是登录或 Key 的问题（没登录、凭据失效、401）：时间线据此在错误旁给「去接入」（A3，需求 4.10）。
+ * Codex 的错误对象看 codexErrorInfo（unauthorized 或 HTTP 401），其余看文字。
+ */
+export function turnErrorNeedsAccess(error: Record<string, JsonValue>, raw: string): boolean {
+  const info = error["codexErrorInfo"];
+  if (info === "unauthorized") return true;
+  if (info !== null && typeof info === "object" && !Array.isArray(info)) {
+    for (const value of Object.values(info)) {
+      if (value !== null && typeof value === "object" && !Array.isArray(value) && value["httpStatusCode"] === 401) return true;
+    }
+  }
+  const message = typeof error["message"] === "string" ? error["message"] : "";
+  const details = typeof error["additionalDetails"] === "string" ? error["additionalDetails"] : "";
+  const kind = turnErrorKind(`${raw} ${message} ${details}`);
+  return kind === "notLoggedIn" || kind === "unauthorized";
+}
+
 /** 按 HTTP 状态与错误文字（各家 Agent 给的英文）认出失败原因；认不出返回 null。 */
 function turnErrorKind(text: string): keyof Messages["timeline"]["error"]["turn"] | null {
   if (/429|too many requests/i.test(text)) return "rateLimited";

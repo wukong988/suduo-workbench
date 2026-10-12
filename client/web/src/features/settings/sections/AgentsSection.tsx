@@ -135,12 +135,21 @@ export function copyInstallCommand(command: string, text: Messages["agents"]["se
     .catch((cause: unknown) => reportFailure(cause, { surface: "action" }));
 }
 
-/** 打开系统终端跑官方登录命令（ADR-0016：登录在各家自己的流程里完成）；打不开终端时告诉用户自己运行哪条命令。 */
-export function openTerminalLogin(agentId: string, text: Messages["agents"]["section"]): void {
-  void api
+/**
+ * 打开系统终端跑官方登录命令（ADR-0016：登录在各家自己的流程里完成）；打不开终端时告诉用户自己运行哪条命令。
+ * 发起成功回 true（详情页据此开始登录后的自动检测，A3）。
+ */
+export function openTerminalLogin(agentId: string, text: Messages["agents"]["section"]): Promise<boolean> {
+  return api
     .loginAgent(agentId)
-    .then((result) => showMessage(result.opened ? text.loginOpened : text.loginManual(result.command), result.opened ? "success" : "info"))
-    .catch((cause: unknown) => reportFailure(cause, { surface: "action" }));
+    .then((result) => {
+      showMessage(result.opened ? text.loginOpened : text.loginManual(result.command), result.opened ? "success" : "info");
+      return true;
+    })
+    .catch((cause: unknown) => {
+      reportFailure(cause, { surface: "action" });
+      return false;
+    });
 }
 
 function AgentAction({ agentId, action, rechecking, onRecheck }: { agentId: string; action: AgentActionDto; rechecking: boolean; onRecheck(): void }) {
@@ -155,7 +164,7 @@ function AgentAction({ agentId, action, rechecking, onRecheck }: { agentId: stri
       );
     case "open_terminal_login":
       return (
-        <Button variant="secondary" size="sm" onClick={() => openTerminalLogin(agentId, text)}>
+        <Button variant="secondary" size="sm" onClick={() => void openTerminalLogin(agentId, text)}>
           <TerminalIcon />
           {text.actions.open_terminal_login}
         </Button>

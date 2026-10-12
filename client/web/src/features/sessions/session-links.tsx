@@ -1,17 +1,17 @@
-import { useQuery } from "@tanstack/react-query";
+import { QueryClientContext, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { SessionDto, SessionLinkDto, SessionLinksDto, SessionStartOptions } from "@suduo/client-contracts";
 import { CornerDownRightIcon, MessagesSquareIcon } from "lucide-react";
-import { Fragment, useEffect, useState, type ReactNode } from "react";
-import { api } from "../../api/client.js";
+import { Fragment, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { api, ApiClientError } from "../../api/client.js";
 import { classifyFailure } from "../../feedback/classify.js";
 import { InlineError } from "../../feedback/components/index.js";
 import { sessionReadViewLabel, type SessionReadRef } from "../../event-projection/suduo-tools.js";
 import { useT } from "../../i18n/provider.js";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { localAgentsKey } from "../agents/queries.js";
 import { StartOptions } from "../agents/StartOptions.js";
-import { rememberAgent } from "../agents/queries.js";
 
 /**
  * 会话之间的关系（多 Agent 协作 S7，需求 4.1 / 4.2）：消息里引用别的会话（`[标题](suduo://session/<ID>)`）、
@@ -140,34 +140,44 @@ export function ContinueSessionDialog({
   session,
   open,
   onOpenChange,
+  projectRoot = null,
 }: {
   session: SessionDto;
   open: boolean;
   onOpenChange(open: boolean): void;
+  /** 会话干活的目录（提示卡查 Gemini 的目录信任用；普通会话没有 workspacePath，用项目目录）。 */
+  projectRoot?: string | null;
 }) {
   const t = useT();
   const text = t.sessionLinks.continue;
   const navigate = useNavigate();
   const [options, setOptions] = useState<(SessionStartOptions & { agentId: string }) | null>(null);
   const [creating, setCreating] = useState(false);
+  // 同步的「正在建」标记：「仍然开工」与「开工」连点也只建一个（state 要等重绘才生效）。
+  const creatingRef = useRef(false);
+  // 会话页的部分外壳与测试不包 QueryClientProvider（对话框关着时也挂着）：没有就不刷新列表。
+  const queryClient = useContext(QueryClientContext);
   const [error, setError] = useState<ReturnType<typeof classifyFailure> | null>(null);
   // 重新打开时不带上次的错误。
   useEffect(() => {
     if (open) setError(null);
   }, [open]);
-  const start = async () => {
-    if (options === null) return;
+  const start = async (chosen: (SessionStartOptions & { agentId: string }) | null = options) => {
+    if (chosen === null || creatingRef.current) return;
+    creatingRef.current = true;
     setCreating(true);
     setError(null);
     try {
-      const created = await api.continueSession(session.id, options);
-      rememberAgent(options.agentId);
+      const created = await api.continueSession(session.id, chosen);
       pendingDrafts.set(created.id, text.prefill(sessionLinkText(session)));
       onOpenChange(false);
       await navigate({ to: "/sessions/$sessionId", params: { sessionId: created.id } });
     } catch (cause) {
       setError(classifyFailure(cause));
+      // 没装、或 Agent 自己拒绝建会话（ACP 没登录）：重取列表，提示卡按最新状态给下一步（A3 复核）。
+      if (cause instanceof ApiClientError && cause.code === "AGENT_NOT_READY") void queryClient?.invalidateQueries({ queryKey: localAgentsKey });
     } finally {
+      creatingRef.current = false;
       setCreating(false);
     }
   };
@@ -178,7 +188,17 @@ export function ContinueSessionDialog({
           <DialogTitle>{text.title}</DialogTitle>
           <DialogDescription>{text.description(session.title)}</DialogDescription>
         </DialogHeader>
-        {open ? <StartOptions onChange={setOptions} onNavigate={() => onOpenChange(false)} avoidAgentId={session.agentId} /> : null}
+        {open ? (
+          <StartOptions
+            onChange={setOptions}
+            onNavigate={() => onOpenChange(false)}
+            avoidAgentId={session.agentId}
+            projectPath={session.workspacePath ?? projectRoot}
+            starting={creating}
+            // 提示卡的「仍然开工」（A3）：选中的 Agent 没就绪也照样开。
+            onStartAnyway={(chosen) => void start(chosen)}
+          />
+        ) : null}
         {error === null ? null : <InlineError kind={error.kind}>{text.failed(error.message)}</InlineError>}
         <DialogFooter>
           <Button variant="secondary" disabled={creating} onClick={() => onOpenChange(false)}>

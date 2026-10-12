@@ -45,6 +45,8 @@ export interface AgentDescriptor {
   readOnlyCapable: boolean;
   /** 本机同时运行中的回合上限默认值（ADR-0017 调度）。 */
   defaultConcurrency: number;
+  /** 目录信任检查（A3）：gemini = 没被 Gemini CLI 信任的目录里它不连 SuDuo 的工具，开工处提示（SuDuo 不替用户信任）。 */
+  trustCheck?: "gemini";
 }
 
 const COMMON_ACP: Pick<AgentDescriptor, "channel" | "bundled" | "runtimeAvailable" | "versionArgs" | "auth" | "defaultConcurrency"> = {
@@ -133,6 +135,7 @@ export const AGENT_CATALOG: readonly AgentDescriptor[] = [
     minVersion: null,
     verifiedVersions: ["0.63.0"],
     loginCommand: "gemini",
+    trustCheck: "gemini",
     install: { unix: "npm install -g @google/gemini-cli", windows: "npm install -g @google/gemini-cli" },
     homepageUrl: "https://github.com/google-gemini/gemini-cli",
     termsUrl: "https://github.com/google-gemini/gemini-cli/blob/main/docs/resources/tos-privacy.md",

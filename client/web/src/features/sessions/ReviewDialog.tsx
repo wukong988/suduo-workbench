@@ -6,7 +6,7 @@ import { classifyFailure } from "../../feedback/classify.js";
 import { InlineError } from "../../feedback/components/index.js";
 import { useT } from "../../i18n/provider.js";
 import { showMessage } from "../../ui/message.js";
-import { isUsable, localAgentsQuery } from "../agents/queries.js";
+import { isUsable, localAgentsQuery, needsAttention } from "../agents/queries.js";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -72,7 +72,14 @@ function ReviewForm({ session, onDone }: { session: SessionDto; onDone(): void }
           ) : (
             <RadioGroup value={agentId ?? ""} onValueChange={setAgentId}>
               {candidates.map((agent) => (
-                <RadioCard key={agent.id} value={agent.id} title={agent.displayName} data-testid="review-agent" data-agent-id={agent.id} />
+                <RadioCard
+                  key={agent.id}
+                  value={agent.id}
+                  // 需要登录等也能选（A3：不拒绝），名字后写上状态。
+                  title={needsAttention(agent) ? `${agent.displayName} ${t.agents.picker.unavailable(t.agents.section.status[agent.status])}` : agent.displayName}
+                  data-testid="review-agent"
+                  data-agent-id={agent.id}
+                />
               ))}
             </RadioGroup>
           )}

@@ -44,11 +44,11 @@ export const setup = {
     title: "先花两分钟完成设置",
     intro: "需求放在团队共享的服务上，代码和对话留在你自己的电脑里。",
     stepsLabel: "设置步骤",
+    /** 步骤（A3，D7 / 4.9）：连接团队服务（含登录）→ 选择 AI Agent → 完成接入 → 关联项目代码 → 完成。 */
     steps: {
-      service: { title: "连接需求服务", hint: "团队共享的需求在这里" },
-      login: { title: "登录", hint: "使用团队账号" },
-      environment: { title: "检查本机环境", hint: "Codex、模型服务、网络" },
-      agents: { title: "连接 Agent", hint: "Codex、Claude Code 等" },
+      service: { title: "连接团队服务", hint: "服务地址与登录" },
+      agents: { title: "选择 AI Agent", hint: "检测本机已装的" },
+      access: { title: "完成接入", hint: "登录或填 Key，可跳过" },
       project: { title: "关联项目代码", hint: "选择本机代码目录" },
       done: { title: "完成", hint: "开始工作" },
     },
@@ -66,26 +66,36 @@ export const setup = {
       testFailed: "连不上这个地址。检查地址和端口是否正确，或确认电脑已连上公司内网。",
       testFailedDetail: (message: string) => `（${message}）`,
       nextDisabled: "先测试连接，确认地址可用",
+      connected: (url: string) => `已连接到 ${url}`,
+      change: "更换",
+      cancel: "取消",
+      signedIn: (name: string) => `已登录：${name}`,
     },
     login: {
       title: "登录 SuDuo",
       description: "还没有账号的话，直接注册一个。",
     },
-    environment: {
-      title: "检查本机环境",
-      description: "SuDuo 在你的电脑上运行 Codex。下面几项齐了，就能开始会话。",
-      failed: (message: string) => `没能完成检查：${message}`,
-      showAll: (count: number) => `查看全部 ${String(count)} 项检查`,
-      problems: (count: number) => `有 ${String(count)} 项需要留意，可以先继续，稍后在「设置」里处理。`,
-      recheck: "重新检查",
-    },
     agents: {
-      title: "连接 AI Agent",
-      description: "SuDuo 用你电脑上已经装好、登录好的 AI 编码工具干活。Codex 随 SuDuo 自带；其余的按需安装，在终端里用它自己的命令登录。",
+      title: "选择你的 AI Agent",
+      description: "SuDuo 用你电脑上装好的 AI 编码工具干活。勾选要用的（可以多选），下一步逐家完成登录或接入。Codex 随 SuDuo 自带。",
       listLabel: "本机的 AI Agent",
-      note: "SuDuo 不读、不存各家 Agent 的订阅登录凭据。没有订阅时，Codex 与 Claude Code 可以在「设置 › AI Agent › 某家 › 接入」里改用你自己的 Key（只在 SuDuo 启动的会话里用）。之后在「设置 › AI Agent」里随时可以重新检测、换默认。",
+      pick: (name: string) => `使用 ${name}`,
+      defaultLabel: "新会话默认用",
+      note: "SuDuo 不读、不存各家 Agent 的订阅登录凭据。之后在「设置 › AI Agent」里随时可以重新检测、换默认。",
       recheck: "重新检测",
       failed: (message: string) => `没能读到本机的 Agent：${message}`,
+      noneSelected: "至少选一家（以后可以在设置里改）",
+    },
+    /** 完成所选 Agent 的接入（A3）：Codex、Claude Code 内嵌「接入」面板，其他家登录与自动检测；可以跳过。 */
+    access: {
+      title: "完成所选 Agent 的接入",
+      description: "有订阅的用它自己的登录；没有订阅时，Codex 与 Claude Code 可以填你自己的 Key（只在 SuDuo 启动的会话里用）。可以先跳过，之后在「设置 › AI Agent」里做。",
+      listLabel: "所选 Agent 的接入",
+      ready: "已就绪",
+      expand: "查看接入设置",
+      collapse: "收起",
+      skip: "先跳过",
+      none: "没有选 Agent：回上一步选一家，或先跳过。",
     },
     project: {
       title: "选择项目，关联你的代码",
@@ -107,6 +117,19 @@ export const setup = {
       title: "一切就绪",
       description: "可以开始了。以后需要调整，随时到「设置」里改。",
       enter: "进入我的工作",
+      /** 完成时至少一家 Agent 就绪，或明确告知还没有及去处（需求 4.9）。 */
+      agentsReady: (names: string) => `可以开工的 Agent：${names}`,
+      noAgentTitle: "设置完成，还差一个能用的 Agent",
+      noAgent: "还没有就绪的 Agent。到「设置 › AI Agent」装好或登录一家再开工；跳过的事会留在「我的工作」顶部。",
+      openAgents: "去设置 AI Agent",
+      /** 本机环境（Node、Git、本机服务）：原「检查本机环境」一步并进完成页（A3），只针对 Codex 的模型、Key 检查去掉。 */
+      environment: {
+        title: "本机环境",
+        checking: "正在检查 Node、Git 与本机服务…",
+        failed: (message: string) => `没能完成检查：${message}`,
+        later: "可以先进入，稍后在「设置 › 诊断」里处理；这一项会留在「我的工作」顶部。",
+        recheck: "重新检查",
+      },
     },
   },
   /** 环境检查汇总（doctor-summary.ts）：把逐项技术检查归成几条用户能读懂的结论。 */
@@ -135,6 +158,8 @@ export const setup = {
   pending: {
     mappingTitle: "关联本机代码目录",
     mappingDetail: "还没有告诉 SuDuo 项目代码在哪里，开始会话前需要选一次。",
+    /** 向导里选了、还没就绪的 Agent（A3：按现在的状态实时显示）。 */
+    agentTitle: (name: string) => `${name} 的接入`,
   },
   router: {
     sessionMissing: "这个会话已不存在或已被删除",

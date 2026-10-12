@@ -559,7 +559,33 @@ describe("应用壳：稳健性", () => {
     await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="start-options-confirm"]')?.click());
     await settle(3);
     expect(apiMocks.createRequirementsProjectSession).toHaveBeenCalledWith("p1", { agentId: "claude-code", model: null, reasoningEffort: null });
-    expect(window.localStorage.getItem("suduo.lastAgentId")).toBe("claude-code");
+    // 不再记「上次用的」（R10，A3）：下次开工仍按设置里的默认 Agent 选。
+    expect(window.localStorage.getItem("suduo.lastAgentId")).toBeNull();
+  });
+
+  it("默认的那家需要登录：停在选 Agent 这一步出提示卡，「开工」不可点，「仍然开工」照样建会话（A3，D4 / R6）", async () => {
+    apiMocks.listRequirementsMappings.mockResolvedValue({
+      items: [{ remoteProjectId: "p1", localProjectId: "local-1", rootPath: "/code/p1" }],
+    });
+    apiMocks.listLocalAgents.mockResolvedValue({
+      defaultAgentId: "claude-code",
+      agents: [localAgent("claude-code", "Claude Code", false)],
+    });
+    apiMocks.createRequirementsProjectSession.mockResolvedValue({ id: "s9", projectId: "local-1" });
+    const node = await renderApp("/sessions");
+    const button = Array.from(node.querySelectorAll("button")).find((item) => item.textContent === "新建项目会话");
+    await act(async () => button?.click());
+    await settle(3);
+    const card = document.querySelector('[data-testid="readiness-card"]');
+    expect(card?.getAttribute("data-status")).toBe("auth_required");
+    expect(card?.textContent).toContain("Claude Code 需要登录");
+    expect(document.querySelector('[data-testid="readiness-login"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="readiness-use-key"]')).not.toBeNull();
+    expect(document.querySelector<HTMLButtonElement>('[data-testid="start-options-confirm"]')?.disabled).toBe(true);
+    expect(apiMocks.createRequirementsProjectSession).not.toHaveBeenCalled();
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="readiness-proceed"]')?.click());
+    await settle(3);
+    expect(apiMocks.createRequirementsProjectSession).toHaveBeenCalledWith("p1", { agentId: "claude-code", model: null, reasoningEffort: null });
   });
 
   it("刚启动、还在检测时等检测完再决定：最后只有一家能用就直接开工（gate-c 的情形）", async () => {

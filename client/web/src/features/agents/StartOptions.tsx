@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { AgentDto, ApprovalMode, RuntimeApprovalMode, SessionStartOptions } from "@suduo/client-contracts";
 import { ExternalLinkIcon } from "lucide-react";
@@ -11,7 +11,8 @@ import { ConfirmDialog } from "../../feedback/components/index.js";
 import { useT } from "../../i18n/provider.js";
 import { effortName, menuEfforts, offeredEfforts } from "../sessions/SessionModelSwitcher.js";
 import { agentSettingsQuery, localSettingsQuery } from "../settings/queries.js";
-import { agentModelsQuery, isUsable, localAgentsQuery, preferredAgent } from "./queries.js";
+import { agentModelsQuery, isUsable, localAgentsQuery, needsAttention, preferredAgent, putLocalAgent } from "./queries.js";
+import { openSettings, ReadinessCard } from "./ReadinessCard.js";
 
 const MODES: readonly ApprovalMode[] = ["ask", "auto", "full"];
 const RANK: Record<ApprovalMode, number> = { ask: 0, auto: 1, full: 2 };
@@ -19,27 +20,42 @@ const RANK: Record<ApprovalMode, number> = { ask: 0, auto: 1, full: 2 };
 const DEFAULT_VALUE = "__default__";
 
 /**
- * 开工时的选择（需求 4.2）：用哪家 Agent、权限档位、模型与推理强度。默认选上次用的 Agent（没有就用设置里的默认），
- * 只能选能用的 Agent，不能用的灰显并写明原因；档位、模型选项来自所选 Agent（A4：列表来自 Agent 本身，
- * 兜底的标「兜底」，还不知道的写「开工后可选」）；Codex 以外按这家在设置里的默认模型与推理强度预选。
+ * 开工时的选择（需求 4.2）：用哪家 Agent、权限档位、模型与推理强度。默认选设置里的默认 Agent（R10，A3：不再记「上次用的」，
+ * 改选只作用于这一次）；档位、模型选项来自所选 Agent（A4：列表来自 Agent 本身，兜底的标「兜底」，还不知道的写「开工后可选」）；
+ * Codex 以外按这家在设置里的默认模型与推理强度预选（Codex 跟随默认，开回合时按 SuDuo 里的默认解析）。
+ * 选中的 Agent 没就绪时下面出提示卡（A3，需求 4.5）：原因 + 唯一主动作 + 「仍然开工」（没装、版本过低时没有）；
+ * 这时不回报选项（对话框的「开工」不可点），由提示卡的「仍然开工」直接开工。停用、还在检测的不能选。
  */
 export function StartOptions({
   onChange,
   onNavigate,
   avoidAgentId,
+  onStartAnyway,
+  projectPath = null,
+  initialAgentId = null,
+  starting = false,
 }: {
   onChange(options: SessionStartOptions & { agentId: string } | null): void;
-  /** 点「管理 Agent」离开对话框前（对话框要先关掉，不然会盖在设置页上）。 */
+  /** 点「管理 Agent」、提示卡去设置离开对话框前（对话框要先关掉，不然会盖在设置页上）。 */
   onNavigate(): void;
   /** 默认尽量不选这一家（交给另一个 Agent 接着做时是原会话的 Agent）；只有它能用时照样选它。 */
   avoidAgentId?: string;
+  /** 提示卡的「仍然开工」：带上这时的选项直接开工；不给就不显示这个按钮。 */
+  onStartAnyway?: (options: SessionStartOptions & { agentId: string }) => void;
+  /** 项目目录（提示卡查 Gemini 的目录信任用）。 */
+  projectPath?: string | null;
+  /** 一开始选哪家（开工被 Agent 自己拒绝后回到这一步时，仍停在刚才选的那家）；不给按 R10 选。 */
+  initialAgentId?: string | null;
+  /** 正在开工（建会话）：提示卡的「仍然开工」不可点，免得连点建出两个。 */
+  starting?: boolean;
 }) {
   const t = useT();
   const text = t.agents.picker;
   const agents = useQuery(localAgentsQuery);
+  const queryClient = useQueryClient();
   const settings = useQuery(localSettingsQuery);
   const list = agents.data?.agents.filter((agent) => agent.runtimeAvailable) ?? [];
-  const [agentId, setAgentId] = useState<string | null>(null);
+  const [agentId, setAgentId] = useState<string | null>(initialAgentId);
   /** 用户自己选的档；null = 没动过，按设置里的默认档（服务端按部署上限裁剪）。 */
   const [mode, setMode] = useState<RuntimeApprovalMode | null>(null);
   const [confirmFull, setConfirmFull] = useState(false);
@@ -48,15 +64,19 @@ export function StartOptions({
   const [effort, setEffort] = useState<string | null>(null);
   const agentSettings = useQuery(agentSettingsQuery);
 
-  // 第一次拿到列表时按「上次用的 → 默认 → 第一家能用的」选上。
+  // 第一次拿到列表时按 R10 选上：设置里的默认 → 第一家就绪的 → 第一家能开工的；默认的那家还在检测时先等它。
+  // 一家都开不了工时仍选上默认的那家（没停用的话），让提示卡说清差哪一步。
   useEffect(() => {
     if (agentId !== null || agents.data === undefined) return;
-    const preferred = preferredAgent(agents.data.agents, agents.data.defaultAgentId);
+    const all = agents.data.agents;
+    if (all.find((candidate) => candidate.id === agents.data.defaultAgentId)?.status === "checking") return;
+    const preferred = preferredAgent(all, agents.data.defaultAgentId);
     const other =
       avoidAgentId !== undefined && preferred?.id === avoidAgentId
-        ? agents.data.agents.find((candidate) => candidate.runtimeAvailable && isUsable(candidate) && candidate.id !== avoidAgentId)
+        ? all.find((candidate) => candidate.runtimeAvailable && isUsable(candidate) && candidate.id !== avoidAgentId)
         : undefined;
-    const chosen = other ?? preferred;
+    const fallback = all.find((candidate) => candidate.id === agents.data.defaultAgentId && candidate.runtimeAvailable && candidate.enabled);
+    const chosen = other ?? preferred ?? fallback ?? null;
     if (chosen !== null) setAgentId(chosen.id);
   }, [agentId, agents.data, avoidAgentId]);
 
@@ -87,7 +107,8 @@ export function StartOptions({
   const modes = useMemo<readonly RuntimeApprovalMode[]>(() => (readOnlyCapable ? ["readonly", ...MODES] : MODES), [readOnlyCapable]);
   const blocked = (candidate: RuntimeApprovalMode) => candidate !== "readonly" && cap !== null && RANK[candidate] > RANK[cap];
 
-  const options = useMemo(() => {
+  // 能开工时的选项（「仍然开工」也用它）；要提示时不回报给对话框（「开工」不可点，由提示卡决定）。
+  const chosenOptions = useMemo(() => {
     if (agent === null || !isUsable(agent)) return null;
     return {
       agentId: agent.id,
@@ -98,6 +119,7 @@ export function StartOptions({
       reasoningEffort: !showModels || effortValue === DEFAULT_VALUE || !efforts.includes(effortValue) ? null : effortValue,
     };
   }, [agent, modes, mode, modelValue, effortValue, efforts, showModels]);
+  const options = agent !== null && needsAttention(agent) ? null : chosenOptions;
 
   // 只在选择的值变了时告诉对话框（父组件存下来会让这里重绘，按引用比较会来回触发）。
   const reported = useRef<string | null>(null);
@@ -142,12 +164,26 @@ export function StartOptions({
           </SelectTrigger>
           <SelectContent>
             {list.map((candidate) => (
-              <SelectItem key={candidate.id} value={candidate.id} disabled={!isUsable(candidate)} data-testid={`start-agent-${candidate.id}`}>
+              // 没装、版本过低的也能选：选上后提示卡给安装 / 升级命令（A3）；停用、还在检测的不能选。
+              <SelectItem key={candidate.id} value={candidate.id} disabled={!candidate.enabled || candidate.status === "checking"} data-testid={`start-agent-${candidate.id}`}>
                 <AgentOption agent={candidate} />
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
+        {agent === null ? null : (
+          <ReadinessCard
+            agent={agent}
+            onAgentChange={(next) => putLocalAgent(queryClient, next)}
+            onNavigate={(target) => {
+              onNavigate();
+              openSettings(target);
+            }}
+            projectPath={projectPath}
+            proceedDisabled={starting}
+            {...(onStartAnyway === undefined || chosenOptions === null ? {} : { onProceed: () => onStartAnyway(chosenOptions) })}
+          />
+        )}
       </div>
 
       <div className="flex flex-col gap-1.5">
@@ -259,17 +295,22 @@ export function StartOptions({
 
 function AgentOption({ agent }: { agent: AgentDto }) {
   const t = useT();
-  const status = t.agents.section.status[agent.status];
+  // 停用的写「已停用」，没就绪的写状态（需要登录、未安装……）；就绪、已安装的不加。
+  const note = !agent.enabled ? t.agents.section.reason.disabled : needsAttention(agent) ? t.agents.section.status[agent.status] : null;
   return (
     <span className="inline-flex items-center gap-1.5">
       {agent.displayName}
       {agent.status === "checking" ? <Spinner size="sm" /> : null}
-      {isUsable(agent) || agent.status === "checking" ? null : <span className="text-subtle-foreground">{t.agents.picker.unavailable(status)}</span>}
+      {note === null ? null : <span className="text-subtle-foreground">{t.agents.picker.unavailable(note)}</span>}
     </span>
   );
 }
 
-/** 开工对话框要不要先让人选：能用（或还在检测）的 Agent 不止一家时才问；只有一家就直接用它。 */
+/**
+ * 开工对话框要不要先停在「选 Agent」这一步：能开工（或还在检测）的 Agent 不止一家；或者只有一家却要提示、一家都开不了工
+ * （A3：提示卡在这一步说清差哪一步、给「仍然开工」）。只有一家且没什么要提示的，就直接用它开工。
+ */
 export function needsAgentChoice(agents: readonly AgentDto[]): boolean {
-  return agents.filter((agent) => agent.runtimeAvailable && (isUsable(agent) || agent.status === "checking")).length > 1;
+  const candidates = agents.filter((agent) => agent.runtimeAvailable && (isUsable(agent) || agent.status === "checking"));
+  return candidates.length !== 1 || needsAttention(candidates[0]!);
 }

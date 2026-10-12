@@ -186,6 +186,7 @@ export const conversation = {
       retry: "Retry",
       retried: "Resent",
       switchModel: "Choose another model",
+      openAccess: "Go to access",
     },
     viewChanges: "View changes",
     restoreBefore: "Restore to before this turn",

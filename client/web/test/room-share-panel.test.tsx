@@ -297,9 +297,9 @@ describe("共享 Agent 面板：多 Agent（S6）", () => {
     await settle(3);
     await openMenu(q(node, "share-another-agent"));
     const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-    // Codex 已登记、Cursor 做不到只读：都不列；Gemini 需要登录、OpenCode 在设置里停用了：灰显并写明原因。
+    // Codex 已登记、Cursor 做不到只读：都不列；Gemini 需要登录：能选、写明状态（A3：不拒绝）；OpenCode 在设置里停用了：灰显并写明原因。
     expect(items.map((item) => item.textContent)).toEqual(["Claude Code", "Gemini CLI · 需要登录", "OpenCode · 已停用"]);
-    expect(items[1]?.getAttribute("aria-disabled")).toBe("true");
+    expect(items[1]?.getAttribute("aria-disabled")).toBeNull();
     expect(items[2]?.getAttribute("aria-disabled")).toBe("true");
     await act(async () => items[0]?.click());
     await settle(3);

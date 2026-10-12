@@ -5,7 +5,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "../src/components/ui/tooltip.js";
-import { isUsable, preferredAgent } from "../src/features/agents/queries.js";
+import { canStartAnyway, isUsable, needsAttention, preferredAgent } from "../src/features/agents/queries.js";
 import { needsAgentChoice } from "../src/features/agents/StartOptions.js";
 import { ApprovalDock, approvalChoices } from "../src/features/sessions/ApprovalDock.js";
 
@@ -38,24 +38,39 @@ const agent = (id: string, status: AgentDto["status"], extra: Partial<AgentDto> 
   ...extra,
 });
 
-describe("开工默认选哪家 Agent、要不要先选", () => {
+describe("开工默认选哪家 Agent、要不要先选（A3：未就绪不拒绝，R10 默认 Agent）", () => {
   const list = [agent("codex", "ready"), agent("claude-code", "ready"), agent("gemini", "auth_required"), agent("cursor", "not_installed"), agent("opencode", "installed", { enabled: false })];
 
-  it("只能选能用的：就绪或已安装、已接上、没停用", () => {
-    expect(list.filter(isUsable).map((item) => item.id)).toEqual(["codex", "claude-code"]);
+  it("能开工：没装、版本过低、还在检测、停用、接不上之外都能开工（需要登录、检测出错也能，开工处给提示卡）", () => {
+    expect(list.filter(isUsable).map((item) => item.id)).toEqual(["codex", "claude-code", "gemini"]);
+    expect(isUsable(agent("qwen-code", "version_unsupported"))).toBe(false);
+    expect(isUsable(agent("qwen-code", "checking"))).toBe(false);
+    expect(isUsable(agent("qwen-code", "error"))).toBe(true);
+    expect(isUsable(agent("qwen-code", "ready", { runtimeAvailable: false }))).toBe(false);
   });
 
-  it("上次用的（还能用）→ 设置里的默认 → 第一家能用的", () => {
-    expect(preferredAgent(list, "codex", "claude-code")?.id).toBe("claude-code");
-    expect(preferredAgent(list, "codex", "gemini")?.id).toBe("codex");
-    expect(preferredAgent(list, "cursor", null)?.id).toBe("codex");
-    expect(preferredAgent([agent("gemini", "auth_required")], "gemini", null)).toBeNull();
+  it("要提示的：没装、版本过低、需要登录、检测出错；「仍然开工」只给后两种", () => {
+    expect(["ready", "installed", "checking"].map((status) => needsAttention(agent("x", status as AgentDto["status"])))).toEqual([false, false, false]);
+    expect(["not_installed", "version_unsupported", "auth_required", "error"].map((status) => needsAttention(agent("x", status as AgentDto["status"])))).toEqual([true, true, true, true]);
+    expect(["not_installed", "version_unsupported", "auth_required", "error"].map((status) => canStartAnyway(agent("x", status as AgentDto["status"])))).toEqual([false, false, true, true]);
   });
 
-  it("能用（或还在检测）的不止一家才先问；只有一家就直接开工", () => {
+  it("默认选设置里的默认 Agent（需要登录也选它）；它没装或停用时选第一家就绪的，没有就绪的再选第一家能开工的", () => {
+    expect(preferredAgent(list, "claude-code")?.id).toBe("claude-code");
+    expect(preferredAgent(list, "gemini")?.id).toBe("gemini");
+    expect(preferredAgent(list, "cursor")?.id).toBe("codex");
+    expect(preferredAgent(list, "opencode")?.id).toBe("codex");
+    expect(preferredAgent([agent("cursor", "not_installed"), agent("gemini", "auth_required")], "cursor")?.id).toBe("gemini");
+    expect(preferredAgent([agent("cursor", "not_installed")], "cursor")).toBeNull();
+  });
+
+  it("先停在选 Agent 这一步：能开工（或还在检测）的不止一家；只有一家却要提示；一家都开不了工。只有一家且就绪才直接开工", () => {
     expect(needsAgentChoice(list)).toBe(true);
-    expect(needsAgentChoice([agent("codex", "ready"), agent("gemini", "auth_required")])).toBe(false);
+    expect(needsAgentChoice([agent("codex", "ready"), agent("gemini", "auth_required")])).toBe(true);
     expect(needsAgentChoice([agent("codex", "ready"), agent("claude-code", "checking")])).toBe(true);
+    expect(needsAgentChoice([agent("codex", "ready"), agent("cursor", "not_installed")])).toBe(false);
+    expect(needsAgentChoice([agent("codex", "auth_required"), agent("cursor", "not_installed")])).toBe(true);
+    expect(needsAgentChoice([agent("cursor", "not_installed")])).toBe(true);
   });
 });
 
