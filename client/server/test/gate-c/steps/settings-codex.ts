@@ -96,6 +96,10 @@ export const settingsCodexStep: GateCStep = {
     }
     await page.locator('[data-testid="agent-health-item"][data-key="codex"]').waitFor({ timeout: 60_000 });
     await page.getByTestId("settings-open-config-file").waitFor();
+    // 「模型」块（A4，需求 4.3）：Codex 也有，列表来自 Codex 自己（model/list）；只看、不改默认。
+    const modelBlock = page.getByTestId("agent-model-block");
+    await modelBlock.waitFor({ timeout: 30_000 });
+    await modelBlock.getByTestId("agent-default-model").waitFor({ timeout: 60_000 });
 
     // 3. Skills 与 MCP 各有分组
     await nav.getByRole("link", { name: /^Skills/ }).click();
