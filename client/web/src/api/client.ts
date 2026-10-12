@@ -43,6 +43,7 @@ import type {
   OpenTargetsResponse,
   SettingsDto,
   CodexModelsResponse,
+  AgentModelsResponse,
   CodexAccountDto,
   CodexLoginStartDto,
   CodexLoginStatusDto,
@@ -845,7 +846,8 @@ export const api = {
   /** 用当前接入检测：SuDuo 保管的 Key 时拉一次模型列表（不发对话请求），否则重新检测。 */
   checkAgentAccess: (agentId: string) =>
     request<AgentAccessCheckDto>(`/api/v1/settings/agents/${encodeURIComponent(agentId)}/check`, { method: "POST", body: {} }),
-  agentModels: (agentId: string) => request<CodexModelsResponse>(`/api/v1/agents/${encodeURIComponent(agentId)}/models`),
+  /** 某家 Agent 可选的模型，另带来源（agent / cached / fallback / none，A4）。 */
+  agentModels: (agentId: string) => request<AgentModelsResponse>(`/api/v1/agents/${encodeURIComponent(agentId)}/models`),
 
   /** pr3 建的全局状态投影 SSE；pr10 的顶部状态条订阅它。EventSource 带不了请求头，界面语言放在地址上。 */
   codexStatusUrl: () => withLocaleParam("/api/v1/codex/status"),

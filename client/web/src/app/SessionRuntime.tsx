@@ -377,6 +377,8 @@ export function SessionRuntime(props: {
   }, [setPersistentError]);
 
   const projection = useMemo(() => projectEvents(events), [events]);
+  /** 输入框底栏的模型菜单开没开（时间线的「换一个模型」从外面打开它，A4）。 */
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
   /** 这个会话发起、还没做完的委派（停止时询问是否一并停止）。 */
   const activeDelegations = useMemo(
     () => projection.timeline.filter((entry) => entry.kind === "delegation" && (entry.delegation.status === "queued" || entry.delegation.status === "running")).length,
@@ -1246,7 +1248,7 @@ export function SessionRuntime(props: {
                         setSideTab("changes");
                       },
                       // 房间任务会话只读：在这里重试等于私下追问，回答回不到房间；重试在房间消息上做。
-                      ...(roomTaskSession ? {} : { onRetry: retryTurn }),
+                      ...(roomTaskSession ? {} : { onRetry: retryTurn, onSwitchModel: () => setModelMenuOpen(true) }),
                       // ADR-0004 红线：还原会覆盖 Codex 正在写的文件，有回合在跑时不提供（与环境页的还原一致）；
                       // 在独立工作目录里干活的会话也不提供（检查点是原目录的，还原会改到原目录）。
                       ...(running > 0 || isolated ? {} : { onRestoreBefore: (turn: TurnTimeline) => void restoreBefore(turn) }),
@@ -1394,11 +1396,14 @@ export function SessionRuntime(props: {
                       ) : null
                     }
                     modelSlot={
-                      // 不支持切换模型的 Agent 不出现模型选择（需求 4.3 / R8）。
-                      session && session.agent?.capabilities.includes("model_switch") !== false ? (
+                      // 不支持切换模型的 Agent 不出现模型选择（需求 4.3 / R8）；ACP 的模型要会话报了配置项才知道（A4）。
+                      session && (session.agent?.capabilities.includes("model_switch") !== false || projection.threadSettings?.model != null) ? (
                         <SessionModelSwitcher
                           session={session}
                           provider={modelProvider}
+                          reported={projection.threadSettings}
+                          open={modelMenuOpen}
+                          onOpenChange={setModelMenuOpen}
                           onChanged={setSession}
                           onOpenSettings={openSettingsPage}
                           onError={(cause) => reportError(cause, "action")}

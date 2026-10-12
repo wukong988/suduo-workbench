@@ -90,6 +90,8 @@ export interface TurnError {
   message: string;
   /** Codex 会自动重试（willRetry）：只是提示，不是失败。 */
   retrying: boolean;
+  /** Agent 报所选模型不可用（Claude 的 model_not_found，A4）：错误卡给「换一个模型」。 */
+  modelUnavailable?: boolean;
 }
 
 export interface TurnSummary {
@@ -364,6 +366,11 @@ export function buildTimeline(
         const retrying = payload["willRetry"] === true;
         // 已经收口的回合保留收口时的原因；可重试的错误只在回合还没结束时提示。
         if (turn.timeline.endedTs !== null && (retrying || turn.timeline.error !== null)) continue;
+        if (payload["code"] === "model_not_found" && !retrying) {
+          // 认得出的「模型不可用」（Claude 给的错误码）：说成人话，错误卡另给「换一个模型」。
+          turn.timeline.error = { message: t.timeline.error.modelUnavailable, retrying: false, modelUnavailable: true };
+          continue;
+        }
         const described =
           Object.keys(error).length > 0
             ? codexErrorDescription(error, t)
@@ -409,7 +416,8 @@ export function buildTimeline(
       const failed =
         event.type === "turn.start-failed" || (event.type === "turn.completed" && nativeTurn["status"] === "failed");
       turn.timeline.endedTs = event.ts;
-      if (failed) {
+      // 回合收口时 Claude 会把同一句报错原文再带一遍：已认出「模型不可用」的保留。
+      if (failed && turn.timeline.error?.modelUnavailable !== true) {
         const error = objectValue(nativeTurn["error"] ?? payload["error"]);
         turn.timeline.error = {
           message: Object.keys(error).length > 0
@@ -417,7 +425,7 @@ export function buildTimeline(
             : localizeTurnError(String(payload["message"] ?? ""), t),
           retrying: false,
         };
-      } else if (turn.timeline.error?.retrying === true) {
+      } else if (!failed && turn.timeline.error?.retrying === true) {
         turn.timeline.error = null;
       }
       const closedAs: StepStatus = event.type === "turn.completed" && !failed ? "completed" : "aborted";

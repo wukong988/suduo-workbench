@@ -116,6 +116,10 @@ describe("会话级模型与推理强度（PATCH /api/v1/sessions/:sessionId）"
     }
     const ok = await send("PATCH", `/api/v1/sessions/${session.id}`, { model: "qwen/qwen3:32b", reasoningEffort: "none" });
     expect(ok.statusCode).toBe(200);
+    // Claude 的 `sonnet[1m]` 与云厂商带 @ 的模型名（A4：模型列表来自 Agent，会话里要存得下）
+    const claude = await send("PATCH", `/api/v1/sessions/${session.id}`, { model: "sonnet[1m]" });
+    expect(claude.json()).toMatchObject({ model: "sonnet[1m]" });
+    expect((await send("PATCH", `/api/v1/sessions/${session.id}`, { model: "claude-sonnet-4@20250514" })).statusCode).toBe(200);
     const future = await send("PATCH", `/api/v1/sessions/${session.id}`, { reasoningEffort: "turbo" });
     expect(future.statusCode).toBe(200);
     expect(future.json()).toMatchObject({ reasoningEffort: "turbo" });

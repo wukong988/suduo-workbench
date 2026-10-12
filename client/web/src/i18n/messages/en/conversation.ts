@@ -104,6 +104,8 @@ export const conversation = {
     isDefault: "Default",
     openSettings: "Codex access and default settings…",
     openAgentSettings: "AI agent settings…",
+    actual: (model: string) => `Model in use: ${model}`,
+    noEfforts: "This model has no reasoning effort levels to choose from",
   },
   approval: {
     label: "Waiting for you",
@@ -182,6 +184,7 @@ export const conversation = {
       title: "This turn didn't finish",
       retry: "Retry",
       retried: "Resent",
+      switchModel: "Choose another model",
     },
     viewChanges: "View changes",
     restoreBefore: "Restore to before this turn",

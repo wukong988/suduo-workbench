@@ -40,6 +40,7 @@ import { messagesFor } from "../i18n/messages/index.js";
 import { sessionDto, sessionLink } from "./dto.js";
 import { paginate } from "./pagination.js";
 import { findAgentDescriptor } from "./agents/catalog.js";
+import { isModelName } from "./agents/agent-models.js";
 import { effectiveApprovalMode } from "./approval-mode-cap.js";
 import type { RuntimeSupervisor } from "./runtime-supervisor.js";
 import { WorkspaceContextResolver } from "./workspace-context.js";
@@ -595,9 +596,7 @@ function validatePurpose(value: unknown): SessionPurpose {
   return value;
 }
 
-const SESSION_MODEL_PATTERN = /^[A-Za-z0-9._:/-]+$/u;
-
-/** 会话级模型：null = 跟随全局默认；否则为 1–128 位的模型名（与模型设置页同一字符规则）。 */
+/** 会话级模型：null = 跟随全局默认；否则为 1–128 位的模型名（字符规则见 isModelName，A4 起收 Claude 的 `sonnet[1m]` 写法）。 */
 function normalizeSessionModel(value: unknown): string | null {
   if (value === null) {
     return null;
@@ -606,7 +605,7 @@ function normalizeSessionModel(value: unknown): string | null {
     throw new ApiError(400, "VALIDATION_ERROR", (t) => t.session.modelNotString);
   }
   const model = value.trim();
-  if (model.length === 0 || model.length > 128 || !SESSION_MODEL_PATTERN.test(model)) {
+  if (!isModelName(model)) {
     throw new ApiError(
       400,
       "VALIDATION_ERROR",

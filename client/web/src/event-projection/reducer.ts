@@ -131,6 +131,16 @@ export interface ConversationProjection {
   timeline: TimelineEntry[];
   /** 最近一次上下文用量；还没收到用量事件为 null。 */
   usage: ContextUsage | null;
+  /**
+   * Agent 报的线程当前设置（thread.settings-updated 的最新一条，A4）：Claude 的实际模型、ACP 配置项的当前值；
+   * 没报过为 null。模型芯片据此显示当前实际模型。
+   */
+  threadSettings: ThreadSettings | null;
+}
+
+export interface ThreadSettings {
+  model: string | null;
+  effort: string | null;
 }
 
 interface TurnState {
@@ -481,7 +491,20 @@ export function projectEvents(
     lastSeq: sorted.at(-1)?.seq ?? 0,
     turnMeta,
     ...buildTimeline(sorted, messages, turnMeta, t),
+    threadSettings: latestThreadSettings(sorted),
   };
+}
+
+/** 最新一条线程设置（Codex 的 thread/settings/updated 与 Claude / ACP 报的同形：payload.threadSettings）。 */
+export function latestThreadSettings(sorted: readonly EventEnvelope<string, JsonValue>[]): ThreadSettings | null {
+  for (let index = sorted.length - 1; index >= 0; index -= 1) {
+    const event = sorted[index]!;
+    if (event.type !== "thread.settings-updated") continue;
+    const settings = objectValue(objectValue(event.payload)["threadSettings"]);
+    const text = (value: JsonValue | undefined) => (typeof value === "string" && value !== "" ? value : null);
+    return { model: text(settings["model"]), effort: text(settings["effort"]) };
+  }
+  return null;
 }
 
 function currentStepOf(state: TurnState): CurrentStep | null {

@@ -11,6 +11,24 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const modes = { currentModeId: "default", availableModes: ["default", "autoEdit", "yolo", "plan"].map((id) => ({ id, name: id })) };
 const cancelled = new Set();
 let sessionCount = 0;
+// FAKE_ACP_CONFIG=1：会话带模型与思考档位配置项（A4），set_config_option 记下并回新状态。
+const withConfig = process.env.FAKE_ACP_CONFIG === "1";
+const config = { model: "fast-1", thought: "medium" };
+const configOptions = () => [
+  { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "default", options: [{ value: "default", name: "Default" }] },
+  {
+    id: "model",
+    name: "Model",
+    category: "model",
+    type: "select",
+    currentValue: config.model,
+    options: [
+      { group: "fast", name: "Fast", options: [{ value: "fast-1", name: "Fast One" }] },
+      { group: "smart", name: "Smart", options: [{ value: "smart-2", name: "Smart Two" }, { value: "Bad Value!", name: "Bad" }] },
+    ],
+  },
+  { id: "thought", name: "Thinking", category: "thought_level", type: "select", currentValue: config.thought, options: ["low", "medium", "high"].map((value) => ({ value, name: value })) },
+];
 
 class FakeAgent {
   constructor(connection) {
@@ -30,7 +48,7 @@ class FakeAgent {
     record({ method: "session/new", cwd: params.cwd, mcpServers: params.mcpServers, env: { OPENCODE_CONFIG_CONTENT: process.env.OPENCODE_CONFIG_CONTENT ?? null, NO_PROXY: process.env.NO_PROXY ?? null } });
     if (process.env.FAKE_ACP_AUTH_REQUIRED === "1") throw RequestError.authRequired();
     sessionCount += 1;
-    return { sessionId: `fake-${String(process.pid)}-${String(sessionCount)}`, modes };
+    return { sessionId: `fake-${String(process.pid)}-${String(sessionCount)}`, modes, ...(withConfig ? { configOptions: configOptions() } : {}) };
   }
 
   async loadSession(params) {
@@ -38,7 +56,14 @@ class FakeAgent {
     // 回放历史：这些更新不该进账本。
     await this.update(params.sessionId, { sessionUpdate: "user_message_chunk", content: { type: "text", text: "old question" } });
     await this.update(params.sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "old answer" } });
-    return { modes };
+    return { modes, ...(withConfig ? { configOptions: configOptions() } : {}) };
+  }
+
+  async setSessionConfigOption(params) {
+    record({ method: "session/set_config_option", configId: params.configId, value: params.value });
+    if (params.configId === "model") config.model = params.value;
+    if (params.configId === "thought") config.thought = params.value;
+    return { configOptions: configOptions() };
   }
 
   async setSessionMode(params) {

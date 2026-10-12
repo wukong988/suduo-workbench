@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { JsonValue, RuntimeEventDraft, ThreadRef } from "@suduo/client-contracts";
 import { acpProfile, pickMode } from "../src/infrastructure/runtime/acp/acp-profiles.js";
-import { AcpRuntime, isAuthError } from "../src/infrastructure/runtime/acp/acp-runtime.js";
+import { AcpRuntime, isAuthError, type AcpModelConfig } from "../src/infrastructure/runtime/acp/acp-runtime.js";
 import { AcpTurnTranslator, editPaths, suDuoToolName, type TranslatedEvent } from "../src/infrastructure/runtime/acp/acp-translator.js";
 
 /** 多 Agent S4：标准 ACP 运行时（ADR-0014，技术设计 2.4、4.1、4.2；S0 实测）。 */
@@ -165,12 +165,14 @@ function setup(options: { env?: Record<string, string>; agentId?: string; idleMs
   dirs.push(dir);
   const log = join(dir, "agent.log");
   let authRequired = 0;
+  const modelConfigs: AcpModelConfig[] = [];
   const runtime = new AcpRuntime({
     agentId: options.agentId ?? "gemini",
     agentName: "Fake Agent",
     launch: () => ({ file: process.execPath, args: [FAKE_AGENT] }),
     env: () => ({ PATH: process.env["PATH"] ?? "", FAKE_ACP_LOG: log, ...options.env }),
     onAuthRequired: () => (authRequired += 1),
+    onModelConfig: (config) => modelConfigs.push(config),
     startTimeoutMs: 20_000,
     ...(options.idleMs === undefined ? {} : { idleMs: options.idleMs }),
   });
@@ -182,7 +184,7 @@ function setup(options: { env?: Record<string, string>; agentId?: string; idleMs
   })();
   const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as Record<string, JsonValue>) : []);
   const ofType = (type: string) => events.filter((event) => event.type === type);
-  return { runtime, dir, events, ofType, calls, authRequired: () => authRequired };
+  return { runtime, dir, events, ofType, calls, authRequired: () => authRequired, modelConfigs };
 }
 
 const toolServer = { url: "http://127.0.0.1:8787/mcp", token: "tok-1", toolTimeoutSec: 600, tools: ["requirement_get", "review_submit"] };
@@ -375,5 +377,52 @@ describe("ACP 运行时（假 Agent 进程）", () => {
     await context.runtime.startTurn(turn(threadRef, "hello", "readonly"));
     await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(1));
     expect(context.calls().filter((call) => call["method"] === "session/load")).toHaveLength(1);
+  });
+
+  it("模型配置项（A4）：建会话时报出模型与思考档位、芯片拿到当前值；回合前按会话选的切换（先模型后档位），跟随默认与它没列出的值不切", async () => {
+    const context = setup({ env: { FAKE_ACP_CONFIG: "1" } });
+    const threadRef = await create(context);
+    expect(context.modelConfigs).toEqual([
+      {
+        model: { configId: "model", current: "fast-1", values: [{ value: "fast-1", name: "Fast One" }, { value: "smart-2", name: "Smart Two" }, { value: "Bad Value!", name: "Bad" }] },
+        effort: { configId: "thought", current: "medium", values: ["low", "medium", "high"].map((value) => ({ value, name: value })) },
+      },
+    ]);
+    const settings = () => context.ofType("thread.settings-updated").map((event) => (event.payload as Record<string, JsonValue>)["threadSettings"]);
+    await vi.waitFor(() => expect(settings()).toEqual([{ model: "fast-1", effort: "medium" }]));
+    // thread.started 在前（线程先有，再报设置）
+    expect(context.events.findIndex((event) => event.type === "thread.started")).toBeLessThan(context.events.findIndex((event) => event.type === "thread.settings-updated"));
+
+    // 跟随默认（null）与不管（undefined）：不切
+    await context.runtime.startTurn({ ...turn(threadRef, "hello"), model: null, reasoningEffort: null });
+    await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(1));
+    expect(context.calls().filter((call) => call["method"] === "session/set_config_option")).toEqual([]);
+
+    await context.runtime.startTurn({ ...turn(threadRef, "hello"), model: "smart-2", reasoningEffort: "high" });
+    await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(2));
+    const methods = context.calls().map((call) => call["method"]);
+    expect(context.calls().filter((call) => call["method"] === "session/set_config_option")).toEqual([
+      { method: "session/set_config_option", configId: "model", value: "smart-2" },
+      { method: "session/set_config_option", configId: "thought", value: "high" },
+    ]);
+    // 切换在这一回合的消息之前
+    expect(methods.lastIndexOf("session/set_config_option")).toBeLessThan(methods.lastIndexOf("session/prompt"));
+    expect(settings().at(-1)).toEqual({ model: "smart-2", effort: "high" });
+
+    // 已是当前值不再切；它没列出的值不发（照常开跑，用 Agent 当前的）
+    await context.runtime.startTurn({ ...turn(threadRef, "hello"), model: "smart-2", reasoningEffort: "ultra" });
+    await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(3));
+    expect(context.calls().filter((call) => call["method"] === "session/set_config_option")).toHaveLength(2);
+    expect(context.ofType("turn.completed").at(-1)!.payload).toMatchObject({ turn: { status: "completed" } });
+  });
+
+  it("没有模型类配置项的 Agent：照样报（两项为空，记成「不提供模型选择」），不报线程设置、不切换", async () => {
+    const context = setup();
+    const threadRef = await create(context);
+    expect(context.modelConfigs).toEqual([{ model: null, effort: null }]);
+    await context.runtime.startTurn({ ...turn(threadRef, "hello"), model: "smart-2", reasoningEffort: "high" });
+    await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(1));
+    expect(context.ofType("thread.settings-updated")).toEqual([]);
+    expect(context.calls().filter((call) => call["method"] === "session/set_config_option")).toEqual([]);
   });
 });

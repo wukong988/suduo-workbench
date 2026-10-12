@@ -109,6 +109,9 @@ export const conversation = {
     openSettings: "Codex 的接入与默认设置…",
     /** 非 Codex 会话：这家 Agent 的设置在「AI Agent」。 */
     openAgentSettings: "AI Agent 设置…",
+    /** 芯片的提示：Agent 报的当前实际模型（A4）。 */
+    actual: (model: string) => `当前实际模型：${model}`,
+    noEfforts: "这个模型没有可选的推理强度",
   },
   /** 审批坞：普通审批与 SuDuo 写工具的确认卡。 */
   approval: {
@@ -196,6 +199,8 @@ export const conversation = {
       title: "这一轮没能完成",
       retry: "重试",
       retried: "已重新发送",
+      /** 选的模型不可用（A4）：打开输入框底栏的模型菜单。 */
+      switchModel: "换一个模型",
     },
     viewChanges: "查看改动",
     restoreBefore: "回到开始前",

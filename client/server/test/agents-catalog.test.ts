@@ -286,6 +286,7 @@ describe("Agent 状态检测", () => {
       keyMasked: null,
       model: null,
       contextWindow: null,
+      defaults: { model: null, effort: null },
     });
     // 并发上限（多 Agent 协作 S8）：每家与合计都可改，范围 1–8。
     const limited = agents.updateSettings({ agents: [{ id: "claude-code", concurrency: 3 }], globalConcurrency: 6 });
@@ -362,11 +363,11 @@ describe("Agent 接口", () => {
     expect(login.json()).toEqual({ opened: true, command: "gemini" });
     expect(opened).toEqual(["gemini"]);
 
-    // 会话级模型选择器按 Agent 取选项：Claude 用别名，ACP 先不给，不认识的 Agent 404（多 Agent S5）
+    // 会话级模型选择器按 Agent 取选项：Claude 没报过时用兜底别名，ACP 还不知道（开工后可选），不认识的 Agent 404（多 Agent S5、A4）
     const claudeModels = await context.server.inject({ method: "GET", url: "/api/v1/agents/claude-code/models", headers: { host: HOST } });
-    expect((claudeModels.json() as { models: string[] }).models).toEqual(["opus", "sonnet", "haiku"]);
+    expect(claudeModels.json()).toMatchObject({ models: ["opus", "sonnet", "haiku"], source: "fallback", updatedAt: null });
     const geminiModels = await context.server.inject({ method: "GET", url: "/api/v1/agents/gemini/models", headers: { host: HOST } });
-    expect(geminiModels.json()).toEqual({ models: [], items: [] });
+    expect(geminiModels.json()).toEqual({ models: [], items: [], source: "none", updatedAt: null });
     expect((await context.server.inject({ method: "GET", url: "/api/v1/agents/nope/models", headers: { host: HOST } })).statusCode).toBe(404);
 
     const missing = await context.server.inject({ method: "POST", url: "/api/v1/agents/nope/recheck", headers: { ...writeHeaders, "idempotency-key": randomUUID() }, payload: {} });

@@ -128,6 +128,7 @@ export const timeline = {
         brief: "The model service timed out",
       },
     },
+    modelUnavailable: "The selected model isn't available: it may not exist, or this account can't use it. Choose another model and send again.",
     unknown: "This turn failed for an unknown reason.",
     waitingForNetwork: "Lost the connection to the model service. Waiting for the network to reconnect…",
     connectionLost: "Lost the connection to the model service",

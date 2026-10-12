@@ -221,6 +221,30 @@ export const agents = {
     advanced: {
       title: "Advanced",
     },
+    model: {
+      title: "Model",
+      description: "The start dialog preselects these. Changing them in the dialog only affects that one session.",
+      defaultModel: "Default model",
+      defaultModelDescription: (name: string) => `The list comes from the models ${name} itself reports.`,
+      follow: (name: string) => `Use ${name}'s default`,
+      defaultEffort: "Default reasoning effort",
+      defaultEffortDescription: "Only the levels the selected model supports are listed.",
+      followModel: "Use the model's default",
+      noEfforts: "This model has no reasoning effort levels to choose from.",
+      notListed: (model: string) => `${model} (not in the current list)`,
+      fallbackBadge: "Fallback",
+      laterBadge: "Available after starting",
+      source: {
+        agent: (name: string) => `${name} just reported this list.`,
+        cached: (name: string) => `${name} reported this list last time. It updates after your next session starts.`,
+        fallback: (name: string) =>
+          `${name} hasn't reported its models yet, so common aliases are listed for now. After your first session, this switches to the list it reports.`,
+        none: (name: string) =>
+          `${name}'s models are only known once a session has started. Pick one from the session's model menu after starting; they'll be listed here too.`,
+        empty: (name: string) => `${name} doesn't offer a model choice; it uses its own settings.`,
+      },
+      saved: "Saved. New sessions will preselect it.",
+    },
     configFile: {
       title: "Edit the Codex config file directly",
       description:
@@ -240,6 +264,11 @@ export const agents = {
     effortDefault: "Default",
     start: "Start",
     unavailable: (status: string) => `(${status})`,
+    modelFallback: "Fallback",
+    modelFallbackHint: (name: string) =>
+      `${name} hasn't reported its models yet, so common aliases are listed for now. After your first session, this switches to the list it reports.`,
+    modelLater: "Model: available after starting",
+    modelLaterHint: (name: string) => `${name}'s models are only known once a session has started. Pick one from the session's model menu after starting.`,
     projectSettingsNote:
       "Claude Code loads this repository's own .claude settings (including allow rules and hooks), the same as when you open it in a terminal.",
     openSettings: "Open AI agent settings",

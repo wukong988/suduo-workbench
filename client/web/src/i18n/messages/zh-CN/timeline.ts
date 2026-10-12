@@ -133,6 +133,8 @@ export const timeline = {
         brief: "模型服务响应超时，请稍后重试",
       },
     },
+    /** Agent 报所选模型不存在或无权使用（Claude 的 model_not_found，A4）；时间线另给「换一个模型」。 */
+    modelUnavailable: "所选模型不可用：可能不存在，或当前账号无权使用。换一个模型后重新发送。",
     unknown: "本回合执行失败，原因未知。",
     waitingForNetwork: "和模型服务的连接断了，正在等网络恢复后重连…",
     connectionLost: "和模型服务的连接中断了",

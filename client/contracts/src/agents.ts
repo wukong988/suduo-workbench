@@ -119,6 +119,8 @@ export interface AgentSettingDto {
   model: string | null;
   /** 用 SuDuo 保管的 Key 时的上下文窗口 tokens（只有 Codex 用）；null = 不声明。 */
   contextWindow: number | null;
+  /** 开工时预选的模型与推理强度（A4）；旧服务端不返回。 */
+  defaults?: AgentModelDefaultsDto;
 }
 
 export interface AgentSettingsDto {
@@ -140,6 +142,7 @@ export interface UpdateAgentSettingsRequest {
     baseUrl?: string | null;
     model?: string | null;
     contextWindow?: number | null;
+    defaults?: UpdateAgentModelDefaults;
   }>;
   globalConcurrency?: number;
 }
@@ -185,6 +188,21 @@ export interface AgentAccessCheckDto {
   networkCode: string | null;
   /** 这家 Agent 当前的检测结果（用 Agent 自己的接入时，就是重新检测的结果）。 */
   agent: AgentDto;
+}
+
+/**
+ * 每家 Agent 的默认模型与推理强度（Agent 接入整合 A4，需求 D5、4.3「模型」块）：开工对话框按它预选，
+ * null = 跟随这家 Agent 自己的默认。Codex 的默认仍在 Codex 详情页的「接入」里（不用这里）。
+ */
+export interface AgentModelDefaultsDto {
+  model: string | null;
+  effort: string | null;
+}
+
+/** 改默认模型 / 推理强度：不带的字段不改，null 清掉（回到跟随这家 Agent 自己的默认）。 */
+export interface UpdateAgentModelDefaults {
+  model?: string | null;
+  effort?: string | null;
 }
 
 /** 并发上限的取值范围（每家与合计都是）。 */

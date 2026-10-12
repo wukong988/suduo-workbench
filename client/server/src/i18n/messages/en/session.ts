@@ -33,7 +33,7 @@ export const session = {
   purposeInvalid: "Invalid session purpose",
   modelNotString: "model must be a string or null",
   modelInvalid:
-    "model must be a model name of 1 to 128 characters (letters, digits, and . _ : / -). To follow the default again, pass null.",
+    "model must be a model name of 1 to 128 characters (letters, digits, and . _ : / @ - [ ]). To follow the default again, pass null.",
   reasoningEffortInvalid: (examples: string) =>
     `reasoningEffort must be a lowercase level name (e.g. ${examples}). To follow the default again, pass null.`,
 

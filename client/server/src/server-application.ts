@@ -78,6 +78,8 @@ import { AgentSettingsStore, agentSettingsPathFor } from "./application/agents/a
 import { AgentAccessChecker } from "./application/agents/agent-access-check.js";
 import { LaunchAccess, OPENAI_DEFAULT_BASE_URL } from "./application/agents/launch-access.js";
 import { agentKeyRef, LocalSecretStore } from "./application/secrets/local-secret-store.js";
+import { AgentModelCache, agentModelsPathFor } from "./application/agents/agent-model-cache.js";
+import { acpModelOptions, claudeModelOptions } from "./application/agents/agent-models.js";
 import { terminalOpener } from "./application/agents/terminal-login.js";
 import { MCP_ENDPOINT_PATH } from "./infrastructure/mcp/mcp-endpoint.js";
 import { ToolTokenRegistry } from "./infrastructure/mcp/tool-tokens.js";
@@ -259,6 +261,8 @@ export function createSuDuoApplication(
     // 只用来显示 Codex 的生效来源（ChatGPT / API Key），用最近一次读到的；codexAccount 在下面组装，用到时它已就绪。
     codexAccountMode: () => codexAccount.lastKnownMode(),
   });
+  // 各家 Agent 上一次报的模型列表（A4）：会话里拿到就记下，开工对话框与详情页用它。
+  const agentModels = new AgentModelCache(agentModelsPathFor(settingsFile));
   // 启动后在后台检测一遍各家 Agent：开工对话框与 AI Agent 设置打开时就有结果（不阻塞启动）。
   const prewarm =
     options.prewarmAgents === false ? null : setTimeout(() => void agentCatalog.list().catch(() => undefined), 2_000);
@@ -293,6 +297,7 @@ export function createSuDuoApplication(
     launch: (readonly) => launchAccess.claudeLaunch(readonly),
     protectedDirs: [secretsDir],
     onAuthRequired: () => agentCatalog.markAuthRequired(CLAUDE_AGENT_ID),
+    onSupportedModels: (models) => agentModels.set(CLAUDE_AGENT_ID, claudeModelOptions(models)),
   });
   registry.register(claudeRuntime);
   // 标准 ACP 的各家 Agent（ADR-0014）：每家一个运行时实例，每个会话一个 Agent 进程。
@@ -307,6 +312,7 @@ export function createSuDuoApplication(
       env: () => agentChildEnv(agentEnvironment) as Record<string, string>,
       onAuthRequired: () => agentCatalog.markAuthRequired(agent.id),
       onReady: () => agentCatalog.markAuthOk(agent.id),
+      onModelConfig: (config) => agentModels.set(agent.id, acpModelOptions(config)),
     });
     registry.register(acpRuntime);
     return acpRuntime;
@@ -934,6 +940,7 @@ export function createSuDuoApplication(
     settings: settingsService,
     agents: agentCatalog,
     agentAccessCheck,
+    agentModels,
     scheduler: schedulerService,
     delegations: delegationService,
     reviews: reviewService,

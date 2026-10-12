@@ -32,6 +32,7 @@ import { useQueryFailure } from "../../use-query-failure.js";
 import { agentStatusDetail, copyInstallCommand, STATUS_TONE, useAgentControls } from "../AgentsSection.js";
 import { probe, STATUS_ICON, useCodexModelHealth } from "../DiagnosticsSection.js";
 import { AccessPanel, AgentLoginRow } from "./AccessPanel.js";
+import { AgentModelBlock } from "./AgentModelBlock.js";
 import { AgentPermissionTable } from "./AgentPermissionTable.js";
 
 const CODE_CLASS = "min-w-0 flex-1 truncate rounded-sm bg-code-bg px-2.5 py-1.5 font-mono text-small text-foreground";
@@ -117,6 +118,9 @@ export function AgentDetail({ agentId }: { agentId: string }) {
         ) : (
           <AccessBlock agentId={agentId} agent={agent} name={name} rechecking={rechecking.has(agentId)} onRecheck={() => void recheck([agentId])} />
         )}
+
+        {/* 「模型」块（A4）：Codex 的默认模型与推理强度仍在它的「接入」里。 */}
+        {isCodex ? null : <AgentModelBlock agentId={agentId} name={name} />}
 
         <SettingsBlock
           id="agent-permissions"

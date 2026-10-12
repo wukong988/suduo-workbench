@@ -49,6 +49,11 @@ export interface AcpRuntimeOptions {
   onAuthRequired?(): void;
   /** 正常建好或续接上会话时回调（之前记的「需要登录」作废）。 */
   onReady?(): void;
+  /**
+   * 新建会话时 Agent 报的模型配置项（A4）：没有模型类配置项时也报（两项都为 null），
+   * 记成「这家 Agent 上一次的列表」（开工对话框据此区分「开工后可选」与「这家不提供模型选择」）。
+   */
+  onModelConfig?(config: AcpModelConfig): void;
   /** 没有回合在跑多久后关掉进程（下次用到时再启动并续接）；默认 10 分钟。 */
   idleMs?: number;
   /** 启动、建会话的超时；默认 90 秒（Node 写的 CLI 首次启动慢）。 */
@@ -65,6 +70,29 @@ interface AgentProcess {
   closed: boolean;
   /** 按档位加的环境（改档位要重启进程）。 */
   envKey: string;
+}
+
+/** 会话配置项里的一个下拉（模型或思考档位）：可选值与当前值。 */
+export interface AcpConfigSelect {
+  configId: string;
+  current: string;
+  values: Array<{ value: string; name: string }>;
+}
+
+/** 会话配置项里与模型有关的两项（技术设计 D-T6）：category 为 model、thought_level 的下拉；没有为 null。 */
+export interface AcpModelConfig {
+  model: AcpConfigSelect | null;
+  effort: AcpConfigSelect | null;
+}
+
+/** 回合的设置：档位、模型与推理强度都在回合真正开始时才生效（不改正在跑的回合，与 Codex 按回合下发一致）。 */
+interface QueuedTurn {
+  turnId: string;
+  input: RuntimeInput[];
+  approvalMode: RuntimeApprovalMode;
+  /** undefined = 不管；null = 跟随默认（ACP 没有「恢复默认」，保持当前值）；字符串 = 指定。 */
+  model: string | null | undefined;
+  effort: string | null | undefined;
 }
 
 interface PendingPermission {
@@ -86,11 +114,12 @@ interface AcpSession {
   process: AgentProcess | null;
   translator: AcpTurnTranslator;
   activeTurnId: string | null;
-  /** 档位在回合真正开始时才生效（不改正在跑的回合，与 Codex 按回合下发一致）。 */
-  queued: Array<{ turnId: string; input: RuntimeInput[]; approvalMode: RuntimeApprovalMode }>;
+  queued: QueuedTurn[];
   approvals: Map<string, PendingPermission>;
   modes: { kind: "modes" | "config"; configId: string | null; available: string[] } | null;
   appliedMode: string | null;
+  /** 模型与思考档位的配置项（Agent 支持时，A4）；当前值随 Agent 的回报更新。 */
+  modelConfig: AcpModelConfig;
   /** 进程正在启动并续接（同一会话只启动一个，并发的回合等它）。 */
   loading: Promise<AgentProcess> | null;
   restartBeforeNextTurn: boolean;
@@ -157,6 +186,8 @@ export class AcpRuntime implements AgentRuntime {
       this.sessions.set(session.threadId, session);
       await this.applyMode(session);
       this.emit(session, [{ type: "thread.started", payload: { thread: { id: session.threadId } } }]);
+      this.updateModelConfig(session, created.configOptions ?? []);
+      this.options.onModelConfig?.(session.modelConfig);
       this.warnIfNoTools(session, launched);
       this.scheduleIdle(session);
       return this.threadResult(session);
@@ -168,7 +199,7 @@ export class AcpRuntime implements AgentRuntime {
 
   async startTurn(input: StartTurnInput): Promise<StartTurnResult> {
     const session = this.sessionOf(input.threadRef);
-    const turn = { turnId: randomUUID(), input: input.input, approvalMode: input.approvalMode };
+    const turn: QueuedTurn = { turnId: randomUUID(), input: input.input, approvalMode: input.approvalMode, model: input.model, effort: input.reasoningEffort };
     if (session.activeTurnId === null) {
       this.dispatch(session, turn);
     } else {
@@ -229,7 +260,7 @@ export class AcpRuntime implements AgentRuntime {
     }
   }
 
-  private dispatch(session: AcpSession, turn: { turnId: string; input: RuntimeInput[]; approvalMode: RuntimeApprovalMode }): void {
+  private dispatch(session: AcpSession, turn: QueuedTurn): void {
     if (session.idleTimer !== null) {
       clearTimeout(session.idleTimer);
       session.idleTimer = null;
@@ -249,6 +280,8 @@ export class AcpRuntime implements AgentRuntime {
       const agent = await this.ensureLoaded(session);
       if (!current()) return;
       await this.applyMode(session);
+      if (!current()) return;
+      await this.applyModelChoice(session, turn);
       if (!current()) return;
       const prompt = await promptBlocks(turn.input, session.instructions, agent.init);
       // 每个等待之后都看一眼：启动或续接期间被中断的回合，消息不再发出（否则 Agent 会在时间线外干活）。
@@ -307,6 +340,7 @@ export class AcpRuntime implements AgentRuntime {
       session.process = agent;
       session.modes = modesOf(response);
       session.appliedMode = null;
+      this.updateModelConfig(session, response.configOptions);
       this.warnIfNoTools(session, agent);
       return agent;
     } catch (error) {
@@ -374,6 +408,11 @@ export class AcpRuntime implements AgentRuntime {
       sessionUpdate: async (notification) => {
         const session = this.sessions.get(notification.sessionId);
         if (session === undefined || session.process?.connectionId !== connectionId) return;
+        if (notification.update.sessionUpdate === "config_option_update") {
+          // Agent 自己改了配置（例如换模型后思考档位跟着变）：更新当前值。
+          this.updateModelConfig(session, notification.update.configOptions);
+          return;
+        }
         this.emit(session, session.translator.translate(notification.update as unknown as JsonValue));
       },
       requestPermission: (request) => this.requestPermission(connectionId, request),
@@ -468,6 +507,48 @@ export class AcpRuntime implements AgentRuntime {
     } catch (error) {
       this.log({ event: "acp.set_mode_failed", agent: this.agentId, mode: wanted, message: messageOf(error) });
     }
+  }
+
+  /**
+   * 回合开始前按会话选的模型与推理强度切换（技术设计 D-T6，与切模式同一时机）：先模型、后思考档位
+   * （换模型后可选的档位可能跟着变）。Agent 没有这类配置项、选的值它没列出、或切换失败：照常开跑，
+   * 用 Agent 当前的（模型芯片显示的是实际值），只记日志，不拦这次发送（ADR-0004）。
+   */
+  private async applyModelChoice(session: AcpSession, turn: QueuedTurn): Promise<void> {
+    await this.setConfigValue(session, "model", turn.model);
+    await this.setConfigValue(session, "effort", turn.effort);
+  }
+
+  private async setConfigValue(session: AcpSession, key: keyof AcpModelConfig, wanted: string | null | undefined): Promise<void> {
+    const agent = session.process;
+    const option = session.modelConfig[key];
+    if (agent === null || option === null || typeof wanted !== "string" || wanted === option.current) return;
+    if (!option.values.some((entry) => entry.value === wanted)) {
+      this.log({ event: "acp.config_value_unavailable", agent: this.agentId, option: key, value: wanted });
+      return;
+    }
+    try {
+      const response = await agent.connection.setSessionConfigOption({ sessionId: session.threadId, configId: option.configId, value: wanted });
+      // 回包是全部配置项的新状态；老 Agent 回空时按刚设的值记。
+      if (Array.isArray(response?.configOptions) && response.configOptions.length > 0) this.updateModelConfig(session, response.configOptions);
+      else this.updateModelConfig(session, null, { ...session.modelConfig, [key]: { ...option, current: wanted } });
+    } catch (error) {
+      this.log({ event: "acp.set_config_failed", agent: this.agentId, option: key, value: wanted, message: messageOf(error) });
+    }
+  }
+
+  /** 记下模型与思考档位配置项的新状态；当前值变了就报一条线程设置（模型芯片显示实际值，A4）。 */
+  private updateModelConfig(session: AcpSession, options: acp.SessionConfigOption[] | null | undefined, parsed?: AcpModelConfig): void {
+    const next = parsed ?? modelConfigOf(options);
+    if (parsed === undefined && (options === null || options === undefined)) return;
+    const before = session.modelConfig;
+    session.modelConfig = next;
+    if (before.model?.current === next.model?.current && before.effort?.current === next.effort?.current) return;
+    if (next.model === null && next.effort === null) return;
+    this.emitRaw(session, {
+      type: "thread.settings-updated",
+      payload: { threadId: session.threadId, threadSettings: { model: next.model?.current ?? null, effort: next.effort?.current ?? null } },
+    });
   }
 
   private onExit(agent: AgentProcess): void {
@@ -565,6 +646,7 @@ export class AcpRuntime implements AgentRuntime {
       approvals: new Map(),
       modes: null,
       appliedMode: null,
+      modelConfig: { model: null, effort: null },
       loading: null,
       restartBeforeNextTurn: false,
       idleTimer: null,
@@ -666,6 +748,22 @@ function modesOf(response: { modes?: acp.SessionModeState | null; configOptions?
     return { kind: "config", configId: option.id, available: values };
   }
   return null;
+}
+
+/**
+ * 会话配置项里与模型有关的两项（技术设计 D-T6）：category 为 model / thought_level 的下拉，可选值展开分组。
+ * 其他类别（mode 由 modesOf 处理）与开关类配置项不管。
+ */
+export function modelConfigOf(options: readonly acp.SessionConfigOption[] | null | undefined): AcpModelConfig {
+  const select = (category: string): AcpConfigSelect | null => {
+    const option = (options ?? []).find((candidate) => candidate.category === category && candidate.type === "select");
+    if (option === undefined || option.type !== "select") return null;
+    const values = option.options.flatMap((entry) =>
+      "value" in entry ? [{ value: entry.value, name: entry.name }] : "options" in entry ? entry.options.map((inner) => ({ value: inner.value, name: inner.name })) : [],
+    );
+    return { configId: option.id, current: option.currentValue, values };
+  };
+  return { model: select("model"), effort: select("thought_level") };
 }
 
 /** SuDuo 的输入 → ACP 的消息内容块；第一条消息前放 SuDuo 的说明（ACP 没有系统提示参数）。 */

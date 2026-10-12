@@ -224,6 +224,29 @@ export const agents = {
     advanced: {
       title: "高级",
     },
+    /** 「模型」块（需求 4.3、4.6，Agent 接入整合 A4）：开工时预选的模型与推理强度，列表来自这家 Agent 自己。 */
+    model: {
+      title: "模型",
+      description: "开工对话框按这里预选；在对话框里改选只作用于那一次。",
+      defaultModel: "默认模型",
+      defaultModelDescription: (name: string) => `列表来自 ${name} 自己报告的可用模型。`,
+      follow: (name: string) => `跟随 ${name} 默认`,
+      defaultEffort: "默认推理强度",
+      defaultEffortDescription: "只列所选模型支持的档位。",
+      followModel: "跟随模型",
+      noEfforts: "这个模型没有可选的推理强度。",
+      notListed: (model: string) => `${model}（不在当前列表里）`,
+      fallbackBadge: "兜底",
+      laterBadge: "开工后可选",
+      source: {
+        agent: (name: string) => `列表是 ${name} 刚报告的。`,
+        cached: (name: string) => `列表是 ${name} 上一次报告的；下次开工后会更新。`,
+        fallback: (name: string) => `${name} 还没报告过可用模型，先列出常用别名；开过一次会话后换成它报告的列表。`,
+        none: (name: string) => `${name} 的模型要开过一次会话才知道；开工后可在会话的模型菜单里选，这里也会列出来。`,
+        empty: (name: string) => `${name} 没有提供模型选择，用它自己的设置。`,
+      },
+      saved: "已保存，下次开工时预选。",
+    },
     /** 从「关于」挪来（A1）：直接编辑 Codex 的配置文件。 */
     configFile: {
       title: "直接编辑 Codex 配置文件",
@@ -243,6 +266,11 @@ export const agents = {
     effortDefault: "默认",
     start: "开工",
     unavailable: (status: string) => `（${status}）`,
+    /** 模型列表的来源（A4）：兜底别名、开工后才知道。 */
+    modelFallback: "兜底",
+    modelFallbackHint: (name: string) => `${name} 还没报告过可用模型，先列出常用别名；开过一次会话后换成它报告的列表。`,
+    modelLater: "模型：开工后可选",
+    modelLaterHint: (name: string) => `${name} 的模型要开过一次会话才知道，开工后可在会话的模型菜单里选。`,
     projectSettingsNote: "Claude Code 会加载这个仓库自带的 .claude 设置（包括放行规则与 hooks），和你在终端里打开它时一样。",
     openSettings: "打开 AI Agent 设置",
   },
