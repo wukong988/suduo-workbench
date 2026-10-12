@@ -70,7 +70,9 @@ function RootLayout() {
   useEffect(() => {
     if (identityKey === undefined || data === undefined) return;
     if (identity.current !== undefined && identity.current !== identityKey) {
-      queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== queryKeys.settings[0] });
+      // reset 而不是 remove：正在显示的查询被删掉后不会自己重取，会一直停在加载中（首启向导登录后紧接着的「选择 AI Agent」
+      // 就卡在这里，A3 实测）；reset 同样丢掉上一身份的数据，并让正在用的查询按新身份重取。
+      void queryClient.resetQueries({ predicate: (query) => query.queryKey[0] !== queryKeys.settings[0] });
     }
     identity.current = identityKey;
     if (data.session !== null) {
