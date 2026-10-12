@@ -168,14 +168,14 @@ describe("英文界面：网络代理", () => {
 
   it("保存前提示正在运行的会话（单复数）", async () => {
     apiMocks.listAllSessions.mockResolvedValue({
-      items: [{ runStatus: { running: true, pendingApprovals: 0 } }],
+      items: [{ agentId: "codex", runStatus: { running: true, pendingApprovals: 0 } }],
       nextCursor: null,
     });
     const { node } = await open("/settings/proxy");
     await act(async () => setInputValue(node.querySelector<HTMLInputElement>("#settings-proxy-http"), "http://proxy.corp:8080"));
     await click(document.querySelector('[data-testid="settings-save"]'));
     const dialog = document.querySelector('[data-testid="confirm-dialog"]');
-    expect(dialog?.textContent).toContain("1 session is running or waiting for you");
+    expect(dialog?.textContent).toContain("1 Codex session is running or waiting for you");
     expect([...(dialog?.querySelectorAll("button") ?? [])].map((button) => button.textContent)).toContain("Save anyway");
     expect(apiMocks.updateSettings).not.toHaveBeenCalled();
   });

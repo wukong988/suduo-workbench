@@ -132,6 +132,7 @@ export function ExecutionSection() {
             ))}
           </tbody>
         </table>
+        <p className="mt-2 text-caption text-subtle-foreground">{text.matrix.otherAgents}</p>
       </SettingsRow>
 
       <SettingsRow

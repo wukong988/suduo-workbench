@@ -84,6 +84,9 @@ export const timeline = {
     /** 共享 Agent 任务的执行过程太长、中间省略了一段（code room-run-events-truncated）。 */
     runEventsTruncated: (omitted: number) =>
       `执行过程太长，中间省略了 ${String(omitted)} 条记录（保留了开头和结尾）。完整过程在所有者本机的房间任务会话里。`,
+    /** Agent 自己的会话记录找不到了，只能新开（code agent-history-missing）。 */
+    historyMissing: (agent: string) =>
+      `${agent} 找不到这个会话之前的记录（可能被清理了，或项目目录变了），这一轮从头开始，之前的上下文它看不到。`,
     skillsBudget:
       "可用 skill 较多，描述已按 Codex 的上下文预算自动缩短——每个 skill 仍可正常选用；在设置里停用不常用的 skill 可让描述更完整。",
     unknownModel:
@@ -107,8 +110,12 @@ export const timeline = {
         brief: "模型服务限流（429），已自动重试仍失败",
       },
       unauthorized: {
-        text: "模型服务认证失败（401）。请在设置的模型服务里检查凭证，或联系管理员重新配置。",
-        brief: "模型服务认证失败（401）",
+        text: "认证失败（401）。Codex 请在「设置 › 模型服务」检查凭证；其他 Agent 请在「设置 › AI Agent」检查登录或 Key。",
+        brief: "认证失败（401）",
+      },
+      notLoggedIn: {
+        text: "Agent 未登录，或 Key / 登录已失效。到「设置 › AI Agent」查看这家 Agent 的状态并登录，然后重新发送。",
+        brief: "Agent 未登录或凭据已失效",
       },
       forbidden: {
         text: "模型服务拒绝了请求（403），当前凭证可能没有权限使用这个模型。",

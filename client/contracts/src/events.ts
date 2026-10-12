@@ -168,7 +168,9 @@ export type RuntimeNoticeCode =
   | "thread-rebuilt"
   | "unsupported-request"
   | "connection-rebuilt"
-  | "room-run-events-truncated";
+  | "room-run-events-truncated"
+  /** Agent 自己的会话记录找不到了（被清理或项目目录变了），只能新开；params.agent 为 Agent 名。 */
+  | "agent-history-missing";
 
 /**
  * 带 code 的会话提示 payload：`message` 是英文兜底，给认不出 code 的旧客户端看。

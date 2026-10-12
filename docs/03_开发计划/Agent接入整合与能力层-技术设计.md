@@ -381,7 +381,37 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 
 ## 十三、实施记录
 
-（按片补写：实施要点、偏差、复核意见与修正、实测结果。）
+### S0（0.11.1）——2026-10-12，分支 `fix/0.11.1-agent-integration-s0`
+
+**实施要点**
+- Claude 只读档（评审、讨论、房间任务）：`settingSources: ["user"]`、`settings: { disableAllHooks: true }`、`tools` 限定为只读内置工具（Read、Grep、Glob、LS、WebSearch、WebFetch、TodoWrite、ToolSearch）、`disallowedTools` 补全（PowerShell、Monitor、EnterWorktree、ExitWorktree、CronCreate、CronDelete、Workflow、Agent、Task、Skill）、环境 `ENABLE_CLAUDEAI_MCP_SERVERS=false`；所有 Claude 会话加 `CLAUDE_AGENT_SDK_CLIENT_APP=suduo`。
+- 续接找不到 Claude 自己的会话记录：新提示 code `agent-history-missing`（契约 + 前端渲染 + 中英文案）。判定「记录应当还在」：续接时监督器按会话有没有过消息传 `hasHistory`（`SessionRecord.lastMessageSeq`）；同一进程内收到过回合结果或确认过记录存在。
+- 契约 `RuntimeToolServer.tools`：令牌授予的工具（MCP 名），监督器签发时填上；ACP 只读档据此放行这个会话有权用的 SuDuo 工具（Gemini 把它们报成 `other`）。识别从严：工具类型为 `other` 或没报，标题正好是 `<工具> (suduo MCP Server)` 或 `mcp__suduo__<工具>`，且在授予清单里。
+- 「模型服务」判定 `codexAccessState`（ready / checking / missing / notNeeded），分组红点、诊断、模型服务页三处共用：配了服务地址或 Codex 已登录 = ready；都没有时只有默认 Agent 是 Codex 才标红。
+- 时间线新原因 `notLoggedIn`（Not logged in、Please run /login、登录过期、OAuth 令牌过期 / 吊销、authentication_failed），401 文案改为同时指向 Codex 的模型服务与其他 Agent 的 AI Agent 设置；不收「Invalid API key」（Codex 经网关 401 也这么说）。
+- 文案：执行权限（标题、权限表注明在 Codex 上的效果与其他 Agent 的差别）、出网代理（对所有 Agent 生效，其他 Agent 下次启动时生效；确认只计 Codex 会话）、关于、崩溃页、房间任务空态、会话审批档说明、未安装报错、MCP / Skills 页注明只对 Codex 生效。
+- 非 Codex 会话的模型菜单不显示 Codex 的全局默认强度，设置入口去 `/settings/agents`；设置搜索收录 AI Agent 与桌面应用（桌面应用只在安装版里搜得到）；Kimi Code 设 `KIMI_MCP_TOOL_TIMEOUT_MS=600000`。
+- CHANGELOG「未发布」一节（中英）。
+
+**实测**
+- 隔离实验（临时 `CLAUDE_CONFIG_DIR` / `HOME` + 本机假 Anthropic 服务，出网代理指向不存在的端口；SDK 0.3.293 + CLI 2.1.284）：用户设置放行 `Bash(*)`、`Write`、`PowerShell(*)`、`Monitor`、`CronCreate`、`Agent`，并配 SessionStart / PreToolUse hooks。只读档参数下网关生效、Bash 与 Write 未执行、hooks 未执行；初始化报告的内置工具只剩 Glob、Grep、Read、WebFetch、WebSearch。对照组不限定 `tools` 时内置工具含 Task、CronCreate、EnterWorktree、ExitWorktree、Skill、Workflow 等（独立复核指出的越权口子）；不关 hooks 时 hooks 会执行。
+- 真实端到端（分支栈 18788 + 19091，本机 Claude 订阅）：Claude 自动档写文件 → Claude 只读评审（`read_only=1`）经 SuDuo 工具交回 4 条意见 → 交回 1 条后修改通过；限定 `tools` 之后重跑同样通过（ToolSearch 加载 SuDuo 工具正常）。
+- 界面截图核对：执行权限的说明与标题、出网代理文案、诊断里的模型服务、Claude 会话的模型菜单（「AI Agent 设置…」）。
+- 质量门：client typecheck / lint / test（server 893、web 968、desktop 47、contracts 12）。gate-c：修正前中文全量 20 步、英文冒烟 8 步通过（首轮两次失败为虚拟机连中转站超时，重跑通过）；按复核修正后重跑，中文全量 20 步、英文冒烟 8 步通过。
+
+**独立复核（1 轮）与修正**
+- 【高】只读档加载用户设置后，`disallowedTools` 漏了 PowerShell、Monitor、Worktree、Cron、Workflow、Agent 等 → 加 `tools` 限定内置工具集合 + 补全拒绝清单（实测见上）。
+- 【高】ACP 只读档识别 SuDuo 工具只看标题、正则宽，标题伪造或撞名可放行写操作 → 改为类型 + 严格标题 + 授予清单三重条件，补 8 个正反例测试。
+- 【中】续接提示误报（建好线程没发过消息就重启、启动失败或开跑前中断）→ 改用 `hasHistory` 与「收到回合结果」判定。
+- 【中】模型服务三处判定不一致 → 抽 `codexAccessState` 共用。
+- 【中】「Invalid API key」会把 Codex 经网关的 401 改指向 AI Agent → 从 `notLoggedIn` 去掉。
+- 【低】代理文案「下一个回合起」不准（Claude 查询、ACP 进程沿用旧环境到下次启动）→ 改为「下次启动时」；权限表说明里 Claude 的「越界时确认」写准（acceptEdits：项目目录内改文件与常见文件命令不问）；补非 Codex 模型菜单的组件测试。
+- ADR-0004：无新增拒绝式守卫（代理确认收窄范围，ACP 是放宽）。
+
+**偏差**
+- `CLAUDE_AGENT_SDK_CLIENT_APP` 只写 `suduo`、不带版本（本机服务拿不到自己的版本号；D-T3 原写 `suduo/<版本>`），A 段有了版本来源再补。
+- ACP 只读档放行只按 Gemini 的标题写法与 `mcp__suduo__` 前缀实现；Kimi Code 的标题写法没有实测记录、本机未装，暂不覆盖（CHANGELOG 只写 Gemini）。
+- Codex「没配地址但已用 ChatGPT 登录」「默认 Agent 不是 Codex」两条判定只有单测，验证栈的 Codex 配了服务地址，未端到端。
 
 ---
 
@@ -392,3 +422,4 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 | 2026-10-10 | v1.0 | 初版 |
 | 2026-10-10 | v1.1 | 按独立复核修订（见 12.6） |
 | 2026-10-11 | v1.2 | 用户确认；写操作确认卡改为提供「完全同意」（ADR-0020 第 3 条）；开始实施 S0 |
+| 2026-10-12 | v1.3 | S0 实施记录（第十三节） |

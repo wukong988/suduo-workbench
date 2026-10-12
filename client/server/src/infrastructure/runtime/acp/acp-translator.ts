@@ -384,6 +384,21 @@ export function suDuoToolName(tool: { title: string; name: string | null }): str
   return null;
 }
 
+/**
+ * 权限请求里认 SuDuo 工具服务的调用，比 suDuoToolName 严格：只认工具类型为 other（或没报）、标题正好是
+ * `<工具> (suduo MCP Server)`（Gemini 的写法）或 `mcp__suduo__<工具>` 的；返回 MCP 工具名。
+ * 用于放行，宁缺毋滥——别家 MCP、改文件、跑命令的标题里带 suduo 字样都不算（独立复核的反例）。
+ */
+export function suDuoPermissionTool(toolCall: { title?: string | null; kind?: string | null }): string | null {
+  if (toolCall.kind !== undefined && toolCall.kind !== null && toolCall.kind !== "other") return null;
+  const title = (toolCall.title ?? "").trim();
+  const suffixed = new RegExp(`^([a-z][a-z_]*) \\(${SUDUO_MCP_SERVER_NAME} MCP Server\\)$`, "i").exec(title);
+  if (suffixed) return suffixed[1]!.toLowerCase();
+  const prefixed = new RegExp(`^mcp__${SUDUO_MCP_SERVER_NAME}__([a-z][a-z_]*)$`, "i").exec(title);
+  if (prefixed) return prefixed[1]!.toLowerCase();
+  return null;
+}
+
 function commandOf(tool: OpenTool): string {
   const input = asObject(tool.rawInput);
   const command = input["command"];

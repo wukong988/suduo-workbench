@@ -151,9 +151,9 @@ export const settingsConnection = {
   },
   proxy: {
     groupName: "Network proxy",
-    intro: "The proxy Codex uses to connect to the model service.",
+    intro: "The proxy AI agents use to connect to their model services.",
     description:
-      "The proxy Codex uses to connect to the model service. If all fields are blank, the proxy environment variables from when the local service started are used (HTTP_PROXY and so on; with none, it connects directly). After you save, Codex reconnects once and running turns are interrupted.",
+      "The proxy AI agents (Codex, Claude Code, and others) use to connect to their model services. If all fields are blank, the proxy environment variables from when the local service started are used (HTTP_PROXY and so on; with none, it connects directly). After you save, Codex reconnects once and running Codex turns are interrupted. Other agents use the new settings the next time they start (sessions restart on their own after sitting idle for a while).",
     loading: "Loading proxy settings",
     loadFailed: (message: string) => `Couldn't load proxy settings: ${message}`,
     fields: {
@@ -170,14 +170,14 @@ export const settingsConnection = {
       path: "Enter the proxy address up to the port, without a path",
       noProxyNewline: "Line breaks aren't allowed. Separate multiple addresses with commas.",
     },
-    saved: "Proxy saved. Codex reconnected with the new settings.",
+    saved: "Proxy saved. Codex reconnected with the new settings; other agents use them the next time they start.",
     saveFailedTitle: "Couldn't save",
     test: {
       label: "Connection test",
-      descriptionDraft: "Try connecting to the model service once with what you've entered. Nothing is saved.",
+      descriptionDraft: "Try connecting to Codex's model service once with what you've entered. Nothing is saved.",
       descriptionEnv:
-        "Try connecting to the model service with the proxy environment variables from when the local service started (or directly, if there are none).",
-      descriptionSaved: "Try connecting to the model service with the saved proxy.",
+        "Try connecting to Codex's model service with the proxy environment variables from when the local service started (or directly, if there are none).",
+      descriptionSaved: "Try connecting to Codex's model service with the saved proxy.",
       fixFirst: "Fix the addresses marked in red above before testing.",
       noTarget:
         "There's no model service address to test yet: Codex is using its built-in default service, or the model service URL hasn't been entered.",
@@ -195,13 +195,13 @@ export const settingsConnection = {
       titleUnknown: "Codex will reconnect after you save",
       titleBusy: (count: number) =>
         plural("en", count, {
-          one: "1 session is running or waiting for you",
-          other: `${String(count)} sessions are running or waiting for you`,
+          one: "1 Codex session is running or waiting for you",
+          other: `${String(count)} Codex sessions are running or waiting for you`,
         }),
       descriptionUnknown:
         "Couldn't check whether any sessions are running. After you save, Codex reconnects: turns in progress are interrupted and actions waiting for you are canceled.",
       descriptionBusy:
-        "After you save, Codex reconnects: turns in progress in these sessions are interrupted and actions waiting for you are canceled. You can wait for them to finish before saving.",
+        "After you save, Codex reconnects: turns in progress in these sessions are interrupted and actions waiting for you are canceled. You can wait for them to finish before saving. Sessions with other agents aren't affected; they use the new settings the next time they start.",
       confirm: "Save anyway",
     },
   },

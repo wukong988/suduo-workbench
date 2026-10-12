@@ -1,4 +1,4 @@
-import type { RuntimeApprovalMode } from "@suduo/client-contracts";
+import { SUDUO_MCP_TOOL_TIMEOUT_SEC, type RuntimeApprovalMode } from "@suduo/client-contracts";
 
 /**
  * 每家 ACP Agent 在 SuDuo 里的特殊处理（技术设计 2.1 quirks、2.4）。新增一家原则上只加配置表一条；
@@ -54,6 +54,11 @@ const PROFILES: Record<string, AcpProfile> = {
   opencode: {
     modes: { ...GENERIC_MODES, ask: ["build"], auto: ["build"], full: ["build"], readonly: ["plan"] },
     env: openCodeEnv,
+  },
+  // Kimi Code 的 MCP 工具默认 60 秒超时（2026-10-08 实测）：SuDuo 的写工具要等用户确认，调到与 Codex 相同的上限。
+  "kimi-code": {
+    modes: GENERIC_MODES,
+    env: () => ({ KIMI_MCP_TOOL_TIMEOUT_MS: String(SUDUO_MCP_TOOL_TIMEOUT_SEC * 1000) }),
   },
 };
 

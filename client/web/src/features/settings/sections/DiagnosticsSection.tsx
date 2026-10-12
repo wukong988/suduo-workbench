@@ -19,6 +19,7 @@ import {
   loginHealth,
   mcpHealth,
   modelHealth,
+  modelProviderConfigured,
   networkHealth,
   serviceHealth,
   workspaceHealth,
@@ -27,6 +28,8 @@ import {
   type Probe,
 } from "../health.js";
 import {
+  agentSettingsQuery,
+  codexAccountQuery,
   codexModelsQuery,
   doctorQuery,
   localSettingsQuery,
@@ -64,6 +67,10 @@ export function DiagnosticsSection() {
   const doctor = useQuery(doctorQuery);
   const provider = useQuery(modelProviderQuery);
   const models = useQuery(codexModelsQuery);
+  const agentSettings = useQuery(agentSettingsQuery);
+  const providerReady = provider.data !== undefined && modelProviderConfigured(provider.data);
+  // 没配服务地址时才看 Codex 自己登没登录（每读一次要起一个 Codex 进程）。
+  const account = useQuery({ ...codexAccountQuery, enabled: provider.data !== undefined && !providerReady });
   const network = useQuery(networkHealthQuery);
   const mcp = useQuery(mcpServersQuery);
   const mappings = useQuery(workspaceMappingsQuery);
@@ -83,7 +90,10 @@ export function DiagnosticsSection() {
     loginHealth(settings, t),
     doctorHealth(probe(doctor), "codex", t),
     ...agentHealthItems(probe(doctor), t),
-    modelHealth(probe(provider), probe(models), warning, t),
+    modelHealth(probe(provider), probe(models), warning, {
+      account: providerReady ? { pending: false } : probe(account),
+      isDefault: (agentSettings.data?.defaultAgentId ?? "codex") === "codex",
+    }, t),
     networkHealth(probe(network), t),
     mcpHealth(probe(mcp), t),
     workspaceHealth(probe(mappings), projectName, t),

@@ -285,12 +285,14 @@ function ProxyForm({ settings }: { settings: SettingsDto }) {
   );
 }
 
-/** 正在运行或等你确认的会话数；读不到时返回 null（按「不确定」提醒）。 */
+/** 正在运行或等你确认的 Codex 会话数（只有 Codex 会因代理改动重连）；读不到时返回 null（按「不确定」提醒）。 */
 async function countBusySessions(): Promise<number | null> {
   try {
     // 按最后活动时间倒序：在跑的会话一定在最前面，取一页足够。
     const page = await api.listAllSessions({ state: "active", limit: 100 });
-    return page.items.filter((item) => item.runStatus.running || item.runStatus.pendingApprovals > 0).length;
+    return page.items.filter(
+      (item) => item.agentId === "codex" && (item.runStatus.running || item.runStatus.pendingApprovals > 0),
+    ).length;
   } catch {
     return null;
   }

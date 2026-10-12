@@ -99,6 +99,17 @@ describe("RuntimeSupervisor.ensureReadyOrRebuild", () => {
     expect(calls).toEqual(["resume", "create"]);
   });
 
+  it("续接时告诉运行时这个会话有没有过消息（Agent 自己的记录应不应该还在）", async () => {
+    const seenInputs: StartThreadInput[] = [];
+    const supervisor = makeSupervisor({ resumeFails: false, createFails: false, calls: [], seenInputs });
+    await supervisor.ensureReadyOrRebuild({ ...input, session: { id: "s1", lastMessageSeq: 12 } as SessionRecord });
+    expect(seenInputs[0]).toMatchObject({ mode: "resume", hasHistory: true });
+    seenInputs.length = 0;
+    const fresh = makeSupervisor({ resumeFails: false, createFails: false, calls: [], seenInputs });
+    await fresh.ensureReadyOrRebuild({ ...input, session: { id: "s1", lastMessageSeq: null } as SessionRecord });
+    expect(seenInputs[0]).toMatchObject({ mode: "resume", hasHistory: false });
+  });
+
   it("需求卡与工具：create 与 rebuild 携带 developerInstructions / dynamicTools，resume 不带", async () => {
     const calls: string[] = [];
     const seenInputs: StartThreadInput[] = [];

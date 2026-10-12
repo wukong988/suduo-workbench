@@ -151,9 +151,9 @@ export const settingsConnection = {
   proxy: {
     /** 有未保存更改时，离开提示里的分组名。 */
     groupName: "网络代理",
-    intro: "Codex 连接模型服务时使用的代理。",
+    intro: "AI Agent 连接模型服务时使用的代理。",
     description:
-      "Codex 连接模型服务时使用的代理。都留空时沿用本机服务启动时的代理环境变量（HTTP_PROXY 等，没有就直连）。保存后 Codex 会重新连接一次，正在运行的回合会被中断。",
+      "AI Agent（Codex、Claude Code 等）连接模型服务时使用的代理。都留空时沿用本机服务启动时的代理环境变量（HTTP_PROXY 等，没有就直连）。保存后 Codex 会重新连接一次，正在运行的 Codex 回合会被中断；其他 Agent 下次启动时才用新设置（会话空闲一段时间后会自动重新启动）。",
     loading: "正在读取代理设置",
     loadFailed: (message: string) => `没能读取代理设置：${message}`,
     fields: {
@@ -170,13 +170,13 @@ export const settingsConnection = {
       path: "代理地址只写到端口，不带路径",
       noProxyNewline: "不能换行，多个地址用逗号分隔",
     },
-    saved: "代理已保存，Codex 已按新设置重新连接。",
+    saved: "代理已保存。Codex 已按新设置重新连接；其他 Agent 下次启动时生效。",
     saveFailedTitle: "没能保存",
     test: {
       label: "连接测试",
-      descriptionDraft: "用当前填写的内容试连模型服务一次，不会保存。",
-      descriptionEnv: "按本机服务启动时的代理环境变量（没有就直连）试连模型服务。",
-      descriptionSaved: "用已保存的代理试连模型服务。",
+      descriptionDraft: "用当前填写的内容试连 Codex 的模型服务一次，不会保存。",
+      descriptionEnv: "按本机服务启动时的代理环境变量（没有就直连）试连 Codex 的模型服务。",
+      descriptionSaved: "用已保存的代理试连 Codex 的模型服务。",
       fixFirst: "先改正上面标红的地址再测试。",
       noTarget: "还没有模型服务地址可以测：Codex 目前用的是内置的默认服务，或模型服务还没填地址。",
       noTargetSuggestion: "在「模型服务」里填好地址后再来测代理。",
@@ -192,11 +192,11 @@ export const settingsConnection = {
     /** 保存会让 Codex 重新连接：先说明会影响几个会话。 */
     interrupt: {
       titleUnknown: "保存后 Codex 会重新连接",
-      titleBusy: (count: number) => `有 ${String(count)} 个会话正在运行或等你确认`,
+      titleBusy: (count: number) => `有 ${String(count)} 个 Codex 会话正在运行或等你确认`,
       descriptionUnknown:
         "没能确认有没有会话正在运行。保存后 Codex 会重新连接，正在进行的回合会被中断、等你确认的操作会被取消。",
       descriptionBusy:
-        "保存后 Codex 会重新连接，这些会话正在进行的回合会被中断、等你确认的操作会被取消。可以先等它们结束再保存。",
+        "保存后 Codex 会重新连接，这些会话正在进行的回合会被中断、等你确认的操作会被取消。可以先等它们结束再保存。其他 Agent 的会话不受影响，下次启动时才用新设置。",
       confirm: "仍然保存",
     },
   },

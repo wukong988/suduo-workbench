@@ -86,7 +86,7 @@ export const workbench = {
     descriptions: {
       readonly: "Look, don't touch: reads files, searches, and looks things up online, but never changes files on this computer",
       ask: "You approve every file write and command (safest)",
-      auto: "Runs freely inside the project folder and asks only when going out of bounds (recommended)",
+      auto: "Mostly runs freely inside the project folder and asks when going out of bounds (recommended; varies a little by agent)",
       full: "No limits, no questions. The agent can access any file on this computer and the network",
     },
     lockedReason:

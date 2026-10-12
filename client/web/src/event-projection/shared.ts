@@ -55,6 +55,8 @@ const RUNTIME_NOTICE_TEXT: {
           : notice.unsupportedRequest,
   "room-run-events-truncated": (notice, { omitted }) =>
     typeof omitted === "number" ? notice.runEventsTruncated(omitted) : null,
+  "agent-history-missing": (notice, { agent }) =>
+    typeof agent === "string" ? notice.historyMissing(agent) : null,
 };
 
 /**
@@ -157,9 +159,12 @@ export function localizeTurnError(text: string, t: Messages = messagesFor(curren
   return text === "" ? t.timeline.error.unknown : text;
 }
 
-/** 按 HTTP 状态与错误文字（Codex 给的英文）认出失败原因；认不出返回 null。 */
+/** 按 HTTP 状态与错误文字（各家 Agent 给的英文）认出失败原因；认不出返回 null。 */
 function turnErrorKind(text: string): keyof Messages["timeline"]["error"]["turn"] | null {
   if (/429|too many requests/i.test(text)) return "rateLimited";
+  // Claude Code 等 Agent 自己的登录类报错（「Not logged in · Please run /login」、OAuth 令牌过期等），先于 401 判断。
+  // 不收「Invalid API key」：Codex 经网关报 401 时也会这么说，那时该指向模型服务。
+  if (/not logged in|please run \/login|login expired|oauth token (?:has )?(?:expired|revoked)|authentication_failed/i.test(text)) return "notLoggedIn";
   if (/401|unauthorized|authentication/i.test(text)) return "unauthorized";
   if (/403|forbidden/i.test(text)) return "forbidden";
   if (/5\d\d|internal server error|bad gateway|service unavailable/i.test(text)) return "serverError";

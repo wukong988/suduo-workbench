@@ -78,6 +78,8 @@ export const timeline = {
         one: "1 record in the middle was",
         other: `${String(omitted)} records in the middle were`,
       })} left out (the beginning and end are kept). The full details are in the room task session on the owner's computer.`,
+    historyMissing: (agent: string) =>
+      `${agent} couldn't find its earlier record of this session (it may have been cleaned up, or the project folder moved). This turn starts fresh, so the agent can't see the earlier context.`,
     skillsBudget:
       "Many skills are available, so their descriptions were shortened to fit Codex's context budget. Every skill can still be used. Turn off skills you rarely use in Settings to keep descriptions complete.",
     unknownModel:
@@ -104,8 +106,12 @@ export const timeline = {
         brief: "The model service is rate limiting requests (429)",
       },
       unauthorized: {
-        text: "Model service authentication failed (401). Check the credentials under Model service in Settings, or ask your admin to set it up again.",
-        brief: "Model service authentication failed (401)",
+        text: "Authentication failed (401). For Codex, check the credentials under Settings › Model service. For other agents, check the sign-in or key under Settings › AI agents.",
+        brief: "Authentication failed (401)",
+      },
+      notLoggedIn: {
+        text: "The agent isn't signed in, or its key or sign-in has expired. Check its status and sign in under Settings › AI agents, then send again.",
+        brief: "The agent isn't signed in, or its credentials expired",
       },
       forbidden: {
         text: "The model service refused the request (403). The current credentials may not have access to this model.",

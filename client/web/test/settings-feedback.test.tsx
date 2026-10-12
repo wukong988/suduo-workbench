@@ -376,9 +376,11 @@ describe("设置页 · 测试连接、代理、通知、搜索", () => {
   it("有会话在运行时保存代理先说明会中断，由你决定仍然保存还是取消", async () => {
     apiMocks.listAllSessions.mockResolvedValue({
       items: [
-        { id: "s1", runStatus: { running: true, pendingApprovals: 0, lastTurnOutcome: null } },
-        { id: "s2", runStatus: { running: false, pendingApprovals: 1, lastTurnOutcome: null } },
-        { id: "s3", runStatus: { running: false, pendingApprovals: 0, lastTurnOutcome: null } },
+        { id: "s1", agentId: "codex", runStatus: { running: true, pendingApprovals: 0, lastTurnOutcome: null } },
+        { id: "s2", agentId: "codex", runStatus: { running: false, pendingApprovals: 1, lastTurnOutcome: null } },
+        { id: "s3", agentId: "codex", runStatus: { running: false, pendingApprovals: 0, lastTurnOutcome: null } },
+        // 只有 Codex 会因代理改动重连：别家 Agent 的会话不算
+        { id: "s4", agentId: "claude-code", runStatus: { running: true, pendingApprovals: 0, lastTurnOutcome: null } },
       ],
       nextCursor: null,
     });
@@ -386,7 +388,7 @@ describe("设置页 · 测试连接、代理、通知、搜索", () => {
     await act(async () => setInputValue(node.querySelector<HTMLInputElement>("#settings-proxy-http"), "http://proxy.corp:8080"));
     await click(document.querySelector('[data-testid="settings-save"]'));
     const dialog = document.querySelector('[data-testid="confirm-dialog"]');
-    expect(dialog?.textContent).toContain("有 2 个会话正在运行或等你确认");
+    expect(dialog?.textContent).toContain("有 2 个 Codex 会话正在运行或等你确认");
     expect(apiMocks.updateSettings).not.toHaveBeenCalled();
     await click([...(dialog?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "仍然保存") ?? null);
     expect(apiMocks.updateSettings).toHaveBeenCalledOnce();

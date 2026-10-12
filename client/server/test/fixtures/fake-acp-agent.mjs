@@ -83,6 +83,21 @@ class FakeAgent {
       record({ method: "permission-answer", outcome: response.outcome });
       return { stopReason: response.outcome.outcome === "cancelled" ? "cancelled" : "end_turn" };
     }
+    if (text.includes("tool-permission ")) {
+      // 工具的权限请求：「tool-permission <kind>|<标题>」，kind 为 other 时即 Gemini 报 MCP 工具的写法。
+      const spec = text.slice(text.indexOf("tool-permission ") + "tool-permission ".length).trim();
+      const [kind, title] = spec.split("|");
+      const response = await this.connection.requestPermission({
+        sessionId,
+        toolCall: { toolCallId: "call-tool", title, kind, rawInput: {} },
+        options: [
+          { optionId: "allow-once", name: "Allow once", kind: "allow_once" },
+          { optionId: "reject-once", name: "Reject", kind: "reject_once" },
+        ],
+      });
+      record({ method: "permission-answer", outcome: response.outcome });
+      return { stopReason: response.outcome.outcome === "cancelled" ? "cancelled" : "end_turn" };
+    }
     if (text.includes("permission")) {
       await this.update(sessionId, { sessionUpdate: "tool_call", toolCallId: "call-rm", title: "rm -rf build", kind: "execute", status: "pending", rawInput: { command: "rm -rf build" } });
       const response = await this.connection.requestPermission({

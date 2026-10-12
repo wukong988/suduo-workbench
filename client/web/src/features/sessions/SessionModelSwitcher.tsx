@@ -76,7 +76,8 @@ export function SessionModelSwitcher({
   /** 全局默认（设置页里的 Codex 配置），用于说明「跟随默认」是什么。 */
   provider: ModelProviderSettingsDto | null;
   onChanged(next: SessionDto): void;
-  onOpenSettings(): void;
+  /** Codex 会话去「模型服务」（全局默认在那里），其他 Agent 去「AI Agent」。 */
+  onOpenSettings(section: "model" | "agents"): void;
   onError(cause: unknown): void;
 }) {
   const t = useT();
@@ -119,7 +120,8 @@ export function SessionModelSwitcher({
   const sessionModel = session.model ?? null;
   const sessionEffort = session.reasoningEffort ?? null;
   // 设置页里的全局默认只对 Codex 有意义；其他 Agent 的「默认」由它自己决定。
-  const defaultModel = (session.agentId === "codex" ? provider?.model : null) ?? items?.find((item) => item.isDefault)?.model ?? null;
+  const isCodex = session.agentId === "codex";
+  const defaultModel = (isCodex ? provider?.model : null) ?? items?.find((item) => item.isDefault)?.model ?? null;
   const effectiveModel = sessionModel ?? defaultModel;
   const selected = items?.find((item) => item.model === effectiveModel || item.id === effectiveModel);
   const efforts = offeredEfforts(
@@ -201,7 +203,8 @@ export function SessionModelSwitcher({
               <DropdownMenuRadioItem value={FOLLOW} disabled={saving}>
                 {text.followDefault}
                 <span className="ml-auto pl-4 text-caption text-muted-foreground">
-                  {provider?.reasoningEffort ? effortLabel(provider.reasoningEffort, t) : ""}
+                  {/* 设置页里的全局默认强度只对 Codex 有意义；其他 Agent 跟随它自己的默认。 */}
+                  {isCodex && provider?.reasoningEffort ? effortLabel(provider.reasoningEffort, t) : ""}
                 </span>
               </DropdownMenuRadioItem>
               {efforts.map((value) => (
@@ -213,9 +216,9 @@ export function SessionModelSwitcher({
           </DropdownMenuSubContent>
         </DropdownMenuSub>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={onOpenSettings}>
+        <DropdownMenuItem onSelect={() => onOpenSettings(isCodex ? "model" : "agents")}>
           <Settings2Icon />
-          {text.openSettings}
+          {isCodex ? text.openSettings : text.openAgentSettings}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

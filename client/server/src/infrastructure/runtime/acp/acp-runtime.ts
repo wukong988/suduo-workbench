@@ -28,7 +28,7 @@ import { withLoopbackNoProxy } from "../../mcp/loopback-no-proxy.js";
 import { AgentNotReadyError } from "../agent-not-ready.js";
 import { EventChannel } from "../event-channel.js";
 import { acpProfile, pickMode, type AcpProfile } from "./acp-profiles.js";
-import { AcpTurnTranslator, editPaths, type TranslatedEvent } from "./acp-translator.js";
+import { AcpTurnTranslator, editPaths, suDuoPermissionTool, type TranslatedEvent } from "./acp-translator.js";
 
 export const ACP_RUNTIME_KIND = "acp";
 
@@ -397,7 +397,10 @@ export class AcpRuntime implements AgentRuntime {
     const answer = (option: acp.PermissionOption | undefined) => Promise.resolve(option === undefined ? cancelled : { outcome: { outcome: "selected" as const, optionId: option.optionId } });
     switch (session.approvalMode) {
       case "readonly":
-        if (readKinds.has(kind)) return answer(allow);
+        // SuDuo 自己的工具：只读会话的令牌只授予这个会话该有的 SuDuo 工具（读工具，评审会话另有交回意见的
+        // review_submit；没有改文件、跑命令、对外写），认得出且在授予清单里就放行。Gemini 把它们报成 other，
+        // 不认的话房间任务里读不到需求（2026-10-08 实测）。
+        if (readKinds.has(kind) || grantedSuDuoTool(session, request.toolCall)) return answer(allow);
         session.translator.markDeclined(request.toolCall.toolCallId);
         return answer(reject);
       case "full":
@@ -746,4 +749,10 @@ function messageOf(error: unknown): string {
 
 function quoteWindows(value: string): string {
   return /[\s"&|<>^]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+}
+
+/** 权限请求是这个会话有权用的 SuDuo 工具（严格认标题，且在令牌授予的清单里）。 */
+function grantedSuDuoTool(session: { toolServer: RuntimeToolServer | null }, toolCall: { title?: string | null; kind?: string | null }): boolean {
+  const name = suDuoPermissionTool(toolCall);
+  return name !== null && session.toolServer?.tools?.includes(name) === true;
 }

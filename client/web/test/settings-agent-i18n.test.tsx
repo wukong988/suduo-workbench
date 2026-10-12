@@ -129,7 +129,7 @@ describe("英文界面：MCP、Skills、执行、通知、外观", () => {
     const { node } = await open("/settings/execution");
     expect(node.querySelector('[data-testid="settings-approval-ask"]')?.textContent).toContain("Ask every step");
     expect(node.querySelector('[data-testid="settings-approval-auto"]')?.textContent).toContain("Recommended");
-    const table = node.querySelector('table[aria-label="What each mode allows"]');
+    const table = node.querySelector('table[aria-label="What each mode allows in Codex"]');
     expect(table?.textContent).toContain("Full access");
     expect(node.querySelector('[data-testid="settings-full-allowed"]')?.textContent).toBe("Yes");
   });

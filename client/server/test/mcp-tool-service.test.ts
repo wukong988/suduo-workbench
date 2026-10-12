@@ -366,7 +366,8 @@ describe("监督器选择工具通道", () => {
     const tokens = new ToolTokenRegistry();
     const supervisor = new RuntimeSupervisor(registry, {}, { tokens, url: () => "http://127.0.0.1:8787/mcp" });
     const started = await supervisor.createPrimaryThread({ runtimeId: "codex-local", session, workspace, dynamicTools: tools });
-    expect(runtime.inputs[0]).toMatchObject({ toolServer: { url: "http://127.0.0.1:8787/mcp", toolTimeoutSec: 600 } });
+    // 授予的工具名（MCP 名，不带 suduo_ 前缀）随令牌一起给运行时：ACP 只读档据此认出 SuDuo 自己的工具
+    expect(runtime.inputs[0]).toMatchObject({ toolServer: { url: "http://127.0.0.1:8787/mcp", toolTimeoutSec: 600, tools: ["requirement_get"] } });
     expect(runtime.inputs[0]).not.toHaveProperty("dynamicTools");
     expect(usesToolServer(started.primaryThread.metadata)).toBe(true);
     expect(started.primaryThread.metadata).toMatchObject({ origin: "runtime", suDuoTools: ["suduo_requirement_get"] });

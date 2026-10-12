@@ -12,7 +12,7 @@ export const setup = {
   },
   crash: {
     title: "Something went wrong and this page can't be shown",
-    body: "Your sessions and Codex's work are still on this computer. Nothing is lost. Try reloading first. If this keeps happening, clear the local cache and reload. Your history will be restored automatically.",
+    body: "Your sessions and your agents' work are still on this computer. Nothing is lost. Try reloading first. If this keeps happening, clear the local cache and reload. Your history will be restored automatically.",
     reload: "Reload",
     clearCacheAndReload: "Clear local cache and reload",
   },

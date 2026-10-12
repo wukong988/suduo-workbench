@@ -14,6 +14,7 @@ import type { SessionRecord } from "../infrastructure/db/repositories/session-re
 import type { SessionThreadRecord } from "../infrastructure/db/repositories/session-thread-repository.js";
 import { ApiError, IndeterminateOperationError } from "./api-error.js";
 import { sessionRuntimeApprovalMode } from "./approval-mode-cap.js";
+import { mcpToolName } from "./session-tools/catalog.js";
 import type { WorkspaceContext } from "./workspace-context.js";
 
 export class RuntimeSupervisor {
@@ -59,6 +60,7 @@ export class RuntimeSupervisor {
       url,
       token: this.toolServer.tokens.issue(sessionId, toolNames, SUDUO_MCP_TOOL_TIMEOUT_SEC),
       toolTimeoutSec: SUDUO_MCP_TOOL_TIMEOUT_SEC,
+      tools: toolNames.map(mcpToolName),
     };
   }
 
@@ -236,6 +238,7 @@ export class RuntimeSupervisor {
         workspaceRoots: [input.workspace.executionRoot],
         approvalMode: sessionRuntimeApprovalMode(input.session, this.approvalModeEnvironment),
         ...(toolServer === null ? {} : { toolServer }),
+        hasHistory: (input.session.lastMessageSeq ?? null) !== null,
         ...(instructions === null ? {} : { developerInstructions: instructions }),
       });
       this.readyThreads.add(key);

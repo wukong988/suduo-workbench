@@ -18,7 +18,8 @@ import { useCarried, useCarrySource, useLossCheck, useT } from "../../i18n/provi
 import { configWarningOf, useCodexStatus } from "./codex-status.js";
 import { SettingsFrameContext, type SettingsFrameValue } from "./components/frame.js";
 import { useNotifyState } from "./notify-preference.js";
-import { codexModelsQuery, mcpServersQuery, modelProviderQuery, workspaceMappingsQuery } from "./queries.js";
+import { codexAccessState, modelProviderConfigured } from "./health.js";
+import { agentSettingsQuery, codexAccountQuery, codexModelsQuery, mcpServersQuery, modelProviderQuery, workspaceMappingsQuery } from "./queries.js";
 import {
   rememberSection,
   searchSettings,
@@ -219,6 +220,12 @@ function useSectionAlerts(): Partial<Record<SettingsSectionId, Alert>> {
   const mappings = useQuery(workspaceMappingsQuery);
   const provider = useQuery(modelProviderQuery);
   const models = useQuery(codexModelsQuery);
+  const agentSettings = useQuery(agentSettingsQuery);
+  // 没配服务地址时才看 Codex 自己登没登录（每读一次要起一个 Codex 进程）。
+  const account = useQuery({
+    ...codexAccountQuery,
+    enabled: provider.data !== undefined && !modelProviderConfigured(provider.data),
+  });
   const mcp = useQuery(mcpServersQuery);
   const warning = configWarningOf(useCodexStatus());
   const notify = useNotifyState();
@@ -228,13 +235,15 @@ function useSectionAlerts(): Partial<Record<SettingsSectionId, Alert>> {
   if (mappings.data?.some((item) => item.verification !== undefined && !item.verification.available) === true) {
     alerts.workspace = "danger";
   }
-  if (
-    provider.isError ||
-    (provider.data !== undefined && (provider.data.baseUrl === "" || provider.data.apiKeyMasked === null)) ||
-    models.isError
-  ) {
+  // 「模型服务」只管 Codex：与诊断、模型服务页同一判定（codexAccessState）。
+  const access = codexAccessState(
+    provider.data,
+    { data: account.data, error: account.error, pending: account.isPending },
+    (agentSettings.data?.defaultAgentId ?? "codex") === "codex",
+  );
+  if (provider.isError || access === "missing" || (access === "ready" && models.isError)) {
     alerts.model = "danger";
-  } else if (warning !== null) {
+  } else if (access === "ready" && warning !== null) {
     alerts.model = "warning";
   }
   const troubled = troubledMcpServers(mcp.data?.items ?? []);

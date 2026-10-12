@@ -1,5 +1,6 @@
 import {
   SUDUO_DOCTOR_CHECK_IDS,
+  type CodexAccountDto,
   type CodexModelsResponse,
   type McpServerDto,
   type ModelProviderSettingsDto,
@@ -115,10 +116,46 @@ export function agentHealthItems(probe: Probe<{ checks: DoctorCheck[] }>, t: Mes
     }));
 }
 
+/** 「模型服务」只管 Codex：Codex 自己的登录状态与它是不是默认 Agent，决定没配服务地址时算不算问题。 */
+export interface CodexAccessContext {
+  account: Probe<CodexAccountDto>;
+  /** 默认 Agent 是 Codex；不是时没配好只是提示（用到 Codex 时再配）。 */
+  isDefault: boolean;
+}
+
+/** 配了服务地址与 API Key，就不用再看 Codex 的登录。 */
+export function modelProviderConfigured(provider: ModelProviderSettingsDto): boolean {
+  return provider.baseUrl !== "" && provider.apiKeyMasked !== null;
+}
+
+/** Codex 自己已登录（ChatGPT、API Key 或其他方式）。读不到时按没登录算。 */
+export function codexSignedIn(account: CodexAccountDto | undefined): boolean {
+  return account !== undefined && account.mode !== "none";
+}
+
+/**
+ * 「模型服务」的判定，分组红点、诊断、模型服务页三处共用：ready = 配了服务地址或 Codex 已登录（接着看模型清单）；
+ * checking = 没配地址、正在读 Codex 的登录；missing = 都没有且默认 Agent 是 Codex（要提醒）；
+ * notNeeded = 都没有但默认 Agent 不是 Codex（只说明，不标红）。
+ */
+export type CodexAccessState = "ready" | "checking" | "missing" | "notNeeded";
+
+export function codexAccessState(
+  provider: ModelProviderSettingsDto | undefined,
+  account: Probe<CodexAccountDto>,
+  isDefault: boolean,
+): CodexAccessState {
+  if (provider !== undefined && modelProviderConfigured(provider)) return "ready";
+  if (account.pending) return "checking";
+  if (codexSignedIn(account.data)) return "ready";
+  return isDefault ? "missing" : "notNeeded";
+}
+
 export function modelHealth(
   provider: Probe<ModelProviderSettingsDto>,
   models: Probe<CodexModelsResponse>,
   warning: { summary: string | null } | null,
+  codex: CodexAccessContext = { account: { pending: false }, isDefault: true },
   t: Messages = messagesFor(currentLocale()),
 ): HealthItem {
   const text = t.settings.health;
@@ -127,9 +164,13 @@ export function modelHealth(
   if (provider.data === undefined) {
     return { key: "model", title, status: "fail", detail: text.model.unreadable(classifyFailure(provider.error).message), fix: { label: text.fix.view, section: "model" } };
   }
-  if (provider.data.baseUrl === "" || provider.data.apiKeyMasked === null) {
+  // 没配服务地址时：用 ChatGPT 等方式登录了 Codex 也能用，接着看模型清单。
+  const access = codexAccessState(provider.data, codex.account, codex.isDefault);
+  if (access === "checking") return { key: "model", title, status: "checking", detail: text.checking };
+  if (access === "missing") {
     return { key: "model", title, status: "warn", detail: text.model.notConfigured, fix: { label: text.fix.configure, section: "model" } };
   }
+  if (access === "notNeeded") return { key: "model", title, status: "ok", detail: text.model.notNeeded };
   if (models.pending) return { key: "model", title, status: "checking", detail: text.model.verifying };
   if (models.data === undefined) {
     return {

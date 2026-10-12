@@ -96,9 +96,9 @@ describe("时间线投影 · 英文", () => {
       ev("turn.started", { turn: { id: "turn-1" } }),
       ev("turn.completed", { turn: { id: "turn-1", status: "failed", error: { message: "401 Unauthorized" } } }),
     ]);
-    expect(onlyTurn(failed.timeline).error?.message).toMatch(/^Model service authentication failed \(401\)\./);
+    expect(onlyTurn(failed.timeline).error?.message).toMatch(/^Authentication failed \(401\)\./);
     expect(describeCodexError({ message: "Reconnecting... 2/5", codexErrorInfo: { other: { httpStatusCode: 401 } } })).toBe(
-      "Model service authentication failed (401). Reconnecting (2/5)…",
+      "Authentication failed (401). Reconnecting (2/5)…",
     );
   });
 

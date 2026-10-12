@@ -60,6 +60,8 @@ export interface SessionRecord {
   workspacePath?: string | null;
   /** 开场说明里注入的项目 AI 规范版本（多 Agent 协作 S11）；没注入为 null。 */
   rulesVersion?: number | null;
+  /** 最后一句话的事件序号；会话里还没有过消息为 null（续接时据此判断 Agent 的会话记录应不应该还在）。 */
+  lastMessageSeq?: number | null;
 }
 
 /** 与父会话的关系：委派、接着做、评审、试做（迁移 019 的 CHECK）。 */
@@ -114,6 +116,7 @@ export interface SessionRow {
   /** 迁移 019 之前的库没有这一列。 */
   workspace_path?: string | null;
   rules_version?: number | null;
+  last_message_seq?: number | null;
   model: string | null;
   reasoning_effort: string | null;
   created_at: number;
@@ -468,6 +471,7 @@ export function mapSession(row: SessionRow): SessionRecord {
     relation: isRelation(row.relation) ? row.relation : null,
     workspacePath: row.workspace_path ?? null,
     rulesVersion: row.rules_version ?? null,
+    lastMessageSeq: row.last_message_seq ?? null,
   };
 }
 

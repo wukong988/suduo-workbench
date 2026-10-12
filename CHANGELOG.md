@@ -2,6 +2,25 @@
 
 [中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+
+### Fixed
+
+- Read-only Claude Code sessions (reviews, room discussions) now use the API key or LLM gateway you set in `~/.claude/settings.json`. Before, read-only sessions didn't read that file and failed with "Not logged in". Read-only sessions still get only the built-in tools for reading files, searching, and looking things up online, so allow rules in your settings can't make them write files or run commands. They don't run hooks from your settings or load connectors from your claude.ai account.
+- Gemini CLI shared into a room can read requirements now. It reports SuDuo's read tools as "other", which read-only sessions used to refuse. Only the SuDuo tools that session is allowed to use are let through; other tools are still refused.
+- Settings → Model service no longer stays red just because no service URL is set: Codex signed in with ChatGPT counts as set up, and if Codex isn't your default agent, it only notes that you can set it up when you use it. Diagnostics and the section badges follow the same rule.
+- When Claude Code can't find its own earlier record of a session it resumes (cleaned up, or the project folder moved), the timeline says this turn starts fresh instead of silently losing the context.
+- When Claude Code isn't signed in, the timeline says so and points to Settings → AI agents instead of showing the raw error. The text for authentication failures (401) now says where to check for Codex and for other agents.
+- The model menu in Claude Code and other non-Codex sessions no longer shows Codex's default reasoning effort, and its settings link goes to AI agents.
+- When you change the network proxy, the "will interrupt" warning counts only Codex sessions (other agents use the new settings the next time they start).
+- Kimi Code waits up to 10 minutes (was 60 seconds) for SuDuo tool calls, so write actions waiting for your approval no longer time out.
+
+### Changed
+
+- Execution and safety, network proxy, About, and other text no longer talk only about Codex: the permission table says it shows Codex and explains how other agents differ; the MCP and Skills pages note that they apply only to Codex for now.
+- Settings search finds AI agents and the desktop app.
+- SuDuo identifies itself as SuDuo when it runs Claude Code (the Claude Agent SDK client identifier).
+
 ## 0.11.0 — 2026-10-09
 
 Works with more AI coding agents than Codex and lets them work together on a requirement. The desktop app learns to tell you about updates (and install them on Windows), sign in to ChatGPT, and open at login.
