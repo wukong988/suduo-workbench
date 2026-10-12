@@ -119,8 +119,8 @@ export function AgentDetail({ agentId }: { agentId: string }) {
           <AccessBlock agentId={agentId} agent={agent} name={name} rechecking={rechecking.has(agentId)} onRecheck={() => void recheck([agentId])} />
         )}
 
-        {/* 「模型」块（A4）：Codex 的默认模型与推理强度仍在它的「接入」里。 */}
-        {isCodex ? null : <AgentModelBlock agentId={agentId} name={name} />}
+        {/* 「模型」块（A4，需求 4.3）：各家的默认模型与推理强度，Codex 也在这里（A2 起不再写 ~/.codex）。 */}
+        <AgentModelBlock agentId={agentId} name={name} />
 
         <SettingsBlock
           id="agent-permissions"

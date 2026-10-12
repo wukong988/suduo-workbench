@@ -550,18 +550,22 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 - ACP（D-T6）：`acp-runtime.ts` 解析 `session/new`、`session/load`、`set_config_option` 回包与 `config_option_update` 通知里 category 为 `model`、`thought_level` 的下拉（展开分组）；新建会话时经 `onModelConfig` 记进缓存（`thought_level` 的取值当作每个模型都支持的推理强度，建会话时的当前值即默认）。回合开始前、切模式之后按会话选的值 `session/set_config_option`（先模型后档位）；跟随默认（null）不切（ACP 没有「恢复默认」）；值不在 Agent 列出的里、或切换失败：照常开跑，只记日志（ADR-0004）。没有这类配置项的 Agent 维持现状。
 - 实际模型：Claude 翻译器记 init 的模型，之后以非子 Agent 回复里的 `message.model` 为准（`<synthetic>` 与报错消息不算），变了发 `thread.settings-updated`（`{ threadId, threadSettings: { model } }`，与 Codex 同形）；ACP 配置项当前值变了发同一事件（带 `effort`）。前端 `projectEvents` 取最新一条为 `threadSettings`。
 - 每家默认（需求 4.3）：`agent-settings.json` 各家加 `defaults: { model?, effort? }`（只存设了的，null 清掉），经 `PUT /api/v1/settings/agents` 的 `agents[].defaults` 读写（`AgentSettingDto.defaults`）；格式不合规 400（与会话级同一规则）。会话级模型名规则抽成 `isModelName`，加收 `[ ] @`（Claude 的 `sonnet[1m]`、云厂商的 `@版本`），中英报错文案同步。
-- 前端：开工对话框（`StartOptions.tsx`）Codex 以外按这家的默认预选（没动过才用；默认模型不在这次列表里照样列出并带上），兜底列表在「模型」旁标「兜底」，ACP 还不知道时写「模型：开工后可选」；推理强度只列所选模型支持的，跟随默认时用它报的默认模型的，对不上时列它报过的全部（与详情页同一函数 `menuEfforts`）。详情页新增「模型」块（`sections/agents/AgentModelBlock.tsx`，Codex 不显示，Codex 的默认仍在「接入」）：默认模型、默认推理强度，选了就存；块标题旁标「兜底」或「开工后可选」，行下写列表来源；新模型不支持已设的推理强度时一起清掉。会话模型芯片（`SessionModelSwitcher.tsx`）非 Codex 跟随默认时显示 Agent 报的实际模型（`claude-opus-4-5-20251101` → Opus 4.5，提示里带全名），推理强度只列该模型支持的（可以没有，菜单里说明）；ACP 会话报了模型配置项才出现芯片。Codex 的芯片与菜单不变。
+- 前端：开工对话框（`StartOptions.tsx`）Codex 以外按这家的默认预选（没动过才用；默认模型不在这次列表里照样列出并带上），兜底列表在「模型」旁标「兜底」，ACP 还不知道时写「模型：开工后可选」；推理强度只列所选模型支持的，跟随默认时用它报的默认模型的，对不上时列它报过的全部（与详情页同一函数 `menuEfforts`）。详情页新增「模型」块（`sections/agents/AgentModelBlock.tsx`，各家含 Codex，见下方「变基到 A2 后的调整」）：默认模型、默认推理强度，选了就存；块标题旁标「兜底」或「开工后可选」，行下写列表来源；新模型不支持已设的推理强度时一起清掉。会话模型芯片（`SessionModelSwitcher.tsx`）非 Codex 跟随默认时显示 Agent 报的实际模型（`claude-opus-4-5-20251101` → Opus 4.5，提示里带全名），推理强度只列该模型支持的（可以没有，菜单里说明）；ACP 会话报了模型配置项才出现芯片。Codex 的芯片与菜单不变。
 - 「换一个模型」：Claude 翻译器原本就把 `model_not_found` 作为 `runtime.error` 的 `code` 带出；时间线认它，错误说成「所选模型不可用…」并在收口时保留，错误卡给「换一个模型」（打开输入框底栏的模型菜单，`SessionModelSwitcher` 支持外部打开）。Codex 与 ACP 没有可靠的错误码，不认（不按文字猜）。
 - testid 基线重生成（静态 488 对，动态仍 15 处）。
 
 **偏差与决定**
-- 【已定（2026-10-12，用户拍板）】「跟随默认」= SuDuo 里给这家设的默认：会话模型为跟随默认（`session.model` 为 null）时，Claude Code 与 ACP 各家在回合开始时先用 Agent 设置里的 `defaults`，没设才交给 Agent 自己的默认；推理强度同理；会话里显式选了的照旧；Codex 不变（跟随默认 = Codex 配置里的默认）。只在一处解析：`MessageService.send` 开回合时经 `turnModelResolver`（`agent-models.ts` 的 `resolveTurnModel`）——开工、委派、评审、房间任务、试做都从这里开回合，不在各条开会话的路径上分别处理。默认推理强度是配着默认模型设的：会话显式换了别的模型时，只在选的就是默认模型、或这家报过该模型支持这一档时才套用。改了默认，跟随默认的会话下一个回合就用新的。前端模型菜单里「跟随默认」旁写实际会用的值：设了 SuDuo 默认写它，没设写「跟随 <Agent> 自己的默认」（推理强度同理）；芯片在 Agent 报实际模型前也按它显示。开工对话框仍按默认预选（显式写进会话）。
+- 【已定（2026-10-12，主线程在用户全权授权下决定）】「跟随默认」= SuDuo 里给这家设的默认：会话模型为跟随默认（`session.model` 为 null）时，Claude Code 与 ACP 各家在回合开始时先用 Agent 设置里的 `defaults`，没设才交给 Agent 自己的默认；推理强度同理；会话里显式选了的照旧；Codex 不变（跟随默认 = Codex 配置里的默认）。只在一处解析：`MessageService.send` 开回合时经 `turnModelResolver`（`agent-models.ts` 的 `resolveTurnModel`）——开工、委派、评审、房间任务、试做都从这里开回合，不在各条开会话的路径上分别处理。默认推理强度是配着默认模型设的：会话显式换了别的模型时，只在选的就是默认模型、或这家报过该模型支持这一档时才套用。改了默认，跟随默认的会话下一个回合就用新的。前端模型菜单里「跟随默认」旁写实际会用的值：设了 SuDuo 默认写它，没设写「跟随 <Agent> 自己的默认」（推理强度同理）；芯片在 Agent 报实际模型前也按它显示。开工对话框仍按默认预选（显式写进会话）。
 - ACP 切回「跟随默认」：设了 SuDuo 默认时经 `session/set_config_option` 切到它；没设则不会恢复建会话时的值（协议没有「恢复默认」），保持上次切到的，芯片如实显示。
 - 「换一个模型」只覆盖 Claude（`model_not_found`）。
 - 设置搜索没有收录「默认模型」行（八家共用同名行，搜到也不知道去哪家）。
 
 **实测与复核**：待主线程补（Claude 订阅下 `supportedModels()` 的真实返回与 `resolvedModel`、init / 回复里的模型名；OpenCode 等 ACP Agent 的 `configOptions` 与切换；分支栈界面走查；独立复核）。
 - 质量门（worktree `client/`）：typecheck、lint 通过；test 通过（contracts 12、desktop 47、server 906、web 1003）。
+
+**变基到 A2 后的调整**（2026-10-12，主线程）
+- A4 原本基于 A1，那时 Codex 的默认模型 / 推理强度在「模型服务」表单里（写 `~/.codex`）；A2 删掉了这张表单（SuDuo 不再写 `~/.codex`），并约定每家默认由 A4 补。变基后 Codex 也纳入：详情页显示「模型」块；`resolveTurnModel` 去掉 Codex 例外——跟随默认先用 SuDuo 里给 Codex 设的默认，没设交给 Codex 自己（它配置里的默认，或「接入」里给 SuDuo 保管的 Key 设的模型名）；会话模型菜单「跟随默认」旁的说明同样先认 SuDuo 默认。依据需求 4.3（每家详情页都有「模型」块）。
+- 冲突合并：契约 `AgentSettingDto` 同时有接入字段（A2）与 `defaults`（A4）；`agents-routes` 同时注册检测与模型来源；`SessionModelSwitcher` 的 `provider` 用 A2 的 `CodexDefaults`。
 - 「跟随默认」解析追加提交后：typecheck、lint、test 通过（contracts 12、desktop 47、server 913、web 1006；testid 基线静态 490 对、动态 15 处）；新增 `server/test/turn-model-defaults.test.ts`（规则单测 + 真的消息服务接真的委派、评审服务，证明走同一处解析）与前端「跟随默认」说明的用例。
 
 ---

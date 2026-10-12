@@ -192,7 +192,7 @@ export interface AgentAccessCheckDto {
 
 /**
  * 每家 Agent 的默认模型与推理强度（Agent 接入整合 A4，需求 D5、4.3「模型」块）：开工对话框按它预选，
- * null = 跟随这家 Agent 自己的默认。Codex 的默认仍在 Codex 详情页的「接入」里（不用这里）。
+ * null = 跟随这家 Agent 自己的默认（Codex：它自己配置里的默认，或「接入」里给 SuDuo 保管的 Key 设的模型名）。
  */
 export interface AgentModelDefaultsDto {
   model: string | null;

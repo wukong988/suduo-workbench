@@ -556,7 +556,7 @@ export function createSuDuoApplication(
     limits: () => ({ global: agentCatalog.globalConcurrency(), perAgent: (agentId) => agentCatalog.concurrency(agentId) }),
   });
   messageService.setScheduler(turnScheduler);
-  // 「跟随默认」的回合用 SuDuo 里给这家 Agent 设的默认模型 / 推理强度（A4；Codex 不变）。
+  // 「跟随默认」的回合用 SuDuo 里给这家 Agent 设的默认模型 / 推理强度（A4，各家含 Codex）。
   messageService.setTurnModelResolver(turnModelResolver({ defaults: (agentId) => agentCatalog.modelDefaults(agentId), cache: agentModels }));
   cancelQueuedTurns = (sessionId, reason) => turnScheduler.cancelSession(sessionId, reason);
   agentCatalog.onSettingsChanged(() => turnScheduler.refresh());

@@ -33,8 +33,9 @@ afterEach(() => {
 describe("resolveTurnModel", () => {
   const none = { model: null, effort: null };
 
-  it("Codex 原样下发（跟随默认 = Codex 配置里的默认）", () => {
-    expect(resolveTurnModel("codex", none, { model: "gpt-x", effort: "high" })).toEqual(none);
+  it("Codex 同样：跟随默认用 SuDuo 的默认，没设交给 Codex 自己（配置里的默认或接入里的模型名）；显式选的照旧", () => {
+    expect(resolveTurnModel("codex", none, { model: "gpt-x", effort: "high" })).toEqual({ model: "gpt-x", effort: "high" });
+    expect(resolveTurnModel("codex", none, none)).toEqual(none);
     expect(resolveTurnModel("codex", { model: "gpt-y", effort: null }, { model: "gpt-x", effort: "high" })).toEqual({ model: "gpt-y", effort: null });
   });
 
@@ -105,7 +106,7 @@ function setup() {
     agents: [
       { id: "claude-code", defaults: { model: "sonnet", effort: "high" } },
       { id: "opencode", defaults: { model: "anthropic/claude-sonnet" } },
-      { id: "codex", defaults: { model: "gpt-should-not-apply", effort: "low" } },
+      { id: "codex", defaults: { model: "gpt-x", effort: "low" } },
     ],
   });
   messages.setTurnModelResolver(turnModelResolver({ defaults: (agentId) => store.defaults(agentId) }));
@@ -151,7 +152,7 @@ function setup() {
 }
 
 describe("发消息开回合时解析（所有路径同一处）", () => {
-  it("开工的会话：跟随默认用 SuDuo 的默认，显式选的照旧；Codex 不套用", async () => {
+  it("开工的会话：跟随默认用 SuDuo 的默认，显式选的照旧；Codex 也套用", async () => {
     const context = setup();
     const follow = context.newSession("claude-code");
     const pinned = context.newSession("claude-code", "opus");
@@ -162,7 +163,7 @@ describe("发消息开回合时解析（所有路径同一处）", () => {
     expect(context.turns).toEqual([
       { sessionId: follow.id, model: "sonnet", reasoningEffort: "high" },
       { sessionId: pinned.id, model: "opus", reasoningEffort: null },
-      { sessionId: codex.id, model: null, reasoningEffort: null },
+      { sessionId: codex.id, model: "gpt-x", reasoningEffort: "low" },
     ]);
   });
 

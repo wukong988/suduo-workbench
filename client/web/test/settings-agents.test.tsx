@@ -463,7 +463,7 @@ describe("Agent 详情页", () => {
     await vi.waitFor(() => expect(q(again.node, "agent-default-effort-none")).not.toBeNull());
   });
 
-  it("模型块：ACP 还不知道时写「开工后可选」；报过「没有模型可选」时说明用它自己的设置；Codex 没有这一块", async () => {
+  it("模型块：ACP 还不知道时写「开工后可选」；报过「没有模型可选」时说明用它自己的设置；Codex 也有这一块（需求 4.3）", async () => {
     const later = await open("/settings/agents/gemini");
     await vi.waitFor(() => expect(q(later.node, "agent-model-empty")).not.toBeNull());
     expect(q(later.node, "agent-model-block")?.dataset["source"]).toBe("none");
@@ -476,9 +476,9 @@ describe("Agent 详情页", () => {
     expect(q(empty.node, "agent-model-empty")?.textContent).toBe("Gemini CLI 没有提供模型选择，用它自己的设置。");
     await harness?.unmount();
 
+    apiMocks.agentModels.mockResolvedValue({ models: ["gpt-5"], items: [], source: "agent", updatedAt: null });
     const codex = await open("/settings/agents/codex");
-    await settle();
-    expect(q(codex.node, "agent-model-block")).toBeNull();
+    await vi.waitFor(() => expect(q(codex.node, "agent-model-block")).not.toBeNull());
   });
 
   it("可执行文件路径：填了走保存条保存到 binOverride，可恢复自动查找；填的路径找不到时说清楚", async () => {

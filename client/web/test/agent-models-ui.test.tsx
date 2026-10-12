@@ -214,10 +214,14 @@ describe("「跟随默认」显示实际会用的值（A4：跟随默认 = SuDuo
     expect(await followNote("推理强度", "effort-follow-note")).toBe("跟随 Claude Code 自己的默认");
   });
 
-  it("Codex 照旧：不取 Agent 设置，说明来自设置页的全局默认", async () => {
+  it("Codex：没设 SuDuo 默认时说明来自 Codex 自己的默认；设了就用它", async () => {
     apiMocks.codexModels.mockResolvedValue({ models: ["gpt-x"], items: [option("gpt-x", "GPT X", ["low"], true)] });
+    apiMocks.agentSettings.mockResolvedValue(settingsWith({}));
     await render(<SessionModelSwitcher session={session({ agentId: "codex" })} provider={{ model: "gpt-5.6-sol", reasoningEffort: "low" } as never} open onChanged={vi.fn()} onOpenSettings={vi.fn()} onError={vi.fn()} />);
-    expect(apiMocks.agentSettings).not.toHaveBeenCalled();
     expect(await followNote("模型", "model-follow-note")).toBe("5.6 Sol");
+    document.body.innerHTML = "";
+    apiMocks.agentSettings.mockResolvedValue(settingsWith({ codex: { model: "gpt-x", effort: "low" } }));
+    await render(<SessionModelSwitcher session={session({ agentId: "codex" })} provider={{ model: "gpt-5.6-sol", reasoningEffort: "high" } as never} open onChanged={vi.fn()} onOpenSettings={vi.fn()} onError={vi.fn()} />);
+    expect(await followNote("模型", "model-follow-note")).toBe("X");
   });
 });

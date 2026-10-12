@@ -167,13 +167,11 @@ export function SessionModelSwitcher({
         ),
       )
       .catch(() => setItems([]));
-    if (session.agentId !== "codex") {
-      // 「跟随默认」实际会用 SuDuo 里给这家设的默认（服务端开回合时解析）：取来说明给人看；取不到就当没设。
-      void Promise.resolve()
-        .then(() => api.agentSettings())
-        .then((settings) => setAgentDefaults(settings.agents.find((agent) => agent.id === session.agentId)?.defaults ?? NO_DEFAULTS))
-        .catch(() => setAgentDefaults(NO_DEFAULTS));
-    }
+    // 「跟随默认」实际会用 SuDuo 里给这家设的默认（服务端开回合时解析，各家含 Codex）：取来说明给人看；取不到就当没设。
+    void Promise.resolve()
+      .then(() => api.agentSettings())
+      .then((settings) => setAgentDefaults(settings.agents.find((agent) => agent.id === session.agentId)?.defaults ?? NO_DEFAULTS))
+      .catch(() => setAgentDefaults(NO_DEFAULTS));
   };
 
   // 由外面打开时同样去取列表（load 自己只取一次）。
@@ -195,12 +193,12 @@ export function SessionModelSwitcher({
   // 旧服务端的会话没有这两个字段：按「跟随默认」处理。
   const sessionModel = session.model ?? null;
   const sessionEffort = session.reasoningEffort ?? null;
-  // 「跟随默认」实际会用的模型：Codex = 设置页的全局默认（config.toml），没配用 model/list 的默认；
-  // 其他家 = SuDuo 里给这家设的默认（服务端开回合时同样解析，A4），没设为它报的默认模型。
+  // 「跟随默认」实际会用的模型：SuDuo 里给这家设的默认（服务端开回合时同样解析，A4，各家含 Codex）；
+  // 没设时 Codex = 它自己配置里的默认或「接入」里的模型名（codexDefaults），没配用 model/list 的默认；其他家 = 它报的默认模型。
   const isCodex = session.agentId === "codex";
   const ownDefault = items?.find((item) => item.isDefault)?.model ?? null;
-  const suDuoDefault = isCodex ? null : (agentDefaults?.model ?? null);
-  const defaultModel = isCodex ? (provider?.model ?? ownDefault) : (suDuoDefault ?? ownDefault);
+  const suDuoDefault = agentDefaults?.model ?? null;
+  const defaultModel = suDuoDefault ?? (isCodex ? (provider?.model ?? ownDefault) : ownDefault);
   const effectiveModel = sessionModel ?? defaultModel;
   const find = (model: string | null | undefined) => (model === null || model === undefined ? undefined : items?.find((item) => item.model === model || item.id === model));
   // 非 Codex 跟随默认时：先认 Agent 报的当前值（ACP 配置项），认不出（Claude 报的是完整模型名）再用它报的默认模型。
@@ -226,7 +224,7 @@ export function SessionModelSwitcher({
     ? defaultModel === null ? "" : prettifyModel(defaultModel, t)
     : agentDefaults === null ? "" : suDuoDefault !== null ? labelOf(suDuoDefault) : text.followAgentDefault(agentName);
   const followEffortNote = isCodex
-    ? provider?.reasoningEffort ? effortLabel(provider.reasoningEffort, t) : ""
+    ? defaultEffort !== null ? effortLabel(defaultEffort, t) : provider?.reasoningEffort ? effortLabel(provider.reasoningEffort, t) : ""
     : agentDefaults === null ? "" : defaultEffort !== null ? effortLabel(defaultEffort, t) : text.followAgentDefault(agentName);
 
   return (

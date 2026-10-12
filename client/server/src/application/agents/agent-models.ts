@@ -124,8 +124,8 @@ export interface TurnModelChoice {
 export type TurnModelResolver = (agentId: string, session: TurnModelChoice) => TurnModelChoice;
 
 /**
- * 「跟随默认」的解析（A4，用户 2026-10-12 拍板）：Codex 不变（跟随默认 = Codex 配置里的默认，由 Codex 自己解析）；
- * 其他家会话里显式选了的照旧，跟随默认（null）先用 SuDuo 里给这家设的默认，没设才交给 Agent 自己的默认。
+ * 「跟随默认」的解析（A4）：会话里显式选了的照旧；跟随默认（null）先用 SuDuo 里给这家设的默认，没设才交给 Agent 自己的默认
+ * （Codex 也一样：A2 起 SuDuo 不再写 ~/.codex，没设时由 Codex 按自己的配置或「接入」里的模型名解析，需求 4.3）。
  * 推理强度同理；SuDuo 的默认推理强度是配着默认模型选的，会话显式换了别的模型时只在确知它支持这一档时才套用
  * （选的就是默认模型，或这家报过这个模型支持它），免得带着不支持的档位让回合失败。
  */
@@ -135,7 +135,6 @@ export function resolveTurnModel(
   defaults: TurnModelChoice,
   supportedEfforts: (model: string) => readonly string[] | null = () => null,
 ): TurnModelChoice {
-  if (agentId === "codex") return session;
   const model = session.model ?? defaults.model;
   if (session.effort !== null || defaults.effort === null) return { model, effort: session.effort };
   const fits = session.model === null || session.model === defaults.model || (supportedEfforts(session.model)?.includes(defaults.effort) ?? false);
