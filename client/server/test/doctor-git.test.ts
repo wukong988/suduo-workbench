@@ -8,7 +8,7 @@ function host(platform: NodeJS.Platform, results: Record<string, { status: numbe
   return {
     platform,
     calls,
-    run: (command, args) => {
+    run: async (command, args) => {
       calls.push([command, ...args].join(" "));
       return results[command] ?? { status: null, stdout: "" };
     },
@@ -16,23 +16,23 @@ function host(platform: NodeJS.Platform, results: Record<string, { status: numbe
 }
 
 describe("Git 检查", () => {
-  it("装了：通过，带版本", () => {
+  it("装了：通过，带版本", async () => {
     const checks: DoctorCheck[] = [];
-    checkGit(checks, messagesFor("zh-CN"), host("linux", { git: { status: 0, stdout: "git version 2.43.0\n" } }));
+    await checkGit(checks, messagesFor("zh-CN"), host("linux", { git: { status: 0, stdout: "git version 2.43.0\n" } }));
     expect(checks).toEqual([expect.objectContaining({ id: "suduo.git", status: "pass", version: "2.43.0", message: "版本 2.43.0" })]);
   });
 
-  it("Mac 没装命令行工具：提醒并给 xcode-select --install，不去跑 git", () => {
+  it("Mac 没装命令行工具：提醒并给 xcode-select --install，不去跑 git", async () => {
     const checks: DoctorCheck[] = [];
     const mac = host("darwin", { "xcode-select": { status: 2, stdout: "" } });
-    checkGit(checks, messagesFor("zh-CN"), mac);
+    await checkGit(checks, messagesFor("zh-CN"), mac);
     expect(checks[0]).toMatchObject({ status: "warn", remediation: expect.stringContaining("xcode-select --install") });
     expect(mac.calls).toEqual(["xcode-select -p"]);
   });
 
-  it("Windows 没装：提醒并给 Git for Windows", () => {
+  it("Windows 没装：提醒并给 Git for Windows", async () => {
     const checks: DoctorCheck[] = [];
-    checkGit(checks, messagesFor("en"), host("win32", {}));
+    await checkGit(checks, messagesFor("en"), host("win32", {}));
     expect(checks[0]).toMatchObject({ status: "warn", remediation: expect.stringContaining("Git for Windows") });
   });
 });

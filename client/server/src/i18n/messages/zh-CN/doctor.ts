@@ -25,6 +25,7 @@ export const doctor = {
   codex: {
     invalidJson: (detail: string) => `codex doctor --json 返回无效 JSON：${detail}`,
     runFailed: (status: string, stderr: string) => `codex doctor --json 执行失败 status=${status}；stderr：${stderr}`,
+    timedOut: (seconds: number) => `codex doctor --json ${String(seconds)} 秒内没有结束，已停止`,
     /** 解析官方 JSON 时的问题（拼在 invalidJson 里）；label、field 是协议里的名字。 */
     mustBeObject: (label: string) => `${label} 必须是 object`,
     missingField: (field: string) => `codex doctor --json 缺少 ${field}`,
@@ -99,6 +100,10 @@ export const doctor = {
     error: (detail: string) => `检测出错：${detail}`,
     unverified: (version: string, verified: string) => `版本 ${version} 不在 SuDuo 验证过的范围（${verified}）里，一般也能用；遇到问题先换到验证过的版本`,
     path: (path: string) => `位置 ${path}`,
+    /** 生效的接入来源（A5）。 */
+    source: (label: string) => `生效接入：${label}`,
+    sources: { subscription: "订阅登录", agent_key: "它自己的 Key 或网关", suduo_key: "SuDuo 保管的 Key" },
+    access: (name: string) => `${name} 接入`,
     loginRemediation: (command: string) => `在终端里执行 ${command} 登录（SuDuo 不读、不存你的凭据）`,
     installRemediation: (url: string) => `按官方说明安装：${url}；或在设置「AI Agent」里换一个默认 Agent`,
   },

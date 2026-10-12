@@ -628,6 +628,21 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 **实测与复核**：待主线程补（分支栈：Codex 没登录 / ChatGPT / 自定义服务商 / SuDuo 保管 Key 四种状态；Claude 未登录时提示卡登录与自动检测；首启三种路径——Codex ChatGPT 登录、Claude 用 SuDuo 保管的 Key、只装 OpenCode；Gemini 未信任目录的提示；独立复核；gate-c）。
 - 质量门（worktree `client/`）：typecheck、lint 通过；test 通过（contracts 12、desktop 47、server 922、web 1011）。
 
+
+### A5 收尾——2026-10-12，分支 `feat/a5-doctor-async`（基于 main，含 A2–A4）
+
+**诊断不再卡住本机服务**（A4 走查发现，早已存在）：服务进程里用 `spawnSync` 同步跑 `codex doctor`、Git 与命令版本检查，`GET /api/v1/doctor` 期间整个事件循环卡住 13–18 秒，同时的所有请求（设置页、首启向导、会话事件流）挂起。改为异步子进程（`execFile` + 超时、`windowsHide`、`maxBuffer`），`codex doctor` 加 60 秒超时（超时记失败并说明）；pnpm、Codex 诊断、Linux 沙箱、Git、端口、SQLite 并行跑、结果按原顺序拼。实测（全新数据目录、空 CODEX_HOME）：诊断进行中调度接口约 300 毫秒返回，诊断本身约 9 秒（原 13–18 秒）。
+
+**诊断带生效来源**（D-T7、需求 4.3「诊断」）：各家 Agent 的诊断项加一句「生效接入：订阅登录 / 它自己的 Key 或网关 / SuDuo 保管的 Key」（看不出来时不写）；Codex 的检查项来自 codex doctor，另补一项「Codex 接入」。只说来源，不含任何凭据（Key、地址里的账号密码都不进诊断信息）。
+
+**gate-c**：`settings-codex` 的「处理建议条数」断言改为对照界面这次加载诊断页时拿到的那份自检结果（原来另发一次自检，虚拟机连中转站时通时不通，两次结果不同，2026-10-12 误报一次）。
+
+**桌面版 Key 改存系统钥匙串的评估（D-T7，A5）——结论：0.12.0 不改，仍存数据目录（600）**
+- 结构：桌面版的本机服务是 Electron 主进程拉起的独立 Node 子进程（`desktop/src/main/server-process.ts`），读写 Key 的是这个子进程；Electron `safeStorage` 只在主进程可用。改用它要么让服务进程每次存取都经主进程中转（新增一条进程间通道，Key 在两个进程间传递），要么在服务进程里接各平台的钥匙串（macOS `security`、Windows 凭据管理器、Linux libsecret，后者在无桌面会话的机器上常不可用）。浏览器形态（不装桌面应用、直接跑本机服务）仍只能落文件，两套存法并存。
+- 收益有限：Claude Code 只能从 flag 层设置文件（`--settings <路径>`）或环境变量拿到 Key，启动时 Key 必须以明文落在 `secrets/claude-launch-*.json`（600）里；Codex 的令牌经 stdio 走线程配置、只在内存里。即使 `access.json` 改进钥匙串，同一台机器上仍有一份明文（Claude 的启动设置文件）。威胁面与各家 CLI 自己在 Linux 上存凭据（`~/.codex/auth.json`、`~/.claude/.credentials.json`，均 600）同级。
+- 何时再议：Claude 提供不落盘的注入方式（如从标准输入或钥匙串读设置）；或出现多人共用一台电脑、需要按操作系统账户隔离 Key 的场景；或安全审计要求。届时优先「主进程 safeStorage 加密、服务进程只拿密文 + 启动时由主进程解密注入内存」的方案。
+
+
 ---
 
 ## 变更记录
@@ -647,3 +662,4 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 | 2026-10-12 | v1.10 | A2 第四轮复核与修正（第十三节） |
 | 2026-10-12 | v2.0 | A4 实施记录、变基到 A2 后的调整、实测与独立复核修正（第十三节） |
 | 2026-10-12 | v2.1 | A3 实施记录、主线程实测、独立复核与修正（第十三节） |
+| 2026-10-12 | v2.2 | A5 诊断异步、带生效来源、桌面版钥匙串评估（第十三节） |

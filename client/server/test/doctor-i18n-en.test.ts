@@ -55,7 +55,7 @@ async function run(
       codexHome: home,
       codexBin: "/fixture/codex",
       linuxSandbox: { platform: "darwin", underSystemdService: () => false, inContainer: () => false, ...options.linuxSandbox },
-      codexDoctorRunner: () => ({
+      codexDoctorRunner: async () => ({
         status: options.status ?? 0,
         stdout: Buffer.from(options.stdout ?? JSON.stringify(officialReport())),
         stderr: Buffer.from(""),

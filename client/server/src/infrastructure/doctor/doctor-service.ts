@@ -1,4 +1,4 @@
-import { execFile, spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import {
   accessSync,
   constants as fsConstants,
@@ -41,11 +41,12 @@ export interface CodexDoctorCommandResult {
   stderr: Buffer | null;
 }
 
+/** 跑 codex doctor（异步：诊断在服务进程里调用，同步跑会把事件循环卡住十几秒）。timedOut：超时被停掉。 */
 export type CodexDoctorRunner = (
   codexBin: string,
   args: string[],
   options: { env: NodeJS.ProcessEnv; windowsHide: boolean },
-) => CodexDoctorCommandResult;
+) => Promise<CodexDoctorCommandResult & { timedOut?: boolean }>;
 
 export interface DoctorOptions {
   installed: boolean;
@@ -100,35 +101,44 @@ export async function runDoctor(
   locale: Locale,
 ): Promise<DoctorResult> {
   const t = messagesFor(locale);
-  const checks: DoctorCheck[] = [];
-  // 各家 Agent 的检测先开始，和下面的 Codex 检查一起跑。
+  // 各家 Agent 的检测先开始，和下面的检查一起跑。
   const agentsPending = options.agents?.().catch(() => null);
-  checkNodeVersion(checks, t, process.version.slice(1), "24.10.0");
-  if (options.checkPnpm ?? !options.installed) {
-    checkCommandVersion(checks, t, SUDUO_DOCTOR_CHECK_IDS.pnpm, "pnpm", ["--version"], "10.25.0");
-  }
-  const beforeCodex = checks.length;
-  checkCodex(checks, t, options);
-  await checkLinuxSandbox(checks, t, options);
-  // Codex 的各项（官方诊断、CLI 版本、Linux 沙箱）归到 Codex 一组。
-  for (const check of checks.slice(beforeCodex)) check.agentId = "codex";
-  if (agentsPending !== undefined) {
-    const now = options.agentsNow;
-    const list =
-      now === undefined
-        ? await agentsPending
-        : await Promise.race([
+  // 要起子进程的检查（pnpm、Codex 官方诊断、Linux 沙箱、Git）与端口检查互不依赖，同时开始，总时长取最慢的一项
+  // （codex doctor 含网络检查，一次十几秒）；都是异步的，不卡服务进程的事件循环。结果按下面固定的顺序拼，与谁先完成无关。
+  const pnpm =
+    (options.checkPnpm ?? !options.installed)
+      ? collect((into) => checkCommandVersion(into, t, SUDUO_DOCTOR_CHECK_IDS.pnpm, "pnpm", ["--version"], "10.25.0"))
+      : Promise.resolve<DoctorCheck[]>([]);
+  const codex = collect((into) => checkCodex(into, t, options));
+  const sandbox = collect((into) => checkLinuxSandbox(into, t, options));
+  const git = collect((into) => checkGit(into, t, { ...defaultGitHost(), ...options.gitHost }));
+  const port = collect((into) => checkPort(into, t, options.port, options.allowPortInUse));
+  const database = collect((into) => checkDatabaseAddon(into, t));
+  const others = Promise.all([pnpm, codex, sandbox, git, port, database]);
+  const now = options.agentsNow;
+  // 给了 agentsNow 时最多等到「其余检查都完成、且已过 agentsWaitMs」，再没测完就用手上已有的结果。
+  const agents =
+    agentsPending === undefined
+      ? Promise.resolve(null)
+      : now === undefined
+        ? agentsPending
+        : Promise.race([
             agentsPending,
-            new Promise<AgentListDto | null>((resolve) => {
-              setTimeout(() => resolve(now()), options.agentsWaitMs ?? 5_000).unref();
-            }),
+            Promise.all([others, delay(options.agentsWaitMs ?? 5_000)]).then(() => now()),
           ]);
-    if (list !== null && list !== undefined) checkAgents(checks, t, list);
-  }
+  const [[pnpmChecks, codexChecks, sandboxChecks, gitChecks, portChecks, databaseChecks], list] = await Promise.all([
+    others,
+    agents,
+  ]);
+
+  const checks: DoctorCheck[] = [];
+  checkNodeVersion(checks, t, process.version.slice(1), "24.10.0");
+  checks.push(...pnpmChecks);
+  // Codex 的各项（官方诊断、CLI 版本、Linux 沙箱）归到 Codex 一组。
+  for (const check of [...codexChecks, ...sandboxChecks]) checks.push({ ...check, agentId: "codex" });
+  if (list !== null && list !== undefined) checkAgents(checks, t, list);
   if (options.toolServerUrl !== undefined) checkToolServer(checks, t, options.toolServerUrl());
-  checkGit(checks, t, { ...defaultGitHost(), ...options.gitHost });
-  checkDatabaseAddon(checks, t);
-  await checkPort(checks, t, options.port, options.allowPortInUse);
+  checks.push(...gitChecks, ...databaseChecks, ...portChecks);
   const failed = checks.filter((check) => check.status === "fail");
   return {
     status: failed.length === 0 ? "PASS" : "FAIL",
@@ -143,6 +153,19 @@ export async function runDoctor(
     checkedAt: new Date().toISOString(),
     checks,
   };
+}
+
+/** 一项（或一组）检查写进自己的列表，便于同时跑、再按固定顺序拼。 */
+async function collect(run: (into: DoctorCheck[]) => void | Promise<void>): Promise<DoctorCheck[]> {
+  const into: DoctorCheck[] = [];
+  await run(into);
+  return into;
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolveDelay) => {
+    setTimeout(resolveDelay, ms).unref();
+  });
 }
 
 export function formatDoctorText(result: DoctorResult): string {
@@ -178,7 +201,15 @@ export function formatDoctorText(result: DoctorResult): string {
 export function checkAgents(checks: DoctorCheck[], t: ServerMessages, list: AgentListDto): void {
   const text = t.doctor.agent;
   for (const agent of list.agents) {
-    if (agent.bundled || !agent.enabled) continue;
+    if (!agent.enabled) continue;
+    if (agent.bundled) {
+      // Codex 的检查项来自 codex doctor；这里只补一句它现在生效的接入（A5：诊断带生效来源，不含任何凭据）。
+      const source = sourceNote(agent, t);
+      if (source !== null) {
+        checks.push({ id: SUDUO_DOCTOR_CHECK_IDS.agent, name: text.access(agent.displayName), status: "pass", message: source, remediation: null, version: agent.version, agentId: agent.id });
+      }
+      continue;
+    }
     if (agent.status === "not_installed" && agent.id !== list.defaultAgentId) continue;
     const notes: string[] = [];
     let status: DoctorCheck["status"] = "pass";
@@ -217,6 +248,8 @@ export function checkAgents(checks: DoctorCheck[], t: ServerMessages, list: Agen
       if (status === "pass") status = "warn";
       notes.push(text.unverified(agent.version, agent.verifiedVersions.join(", ")));
     }
+    const source = sourceNote(agent, t);
+    if (source !== null) notes.push(source);
     if (agent.executablePath !== null) notes.push(text.path(agent.executablePath));
     checks.push({
       id: SUDUO_DOCTOR_CHECK_IDS.agent,
@@ -228,6 +261,12 @@ export function checkAgents(checks: DoctorCheck[], t: ServerMessages, list: Agen
       agentId: agent.id,
     });
   }
+}
+
+/** 生效的接入来源（订阅 / 它自己的 Key 或网关 / SuDuo 保管的 Key）；看不出来为 null（只说来源，不含任何凭据）。 */
+function sourceNote(agent: AgentDto, t: ServerMessages): string | null {
+  const source = agent.effectiveSource;
+  return source === "unknown" ? null : t.doctor.agent.source(t.doctor.agent.sources[source]);
 }
 
 function loginRemediation(agent: AgentDto, t: ServerMessages): string | null {
@@ -284,15 +323,15 @@ function checkVersion(
   });
 }
 
-function checkCommandVersion(
+async function checkCommandVersion(
   checks: DoctorCheck[],
   t: ServerMessages,
   id: string,
   command: string,
   args: string[],
   expected: string,
-): void {
-  const result = spawnSync(command, args, { encoding: null, windowsHide: true });
+): Promise<void> {
+  const result = await runCommand(command, args, { timeoutMs: COMMAND_VERSION_TIMEOUT_MS });
   if (process.platform === "win32") {
     checks.push({
       id,
@@ -312,12 +351,21 @@ function checkCommandVersion(
   checkVersion(checks, t, id, command, actual, expected);
 }
 
-function checkCodex(checks: DoctorCheck[], t: ServerMessages, options: DoctorOptions): void {
+async function checkCodex(checks: DoctorCheck[], t: ServerMessages, options: DoctorOptions): Promise<void> {
   const runner = options.codexDoctorRunner ?? defaultCodexDoctorRunner;
-  const result = runner(options.codexBin, ["doctor", "--json"], {
+  const result = await runner(options.codexBin, ["doctor", "--json"], {
     env: { ...process.env, CODEX_HOME: options.codexHome },
     windowsHide: true,
   });
+  if (result.timedOut === true) {
+    checks.push({
+      id: SUDUO_DOCTOR_CHECK_IDS.codexDoctor,
+      name: t.doctor.names.codexDoctor,
+      status: "fail",
+      message: t.doctor.codex.timedOut(CODEX_DOCTOR_TIMEOUT_MS / 1000),
+    });
+    return;
+  }
 
   let report: OfficialDoctorReport;
   try {
@@ -415,8 +463,52 @@ function severityOf(check: { id: string; status: string | null }): DoctorCheck["
   return "fail";
 }
 
+/**
+ * codex doctor 含网络可达性检查，一次十几秒；给足余量，又短于桌面应用等诊断的上限（命令行 90 秒、接口 120 秒）。
+ * 原先没有上限，卡住时诊断永远不返回。
+ */
+const CODEX_DOCTOR_TIMEOUT_MS = 60_000;
+/** pnpm --version 这类版本检查（首次跑可能要由 corepack 准备 pnpm，给宽一些）。 */
+const COMMAND_VERSION_TIMEOUT_MS = 30_000;
+
 const defaultCodexDoctorRunner: CodexDoctorRunner = (codexBin, args, options) =>
-  spawnSync(codexBin, args, { encoding: null, ...options });
+  runCommand(codexBin, args, { env: options.env, timeoutMs: CODEX_DOCTOR_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024 });
+
+/**
+ * 异步跑一条命令，取退出码与原始输出（Buffer）。诊断在服务进程里调用，spawnSync 会把整个事件循环卡住
+ * （codex doctor 一次十几秒，期间设置页、首启向导、会话事件流的请求全部挂起）。
+ * status 与 spawnSync 一致：正常退出为退出码；起不来（找不到命令）、被信号停掉、输出超上限为 null。
+ */
+function runCommand(
+  command: string,
+  args: string[],
+  options: { env?: NodeJS.ProcessEnv; cwd?: string; timeoutMs: number; maxBuffer?: number },
+): Promise<CodexDoctorCommandResult & { timedOut: boolean }> {
+  return new Promise((resolveRun) => {
+    execFile(
+      command,
+      args,
+      {
+        ...(options.env === undefined ? {} : { env: options.env }),
+        ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+        timeout: options.timeoutMs,
+        encoding: "buffer",
+        maxBuffer: options.maxBuffer ?? 1024 * 1024,
+        windowsHide: true,
+      },
+      (error, stdout, stderr) => {
+        const failure = error as (NodeJS.ErrnoException & { killed?: boolean; code?: number | string }) | null;
+        resolveRun({
+          status: failure === null ? 0 : typeof failure.code === "number" ? failure.code : null,
+          stdout,
+          stderr,
+          // 只有超时由 execFile 自己停掉进程（killed）；输出超上限另有错误码，不算超时。
+          timedOut: failure?.killed === true,
+        });
+      },
+    );
+  });
+}
 
 /** 抛出的说明会拼进检查结论，所以按本次自检的语言写。 */
 function requireObject(value: unknown, label: string, t: ServerMessages): Record<string, unknown> {
@@ -564,24 +656,9 @@ async function checkLinuxSandbox(checks: DoctorCheck[], t: ServerMessages, optio
 
 const defaultLinuxSandboxHost: LinuxSandboxHost = {
   platform: process.platform,
+  // 异步跑：诊断页在服务进程里调用，spawnSync 会把整个事件循环卡住最多 30 秒。
   probe: (codexBin, args, options) =>
-    new Promise((resolveProbe) => {
-      // 异步跑：诊断页在服务进程里调用，spawnSync 会把整个事件循环卡住最多 30 秒。
-      execFile(
-        codexBin,
-        args,
-        { env: options.env, cwd: options.cwd, timeout: options.timeoutMs, encoding: "buffer", maxBuffer: 1024 * 1024 },
-        (error, stdout, stderr) => {
-          const failure = error as (NodeJS.ErrnoException & { killed?: boolean; code?: number | string }) | null;
-          resolveProbe({
-            status: failure === null ? 0 : typeof failure.code === "number" ? failure.code : null,
-            stdout,
-            stderr,
-            timedOut: failure?.killed === true,
-          });
-        },
-      );
-    }),
+    runCommand(codexBin, args, { env: options.env, cwd: options.cwd, timeoutMs: options.timeoutMs }),
   systemBwrap: () => {
     for (const directory of (process.env["PATH"] ?? "").split(delimiter)) {
       if (directory === "") continue;
@@ -614,16 +691,16 @@ function lastLine(text: string): string | null {
 /** Git 检查用到的宿主信息（测试可替换）。 */
 export interface GitHost {
   platform: NodeJS.Platform;
-  /** 跑一条命令，取退出码与输出；命令不存在时 status 为 null。 */
-  run(command: string, args: string[]): { status: number | null; stdout: string };
+  /** 跑一条命令（异步），取退出码与输出；命令不存在、超时时 status 为 null。 */
+  run(command: string, args: string[]): Promise<{ status: number | null; stdout: string }>;
 }
 
 function defaultGitHost(): GitHost {
   return {
     platform: process.platform,
-    run: (command, args) => {
-      const result = spawnSync(command, args, { encoding: "utf8", windowsHide: true, timeout: 10_000 });
-      return { status: result.error === undefined ? result.status : null, stdout: typeof result.stdout === "string" ? result.stdout : "" };
+    run: async (command, args) => {
+      const result = await runCommand(command, args, { timeoutMs: 10_000 });
+      return { status: result.status, stdout: result.stdout?.toString("utf8") ?? "" };
     },
   };
 }
@@ -632,7 +709,7 @@ function defaultGitHost(): GitHost {
  * Git（桌面应用 D2，需求 4.6）：检查点等功能要用，所有运行形态都查。没装只提醒、给安装引导，不拦启动。
  * Mac 上先用 `xcode-select -p` 看装没装命令行工具：没装时 /usr/bin/git 会弹系统的安装对话框，不能在自检里意外触发。
  */
-export function checkGit(checks: DoctorCheck[], t: ServerMessages, host: GitHost): void {
+export async function checkGit(checks: DoctorCheck[], t: ServerMessages, host: GitHost): Promise<void> {
   const text = t.doctor.git;
   const missing = (message: string): void => {
     checks.push({
@@ -643,11 +720,11 @@ export function checkGit(checks: DoctorCheck[], t: ServerMessages, host: GitHost
       remediation: host.platform === "darwin" ? text.installMac : host.platform === "win32" ? text.installWindows : text.installLinux,
     });
   };
-  if (host.platform === "darwin" && host.run("xcode-select", ["-p"]).status !== 0) {
+  if (host.platform === "darwin" && (await host.run("xcode-select", ["-p"])).status !== 0) {
     missing(text.noCommandLineTools);
     return;
   }
-  const result = host.run("git", ["--version"]);
+  const result = await host.run("git", ["--version"]);
   const version = /git version (\S+)/u.exec(result.stdout)?.[1] ?? null;
   if (result.status !== 0 || version === null) {
     missing(text.missing);

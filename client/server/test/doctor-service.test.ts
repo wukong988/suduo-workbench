@@ -1,9 +1,14 @@
 import { CODEX_VERSION } from "@suduo/client-contracts";
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { runDoctor, type LinuxSandboxHost } from "../src/infrastructure/doctor/doctor-service.js";
+import {
+  runDoctor,
+  type CodexDoctorRunner,
+  type DoctorOptions,
+  type LinuxSandboxHost,
+} from "../src/infrastructure/doctor/doctor-service.js";
 
 const INSTALLATION_REMEDIATION =
   "Fix PATH or npm prefix so the running package root matches the npm global package root.";
@@ -259,7 +264,7 @@ describe("doctor-service · Codex 官方诊断", () => {
       codexBin: "/fixture/codex",
       // 默认按非 Linux 跑，免得在 Linux 上真去探测沙箱；也不读真实环境判断是不是系统服务。
       linuxSandbox: { underSystemdService: () => false, inContainer: () => false, ...linuxSandbox },
-      codexDoctorRunner: (bin, args, options) => {
+      codexDoctorRunner: async (bin, args, options) => {
         expect(bin).toBe("/fixture/codex");
         expect(args).toEqual(["doctor", "--json"]);
         expect(options.env["CODEX_HOME"]).toBe(home);
@@ -271,6 +276,135 @@ describe("doctor-service · Codex 官方诊断", () => {
       },
     }, "zh-CN");
   }
+});
+
+/**
+ * 诊断在服务进程里跑（/api/v1/doctor）：codex doctor 一次十几秒，期间事件循环不能被卡住，
+ * 否则设置页、首启向导、会话事件流的请求都要等诊断结束才一起返回。
+ */
+describe("doctor-service · 不卡服务进程的事件循环", () => {
+  const dirs: string[] = [];
+
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  const passing = () => ({ status: 0, stdout: Buffer.from(JSON.stringify(passingReport())), stderr: Buffer.from("") });
+
+  function options(overrides: Partial<DoctorOptions>): DoctorOptions {
+    const home = mkdtempSync(join(tmpdir(), "suduo-doctor-async-"));
+    dirs.push(home);
+    return {
+      installed: true,
+      allowPortInUse: true,
+      port: 0,
+      codexHome: home,
+      codexBin: "/fixture/codex",
+      linuxSandbox: { platform: "darwin" },
+      gitHost: { platform: "linux", run: async () => ({ status: 0, stdout: "git version 2.43.0\n" }) },
+      ...overrides,
+    };
+  }
+
+  /** 诊断开始时排一个 10ms 的定时器，记下它在诊断开始后多久执行、是否先于诊断结束。 */
+  async function runWithTimer(doctorOptions: DoctorOptions) {
+    const started = Date.now();
+    const events: string[] = [];
+    let tickedAfterMs = Number.POSITIVE_INFINITY;
+    setTimeout(() => {
+      tickedAfterMs = Date.now() - started;
+      events.push("tick");
+    }, 10);
+    const result = await runDoctor(doctorOptions, "zh-CN");
+    events.push("done");
+    return { result, events, tickedAfterMs, elapsedMs: Date.now() - started };
+  }
+
+  it("Codex 诊断 1 秒才返回：进行中 10ms 的定时器照常先执行", async () => {
+    const slowRunner: CodexDoctorRunner = () =>
+      new Promise((resolveRunner) => {
+        setTimeout(() => resolveRunner(passing()), 1_000);
+      });
+    const { result, events, tickedAfterMs, elapsedMs } = await runWithTimer(options({ codexDoctorRunner: slowRunner }));
+    expect(events).toEqual(["tick", "done"]);
+    expect(tickedAfterMs).toBeLessThan(500);
+    expect(elapsedMs).toBeGreaterThanOrEqual(900);
+    expect(result.checks).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: "suduo.codex-doctor", status: "pass", agentId: "codex" })]),
+    );
+  });
+
+  it.skipIf(process.platform === "win32")("默认的 Codex 诊断执行器是异步的：真起一个 1 秒才输出的 codex，定时器不被卡住", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "suduo-doctor-fake-codex-"));
+    dirs.push(dir);
+    writeFileSync(join(dir, "report.json"), JSON.stringify(passingReport()));
+    const codexBin = join(dir, "codex");
+    writeFileSync(codexBin, '#!/bin/sh\nsleep 1\ncat "$(dirname "$0")/report.json"\n');
+    chmodSync(codexBin, 0o755);
+    const { result, events, tickedAfterMs, elapsedMs } = await runWithTimer(options({ codexBin }));
+    expect(events).toEqual(["tick", "done"]);
+    expect(tickedAfterMs).toBeLessThan(500);
+    expect(elapsedMs).toBeGreaterThanOrEqual(900);
+    expect(result.checks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: "suduo.codex-doctor", status: "pass", message: "overallStatus=ok" }),
+        expect.objectContaining({ id: "suduo.codex-cli", status: "pass", version: CODEX_VERSION }),
+      ]),
+    );
+  });
+
+  it("Codex 诊断与 Git 检查同时跑；结果仍按固定顺序", async () => {
+    let gitStarted = (): void => undefined;
+    const gitStartedPromise = new Promise<void>((resolveStarted) => {
+      gitStarted = resolveStarted;
+    });
+    let overlapped = false;
+    const result = await runDoctor(
+      options({
+        // 先后跑的话 Git 要等 Codex 诊断结束才开始，这里就只能等到 2 秒的兜底。
+        codexDoctorRunner: async () => {
+          overlapped = await Promise.race([
+            gitStartedPromise.then(() => true),
+            new Promise<boolean>((resolveFallback) => setTimeout(() => resolveFallback(false), 2_000)),
+          ]);
+          return passing();
+        },
+        gitHost: {
+          platform: "linux",
+          run: async () => {
+            gitStarted();
+            return { status: 0, stdout: "git version 2.43.0\n" };
+          },
+        },
+      }),
+      "zh-CN",
+    );
+    expect(overlapped).toBe(true);
+    const ids = result.checks.map((check) => check.id);
+    const at = (id: string) => ids.indexOf(id);
+    expect(at("suduo.node")).toBe(0);
+    expect(at("suduo.node")).toBeLessThan(at("suduo.codex-doctor"));
+    expect(at("suduo.codex-doctor")).toBeLessThan(at("suduo.codex-cli"));
+    expect(at("suduo.codex-cli")).toBeLessThan(at("suduo.git"));
+    expect(at("suduo.git")).toBeLessThan(at("suduo.sqlite"));
+    expect(at("suduo.sqlite")).toBeLessThan(at("suduo.port"));
+    expect(at("suduo.port")).toBe(ids.length - 1);
+  });
+
+  it("Codex 诊断超时被停掉：明说超时，记为失败", async () => {
+    const result = await runDoctor(
+      options({ codexDoctorRunner: async () => ({ status: null, stdout: Buffer.from(""), stderr: Buffer.from(""), timedOut: true }) }),
+      "zh-CN",
+    );
+    expect(result.status).toBe("FAIL");
+    expect(result.checks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: "suduo.codex-doctor", status: "fail", message: expect.stringContaining("秒内没有结束") }),
+      ]),
+    );
+  });
 });
 
 function failingOfficialReport(options: {
