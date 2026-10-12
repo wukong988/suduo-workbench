@@ -2,6 +2,60 @@
 
 [中文](CHANGELOG.zh-CN.md)
 
+## 0.12.0 — 2026-10-12
+
+This release organizes settings and starting work around your AI agents. Each agent has one page, and you connect it in one of two ways: with its own sign-in or configuration, or with your own key that SuDuo keeps on your computer. SuDuo no longer changes `~/.codex`. An agent that isn't ready no longer blocks you from starting, and model lists now come from each agent. Only the client changed.
+
+### Added
+
+- **Settings built around agents**:
+  - **AI Agents** is the one entry point. Each agent has a page with its status and install, access, models, permissions and diagnostics.
+  - The old **Codex** section is gone; **Model service** moved into AI Agents → Codex.
+  - Execution and safety and the network proxy moved to the general section and say how they apply to each agent.
+- **Two ways to connect**: Codex and Claude Code can use their own sign-in or configuration, or your own key that SuDuo keeps for you, optionally with an API address for an LLM gateway.
+  - The key is kept on your computer (`secrets/access.json` in the data folder, readable only by you) and passed only to sessions SuDuo starts. It's never uploaded, logged or included in diagnostics, and the app shows only its last 4 characters.
+  - **Check** fetches the model list once to test it, without sending a chat request or spending anything.
+  - Each agent's page shows which source is in effect: subscription sign-in, the agent's own key or gateway, or the key kept by SuDuo.
+- **Agents that aren't ready don't block you**:
+  - When an agent needs sign-in or its check failed, a card appears in the start dialog and above the session's message box. It shows the reason, the one next step (sign in, use a key kept by SuDuo, copy the install command…), and **Start anyway**.
+  - Only an agent that isn't installed, or whose version isn't supported, can't start.
+  - After you start signing in to Claude Code or Codex, SuDuo checks again automatically for up to 3 minutes and refreshes when it's ready.
+  - If the first turn fails to authenticate, the error card has **Go to access**.
+- **New first-run setup**: connect to your team's server (and sign in) → choose your AI agents (SuDuo detects the ones installed; pick any number) → connect them right there (you can skip this) → link your project's code folder → done. The setup items in My work follow the current state instead of a snapshot.
+- **Models**:
+  - Model lists come from each agent: Codex's model list, the models Claude Code reports in a session, and the session options of OpenCode and other agents.
+  - Each agent can have a default model and reasoning effort, in the **Models** section of its page (Codex too). Sessions that follow the default use them.
+  - The session's model label shows the model actually in use.
+  - OpenCode and other ACP agents can now switch models and reasoning effort within a session.
+- **Diagnostics** show which access is in effect for each agent, without any credentials.
+- Gemini CLI: if it doesn't trust your project folder yet, SuDuo tells you how to trust it (SuDuo doesn't do it for you).
+
+### Changed
+
+- **SuDuo no longer changes `~/.codex/config.toml` or `auth.json`.** With a key kept by SuDuo, Codex's provider and token are set per thread, only in sessions SuDuo starts. If SuDuo 0.11.0's **Model service** wrote to `~/.codex`, AI Agents → Codex says so and lets you keep it, or remove only the entries SuDuo wrote.
+- The start dialog picks the default agent from your settings instead of the one you used last; choosing another agent there applies only to that session.
+- After you change an agent's access, new Codex turns keep using the previous access while other Codex turns are still running, and the session says so. Once those turns finish, new messages use the new access.
+
+### Fixed
+
+- Diagnostics no longer freeze the local service. Before, other requests hung for the ten-plus seconds a self-check took; checks now run asynchronously and in parallel, and finish sooner.
+- After signing in during first-run setup, **Choose your AI agents** no longer stays stuck loading.
+
+### Upgrading
+
+- No server upgrade needed: this release changes only the client (the server's version number moves to 0.12.0, but its code is the same as 0.11.1).
+- Desktop app: 0.11.x tells you about this version. On Windows, install it in the app. On macOS, download it from the Releases page, quit SuDuo from the menu bar, then replace SuDuo in Applications. Your data is kept.
+- Client run from source: `git fetch --tags && git checkout v0.12.0`, `pnpm install`, then `pnpm start`. There are no new database migrations.
+- If you used **Model service** in 0.11.0: open AI Agents → Codex and follow the notice to keep things as they are, or switch to a key kept by SuDuo and remove the old entries.
+
+### Known limitations
+
+- In modes other than read-only, commands that Claude Code runs can see a key kept by SuDuo (and each agent's read-only sandbox can read the whole disk).
+- If Codex relies only on the `OPENAI_API_KEY` environment variable without signing in, SuDuo shows a "needs sign-in" card (it doesn't block starting).
+- OpenCode, Gemini CLI and other ACP agents refuse to start a session when they aren't signed in; after signing in, click **Check again**.
+- **MCP servers** and **Skills** still apply only to Codex; the capability layer planned for 0.13.0 brings them to every agent.
+- The other known limitations of 0.11.0 still apply (the desktop app is an unsigned trial; Codex can't post comments with files yet; the server has no admin or invite system).
+
 ## 0.11.1 — 2026-10-12
 
 A bug-fix release for 0.11.0: read-only Claude Code sessions (reviews, room discussions) use the API key or LLM gateway you set up, Gemini CLI shared into a room can read requirements, and settings and error messages no longer talk only about Codex. Only the client changed.

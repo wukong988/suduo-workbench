@@ -106,7 +106,7 @@
 |---|---|
 | 团队服务器 | Ubuntu 22.04 / 24.04（其他 Linux 尽力支持），2 核 CPU、4 GB 内存，Docker 与 Compose，git |
 | 每个人的电脑 | macOS 13.5+（Apple 芯片或 Intel）或 Windows 10 / 11（x64）。桌面应用不需要再装别的；从源码运行需要 Node.js 24 LTS（24.10+）、pnpm 10.25、git |
-| Agent | Codex 随 SuDuo 自带，需要 ChatGPT 登录，或 OpenAI / 兼容服务的 API Key；其他 Agent 可选，自己安装、用它们自己的命令登录 |
+| Agent | Codex 随 SuDuo 自带，需要 ChatGPT 登录，或 OpenAI / 兼容服务的 API Key（它自己配置的，或你交给 SuDuo 在本机保管的）；其他 Agent 可选，自己安装、用它们自己的命令登录（Claude Code 也可以用 SuDuo 保管的 Key） |
 
 **1. 部署服务器**（每个团队一次，在服务器上执行）：
 
@@ -136,9 +136,9 @@ pnpm start
 
 `pnpm start` 会检查环境，首次运行时构建（约 1–2 分钟），在 `http://127.0.0.1:8787` 启动并打开浏览器。请和服务器用同一个版本。
 
-**3. 连接。** 用 `pnpm exec codex login` 登录 Codex，或在 SuDuo 的 **设置 → 模型服务** 里配置模型服务。然后在 **设置 → 需求服务** 里填入服务器地址并注册，为项目选择代码目录，打开一条需求，开始会话。你装好的其他 Agent 会出现在 **设置 → AI Agent** 里，并给出各自的登录命令。
+**3. 连接。** 首次启动的设置向导会带你完成：填入服务器地址并注册，选择你用的 AI Agent 并逐家接入（Codex 用 ChatGPT 登录，或填你自己的 API Key，由 SuDuo 在本机保管；可以先跳过，之后在 **设置 → AI Agent** 里做），再为项目选择代码目录。然后打开一条需求，开始会话。
 
-Codex 配置细节、更新、数据位置和常见问题见[客户端指南](client/README.zh-CN.md)。
+AI Agent 接入细节、更新、数据位置和常见问题见[客户端指南](client/README.zh-CN.md)。
 
 ## 语言
 
@@ -150,7 +150,7 @@ Codex 配置细节、更新、数据位置和常见问题见[客户端指南](cl
 
 ## 当前状态
 
-速舵处于早期版本，最新版本是 0.11.1，是 0.11.0 的修复版。0.11.0 新增了多个 AI Agent 协作（Codex 之外还有 Claude Code、OpenCode 等）和桌面应用的应用内更新。macOS 与 Windows 桌面应用（0.9.0 起）为试用版。
+速舵处于早期版本，最新版本是 0.12.0：设置改为以 AI Agent 为中心，每家 Agent 的状态、接入、模型、诊断都在一处；Codex 与 Claude Code 可以用你交给 SuDuo 在本机保管的 Key，不改 `~/.codex`；没就绪的 Agent 不再挡开工。macOS 与 Windows 桌面应用（0.9.0 起）为试用版。
 
 - 桌面应用还没有签名。0.11.0 起会提示新版本：Windows 上可以在应用里安装更新；macOS 需要到 Releases 页面下载。从源码运行照常可用。
 - 服务器暂时没有管理员和邀请机制：能访问到它的人都能注册。请只在内网或 VPN 内开放，或放在带访问控制的反向代理后面。
@@ -174,7 +174,7 @@ Codex 配置细节、更新、数据位置和常见问题见[客户端指南](cl
 <summary><b>SuDuo 的作者或团队服务器能看到我的模型凭据或请求吗？</b></summary>
 <br>
 
-不能。Codex 的配置保存在它自己的 `~/.codex` 里，并直接请求你的模型服务。在 SuDuo 设置里配置模型服务时，本机的 SuDuo 只是把配置交给 Codex，自己不留副本；这会改写 `~/.codex`，你自己在终端里用的 Codex CLI 也会跟着改。其他 Agent 用它们自己的配置和登录，SuDuo 只调用它们的官方命令行，不读它们的凭据文件。SuDuo 不会把任何东西发给作者，凭据也不会发到团队服务器。
+不能。Codex 的配置保存在它自己的 `~/.codex` 里，并直接请求你的模型服务；SuDuo 不改这个目录。你把自己的 API Key 交给 SuDuo 给 Codex 或 Claude Code 用时，SuDuo 把它保管在本机（数据目录里，只有你能读），只注入 SuDuo 启动的会话。其他 Agent 用它们自己的配置和登录，SuDuo 只调用它们的官方命令行，不读它们的凭据文件。SuDuo 不会把任何东西发给作者，凭据也不会发到团队服务器。
 
 </details>
 
@@ -182,7 +182,7 @@ Codex 配置细节、更新、数据位置和常见问题见[客户端指南](cl
 <summary><b>需要另外安装 Codex 吗？</b></summary>
 <br>
 
-不需要。桌面应用自带这个 SuDuo 版本测试过的 Codex CLI（SuDuo 0.11.1 对应 0.159.2），从源码运行时 `pnpm install` 也会装同一个版本。两种方式都和你可能已经装好的 Codex CLI 共用 `~/.codex`。其他 Agent 可选，需要你自己安装；用 Claude Code 时，使用受 Anthropic 条款约束。
+不需要。桌面应用自带这个 SuDuo 版本测试过的 Codex CLI（SuDuo 0.12.0 对应 0.159.2），从源码运行时 `pnpm install` 也会装同一个版本。两种方式都和你可能已经装好的 Codex CLI 共用 `~/.codex`，SuDuo 不改它。其他 Agent 可选，需要你自己安装；用 Claude Code 时，使用受 Anthropic 条款约束。
 
 </details>
 

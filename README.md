@@ -108,7 +108,7 @@ SuDuo (速舵) is where a development team keeps its requirements and discussion
 |---|---|
 | Team server | Ubuntu 22.04 / 24.04 (other Linux: best effort), 2 CPU cores, 4 GB RAM, Docker with Compose, git |
 | Each computer | macOS 13.5+ (Apple silicon or Intel) or Windows 10 / 11 (x64). The desktop app needs nothing else; running from source needs Node.js 24 LTS (24.10+), pnpm 10.25 and git |
-| Agents | Codex is included and needs a ChatGPT sign-in or an API key for OpenAI or a compatible service. Other agents are optional: install them and sign in with their own commands |
+| Agents | Codex is included and needs a ChatGPT sign-in or an API key for OpenAI or a compatible service: its own, or your key that SuDuo keeps on your computer. Other agents are optional: install them and sign in with their own commands (Claude Code can also use a key kept by SuDuo) |
 
 **1. Deploy the server** (once per team, on the server):
 
@@ -138,9 +138,9 @@ pnpm start
 
 `pnpm start` checks your environment, builds SuDuo the first time (about 1–2 minutes), starts it on `http://127.0.0.1:8787` and opens your browser. Use the same release as your server.
 
-**3. Connect.** Sign in to Codex with `pnpm exec codex login`, or set your model service in SuDuo under **Settings → Model service**. Then enter the server address under **Settings → Requirements service**, register, choose the folder for your project, open a requirement and start a session. Other agents you have installed appear under **Settings → AI Agents**, with their sign-in commands.
+**3. Connect.** The first-run setup walks you through it: enter the server address and register, pick the AI agents you use and connect each one (for Codex, sign in with ChatGPT or enter your own API key, which SuDuo keeps on this computer; you can skip this and do it later under **Settings → AI Agents**), then choose the folder for your project. Open a requirement and start a session.
 
-The [client guide](client/README.md) covers Codex setup in detail, updating, where your data is kept, and troubleshooting.
+The [client guide](client/README.md) covers connecting your AI agents in detail, updating, where your data is kept, and troubleshooting.
 
 ## Language
 
@@ -152,7 +152,7 @@ SuDuo's interface is available in English and Simplified Chinese. It follows you
 
 ## Status
 
-SuDuo is in early access. The latest release is 0.11.1, a bug-fix release for 0.11.0. 0.11.0 added more AI agents working together (Claude Code, OpenCode and other agents alongside Codex) and in-app updates for the desktop app. The desktop app for macOS and Windows (from 0.9.0) is a trial.
+SuDuo is in early access. The latest release is 0.12.0, which organizes settings around your AI agents: each agent has one place for its status, access, models and diagnostics. You can connect Codex or Claude Code with your own key that SuDuo keeps on your computer, without changing `~/.codex`, and an agent that isn't ready no longer blocks you from starting. The desktop app for macOS and Windows (from 0.9.0) is a trial.
 
 - The desktop app isn't signed yet. From 0.11.0 it tells you when a new version is out: on Windows it installs the update in the app; on macOS you download it from the releases page. Running from source still works.
 - The server has no administrator or invitation system yet: anyone who can reach it can register. Keep it on a private network or VPN, or behind a reverse proxy with access control.
@@ -176,7 +176,7 @@ Handoffs, review reports and session snapshots go to the server only when you pu
 <summary><b>Can SuDuo's authors or the team server see my model credentials or requests?</b></summary>
 <br>
 
-No. Codex keeps its own configuration in `~/.codex` and talks to your model provider directly. If you set a model service in SuDuo's settings, SuDuo on your computer passes it to Codex and keeps no copy. This changes `~/.codex`, so a Codex CLI you run yourself uses it too. Other agents keep their own configuration and sign-in; SuDuo only runs their official CLIs and never reads their credential files. Nothing is sent to SuDuo's authors, and credentials never go to the team server.
+No. Codex keeps its own configuration in `~/.codex` and talks to your model provider directly; SuDuo doesn't change that folder. If you give SuDuo your own API key for Codex or Claude Code, SuDuo keeps it on your computer (in its data folder, readable only by you) and passes it only to sessions SuDuo starts. Other agents keep their own configuration and sign-in; SuDuo only runs their official CLIs and never reads their credential files. Nothing is sent to SuDuo's authors, and credentials never go to the team server.
 
 </details>
 
@@ -184,7 +184,7 @@ No. Codex keeps its own configuration in `~/.codex` and talks to your model prov
 <summary><b>Do I need to install Codex separately?</b></summary>
 <br>
 
-No. The desktop app includes the Codex CLI version that this SuDuo release is tested with (0.159.2 for SuDuo 0.11.1), and `pnpm install` installs the same version when you run from source. Either way it uses the same `~/.codex` as a Codex CLI you may already have. Other agents are optional and you install them yourself; when you use Claude Code, its use is subject to Anthropic's terms.
+No. The desktop app includes the Codex CLI version that this SuDuo release is tested with (0.159.2 for SuDuo 0.12.0), and `pnpm install` installs the same version when you run from source. Either way it uses the same `~/.codex` as a Codex CLI you may already have, and SuDuo doesn't change it. Other agents are optional and you install them yourself; when you use Claude Code, its use is subject to Anthropic's terms.
 
 </details>
 
