@@ -302,7 +302,8 @@ describe("AI Agent 总览", () => {
 
 describe("Agent 详情页", () => {
   it("Codex：接入二选一（自己的登录下是 ChatGPT 账号）、随 SuDuo 捆绑不设路径、Codex 的权限表与「直接编辑配置文件」", async () => {
-    apiMocks.listLocalAgents.mockResolvedValue(agentList([{ ...CODEX, effectiveSource: "subscription" }, CLAUDE, OPENCODE, GEMINI]));
+    // 当前生效：Codex 用自己的登录时按刚读到的登录方式（ChatGPT = 订阅）。
+    apiMocks.codexAccount.mockResolvedValue({ mode: "chatgpt", email: "me@example.com", plan: "plus", requiresOpenaiAuth: true });
     const { node } = await open("/settings/agents/codex");
     const group = q(node, "settings-group-agents");
     expect(group?.querySelector("h2")?.textContent).toBe("Codex");

@@ -11,13 +11,13 @@ import { projectsQuery, queryKeys, settingsQuery } from "../../../app/queries.js
 import { classifyFailure } from "../../../feedback/classify.js";
 import { useT } from "../../../i18n/provider.js";
 import { showMessage } from "../../../ui/message.js";
+import { usesSuDuoKey } from "../../agents/access.js";
 import { configWarningOf, useCodexStatus } from "../codex-status.js";
 import { ItemList, ItemRow, SettingsRow, SettingsSection } from "../components/kit.js";
 import {
   agentHealthItems,
   codexAccessAlert,
   codexSetting,
-  codexSuDuoKeyReady,
   doctorHealth,
   loginHealth,
   mcpHealth,
@@ -65,7 +65,7 @@ export function probe<T>(query: { data: T | undefined; error: unknown; isPending
 function useCodexAccessProbes() {
   const models = useQuery(codexModelsQuery);
   const agentSettings = useQuery(agentSettingsQuery);
-  const suDuoKey = codexSuDuoKeyReady(codexSetting(agentSettings.data));
+  const suDuoKey = usesSuDuoKey(codexSetting(agentSettings.data));
   const account = useQuery({ ...codexAccountQuery, enabled: agentSettings.data !== undefined && !suDuoKey });
   const warning = configWarningOf(useCodexStatus());
   return {

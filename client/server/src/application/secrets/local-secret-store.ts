@@ -1,10 +1,12 @@
-import { existsSync, readFileSync, renameSync } from "node:fs";
-import { writePrivateJson } from "../../infrastructure/requirements-v2/local-json-store.js";
+import { existsSync, readdirSync, readFileSync, renameSync, unlinkSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { removePrivateFile, writePrivateJson } from "../../infrastructure/requirements-v2/local-json-store.js";
 
 /**
  * 成员交给 SuDuo 的密钥（ADR-0018 第 2 条，技术设计 D-T7）：存本机数据目录的 `secrets/access.json`，
- * 文件 600、目录 700，暂存文件 + 改名原子写（与需求服务登录凭据同一套写法）。不上传团队服务器、不写日志、
- * 不进诊断；读回接口只给掩码（maskSecret）。明文只在这个文件与注入 SuDuo 启动的进程时出现。
+ * 文件 600、目录 700，暂存文件 + 改名原子写（与需求服务登录凭据同一套写法）。不上传团队服务器、不进诊断；
+ * 日志一律不记（不是「脱敏后记」：凡是碰 Key 的地方都不往日志里写参数）。读回接口只给掩码（maskSecret）。
+ * 明文只在这个目录（还有 Claude 的启动设置文件，见 launch-access.ts）与注入 SuDuo 启动的进程时出现。
  *
  * ref 的写法：`agent:<id>`（这家 Agent 的 Key）；以后能力层的第三方凭据用 `capability:<id>:<字段>`。
  */
@@ -30,17 +32,14 @@ export class LocalSecretStore {
     private readonly filePath: string,
     private readonly now: () => number = Date.now,
     private readonly log: (line: Record<string, unknown>) => void = (line) => console.warn(JSON.stringify(line)),
-  ) {}
+  ) {
+    // 启动时清掉上次崩溃留下的暂存文件（里面可能有 Key）。
+    removeStaleTempFiles(dirname(filePath));
+  }
 
   get(ref: string): string | null {
     const entry = this.load().entries[ref];
     return entry !== undefined && typeof entry.value === "string" && entry.value !== "" ? entry.value : null;
-  }
-
-  /** 掩码（后 4 位）；没有为 null。 */
-  masked(ref: string): string | null {
-    const value = this.get(ref);
-    return value === null ? null : maskSecret(value);
   }
 
   set(ref: string, value: string): void {
@@ -57,7 +56,7 @@ export class LocalSecretStore {
   }
 
   private write(next: SecretFile): void {
-    writePrivateJson(this.filePath, next);
+    writeSecretFile(this.filePath, next);
   }
 
   /** 读不了（文件坏了）时当作空：只记一行不带内容的日志，Agent 退回用自己的登录。 */
@@ -107,4 +106,36 @@ function normalize(raw: Partial<SecretFile> | null): SecretFile {
 function readSecretFile(filePath: string): Partial<SecretFile> | null {
   if (!existsSync(filePath)) return null;
   return JSON.parse(readFileSync(filePath, "utf8")) as Partial<SecretFile>;
+}
+
+/** 密钥目录里 SuDuo 自己的文件：Key 本身与 Claude 的启动设置（暂存文件名是「文件名.<uuid>.tmp」，见 writePrivateJson）。 */
+const OWN_TEMP_FILE = /^(access|claude-launch|claude-launch-readonly)\.json\.[0-9a-f-]{36}\.tmp$/;
+
+/** 清掉密钥目录里自己写到一半留下的暂存文件（进程在改名前崩溃时会留下）；别的文件不碰。 */
+export function removeStaleTempFiles(directory: string): void {
+  let names: string[];
+  try {
+    names = readdirSync(directory);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (!OWN_TEMP_FILE.test(name)) continue;
+    try {
+      unlinkSync(join(directory, name));
+    } catch {
+      // 删不掉（正被别的写入用着）就留到下次。
+    }
+  }
+}
+
+/** 写密钥目录里的文件：600、暂存文件 + 改名原子写；写之前顺手清掉残留的暂存文件。 */
+export function writeSecretFile(filePath: string, payload: unknown): void {
+  removeStaleTempFiles(dirname(filePath));
+  writePrivateJson(filePath, payload);
+}
+
+/** 删密钥目录里的文件（没有就算了）。 */
+export function removeSecretFile(filePath: string): void {
+  if (existsSync(filePath)) removePrivateFile(filePath);
 }

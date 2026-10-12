@@ -248,14 +248,16 @@ export function createSuDuoApplication(
   // 多 Agent（ADR-0014）：本机 Agent 的检测与设置；只用各家 CLI 自己的命令，不读 Agent 的凭据（ADR-0016）。
   // 成员在 SuDuo 里填的 Key 本机保管、只注入 SuDuo 启动的会话（Agent 接入整合 A2，ADR-0018）。
   const agentSettings = new AgentSettingsStore(agentSettingsPathFor(settingsFile));
-  const secrets = new LocalSecretStore(options.secretsFile ?? resolve(dirname(options.databasePath), "secrets", "access.json"));
-  const launchAccess = new LaunchAccess({ settings: agentSettings, secrets });
+  const secretsFile = options.secretsFile ?? resolve(dirname(options.databasePath), "secrets", "access.json");
+  const secretsDir = dirname(secretsFile);
+  const secrets = new LocalSecretStore(secretsFile);
+  const launchAccess = new LaunchAccess({ settings: agentSettings, secrets, secretsDir });
   const agentCatalog = new AgentCatalogService({
     store: agentSettings,
     codexBin: options.codexBin,
     secrets,
-    // 只用来显示 Codex 的生效来源（ChatGPT / API Key）；codexAccount 在下面组装，检测时它已就绪。
-    codexAccountMode: async () => (await codexAccount.account()).mode,
+    // 只用来显示 Codex 的生效来源（ChatGPT / API Key），用最近一次读到的；codexAccount 在下面组装，用到时它已就绪。
+    codexAccountMode: () => codexAccount.lastKnownMode(),
   });
   // 启动后在后台检测一遍各家 Agent：开工对话框与 AI Agent 设置打开时就有结果（不阻塞启动）。
   const prewarm =
@@ -287,8 +289,9 @@ export function createSuDuoApplication(
   const claudeRuntime = new ClaudeRuntime({
     resolveExecutable: () => agentCatalog.executablePath(CLAUDE_AGENT_ID),
     env: () => agentChildEnv(agentEnvironment) as Record<string, string>,
-    // 用 SuDuo 保管的 Key 时叠加 ANTHROPIC_* 环境（A2）；每次启动查询时取。
-    access: () => launchAccess.claudeAccessEnv(),
+    // 用 SuDuo 保管的 Key 时走 flag 层设置文件（A2）；每次启动查询时取。所有档位都拒读 SuDuo 的密钥目录。
+    launch: (readonly) => launchAccess.claudeLaunch(readonly),
+    protectedDirs: [secretsDir],
     onAuthRequired: () => agentCatalog.markAuthRequired(CLAUDE_AGENT_ID),
   });
   registry.register(claudeRuntime);
@@ -330,20 +333,20 @@ export function createSuDuoApplication(
   });
   // 用 ChatGPT 账号登录 Codex（桌面应用 D2）：每次登录单独起一个 app-server，环境同会话用的那份（含代理设置）。
   // 登录方式变了：会话用的 Codex 进程重连一次才用得上新的登录。重连会中断进行中的回合，所以等 Codex 的回合都结束。
-  let codexRestartPending = false;
-  const restartCodexWhenIdle = (): void => {
+  let codexRestartPending: string | null = null;
+  const restartCodexWhenIdle = (reason = "codex account changed"): void => {
     if (turnScheduler.snapshot().running.some((item) => item.agentId === "codex")) {
-      codexRestartPending = true;
+      codexRestartPending = reason;
       return;
     }
-    codexRestartPending = false;
-    void runtime.restartConnection("codex account changed").catch(() => undefined);
+    codexRestartPending = null;
+    void runtime.restartConnection(reason).catch(() => undefined);
   };
   const codexAccount = new CodexAccountService({
     transport: options.runtimeTransport ?? new StdioCodexTransport(),
     codexBin: options.codexBin,
     env: () => codexEnvironment,
-    onAccountChanged: () => restartCodexWhenIdle(),
+    onAccountChanged: () => restartCodexWhenIdle("codex account changed"),
   });
   const modelProviderService = new ModelProviderService({ controlPlane: runtime });
   const mcpService = new McpService({
@@ -549,6 +552,18 @@ export function createSuDuoApplication(
   messageService.setScheduler(turnScheduler);
   cancelQueuedTurns = (sessionId, reason) => turnScheduler.cancelSession(sessionId, reason);
   agentCatalog.onSettingsChanged(() => turnScheduler.refresh());
+  // 接入或 Key 变了：Claude 的启动设置文件跟着换内容或删掉（不留旧 Key）。
+  agentCatalog.onSettingsChanged(() => launchAccess.syncClaudeLaunchFiles());
+  launchAccess.syncClaudeLaunchFiles();
+  // Codex 的接入变了（方式、Key、地址、模型名）：已加载的线程在 app-server 内存里记着旧服务商与令牌，卸载再续接换不掉，
+  // 要在没有进行中的 Codex 回合时重连 app-server，之后续接时带上新的（2026-10-12 实测）。只在内存里比 JSON，不进日志。
+  let codexAccessNow = JSON.stringify(launchAccess.codexAccess());
+  agentCatalog.onSettingsChanged(() => {
+    const next = JSON.stringify(launchAccess.codexAccess());
+    if (next === codexAccessNow) return;
+    codexAccessNow = next;
+    restartCodexWhenIdle("codex access changed");
+  });
   const releaseOnTurnEnd = broker.subscribeAll((event) => {
     if (event.turnRef === null) return;
     if (event.type === "turn.started") {
@@ -558,7 +573,7 @@ export function createSuDuoApplication(
     }
     if (event.type === "turn.completed" || event.type === "turn.interrupted") {
       turnScheduler.turnEnded(event.sessionId, event.turnRef.turnId);
-      if (codexRestartPending) restartCodexWhenIdle();
+      if (codexRestartPending !== null) restartCodexWhenIdle(codexRestartPending);
     }
   });
   const schedulerReconcile = setInterval(() => {

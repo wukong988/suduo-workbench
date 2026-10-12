@@ -114,6 +114,8 @@ export const agents = {
         warning: "Has a warning",
         unreachable: "Unreachable",
         connected: "Available",
+        rejected: "Key rejected",
+        failed: "Check failed",
       },
       mode: {
         title: "Access method",
@@ -194,7 +196,7 @@ export const agents = {
         restore: "Restore my Codex config",
         dismiss: "Leave it",
         dialogTitle: "Restore the Codex config",
-        dialogBody: "This deletes these two entries that SuDuo 0.11.0 wrote into ~/.codex/config.toml:",
+        dialogBody: "This deletes the provider SuDuo 0.11.0 wrote into ~/.codex/config.toml (the whole table):",
         modelKeys: "Also delete the model entries written at the same time:",
         modelKeysNone: "No model entries were written at the same time.",
         loginNote: "0.11.0 also replaced Codex's previous sign-in with an API key sign-in, and SuDuo can't undo that for you: after restoring, sign in again with your ChatGPT account below.",

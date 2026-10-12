@@ -37,8 +37,11 @@ export interface AgentCatalogServiceOptions {
   resolve?: (names: readonly string[], options: ResolveExecutableOptions) => string | null;
   /** SuDuo 保管的 Key（A2，ADR-0018）；不给时视为都没有 Key（旧的测试工厂）。 */
   secrets?: AgentSecretStore;
-  /** Codex 自己的登录方式（`account/read`，与 /api/v1/codex/account 同源）；只用来显示生效来源。不给时为 unknown。 */
-  codexAccountMode?: () => Promise<CodexAccountDto["mode"]>;
+  /**
+   * Codex 自己的登录方式：`CodexAccountService` 最近一次读到的（/api/v1/codex/account 读过才有，不为显示来源另起 app-server）；
+   * 只用来显示生效来源，没读过为 null（显示 unknown）。
+   */
+  codexAccountMode?: () => CodexAccountDto["mode"] | null;
 }
 
 /** 本机 Key 存储里这里用到的几个方法（application/secrets/local-secret-store.ts）。 */
@@ -93,7 +96,7 @@ export class AgentCatalogService {
 
   async list(): Promise<AgentListDto> {
     const agents = await Promise.all(this.catalog.map((descriptor) => this.status(descriptor, false)));
-    return { defaultAgentId: this.options.store.defaultAgentId(), agents };
+    return { defaultAgentId: this.options.store.defaultAgentId(), agents: agents.map((dto) => this.withSource(dto)) };
   }
 
   /**
@@ -104,12 +107,27 @@ export class AgentCatalogService {
     const agents = this.catalog.map((descriptor) => {
       const cached = this.cache.get(descriptor.id);
       if (cached !== undefined && cached.expiresAt > this.now()) {
-        return cached.dto;
+        return this.withSource(cached.dto);
       }
       void this.status(descriptor, false).catch(() => undefined);
-      return cached?.dto ?? this.placeholder(descriptor);
+      return this.withSource(cached?.dto ?? this.placeholder(descriptor));
     });
     return { defaultAgentId: this.options.store.defaultAgentId(), agents };
+  }
+
+  /**
+   * 生效来源在回给界面时定（不进检测缓存）：用 SuDuo 保管的 Key 优先；Codex 按最近读到的登录方式（登录、退出后会变，
+   * 不用等检测缓存过期）；其他家用检测时 `claude auth status` 的结果。
+   */
+  private withSource(dto: AgentDto): AgentDto {
+    const source: AgentEffectiveSource = this.usesSuDuoKey(dto.id)
+      ? "suduo_key"
+      : dto.id === "codex"
+        ? codexSource(this.options.codexAccountMode?.() ?? null)
+        : dto.effectiveSource === "suduo_key"
+          ? "unknown"
+          : dto.effectiveSource;
+    return source === dto.effectiveSource ? dto : { ...dto, effectiveSource: source };
   }
 
   private placeholder(descriptor: AgentDescriptor): AgentDto {
@@ -176,7 +194,7 @@ export class AgentCatalogService {
   /** 重新检测（用户登录后点的）：之前运行中记下的登录失败也一并放下，下次用到时再确认。 */
   async recheck(agentId: string): Promise<AgentDto> {
     this.authFailures.delete(agentId);
-    return this.status(this.descriptor(agentId), true);
+    return this.withSource(await this.status(this.descriptor(agentId), true));
   }
 
   settings(): AgentSettingsDto {
@@ -222,8 +240,8 @@ export class AgentCatalogService {
   }
 
   /** 这家 Agent 现在的检测结果（有没过期的缓存就用缓存）。 */
-  agentStatus(agentId: string): Promise<AgentDto> {
-    return this.status(this.descriptor(agentId), false);
+  async agentStatus(agentId: string): Promise<AgentDto> {
+    return this.withSource(await this.status(this.descriptor(agentId), false));
   }
 
   private accessChanged(agentId: string): void {
@@ -410,7 +428,7 @@ export class AgentCatalogService {
 
     switch (descriptor.auth) {
       case "bundled-codex":
-        return base("ready", null, { version, ...versionNote, ...(suDuoKey ? {} : { effectiveSource: await this.codexSource() }) });
+        return base("ready", null, { version, ...versionNote });
       case "acp-session-probe":
         // 登录状态要等 ACP 运行时（S4）用 session/new 的鉴权错误判断；在那之前只能说「已安装」。
         return base("installed", versionNote.reasonCode ?? null, { version, reasonDetail: versionNote.reasonDetail ?? null });
@@ -436,27 +454,6 @@ export class AgentCatalogService {
         }
         return base("installed", "auth_check_failed", { version, reasonDetail: authRun.exitCode === null ? null : `exit ${authRun.exitCode}` });
       }
-    }
-  }
-
-  /** Codex 自己的登录方式 → 生效来源（ChatGPT = 订阅；API Key 等 = Codex 自己的 Key）。读不到为 unknown，不影响状态。 */
-  private async codexSource(): Promise<AgentEffectiveSource> {
-    const read = this.options.codexAccountMode;
-    if (read === undefined) return "unknown";
-    let timer: NodeJS.Timeout | undefined;
-    try {
-      const mode = await Promise.race([
-        read(),
-        new Promise<null>((resolve) => {
-          timer = setTimeout(() => resolve(null), AUTH_TIMEOUT_MS);
-          timer.unref?.();
-        }),
-      ]);
-      return mode === "chatgpt" ? "subscription" : mode === "apiKey" || mode === "other" ? "agent_key" : "unknown";
-    } catch {
-      return "unknown";
-    } finally {
-      if (timer !== undefined) clearTimeout(timer);
     }
   }
 
@@ -529,6 +526,11 @@ export function parseClaudeAuthMethod(stdout: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** Codex 的登录方式 → 生效来源（ChatGPT = 订阅；API Key 等 = Codex 自己的 Key；没登录或没读过 = unknown）。 */
+export function codexSource(mode: CodexAccountDto["mode"] | null): AgentEffectiveSource {
+  return mode === "chatgpt" ? "subscription" : mode === "apiKey" || mode === "other" ? "agent_key" : "unknown";
 }
 
 /** Claude 的登录方式 → 生效来源：claude.ai / oauth_token = 订阅；api_key / api_key_helper / third_party = 它自己的 Key 或网关。 */

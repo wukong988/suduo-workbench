@@ -34,7 +34,7 @@ vi.mock("sonner", () => ({
   Toaster: () => null,
 }));
 
-import { checkOutcome, legacyModelKeys, normalizeKey, parseBaseUrl } from "../src/features/settings/sections/agents/AccessPanel.js";
+import { checkOutcome, legacyModelKeys, legacyProviderLines, normalizeKey, parseBaseUrl } from "../src/features/settings/sections/agents/AccessPanel.js";
 import { messagesFor } from "../src/i18n/messages/index.js";
 import {
   click,
@@ -144,6 +144,7 @@ beforeEach(() => {
     return current;
   });
   apiMocks.codexAccount.mockResolvedValue({ mode: "chatgpt", email: "me@example.com", plan: "plus", requiresOpenaiAuth: true });
+  apiMocks.checkAgentAccess.mockResolvedValue({ access: "suduo_key", result: "ok", statusCode: 200, targetOrigin: "https://llm.example.com", usingProxy: false, networkCode: null, agent: CODEX });
   apiMocks.codexModels.mockResolvedValue({ models: ["gpt-5"], items: [] });
   apiMocks.codexStatusUrl.mockReturnValue("/api/v1/codex/status");
   apiMocks.getSettings.mockResolvedValue(localSettings());
@@ -229,6 +230,26 @@ describe("Codex 的接入", () => {
     expect(document.querySelector('[data-testid="settings-dirty-bar"]')).toBeNull();
   });
 
+  it("用 SuDuo 保管的 Key 时，块标题旁的状态按「检测」的结果（不看 Codex 自己的模型清单）；手动检测后跟着变", async () => {
+    current = settingsWith({ codex: { access: "suduo_key", keyMasked: "••••3f9a" } });
+    apiMocks.codexModels.mockRejectedValue(new Error("model/list failed"));
+    const { node } = await open("/settings/agents/codex");
+    const header = () => q(node, "codex-access")?.querySelector("header")?.textContent ?? "";
+    await vi.waitFor(() => expect(header()).toContain("可用"));
+    expect(apiMocks.checkAgentAccess).toHaveBeenCalledWith("codex");
+    apiMocks.checkAgentAccess.mockResolvedValue({ access: "suduo_key", result: "unauthorized", statusCode: 401, targetOrigin: "https://llm.example.com", usingProxy: false, networkCode: null, agent: CODEX });
+    await click(row(node, "model-test")?.querySelector("button"));
+    await settle();
+    expect(header()).toContain("Key 不被接受");
+  });
+
+  it("用 Codex 自己的登录时，当前生效按刚读到的登录方式（API Key 登录 = Codex 自己的 Key）", async () => {
+    apiMocks.codexAccount.mockResolvedValue({ mode: "apiKey", email: null, plan: null, requiresOpenaiAuth: false });
+    const { node } = await open("/settings/agents/codex");
+    await vi.waitFor(() => expect(q(node, "access-source")?.dataset["source"]).toBe("agent_key"));
+    expect(q(node, "access-source")?.textContent).toBe("Codex 自己配置的 Key 或网关");
+  });
+
   it("当前生效：随这家 Agent 的检测显示；用 SuDuo 保管的 Key 时写明", async () => {
     apiMocks.listLocalAgents.mockResolvedValue({ defaultAgentId: "codex", agents: [{ ...CODEX, effectiveSource: "suduo_key" }, CLAUDE] });
     current = settingsWith({ codex: { access: "suduo_key", keyMasked: "••••3f9a" } });
@@ -245,6 +266,8 @@ describe("0.11.0 写进 ~/.codex 的遗留", () => {
     model: "gpt-6-sol",
     reasoningEffort: "high",
     contextWindow: 400000,
+    userLayer: { modelProvider: "suduo", model: "gpt-6-sol", reasoningEffort: "high", contextWindow: 400000 },
+    legacyProviderTable: { name: "SuDuo 模型服务", base_url: "https://relay.example.com/v1", wire_api: "responses" },
   });
 
   it("没有遗留时不提示", async () => {
@@ -266,7 +289,7 @@ describe("0.11.0 写进 ~/.codex 的遗留", () => {
     expect(document.querySelector('[data-testid="settings-dirty-bar"]')).not.toBeNull();
   });
 
-  it("还原：确认框列出要删的两项与可选的模型项、说明要重新做 ChatGPT 登录；勾上才一并删模型项", async () => {
+  it("还原：确认框列出要删的全部项（服务商整张表）与可选的模型项、说明要重新做 ChatGPT 登录；勾上才一并删模型项", async () => {
     apiMocks.modelProvider.mockResolvedValue(legacy);
     apiMocks.restoreCodexLegacyProvider.mockResolvedValue({
       removed: ["model_provider", "model_providers.suduo", "model", "model_reasoning_effort", "model_context_window"],
@@ -275,8 +298,13 @@ describe("0.11.0 写进 ~/.codex 的遗留", () => {
     const { node } = await open("/settings/agents/codex");
     await click(q(node, "codex-legacy-restore"));
     const dialog = document.querySelector<HTMLElement>('[data-testid="confirm-dialog"]')!;
-    expect(dialog.textContent).toContain('model_provider = "suduo"');
-    expect(dialog.textContent).toContain("[model_providers.suduo]");
+    expect([...dialog.querySelectorAll('[data-testid="codex-legacy-lines"] span')].map((line) => line.textContent)).toEqual([
+      'model_provider = "suduo"',
+      "[model_providers.suduo]",
+      'name = "SuDuo 模型服务"',
+      'base_url = "https://relay.example.com/v1"',
+      'wire_api = "responses"',
+    ]);
     expect(dialog.textContent).toContain('model = "gpt-6-sol"');
     expect(dialog.textContent).toContain("model_context_window = 400000");
     expect(dialog.textContent).toContain("重新登录");
@@ -357,7 +385,13 @@ describe("接入的小工具", () => {
     expect(checkOutcome({ ...base, access: "agent", result: null }, t, () => undefined)).toEqual({ ok: true, text: "就绪 · 以它自己的检测为准" });
   });
 
-  it("还原时可选的模型项按 config.toml 的写法列出", () => {
-    expect(legacyModelKeys(modelProviderSettings({ model: "gpt-x", contextWindow: 200000 }) as never)).toEqual(['model = "gpt-x"', "model_context_window = 200000"]);
+  it("还原时列的项按 config.toml 的写法；模型项只列用户层里有的（生效值来自别的层时不列）", () => {
+    const dto = modelProviderSettings({
+      model: "from-project",
+      userLayer: { modelProvider: "suduo", model: "gpt-x", reasoningEffort: null, contextWindow: 200000 },
+      legacyProviderTable: { base_url: "https://r/v1", auth: { command: "x" } },
+    }) as never;
+    expect(legacyModelKeys(dto)).toEqual(['model = "gpt-x"', "model_context_window = 200000"]);
+    expect(legacyProviderLines(dto)).toEqual(['model_provider = "suduo"', "[model_providers.suduo]", 'base_url = "https://r/v1"', 'auth = {"command":"x"}']);
   });
 });

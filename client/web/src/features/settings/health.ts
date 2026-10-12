@@ -8,6 +8,7 @@ import {
 } from "@suduo/client-contracts";
 import type { RequirementsSettingsDto, RequirementsWorkspaceMappingDto, WorkspaceMappingVerification } from "../../api/client.js";
 import { summarizeDoctor, type DoctorCheck } from "../../app/pages/doctor-summary.js";
+import { usesSuDuoKey } from "../agents/access.js";
 import { classifyFailure } from "../../feedback/classify.js";
 import { currentLocale } from "../../i18n/locale.js";
 import { messagesFor, type Messages } from "../../i18n/messages/index.js";
@@ -135,14 +136,6 @@ export function codexSetting(settings: AgentSettingsDto | undefined): AgentSetti
   return settings?.agents.find((agent) => agent.id === "codex");
 }
 
-/**
- * Codex 用 SuDuo 保管的 Key（Agent 接入整合 A2）：选了「使用 SuDuo 保管的 Key」且 Key 在，就不用再看 Codex 自己的登录。
- * 选了却没填 Key 时会话用 Codex 自己的登录（与服务端 launch-access.ts 同一判定）。
- */
-export function codexSuDuoKeyReady(setting: AgentSettingDto | undefined): boolean {
-  return setting !== undefined && setting.access === "suduo_key" && setting.keyMasked !== null;
-}
-
 /** Codex 自己已登录（ChatGPT、API Key 或其他方式，包括 0.11.0 用 API Key 登录留下的）。读不到时按没登录算。 */
 export function codexSignedIn(account: CodexAccountDto | undefined): boolean {
   return account !== undefined && account.mode !== "none";
@@ -160,7 +153,7 @@ export function codexAccessState(
   account: Probe<CodexAccountDto>,
   isDefault: boolean,
 ): CodexAccessState {
-  if (codexSuDuoKeyReady(setting)) return "ready";
+  if (usesSuDuoKey(setting)) return "ready";
   if (account.pending) return "checking";
   if (codexSignedIn(account.data)) return "ready";
   return isDefault ? "missing" : "notNeeded";

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { localizeTurnError, runtimeNoticeText } from "../src/event-projection/shared.js";
 import type { AgentSettingDto } from "@suduo/client-contracts";
-import { codexAccessState, codexSuDuoKeyReady } from "../src/features/settings/health.js";
+import { usesSuDuoKey } from "../src/features/agents/access.js";
+import { codexAccessState } from "../src/features/settings/health.js";
 import { messagesFor } from "../src/i18n/messages/index.js";
 
 /** Agent 接入整合 S0（0.11.1）：报错与提示不再只按 Codex 说。 */
@@ -64,8 +65,8 @@ describe("「Codex 接入」几处共用的判定（A2 起：SuDuo 保管的 Key
   });
 
   it("选了 SuDuo 保管的 Key 却没填 Key：不算接入（会话用 Codex 自己的登录），也不算填了服务地址", () => {
-    expect(codexSuDuoKeyReady(setting({ access: "suduo_key" }))).toBe(false);
-    expect(codexSuDuoKeyReady(setting({ access: "agent", keyMasked: "••••1234" }))).toBe(false);
+    expect(usesSuDuoKey(setting({ access: "suduo_key" }))).toBe(false);
+    expect(usesSuDuoKey(setting({ access: "agent", keyMasked: "••••1234" }))).toBe(false);
     expect(codexAccessState(setting({ access: "suduo_key", baseUrl: "https://llm" }), { pending: false, data: none }, true)).toBe("missing");
     // 0.11.0 用 API Key 登录留下的 Codex 登录：还算接入了（Codex 继续用旧配置）
     expect(codexAccessState(own, { pending: false, data: { ...none, mode: "apiKey" } }, true)).toBe("ready");

@@ -158,6 +158,8 @@ export function modelProviderSettings(patch: Record<string, unknown> = {}) {
     model: null,
     reasoningEffort: null,
     contextWindow: null,
+    userLayer: { modelProvider: null, model: null, reasoningEffort: null, contextWindow: null },
+    legacyProviderTable: null,
     ...patch,
   };
 }

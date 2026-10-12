@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -21,7 +21,8 @@ import { AgentSettingsStore } from "../src/application/agents/agent-settings-sto
 import { LaunchAccess } from "../src/application/agents/launch-access.js";
 import { httpGetStatus } from "../src/application/proxy-connectivity-service.js";
 import { agentKeyRef, LocalSecretStore, maskSecret } from "../src/application/secrets/local-secret-store.js";
-import { ClaudeRuntime, withLaunchEnv, type ClaudeSdk } from "../src/infrastructure/runtime/claude/claude-runtime.js";
+import { claudeAbsolutePathRule, claudePermissionOptions } from "../src/infrastructure/runtime/claude/claude-permissions.js";
+import { ClaudeRuntime, type ClaudeLaunch, type ClaudeSdk } from "../src/infrastructure/runtime/claude/claude-runtime.js";
 import { createSuDuoApplication } from "../src/server-application.js";
 import { CodexRuntime, type CodexThreadAccess } from "../src/infrastructure/runtime/codex/codex-runtime.js";
 
@@ -49,7 +50,7 @@ function stores() {
   const dir = tempDir();
   const settings = new AgentSettingsStore(join(dir, "agent-settings.json"));
   const secrets = new LocalSecretStore(join(dir, "secrets", "access.json"));
-  return { dir, settings, secrets, launch: new LaunchAccess({ settings, secrets }) };
+  return { dir, settings, secrets, launch: new LaunchAccess({ settings, secrets, secretsDir: join(dir, "secrets") }) };
 }
 
 describe("本机 Key 存储（secrets/access.json）", () => {
@@ -59,7 +60,7 @@ describe("本机 Key 存储（secrets/access.json）", () => {
     secrets.set(agentKeyRef("codex"), KEY);
     secrets.set(agentKeyRef("claude-code"), "sk-ant-other-key-9999");
     expect(secrets.get("agent:codex")).toBe(KEY);
-    expect(secrets.masked("agent:claude-code")).toBe("••••9999");
+    expect(maskSecret(secrets.get("agent:claude-code") ?? "")).toBe("••••9999");
     const file = join(dir, "secrets", "access.json");
     if (process.platform !== "win32") {
       expect(statSync(file).mode & 0o777).toBe(0o600);
@@ -87,6 +88,19 @@ describe("本机 Key 存储（secrets/access.json）", () => {
     expect(broken.get("agent:codex")).toBe(KEY);
     // 日志只有事件名，不带内容。
     expect(JSON.stringify(logs)).not.toContain("not json");
+  });
+
+  it("崩溃留下的暂存文件：启动时与写之前清掉自己的（access / claude-launch），别的文件不碰", () => {
+    const dir = tempDir();
+    const secretsDir = join(dir, "secrets");
+    mkdirSync(secretsDir, { recursive: true });
+    const stale = ["access.json.0b1c2d3e-0000-4000-8000-000000000001.tmp", "claude-launch.json.0b1c2d3e-0000-4000-8000-000000000002.tmp"];
+    for (const name of [...stale, "requirements-auth-secret", "notes.tmp"]) writeFileSync(join(secretsDir, name), "x");
+    const secrets = new LocalSecretStore(join(secretsDir, "access.json"));
+    expect(readdirSync(secretsDir).sort()).toEqual(["notes.tmp", "requirements-auth-secret"]);
+    writeFileSync(join(secretsDir, stale[1]!), "x");
+    secrets.set("agent:codex", KEY);
+    expect(readdirSync(secretsDir).sort()).toEqual(["access.json", "notes.tmp", "requirements-auth-secret"]);
   });
 
   it("掩码只露后 4 位，太短的整段遮住", () => {
@@ -167,7 +181,7 @@ describe("生效来源（只展示）", () => {
         if (args[0] === "--version") return execResult("2.1.284 (Claude Code)");
         return execResult(JSON.stringify({ loggedIn: true, authMethod: options.authMethod ?? "claude.ai" }));
       }) as unknown as AgentExec,
-      ...(options.codexMode === undefined ? {} : { codexAccountMode: async () => options.codexMode! }),
+      ...(options.codexMode === undefined ? {} : { codexAccountMode: () => options.codexMode! }),
     });
     return { agents, calls };
   };
@@ -234,19 +248,55 @@ describe("启动注入（launch-access.ts）", () => {
     expect(launch.codexAccess()).toBeNull();
   });
 
-  it("Claude：填了地址 = 网关（BASE_URL + AUTH_TOKEN，删 API_KEY）；没填 = 官方 API Key（删另外两个）", () => {
-    const { settings, secrets, launch } = stores();
+  it("Claude：Key 进 flag 层设置文件（600），压过用户设置的 env；填了地址 = 网关、没填 = 官方地址 + 官方 Key；另一组与换服务商的开关设空串", () => {
+    const { dir, settings, secrets, launch } = stores();
+    expect(launch.claudeLaunch(false)).toBeNull();
     settings.update({ agents: [{ id: "claude-code", access: "suduo_key" }] });
     secrets.set("agent:claude-code", KEY);
-    expect(launch.claudeAccessEnv()).toEqual({ set: { ANTHROPIC_API_KEY: KEY }, unset: ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"] });
+    const switches = {
+      CLAUDE_CODE_USE_BEDROCK: "",
+      CLAUDE_CODE_USE_VERTEX: "",
+      CLAUDE_CODE_USE_FOUNDRY: "",
+      CLAUDE_CODE_USE_ANTHROPIC_AWS: "",
+      CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD: "",
+      CLAUDE_CODE_USE_MANTLE: "",
+      CLAUDE_CODE_USE_GATEWAY: "",
+      CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1",
+    };
+    expect(launch.claudeLaunchEnv()).toEqual({ ANTHROPIC_BASE_URL: "https://api.anthropic.com", ANTHROPIC_API_KEY: KEY, ANTHROPIC_AUTH_TOKEN: "", ...switches });
+    const normal = launch.claudeLaunch(false)!;
+    expect(normal.settingsPath).toBe(join(dir, "secrets", "claude-launch.json"));
+    expect(JSON.parse(readFileSync(normal.settingsPath, "utf8"))).toEqual({ env: launch.claudeLaunchEnv() });
+    if (process.platform !== "win32") expect(statSync(normal.settingsPath).mode & 0o777).toBe(0o600);
+    // 只读档另一份文件，多关 hooks（S0）。
+    const readonly = launch.claudeLaunch(true)!;
+    expect(readonly.settingsPath).toBe(join(dir, "secrets", "claude-launch-readonly.json"));
+    expect(JSON.parse(readFileSync(readonly.settingsPath, "utf8"))).toEqual({ env: launch.claudeLaunchEnv(), disableAllHooks: true });
+    expect(readonly.fingerprint).toBe(normal.fingerprint);
+
     settings.update({ agents: [{ id: "claude-code", baseUrl: "https://gw.example.com" }] });
-    expect(launch.claudeAccessEnv()).toEqual({
-      set: { ANTHROPIC_BASE_URL: "https://gw.example.com", ANTHROPIC_AUTH_TOKEN: KEY },
-      unset: ["ANTHROPIC_API_KEY"],
-    });
-    const inherited = { PATH: "/bin", ANTHROPIC_API_KEY: "user-own", ANTHROPIC_AUTH_TOKEN: "x", ANTHROPIC_BASE_URL: "https://old" };
-    expect(withLaunchEnv(inherited, { set: { ANTHROPIC_API_KEY: KEY }, unset: ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"] })).toEqual({ PATH: "/bin", ANTHROPIC_API_KEY: KEY });
-    expect(withLaunchEnv(inherited, null)).toBe(inherited);
+    expect(launch.claudeLaunchEnv()).toEqual({ ANTHROPIC_BASE_URL: "https://gw.example.com", ANTHROPIC_AUTH_TOKEN: KEY, ANTHROPIC_API_KEY: "", ...switches });
+    // 接入变了：已有的文件换成新内容（不留旧的），指纹跟着变。
+    launch.syncClaudeLaunchFiles();
+    expect(JSON.parse(readFileSync(normal.settingsPath, "utf8")).env.ANTHROPIC_BASE_URL).toBe("https://gw.example.com");
+    expect(launch.claudeLaunch(false)?.fingerprint).not.toBe(normal.fingerprint);
+    // 切回 Claude 自己的：两份文件都删掉。
+    settings.update({ agents: [{ id: "claude-code", access: "agent" }] });
+    launch.syncClaudeLaunchFiles();
+    expect(existsSync(normal.settingsPath)).toBe(false);
+    expect(existsSync(readonly.settingsPath)).toBe(false);
+    expect(launch.claudeLaunch(false)).toBeNull();
+  });
+
+  it("删了 Key：设置监听里删掉 Claude 的启动设置文件", () => {
+    const { dir, settings, secrets, launch } = stores();
+    settings.update({ agents: [{ id: "claude-code", access: "suduo_key" }] });
+    const agents = new AgentCatalogService({ store: settings, secrets, codexBin: "/c" });
+    agents.onSettingsChanged(() => launch.syncClaudeLaunchFiles());
+    agents.setKey("claude-code", KEY);
+    expect(launch.claudeLaunch(false)).not.toBeNull();
+    agents.deleteKey("claude-code");
+    expect(existsSync(join(dir, "secrets", "claude-launch.json"))).toBe(false);
   });
 });
 
@@ -255,13 +305,18 @@ class FakeCodexConnection implements RpcConnection {
   readonly connectionId = "fake-connection";
   readonly transportKind = "stdio" as const;
   readonly requests: Array<{ method: string; params: Record<string, JsonValue> }> = [];
+  /** config/read 回的生效配置；null = 读失败。 */
+  config: Record<string, JsonValue> | null = { model: "global-model" };
 
   async request(method: string, params: JsonValue | undefined, options: RpcRequestOptions): Promise<JsonValue> {
     void options;
     this.requests.push({ method, params: (params ?? {}) as Record<string, JsonValue> });
     if (method === "thread/start" || method === "thread/resume") return { thread: { id: "thread-1" }, model: "gpt-x", reasoningEffort: null };
     if (method === "turn/start") return { turn: { id: `turn-${String(this.requests.length)}` } };
-    if (method === "config/read") return { config: { model: "global-model" }, origins: {}, layers: [] };
+    if (method === "config/read") {
+      if (this.config === null) throw new Error("config/read timed out");
+      return { config: this.config, origins: {}, layers: [] };
+    }
     if (method === "model/list") return { data: [], nextCursor: null };
     return {};
   }
@@ -337,29 +392,47 @@ describe("Codex 线程参数", () => {
     expect(lines.join("\n")).not.toContain(KEY);
   });
 
-  it("接入改了：下一个回合前先卸载再续接，用上新的令牌；没改不续接", async () => {
-    let access: CodexThreadAccess | null = null;
+  it("接入改了：本机服务重连 app-server 后，续接带上新的令牌；切回 Codex 自己的，续接显式传配置里的服务商、不带旧令牌", async () => {
+    let access: CodexThreadAccess | null = {
+      modelProvider: "suduo_key",
+      config: { "model_providers.suduo_key": { experimental_bearer_token: "old-key-0001" } },
+    };
     const { connection, runtime } = codex(() => access);
     const started = await runtime.startThread({ mode: "create", sessionId: "s-1", projectRoot: "/repo", workspaceRoots: ["/repo"], approvalMode: "ask" });
     const threadRef = started.primaryThread.threadRef;
     await runtime.startTurn(codexTurn(threadRef));
-    expect(connection.of("thread/resume")).toHaveLength(0);
+    // 同一个 app-server 里接入变了也不在回合里自己卸载续接（换不掉，2026-10-12 实测），等重连。
     access = { modelProvider: "suduo_key", config: { "model_providers.suduo_key": { experimental_bearer_token: "new-key-1234" } } };
     await runtime.startTurn(codexTurn(threadRef));
-    const methods = connection.requests.map((request) => request.method);
-    expect(methods.indexOf("thread/unsubscribe")).toBeGreaterThan(-1);
-    expect(methods.indexOf("thread/unsubscribe")).toBeLessThan(methods.indexOf("thread/resume"));
+    expect(connection.of("thread/resume")).toHaveLength(0);
+    // 重连后（监督器把线程标为未就绪），续接带上新的。
+    await runtime.restartConnection("codex access changed");
+    const resume = { mode: "resume" as const, sessionId: "s-1", threadRef, projectRoot: "/repo", workspaceRoots: ["/repo"], approvalMode: "ask" as const };
+    await runtime.startThread(resume);
     expect(connection.of("thread/resume")[0]!.params).toMatchObject({
       modelProvider: "suduo_key",
       config: { "model_providers.suduo_key": { experimental_bearer_token: "new-key-1234" } },
     });
-    await runtime.startTurn(codexTurn(threadRef));
-    expect(connection.of("thread/resume")).toHaveLength(1);
-    // 换回 Codex 自己的：再续接一次，不再带服务商。
     access = null;
-    await runtime.startTurn(codexTurn(threadRef));
-    expect(connection.of("thread/resume")).toHaveLength(2);
+    await runtime.restartConnection("codex access changed");
+    await runtime.startThread(resume);
+    expect(connection.of("thread/resume")[1]!.params["modelProvider"]).toBe("openai");
+    expect(JSON.stringify(connection.of("thread/resume")[1]!.params)).not.toContain("-key-");
+  });
+
+  it("续接一律显式传服务商：用 Codex 自己的时传配置里的 model_provider；读不到配置就不传（退回线程自己记的）", async () => {
+    const { connection, runtime } = codex(() => null);
+    connection.config = { model_provider: "mine" };
+    const threadRef = { runtimeId: "codex-local", runtimeKind: "codex", threadId: "thread-1" };
+    const resume = { mode: "resume" as const, sessionId: "s-1", threadRef, projectRoot: "/repo", workspaceRoots: ["/repo"], approvalMode: "ask" as const };
+    await runtime.startThread(resume);
+    expect(connection.of("thread/resume")[0]!.params["modelProvider"]).toBe("mine");
+    connection.config = null;
+    await runtime.startThread(resume);
     expect(connection.of("thread/resume")[1]!.params).not.toHaveProperty("modelProvider");
+    // 新建线程不读配置、不传（Codex 自己按配置来）。
+    await runtime.startThread({ ...resume, mode: "create" });
+    expect(connection.of("thread/start")[0]!.params).not.toHaveProperty("modelProvider");
   });
 
   it("用 SuDuo 保管的 Key 且设了模型名：会话改回「跟随默认」时回到这个模型名，而不是 Codex 配置里的全局默认", async () => {
@@ -415,8 +488,8 @@ class FakeClaudeQuery {
 
 const RESULT = { type: "result", subtype: "success", is_error: false, result: "ok", usage: { input_tokens: 1, output_tokens: 1 } };
 
-describe("Claude 查询环境", () => {
-  const setup = (access: () => { set: Record<string, string>; unset: string[] } | null) => {
+describe("Claude 查询参数", () => {
+  const setup = (launch: (readonly: boolean) => ClaudeLaunch | null, protectedDirs: readonly string[] = []) => {
     const queries: FakeClaudeQuery[] = [];
     const sdk: ClaudeSdk = {
       query: ({ prompt, options }) => {
@@ -429,12 +502,13 @@ describe("Claude 查询环境", () => {
     const runtime = new ClaudeRuntime({
       resolveExecutable: () => "/usr/local/bin/claude",
       env: () => ({ PATH: "/bin", ANTHROPIC_API_KEY: "user-own-key", ANTHROPIC_BASE_URL: "https://user.example" }),
-      access,
+      launch,
+      protectedDirs,
       sdk,
     });
     return { runtime, queries };
   };
-  const turn = (threadRef: ThreadRef, approvalMode: "ask" | "readonly" = "ask") => ({
+  const turn = (threadRef: ThreadRef, approvalMode: "ask" | "readonly" | "full" = "ask") => ({
     sessionId: "s-1",
     threadRef,
     clientTurnId: "c",
@@ -443,49 +517,68 @@ describe("Claude 查询环境", () => {
     workspaceRoots: ["/repo"],
     approvalMode,
   });
+  const start = async (context: ReturnType<typeof setup>, approvalMode: "ask" | "readonly" = "ask") =>
+    (await context.runtime.startThread({ mode: "create", sessionId: "s-1", projectRoot: "/repo", workspaceRoots: ["/repo"], approvalMode })).primaryThread.threadRef;
 
-  it("用 Claude 自己的：环境照继承；SuDuo 保管的 Key（没填地址）：ANTHROPIC_API_KEY 换成它、删掉另外两个", async () => {
+  it("用 Claude 自己的：环境照继承，不传设置文件（只读档仍是 S0 的设置对象）", async () => {
     const own = setup(() => null);
-    const ownThread = (await own.runtime.startThread({ mode: "create", sessionId: "s-1", projectRoot: "/repo", workspaceRoots: ["/repo"], approvalMode: "ask" })).primaryThread.threadRef;
-    await own.runtime.startTurn(turn(ownThread));
+    await own.runtime.startTurn(turn(await start(own)));
     await vi.waitFor(() => expect(own.queries).toHaveLength(1));
     expect(own.queries[0]!.options.env).toMatchObject({ ANTHROPIC_API_KEY: "user-own-key", ANTHROPIC_BASE_URL: "https://user.example" });
+    expect(own.queries[0]!.options).not.toHaveProperty("settings");
 
-    const suduo = setup(() => ({ set: { ANTHROPIC_API_KEY: KEY }, unset: ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"] }));
-    const threadRef = (await suduo.runtime.startThread({ mode: "create", sessionId: "s-1", projectRoot: "/repo", workspaceRoots: ["/repo"], approvalMode: "readonly" })).primaryThread.threadRef;
-    await suduo.runtime.startTurn(turn(threadRef, "readonly"));
-    await vi.waitFor(() => expect(suduo.queries).toHaveLength(1));
-    const env = suduo.queries[0]!.options.env!;
-    expect(env["ANTHROPIC_API_KEY"]).toBe(KEY);
-    expect(env).not.toHaveProperty("ANTHROPIC_BASE_URL");
-    expect(env).not.toHaveProperty("ANTHROPIC_AUTH_TOKEN");
-    // 只读档同样注入，只读参数不变（R11）。
-    expect(env["ENABLE_CLAUDEAI_MCP_SERVERS"]).toBe("false");
-    expect(suduo.queries[0]!.options.settingSources).toEqual(["user"]);
+    const readonly = setup(() => null);
+    await readonly.runtime.startTurn(turn(await start(readonly, "readonly"), "readonly"));
+    await vi.waitFor(() => expect(readonly.queries).toHaveLength(1));
+    expect(readonly.queries[0]!.options.settings).toEqual({ disableAllHooks: true });
   });
 
-  it("填了地址：BASE_URL + AUTH_TOKEN、删 API_KEY；接入改了，下一个回合重启查询（续接）用上新的", async () => {
-    let access: { set: Record<string, string>; unset: string[] } | null = {
-      set: { ANTHROPIC_BASE_URL: "https://gw.example.com", ANTHROPIC_AUTH_TOKEN: KEY },
-      unset: ["ANTHROPIC_API_KEY"],
-    };
-    const context = setup(() => access);
-    const threadRef = (await context.runtime.startThread({ mode: "create", sessionId: "s-1", projectRoot: "/repo", workspaceRoots: ["/repo"], approvalMode: "ask" })).primaryThread.threadRef;
+  it("用 SuDuo 保管的 Key：settings 传这一档的设置文件路径，Key 不进进程环境；只读档用只读那份，只读参数不变（R11）", async () => {
+    const { settings, secrets, launch } = stores();
+    settings.update({ agents: [{ id: "claude-code", access: "suduo_key" }] });
+    secrets.set("agent:claude-code", KEY);
+    const context = setup((readonly) => launch.claudeLaunch(readonly));
+    await context.runtime.startTurn(turn(await start(context, "readonly"), "readonly"));
+    await vi.waitFor(() => expect(context.queries).toHaveLength(1));
+    const options = context.queries[0]!.options;
+    expect(String(options.settings)).toMatch(/claude-launch-readonly\.json$/);
+    expect(JSON.parse(readFileSync(String(options.settings), "utf8"))).toMatchObject({ disableAllHooks: true, env: { ANTHROPIC_API_KEY: KEY } });
+    expect(JSON.stringify(options.env)).not.toContain(KEY);
+    expect(options.env).toMatchObject({ ENABLE_CLAUDEAI_MCP_SERVERS: "false" });
+    expect(options.settingSources).toEqual(["user"]);
+  });
+
+  it("接入改了：下一个回合重启查询（续接）用上新的；没改同一条查询接着用", async () => {
+    let launch: ClaudeLaunch | null = { settingsPath: "/data/secrets/claude-launch.json", fingerprint: '{"ANTHROPIC_AUTH_TOKEN":"a"}' };
+    const context = setup(() => launch);
+    const threadRef = await start(context);
     await context.runtime.startTurn(turn(threadRef));
     await vi.waitFor(() => expect(context.queries[0]?.received).toHaveLength(1));
-    expect(context.queries[0]!.options.env).toMatchObject({ ANTHROPIC_BASE_URL: "https://gw.example.com", ANTHROPIC_AUTH_TOKEN: KEY });
-    expect(context.queries[0]!.options.env).not.toHaveProperty("ANTHROPIC_API_KEY");
+    expect(context.queries[0]!.options.settings).toBe("/data/secrets/claude-launch.json");
     context.queries[0]!.emit(RESULT);
-    // 没改：同一条查询接着用。
     await context.runtime.startTurn(turn(threadRef));
     await vi.waitFor(() => expect(context.queries[0]!.received).toHaveLength(2));
     context.queries[0]!.emit(RESULT);
-    access = null;
+    launch = null;
     await context.runtime.startTurn(turn(threadRef));
     await vi.waitFor(() => expect(context.queries).toHaveLength(2));
     expect(context.queries[0]!.closed).toBe(true);
     expect(context.queries[1]!.options).toMatchObject({ resume: threadRef.threadId });
-    expect(context.queries[1]!.options.env).toMatchObject({ ANTHROPIC_API_KEY: "user-own-key", ANTHROPIC_BASE_URL: "https://user.example" });
+    expect(context.queries[1]!.options).not.toHaveProperty("settings");
+  });
+
+  it("所有档位都拒读 SuDuo 的密钥目录（拒绝规则在完全访问档也生效；Read 规则 Claude 也套到 Grep、Glob 上）", async () => {
+    const context = setup(() => null, ["/Users/me/.suduo/data/secrets"]);
+    await context.runtime.startTurn(turn(await start(context), "full"));
+    await vi.waitFor(() => expect(context.queries).toHaveLength(1));
+    expect(context.queries[0]!.options.disallowedTools).toEqual(["Read(//Users/me/.suduo/data/secrets/**)"]);
+    for (const mode of ["readonly", "ask", "auto", "full"] as const) {
+      expect(claudePermissionOptions(mode, ["/data/secrets"]).disallowedTools).toContain("Read(//data/secrets/**)");
+    }
+    expect(claudePermissionOptions("ask").disallowedTools).toEqual([]);
+    // 绝对路径要写成 // 开头；Windows 的盘符按 Claude 的写法换成 //c/...
+    expect(claudeAbsolutePathRule("Read", "/data/secrets/")).toBe("Read(//data/secrets/**)");
+    expect(claudeAbsolutePathRule("Read", "C:\\Users\\me\\AppData\\SuDuo\\secrets")).toBe("Read(//c/Users/me/AppData/SuDuo/secrets/**)");
   });
 });
 
@@ -609,6 +702,16 @@ describe("Key 与接入的接口（HTTP，经 createSuDuoApplication 装配）",
       const listed = await application.server.inject({ method: "GET", url: "/api/v1/settings/agents", headers: { host: headers.host } });
       expect(listed.body).not.toContain(KEY);
       expect((await call("PUT", "/api/v1/settings/agents/gemini/key", { key: KEY })).statusCode).toBe(400);
+      // Codex 的接入变了（选了 SuDuo 保管的 Key 且填了 Key）：没有进行中的 Codex 回合，马上重连 app-server；没变不重连。
+      const restarts = vi.spyOn(application.runtime, "restartConnection");
+      await call("PUT", "/api/v1/settings/agents/codex/key", { key: KEY });
+      expect(restarts).toHaveBeenCalledWith("codex access changed");
+      await call("PUT", "/api/v1/settings/agents", { agents: [{ id: "codex", enabled: true }] });
+      expect(restarts).toHaveBeenCalledTimes(1);
+      await call("DELETE", "/api/v1/settings/agents/codex/key");
+      expect(restarts).toHaveBeenCalledTimes(2);
+      // Claude 的启动设置文件：Key 在时按需写，删 Key 后跟着删。
+      expect(existsSync(join(root, "secrets", "claude-launch.json"))).toBe(false);
       const removed = await call("DELETE", "/api/v1/settings/agents/claude-code/key");
       expect((removed.json() as { agents: Array<{ id: string; keyMasked: string | null }> }).agents.find((agent) => agent.id === "claude-code")?.keyMasked).toBeNull();
     } finally {

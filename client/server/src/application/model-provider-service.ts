@@ -61,18 +61,28 @@ export const LEGACY_MODEL_KEYS = ["model", "model_reasoning_effort", "model_cont
 export class ModelProviderService {
   constructor(private readonly options: ModelProviderServiceOptions) {}
 
-  /** 0.11.0 遗留检测：只看用户自己那一层（config.toml）里 SuDuo 写的项；模型三项给当前生效值。 */
+  /**
+   * 0.11.0 遗留检测：只看用户自己那一层（config.toml）里 SuDuo 写的项，并给出用户层的原值与 `[model_providers.suduo]` 整张表
+   * （还原的确认框据此列出将删除的全部项）；顶层模型三项另给当前生效值（会话模型菜单显示 Codex 的全局默认用）。
+   */
   async get(): Promise<CodexLegacyProviderDto> {
     const result = await this.options.controlPlane.configRead({ includeLayers: true });
     const user = userLayerConfig(result.layers);
-    const legacyProvider = providerConfig(user, LEGACY_PROVIDER_ID) ?? providerConfig(result.config, LEGACY_PROVIDER_ID);
-    const contextWindow = result.config["model_context_window"];
+    const userTable = providerConfig(user, LEGACY_PROVIDER_ID);
+    const legacyProvider = userTable ?? providerConfig(result.config, LEGACY_PROVIDER_ID);
     return {
-      legacyProviderPresent: user["model_provider"] === LEGACY_PROVIDER_ID || providerConfig(user, LEGACY_PROVIDER_ID) !== null,
+      legacyProviderPresent: user["model_provider"] === LEGACY_PROVIDER_ID || userTable !== null,
       baseUrl: stringValue(legacyProvider?.["base_url"]) || null,
       model: stringValue(result.config["model"]) || null,
       reasoningEffort: stringValue(result.config["model_reasoning_effort"]) || null,
-      contextWindow: typeof contextWindow === "number" && Number.isInteger(contextWindow) ? contextWindow : null,
+      contextWindow: integerValue(result.config["model_context_window"]),
+      userLayer: {
+        modelProvider: stringValue(user["model_provider"]) || null,
+        model: stringValue(user["model"]) || null,
+        reasoningEffort: stringValue(user["model_reasoning_effort"]) || null,
+        contextWindow: integerValue(user["model_context_window"]),
+      },
+      legacyProviderTable: userTable === null ? null : (redactSecrets(userTable) as Record<string, JsonValue>),
     };
   }
 
@@ -186,4 +196,20 @@ function asObject(value: JsonValue | undefined): Record<string, JsonValue> | nul
 
 function stringValue(value: JsonValue | undefined): string | null {
   return typeof value === "string" ? value : null;
+}
+
+function integerValue(value: JsonValue | undefined): number | null {
+  return typeof value === "number" && Number.isInteger(value) ? value : null;
+}
+
+/** 看起来像凭据的键（令牌、密钥、密码、请求头）：值不回给界面。`env_key` 是环境变量名，不算。 */
+const SECRET_KEY = /token|secret|password|authorization|header|api_?key/i;
+
+/** 表里像凭据的值换成「••••」（含嵌套的表，如 `auth`、`http_headers`）。 */
+function redactSecrets(value: JsonValue): JsonValue {
+  if (Array.isArray(value)) return value.map(redactSecrets);
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [key, key !== "env_key" && SECRET_KEY.test(key) ? "••••" : redactSecrets(item)]),
+  );
 }

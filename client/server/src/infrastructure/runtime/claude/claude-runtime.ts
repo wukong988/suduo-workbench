@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type {
@@ -56,10 +56,12 @@ export interface ClaudeRuntimeOptions {
   /** 交给 claude 的环境（已去掉父会话标识、带上出网代理设置）；每次启动查询时取。 */
   env(): Record<string, string>;
   /**
-   * 接入（Agent 接入整合 A2）：用 SuDuo 保管的 Key 时要在环境上删掉、叠上的变量；用 Claude 自己的登录或配置时为 null。
-   * 每次启动查询时取；开回合时发现变了，就重启查询（续接不丢历史）。
+   * 接入（Agent 接入整合 A2）：用 SuDuo 保管的 Key 时，这一档（只读 / 其他）的 flag 层设置文件路径（`settings: <路径>`，
+   * 压过用户自己的 Claude 设置）；用 Claude 自己的登录或配置时为 null。每次启动查询时取；开回合时发现变了就重启查询（续接不丢历史）。
    */
-  access?(): ClaudeLaunchEnv | null;
+  launch?(readonly: boolean): ClaudeLaunch | null;
+  /** 所有档位都拒读的目录（SuDuo 的密钥目录）：Read 规则 Claude 也套到 Grep、Glob 上（2026-10-12 实测）。 */
+  protectedDirs?: readonly string[];
   sdk?: ClaudeSdk;
   /** Claude 报登录失效时回调（把这家 Agent 标成需要登录）。 */
   onAuthRequired?(): void;
@@ -68,10 +70,12 @@ export interface ClaudeRuntimeOptions {
   log?(line: Record<string, unknown>): void;
 }
 
-/** Claude 查询的接入环境（见 application/agents/launch-access.ts 的 claudeAccessEnv）。 */
-export interface ClaudeLaunchEnv {
-  set: Record<string, string>;
-  unset: string[];
+/** Claude 查询的接入（见 application/agents/launch-access.ts 的 claudeLaunch）。 */
+export interface ClaudeLaunch {
+  /** flag 层设置文件（600），里面的 env 带 Key。 */
+  settingsPath: string;
+  /** 接入的内容（只在内存里比较，不进日志）：变了就重启查询。 */
+  fingerprint: string;
 }
 
 interface PendingApproval {
@@ -99,7 +103,7 @@ interface ClaudeSession {
   translator: ClaudeTurnTranslator;
   /** 活着的查询启动时用的档位（只读、完全访问要按启动参数重启）。 */
   queryMode: RuntimeApprovalMode | null;
-  /** 活着的查询启动时用的接入的指纹（不存 Key 本身）；接入变了要重启查询（A2）。 */
+  /** 活着的查询启动时用的接入（ClaudeLaunch.fingerprint，用 Claude 自己的为空串）；接入变了要重启查询（A2）。 */
   queryAccess: string;
   /** 查询正在启动（同一会话只启动一条，并发的回合等它）。 */
   starting: Promise<InputQueue> | null;
@@ -307,12 +311,12 @@ export class ClaudeRuntime implements AgentRuntime {
     const live = session.query;
     if (live === null || session.queryMode === null) return;
     // 跨只读 / 完全访问，或接入改了（A2：换了接入方式、Key 或地址）：重启查询，下面续接时用上新的。
-    if (!sameQueryShape(session.queryMode, turn.approvalMode) || session.queryAccess !== launchFingerprint(this.options.access?.() ?? null)) {
+    if (!sameQueryShape(session.queryMode, turn.approvalMode) || session.queryAccess !== (this.options.launch?.(turn.approvalMode === "readonly")?.fingerprint ?? "")) {
       this.closeQuery(session);
       return;
     }
     if (session.queryMode !== turn.approvalMode) {
-      await this.control(session, (query) => query.setPermissionMode(claudePermissionOptions(turn.approvalMode).permissionMode));
+      await this.control(session, (query) => query.setPermissionMode(claudePermissionOptions(turn.approvalMode, this.options.protectedDirs).permissionMode));
       session.queryMode = turn.approvalMode;
     }
     if (modelChanged) {
@@ -378,26 +382,26 @@ export class ClaudeRuntime implements AgentRuntime {
         } satisfies RuntimeNoticePayload,
       });
     }
-    const permissions = claudePermissionOptions(session.approvalMode);
+    const permissions = claudePermissionOptions(session.approvalMode, this.options.protectedDirs);
     const connectionId = randomUUID();
     const input = new InputQueue();
     session.stderr = [];
-    // 接入（A2）：用 SuDuo 保管的 Key 时在继承环境上叠加；只读档同样注入（只读参数不变，R11）。
-    const access = this.options.access?.() ?? null;
-    if (access !== null) {
-      this.log({ event: "launch.assembled", agent: CLAUDE_AGENT_ID, access: "suduo_key", gateway: "ANTHROPIC_BASE_URL" in access.set, sessionId: session.sessionId });
+    // 接入（A2）：用 SuDuo 保管的 Key 时走 flag 层设置文件（Key 不进进程环境，也不在命令行参数里）；只读档的文件另关 hooks（R11）。
+    const launch = this.options.launch?.(session.approvalMode === "readonly") ?? null;
+    if (launch !== null) {
+      this.log({ event: "launch.assembled", agent: CLAUDE_AGENT_ID, access: "suduo_key", sessionId: session.sessionId });
     }
     const options: Options = {
       cwd: session.cwd,
       pathToClaudeCodeExecutable: executable,
       // 如实标识调用方（ADR-0016 第 5 条）；只读档的额外开关见 claudePermissionOptions。
-      env: withLoopbackNoProxy({ ...withLaunchEnv(this.options.env(), access), CLAUDE_AGENT_SDK_CLIENT_APP: "suduo", ...permissions.env }),
+      env: withLoopbackNoProxy({ ...this.options.env(), CLAUDE_AGENT_SDK_CLIENT_APP: "suduo", ...permissions.env }),
       // 已有记录就续接；还没有（新会话，或建好后还没跑过回合）就用这个 ID 新开，线程 ID 前后一致。
       ...(resume ? { resume: session.threadId } : { sessionId: session.threadId }),
       permissionMode: permissions.permissionMode,
       ...(permissions.allowDangerouslySkipPermissions === true ? { allowDangerouslySkipPermissions: true } : {}),
       settingSources: permissions.settingSources,
-      ...(permissions.settings === undefined ? {} : { settings: permissions.settings }),
+      ...(launch !== null ? { settings: launch.settingsPath } : permissions.settings === undefined ? {} : { settings: permissions.settings }),
       ...(permissions.tools === undefined ? {} : { tools: permissions.tools }),
       strictMcpConfig: permissions.strictMcpConfig,
       allowedTools: permissions.allowedTools,
@@ -421,7 +425,7 @@ export class ClaudeRuntime implements AgentRuntime {
     session.input = input;
     session.connectionId = connectionId;
     session.queryMode = session.approvalMode;
-    session.queryAccess = launchFingerprint(access);
+    session.queryAccess = launch?.fingerprint ?? "";
     void this.pump(session, query, connectionId);
     return input;
   }
@@ -775,17 +779,4 @@ class InputQueue implements AsyncIterable<SDKUserMessage> {
       this.wake = null;
     }
   }
-}
-
-/** 在继承的环境上套用接入：先删 unset，再叠 set（不改入参）。没有接入时原样返回。 */
-export function withLaunchEnv(base: Record<string, string>, access: ClaudeLaunchEnv | null): Record<string, string> {
-  if (access === null) return base;
-  const next = { ...base };
-  for (const name of access.unset) delete next[name];
-  return { ...next, ...access.set };
-}
-
-/** 接入的指纹（只在内存里比较，取哈希，不留 Key 本身）；没有接入是空串。 */
-function launchFingerprint(access: ClaudeLaunchEnv | null): string {
-  return access === null ? "" : createHash("sha256").update(JSON.stringify(access)).digest("hex").slice(0, 16);
 }

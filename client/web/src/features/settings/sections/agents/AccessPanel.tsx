@@ -1,6 +1,17 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import type { AgentAccess, AgentAccessCheckDto, AgentDto, AgentListDto, AgentSettingDto, AgentSettingsDto, CodexLegacyProviderDto } from "@suduo/client-contracts";
+import type {
+  AgentAccess,
+  AgentAccessCheckDto,
+  AgentDto,
+  AgentEffectiveSource,
+  AgentListDto,
+  AgentSettingDto,
+  AgentSettingsDto,
+  CodexAccountDto,
+  CodexLegacyProviderDto,
+  JsonValue,
+} from "@suduo/client-contracts";
 import { AlertTriangleIcon, KeyRoundIcon, RotateCwIcon, TerminalIcon, Trash2Icon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { Banner } from "@/components/ui/banner";
@@ -16,13 +27,14 @@ import { currentLocale } from "../../../../i18n/locale.js";
 import { messagesFor, type Messages } from "../../../../i18n/messages/index.js";
 import { useT } from "../../../../i18n/provider.js";
 import { showMessage } from "../../../../ui/message.js";
+import { usesSuDuoKey } from "../../../agents/access.js";
 import { localAgentsKey } from "../../../agents/queries.js";
 import { configWarningOf, useCodexStatus } from "../../codex-status.js";
 import { SaveBar, useUnsavedChanges } from "../../components/frame.js";
 import { rowDescId, rowLabelId, SectionSkeleton, SettingsBlock, SettingsRow, StatusPill } from "../../components/kit.js";
 import { TestConnection, type TestOutcome } from "../../components/TestConnection.js";
 import { codexAccessState, codexSetting } from "../../health.js";
-import { agentSettingsQuery, codexAccountQuery, codexModelsQuery, modelProviderQuery, settingsKeys } from "../../queries.js";
+import { agentAccessCheckQuery, agentSettingsQuery, codexAccountQuery, codexModelsQuery, modelProviderQuery, settingsKeys } from "../../queries.js";
 import { MODEL_SERVICE_TARGET } from "../../sections.js";
 import { useQueryFailure } from "../../use-query-failure.js";
 import { openTerminalLogin, STATUS_TONE } from "../AgentsSection.js";
@@ -219,17 +231,29 @@ export function AccessPanel({
   );
 }
 
-/** Codex「接入」块标题旁的状态（与导航提示点、诊断同一判定 codexAccessState）。 */
+/**
+ * Codex「接入」块标题旁的状态（与导航提示点、诊断同一判定 codexAccessState）。用 SuDuo 保管的 Key 时按「检测」的结果显示
+ * （Codex 自己的模型清单走的是它配置里的服务商，与这把 Key 无关）；用 Codex 自己的时按 Codex 的模型清单。
+ */
 function CodexAccessPill({ setting }: { setting: AgentSettingDto }) {
   const text = useT().agents.detail.access.status;
   const settings = useQuery(agentSettingsQuery);
   const models = useQuery(codexModelsQuery);
-  const suDuoKey = setting.access === "suduo_key" && setting.keyMasked !== null;
+  const suDuoKey = usesSuDuoKey(setting);
+  const check = useQuery({ ...agentAccessCheckQuery(setting), enabled: suDuoKey });
   const account = useQuery({ ...codexAccountQuery, enabled: !suDuoKey });
   const warning = configWarningOf(useCodexStatus());
+  if (suDuoKey) {
+    const result = check.data?.result;
+    if (check.isPending) return <StatusPill tone="neutral">{text.checking}</StatusPill>;
+    if (result === "ok") return <StatusPill tone="success">{text.connected}</StatusPill>;
+    if (result === "unauthorized") return <StatusPill tone="danger">{text.rejected}</StatusPill>;
+    if (result === "unreachable") return <StatusPill tone="danger">{text.unreachable}</StatusPill>;
+    return <StatusPill tone="danger">{text.failed}</StatusPill>;
+  }
   const access = codexAccessState(
     codexSetting(settings.data),
-    suDuoKey ? { pending: false } : { data: account.data, error: account.error, pending: account.isPending },
+    { data: account.data, error: account.error, pending: account.isPending },
     (settings.data?.defaultAgentId ?? "codex") === "codex",
   );
   if (access === "checking") return <StatusPill tone="neutral">{text.checking}</StatusPill>;
@@ -282,6 +306,10 @@ function AccessForm({
 
   const suDuoKey = setting.access === "suduo_key";
   const dirty = suDuoKey && !sameDraft(draft, saved);
+  // 当前生效：Codex 用自己的登录时，按刚读到的登录方式（与服务端同一映射），不等 Agent 列表的检测缓存。
+  const account = useQuery({ ...codexAccountQuery, enabled: isCodex && !usesSuDuoKey(setting) });
+  const source: AgentEffectiveSource =
+    isCodex && !usesSuDuoKey(setting) && account.data !== undefined ? codexSourceOf(account.data.mode) : (agent?.effectiveSource ?? "unknown");
   useUnsavedChanges(`agent-access-${agentId}`, dirty, text.saveTitle);
 
   const baseUrl = parseBaseUrl(draft.baseUrl);
@@ -346,10 +374,13 @@ function AccessForm({
   /** 0.11.0 遗留：「重新填到 SuDuo」——切到 SuDuo 保管的 Key，带入地址、模型名、上下文上限（还没保存），Key 需重填。 */
   const refill = async (legacy: CodexLegacyProviderDto) => {
     await switchAccess("suduo_key");
+    // 带入 0.11.0 写进用户 config.toml 的值（用户层没有时用当前生效值）。
+    const model = legacy.userLayer.model ?? legacy.model;
+    const contextWindow = legacy.userLayer.contextWindow ?? legacy.contextWindow;
     setDraft({
       baseUrl: legacy.baseUrl ?? "",
-      model: legacy.model ?? "",
-      contextWindow: legacy.contextWindow === null ? "" : String(legacy.contextWindow),
+      model: model ?? "",
+      contextWindow: contextWindow === null ? "" : String(contextWindow),
     });
     setEditingKey(true);
     showMessage(text.legacy.refilled, "info");
@@ -357,6 +388,8 @@ function AccessForm({
 
   const runCheck = async (): Promise<TestOutcome> => {
     const result = await api.checkAgentAccess(agentId);
+    // 状态胶囊（用 SuDuo 保管的 Key 时）按检测结果显示：手动检测的结果也写进同一份缓存。
+    queryClient.setQueryData(agentAccessCheckQuery(setting).queryKey, result);
     // 检测顺带拿到的最新状态写回列表（详情页顶部的状态跟着变）。
     queryClient.setQueryData<AgentListDto>(localAgentsKey, (list) =>
       list === undefined ? list : { ...list, agents: list.agents.map((item) => (item.id === agentId ? result.agent : item)) },
@@ -485,8 +518,8 @@ function AccessForm({
 
       <SettingsRow anchor="access-source" title={text.source.title} description={text.source.description}>
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-small text-foreground" data-testid="access-source" data-source={agent?.effectiveSource ?? "unknown"}>
-            {sourceLabel(agent?.effectiveSource ?? "unknown", name, text.source)}
+          <span className="text-small text-foreground" data-testid="access-source" data-source={source}>
+            {sourceLabel(source, name, text.source)}
           </span>
           {agent === undefined ? null : <StatusPill tone={STATUS_TONE[agent.status]}>{t.agents.section.status[agent.status]}</StatusPill>}
         </div>
@@ -500,7 +533,12 @@ function AccessForm({
   );
 }
 
-function sourceLabel(source: AgentDto["effectiveSource"], name: string, text: Messages["agents"]["detail"]["access"]["source"]): string {
+/** Codex 的登录方式 → 生效来源（与服务端 agent-catalog-service.ts 的 codexSource 同一映射）。 */
+export function codexSourceOf(mode: CodexAccountDto["mode"]): AgentEffectiveSource {
+  return mode === "chatgpt" ? "subscription" : mode === "apiKey" || mode === "other" ? "agent_key" : "unknown";
+}
+
+function sourceLabel(source: AgentEffectiveSource, name: string, text: Messages["agents"]["detail"]["access"]["source"]): string {
   return source === "agent_key" ? text.agent_key(name) : text[source];
 }
 
@@ -692,12 +730,28 @@ function CodexConfigWarning() {
   );
 }
 
-/** 0.11.0 同期写入、还原时可选一并删除的模型项（键名照 config.toml 写）。 */
-export function legacyModelKeys(legacy: CodexLegacyProviderDto): string[] {
+/** 一个配置值照 TOML 的样子写（字符串带引号，表与数组写成 JSON）。 */
+function tomlValue(value: JsonValue): string {
+  return typeof value === "string" ? `"${value}"` : typeof value === "number" || typeof value === "boolean" ? String(value) : JSON.stringify(value);
+}
+
+/** 还原一定会删的项：用户层的 `model_provider = "suduo"`，以及 `[model_providers.suduo]` 整张表（逐行列出表里的内容）。 */
+export function legacyProviderLines(legacy: CodexLegacyProviderDto): string[] {
   return [
-    ...(legacy.model === null ? [] : [`model = "${legacy.model}"`]),
-    ...(legacy.reasoningEffort === null ? [] : [`model_reasoning_effort = "${legacy.reasoningEffort}"`]),
-    ...(legacy.contextWindow === null ? [] : [`model_context_window = ${String(legacy.contextWindow)}`]),
+    ...(legacy.userLayer.modelProvider === "suduo" ? ['model_provider = "suduo"'] : []),
+    ...(legacy.legacyProviderTable === null
+      ? []
+      : ["[model_providers.suduo]", ...Object.entries(legacy.legacyProviderTable).map(([key, value]) => `${key} = ${tomlValue(value)}`)]),
+  ];
+}
+
+/** 0.11.0 同期写入、还原时可选一并删除的模型项（只列用户层里有的，键名照 config.toml 写）。 */
+export function legacyModelKeys(legacy: CodexLegacyProviderDto): string[] {
+  const user = legacy.userLayer;
+  return [
+    ...(user.model === null ? [] : [`model = "${user.model}"`]),
+    ...(user.reasoningEffort === null ? [] : [`model_reasoning_effort = "${user.reasoningEffort}"`]),
+    ...(user.contextWindow === null ? [] : [`model_context_window = ${String(user.contextWindow)}`]),
   ];
 }
 
@@ -776,10 +830,12 @@ function LegacyNotice({ onRefill }: { onRefill(legacy: CodexLegacyProviderDto): 
         description={
           <div className="flex flex-col gap-2">
             <span>{text.dialogBody}</span>
-            <code className="block rounded-sm bg-code-bg px-2 py-1 font-mono text-caption">
-              model_provider = "suduo"
-              <br />
-              [model_providers.suduo]
+            <code className="block rounded-sm bg-code-bg px-2 py-1 font-mono text-caption" data-testid="codex-legacy-lines">
+              {legacyProviderLines(data).map((line) => (
+                <span key={line} className="block">
+                  {line}
+                </span>
+              ))}
             </code>
           </div>
         }

@@ -116,6 +116,8 @@ export const agents = {
         warning: "有提醒",
         unreachable: "连不上",
         connected: "可用",
+        rejected: "Key 不被接受",
+        failed: "检测没通过",
       },
       mode: {
         title: "接入方式",
@@ -197,7 +199,7 @@ export const agents = {
         restore: "还原我的 Codex 配置",
         dismiss: "不处理",
         dialogTitle: "还原 Codex 配置",
-        dialogBody: "会从 ~/.codex/config.toml 删掉 SuDuo 0.11.0 写入的这两项：",
+        dialogBody: "会从 ~/.codex/config.toml 删掉 SuDuo 0.11.0 写入的服务商（整张表）：",
         modelKeys: "同时删掉同期写入的模型项：",
         modelKeysNone: "没有同期写入的模型项。",
         loginNote: "0.11.0 用 API Key 登录顶掉了 Codex 原来的登录，这一步 SuDuo 替你还原不了：还原后请在下面用 ChatGPT 账号重新登录。",

@@ -696,6 +696,15 @@ export interface CodexLegacyProviderDto {
   reasoningEffort: string | null;
   /** 当前生效的顶层 model_context_window（tokens）；null = 未声明。 */
   contextWindow: number | null;
+  /** 用户层（config.toml）里这几项的原值：还原时据此列出将删除的项；没写为 null。 */
+  userLayer: {
+    modelProvider: string | null;
+    model: string | null;
+    reasoningEffort: string | null;
+    contextWindow: number | null;
+  };
+  /** 用户层 `[model_providers.suduo]` 整张表的内容（看起来像凭据的值以「••••」代替）；没有这张表为 null。 */
+  legacyProviderTable: Record<string, JsonValue> | null;
 }
 
 /** POST /api/v1/settings/model-provider/restore：撤销 0.11.0 写进用户 config.toml 的服务商项。 */

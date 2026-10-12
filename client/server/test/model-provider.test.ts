@@ -62,7 +62,38 @@ describe("0.11.0 遗留检测", () => {
       model: "gpt-6-sol",
       reasoningEffort: "high",
       contextWindow: 400_000,
+      userLayer: { modelProvider: "suduo", model: "gpt-6-sol", reasoningEffort: "high", contextWindow: 400_000 },
+      legacyProviderTable: { name: "SuDuo 模型服务", base_url: "https://relay.example.com/v1", wire_api: "responses" },
     });
+  });
+
+  it("用户层原值与生效值分开给（确认框列用户层的）；表里像凭据的值不回给界面", async () => {
+    const control = new FakeControlPlane(
+      {
+        model_provider: "suduo",
+        model_providers: {
+          suduo: {
+            base_url: "https://relay.example.com/v1",
+            env_key: "RELAY_KEY",
+            experimental_bearer_token: "sk-should-not-leave",
+            http_headers: { Authorization: "Bearer sk-x" },
+            auth: { command: "fetch-token", args: ["--aud", "codex"] },
+          },
+        },
+      },
+      { model: "from-project-layer" },
+    );
+    const dto = await new ModelProviderService({ controlPlane: control }).get();
+    expect(dto.model).toBe("from-project-layer");
+    expect(dto.userLayer).toEqual({ modelProvider: "suduo", model: null, reasoningEffort: null, contextWindow: null });
+    expect(dto.legacyProviderTable).toEqual({
+      base_url: "https://relay.example.com/v1",
+      env_key: "RELAY_KEY",
+      experimental_bearer_token: "••••",
+      http_headers: "••••",
+      auth: { command: "fetch-token", args: ["--aud", "codex"] },
+    });
+    expect(JSON.stringify(dto)).not.toContain("sk-");
   });
 
   it("用户自己的服务商（不是 suduo）不算遗留；只剩 [model_providers.suduo] 表也算", async () => {

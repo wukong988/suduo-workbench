@@ -8,6 +8,7 @@ import { REASONING_EFFORTS } from "@suduo/client-contracts";
 import { ChevronDownIcon, CpuIcon, Settings2Icon } from "lucide-react";
 import { useState } from "react";
 import { api } from "../../api/client.js";
+import { usesSuDuoKey } from "../agents/access.js";
 import { currentLocale } from "../../i18n/locale.js";
 import { messagesFor, type Messages } from "../../i18n/messages/index.js";
 import { useT } from "../../i18n/provider.js";
@@ -78,7 +79,7 @@ export interface CodexDefaults {
  */
 export function codexDefaults(provider: CodexLegacyProviderDto | null, settings: AgentSettingsDto | null): CodexDefaults | null {
   const codex = settings?.agents.find((agent) => agent.id === "codex");
-  const accessModel = codex !== undefined && codex.access === "suduo_key" && codex.keyMasked !== null ? codex.model : null;
+  const accessModel = codex !== undefined && usesSuDuoKey(codex) ? codex.model : null;
   if (provider === null && accessModel === null) return null;
   return { model: accessModel ?? provider?.model ?? null, reasoningEffort: provider?.reasoningEffort ?? null };
 }

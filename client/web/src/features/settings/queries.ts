@@ -1,5 +1,5 @@
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
-import type { AgentListDto, McpServerDto, SettingsDto, UpdateSettingsRequest } from "@suduo/client-contracts";
+import type { AgentListDto, AgentSettingDto, McpServerDto, SettingsDto, UpdateSettingsRequest } from "@suduo/client-contracts";
 import { api } from "../../api/client.js";
 import { reportFailure } from "../../feedback/report.js";
 import { currentLocale } from "../../i18n/locale.js";
@@ -62,6 +62,20 @@ export const agentSettingsQuery = queryOptions({
 });
 
 /** Codex 官方模型清单；拿得到即说明 Codex 现在的接入能用。 */
+/**
+ * 用当前接入「检测」一次（A2：用 SuDuo 保管的 Key 时只拉一次模型列表，不发对话请求）。键里带接入方式、掩码与地址，
+ * 换了 Key 或地址就是新的一次；Codex「接入」块的状态胶囊在用 SuDuo 保管的 Key 时按它显示。
+ */
+export function agentAccessCheckQuery(setting: Pick<AgentSettingDto, "id" | "access" | "keyMasked" | "baseUrl">) {
+  return queryOptions({
+    queryKey: ["agent-access-check", setting.id, setting.access, setting.keyMasked, setting.baseUrl] as const,
+    queryFn: () => api.checkAgentAccess(setting.id),
+    staleTime: 60_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+}
+
 export const codexModelsQuery = queryOptions({
   queryKey: settingsKeys.codexModels,
   queryFn: () => api.codexModels(),

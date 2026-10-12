@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 486,
+  "total": 487,
   "files": {
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
@@ -512,6 +512,7 @@
       "codex-access",
       "codex-legacy-dialog",
       "codex-legacy-dismiss",
+      "codex-legacy-lines",
       "codex-legacy-model-keys",
       "codex-legacy-notice",
       "codex-legacy-refill",
