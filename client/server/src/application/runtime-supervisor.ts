@@ -7,6 +7,7 @@ import {
   type RuntimeToolServer,
   type RuntimeToolSpec,
   type StartThreadResult,
+  type ThreadRef,
 } from "@suduo/client-contracts";
 import type { ToolTokenRegistry } from "../infrastructure/mcp/tool-tokens.js";
 import { AgentNotReadyError } from "../infrastructure/runtime/agent-not-ready.js";
@@ -118,7 +119,11 @@ export class RuntimeSupervisor {
   }): Promise<void> {
     const key = threadKey(input.binding.threadRef.runtimeId, input.binding.threadRef.threadId);
     if (this.readyThreads.has(key)) {
-      return;
+      if (!this.unloadedInRuntime(input.binding.threadRef)) {
+        return;
+      }
+      // 运行时自己换了连接（Codex 接入变了换 app-server）：这个线程不在新连接上，重新续接。
+      this.readyThreads.delete(key);
     }
     const existing = this.readiness.get(key);
     if (existing) {
@@ -149,10 +154,21 @@ export class RuntimeSupervisor {
      */
     rebuildSetup?: () => Promise<{ developerInstructions?: string; dynamicTools?: RuntimeToolSpec[] } | null>;
   }): Promise<StartThreadResult | null> {
+    // 先让运行时换掉过期的连接，再做就绪检查：换下来的线程在这里续接，续接失败（如从没跑过回合、Codex 没有会话记录）
+    // 就走下面的重建，而不是到开回合时才失败。换连接出错不在这里报，留给续接与开回合。
+    await this.prepareTurn(input.binding.threadRef);
+    const key = threadKey(input.binding.threadRef.runtimeId, input.binding.threadRef.threadId);
+    const swappedOut = this.readyThreads.has(key) && this.unloadedInRuntime(input.binding.threadRef);
     try {
       await this.ensureReady(input);
       return null;
     } catch (resumeError) {
+      // 运行时自己换了连接（接入变了）才要重新续接的线程：只有 Agent 那边确实没有它的记录（从没跑过回合，
+      // 或报「no rollout found」）才重建；冷启动超时、读配置失败这类一时的错误照实报出、保留原绑定，
+      // 下一条消息再续接，不为一次失败丢掉 Agent 的上下文（第四轮复核）。
+      if (swappedOut && (input.session.lastMessageSeq ?? null) !== null && !missingAgentRecord(resumeError)) {
+        throw resumeError;
+      }
       let rebuilt: StartThreadResult;
       try {
         const setup = (await input.rebuildSetup?.().catch(() => null)) ?? null;
@@ -193,6 +209,24 @@ export class RuntimeSupervisor {
       if (key.startsWith(runtimeId + ":")) {
         this.readyThreads.delete(key);
       }
+    }
+  }
+
+  private async prepareTurn(threadRef: ThreadRef): Promise<void> {
+    let runtime: AgentRuntime;
+    try {
+      runtime = this.runtimes.get(threadRef.runtimeId);
+    } catch {
+      return;
+    }
+    await runtime.prepareTurn?.(threadRef).catch(() => undefined);
+  }
+
+  private unloadedInRuntime(threadRef: ThreadRef): boolean {
+    try {
+      return this.runtimes.get(threadRef.runtimeId).isThreadLoaded?.(threadRef) === false;
+    } catch {
+      return false;
     }
   }
 
@@ -252,6 +286,14 @@ export class RuntimeSupervisor {
 
 function threadKey(runtimeId: string, threadId: string): string {
   return runtimeId + ":" + threadId;
+}
+
+/** 续接失败是因为 Agent 那边没有这个线程的记录（Codex：从没跑过回合的线程不写会话记录，换 app-server 后续接报这句）。 */
+function missingAgentRecord(error: unknown): boolean {
+  for (let current: unknown = error, depth = 0; current instanceof Error && depth < 5; current = current.cause, depth += 1) {
+    if (/no rollout found/i.test(current.message)) return true;
+  }
+  return false;
 }
 
 /**

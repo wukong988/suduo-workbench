@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Navigate } from "@tanstack/react-router";
-import type { AgentDto } from "@suduo/client-contracts";
-import { ChevronLeftIcon, CopyIcon, ExternalLinkIcon, FileCogIcon, RotateCwIcon, StethoscopeIcon, TerminalIcon } from "lucide-react";
+import { SUDUO_KEY_AGENT_IDS, type AgentDto } from "@suduo/client-contracts";
+import { ChevronLeftIcon, CopyIcon, ExternalLinkIcon, FileCogIcon, RotateCwIcon, StethoscopeIcon } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -29,9 +29,9 @@ import {
 import { agentHealthItems, doctorHealth, type HealthItem } from "../../health.js";
 import { agentSettingsQuery, doctorQuery, useToggleAgentEnabled } from "../../queries.js";
 import { useQueryFailure } from "../../use-query-failure.js";
-import { agentStatusDetail, copyInstallCommand, openTerminalLogin, STATUS_TONE, useAgentControls } from "../AgentsSection.js";
+import { agentStatusDetail, copyInstallCommand, STATUS_TONE, useAgentControls } from "../AgentsSection.js";
 import { probe, STATUS_ICON, useCodexModelHealth } from "../DiagnosticsSection.js";
-import { ModelSection } from "../ModelSection.js";
+import { AccessPanel, AgentLoginRow } from "./AccessPanel.js";
 import { AgentPermissionTable } from "./AgentPermissionTable.js";
 
 const CODE_CLASS = "min-w-0 flex-1 truncate rounded-sm bg-code-bg px-2.5 py-1.5 font-mono text-small text-foreground";
@@ -39,7 +39,7 @@ const CODE_CLASS = "min-w-0 flex-1 truncate rounded-sm bg-code-bg px-2.5 py-1.5 
 /**
  * 设置 › AI Agent › 某家 Agent（需求 4.3，Agent 接入整合 A1）：一家 Agent 的事都在这一页——
  * 状态与安装（状态与原因、安装命令、启用、可执行文件路径、版本）、接入、权限、诊断。
- * Codex 的「接入」就是原来的「模型服务」（行为不变，A2 再改接入方式），另有「高级」里的直接编辑配置文件。
+ * Codex 与 Claude Code 的「接入」是两种方式二选一（AccessPanel，A2）；Codex 另有「高级」里的直接编辑配置文件。
  * 列表还没读到时标题先用认识的名字，各块各自加载、各自失败。
  */
 export function AgentDetail({ agentId }: { agentId: string }) {
@@ -105,7 +105,18 @@ export function AgentDetail({ agentId }: { agentId: string }) {
           )}
         </SettingsBlock>
 
-        {isCodex ? <ModelSection /> : <AccessBlock agentId={agentId} agent={agent} name={name} rechecking={rechecking.has(agentId)} onRecheck={() => void recheck([agentId])} />}
+        {SUDUO_KEY_AGENT_IDS.includes(agentId) ? (
+          <AccessPanel
+            agentId={agentId}
+            agent={agent}
+            name={name}
+            vendor={agent?.vendor ?? name}
+            rechecking={rechecking.has(agentId)}
+            onRecheck={() => void recheck([agentId])}
+          />
+        ) : (
+          <AccessBlock agentId={agentId} agent={agent} name={name} rechecking={rechecking.has(agentId)} onRecheck={() => void recheck([agentId])} />
+        )}
 
         <SettingsBlock
           id="agent-permissions"
@@ -319,8 +330,8 @@ function AgentPathRow({ agent, override, loading }: { agent: AgentDto; override:
 }
 
 /**
- * 接入（Codex 以外）：用这家 Agent 自己的登录或配置——在终端里跑官方登录命令、登录完重新检测（ADR-0016）。
- * 「SuDuo 保管的 Key」在 A2 才有。
+ * 接入（ACP 各家）：用这家 Agent 自己的登录或配置——在终端里跑官方登录命令、登录完重新检测（ADR-0016）。
+ * 「SuDuo 保管的 Key」一期只有 Codex 与 Claude Code（AccessPanel）。
  */
 function AccessBlock({
   agentId,
@@ -335,39 +346,10 @@ function AccessBlock({
   rechecking: boolean;
   onRecheck(): void;
 }) {
-  const t = useT();
-  const text = t.agents.detail.access;
-  const section = t.agents.section;
-  const command = agent?.actions.find((action) => action.kind === "open_terminal_login")?.command ?? null;
+  const text = useT().agents.detail.access;
   return (
     <SettingsBlock id="agent-access" title={text.title} description={text.description(name)}>
-      <SettingsRow anchor="agent-login" title={text.loginTitle} description={text.loginDescription}>
-        {agent === undefined ? null : agent.status === "not_installed" ? (
-          <p className="m-0 text-small text-muted-foreground">{text.notInstalled}</p>
-        ) : (
-          <>
-            {agent.status === "ready" ? <p className="m-0 text-small text-success">{text.signedIn}</p> : null}
-            {command === null ? null : (
-              <div className="flex min-w-0 flex-col gap-1">
-                <span className="text-caption text-subtle-foreground">{text.loginCommand}</span>
-                <code className={CODE_CLASS} title={command} data-testid="agent-login-command">
-                  {command}
-                </code>
-              </div>
-            )}
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Button type="button" variant="secondary" size="sm" onClick={() => openTerminalLogin(agentId, section)} data-testid="agent-login">
-                <TerminalIcon />
-                {section.actions.open_terminal_login}
-              </Button>
-              <Button type="button" variant="ghost" size="sm" loading={rechecking} onClick={onRecheck}>
-                <RotateCwIcon />
-                {section.actions.recheck}
-              </Button>
-            </div>
-          </>
-        )}
-      </SettingsRow>
+      <AgentLoginRow agentId={agentId} agent={agent} rechecking={rechecking} onRecheck={onRecheck} />
     </SettingsBlock>
   );
 }

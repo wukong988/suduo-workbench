@@ -299,8 +299,8 @@ describe("turn/start 会话级模型与推理强度（粘性覆盖）", () => {
       { model: undefined, effort: undefined },
       { model: undefined, effort: undefined },
     ]);
-    // 确认一次后不再重复解析默认值。
-    expect(clean.count("config/read")).toBe(1);
+    // 确认一次后不再重复解析默认值（另一次是续接时读用户配置里的服务商，A2）。
+    expect(clean.count("config/read")).toBe(2);
   });
 
   it("turn/start 结果不确定时，下回合重新下发同一显式值", async () => {
@@ -390,9 +390,6 @@ describe("model/list 目录解析", () => {
         configBatchWrite: async () => ({ status: "ok", version: "v1", overriddenMetadata: null }),
         modelList: async () => pages.shift() ?? { data: [], nextCursor: null },
       },
-      codexBin: "/fixture/codex",
-      codexHome: "/tmp/codex-home",
-      cliRunner: async () => ({ status: 1, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) }),
     });
     const options = await service.listModelOptions();
     expect(options.map((option) => option.id)).toEqual(["gpt-default", "gpt-b"]);

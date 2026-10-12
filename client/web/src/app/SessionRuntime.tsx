@@ -21,7 +21,6 @@ import type {
   EventEnvelope,
   FileEntryDto,
   JsonValue,
-  ModelProviderSettingsDto,
   SessionContextDto,
   SessionDto,
   SessionRoomTaskDto,
@@ -102,7 +101,7 @@ import {
   updateItem as updateQueueItem,
   type QueueState,
 } from "../session/queue.js";
-import { SessionModelSwitcher } from "../features/sessions/SessionModelSwitcher.js";
+import { codexDefaults, SessionModelSwitcher, type CodexDefaults } from "../features/sessions/SessionModelSwitcher.js";
 import { ContinueSessionDialog, SessionLinksBar, takePendingDraft } from "../features/sessions/session-links.js";
 import { CascadeStopDialog } from "../features/sessions/CascadeStopDialog.js";
 import { ReviewDialog } from "../features/sessions/ReviewDialog.js";
@@ -290,7 +289,7 @@ export function SessionRuntime(props: {
     "reveal",
   ]);
   const [modelProvider, setModelProvider] =
-    useState<ModelProviderSettingsDto | null>(null);
+    useState<CodexDefaults | null>(null);
   /**
    * pr8：会话内不再内嵌一份设置面板。
    *
@@ -578,18 +577,13 @@ export function SessionRuntime(props: {
         }
       })
       .catch(() => undefined);
-    void api
-      .modelProvider()
-      .then((response) => {
-        if (!cancelled) {
-          setModelProvider(response);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setModelProvider(null);
-        }
-      });
+    // Codex 的全局默认：Codex 自己的配置，或用 SuDuo 保管的 Key 时设的模型名（A2）。哪一项读不到都按没有算。
+    const orNull = <T,>(read: () => Promise<T>): Promise<T | null> => Promise.resolve().then(read).catch(() => null);
+    void Promise.all([orNull(() => api.modelProvider()), orNull(() => api.agentSettings())]).then(([provider, agents]) => {
+      if (!cancelled) {
+        setModelProvider(codexDefaults(provider ?? null, agents ?? null));
+      }
+    });
 
     return () => {
       cancelled = true;

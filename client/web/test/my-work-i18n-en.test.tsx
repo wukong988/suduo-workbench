@@ -239,7 +239,7 @@ describe("英文界面：首启留下的设置提醒", () => {
     );
     recordMappingPending(true);
     expect(JSON.parse(localStorage.getItem("suduo.setup.pending") ?? "null")).toEqual([
-      { key: "model", detail: "还没有配置模型服务地址或 API Key，开始会话前需要补上" },
+      { key: "model", detail: "Codex 还没登录：在「设置 › AI Agent › Codex」的接入里用 ChatGPT 账号登录，或改用 SuDuo 保管的 Key（已经改用的可以忽略这一条）" },
       { key: "mapping" },
     ]);
     expect(readSetupPending().map((item) => item.title)).toEqual(["模型服务", "关联本机代码目录"]);
@@ -253,7 +253,9 @@ describe("英文界面：首启留下的设置提醒", () => {
     expect(checklist.getAttribute("aria-label")).toBe("Unfinished setup");
     expect(checklist.querySelector("h2")?.textContent).toBe("2 setup items left");
     const rows = [...checklist.querySelectorAll("li")].map((row) => row.textContent);
-    expect(rows[0]).toBe("Model service · 还没有配置模型服务地址或 API Key，开始会话前需要补上Check again");
+    expect(rows[0]).toBe(
+      "Model service · Codex 还没登录：在「设置 › AI Agent › Codex」的接入里用 ChatGPT 账号登录，或改用 SuDuo 保管的 Key（已经改用的可以忽略这一条）Check again",
+    );
     expect(rows[1]).toBe(
       "Link local folder · SuDuo doesn't know where the project code is yet. Choose its folder before you start a session.Link",
     );

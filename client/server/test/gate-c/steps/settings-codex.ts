@@ -2,7 +2,7 @@ import { capture, openSection } from "./helpers.js";
 import type { GateCStep } from "./types.js";
 
 /**
- * 设置页里依赖 Codex 的部分：AI Agent › Codex 详情页（A1 起「模型服务」并在它的「接入」里）、Skills、诊断。
+ * 设置页里依赖 Codex 的部分：AI Agent › Codex 详情页（A1 起「模型服务」并在它的「接入」里，A2 起是两种接入方式二选一）、Skills、诊断。
  *
  * 最关键的一条是 **Codex 的配置提醒真的能被看见**——它同时端到端验收 pr3 建的全局状态投影链路：
  * codex 发出无 `threadId` 的 `configWarning` → 白名单判定 → 内存投影 →
@@ -40,28 +40,50 @@ export const settingsCodexStep: GateCStep = {
       throw new Error(`Codex 详情页的「接入」应显示 Codex 的配置提醒，实际：${warningText}`);
     }
     const agentsLink = nav.getByRole("link", { name: /^AI Agent/ });
-    const agentsLinkText = (await agentsLink.textContent()) ?? "";
-    if (!/需要留意|有问题/.test(agentsLinkText)) {
-      throw new Error(`有配置提醒时「AI Agent」分组应有提示点，实际：${agentsLinkText}`);
+    // 提示点要等 Codex 的登录状态读回来（每次读起一个临时 app-server，虚拟机里要几秒），横幅可能先到：等它亮，不只读一次。
+    const lit = await agentsLink
+      .filter({ hasText: /需要留意|有问题/ })
+      .waitFor({ timeout: 30_000 })
+      .then(() => true, () => false);
+    if (!lit) {
+      throw new Error(`有配置提醒时「AI Agent」分组应有提示点，实际：${(await agentsLink.textContent()) ?? ""}`);
     }
 
-    // 2. API Key 全程脱敏，界面上不出现明文（R4）
-    const masked = page.getByTestId("model-api-key-masked");
-    await masked.waitFor();
-    const maskedText = (await masked.textContent()) ?? "";
-    // 服务端只说密钥从哪里来、从不回传密钥：脱敏串（sk-xxxx****yyyy）、「未配置」、
-    // Codex 登录时的「由 Codex 管理」、提供方配置了取 Key 命令 / 环境变量时的「由本机命令提供（…）」「来自环境变量 …」。
-    const looksMasked =
-      maskedText.includes("*") ||
-      maskedText === "未配置" ||
-      maskedText.includes("由 Codex 管理") ||
-      maskedText.startsWith("由本机命令提供") ||
-      maskedText.startsWith("来自环境变量");
-    if (!looksMasked) {
-      throw new Error(`API Key 必须脱敏展示，实际：${maskedText}`);
+    // 2. 接入两种方式二选一（A2，需求 4.4）：只看、不切换（切换会改这台机器的接入设置）。
+    //    不管选了哪种，界面上都不出现 Key 明文（R4：只显示后 4 位的掩码）；不用「中转站」一词（ADR-0018 第 5 条）。
+    const mode = access.getByTestId("access-mode");
+    await mode.waitFor();
+    await access.getByTestId("access-mode-agent").waitFor();
+    await access.getByTestId("access-mode-suduo-key").waitFor();
+    const selected = await mode.getAttribute("data-access");
+    if (selected === "suduo_key") {
+      const maskedText = (await access.getByTestId("access-key-masked").textContent()) ?? "";
+      if (!maskedText.includes("••••") && !maskedText.includes("还没填")) {
+        throw new Error(`SuDuo 保管的 Key 必须只显示掩码，实际：${maskedText}`);
+      }
+    } else if (selected === "agent") {
+      // 用 Codex 自己的登录：ChatGPT 账号这一行在。
+      await access.getByTestId("model-chatgpt").waitFor();
+    } else {
+      throw new Error(`「接入方式」应是 agent 或 suduo_key，实际：${String(selected)}`);
     }
-    if (/sk-[A-Za-z0-9]{12,}/.test(maskedText)) {
-      throw new Error("界面上出现了未脱敏的 API Key 明文，违反 R4");
+    await access.getByTestId("access-source").waitFor();
+    const accessText = (await access.textContent()) ?? "";
+    if (/sk-[A-Za-z0-9_-]{12,}/.test(accessText)) {
+      throw new Error("界面上出现了未脱敏的 Key 明文，违反 R4");
+    }
+    if (accessText.includes("中转站")) {
+      throw new Error("「接入」里不该出现「中转站」一词（ADR-0018 第 5 条）");
+    }
+    if (!accessText.includes("只在 SuDuo 启动的会话里使用，不改你终端里的配置")) {
+      throw new Error("「接入」应说明 SuDuo 保管的 Key 只用于 SuDuo 启动的会话");
+    }
+    // 0.11.0 写进 ~/.codex 的遗留（gate-c 的 CODEX_HOME 可能就是 0.11.0 写过的）：有就要给三个选择，不点。
+    const legacy = access.getByTestId("codex-legacy-notice");
+    if ((await legacy.count()) > 0) {
+      await legacy.getByTestId("codex-legacy-refill").waitFor();
+      await legacy.getByTestId("codex-legacy-restore").waitFor();
+      await legacy.getByTestId("codex-legacy-dismiss").waitFor();
     }
     await capture(context, "11-settings-model.png");
 

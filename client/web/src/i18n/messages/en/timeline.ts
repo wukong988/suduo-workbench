@@ -80,6 +80,8 @@ export const timeline = {
       })} left out (the beginning and end are kept). The full details are in the room task session on the owner's computer.`,
     historyMissing: (agent: string) =>
       `${agent} couldn't find its earlier record of this session (it may have been cleaned up, or the project folder moved). This turn starts fresh, so the agent can't see the earlier context.`,
+    accessChangePending: (agent: string) =>
+      `${agent}'s access change hasn't taken effect yet: other ${agent} turns are still running, so this turn uses the previous access. Messages sent after they finish use the new access.`,
     skillsBudget:
       "Many skills are available, so their descriptions were shortened to fit Codex's context budget. Every skill can still be used. Turn off skills you rarely use in Settings to keep descriptions complete.",
     unknownModel:
@@ -106,7 +108,7 @@ export const timeline = {
         brief: "The model service is rate limiting requests (429)",
       },
       unauthorized: {
-        text: "Authentication failed (401). For Codex, check the model service credentials under Settings › AI agents › Codex. For other agents, check the sign-in or key under Settings › AI agents.",
+        text: "Authentication failed (401). Check the sign-in or key under Access for this agent in Settings › AI agents (Codex and Claude Code may be using a key kept by SuDuo).",
         brief: "Authentication failed (401)",
       },
       notLoggedIn: {
@@ -139,7 +141,7 @@ export const timeline = {
         "This conversation is longer than the model's context window. Start a new session, or ask Codex to summarize before continuing.",
       usageLimitExceeded: "Model usage has reached its limit. Try again later, or ask your admin to raise the quota.",
       unauthorized:
-        "Model service authentication failed (401). Check the model service credentials under Settings › AI agents › Codex, or ask your admin to set it up again.",
+        "Model service authentication failed (401). Check the sign-in or key under Access for this agent in Settings › AI agents, or ask your admin.",
       serverOverloaded: "The model service is busy right now. Wait a moment and try again.",
       internalServerError: "The model service had a temporary error. Try again later.",
       badRequest: "The model service rejected this request. A parameter or attachment may not be supported.",

@@ -448,6 +448,99 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 - ADR-0004：无新增拒绝式守卫（路径输入只做整理不拦，开关回滚范围收窄）。
 - 质量门（`client/`）：typecheck、lint 通过；test 通过（contracts 12、desktop 47、server 894、web 989，新增 7 例：接入提示与导航同一判定、连续切两家的回滚、执行与安全列头与只读注、入口目标、名字来源、`codexAccessAlert`、路径整理）；testid 基线重生成（静态 478 对，动态 15 处）。gate-c 未跑（只看路径名，带锚点不影响）。
 
+### A2 接入与本机 Key——2026-10-12，分支 `feat/a2-access`（基于 A1 `48ad431`）【草稿：实测与复核待补】
+
+**实施要点**（路径相对 `client/`）
+- 本机 Key（D-T7）：`server/src/application/secrets/local-secret-store.ts`，`<数据目录>/secrets/access.json`（`main.ts` 传 `secretsFile`，没传时在数据库所在目录），写用 `writePrivateJson`（暂存文件 + fsync + 改名，文件 600、目录 700，Windows 改 ACL）；读每次读文件（不顺手改权限），手动删掉文件即回到「用 Agent 自己的」。`entries[ref] = { value, updatedAt }`，ref = `agent:<id>`。文件坏了读作空、写之前挪到 `access.json.unreadable-<时间>`（不覆盖读不懂的字节）。启动时与每次写之前清掉自己崩溃残留的 `*.json.<uuid>.tmp`。**日志一律不记**（取代 D-T7 的「脱敏清单」）：凡是碰 Key 的地方都不往日志里写参数，只记事件名（`launch.assembled` 只有 agent / access / sessionId）。
+- 设置字段（`agent-settings-store.ts`，不升 schemaVersion）：每家 `access`（默认 agent）、`baseUrl`；Codex 另有 `model`、`contextWindow`。契约 `AgentSettingDto` 加 `access / baseUrl / keyMasked（••••+后 4 位）/ model / contextWindow`，`UpdateAgentSettingsRequest.agents[]` 加四项（Key 不走它）；`AgentDto.effectiveSource`；新 `SetAgentKeyRequest`、`AgentAccessCheckDto`、`SUDUO_KEY_AGENT_IDS`（codex、claude-code）。只有这两家能选 suduo_key、模型名与上下文上限只对 Codex（输入校验，不是守卫）。
+- 接口（`agents-routes.ts`）：`PUT / DELETE /api/v1/settings/agents/:id/key`（回 `AgentSettingsDto`，只有掩码）；`POST /api/v1/settings/agents/:id/check`（`agent-access-check.ts`）：SuDuo 保管 Key 时只 GET 模型列表——Codex `{地址或 https://api.openai.com/v1}/models` + Bearer；Claude 有地址 `{地址}/v1/models` + Bearer、没地址 `https://api.anthropic.com/v1/models` + `x-api-key`，都带 `anthropic-version: 2023-06-01`——200 / 401·403 / 其他 / 连不上 → ok / unauthorized / error / unreachable，没填 Key → no_key；用 Agent 自己的 = 重新检测。请求经已保存的出网代理（`proxy-connectivity-service.ts` 的 `httpGetStatus`，与试连同一套直连 / HTTP 隧道 / SOCKS 代码，加了请求头参数并挡换行）。
+- 启动注入（`server/src/application/agents/launch-access.ts`，技术设计第八节原名 launch-options.ts）：`codexAccess()` = `{ modelProvider: "suduo_key", config: { "model_providers.suduo_key": { name, base_url, wire_api: "responses", experimental_bearer_token }, model_context_window? }, model? }`；`claudeLaunch(readonly)` 写 flag 层设置文件 `<数据目录>/secrets/claude-launch-<接入指纹短哈希>.json`（只读档另一份 `…-readonly.json`，多 `disableAllHooks: true`；600、原子写；第二轮复核起按指纹命名，见下）并返回路径：`env` 有地址 = `{ ANTHROPIC_BASE_URL: 地址, ANTHROPIC_AUTH_TOKEN: key, ANTHROPIC_API_KEY: "" }`，没地址 = `{ ANTHROPIC_BASE_URL: https://api.anthropic.com, ANTHROPIC_API_KEY: key, ANTHROPIC_AUTH_TOKEN: "" }`，两种都把 `ANTHROPIC_CUSTOM_HEADERS` 与 `CLAUDE_CODE_USE_BEDROCK / VERTEX / FOUNDRY / ANTHROPIC_AWS / ANTHROPIC_GOOGLE_CLOUD / MANTLE / GATEWAY`（SDK 0.3.293 / CLI 2.1.284 代码里认的名字）设成空串（第一轮曾加 `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`，第二轮去掉，见下）；选「Agent 自己的」时不生成、删掉两份文件。选了 suduo_key 却没 Key → null（退回 Agent 自己的，不拒绝）。`server-application.ts` 以回调交给 `CodexRuntime({ access })`、`ClaudeRuntime({ launch, protectedDirs })`，每次建线程 / 续接 / 启动查询时取当时的值；接入或 Key 变了（设置监听）同步换掉或删掉 Claude 的设置文件。
+  - Codex（`codex-runtime.ts`）：`thread/start|resume` 带 `modelProvider`、`model` 与配置覆盖（与房间档、工具服务的覆盖合并）；**续接一律显式传服务商**——用 SuDuo 保管的 Key 时 `suduo_key`，否则 `config/read` 的 `model_provider`（没写为 `openai`，读不到才不传）。接入（方式、Key、地址、模型名）变了：由 `CodexRuntime` 自己换 app-server（第二轮复核起，见下）；同一个 app-server 里「先 unsubscribe 再 resume」换不掉服务商与令牌（实测见下）。用 SuDuo 保管 Key 且设了模型名时，会话「跟随默认」回到这个模型名（不是 Codex 配置里的全局默认）。
+  - Claude（`claude-runtime.ts`）：`query()` 传 `settings: <设置文件路径>`（flag 层，压过用户 `~/.claude/settings.json` 的 env），Key 不进进程环境、也不在命令行参数里；只读档用只读那份，其余只读参数不变（R11）；查询记下接入（env 的 JSON，只在内存里），开回合时变了就关掉查询、下一条续接（resume）。**所有档位**的 `disallowedTools` 都加 `Read(//<密钥目录绝对路径>/**)`（`claudeAbsolutePathRule`：绝对路径要 `//` 开头，Windows 盘符写成 `//c/...`）。
+- 生效来源（`agent-catalog-service.ts`）：选了 suduo_key 且 Key 在 → suduo_key（Claude 这时直接就绪，不跑 `claude auth status`）；Claude 按 `authMethod`（claude.ai / oauth_token → subscription；api_key / api_key_helper / third_party → agent_key）；Codex 按 `CodexAccountService` 最近一次读到的登录方式（`lastKnownMode()`，/api/v1/codex/account 读过才有，不为显示来源另起 app-server；登录、退出后作废；chatgpt → subscription，apiKey / other → agent_key，没读过 → unknown）；生效来源在回给界面时定（不进检测缓存）。接入块里 Codex 用自己的登录时按刚读到的账号直接显示。改接入、存删 Key 都丢掉这家的检测缓存。
+- 不再写 `~/.codex`（R1）：`model-provider-service.ts` 去掉保存（写 config.toml、`codex login --with-api-key`）与回滚；`GET /api/v1/settings/model-provider` 回 `CodexLegacyProviderDto { legacyProviderPresent, baseUrl, model, reasoningEffort, contextWindow, userLayer, legacyProviderTable }`（经 `config/read`：遗留看用户层的 `model_provider = "suduo"` 或 `[model_providers.suduo]`；顶层模型三项给生效值，`userLayer` 给用户层原值，`legacyProviderTable` 是用户层那整张表、像凭据的值以「••••」代替；还原的确认框据此列出将删除的全部项）；新 `POST .../restore { removeModelKeys }`：用 `config/batchWrite` 写 null 删 `model_provider`（仅当等于 suduo）与 `model_providers.suduo`，可选删用户层里有的 `model / model_reasoning_effort / model_context_window`，不带 expectedVersion（成员自己点的，ADR-0004），没有可删的不写。旧 PUT 删除。网络检查的试连目标：Codex 用 SuDuo 保管的 Key 时是它的地址（没填为 OpenAI 官方），否则是 Codex 自己配置里的服务商。
+- 前端：新组件 `web/src/features/settings/sections/agents/AccessPanel.tsx`（Codex 与 Claude Code 的「接入」块；ACP 各家仍是 AgentDetail 的 AccessBlock，登录一行抽成共用的 `AgentLoginRow`）：二选一单选卡（即点即存，切到 suduo_key 且没 Key 时直接展开填写）；Key 只写、显示掩码、更换 / 删除即点即存；自定义 API 地址（LLM 网关，可选）、Codex 的模型名与上下文上限走保存条；「检测」（有未保存更改时不可点）；「当前生效」；「只在 SuDuo 启动的会话里使用，不改你终端里的配置」与条款提示（Key 必须是你自己的，用量适用你与厂商之间的条款）。Codex：「自己的登录」下是 ChatGPT 账号；Codex 的配置提醒横幅留在块顶；0.11.0 遗留提示（重新填到 SuDuo：切到 suduo_key 并带入地址 / 模型名 / 上下文上限、Key 重填；还原：确认框列出两项与可选的模型项、勾选才删、说明要重新做 ChatGPT 登录；不处理：本机记住不再提示）。原 `ModelSection.tsx` 删除（默认模型 / 默认推理强度不再写进 Codex 配置，随 A4 的每家默认补回）。界面不出现「中转站」。
+- 判定一致（`health.ts`）：`codexAccessState(setting, account, isDefault)`——ready = 选了 SuDuo 保管的 Key 且 Key 在，或 Codex 自己已登录（含 0.11.0 留下的 API Key 登录）；导航提示点、总览胶囊、诊断「Codex 接入」（原「模型服务」）与接入块的状态胶囊同一判定；`codexAccessAlert` 的「读不到」改看各家设置。会话模型菜单的 Codex 全局默认：用 SuDuo 保管 Key 且设了模型名时是它（`codexDefaults`）。
+- 搜索与入口：「接入方式 / Key（SuDuo 保管）/ 自定义 API 地址 / 检测接入」Codex 与 Claude Code 各一条，模型名、上下文上限、ChatGPT 账号只 Codex；去掉「默认推理强度」。眼下不显示的行（没选到的那种方式下的）搜到时落到「接入方式」一行（`SettingsRow` 的 `aliases` → `data-setting-aliases`，`flashRow` 找不到行时按它找）。首启 Agent 步骤说明、环境检查「Codex 还没登录」、两处 401、会话模型菜单、代理测试「没有可测地址」的文案指向「接入」。
+- gate-c（只改，未跑）：`settings-codex` 第 2 步改为看接入两种方式（不切换）、Key 只显示掩码、无「中转站」、有使用范围说明、有遗留提示时三个按钮都在；`english-smoke` 的 settings-model 改看 `access-mode` / `access-notes`。testid 基线重生成（静态 486 对，动态仍 15 处）。
+
+**测试**：server 新增 `agent-access.test.ts`（Key 存储的权限 / 原子写 / 坏文件挪开 / 掩码、设置字段与旧文件兼容、设置接口不回明文、生效来源、Codex 线程参数与续接重新注入与模型默认、日志不出现 Key、Claude 环境两种与重启查询、检测分类用本机假 HTTP 服务、经 createSuDuoApplication 的 Key / 检测接口），重写 `model-provider.test.ts`（遗留检测与只删 SuDuo 写的项），`config-i18n-en.test.ts` 改测接入校验的中英文案，`http.test.ts` 断言旧 PUT 已删；web 新增 `settings-access-panel.test.tsx`（切换、Key 存删、保存条、检测、遗留三选一、Claude 两种方式），改 `settings-logic` / `settings-agents` / `settings-connection-en` / `agent-integration-s0` 等。
+
+**偏差**
+- D-T1 原定 Key 走 `env_key`；按主线程实验改为线程配置里的 `experimental_bearer_token`（令牌不落 CODEX_HOME 的会话记录、状态库、日志）。换 Key / 换接入时重连 app-server（与 D-T1 原定一致；首版以为卸载续接就够，复核实测不行）。
+- 本机 Key 路径是 `<SUDUO_DATA_DIR>/secrets/access.json`；`dev-local.sh` 的 `$SUDUO_DEV_DATA/secrets/`（需求服务签名密钥）是数据目录（`app/`）的上一级，两者不是同一个目录。
+- Codex 的「默认模型 / 默认推理强度」表单随原模型服务一起移除（不再写 `~/.codex`）；用 Codex 自己的登录时，默认值只能在 Codex 自己的配置里改（「高级 › 直接编辑 Codex 配置文件」），每家默认在 A4 补。
+- Claude 的 Key 放进 flag 层设置文件（路径传给 `--settings`，命令行里只有路径、没有 Key）：首版只放进程环境，复核实测会被用户设置的 env 盖过（见下）。
+- 0.11.0 用户没选「SuDuo 保管的 Key」、也没还原时，Codex 继续用旧的 `model_provider = "suduo"` 与 auth.json 里的 Key（预期，遗留提示说明）。
+
+**实测与复核**：待主线程补（分支栈：Codex 用 SuDuo 保管的 Key 跑真实回合并对比 `~/.codex/config.toml` 与 `auth.json` 哈希；Claude 两路；还原演练；SuDuo 自己的数据库与日志里搜不到 Key；独立复核；gate-c 设置三步）。
+- 质量门（worktree `client/`）：typecheck、lint 通过；test 通过（contracts 12、desktop 47、server 908、web 991）。
+
+**独立复核与修正**（2026-10-12，同分支追加一个提交）
+- 实测（隔离 `CLAUDE_CONFIG_DIR` / `HOME` / `CODEX_HOME`，出网代理指向不存在的端口，本机假网关 A = 用户自己配的、B = SuDuo 里配的）：
+  - Claude 只把 Key 放进程环境：用户 `settings.json` 的 env 盖过 SuDuo 的，请求去了 A；「没填地址 + 官方 Key」时 **SuDuo 的 Key 作为 `x-api-key` 发到了用户的网关 A**（复核【高】属实）。改走 flag 层设置文件后：有地址时请求到 B、Bearer 正确；没填地址时显式设官方地址 + `ANTHROPIC_API_KEY` + `ANTHROPIC_AUTH_TOKEN=""`，完全不碰 A；flag 层 env 里设空串有效。
+  - 子进程：不加 `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` 时 Bash 看得到 Key，加了看不到。
+  - 拒读密钥目录：`Read(//<绝对路径>/**)` 挡得住 Read；同一条规则也挡住了 Grep（目录本身与上一级目录、输出内容模式）与 Glob（列不出文件名），不用另加 Grep / Glob 规则；单斜杠绝对路径写法不生效；完全访问档（bypassPermissions）下拒绝规则照样生效。
+  - Codex 切回自己的：同一个 app-server 里 `thread/unsubscribe` 后 `thread/resume` 显式传 `modelProvider` 也被忽略（续接回报的仍是 `suduo_key`），下一回合带着旧令牌打到旧地址；重连 app-server 后续接**不传**服务商会报「Model provider `suduo_key` not found」，**传**配置里的服务商则请求去用户自己的地址、带用户自己的 Key，不再碰旧地址与旧令牌（真实 codex 0.159.2 app-server）。
+- 修正：上面的 Claude flag 层设置文件、所有档位拒读密钥目录、Codex 续接显式传服务商 + 接入变了重连；还原的确认框列出用户层原值与 `[model_providers.suduo]` 整张表；崩溃残留的暂存文件清理；用 SuDuo 保管的 Key 时 Codex「接入」的状态胶囊按「检测」结果（`agentAccessCheckQuery`，手动检测也写进同一份缓存），不看 Codex 自己的模型清单；去冗余（`CodexThreadAccess` 一份、`ClaudeLaunch` 一份，指纹直接比 JSON，删没调用方的 `LocalSecretStore.masked()`，前端「用不用 SuDuo 保管的 Key」统一为 `features/agents/access.ts` 的 `usesSuDuoKey`，生效来源不再为显示另起 app-server）。
+- 已知风险与限制：
+  - Codex 与 ACP 各家的只读沙箱能读整盘，读得到 `secrets/access.json` 与 Claude 的启动设置文件（与它们读得到 `~/.codex/auth.json` 同类），本片不解决。
+  - 删掉 Key 或切回后，app-server 内存里可能留着旧令牌直到重连；有进行中的 Codex 回合时，重连等它们结束，这期间新开的回合仍用旧接入。
+  - Claude 的 Key 在本机有两处明文：`secrets/access.json` 与 `secrets/claude-launch*.json`（同目录、同为 600，切回或删 Key 时删掉后者）。
+- ADR-0004：无新增拒绝式守卫（重连等 Codex 回合结束，不拒绝；拒读规则是凭据保护，不是并发守卫）。
+- 质量门（主仓库 `client/`）：typecheck、lint 通过；test 通过（contracts 12、desktop 47、server 914、web 993）；testid 基线重生成（静态 487 对，动态 15 处）。
+
+**第二轮复核与修正**（2026-10-12，审 `afade06`；同分支再追加一个提交）
+- 【高 1】`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` 会把权限档位强制成 default（CLI 2.1.284 代码：「Permission mode forced to default … allowed_non_write_users hardening」；复核用假 Key 实测完全访问档与 dontAsk 都变 default，`scratchpad/review2/probe.mjs`；第一轮 M2-scrub 的初始化记录里同样是 default，Bash 跑通只因探针的用户设置放行了 `Bash(*)`）→ 去掉这个变量。补单测：用 SuDuo 保管的 Key 时四个档位的 `permissionMode` 不变（只读 dontAsk、每步确认 default、越界时确认 acceptEdits、完全访问 bypassPermissions），设置文件里没有这个开关。
+- 【高 2】首版接入一变就异步 `restartConnection`，与紧接着的下一条消息抢跑（主线程 e2e：存 Key 后第一条消息 409「启动 turn 的结果不确定」；孤儿事件 `runtime.error "codex access changed"`；随后 restoreAttachedThreads 把所有已关联会话逐个续接约 2.5 分钟）→ 换 app-server 挪进 `CodexRuntime`：建连接时记下当时的接入（JSON）；`ensureConnection` 发现接入不一样且没有回合在跑（当前连接上开回合通知与结束通知之间的回合 + 已发出 turn/start 还没回包的）时，在同一个调用里串行换：关旧连接（记为主动关掉，消息流结束不算断线、不发错误、不触发监督器的全量恢复）→ 起新连接 → 原来加载着的线程记进 `resumeOnUse`，**这个线程下一次开回合时**带新接入续接（只续接用到的，不全量）。开回合（`startTurn`）遇到有回合在跑时排队等它们结束再换（不拒绝，ADR-0004）；读配置、模型清单等调用不等、照用当前连接。删掉 `server-application.ts` 的异步监听与那条孤儿错误。订阅不断：`subscribe` 读完被主动关掉的连接后接着读新连接。真实 codex 0.159.2 app-server + 源码里的 `CodexRuntime` 复测：第一回合 OLD（SuDuo 网关、旧令牌），切回后第二回合 MINE（用户配置的服务商、用户自己的 Key），没有「codex access changed」错误、没有恢复事件（`scratchpad/a2fix2/runtime-swap-probe.mts`）。
+- 【中 3】首版的重连只在回合 completed / interrupted 时重检，回合一直有时可能永远等不到 → 由高 2 的「开回合排队等它们结束」解决：排队的那个回合本身就是触发点。代价：排队期间这次发消息的请求一直挂着（直到别的 Codex 回合结束）。
+- 【中 4】已知风险补充：拒读规则只管 Claude 的内置读文件工具（Read / Grep / Glob），非只读档里 Claude 跑的 Bash 照样能 `cat secrets/access.json`。
+- 【低 5】拒读规则的路径：Claude 的权限规则按 glob 匹配，路径含 `[1]` 时规则失效（复核实测读到了密钥）；反斜杠转义也不可靠（`\?` 失效；`\[1\]` 与 `\*` 混在一起时失效）。改为把 `[ ] { } ( ) * ? ! #` 各换成单字符通配 `?`：`data [1]`、`x{1,2}`、`!x #y`、`data [1] (x86) a*b`、普通路径都挡住（2026-10-12 实测，`scratchpad/a2fix2/probe3〜5.mjs`）；代价是同位置换了别的字符的兄弟目录也一并拒读（只多挡）。空格、括号原样写也有效。Windows 盘符写法、`\\?\` 长路径前缀与 UNC 路径未实测。
+- 【低 6】续接读用户配置里的服务商（`config/read`）失败时重试一次；仍失败不传服务商（退回 Codex 按线程记录来）——已知限制：此时若线程记着 `suduo_key`、而 SuDuo 已切回，续接会报找不到服务商或用到内存里的旧令牌。
+- 【低 7】Claude 设置文件按接入指纹命名（`claude-launch-<12 位哈希>.json`、`…-readonly.json`）：写好新文件后再清掉别的接入留下的，设置监听只清不是当前接入的文件，不会「刚生成就被删」；删文件包 try/catch（Windows 上文件被占用会抛错，不能打断设置监听里的其他事）。暂存文件清理的匹配同步按新名字。
+- 【低 8】flag 层 env 加 `ANTHROPIC_CUSTOM_HEADERS: ""`（用户自己网关的请求头不带去 SuDuo 的网关）；遗留表的遮挡补 `query_params` 里的 key / token 与地址里的账号密码、可疑查询参数（迁移提示里的地址同样遮挡）。
+- 已知风险与限制（第二轮补充，取代上面的同名一条中与之冲突的说法）：
+  - 非只读档里 Claude 跑的 Bash、hooks、MCP 子进程能看到 Key（环境变量里有），也能 `cat secrets/access.json`；只读档不能跑命令、拒读规则挡住内置读文件工具。
+  - 接入改了以后，有 Codex 回合在跑时新回合排队等；某个 Codex 回合一直不结束，排队的就一直等（可中断那个回合）。
+  - 已关联但没用到的 Codex 会话不再被批量续接；监督器的全量恢复（restoreAttachedThreads）只在连接真断开时发生，本片没改它「全部续接一遍」的做法——之后可以评估改成用到时再续接。
+- ADR-0004：无新增拒绝式守卫（换 app-server 时新回合排队，不拒绝）。
+- 质量门（主仓库 `client/`）：typecheck、lint 通过；test 通过（contracts 12、desktop 47、server 916、web 993）；testid 无变化。
+
+**主线程实测与第三处修正**（2026-10-12，审 `8f5e415`；同分支再追加一个提交）
+- 分支栈（18788 + 19091，假服务 18871 / 18872，假 Key）重跑 `e2e-access.mjs`：Codex 存 Key 后第一条消息不再 409，回合打到假服务、Bearer 是新 Key；Claude 网关两路、只读评审、切回自己的登录（下一回合 0 次打到假服务）都通过；`CODEX_HOME` 的 config.toml / auth.json 哈希不变；SuDuo 的数据目录、CODEX_HOME 与本机服务日志里（`secrets/` 除外）搜不到两个 Key。
+- `e2e-switchback.mjs` 仍 409：**新建会话、还没跑过回合就换了接入**，第一条消息在 `startTurn` 里换 app-server 后续接失败。真实 codex 0.159.2 实测：从没跑过回合的线程不写会话记录，在另一个 app-server 上 `thread/resume` 报「no rollout found for thread id …」（`scratchpad/a2fix3/resume-probe.mjs`）。监督器本来有「续接失败就重建线程并改绑」（`ensureReadyOrRebuild`），但线程已记为就绪时直接跳过，换连接又发生在它之后的 `startTurn` 里。
+- 修法：契约 `AgentRuntime` 加两个可选方法——`prepareTurn(threadRef)`（发消息时、就绪检查之前调用；Codex 在这里按需换 app-server，有回合在跑先排队）与 `isThreadLoaded(threadRef)`（Codex：不在 `resumeOnUse` 里）；监督器 `ensureReadyOrRebuild` 先 `prepareTurn`，`ensureReady` 遇到「记为就绪但运行时说没加载」就丢掉记号重新续接，续接失败按既有规则重建（这种线程没有历史可丢）。`startTurn` 里的 `resumeOnUse` 续接保留为兜底（监督器检查之后、开回合之前接入又变了，或在本机队列里等过）。复测：新会话换接入后第一条消息 resume 失败 → create → 回合打到假服务；切回后第二回合正常完成；全程无 409。
+- 网页端 `codexSignedIn` 补「不要 OpenAI 登录的自定义服务商（`requiresOpenaiAuth = false`）也算能用」，与服务端就绪判断一致（之前这类用户会被标成「没接入」）。gate-c `settings-codex` 的「AI Agent」提示点改为等它亮（最多 30 秒）：提示点要等 Codex 的登录状态读回来（每次起一个临时 app-server），横幅可能先到，中文全量一轮因此失败。
+- 已知限制：在本机队列里排队期间接入变了、且这个会话从没跑过回合时，开回合里的兜底续接仍会失败（报「启动 turn 的结果不确定」，再发一次即走重建）。
+
+**第三轮独立复核与修正**（2026-10-12，审 `8f5e415`；结论「不能合入」，3 高 3 中；同分支再追加一个提交）
+- 【高 1】「忙」按回合 id 记：同一会话回合进行中再发一条，Codex 把它并进进行中的回合，turn/start 回包给的 id 之后不会再出现 → 这个 id 永远删不掉、永远「不空闲」，之后改接入所有新回合都永远排队。
+- 【高 2】从没跑过回合的线程换 app-server 后续接报 no rollout found，每条消息 409 直到重启（上面「第三处修正」已解决：监督器先 `prepareTurn` 再查就绪，续接失败就重建）。
+- 【高 3】全局等空闲：Codex 父回合调委派工具、子 Agent 也是 Codex 时，子回合等父回合结束、父回合等工具返回，互等到 MCP 超时；某个会话的审批挂着时，别的会话发消息的请求一直挂住、界面没有提示。
+- 【中】turn/start 抛错时排队者不被唤醒；开回合在 `ensureConnection` 之后、计数之前还有多次 await，建线程全程不计数，这时别处换连接会关掉正在用的连接；重启连接与断线路径唤醒排队者但没把线程转进 `resumeOnUse`。
+- 修法（取代第二轮的「开回合排队等」）：
+  - **不等、不挂起**：只在 `prepareTurn`（发消息时、就绪检查之前）与建线程 / 续接之前、**空闲时**换 app-server；忙时什么也不做，这一回合照旧用旧接入，下次空闲时再换（ADR-0004：不拒绝也不挂起）。开回合本身不换。删掉 `idleWaiters`。
+  - **「忙」按线程记**：开回合通知与开回合回包记上，这个线程的结束通知（任何回合 id）或 `thread/status/changed` 不是 active 时清掉；并入进行中回合的回包 id 不再单独记账。
+  - **正在用连接的调用计数**：建线程、续接、开回合从进来起计数（等正在换的连接换完再记，记数同步），计数不为 0 不换。
+  - **忙时按新接入建 / 续接过线程**：把当前连接的接入记为 MIXED，之后接入改回原样也照样换一次（那些线程带着中间那份接入）。
+  - 重启连接、断线、关机路径不再有排队者，不受影响。
+- 遮挡补全：键名加 credential(s)、`api_key` 任意位置（含驼峰 `openaiApiKey`）、`accessKey` / `access_key_id`、`privateKey`；字符串形式的 `auth` 整个遮住（表照旧逐项看）；查询参数加 `sig`、`code`；片段里的令牌（`#access_token=…`）整段遮住；`decodeURI` 遇到不合规的百分号转义（`%ZZ`）退回编码写法，不再让读接口抛 URIError。
+- 已知风险与限制（第三轮补充，取代第二轮「接入改了以后……新回合排队等」一条）：
+  - 接入改了以后，只要还有 Codex 回合在跑，新回合就继续用旧接入，直到某次发消息时恰好空闲才换；一直有回合在跑（多会话轮流）时可能拖得较久。
+  - 查询刚启动、Claude CLI 还没读到设置文件时改了接入，旧的设置文件会被删掉；CLI 是报错还是退回成员自己的登录，未实测。
+  - macOS / Windows 不区分大小写：只读档里换个大小写的路径能否绕过拒读规则，未实测。
+- **告知**（ADR-0004）：开回合时这个线程还用着之前的接入（`loadedThreads` 记下建线程 / 续接时的接入），在会话里发 `runtime.warning`（新 code `access-change-pending`，前端中英文案：接入改动还没生效、这一回合仍用之前的接入、它们都结束后再发的消息才用新的）。
+- 测试：并入回合不卡「忙」、状态通知清「忙」、忙时不等不换（委派不互等）并发提示、空闲后下一次发消息再换、MIXED 改回原样照样换、遮挡补全与畸形转义。
+- 分支栈复测（18788 重启、等启动时的全量恢复跑完约 85 秒后）：`e2e-busy.mjs`——A 会话的 Codex 回合挂在审批上时改接入，B 会话发消息 1.9 秒返回（不挂起），这一回合用旧接入完成、时间线有 1 条 `access-change-pending`；A 结束后 B 的下一回合换到新接入（打到假服务）；`e2e-switchback.mjs`——新会话换接入后第一条消息续接失败即重建、打到假服务，切回后第二回合正常完成；`e2e-access.mjs` 全部通过（Key 不出 `secrets/`、CODEX_HOME 不变）；全程无 409。启动恢复期间（逐个续接已关联会话，每个都算「正在用连接」）改接入，要等恢复跑完后的下一条消息才换。
+
+**第四轮独立复核与修正**（2026-10-12，审 `aeb8f21` + `2c87fd6`；结论「高级问题为 0，可以合入」，建议先修中 1、中 2）
+- 【中 1】换了连接后每个会话的下一条消息都要先续接，而续接报任何错都会重建：新 app-server 冷启动超时、切回时读配置失败都会新开线程、丢掉 Codex 的上下文，用户撤不回。→ 监督器对「运行时换连接换下来的线程」只在 Agent 那边确实没有记录（错误链里有 no rollout found）或会话从没发过消息时重建；其他失败照实报出、保留原绑定，下一条消息再续接（既有的重建规则对其他情况不变）。从没发过消息的会话重建时不再提示「之前的上下文无法恢复」（没有可丢的）。
+- 【中 2】`thread/closed` 没清「忙」，开回合回包不看状态就记忙 → 线程关闭也清；回包里回合已是终态（completed / interrupted / failed）的不记。
+- 【低，顺手改】接入指纹改存 sha256（内存里不留令牌明文）；遗留表遮挡对 `env_` 开头的键（值是环境变量名，如 `env_http_headers`）不遮。
+- 记为已知限制、本片不改：就绪检查到开回合之间（含本机队列里等）不计入「正在用连接」，这期间别的会话换了连接，从没跑过回合的线程在开回合的兜底续接里失败一次（下一条走重建）；「忙」只靠本地记账，误判成空闲时换连接会打断回合（换之前未向 Codex 核实 active 线程）；提示要等订阅收到下一条消息才发出，换连接时不清、消费方中途退出会丢；同一会话两条消息同时到且续接失败会各自重建（既有问题）；遮挡漏了 `auth.args` 数组、地址路径里的令牌。
+- 测试：换连接后续接一时失败不重建、no rollout found 或没历史才重建；没历史的会话重建不发提示；`thread/closed` 清忙、终态回包不记忙；`env_` 键不遮。
+- 复测：质量门全过（contracts 12、desktop 47、server 924、web 993）；18788 重启等恢复跑完后 `e2e-busy`（B 发消息 2.4 秒返回、1 条提示、A 结束后 B 换到新接入）、`e2e-switchback`（新会话换接入后第一条消息重建、打到假服务；切回正常）、`e2e-access`（全部通过、Key 不出 `secrets/`、CODEX_HOME 不变）都通过，无 409。
+
 ---
 
 ## 变更记录
@@ -460,3 +553,8 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 | 2026-10-12 | v1.3 | S0 实施记录（第十三节） |
 | 2026-10-12 | v1.4 | A1 实施记录草稿（第十三节） |
 | 2026-10-12 | v1.5 | A1 独立复核与修正（第十三节） |
+| 2026-10-12 | v1.6 | A2 实施记录草稿（第十三节） |
+| 2026-10-12 | v1.7 | A2 独立复核与实测后的修正（第十三节） |
+| 2026-10-12 | v1.8 | A2 第二轮复核与修正（第十三节） |
+| 2026-10-12 | v1.9 | A2 主线程实测、第三轮复核与修正（第十三节） |
+| 2026-10-12 | v1.10 | A2 第四轮复核与修正（第十三节） |

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type {
   RuntimeToolServer,
   AgentRuntime,
@@ -63,6 +63,16 @@ export function windowsEncodingInstructions(locale: Locale, platform: NodeJS.Pla
  */
 const DEFAULT_SESSION_LOCALE: Locale = "zh-CN";
 
+/** 用户配置里没写 model_provider 时 Codex 用的服务商。 */
+const CODEX_DEFAULT_PROVIDER_ID = "openai";
+/** 当前连接上的线程接入不一致（忙时按新接入建过线程）：和任何接入都不相等，下次空闲必换 app-server。 */
+const MIXED_ACCESS = "<mixed>";
+
+/** 接入的指纹（只用来比较是否变了）：内存里不留令牌明文。 */
+function accessFingerprint(access: CodexThreadAccess | null): string {
+  return createHash("sha256").update(JSON.stringify(access)).digest("hex");
+}
+
 /** 全局默认模型 / 强度的缓存时长；配置写入与重连会提前清空。 */
 const MODEL_DEFAULTS_TTL_MS = 60_000;
 
@@ -81,6 +91,18 @@ export interface CodexRuntimeOptions {
   sessionLocale?: (sessionId: string) => Locale | null;
   /** 本机平台，默认 `process.platform`（测试用）。 */
   platform?: NodeJS.Platform;
+  /**
+   * 接入（Agent 接入整合 A2）：用 SuDuo 保管的 Key 时的线程级服务商、配置覆盖（令牌在里面）与模型名；
+   * 用 Codex 自己的登录或配置时为 null。每次建线程、续接、开回合时取当时的值。
+   */
+  access?: () => CodexThreadAccess | null;
+}
+
+/** 线程级接入（application/agents/launch-access.ts 的 codexAccess 生成）：服务商、配置覆盖（令牌在里面）、可选的模型名。 */
+export interface CodexThreadAccess {
+  modelProvider: string;
+  config: Record<string, JsonValue>;
+  model?: string;
 }
 
 export class CodexRuntime implements AgentRuntime {
@@ -94,14 +116,51 @@ export class CodexRuntime implements AgentRuntime {
   private readonly connectionAbort = new AbortController();
   private readonly sessionLocale: ((sessionId: string) => Locale | null) | null;
   private readonly platform: NodeJS.Platform;
+  private readonly access: () => CodexThreadAccess | null;
   private readonly threadSessions = new Map<string, string>();
   /**
    * 这条连接上已加载的线程，与它们建线程 / 续接时的参数（多 Agent S5）。Codex 对已加载的线程再 resume
    * 不会套用新的线程级配置（实测：令牌、关掉 MCP 都不生效），要先 thread/unsubscribe 让它卸载再 resume。
    */
-  private readonly loadedThreads = new Map<string, { connectionId: string; input: StartThreadInput; readonly: boolean }>();
+  private readonly loadedThreads = new Map<
+    string,
+    {
+      connectionId: string;
+      input: StartThreadInput;
+      readonly: boolean;
+      /** 用 SuDuo 保管的 Key 时设的模型名：「跟随默认」要回到它，而不是 Codex 配置里的全局默认。 */
+      accessModel: string | null;
+      /** 建线程 / 续接时的接入指纹：和现在的不一样，说明这个线程还用着之前的接入（等空闲换 app-server）。 */
+      accessJson: string;
+    }
+  >();
   /** 被我们卸载、还没续接成功的线程（续接失败时下个回合再续）：线程 id → 连接 id 与续接参数。 */
   private readonly unloadedThreads = new Map<string, { connectionId: string; input: StartThreadInput }>();
+  /**
+   * 接入变了、换了 app-server 后要在用到时续接的线程（A2 第二轮复核）：线程 id → 续接参数，不论连接。
+   * 换连接是本运行时自己做的，监督器不知道（不走「连接断开 → 全量恢复」），所以续接放到这个线程下一次开回合时。
+   */
+  private readonly resumeOnUse = new Map<string, StartThreadInput>();
+  /**
+   * 建当前连接时的接入（JSON，只在内存里比较、不进日志）；和现在的接入不一样就要换一个 app-server。
+   * 忙时按新接入在旧连接上建过、续接过线程，记为 MIXED：之后接入改回原样也照样换一次（那些线程带着中间那份接入）。
+   */
+  private connectionAccess = "";
+  /**
+   * 当前连接上有回合在跑的线程：开回合通知、开回合回包记上，这个线程的结束通知或「不在运行」的状态通知清掉。
+   * 按线程记、不按回合 id：并入进行中回合的那次 turn/start 回包给的 id 不会再出现（第三轮复核）。
+   */
+  private readonly busyThreads = new Set<string>();
+  /** 刚结束的回合 id（防「结束」通知比开回合的回包先到时把线程又记成忙）。 */
+  private readonly finishedTurns = new Set<string>();
+  /** 正在用当前连接建线程、续接、开回合的调用数：不为 0 时不换连接（换了正在用的连接，结果就不确定了）。 */
+  private inflight = 0;
+  /** 正在换 app-server（换的期间其他调用先等它）。 */
+  private swapping: Promise<void> | null = null;
+  /** 开回合时要告诉会话的提示（如接入改动还没生效）：订阅收到下一条消息时一并发出。 */
+  private readonly pendingNotices: RuntimeEventDraft[] = [];
+  /** 因为换接入而主动关掉的连接：它的消息流结束不算断线，不发错误、不触发恢复。 */
+  private readonly swappedConnections = new Set<string>();
   private readonly pendingApprovals = new Map<string, PendingNativeApproval>();
   /** 还没回包的客户端自定义工具调用（ADR-0008），按 callRef 索引。 */
   private readonly pendingToolCalls = new Map<string, PendingToolCall>();
@@ -125,11 +184,26 @@ export class CodexRuntime implements AgentRuntime {
     this.env = options.env ?? currentEnvironment();
     this.sessionLocale = options.sessionLocale ?? null;
     this.platform = options.platform ?? process.platform;
+    this.access = options.access ?? (() => null);
   }
 
   async startThread(input: StartThreadInput): Promise<StartThreadResult> {
     const security = RUNTIME_APPROVAL_MODE_POLICIES[input.approvalMode];
     assertM1SecurityPolicy(security);
+    // 建线程、续接前：接入变了且空闲就先换 app-server（开回合里续接时自己算在忙里，不会在这儿换）。
+    await this.swapIfStale();
+    await this.enter();
+    try {
+      return await this.startThreadOn(input, security);
+    } finally {
+      this.leave();
+    }
+  }
+
+  private async startThreadOn(
+    input: StartThreadInput,
+    security: (typeof RUNTIME_APPROVAL_MODE_POLICIES)[keyof typeof RUNTIME_APPROVAL_MODE_POLICIES],
+  ): Promise<StartThreadResult> {
     const connection = await this.ensureConnection();
     if (input.mode === "resume" && this.loadedThreads.get(input.threadRef.threadId)?.connectionId === connection.connectionId) {
       // 这条连接上已加载：先卸载，新的令牌与 MCP 开关才会生效。
@@ -148,6 +222,15 @@ export class CodexRuntime implements AgentRuntime {
       ]
         .filter((part): part is string => typeof part === "string" && part !== "")
         .join("\n\n");
+      // 接入（A2）：用 SuDuo 保管的 Key 时按线程指定服务商与令牌；建线程与续接都要带，不写用户的 config.toml。
+      // 续接一律显式传服务商：线程记着建它时的服务商，切回 Codex 自己的之后不传的话，重连后的 app-server 找不到
+      // `suduo_key`（续接失败），没重连时还会带着内存里的旧令牌打到旧地址（A2 复核，2026-10-12 实测）。
+      // 用 Codex 自己的时传它配置里的 model_provider。
+      const access = this.access();
+      if (access !== null) {
+        console.info(JSON.stringify({ event: "launch.assembled", agent: "codex", access: "suduo_key", mode: input.mode, sessionId: input.sessionId }));
+      }
+      const provider = access !== null ? access.modelProvider : input.mode === "resume" ? await this.configuredProvider(connection, input.projectRoot) : null;
       const common = {
         cwd: input.projectRoot,
         runtimeWorkspaceRoots: input.workspaceRoots,
@@ -155,10 +238,13 @@ export class CodexRuntime implements AgentRuntime {
         approvalsReviewer: security.approvalsReviewer,
         sandbox: security.sandbox.mode,
         ...(developerInstructions === "" ? {} : { developerInstructions }),
+        ...(provider === null ? {} : { modelProvider: provider }),
+        ...(access?.model === undefined ? {} : { model: access.model }),
         // 房间 Agent 档（关掉所有者的 MCP）与 SuDuo 工具服务：建线程与续接都要带（续接不带的话 MCP 会重新启动）。
         ...threadConfig(
           input.approvalMode === "readonly" ? await this.externalToolsOff(connection, input.projectRoot) : null,
           input.toolServer ?? null,
+          access?.config ?? null,
         ),
       };
       const result = await connection.request(
@@ -182,8 +268,17 @@ export class CodexRuntime implements AgentRuntime {
       const threadId = requireString(thread["id"], "thread.id");
       const threadRef = this.threadRef(threadId);
       this.threadSessions.set(threadId, input.sessionId);
-      this.loadedThreads.set(threadId, { connectionId: connection.connectionId, input, readonly: input.approvalMode === "readonly" });
+      this.loadedThreads.set(threadId, {
+        connectionId: connection.connectionId,
+        input,
+        readonly: input.approvalMode === "readonly",
+        accessModel: access?.model ?? null,
+        accessJson: accessFingerprint(access),
+      });
       this.unloadedThreads.delete(threadId);
+      this.resumeOnUse.delete(threadId);
+      // 忙时没换成 app-server、按新接入在旧连接上建 / 续接了线程：下次空闲时必须换。
+      if (this.connection === connection && accessFingerprint(access) !== this.connectionAccess) this.connectionAccess = MIXED_ACCESS;
       // thread/start|resume 回报线程当前生效的模型与推理强度，作为粘性覆盖判断的起点。
       this.threadModels.recordThreadStart({
         connectionId: connection.connectionId,
@@ -206,9 +301,38 @@ export class CodexRuntime implements AgentRuntime {
     }
   }
 
+  /**
+   * 发消息时监督器先调这里：接入变了且空闲就在这时换 app-server，换下来的线程由 isThreadLoaded 报给监督器，
+   * 由监督器续接——续接失败（从没跑过回合的线程 Codex 不写会话记录，换 app-server 后报 no rollout found，2026-10-12 实测）
+   * 就按既有规则重建线程，而不是到开回合时才失败。
+   * 有回合在跑（含审批挂着、委派出去等子回合的父回合）时不等、不换：这一回合照旧用旧接入，下次空闲时再换
+   * （第三轮复核：全局等空闲会让 Codex 委派给 Codex 互等、让别的会话的发消息请求一直挂着；ADR-0004 不拒绝也不挂起）。
+   */
+  async prepareTurn(): Promise<void> {
+    await this.swapIfStale();
+    await this.ensureConnection();
+  }
+
+  isThreadLoaded(threadRef: ThreadRef): boolean {
+    return !this.resumeOnUse.has(threadRef.threadId);
+  }
+
   async startTurn(input: StartTurnInput): Promise<StartTurnResult> {
     const security = RUNTIME_APPROVAL_MODE_POLICIES[input.approvalMode];
     assertM1SecurityPolicy(security);
+    // 开回合不换 app-server（换在 prepareTurn / 建线程时、空闲时做）；从进来起算在忙里，换连接等它开完。
+    await this.enter();
+    try {
+      return await this.startTurnOn(input, security);
+    } finally {
+      this.leave();
+    }
+  }
+
+  private async startTurnOn(
+    input: StartTurnInput,
+    security: (typeof RUNTIME_APPROVAL_MODE_POLICIES)[keyof typeof RUNTIME_APPROVAL_MODE_POLICIES],
+  ): Promise<StartTurnResult> {
     let connection = await this.ensureConnection();
     const loaded = this.loadedThreads.get(input.threadRef.threadId);
     const unloaded = this.unloadedThreads.get(input.threadRef.threadId);
@@ -217,20 +341,25 @@ export class CodexRuntime implements AgentRuntime {
         ? loaded.input
         : unloaded !== undefined && unloaded.connectionId === connection.connectionId
           ? unloaded.input
-          : null;
+          : (this.resumeOnUse.get(input.threadRef.threadId) ?? null);
     if (reload !== null) {
       // 跨了只读：所有者的 MCP 与连接器在只读时要关、回来要开，这是线程级配置，只能卸载后重新续接才生效。
       // 上次卸载后续接失败的线程也在这里续上。
+      // 接入（A2）改了：同一个 app-server 里线程还在内存中，卸载再续接换不掉服务商与令牌（2026-10-12 实测），
+      // 所以空闲时换了一个 app-server，原来加载着的线程记在 resumeOnUse 里。发消息时监督器在 prepareTurn 之后
+      // 已经续接过；这里兜的是监督器检查之后、开回合之前别的会话触发了换连接（或在本机队列里等过）的情况。
       await this.startThread({ ...reload, mode: "resume", threadRef: input.threadRef, approvalMode: input.approvalMode });
       connection = await this.ensureConnection();
     }
+    const accessModel = this.loadedThreads.get(input.threadRef.threadId)?.accessModel ?? null;
     this.threadSessions.set(input.threadRef.threadId, input.sessionId);
     const modelPlan = await this.threadModels.plan({
       connectionId: connection.connectionId,
       threadId: input.threadRef.threadId,
       model: input.model,
       effort: input.reasoningEffort,
-      loadDefaults: () => this.resolveModelDefaults(connection, input.projectRoot),
+      // 用 SuDuo 保管的 Key 且设了模型名：「跟随默认」回到这个模型名（Codex 配置里的全局默认是另一个服务商的）。
+      loadDefaults: async () => withAccessModel(await this.resolveModelDefaults(connection, input.projectRoot), accessModel),
     });
     for (const warning of modelPlan.warnings) {
       console.warn(JSON.stringify({
@@ -286,10 +415,36 @@ export class CodexRuntime implements AgentRuntime {
       requireObject(result, "turn response")["turn"],
       "turn",
     );
+    const turnId = requireString(turn["id"], "turn.id");
+    // 开回合通知可能比回包晚到：回包说回合还在进行时先把线程记成忙（并入进行中回合时线程本来就忙，结束通知照样清掉）；
+    // 回包已是终态（completed / interrupted / failed）的不记。
+    const turnStatus = turn["status"];
+    if (this.connection === connection && !this.finishedTurns.has(turnId) && (turnStatus === undefined || turnStatus === "inProgress")) {
+      this.busyThreads.add(input.threadRef.threadId);
+    }
+    // 这个线程还用着之前的接入（有别的回合在跑，没换成 app-server）：告诉会话，免得以为新接入已经生效（ADR-0004 告知）。
+    const loadedAccess = this.loadedThreads.get(input.threadRef.threadId)?.accessJson;
+    if (loadedAccess !== undefined && loadedAccess !== accessFingerprint(this.access())) {
+      this.pendingNotices.push({
+        source: "runtime:" + this.runtimeId,
+        type: "runtime.warning",
+        payload: {
+          code: "access-change-pending",
+          message:
+            "Codex's access change hasn't taken effect yet: other Codex turns are still running, so this turn uses the previous access. Messages sent after they finish use the new access.",
+          params: { agent: "Codex" },
+        } satisfies RuntimeNoticePayload,
+        threadRef: input.threadRef,
+        turnRef: { threadId: input.threadRef.threadId, turnId },
+        ts: Date.now(),
+        dedupeKey: "access-change-pending:" + turnId,
+        sessionHint: input.sessionId,
+      });
+    }
     return {
       turnRef: {
         threadId: input.threadRef.threadId,
-        turnId: requireString(turn["id"], "turn.id"),
+        turnId,
       },
       acceptedAt: Date.now(),
     };
@@ -355,16 +510,29 @@ export class CodexRuntime implements AgentRuntime {
   async *subscribe(
     options: RuntimeSubscribeOptions,
   ): AsyncIterable<RuntimeEventDraft> {
-    const connection = await this.ensureConnection();
+    // 换接入时本运行时自己换了 app-server：接着读新连接，对上层像什么都没发生（不发错误、不触发全量恢复）。
+    for (;;) {
+      const connection = await this.ensureConnection();
+      yield* this.subscribeConnection(connection, options);
+      if (!this.swappedConnections.delete(connection.connectionId) || options.signal.aborted) return;
+    }
+  }
+
+  private async *subscribeConnection(
+    connection: RpcConnection,
+    options: RuntimeSubscribeOptions,
+  ): AsyncIterable<RuntimeEventDraft> {
     let connectionFailed = false;
     try {
       for await (const message of connection.messages({
         signal: options.signal,
       })) {
+        for (const notice of this.pendingNotices.splice(0)) yield notice;
         this.inboundOrdinal += 1;
         if (message.kind === "response") {
           continue;
         }
+        if (message.kind === "notification") this.trackTurn(connection, message.method, message.params);
         if (isApprovalServerRequest(message)) {
           const threadRef = extractThreadRef(this.runtimeId, message.params);
           if (!threadRef) {
@@ -532,6 +700,10 @@ export class CodexRuntime implements AgentRuntime {
         });
       }
     } catch (error) {
+      if (this.swappedConnections.has(connection.connectionId)) {
+        // 换接入主动关掉的：不是断线。
+        return;
+      }
       connectionFailed = true;
       if (!options.signal.aborted) {
         yield this.runtimeErrorEvent(
@@ -569,8 +741,101 @@ export class CodexRuntime implements AgentRuntime {
         this.connection = null;
         this.pendingApprovals.clear();
         this.pendingToolCalls.clear();
+        this.clearTurns();
       }
     }
+  }
+
+  /** 哪些线程有回合在跑（换 app-server 只在都没有时做）：开回合通知记上；结束通知、「不在运行」的状态通知、线程关闭清掉。 */
+  private trackTurn(connection: RpcConnection, method: string, params: JsonValue | undefined): void {
+    if (connection !== this.connection) return;
+    const threadId = extractThreadRef(this.runtimeId, params)?.threadId;
+    if (threadId === undefined) return;
+    if (method === "thread/closed") {
+      this.busyThreads.delete(threadId);
+      return;
+    }
+    if (method === "thread/status/changed") {
+      const status = params !== null && typeof params === "object" && !Array.isArray(params) ? params["status"] : null;
+      const type = status !== null && typeof status === "object" && !Array.isArray(status) ? status["type"] : null;
+      if (type === "active") this.busyThreads.add(threadId);
+      else if (typeof type === "string") this.busyThreads.delete(threadId);
+      return;
+    }
+    const turnId = extractTurnRef(params)?.turnId;
+    if (turnId === undefined) return;
+    if (method === "turn/started") {
+      if (!this.finishedTurns.has(turnId)) this.busyThreads.add(threadId);
+    } else if (method === "turn/completed") {
+      this.busyThreads.delete(threadId);
+      this.finishedTurns.add(turnId);
+      // 只留最近一些，够防「结束通知比回包先到」就行。
+      if (this.finishedTurns.size > 500) this.finishedTurns.delete(this.finishedTurns.values().next().value!);
+    }
+  }
+
+  private async enter(): Promise<void> {
+    // 等正在换的连接换完再记数；记数是同步的，换连接只在计数为 0 时开始，两者不会交错。
+    while (this.swapping !== null) await this.swapping.catch(() => undefined);
+    this.inflight += 1;
+  }
+
+  private leave(): void {
+    this.inflight -= 1;
+  }
+
+  private idle(): boolean {
+    return this.busyThreads.size === 0 && this.inflight === 0;
+  }
+
+  /** 接入变了且空闲（没有回合在跑、没有正在建线程 / 开回合的调用）：换 app-server。忙时什么也不做。 */
+  private async swapIfStale(): Promise<void> {
+    while (this.swapping !== null) await this.swapping.catch(() => undefined);
+    if (this.connection !== null && this.idle() && this.accessChanged()) await this.swapConnection();
+  }
+
+  private clearTurns(): void {
+    this.busyThreads.clear();
+    this.finishedTurns.clear();
+  }
+
+  private accessChanged(): boolean {
+    return accessFingerprint(this.access()) !== this.connectionAccess;
+  }
+
+  /**
+   * 接入变了（方式、Key、地址、模型名）：关掉当前 app-server、起一个新的（建连接时记下新的接入）。只在空闲时调用。
+   * 原来加载着的线程在新 app-server 里没有加载，记进 resumeOnUse（isThreadLoaded 报给监督器），用到时带着新的接入续接；
+   * 不全量恢复。
+   */
+  private swapConnection(): Promise<void> {
+    this.swapping ??= (async () => {
+      const old = this.connection;
+      this.connection = null;
+      if (old !== null) {
+        for (const [threadId, loaded] of this.loadedThreads) {
+          if (loaded.connectionId !== old.connectionId) continue;
+          this.resumeOnUse.set(threadId, loaded.input);
+          this.loadedThreads.delete(threadId);
+        }
+        for (const [threadId, unloaded] of this.unloadedThreads) {
+          if (unloaded.connectionId !== old.connectionId) continue;
+          this.resumeOnUse.set(threadId, unloaded.input);
+          this.unloadedThreads.delete(threadId);
+        }
+        this.swappedConnections.add(old.connectionId);
+      }
+      this.pendingApprovals.clear();
+      this.pendingToolCalls.clear();
+      this.modelDefaultsCache = null;
+      this.clearTurns();
+      console.info(JSON.stringify({ event: "codex.connection_swapped", reason: "access changed", threads: this.resumeOnUse.size }));
+      if (old !== null) await old.close("codex access changed").catch(() => undefined);
+      await this.createConnection();
+    })().finally(() => {
+      this.swapping = null;
+    });
+    return this.swapping;
   }
 
   restoreThreadBinding(threadRef: ThreadRef, sessionId: string): void {
@@ -600,6 +865,7 @@ export class CodexRuntime implements AgentRuntime {
     this.pendingApprovals.clear();
     this.pendingToolCalls.clear();
     this.modelDefaultsCache = null;
+    this.clearTurns();
     if (connection) {
       await connection.close(reason);
     }
@@ -672,14 +938,14 @@ export class CodexRuntime implements AgentRuntime {
     return { config, origins, layers };
   }
 
-  /** 官方 config/batchWrite 面；以版本号保护并发写入。 */
+  /** 官方 config/batchWrite 面；带了 expectedVersion 时 Codex 按版本号保护并发写入（MCP 写入带，A2 的还原不带）。 */
   async configBatchWrite(input: {
     edits: Array<{
       keyPath: string;
       mergeStrategy: "replace" | "upsert";
       value: JsonValue;
     }>;
-    expectedVersion: string;
+    expectedVersion?: string | null;
     reloadUserConfig: boolean;
   }): Promise<{
     status: "ok" | "okOverridden";
@@ -842,7 +1108,9 @@ export class CodexRuntime implements AgentRuntime {
     this.connection.kill("SIGKILL");
   }
 
+  /** 拿当前连接（正在换 app-server 时等它换完）；不在这里换（换在 prepareTurn / 建线程时、空闲时做）。 */
   private async ensureConnection(): Promise<RpcConnection> {
+    while (this.swapping !== null) await this.swapping.catch(() => undefined);
     if (this.connection) {
       return this.connection;
     }
@@ -869,6 +1137,7 @@ export class CodexRuntime implements AgentRuntime {
         clientVersion: "0.1.0",
       });
       this.connection = connection;
+      this.connectionAccess = accessFingerprint(this.access());
       // 重连后必须重放：extraRoots 是连接级状态，丢了 skill 就再次「查无此技能」。
       if (this.extraSkillRoots.length > 0) {
         await this.applyExtraSkillRoots(connection, this.extraSkillRoots);
@@ -968,6 +1237,30 @@ export class CodexRuntime implements AgentRuntime {
     const value = this.loadModelDefaults(connection, cwd);
     this.modelDefaultsCache = { key, at: Date.now(), value };
     return value;
+  }
+
+  /**
+   * 用户 Codex 配置里的服务商（`config/read` 的 model_provider，含项目层；没写为 Codex 的默认 openai）。
+   * 读失败重试一次；还读不到返回 null（不传服务商，退回 Codex 按线程记录来；技术设计第十三节已知限制）。
+   */
+  private async configuredProvider(connection: RpcConnection, cwd: string): Promise<string | null> {
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const result = requireObject(
+          await connection.request("config/read", { includeLayers: false, cwd }, { timeoutMs: 10_000 }),
+          "config/read response",
+        );
+        return nonEmptyString(requireObject(result["config"], "config/read config")["model_provider"]) ?? CODEX_DEFAULT_PROVIDER_ID;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    console.warn(JSON.stringify({
+      event: "codex.configured_provider_unavailable",
+      message: lastError instanceof Error ? lastError.message : String(lastError),
+    }));
+    return null;
   }
 
   private async loadModelDefaults(
@@ -1270,11 +1563,13 @@ function dynamicToolsParam(
 export function threadConfig(
   roomOff: Record<string, JsonValue> | null,
   toolServer: RuntimeToolServer | null,
+  /** 接入（A2）：用 SuDuo 保管的 Key 时的服务商表与上下文窗口（点号键，Codex 按配置路径合并）。 */
+  access: Record<string, JsonValue> | null = null,
 ): { config?: Record<string, JsonValue> } {
-  if (roomOff === null && toolServer === null) {
+  if (roomOff === null && toolServer === null && access === null) {
     return {};
   }
-  const config: Record<string, JsonValue> = { ...(roomOff ?? {}) };
+  const config: Record<string, JsonValue> = { ...(roomOff ?? {}), ...(access ?? {}) };
   if (toolServer !== null) {
     const servers = config["mcp_servers"];
     config["mcp_servers"] = {
@@ -1290,4 +1585,14 @@ export function threadConfig(
     };
   }
   return { config };
+}
+
+/** 用 SuDuo 保管的 Key 且设了模型名时，全局默认模型换成它（推理强度的默认仍按 Codex 的配置与模型清单）。 */
+function withAccessModel(defaults: CodexModelDefaults | null, model: string | null): CodexModelDefaults | null {
+  if (model === null) return defaults;
+  return {
+    model,
+    configuredEffort: defaults?.configuredEffort ?? null,
+    modelDefaultEffort: (name) => defaults?.modelDefaultEffort(name) ?? null,
+  };
 }

@@ -55,12 +55,27 @@ export interface ClaudeRuntimeOptions {
   resolveExecutable(): string | null;
   /** 交给 claude 的环境（已去掉父会话标识、带上出网代理设置）；每次启动查询时取。 */
   env(): Record<string, string>;
+  /**
+   * 接入（Agent 接入整合 A2）：用 SuDuo 保管的 Key 时，这一档（只读 / 其他）的 flag 层设置文件路径（`settings: <路径>`，
+   * 压过用户自己的 Claude 设置）；用 Claude 自己的登录或配置时为 null。每次启动查询时取；开回合时发现变了就重启查询（续接不丢历史）。
+   */
+  launch?(readonly: boolean): ClaudeLaunch | null;
+  /** 所有档位都拒读的目录（SuDuo 的密钥目录）：Read 规则 Claude 也套到 Grep、Glob 上（2026-10-12 实测）。 */
+  protectedDirs?: readonly string[];
   sdk?: ClaudeSdk;
   /** Claude 报登录失效时回调（把这家 Agent 标成需要登录）。 */
   onAuthRequired?(): void;
   /** 没有回合在跑多久后关掉查询（下个回合续接）；默认 10 分钟。 */
   idleMs?: number;
   log?(line: Record<string, unknown>): void;
+}
+
+/** Claude 查询的接入（见 application/agents/launch-access.ts 的 claudeLaunch）。 */
+export interface ClaudeLaunch {
+  /** flag 层设置文件（600），里面的 env 带 Key。 */
+  settingsPath: string;
+  /** 接入的内容（只在内存里比较，不进日志）：变了就重启查询。 */
+  fingerprint: string;
 }
 
 interface PendingApproval {
@@ -88,6 +103,8 @@ interface ClaudeSession {
   translator: ClaudeTurnTranslator;
   /** 活着的查询启动时用的档位（只读、完全访问要按启动参数重启）。 */
   queryMode: RuntimeApprovalMode | null;
+  /** 活着的查询启动时用的接入（ClaudeLaunch.fingerprint，用 Claude 自己的为空串）；接入变了要重启查询（A2）。 */
+  queryAccess: string;
   /** 查询正在启动（同一会话只启动一条，并发的回合等它）。 */
   starting: Promise<InputQueue> | null;
   /** 正在跑的回合；Claude 一次只跑一个，后来的排在 queued 里（SuDuo 侧本来也会排队）。 */
@@ -153,6 +170,7 @@ export class ClaudeRuntime implements AgentRuntime {
       connectionId: "",
       translator: new ClaudeTurnTranslator({ threadId, cwd: input.projectRoot }),
       queryMode: null,
+      queryAccess: "",
       starting: null,
       activeTurnId: null,
       queued: [],
@@ -292,12 +310,13 @@ export class ClaudeRuntime implements AgentRuntime {
     if (effortChanged) session.effort = turn.effort;
     const live = session.query;
     if (live === null || session.queryMode === null) return;
-    if (!sameQueryShape(session.queryMode, turn.approvalMode)) {
+    // 跨只读 / 完全访问，或接入改了（A2：换了接入方式、Key 或地址）：重启查询，下面续接时用上新的。
+    if (!sameQueryShape(session.queryMode, turn.approvalMode) || session.queryAccess !== (this.options.launch?.(turn.approvalMode === "readonly")?.fingerprint ?? "")) {
       this.closeQuery(session);
       return;
     }
     if (session.queryMode !== turn.approvalMode) {
-      await this.control(session, (query) => query.setPermissionMode(claudePermissionOptions(turn.approvalMode).permissionMode));
+      await this.control(session, (query) => query.setPermissionMode(claudePermissionOptions(turn.approvalMode, this.options.protectedDirs).permissionMode));
       session.queryMode = turn.approvalMode;
     }
     if (modelChanged) {
@@ -363,10 +382,15 @@ export class ClaudeRuntime implements AgentRuntime {
         } satisfies RuntimeNoticePayload,
       });
     }
-    const permissions = claudePermissionOptions(session.approvalMode);
+    const permissions = claudePermissionOptions(session.approvalMode, this.options.protectedDirs);
     const connectionId = randomUUID();
     const input = new InputQueue();
     session.stderr = [];
+    // 接入（A2）：用 SuDuo 保管的 Key 时走 flag 层设置文件（Key 不进进程环境，也不在命令行参数里）；只读档的文件另关 hooks（R11）。
+    const launch = this.options.launch?.(session.approvalMode === "readonly") ?? null;
+    if (launch !== null) {
+      this.log({ event: "launch.assembled", agent: CLAUDE_AGENT_ID, access: "suduo_key", sessionId: session.sessionId });
+    }
     const options: Options = {
       cwd: session.cwd,
       pathToClaudeCodeExecutable: executable,
@@ -377,7 +401,7 @@ export class ClaudeRuntime implements AgentRuntime {
       permissionMode: permissions.permissionMode,
       ...(permissions.allowDangerouslySkipPermissions === true ? { allowDangerouslySkipPermissions: true } : {}),
       settingSources: permissions.settingSources,
-      ...(permissions.settings === undefined ? {} : { settings: permissions.settings }),
+      ...(launch !== null ? { settings: launch.settingsPath } : permissions.settings === undefined ? {} : { settings: permissions.settings }),
       ...(permissions.tools === undefined ? {} : { tools: permissions.tools }),
       strictMcpConfig: permissions.strictMcpConfig,
       allowedTools: permissions.allowedTools,
@@ -401,6 +425,7 @@ export class ClaudeRuntime implements AgentRuntime {
     session.input = input;
     session.connectionId = connectionId;
     session.queryMode = session.approvalMode;
+    session.queryAccess = launch?.fingerprint ?? "";
     void this.pump(session, query, connectionId);
     return input;
   }

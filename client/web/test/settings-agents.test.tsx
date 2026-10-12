@@ -2,10 +2,11 @@
 
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AgentDto, AgentListDto, AgentSettingsDto } from "@suduo/client-contracts";
+import type { AgentDto, AgentListDto, AgentSettingDto, AgentSettingsDto } from "@suduo/client-contracts";
 
 const apiMocks = vi.hoisted(() => ({
   agentSettings: vi.fn(),
+  checkAgentAccess: vi.fn(),
   codexAccount: vi.fn(),
   codexModels: vi.fn(),
   codexStatusUrl: vi.fn(),
@@ -18,7 +19,11 @@ const apiMocks = vi.hoisted(() => ({
   openCodexConfigFile: vi.fn(),
   recheckAgent: vi.fn(),
   requirementsSettings: vi.fn(),
+  restoreCodexLegacyProvider: vi.fn(),
   runDoctor: vi.fn(),
+  deleteAgentKey: vi.fn(),
+  setAgentKey: vi.fn(),
+  startCodexLogin: vi.fn(),
   testProxySettings: vi.fn(),
   updateAgentSettings: vi.fn(),
 }));
@@ -69,6 +74,7 @@ function agent(overrides: Partial<AgentDto> & Pick<AgentDto, "id" | "displayName
     homepageUrl: "https://example.com",
     termsUrl: null,
     checkedAt: 1,
+    effectiveSource: "unknown",
     ...overrides,
   };
 }
@@ -104,13 +110,27 @@ function agentList(agents: AgentDto[] = [CODEX, CLAUDE, OPENCODE, GEMINI], defau
   return { defaultAgentId, agents };
 }
 
-function agentSettings(binOverrides: Record<string, string> = {}): AgentSettingsDto {
+function agentSettings(binOverrides: Record<string, string> = {}, access: Record<string, Partial<AgentSettingDto>> = {}): AgentSettingsDto {
   return {
     defaultAgentId: "codex",
     globalConcurrency: 4,
-    agents: ["codex", "claude-code", "opencode", "gemini"].map((id) => ({ id, enabled: id !== "opencode", binOverride: binOverrides[id] ?? null, concurrency: 2 })),
+    agents: ["codex", "claude-code", "opencode", "gemini"].map((id) => ({
+      id,
+      enabled: id !== "opencode",
+      binOverride: binOverrides[id] ?? null,
+      concurrency: 2,
+      access: "agent" as const,
+      baseUrl: null,
+      keyMasked: null,
+      model: null,
+      contextWindow: null,
+      ...access[id],
+    })),
   };
 }
+
+/** Codex 用 SuDuo 保管的 Key（且 Key 在）。 */
+const CODEX_SUDUO_KEY = { codex: { access: "suduo_key" as const, keyMasked: "••••3f9a", baseUrl: "https://llm.example.com/v1" } };
 
 let harness: SettingsHarness | null = null;
 
@@ -232,15 +252,16 @@ describe("AI Agent 总览", () => {
   });
 
   it("Codex 一行的「接入」提示与「AI Agent」导航提示点同一判定；点它到 Codex 详情页的接入块", async () => {
-    // 配好了、模型清单也读到了：没有提示。
+    // 用 SuDuo 保管的 Key、模型清单也读到了：没有提示。
+    apiMocks.agentSettings.mockResolvedValue(agentSettings({}, CODEX_SUDUO_KEY));
     let h = await open("/settings/agents");
     const codexRow = () => h.node.querySelector<HTMLElement>('[data-testid="agent-overview-row"][data-agent-id="codex"]')!;
     expect(q(codexRow(), "agent-access-alert")).toBeNull();
     expect(q(h.node, "settings-nav-agents")?.querySelector("[data-alert]")).toBeNull();
     await h.unmount();
 
-    // 没配服务地址、Codex 也没登录，默认 Agent 是 Codex：危险色「接入未配置」。
-    apiMocks.modelProvider.mockResolvedValue(modelProviderSettings({ configured: false, baseUrl: "", apiKeyMasked: null }));
+    // 没有 SuDuo 保管的 Key（选了也没填）、Codex 也没登录，默认 Agent 是 Codex：危险色「接入未配置」。
+    apiMocks.agentSettings.mockResolvedValue(agentSettings({}, { codex: { access: "suduo_key", baseUrl: "https://llm.example.com/v1" } }));
     h = harness = await renderSettings("/settings/agents");
     await vi.waitFor(() => expect(q(codexRow(), "agent-access-alert")).not.toBeNull());
     const pill = q(codexRow(), "agent-access-alert");
@@ -255,8 +276,9 @@ describe("AI Agent 总览", () => {
     expect(h.pathname()).toBe("/settings/agents/codex#codex-access");
     await h.unmount();
 
-    // 配好了但读不到模型清单：危险色。
-    apiMocks.modelProvider.mockResolvedValue(modelProviderSettings());
+    // Codex 自己登录了（如 0.11.0 留下的 API Key 登录）但读不到模型清单：危险色。
+    apiMocks.agentSettings.mockResolvedValue(agentSettings());
+    apiMocks.codexAccount.mockResolvedValue({ mode: "apiKey", email: null, plan: null, requiresOpenaiAuth: false });
     apiMocks.codexModels.mockRejectedValue(new Error("401"));
     h = harness = await renderSettings("/settings/agents");
     await vi.waitFor(() => expect(q(codexRow(), "agent-access-alert")?.dataset["reason"]).toBe("modelsFailed"));
@@ -279,7 +301,9 @@ describe("AI Agent 总览", () => {
 });
 
 describe("Agent 详情页", () => {
-  it("Codex：内嵌模型服务（表单与 ChatGPT 账号）、随 SuDuo 捆绑不设路径、Codex 的权限表与「直接编辑配置文件」", async () => {
+  it("Codex：接入二选一（自己的登录下是 ChatGPT 账号）、随 SuDuo 捆绑不设路径、Codex 的权限表与「直接编辑配置文件」", async () => {
+    // 当前生效：Codex 用自己的登录时按刚读到的登录方式（ChatGPT = 订阅）。
+    apiMocks.codexAccount.mockResolvedValue({ mode: "chatgpt", email: "me@example.com", plan: "plus", requiresOpenaiAuth: true });
     const { node } = await open("/settings/agents/codex");
     const group = q(node, "settings-group-agents");
     expect(group?.querySelector("h2")?.textContent).toBe("Codex");
@@ -288,14 +312,21 @@ describe("Agent 详情页", () => {
     expect(q(node, "agent-detail-back")?.getAttribute("aria-current")).toBeNull();
     expect(q(node, "agent-detail-back")?.getAttribute("href")).toBe("/settings/agents");
     expect(group?.querySelector("header")?.textContent).toContain("OpenAI · SuDuo 自带");
-    // 模型服务的全部内容都在「接入」里，行为不变；块锚点 #codex-access 落在这一块上。
+    // 「接入」：块锚点 #codex-access 落在这一块上；默认用 Codex 自己的登录，下面是 ChatGPT 账号；没有 Key 的几行。
     const access = q(node, "codex-access");
     expect(document.getElementById(settingAnchorId("codex-access"))).toBe(access);
     expect(access?.querySelector("h3")?.textContent).toBe("接入");
-    expect(access?.querySelector<HTMLInputElement>("#model-base-url")?.value).toBe("https://llm.example.com/v1");
-    expect(q(access!, "model-api-key-masked")).not.toBeNull();
+    expect(q(access!, "access-mode")?.dataset["access"]).toBe("agent");
+    expect(q(access!, "access-mode-agent")?.textContent).toContain("用 Codex 自己的登录或配置");
+    expect(q(access!, "access-mode-suduo-key")?.textContent).toContain("使用 SuDuo 保管的 Key");
     expect(access?.querySelector('[data-setting-row="model-chatgpt"]')).not.toBeNull();
+    expect(q(access!, "access-key-masked")).toBeNull();
     expect(access?.querySelector('[data-setting-row="model-test"]')).not.toBeNull();
+    expect(q(access!, "access-source")?.dataset["source"]).toBe("subscription");
+    expect(q(access!, "access-source")?.textContent).toBe("订阅登录");
+    expect(q(access!, "access-notes")?.textContent).toContain("只在 SuDuo 启动的会话里使用，不改你终端里的配置。");
+    expect(q(access!, "access-notes")?.textContent).toContain("用量与使用方式适用你与 OpenAI 之间的条款");
+    expect(access?.textContent).not.toContain("中转站");
     // 随 SuDuo 捆绑：没有路径输入框，只显示用的是哪个文件。
     expect(q(node, "agent-path-input")).toBeNull();
     expect(node.querySelector('[data-setting-row="agent-path"]')?.textContent).toContain("/app/codex");
@@ -310,7 +341,7 @@ describe("Agent 详情页", () => {
     expect(apiMocks.openCodexConfigFile).toHaveBeenCalledTimes(1);
     expect(toasted(toastMocks.success)).toContain("已用系统编辑器打开：/Users/me/.codex/config.toml");
 
-    // 诊断：Codex 命令行与模型服务两项。
+    // 诊断：Codex 命令行与 Codex 接入两项。
     const health = [...node.querySelectorAll<HTMLElement>('[data-testid="agent-health-item"]')].map((item) => item.dataset["key"]);
     expect(health).toEqual(["codex", "model"]);
   });
@@ -437,8 +468,7 @@ describe("Agent 详情页", () => {
 });
 
 describe("诊断的修复入口", () => {
-  it("模型服务没配好时「去配置」落到 Codex 详情页的接入块；各家 Agent 没通过时去它自己的详情页", async () => {
-    apiMocks.modelProvider.mockResolvedValue(modelProviderSettings({ configured: false, baseUrl: "", apiKeyMasked: null }));
+  it("Codex 没接入时「去配置」落到 Codex 详情页的接入块；各家 Agent 没通过时去它自己的详情页", async () => {
     apiMocks.agentSettings.mockResolvedValue(agentSettings());
     const h = await open("/settings/diagnostics");
     await vi.waitFor(() => expect(h.node.querySelector('[data-testid="health-item"][data-key="model"]')?.getAttribute("data-status")).toBe("warn"));
@@ -474,9 +504,15 @@ describe("设置搜索落到 Agent 详情页", () => {
     const result = [...(nav?.querySelectorAll<HTMLAnchorElement>("a[data-settings-nav]") ?? [])].find((link) => link.textContent === "Gemini CLIAI Agent");
     expect(result?.getAttribute("href")).toBe("/settings/agents/gemini#agent-status");
 
+    // 原「模型服务地址」现在是「自定义 API 地址」（Codex 与 Claude Code 各一条）；Codex 在前。
     await act(async () => setInputValue(search, "模型服务地址"));
+    const hits = [...(nav?.querySelectorAll<HTMLAnchorElement>("a[data-settings-nav]") ?? [])].map((link) => link.getAttribute("href"));
+    expect(hits).toEqual(["/settings/agents/codex#model-url", "/settings/agents/claude-code#model-url"]);
     await act(async () => search?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     await settle();
     expect(h.pathname()).toBe("/settings/agents/codex#model-url");
+    // 用的是 Codex 自己的登录，这一行不显示：落到「接入方式」一行（它替没选到的那种方式下的行）。
+    await vi.waitFor(() => expect(h.node.querySelector<HTMLElement>('[data-setting-row="access-mode"]')?.dataset["flash"]).toBe("true"));
+    expect(h.node.querySelector('[data-setting-row="access-mode"]')?.getAttribute("data-setting-aliases")).toContain("model-url");
   });
 });

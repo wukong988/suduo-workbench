@@ -33,6 +33,10 @@ export const http = {
   /** Multiple agents (ADR-0014). */
   agentNotFound: (id: string) => `There's no agent called ${id}`,
   agentBinOverrideInvalid: "binOverride must be a path string or null",
+  /** Agent integration A2: input checks for the access method and the key SuDuo keeps. */
+  agentAccessInvalid: "access must be agent or suduo_key",
+  agentSuDuoKeyUnsupported: (name: string) => `${name} can't use a key kept by SuDuo yet; use its own sign-in or config`,
+  agentModelCodexOnly: "Model name and context limit apply to Codex only",
   agentLoginUnsupported: (name: string) => `${name} manages its own sign-in; SuDuo doesn't provide one`,
   skillSourceInvalid: 'source must be "zip" or "folder"',
   openModeInvalid: "mode must be one of open, reveal, vscode, or terminal",

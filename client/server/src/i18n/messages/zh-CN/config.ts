@@ -11,11 +11,11 @@ export const config = {
       allProxy: "其他连接的代理",
       noProxy: "不走代理的地址",
     },
+    /** AI Agent › 某家 › 接入里「使用 SuDuo 保管的 Key」的几项（A2）。 */
     model: {
-      baseUrl: "服务地址",
-      apiKey: "API Key",
-      model: "默认模型",
-      reasoningEffort: "默认推理强度",
+      baseUrl: "自定义 API 地址",
+      apiKey: "Key",
+      model: "模型名",
       contextWindow: "上下文上限",
     },
   },
@@ -41,28 +41,13 @@ export const config = {
     /** 没有网络错误码时的原因。 */
     connectionFailed: "连接失败",
   },
-  /** 模型服务。参数 field 是字段的界面叫法。 */
+  /** 接入（A2）的输入校验。参数 field 是字段的界面叫法。 */
   model: {
-    nothingToUpdate: "没有提供任何要修改的字段",
-    baseUrlRequiredFirstTime: "第一次配置模型服务需要填写服务地址",
     invalidUrl: (field: string) => `${field} 不是合法 URL`,
     httpOnly: (field: string) => `${field} 仅支持 http/https`,
     invalidFormat: (field: string) => `${field} 格式无效`,
     invalidModelName: (field: string) => `${field} 名称格式无效`,
     contextWindowRange: (field: string) => `${field} 必须是 4000 ~ 100000000 之间的整数（tokens）`,
-    /** 密钥从哪里来（设置页「API Key」一行显示，不回传密钥本身）。 */
-    keyFromCommand: (program: string) => `由本机命令提供（${program}）`,
-    /** 取不到程序名时代替它。 */
-    commandFallback: "命令",
-    keyFromEnv: (name: string, present: boolean) => `来自环境变量 ${name}${present ? "" : "（本机服务启动时没有这个变量）"}`,
-    keyManagedByCodex: "由 Codex 管理",
-    /** 保存结果：被上层配置覆盖。effective 为 null 时 Codex 没给出生效值；detail 是 Codex 的原文说明。 */
-    savedOverridden: (effective: string | null, detail: string | null) =>
-      `已写入你的配置，但被上层配置覆盖，当前生效值仍是 ${effective ?? "上层配置"}。${detail ?? ""}`,
-    saved: "已保存，Codex 已读取新配置；新配置将在下一个回合生效。",
-    rollbackConflict: (original: string, rollback: string) =>
-      `Codex 模型验证失败，且自动还原遇到版本冲突：${original}；还原错误：${rollback}`,
-    loginFailed: (detail: string) => `Codex API Key 登录失败：${detail}`,
   },
   /** MCP 服务器。 */
   mcp: {

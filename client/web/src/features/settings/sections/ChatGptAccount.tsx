@@ -10,6 +10,7 @@ import { reportFailure } from "../../../feedback/report.js";
 import { useT } from "../../../i18n/provider.js";
 import { showMessage } from "../../../ui/message.js";
 import { SettingsRow } from "../components/kit.js";
+import { localAgentsKey } from "../../agents/queries.js";
 import { codexAccountQuery, settingsKeys } from "../queries.js";
 
 /** 登录进行中时每隔这么久问一次结果。 */
@@ -18,7 +19,7 @@ const POLL_MS = 2_000;
 /**
  * 用 ChatGPT 账号登录 Codex（桌面应用 D2，需求 4.5）：走 Codex 自己的登录流程，授权页在系统浏览器里打开
  * （桌面应用里新窗口一律交给系统浏览器；浏览器里是新标签页，被拦了就点「重新打开授权页」），完成后自动更新状态。
- * 登录凭据由 Codex 自己保存，SuDuo 只拿到授权地址和结果（R4）。这一行即点即生效，不进模型服务的保存表单。
+ * 登录凭据由 Codex 自己保存，SuDuo 只拿到授权地址和结果（R4）。这一行即点即生效；A2 起在 Codex「接入」的「用 Codex 自己的登录」下。
  */
 export function ChatGptAccountRow() {
   const t = useT();
@@ -28,8 +29,11 @@ export function ChatGptAccountRow() {
   const [login, setLogin] = useState<CodexLoginStartDto | null>(null);
   const [busy, setBusy] = useState<"start" | "signOut" | "cancel" | null>(null);
 
-  // 模型服务（含它下面的登录方式）一起重取：「密钥来源」也跟着登录方式变。只失效这一个前缀，免得起两个 Codex 进程。
-  const refresh = () => void queryClient.invalidateQueries({ queryKey: settingsKeys.model });
+  // Codex 的配置与登录方式（同一前缀）一起重取；Agent 列表里 Codex 的生效来源（订阅 / API Key）也跟着变。
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: settingsKeys.model });
+    void queryClient.invalidateQueries({ queryKey: localAgentsKey });
+  };
 
   useEffect(() => {
     if (login === null) return;

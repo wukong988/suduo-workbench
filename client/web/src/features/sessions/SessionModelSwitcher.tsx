@@ -1,12 +1,14 @@
 import type {
+  AgentSettingsDto,
+  CodexLegacyProviderDto,
   CodexModelOptionDto,
-  ModelProviderSettingsDto,
   SessionDto,
 } from "@suduo/client-contracts";
 import { REASONING_EFFORTS } from "@suduo/client-contracts";
 import { ChevronDownIcon, CpuIcon, Settings2Icon } from "lucide-react";
 import { useState } from "react";
 import { api } from "../../api/client.js";
+import { usesSuDuoKey } from "../agents/access.js";
 import { currentLocale } from "../../i18n/locale.js";
 import { messagesFor, type Messages } from "../../i18n/messages/index.js";
 import { useT } from "../../i18n/provider.js";
@@ -65,6 +67,23 @@ export function effortLabel(value: string | null, t: Messages = messagesFor(curr
   return effortName(value, t);
 }
 
+/** Codex 的全局默认模型与推理强度（会话里「跟随默认」指的就是它）。 */
+export interface CodexDefaults {
+  model: string | null;
+  reasoningEffort: string | null;
+}
+
+/**
+ * Codex 的全局默认：用 SuDuo 保管的 Key 且设了模型名时，会话默认就是这个模型名（Agent 接入整合 A2，服务端同一规则）；
+ * 否则是 Codex 自己配置里的。推理强度一律按 Codex 自己的配置。都读不到为 null。
+ */
+export function codexDefaults(provider: CodexLegacyProviderDto | null, settings: AgentSettingsDto | null): CodexDefaults | null {
+  const codex = settings?.agents.find((agent) => agent.id === "codex");
+  const accessModel = codex !== undefined && usesSuDuoKey(codex) ? codex.model : null;
+  if (provider === null && accessModel === null) return null;
+  return { model: accessModel ?? provider?.model ?? null, reasoningEffort: provider?.reasoningEffort ?? null };
+}
+
 export function SessionModelSwitcher({
   session,
   provider,
@@ -73,8 +92,8 @@ export function SessionModelSwitcher({
   onError,
 }: {
   session: SessionDto;
-  /** 全局默认（设置页里的 Codex 配置），用于说明「跟随默认」是什么。 */
-  provider: ModelProviderSettingsDto | null;
+  /** Codex 的全局默认（见 codexDefaults），用于说明「跟随默认」是什么。 */
+  provider: CodexDefaults | null;
   onChanged(next: SessionDto): void;
   /** 去这家 Agent 的设置详情页（Codex 的全局默认与模型服务在 AI Agent › Codex 里，A1）。 */
   onOpenSettings(agentId: string): void;

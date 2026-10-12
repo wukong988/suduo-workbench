@@ -104,9 +104,9 @@ export const conversation = {
     effort: "推理强度",
     followDefault: "跟随默认",
     loading: "正在获取可用模型…",
-    loadFailed: "没能取到模型列表，可以到设置里配置模型服务",
+    loadFailed: "没能取到模型列表，可以到「设置 › AI Agent › Codex」的接入里检查",
     isDefault: "默认",
-    openSettings: "全局默认与模型服务设置…",
+    openSettings: "Codex 的接入与默认设置…",
     /** 非 Codex 会话：这家 Agent 的设置在「AI Agent」。 */
     openAgentSettings: "AI Agent 设置…",
   },

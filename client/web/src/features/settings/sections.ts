@@ -181,6 +181,7 @@ export interface SettingsSearchItem {
 const AGENT_DETAIL_ANCHOR = "agent-status";
 
 const codex = MODEL_SERVICE_TARGET.agentId;
+const CLAUDE_CODE = "claude-code";
 
 export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   { section: "appearance", anchor: "theme", key: "theme" },
@@ -191,14 +192,16 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   { section: "account", anchor: "logout", key: "logout" },
   { section: "service", anchor: "service-url", key: "serviceUrl" },
   { section: "workspace", anchor: "mappings", key: "mappings" },
-  // 原「模型服务」各行：在 Codex 详情页的「接入」里（A1）。
-  { section: "agents", agentId: codex, anchor: "model-url", key: "modelUrl" },
-  { section: "agents", agentId: codex, anchor: "api-key", key: "apiKey" },
+  // Codex、Claude Code 的「接入」各行（A2）：没选到的那种方式下的行不显示，搜到时落到「接入方式」一行（见 ACCESS_ROW_ALIASES）。
+  ...[codex, CLAUDE_CODE].flatMap((agentId): SettingsSearchEntry[] => [
+    { section: "agents", agentId, anchor: "access-mode", key: "accessMode" },
+    { section: "agents", agentId, anchor: "api-key", key: "apiKey" },
+    { section: "agents", agentId, anchor: "model-url", key: "modelUrl" },
+    { section: "agents", agentId, anchor: "model-test", key: "modelTest" },
+  ]),
   { section: "agents", agentId: codex, anchor: "model-chatgpt", key: "chatgptAccount" },
   { section: "agents", agentId: codex, anchor: "model-name", key: "modelName" },
-  { section: "agents", agentId: codex, anchor: "reasoning", key: "reasoning" },
   { section: "agents", agentId: codex, anchor: "context-window", key: "contextWindow" },
-  { section: "agents", agentId: codex, anchor: "model-test", key: "modelTest" },
   { section: "execution", anchor: "approval", key: "approval" },
   { section: "execution", anchor: "full-access", key: "fullAccess" },
   { section: "execution", anchor: "checkpoint", key: "checkpoint" },

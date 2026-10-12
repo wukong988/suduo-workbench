@@ -9,10 +9,9 @@ export const config = {
       noProxy: "No-proxy addresses",
     },
     model: {
-      baseUrl: "Service URL",
-      apiKey: "API key",
-      model: "Default model",
-      reasoningEffort: "Default reasoning effort",
+      baseUrl: "Custom API URL",
+      apiKey: "Key",
+      model: "Model name",
       contextWindow: "Context limit",
     },
   },
@@ -36,27 +35,11 @@ export const config = {
     connectionFailed: "connection failed",
   },
   model: {
-    nothingToUpdate: "Nothing to change: no fields were provided",
-    baseUrlRequiredFirstTime: "Enter a service URL to set up the model service for the first time",
     invalidUrl: (field: string) => `${field} isn't a valid URL`,
     httpOnly: (field: string) => `${field} must use http or https`,
     invalidFormat: (field: string) => `${field} isn't in a valid format`,
     invalidModelName: (field: string) => `${field} isn't a valid model name`,
     contextWindowRange: (field: string) => `${field} must be a whole number from 4,000 to 100,000,000 (tokens)`,
-    keyFromCommand: (program: string) => `Provided by a local command (${program})`,
-    commandFallback: "command",
-    keyFromEnv: (name: string, present: boolean) =>
-      `From the environment variable ${name}${present ? "" : " (not set when the local service started)"}`,
-    keyManagedByCodex: "Managed by Codex",
-    savedOverridden: (effective: string | null, detail: string | null) =>
-      (effective === null
-        ? "Saved to your config, but a higher-level config overrides it."
-        : `Saved to your config, but a higher-level config overrides it. The value in effect is still ${effective}.`) +
-      (detail === null || detail === "" ? "" : ` ${detail}`),
-    saved: "Saved. Codex has loaded the new config, which takes effect from the next turn.",
-    rollbackConflict: (original: string, rollback: string) =>
-      `Codex couldn't validate the model, and the automatic revert ran into a version conflict: ${original}; revert error: ${rollback}`,
-    loginFailed: (detail: string) => `Codex couldn't sign in with the API key: ${detail}`,
   },
   mcp: {
     created: "Added the MCP server through Codex's official interface and reloaded it.",

@@ -1,12 +1,14 @@
 import {
   SUDUO_DOCTOR_CHECK_IDS,
+  type AgentSettingDto,
+  type AgentSettingsDto,
   type CodexAccountDto,
   type CodexModelsResponse,
   type McpServerDto,
-  type ModelProviderSettingsDto,
 } from "@suduo/client-contracts";
 import type { RequirementsSettingsDto, RequirementsWorkspaceMappingDto, WorkspaceMappingVerification } from "../../api/client.js";
 import { summarizeDoctor, type DoctorCheck } from "../../app/pages/doctor-summary.js";
+import { usesSuDuoKey } from "../agents/access.js";
 import { classifyFailure } from "../../feedback/classify.js";
 import { currentLocale } from "../../i18n/locale.js";
 import { messagesFor, type Messages } from "../../i18n/messages/index.js";
@@ -20,13 +22,13 @@ import { MODEL_SERVICE_TARGET, type SettingsSectionId } from "./sections.js";
  */
 export type HealthStatus = "ok" | "warn" | "fail" | "checking" | "unknown";
 
-/** 修复入口：去某个分组、去某家 Agent 的详情页（可落到页上某一块，模型服务在 Codex 详情页的「接入」里，A1），或去登录。 */
+/** 修复入口：去某个分组、去某家 Agent 的详情页（可落到页上某一块，如 Codex 详情页的「接入」），或去登录。 */
 export type HealthFix =
   | { label: string; section: SettingsSectionId }
   | { label: string; agentId: string; anchor?: string }
   | { label: string; login: true };
 
-/** 「模型服务」的修复入口：Codex 详情页的「接入」一块。 */
+/** 「Codex 接入」的修复入口：Codex 详情页的「接入」一块。 */
 const CODEX_FIX = { agentId: MODEL_SERVICE_TARGET.agentId, anchor: MODEL_SERVICE_TARGET.anchor };
 
 export interface HealthItem {
@@ -122,45 +124,48 @@ export function agentHealthItems(probe: Probe<{ checks: DoctorCheck[] }>, t: Mes
     }));
 }
 
-/** 「模型服务」只管 Codex：Codex 自己的登录状态与它是不是默认 Agent，决定没配服务地址时算不算问题。 */
+/** 「Codex 接入」只管 Codex：Codex 自己的登录状态与它是不是默认 Agent，决定没有 SuDuo 保管的 Key 时算不算问题。 */
 export interface CodexAccessContext {
   account: Probe<CodexAccountDto>;
   /** 默认 Agent 是 Codex；不是时没配好只是提示（用到 Codex 时再配）。 */
   isDefault: boolean;
 }
 
-/** 配了服务地址与 API Key，就不用再看 Codex 的登录。 */
-export function modelProviderConfigured(provider: ModelProviderSettingsDto): boolean {
-  return provider.baseUrl !== "" && provider.apiKeyMasked !== null;
-}
-
-/** Codex 自己已登录（ChatGPT、API Key 或其他方式）。读不到时按没登录算。 */
-export function codexSignedIn(account: CodexAccountDto | undefined): boolean {
-  return account !== undefined && account.mode !== "none";
+/** 各家设置里 Codex 那一项。 */
+export function codexSetting(settings: AgentSettingsDto | undefined): AgentSettingDto | undefined {
+  return settings?.agents.find((agent) => agent.id === "codex");
 }
 
 /**
- * 「模型服务」的判定，分组红点、诊断、模型服务页三处共用：ready = 配了服务地址或 Codex 已登录（接着看模型清单）；
- * checking = 没配地址、正在读 Codex 的登录；missing = 都没有且默认 Agent 是 Codex（要提醒）；
- * notNeeded = 都没有但默认 Agent 不是 Codex（只说明，不标红）。
+ * Codex 自己能用：已登录（ChatGPT、API Key 或其他方式，包括 0.11.0 用 API Key 登录留下的），
+ * 或用的是不要 OpenAI 登录的自定义服务商（requiresOpenaiAuth = false，与服务端就绪判断一致）。读不到时按没登录算。
+ */
+export function codexSignedIn(account: CodexAccountDto | undefined): boolean {
+  return account !== undefined && (account.mode !== "none" || !account.requiresOpenaiAuth);
+}
+
+/**
+ * 「Codex 接入」的判定，导航提示点、总览胶囊、诊断、Codex 详情页的接入块几处共用：
+ * ready = 用 SuDuo 保管的 Key（且 Key 在）或 Codex 自己已登录（接着看模型清单）；checking = 正在读 Codex 的登录；
+ * missing = 都没有且默认 Agent 是 Codex（要提醒）；notNeeded = 都没有但默认 Agent 不是 Codex（只说明，不标红）。
  */
 export type CodexAccessState = "ready" | "checking" | "missing" | "notNeeded";
 
 export function codexAccessState(
-  provider: ModelProviderSettingsDto | undefined,
+  setting: AgentSettingDto | undefined,
   account: Probe<CodexAccountDto>,
   isDefault: boolean,
 ): CodexAccessState {
-  if (provider !== undefined && modelProviderConfigured(provider)) return "ready";
+  if (usesSuDuoKey(setting)) return "ready";
   if (account.pending) return "checking";
   if (codexSignedIn(account.data)) return "ready";
   return isDefault ? "missing" : "notNeeded";
 }
 
-/** 「模型服务」要提醒时的程度与原因：设置导航「AI Agent」上的提示点与总览里 Codex 一行的提示共用这一个判定。 */
+/** 「Codex 接入」要提醒时的程度与原因：设置导航「AI Agent」上的提示点与总览里 Codex 一行的提示共用这一个判定。 */
 export interface CodexAccessAlert {
   tone: "danger" | "warning";
-  /** unreadable：读不到配置；missing：没配好且默认 Agent 是 Codex；modelsFailed：配好了但读不到模型清单；configWarning：Codex 对配置有提醒。 */
+  /** unreadable：读不到接入设置；missing：没接入且默认 Agent 是 Codex；modelsFailed：接入了但读不到模型清单；configWarning：Codex 对配置有提醒。 */
   reason: "unreadable" | "missing" | "modelsFailed" | "configWarning";
 }
 
@@ -170,13 +175,14 @@ function failed(probe: Probe<unknown>): boolean {
 
 /** 与诊断、Codex 详情页同一判定（codexAccessState）；没问题、还在检查或用不到 Codex 时为 null。 */
 export function codexAccessAlert(
-  provider: Probe<ModelProviderSettingsDto>,
+  settings: Probe<AgentSettingsDto>,
   models: Probe<CodexModelsResponse>,
   warning: { summary: string | null } | null,
   codex: CodexAccessContext,
 ): CodexAccessAlert | null {
-  if (failed(provider)) return { tone: "danger", reason: "unreadable" };
-  const access = codexAccessState(provider.data, codex.account, codex.isDefault);
+  if (failed(settings)) return { tone: "danger", reason: "unreadable" };
+  if (settings.data === undefined) return null;
+  const access = codexAccessState(codexSetting(settings.data), codex.account, codex.isDefault);
   if (access === "missing") return { tone: "danger", reason: "missing" };
   if (access !== "ready") return null;
   if (failed(models)) return { tone: "danger", reason: "modelsFailed" };
@@ -184,7 +190,7 @@ export function codexAccessAlert(
 }
 
 export function modelHealth(
-  provider: Probe<ModelProviderSettingsDto>,
+  settings: Probe<AgentSettingsDto>,
   models: Probe<CodexModelsResponse>,
   warning: { summary: string | null } | null,
   codex: CodexAccessContext = { account: { pending: false }, isDefault: true },
@@ -192,12 +198,12 @@ export function modelHealth(
 ): HealthItem {
   const text = t.settings.health;
   const title = text.titles.model;
-  if (provider.pending) return { key: "model", title, status: "checking", detail: text.checking };
-  if (provider.data === undefined) {
-    return { key: "model", title, status: "fail", detail: text.model.unreadable(classifyFailure(provider.error).message), fix: { label: text.fix.view, ...CODEX_FIX } };
+  if (settings.pending) return { key: "model", title, status: "checking", detail: text.checking };
+  if (settings.data === undefined) {
+    return { key: "model", title, status: "fail", detail: text.model.unreadable(classifyFailure(settings.error).message), fix: { label: text.fix.view, ...CODEX_FIX } };
   }
-  // 没配服务地址时：用 ChatGPT 等方式登录了 Codex 也能用，接着看模型清单。
-  const access = codexAccessState(provider.data, codex.account, codex.isDefault);
+  // 没有 SuDuo 保管的 Key 时：用 ChatGPT 等方式登录了 Codex 也能用，接着看模型清单。
+  const access = codexAccessState(codexSetting(settings.data), codex.account, codex.isDefault);
   if (access === "checking") return { key: "model", title, status: "checking", detail: text.checking };
   if (access === "missing") {
     return { key: "model", title, status: "warn", detail: text.model.notConfigured, fix: { label: text.fix.configure, ...CODEX_FIX } };

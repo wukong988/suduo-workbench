@@ -58,8 +58,10 @@ export interface ClaudePermissionOptions {
  * 只读工具不该每次问；发评论有 SuDuo 自己的确认卡（与 Codex 配 default_tools_approval_mode = approve 同理）。
  * 令牌只授予这个会话该有的工具，只读档拿到的清单里本来就没有写工具。
  */
-export function claudePermissionOptions(mode: RuntimeApprovalMode): ClaudePermissionOptions {
+export function claudePermissionOptions(mode: RuntimeApprovalMode, protectedDirs: readonly string[] = []): ClaudePermissionOptions {
   const suDuoTools = "mcp__" + SUDUO_MCP_SERVER_NAME;
+  // 所有档位都拒读 SuDuo 的密钥目录（A2 复核）：拒绝规则在完全访问档也生效；Read 规则 Claude 也套到 Grep、Glob 上（2026-10-12 实测）。
+  const protectedRules = protectedDirs.map((dir) => claudeAbsolutePathRule("Read", dir));
   if (mode === "readonly") {
     return {
       permissionMode: "dontAsk",
@@ -69,10 +71,15 @@ export function claudePermissionOptions(mode: RuntimeApprovalMode): ClaudePermis
       strictMcpConfig: true,
       env: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
       allowedTools: [...CLAUDE_READ_ONLY_TOOLS, suDuoTools],
-      disallowedTools: [...CLAUDE_WRITE_TOOLS],
+      disallowedTools: [...CLAUDE_WRITE_TOOLS, ...protectedRules],
     };
   }
-  const common = { settingSources: ["user", "project", "local"] as Array<"user" | "project" | "local">, strictMcpConfig: false, allowedTools: [suDuoTools], disallowedTools: [] };
+  const common = {
+    settingSources: ["user", "project", "local"] as Array<"user" | "project" | "local">,
+    strictMcpConfig: false,
+    allowedTools: [suDuoTools],
+    disallowedTools: protectedRules,
+  };
   switch (mode) {
     case "ask":
       return { ...common, permissionMode: "default" };
@@ -81,6 +88,20 @@ export function claudePermissionOptions(mode: RuntimeApprovalMode): ClaudePermis
     case "full":
       return { ...common, permissionMode: "bypassPermissions", allowDangerouslySkipPermissions: true };
   }
+}
+
+/**
+ * 绝对路径下整个目录的权限规则。Claude 的规则里绝对路径要以 `//` 开头（单斜杠开头按项目目录算，2026-10-12 实测不生效）；
+ * Windows 的 `C:\x\y` 按 Claude 的写法换成 `//c/x/y`（未实测；`\\?\` 长路径前缀与 UNC 路径也未实测）。
+ * 路径里的通配与特殊字符（`[ ] { } ( ) * ? ! #`）各换成单字符通配 `?`：规则按 glob 匹配，`data [1]` 原样写会失效、
+ * 读得到密钥；反斜杠转义也不可靠（`\?`、`[1]` 与 `*` 混在一起时失效）；换成 `?` 在各种组合下都挡得住（2026-10-12 实测），
+ * 代价是同一位置换了别的字符的兄弟目录也一并拒读，只多挡、不少挡。
+ */
+export function claudeAbsolutePathRule(tool: "Read", dir: string): string {
+  const posix = dir.replace(/\\/g, "/").replace(/\/+$/, "");
+  const drive = /^([A-Za-z]):\//.exec(posix);
+  const path = drive === null ? posix.replace(/^\/+/, "") : `${drive[1]!.toLowerCase()}/${posix.slice(3)}`;
+  return `${tool}(//${path.replace(/[[\]{}()*?!#]/g, "?")}/**)`;
 }
 
 /**

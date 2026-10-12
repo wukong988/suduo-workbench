@@ -75,6 +75,9 @@ import { SessionThreadRepository } from "./infrastructure/db/repositories/sessio
 import { buildHttpServer } from "./infrastructure/http/http-server.js";
 import { AgentCatalogService } from "./application/agents/agent-catalog-service.js";
 import { AgentSettingsStore, agentSettingsPathFor } from "./application/agents/agent-settings-store.js";
+import { AgentAccessChecker } from "./application/agents/agent-access-check.js";
+import { LaunchAccess, OPENAI_DEFAULT_BASE_URL } from "./application/agents/launch-access.js";
+import { agentKeyRef, LocalSecretStore } from "./application/secrets/local-secret-store.js";
 import { terminalOpener } from "./application/agents/terminal-login.js";
 import { MCP_ENDPOINT_PATH } from "./infrastructure/mcp/mcp-endpoint.js";
 import { ToolTokenRegistry } from "./infrastructure/mcp/tool-tokens.js";
@@ -122,6 +125,8 @@ export interface SuDuoApplicationOptions {
   globalSkills?: boolean;
   /** 运行时设置文件（data/settings.json）。 */
   settingsFile?: string;
+  /** 成员交给 SuDuo 的密钥（Agent 接入整合 A2，ADR-0018）：默认在数据库所在目录的 secrets/access.json。 */
+  secretsFile?: string;
   /** 远程需求服务初始地址（用户可在 V2 设置中覆盖）。 */
   requirementsServiceUrl?: string;
   /** V2 专属本机数据目录：token / config。 */
@@ -240,10 +245,19 @@ export function createSuDuoApplication(
   const codexHome = prepareCodexHome(options.codexHome ?? process.env["CODEX_HOME"]).path;
   const settingsFile = options.settingsFile ?? resolve(homedir(), ".suduo-settings.json");
   const settingsService = new SettingsService(settingsFile);
-  // 多 Agent（ADR-0014）：本机 Agent 的检测与设置；只用各家 CLI 自己的命令，不读凭据（ADR-0016）。
+  // 多 Agent（ADR-0014）：本机 Agent 的检测与设置；只用各家 CLI 自己的命令，不读 Agent 的凭据（ADR-0016）。
+  // 成员在 SuDuo 里填的 Key 本机保管、只注入 SuDuo 启动的会话（Agent 接入整合 A2，ADR-0018）。
+  const agentSettings = new AgentSettingsStore(agentSettingsPathFor(settingsFile));
+  const secretsFile = options.secretsFile ?? resolve(dirname(options.databasePath), "secrets", "access.json");
+  const secretsDir = dirname(secretsFile);
+  const secrets = new LocalSecretStore(secretsFile);
+  const launchAccess = new LaunchAccess({ settings: agentSettings, secrets, secretsDir });
   const agentCatalog = new AgentCatalogService({
-    store: new AgentSettingsStore(agentSettingsPathFor(settingsFile)),
+    store: agentSettings,
     codexBin: options.codexBin,
+    secrets,
+    // 只用来显示 Codex 的生效来源（ChatGPT / API Key），用最近一次读到的；codexAccount 在下面组装，用到时它已就绪。
+    codexAccountMode: () => codexAccount.lastKnownMode(),
   });
   // 启动后在后台检测一遍各家 Agent：开工对话框与 AI Agent 设置打开时就有结果（不阻塞启动）。
   const prewarm =
@@ -263,6 +277,8 @@ export function createSuDuoApplication(
     runtimeId: DEFAULT_CODEX_RUNTIME_ID,
     // 回给 Codex 的说明（Windows 编码说明、「不支持」的报错）按会话的语言（中英双语 S7）。
     sessionLocale: (sessionId) => sessions.getById(sessionId)?.locale ?? null,
+    // 用 SuDuo 保管的 Key 时按线程指定服务商（A2）；建线程、续接、开回合时取当时的值。
+    access: () => launchAccess.codexAccess(),
   });
   const registry = new RuntimeRegistry();
   registry.register(runtime);
@@ -273,6 +289,9 @@ export function createSuDuoApplication(
   const claudeRuntime = new ClaudeRuntime({
     resolveExecutable: () => agentCatalog.executablePath(CLAUDE_AGENT_ID),
     env: () => agentChildEnv(agentEnvironment) as Record<string, string>,
+    // 用 SuDuo 保管的 Key 时走 flag 层设置文件（A2）；每次启动查询时取。所有档位都拒读 SuDuo 的密钥目录。
+    launch: (readonly) => launchAccess.claudeLaunch(readonly),
+    protectedDirs: [secretsDir],
     onAuthRequired: () => agentCatalog.markAuthRequired(CLAUDE_AGENT_ID),
   });
   registry.register(claudeRuntime);
@@ -329,20 +348,26 @@ export function createSuDuoApplication(
     env: () => codexEnvironment,
     onAccountChanged: () => restartCodexWhenIdle(),
   });
-  const modelProviderService = new ModelProviderService({
-    controlPlane: runtime,
-    codexBin: options.codexBin,
-    codexHome,
-  });
+  const modelProviderService = new ModelProviderService({ controlPlane: runtime });
   const mcpService = new McpService({
     controlPlane: runtime,
     codexBin: options.codexBin,
     codexHome,
   });
-  const proxyConnectivity = new ProxyConnectivityService(
-    settingsService,
-    modelProviderService,
-  );
+  // 网络检查试连的地址：Codex 用 SuDuo 保管的 Key 时是它的地址（没填为 OpenAI 官方），否则是 Codex 自己配置里的服务商。
+  const proxyConnectivity = new ProxyConnectivityService(settingsService, {
+    modelGatewayBaseUrl: async () => {
+      const access = launchAccess.suDuoKey("codex");
+      return access === null ? await modelProviderService.configuredGatewayBaseUrl() : (access.baseUrl ?? OPENAI_DEFAULT_BASE_URL);
+    },
+  });
+  const agentAccessCheck = new AgentAccessChecker({
+    entry: (agentId) => agentSettings.entry(agentId),
+    key: (agentId) => secrets.get(agentKeyRef(agentId)),
+    status: (agentId) => agentCatalog.agentStatus(agentId),
+    recheck: (agentId) => agentCatalog.recheck(agentId),
+    get: (target, headers) => proxyConnectivity.get(target, headers),
+  });
   const projectService = new ProjectService(projects, sessions);
   const runStatusService = new SessionRunStatusService(
     projects,
@@ -527,6 +552,10 @@ export function createSuDuoApplication(
   messageService.setScheduler(turnScheduler);
   cancelQueuedTurns = (sessionId, reason) => turnScheduler.cancelSession(sessionId, reason);
   agentCatalog.onSettingsChanged(() => turnScheduler.refresh());
+  // 接入或 Key 变了：Claude 的启动设置文件跟着换内容或删掉（不留旧 Key）。
+  agentCatalog.onSettingsChanged(() => launchAccess.syncClaudeLaunchFiles());
+  launchAccess.syncClaudeLaunchFiles();
+  // Codex 的接入变了由 CodexRuntime 自己处理：下一次用到连接时（没有回合在跑）换一个 app-server，用到的线程再续接。
   const releaseOnTurnEnd = broker.subscribeAll((event) => {
     if (event.turnRef === null) return;
     if (event.type === "turn.started") {
@@ -904,6 +933,7 @@ export function createSuDuoApplication(
     git: gitService,
     settings: settingsService,
     agents: agentCatalog,
+    agentAccessCheck,
     scheduler: schedulerService,
     delegations: delegationService,
     reviews: reviewService,

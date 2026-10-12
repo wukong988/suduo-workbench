@@ -90,6 +90,11 @@ export interface AgentDto {
   termsUrl: string | null;
   /** 最近一次检测时间（毫秒）；从未检测为 null。 */
   checkedAt: number | null;
+  /**
+   * 当前生效的接入来源（只展示，Agent 接入整合 A2）：选了「SuDuo 保管的 Key」且 Key 在 = suduo_key；
+   * 否则按这家 Agent 自己的检测（Claude 的 `claude auth status`、Codex 的 `account/read`）；看不出来为 unknown。
+   */
+  effectiveSource: AgentEffectiveSource;
 }
 
 export interface AgentListDto {
@@ -104,6 +109,16 @@ export interface AgentSettingDto {
   binOverride: string | null;
   /** 这家 Agent 同时运行中的回合上限（多 Agent 协作 S8；没设时为配置表的默认值）。 */
   concurrency: number;
+  /** 接入方式（A2，ADR-0018）；没设为 agent。 */
+  access: AgentAccess;
+  /** 自定义 API 地址（LLM 网关，可选）；null = 用官方地址。 */
+  baseUrl: string | null;
+  /** SuDuo 保管的 Key 的掩码（只露后 4 位）；没有 Key 为 null。读回接口从不返回明文。 */
+  keyMasked: string | null;
+  /** 用 SuDuo 保管的 Key 时的模型名（只有 Codex 用）；null = 跟随 Codex 默认。 */
+  model: string | null;
+  /** 用 SuDuo 保管的 Key 时的上下文窗口 tokens（只有 Codex 用）；null = 不声明。 */
+  contextWindow: number | null;
 }
 
 export interface AgentSettingsDto {
@@ -115,8 +130,61 @@ export interface AgentSettingsDto {
 
 export interface UpdateAgentSettingsRequest {
   defaultAgentId?: string;
-  agents?: Array<{ id: string; enabled?: boolean; binOverride?: string | null; concurrency?: number }>;
+  /** Key 不走这个接口（见 SetAgentKeyRequest）。 */
+  agents?: Array<{
+    id: string;
+    enabled?: boolean;
+    binOverride?: string | null;
+    concurrency?: number;
+    access?: AgentAccess;
+    baseUrl?: string | null;
+    model?: string | null;
+    contextWindow?: number | null;
+  }>;
   globalConcurrency?: number;
+}
+
+/**
+ * 接入方式（Agent 接入整合 A2，ADR-0018）：
+ * - agent：用这家 Agent 自己的登录或配置，SuDuo 不注入任何凭据（默认）；
+ * - suduo_key：用成员在 SuDuo 里填的、自己的 Key（可带自定义 API 地址），只注入 SuDuo 启动的会话。
+ */
+export type AgentAccess = "agent" | "suduo_key";
+
+/** 一期能用「SuDuo 保管的 Key」的 Agent：Codex 与 Claude Code（ACP 各家只给官方说明）。 */
+export const SUDUO_KEY_AGENT_IDS: readonly string[] = ["codex", "claude-code"];
+
+/**
+ * 当前生效的接入来源（只展示，避免以为在用订阅、实际在花 API 费用）：
+ * subscription = 订阅登录（Claude.ai / ChatGPT）；agent_key = Agent 自己配置的 Key 或网关；
+ * suduo_key = SuDuo 保管的 Key；unknown = 看不出来。
+ */
+export type AgentEffectiveSource = "subscription" | "agent_key" | "suduo_key" | "unknown";
+
+/** PUT /api/v1/settings/agents/:id/key：保存 SuDuo 保管的 Key（只写；读回只有 AgentSettingDto.keyMasked）。 */
+export interface SetAgentKeyRequest {
+  key: string;
+}
+
+/**
+ * POST /api/v1/settings/agents/:id/check 的结论（用 SuDuo 保管的 Key 时只拉一次模型列表，不发对话请求）：
+ * ok = 200；unauthorized = 401 / 403；error = 其他状态码；unreachable = 网络不通；no_key = 选了 SuDuo 保管的 Key 但还没填。
+ */
+export type AgentAccessCheckResult = "ok" | "unauthorized" | "error" | "unreachable" | "no_key";
+
+export interface AgentAccessCheckDto {
+  access: AgentAccess;
+  /** 用 Agent 自己的接入时为 null（结论看 agent 的检测状态）。 */
+  result: AgentAccessCheckResult | null;
+  /** 拉模型列表时对方回的状态码；没连上为 null。 */
+  statusCode: number | null;
+  /** 请求的目标（只到协议、主机与端口，不带路径与 Key）；没发请求为 null。 */
+  targetOrigin: string | null;
+  usingProxy: boolean;
+  /** 连不上时的网络错误码（ECONNREFUSED 之类）。 */
+  networkCode: string | null;
+  /** 这家 Agent 当前的检测结果（用 Agent 自己的接入时，就是重新检测的结果）。 */
+  agent: AgentDto;
 }
 
 /** 并发上限的取值范围（每家与合计都是）。 */

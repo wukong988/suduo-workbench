@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 478,
+  "total": 487,
   "files": {
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
@@ -490,6 +490,35 @@
       "settings-current-user",
       "settings-logout"
     ],
+    "web/src/features/settings/sections/agents/AccessPanel.tsx": [
+      "access-base-url",
+      "access-check",
+      "access-context",
+      "access-key-edit",
+      "access-key-input",
+      "access-key-masked",
+      "access-key-missing",
+      "access-key-remove",
+      "access-key-save",
+      "access-mode",
+      "access-mode-agent",
+      "access-mode-suduo-key",
+      "access-model",
+      "access-notes",
+      "access-source",
+      "agent-access-panel",
+      "agent-login",
+      "agent-login-command",
+      "codex-access",
+      "codex-legacy-dialog",
+      "codex-legacy-dismiss",
+      "codex-legacy-lines",
+      "codex-legacy-model-keys",
+      "codex-legacy-notice",
+      "codex-legacy-refill",
+      "codex-legacy-restore",
+      "model-config-warning"
+    ],
     "web/src/features/settings/sections/agents/AgentDetail.tsx": [
       "agent-detail-back",
       "agent-detail-status",
@@ -498,8 +527,6 @@
       "agent-health-list",
       "agent-health-none",
       "agent-install-command",
-      "agent-login",
-      "agent-login-command",
       "agent-open-diagnostics",
       "agent-open-execution",
       "agent-path-input",
@@ -584,24 +611,6 @@
       "mcp-server-row",
       "mcp-startup-state",
       "mcp-url"
-    ],
-    "web/src/features/settings/sections/ModelSection.tsx": [
-      "codex-access",
-      "model-api-key-external",
-      "model-api-key-input",
-      "model-api-key-masked",
-      "model-api-key-replace-note",
-      "model-base-url",
-      "model-config-warning",
-      "model-context",
-      "model-degraded-banner",
-      "model-effort",
-      "model-first-time",
-      "model-name",
-      "model-origin-badge",
-      "model-restore",
-      "model-save-failure",
-      "model-save-result"
     ],
     "web/src/features/settings/sections/NotificationsSection.tsx": [
       "settings-notify-blocked",

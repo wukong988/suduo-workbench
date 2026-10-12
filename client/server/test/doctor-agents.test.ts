@@ -29,6 +29,7 @@ function agent(overrides: Partial<AgentDto>): AgentDto {
     homepageUrl: "https://opencode.ai",
     termsUrl: null,
     checkedAt: 1,
+    effectiveSource: "unknown",
     ...overrides,
   };
 }

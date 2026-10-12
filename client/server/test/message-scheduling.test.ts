@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import type { JsonValue, RuntimeRegistry } from "@suduo/client-contracts";
+import type { JsonValue, RuntimeRegistry, StartThreadResult } from "@suduo/client-contracts";
 import type { EventLedger } from "../src/application/event-ledger.js";
 import { closeQueuedAfterRestart, MessageService } from "../src/application/message-service.js";
 import type { RuntimeSupervisor } from "../src/application/runtime-supervisor.js";
@@ -19,7 +19,7 @@ afterEach(() => {
   for (const close of closers.splice(0)) close();
 });
 
-function setup(global = 1) {
+function setup(global = 1, rebuild: () => Promise<StartThreadResult | null> = async () => null) {
   const database = openBetterSqlite3Database(":memory:");
   runMigrations(database);
   closers.push(() => database.close());
@@ -58,7 +58,7 @@ function setup(global = 1) {
     sessions,
     threads,
     runtimes,
-    { ensureReadyOrRebuild: async () => null } as unknown as RuntimeSupervisor,
+    { ensureReadyOrRebuild: rebuild } as unknown as RuntimeSupervisor,
     {
       append: (input: { sessionId: string; event: { type: string; payload: JsonValue } }) => {
         events.push({ sessionId: input.sessionId, type: input.event.type, payload: input.event.payload });
@@ -76,6 +76,27 @@ function setup(global = 1) {
   };
   return { newSession, send, started, modes, events, scheduler, flush, sessions };
 }
+
+describe("续接失败重建线程后的提示", () => {
+  let rebuilds = 0;
+  const rebuilt = (): StartThreadResult => {
+    const thread = { threadRef: { runtimeId: "codex-local", runtimeKind: "codex", threadId: "t-new-" + String((rebuilds += 1)) }, role: "primary", metadata: {} };
+    return { primaryThread: thread, threads: [thread] };
+  };
+
+  it("会话发过消息：时间线说「之前的上下文无法恢复」；从没发过消息：不说（没有可丢的）", async () => {
+    const context = setup(2, async () => rebuilt());
+    const fresh = context.newSession("新会话");
+    await context.send(fresh.id, "第一条");
+    expect(context.events.filter((event) => event.sessionId === fresh.id).map((event) => event.type)).not.toContain("runtime.warning");
+    const old = context.newSession("老会话");
+    context.sessions.recordLastMessage(old.id, { role: "user", text: "之前", seq: 3, ts: 1 });
+    await context.send(old.id, "再一条");
+    expect(context.events.filter((event) => event.sessionId === old.id && event.type === "runtime.warning").map((event) => event.payload)).toEqual([
+      expect.objectContaining({ code: "thread-rebuilt" }),
+    ]);
+  });
+});
 
 describe("发消息经本机调度", () => {
   it("有名额就开；满了先登记消息、返回排队中（不拒绝），记 turn.queued；前一个回合结束后自动开", async () => {

@@ -186,7 +186,10 @@ function flashRow(anchor: string): () => void {
   let timer = 0;
   let cleanup = 0;
   const attempt = () => {
-    const row = document.getElementById(settingAnchorId(anchor));
+    // 这一行眼下不显示时（如 Agent「接入」里没选到的那种方式下的行），落到替它的那一行（data-setting-aliases）。
+    const row =
+      document.getElementById(settingAnchorId(anchor)) ??
+      (/^[\w-]+$/.test(anchor) ? document.querySelector<HTMLElement>(`[data-setting-aliases~="${anchor}"]`) : null);
     if (row === null) {
       if (tries++ < 30) timer = window.setTimeout(attempt, 100);
       return;

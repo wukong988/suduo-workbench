@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { localizeTurnError, runtimeNoticeText } from "../src/event-projection/shared.js";
+import type { AgentSettingDto } from "@suduo/client-contracts";
+import { usesSuDuoKey } from "../src/features/agents/access.js";
 import { codexAccessState } from "../src/features/settings/health.js";
 import { messagesFor } from "../src/i18n/messages/index.js";
 
@@ -33,20 +35,42 @@ describe("找不到 Agent 自己的会话记录", () => {
   });
 });
 
-describe("「模型服务」三处共用的判定", () => {
-  const configured = { baseUrl: "https://llm", apiKeyMasked: "••••1234" } as Parameters<typeof codexAccessState>[0];
-  const unset = { baseUrl: "", apiKeyMasked: null } as Parameters<typeof codexAccessState>[0];
+describe("「Codex 接入」几处共用的判定（A2 起：SuDuo 保管的 Key 或 Codex 自己已登录）", () => {
+  const setting = (patch: Partial<AgentSettingDto>): AgentSettingDto => ({
+    id: "codex",
+    enabled: true,
+    binOverride: null,
+    concurrency: 1,
+    access: "agent",
+    baseUrl: null,
+    keyMasked: null,
+    model: null,
+    contextWindow: null,
+    ...patch,
+  });
+  const suDuoKey = setting({ access: "suduo_key", keyMasked: "••••1234" });
+  const own = setting({});
   const chatgpt = { mode: "chatgpt" as const, email: null, plan: null, requiresOpenaiAuth: true };
   const none = { mode: "none" as const, email: null, plan: null, requiresOpenaiAuth: true };
 
-  it("配了服务地址或 Codex 已登录 = ready；没配时读登录中 = checking；都没有：默认是 Codex 才 missing", () => {
-    expect(codexAccessState(configured, { pending: true }, true)).toBe("ready");
-    expect(codexAccessState(unset, { pending: false, data: chatgpt }, true)).toBe("ready");
-    expect(codexAccessState(unset, { pending: true }, true)).toBe("checking");
-    expect(codexAccessState(unset, { pending: false, data: none }, true)).toBe("missing");
-    expect(codexAccessState(unset, { pending: false, data: none }, false)).toBe("notNeeded");
+  it("选了 SuDuo 保管的 Key 且 Key 在，或 Codex 已登录 = ready；读登录中 = checking；都没有：默认是 Codex 才 missing", () => {
+    expect(codexAccessState(suDuoKey, { pending: true }, true)).toBe("ready");
+    expect(codexAccessState(own, { pending: false, data: chatgpt }, true)).toBe("ready");
+    expect(codexAccessState(own, { pending: true }, true)).toBe("checking");
+    expect(codexAccessState(own, { pending: false, data: none }, true)).toBe("missing");
+    expect(codexAccessState(own, { pending: false, data: none }, false)).toBe("notNeeded");
     // 读不到登录状态（如没装 Codex）按没登录算
-    expect(codexAccessState(unset, { pending: false, error: new Error("x") }, false)).toBe("notNeeded");
+    expect(codexAccessState(own, { pending: false, error: new Error("x") }, false)).toBe("notNeeded");
     expect(codexAccessState(undefined, { pending: true }, true)).toBe("checking");
+    // 自定义服务商（不要 OpenAI 登录，如 0.11.0 写的或用户自己的）：没登录也算能用，与服务端就绪判断一致
+    expect(codexAccessState(own, { pending: false, data: { ...none, requiresOpenaiAuth: false } }, true)).toBe("ready");
+  });
+
+  it("选了 SuDuo 保管的 Key 却没填 Key：不算接入（会话用 Codex 自己的登录），也不算填了服务地址", () => {
+    expect(usesSuDuoKey(setting({ access: "suduo_key" }))).toBe(false);
+    expect(usesSuDuoKey(setting({ access: "agent", keyMasked: "••••1234" }))).toBe(false);
+    expect(codexAccessState(setting({ access: "suduo_key", baseUrl: "https://llm" }), { pending: false, data: none }, true)).toBe("missing");
+    // 0.11.0 用 API Key 登录留下的 Codex 登录：还算接入了（Codex 继续用旧配置）
+    expect(codexAccessState(own, { pending: false, data: { ...none, mode: "apiKey" } }, true)).toBe("ready");
   });
 });

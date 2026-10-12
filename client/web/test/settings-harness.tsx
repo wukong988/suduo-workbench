@@ -150,18 +150,16 @@ export function requirementsSettings(withSession = true) {
   };
 }
 
+/** GET /api/v1/settings/model-provider（A2 起：0.11.0 遗留检测 + Codex 配置里的全局默认模型）。 */
 export function modelProviderSettings(patch: Record<string, unknown> = {}) {
-  const origin = { name: { type: "user" }, version: "1" };
   return {
-    configured: true,
-    providerId: "gateway",
-    providerName: "gateway",
-    baseUrl: "https://llm.example.com/v1",
-    apiKeyMasked: "由 Codex 管理",
+    legacyProviderPresent: false,
+    baseUrl: null,
     model: null,
     reasoningEffort: null,
     contextWindow: null,
-    origins: { providerId: origin, baseUrl: origin, model: origin, reasoningEffort: origin, contextWindow: origin },
+    userLayer: { modelProvider: null, model: null, reasoningEffort: null, contextWindow: null },
+    legacyProviderTable: null,
     ...patch,
   };
 }

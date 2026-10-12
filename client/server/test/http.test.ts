@@ -294,6 +294,14 @@ describe("Gate B HTTP", () => {
         headers: { host: context.host, origin: `http://${context.host}` },
       });
       expect(removed.statusCode).toBe(404);
+      // Agent 接入整合 A2：SuDuo 不再写 Codex 的配置，旧的保存接口已删。
+      const save = await context.server.inject({
+        method: "PUT",
+        url: "/api/v1/settings/model-provider",
+        headers: { host: context.host, origin: `http://${context.host}`, "content-type": "application/json" },
+        payload: JSON.stringify({ baseUrl: "https://llm.example.com/v1" }),
+      });
+      expect(save.statusCode).toBe(404);
     } finally {
       await context.server.close();
       context.database.close();
@@ -1755,9 +1763,6 @@ function createContext(options: {
         }),
         modelList: async () => ({ data: [], nextCursor: null }),
       },
-      codexBin: "/fixture/codex",
-      codexHome: projectRoot,
-      cliRunner: async () => ({ status: 1, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) }),
     }),
     proxyConnectivity: new ProxyConnectivityService(
       settings,

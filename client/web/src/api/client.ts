@@ -46,9 +46,11 @@ import type {
   CodexAccountDto,
   CodexLoginStartDto,
   CodexLoginStatusDto,
-  ModelProviderSettingsDto,
-  UpdateModelProviderRequest,
-  UpdateModelProviderResult,
+  CodexLegacyProviderDto,
+  RestoreCodexLegacyProviderRequest,
+  RestoreCodexLegacyProviderResult,
+  SetAgentKeyRequest,
+  AgentAccessCheckDto,
   SkillCatalogResponse,
   SkillDto,
   SystemOpenTarget,
@@ -805,14 +807,13 @@ export const api = {
 
   getSettings: () => request<SettingsDto>("/api/v1/settings"),
 
+  /** 0.11.0 写进 Codex 配置（config.toml）的服务商项（迁移提示；Agent 接入整合 A2 起 SuDuo 不再写 Codex 的配置）。 */
   modelProvider: () =>
-    request<ModelProviderSettingsDto>("/api/v1/settings/model-provider"),
+    request<CodexLegacyProviderDto>("/api/v1/settings/model-provider"),
 
-  updateModelProvider: (body: UpdateModelProviderRequest) =>
-    request<UpdateModelProviderResult>("/api/v1/settings/model-provider", {
-      method: "PUT",
-      body,
-    }),
+  /** 撤销 0.11.0 写进 config.toml 的服务商项（成员点「还原」时）。 */
+  restoreCodexLegacyProvider: (body: RestoreCodexLegacyProviderRequest) =>
+    request<RestoreCodexLegacyProviderResult>("/api/v1/settings/model-provider/restore", { method: "POST", body }),
 
   codexModels: () => request<CodexModelsResponse>("/api/v1/codex/models"),
 
@@ -836,6 +837,14 @@ export const api = {
   agentSettings: () => request<AgentSettingsDto>("/api/v1/settings/agents"),
   updateAgentSettings: (body: UpdateAgentSettingsRequest) =>
     request<AgentSettingsDto>("/api/v1/settings/agents", { method: "PUT", body }),
+  /** SuDuo 保管的 Key（A2）：只写；读回只有 agentSettings 里的掩码。 */
+  setAgentKey: (agentId: string, key: string) =>
+    request<AgentSettingsDto>(`/api/v1/settings/agents/${encodeURIComponent(agentId)}/key`, { method: "PUT", body: { key } satisfies SetAgentKeyRequest }),
+  deleteAgentKey: (agentId: string) =>
+    request<AgentSettingsDto>(`/api/v1/settings/agents/${encodeURIComponent(agentId)}/key`, { method: "DELETE" }),
+  /** 用当前接入检测：SuDuo 保管的 Key 时拉一次模型列表（不发对话请求），否则重新检测。 */
+  checkAgentAccess: (agentId: string) =>
+    request<AgentAccessCheckDto>(`/api/v1/settings/agents/${encodeURIComponent(agentId)}/check`, { method: "POST", body: {} }),
   agentModels: (agentId: string) => request<CodexModelsResponse>(`/api/v1/agents/${encodeURIComponent(agentId)}/models`),
 
   /** pr3 建的全局状态投影 SSE；pr10 的顶部状态条订阅它。EventSource 带不了请求头，界面语言放在地址上。 */

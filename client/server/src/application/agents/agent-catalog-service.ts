@@ -1,14 +1,18 @@
 import type {
   AgentActionDto,
   AgentDto,
+  AgentEffectiveSource,
   AgentListDto,
   AgentSettingsDto,
   AgentStatus,
   AgentStatusReasonCode,
+  CodexAccountDto,
   UpdateAgentSettingsRequest,
 } from "@suduo/client-contracts";
-import { CONCURRENCY_MAX, CONCURRENCY_MIN, DEFAULT_GLOBAL_CONCURRENCY } from "@suduo/client-contracts";
+import { CONCURRENCY_MAX, CONCURRENCY_MIN, DEFAULT_GLOBAL_CONCURRENCY, SUDUO_KEY_AGENT_IDS } from "@suduo/client-contracts";
 import { ApiError, type ErrorText } from "../api-error.js";
+import type { ServerMessages } from "../../i18n/messages/index.js";
+import { agentKeyRef, maskSecret } from "../secrets/local-secret-store.js";
 import { AGENT_CATALOG, type AgentDescriptor, isVerifiedVersion, validateAgentCatalog } from "./catalog.js";
 import { agentChildEnv, execAgentCommand, type AgentExec } from "./agent-exec.js";
 import type { AgentSettingsStore } from "./agent-settings-store.js";
@@ -31,7 +35,23 @@ export interface AgentCatalogServiceOptions {
   platform?: NodeJS.Platform;
   now?: () => number;
   resolve?: (names: readonly string[], options: ResolveExecutableOptions) => string | null;
+  /** SuDuo 保管的 Key（A2，ADR-0018）；不给时视为都没有 Key（旧的测试工厂）。 */
+  secrets?: AgentSecretStore;
+  /**
+   * Codex 自己的登录方式：`CodexAccountService` 最近一次读到的（/api/v1/codex/account 读过才有，不为显示来源另起 app-server）；
+   * 只用来显示生效来源，没读过为 null（显示 unknown）。
+   */
+  codexAccountMode?: () => CodexAccountDto["mode"] | null;
 }
+
+/** 本机 Key 存储里这里用到的几个方法（application/secrets/local-secret-store.ts）。 */
+export interface AgentSecretStore {
+  get(ref: string): string | null;
+  set(ref: string, value: string): void;
+  delete(ref: string): void;
+}
+
+const NO_SECRETS: AgentSecretStore = { get: () => null, set: () => undefined, delete: () => undefined };
 
 interface CachedStatus {
   dto: AgentDto;
@@ -53,8 +73,10 @@ export class AgentCatalogService {
   private readonly inflight = new Map<string, Promise<AgentDto>>();
   private readonly authFailures = new Set<string>();
   private readonly settingsListeners = new Set<() => void>();
+  private readonly secrets: AgentSecretStore;
 
   constructor(private readonly options: AgentCatalogServiceOptions) {
+    this.secrets = options.secrets ?? NO_SECRETS;
     this.catalog = options.catalog ?? AGENT_CATALOG;
     validateAgentCatalog(this.catalog);
     this.exec = options.exec ?? execAgentCommand;
@@ -74,7 +96,7 @@ export class AgentCatalogService {
 
   async list(): Promise<AgentListDto> {
     const agents = await Promise.all(this.catalog.map((descriptor) => this.status(descriptor, false)));
-    return { defaultAgentId: this.options.store.defaultAgentId(), agents };
+    return { defaultAgentId: this.options.store.defaultAgentId(), agents: agents.map((dto) => this.withSource(dto)) };
   }
 
   /**
@@ -85,12 +107,27 @@ export class AgentCatalogService {
     const agents = this.catalog.map((descriptor) => {
       const cached = this.cache.get(descriptor.id);
       if (cached !== undefined && cached.expiresAt > this.now()) {
-        return cached.dto;
+        return this.withSource(cached.dto);
       }
       void this.status(descriptor, false).catch(() => undefined);
-      return cached?.dto ?? this.placeholder(descriptor);
+      return this.withSource(cached?.dto ?? this.placeholder(descriptor));
     });
     return { defaultAgentId: this.options.store.defaultAgentId(), agents };
+  }
+
+  /**
+   * 生效来源在回给界面时定（不进检测缓存）：用 SuDuo 保管的 Key 优先；Codex 按最近读到的登录方式（登录、退出后会变，
+   * 不用等检测缓存过期）；其他家用检测时 `claude auth status` 的结果。
+   */
+  private withSource(dto: AgentDto): AgentDto {
+    const source: AgentEffectiveSource = this.usesSuDuoKey(dto.id)
+      ? "suduo_key"
+      : dto.id === "codex"
+        ? codexSource(this.options.codexAccountMode?.() ?? null)
+        : dto.effectiveSource === "suduo_key"
+          ? "unknown"
+          : dto.effectiveSource;
+    return source === dto.effectiveSource ? dto : { ...dto, effectiveSource: source };
   }
 
   private placeholder(descriptor: AgentDescriptor): AgentDto {
@@ -117,7 +154,13 @@ export class AgentCatalogService {
       homepageUrl: descriptor.homepageUrl,
       termsUrl: descriptor.termsUrl,
       checkedAt: null,
+      effectiveSource: this.usesSuDuoKey(descriptor.id) ? "suduo_key" : "unknown",
     };
+  }
+
+  /** 这家 Agent 现在用不用 SuDuo 保管的 Key：选了 suduo_key 且 Key 在（与 launch-access.ts 同一判定）。 */
+  usesSuDuoKey(agentId: string): boolean {
+    return this.options.store.entry(agentId).access === "suduo_key" && this.secrets.get(agentKeyRef(agentId)) !== null;
   }
 
   /**
@@ -151,7 +194,7 @@ export class AgentCatalogService {
   /** 重新检测（用户登录后点的）：之前运行中记下的登录失败也一并放下，下次用到时再确认。 */
   async recheck(agentId: string): Promise<AgentDto> {
     this.authFailures.delete(agentId);
-    return this.status(this.descriptor(agentId), true);
+    return this.withSource(await this.status(this.descriptor(agentId), true));
   }
 
   settings(): AgentSettingsDto {
@@ -159,10 +202,51 @@ export class AgentCatalogService {
       defaultAgentId: this.options.store.defaultAgentId(),
       agents: this.catalog.map((agent) => {
         const entry = this.options.store.entry(agent.id);
-        return { id: agent.id, enabled: entry.enabled, binOverride: entry.binOverride, concurrency: this.concurrency(agent.id) };
+        const key = this.secrets.get(agentKeyRef(agent.id));
+        return {
+          id: agent.id,
+          enabled: entry.enabled,
+          binOverride: entry.binOverride,
+          concurrency: this.concurrency(agent.id),
+          access: entry.access,
+          baseUrl: entry.baseUrl,
+          // 读回只给掩码（ADR-0018 第 2 条）。
+          keyMasked: key === null ? null : maskSecret(key),
+          model: entry.model,
+          contextWindow: entry.contextWindow,
+        };
       }),
       globalConcurrency: this.globalConcurrency(),
     };
+  }
+
+  /**
+   * 保存 SuDuo 保管的 Key（只写；A2）。只做输入校验（这家支持、Key 像个 Key），不做并发守卫（ADR-0004）。
+   * 之后启动或续接的会话用新 Key；这家的检测缓存作废（生效来源跟着变）。
+   */
+  setKey(agentId: string, key: unknown): AgentSettingsDto {
+    const descriptor = this.descriptor(agentId);
+    requireSuDuoKeySupport(descriptor);
+    this.secrets.set(agentKeyRef(agentId), requireKey(key));
+    this.accessChanged(agentId);
+    return this.settings();
+  }
+
+  deleteKey(agentId: string): AgentSettingsDto {
+    this.descriptor(agentId);
+    this.secrets.delete(agentKeyRef(agentId));
+    this.accessChanged(agentId);
+    return this.settings();
+  }
+
+  /** 这家 Agent 现在的检测结果（有没过期的缓存就用缓存）。 */
+  async agentStatus(agentId: string): Promise<AgentDto> {
+    return this.withSource(await this.status(this.descriptor(agentId), false));
+  }
+
+  private accessChanged(agentId: string): void {
+    this.cache.delete(agentId);
+    for (const listener of this.settingsListeners) listener();
   }
 
   /** 这家 Agent 同时运行中的回合上限（多 Agent 协作 S8）：用户设的，没设用配置表的默认值；不认识的 Agent 为 1。 */
@@ -197,7 +281,9 @@ export class AgentCatalogService {
         throw new ApiError(400, "VALIDATION_ERROR", (t) => t.http.agentBinOverrideInvalid);
       }
     }
-    this.options.store.update(input);
+    // 接入方式与地址（A2）：只做输入校验，整理成要存的值（空串 = 不设）。
+    const agents = input.agents?.map((change) => normalizeAccessChange(this.descriptor(change.id), change));
+    this.options.store.update({ ...input, ...(agents === undefined ? {} : { agents }) });
     for (const change of input.agents ?? []) {
       this.cache.delete(change.id);
     }
@@ -287,6 +373,7 @@ export class AgentCatalogService {
 
   private async detect(descriptor: AgentDescriptor): Promise<AgentDto> {
     const setting = this.options.store.entry(descriptor.id);
+    const suDuoKey = this.usesSuDuoKey(descriptor.id);
     const env = agentChildEnv(this.env);
     const executablePath = this.executablePath(descriptor.id);
     const base = (status: AgentStatus, reasonCode: AgentStatusReasonCode | null, extra: Partial<AgentDto> = {}): AgentDto => {
@@ -312,6 +399,7 @@ export class AgentCatalogService {
         homepageUrl: descriptor.homepageUrl,
         termsUrl: descriptor.termsUrl,
         checkedAt: this.now(),
+        effectiveSource: suDuoKey ? "suduo_key" : "unknown",
         ...extra,
       };
       dto.versionVerified = isVerifiedVersion(dto.version, descriptor.verifiedVersions);
@@ -345,13 +433,21 @@ export class AgentCatalogService {
         // 登录状态要等 ACP 运行时（S4）用 session/new 的鉴权错误判断；在那之前只能说「已安装」。
         return base("installed", versionNote.reasonCode ?? null, { version, reasonDetail: versionNote.reasonDetail ?? null });
       case "claude-auth-status": {
+        if (suDuoKey) {
+          // 用 SuDuo 保管的 Key：会话里注入的就是它，不看 Claude 自己的登录（Key 能不能用以「检测」的结果为准）。
+          return base("ready", versionNote.reasonCode ?? null, { version, reasonDetail: versionNote.reasonDetail ?? null });
+        }
         const authRun = await this.exec(executablePath, ["auth", "status"], { timeoutMs: AUTH_TIMEOUT_MS, env });
         if (authRun.timedOut) {
           return base("installed", "check_timeout", { version });
         }
         const loggedIn = parseClaudeLoggedIn(authRun.stdout);
         if (loggedIn === true) {
-          return base("ready", versionNote.reasonCode ?? null, { version, reasonDetail: versionNote.reasonDetail ?? null });
+          return base("ready", versionNote.reasonCode ?? null, {
+            version,
+            reasonDetail: versionNote.reasonDetail ?? null,
+            effectiveSource: claudeSource(parseClaudeAuthMethod(authRun.stdout)),
+          });
         }
         if (loggedIn === false) {
           return base("auth_required", "not_logged_in", { version });
@@ -414,6 +510,116 @@ export function parseClaudeLoggedIn(stdout: string): boolean | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * `claude auth status` 的 authMethod（只取这个枚举值，ADR-0016）：读不出为 null。
+ */
+export function parseClaudeAuthMethod(stdout: string): string | null {
+  try {
+    const parsed: unknown = JSON.parse(stdout);
+    if (parsed !== null && typeof parsed === "object" && "authMethod" in parsed) {
+      const value = (parsed as { authMethod: unknown }).authMethod;
+      return typeof value === "string" && value !== "" ? value : null;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** Codex 的登录方式 → 生效来源（ChatGPT = 订阅；API Key 等 = Codex 自己的 Key；没登录或没读过 = unknown）。 */
+export function codexSource(mode: CodexAccountDto["mode"] | null): AgentEffectiveSource {
+  return mode === "chatgpt" ? "subscription" : mode === "apiKey" || mode === "other" ? "agent_key" : "unknown";
+}
+
+/** Claude 的登录方式 → 生效来源：claude.ai / oauth_token = 订阅；api_key / api_key_helper / third_party = 它自己的 Key 或网关。 */
+export function claudeSource(authMethod: string | null): AgentEffectiveSource {
+  if (authMethod === "claude.ai" || authMethod === "oauth_token") return "subscription";
+  if (authMethod === "api_key" || authMethod === "api_key_helper" || authMethod === "third_party") return "agent_key";
+  return "unknown";
+}
+
+type AccessChange = NonNullable<UpdateAgentSettingsRequest["agents"]>[number];
+
+function requireSuDuoKeySupport(descriptor: AgentDescriptor): void {
+  if (!SUDUO_KEY_AGENT_IDS.includes(descriptor.id)) {
+    throw new ApiError(400, "VALIDATION_ERROR", (t) => t.http.agentSuDuoKeyUnsupported(descriptor.displayName));
+  }
+}
+
+/** Key：去掉首尾空白，8～512 个字符，不能有空白或控制字符（一整段粘贴进来的才像 Key）。 */
+function requireKey(value: unknown): string {
+  const label = (t: ServerMessages) => t.config.fields.model.apiKey;
+  if (typeof value !== "string") throw new ApiError(400, "VALIDATION_ERROR", (t) => t.config.mustBeString(label(t)));
+  const trimmed = value.trim();
+  // eslint-disable-next-line no-control-regex -- 拒收控制字符（换行会拼出多余的请求头）
+  if (trimmed.length < 8 || trimmed.length > 512 || /[\s\u0000-\u001f\u007f]/.test(trimmed)) {
+    throw new ApiError(400, "VALIDATION_ERROR", (t) => t.config.model.invalidFormat(label(t)));
+  }
+  return trimmed;
+}
+
+/** 接入方式与地址的输入校验（A2）：只有 Codex 与 Claude Code 能选 suduo_key；模型名与上下文窗口只有 Codex 用。 */
+function normalizeAccessChange(descriptor: AgentDescriptor, change: AccessChange): AccessChange {
+  const next: AccessChange = { ...change };
+  if (change.access !== undefined) {
+    if (change.access !== "agent" && change.access !== "suduo_key") {
+      throw new ApiError(400, "VALIDATION_ERROR", (t) => t.http.agentAccessInvalid);
+    }
+    if (change.access === "suduo_key") requireSuDuoKeySupport(descriptor);
+  }
+  if (change.baseUrl !== undefined) {
+    if (change.baseUrl !== null) requireSuDuoKeySupport(descriptor);
+    next.baseUrl = normalizeBaseUrl(change.baseUrl);
+  }
+  if (change.model !== undefined || change.contextWindow !== undefined) {
+    const setsModel = (change.model !== undefined && change.model !== null) || (change.contextWindow !== undefined && change.contextWindow !== null);
+    if (descriptor.id !== "codex" && setsModel) {
+      throw new ApiError(400, "VALIDATION_ERROR", (t) => t.http.agentModelCodexOnly);
+    }
+    if (change.model !== undefined) next.model = normalizeModel(change.model);
+    if (change.contextWindow !== undefined) next.contextWindow = normalizeContextWindow(change.contextWindow);
+  }
+  return next;
+}
+
+function normalizeBaseUrl(value: unknown): string | null {
+  const label = (t: ServerMessages) => t.config.fields.model.baseUrl;
+  if (value === null) return null;
+  if (typeof value !== "string") throw new ApiError(400, "VALIDATION_ERROR", (t) => t.config.mustBeString(label(t)));
+  const trimmed = value.trim();
+  if (trimmed === "") return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new ApiError(400, "VALIDATION_ERROR", (t) => t.config.model.invalidUrl(label(t)));
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new ApiError(400, "VALIDATION_ERROR", (t) => t.config.model.httpOnly(label(t)));
+  }
+  return trimmed;
+}
+
+function normalizeModel(value: unknown): string | null {
+  const label = (t: ServerMessages) => t.config.fields.model.model;
+  if (value === null) return null;
+  if (typeof value !== "string") throw new ApiError(400, "VALIDATION_ERROR", (t) => t.config.mustBeString(label(t)));
+  const trimmed = value.trim();
+  if (trimmed === "") return null;
+  if (trimmed.length > 128 || !/^[A-Za-z0-9._:/-]+$/.test(trimmed)) {
+    throw new ApiError(400, "VALIDATION_ERROR", (t) => t.config.model.invalidModelName(label(t)));
+  }
+  return trimmed;
+}
+
+function normalizeContextWindow(value: unknown): number | null {
+  if (value === null) return null;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 4_000 || value > 100_000_000) {
+    throw new ApiError(400, "VALIDATION_ERROR", (t) => t.config.model.contextWindowRange(t.config.fields.model.contextWindow));
+  }
+  return value;
 }
 
 function firstLine(text: string): string | null {

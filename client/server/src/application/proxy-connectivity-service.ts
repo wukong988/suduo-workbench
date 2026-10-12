@@ -36,6 +36,39 @@ export class ProxyConnectivityService {
     const proxy = inheritUnsetProxySettings(this.settings.proxySettings(input));
     return await this.probe(await this.modelGateway.modelGatewayBaseUrl(), proxy, messagesFor(locale));
   }
+
+  /**
+   * 经已保存的出网代理发一次 GET，只取状态码（Agent 接入整合 A2 的「检测」：拉模型列表，不发对话请求）。
+   * 请求头里可以带凭据：只发给目标地址，不进日志、不进结果。
+   */
+  async get(target: URL, headers: Readonly<Record<string, string>>): Promise<HttpGetResult> {
+    return await httpGetStatus(target, headers, inheritUnsetProxySettings(this.settings.proxySettings({})));
+  }
+}
+
+/** 一次 GET 的结果：拿到状态码，或连不上（带网络错误码）。 */
+export type HttpGetResult =
+  | { reachable: true; statusCode: number; usingProxy: boolean; targetOrigin: string }
+  | { reachable: false; networkCode: string | null; usingProxy: boolean; targetOrigin: string };
+
+/** 按代理设置发 GET（直连、HTTP 隧道、SOCKS 都走和试连同一套代码），只读响应头里的状态码。 */
+export async function httpGetStatus(
+  target: URL,
+  headers: Readonly<Record<string, string>>,
+  proxySettings: ProxySettings,
+): Promise<HttpGetResult> {
+  let proxy: URL | null;
+  try {
+    proxy = selectProxy(target, proxySettings);
+  } catch {
+    return { reachable: false, networkCode: null, usingProxy: false, targetOrigin: target.origin };
+  }
+  try {
+    const statusCode = await requestModelList(target, proxy, headers);
+    return { reachable: true, statusCode, usingProxy: proxy !== null, targetOrigin: target.origin };
+  } catch (error) {
+    return { reachable: false, networkCode: networkErrorCode(error), usingProxy: proxy !== null, targetOrigin: target.origin };
+  }
 }
 
 /** 空设置代表不覆盖服务进程环境；自检也应按同一继承规则发起请求。 */
@@ -149,38 +182,51 @@ function splitIpv6NoProxyEntry(entry: string): [string, string | null] {
  * 下面各步抛出的 Error 只用来中断这次试连：probeModelGateway 接住后只取错误码（networkErrorCode），
  * 说明文字不会进响应，所以直接写英文。
  */
-async function requestModelList(target: URL, proxy: URL | null): Promise<number> {
+async function requestModelList(
+  target: URL,
+  proxy: URL | null,
+  headers: Readonly<Record<string, string>> = {},
+): Promise<number> {
   if (proxy === null) {
     return await requestOverSocket(
       target,
       await connectTarget(target),
       target.pathname + target.search,
+      headers,
     );
   }
   if (proxy.protocol === "http:" || proxy.protocol === "https:") {
     if (target.protocol === "http:") {
-      return await requestOverSocket(target, await connectSocket(proxy), target.toString());
+      return await requestOverSocket(target, await connectSocket(proxy), target.toString(), headers);
     }
     const socket = await connectHttpTunnel(target, proxy);
-    return await requestOverSocket(target, socket, target.pathname + target.search);
+    return await requestOverSocket(target, socket, target.pathname + target.search, headers);
   }
   const socket = await connectSocksTunnel(target, proxy);
-  return await requestOverSocket(target, socket, target.pathname + target.search);
+  return await requestOverSocket(target, socket, target.pathname + target.search, headers);
 }
 
 async function requestOverSocket(
   target: URL,
   socket: net.Socket,
   requestTarget: string,
+  headers: Readonly<Record<string, string>>,
 ): Promise<number> {
   const reader = new BufferedSocket(socket);
+  // 头的名字与值由调用方给（Key 在保存时已拒收换行），这里再挡一次换行，免得拼出多余的头。
+  const extra = Object.entries(headers)
+    .filter(([name, value]) => !/[\r\n]/.test(name) && !/[\r\n]/.test(value))
+    .map(([name, value]) => name + ": " + value + "\r\n")
+    .join("");
   try {
     socket.write(
       "GET " +
         requestTarget +
         " HTTP/1.1\r\nHost: " +
         target.host +
-        "\r\nAccept: application/json\r\nConnection: close\r\n\r\n",
+        "\r\nAccept: application/json\r\n" +
+        extra +
+        "Connection: close\r\n\r\n",
     );
     const header = (await reader.readUntil("\r\n\r\n", 16_384)).toString("ascii");
     const match = /^HTTP\/1\.[01] (\d{3})\b/u.exec(header);

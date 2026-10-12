@@ -217,6 +217,13 @@ export interface AgentRuntime {
   readonly supportsToolServer?: boolean;
 
   startThread(input: StartThreadInput): Promise<StartThreadResult>;
+  /**
+   * 发消息时、就绪检查之前调用：运行时可借此换掉过期的连接（Codex 接入变了换 app-server，有回合在跑时先等它们结束）。
+   * 换下来的线程由 isThreadLoaded 报给监督器，按既有规则续接（续接失败就重建）。
+   */
+  prepareTurn?(threadRef: ThreadRef): Promise<void>;
+  /** 线程还加载在运行时里吗；false 时监督器丢掉「就绪」记号重新续接。不实现视为加载着。 */
+  isThreadLoaded?(threadRef: ThreadRef): boolean;
   startTurn(input: StartTurnInput): Promise<StartTurnResult>;
   approve(input: ApproveInput): Promise<ApproveResult>;
   interrupt(input: InterruptInput): Promise<void>;
