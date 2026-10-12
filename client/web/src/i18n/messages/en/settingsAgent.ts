@@ -179,8 +179,7 @@ export const settingsAgent = {
       },
       auto: {
         label: "Ask when out of bounds",
-        description:
-          "Reads, writes, and runs routine commands in the local folder without asking. Asks before going online or touching files outside the folder.",
+        description: "Each agent allows routine work inside the project in its own way and asks you only when it goes out of bounds. See the table below.",
       },
       full: {
         label: "Full access",
@@ -196,19 +195,7 @@ export const settingsAgent = {
       lockReason: (label: string) =>
         `Your admin has limited the highest mode to “${label}”, so higher options aren't available. Contact your admin if you need them.`,
     },
-    matrix: {
-      label: "What each mode allows in Codex",
-      otherAgents:
-        "The table shows Codex. Other agents map these modes onto their own permission systems, so the effect isn't identical. For example, in “Ask when out of bounds”, Claude Code edits files and runs common file commands in the project folder without asking but still asks before other commands, and OpenCode allows web fetches.",
-      mode: "Mode",
-      files: "Files",
-      network: "Network",
-      rows: {
-        ask: { files: "Read-only, asks before writing", network: "Not allowed" },
-        auto: { files: "Can write in the local folder", network: "Not allowed" },
-        full: { files: "Unrestricted", network: "Allowed" },
-      },
-    },
+    matrixTitle: "What it means for each agent",
     fullAccess: {
       title: "Sessions can switch to full access",
       description: "Whether a session can switch its approval mode to “Full access”.",
@@ -225,6 +212,66 @@ export const settingsAgent = {
       description: "New sessions will never ask, and all commands and network access will be allowed. Use only in local folders you fully trust.",
       confirm: "Use full access",
     },
+  },
+  permissions: {
+    mode: "Mode",
+    aspects: { files: "Files", commands: "Commands", network: "Network" },
+    tableLabel: (agent: string) => `What each mode allows in ${agent}`,
+    matrixLabel: "What each mode allows in each agent",
+    readonlyNote: "Used for reviews, discussions, and room tasks; can't be the default for new sessions",
+    effects: {
+      codex: {
+        readonly: { files: "Read-only", commands: "Runs only in a read-only sandbox, never asks", network: "Allowed" },
+        ask: {
+          files: "Read-only, asks before writing",
+          commands: "Runs in a read-only sandbox, asks before going beyond it",
+          network: "Not allowed in the sandbox, asks when needed",
+        },
+        auto: {
+          files: "Can write in the local folder",
+          commands: "Runs in the local folder, asks before going beyond it",
+          network: "Not allowed in the sandbox, asks when needed",
+        },
+        full: { files: "Unrestricted", commands: "Unrestricted", network: "Allowed" },
+      },
+      claude: {
+        readonly: { files: "Read-only", commands: "Doesn't run any", network: "Allowed (search, read web pages)" },
+        ask: { files: "Asks before editing", commands: "Asks before running", network: "Asks before going online" },
+        auto: {
+          files: "Edits in the project folder without asking, asks outside it",
+          commands: "Common file commands (like mkdir, mv) without asking, asks for others",
+          network: "Asks before going online",
+        },
+        full: { files: "Unrestricted", commands: "Unrestricted", network: "Allowed" },
+      },
+      opencode: {
+        readonly: { files: "Read-only", commands: "Doesn't run any", network: "Allowed (read web pages)" },
+        ask: { files: "Asks before editing", commands: "Asks before running", network: "Asks before going online" },
+        auto: { files: "Edits without asking", commands: "Asks before running", network: "Allowed" },
+        full: { files: "Unrestricted", commands: "Unrestricted", network: "Allowed" },
+      },
+    },
+    notes: {
+      codex:
+        "Codex runs in a sandbox; “beyond it” means writing outside the local folder, going online, or anything else the sandbox blocks.",
+      claude:
+        "Except in Read-only, actions you've already allowed in Claude Code's own settings aren't asked about either. Read-only keeps only reading files, searching, looking things up online, and SuDuo's own tools.",
+      opencode:
+        "SuDuo passes these permission rules to OpenCode when it starts. Read-only keeps only reading files, searching, looking things up online, and SuDuo's own tools.",
+    },
+    generic: {
+      column: "Mode SuDuo picks for it",
+      modes: {
+        readonly: "Its read-only or planning mode (such as plan)",
+        ask: "Its default mode (such as default)",
+        auto: "Its auto-edit mode (such as auto-edit)",
+        full: "Its never-ask mode (such as yolo)",
+      },
+      note: "SuDuo picks the agent's own closest mode, and the agent decides what that mode allows. If it has no matching mode, only SuDuo's own approvals apply.",
+    },
+    otherAgentsTitle: "Other agents",
+    otherAgents:
+      "Gemini CLI, GitHub Copilot CLI, Cursor CLI, Qwen Code, Kimi Code, and others: SuDuo picks each agent's own closest mode (Read-only → a plan-like mode, Ask every step → default, Ask when out of bounds → auto-edit, Full access → yolo), and each agent decides what that mode allows.",
   },
   desktop: {
     description: "Settings for the SuDuo desktop app itself.",

@@ -413,6 +413,41 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 - ACP 只读档放行只按 Gemini 的标题写法与 `mcp__suduo__` 前缀实现；Kimi Code 的标题写法没有实测记录、本机未装，暂不覆盖（CHANGELOG 只写 Gemini）。
 - Codex「没配地址但已用 ChatGPT 登录」「默认 Agent 不是 Codex」两条判定只有单测，验证栈的 Codex 配了服务地址，未端到端。
 
+### A1 设置中枢——2026-10-12，分支 `feat/a1-settings-hub`（基于 S0 `0e7db12`）【草稿：实测与复核待补】
+
+**实施要点**（路径相对 `client/`）
+- 信息架构（`web/src/features/settings/sections.ts`）：通用（外观、通知、账号、需求服务、代码目录、AI Agent、执行与安全、网络代理）· 能力（Skills、MCP 服务）· 其他（桌面应用、诊断、关于）；去掉「Codex」段与「模型服务」导航项；字典 `settings.bands` 改为 `general / capabilities / other`。「模型服务」的异常提示点改亮在「AI Agent」上（同一判定 `codexAccessState`）。
+- 路由（`web/src/app/router.tsx`）：新增 `/settings/agents/$agentId`，`SettingsPage` 收 `agentId`，导航仍落在「AI Agent」；不认识的 agentId 回总览。旧地址：`/settings/model`（行锚点照带，如 `#api-key`）、`/settings#model`、本机记下的上次分组 `model` 都落到 Codex 详情页（没带行锚点时落到「接入」块，复核后补）；`/settings/execution`、`/settings/proxy` 地址不变。
+- 总览（`sections/agents/AgentsOverview.tsx`）：保留「新会话默认用」「同时运行」；「本机的 Agent」每家一行——名称、版本、状态与原因（沿用 7 种状态）、启用开关、默认标记，停用的另注「已停用」；整行是进详情的链接，开关单独可点。启用开关走已有 `PUT /api/v1/settings/agents` 的 `agents[{id, enabled}]`，先改界面、失败回滚（`useToggleAgentEnabled`）。原各行的安装 / 登录 / 设为默认等按钮挪进详情页；首启向导仍用 `AgentsSection.tsx` 里的 `AgentRow`（该文件只留共用部件）。
+- 详情（`sections/agents/AgentDetail.tsx`），分块用新的 `SettingsBlock`（h3 小标题）：
+  - 状态与安装：状态与原因；未安装 / 版本过低时显示官方安装命令 + 复制（用 `AgentDto.actions` 里已有的 `copy_install_command`）；启用开关（停用默认 Agent 时提示开工会换一家）；可执行文件路径——非捆绑的走保存条存 `binOverride`（留空 = 自动查找，可一键恢复），填的路径找不到时状态说明写「按你填的路径没有找到可执行文件」，Codex 显示捆绑的路径；版本、最低版本、已验证 / 未验证版本提示。
+  - 接入：Codex = 原 `ModelSection` 整块（改为「接入」块，表单、ChatGPT 账号、测试连接、保存行为不变）；其他 = 登录命令、在终端中登录、重新检测。
+  - 权限：本家四档效果表。诊断：Codex 是「Codex 命令行」「模型服务」两项，其他是自检里这家的一项（停用或没装且非默认时说明为何没有）；「去诊断」入口。Codex 另有「高级 › 直接编辑 Codex 配置文件」（从「关于」挪来）。
+- 权限数据：结构在 `web/src/features/settings/agent-permissions.ts`，文字在字典 `settingsAgent.permissions`——Codex（`RUNTIME_APPROVAL_MODE_POLICIES`）、Claude Code（`claude-permissions.ts`：只读只留看文件 / 搜索 / 联网，每步确认 = default，越界时确认 = acceptEdits，完全访问 = 跳过权限检查）、OpenCode（`acp-profiles.ts` 的 edit / bash / webfetch 规则）按文件 / 命令 / 联网逐项写；其他 ACP Agent 写 SuDuo 为它选的模式（plan / default / auto-edit / yolo 一类）与「以该 Agent 为准」。详情页 `AgentPermissionTable` 与「执行与安全」的 `PermissionMatrix`（列：Codex / Claude Code / OpenCode，表下「其他 Agent」说明）共用这一份；去掉 S0 的 `execution.matrix`（含 `otherAgents`）。
+- 设置搜索：原「模型服务」各行（另补「ChatGPT 账号」一行）与「直接编辑 Codex 配置文件」指向 Codex 详情页对应行（索引项带 `agentId` + 行锚点），结果副标题写「AI Agent › Codex」；每家 Agent 一条详情（标题是 Agent 名，只在搜到名字时出现，免得搜「登录」「路径」列出八家；这类词落到总览「本机的 Agent」）。前端 Agent 名单 `web/src/features/agents/known-agents.ts`，`server/test/agents-catalog.test.ts` 核对与配置表一致。
+- 其他链接与文案：诊断的修复入口可去某家详情页（模型服务 → Codex，各家 Agent 项 → 自己）；会话模型菜单的设置入口改去这家 Agent 的详情页；「设置 › 模型服务」的说法改为「设置 › AI Agent › Codex」（首启 Agent 步骤说明、两处 401 报错、代理测试建议）；`doctor-summary` 的 `settingsSection` 改为 `settingsPath`（只有测试在读；复核后删掉）。
+- gate-c（只改，未跑）：`settings-shell`（导航顺序与三段、无「Codex」段 / 「模型服务」、两种旧地址跳转、总览点行进详情且导航停在 AI Agent、执行与安全按 Agent 分列）；`settings-codex`（`/settings/model` 跳 Codex 详情、「接入」里的配置提醒与 API Key 脱敏、「AI Agent」提示点、Codex 权限表 / 诊断项 / 配置文件入口在）；`english-smoke`（英文 settings-model 改开 Codex 详情页，漏翻检查覆盖详情页与执行与安全的分列表）；`ui-text`（`sections.agents`、`agentAccessTitle`）；`visual-baseline`（英文 settings-model 指向 Codex 详情页，名字沿用）。testid 基线重生成（静态 476 对，动态仍 15 处）。
+- 后端与契约未改。
+
+**偏差**
+- 需求 4.2 的「当前生效的接入来源」与 4.3 的「模型」块、「复制诊断信息」不在 A1：生效来源依赖 A3 的 `effectiveSource`；Codex 的默认模型 / 推理强度暂在「接入」（原模型服务）里，独立的「模型」块随 A4；诊断只给「去诊断」入口。
+- 导航名沿用现有的「需求服务」「执行与安全」「网络代理」（需求 4.1 写作「团队服务」「执行权限」「出网代理」），未改名，待用户定。
+- 详情页的登录按钮对就绪的 Agent 也显示（可换账号）；登录命令只在检测给出 `open_terminal_login` 时显示文字（与 0.11 相同的数据）。
+
+**实测与复核**：待主线程补（分支栈界面走查、gate-c 设置三步、独立复核）。
+- 质量门（worktree `client/`）：typecheck、lint 通过；test 通过（contracts 12、desktop 47、server 894、web 982）。本机本轮 shell 的 `TMPDIR` 在 `/var → /private/var` 软链下时 `git-service` 6 例因路径比对失败、换成不过长的非软链临时目录后全过，与本片无关。
+
+**独立复核与修正**（2026-10-12，同分支追加一个提交）
+- 【中】「AI Agent」导航提示点来自「模型服务」判定，总览里 Codex 一行却只有检测状态 → 判定抽成 `health.ts` 的 `codexAccessAlert`（读不到配置 / 没配好且默认是 Codex / 模型清单失败 = 危险，Codex 配置提醒 = 警告），查询抽成 `DiagnosticsSection.tsx` 的 `useCodexAccessAlert`（与 `useCodexModelHealth` 共用 `useCodexAccessProbes`）；导航提示点与总览 Codex 一行的提示胶囊（`agent-access-alert`）都用它，点胶囊到 Codex 详情页的「接入」块。
+- 【中】进模型服务的入口只到 Codex 详情页顶部 → `MODEL_SERVICE_TARGET` 带锚点 `codex-access`（`SettingsTarget` 加 `anchor`；`ModelSection` 三种状态的块都挂这个锚点，`settingAnchorId` 能找到）。`/settings/model` 不带锚点、`/settings#model`、上次分组 `model`（`readLastSection` 改为 `readLastTarget`，返回带详情页与锚点的位置）、诊断的「去配置 / 去检查 / 查看」（`HealthFix` 的 Agent 入口可带 `anchor`）、会话模型菜单的「全局默认与模型服务设置…」（`settingsHref(agentSettingsTarget(id))`）都落到接入块；落到整块时从块标题开始显示（`flashRow` 对块用 `block: "start"`）。修正 `ModelSection` 里与实现不符的注释。
+- 【低】前端 Agent 名字三份 → 设置搜索与「执行与安全」列头都改用 `knownAgentName`（`PROFILE_NAMES` 换成 `profileName`）；删掉没人读的 `doctor-summary` 的 `settingsPath`（界面不读，测试只断言它自身，一并删）；`AgentAction`、`CODEX_ACCESS_ANCHOR`、`AGENT_DETAIL_ANCHOR` 改为不导出；删掉从不显示的字典项 `settings.search.agentDetail.title`（中英）；更新 `testid-baseline.test.ts` 里过时的注释（动态仍 15 处）。
+- 【低】详情页返回链接被前缀匹配标成当前页（`aria-current="page"`）→ 加 `activeOptions={{ exact: true }}`。
+- 【低】启用开关失败时用整张列表的快照回滚，连续切两家会把后一家也改回去 → 只回退这一家的 `enabled`。
+- 【低】可执行文件路径 → 保存前去掉首尾空白与一对首尾引号（Windows「复制为路径」）；`~` 不展开，说明里提示从根目录或盘符写起；不拦截。
+- 【低】文案（中英）：「启用」说明补「已共享到讨论里的这家不再执行讨论里的任务」（核对 `roomAgentProblem`：停用后不再登记，房间任务开跑前判为失败并说明原因）；「执行与安全」分列表的「只读」一行注明「用于评审、讨论、房间任务；新会话默认不能选」；「越界时确认」的通用说明改为不偏向某一家（原说法与 OpenCode 一列相反）。
+- ADR-0004：无新增拒绝式守卫（路径输入只做整理不拦，开关回滚范围收窄）。
+- 质量门（`client/`）：typecheck、lint 通过；test 通过（contracts 12、desktop 47、server 894、web 989，新增 7 例：接入提示与导航同一判定、连续切两家的回滚、执行与安全列头与只读注、入口目标、名字来源、`codexAccessAlert`、路径整理）；testid 基线重生成（静态 478 对，动态 15 处）。gate-c 未跑（只看路径名，带锚点不影响）。
+
 ---
 
 ## 变更记录
@@ -423,3 +458,5 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 | 2026-10-10 | v1.1 | 按独立复核修订（见 12.6） |
 | 2026-10-11 | v1.2 | 用户确认；写操作确认卡改为提供「完全同意」（ADR-0020 第 3 条）；开始实施 S0 |
 | 2026-10-12 | v1.3 | S0 实施记录（第十三节） |
+| 2026-10-12 | v1.4 | A1 实施记录草稿（第十三节） |
+| 2026-10-12 | v1.5 | A1 独立复核与修正（第十三节） |

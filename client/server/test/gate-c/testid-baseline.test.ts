@@ -53,6 +53,9 @@ test("the repository's dynamic data-testid attributes do not create baseline dri
   // 13 -> 14：多 Agent S6「共享本机的其他 Agent」菜单每家一项（share-another-${id}）；「我的 Agent」每家一行
   // 仍用静态的 my-agent-switch，按行上的 data-agent-kind 区分。
   // 14 -> 15：多 Agent 协作 S8 的 AI Agent 设置里每家一个并发上限选择（agents-concurrency-${agent.id}）。
+  // 仍为 15（Agent 接入整合 A1）：AI Agent 设置改成总览 + 详情页后，agent-row-${id}、agent-set-default-${id}
+  // 只剩首启向导「连接 Agent」在用；总览每行用静态的 agent-overview-row，按行上的 data-agent-id 区分；
+  // agents-concurrency-${agent.id} 留在总览。
   expect(scan.dynamicEntries).toHaveLength(15);
   expect(comparison.missingFromSource).toEqual([]);
   expect(comparison.missingFromBaseline).toEqual([]);

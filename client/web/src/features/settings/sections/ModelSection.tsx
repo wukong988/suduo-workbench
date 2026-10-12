@@ -25,12 +25,13 @@ import { showMessage } from "../../../ui/message.js";
 import { effortName, offeredEfforts } from "../../sessions/SessionModelSwitcher.js";
 import { configWarningOf, useCodexStatus } from "../codex-status.js";
 import { SaveBar, useUnsavedChanges } from "../components/frame.js";
-import { rowDescId, rowLabelId, SectionSkeleton, SettingsRow, SettingsSection, StatusPill } from "../components/kit.js";
+import { rowDescId, rowLabelId, SectionSkeleton, SettingsBlock, SettingsRow, StatusPill } from "../components/kit.js";
 import { formatMs, TestConnection, timed, type TestOutcome } from "../components/TestConnection.js";
 import { networkReason } from "./ProxySection.js";
 import { ChatGptAccountRow } from "./ChatGptAccount.js";
 import { codexAccessState } from "../health.js";
 import { agentSettingsQuery, codexAccountQuery, codexModelsQuery, modelProviderQuery, settingsKeys } from "../queries.js";
+import { MODEL_SERVICE_TARGET } from "../sections.js";
 import { useQueryFailure } from "../use-query-failure.js";
 import type { ProxyConnectivityDto } from "@suduo/client-contracts";
 import { currentLocale } from "../../../i18n/locale.js";
@@ -151,9 +152,20 @@ function OriginNote({ origin }: { origin: ModelProviderConfigOrigin | null }) {
   );
 }
 
+/**
+ * Codex 详情页「接入」一块的锚点（加载中、读取失败、表单三种状态都挂在同一块上）。原「模型服务」的入口——
+ * 旧地址 `/settings/model`（没带行锚点时）与 `/settings#model`、诊断的修复入口、会话模型菜单——都落到这里（sections.ts MODEL_SERVICE_TARGET）。
+ */
+const CODEX_ACCESS_ANCHOR = MODEL_SERVICE_TARGET.anchor;
+
+/**
+ * Codex 的模型服务（0.11 的「设置 › 模型服务」）。A1 起是 AI Agent › Codex 详情页里的「接入」一块，
+ * 表单、ChatGPT 账号与保存行为不变；A2 再改成两种接入方式。
+ */
 export function ModelSection() {
   const t = useT();
   const text = t.settingsConnection.model;
+  const blockTitle = t.agents.detail.access.title;
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const provider = useQuery(modelProviderQuery);
@@ -163,21 +175,21 @@ export function ModelSection() {
 
   if (provider.isPending) {
     return (
-      <SettingsSection id="model" description={text.intro}>
+      <SettingsBlock id={CODEX_ACCESS_ANCHOR} title={blockTitle} description={text.intro}>
         <SectionSkeleton rows={5} label={text.loading} />
-      </SettingsSection>
+      </SettingsBlock>
     );
   }
   if (provider.isError) {
     return (
-      <SettingsSection id="model" description={text.intro} badge={<StatusPill tone="danger">{text.loadFailedPill}</StatusPill>}>
+      <SettingsBlock id={CODEX_ACCESS_ANCHOR} title={blockTitle} description={text.intro} badge={<StatusPill tone="danger">{text.loadFailedPill}</StatusPill>}>
         <RegionError
           kind={failure?.kind ?? "unknown"}
           message={text.loadFailed(failure?.message ?? "")}
           busy={provider.isFetching}
           onRetry={() => void provider.refetch()}
         />
-      </SettingsSection>
+      </SettingsBlock>
     );
   }
   return (
@@ -393,10 +405,12 @@ function ModelForm({
   const modelValue = draft.model === "" ? DEFAULT_MODEL : draft.model;
 
   return (
-    <SettingsSection
-      id="model"
+    <SettingsBlock
+      id={CODEX_ACCESS_ANCHOR}
+      title={t.agents.detail.access.title}
       badge={pill}
       description={text.description}
+      data-testid="codex-access"
     >
       {warning === null ? null : (
         <Banner tone="warning" title={text.banner.warningTitle} className="mb-2 items-start" data-testid="model-config-warning">
@@ -632,7 +646,7 @@ function ModelForm({
       </SettingsRow>
 
       <SaveBar dirty={dirty} saving={saving} problems={attempted ? problemCount : 0} onSave={() => void save()} onDiscard={discard} />
-    </SettingsSection>
+    </SettingsBlock>
   );
 }
 

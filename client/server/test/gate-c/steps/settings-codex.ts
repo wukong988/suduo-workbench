@@ -2,11 +2,11 @@ import { capture, openSection } from "./helpers.js";
 import type { GateCStep } from "./types.js";
 
 /**
- * 设置页里依赖 Codex 的部分：模型服务、Skills、诊断。
+ * 设置页里依赖 Codex 的部分：AI Agent › Codex 详情页（A1 起「模型服务」并在它的「接入」里）、Skills、诊断。
  *
  * 最关键的一条是 **Codex 的配置提醒真的能被看见**——它同时端到端验收 pr3 建的全局状态投影链路：
  * codex 发出无 `threadId` 的 `configWarning` → 白名单判定 → 内存投影 →
- * `/api/v1/codex/status` 推送 → 模型服务分组的提醒横幅 + 分组导航提示点。
+ * `/api/v1/codex/status` 推送 → Codex 详情页「接入」里的提醒横幅 + 「AI Agent」导航提示点。
  *
  * 告警来源必须是**确定性的**：Codex 0.159 起配置里有它不认识的键，每次启动都会发 configWarning。
  * `scripts/gate-c-vm.sh` 给 gate-c 的 CODEX_HOME 顶层加了 `suduo_gate_c_probe = true`；
@@ -17,10 +17,14 @@ export const settingsCodexStep: GateCStep = {
   async run(context) {
     const page = context.page;
     const nav = page.getByRole("navigation", { name: "设置分组" });
-    // 不能用 networkidle：SSE 长连接常驻，网络永远不空闲。
+    // 不能用 networkidle：SSE 长连接常驻，网络永远不空闲。旧地址 /settings/model 跳到 Codex 详情页（A1）。
     await page.goto(context.origin + "/settings/model", { waitUntil: "domcontentloaded" });
     await page.getByTestId("settings-page").waitFor();
-    await page.getByRole("heading", { level: 2, name: "模型服务" }).waitFor();
+    await page.waitForURL((url) => url.pathname === "/settings/agents/codex", { timeout: 20_000 });
+    await page.getByRole("heading", { level: 2, name: "Codex", exact: true }).waitFor();
+    const access = page.getByTestId("codex-access");
+    await access.waitFor({ timeout: 30_000 });
+    await access.getByRole("heading", { level: 3, name: "接入", exact: true }).waitFor();
 
     // 1. 配置提醒经推送到达界面（横幅），分组导航亮起提示点
     const warning = page.getByTestId("model-config-warning");
@@ -33,12 +37,12 @@ export const settingsCodexStep: GateCStep = {
     });
     const warningText = (await warning.textContent()) ?? "";
     if (!warningText.includes("Codex 对当前配置有提醒")) {
-      throw new Error(`模型服务分组应显示 Codex 的配置提醒，实际：${warningText}`);
+      throw new Error(`Codex 详情页的「接入」应显示 Codex 的配置提醒，实际：${warningText}`);
     }
-    const modelLink = nav.getByRole("link", { name: /^模型服务/ });
-    const modelLinkText = (await modelLink.textContent()) ?? "";
-    if (!/需要留意|有问题/.test(modelLinkText)) {
-      throw new Error(`有配置提醒时「模型服务」分组应有提示点，实际：${modelLinkText}`);
+    const agentsLink = nav.getByRole("link", { name: /^AI Agent/ });
+    const agentsLinkText = (await agentsLink.textContent()) ?? "";
+    if (!/需要留意|有问题/.test(agentsLinkText)) {
+      throw new Error(`有配置提醒时「AI Agent」分组应有提示点，实际：${agentsLinkText}`);
     }
 
     // 2. API Key 全程脱敏，界面上不出现明文（R4）
@@ -60,6 +64,15 @@ export const settingsCodexStep: GateCStep = {
       throw new Error("界面上出现了未脱敏的 API Key 明文，违反 R4");
     }
     await capture(context, "11-settings-model.png");
+
+    // 2b. Codex 详情页的其余几块：状态、Codex 的权限表、诊断里 Codex 的两项、「直接编辑配置文件」（从「关于」挪来，不点）
+    await page.getByTestId("agent-detail-status").waitFor({ timeout: 30_000 });
+    const permission = page.getByTestId("agent-permission-table");
+    if ((await permission.getAttribute("data-profile")) !== "codex") {
+      throw new Error(`Codex 详情页的权限表应按 Codex 说明，实际：${String(await permission.getAttribute("data-profile"))}`);
+    }
+    await page.locator('[data-testid="agent-health-item"][data-key="codex"]').waitFor({ timeout: 60_000 });
+    await page.getByTestId("settings-open-config-file").waitFor();
 
     // 3. Skills 与 MCP 各有分组
     await nav.getByRole("link", { name: /^Skills/ }).click();

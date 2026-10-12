@@ -20,6 +20,7 @@ import {
 } from "../components/kit.js";
 import { localSettingsQuery, useUpdateLocalSettings } from "../queries.js";
 import { useQueryFailure } from "../use-query-failure.js";
+import { PermissionMatrix } from "./agents/AgentPermissionTable.js";
 
 /** 审批档的名称、说明与实际权限见字典 settingsAgent.execution（需求 §5.1）。 */
 const ORDER: readonly ApprovalMode[] = ["ask", "auto", "full"];
@@ -32,7 +33,10 @@ const FULL_APPROVAL_CONFIRMATION = {
   recovery: "costly",
 } as const;
 
-/** 执行与安全：新会话默认怎么确认 Codex 的操作、回合前是否自动存档。 */
+/**
+ * 执行与安全（A1 起在「通用」段，对所有 Agent 生效）：新会话默认怎么确认 Agent 的操作、回合前是否自动存档。
+ * 四种方式在各家 Agent 上的实际效果按 Agent 分列（数据与 Agent 详情页的权限表共用）。
+ */
 export function ExecutionSection() {
   const text = useT().settingsAgent.execution;
   const local = useQuery(localSettingsQuery);
@@ -114,25 +118,8 @@ export function ExecutionSection() {
           ))}
         </RadioGroup>
         {lockReason === null ? null : <LockNote>{lockReason}</LockNote>}
-        <table className="w-full border-collapse text-small" aria-label={text.matrix.label}>
-          <thead>
-            <tr className="text-left text-caption text-subtle-foreground">
-              <th className="py-1.5 pr-3 font-normal">{text.matrix.mode}</th>
-              <th className="py-1.5 pr-3 font-normal">{text.matrix.files}</th>
-              <th className="py-1.5 font-normal">{text.matrix.network}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {ORDER.map((mode) => (
-              <tr key={mode} className="border-t border-border">
-                <td className="py-1.5 pr-3 text-foreground">{text.modes[mode].label}</td>
-                <td className="py-1.5 pr-3 text-muted-foreground">{text.matrix.rows[mode].files}</td>
-                <td className="py-1.5 text-muted-foreground">{text.matrix.rows[mode].network}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <p className="mt-2 text-caption text-subtle-foreground">{text.matrix.otherAgents}</p>
+        <h3 className="m-0 mt-2 text-small font-medium text-foreground">{text.matrixTitle}</h3>
+        <PermissionMatrix />
       </SettingsRow>
 
       <SettingsRow

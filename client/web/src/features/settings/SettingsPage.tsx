@@ -15,28 +15,28 @@ import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/utils";
 import { settingsQuery } from "../../app/queries.js";
 import { useCarried, useCarrySource, useLossCheck, useT } from "../../i18n/provider.js";
-import { configWarningOf, useCodexStatus } from "./codex-status.js";
 import { SettingsFrameContext, type SettingsFrameValue } from "./components/frame.js";
 import { useNotifyState } from "./notify-preference.js";
-import { codexAccessState, modelProviderConfigured } from "./health.js";
-import { agentSettingsQuery, codexAccountQuery, codexModelsQuery, mcpServersQuery, modelProviderQuery, workspaceMappingsQuery } from "./queries.js";
+import { mcpServersQuery, workspaceMappingsQuery } from "./queries.js";
 import {
   rememberSection,
+  searchEntryKey,
   searchSettings,
   sectionMeta,
   settingAnchorId,
   settingsSections,
+  type SettingsSearchItem,
   type SettingsSectionId,
 } from "./sections.js";
 import { AboutSection } from "./sections/AboutSection.js";
 import { AccountSection } from "./sections/AccountSection.js";
-import { AgentsSection } from "./sections/AgentsSection.js";
+import { AgentDetail } from "./sections/agents/AgentDetail.js";
+import { AgentsOverview } from "./sections/agents/AgentsOverview.js";
 import { DesktopSection } from "./sections/DesktopSection.js";
 import { AppearanceSection } from "./sections/AppearanceSection.js";
-import { DiagnosticsSection } from "./sections/DiagnosticsSection.js";
+import { DiagnosticsSection, useCodexAccessAlert } from "./sections/DiagnosticsSection.js";
 import { ExecutionSection } from "./sections/ExecutionSection.js";
 import { McpSection, troubledMcpServers } from "./sections/McpSection.js";
-import { ModelSection } from "./sections/ModelSection.js";
 import { NotificationsSection } from "./sections/NotificationsSection.js";
 import { ProxySection } from "./sections/ProxySection.js";
 import { ServiceSection } from "./sections/ServiceSection.js";
@@ -45,10 +45,11 @@ import { WorkspaceSection } from "./sections/WorkspaceSection.js";
 
 /**
  * 设置页（需求 §4.7，技术设计 §4.2 SettingsLayout）：左侧分组导航（图标、异常红点、搜索）｜ 内容（最宽 760）。
- * 分组即路由 `/settings/$section`；搜索结果带行锚点（`#theme`），跳过去后高亮那一行。
+ * 分组即路由 `/settings/$section`；AI Agent 下每家的详情页是 `/settings/agents/$agentId`（导航上落在「AI Agent」，A1）。
+ * 搜索结果带行锚点（`#theme`），跳过去后高亮那一行。
  * 表单分组有未保存的更改时，离开分组或页面前提醒（放弃 / 继续编辑）；关闭标签页时交给浏览器提醒。
  */
-export function SettingsPage({ section }: { section: SettingsSectionId }) {
+export function SettingsPage({ section, agentId }: { section: SettingsSectionId; agentId?: string }) {
   const t = useT();
   const text = t.settings.unsaved;
   const [host, setHost] = useState<HTMLElement | null>(null);
@@ -94,7 +95,7 @@ export function SettingsPage({ section }: { section: SettingsSectionId }) {
       return;
     }
     return flashRow(hash);
-  }, [hash, section]);
+  }, [agentId, hash, section]);
 
   const dirtyTitles = [...dirty.current.values()];
   return (
@@ -103,8 +104,8 @@ export function SettingsPage({ section }: { section: SettingsSectionId }) {
         <SettingsNav section={section} />
         <div className="relative flex min-w-0 flex-1 flex-col">
           <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
-            <div key={section} className="@container max-w-[760px] px-10 pt-7 pb-32 animate-in fade-in-0">
-              <SectionView section={section} />
+            <div key={agentId === undefined ? section : `${section}/${agentId}`} className="@container max-w-[760px] px-10 pt-7 pb-32 animate-in fade-in-0">
+              <SectionView section={section} agentId={agentId} />
             </div>
           </div>
           <div ref={setHost} className="pointer-events-none absolute right-10 bottom-5 left-10 max-w-[680px]" />
@@ -148,7 +149,7 @@ export function SettingsPage({ section }: { section: SettingsSectionId }) {
   );
 }
 
-function SectionView({ section }: { section: SettingsSectionId }) {
+function SectionView({ section, agentId }: { section: SettingsSectionId; agentId: string | undefined }) {
   switch (section) {
     case "appearance":
       return <AppearanceSection />;
@@ -161,9 +162,7 @@ function SectionView({ section }: { section: SettingsSectionId }) {
     case "workspace":
       return <WorkspaceSection />;
     case "agents":
-      return <AgentsSection />;
-    case "model":
-      return <ModelSection />;
+      return agentId === undefined ? <AgentsOverview /> : <AgentDetail agentId={agentId} />;
     case "execution":
       return <ExecutionSection />;
     case "skills":
@@ -181,7 +180,7 @@ function SectionView({ section }: { section: SettingsSectionId }) {
   }
 }
 
-/** 搜索结果跳转后滚到那一行并高亮一下；分组内容可能还在加载，稍等它出现。 */
+/** 带锚点进来（搜索结果、修复入口）时滚到那一行（块）并高亮一下；分组内容可能还在加载，稍等它出现。 */
 function flashRow(anchor: string): () => void {
   let tries = 0;
   let timer = 0;
@@ -192,7 +191,8 @@ function flashRow(anchor: string): () => void {
       if (tries++ < 30) timer = window.setTimeout(attempt, 100);
       return;
     }
-    row.scrollIntoView?.({ block: "center" });
+    // 一行滚到中间；一整块（如 Codex 的「接入」）从块标题开始显示。
+    row.scrollIntoView?.({ block: row.hasAttribute("data-setting-row") ? "center" : "start" });
     row.dataset["flash"] = "false";
     void row.offsetWidth;
     row.dataset["flash"] = "true";
@@ -218,16 +218,8 @@ type Alert = "danger" | "warning";
 function useSectionAlerts(): Partial<Record<SettingsSectionId, Alert>> {
   const settings = useQuery(settingsQuery).data;
   const mappings = useQuery(workspaceMappingsQuery);
-  const provider = useQuery(modelProviderQuery);
-  const models = useQuery(codexModelsQuery);
-  const agentSettings = useQuery(agentSettingsQuery);
-  // 没配服务地址时才看 Codex 自己登没登录（每读一次要起一个 Codex 进程）。
-  const account = useQuery({
-    ...codexAccountQuery,
-    enabled: provider.data !== undefined && !modelProviderConfigured(provider.data),
-  });
+  const codexAccess = useCodexAccessAlert();
   const mcp = useQuery(mcpServersQuery);
-  const warning = configWarningOf(useCodexStatus());
   const notify = useNotifyState();
 
   const alerts: Partial<Record<SettingsSectionId, Alert>> = {};
@@ -235,17 +227,8 @@ function useSectionAlerts(): Partial<Record<SettingsSectionId, Alert>> {
   if (mappings.data?.some((item) => item.verification !== undefined && !item.verification.available) === true) {
     alerts.workspace = "danger";
   }
-  // 「模型服务」只管 Codex：与诊断、模型服务页同一判定（codexAccessState）。
-  const access = codexAccessState(
-    provider.data,
-    { data: account.data, error: account.error, pending: account.isPending },
-    (agentSettings.data?.defaultAgentId ?? "codex") === "codex",
-  );
-  if (provider.isError || access === "missing" || (access === "ready" && models.isError)) {
-    alerts.model = "danger";
-  } else if (access === "ready" && warning !== null) {
-    alerts.model = "warning";
-  }
+  // 「模型服务」只管 Codex，在 AI Agent › Codex 里：提示点亮在「AI Agent」上，总览里 Codex 一行给同一判定的提示（codexAccessAlert）。
+  if (codexAccess !== null) alerts.agents = codexAccess.tone;
   const troubled = troubledMcpServers(mcp.data?.items ?? []);
   if (troubled.length > 0) {
     alerts.mcp = troubled.some((item) => item.status.startupState === "failed") ? "danger" : "warning";
@@ -330,7 +313,11 @@ function SettingsNav({ section }: { section: SettingsSectionId }) {
             if (event.key === "Enter" && results[0] !== undefined) {
               event.preventDefault();
               const first = results[0];
-              void navigate({ to: "/settings/$section", params: { section: first.section }, hash: first.anchor });
+              if (first.agentId === undefined) {
+                void navigate({ to: "/settings/$section", params: { section: first.section }, hash: first.anchor });
+              } else {
+                void navigate({ to: "/settings/agents/$agentId", params: { agentId: first.agentId }, hash: first.anchor });
+              }
             }
           }}
           className={cn(
@@ -367,26 +354,9 @@ function SettingsNav({ section }: { section: SettingsSectionId }) {
               <p className="m-0 px-2.5 pt-1 pb-1 text-caption text-subtle-foreground" role="status">
                 {text.resultCount(results.length)}
               </p>
-              {results.map((item) => {
-                const meta = sectionMeta(item.section, t);
-                const Icon = meta.icon;
-                return (
-                  <Link
-                    key={`${item.section}-${item.anchor}`}
-                    to="/settings/$section"
-                    params={{ section: item.section }}
-                    hash={item.anchor}
-                    data-settings-nav=""
-                    className={navItemClass(false)}
-                  >
-                    <Icon aria-hidden="true" />
-                    <span className="flex min-w-0 flex-1 flex-col py-1 leading-4">
-                      <span className="truncate text-foreground" title={item.title}>{item.title}</span>
-                      <span className="truncate text-caption font-normal text-subtle-foreground">{meta.title}</span>
-                    </span>
-                  </Link>
-                );
-              })}
+              {results.map((item) => (
+                <SearchResultLink key={searchEntryKey(item)} item={item} />
+              ))}
             </>
           )
         ) : (
@@ -426,6 +396,33 @@ function SettingsNav({ section }: { section: SettingsSectionId }) {
         )}
       </div>
     </nav>
+  );
+}
+
+/** 一条搜索结果：分组里的行去 `/settings/$section`，Agent 详情页上的行去 `/settings/agents/$agentId`。 */
+function SearchResultLink({ item }: { item: SettingsSearchItem }) {
+  const t = useT();
+  const Icon = sectionMeta(item.section, t).icon;
+  const content = (
+    <>
+      <Icon aria-hidden="true" />
+      <span className="flex min-w-0 flex-1 flex-col py-1 leading-4">
+        <span className="truncate text-foreground" title={item.title}>{item.title}</span>
+        <span className="truncate text-caption font-normal text-subtle-foreground">{item.where}</span>
+      </span>
+    </>
+  );
+  if (item.agentId !== undefined) {
+    return (
+      <Link to="/settings/agents/$agentId" params={{ agentId: item.agentId }} hash={item.anchor} data-settings-nav="" className={navItemClass(false)}>
+        {content}
+      </Link>
+    );
+  }
+  return (
+    <Link to="/settings/$section" params={{ section: item.section }} hash={item.anchor} data-settings-nav="" className={navItemClass(false)}>
+      {content}
+    </Link>
   );
 }
 

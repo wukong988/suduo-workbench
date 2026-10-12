@@ -15,6 +15,7 @@ import { configWarningOf, useCodexStatus } from "../codex-status.js";
 import { ItemList, ItemRow, SettingsRow, SettingsSection } from "../components/kit.js";
 import {
   agentHealthItems,
+  codexAccessAlert,
   doctorHealth,
   loginHealth,
   mcpHealth,
@@ -23,6 +24,8 @@ import {
   networkHealth,
   serviceHealth,
   workspaceHealth,
+  type CodexAccessAlert,
+  type HealthFix,
   type HealthItem,
   type HealthStatus,
   type Probe,
@@ -42,7 +45,7 @@ import {
 } from "../queries.js";
 import { appVersion } from "../version.js";
 
-const STATUS_ICON: Record<HealthStatus, ReactNode> = {
+export const STATUS_ICON: Record<HealthStatus, ReactNode> = {
   ok: <CircleCheckIcon aria-hidden="true" className="size-4 shrink-0 text-success" />,
   warn: <AlertTriangleIcon aria-hidden="true" className="size-4 shrink-0 text-warning" />,
   fail: <XCircleIcon aria-hidden="true" className="size-4 shrink-0 text-danger" />,
@@ -50,8 +53,55 @@ const STATUS_ICON: Record<HealthStatus, ReactNode> = {
   unknown: <CircleHelpIcon aria-hidden="true" className="size-4 shrink-0 text-subtle-foreground" />,
 };
 
-function probe<T>(query: { data: T | undefined; error: unknown; isPending: boolean }): Probe<T> {
+export function probe<T>(query: { data: T | undefined; error: unknown; isPending: boolean }): Probe<T> {
   return { data: query.data, error: query.error, pending: query.isPending };
+}
+
+/**
+ * 「模型服务」判定要读的几项（只管 Codex）：各查询与设置页其他地方共用缓存；
+ * 没配服务地址时才看 Codex 自己登没登录（每读一次要起一个 Codex 进程）。
+ */
+function useCodexAccessProbes() {
+  const provider = useQuery(modelProviderQuery);
+  const models = useQuery(codexModelsQuery);
+  const agentSettings = useQuery(agentSettingsQuery);
+  const providerReady = provider.data !== undefined && modelProviderConfigured(provider.data);
+  const account = useQuery({ ...codexAccountQuery, enabled: provider.data !== undefined && !providerReady });
+  const warning = configWarningOf(useCodexStatus());
+  return {
+    provider: probe(provider),
+    models: probe(models),
+    warning,
+    codex: {
+      account: providerReady ? { pending: false } : probe(account),
+      isDefault: (agentSettings.data?.defaultAgentId ?? "codex") === "codex",
+    },
+  };
+}
+
+/** 「模型服务」一项：诊断与 Codex 详情页的诊断共用。 */
+export function useCodexModelHealth(): HealthItem {
+  const t = useT();
+  const { provider, models, warning, codex } = useCodexAccessProbes();
+  return modelHealth(provider, models, warning, codex, t);
+}
+
+/** 「模型服务」要不要提醒：设置导航「AI Agent」上的提示点与总览里 Codex 一行的提示共用。 */
+export function useCodexAccessAlert(): CodexAccessAlert | null {
+  const { provider, models, warning, codex } = useCodexAccessProbes();
+  return codexAccessAlert(provider, models, warning, codex);
+}
+
+/** 健康检查项的修复入口：去某个分组、某家 Agent 的详情页，或去登录。 */
+export function useOpenHealthFix(): (fix: HealthFix) => void {
+  const navigate = useNavigate();
+  return (fix) => {
+    if ("login" in fix) void navigate({ to: "/login" });
+    else if ("agentId" in fix) {
+      void navigate({ to: "/settings/agents/$agentId", params: { agentId: fix.agentId }, ...(fix.anchor === undefined ? {} : { hash: fix.anchor }) });
+    }
+    else void navigate({ to: "/settings/$section", params: { section: fix.section } });
+  };
 }
 
 /** 诊断：一页看清哪一环有问题、怎么修；可以复制诊断信息发给同事或管理员。 */
@@ -60,24 +110,20 @@ export function DiagnosticsSection() {
   const text = t.settings.diagnostics;
   const statusText = t.settings.status;
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
+  const openFix = useOpenHealthFix();
   const settings = useQuery(settingsQuery).data;
   const baseUrl = settings?.baseUrl ?? "";
   const service = useQuery({ ...serviceHealthQuery(baseUrl), enabled: baseUrl !== "" });
   const doctor = useQuery(doctorQuery);
   const provider = useQuery(modelProviderQuery);
   const models = useQuery(codexModelsQuery);
-  const agentSettings = useQuery(agentSettingsQuery);
-  const providerReady = provider.data !== undefined && modelProviderConfigured(provider.data);
-  // 没配服务地址时才看 Codex 自己登没登录（每读一次要起一个 Codex 进程）。
-  const account = useQuery({ ...codexAccountQuery, enabled: provider.data !== undefined && !providerReady });
+  const modelItem = useCodexModelHealth();
   const network = useQuery(networkHealthQuery);
   const mcp = useQuery(mcpServersQuery);
   const mappings = useQuery(workspaceMappingsQuery);
   const projects = useQuery(projectsQuery);
   const local = useQuery(localSettingsQuery);
   const codexStatus = useCodexStatus();
-  const warning = configWarningOf(codexStatus);
 
   const projectName = useCallback(
     (mapping: RequirementsWorkspaceMappingDto) =>
@@ -90,10 +136,7 @@ export function DiagnosticsSection() {
     loginHealth(settings, t),
     doctorHealth(probe(doctor), "codex", t),
     ...agentHealthItems(probe(doctor), t),
-    modelHealth(probe(provider), probe(models), warning, {
-      account: providerReady ? { pending: false } : probe(account),
-      isDefault: (agentSettings.data?.defaultAgentId ?? "codex") === "codex",
-    }, t),
+    modelItem,
     networkHealth(probe(network), t),
     mcpHealth(probe(mcp), t),
     workspaceHealth(probe(mappings), projectName, t),
@@ -182,10 +225,7 @@ export function DiagnosticsSection() {
                   size="sm"
                   type="button"
                   onClick={() => {
-                    const fix = item.fix;
-                    if (fix === undefined) return;
-                    if ("login" in fix) void navigate({ to: "/login" });
-                    else void navigate({ to: "/settings/$section", params: { section: fix.section } });
+                    if (item.fix !== undefined) openFix(item.fix);
                   }}
                 >
                   {item.fix.label}

@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 453,
+  "total": 478,
   "files": {
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
@@ -484,19 +484,49 @@
       "settings-app-version",
       "settings-cloud-version",
       "settings-license",
-      "settings-open-config-file",
       "settings-version-mismatch"
     ],
     "web/src/features/settings/sections/AccountSection.tsx": [
       "settings-current-user",
       "settings-logout"
     ],
-    "web/src/features/settings/sections/AgentsSection.tsx": [
+    "web/src/features/settings/sections/agents/AgentDetail.tsx": [
+      "agent-detail-back",
+      "agent-detail-status",
+      "agent-enabled",
+      "agent-health-item",
+      "agent-health-list",
+      "agent-health-none",
+      "agent-install-command",
+      "agent-login",
+      "agent-login-command",
+      "agent-open-diagnostics",
+      "agent-open-execution",
+      "agent-path-input",
+      "agent-path-reset",
+      "agent-recheck",
       "agent-unverified",
+      "agent-version",
+      "settings-agent-detail",
+      "settings-open-config-file"
+    ],
+    "web/src/features/settings/sections/agents/AgentPermissionTable.tsx": [
+      "agent-permission-table",
+      "execution-permission-matrix",
+      "permission-readonly-note"
+    ],
+    "web/src/features/settings/sections/agents/AgentsOverview.tsx": [
+      "agent-access-alert",
+      "agent-enabled-switch",
+      "agent-overview-link",
+      "agent-overview-row",
       "agents-concurrency",
       "agents-default",
       "agents-list",
       "agents-recheck-all"
+    ],
+    "web/src/features/settings/sections/AgentsSection.tsx": [
+      "agent-unverified"
     ],
     "web/src/features/settings/sections/AppearanceSection.tsx": [
       "settings-density",
@@ -556,6 +586,7 @@
       "mcp-url"
     ],
     "web/src/features/settings/sections/ModelSection.tsx": [
+      "codex-access",
       "model-api-key-external",
       "model-api-key-input",
       "model-api-key-masked",

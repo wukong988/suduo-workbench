@@ -88,7 +88,7 @@ export const setup = {
       title: "Connect AI agents",
       description: "SuDuo works through the AI coding tools already installed and signed in on your computer. Codex comes with SuDuo; install others as you need them and sign in with their own commands in a terminal.",
       listLabel: "AI agents on this computer",
-      note: "For agents other than Codex, SuDuo never reads or stores their sign-in credentials (Codex's model service is set in Settings > Model service). You can recheck or change the default anytime in Settings > AI Agents.",
+      note: "For agents other than Codex, SuDuo never reads or stores their sign-in credentials (Codex's model service is set in Settings > AI agents > Codex). You can recheck or change the default anytime in Settings > AI Agents.",
       recheck: "Check again",
       failed: (message: string) => `Couldn't read the agents on this computer: ${message}`,
     },

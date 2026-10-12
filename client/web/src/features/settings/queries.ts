@@ -1,11 +1,12 @@
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
-import type { McpServerDto, SettingsDto, UpdateSettingsRequest } from "@suduo/client-contracts";
+import type { AgentListDto, McpServerDto, SettingsDto, UpdateSettingsRequest } from "@suduo/client-contracts";
 import { api } from "../../api/client.js";
 import { reportFailure } from "../../feedback/report.js";
 import { currentLocale } from "../../i18n/locale.js";
 import { messagesFor, type Messages } from "../../i18n/messages/index.js";
 import { useT } from "../../i18n/provider.js";
 import { showMessage } from "../../ui/message.js";
+import { localAgentsKey } from "../agents/queries.js";
 
 /**
  * 设置页的数据层（技术设计 §9.2：`['settings', section]`）。
@@ -193,6 +194,49 @@ export function useToggleMcpServer() {
     onSuccess: (result) => reportMcpWrite(result, t),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: settingsKeys.mcp });
+    },
+  });
+  return mutation;
+}
+
+/** 列表里某一家的启用状态改成 enabled，其他家不动。 */
+function withAgentEnabled(list: AgentListDto | undefined, agentId: string, enabled: boolean): AgentListDto | undefined {
+  if (list === undefined) return undefined;
+  return { ...list, agents: list.agents.map((agent) => (agent.id === agentId ? { ...agent, enabled } : agent)) };
+}
+
+/**
+ * 某家 Agent 的启用开关（Agent 接入整合 A1；接口早已有，补上界面）：先改界面，失败回滚并提示。
+ * 回滚只退这一家的 enabled（不拿整张列表的快照盖回去）：连续切了两家时，前一家失败不会把后一家也改回去。
+ * 服务端改完会丢掉这一家的检测缓存，列表随后重新检测、刷新。
+ */
+export function useToggleAgentEnabled() {
+  const queryClient = useQueryClient();
+  const t = useT();
+  const mutation = useMutation({
+    mutationFn: ({ agentId, enabled }: { agentId: string; enabled: boolean }) =>
+      api.updateAgentSettings({ agents: [{ id: agentId, enabled }] }),
+    onMutate: async ({ agentId, enabled }) => {
+      await queryClient.cancelQueries({ queryKey: localAgentsKey });
+      const before = queryClient.getQueryData<AgentListDto>(localAgentsKey)?.agents.find((agent) => agent.id === agentId)?.enabled;
+      queryClient.setQueryData<AgentListDto>(localAgentsKey, (list) => withAgentEnabled(list, agentId, enabled));
+      return { before };
+    },
+    onError: (cause, variables, context) => {
+      const before = context?.before;
+      if (before !== undefined) {
+        queryClient.setQueryData<AgentListDto>(localAgentsKey, (list) => withAgentEnabled(list, variables.agentId, before));
+      }
+      reportFailure(cause, {
+        surface: "action",
+        id: `agent-enabled-${variables.agentId}`,
+        title: t.settings.saveFailed,
+        retry: () => mutation.mutate(variables),
+      });
+    },
+    onSuccess: (next) => queryClient.setQueryData(agentSettingsQuery.queryKey, next),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: localAgentsKey });
     },
   });
   return mutation;

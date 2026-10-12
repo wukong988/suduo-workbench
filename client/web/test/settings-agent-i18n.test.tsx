@@ -125,12 +125,17 @@ describe("英文界面：MCP、Skills、执行、通知、外观", () => {
     expect(buttonByText(node, "Install")).toBeDefined();
   });
 
-  it("执行与安全：审批档名称与权限表", async () => {
+  it("执行与安全：审批档名称与按 Agent 分列的权限表", async () => {
     const { node } = await open("/settings/execution");
     expect(node.querySelector('[data-testid="settings-approval-ask"]')?.textContent).toContain("Ask every step");
     expect(node.querySelector('[data-testid="settings-approval-auto"]')?.textContent).toContain("Recommended");
-    const table = node.querySelector('table[aria-label="What each mode allows in Codex"]');
+    const table = node.querySelector('table[aria-label="What each mode allows in each agent"]');
+    expect([...(table?.querySelectorAll("thead th") ?? [])].map((cell) => cell.textContent)).toEqual(["Mode", "Codex", "Claude Code", "OpenCode"]);
     expect(table?.textContent).toContain("Full access");
+    expect(table?.textContent).toContain("Common file commands (like mkdir, mv) without asking, asks for others");
+    const matrix = node.querySelector('[data-testid="execution-permission-matrix"]');
+    expect(matrix?.textContent).toContain("Other agents");
+    expect(matrix?.textContent).not.toMatch(/[\u3400-\u9fff]/);
     expect(node.querySelector('[data-testid="settings-full-allowed"]')?.textContent).toBe("Yes");
   });
 

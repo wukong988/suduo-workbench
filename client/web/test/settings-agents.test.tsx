@@ -1,0 +1,482 @@
+// @vitest-environment jsdom
+
+import { act } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AgentDto, AgentListDto, AgentSettingsDto } from "@suduo/client-contracts";
+
+const apiMocks = vi.hoisted(() => ({
+  agentSettings: vi.fn(),
+  codexAccount: vi.fn(),
+  codexModels: vi.fn(),
+  codexStatusUrl: vi.fn(),
+  getSettings: vi.fn(),
+  listLocalAgents: vi.fn(),
+  listMcpServers: vi.fn(),
+  listRequirementsMappingsVerified: vi.fn(),
+  loginAgent: vi.fn(),
+  modelProvider: vi.fn(),
+  openCodexConfigFile: vi.fn(),
+  recheckAgent: vi.fn(),
+  requirementsSettings: vi.fn(),
+  runDoctor: vi.fn(),
+  testProxySettings: vi.fn(),
+  updateAgentSettings: vi.fn(),
+}));
+
+const toastMocks = vi.hoisted(() => ({ toast: vi.fn(), success: vi.fn(), error: vi.fn(), warning: vi.fn() }));
+
+vi.mock("../src/api/client.js", () => ({ api: apiMocks }));
+vi.mock("sonner", () => ({
+  toast: Object.assign(toastMocks.toast, { success: toastMocks.success, error: toastMocks.error, warning: toastMocks.warning }),
+  Toaster: () => null,
+}));
+
+import { settingAnchorId } from "../src/features/settings/sections.js";
+import { applyLocalePreference } from "../src/i18n/locale.js";
+import {
+  buttonByText,
+  click,
+  localSettings,
+  MockEventSource,
+  modelProviderSettings,
+  renderSettings,
+  requirementsSettings,
+  setInputValue,
+  settle,
+  type SettingsHarness,
+} from "./settings-harness.js";
+
+/** 设置 › AI Agent 总览与各家详情页（Agent 接入整合 A1）。 */
+
+function agent(overrides: Partial<AgentDto> & Pick<AgentDto, "id" | "displayName">): AgentDto {
+  return {
+    vendor: "Vendor",
+    channel: "acp",
+    bundled: false,
+    runtimeAvailable: true,
+    enabled: true,
+    status: "installed",
+    reasonCode: null,
+    reasonDetail: null,
+    version: "1.0.0",
+    minVersion: null,
+    verifiedVersions: [],
+    versionVerified: null,
+    executablePath: `/usr/local/bin/${overrides.id}`,
+    actions: [{ kind: "recheck" }, { kind: "open_homepage", url: "https://example.com" }],
+    capabilities: [],
+    readOnlyCapable: false,
+    homepageUrl: "https://example.com",
+    termsUrl: null,
+    checkedAt: 1,
+    ...overrides,
+  };
+}
+
+const CODEX = agent({ id: "codex", displayName: "Codex", vendor: "OpenAI", channel: "codex-app-server", bundled: true, status: "ready", version: "0.159.2", executablePath: "/app/codex", readOnlyCapable: true });
+const CLAUDE = agent({
+  id: "claude-code",
+  displayName: "Claude Code",
+  vendor: "Anthropic",
+  channel: "claude-sdk",
+  status: "auth_required",
+  reasonCode: "not_logged_in",
+  version: "2.1.284",
+  verifiedVersions: ["2.1.284"],
+  versionVerified: true,
+  executablePath: "/Users/me/.local/bin/claude",
+  actions: [{ kind: "open_terminal_login", command: "claude auth login" }, { kind: "recheck" }, { kind: "open_homepage", url: "https://claude.com" }],
+  termsUrl: "https://www.anthropic.com/legal",
+});
+const OPENCODE = agent({ id: "opencode", displayName: "OpenCode", vendor: "SST", enabled: false });
+const GEMINI = agent({
+  id: "gemini",
+  displayName: "Gemini CLI",
+  vendor: "Google",
+  status: "not_installed",
+  reasonCode: "binary_not_found",
+  version: null,
+  executablePath: null,
+  actions: [{ kind: "copy_install_command", command: "npm install -g @google/gemini-cli" }, { kind: "recheck" }, { kind: "open_homepage", url: "https://g.dev" }],
+});
+
+function agentList(agents: AgentDto[] = [CODEX, CLAUDE, OPENCODE, GEMINI], defaultAgentId = "codex"): AgentListDto {
+  return { defaultAgentId, agents };
+}
+
+function agentSettings(binOverrides: Record<string, string> = {}): AgentSettingsDto {
+  return {
+    defaultAgentId: "codex",
+    globalConcurrency: 4,
+    agents: ["codex", "claude-code", "opencode", "gemini"].map((id) => ({ id, enabled: id !== "opencode", binOverride: binOverrides[id] ?? null, concurrency: 2 })),
+  };
+}
+
+let harness: SettingsHarness | null = null;
+
+async function open(path: string): Promise<SettingsHarness> {
+  harness = await renderSettings(path);
+  return harness;
+}
+
+const q = (node: ParentNode, testId: string) => node.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
+
+/** 提示条的文字（showMessage 把文字包在一个元素里交给 sonner）。 */
+function toasted(mock: ReturnType<typeof vi.fn>): string[] {
+  return mock.mock.calls.map((call) => String((call[0] as { props?: { children?: unknown } }).props?.children ?? ""));
+}
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  localStorage.clear();
+  apiMocks.agentSettings.mockResolvedValue(agentSettings());
+  apiMocks.codexAccount.mockResolvedValue({ mode: "none", email: null, plan: null, requiresOpenaiAuth: true });
+  apiMocks.codexModels.mockResolvedValue({ models: ["gpt-5"], items: [] });
+  apiMocks.codexStatusUrl.mockReturnValue("/api/v1/codex/status");
+  apiMocks.getSettings.mockResolvedValue(localSettings());
+  apiMocks.listLocalAgents.mockResolvedValue(agentList());
+  apiMocks.listMcpServers.mockResolvedValue({ items: [], statusAvailable: true });
+  apiMocks.listRequirementsMappingsVerified.mockResolvedValue({ items: [] });
+  apiMocks.loginAgent.mockResolvedValue({ opened: true, command: "claude auth login" });
+  apiMocks.modelProvider.mockResolvedValue(modelProviderSettings());
+  apiMocks.openCodexConfigFile.mockResolvedValue({ path: "/Users/me/.codex/config.toml" });
+  apiMocks.recheckAgent.mockImplementation(async (id: string) => agentList().agents.find((item) => item.id === id));
+  apiMocks.requirementsSettings.mockResolvedValue(requirementsSettings());
+  apiMocks.runDoctor.mockResolvedValue({
+    status: "WARN",
+    checks: [
+      { id: "suduo.codex-cli", name: "Codex CLI", status: "pass", message: "codex-cli 0.159.2", version: "0.159.2", agentId: "codex" },
+      { id: "suduo.agent", name: "Claude Code", status: "warn", message: "需要登录：2.1.284", agentId: "claude-code" },
+    ],
+  });
+  apiMocks.testProxySettings.mockResolvedValue({ reachable: true, targetOrigin: "https://llm.example.com", usingProxy: false, message: "ok" });
+  apiMocks.updateAgentSettings.mockImplementation(async () => agentSettings());
+  MockEventSource.instances = [];
+  vi.stubGlobal("EventSource", MockEventSource);
+});
+
+afterEach(async () => {
+  await harness?.unmount();
+  harness = null;
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+  delete (navigator as { clipboard?: unknown }).clipboard;
+  document.body.innerHTML = "";
+  applyLocalePreference("system");
+});
+
+describe("AI Agent 总览", () => {
+  it("每家一行：名称、版本、状态与原因、启用开关、默认标记；点一行进详情", async () => {
+    const h = await open("/settings/agents");
+    const rows = [...h.node.querySelectorAll<HTMLElement>('[data-testid="agent-overview-row"]')];
+    expect(rows.map((row) => row.dataset["agentId"])).toEqual(["codex", "claude-code", "opencode", "gemini"]);
+    const [codex, claude, opencode, gemini] = rows;
+    expect(codex?.textContent).toContain("Codex");
+    expect(codex?.textContent).toContain("就绪");
+    expect(codex?.textContent).toContain("默认");
+    expect(codex?.textContent).toContain("版本 0.159.2");
+    expect(claude?.textContent).toContain("需要登录");
+    expect(claude?.textContent).toContain("还没登录");
+    expect(claude?.textContent).not.toContain("默认");
+    expect(opencode?.textContent).toContain("已停用");
+    expect(gemini?.textContent).toContain("未安装");
+    expect(gemini?.textContent).toContain("这台电脑上没有找到它");
+    // 操作按钮挪到了详情页：总览只留启用开关。
+    expect(claude?.querySelector("button:not([role=switch])")).toBeNull();
+    const switches = rows.map((row) => q(row, "agent-enabled-switch"));
+    expect(switches.map((item) => item?.getAttribute("aria-checked"))).toEqual(["true", "true", "false", "true"]);
+    expect(switches[1]?.getAttribute("aria-label")).toBe("启用 Claude Code");
+    // 默认与同时运行照旧在顶部。
+    expect(q(h.node, "agents-default")).not.toBeNull();
+    expect(q(h.node, "agents-concurrency")).not.toBeNull();
+
+    const link = q(claude!, "agent-overview-link");
+    expect(link?.getAttribute("aria-label")).toBe("Claude Code 的详情");
+    await click(link);
+    expect(h.pathname()).toBe("/settings/agents/claude-code");
+    expect(q(h.node, "settings-agent-detail")?.dataset["agentId"]).toBe("claude-code");
+  });
+
+  it("启用开关：先改界面，经 PUT /api/v1/settings/agents 的 agents[{id, enabled}] 保存；失败回滚", async () => {
+    const h = await open("/settings/agents");
+    const opencode = h.node.querySelector<HTMLElement>('[data-testid="agent-overview-row"][data-agent-id="opencode"]');
+    await click(q(opencode!, "agent-enabled-switch"));
+    expect(apiMocks.updateAgentSettings).toHaveBeenCalledWith({ agents: [{ id: "opencode", enabled: true }] });
+    // 点开关不跳转。
+    expect(h.pathname()).toBe("/settings/agents");
+
+    apiMocks.updateAgentSettings.mockRejectedValueOnce(new Error("disk full"));
+    const claude = h.node.querySelector<HTMLElement>('[data-testid="agent-overview-row"][data-agent-id="claude-code"]');
+    await click(q(claude!, "agent-enabled-switch"));
+    expect(apiMocks.updateAgentSettings).toHaveBeenLastCalledWith({ agents: [{ id: "claude-code", enabled: false }] });
+    await settle();
+    expect(q(claude!, "agent-enabled-switch")?.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("连续切两家时，前一家保存失败只回退它自己，不把后一家也改回去", async () => {
+    const h = await open("/settings/agents");
+    let rejectFirst: (cause: Error) => void = () => undefined;
+    apiMocks.updateAgentSettings
+      .mockImplementationOnce(() => new Promise((_, reject) => (rejectFirst = reject)))
+      .mockImplementationOnce(() => new Promise(() => undefined));
+    // 之后的重新读取停在半路：界面上只剩先改界面与回退这两步。
+    apiMocks.listLocalAgents.mockImplementation(() => new Promise(() => undefined));
+    const toggle = (id: string) => q(h.node.querySelector(`[data-testid="agent-overview-row"][data-agent-id="${id}"]`)!, "agent-enabled-switch");
+    await click(toggle("opencode"));
+    await click(toggle("claude-code"));
+    expect([toggle("opencode")?.getAttribute("aria-checked"), toggle("claude-code")?.getAttribute("aria-checked")]).toEqual(["true", "false"]);
+
+    await act(async () => rejectFirst(new Error("disk full")));
+    await settle();
+    expect([toggle("opencode")?.getAttribute("aria-checked"), toggle("claude-code")?.getAttribute("aria-checked")]).toEqual(["false", "false"]);
+  });
+
+  it("Codex 一行的「接入」提示与「AI Agent」导航提示点同一判定；点它到 Codex 详情页的接入块", async () => {
+    // 配好了、模型清单也读到了：没有提示。
+    let h = await open("/settings/agents");
+    const codexRow = () => h.node.querySelector<HTMLElement>('[data-testid="agent-overview-row"][data-agent-id="codex"]')!;
+    expect(q(codexRow(), "agent-access-alert")).toBeNull();
+    expect(q(h.node, "settings-nav-agents")?.querySelector("[data-alert]")).toBeNull();
+    await h.unmount();
+
+    // 没配服务地址、Codex 也没登录，默认 Agent 是 Codex：危险色「接入未配置」。
+    apiMocks.modelProvider.mockResolvedValue(modelProviderSettings({ configured: false, baseUrl: "", apiKeyMasked: null }));
+    h = harness = await renderSettings("/settings/agents");
+    await vi.waitFor(() => expect(q(codexRow(), "agent-access-alert")).not.toBeNull());
+    const pill = q(codexRow(), "agent-access-alert");
+    expect(pill?.textContent).toBe("接入未配置");
+    expect(pill?.dataset["reason"]).toBe("missing");
+    expect(pill?.querySelector("[data-tone]")?.getAttribute("data-tone")).toBe("danger");
+    expect(pill?.getAttribute("aria-label")).toBe("接入未配置：去 Codex 的「接入」处理");
+    expect(q(h.node, "settings-nav-agents")?.querySelector("[data-alert]")?.getAttribute("data-alert")).toBe("danger");
+    // 只有 Codex 一行有。
+    expect(h.node.querySelectorAll('[data-testid="agent-access-alert"]')).toHaveLength(1);
+    await click(pill);
+    expect(h.pathname()).toBe("/settings/agents/codex#codex-access");
+    await h.unmount();
+
+    // 配好了但读不到模型清单：危险色。
+    apiMocks.modelProvider.mockResolvedValue(modelProviderSettings());
+    apiMocks.codexModels.mockRejectedValue(new Error("401"));
+    h = harness = await renderSettings("/settings/agents");
+    await vi.waitFor(() => expect(q(codexRow(), "agent-access-alert")?.dataset["reason"]).toBe("modelsFailed"));
+    expect(q(codexRow(), "agent-access-alert")?.querySelector("[data-tone]")?.getAttribute("data-tone")).toBe("danger");
+    expect(q(h.node, "settings-nav-agents")?.querySelector("[data-alert]")?.getAttribute("data-alert")).toBe("danger");
+    await h.unmount();
+
+    // Codex 对配置有提醒：警告色。
+    apiMocks.codexModels.mockResolvedValue({ models: ["gpt-5"], items: [] });
+    h = harness = await renderSettings("/settings/agents");
+    await act(async () =>
+      MockEventSource.instances.at(-1)?.emit("status", {
+        entries: [{ nativeType: "configWarning", payload: { summary: "未知的 service_tier", details: null }, receivedAt: 1 }],
+      }),
+    );
+    expect(q(codexRow(), "agent-access-alert")?.textContent).toBe("接入有提醒");
+    expect(q(codexRow(), "agent-access-alert")?.querySelector("[data-tone]")?.getAttribute("data-tone")).toBe("warning");
+    expect(q(h.node, "settings-nav-agents")?.querySelector("[data-alert]")?.getAttribute("data-alert")).toBe("warning");
+  });
+});
+
+describe("Agent 详情页", () => {
+  it("Codex：内嵌模型服务（表单与 ChatGPT 账号）、随 SuDuo 捆绑不设路径、Codex 的权限表与「直接编辑配置文件」", async () => {
+    const { node } = await open("/settings/agents/codex");
+    const group = q(node, "settings-group-agents");
+    expect(group?.querySelector("h2")?.textContent).toBe("Codex");
+    expect(q(node, "agent-detail-back")?.textContent).toBe("AI Agent");
+    // 返回链接不把详情页标成「AI Agent」总览本身（前缀匹配会标 aria-current）。
+    expect(q(node, "agent-detail-back")?.getAttribute("aria-current")).toBeNull();
+    expect(q(node, "agent-detail-back")?.getAttribute("href")).toBe("/settings/agents");
+    expect(group?.querySelector("header")?.textContent).toContain("OpenAI · SuDuo 自带");
+    // 模型服务的全部内容都在「接入」里，行为不变；块锚点 #codex-access 落在这一块上。
+    const access = q(node, "codex-access");
+    expect(document.getElementById(settingAnchorId("codex-access"))).toBe(access);
+    expect(access?.querySelector("h3")?.textContent).toBe("接入");
+    expect(access?.querySelector<HTMLInputElement>("#model-base-url")?.value).toBe("https://llm.example.com/v1");
+    expect(q(access!, "model-api-key-masked")).not.toBeNull();
+    expect(access?.querySelector('[data-setting-row="model-chatgpt"]')).not.toBeNull();
+    expect(access?.querySelector('[data-setting-row="model-test"]')).not.toBeNull();
+    // 随 SuDuo 捆绑：没有路径输入框，只显示用的是哪个文件。
+    expect(q(node, "agent-path-input")).toBeNull();
+    expect(node.querySelector('[data-setting-row="agent-path"]')?.textContent).toContain("/app/codex");
+    // 其他 Agent 的「在终端中登录」不出现在 Codex 上。
+    expect(q(node, "agent-login")).toBeNull();
+    const table = q(node, "agent-permission-table");
+    expect(table?.dataset["profile"]).toBe("codex");
+    expect(table?.querySelector("table")?.getAttribute("aria-label")).toBe("四种方式在 Codex 上的实际效果");
+    expect(table?.textContent).toContain("代码目录内可写");
+
+    await click(q(node, "settings-open-config-file"));
+    expect(apiMocks.openCodexConfigFile).toHaveBeenCalledTimes(1);
+    expect(toasted(toastMocks.success)).toContain("已用系统编辑器打开：/Users/me/.codex/config.toml");
+
+    // 诊断：Codex 命令行与模型服务两项。
+    const health = [...node.querySelectorAll<HTMLElement>('[data-testid="agent-health-item"]')].map((item) => item.dataset["key"]);
+    expect(health).toEqual(["codex", "model"]);
+  });
+
+  it("Claude Code：状态与原因、登录与重新检测、Claude 的权限表、这家的诊断项", async () => {
+    const { node } = await open("/settings/agents/claude-code");
+    expect(q(node, "agent-detail-status")?.dataset["status"]).toBe("auth_required");
+    expect(q(node, "agent-detail-status")?.textContent).toContain("还没登录");
+    expect(q(node, "agent-version")?.textContent).toContain("2.1.284");
+    expect(q(node, "agent-version")?.textContent).toContain("SuDuo 验证过这个版本");
+    expect(q(node, "agent-login-command")?.textContent).toBe("claude auth login");
+    expect(q(node, "codex-access")).toBeNull();
+    expect(q(node, "settings-open-config-file")).toBeNull();
+
+    await click(q(node, "agent-login"));
+    expect(apiMocks.loginAgent).toHaveBeenCalledWith("claude-code");
+    expect(toasted(toastMocks.success)).toContain("已打开终端，按提示登录完成后点「重新检测」。");
+    await click(q(node, "agent-recheck"));
+    expect(apiMocks.recheckAgent).toHaveBeenCalledWith("claude-code");
+
+    const table = q(node, "agent-permission-table");
+    expect(table?.dataset["profile"]).toBe("claude");
+    const rows = [...(table?.querySelectorAll("tbody tr") ?? [])].map((row) => [...row.querySelectorAll("td")].map((cell) => cell.textContent));
+    expect(rows.map((row) => row[0])).toEqual(["只读", "每步确认", "越界时确认", "完全访问"]);
+    expect(rows[2]).toEqual(["越界时确认", "项目目录内直接改，目录外问你", "常见文件命令（如 mkdir、mv）不问，其他问你", "联网前问你"]);
+    expect(rows[0]?.[2]).toBe("不运行");
+
+    const health = [...node.querySelectorAll<HTMLElement>('[data-testid="agent-health-item"]')];
+    expect(health.map((item) => item.dataset["key"])).toEqual(["agent:claude-code"]);
+    expect(health[0]?.textContent).toContain("需要登录：2.1.284");
+  });
+
+  it("可执行文件路径：填了走保存条保存到 binOverride，可恢复自动查找；填的路径找不到时说清楚", async () => {
+    const { node } = await open("/settings/agents/claude-code");
+    const input = node.querySelector<HTMLInputElement>('[data-testid="agent-path-input"]');
+    expect(input?.placeholder).toBe("/Users/me/.local/bin/claude");
+    expect(node.querySelector('[data-setting-row="agent-path"]')?.textContent).toContain("当前用的是 /Users/me/.local/bin/claude");
+    // Windows「复制为路径」带的成对引号与首尾空白在保存前去掉。
+    await act(async () => setInputValue(input, '  "/opt/claude/bin/claude" '));
+    expect(document.querySelector('[data-testid="settings-dirty-bar"]')).not.toBeNull();
+
+    apiMocks.updateAgentSettings.mockResolvedValueOnce(agentSettings({ "claude-code": "/opt/claude/bin/claude" }));
+    apiMocks.listLocalAgents.mockResolvedValue(
+      agentList([CODEX, { ...CLAUDE, status: "not_installed", reasonCode: "binary_not_found", executablePath: null }, OPENCODE, GEMINI]),
+    );
+    await click(document.querySelector('[data-testid="settings-save"]'));
+    expect(apiMocks.updateAgentSettings).toHaveBeenCalledWith({ agents: [{ id: "claude-code", binOverride: "/opt/claude/bin/claude" }] });
+    await settle();
+    expect(document.querySelector('[data-testid="settings-dirty-bar"]')).toBeNull();
+    expect(q(node, "agent-detail-status")?.textContent).toContain("按你填的路径没有找到可执行文件");
+
+    apiMocks.updateAgentSettings.mockResolvedValueOnce(agentSettings());
+    await click(q(node, "agent-path-reset"));
+    expect(apiMocks.updateAgentSettings).toHaveBeenLastCalledWith({ agents: [{ id: "claude-code", binOverride: null }] });
+  });
+
+  it("启用开关在详情页同样可用；停用默认 Agent 时提示开工会换一家", async () => {
+    apiMocks.listLocalAgents.mockResolvedValue(agentList([CODEX, CLAUDE, OPENCODE, GEMINI], "claude-code"));
+    const { node } = await open("/settings/agents/claude-code");
+    expect(node.querySelector('[data-setting-row="agent-enabled"]')?.textContent).not.toContain("停用后开工时会选第一家能用的");
+    apiMocks.listLocalAgents.mockResolvedValue(agentList([CODEX, { ...CLAUDE, enabled: false }, OPENCODE, GEMINI], "claude-code"));
+    await click(q(node, "agent-enabled"));
+    expect(apiMocks.updateAgentSettings).toHaveBeenCalledWith({ agents: [{ id: "claude-code", enabled: false }] });
+    expect(node.querySelector('[data-setting-row="agent-enabled"]')?.textContent).toContain("停用后开工时会选第一家能用的");
+  });
+
+  it("没装：给官方安装命令（复制），登录等装好再说；其他 ACP Agent 的权限写通用说明", async () => {
+    const writeText = vi.fn<(text: string) => Promise<void>>(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const { node } = await open("/settings/agents/gemini");
+    expect(q(node, "agent-install-command")?.textContent).toBe("npm install -g @google/gemini-cli");
+    await click(buttonByText(node.querySelector('[data-setting-row="agent-install"]')!, "复制安装命令"));
+    expect(writeText).toHaveBeenCalledWith("npm install -g @google/gemini-cli");
+    expect(q(node, "agent-login")).toBeNull();
+    expect(node.querySelector('[data-setting-row="agent-login"]')?.textContent).toContain("先按上面的安装命令装好，再登录。");
+    const table = q(node, "agent-permission-table");
+    expect(table?.dataset["profile"]).toBe("acp");
+    expect(table?.textContent).toContain("它的不询问模式（如 yolo）");
+    // 没装且不是默认：诊断里没有它。
+    expect(q(node, "agent-health-none")).not.toBeNull();
+  });
+
+  it("OpenCode 的权限按 SuDuo 注入的规则写", async () => {
+    const { node } = await open("/settings/agents/opencode");
+    const table = q(node, "agent-permission-table");
+    expect(table?.dataset["profile"]).toBe("opencode");
+    const auto = [...(table?.querySelectorAll("tbody tr") ?? [])][2];
+    expect([...(auto?.querySelectorAll("td") ?? [])].map((cell) => cell.textContent)).toEqual(["越界时确认", "直接改", "运行命令前问你", "允许"]);
+  });
+
+  it("执行与安全：分列表的列头来自 known-agents；「只读」一行注明用在哪里；「越界时确认」的说明不偏向某一家", async () => {
+    const { node } = await open("/settings/execution");
+    const matrix = q(node, "execution-permission-matrix");
+    expect([...(matrix?.querySelectorAll("thead th[data-profile]") ?? [])].map((cell) => cell.textContent)).toEqual(["Codex", "Claude Code", "OpenCode"]);
+    const readonly = matrix?.querySelector("tbody tr");
+    expect(readonly?.querySelector("td")?.textContent).toBe("只读用于评审、讨论、房间任务；新会话默认不能选");
+    expect(q(node, "permission-readonly-note")?.textContent).toBe("用于评审、讨论、房间任务；新会话默认不能选");
+    expect(q(node, "settings-approval-auto")?.textContent).toContain("按各家 Agent 的方式放行项目内的常规操作，越界才问你；具体见下表。");
+  });
+
+  it("不认识的 Agent 回到总览", async () => {
+    const h = await open("/settings/agents/nope");
+    await settle();
+    expect(h.pathname()).toBe("/settings/agents");
+  });
+
+  it("英文界面：详情页各块的文字都走字典", async () => {
+    applyLocalePreference("en");
+    // 诊断项的说明由本机服务按请求语言生成。
+    apiMocks.runDoctor.mockResolvedValue({
+      status: "WARN",
+      checks: [{ id: "suduo.agent", name: "Claude Code", status: "warn", message: "Sign-in needed: 2.1.284", agentId: "claude-code" }],
+    });
+    const { node } = await open("/settings/agents/claude-code");
+    const detail = q(node, "settings-agent-detail");
+    expect([...(detail?.querySelectorAll("h3") ?? [])].map((heading) => heading.textContent)).toEqual([
+      "Status and installation",
+      "Access",
+      "Permissions",
+      "Diagnostics",
+    ]);
+    expect(detail?.textContent).not.toMatch(/[㐀-鿿]/);
+  });
+});
+
+describe("诊断的修复入口", () => {
+  it("模型服务没配好时「去配置」落到 Codex 详情页的接入块；各家 Agent 没通过时去它自己的详情页", async () => {
+    apiMocks.modelProvider.mockResolvedValue(modelProviderSettings({ configured: false, baseUrl: "", apiKeyMasked: null }));
+    apiMocks.agentSettings.mockResolvedValue(agentSettings());
+    const h = await open("/settings/diagnostics");
+    await vi.waitFor(() => expect(h.node.querySelector('[data-testid="health-item"][data-key="model"]')?.getAttribute("data-status")).toBe("warn"));
+    // jsdom 没有 scrollIntoView：记下滚到了哪个元素、怎么滚的。
+    const proto = Element.prototype as { scrollIntoView?: (options?: ScrollIntoViewOptions) => void };
+    const scrolled: { element: Element; options: ScrollIntoViewOptions | undefined }[] = [];
+    proto.scrollIntoView = function (this: Element, options?: ScrollIntoViewOptions) {
+      scrolled.push({ element: this, options });
+    };
+    try {
+      await click(buttonByText(h.node.querySelector('[data-testid="health-item"][data-key="model"]')!, "去配置"));
+      expect(h.pathname()).toBe("/settings/agents/codex#codex-access");
+      // 落到「接入」这一块，从块标题开始显示。
+      await vi.waitFor(() => expect(scrolled.map((item) => item.element)).toContain(q(h.node, "codex-access")));
+      expect(scrolled.find((item) => item.element === q(h.node, "codex-access"))?.options).toEqual({ block: "start" });
+    } finally {
+      delete proto.scrollIntoView;
+    }
+
+    await act(async () => void h.router.navigate({ to: "/settings/diagnostics" }));
+    await settle();
+    await click(buttonByText(h.node.querySelector('[data-testid="health-item"][data-key="agent:claude-code"]')!, "查看"));
+    expect(h.pathname()).toBe("/settings/agents/claude-code");
+  });
+});
+
+describe("设置搜索落到 Agent 详情页", () => {
+  it("搜 Agent 名字进它的详情；搜原「模型服务」的行落到 Codex 详情页那一行", async () => {
+    const h = await open("/settings/appearance");
+    const search = h.node.querySelector<HTMLInputElement>('input[aria-label="搜索设置"]');
+    await act(async () => setInputValue(search, "Gemini"));
+    const nav = h.node.querySelector('nav[aria-label="设置分组"]');
+    const result = [...(nav?.querySelectorAll<HTMLAnchorElement>("a[data-settings-nav]") ?? [])].find((link) => link.textContent === "Gemini CLIAI Agent");
+    expect(result?.getAttribute("href")).toBe("/settings/agents/gemini#agent-status");
+
+    await act(async () => setInputValue(search, "模型服务地址"));
+    await act(async () => search?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await settle();
+    expect(h.pathname()).toBe("/settings/agents/codex#model-url");
+  });
+});

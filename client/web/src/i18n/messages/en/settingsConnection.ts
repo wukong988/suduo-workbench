@@ -181,7 +181,7 @@ export const settingsConnection = {
       fixFirst: "Fix the addresses marked in red above before testing.",
       noTarget:
         "There's no model service address to test yet: Codex is using its built-in default service, or the model service URL hasn't been entered.",
-      noTargetSuggestion: "Enter the URL in “Model service”, then come back to test the proxy.",
+      noTargetSuggestion: "Enter the model service URL under AI agents › Codex, then come back to test the proxy.",
       viaProxy: "via proxy",
       direct: "direct",
       ok: (route: string, elapsed: string, target: string) =>

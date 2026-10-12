@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentDto, AgentRuntime, StartThreadResult, StartTurnResult } from "@suduo/client-contracts";
 import {
@@ -91,6 +92,14 @@ describe("Agent 配置表", () => {
     expect(() => validateAgentCatalog([base, base])).toThrow(/duplicate/);
     expect(() => validateAgentCatalog([{ ...base, launchArgs: [] }])).toThrow(/launch args/);
     expect(() => validateAgentCatalog([{ ...base, id: "Bad Id" }])).toThrow(/invalid id/);
+  });
+
+  it("界面的 Agent 名单（设置搜索、详情页标题用）与配置表一一对应（Agent 接入整合 A1）", async () => {
+    // 前端模块不进本机服务的类型检查（rootDir、jsx 不同），运行时按路径载入（同 gate-c/ui-text.ts）。
+    const web = resolve(fileURLToPath(new URL(".", import.meta.url)), "../../web/src/features/agents/known-agents.ts");
+    const module = (await import(pathToFileURL(web).href)) as { KNOWN_AGENTS: readonly { id: string; name: string }[] };
+    const sort = (items: readonly { id: string; name: string }[]) => [...items].sort((a, b) => a.id.localeCompare(b.id));
+    expect(sort(module.KNOWN_AGENTS)).toEqual(sort(AGENT_CATALOG.map((agent) => ({ id: agent.id, name: agent.displayName }))));
   });
 });
 
