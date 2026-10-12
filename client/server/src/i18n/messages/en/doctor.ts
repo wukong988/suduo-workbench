@@ -99,6 +99,9 @@ export const doctor = {
     unverified: (version: string, verified: string) =>
       `Version ${version} isn't in the range SuDuo has verified (${verified}). It usually works; if you hit problems, try a verified version first`,
     path: (path: string) => `at ${path}`,
+    source: (label: string) => `Access in effect: ${label}`,
+    sources: { subscription: "subscription sign-in", agent_key: "its own key or gateway", suduo_key: "key kept by SuDuo" },
+    access: (name: string) => `${name} access`,
     loginRemediation: (command: string) => `Run ${command} in a terminal to sign in (SuDuo never reads or stores your credentials)`,
     installRemediation: (url: string) => `Install it following the official instructions: ${url}, or pick another default agent in Settings > AI Agents`,
   },

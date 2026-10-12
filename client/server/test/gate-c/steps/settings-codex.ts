@@ -1,3 +1,4 @@
+import type { Response } from "playwright";
 import { capture, openSection } from "./helpers.js";
 import type { GateCStep } from "./types.js";
 
@@ -103,7 +104,16 @@ export const settingsCodexStep: GateCStep = {
     await page.getByTestId("mcp-panel").waitFor({ timeout: 30_000 });
 
     // 4. 诊断：每项给出确定结论；MCP 一项必须读到列表（不接受「没能完成检查」）
-    await nav.getByRole("link", { name: /^诊断/ }).click();
+    //    直接打开诊断页，并记下界面这次拿到的自检结果（第 5 条按同一份对照；另发一次自检的结果可能不同，
+    //    比如虚拟机连中转站时通时不通，2026-10-12 误报过一次）。
+    let shownDoctor: Promise<{ checks: Array<{ status: string; remediation?: string | null }> }> | null = null;
+    const onResponse = (response: Response): void => {
+      if (new URL(response.url()).pathname === "/api/v1/doctor" && response.request().method() === "GET") {
+        shownDoctor = response.json() as Promise<{ checks: Array<{ status: string; remediation?: string | null }> }>;
+      }
+    };
+    page.on("response", onResponse);
+    await page.goto(context.origin + "/settings/diagnostics", { waitUntil: "domcontentloaded" });
     const health = page.getByRole("list", { name: "健康检查" });
     await health.waitFor();
     // 异步读取，首帧必然是「检查中」——等它落定再断言，而不是把断言放宽。
@@ -118,13 +128,11 @@ export const settingsCodexStep: GateCStep = {
     //    自检结果里「没通过且带处理建议」的项数（有就不能漏）。Codex 0.143 时 installation / updates
     //    两项在 pnpm 工作区里必失败并带建议；0.159 起它们认得 pnpm 安装、通常是 ok，所以按实际结果对照。
     await page.getByTestId("settings-doctor-checks").waitFor({ timeout: 60_000 });
-    const expectedRemediations = await page.evaluate(async () => {
-      const response = await fetch("/api/v1/doctor");
-      const body = (await response.json()) as { checks: Array<{ status: string; remediation?: string | null }> };
-      return body.checks.filter(
-        (check) => check.status !== "pass" && typeof check.remediation === "string" && check.remediation !== "",
-      ).length;
-    });
+    page.off("response", onResponse);
+    const body = await (shownDoctor ?? page.evaluate(async () => (await fetch("/api/v1/doctor")).json() as Promise<{ checks: Array<{ status: string; remediation?: string | null }> }>));
+    const expectedRemediations = body.checks.filter(
+      (check) => check.status !== "pass" && typeof check.remediation === "string" && check.remediation !== "",
+    ).length;
     const remediationCount = await page.getByTestId("doctor-remediation").count();
     if (remediationCount !== expectedRemediations) {
       throw new Error(`自检里有 ${String(expectedRemediations)} 项带处理建议，界面只透出了 ${String(remediationCount)} 条`);

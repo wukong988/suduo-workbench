@@ -201,7 +201,15 @@ export function formatDoctorText(result: DoctorResult): string {
 export function checkAgents(checks: DoctorCheck[], t: ServerMessages, list: AgentListDto): void {
   const text = t.doctor.agent;
   for (const agent of list.agents) {
-    if (agent.bundled || !agent.enabled) continue;
+    if (!agent.enabled) continue;
+    if (agent.bundled) {
+      // Codex 的检查项来自 codex doctor；这里只补一句它现在生效的接入（A5：诊断带生效来源，不含任何凭据）。
+      const source = sourceNote(agent, t);
+      if (source !== null) {
+        checks.push({ id: SUDUO_DOCTOR_CHECK_IDS.agent, name: text.access(agent.displayName), status: "pass", message: source, remediation: null, version: agent.version, agentId: agent.id });
+      }
+      continue;
+    }
     if (agent.status === "not_installed" && agent.id !== list.defaultAgentId) continue;
     const notes: string[] = [];
     let status: DoctorCheck["status"] = "pass";
@@ -240,6 +248,8 @@ export function checkAgents(checks: DoctorCheck[], t: ServerMessages, list: Agen
       if (status === "pass") status = "warn";
       notes.push(text.unverified(agent.version, agent.verifiedVersions.join(", ")));
     }
+    const source = sourceNote(agent, t);
+    if (source !== null) notes.push(source);
     if (agent.executablePath !== null) notes.push(text.path(agent.executablePath));
     checks.push({
       id: SUDUO_DOCTOR_CHECK_IDS.agent,
@@ -251,6 +261,12 @@ export function checkAgents(checks: DoctorCheck[], t: ServerMessages, list: Agen
       agentId: agent.id,
     });
   }
+}
+
+/** 生效的接入来源（订阅 / 它自己的 Key 或网关 / SuDuo 保管的 Key）；看不出来为 null（只说来源，不含任何凭据）。 */
+function sourceNote(agent: AgentDto, t: ServerMessages): string | null {
+  const source = agent.effectiveSource;
+  return source === "unknown" ? null : t.doctor.agent.source(t.doctor.agent.sources[source]);
 }
 
 function loginRemediation(agent: AgentDto, t: ServerMessages): string | null {

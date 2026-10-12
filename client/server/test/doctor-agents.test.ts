@@ -58,6 +58,27 @@ describe("诊断里的各家 Agent", () => {
     expect(checks[2]!.remediation).toContain("https://g.dev");
   });
 
+  it("带生效的接入来源（只说来源，不含凭据）；Codex 只在看得出来源时补一项", () => {
+    const list: AgentListDto = {
+      defaultAgentId: "codex",
+      agents: [
+        agent({ id: "codex", displayName: "Codex", bundled: true, channel: "codex-app-server", status: "ready", effectiveSource: "suduo_key" }),
+        agent({ id: "claude-code", displayName: "Claude Code", channel: "claude-sdk", status: "ready", version: "2.1.284", verifiedVersions: ["2.1.284"], effectiveSource: "subscription", executablePath: null }),
+        agent({ effectiveSource: "unknown" }),
+      ],
+    };
+    const checks: DoctorCheck[] = [];
+    checkAgents(checks, messagesFor("zh-CN"), list);
+    expect(checks.map((check) => [check.agentId, check.name, check.message])).toEqual([
+      ["codex", "Codex 接入", "生效接入：SuDuo 保管的 Key"],
+      ["claude-code", "Claude Code", "可用，版本 2.1.284；生效接入：订阅登录"],
+      ["opencode", "OpenCode", "已安装，版本 1.18.35，登录状态第一次用时确认；位置 /usr/local/bin/opencode"],
+    ]);
+    const en: DoctorCheck[] = [];
+    checkAgents(en, messagesFor("en"), list);
+    expect(en[0]!.message).toBe("Access in effect: key kept by SuDuo");
+  });
+
   it("版本没验证过只提醒（不失败）；需要登录给登录命令；低于最低版本才算失败", () => {
     const checks: DoctorCheck[] = [];
     checkAgents(checks, messagesFor("en"), {
