@@ -88,9 +88,6 @@ export function createMinimalHttpContext(
         configBatchWrite: async () => ({ status: "ok", version: "v1", overriddenMetadata: null }),
         modelList: async () => ({ data: [], nextCursor: null }),
       },
-      codexBin: "/fixture/codex",
-      codexHome: projectRoot,
-      cliRunner: async () => ({ status: 1, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) }),
     }),
     proxyConnectivity: new ProxyConnectivityService(
       settings,

@@ -275,7 +275,18 @@ describe("Agent 状态检测", () => {
     const agents = service({ exec: fakeExec({}) });
     const updated = agents.updateSettings({ defaultAgentId: "claude-code", agents: [{ id: "gemini", enabled: false, binOverride: "/opt/gemini" }] });
     expect(updated.defaultAgentId).toBe("claude-code");
-    expect(updated.agents.find((agent) => agent.id === "gemini")).toEqual({ id: "gemini", enabled: false, binOverride: "/opt/gemini", concurrency: 2 });
+    expect(updated.agents.find((agent) => agent.id === "gemini")).toEqual({
+      id: "gemini",
+      enabled: false,
+      binOverride: "/opt/gemini",
+      concurrency: 2,
+      // 接入（A2）：没设时用这家 Agent 自己的登录或配置。
+      access: "agent",
+      baseUrl: null,
+      keyMasked: null,
+      model: null,
+      contextWindow: null,
+    });
     // 并发上限（多 Agent 协作 S8）：每家与合计都可改，范围 1–8。
     const limited = agents.updateSettings({ agents: [{ id: "claude-code", concurrency: 3 }], globalConcurrency: 6 });
     expect(limited.globalConcurrency).toBe(6);

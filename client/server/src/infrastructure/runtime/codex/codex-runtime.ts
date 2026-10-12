@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type {
   RuntimeToolServer,
   AgentRuntime,
@@ -81,6 +81,18 @@ export interface CodexRuntimeOptions {
   sessionLocale?: (sessionId: string) => Locale | null;
   /** 本机平台，默认 `process.platform`（测试用）。 */
   platform?: NodeJS.Platform;
+  /**
+   * 接入（Agent 接入整合 A2）：用 SuDuo 保管的 Key 时的线程级服务商、配置覆盖（令牌在里面）与模型名；
+   * 用 Codex 自己的登录或配置时为 null。每次建线程、续接、开回合时取当时的值。
+   */
+  access?: () => CodexThreadAccess | null;
+}
+
+/** 线程级接入（见 application/agents/launch-access.ts 的 codexAccess）。 */
+export interface CodexThreadAccess {
+  modelProvider: string;
+  config: Record<string, JsonValue>;
+  model?: string;
 }
 
 export class CodexRuntime implements AgentRuntime {
@@ -94,12 +106,24 @@ export class CodexRuntime implements AgentRuntime {
   private readonly connectionAbort = new AbortController();
   private readonly sessionLocale: ((sessionId: string) => Locale | null) | null;
   private readonly platform: NodeJS.Platform;
+  private readonly access: () => CodexThreadAccess | null;
   private readonly threadSessions = new Map<string, string>();
   /**
    * 这条连接上已加载的线程，与它们建线程 / 续接时的参数（多 Agent S5）。Codex 对已加载的线程再 resume
    * 不会套用新的线程级配置（实测：令牌、关掉 MCP 都不生效），要先 thread/unsubscribe 让它卸载再 resume。
    */
-  private readonly loadedThreads = new Map<string, { connectionId: string; input: StartThreadInput; readonly: boolean }>();
+  private readonly loadedThreads = new Map<
+    string,
+    {
+      connectionId: string;
+      input: StartThreadInput;
+      readonly: boolean;
+      /** 建线程 / 续接时用的接入的指纹（不存 Key 本身）；开回合时接入变了就卸载重新续接（A2）。 */
+      accessFingerprint: string;
+      /** 用 SuDuo 保管的 Key 时设的模型名：「跟随默认」要回到它，而不是 Codex 配置里的全局默认。 */
+      accessModel: string | null;
+    }
+  >();
   /** 被我们卸载、还没续接成功的线程（续接失败时下个回合再续）：线程 id → 连接 id 与续接参数。 */
   private readonly unloadedThreads = new Map<string, { connectionId: string; input: StartThreadInput }>();
   private readonly pendingApprovals = new Map<string, PendingNativeApproval>();
@@ -125,6 +149,7 @@ export class CodexRuntime implements AgentRuntime {
     this.env = options.env ?? currentEnvironment();
     this.sessionLocale = options.sessionLocale ?? null;
     this.platform = options.platform ?? process.platform;
+    this.access = options.access ?? (() => null);
   }
 
   async startThread(input: StartThreadInput): Promise<StartThreadResult> {
@@ -148,6 +173,11 @@ export class CodexRuntime implements AgentRuntime {
       ]
         .filter((part): part is string => typeof part === "string" && part !== "")
         .join("\n\n");
+      // 接入（A2）：用 SuDuo 保管的 Key 时按线程指定服务商与令牌；建线程与续接都要带，不写用户的 config.toml。
+      const access = this.access();
+      if (access !== null) {
+        console.info(JSON.stringify({ event: "launch.assembled", agent: "codex", access: "suduo_key", mode: input.mode, sessionId: input.sessionId }));
+      }
       const common = {
         cwd: input.projectRoot,
         runtimeWorkspaceRoots: input.workspaceRoots,
@@ -155,10 +185,13 @@ export class CodexRuntime implements AgentRuntime {
         approvalsReviewer: security.approvalsReviewer,
         sandbox: security.sandbox.mode,
         ...(developerInstructions === "" ? {} : { developerInstructions }),
+        ...(access === null ? {} : { modelProvider: access.modelProvider }),
+        ...(access?.model === undefined ? {} : { model: access.model }),
         // 房间 Agent 档（关掉所有者的 MCP）与 SuDuo 工具服务：建线程与续接都要带（续接不带的话 MCP 会重新启动）。
         ...threadConfig(
           input.approvalMode === "readonly" ? await this.externalToolsOff(connection, input.projectRoot) : null,
           input.toolServer ?? null,
+          access?.config ?? null,
         ),
       };
       const result = await connection.request(
@@ -182,7 +215,13 @@ export class CodexRuntime implements AgentRuntime {
       const threadId = requireString(thread["id"], "thread.id");
       const threadRef = this.threadRef(threadId);
       this.threadSessions.set(threadId, input.sessionId);
-      this.loadedThreads.set(threadId, { connectionId: connection.connectionId, input, readonly: input.approvalMode === "readonly" });
+      this.loadedThreads.set(threadId, {
+        connectionId: connection.connectionId,
+        input,
+        readonly: input.approvalMode === "readonly",
+        accessFingerprint: accessFingerprint(access),
+        accessModel: access?.model ?? null,
+      });
       this.unloadedThreads.delete(threadId);
       // thread/start|resume 回报线程当前生效的模型与推理强度，作为粘性覆盖判断的起点。
       this.threadModels.recordThreadStart({
@@ -212,25 +251,30 @@ export class CodexRuntime implements AgentRuntime {
     let connection = await this.ensureConnection();
     const loaded = this.loadedThreads.get(input.threadRef.threadId);
     const unloaded = this.unloadedThreads.get(input.threadRef.threadId);
+    const loadedHere = loaded !== undefined && loaded.connectionId === connection.connectionId ? loaded : null;
     const reload =
-      loaded !== undefined && loaded.connectionId === connection.connectionId && loaded.readonly !== (input.approvalMode === "readonly")
-        ? loaded.input
+      loadedHere !== null &&
+      (loadedHere.readonly !== (input.approvalMode === "readonly") || loadedHere.accessFingerprint !== accessFingerprint(this.access()))
+        ? loadedHere.input
         : unloaded !== undefined && unloaded.connectionId === connection.connectionId
           ? unloaded.input
           : null;
     if (reload !== null) {
       // 跨了只读：所有者的 MCP 与连接器在只读时要关、回来要开，这是线程级配置，只能卸载后重新续接才生效。
+      // 接入改了（A2：换了接入方式、Key、地址或模型名）同样卸载后续接，从这个回合起用新的；进行中的回合不受影响。
       // 上次卸载后续接失败的线程也在这里续上。
       await this.startThread({ ...reload, mode: "resume", threadRef: input.threadRef, approvalMode: input.approvalMode });
       connection = await this.ensureConnection();
     }
+    const accessModel = this.loadedThreads.get(input.threadRef.threadId)?.accessModel ?? null;
     this.threadSessions.set(input.threadRef.threadId, input.sessionId);
     const modelPlan = await this.threadModels.plan({
       connectionId: connection.connectionId,
       threadId: input.threadRef.threadId,
       model: input.model,
       effort: input.reasoningEffort,
-      loadDefaults: () => this.resolveModelDefaults(connection, input.projectRoot),
+      // 用 SuDuo 保管的 Key 且设了模型名：「跟随默认」回到这个模型名（Codex 配置里的全局默认是另一个服务商的）。
+      loadDefaults: async () => withAccessModel(await this.resolveModelDefaults(connection, input.projectRoot), accessModel),
     });
     for (const warning of modelPlan.warnings) {
       console.warn(JSON.stringify({
@@ -672,14 +716,14 @@ export class CodexRuntime implements AgentRuntime {
     return { config, origins, layers };
   }
 
-  /** 官方 config/batchWrite 面；以版本号保护并发写入。 */
+  /** 官方 config/batchWrite 面；带了 expectedVersion 时 Codex 按版本号保护并发写入（MCP 写入带，A2 的还原不带）。 */
   async configBatchWrite(input: {
     edits: Array<{
       keyPath: string;
       mergeStrategy: "replace" | "upsert";
       value: JsonValue;
     }>;
-    expectedVersion: string;
+    expectedVersion?: string | null;
     reloadUserConfig: boolean;
   }): Promise<{
     status: "ok" | "okOverridden";
@@ -1270,11 +1314,13 @@ function dynamicToolsParam(
 export function threadConfig(
   roomOff: Record<string, JsonValue> | null,
   toolServer: RuntimeToolServer | null,
+  /** 接入（A2）：用 SuDuo 保管的 Key 时的服务商表与上下文窗口（点号键，Codex 按配置路径合并）。 */
+  access: Record<string, JsonValue> | null = null,
 ): { config?: Record<string, JsonValue> } {
-  if (roomOff === null && toolServer === null) {
+  if (roomOff === null && toolServer === null && access === null) {
     return {};
   }
-  const config: Record<string, JsonValue> = { ...(roomOff ?? {}) };
+  const config: Record<string, JsonValue> = { ...(roomOff ?? {}), ...(access ?? {}) };
   if (toolServer !== null) {
     const servers = config["mcp_servers"];
     config["mcp_servers"] = {
@@ -1290,4 +1336,22 @@ export function threadConfig(
     };
   }
   return { config };
+}
+
+/**
+ * 接入的指纹：比较「建线程时用的」与「现在的」是否一样。只在内存里，取哈希，不留 Key 本身。
+ * 没有接入（用 Codex 自己的）是空串。
+ */
+function accessFingerprint(access: CodexThreadAccess | null): string {
+  return access === null ? "" : createHash("sha256").update(JSON.stringify(access)).digest("hex").slice(0, 16);
+}
+
+/** 用 SuDuo 保管的 Key 且设了模型名时，全局默认模型换成它（推理强度的默认仍按 Codex 的配置与模型清单）。 */
+function withAccessModel(defaults: CodexModelDefaults | null, model: string | null): CodexModelDefaults | null {
+  if (model === null) return defaults;
+  return {
+    model,
+    configuredEffort: defaults?.configuredEffort ?? null,
+    modelDefaultEffort: (name) => defaults?.modelDefaultEffort(name) ?? null,
+  };
 }

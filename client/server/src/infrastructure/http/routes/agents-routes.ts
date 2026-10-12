@@ -1,5 +1,13 @@
 import type { FastifyInstance } from "fastify";
-import type { AgentLoginResultDto, CodexModelOptionDto, CodexModelsResponse, UpdateAgentSettingsRequest } from "@suduo/client-contracts";
+import type {
+  AgentAccessCheckDto,
+  AgentLoginResultDto,
+  CodexModelOptionDto,
+  CodexModelsResponse,
+  SetAgentKeyRequest,
+  UpdateAgentSettingsRequest,
+} from "@suduo/client-contracts";
+import type { AgentAccessChecker } from "../../../application/agents/agent-access-check.js";
 import type { AgentCatalogService } from "../../../application/agents/agent-catalog-service.js";
 import { agentModelOptions } from "../../../application/agents/agent-models.js";
 import type { OpenTerminal } from "../../../application/agents/terminal-login.js";
@@ -11,6 +19,8 @@ export interface AgentsRouteDependencies {
   openTerminal?: OpenTerminal;
   /** Codex 的 model/list 投影（Codex 会话的模型选择器）。 */
   codexModelOptions?: () => Promise<CodexModelOptionDto[]>;
+  /** 用当前接入检测（Agent 接入整合 A2）；不给时不注册检测接口。 */
+  agentAccessCheck?: AgentAccessChecker;
 }
 
 export function registerAgentsRoutes(server: FastifyInstance, dependencies: AgentsRouteDependencies): void {
@@ -42,11 +52,29 @@ export function registerAgentsRoutes(server: FastifyInstance, dependencies: Agen
 
   server.get("/api/v1/settings/agents", async () => agents.settings());
 
-  server.put("/api/v1/settings/agents", async (request) => {
-    const body = request.body;
-    if (body === null || typeof body !== "object" || Array.isArray(body)) {
-      throw new ApiError(400, "VALIDATION_ERROR", (t) => t.http.bodyMustBeObject);
-    }
-    return agents.updateSettings(body as UpdateAgentSettingsRequest);
-  });
+  server.put("/api/v1/settings/agents", async (request) => agents.updateSettings(requireObject<UpdateAgentSettingsRequest>(request.body)));
+
+  // SuDuo 保管的 Key（A2，ADR-0018）：只写；读回只有 GET /api/v1/settings/agents 里的掩码。请求体不进日志。
+  server.put<{ Params: { agentId: string } }>("/api/v1/settings/agents/:agentId/key", async (request) =>
+    agents.setKey(request.params.agentId, requireObject<Partial<SetAgentKeyRequest>>(request.body).key),
+  );
+
+  server.delete<{ Params: { agentId: string } }>("/api/v1/settings/agents/:agentId/key", async (request) =>
+    agents.deleteKey(request.params.agentId),
+  );
+
+  const accessCheck = dependencies.agentAccessCheck;
+  if (accessCheck !== undefined) {
+    server.post<{ Params: { agentId: string } }>("/api/v1/settings/agents/:agentId/check", async (request): Promise<AgentAccessCheckDto> => {
+      agents.descriptor(request.params.agentId);
+      return accessCheck.check(request.params.agentId);
+    });
+  }
+}
+
+function requireObject<T>(body: unknown): T {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+    throw new ApiError(400, "VALIDATION_ERROR", (t) => t.http.bodyMustBeObject);
+  }
+  return body as T;
 }

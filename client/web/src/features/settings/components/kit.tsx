@@ -101,10 +101,13 @@ export function SettingsRow({
   htmlFor,
   status,
   stacked = false,
+  aliases,
   children,
   className,
 }: {
   anchor: string;
+  /** 眼下不显示的几行的锚点：搜到它们时落到这一行（如「接入方式」替没选到的那种方式下的行，A2）。 */
+  aliases?: readonly string[];
   title: ReactNode;
   description?: ReactNode;
   /** 控件是单个输入框时，标题渲染成它的 <label>。 */
@@ -121,6 +124,7 @@ export function SettingsRow({
     <div
       id={settingAnchorId(anchor)}
       data-setting-row={anchor}
+      {...(aliases === undefined || aliases.length === 0 ? {} : { "data-setting-aliases": aliases.join(" ") })}
       className={cn(
         "scroll-mt-6 border-b border-border py-[18px] last:border-b-0 data-[flash=true]:animate-flash",
         stacked ? "flex flex-col gap-3" : "grid grid-cols-1 gap-3 @xl:grid-cols-[200px_minmax(0,1fr)] @xl:gap-7",

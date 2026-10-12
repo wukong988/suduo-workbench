@@ -448,6 +448,34 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 - ADR-0004：无新增拒绝式守卫（路径输入只做整理不拦，开关回滚范围收窄）。
 - 质量门（`client/`）：typecheck、lint 通过；test 通过（contracts 12、desktop 47、server 894、web 989，新增 7 例：接入提示与导航同一判定、连续切两家的回滚、执行与安全列头与只读注、入口目标、名字来源、`codexAccessAlert`、路径整理）；testid 基线重生成（静态 478 对，动态 15 处）。gate-c 未跑（只看路径名，带锚点不影响）。
 
+### A2 接入与本机 Key——2026-10-12，分支 `feat/a2-access`（基于 A1 `48ad431`）【草稿：实测与复核待补】
+
+**实施要点**（路径相对 `client/`）
+- 本机 Key（D-T7）：`server/src/application/secrets/local-secret-store.ts`，`<数据目录>/secrets/access.json`（`main.ts` 传 `secretsFile`，没传时在数据库所在目录），写用 `writePrivateJson`（暂存文件 + fsync + 改名，文件 600、目录 700，Windows 改 ACL）；读每次读文件（不顺手改权限），手动删掉文件即回到「用 Agent 自己的」。`entries[ref] = { value, updatedAt }`，ref = `agent:<id>`。文件坏了读作空、写之前挪到 `access.json.unreadable-<时间>`（不覆盖读不懂的字节）。日志只有事件名。
+- 设置字段（`agent-settings-store.ts`，不升 schemaVersion）：每家 `access`（默认 agent）、`baseUrl`；Codex 另有 `model`、`contextWindow`。契约 `AgentSettingDto` 加 `access / baseUrl / keyMasked（••••+后 4 位）/ model / contextWindow`，`UpdateAgentSettingsRequest.agents[]` 加四项（Key 不走它）；`AgentDto.effectiveSource`；新 `SetAgentKeyRequest`、`AgentAccessCheckDto`、`SUDUO_KEY_AGENT_IDS`（codex、claude-code）。只有这两家能选 suduo_key、模型名与上下文上限只对 Codex（输入校验，不是守卫）。
+- 接口（`agents-routes.ts`）：`PUT / DELETE /api/v1/settings/agents/:id/key`（回 `AgentSettingsDto`，只有掩码）；`POST /api/v1/settings/agents/:id/check`（`agent-access-check.ts`）：SuDuo 保管 Key 时只 GET 模型列表——Codex `{地址或 https://api.openai.com/v1}/models` + Bearer；Claude 有地址 `{地址}/v1/models` + Bearer、没地址 `https://api.anthropic.com/v1/models` + `x-api-key`，都带 `anthropic-version: 2023-06-01`——200 / 401·403 / 其他 / 连不上 → ok / unauthorized / error / unreachable，没填 Key → no_key；用 Agent 自己的 = 重新检测。请求经已保存的出网代理（`proxy-connectivity-service.ts` 的 `httpGetStatus`，与试连同一套直连 / HTTP 隧道 / SOCKS 代码，加了请求头参数并挡换行）。
+- 启动注入（`server/src/application/agents/launch-access.ts`，技术设计第八节原名 launch-options.ts）：`codexAccess()` = `{ modelProvider: "suduo_key", config: { "model_providers.suduo_key": { name, base_url, wire_api: "responses", experimental_bearer_token }, model_context_window? }, model? }`；`claudeAccessEnv()` = 有地址 `{ set: BASE_URL + AUTH_TOKEN, unset: [API_KEY] }`、没地址 `{ set: API_KEY, unset: [AUTH_TOKEN, BASE_URL] }`；选了 suduo_key 却没 Key → null（退回 Agent 自己的，不拒绝）。`server-application.ts` 以回调交给 `CodexRuntime({ access })`、`ClaudeRuntime({ access })`，每次建线程 / 续接 / 开回合 / 启动查询时取当时的值。
+  - Codex（`codex-runtime.ts`）：`thread/start|resume` 带 `modelProvider`、`model` 与配置覆盖（与房间档、工具服务的覆盖合并）；已加载线程记下接入指纹（sha256 前 16 位，不存 Key），开回合时指纹变了就走现有「先 unsubscribe 再 resume」重新续接，接入改动从下一个回合起生效；用 SuDuo 保管 Key 且设了模型名时，会话「跟随默认」回到这个模型名（不是 Codex 配置里的全局默认）。日志 `launch.assembled` 只记 agent / access / mode / sessionId。
+  - Claude（`claude-runtime.ts`）：查询的 `env` = 继承环境先删 unset 再叠 set（`withLaunchEnv`），只读档同样注入、只读参数不变；查询记下接入指纹，开回合时变了就关掉查询、下一条续接（resume）。
+- 生效来源（`agent-catalog-service.ts`）：选了 suduo_key 且 Key 在 → suduo_key（Claude 这时直接就绪，不跑 `claude auth status`）；Claude 按 `authMethod`（claude.ai / oauth_token → subscription；api_key / api_key_helper / third_party → agent_key）；Codex 按 `account/read`（经 `CodexAccountService.account()`，12 秒超时；chatgpt → subscription，apiKey / other → agent_key，读不到 → unknown）。改接入、存删 Key 都丢掉这家的检测缓存。
+- 不再写 `~/.codex`（R1）：`model-provider-service.ts` 去掉保存（写 config.toml、`codex login --with-api-key`）与回滚；`GET /api/v1/settings/model-provider` 回 `CodexLegacyProviderDto { legacyProviderPresent, baseUrl, model, reasoningEffort, contextWindow }`（经 `config/read`：遗留看用户层的 `model_provider = "suduo"` 或 `[model_providers.suduo]`，模型三项给生效值）；新 `POST .../restore { removeModelKeys }`：用 `config/batchWrite` 写 null 删 `model_provider`（仅当等于 suduo）与 `model_providers.suduo`，可选删用户层里有的 `model / model_reasoning_effort / model_context_window`，不带 expectedVersion（成员自己点的，ADR-0004），没有可删的不写。旧 PUT 删除。网络检查的试连目标：Codex 用 SuDuo 保管的 Key 时是它的地址（没填为 OpenAI 官方），否则是 Codex 自己配置里的服务商。
+- 前端：新组件 `web/src/features/settings/sections/agents/AccessPanel.tsx`（Codex 与 Claude Code 的「接入」块；ACP 各家仍是 AgentDetail 的 AccessBlock，登录一行抽成共用的 `AgentLoginRow`）：二选一单选卡（即点即存，切到 suduo_key 且没 Key 时直接展开填写）；Key 只写、显示掩码、更换 / 删除即点即存；自定义 API 地址（LLM 网关，可选）、Codex 的模型名与上下文上限走保存条；「检测」（有未保存更改时不可点）；「当前生效」；「只在 SuDuo 启动的会话里使用，不改你终端里的配置」与条款提示（Key 必须是你自己的，用量适用你与厂商之间的条款）。Codex：「自己的登录」下是 ChatGPT 账号；Codex 的配置提醒横幅留在块顶；0.11.0 遗留提示（重新填到 SuDuo：切到 suduo_key 并带入地址 / 模型名 / 上下文上限、Key 重填；还原：确认框列出两项与可选的模型项、勾选才删、说明要重新做 ChatGPT 登录；不处理：本机记住不再提示）。原 `ModelSection.tsx` 删除（默认模型 / 默认推理强度不再写进 Codex 配置，随 A4 的每家默认补回）。界面不出现「中转站」。
+- 判定一致（`health.ts`）：`codexAccessState(setting, account, isDefault)`——ready = 选了 SuDuo 保管的 Key 且 Key 在，或 Codex 自己已登录（含 0.11.0 留下的 API Key 登录）；导航提示点、总览胶囊、诊断「Codex 接入」（原「模型服务」）与接入块的状态胶囊同一判定；`codexAccessAlert` 的「读不到」改看各家设置。会话模型菜单的 Codex 全局默认：用 SuDuo 保管 Key 且设了模型名时是它（`codexDefaults`）。
+- 搜索与入口：「接入方式 / Key（SuDuo 保管）/ 自定义 API 地址 / 检测接入」Codex 与 Claude Code 各一条，模型名、上下文上限、ChatGPT 账号只 Codex；去掉「默认推理强度」。眼下不显示的行（没选到的那种方式下的）搜到时落到「接入方式」一行（`SettingsRow` 的 `aliases` → `data-setting-aliases`，`flashRow` 找不到行时按它找）。首启 Agent 步骤说明、环境检查「Codex 还没登录」、两处 401、会话模型菜单、代理测试「没有可测地址」的文案指向「接入」。
+- gate-c（只改，未跑）：`settings-codex` 第 2 步改为看接入两种方式（不切换）、Key 只显示掩码、无「中转站」、有使用范围说明、有遗留提示时三个按钮都在；`english-smoke` 的 settings-model 改看 `access-mode` / `access-notes`。testid 基线重生成（静态 486 对，动态仍 15 处）。
+
+**测试**：server 新增 `agent-access.test.ts`（Key 存储的权限 / 原子写 / 坏文件挪开 / 掩码、设置字段与旧文件兼容、设置接口不回明文、生效来源、Codex 线程参数与续接重新注入与模型默认、日志不出现 Key、Claude 环境两种与重启查询、检测分类用本机假 HTTP 服务、经 createSuDuoApplication 的 Key / 检测接口），重写 `model-provider.test.ts`（遗留检测与只删 SuDuo 写的项），`config-i18n-en.test.ts` 改测接入校验的中英文案，`http.test.ts` 断言旧 PUT 已删；web 新增 `settings-access-panel.test.tsx`（切换、Key 存删、保存条、检测、遗留三选一、Claude 两种方式），改 `settings-logic` / `settings-agents` / `settings-connection-en` / `agent-integration-s0` 等。
+
+**偏差**
+- D-T1 原定 Key 走 `env_key`、换 Key 重启 app-server；按主线程实验改为线程配置里的 `experimental_bearer_token`（令牌不落 CODEX_HOME 的会话记录、状态库、日志），换 Key 不重启，下一个回合卸载续接。
+- 本机 Key 路径是 `<SUDUO_DATA_DIR>/secrets/access.json`；`dev-local.sh` 的 `$SUDUO_DEV_DATA/secrets/`（需求服务签名密钥）是数据目录（`app/`）的上一级，两者不是同一个目录。
+- Codex 的「默认模型 / 默认推理强度」表单随原模型服务一起移除（不再写 `~/.codex`）；用 Codex 自己的登录时，默认值只能在 Codex 自己的配置里改（「高级 › 直接编辑 Codex 配置文件」），每家默认在 A4 补。
+- 用户 `~/.claude/settings.json` 的 `env` 里若有 `ANTHROPIC_*`，按 Claude Code 的规则可能盖过 SuDuo 注入的环境（没放进 `--settings`：命令行参数在进程列表里看得到）；待实测。
+- 0.11.0 用户没选「SuDuo 保管的 Key」、也没还原时，Codex 继续用旧的 `model_provider = "suduo"` 与 auth.json 里的 Key（预期，遗留提示说明）。
+
+**实测与复核**：待主线程补（分支栈：Codex 用 SuDuo 保管的 Key 跑真实回合并对比 `~/.codex/config.toml` 与 `auth.json` 哈希；Claude 两路；还原演练；SuDuo 自己的数据库与日志里搜不到 Key；独立复核；gate-c 设置三步）。
+- 质量门（worktree `client/`）：typecheck、lint 通过；test 通过（contracts 12、desktop 47、server 908、web 991）。
+
 ---
 
 ## 变更记录
@@ -460,3 +488,4 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 | 2026-10-12 | v1.3 | S0 实施记录（第十三节） |
 | 2026-10-12 | v1.4 | A1 实施记录草稿（第十三节） |
 | 2026-10-12 | v1.5 | A1 独立复核与修正（第十三节） |
+| 2026-10-12 | v1.6 | A2 实施记录草稿（第十三节） |

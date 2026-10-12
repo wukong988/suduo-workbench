@@ -442,7 +442,7 @@ export const englishSettingsStep: GateCStep = {
     await capture(context, "en-10-settings-appearance.png");
     await auditUntranslatedText(context, "settings-appearance", { mustCover: ["settings-theme", "settings-locale"] });
 
-    // 原「模型服务」在 AI Agent › Codex 的详情页里（A1）；名字沿用 settings-model 便于和以前的截图对照。
+    // 原「模型服务」在 AI Agent › Codex 的详情页里（A1），A2 起是「接入」两种方式；名字沿用 settings-model 便于和以前的截图对照。
     await openKeyPage(page, {
       name: "settings-model",
       url: context.origin + "/settings/agents/codex",
@@ -457,11 +457,13 @@ export const englishSettingsStep: GateCStep = {
     const warning = page.getByTestId("model-config-warning");
     await warning.waitFor({ timeout: 30_000 });
     await expectText(warning, text.configWarningTitle, "Codex 详情页「接入」里的配置提醒");
-    await page.getByTestId("model-api-key-masked").waitFor();
+    // 接入两种方式（A2）：二选一的单选、当前生效与使用说明。
+    await page.getByTestId("access-mode").waitFor();
+    await page.getByTestId("access-notes").waitFor();
     await page.getByTestId("agent-permission-table").waitFor();
     await capture(context, "en-11-settings-model.png");
     await auditUntranslatedText(context, "settings-model", {
-      mustCover: ["model-config-warning", "model-api-key-masked", "settings-agent-detail", "agent-permission-table"],
+      mustCover: ["model-config-warning", "access-mode", "access-notes", "settings-agent-detail", "agent-permission-table"],
     });
 
     // gate-c 的服务以 SUDUO_MAX_APPROVAL_MODE=auto 启动：锁定说明是英文模板。

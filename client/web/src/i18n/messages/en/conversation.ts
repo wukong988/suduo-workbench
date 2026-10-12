@@ -100,9 +100,9 @@ export const conversation = {
     effort: "Reasoning effort",
     followDefault: "Use default",
     loading: "Loading available models…",
-    loadFailed: "Couldn't load the model list. You can set up the model service in Settings.",
+    loadFailed: "Couldn't load the model list. Check Access under Settings › AI agents › Codex.",
     isDefault: "Default",
-    openSettings: "Global defaults and model service settings…",
+    openSettings: "Codex access and default settings…",
     openAgentSettings: "AI agent settings…",
   },
   approval: {

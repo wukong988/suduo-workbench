@@ -4,6 +4,8 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const apiMocks = vi.hoisted(() => ({
+  agentSettings: vi.fn(),
+  codexAccount: vi.fn(),
   codexModels: vi.fn(),
   codexStatusUrl: vi.fn(),
   getSettings: vi.fn(),
@@ -18,7 +20,6 @@ const apiMocks = vi.hoisted(() => ({
   runDoctor: vi.fn(),
   testProxySettings: vi.fn(),
   testRequirementsSettings: vi.fn(),
-  updateModelProvider: vi.fn(),
   updateRequirementsSettings: vi.fn(),
   updateSettings: vi.fn(),
 }));
@@ -74,11 +75,9 @@ beforeEach(() => {
   apiMocks.runDoctor.mockResolvedValue({ status: "PASS", checks: [] });
   apiMocks.testProxySettings.mockResolvedValue({ reachable: true, targetOrigin: "https://llm.example.com", usingProxy: false, message: "ok" });
   apiMocks.testRequirementsSettings.mockResolvedValue({ baseUrl: "x", reachable: true, message: "可连接" });
-  apiMocks.updateModelProvider.mockImplementation(async (body: Record<string, unknown>) => ({
-    settings: modelProviderSettings({ contextWindow: body["contextWindow"] ?? null }),
-    status: "ok",
-    message: "ok",
-  }));
+  // Codex 用自己的 ChatGPT 登录（A2）：「Codex 接入」算接入了。
+  apiMocks.agentSettings.mockResolvedValue({ defaultAgentId: "codex", globalConcurrency: 4, agents: [] });
+  apiMocks.codexAccount.mockResolvedValue({ mode: "chatgpt", email: null, plan: null, requiresOpenaiAuth: true });
   apiMocks.updateRequirementsSettings.mockResolvedValue(requirementsSettings(false));
   apiMocks.updateSettings.mockImplementation(async (patch: Record<string, unknown>) => localSettings(patch));
   MockEventSource.instances = [];
@@ -168,129 +167,7 @@ describe("设置页 · 保存与确认", () => {
     expect(h.node.querySelector('[data-testid="settings-group-workspace"]')).not.toBeNull();
     expect(apiMocks.updateRequirementsSettings).not.toHaveBeenCalled();
   });
-
-  it("上下文上限填非数字时标红且不提交（不再提交 NaN），改成整数后正常保存", async () => {
-    const { node } = await open("/settings/agents/codex");
-    const context = node.querySelector<HTMLInputElement>("#model-context");
-    await act(async () => setInputValue(context, "20万"));
-    expect(context?.getAttribute("aria-invalid")).toBe("true");
-    expect(node.textContent).toContain("请输入整数");
-    await click(document.querySelector('[data-testid="settings-save"]'));
-    expect(apiMocks.updateModelProvider).not.toHaveBeenCalled();
-    expect(document.activeElement).toBe(context);
-
-    await act(async () => setInputValue(context, "200000"));
-    await click(document.querySelector('[data-testid="settings-save"]'));
-    expect(apiMocks.updateModelProvider).toHaveBeenCalledTimes(1);
-    const body = apiMocks.updateModelProvider.mock.calls[0]?.[0] as Record<string, unknown>;
-    expect(body["contextWindow"]).toBe(200000);
-    expect(Number.isNaN(body["contextWindow"])).toBe(false);
-    expect(toastMocks.success).toHaveBeenCalled();
-  });
-
-  it("还没有自定义模型服务（用的是内置默认）：说明现状，地址与 Key 都要填，保存后实连一次地址", async () => {
-    apiMocks.modelProvider.mockResolvedValue(
-      modelProviderSettings({ configured: false, providerId: "", providerName: "", baseUrl: "", apiKeyMasked: "由 Codex 管理" }),
-    );
-    apiMocks.updateModelProvider.mockResolvedValue({
-      status: "ok",
-      message: "ok",
-      settings: modelProviderSettings({ baseUrl: "https://gateway.example.com/v1", providerId: "suduo" }),
-    });
-    const { node } = await open("/settings/agents/codex");
-    expect(node.querySelector('[data-testid="model-first-time"]')?.textContent).toContain("内置的默认模型服务");
-    // 没有地址时测试连接只看清单，不去实连。
-    await click(buttonByText(node, "测试连接"));
-    await settle();
-    expect(node.querySelector('[data-testid="settings-test-result"]')?.textContent).toContain("没有地址可实连");
-    expect(apiMocks.testProxySettings).not.toHaveBeenCalled();
-
-    await act(async () => setInputValue(node.querySelector<HTMLInputElement>("#model-base-url"), "https://gateway.example.com/v1"));
-    await click(document.querySelector('[data-testid="settings-save"]'));
-    expect(apiMocks.updateModelProvider).not.toHaveBeenCalled();
-    expect(node.textContent).toContain("改用团队的模型服务需要填写它的 API Key");
-    const keyInput = node.querySelector<HTMLInputElement>('[data-testid="model-api-key-input"]');
-    expect(keyInput).not.toBeNull();
-    expect(node.querySelector('[data-testid="model-api-key-replace-note"]')?.textContent).toContain("替换 Codex 当前的登录");
-
-    await act(async () => setInputValue(keyInput, "sk-test-1234567890"));
-    await click(document.querySelector('[data-testid="settings-save"]'));
-    await settle();
-    expect(apiMocks.updateModelProvider).toHaveBeenCalledWith(
-      expect.objectContaining({ baseUrl: "https://gateway.example.com/v1", apiKey: "sk-test-1234567890" }),
-    );
-    expect(apiMocks.testProxySettings).toHaveBeenCalled();
-    expect(toastMocks.success).toHaveBeenCalled();
-  });
-
-  it("保存成功但地址连不上：照实提醒，不撤销保存", async () => {
-    apiMocks.updateModelProvider.mockResolvedValue({ status: "ok", message: "ok", settings: modelProviderSettings({ contextWindow: 200000 }) });
-    apiMocks.testProxySettings.mockResolvedValue({
-      reachable: false,
-      targetOrigin: "https://llm.example.com",
-      usingProxy: false,
-      message: "无法连接模型网关：ETIMEDOUT",
-      failure: { reason: "unreachable", networkCode: "ETIMEDOUT" },
-    });
-    const { node } = await open("/settings/agents/codex");
-    await act(async () => setInputValue(node.querySelector<HTMLInputElement>("#model-context"), "200000"));
-    await click(document.querySelector('[data-testid="settings-save"]'));
-    await settle();
-    expect(apiMocks.updateModelProvider).toHaveBeenCalledOnce();
-    expect(toastMocks.success).not.toHaveBeenCalled();
-    expect(toastMocks.warning).toHaveBeenCalled();
-    expect(JSON.stringify((toastMocks.warning.mock.calls[0]?.[0] as { props?: unknown })?.props ?? "")).toContain("连接超时");
-  });
-
-  it("Key 由配置里的取 Key 命令提供：说明来源，不给「更换」入口", async () => {
-    apiMocks.modelProvider.mockResolvedValue(modelProviderSettings({ apiKeyMasked: "由本机命令提供（security）", apiKeySource: "command" }));
-    const { node } = await open("/settings/agents/codex");
-    expect(node.querySelector('[data-testid="model-api-key-masked"]')?.textContent).toBe("由本机命令提供（security）");
-    expect(node.querySelector('[data-testid="model-api-key-external"]')?.textContent).toContain("取 Key 命令");
-    expect(buttonByText(node, "更换")).toBeUndefined();
-  });
-
-  it("模型清单拿得到但服务地址连不上：测试连接判为失败，不误报「连接正常」", async () => {
-    apiMocks.testProxySettings.mockResolvedValue({
-      reachable: false,
-      targetOrigin: "https://llm.example.com",
-      usingProxy: false,
-      message: "无法连接模型网关：ECONNREFUSED",
-      failure: { reason: "unreachable", networkCode: "ECONNREFUSED" },
-    });
-    const { node } = await open("/settings/agents/codex");
-    await click(buttonByText(node, "测试连接"));
-    await settle();
-    const result = node.querySelector('[data-testid="settings-test-result"]');
-    expect(result?.getAttribute("data-result")).toBe("failure");
-    expect(result?.textContent).toContain("对方拒绝连接");
-  });
-
-  it("模型服务有未保存的更改时，测试连接说明原因且不可点", async () => {
-    const { node } = await open("/settings/agents/codex");
-    const test = buttonByText(node, "测试连接");
-    expect(test?.disabled).toBe(false);
-    await act(async () => setInputValue(node.querySelector<HTMLInputElement>("#model-base-url"), "https://other.example.com/v1"));
-    expect(buttonByText(node, "测试连接")?.disabled).toBe(true);
-  });
-
-  it("模型服务测试连接：成功与失败两种样式，失败给出原因和建议", async () => {
-    const { node } = await open("/settings/agents/codex");
-    await click(buttonByText(node, "测试连接"));
-    await settle();
-    let result = node.querySelector('[data-testid="settings-test-result"]');
-    expect(result?.getAttribute("data-result")).toBe("success");
-    expect(result?.textContent).toContain("可用模型 1 个");
-
-    apiMocks.codexModels.mockRejectedValueOnce({ status: 502, code: "RUNTIME_REQUEST_FAILED", message: "401 Unauthorized" });
-    apiMocks.testProxySettings.mockResolvedValueOnce({ reachable: false, targetOrigin: "", usingProxy: false, message: "无法连接模型网关：超时" });
-    await click(buttonByText(node, "测试连接"));
-    await settle();
-    result = node.querySelector('[data-testid="settings-test-result"]');
-    expect(result?.getAttribute("data-result")).toBe("failure");
-    expect(result?.textContent).toContain("连不上模型服务");
-    expect(result?.textContent).toContain("网络代理");
-  });
+  // 原「模型服务」表单（ModelSection）的几条随 A2 移除：Codex 的接入改成两种方式二选一，见 settings-access-panel.test.tsx。
 });
 
 describe("设置页 · 读取失败与空态", () => {
@@ -454,7 +331,7 @@ describe("设置页 · 测试连接、代理、通知、搜索", () => {
     expect(node.querySelector('[data-testid="settings-nav-mcp"]')?.textContent).toContain("有问题");
   });
 
-  it("Codex 的配置提醒出现在 Codex 详情页的模型服务里，并让「AI Agent」导航亮起提示点", async () => {
+  it("Codex 的配置提醒出现在 Codex 详情页的「接入」里，并让「AI Agent」导航亮起提示点", async () => {
     const { node } = await open("/settings/agents/codex");
     await act(async () =>
       MockEventSource.instances[0]?.emit("status", {

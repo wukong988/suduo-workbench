@@ -22,12 +22,25 @@ import {
   targetFromLegacyHash,
 } from "../src/features/settings/sections.js";
 import { normalizeBinPath } from "../src/features/settings/sections/agents/AgentDetail.js";
-import { effortOptions, parseContextWindow, originLabel } from "../src/features/settings/sections/ModelSection.js";
+import { parseContextWindow } from "../src/features/settings/sections/agents/AccessPanel.js";
 import { networkReason, validateProxyUrl } from "../src/features/settings/sections/ProxySection.js";
 import { validateServiceUrl } from "../src/features/settings/sections/ServiceSection.js";
 import { availabilityText } from "../src/features/settings/sections/WorkspaceSection.js";
-import type { ProxyConnectivityDto } from "@suduo/client-contracts";
+import type { AgentSettingsDto, ProxyConnectivityDto } from "@suduo/client-contracts";
 import { messagesFor } from "../src/i18n/messages/index.js";
+
+/** 各家设置里只放 Codex 一项（A2 的「Codex 接入」判定只看它）。 */
+function codexSettings(access: "agent" | "suduo_key", keyMasked: string | null): AgentSettingsDto {
+  return {
+    defaultAgentId: "codex",
+    globalConcurrency: 4,
+    agents: [{ id: "codex", enabled: true, binOverride: null, concurrency: 2, access, baseUrl: null, keyMasked, model: null, contextWindow: null }],
+  };
+}
+/** Codex 用 SuDuo 保管的 Key（且 Key 在）。 */
+const suDuoKey = codexSettings("suduo_key", "••••1234");
+/** Codex 用自己的登录、也没 Key。 */
+const ownLogin = codexSettings("agent", null);
 
 const signedIn = {
   configured: true,
@@ -89,6 +102,7 @@ describe("设置分组与搜索", () => {
     expect(searchSettings("暗色").map((item) => item.anchor)).toEqual(["theme"]);
     expect(searchSettings("代理 socks").map((item) => item.anchor)).toEqual(["proxy-all"]);
     expect(searchSettings("API").some((item) => item.anchor === "api-key")).toBe(true);
+    expect(searchSettings("中转站")).toEqual([]);
     expect(searchSettings("   ")).toEqual([]);
     // AI Agent 与桌面应用也搜得到；桌面应用只在安装版里出现
     expect(searchSettings("Claude").map((item) => item.anchor)).toContain("agents-list");
@@ -100,16 +114,21 @@ describe("设置分组与搜索", () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
-  it("原「模型服务」各行与直接编辑配置文件指向 Codex 详情页的对应行；Agent 名字搜得到各家详情（A1）", () => {
-    const [url] = searchSettings("模型服务地址");
-    expect(url).toMatchObject({ section: "agents", agentId: "codex", anchor: "model-url", title: "模型服务地址", where: "AI Agent › Codex" });
-    expect(searchSettings("API").find((item) => item.anchor === "api-key")).toMatchObject({ agentId: "codex" });
+  it("「接入」各行（Codex 与 Claude Code 各一份）与直接编辑配置文件指向详情页的对应行；Agent 名字搜得到各家详情（A1、A2）", () => {
+    const urls = searchSettings("模型服务地址");
+    expect(urls.map((item) => item.agentId)).toEqual(["codex", "claude-code"]);
+    expect(urls[0]).toMatchObject({ section: "agents", agentId: "codex", anchor: "model-url", title: "自定义 API 地址", where: "AI Agent › Codex" });
+    expect(urls[1]).toMatchObject({ anchor: "model-url", where: "AI Agent › Claude Code" });
+    expect(searchSettings("API").find((item) => item.anchor === "api-key")).toMatchObject({ agentId: "codex", title: "Key（SuDuo 保管）" });
+    expect(searchSettings("接入方式").map((item) => item.agentId)).toEqual(["codex", "claude-code"]);
     expect(searchSettings("ChatGPT").map((item) => item.anchor)).toContain("model-chatgpt");
+    // 默认推理强度不再在 SuDuo 里写进 Codex 的配置（A2）。
+    expect(searchSettings("推理强度")).toEqual([]);
     expect(searchSettings("配置文件")).toEqual([
       { section: "agents", agentId: "codex", anchor: "config-file", title: "直接编辑 Codex 配置文件", where: "AI Agent › Codex" },
     ]);
-    // 旧叫法也搜得到：「模型服务」这几个字落在 Codex 的那几行上，不再有单独的分组。
-    expect(searchSettings("模型服务").every((item) => item.agentId === "codex")).toBe(true);
+    // 旧叫法也搜得到：「模型服务」这几个字落在 Codex、Claude Code 的「接入」上，不再有单独的分组。
+    expect(searchSettings("模型服务").every((item) => item.agentId === "codex" || item.agentId === "claude-code")).toBe(true);
     expect(searchSettings("Gemini").find((item) => item.agentId === "gemini")).toMatchObject({
       section: "agents",
       anchor: "agent-status",
@@ -154,13 +173,6 @@ describe("表单校验", () => {
 });
 
 describe("界面用语", () => {
-  it("配置层来源翻译成人话，来自自己配置时不显示", () => {
-    expect(originLabel({ name: { type: "user" }, version: "1" })).toBeNull();
-    expect(originLabel({ name: "system", version: "1" })).toBe("系统配置");
-    expect(originLabel({ name: { type: "legacyManagedConfigTomlFromMdm" }, version: "1" })).toBe("管理员配置");
-    expect(originLabel(null)).toBeNull();
-  });
-
   // 字段名换成界面叫法已由本机服务在报错里直接做（S5），这里只看试连失败的原因。
   it("试连失败的原因换成界面用语", () => {
     const failed = (failure: ProxyConnectivityDto["failure"]): ProxyConnectivityDto => ({
@@ -230,79 +242,66 @@ describe("诊断结论", () => {
     expect(networkHealth(failed).detail).toContain("没能完成检查");
   });
 
-  it("模型服务：未配置 → 去配置；取不到模型清单 → 有问题；有配置提醒 → 需要留意", () => {
-    const provider = {
-      providerId: "g",
-      providerName: "g",
-      baseUrl: "https://llm",
-      apiKeyMasked: "由 Codex 管理",
-      model: null,
-      reasoningEffort: null,
-      contextWindow: null,
-      origins: { providerId: null, baseUrl: null, model: null, reasoningEffort: null, contextWindow: null },
-    };
+  it("Codex 接入：未接入 → 去配置；取不到模型清单 → 有问题；有配置提醒 → 需要留意", () => {
+    const none = { mode: "none" as const, email: null, plan: null, requiresOpenaiAuth: true };
+    const notSignedIn = { account: { pending: false, data: none }, isDefault: true };
     // 修复入口落到 Codex 详情页的「接入」一块（A1）。
-    expect(modelHealth({ pending: false, data: { ...provider, apiKeyMasked: null } }, { pending: true }, null)).toMatchObject({
+    expect(modelHealth({ pending: false, data: ownLogin }, { pending: true }, null, notSignedIn)).toMatchObject({
       status: "warn",
+      title: "Codex 接入",
       fix: { label: "去配置", agentId: "codex", anchor: "codex-access" },
     });
-    expect(modelHealth({ pending: false, data: provider }, { pending: false, error: new Error("401") }, null).fix).toEqual({
+    expect(modelHealth({ pending: false, data: suDuoKey }, { pending: false, error: new Error("401") }, null).fix).toEqual({
       label: "去检查",
       agentId: "codex",
       anchor: "codex-access",
     });
-    expect(modelHealth({ pending: false, data: provider }, { pending: false, error: new Error("401") }, null).status).toBe("fail");
+    expect(modelHealth({ pending: false, data: suDuoKey }, { pending: false, error: new Error("401") }, null).status).toBe("fail");
     expect(
-      modelHealth({ pending: false, data: provider }, { pending: false, data: { models: ["a"] } }, { summary: "未知字段" }),
+      modelHealth({ pending: false, data: suDuoKey }, { pending: false, data: { models: ["a"] } }, { summary: "未知字段" }),
     ).toMatchObject({ status: "warn", detail: "可用，但 Codex 对当前配置有提醒：未知字段" });
-    expect(modelHealth({ pending: false, data: provider }, { pending: false, data: { models: ["a", "b"] } }, null).detail).toBe(
+    expect(modelHealth({ pending: false, data: suDuoKey }, { pending: false, data: { models: ["a", "b"] } }, null).detail).toBe(
       "可用 · 2 个模型",
     );
-    // 没配服务地址：Codex 用 ChatGPT 登录了也算配好，接着看模型清单（与分组红点、模型服务页同一判定）
-    const unset = { ...provider, baseUrl: "", apiKeyMasked: null };
+    // 读不到接入设置：有问题，去看看。
+    expect(modelHealth({ pending: false, error: new Error("x") }, { pending: true }, null)).toMatchObject({ status: "fail", fix: { agentId: "codex" } });
+    // 没有 SuDuo 保管的 Key：Codex 用 ChatGPT 登录了也算接入，接着看模型清单（与分组红点、接入块同一判定）
     const chatgpt = { mode: "chatgpt" as const, email: "a@b.c", plan: "plus", requiresOpenaiAuth: true };
-    const none = { mode: "none" as const, email: null, plan: null, requiresOpenaiAuth: true };
     expect(
-      modelHealth({ pending: false, data: unset }, { pending: false, data: { models: ["a"] } }, null, { account: { pending: false, data: chatgpt }, isDefault: true }),
+      modelHealth({ pending: false, data: ownLogin }, { pending: false, data: { models: ["a"] } }, null, { account: { pending: false, data: chatgpt }, isDefault: true }),
     ).toMatchObject({ status: "ok", detail: "可用 · 1 个模型" });
-    expect(modelHealth({ pending: false, data: unset }, { pending: true }, null, { account: { pending: true }, isDefault: true }).status).toBe("checking");
-    // 都没配：默认 Agent 是 Codex 才提醒；不是时只是说明，不挂红点
-    expect(
-      modelHealth({ pending: false, data: unset }, { pending: false, error: new Error("x") }, null, { account: { pending: false, data: none }, isDefault: true }),
-    ).toMatchObject({ status: "warn", fix: { agentId: "codex" } });
-    expect(
-      modelHealth({ pending: false, data: unset }, { pending: false, error: new Error("x") }, null, { account: { pending: false, data: none }, isDefault: false }),
-    ).toMatchObject({ status: "ok", detail: "Codex 还没配置；默认 Agent 不是 Codex，用到 Codex 时再配置" });
+    expect(modelHealth({ pending: false, data: ownLogin }, { pending: true }, null, { account: { pending: true }, isDefault: true }).status).toBe("checking");
+    // 都没有：默认 Agent 是 Codex 才提醒；不是时只是说明，不挂红点
+    expect(modelHealth({ pending: false, data: ownLogin }, { pending: false, error: new Error("x") }, null, notSignedIn)).toMatchObject({
+      status: "warn",
+      fix: { agentId: "codex" },
+    });
+    expect(modelHealth({ pending: false, data: ownLogin }, { pending: false, error: new Error("x") }, null, { ...notSignedIn, isDefault: false })).toMatchObject({
+      status: "ok",
+      detail: "Codex 还没接入；默认 Agent 不是 Codex，用到 Codex 时再配置",
+    });
   });
 
-  it("「模型服务」的提醒（导航「AI Agent」提示点与总览 Codex 一行共用）：读不到 / 没配好 / 模型清单失败为危险，配置提醒为警告", () => {
-    const provider = {
-      providerId: "g",
-      providerName: "g",
-      baseUrl: "https://llm",
-      apiKeyMasked: "由 Codex 管理",
-      model: null,
-      reasoningEffort: null,
-      contextWindow: null,
-      origins: { providerId: null, baseUrl: null, model: null, reasoningEffort: null, contextWindow: null },
-    };
-    const unset = { ...provider, baseUrl: "", apiKeyMasked: null };
+  it("「Codex 接入」的提醒（导航「AI Agent」提示点与总览 Codex 一行共用）：读不到 / 没接入 / 模型清单失败为危险，配置提醒为警告", () => {
     const none = { mode: "none" as const, email: null, plan: null, requiresOpenaiAuth: true };
     const ok = { pending: false, data: { models: ["a"] } };
     const codexDefault = { account: { pending: false, data: none }, isDefault: true };
     expect(codexAccessAlert({ pending: false, error: new Error("x") }, ok, null, codexDefault)).toEqual({ tone: "danger", reason: "unreadable" });
-    expect(codexAccessAlert({ pending: false, data: unset }, ok, null, codexDefault)).toEqual({ tone: "danger", reason: "missing" });
-    expect(codexAccessAlert({ pending: false, data: provider }, { pending: false, error: new Error("401") }, { summary: null }, codexDefault)).toEqual({
+    expect(codexAccessAlert({ pending: false, data: ownLogin }, ok, null, codexDefault)).toEqual({ tone: "danger", reason: "missing" });
+    // 选了 SuDuo 保管的 Key 但没填：一样算没接入。
+    expect(codexAccessAlert({ pending: false, data: codexSettings("suduo_key", null) }, ok, null, codexDefault)).toEqual({ tone: "danger", reason: "missing" });
+    expect(codexAccessAlert({ pending: false, data: suDuoKey }, { pending: false, error: new Error("401") }, { summary: null }, codexDefault)).toEqual({
       tone: "danger",
       reason: "modelsFailed",
     });
-    expect(codexAccessAlert({ pending: false, data: provider }, ok, { summary: "未知字段" }, codexDefault)).toEqual({ tone: "warning", reason: "configWarning" });
-    expect(codexAccessAlert({ pending: false, data: provider }, ok, null, codexDefault)).toBeNull();
-    // 还在读 Codex 的登录、或默认 Agent 不是 Codex：不提醒。
-    expect(codexAccessAlert({ pending: false, data: unset }, ok, null, { account: { pending: true }, isDefault: true })).toBeNull();
-    expect(codexAccessAlert({ pending: false, data: unset }, ok, null, { ...codexDefault, isDefault: false })).toBeNull();
+    expect(codexAccessAlert({ pending: false, data: suDuoKey }, ok, { summary: "未知字段" }, codexDefault)).toEqual({ tone: "warning", reason: "configWarning" });
+    expect(codexAccessAlert({ pending: false, data: suDuoKey }, ok, null, codexDefault)).toBeNull();
+    // 还在读设置或 Codex 的登录、或默认 Agent 不是 Codex：不提醒。
+    expect(codexAccessAlert({ pending: true }, ok, null, codexDefault)).toBeNull();
+    expect(codexAccessAlert({ pending: false, data: ownLogin }, ok, null, { account: { pending: true }, isDefault: true })).toBeNull();
+    expect(codexAccessAlert({ pending: false, data: ownLogin }, ok, null, { ...codexDefault, isDefault: false })).toBeNull();
     // 正常读取时 error 是 null，不算失败。
-    expect(codexAccessAlert({ pending: false, data: provider, error: null }, { pending: false, data: { models: ["a"] }, error: null }, null, codexDefault)).toBeNull();
+    expect(codexAccessAlert({ pending: false, data: suDuoKey, error: null }, { pending: false, data: { models: ["a"] }, error: null }, null, codexDefault)).toBeNull();
   });
 
   it("可执行文件路径：去掉首尾空白与成对的首尾引号，空了表示自动查找；~ 不展开、不拦", () => {
@@ -344,30 +343,5 @@ describe("诊断结论", () => {
       detail: "「支付网关」的目录已不存在",
     });
     expect(workspaceHealth({ pending: false, data: [mapping(true)] }, () => "").status).toBe("ok");
-  });
-});
-
-describe("默认推理强度的选项", () => {
-  const models = {
-    models: ["gpt-6-sol", "gpt-5.5"],
-    items: [
-      { id: "gpt-6-sol", model: "gpt-6-sol", displayName: "GPT-6-Sol", isDefault: false, supportedReasoningEfforts: ["ultra", "low", "medium", "high", "xhigh", "max"], defaultReasoningEffort: "medium" },
-      { id: "gpt-5.5", model: "gpt-5.5", displayName: "GPT-5.5", isDefault: true, supportedReasoningEfforts: ["minimal", "low", "medium", "high"], defaultReasoningEffort: "medium" },
-    ],
-  };
-
-  it("按选中模型在清单里声明的档位，从弱到强排好", () => {
-    // ultra（极致+，会自动分派子代理）暂不提供。
-    expect(effortOptions(models, "gpt-6-sol", "")).toEqual(["low", "medium", "high", "xhigh", "max"]);
-  });
-
-  it("没选模型时按 Codex 的默认模型", () => {
-    expect(effortOptions(models, "", "")).toEqual(["minimal", "low", "medium", "high"]);
-  });
-
-  it("已保存的值不在其中也保留；模型不在清单里时给常见几档", () => {
-    expect(effortOptions(models, "gpt-6-sol", "minimal")).toEqual(["low", "medium", "high", "xhigh", "max", "minimal"]);
-    expect(effortOptions(models, "gpt-6-sol", "ultra")).toEqual(["low", "medium", "high", "xhigh", "max", "ultra"]);
-    expect(effortOptions(undefined, "my-model", "")).toEqual(["minimal", "low", "medium", "high", "xhigh"]);
   });
 });

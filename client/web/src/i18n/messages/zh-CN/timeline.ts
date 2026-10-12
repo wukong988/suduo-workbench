@@ -110,7 +110,7 @@ export const timeline = {
         brief: "模型服务限流（429），已自动重试仍失败",
       },
       unauthorized: {
-        text: "认证失败（401）。Codex 请在「设置 › AI Agent › Codex」检查模型服务的凭证；其他 Agent 请在「设置 › AI Agent」检查登录或 Key。",
+        text: "认证失败（401）。请到「设置 › AI Agent」里这家 Agent 的「接入」检查登录或 Key（Codex、Claude Code 可能在用 SuDuo 保管的 Key）。",
         brief: "认证失败（401）",
       },
       notLoggedIn: {
@@ -142,7 +142,7 @@ export const timeline = {
     codex: {
       contextWindowExceeded: "这段对话已经超出模型的上下文窗口。可以新开一个会话，或让 Codex 先总结再继续。",
       usageLimitExceeded: "模型用量已经到上限，请稍后再试，或联系管理员调整额度。",
-      unauthorized: "模型服务认证失败（401）。请到「设置 › AI Agent › Codex」检查模型服务的凭证，或联系管理员重新配置。",
+      unauthorized: "模型服务认证失败（401）。请到「设置 › AI Agent」里这家 Agent 的「接入」检查登录或 Key，或联系管理员。",
       serverOverloaded: "模型服务现在很忙，请稍等一会儿再试。",
       internalServerError: "模型服务暂时出错，请稍后重试。",
       badRequest: "模型服务拒绝了这次请求，可能是参数或附件不被支持。",

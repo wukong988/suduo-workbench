@@ -35,6 +35,7 @@ export const localSettingsQuery = queryOptions({
   staleTime: 30_000,
 });
 
+/** 0.11.0 写进 Codex 配置的服务商项（迁移提示）与 Codex 配置里的全局默认模型（A2 起 SuDuo 不再写 Codex 的配置）。 */
 export const modelProviderQuery = queryOptions({
   queryKey: settingsKeys.model,
   queryFn: () => api.modelProvider(),
@@ -42,7 +43,6 @@ export const modelProviderQuery = queryOptions({
   retry: false,
 });
 
-/** Codex 官方模型清单；拿得到即说明当前保存的模型服务可用。 */
 /** Codex 的登录方式（用 ChatGPT 账号登录，桌面应用 D2）。每次起一个临时 Codex 进程读，不频繁刷新。 */
 export const codexAccountQuery = queryOptions({
   queryKey: settingsKeys.codexAccount,
@@ -61,6 +61,7 @@ export const agentSettingsQuery = queryOptions({
   retry: false,
 });
 
+/** Codex 官方模型清单；拿得到即说明 Codex 现在的接入能用。 */
 export const codexModelsQuery = queryOptions({
   queryKey: settingsKeys.codexModels,
   queryFn: () => api.codexModels(),

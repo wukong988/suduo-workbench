@@ -369,7 +369,7 @@ describe("会话区英文界面", () => {
     });
     const item = [...document.querySelectorAll('[role="menuitem"]')].find((element) => element.textContent?.includes("AI agent settings…"));
     expect(item).toBeDefined();
-    expect(document.body.textContent).not.toContain("Global defaults and model service settings…");
+    expect(document.body.textContent).not.toContain("Codex access and default settings…");
     await act(async () => {
       item?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });

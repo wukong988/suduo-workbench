@@ -4,6 +4,9 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const apiMocks = vi.hoisted(() => ({
+  agentSettings: vi.fn(),
+  checkAgentAccess: vi.fn(),
+  codexAccount: vi.fn(),
   codexModels: vi.fn(),
   codexStatusUrl: vi.fn(),
   getSettings: vi.fn(),
@@ -16,7 +19,6 @@ const apiMocks = vi.hoisted(() => ({
   requirementsSettings: vi.fn(),
   runDoctor: vi.fn(),
   testProxySettings: vi.fn(),
-  updateModelProvider: vi.fn(),
   updateSettings: vi.fn(),
 }));
 
@@ -28,7 +30,7 @@ vi.mock("sonner", () => ({
 }));
 
 import { rowLabelId } from "../src/features/settings/components/kit.js";
-import { originLabel, parseContextWindow } from "../src/features/settings/sections/ModelSection.js";
+import { parseContextWindow } from "../src/features/settings/sections/agents/AccessPanel.js";
 import { validateProxyUrl } from "../src/features/settings/sections/ProxySection.js";
 import { availabilityText } from "../src/features/settings/sections/WorkspaceSection.js";
 import { settingAnchorId } from "../src/features/settings/sections.js";
@@ -82,6 +84,15 @@ beforeEach(() => {
   apiMocks.listRequirementsMappingsVerified.mockResolvedValue({ items: [] });
   apiMocks.listRequirementsProjects.mockResolvedValue({ items: [], nextCursor: null });
   apiMocks.modelProvider.mockResolvedValue(modelProviderSettings());
+  // Codex 用 SuDuo 保管的 Key（A2）。
+  apiMocks.agentSettings.mockResolvedValue({
+    defaultAgentId: "codex",
+    globalConcurrency: 4,
+    agents: [
+      { id: "codex", enabled: true, binOverride: null, concurrency: 2, access: "suduo_key", baseUrl: "https://llm.example.com/v1", keyMasked: "••••3f9a", model: null, contextWindow: null },
+    ],
+  });
+  apiMocks.codexAccount.mockResolvedValue({ mode: "none", email: null, plan: null, requiresOpenaiAuth: true });
   apiMocks.requirementsSettings.mockResolvedValue(requirementsSettings());
   apiMocks.runDoctor.mockResolvedValue({ status: "PASS", checks: [] });
   apiMocks.testProxySettings.mockResolvedValue({ reachable: true, targetOrigin: "https://llm.example.com", usingProxy: false, message: "ok" });
@@ -100,46 +111,49 @@ afterEach(async () => {
   window.localStorage.clear();
 });
 
-describe("英文界面：模型服务", () => {
-  it("表单标签、来源标记与校验提示", async () => {
-    const managed = { name: { type: "legacyManagedConfigTomlFromMdm" }, version: "1" };
-    const user = { name: { type: "user" }, version: "1" };
-    apiMocks.modelProvider.mockResolvedValue(
-      modelProviderSettings({ origins: { providerId: user, baseUrl: managed, model: user, reasoningEffort: user, contextWindow: user } }),
-    );
+describe("英文界面：Codex 的接入（A2）", () => {
+  it("两种方式、Key 与地址各行的标签、校验提示", async () => {
     const { node } = await open("/settings/agents/codex");
-    expect(rowLabel(node, "model-url")).toBe("Service URL");
-    expect(rowLabel(node, "api-key")).toBe("API key");
-    expect(rowLabel(node, "model-name")).toBe("Default model");
-    expect(rowLabel(node, "reasoning")).toBe("Default reasoning effort");
+    expect(rowLabel(node, "access-mode")).toBe("Access method");
+    expect(node.querySelector('[data-testid="access-mode-agent"]')?.textContent).toContain("Use Codex's own sign-in or config");
+    expect(node.querySelector('[data-testid="access-mode-suduo-key"]')?.textContent).toContain("Use a key kept by SuDuo");
+    expect(rowLabel(node, "api-key")).toBe("Key");
+    expect(node.querySelector('[data-testid="access-key-masked"]')?.textContent).toBe("••••3f9a");
+    expect(rowLabel(node, "model-url")).toBe("Custom API URL (LLM gateway, optional)");
+    expect(rowLabel(node, "model-name")).toBe("Model name");
     expect(rowLabel(node, "context-window")).toBe("Context limit");
-    expect(node.querySelector<HTMLInputElement>("#model-context")?.placeholder).toBe("e.g. 200000");
-    const badge = node.querySelector('[data-testid="model-origin-badge"]');
-    expect(badge?.textContent).toBe("From admin config");
-    expect(badge?.getAttribute("title")).toBe("The value in effect comes from admin config. Changing it here may have no effect.");
+    expect(rowLabel(node, "access-source")).toBe("In effect");
+    expect(node.querySelector<HTMLInputElement>("#access-context")?.placeholder).toBe("e.g. 200000");
+    expect(node.querySelector('[data-testid="access-notes"]')?.textContent).toContain("Used only in sessions SuDuo starts");
 
-    const context = node.querySelector<HTMLInputElement>("#model-context");
+    const context = node.querySelector<HTMLInputElement>("#access-context");
     await act(async () => setInputValue(context, "abc"));
-    expect(node.querySelector("#model-context-error")?.textContent).toBe("Enter a whole number, e.g. 200000");
+    expect(node.querySelector("#access-context-error")?.textContent).toBe("Enter a whole number, e.g. 200000");
+    await act(async () => setInputValue(node.querySelector<HTMLInputElement>("#access-base-url"), "ftp://x"));
+    expect(node.querySelector("#access-base-url-error")?.textContent).toContain("must start with http:// or https://");
+    expect(node.querySelector('[data-testid="codex-access"]')?.textContent).not.toMatch(/[㐀-鿿]/);
   });
 
-  it("测试连接：成功按单复数写模型数，连不上时说明原因并给出去设置代理的入口", async () => {
+  it("检测：能用、Key 不被接受、连不上（带去设置代理的入口）", async () => {
+    const agent = { id: "codex", status: "ready" };
+    apiMocks.checkAgentAccess.mockResolvedValue({ access: "suduo_key", result: "ok", statusCode: 200, targetOrigin: "https://llm.example.com", usingProxy: false, networkCode: null, agent });
     const { node } = await open("/settings/agents/codex");
     let result = await runTest(node, "model-test");
-    expect(result?.textContent).toMatch(/^Connected · 1 model available · /);
+    expect(result?.textContent).toBe("Works · https://llm.example.com accepted the key");
 
-    apiMocks.testProxySettings.mockResolvedValue({ ...refused, usingProxy: false });
+    apiMocks.checkAgentAccess.mockResolvedValue({ access: "suduo_key", result: "unauthorized", statusCode: 401, targetOrigin: "https://llm.example.com", usingProxy: false, networkCode: null, agent });
+    result = await runTest(node, "model-test");
+    expect(result?.textContent).toContain("The key was rejected (HTTP 401)");
+
+    apiMocks.checkAgentAccess.mockResolvedValue({ access: "suduo_key", result: "unreachable", statusCode: null, targetOrigin: "https://llm.example.com", usingProxy: false, networkCode: "ECONNREFUSED", agent });
     result = await runTest(node, "model-test");
     expect(result?.getAttribute("data-result")).toBe("failure");
-    expect(result?.textContent).toContain(
-      "Can't reach the model service: the connection was refused; nothing may be listening on that port (ECONNREFUSED)",
-    );
-    expect(result?.textContent).toContain("Set up network proxy");
+    expect(result?.textContent).toContain("Couldn't reach the URL: the connection was refused; nothing may be listening on that port (ECONNREFUSED)");
+    expect(result?.textContent).toContain("Set up the network proxy");
   });
 
   it("React 之外的函数按当前语言出文字", () => {
     expect(parseContextWindow("3999")).toEqual({ ok: false, message: "Enter a whole number from 4000 to 100000000" });
-    expect(originLabel({ name: "project", version: "1" })).toBe("project config");
   });
 });
 

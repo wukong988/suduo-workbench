@@ -3,19 +3,15 @@ import { afterEach, describe, expect, it } from "vitest";
 import type {
   AgentRuntime,
   ApproveResult,
-  JsonValue,
-  ModelProviderSettingsDto,
   ProxyConnectivityDto,
   RuntimeEventDraft,
   StartThreadResult,
   StartTurnResult,
-  UpdateModelProviderResult,
 } from "@suduo/client-contracts";
+import { AgentCatalogService } from "../src/application/agents/agent-catalog-service.js";
+import { AgentSettingsStore } from "../src/application/agents/agent-settings-store.js";
 import { McpService, type McpCliCommand, type McpControlPlane } from "../src/application/mcp-service.js";
-import {
-  ModelProviderService,
-  type ModelProviderControlPlane,
-} from "../src/application/model-provider-service.js";
+import { LocalSecretStore } from "../src/application/secrets/local-secret-store.js";
 import { ProxyConnectivityService } from "../src/application/proxy-connectivity-service.js";
 import { SettingsService } from "../src/application/settings-service.js";
 import { createMinimalHttpContext } from "./helpers/minimal-http-context.js";
@@ -134,77 +130,56 @@ describe("网络代理与本机设置", () => {
   });
 });
 
-describe("模型服务", () => {
-  it("字段校验用界面上的叫法", async () => {
-    const { send } = setup();
-    expect(errorOf(await send("PUT", "/api/v1/settings/model-provider", { baseUrl: "ftp://models.example" })).message).toBe(
-      "服务地址 仅支持 http/https",
-    );
-    expect(errorOf(await send("PUT", "/api/v1/settings/model-provider", { baseUrl: "ftp://models.example" }, EN)).message).toBe(
-      "Service URL must use http or https",
-    );
-    expect(errorOf(await send("PUT", "/api/v1/settings/model-provider", { model: 'bad"model' }, EN)).message).toBe(
-      "Default model isn't a valid model name",
-    );
-    expect(errorOf(await send("PUT", "/api/v1/settings/model-provider", { contextWindow: 10 }, ZH)).message).toBe(
-      "上下文上限 必须是 4000 ~ 100000000 之间的整数（tokens）",
-    );
-    expect(errorOf(await send("PUT", "/api/v1/settings/model-provider", { contextWindow: 10 }, EN)).message).toBe(
-      "Context limit must be a whole number from 4,000 to 100,000,000 (tokens)",
-    );
-    // 夹具里的 Codex 没给用户配置层版本。
-    expect(errorOf(await send("PUT", "/api/v1/settings/model-provider", { model: "gpt-x" }, EN)).message).toBe(
-      "Codex didn't return a version for your user config layer, so SuDuo didn't write the change: it can't be written safely without one",
-    );
-    expect(errorOf(await send("PUT", "/api/v1/settings/model-provider", { model: "gpt-x" }, ZH)).message).toBe(
-      "Codex 未返回可写 user 配置层版本，拒绝无版本保护的写入",
-    );
+describe("接入（SuDuo 保管的 Key，A2）", () => {
+  const catalog = () => {
+    const context = createMinimalHttpContext(new IdleRuntime());
+    contexts.push(context);
+    return new AgentCatalogService({
+      store: new AgentSettingsStore(join(context.projectRoot, "agent-settings.json")),
+      codexBin: "/fixture/codex",
+      secrets: new LocalSecretStore(join(context.projectRoot, "secrets", "access.json")),
+    });
+  };
+  const messages = (run: () => unknown): { zh: string; en: string } => {
+    try {
+      run();
+    } catch (error) {
+      const localized = error as { localizedMessage(locale: "zh-CN" | "en"): string };
+      return { zh: localized.localizedMessage("zh-CN"), en: localized.localizedMessage("en") };
+    }
+    throw new Error("expected a validation error");
+  };
+
+  it("字段校验用界面上的叫法", () => {
+    const agents = catalog();
+    expect(messages(() => agents.updateSettings({ agents: [{ id: "codex", baseUrl: "ftp://models.example" }] }))).toEqual({
+      zh: "自定义 API 地址 仅支持 http/https",
+      en: "Custom API URL must use http or https",
+    });
+    expect(messages(() => agents.updateSettings({ agents: [{ id: "codex", model: 'bad"model' }] })).en).toBe("Model name isn't a valid model name");
+    expect(messages(() => agents.updateSettings({ agents: [{ id: "codex", contextWindow: 10 }] }))).toEqual({
+      zh: "上下文上限 必须是 4000 ~ 100000000 之间的整数（tokens）",
+      en: "Context limit must be a whole number from 4,000 to 100,000,000 (tokens)",
+    });
+    expect(messages(() => agents.setKey("codex", "short"))).toEqual({ zh: "Key 格式无效", en: "Key isn't in a valid format" });
   });
 
-  it("第一次配置没填地址：句中的普通单词 model 不会被换成界面叫法（以前前端按单词改写会误伤）", async () => {
-    const control = new OverriddenControlPlane();
-    control.configured = false;
-    const modelProvider = new ModelProviderService({
-      controlPlane: control,
-      codexBin: "/fixture/codex",
-      codexHome: "/tmp/suduo-codex-home",
-      cliRunner: async () => ({ status: 1, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) }),
+  it("只有 Codex 与 Claude Code 能用 SuDuo 保管的 Key；模型名只对 Codex", () => {
+    const agents = catalog();
+    expect(messages(() => agents.updateSettings({ agents: [{ id: "gemini", access: "suduo_key" }] }))).toEqual({
+      zh: "Gemini CLI 暂不支持使用 SuDuo 保管的 Key，请用它自己的登录或配置",
+      en: "Gemini CLI can't use a key kept by SuDuo yet; use its own sign-in or config",
     });
-    const { send } = setup({ modelProvider });
-    expect(errorOf(await send("PUT", "/api/v1/settings/model-provider", { model: "gpt-x" })).message).toBe(
-      "第一次配置模型服务需要填写服务地址",
+    expect(messages(() => agents.setKey("gemini", "sk-test-0123456789")).en).toBe(
+      "Gemini CLI can't use a key kept by SuDuo yet; use its own sign-in or config",
     );
-    expect(errorOf(await send("PUT", "/api/v1/settings/model-provider", { model: "gpt-x" }, EN)).message).toBe(
-      "Enter a service URL to set up the model service for the first time",
+    expect(messages(() => agents.updateSettings({ agents: [{ id: "claude-code", model: "claude-x" }] }))).toEqual({
+      zh: "模型名与上下文上限只对 Codex 生效",
+      en: "Model name and context limit apply to Codex only",
+    });
+    expect(messages(() => agents.updateSettings({ agents: [{ id: "codex", access: "other" as "agent" }] })).en).toBe(
+      "access must be agent or suduo_key",
     );
-  });
-
-  it("密钥来源与保存结果的说明按请求语言", async () => {
-    const control = new OverriddenControlPlane();
-    const modelProvider = new ModelProviderService({
-      controlPlane: control,
-      codexBin: "/fixture/codex",
-      codexHome: "/tmp/suduo-codex-home",
-      cliRunner: async () => ({ status: 1, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) }),
-    });
-    const { get, send } = setup({ modelProvider });
-    const envKey = "SUDUO_TEST_MISSING_KEY_FOR_I18N";
-    delete process.env[envKey];
-    control.envKey = envKey;
-
-    const zh = (await get("/api/v1/settings/model-provider")).json() as ModelProviderSettingsDto;
-    expect(zh.apiKeyMasked).toBe(`来自环境变量 ${envKey}（本机服务启动时没有这个变量）`);
-    const en = (await get("/api/v1/settings/model-provider", EN)).json() as ModelProviderSettingsDto;
-    expect(en.apiKeyMasked).toBe(`From the environment variable ${envKey} (not set when the local service started)`);
-
-    const savedEn = (await send("PUT", "/api/v1/settings/model-provider", { model: "gpt-x" }, EN)).json() as UpdateModelProviderResult;
-    expect(savedEn).toMatchObject({
-      status: "okOverridden",
-      message: "Saved to your config, but a higher-level config overrides it. The value in effect is still gpt-managed. managed policy",
-      settings: { apiKeyMasked: `From the environment variable ${envKey} (not set when the local service started)` },
-    });
-    const savedZh = (await send("PUT", "/api/v1/settings/model-provider", { model: "gpt-x" }, ZH)).json() as UpdateModelProviderResult;
-    expect(savedZh.message).toBe("已写入你的配置，但被上层配置覆盖，当前生效值仍是 gpt-managed。managed policy");
   });
 });
 
@@ -269,39 +244,6 @@ describe("Skill 与 Codex 配置文件", () => {
     expect(errorOf(await open(EN)).message).toBe("Only config.toml in the current CODEX_HOME can be opened");
   });
 });
-
-/** 已有模型服务（密钥从环境变量取），保存时被上层配置覆盖。 */
-class OverriddenControlPlane implements ModelProviderControlPlane {
-  envKey = "";
-  /** false：Codex 里还没有模型服务。 */
-  configured = true;
-
-  async configRead() {
-    const config: Record<string, JsonValue> = this.configured
-      ? {
-          model_provider: "relay",
-          model_providers: { relay: { name: "Relay", base_url: "https://relay.example/v1", env_key: this.envKey } },
-        }
-      : {};
-    return { config, origins: {}, layers: [{ name: { type: "user" }, version: "v1", config: {} }] };
-  }
-
-  async configBatchWrite() {
-    return {
-      status: "okOverridden" as const,
-      version: "v2",
-      overriddenMetadata: {
-        effectiveValue: "gpt-managed",
-        message: "managed policy",
-        overridingLayer: { type: "enterpriseManaged" },
-      },
-    };
-  }
-
-  async modelList() {
-    return { data: [], nextCursor: null };
-  }
-}
 
 class QuietMcpControlPlane implements McpControlPlane {
   async configRead() {

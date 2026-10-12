@@ -120,6 +120,8 @@ async function startFromEnvironment(): Promise<void> {
     ...(codexHome === undefined ? {} : { codexHome }),
     globalSkills: process.env["SUDUO_GLOBAL_SKILLS"] !== "0",
     settingsFile: resolve(dataDir, "settings.json"),
+    // SuDuo 保管的 Key（A2，ADR-0018）：数据目录的 secrets/（700）里，文件 600。
+    secretsFile: resolve(dataDir, "secrets", "access.json"),
     ...(process.env["SUDUO_REQUIREMENTS_SERVICE_URL"] === undefined
       ? {}
       : { requirementsServiceUrl: process.env["SUDUO_REQUIREMENTS_SERVICE_URL"] }),

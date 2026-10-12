@@ -36,6 +36,10 @@ export const http = {
   /** 多 Agent（ADR-0014）。 */
   agentNotFound: (id: string) => `没有叫 ${id} 的 Agent`,
   agentBinOverrideInvalid: "binOverride 必须是路径字符串或 null",
+  /** Agent 接入整合 A2：接入方式与 SuDuo 保管的 Key 的输入校验。 */
+  agentAccessInvalid: "access 只能是 agent 或 suduo_key",
+  agentSuDuoKeyUnsupported: (name: string) => `${name} 暂不支持使用 SuDuo 保管的 Key，请用它自己的登录或配置`,
+  agentModelCodexOnly: "模型名与上下文上限只对 Codex 生效",
   agentLoginUnsupported: (name: string) => `${name} 的登录在它自己的设置里管理，SuDuo 不提供登录入口`,
   skillSourceInvalid: 'source 必须为 "zip" 或 "folder"',
   openModeInvalid: "mode 必须为 open/reveal/vscode/terminal 之一",

@@ -4,6 +4,8 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const apiMocks = vi.hoisted(() => ({
+  agentSettings: vi.fn(),
+  codexAccount: vi.fn(),
   codexModels: vi.fn(),
   codexStatusUrl: vi.fn(),
   getSettings: vi.fn(),
@@ -59,6 +61,9 @@ beforeEach(() => {
   apiMocks.listRequirementsMappingsVerified.mockResolvedValue({ items: [] });
   apiMocks.listRequirementsProjects.mockResolvedValue({ items: [], nextCursor: null });
   apiMocks.modelProvider.mockResolvedValue(modelProviderSettings());
+  // Codex 用自己的 ChatGPT 登录：「Codex 接入」没问题，导航上没有提示点（A2）。
+  apiMocks.agentSettings.mockResolvedValue({ defaultAgentId: "codex", globalConcurrency: 4, agents: [] });
+  apiMocks.codexAccount.mockResolvedValue({ mode: "chatgpt", email: null, plan: null, requiresOpenaiAuth: true });
   apiMocks.requirementsSettings.mockResolvedValue(requirementsSettings());
   apiMocks.runDoctor.mockResolvedValue({
     status: "PASS",

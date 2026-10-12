@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type {
@@ -55,12 +55,23 @@ export interface ClaudeRuntimeOptions {
   resolveExecutable(): string | null;
   /** 交给 claude 的环境（已去掉父会话标识、带上出网代理设置）；每次启动查询时取。 */
   env(): Record<string, string>;
+  /**
+   * 接入（Agent 接入整合 A2）：用 SuDuo 保管的 Key 时要在环境上删掉、叠上的变量；用 Claude 自己的登录或配置时为 null。
+   * 每次启动查询时取；开回合时发现变了，就重启查询（续接不丢历史）。
+   */
+  access?(): ClaudeLaunchEnv | null;
   sdk?: ClaudeSdk;
   /** Claude 报登录失效时回调（把这家 Agent 标成需要登录）。 */
   onAuthRequired?(): void;
   /** 没有回合在跑多久后关掉查询（下个回合续接）；默认 10 分钟。 */
   idleMs?: number;
   log?(line: Record<string, unknown>): void;
+}
+
+/** Claude 查询的接入环境（见 application/agents/launch-access.ts 的 claudeAccessEnv）。 */
+export interface ClaudeLaunchEnv {
+  set: Record<string, string>;
+  unset: string[];
 }
 
 interface PendingApproval {
@@ -88,6 +99,8 @@ interface ClaudeSession {
   translator: ClaudeTurnTranslator;
   /** 活着的查询启动时用的档位（只读、完全访问要按启动参数重启）。 */
   queryMode: RuntimeApprovalMode | null;
+  /** 活着的查询启动时用的接入的指纹（不存 Key 本身）；接入变了要重启查询（A2）。 */
+  queryAccess: string;
   /** 查询正在启动（同一会话只启动一条，并发的回合等它）。 */
   starting: Promise<InputQueue> | null;
   /** 正在跑的回合；Claude 一次只跑一个，后来的排在 queued 里（SuDuo 侧本来也会排队）。 */
@@ -153,6 +166,7 @@ export class ClaudeRuntime implements AgentRuntime {
       connectionId: "",
       translator: new ClaudeTurnTranslator({ threadId, cwd: input.projectRoot }),
       queryMode: null,
+      queryAccess: "",
       starting: null,
       activeTurnId: null,
       queued: [],
@@ -292,7 +306,8 @@ export class ClaudeRuntime implements AgentRuntime {
     if (effortChanged) session.effort = turn.effort;
     const live = session.query;
     if (live === null || session.queryMode === null) return;
-    if (!sameQueryShape(session.queryMode, turn.approvalMode)) {
+    // 跨只读 / 完全访问，或接入改了（A2：换了接入方式、Key 或地址）：重启查询，下面续接时用上新的。
+    if (!sameQueryShape(session.queryMode, turn.approvalMode) || session.queryAccess !== launchFingerprint(this.options.access?.() ?? null)) {
       this.closeQuery(session);
       return;
     }
@@ -367,11 +382,16 @@ export class ClaudeRuntime implements AgentRuntime {
     const connectionId = randomUUID();
     const input = new InputQueue();
     session.stderr = [];
+    // 接入（A2）：用 SuDuo 保管的 Key 时在继承环境上叠加；只读档同样注入（只读参数不变，R11）。
+    const access = this.options.access?.() ?? null;
+    if (access !== null) {
+      this.log({ event: "launch.assembled", agent: CLAUDE_AGENT_ID, access: "suduo_key", gateway: "ANTHROPIC_BASE_URL" in access.set, sessionId: session.sessionId });
+    }
     const options: Options = {
       cwd: session.cwd,
       pathToClaudeCodeExecutable: executable,
       // 如实标识调用方（ADR-0016 第 5 条）；只读档的额外开关见 claudePermissionOptions。
-      env: withLoopbackNoProxy({ ...this.options.env(), CLAUDE_AGENT_SDK_CLIENT_APP: "suduo", ...permissions.env }),
+      env: withLoopbackNoProxy({ ...withLaunchEnv(this.options.env(), access), CLAUDE_AGENT_SDK_CLIENT_APP: "suduo", ...permissions.env }),
       // 已有记录就续接；还没有（新会话，或建好后还没跑过回合）就用这个 ID 新开，线程 ID 前后一致。
       ...(resume ? { resume: session.threadId } : { sessionId: session.threadId }),
       permissionMode: permissions.permissionMode,
@@ -401,6 +421,7 @@ export class ClaudeRuntime implements AgentRuntime {
     session.input = input;
     session.connectionId = connectionId;
     session.queryMode = session.approvalMode;
+    session.queryAccess = launchFingerprint(access);
     void this.pump(session, query, connectionId);
     return input;
   }
@@ -754,4 +775,17 @@ class InputQueue implements AsyncIterable<SDKUserMessage> {
       this.wake = null;
     }
   }
+}
+
+/** 在继承的环境上套用接入：先删 unset，再叠 set（不改入参）。没有接入时原样返回。 */
+export function withLaunchEnv(base: Record<string, string>, access: ClaudeLaunchEnv | null): Record<string, string> {
+  if (access === null) return base;
+  const next = { ...base };
+  for (const name of access.unset) delete next[name];
+  return { ...next, ...access.set };
+}
+
+/** 接入的指纹（只在内存里比较，取哈希，不留 Key 本身）；没有接入是空串。 */
+function launchFingerprint(access: ClaudeLaunchEnv | null): string {
+  return access === null ? "" : createHash("sha256").update(JSON.stringify(access)).digest("hex").slice(0, 16);
 }

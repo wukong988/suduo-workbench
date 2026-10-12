@@ -390,9 +390,6 @@ describe("model/list 目录解析", () => {
         configBatchWrite: async () => ({ status: "ok", version: "v1", overriddenMetadata: null }),
         modelList: async () => pages.shift() ?? { data: [], nextCursor: null },
       },
-      codexBin: "/fixture/codex",
-      codexHome: "/tmp/codex-home",
-      cliRunner: async () => ({ status: 1, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) }),
     });
     const options = await service.listModelOptions();
     expect(options.map((option) => option.id)).toEqual(["gpt-default", "gpt-b"]);

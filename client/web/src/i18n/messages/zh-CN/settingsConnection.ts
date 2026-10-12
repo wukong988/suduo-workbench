@@ -19,77 +19,25 @@ export const settingsConnection = {
     invalidProxy: "当前启动环境里的代理变量无效，无法进行连通性检查",
     connectionFailed: "连接失败",
   },
-  /** 设置 › AI Agent › Codex 里的模型服务（A1 起并入 Codex 详情页的「接入」）。 */
+  /**
+   * Codex 的「接入」块里沿用的几段（Agent 接入整合 A2 起原「模型服务」表单已移除，SuDuo 不再写 Codex 的配置）：
+   * Codex 的配置提醒、上下文上限的说明与校验、用 ChatGPT 账号登录。
+   */
   model: {
-    /** 有未保存更改时，离开提示里的分组名。 */
-    groupName: "模型服务",
-    intro: "Codex 通过这里调用模型。",
-    description: "Codex 通过这里调用模型。API Key 只保存在这台电脑上。保存后从下一个回合开始生效。",
-    loading: "正在读取模型服务配置",
-    loadFailedPill: "读不到配置",
-    loadFailed: (message: string) => `暂时读不到 Codex 的模型配置：${message}`,
-    status: {
-      notConfigured: "未配置",
-      warning: "有提醒",
-      unreachable: "连不上",
-      connected: "已连接",
-      checking: "检查中",
-    },
-    /** Codex 配置层来源；来自你自己的配置时不显示。 */
-    origin: {
-      project: "项目配置",
-      system: "系统配置",
-      sessionFlags: "启动参数",
-      managed: "管理员配置",
-      other: "其他配置",
-      badge: (label: string) => `来自${label}`,
-      badgeTitle: (label: string) => `当前生效的值来自${label}，在这里修改可能不会生效`,
-    },
-    validation: {
-      baseUrlRequired: "先填写模型服务地址，例如 https://llm-gateway.example.com/v1",
-      baseUrlProtocol: "地址要以 http:// 或 https:// 开头",
-      baseUrlInvalid: "这不是一个有效的地址，例如 https://llm-gateway.example.com/v1",
-      apiKeyIncomplete: "API Key 看起来不完整，请整段粘贴",
-      apiKeyRequired: "改用团队的模型服务需要填写它的 API Key",
-      modelName: "模型名称只能包含字母、数字和 . _ : / -",
-      contextWindowInteger: "请输入整数，例如 200000",
-      contextWindowRange: "请输入 4000 到 100000000 之间的整数",
-    },
     banner: {
       warningTitle: "Codex 对当前配置有提醒",
       warningFallback: "配置中有 Codex 不认识的项，模型服务可能按默认方式运行。",
       details: "查看详情",
-      firstTimeTitle: "目前用的是 Codex 内置的默认模型服务",
-      firstTimeBody:
-        "要改用团队的模型服务：填写它的地址和 API Key 后保存。保存只写入配置，之后会实际连一次地址告诉你结果；随时可以点「测试连接」再确认。",
-      degradedTitle: "暂时取不到 Codex 的模型清单",
-      degradedBody: "下面是已保存的配置，可以照常修改。",
-      overriddenTitle: "已保存，但没有生效",
-      restore: "还原到保存前",
-      saveFailedTitle: "没能保存",
     },
-    save: {
-      saved: "模型服务已保存，下一个回合开始生效。",
-      savedUnreachable: (reason: string) =>
-        `模型服务已保存，但现在连不上这个地址：${reason}。检查地址或网络代理后点「测试连接」再试。`,
-      restored: "已还原到保存前的配置",
-      restoreFailed: "没能还原",
+    validation: {
+      contextWindowInteger: "请输入整数，例如 200000",
+      contextWindowRange: "请输入 4000 到 100000000 之间的整数",
     },
-    baseUrl: {
-      label: "服务地址",
-      description: "兼容 OpenAI 接口的地址。",
-    },
-    apiKey: {
-      label: "API Key",
-      description: "为安全起见不显示完整内容；保存后替换旧的。",
-      placeholder: "粘贴新的 API Key",
-      cancelReplace: "取消更换",
-      notConfigured: "未配置",
-      add: "填写",
-      replace: "更换",
-      fromCommand: "Key 由 Codex 配置里的取 Key 命令提供（例如从钥匙串读取），不经过这里；要换 Key，改那条命令读取的内容。",
-      fromEnv: "Key 从 Codex 配置指定的环境变量读取，不经过这里；要换 Key，改启动 SuDuo 时的这个环境变量。",
-      replaceNote: "保存后会用这个 Key 替换 Codex 当前的登录（包括用 ChatGPT 账号的登录）。",
+    contextWindow: {
+      label: "上下文上限",
+      description:
+        "单位是 token。留空时用 Codex 对该模型的已知上限（它不认识的模型按约 27 万估算）；填写只能调小，模型实际上限更小时在这里填实际值。",
+      placeholder: "例如 200000",
     },
     /** 用 ChatGPT 账号登录 Codex（桌面应用 D2）：授权在系统浏览器里完成，凭据由 Codex 自己保存。 */
     chatgpt: {
@@ -115,36 +63,6 @@ export const settingsConnection = {
       failures: { start: "没能开始登录", signOut: "没能退出登录" },
       replacesApiKey: "登录后会替换现在的 API Key 登录。",
       reasons: { timeout: "10 分钟内没有完成授权", codexExited: "Codex 意外退出了", unknown: "原因不明" },
-    },
-    defaultModel: {
-      label: "默认模型",
-      description: "新会话默认使用的模型，每个会话都可以单独切换。",
-      loadingPlaceholder: "正在读取可用模型…",
-      unavailablePlaceholder: "读不到模型清单，可以直接填写模型名称",
-      followCodex: "跟随 Codex 默认",
-    },
-    effort: {
-      label: "默认推理强度",
-      descriptionUnset: "未设置时由 Codex 决定。每个会话都可以单独调整。",
-      description: "每个会话都可以单独调整。",
-    },
-    contextWindow: {
-      label: "上下文上限",
-      description:
-        "单位是 token。留空时用 Codex 对该模型的已知上限（它不认识的模型按约 27 万估算）；填写只能调小，模型实际上限更小时在这里填实际值。",
-      placeholder: "例如 200000",
-    },
-    test: {
-      label: "连接测试",
-      description: "用已保存的配置试一次：Codex 能不能读到模型清单、服务地址连不连得上。",
-      dirty: "有未保存的更改：先保存，再测试",
-      ok: (count: number, elapsed: string) => `连接正常 · 可用模型 ${String(count)} 个 · ${elapsed}`,
-      okBuiltin: (count: number) => `Codex 能读取模型清单 · ${String(count)} 个 · 用的是内置默认服务，没有地址可实连`,
-      unreachable: (reason: string) => `连不上模型服务：${reason}`,
-      unreachableSuggestion: "检查服务地址是否正确；公司网络需要代理时，在「网络代理」里配置。",
-      openProxy: "去设置网络代理",
-      noModels: (message: string) => `模型服务没有返回可用的模型：${message}`,
-      noModelsSuggestion: "确认 API Key 有效、没有过期；也可以在「诊断」里查看更多信息。",
     },
   },
   /** 设置 › 网络代理。 */
@@ -178,8 +96,8 @@ export const settingsConnection = {
       descriptionEnv: "按本机服务启动时的代理环境变量（没有就直连）试连 Codex 的模型服务。",
       descriptionSaved: "用已保存的代理试连 Codex 的模型服务。",
       fixFirst: "先改正上面标红的地址再测试。",
-      noTarget: "还没有模型服务地址可以测：Codex 目前用的是内置的默认服务，或模型服务还没填地址。",
-      noTargetSuggestion: "在「AI Agent › Codex」的模型服务里填好地址后再来测代理。",
+      noTarget: "还没有模型服务地址可以测：Codex 用的是自己的登录（如 ChatGPT 账号），配置里没有自定义的服务地址。",
+      noTargetSuggestion: "用自己的 Key 或团队的 LLM 网关时，在「AI Agent › Codex」的接入里选「使用 SuDuo 保管的 Key」并填好地址，再来测代理。",
       viaProxy: "经代理",
       direct: "直连",
       /** target 为空时不写（没有可显示的目标地址）。 */

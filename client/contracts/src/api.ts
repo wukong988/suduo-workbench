@@ -681,68 +681,33 @@ export interface SetSkillEnabledRequest {
   enabled: boolean;
 }
 
-/** 模型服务配置（CODEX_HOME/config.toml + auth.json 的产品化投影）。 */
-export interface ModelProviderConfigOrigin {
-  /** Codex 返回的配置层来源（user / project / system / enterpriseManaged 等）。 */
-  name: JsonValue;
-  version: string;
-}
-
-export interface ModelProviderConfigOrigins {
-  providerId: ModelProviderConfigOrigin | null;
-  baseUrl: ModelProviderConfigOrigin | null;
-  model: ModelProviderConfigOrigin | null;
-  reasoningEffort: ModelProviderConfigOrigin | null;
-  contextWindow: ModelProviderConfigOrigin | null;
-}
-
-export interface ModelProviderSettingsDto {
-  /**
-   * Codex 里是否已有模型服务（config 里有 model_provider）。
-   * 为 false 时 providerId / providerName / baseUrl 为空串；第一次保存（必须带 baseUrl）会建立 SuDuo 的模型服务。
-   */
-  configured: boolean;
-  providerId: string;
-  providerName: string;
-  baseUrl: string;
-  /** 密钥来源的说明（不含密钥本身，如「由 Codex 管理」「由本机命令提供（security）」）；未配置为 null。 */
-  apiKeyMasked: string | null;
-  /**
-   * 密钥从哪里来：command = 提供方配置的取 Key 命令（如读 macOS 钥匙串）；env = 提供方配置的环境变量；
-   * codex-login = Codex 自己的登录（codex login）。前两种在设置页里「更换 Key」不会生效，需要改命令 / 环境变量。
-   */
-  apiKeySource?: "command" | "env" | "codex-login" | null;
-  /** 顶层 model；null = 跟随 Codex 内置默认。 */
+/**
+ * GET /api/v1/settings/model-provider（Agent 接入整合 A2 起改用途）：0.11.0 的「模型服务」写进 Codex 配置（config.toml）的项，
+ * 供迁移提示与「还原」用。只经 Codex 的 config/read 读，不读 auth.json。
+ */
+export interface CodexLegacyProviderDto {
+  /** 用户自己的 config.toml 里有 SuDuo 0.11.0 写的 `model_provider = "suduo"` 或 `[model_providers.suduo]`。 */
+  legacyProviderPresent: boolean;
+  /** `[model_providers.suduo]` 的 base_url；没有为 null。 */
+  baseUrl: string | null;
+  /** 当前生效的顶层 model；null = 跟随 Codex 内置默认（会话模型菜单也用它显示 Codex 的全局默认）。 */
   model: string | null;
-  /** 顶层 model_reasoning_effort；null = 跟随默认。 */
+  /** 当前生效的顶层 model_reasoning_effort；null = 跟随默认。 */
   reasoningEffort: string | null;
-  /**
-   * 顶层 model_context_window（tokens）；null = 未声明（按模型元数据的上限）。
-   * Codex 实际取 min(本值, 模型元数据的 max_context_window)，只能往小调。模型不在 Codex 内置清单里时
-   * 走兜底元数据（上限 272000），填这个值消不掉「模型元数据未找到」的提示（见 ADR-0007）。
-   */
+  /** 当前生效的顶层 model_context_window（tokens）；null = 未声明。 */
   contextWindow: number | null;
-  /** 保留 config/read(includeLayers:true) 的来源信息，供设置页标示覆盖层。 */
-  origins: ModelProviderConfigOrigins;
 }
 
-export interface UpdateModelProviderRequest {
-  baseUrl?: string;
-  /** 传新 key 即替换；不传保持不变。 */
-  apiKey?: string;
-  /** 具体模型 id；空字符串 = 清除设置回 Codex 默认。 */
-  model?: string;
-  /** 模型声明的推理强度（如 low / medium / high / xhigh / max）；服务端只校验格式。 */
-  reasoningEffort?: string;
-  /** 上下文窗口 tokens；null = 清除声明。 */
-  contextWindow?: number | null;
+/** POST /api/v1/settings/model-provider/restore：撤销 0.11.0 写进用户 config.toml 的服务商项。 */
+export interface RestoreCodexLegacyProviderRequest {
+  /** 一并删掉同期写入的 model、model_reasoning_effort、model_context_window（由成员决定）。 */
+  removeModelKeys: boolean;
 }
 
-/** PUT 模型配置的结果；okOverridden 表示写入 user 层但未改变当前有效值。 */
-export interface UpdateModelProviderResult {
-  settings: ModelProviderSettingsDto;
-  status: "ok" | "okOverridden";
-  message: string;
+export interface RestoreCodexLegacyProviderResult {
+  /** 实际删掉的配置键（如 model_provider、model_providers.suduo、model）；没有可删的为空。 */
+  removed: string[];
+  settings: CodexLegacyProviderDto;
 }
 
 /** 基于 Codex app-server model/list 的官方模型清单。 */
