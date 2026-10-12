@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** Agent 接入整合 A4：会话里的模型芯片显示实际模型、推理强度只列该模型支持的、模型不可用时给「换一个模型」。 */
 
-const apiMocks = vi.hoisted(() => ({ agentModels: vi.fn(), codexModels: vi.fn(), updateSession: vi.fn() }));
+const apiMocks = vi.hoisted(() => ({ agentModels: vi.fn(), agentSettings: vi.fn(), codexModels: vi.fn(), updateSession: vi.fn() }));
 vi.mock("../src/api/client.js", () => ({ api: apiMocks }));
 
 const { TooltipProvider } = await import("../src/components/ui/tooltip.js");
@@ -23,7 +23,29 @@ let root: Root | null = null;
 beforeEach(() => {
   applyLocalePreference("zh-CN");
   apiMocks.agentModels.mockResolvedValue({ models: [], items: [], source: "none", updatedAt: null });
+  apiMocks.agentSettings.mockResolvedValue(settingsWith({}));
 });
+
+function settingsWith(defaults: Record<string, { model: string | null; effort: string | null }>) {
+  return {
+    defaultAgentId: "codex",
+    globalConcurrency: 4,
+    agents: ["codex", "claude-code", "opencode"].map((id) => ({ id, enabled: true, binOverride: null, concurrency: 2, defaults: defaults[id] ?? { model: null, effort: null } })),
+  };
+}
+
+/** 打开模型菜单里的一个子菜单（键盘：子菜单项上按右方向键），返回子菜单里「跟随默认」旁的说明。 */
+async function followNote(subLabel: string, noteId: string): Promise<string | null | undefined> {
+  const trigger = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.startsWith(subLabel));
+  await act(async () => {
+    trigger?.focus();
+    trigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  return document.querySelector(`[data-testid="${noteId}"]`)?.textContent;
+}
 
 afterEach(async () => {
   await act(async () => root?.unmount());
@@ -165,5 +187,37 @@ describe("模型不可用时给「换一个模型」", () => {
 
     const plain = await render(<TurnView turn={failedTurn("rate_limit")} now={10} actions={{ onSwitchModel }} />);
     expect(q(plain, "turn-error-switch-model")).toBeNull();
+  });
+});
+
+describe("「跟随默认」显示实际会用的值（A4：跟随默认 = SuDuo 里给这家设的默认）", () => {
+  const items = [option("opus", "Opus", ["low", "high"], true), option("sonnet", "Sonnet", ["low", "high"]), option("haiku", "Haiku", [])];
+
+  it("设了 SuDuo 默认：模型与推理强度旁写它，芯片在 Agent 报实际模型前也写它", async () => {
+    apiMocks.agentModels.mockResolvedValue({ models: ["opus", "sonnet", "haiku"], items, source: "cached", updatedAt: 1 });
+    apiMocks.agentSettings.mockResolvedValue(settingsWith({ "claude-code": { model: "sonnet", effort: "high" } }));
+    const node = await render(<SessionModelSwitcher session={session({ agent: { displayName: "Claude Code", readOnlyCapable: true, capabilities: [] } })} provider={null} open onChanged={vi.fn()} onOpenSettings={vi.fn()} onError={vi.fn()} />);
+    expect(q(node, "model-chip")?.querySelector("span.truncate")?.textContent).toBe("Sonnet");
+    expect(await followNote("模型", "model-follow-note")).toBe("Sonnet");
+    expect(await followNote("推理强度", "effort-follow-note")).toBe("深入");
+  });
+
+  it("没设：写「跟随 <Agent> 自己的默认」；会话换了个不支持默认档位的模型时推理强度也这么写", async () => {
+    apiMocks.agentModels.mockResolvedValue({ models: ["opus", "sonnet", "haiku"], items, source: "cached", updatedAt: 1 });
+    await render(<SessionModelSwitcher session={session({ agent: { displayName: "Claude Code", readOnlyCapable: true, capabilities: [] } })} provider={null} open onChanged={vi.fn()} onOpenSettings={vi.fn()} onError={vi.fn()} />);
+    expect(await followNote("模型", "model-follow-note")).toBe("跟随 Claude Code 自己的默认");
+    await act(async () => root?.unmount());
+    document.body.innerHTML = "";
+
+    apiMocks.agentSettings.mockResolvedValue(settingsWith({ "claude-code": { model: "sonnet", effort: "high" } }));
+    await render(<SessionModelSwitcher session={session({ model: "haiku", agent: { displayName: "Claude Code", readOnlyCapable: true, capabilities: [] } })} provider={null} open onChanged={vi.fn()} onOpenSettings={vi.fn()} onError={vi.fn()} />);
+    expect(await followNote("推理强度", "effort-follow-note")).toBe("跟随 Claude Code 自己的默认");
+  });
+
+  it("Codex 照旧：不取 Agent 设置，说明来自设置页的全局默认", async () => {
+    apiMocks.codexModels.mockResolvedValue({ models: ["gpt-x"], items: [option("gpt-x", "GPT X", ["low"], true)] });
+    await render(<SessionModelSwitcher session={session({ agentId: "codex" })} provider={{ model: "gpt-5.6-sol", reasoningEffort: "low" } as never} open onChanged={vi.fn()} onOpenSettings={vi.fn()} onError={vi.fn()} />);
+    expect(apiMocks.agentSettings).not.toHaveBeenCalled();
+    expect(await followNote("模型", "model-follow-note")).toBe("5.6 Sol");
   });
 });

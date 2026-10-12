@@ -554,14 +554,15 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 - 「换一个模型」：Claude 翻译器原本就把 `model_not_found` 作为 `runtime.error` 的 `code` 带出；时间线认它，错误说成「所选模型不可用…」并在收口时保留，错误卡给「换一个模型」（打开输入框底栏的模型菜单，`SessionModelSwitcher` 支持外部打开）。Codex 与 ACP 没有可靠的错误码，不认（不按文字猜）。
 - testid 基线重生成（静态 488 对，动态仍 15 处）。
 
-**偏差**
-- 每家默认只在开工对话框预选（需求原话）；委派、评审、房间任务、试做等不经对话框开的会话不套用，仍跟随 Agent 自己的默认。会话里选「跟随默认」也是 Agent 自己的默认，不是 SuDuo 里设的。
-- ACP 切回「跟随默认」不会恢复建会话时的值（协议没有「恢复默认」），保持上次切到的；芯片显示的是实际值。
+**偏差与决定**
+- 【已定（2026-10-12，用户拍板）】「跟随默认」= SuDuo 里给这家设的默认：会话模型为跟随默认（`session.model` 为 null）时，Claude Code 与 ACP 各家在回合开始时先用 Agent 设置里的 `defaults`，没设才交给 Agent 自己的默认；推理强度同理；会话里显式选了的照旧；Codex 不变（跟随默认 = Codex 配置里的默认）。只在一处解析：`MessageService.send` 开回合时经 `turnModelResolver`（`agent-models.ts` 的 `resolveTurnModel`）——开工、委派、评审、房间任务、试做都从这里开回合，不在各条开会话的路径上分别处理。默认推理强度是配着默认模型设的：会话显式换了别的模型时，只在选的就是默认模型、或这家报过该模型支持这一档时才套用。改了默认，跟随默认的会话下一个回合就用新的。前端模型菜单里「跟随默认」旁写实际会用的值：设了 SuDuo 默认写它，没设写「跟随 <Agent> 自己的默认」（推理强度同理）；芯片在 Agent 报实际模型前也按它显示。开工对话框仍按默认预选（显式写进会话）。
+- ACP 切回「跟随默认」：设了 SuDuo 默认时经 `session/set_config_option` 切到它；没设则不会恢复建会话时的值（协议没有「恢复默认」），保持上次切到的，芯片如实显示。
 - 「换一个模型」只覆盖 Claude（`model_not_found`）。
 - 设置搜索没有收录「默认模型」行（八家共用同名行，搜到也不知道去哪家）。
 
 **实测与复核**：待主线程补（Claude 订阅下 `supportedModels()` 的真实返回与 `resolvedModel`、init / 回复里的模型名；OpenCode 等 ACP Agent 的 `configOptions` 与切换；分支栈界面走查；独立复核）。
 - 质量门（worktree `client/`）：typecheck、lint 通过；test 通过（contracts 12、desktop 47、server 906、web 1003）。
+- 「跟随默认」解析追加提交后：typecheck、lint、test 通过（contracts 12、desktop 47、server 913、web 1006；testid 基线静态 490 对、动态 15 处）；新增 `server/test/turn-model-defaults.test.ts`（规则单测 + 真的消息服务接真的委派、评审服务，证明走同一处解析）与前端「跟随默认」说明的用例。
 
 ---
 

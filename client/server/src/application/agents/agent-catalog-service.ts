@@ -251,6 +251,11 @@ export class AgentCatalogService {
     for (const listener of this.settingsListeners) listener();
   }
 
+  /** 这家 Agent 的默认模型与推理强度（A4）；没设为 null。 */
+  modelDefaults(agentId: string): { model: string | null; effort: string | null } {
+    return this.options.store.defaults(agentId);
+  }
+
   /** 这家 Agent 同时运行中的回合上限（多 Agent 协作 S8）：用户设的，没设用配置表的默认值；不认识的 Agent 为 1。 */
   concurrency(agentId: string): number {
     const descriptor = this.catalog.find((agent) => agent.id === agentId);

@@ -113,3 +113,40 @@ export async function agentModelList(
   }
   return { items: [], source: "none", updatedAt: null };
 }
+
+/** 一个回合用的模型与推理强度；null = 交给 Agent 自己的默认。 */
+export interface TurnModelChoice {
+  model: string | null;
+  effort: string | null;
+}
+
+/** 回合开始时按会话所属的 Agent 解析出实际下发的模型与推理强度。 */
+export type TurnModelResolver = (agentId: string, session: TurnModelChoice) => TurnModelChoice;
+
+/**
+ * 「跟随默认」的解析（A4，用户 2026-10-12 拍板）：Codex 不变（跟随默认 = Codex 配置里的默认，由 Codex 自己解析）；
+ * 其他家会话里显式选了的照旧，跟随默认（null）先用 SuDuo 里给这家设的默认，没设才交给 Agent 自己的默认。
+ * 推理强度同理；SuDuo 的默认推理强度是配着默认模型选的，会话显式换了别的模型时只在确知它支持这一档时才套用
+ * （选的就是默认模型，或这家报过这个模型支持它），免得带着不支持的档位让回合失败。
+ */
+export function resolveTurnModel(
+  agentId: string,
+  session: TurnModelChoice,
+  defaults: TurnModelChoice,
+  supportedEfforts: (model: string) => readonly string[] | null = () => null,
+): TurnModelChoice {
+  if (agentId === "codex") return session;
+  const model = session.model ?? defaults.model;
+  if (session.effort !== null || defaults.effort === null) return { model, effort: session.effort };
+  const fits = session.model === null || session.model === defaults.model || (supportedEfforts(session.model)?.includes(defaults.effort) ?? false);
+  return { model, effort: fits ? defaults.effort : null };
+}
+
+/** 接上 Agent 设置里的默认与模型列表缓存（判断某个模型支持哪些档位）。 */
+export function turnModelResolver(dependencies: { defaults(agentId: string): TurnModelChoice; cache?: AgentModelCache | undefined }): TurnModelResolver {
+  return (agentId, session) =>
+    resolveTurnModel(agentId, session, dependencies.defaults(agentId), (model) => {
+      const item = dependencies.cache?.get(agentId)?.items.find((candidate) => candidate.model === model || candidate.id === model);
+      return item === undefined ? null : item.supportedReasoningEfforts;
+    });
+}

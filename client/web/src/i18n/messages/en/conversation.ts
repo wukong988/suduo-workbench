@@ -106,6 +106,7 @@ export const conversation = {
     openAgentSettings: "AI agent settings…",
     actual: (model: string) => `Model in use: ${model}`,
     noEfforts: "This model has no reasoning effort levels to choose from",
+    followAgentDefault: (agent: string) => `${agent}'s own default`,
   },
   approval: {
     label: "Waiting for you",

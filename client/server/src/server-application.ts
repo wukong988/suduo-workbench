@@ -79,7 +79,7 @@ import { AgentAccessChecker } from "./application/agents/agent-access-check.js";
 import { LaunchAccess, OPENAI_DEFAULT_BASE_URL } from "./application/agents/launch-access.js";
 import { agentKeyRef, LocalSecretStore } from "./application/secrets/local-secret-store.js";
 import { AgentModelCache, agentModelsPathFor } from "./application/agents/agent-model-cache.js";
-import { acpModelOptions, claudeModelOptions } from "./application/agents/agent-models.js";
+import { acpModelOptions, claudeModelOptions, turnModelResolver } from "./application/agents/agent-models.js";
 import { terminalOpener } from "./application/agents/terminal-login.js";
 import { MCP_ENDPOINT_PATH } from "./infrastructure/mcp/mcp-endpoint.js";
 import { ToolTokenRegistry } from "./infrastructure/mcp/tool-tokens.js";
@@ -556,6 +556,8 @@ export function createSuDuoApplication(
     limits: () => ({ global: agentCatalog.globalConcurrency(), perAgent: (agentId) => agentCatalog.concurrency(agentId) }),
   });
   messageService.setScheduler(turnScheduler);
+  // 「跟随默认」的回合用 SuDuo 里给这家 Agent 设的默认模型 / 推理强度（A4；Codex 不变）。
+  messageService.setTurnModelResolver(turnModelResolver({ defaults: (agentId) => agentCatalog.modelDefaults(agentId), cache: agentModels }));
   cancelQueuedTurns = (sessionId, reason) => turnScheduler.cancelSession(sessionId, reason);
   agentCatalog.onSettingsChanged(() => turnScheduler.refresh());
   // 接入或 Key 变了：Claude 的启动设置文件跟着换内容或删掉（不留旧 Key）。

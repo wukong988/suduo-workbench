@@ -112,6 +112,8 @@ export const conversation = {
     /** 芯片的提示：Agent 报的当前实际模型（A4）。 */
     actual: (model: string) => `当前实际模型：${model}`,
     noEfforts: "这个模型没有可选的推理强度",
+    /** 「跟随默认」旁的说明：没在 SuDuo 里给这家设默认时（A4）。 */
+    followAgentDefault: (agent: string) => `跟随 ${agent} 自己的默认`,
   },
   /** 审批坞：普通审批与 SuDuo 写工具的确认卡。 */
   approval: {
