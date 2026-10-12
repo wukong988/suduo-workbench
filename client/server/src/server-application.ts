@@ -354,7 +354,8 @@ export function createSuDuoApplication(
     env: () => codexEnvironment,
     onAccountChanged: () => restartCodexWhenIdle(),
   });
-  const modelProviderService = new ModelProviderService({ controlPlane: runtime });
+  // Codex 的模型清单取到就记进模型缓存（A4 复核中 2）：开回合解析「跟随默认」时，前后端用同一份清单判断默认推理强度配不配得上。
+  const modelProviderService = new ModelProviderService({ controlPlane: runtime, onModelOptions: (items) => agentModels.set("codex", items) });
   const mcpService = new McpService({
     controlPlane: runtime,
     codexBin: options.codexBin,

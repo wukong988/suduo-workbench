@@ -214,6 +214,12 @@ describe("「跟随默认」显示实际会用的值（A4：跟随默认 = SuDuo
     expect(await followNote("推理强度", "effort-follow-note")).toBe("跟随 Claude Code 自己的默认");
   });
 
+  it("芯片在打开菜单前就按 SuDuo 默认显示（不用先点开菜单）", async () => {
+    apiMocks.agentSettings.mockResolvedValue(settingsWith({ codex: { model: "gpt-5.5", effort: null } }));
+    const node = await render(<SessionModelSwitcher session={session({ agentId: "codex" })} provider={{ model: "gpt-5.4", reasoningEffort: null } as never} onChanged={vi.fn()} onOpenSettings={vi.fn()} onError={vi.fn()} />);
+    await vi.waitFor(() => expect(q(node, "model-chip")?.querySelector("span.truncate")?.textContent).toBe("5.5"));
+  });
+
   it("Codex：没设 SuDuo 默认时说明来自 Codex 自己的默认；设了就用它", async () => {
     apiMocks.codexModels.mockResolvedValue({ models: ["gpt-x"], items: [option("gpt-x", "GPT X", ["low"], true)] });
     apiMocks.agentSettings.mockResolvedValue(settingsWith({}));

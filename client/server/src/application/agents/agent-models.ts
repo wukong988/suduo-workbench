@@ -134,18 +134,34 @@ export function resolveTurnModel(
   session: TurnModelChoice,
   defaults: TurnModelChoice,
   supportedEfforts: (model: string) => readonly string[] | null = () => null,
+  /** 这家 Agent 自己的默认模型（它报的清单里标默认的那个）；不知道为 null。 */
+  ownDefaultModel: () => string | null = () => null,
 ): TurnModelChoice {
   const model = session.model ?? defaults.model;
   if (session.effort !== null || defaults.effort === null) return { model, effort: session.effort };
-  const fits = session.model === null || session.model === defaults.model || (supportedEfforts(session.model)?.includes(defaults.effort) ?? false);
+  let fits: boolean;
+  if (session.model === null && defaults.model !== null) fits = true;
+  else if (session.model !== null) fits = session.model === defaults.model || (supportedEfforts(session.model)?.includes(defaults.effort) ?? false);
+  else {
+    // 只设了默认推理强度、模型跟随 Agent 自己的默认：确知那个模型不支持这一档时不套用（A4 复核中 3）；不知道就照设的给。
+    const own = ownDefaultModel();
+    const efforts = own === null ? null : supportedEfforts(own);
+    fits = efforts === null || efforts.length === 0 || efforts.includes(defaults.effort);
+  }
   return { model, effort: fits ? defaults.effort : null };
 }
 
 /** 接上 Agent 设置里的默认与模型列表缓存（判断某个模型支持哪些档位）。 */
 export function turnModelResolver(dependencies: { defaults(agentId: string): TurnModelChoice; cache?: AgentModelCache | undefined }): TurnModelResolver {
   return (agentId, session) =>
-    resolveTurnModel(agentId, session, dependencies.defaults(agentId), (model) => {
-      const item = dependencies.cache?.get(agentId)?.items.find((candidate) => candidate.model === model || candidate.id === model);
-      return item === undefined ? null : item.supportedReasoningEfforts;
-    });
+    resolveTurnModel(
+      agentId,
+      session,
+      dependencies.defaults(agentId),
+      (model) => {
+        const item = dependencies.cache?.get(agentId)?.items.find((candidate) => candidate.model === model || candidate.id === model);
+        return item === undefined ? null : item.supportedReasoningEfforts;
+      },
+      () => dependencies.cache?.get(agentId)?.items.find((candidate) => candidate.isDefault)?.model ?? null,
+    );
 }

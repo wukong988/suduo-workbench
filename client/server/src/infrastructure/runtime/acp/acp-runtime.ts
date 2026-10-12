@@ -16,6 +16,7 @@ import {
   type RuntimeApprovalMode,
   type RuntimeEventDraft,
   type RuntimeInput,
+  type RuntimeNoticePayload,
   type RuntimeSubscribeOptions,
   type RuntimeToolServer,
   type StartThreadInput,
@@ -501,7 +502,7 @@ export class AcpRuntime implements AgentRuntime {
       if (session.modes.kind === "modes") {
         await agent.connection.setSessionMode({ sessionId: session.threadId, modeId: wanted });
       } else if (session.modes.configId !== null) {
-        await agent.connection.setSessionConfigOption({ sessionId: session.threadId, configId: session.modes.configId, value: wanted });
+        await this.timed(agent.connection.setSessionConfigOption({ sessionId: session.threadId, configId: session.modes.configId, value: wanted }), "session/set_config_option");
       }
       session.appliedMode = wanted;
     } catch (error) {
@@ -512,7 +513,8 @@ export class AcpRuntime implements AgentRuntime {
   /**
    * 回合开始前按会话选的模型与推理强度切换（技术设计 D-T6，与切模式同一时机）：先模型、后思考档位
    * （换模型后可选的档位可能跟着变）。Agent 没有这类配置项、选的值它没列出、或切换失败：照常开跑，
-   * 用 Agent 当前的（模型芯片显示的是实际值），只记日志，不拦这次发送（ADR-0004）。
+   * 用 Agent 当前的（模型芯片显示的是实际值），不拦这次发送；选的值用不上时在会话里说一声（ADR-0004 告知，A4 复核）。
+   * 切换有超时，Agent 不回包也不会把回合卡住。
    */
   private async applyModelChoice(session: AcpSession, turn: QueuedTurn): Promise<void> {
     await this.setConfigValue(session, "model", turn.model);
@@ -525,16 +527,33 @@ export class AcpRuntime implements AgentRuntime {
     if (agent === null || option === null || typeof wanted !== "string" || wanted === option.current) return;
     if (!option.values.some((entry) => entry.value === wanted)) {
       this.log({ event: "acp.config_value_unavailable", agent: this.agentId, option: key, value: wanted });
+      this.modelSwitchFailed(session, wanted);
       return;
     }
     try {
-      const response = await agent.connection.setSessionConfigOption({ sessionId: session.threadId, configId: option.configId, value: wanted });
+      const response = await this.timed(
+        agent.connection.setSessionConfigOption({ sessionId: session.threadId, configId: option.configId, value: wanted }),
+        "session/set_config_option",
+      );
       // 回包是全部配置项的新状态；老 Agent 回空时按刚设的值记。
       if (Array.isArray(response?.configOptions) && response.configOptions.length > 0) this.updateModelConfig(session, response.configOptions);
       else this.updateModelConfig(session, null, { ...session.modelConfig, [key]: { ...option, current: wanted } });
     } catch (error) {
       this.log({ event: "acp.set_config_failed", agent: this.agentId, option: key, value: wanted, message: messageOf(error) });
+      this.modelSwitchFailed(session, wanted);
     }
+  }
+
+  private modelSwitchFailed(session: AcpSession, value: string): void {
+    // 前端按 code 用看的人的语言渲染；message 是给旧客户端的英文兜底。
+    this.emitRaw(session, {
+      type: "runtime.warning",
+      payload: {
+        code: "model-switch-failed",
+        message: `${this.options.agentName} couldn't switch to ${value}; this turn uses its current setting (the model chip shows what is actually in use).`,
+        params: { agent: this.options.agentName, value },
+      } satisfies RuntimeNoticePayload,
+    });
   }
 
   /** 记下模型与思考档位配置项的新状态；当前值变了就报一条线程设置（模型芯片显示实际值，A4）。 */

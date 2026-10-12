@@ -566,6 +566,17 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 **变基到 A2 后的调整**（2026-10-12，主线程）
 - A4 原本基于 A1，那时 Codex 的默认模型 / 推理强度在「模型服务」表单里（写 `~/.codex`）；A2 删掉了这张表单（SuDuo 不再写 `~/.codex`），并约定每家默认由 A4 补。变基后 Codex 也纳入：详情页显示「模型」块；`resolveTurnModel` 去掉 Codex 例外——跟随默认先用 SuDuo 里给 Codex 设的默认，没设交给 Codex 自己（它配置里的默认，或「接入」里给 SuDuo 保管的 Key 设的模型名）；会话模型菜单「跟随默认」旁的说明同样先认 SuDuo 默认。依据需求 4.3（每家详情页都有「模型」块）。
 - 冲突合并：契约 `AgentSettingDto` 同时有接入字段（A2）与 `defaults`（A4）；`agents-routes` 同时注册检测与模型来源；`SessionModelSwitcher` 的 `provider` 用 A2 的 `CodexDefaults`。
+
+**主线程实测、独立复核与修正**（2026-10-12）
+- 分支栈（18788，从 wt-a4 构建起；OpenCode 用 `OPENCODE_CONFIG` 指向测试配置，中转站 Key 经环境变量传入不落盘）：`e2e-models.mjs`——Claude 回合后模型来源 `agent`、11 个模型（SDK `supportedModels()`），芯片实际模型 `claude-opus-5-5`；OpenCode 来源 `agent`、13 个，切到另一个模型后第二回合 `thread.settings-updated` 报新模型；Codex 设 SuDuo 默认 `gpt-5.6-sol` 后「跟随默认」的会话回合按它下发（线程设置报 `gpt-5.6-sol`）。界面走查：Codex 与 Claude 详情页都有「模型」块（Codex 的模型清单约 1.7 秒到）。
+- 走查顺带发现（早已存在，非本片引入，归 A5）：服务进程里用 `spawnSync` 同步跑 `codex doctor`，`GET /api/v1/doctor` 期间整个事件循环卡住 13–18 秒，其他请求全部挂起（设置页、首启向导都会触发）。
+- 独立复核（审 `a4a3cd4..0bfcb46`）：高级问题 0；修了中 1–3 与低 2、3：
+  - 【中 1】会话模型芯片在打开菜单前不知道 SuDuo 默认（只在打开时取）→ 挂载时就取。
+  - 【中 2】服务端判断「默认推理强度配不配得上所选模型」用的模型缓存里没有 Codex 的清单，前后端判断不一致 → 每次取到 Codex 的 model/list 就记进模型缓存（`ModelProviderService.onModelOptions`）。
+  - 【中 3】只设默认推理强度、模型跟随 Agent 自己的默认时不做检查 → 确知 Agent 自己的默认模型（清单里标默认的那个）不支持这一档就不套用，不知道照设的给。Codex 的实际默认可能是 config.toml 或「接入」里的模型名，与 model/list 标默认的不一定一致（已知限制）。
+  - 【低 2、3】ACP 切模型 / 推理强度：`set_config_option` 加超时（与建会话同一超时），选的值它没列出或切换失败时在会话里提示（新 code `model-switch-failed`，中英文案）。
+  - 记为已知限制：ACP 改回跟随默认且没设 SuDuo 默认时不切回 Agent 原来的模型；Codex 有两处「模型」（接入里的模型名与「模型」块的默认），后者优先，界面未并列说明；开工对话框把预选值写进会话，之后改 SuDuo 默认对这些会话不生效（与委派、评审的跟随默认语义不同）。
+- 质量门（worktree `client/`）：typecheck、lint 通过；test 通过（contracts 12、desktop 47、server 945、web 1011）；testid 基线 499 对。
 - 「跟随默认」解析追加提交后：typecheck、lint、test 通过（contracts 12、desktop 47、server 913、web 1006；testid 基线静态 490 对、动态 15 处）；新增 `server/test/turn-model-defaults.test.ts`（规则单测 + 真的消息服务接真的委派、评审服务，证明走同一处解析）与前端「跟随默认」说明的用例。
 
 ---

@@ -56,6 +56,25 @@ describe("resolveTurnModel", () => {
     expect(resolveTurnModel("claude-code", { model: "unknown-model", effort: null }, defaults, efforts)).toEqual({ model: "unknown-model", effort: null });
   });
 
+  it("只设默认推理强度、模型跟随 Agent 自己的默认：确知那个模型不支持这一档就不套用，不知道照设的给", () => {
+    const defaults = { model: null, effort: "xhigh" };
+    const efforts = (model: string) => ({ "gpt-x": ["low", "medium"], "gpt-y": ["low", "xhigh"] })[model] ?? null;
+    expect(resolveTurnModel("codex", none, defaults, efforts, () => "gpt-x")).toEqual({ model: null, effort: null });
+    expect(resolveTurnModel("codex", none, defaults, efforts, () => "gpt-y")).toEqual({ model: null, effort: "xhigh" });
+    expect(resolveTurnModel("codex", none, defaults, efforts, () => null)).toEqual({ model: null, effort: "xhigh" });
+  });
+
+  it("Codex 的模型清单记进缓存后，显式换模型时同样按清单判断默认推理强度", () => {
+    const cache = new AgentModelCache(null);
+    cache.set("codex", [
+      { id: "gpt-x", model: "gpt-x", displayName: "X", isDefault: true, supportedReasoningEfforts: ["low", "high"], defaultReasoningEffort: null },
+      { id: "gpt-y", model: "gpt-y", displayName: "Y", isDefault: false, supportedReasoningEfforts: ["low"], defaultReasoningEffort: null },
+    ]);
+    const resolve = turnModelResolver({ defaults: () => ({ model: "gpt-z", effort: "high" }), cache });
+    expect(resolve("codex", { model: "gpt-x", effort: null })).toEqual({ model: "gpt-x", effort: "high" });
+    expect(resolve("codex", { model: "gpt-y", effort: null })).toEqual({ model: "gpt-y", effort: null });
+  });
+
   it("接 Agent 设置与模型缓存：设置改了下一个回合就用新的", () => {
     const dir = mkdtempSync(join(tmpdir(), "suduo-turn-model-"));
     closers.push(() => rmSync(dir, { recursive: true, force: true }));

@@ -414,6 +414,10 @@ describe("ACP 运行时（假 Agent 进程）", () => {
     await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(3));
     expect(context.calls().filter((call) => call["method"] === "session/set_config_option")).toHaveLength(2);
     expect(context.ofType("turn.completed").at(-1)!.payload).toMatchObject({ turn: { status: "completed" } });
+    // 选的值用不上：在会话里说一声（ADR-0004 告知，A4 复核）
+    expect(context.ofType("runtime.warning").map((event) => event.payload)).toContainEqual(
+      expect.objectContaining({ code: "model-switch-failed", params: { agent: expect.any(String), value: "ultra" } }),
+    );
   });
 
   it("没有模型类配置项的 Agent：照样报（两项为空，记成「不提供模型选择」），不报线程设置、不切换", async () => {

@@ -90,6 +90,9 @@ export const timeline = {
     /** 接入改了但还有回合在跑，这一回合仍用之前的接入（code access-change-pending）。 */
     accessChangePending: (agent: string) =>
       `${agent} 的接入改动还没生效：还有 ${agent} 的回合在跑，这一回合仍用之前的接入；它们都结束后，再发的消息才用新的接入。`,
+    /** 没能切到所选的模型 / 推理强度（code model-switch-failed）。 */
+    modelSwitchFailed: (agent: string, value: string) =>
+      `${agent} 没能切到所选的「${value}」，这一回合用它当前的设置（模型芯片上显示的是实际在用的）。可以在模型菜单里换一个。`,
     skillsBudget:
       "可用 skill 较多，描述已按 Codex 的上下文预算自动缩短——每个 skill 仍可正常选用；在设置里停用不常用的 skill 可让描述更完整。",
     unknownModel:

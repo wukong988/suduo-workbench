@@ -172,7 +172,9 @@ export type RuntimeNoticeCode =
   /** Agent 自己的会话记录找不到了（被清理或项目目录变了），只能新开；params.agent 为 Agent 名。 */
   | "agent-history-missing"
   /** 接入（A2）改了，但还有这家 Agent 的回合在跑，这一回合仍用之前的接入；都结束后下一条消息起用新的。params.agent 为 Agent 名。 */
-  | "access-change-pending";
+  | "access-change-pending"
+  /** 回合开始前没能把 Agent 切到所选的模型 / 推理强度（它没列出这个值或切换失败），这一回合用它当前的。params.agent、params.value。 */
+  | "model-switch-failed";
 
 /**
  * 带 code 的会话提示 payload：`message` 是英文兜底，给认不出 code 的旧客户端看。

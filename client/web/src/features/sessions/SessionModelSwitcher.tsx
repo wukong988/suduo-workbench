@@ -143,7 +143,7 @@ export function SessionModelSwitcher({
   const [items, setItems] = useState<CodexModelOptionDto[] | null>(null);
   const [saving, setSaving] = useState(false);
   const [innerOpen, setInnerOpen] = useState(false);
-  /** SuDuo 里给这家 Agent 设的默认（Codex 以外，A4）；还没取到为 null。 */
+  /** SuDuo 里给这家 Agent 设的默认（A4，各家含 Codex）；还没取到为 null。 */
   const [agentDefaults, setAgentDefaults] = useState<AgentModelDefaultsDto | null>(null);
   /** 列表只取一次（取过、或正在取就不再发）。 */
   const requested = useRef(false);
@@ -167,12 +167,24 @@ export function SessionModelSwitcher({
         ),
       )
       .catch(() => setItems([]));
-    // 「跟随默认」实际会用 SuDuo 里给这家设的默认（服务端开回合时解析，各家含 Codex）：取来说明给人看；取不到就当没设。
+  };
+
+  // 「跟随默认」实际会用 SuDuo 里给这家设的默认（服务端开回合时解析，各家含 Codex）：挂载时就取，芯片在打开菜单前
+  // 也按它显示（A4 复核中 1）；取不到就当没设。
+  useEffect(() => {
+    let alive = true;
     void Promise.resolve()
       .then(() => api.agentSettings())
-      .then((settings) => setAgentDefaults(settings.agents.find((agent) => agent.id === session.agentId)?.defaults ?? NO_DEFAULTS))
-      .catch(() => setAgentDefaults(NO_DEFAULTS));
-  };
+      .then((settings) => {
+        if (alive) setAgentDefaults(settings.agents.find((agent) => agent.id === session.agentId)?.defaults ?? NO_DEFAULTS);
+      })
+      .catch(() => {
+        if (alive) setAgentDefaults(NO_DEFAULTS);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [session.agentId]);
 
   // 由外面打开时同样去取列表（load 自己只取一次）。
   useEffect(() => {
