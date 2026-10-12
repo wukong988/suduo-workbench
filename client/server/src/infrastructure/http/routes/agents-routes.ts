@@ -2,14 +2,15 @@ import type { FastifyInstance } from "fastify";
 import type {
   AgentAccessCheckDto,
   AgentLoginResultDto,
+  AgentModelsResponse,
   CodexModelOptionDto,
-  CodexModelsResponse,
   SetAgentKeyRequest,
   UpdateAgentSettingsRequest,
 } from "@suduo/client-contracts";
 import type { AgentAccessChecker } from "../../../application/agents/agent-access-check.js";
 import type { AgentCatalogService } from "../../../application/agents/agent-catalog-service.js";
-import { agentModelOptions } from "../../../application/agents/agent-models.js";
+import type { AgentModelCache } from "../../../application/agents/agent-model-cache.js";
+import { agentModelList } from "../../../application/agents/agent-models.js";
 import type { OpenTerminal } from "../../../application/agents/terminal-login.js";
 import { ApiError } from "../../../application/api-error.js";
 
@@ -21,6 +22,8 @@ export interface AgentsRouteDependencies {
   codexModelOptions?: () => Promise<CodexModelOptionDto[]>;
   /** 用当前接入检测（Agent 接入整合 A2）；不给时不注册检测接口。 */
   agentAccessCheck?: AgentAccessChecker;
+  /** 各家 Agent 上一次报的模型列表（A4）；没有时 Claude 给兜底、ACP 先不给。 */
+  agentModels?: AgentModelCache;
 }
 
 export function registerAgentsRoutes(server: FastifyInstance, dependencies: AgentsRouteDependencies): void {
@@ -43,11 +46,14 @@ export function registerAgentsRoutes(server: FastifyInstance, dependencies: Agen
     return { opened, command };
   });
 
-  // 会话级模型选择器按 Agent 取选项（与 /api/v1/codex/models 同形）。
-  server.get<{ Params: { agentId: string } }>("/api/v1/agents/:agentId/models", async (request): Promise<CodexModelsResponse> => {
+  // 模型选择器按 Agent 取选项（与 /api/v1/codex/models 同形），另带来源（A4：agent / cached / fallback / none）。
+  server.get<{ Params: { agentId: string } }>("/api/v1/agents/:agentId/models", async (request): Promise<AgentModelsResponse> => {
     agents.descriptor(request.params.agentId);
-    const items = await agentModelOptions(request.params.agentId, dependencies.codexModelOptions ?? (async () => []));
-    return { models: items.map((item) => item.id), items };
+    const list = await agentModelList(request.params.agentId, {
+      codexModels: dependencies.codexModelOptions ?? (async () => []),
+      cache: dependencies.agentModels,
+    });
+    return { models: list.items.map((item) => item.id), items: list.items, source: list.source, updatedAt: list.updatedAt };
   });
 
   server.get("/api/v1/settings/agents", async () => agents.settings());

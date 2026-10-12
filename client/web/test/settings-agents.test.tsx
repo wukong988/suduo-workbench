@@ -2,9 +2,10 @@
 
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AgentDto, AgentListDto, AgentSettingDto, AgentSettingsDto } from "@suduo/client-contracts";
+import type { AgentDto, AgentListDto, AgentModelDefaultsDto, AgentModelsResponse, AgentSettingDto, AgentSettingsDto, CodexModelOptionDto } from "@suduo/client-contracts";
 
 const apiMocks = vi.hoisted(() => ({
+  agentModels: vi.fn(),
   agentSettings: vi.fn(),
   checkAgentAccess: vi.fn(),
   codexAccount: vi.fn(),
@@ -110,7 +111,11 @@ function agentList(agents: AgentDto[] = [CODEX, CLAUDE, OPENCODE, GEMINI], defau
   return { defaultAgentId, agents };
 }
 
-function agentSettings(binOverrides: Record<string, string> = {}, access: Record<string, Partial<AgentSettingDto>> = {}): AgentSettingsDto {
+function agentSettings(
+  binOverrides: Record<string, string> = {},
+  access: Record<string, Partial<AgentSettingDto>> = {},
+  defaults: Record<string, AgentModelDefaultsDto> = {},
+): AgentSettingsDto {
   return {
     defaultAgentId: "codex",
     globalConcurrency: 4,
@@ -124,6 +129,7 @@ function agentSettings(binOverrides: Record<string, string> = {}, access: Record
       keyMasked: null,
       model: null,
       contextWindow: null,
+      defaults: defaults[id] ?? { model: null, effort: null },
       ...access[id],
     })),
   };
@@ -131,6 +137,23 @@ function agentSettings(binOverrides: Record<string, string> = {}, access: Record
 
 /** Codex 用 SuDuo 保管的 Key（且 Key 在）。 */
 const CODEX_SUDUO_KEY = { codex: { access: "suduo_key" as const, keyMasked: "••••3f9a", baseUrl: "https://llm.example.com/v1" } };
+
+const modelOption = (id: string, displayName: string, efforts: string[], isDefault = false): CodexModelOptionDto => ({
+  id,
+  model: id,
+  displayName,
+  isDefault,
+  supportedReasoningEfforts: efforts,
+  defaultReasoningEffort: null,
+});
+
+/** Claude 没报过时的兜底别名（与服务端 CLAUDE_FALLBACK_MODELS 同形）。 */
+const CLAUDE_FALLBACK: AgentModelsResponse = {
+  models: ["opus", "sonnet", "haiku"],
+  items: [modelOption("opus", "Opus", ["low", "medium", "high", "xhigh", "max"]), modelOption("sonnet", "Sonnet", ["low", "medium", "high", "xhigh", "max"]), modelOption("haiku", "Haiku", [])],
+  source: "fallback",
+  updatedAt: null,
+};
 
 let harness: SettingsHarness | null = null;
 
@@ -141,6 +164,31 @@ async function open(path: string): Promise<SettingsHarness> {
 
 const q = (node: ParentNode, testId: string) => node.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
 
+/** 用键盘打开 Radix 的下拉（jsdom 里没有指针事件的定位）。 */
+async function openSelect(trigger: HTMLElement | null): Promise<void> {
+  if (trigger === null) throw new Error("select trigger not found");
+  // Radix 打开时把选中项滚进视野：jsdom 没有 scrollIntoView。
+  Element.prototype.scrollIntoView ??= () => undefined;
+  await act(async () => {
+    trigger.focus();
+    trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  });
+  await settle(2);
+}
+
+async function closeSelect(): Promise<void> {
+  const content = document.querySelector<HTMLElement>('[role="listbox"]');
+  await act(async () => content?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  await settle(2);
+}
+
+async function chooseOption(trigger: HTMLElement | null, label: string): Promise<void> {
+  await openSelect(trigger);
+  const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((entry) => entry.textContent === label);
+  if (option === undefined) throw new Error(`option not found: ${label}`);
+  await click(option);
+}
+
 /** 提示条的文字（showMessage 把文字包在一个元素里交给 sonner）。 */
 function toasted(mock: ReturnType<typeof vi.fn>): string[] {
   return mock.mock.calls.map((call) => String((call[0] as { props?: { children?: unknown } }).props?.children ?? ""));
@@ -150,6 +198,7 @@ beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   localStorage.clear();
   apiMocks.agentSettings.mockResolvedValue(agentSettings());
+  apiMocks.agentModels.mockImplementation(async (id: string) => (id === "claude-code" ? CLAUDE_FALLBACK : { models: [], items: [], source: "none", updatedAt: null }));
   apiMocks.codexAccount.mockResolvedValue({ mode: "none", email: null, plan: null, requiresOpenaiAuth: true });
   apiMocks.codexModels.mockResolvedValue({ models: ["gpt-5"], items: [] });
   apiMocks.codexStatusUrl.mockReturnValue("/api/v1/codex/status");
@@ -374,6 +423,64 @@ describe("Agent 详情页", () => {
     expect(health[0]?.textContent).toContain("需要登录：2.1.284");
   });
 
+  it("模型块（A4）：Claude 没报过时列兜底别名并标「兜底」，按设置里的默认显示；改默认模型经 PUT 的 defaults 保存，新模型不支持已设的推理强度时一起清掉", async () => {
+    apiMocks.agentSettings.mockResolvedValue(agentSettings({}, {}, { "claude-code": { model: "opus", effort: "high" } }));
+    apiMocks.updateAgentSettings.mockResolvedValue(agentSettings({}, {}, { "claude-code": { model: "sonnet", effort: "high" } }));
+    const { node } = await open("/settings/agents/claude-code");
+    await vi.waitFor(() => expect(q(node, "agent-default-model")).not.toBeNull());
+    const block = q(node, "agent-model-block");
+    expect(block?.dataset["source"]).toBe("fallback");
+    expect(block?.querySelector("h3")?.parentElement?.textContent).toContain("兜底");
+    expect(q(node, "agent-model-source")?.textContent).toContain("Claude Code 还没报告过可用模型");
+    expect(q(node, "agent-default-model")?.textContent).toBe("Opus");
+    expect(q(node, "agent-default-effort")?.textContent).toBe("深入");
+
+    await chooseOption(q(node, "agent-default-model"), "Sonnet");
+    expect(apiMocks.updateAgentSettings).toHaveBeenLastCalledWith({ agents: [{ id: "claude-code", defaults: { model: "sonnet" } }] });
+    await chooseOption(q(node, "agent-default-model"), "Haiku");
+    expect(apiMocks.updateAgentSettings).toHaveBeenLastCalledWith({ agents: [{ id: "claude-code", defaults: { model: "haiku", effort: null } }] });
+    expect(toasted(toastMocks.success)).toContain("已保存，下次开工时预选。");
+  });
+
+  it("模型块：推理强度只列所选模型支持的档位；跟随默认时用 Agent 报的默认模型的档位；Haiku 这类没有档位的说明没有", async () => {
+    apiMocks.agentModels.mockResolvedValue({
+      models: ["opus", "haiku"],
+      items: [modelOption("opus", "Opus", ["low", "high"], true), modelOption("haiku", "Haiku", [])],
+      source: "cached",
+      updatedAt: 5,
+    } satisfies AgentModelsResponse);
+    const { node } = await open("/settings/agents/claude-code");
+    await vi.waitFor(() => expect(q(node, "agent-default-effort")).not.toBeNull());
+    expect(q(node, "agent-model-source")?.textContent).toContain("上一次报告的");
+    expect(q(node, "agent-default-model")?.textContent).toBe("跟随 Claude Code 默认");
+    await openSelect(q(node, "agent-default-effort"));
+    expect([...document.querySelectorAll('[role="option"]')].map((option) => option.textContent)).toEqual(["跟随模型", "快速", "深入"]);
+    await closeSelect();
+
+    apiMocks.agentSettings.mockResolvedValue(agentSettings({}, {}, { "claude-code": { model: "haiku", effort: null } }));
+    await harness?.unmount();
+    const again = await open("/settings/agents/claude-code");
+    await vi.waitFor(() => expect(q(again.node, "agent-default-effort-none")).not.toBeNull());
+  });
+
+  it("模型块：ACP 还不知道时写「开工后可选」；报过「没有模型可选」时说明用它自己的设置；Codex 也有这一块（需求 4.3）", async () => {
+    const later = await open("/settings/agents/gemini");
+    await vi.waitFor(() => expect(q(later.node, "agent-model-empty")).not.toBeNull());
+    expect(q(later.node, "agent-model-block")?.dataset["source"]).toBe("none");
+    expect(q(later.node, "agent-model-empty")?.textContent).toContain("开工后可在会话的模型菜单里选");
+    await harness?.unmount();
+
+    apiMocks.agentModels.mockResolvedValue({ models: [], items: [], source: "cached", updatedAt: 1 });
+    const empty = await open("/settings/agents/gemini");
+    await vi.waitFor(() => expect(q(empty.node, "agent-model-empty")).not.toBeNull());
+    expect(q(empty.node, "agent-model-empty")?.textContent).toBe("Gemini CLI 没有提供模型选择，用它自己的设置。");
+    await harness?.unmount();
+
+    apiMocks.agentModels.mockResolvedValue({ models: ["gpt-5"], items: [], source: "agent", updatedAt: null });
+    const codex = await open("/settings/agents/codex");
+    await vi.waitFor(() => expect(q(codex.node, "agent-model-block")).not.toBeNull());
+  });
+
   it("可执行文件路径：填了走保存条保存到 binOverride，可恢复自动查找；填的路径找不到时说清楚", async () => {
     const { node } = await open("/settings/agents/claude-code");
     const input = node.querySelector<HTMLInputElement>('[data-testid="agent-path-input"]');
@@ -460,6 +567,7 @@ describe("Agent 详情页", () => {
     expect([...(detail?.querySelectorAll("h3") ?? [])].map((heading) => heading.textContent)).toEqual([
       "Status and installation",
       "Access",
+      "Model",
       "Permissions",
       "Diagnostics",
     ]);

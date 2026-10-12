@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 487,
+  "total": 499,
   "files": {
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
@@ -116,6 +116,8 @@
       "start-agent",
       "start-effort",
       "start-model",
+      "start-model-fallback",
+      "start-model-later",
       "start-options",
       "start-permission"
     ],
@@ -413,8 +415,11 @@
       "sessions-rail"
     ],
     "web/src/features/sessions/SessionModelSwitcher.tsx": [
+      "effort-follow-note",
       "model-chip",
-      "model-menu"
+      "model-follow-note",
+      "model-menu",
+      "model-menu-no-efforts"
     ],
     "web/src/features/sessions/SessionsPage.tsx": [
       "delete-with-children",
@@ -461,6 +466,7 @@
       "turn",
       "turn-card",
       "turn-error",
+      "turn-error-switch-model",
       "turn-summary"
     ],
     "web/src/features/sessions/stream/UserBubble.tsx": [
@@ -536,6 +542,14 @@
       "agent-version",
       "settings-agent-detail",
       "settings-open-config-file"
+    ],
+    "web/src/features/settings/sections/agents/AgentModelBlock.tsx": [
+      "agent-default-effort",
+      "agent-default-effort-none",
+      "agent-default-model",
+      "agent-model-block",
+      "agent-model-empty",
+      "agent-model-source"
     ],
     "web/src/features/settings/sections/agents/AgentPermissionTable.tsx": [
       "agent-permission-table",

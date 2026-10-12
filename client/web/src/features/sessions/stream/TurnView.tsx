@@ -5,6 +5,7 @@ import {
   ChevronRightIcon,
   CircleDashedIcon,
   CircleIcon,
+  CpuIcon,
   FileDiffIcon,
   FileSearchIcon,
   FolderTreeIcon,
@@ -44,6 +45,8 @@ export interface TurnViewActions {
   onOpenChange?(path: string): void;
   onViewChanges?(): void;
   onRetry?(turn: TurnTimeline): void;
+  /** 选的模型不可用时（A4）：打开输入框底栏的模型菜单换一个。 */
+  onSwitchModel?(): void;
   /** 回到这一轮开始前（用回合前的自动存档还原）。 */
   onRestoreBefore?(turn: TurnTimeline): void;
   /** Codex 报回的是绝对路径：显示时换成项目内相对路径。 */
@@ -93,7 +96,11 @@ export function TurnView({
           {turn.error.message}
         </p>
       ) : (
-        <ErrorCard message={turn.error.message} onRetry={actions.onRetry === undefined ? undefined : () => actions.onRetry?.(turn)} />
+        <ErrorCard
+          message={turn.error.message}
+          onRetry={actions.onRetry === undefined ? undefined : () => actions.onRetry?.(turn)}
+          onSwitchModel={turn.error.modelUnavailable === true ? actions.onSwitchModel : undefined}
+        />
       )}
       {slot === undefined || slot === null ? null : (
         <div data-testid="assistant-turn-slot">{slot}</div>
@@ -395,7 +402,7 @@ function PlanMark({ status, running }: { status: PlanStepView["status"]; running
 
 // ---------- 结束 ----------
 
-function ErrorCard({ message, onRetry }: { message: string; onRetry?: (() => void) | undefined }) {
+function ErrorCard({ message, onRetry, onSwitchModel }: { message: string; onRetry?: (() => void) | undefined; onSwitchModel?: (() => void) | undefined }) {
   const text = useT().conversation.turn.error;
   // 点过一次就不能再点：避免连点把同一句话排进队列好几份。
   const [retried, setRetried] = useState(false);
@@ -406,6 +413,12 @@ function ErrorCard({ message, onRetry }: { message: string; onRetry?: (() => voi
         <p className="m-0 text-small font-medium text-foreground">{text.title}</p>
         <p className="m-0 text-small break-words text-muted-foreground">{message}</p>
       </div>
+      {onSwitchModel === undefined ? null : (
+        <Button size="sm" variant="secondary" onClick={onSwitchModel} data-testid="turn-error-switch-model">
+          <CpuIcon />
+          {text.switchModel}
+        </Button>
+      )}
       {onRetry === undefined ? null : (
         <Button
           size="sm"

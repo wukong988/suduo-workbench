@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Options, PermissionResult, Query, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { ModelInfo, Options, PermissionResult, Query, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { JsonValue, RuntimeEventDraft, ThreadRef } from "@suduo/client-contracts";
 import { OMITTED_IMAGE_URL } from "../src/infrastructure/runtime/suduo-tool-item.js";
@@ -132,6 +132,20 @@ describe("Claude 消息翻译成 SuDuo 的条目", () => {
     expect(items(t.translate(assistant("m2", [{ type: "text", text: "整段" }])), "item.completed")).toEqual([{ type: "agentMessage", id: "m2:0", text: "整段" }]);
   });
 
+  it("实际模型：init 报一次，之后以回复里带的为准（换了才报）；本地合成的消息、报错消息不算（A4）", () => {
+    const t = translator();
+    const settings = (events: TranslatedEvent[]) => events.filter((event) => event.type === "thread.settings-updated").map((event) => event.payload);
+    expect(settings(t.translate({ type: "system", subtype: "init", model: "claude-opus-9", mcp_servers: [] }))).toEqual([{ threadId: "th-1", threadSettings: { model: "claude-opus-9" } }]);
+    expect(settings(t.translate(assistant("a", [{ type: "text", text: "x" }], {}) as never))).toEqual([]);
+    expect(settings(t.translate({ ...assistant("b", [{ type: "text", text: "x" }]), message: { id: "b", model: "claude-opus-9", content: [] } }))).toEqual([]);
+    expect(settings(t.translate({ ...assistant("c", []), message: { id: "c", model: "<synthetic>", content: [{ type: "text", text: "No response requested." }] } }))).toEqual([]);
+    expect(settings(t.translate({ ...assistant("d", [], { error: "model_not_found" }), message: { id: "d", model: "claude-nope", content: [{ type: "text", text: "There's an issue with the selected model" }] } }))).toEqual([]);
+    expect(settings(t.translate({ ...assistant("e", []), message: { id: "e", model: "claude-sonnet-9", content: [] } }))).toEqual([{ threadId: "th-1", threadSettings: { model: "claude-sonnet-9" } }]);
+    expect(t.model).toBe("claude-sonnet-9");
+    // 子 Agent 的回复不算
+    expect(settings(t.translate({ ...assistant("f", []), message: { id: "f", model: "claude-haiku-9", content: [] }, parent_tool_use_id: "tu-task" }))).toEqual([]);
+  });
+
   it("进程断开时收口：未完成的文字补完，回合失败", () => {
     const t = translator();
     t.translate(stream({ type: "message_start", message: { id: "m" } }));
@@ -197,7 +211,7 @@ class FakeQuery {
   private wake: (() => void) | null = null;
   closed = false;
 
-  constructor(readonly options: Options, prompt: AsyncIterable<SDKUserMessage>) {
+  constructor(readonly options: Options, prompt: AsyncIterable<SDKUserMessage>, private readonly models: ModelInfo[] | null = null) {
     void (async () => {
       for await (const message of prompt) this.received.push(message);
     })();
@@ -246,6 +260,15 @@ class FakeQuery {
         this.calls.push("setMcpServers");
         return { added: [], removed: [], errors: {} };
       },
+      // 没给模型列表时不提供这个方法（老版本 SDK 的样子）。
+      ...(this.models === null
+        ? {}
+        : {
+            supportedModels: async () => {
+              this.calls.push("supportedModels");
+              return this.models;
+            },
+          }),
       close: () => {
         this.closed = true;
         this.calls.push("close");
@@ -255,11 +278,12 @@ class FakeQuery {
   }
 }
 
-function setup(options: { exists?: boolean; executable?: string | null; startDelayMs?: number; idleMs?: number } = {}) {
+function setup(options: { exists?: boolean; executable?: string | null; startDelayMs?: number; idleMs?: number; models?: ModelInfo[] } = {}) {
   const queries: FakeQuery[] = [];
+  const reportedModels: ModelInfo[][] = [];
   const sdk: ClaudeSdk = {
     query: ({ prompt, options: queryOptions }) => {
-      const fake = new FakeQuery(queryOptions, prompt);
+      const fake = new FakeQuery(queryOptions, prompt, options.models ?? null);
       queries.push(fake);
       return fake.asQuery();
     },
@@ -274,6 +298,7 @@ function setup(options: { exists?: boolean; executable?: string | null; startDel
     env: () => ({ PATH: "/bin", HTTPS_PROXY: "http://proxy.test:8080" }),
     sdk,
     onAuthRequired: () => (authRequired += 1),
+    onSupportedModels: (models) => reportedModels.push(models),
     ...(options.idleMs === undefined ? {} : { idleMs: options.idleMs }),
   });
   const abort = new AbortController();
@@ -282,7 +307,7 @@ function setup(options: { exists?: boolean; executable?: string | null; startDel
     for await (const event of runtime.subscribe({ signal: abort.signal })) events.push(event);
   })();
   const ofType = (type: string) => events.filter((event) => event.type === type);
-  return { runtime, queries, events, ofType, abort, authRequired: () => authRequired };
+  return { runtime, queries, events, ofType, abort, authRequired: () => authRequired, reportedModels };
 }
 
 const toolServer = { url: "http://127.0.0.1:8787/mcp", token: "tok-1", toolTimeoutSec: 600 };
@@ -537,6 +562,21 @@ describe("Claude 运行时", () => {
     expect(((context.ofType("approval.requested")[0]!.payload as Record<string, JsonValue>)["options"] as Array<Record<string, JsonValue>>).map((option) => option["id"])).toEqual(["accept", "decline", "cancel"]);
     context.queries[0]!.emit(success);
     await vi.waitFor(() => expect(context.queries[0]!.calls).toContain("close"));
+  });
+
+  it("查询起来后问一遍可用模型并报出去（A4）；SDK 没有这个方法时不报", async () => {
+    const models: ModelInfo[] = [{ value: "default", displayName: "Default", description: "" }, { value: "opus", displayName: "Opus", description: "", supportedEffortLevels: ["high"] }];
+    const context = setup({ models });
+    const threadRef = await started(context);
+    await context.runtime.startTurn(turnInput(threadRef, "一"));
+    await vi.waitFor(() => expect(context.reportedModels).toEqual([models]));
+    expect(context.queries[0]!.calls).toContain("supportedModels");
+
+    const old = setup();
+    const oldRef = await started(old);
+    await old.runtime.startTurn(turnInput(oldRef, "一"));
+    await vi.waitFor(() => expect(old.queries[0]?.received).toHaveLength(1));
+    expect(old.reportedModels).toEqual([]);
   });
 
   it("推理强度：启动时带上，回合间改了就实时下发；SuDuo 的档位换算成 Claude 的（多 Agent S5）", async () => {

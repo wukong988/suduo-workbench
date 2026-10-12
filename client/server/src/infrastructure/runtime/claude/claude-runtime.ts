@@ -4,6 +4,7 @@ import path from "node:path";
 import type {
   CanUseTool,
   McpServerConfig,
+  ModelInfo,
   Options,
   PermissionResult,
   PermissionUpdate,
@@ -65,6 +66,8 @@ export interface ClaudeRuntimeOptions {
   sdk?: ClaudeSdk;
   /** Claude 报登录失效时回调（把这家 Agent 标成需要登录）。 */
   onAuthRequired?(): void;
+  /** 查询起来后 Claude 报的可用模型（supportedModels，A4）：记成「这家 Agent 上一次的列表」。 */
+  onSupportedModels?(models: ModelInfo[]): void;
   /** 没有回合在跑多久后关掉查询（下个回合续接）；默认 10 分钟。 */
   idleMs?: number;
   log?(line: Record<string, unknown>): void;
@@ -427,7 +430,23 @@ export class ClaudeRuntime implements AgentRuntime {
     session.queryMode = session.approvalMode;
     session.queryAccess = launch?.fingerprint ?? "";
     void this.pump(session, query, connectionId);
+    this.reportModels(query);
     return input;
+  }
+
+  /**
+   * 问 Claude 这次能用哪些模型（技术设计 D-T5）：查询初始化时就带回来，不另起进程；每次启动查询都问一遍
+   * （登录方式、订阅档位可能变了）。拿不到（老版本、启动失败）就算了，开工对话框用上一次的或兜底。
+   */
+  private reportModels(query: Query): void {
+    const listener = this.options.onSupportedModels;
+    if (listener === undefined || typeof query.supportedModels !== "function") return;
+    void query
+      .supportedModels()
+      .then((models) => {
+        if (Array.isArray(models)) listener(models);
+      })
+      .catch((error: unknown) => this.log({ event: "claude.supported_models_failed", message: messageOf(error) }));
   }
 
   private async pump(session: ClaudeSession, query: Query, connectionId: string): Promise<void> {

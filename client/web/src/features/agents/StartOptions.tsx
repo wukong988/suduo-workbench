@@ -9,8 +9,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { ConfirmDialog } from "../../feedback/components/index.js";
 import { useT } from "../../i18n/provider.js";
-import { effortName, offeredEfforts } from "../sessions/SessionModelSwitcher.js";
-import { localSettingsQuery } from "../settings/queries.js";
+import { effortName, menuEfforts, offeredEfforts } from "../sessions/SessionModelSwitcher.js";
+import { agentSettingsQuery, localSettingsQuery } from "../settings/queries.js";
 import { agentModelsQuery, isUsable, localAgentsQuery, preferredAgent } from "./queries.js";
 
 const MODES: readonly ApprovalMode[] = ["ask", "auto", "full"];
@@ -20,7 +20,8 @@ const DEFAULT_VALUE = "__default__";
 
 /**
  * 开工时的选择（需求 4.2）：用哪家 Agent、权限档位、模型与推理强度。默认选上次用的 Agent（没有就用设置里的默认），
- * 只能选能用的 Agent，不能用的灰显并写明原因；档位、模型选项来自所选 Agent。
+ * 只能选能用的 Agent，不能用的灰显并写明原因；档位、模型选项来自所选 Agent（A4：列表来自 Agent 本身，
+ * 兜底的标「兜底」，还不知道的写「开工后可选」）；Codex 以外按这家在设置里的默认模型与推理强度预选。
  */
 export function StartOptions({
   onChange,
@@ -42,8 +43,10 @@ export function StartOptions({
   /** 用户自己选的档；null = 没动过，按设置里的默认档（服务端按部署上限裁剪）。 */
   const [mode, setMode] = useState<RuntimeApprovalMode | null>(null);
   const [confirmFull, setConfirmFull] = useState(false);
-  const [model, setModel] = useState<string>(DEFAULT_VALUE);
-  const [effort, setEffort] = useState<string>(DEFAULT_VALUE);
+  /** 选的模型与推理强度；null = 没动过，按这家的默认预选。 */
+  const [model, setModel] = useState<string | null>(null);
+  const [effort, setEffort] = useState<string | null>(null);
+  const agentSettings = useQuery(agentSettingsQuery);
 
   // 第一次拿到列表时按「上次用的 → 默认 → 第一家能用的」选上。
   useEffect(() => {
@@ -60,9 +63,21 @@ export function StartOptions({
   const agent = list.find((candidate) => candidate.id === agentId) ?? null;
   const models = useQuery({ ...agentModelsQuery(agentId ?? ""), enabled: agentId !== null });
   const modelItems = models.data?.items ?? [];
-  const chosenModel = modelItems.find((item) => item.model === model) ?? null;
-  // 与会话里的模型切换一致：不给会卡住回合的档位（offeredEfforts）。
-  const efforts = useMemo(() => offeredEfforts(chosenModel?.supportedReasoningEfforts ?? []), [chosenModel]);
+  const modelSource = models.data?.source ?? "agent";
+  // Codex 的默认在它自己的「接入」里（config.toml）；其他家按设置里的默认预选（A4）。
+  const isCodex = agentId === "codex";
+  const defaults = isCodex ? null : (agentSettings.data?.agents.find((item) => item.id === agentId)?.defaults ?? null);
+  const modelValue = model ?? defaults?.model ?? DEFAULT_VALUE;
+  const effortValue = effort ?? defaults?.effort ?? DEFAULT_VALUE;
+  const listedModel = modelItems.find((item) => item.model === modelValue) ?? null;
+  // 与会话里的模型切换一致：不给会卡住回合的档位（offeredEfforts）。Codex 跟随默认时不知道 config.toml 里是哪个，
+  // 不给推理强度；其他家（A4）只列所选模型支持的档位，跟随默认时用它报的默认模型的，对不上时列它报过的全部（与详情页一致）。
+  const efforts = useMemo(() => {
+    if (isCodex) return offeredEfforts(listedModel?.supportedReasoningEfforts ?? []);
+    const target = modelValue === DEFAULT_VALUE ? modelItems.find((item) => item.isDefault) : (listedModel ?? undefined);
+    return menuEfforts(false, target, modelItems);
+  }, [isCodex, listedModel, modelValue, modelItems]);
+  const showModels = modelItems.length > 0;
   // 部署设了上限时，超过上限的档不能选，默认档也按上限显示（与服务端裁剪一致）。
   const cap = settings.data?.approvalModeLocked === true ? (settings.data.maxApprovalMode ?? null) : null;
   const capped = (candidate: ApprovalMode): ApprovalMode => (cap !== null && RANK[candidate] > RANK[cap] ? cap : candidate);
@@ -78,10 +93,11 @@ export function StartOptions({
       agentId: agent.id,
       // 没动过就不发：服务端用设置里的默认档并按上限裁剪（设置还没加载完也不会被覆盖成「每步确认」）。
       ...(mode === null || !modes.includes(mode) ? {} : { approvalMode: mode }),
-      model: model === DEFAULT_VALUE ? null : model,
-      reasoningEffort: effort === DEFAULT_VALUE || !efforts.includes(effort) ? null : effort,
+      // 没有模型可选（这家不提供、或还不知道）时不带预选值。
+      model: !showModels || modelValue === DEFAULT_VALUE ? null : modelValue,
+      reasoningEffort: !showModels || effortValue === DEFAULT_VALUE || !efforts.includes(effortValue) ? null : effortValue,
     };
-  }, [agent, modes, mode, model, effort, efforts]);
+  }, [agent, modes, mode, modelValue, effortValue, efforts, showModels]);
 
   // 只在选择的值变了时告诉对话框（父组件存下来会让这里重绘，按引用比较会来回触发）。
   const reported = useRef<string | null>(null);
@@ -115,8 +131,8 @@ export function StartOptions({
           {...(agentId === null ? {} : { value: agentId })}
           onValueChange={(value) => {
             setAgentId(value);
-            setModel(DEFAULT_VALUE);
-            setEffort(DEFAULT_VALUE);
+            setModel(null);
+            setEffort(null);
             // 换成做不到只读的 Agent：放下「只读」，回到默认档（显示与提交一致）。
             if (mode === "readonly" && list.find((candidate) => candidate.id === value)?.readOnlyCapable !== true) setMode(null);
           }}
@@ -161,15 +177,34 @@ export function StartOptions({
         ) : null}
       </div>
 
-      {modelItems.length === 0 ? null : (
+      {!showModels ? (
+        // ACP 的模型要开过一次会话才知道（A4）：先说明开工后可选。
+        modelSource === "none" && agent !== null ? (
+          <p className="m-0 text-caption text-subtle-foreground" data-testid="start-model-later" title={text.modelLaterHint(agent.displayName)}>
+            {text.modelLater}
+          </p>
+        ) : null
+      ) : (
         <div className="grid grid-cols-2 gap-3">
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="start-model">{text.model}</Label>
+            <div className="flex items-center gap-1.5">
+              <Label htmlFor="start-model">{text.model}</Label>
+              {modelSource === "fallback" && agent !== null ? (
+                <span
+                  className="rounded-xs bg-muted px-1.5 text-caption text-muted-foreground"
+                  title={text.modelFallbackHint(agent.displayName)}
+                  data-testid="start-model-fallback"
+                >
+                  {text.modelFallback}
+                </span>
+              ) : null}
+            </div>
             <Select
-              value={model}
+              value={modelValue}
               onValueChange={(value) => {
                 setModel(value);
-                setEffort(DEFAULT_VALUE);
+                // 换了模型：推理强度回到这家的默认（新模型不支持就跟随默认）。
+                setEffort(null);
               }}
             >
               <SelectTrigger id="start-model" data-testid="start-model">
@@ -182,13 +217,15 @@ export function StartOptions({
                     {item.displayName}
                   </SelectItem>
                 ))}
+                {/* 设置里的默认模型不在这次的列表里：照样列出（以 Agent 自己认不认为准，不拦）。 */}
+                {modelValue !== DEFAULT_VALUE && listedModel === null ? <SelectItem value={modelValue}>{modelValue}</SelectItem> : null}
               </SelectContent>
             </Select>
           </div>
           {efforts.length === 0 ? null : (
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="start-effort">{text.effort}</Label>
-              <Select value={effort} onValueChange={setEffort}>
+              <Select value={efforts.includes(effortValue) ? effortValue : DEFAULT_VALUE} onValueChange={setEffort}>
                 <SelectTrigger id="start-effort" data-testid="start-effort">
                   <SelectValue />
                 </SelectTrigger>

@@ -82,6 +82,8 @@ export const timeline = {
       `${agent} couldn't find its earlier record of this session (it may have been cleaned up, or the project folder moved). This turn starts fresh, so the agent can't see the earlier context.`,
     accessChangePending: (agent: string) =>
       `${agent}'s access change hasn't taken effect yet: other ${agent} turns are still running, so this turn uses the previous access. Messages sent after they finish use the new access.`,
+    modelSwitchFailed: (agent: string, value: string) =>
+      `${agent} couldn't switch to "${value}", so this turn uses its current setting (the model chip shows what's actually in use). You can pick another one in the model menu.`,
     skillsBudget:
       "Many skills are available, so their descriptions were shortened to fit Codex's context budget. Every skill can still be used. Turn off skills you rarely use in Settings to keep descriptions complete.",
     unknownModel:
@@ -128,6 +130,7 @@ export const timeline = {
         brief: "The model service timed out",
       },
     },
+    modelUnavailable: "The selected model isn't available: it may not exist, or this account can't use it. Choose another model and send again.",
     unknown: "This turn failed for an unknown reason.",
     waitingForNetwork: "Lost the connection to the model service. Waiting for the network to reconnect…",
     connectionLost: "Lost the connection to the model service",

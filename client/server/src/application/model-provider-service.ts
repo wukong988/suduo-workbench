@@ -42,6 +42,8 @@ export interface ModelProviderControlPlane {
 
 export interface ModelProviderServiceOptions {
   controlPlane: ModelProviderControlPlane;
+  /** 每次取到 Codex 的模型清单后回调（A4：记进模型缓存，开回合时判断默认推理强度配不配得上所选模型）。 */
+  onModelOptions?: (items: readonly CodexModelOptionDto[]) => void;
 }
 
 /** SuDuo 0.11.0 的「模型服务」写进用户 config.toml 的服务商 id（scripts/templates 之外的、界面里第一次保存时建的那张表）。 */
@@ -156,11 +158,13 @@ export class ModelProviderService {
       cursor = result.nextCursor;
     }
     const seen = new Set<string>();
-    return parseCodexModelCatalog(data).filter((entry) => {
+    const items = parseCodexModelCatalog(data).filter((entry) => {
       if (seen.has(entry.id)) return false;
       seen.add(entry.id);
       return true;
     });
+    this.options.onModelOptions?.(items);
+    return items;
   }
 
   /** 当前生效的 Codex 配置里服务商的地址（Codex 自己的配置；没有自定义服务商为空串），供代理连通性检查用。 */

@@ -59,6 +59,8 @@ const RUNTIME_NOTICE_TEXT: {
     typeof agent === "string" ? notice.historyMissing(agent) : null,
   "access-change-pending": (notice, { agent }) =>
     typeof agent === "string" ? notice.accessChangePending(agent) : null,
+  "model-switch-failed": (notice, { agent, value }) =>
+    typeof agent === "string" && typeof value === "string" ? notice.modelSwitchFailed(agent, value) : null,
 };
 
 /**

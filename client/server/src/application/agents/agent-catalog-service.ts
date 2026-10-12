@@ -9,13 +9,14 @@ import type {
   CodexAccountDto,
   UpdateAgentSettingsRequest,
 } from "@suduo/client-contracts";
-import { CONCURRENCY_MAX, CONCURRENCY_MIN, DEFAULT_GLOBAL_CONCURRENCY, SUDUO_KEY_AGENT_IDS } from "@suduo/client-contracts";
+import { CONCURRENCY_MAX, CONCURRENCY_MIN, DEFAULT_GLOBAL_CONCURRENCY, isReasoningEffort, SUDUO_KEY_AGENT_IDS } from "@suduo/client-contracts";
 import { ApiError, type ErrorText } from "../api-error.js";
 import type { ServerMessages } from "../../i18n/messages/index.js";
 import { agentKeyRef, maskSecret } from "../secrets/local-secret-store.js";
 import { AGENT_CATALOG, type AgentDescriptor, isVerifiedVersion, validateAgentCatalog } from "./catalog.js";
 import { agentChildEnv, execAgentCommand, type AgentExec } from "./agent-exec.js";
 import type { AgentSettingsStore } from "./agent-settings-store.js";
+import { isModelName } from "./agent-models.js";
 import { resolveExecutable, type ResolveExecutableOptions } from "./resolver.js";
 
 /** Node 写的 CLI 冷启动慢，八家并行检测时更慢（OpenCode 冷启动单跑就要 3 秒）。 */
@@ -214,6 +215,7 @@ export class AgentCatalogService {
           keyMasked: key === null ? null : maskSecret(key),
           model: entry.model,
           contextWindow: entry.contextWindow,
+          defaults: this.options.store.defaults(agent.id),
         };
       }),
       globalConcurrency: this.globalConcurrency(),
@@ -249,6 +251,11 @@ export class AgentCatalogService {
     for (const listener of this.settingsListeners) listener();
   }
 
+  /** 这家 Agent 的默认模型与推理强度（A4）；没设为 null。 */
+  modelDefaults(agentId: string): { model: string | null; effort: string | null } {
+    return this.options.store.defaults(agentId);
+  }
+
   /** 这家 Agent 同时运行中的回合上限（多 Agent 协作 S8）：用户设的，没设用配置表的默认值；不认识的 Agent 为 1。 */
   concurrency(agentId: string): number {
     const descriptor = this.catalog.find((agent) => agent.id === agentId);
@@ -280,6 +287,7 @@ export class AgentCatalogService {
       if (change.binOverride !== undefined && change.binOverride !== null && typeof change.binOverride !== "string") {
         throw new ApiError(400, "VALIDATION_ERROR", (t) => t.http.agentBinOverrideInvalid);
       }
+      validateModelDefaults(change.defaults);
     }
     // 接入方式与地址（A2）：只做输入校验，整理成要存的值（空串 = 不设）。
     const agents = input.agents?.map((change) => normalizeAccessChange(this.descriptor(change.id), change));
@@ -625,4 +633,19 @@ function normalizeContextWindow(value: unknown): number | null {
 function firstLine(text: string): string | null {
   const line = text.split(/\r?\n/).find((part) => part.trim() !== "");
   return line === undefined ? null : line.trim().slice(0, 200);
+}
+
+/** 默认模型 / 推理强度（A4）：格式合规即可（这家 Agent 认不认以它自己为准，不在这里拦），null 清掉。 */
+function validateModelDefaults(defaults: unknown): void {
+  if (defaults === undefined) return;
+  if (defaults === null || typeof defaults !== "object" || Array.isArray(defaults)) {
+    throw new ApiError(400, "VALIDATION_ERROR", (t) => t.http.bodyMustBeObject);
+  }
+  const { model, effort } = defaults as { model?: unknown; effort?: unknown };
+  if (model !== undefined && model !== null && !isModelName(model)) {
+    throw new ApiError(400, "VALIDATION_ERROR", (t) => t.session.modelInvalid);
+  }
+  if (effort !== undefined && effort !== null && !isReasoningEffort(effort)) {
+    throw new ApiError(400, "VALIDATION_ERROR", (t) => t.session.reasoningEffortInvalid("low / medium / high"));
+  }
 }

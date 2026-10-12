@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** 开工选项（多 Agent S5 / S7）：交给另一个 Agent 接着做时，默认尽量不选原会话的那一家。 */
 
-const apiMocks = vi.hoisted(() => ({ listLocalAgents: vi.fn(), agentModels: vi.fn(), getSettings: vi.fn() }));
+const apiMocks = vi.hoisted(() => ({ listLocalAgents: vi.fn(), agentModels: vi.fn(), getSettings: vi.fn(), agentSettings: vi.fn() }));
 vi.mock("../src/api/client.js", () => ({ api: apiMocks, ApiClientError: class ApiClientError extends Error {} }));
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children, ...rest }: { children?: ReactNode } & Record<string, unknown>) => <a {...(rest as object)}>{children}</a>,
@@ -62,7 +62,19 @@ beforeEach(() => {
   apiMocks.listLocalAgents.mockResolvedValue({ defaultAgentId: "codex", agents: [agent("codex", "Codex"), agent("claude-code", "Claude Code")] });
   apiMocks.agentModels.mockResolvedValue({ items: [] });
   apiMocks.getSettings.mockResolvedValue({ defaultApprovalMode: "ask", approvalModeLocked: false, maxApprovalMode: null });
+  apiMocks.agentSettings.mockResolvedValue(settingsWith({}));
 });
+
+/** 设置里各家的默认模型与推理强度（A4）。 */
+function settingsWith(defaults: Record<string, { model: string | null; effort: string | null }>) {
+  return {
+    defaultAgentId: "codex",
+    globalConcurrency: 4,
+    agents: ["codex", "claude-code", "gemini"].map((id) => ({ id, enabled: true, binOverride: null, concurrency: 2, defaults: defaults[id] ?? { model: null, effort: null } })),
+  };
+}
+
+const item = (id: string, efforts: string[], isDefault = false) => ({ id, model: id, displayName: id.toUpperCase(), isDefault, supportedReasoningEfforts: efforts, defaultReasoningEffort: null });
 afterEach(async () => {
   await act(async () => root?.unmount());
   container?.remove();
@@ -89,5 +101,55 @@ describe("开工选项默认选哪家", () => {
     const only: Array<(SessionStartOptions & { agentId: string }) | null> = [];
     await render(<StartOptions onChange={(options) => only.push(options)} onNavigate={() => undefined} avoidAgentId="codex" />);
     expect(only.at(-1)?.agentId).toBe("codex");
+  });
+});
+
+describe("开工选项的模型（A4：列表来自 Agent，按这家的默认预选）", () => {
+  const latest = (chosen: Array<(SessionStartOptions & { agentId: string }) | null>) => chosen.at(-1);
+
+  it("Claude：按设置里的默认模型与推理强度预选；兜底列表标「兜底」", async () => {
+    localStorage.setItem("suduo.lastAgentId", "claude-code");
+    apiMocks.agentSettings.mockResolvedValue(settingsWith({ "claude-code": { model: "sonnet", effort: "high" }, codex: { model: "gpt-x", effort: "low" } }));
+    apiMocks.agentModels.mockImplementation(async (id: string) =>
+      id === "claude-code"
+        ? { models: ["opus", "sonnet"], items: [item("opus", ["low", "high"]), item("sonnet", ["low", "high"])], source: "fallback", updatedAt: null }
+        : { models: ["gpt-x"], items: [item("gpt-x", ["low"], true)], source: "agent", updatedAt: null },
+    );
+    const chosen: Array<(SessionStartOptions & { agentId: string }) | null> = [];
+    await render(<StartOptions onChange={(options) => chosen.push(options)} onNavigate={() => undefined} />);
+    expect(latest(chosen)).toMatchObject({ agentId: "claude-code", model: "sonnet", reasoningEffort: "high" });
+    expect(container?.querySelector('[data-testid="start-model"]')?.textContent).toBe("SONNET");
+    expect(container?.querySelector('[data-testid="start-model-fallback"]')?.textContent).toBe("兜底");
+  });
+
+  it("Codex 的默认不用这里（在它自己的接入里）：设了也不预选", async () => {
+    apiMocks.agentSettings.mockResolvedValue(settingsWith({ codex: { model: "gpt-x", effort: "low" } }));
+    apiMocks.agentModels.mockResolvedValue({ models: ["gpt-x"], items: [item("gpt-x", ["low"], true)], source: "agent", updatedAt: null });
+    const chosen: Array<(SessionStartOptions & { agentId: string }) | null> = [];
+    await render(<StartOptions onChange={(options) => chosen.push(options)} onNavigate={() => undefined} />);
+    expect(latest(chosen)).toMatchObject({ agentId: "codex", model: null, reasoningEffort: null });
+    expect(container?.querySelector('[data-testid="start-model-fallback"]')).toBeNull();
+  });
+
+  it("设置里的默认模型不在这次的列表里：照样预选（以 Agent 认不认为准）；它不支持的推理强度不带", async () => {
+    localStorage.setItem("suduo.lastAgentId", "claude-code");
+    apiMocks.agentSettings.mockResolvedValue(settingsWith({ "claude-code": { model: "opus[1m]", effort: "max" } }));
+    apiMocks.agentModels.mockResolvedValue({ models: ["opus"], items: [item("opus", ["low", "high"], true)], source: "cached", updatedAt: 1 });
+    const chosen: Array<(SessionStartOptions & { agentId: string }) | null> = [];
+    await render(<StartOptions onChange={(options) => chosen.push(options)} onNavigate={() => undefined} />);
+    expect(latest(chosen)).toMatchObject({ agentId: "claude-code", model: "opus[1m]", reasoningEffort: null });
+    expect(container?.querySelector('[data-testid="start-model"]')?.textContent).toBe("opus[1m]");
+  });
+
+  it("ACP 还不知道模型：写「开工后可选」，不带预选值", async () => {
+    localStorage.setItem("suduo.lastAgentId", "gemini");
+    apiMocks.listLocalAgents.mockResolvedValue({ defaultAgentId: "codex", agents: [agent("codex", "Codex"), agent("gemini", "Gemini CLI")] });
+    apiMocks.agentSettings.mockResolvedValue(settingsWith({ gemini: { model: "gemini-pro", effort: null } }));
+    apiMocks.agentModels.mockResolvedValue({ models: [], items: [], source: "none", updatedAt: null });
+    const chosen: Array<(SessionStartOptions & { agentId: string }) | null> = [];
+    await render(<StartOptions onChange={(options) => chosen.push(options)} onNavigate={() => undefined} />);
+    expect(latest(chosen)).toMatchObject({ agentId: "gemini", model: null, reasoningEffort: null });
+    expect(container?.querySelector('[data-testid="start-model-later"]')?.textContent).toBe("模型：开工后可选");
+    expect(container?.querySelector('[data-testid="start-model"]')).toBeNull();
   });
 });

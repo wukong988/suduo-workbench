@@ -726,7 +726,24 @@ export interface CodexModelsResponse {
   items?: CodexModelOptionDto[];
 }
 
-/** Codex model/list 单项的产品化投影。 */
+/**
+ * 某家 Agent 的模型列表从哪来（Agent 接入整合 A4，需求 D5）：
+ * - agent：这次运行里 Agent 自己刚报的（Codex 的 model/list；Claude 的 supportedModels；ACP 会话的配置项）；
+ * - cached：Agent 上一次报的（存在本机，本机服务重启后开工对话框也有）；
+ * - fallback：还没报过，先给兜底（Claude 的模型别名），界面标「兜底」；
+ * - none：还不知道（ACP 要开过一次会话才知道），界面显示「开工后可选」。
+ */
+export type AgentModelsSource = "agent" | "cached" | "fallback" | "none";
+
+/** GET /api/v1/agents/:id/models：与 Codex 的模型清单同形，另带来源。 */
+export interface AgentModelsResponse extends CodexModelsResponse {
+  /** 旧服务端不返回来源（按 agent 处理）。 */
+  source?: AgentModelsSource;
+  /** 列表是什么时候报的（毫秒）；兜底、none 与 Codex 为 null。 */
+  updatedAt?: number | null;
+}
+
+/** Codex model/list 单项的产品化投影（其他 Agent 的模型列表也用这个形状）。 */
 export interface CodexModelOptionDto {
   /** model/list 的 id（与 models 数组同源）。 */
   id: string;

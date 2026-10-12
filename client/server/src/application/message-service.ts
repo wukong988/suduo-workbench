@@ -31,6 +31,7 @@ import { SchedulerCancelledError, type SchedulerSource, type TurnScheduler, type
 import { toolServerTools } from "./runtime-supervisor.js";
 import { messagesFor } from "../i18n/messages/index.js";
 import type { SkillRootsProvider } from "./skill-roots.js";
+import type { TurnModelResolver } from "./agents/agent-models.js";
 
 export class MessageService {
   constructor(
@@ -55,6 +56,16 @@ export class MessageService {
 
   setScheduler(scheduler: TurnScheduler): void {
     this.scheduler = scheduler;
+  }
+
+  /**
+   * 「跟随默认」的会话回合用 SuDuo 里给这家 Agent 设的默认模型 / 推理强度（A4）：所有回合都从这里开
+   * （开工、委派、评审、房间任务、试做），在这一处解析；没接时原样下发（测试与老调用方）。
+   */
+  private turnModel: TurnModelResolver | null = null;
+
+  setTurnModelResolver(resolve: TurnModelResolver): void {
+    this.turnModel = resolve;
   }
 
   async send(
@@ -159,6 +170,10 @@ export class MessageService {
           await this.git?.autoCheckpoint(project.id, project.rootPath, options.locale);
         }
       }
+      const chosen = this.turnModel?.(current.agentId, { model: current.model, effort: current.reasoningEffort }) ?? {
+        model: current.model,
+        effort: current.reasoningEffort,
+      };
       let turn;
       try {
         turn = await this.runtimes.get(threadBinding.threadRef.runtimeId).startTurn({
@@ -171,9 +186,9 @@ export class MessageService {
           // 房间任务会话固定为只读档（Codex 换算为只读 + 联网 + 不审批）；其余按会话审批档。
           approvalMode: sessionRuntimeApprovalMode(current, this.approvalModeEnvironment),
           // 审批档每回合都显式下发；模型 / 推理强度只在需要改变时由 runtime 下发
-          // （null = 跟随全局默认，粘性覆盖的回退由 runtime 负责）。
-          model: current.model,
-          reasoningEffort: current.reasoningEffort,
+          // （null = 跟随默认，粘性覆盖的回退由 runtime 负责）。Codex 以外的「跟随默认」已按 SuDuo 里的默认解析过。
+          model: chosen.model,
+          reasoningEffort: chosen.effort,
         });
       } catch (error) {
         ticket?.release();

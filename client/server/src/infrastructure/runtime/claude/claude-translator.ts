@@ -60,7 +60,7 @@ export class ClaudeTurnTranslator {
   private contextWindow: number | null = null;
   /** 最近一次回合里 Claude 报了登录失效（运行时据此把这家 Agent 标成需要登录）。 */
   authFailed = false;
-  /** init 消息里的模型。 */
+  /** 当前实际用的模型：init 消息里的，之后以 Claude 回复里带的为准（会话里换过模型时 init 不会再来）。 */
   model: string | null = null;
 
   constructor(
@@ -170,6 +170,8 @@ export class ClaudeTurnTranslator {
   private assistant(m: Record<string, JsonValue>): TranslatedEvent[] {
     const message = asObject(m["message"]);
     const messageId = typeof message["id"] === "string" ? message["id"] : null;
+    // 本地合成的消息（报错说明等）模型名是 <synthetic>，不算。
+    const reported = typeof m["error"] === "string" || message["model"] === "<synthetic>" ? [] : this.modelSeen(message["model"]);
     const usage = asObject(message["usage"]);
     if (Object.keys(usage).length > 0) {
       this.lastCallTokens = {
@@ -178,7 +180,7 @@ export class ClaudeTurnTranslator {
         output: numberOr(usage["output_tokens"], 0),
       };
     }
-    const events: TranslatedEvent[] = [];
+    const events: TranslatedEvent[] = [...reported];
     const content = Array.isArray(message["content"]) ? message["content"] : [];
     if (typeof m["error"] === "string") {
       // 登录失效、额度、限流等：Claude 把说明写在这条消息的文字里。
@@ -269,20 +271,30 @@ export class ClaudeTurnTranslator {
 
   private system(m: Record<string, JsonValue>): TranslatedEvent[] {
     if (m["subtype"] === "init") {
-      this.model = typeof m["model"] === "string" ? m["model"] : this.model;
+      const reported = this.modelSeen(m["model"]);
       const servers = Array.isArray(m["mcp_servers"]) ? m["mcp_servers"].map(asObject) : [];
       const suDuo = servers.find((server) => server["name"] === SUDUO_MCP_SERVER_NAME);
       if (suDuo !== undefined && suDuo["status"] !== "connected") {
         // SuDuo 工具服务没连上：模型用不了需求工具，说一声（原因写英文，只给诊断）。
-        return [{ type: "runtime.warning", payload: { message: `SuDuo tools unavailable (MCP status: ${String(suDuo["status"])})`, code: "suduo-tools-unavailable" } }];
+        return [{ type: "runtime.warning", payload: { message: `SuDuo tools unavailable (MCP status: ${String(suDuo["status"])})`, code: "suduo-tools-unavailable" } }, ...reported];
       }
-      return [];
+      return reported;
     }
     if (m["subtype"] === "compact_boundary" && this.turnId !== null) {
       const id = typeof m["uuid"] === "string" ? m["uuid"] : `compact:${String(this.now())}`;
       return [this.item("item.completed", { type: "contextCompaction", id })];
     }
     return [];
+  }
+
+  /**
+   * 记下实际用的模型；变了就报一条线程设置（与 Codex 的 thread/settings/updated 同形，A4），
+   * 会话里的模型芯片据此显示当前实际模型。
+   */
+  private modelSeen(value: JsonValue | undefined): TranslatedEvent[] {
+    if (typeof value !== "string" || value === "" || value === this.model) return [];
+    this.model = value;
+    return [{ type: "thread.settings-updated", payload: { threadId: this.context.threadId, threadSettings: { model: value } } }];
   }
 
   private toolStarted(tool: OpenTool): TranslatedEvent[] {

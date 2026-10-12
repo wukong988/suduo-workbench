@@ -1,4 +1,5 @@
 import type {
+  AgentModelDefaultsDto,
   AgentSettingsDto,
   CodexLegacyProviderDto,
   CodexModelOptionDto,
@@ -6,9 +7,11 @@ import type {
 } from "@suduo/client-contracts";
 import { REASONING_EFFORTS } from "@suduo/client-contracts";
 import { ChevronDownIcon, CpuIcon, Settings2Icon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../../api/client.js";
 import { usesSuDuoKey } from "../agents/access.js";
+import type { ThreadSettings } from "../../event-projection/reducer.js";
+import { knownAgentName } from "../agents/known-agents.js";
 import { currentLocale } from "../../i18n/locale.js";
 import { messagesFor, type Messages } from "../../i18n/messages/index.js";
 import { useT } from "../../i18n/provider.js";
@@ -50,7 +53,20 @@ export function prettifyModel(id: string | null, t: Messages = messagesFor(curre
   return pretty === "" ? id : pretty;
 }
 
+/**
+ * Agent 报的完整模型名 → 简短显示名（A4，非 Codex 的芯片）：claude-opus-4-5-20251101 → Opus 4.5；
+ * 去掉 claude- 前缀与末尾日期，相邻的版本数字用点连起来，其余同 prettifyModel。
+ */
+export function prettifyAgentModel(id: string, t: Messages = messagesFor(currentLocale())): string {
+  const short = id
+    .replace(/^claude-/i, "")
+    .replace(/-\d{8}$/, "")
+    .replace(/(^|-)(\d+)-(\d+)(?=$|-|\[)/g, "$1$2.$3");
+  return prettifyModel(short === "" ? id : short, t);
+}
+
 const FOLLOW = "__follow_default__";
+const NO_DEFAULTS: AgentModelDefaultsDto = { model: null, effort: null };
 
 /**
  * 先不提供的档位：ultra（「极致+」）会让模型自动把任务分派给子代理，而子代理线程的审批与事件
@@ -60,6 +76,21 @@ const WITHHELD_EFFORTS = new Set(["ultra"]);
 
 export function offeredEfforts(declared: readonly string[]): string[] {
   return declared.filter((effort) => !WITHHELD_EFFORTS.has(effort));
+}
+
+/**
+ * 模型菜单里可选的推理强度。Codex：所选模型声明的，没声明时给通用几档（旧服务端）。
+ * 其他 Agent（A4，需求 4.6）：只列该模型支持的档位（可以是没有）；对不上模型时列这家报过的全部档位。
+ */
+export function menuEfforts(isCodex: boolean, selected: CodexModelOptionDto | undefined, items: readonly CodexModelOptionDto[]): string[] {
+  if (isCodex) {
+    return offeredEfforts(
+      selected !== undefined && selected.supportedReasoningEfforts.length > 0
+        ? selected.supportedReasoningEfforts
+        : REASONING_EFFORTS.filter((value) => value !== "none" && value !== "max"),
+    );
+  }
+  return offeredEfforts(selected !== undefined ? selected.supportedReasoningEfforts : [...new Set(items.flatMap((item) => item.supportedReasoningEfforts))]);
 }
 
 export function effortLabel(value: string | null, t: Messages = messagesFor(currentLocale())): string {
@@ -87,6 +118,9 @@ export function codexDefaults(provider: CodexLegacyProviderDto | null, settings:
 export function SessionModelSwitcher({
   session,
   provider,
+  reported = null,
+  open,
+  onOpenChange,
   onChanged,
   onOpenSettings,
   onError,
@@ -94,6 +128,11 @@ export function SessionModelSwitcher({
   session: SessionDto;
   /** Codex 的全局默认（见 codexDefaults），用于说明「跟随默认」是什么。 */
   provider: CodexDefaults | null;
+  /** Agent 报的当前实际设置（A4：Claude 实际用的模型、ACP 配置项的当前值）；非 Codex 的芯片据此显示。 */
+  reported?: ThreadSettings | null;
+  /** 由外面打开菜单（时间线的「换一个模型」）；不传时自己管。 */
+  open?: boolean;
+  onOpenChange?(open: boolean): void;
   onChanged(next: SessionDto): void;
   /** 去这家 Agent 的设置详情页（Codex 的全局默认与模型服务在 AI Agent › Codex 里，A1）。 */
   onOpenSettings(agentId: string): void;
@@ -103,9 +142,15 @@ export function SessionModelSwitcher({
   const text = t.conversation.model;
   const [items, setItems] = useState<CodexModelOptionDto[] | null>(null);
   const [saving, setSaving] = useState(false);
+  const [innerOpen, setInnerOpen] = useState(false);
+  /** SuDuo 里给这家 Agent 设的默认（A4，各家含 Codex）；还没取到为 null。 */
+  const [agentDefaults, setAgentDefaults] = useState<AgentModelDefaultsDto | null>(null);
+  /** 列表只取一次（取过、或正在取就不再发）。 */
+  const requested = useRef(false);
 
   const load = (open: boolean) => {
-    if (!open || items !== null) return;
+    if (!open || items !== null || requested.current) return;
+    requested.current = true;
     // Codex 用 model/list；其他 Agent 按自己的选项（多 Agent S5）。
     void (session.agentId === "codex" ? api.codexModels() : api.agentModels(session.agentId))
       .then((result) =>
@@ -124,6 +169,28 @@ export function SessionModelSwitcher({
       .catch(() => setItems([]));
   };
 
+  // 「跟随默认」实际会用 SuDuo 里给这家设的默认（服务端开回合时解析，各家含 Codex）：挂载时就取，芯片在打开菜单前
+  // 也按它显示（A4 复核中 1）；取不到就当没设。
+  useEffect(() => {
+    let alive = true;
+    void Promise.resolve()
+      .then(() => api.agentSettings())
+      .then((settings) => {
+        if (alive) setAgentDefaults(settings.agents.find((agent) => agent.id === session.agentId)?.defaults ?? NO_DEFAULTS);
+      })
+      .catch(() => {
+        if (alive) setAgentDefaults(NO_DEFAULTS);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [session.agentId]);
+
+  // 由外面打开时同样去取列表（load 自己只取一次）。
+  useEffect(() => {
+    if (open === true) load(true);
+  }, [open]);
+
   const apply = async (patch: { model?: string | null; reasoningEffort?: string | null }) => {
     setSaving(true);
     try {
@@ -138,31 +205,60 @@ export function SessionModelSwitcher({
   // 旧服务端的会话没有这两个字段：按「跟随默认」处理。
   const sessionModel = session.model ?? null;
   const sessionEffort = session.reasoningEffort ?? null;
-  // 设置页里的全局默认只对 Codex 有意义；其他 Agent 的「默认」由它自己决定。
+  // 「跟随默认」实际会用的模型：SuDuo 里给这家设的默认（服务端开回合时同样解析，A4，各家含 Codex）；
+  // 没设时 Codex = 它自己配置里的默认或「接入」里的模型名（codexDefaults），没配用 model/list 的默认；其他家 = 它报的默认模型。
   const isCodex = session.agentId === "codex";
-  const defaultModel = (isCodex ? provider?.model : null) ?? items?.find((item) => item.isDefault)?.model ?? null;
+  const ownDefault = items?.find((item) => item.isDefault)?.model ?? null;
+  const suDuoDefault = agentDefaults?.model ?? null;
+  const defaultModel = suDuoDefault ?? (isCodex ? (provider?.model ?? ownDefault) : ownDefault);
   const effectiveModel = sessionModel ?? defaultModel;
-  const selected = items?.find((item) => item.model === effectiveModel || item.id === effectiveModel);
-  const efforts = offeredEfforts(
-    selected !== undefined && selected.supportedReasoningEfforts.length > 0
-      ? selected.supportedReasoningEfforts
-      : REASONING_EFFORTS.filter((value) => value !== "none" && value !== "max"),
-  );
+  const find = (model: string | null | undefined) => (model === null || model === undefined ? undefined : items?.find((item) => item.model === model || item.id === model));
+  // 非 Codex 跟随默认时：先认 Agent 报的当前值（ACP 配置项），认不出（Claude 报的是完整模型名）再用它报的默认模型。
+  const selected = isCodex || sessionModel !== null ? find(effectiveModel) : (find(reported?.model) ?? find(defaultModel));
+  const efforts = menuEfforts(isCodex, selected, items ?? []);
   const modelOptions = items ?? [];
+  // 芯片显示：本会话指定的 → Agent 报的实际模型（非 Codex，A4）→ 默认。
+  const actualModel = isCodex ? null : (reported?.model ?? null);
+  // Codex 照旧按模型名缩写；其他家先用它报的显示名（ACP 的取值常是 provider/model 这类长串）。
+  const labelOf = (model: string) => (isCodex ? prettifyModel(model, t) : find(model)?.displayName || prettifyAgentModel(model, t));
+  const chipLabel =
+    sessionModel !== null ? labelOf(sessionModel) : actualModel !== null ? labelOf(actualModel) : defaultModel === null ? text.defaultModel : labelOf(defaultModel);
+  const isOpen = open ?? innerOpen;
+  const agentName = session.agent?.displayName ?? knownAgentName(session.agentId) ?? session.agentId;
+  // SuDuo 的默认推理强度是配着默认模型设的：会话换了别的模型时，只在确知它支持这一档时才套用（与服务端同一规则）。
+  const defaultEffort =
+    agentDefaults?.effort != null &&
+    (sessionModel === null || sessionModel === agentDefaults.model || (find(sessionModel)?.supportedReasoningEfforts.includes(agentDefaults.effort) ?? false))
+      ? agentDefaults.effort
+      : null;
+  // 「跟随默认」旁的说明：实际会用的值；非 Codex 没设 SuDuo 默认时写「跟随 <Agent> 自己的默认」。
+  const followModelNote = isCodex
+    ? defaultModel === null ? "" : prettifyModel(defaultModel, t)
+    : agentDefaults === null ? "" : suDuoDefault !== null ? labelOf(suDuoDefault) : text.followAgentDefault(agentName);
+  const followEffortNote = isCodex
+    ? defaultEffort !== null ? effortLabel(defaultEffort, t) : provider?.reasoningEffort ? effortLabel(provider.reasoningEffort, t) : ""
+    : agentDefaults === null ? "" : defaultEffort !== null ? effortLabel(defaultEffort, t) : text.followAgentDefault(agentName);
 
   return (
-    <DropdownMenu modal={false} onOpenChange={load}>
+    <DropdownMenu
+      modal={false}
+      open={isOpen}
+      onOpenChange={(next) => {
+        load(next);
+        setInnerOpen(next);
+        onOpenChange?.(next);
+      }}
+    >
       {/* 输入框底栏放不下时模型名截断（推理强度与图标保持完整），完整内容在菜单里。 */}
       <DropdownMenuTrigger
         className="inline-flex h-7 min-w-0 items-center gap-1.5 rounded-sm px-2 text-small text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 data-[state=open]:bg-muted [&>svg]:shrink-0"
         data-testid="model-chip"
         disabled={saving}
-        title={text.chipTitle}
+        title={actualModel === null ? text.chipTitle : `${text.actual(actualModel)}\n${text.chipTitle}`}
+        data-actual-model={actualModel ?? undefined}
       >
         {saving ? <Spinner size="sm" /> : <CpuIcon className="size-3.5" aria-hidden="true" />}
-        <span className="truncate">
-          {sessionModel === null ? (defaultModel === null ? text.defaultModel : prettifyModel(defaultModel, t)) : prettifyModel(sessionModel, t)}
-        </span>
+        <span className="truncate">{chipLabel}</span>
         {sessionEffort !== null ? <span className="shrink-0 whitespace-nowrap text-subtle-foreground">{effortLabel(sessionEffort, t)}</span> : null}
         <ChevronDownIcon className="size-3 opacity-70" aria-hidden="true" />
       </DropdownMenuTrigger>
@@ -192,7 +288,9 @@ export function SessionModelSwitcher({
             >
               <DropdownMenuRadioItem value={FOLLOW} disabled={saving}>
                 {text.followDefault}
-                <span className="ml-auto pl-4 text-caption text-muted-foreground">{defaultModel === null ? "" : prettifyModel(defaultModel, t)}</span>
+                <span className="ml-auto min-w-0 truncate pl-4 text-caption text-muted-foreground" title={followModelNote} data-testid="model-follow-note">
+                  {followModelNote}
+                </span>
               </DropdownMenuRadioItem>
               {items === null ? <div className="px-2 py-1.5 text-caption text-subtle-foreground">{text.loading}</div> : null}
               {items !== null && modelOptions.length === 0 ? (
@@ -221,9 +319,8 @@ export function SessionModelSwitcher({
             >
               <DropdownMenuRadioItem value={FOLLOW} disabled={saving}>
                 {text.followDefault}
-                <span className="ml-auto pl-4 text-caption text-muted-foreground">
-                  {/* 设置页里的全局默认强度只对 Codex 有意义；其他 Agent 跟随它自己的默认。 */}
-                  {isCodex && provider?.reasoningEffort ? effortLabel(provider.reasoningEffort, t) : ""}
+                <span className="ml-auto min-w-0 truncate pl-4 text-caption text-muted-foreground" title={followEffortNote} data-testid="effort-follow-note">
+                  {followEffortNote}
                 </span>
               </DropdownMenuRadioItem>
               {efforts.map((value) => (
@@ -231,6 +328,11 @@ export function SessionModelSwitcher({
                   {effortLabel(value, t)}
                 </DropdownMenuRadioItem>
               ))}
+              {efforts.length === 0 && items !== null ? (
+                <div className="px-2 py-1.5 text-caption text-subtle-foreground" data-testid="model-menu-no-efforts">
+                  {text.noEfforts}
+                </div>
+              ) : null}
             </DropdownMenuRadioGroup>
           </DropdownMenuSubContent>
         </DropdownMenuSub>

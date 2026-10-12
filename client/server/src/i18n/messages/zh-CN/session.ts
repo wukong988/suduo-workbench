@@ -36,7 +36,7 @@ export const session = {
   primaryThreadAmbiguousRouting: "会话存在多个 primary thread，拒绝猜测路由",
   purposeInvalid: "会话 purpose 无效",
   modelNotString: "model 必须是字符串或 null",
-  modelInvalid: "model 必须是 1 到 128 位的模型名（字母、数字与 . _ : / -）；恢复跟随默认请传 null",
+  modelInvalid: "model 必须是 1 到 128 位的模型名（字母、数字与 . _ : / @ - [ ]）；恢复跟随默认请传 null",
   /** examples 形如「low / medium / high」。 */
   reasoningEffortInvalid: (examples: string) =>
     "reasoningEffort 须为小写档位名（如 " + examples + "），恢复跟随默认请传 null",

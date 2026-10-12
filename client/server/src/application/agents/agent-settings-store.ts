@@ -14,6 +14,7 @@ interface StoredAgentSetting {
   baseUrl?: string | null;
   model?: string | null;
   contextWindow?: number | null;
+  defaults?: StoredModelDefaults;
 }
 
 interface AgentSettingsFile {
@@ -22,6 +23,12 @@ interface AgentSettingsFile {
   agents: Record<string, StoredAgentSetting>;
   /** 合计并发上限（多 Agent 协作 S8）；没设为默认。 */
   globalConcurrency?: number;
+}
+
+/** 默认模型与推理强度（A4）：只存设了的，null 与缺省都是「跟随这家 Agent 自己的默认」。 */
+interface StoredModelDefaults {
+  model?: string | null;
+  effort?: string | null;
 }
 
 const EMPTY: AgentSettingsFile = { schemaVersion: 1, defaultAgentId: DEFAULT_AGENT_ID, agents: {} };
@@ -72,6 +79,13 @@ export class AgentSettingsStore {
     };
   }
 
+  /** 这家 Agent 的默认模型与推理强度（A4）；没设为 null。 */
+  defaults(agentId: string): { model: string | null; effort: string | null } {
+    const raw = this.state.agents[agentId]?.defaults;
+    const text = (value: unknown) => (typeof value === "string" && value !== "" ? value : null);
+    return { model: text(raw?.model), effort: text(raw?.effort) };
+  }
+
   /** 用户设的合计并发上限；没设为 null。 */
   globalConcurrency(): number | null {
     const value = this.state.globalConcurrency;
@@ -100,6 +114,7 @@ export class AgentSettingsStore {
         ...(change.baseUrl === undefined ? {} : { baseUrl: change.baseUrl }),
         ...(change.model === undefined ? {} : { model: change.model }),
         ...(change.contextWindow === undefined ? {} : { contextWindow: change.contextWindow }),
+        ...(change.defaults === undefined ? {} : { defaults: mergedDefaults(current.defaults, change.defaults) }),
       };
     }
     this.write(next);
@@ -126,4 +141,16 @@ export class AgentSettingsStore {
     writeFileSync(tmp, JSON.stringify(state, null, 2) + "\n", { mode: 0o600 });
     renameSync(tmp, this.filePath);
   }
+}
+
+/** 只改带了的字段；null 清掉（回到跟随 Agent 自己的默认）。 */
+function mergedDefaults(current: StoredModelDefaults | undefined, change: StoredModelDefaults): StoredModelDefaults {
+  const next: StoredModelDefaults = { ...current };
+  for (const key of ["model", "effort"] as const) {
+    const value = change[key];
+    if (value === undefined) continue;
+    if (value === null) delete next[key];
+    else next[key] = value;
+  }
+  return next;
 }
