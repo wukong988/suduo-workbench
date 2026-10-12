@@ -179,8 +179,7 @@ export const settingsAgent = {
       },
       auto: {
         label: "Ask when out of bounds",
-        description:
-          "Reads, writes, and runs routine commands in the local folder without asking. Asks before going online or touching files outside the folder.",
+        description: "Each agent allows routine work inside the project in its own way and asks you only when it goes out of bounds. See the table below.",
       },
       full: {
         label: "Full access",
@@ -219,6 +218,7 @@ export const settingsAgent = {
     aspects: { files: "Files", commands: "Commands", network: "Network" },
     tableLabel: (agent: string) => `What each mode allows in ${agent}`,
     matrixLabel: "What each mode allows in each agent",
+    readonlyNote: "Used for reviews, discussions, and room tasks; can't be the default for new sessions",
     effects: {
       codex: {
         readonly: { files: "Read-only", commands: "Runs only in a read-only sandbox, never asks", network: "Allowed" },

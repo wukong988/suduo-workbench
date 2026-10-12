@@ -4,7 +4,7 @@ import {
   isDetailedProfile,
   PERMISSION_ASPECTS,
   PERMISSION_MODES,
-  PROFILE_NAMES,
+  profileName,
   type DetailedProfile,
   type PermissionProfile,
 } from "../../agent-permissions.js";
@@ -94,7 +94,7 @@ export function PermissionMatrix() {
               <th className={TH}>{text.mode}</th>
               {DETAILED_PROFILES.map((profile) => (
                 <th key={profile} className={TH} data-profile={profile}>
-                  {PROFILE_NAMES[profile]}
+                  {profileName(profile)}
                 </th>
               ))}
             </tr>
@@ -102,7 +102,15 @@ export function PermissionMatrix() {
           <tbody>
             {PERMISSION_MODES.map((mode) => (
               <tr key={mode} className="border-t border-border">
-                <td className={`${TD} whitespace-nowrap text-foreground`}>{modes[mode].label}</td>
+                <td className={`${TD} text-foreground`}>
+                  <span className="whitespace-nowrap">{modes[mode].label}</span>
+                  {/* 只读不在上面的默认选项里：注明它用在哪里。 */}
+                  {mode === "readonly" ? (
+                    <span className="mt-0.5 block max-w-28 text-caption text-subtle-foreground" data-testid="permission-readonly-note">
+                      {text.readonlyNote}
+                    </span>
+                  ) : null}
+                </td>
                 {DETAILED_PROFILES.map((profile) => (
                   <MatrixCell key={profile} profile={profile} mode={mode} />
                 ))}

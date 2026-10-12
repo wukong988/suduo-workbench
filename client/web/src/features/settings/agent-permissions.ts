@@ -1,4 +1,5 @@
 import type { AgentChannel, RuntimeApprovalMode } from "@suduo/client-contracts";
+import { knownAgentName } from "../agents/known-agents.js";
 
 /**
  * 四种确认方式在各家 Agent 上的实际效果（需求 4.3「权限」、4.7「执行权限」，R9）。
@@ -23,12 +24,18 @@ export const DETAILED_PROFILES = ["codex", "claude", "opencode"] as const;
 
 export type DetailedProfile = (typeof DETAILED_PROFILES)[number];
 
-/** 分列表的列头（产品名，不翻译）。 */
-export const PROFILE_NAMES: Readonly<Record<DetailedProfile, string>> = {
-  codex: "Codex",
-  claude: "Claude Code",
-  opencode: "OpenCode",
+/** 三套逐项说明各自对应的 Agent。 */
+const PROFILE_AGENT_IDS: Readonly<Record<DetailedProfile, string>> = {
+  codex: "codex",
+  claude: "claude-code",
+  opencode: "opencode",
 };
+
+/** 分列表的列头：对应 Agent 的名字（产品名，不翻译；名字只在 known-agents 里写一份）。 */
+export function profileName(profile: DetailedProfile): string {
+  const agentId = PROFILE_AGENT_IDS[profile];
+  return knownAgentName(agentId) ?? agentId;
+}
 
 export function isDetailedProfile(profile: PermissionProfile): profile is DetailedProfile {
   return (DETAILED_PROFILES as readonly string[]).includes(profile);

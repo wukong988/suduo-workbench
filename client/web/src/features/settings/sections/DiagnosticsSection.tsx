@@ -15,6 +15,7 @@ import { configWarningOf, useCodexStatus } from "../codex-status.js";
 import { ItemList, ItemRow, SettingsRow, SettingsSection } from "../components/kit.js";
 import {
   agentHealthItems,
+  codexAccessAlert,
   doctorHealth,
   loginHealth,
   mcpHealth,
@@ -23,6 +24,7 @@ import {
   networkHealth,
   serviceHealth,
   workspaceHealth,
+  type CodexAccessAlert,
   type HealthFix,
   type HealthItem,
   type HealthStatus,
@@ -56,21 +58,38 @@ export function probe<T>(query: { data: T | undefined; error: unknown; isPending
 }
 
 /**
- * 「模型服务」一项（只管 Codex）：诊断与 Codex 详情页的诊断共用。各查询与设置页其他地方共用缓存；
+ * 「模型服务」判定要读的几项（只管 Codex）：各查询与设置页其他地方共用缓存；
  * 没配服务地址时才看 Codex 自己登没登录（每读一次要起一个 Codex 进程）。
  */
-export function useCodexModelHealth(): HealthItem {
-  const t = useT();
+function useCodexAccessProbes() {
   const provider = useQuery(modelProviderQuery);
   const models = useQuery(codexModelsQuery);
   const agentSettings = useQuery(agentSettingsQuery);
   const providerReady = provider.data !== undefined && modelProviderConfigured(provider.data);
   const account = useQuery({ ...codexAccountQuery, enabled: provider.data !== undefined && !providerReady });
   const warning = configWarningOf(useCodexStatus());
-  return modelHealth(probe(provider), probe(models), warning, {
-    account: providerReady ? { pending: false } : probe(account),
-    isDefault: (agentSettings.data?.defaultAgentId ?? "codex") === "codex",
-  }, t);
+  return {
+    provider: probe(provider),
+    models: probe(models),
+    warning,
+    codex: {
+      account: providerReady ? { pending: false } : probe(account),
+      isDefault: (agentSettings.data?.defaultAgentId ?? "codex") === "codex",
+    },
+  };
+}
+
+/** 「模型服务」一项：诊断与 Codex 详情页的诊断共用。 */
+export function useCodexModelHealth(): HealthItem {
+  const t = useT();
+  const { provider, models, warning, codex } = useCodexAccessProbes();
+  return modelHealth(provider, models, warning, codex, t);
+}
+
+/** 「模型服务」要不要提醒：设置导航「AI Agent」上的提示点与总览里 Codex 一行的提示共用。 */
+export function useCodexAccessAlert(): CodexAccessAlert | null {
+  const { provider, models, warning, codex } = useCodexAccessProbes();
+  return codexAccessAlert(provider, models, warning, codex);
 }
 
 /** 健康检查项的修复入口：去某个分组、某家 Agent 的详情页，或去登录。 */
@@ -78,7 +97,9 @@ export function useOpenHealthFix(): (fix: HealthFix) => void {
   const navigate = useNavigate();
   return (fix) => {
     if ("login" in fix) void navigate({ to: "/login" });
-    else if ("agentId" in fix) void navigate({ to: "/settings/agents/$agentId", params: { agentId: fix.agentId } });
+    else if ("agentId" in fix) {
+      void navigate({ to: "/settings/agents/$agentId", params: { agentId: fix.agentId }, ...(fix.anchor === undefined ? {} : { hash: fix.anchor }) });
+    }
     else void navigate({ to: "/settings/$section", params: { section: fix.section } });
   };
 }

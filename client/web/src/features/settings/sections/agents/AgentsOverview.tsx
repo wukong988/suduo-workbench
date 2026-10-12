@@ -11,8 +11,10 @@ import { useT } from "../../../../i18n/provider.js";
 import { isUsable } from "../../../agents/queries.js";
 import { ItemList, ItemRow, rowLabelId, SaveStatus, SectionSkeleton, SettingsRow, SettingsSection, StatusPill, useSaveIndicator } from "../../components/kit.js";
 import { agentSettingsQuery, useToggleAgentEnabled } from "../../queries.js";
+import { MODEL_SERVICE_TARGET } from "../../sections.js";
 import { useQueryFailure } from "../../use-query-failure.js";
 import { agentStatusDetail, STATUS_TONE, useAgentControls } from "../AgentsSection.js";
+import { useCodexAccessAlert } from "../DiagnosticsSection.js";
 
 /**
  * 设置 › AI Agent 总览（需求 4.2，Agent 接入整合 A1）：顶部是新会话默认用哪家、同时运行上限；
@@ -83,7 +85,7 @@ export function AgentsOverview() {
 
 /**
  * 总览里的一行：整行点进详情（链接铺满整行），启用开关单独可点、不触发跳转。
- * 停用的照常显示检测状态，另注「已停用」。
+ * 停用的照常显示检测状态，另注「已停用」。Codex 一行另有「接入」的提示（与「AI Agent」导航上的提示点同一判定）。
  */
 function AgentOverviewRow({ agent, isDefault }: { agent: AgentDto; isDefault: boolean }) {
   const t = useT();
@@ -110,6 +112,7 @@ function AgentOverviewRow({ agent, isDefault }: { agent: AgentDto; isDefault: bo
           </Link>
           <StatusPill tone={STATUS_TONE[agent.status]}>{text.status[agent.status]}</StatusPill>
           {isDefault ? <StatusPill tone="neutral">{text.defaultBadge}</StatusPill> : null}
+          {agent.id === MODEL_SERVICE_TARGET.agentId ? <CodexAccessAlertPill /> : null}
         </div>
         {meta.length === 0 ? null : <span className="text-caption text-subtle-foreground">{meta.join(" · ")}</span>}
       </div>
@@ -122,6 +125,30 @@ function AgentOverviewRow({ agent, isDefault }: { agent: AgentDto; isDefault: bo
       />
       <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-subtle-foreground" />
     </ItemRow>
+  );
+}
+
+/**
+ * Codex 的「接入」（原模型服务）要处理时的提示胶囊：判定与「AI Agent」导航上的提示点共用（codexAccessAlert），
+ * 点它直接到 Codex 详情页的「接入」一块；浮在整行链接之上单独可点。没问题时不显示。
+ */
+function CodexAccessAlertPill() {
+  const text = useT().agents.section.accessAlert;
+  const alert = useCodexAccessAlert();
+  if (alert === null) return null;
+  const label = text[alert.reason];
+  return (
+    <Link
+      to="/settings/agents/$agentId"
+      params={{ agentId: MODEL_SERVICE_TARGET.agentId }}
+      hash={MODEL_SERVICE_TARGET.anchor}
+      aria-label={text.open(label)}
+      className="relative z-10 rounded-full no-underline outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      data-testid="agent-access-alert"
+      data-reason={alert.reason}
+    >
+      <StatusPill tone={alert.tone}>{label}</StatusPill>
+    </Link>
   );
 }
 

@@ -167,7 +167,7 @@ export const settingsAgent = {
       },
       auto: {
         label: "越界时确认",
-        description: "在代码目录内读写、运行常规命令时直接执行；联网、访问目录外的文件时问你。",
+        description: "按各家 Agent 的方式放行项目内的常规操作，越界才问你；具体见下表。",
       },
       full: {
         label: "完全访问",
@@ -208,6 +208,8 @@ export const settingsAgent = {
     aspects: { files: "文件", commands: "命令", network: "联网" },
     tableLabel: (agent: string) => `四种方式在 ${agent} 上的实际效果`,
     matrixLabel: "四种方式在各家 Agent 上的实际效果",
+    /** 分列表里「只读」一行的注：它不在上面的默认选项里。 */
+    readonlyNote: "用于评审、讨论、房间任务；新会话默认不能选",
     effects: {
       /** Codex：沙箱 + 审批策略。 */
       codex: {

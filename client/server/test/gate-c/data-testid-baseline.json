@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 476,
+  "total": 478,
   "files": {
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
@@ -512,9 +512,11 @@
     ],
     "web/src/features/settings/sections/agents/AgentPermissionTable.tsx": [
       "agent-permission-table",
-      "execution-permission-matrix"
+      "execution-permission-matrix",
+      "permission-readonly-note"
     ],
     "web/src/features/settings/sections/agents/AgentsOverview.tsx": [
+      "agent-access-alert",
       "agent-enabled-switch",
       "agent-overview-link",
       "agent-overview-row",

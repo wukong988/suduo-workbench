@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { LOCALES } from "@suduo/client-contracts";
 import { desktopBridge } from "../../desktop/bridge.js";
-import { KNOWN_AGENTS } from "../agents/known-agents.js";
+import { KNOWN_AGENTS, knownAgentName } from "../agents/known-agents.js";
 import { currentLocale } from "../../i18n/locale.js";
 import { messagesFor, type Messages } from "../../i18n/messages/index.js";
 
@@ -89,15 +89,32 @@ export function sectionMeta(id: SettingsSectionId, t: Messages = messagesFor(cur
   return { ...layout, title: t.settings.sections[layout.id] };
 }
 
-/** 设置里的一个位置：一个分组，或 AI Agent 下某家的详情页。 */
+/** 设置里的一个位置：一个分组，或 AI Agent 下某家的详情页；可以落到页上的某一行（块）。 */
 export interface SettingsTarget {
   section: SettingsSectionId;
   /** 只在 section 为 agents 时有：某家 Agent 的详情页。 */
   agentId?: string;
+  /** 落到的行或块的锚点（不带 #，DOM 里是 settingAnchorId(anchor)）。 */
+  anchor?: string;
 }
 
-/** 原「模型服务」分组（`/settings/model`、`/settings#model`）现在在 Codex 的详情页里（A1，需求 4.11）。 */
-export const MODEL_SERVICE_TARGET: Required<SettingsTarget> = { section: "agents", agentId: "codex" };
+/**
+ * 原「模型服务」（A1，需求 4.11）：现在是 Codex 详情页的「接入」一块（ModelSection 的块锚点就用这里的 anchor）。
+ * 旧地址 `/settings/model`（没带行锚点时）、`/settings#model`、本机记下的上次分组 `model`、诊断的修复入口、
+ * 会话模型菜单的设置入口都落到这一块。
+ */
+export const MODEL_SERVICE_TARGET: Required<SettingsTarget> = { section: "agents", agentId: "codex", anchor: "codex-access" };
+
+/** 位置的应用内地址（不经路由组件跳转时用，如会话区的 navigateInApp）。 */
+export function settingsHref(target: SettingsTarget): string {
+  const path = target.agentId === undefined ? `/settings/${target.section}` : `/settings/agents/${encodeURIComponent(target.agentId)}`;
+  return target.anchor === undefined ? path : `${path}#${target.anchor}`;
+}
+
+/** 某家 Agent 的设置：Codex 落到「接入」一块（全局默认模型、推理强度与模型服务都在那里），其他家落到详情页顶部。 */
+export function agentSettingsTarget(agentId: string): SettingsTarget {
+  return agentId === MODEL_SERVICE_TARGET.agentId ? MODEL_SERVICE_TARGET : { section: "agents", agentId };
+}
 
 /** 旧版 `/settings#组` 的锚点 → 新位置。 */
 const LEGACY_HASH: Readonly<Record<string, SettingsTarget>> = {
@@ -118,12 +135,12 @@ export function targetFromLegacyHash(hash: string): SettingsTarget | null {
 
 const LAST_SECTION_KEY = "suduo.settings.section";
 
-/** 从侧栏回到设置时落在上次看的分组（0.11 记下的「模型服务」现在在 AI Agent 里）。 */
-export function readLastSection(): SettingsSectionId | null {
+/** 从侧栏回到设置时落在上次看的分组（0.11 记下的「模型服务」落到 Codex 详情页的「接入」一块）。 */
+export function readLastTarget(): SettingsTarget | null {
   try {
     const raw = window.localStorage.getItem(LAST_SECTION_KEY);
-    if (raw === "model") return MODEL_SERVICE_TARGET.section;
-    return isSettingsSection(raw) ? raw : null;
+    if (raw === "model") return MODEL_SERVICE_TARGET;
+    return isSettingsSection(raw) ? { section: raw } : null;
   } catch {
     return null;
   }
@@ -161,7 +178,7 @@ export interface SettingsSearchItem {
 }
 
 /** 详情页最上面一行（状态）的锚点：搜 Agent 名字落在这里。 */
-export const AGENT_DETAIL_ANCHOR = "agent-status";
+const AGENT_DETAIL_ANCHOR = "agent-status";
 
 const codex = MODEL_SERVICE_TARGET.agentId;
 
@@ -215,7 +232,7 @@ export function searchEntryKey(entry: { section: SettingsSectionId; agentId?: st
 }
 
 function agentName(agentId: string): string {
-  return KNOWN_AGENTS.find((agent) => agent.id === agentId)?.name ?? agentId;
+  return knownAgentName(agentId) ?? agentId;
 }
 
 /** 位置的名字：分组名；详情页上的行是「AI Agent › 某家」（详情页本身那一条标题已是 Agent 名，只写分组名）。 */
@@ -224,9 +241,10 @@ function whereOf(entry: SettingsSearchEntry, t: Messages): string {
   return entry.agentId === undefined || entry.key === "agentDetail" ? section : `${section} › ${agentName(entry.agentId)}`;
 }
 
-/** 显示的标题：详情页那一条用 Agent 的名字。 */
+/** 显示的标题：详情页那一条用 Agent 的名字（字典里这一条只有关键词）。 */
 function titleOf(entry: SettingsSearchEntry, t: Messages): string {
-  return entry.key === "agentDetail" && entry.agentId !== undefined ? agentName(entry.agentId) : t.settings.search[entry.key].title;
+  if (entry.key === "agentDetail") return agentName(entry.agentId ?? "");
+  return t.settings.search[entry.key].title;
 }
 
 /**

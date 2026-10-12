@@ -80,7 +80,6 @@ export const settings = {
     agentsList: { title: "Agents on this computer", keywords: "AI agents install sign in login status version enable disable turn off executable path Claude Code Codex OpenCode Gemini Copilot Cursor Qwen Kimi" },
     agentsConcurrency: { title: "Running at the same time", keywords: "concurrency parallel queue limit" },
     agentDetail: {
-      title: "Agent details",
       keywords: "AI agents details status install command sign in login version enable disable turn off executable path permissions diagnostics",
     },
     desktopOpenAtLogin: { title: "Open at login", keywords: "startup launch at login desktop app" },

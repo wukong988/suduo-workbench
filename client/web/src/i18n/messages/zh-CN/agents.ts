@@ -11,6 +11,14 @@ export const agents = {
     /** 总览里每家一行（Agent 接入整合 A1）。 */
     openDetail: (name: string) => `${name} 的详情`,
     enable: (name: string) => `启用 ${name}`,
+    /** 总览里 Codex 一行的「接入」提示（与「AI Agent」导航上的提示点同一判定），点它到 Codex 详情页的「接入」。 */
+    accessAlert: {
+      unreadable: "读不到接入配置",
+      missing: "接入未配置",
+      modelsFailed: "接入连不上",
+      configWarning: "接入有提醒",
+      open: (label: string) => `${label}：去 Codex 的「接入」处理`,
+    },
     recheckAll: "重新检测全部",
     termsNote: "服务地区与使用条款以各家官方为准。",
     channel: {
@@ -72,12 +80,13 @@ export const agents = {
     },
     enabled: {
       title: "启用",
-      description: "停用后开工时不能选它，也不能委派、评审或共享到讨论里；已经开着的会话不受影响。",
+      description:
+        "停用后开工时不能选它，也不能委派、评审或共享到讨论里；已经开着的会话不受影响，但已共享到讨论里的这家不再执行讨论里的任务。",
       defaultNote: "它是新会话的默认 Agent：停用后开工时会选第一家能用的。",
     },
     path: {
       title: "可执行文件路径",
-      description: "留空时自动在 PATH 和常见安装目录里找；装在不常见的位置时填完整路径。",
+      description: "留空时自动在 PATH 和常见安装目录里找；装在不常见的位置时填完整路径（从根目录或盘符写起，~ 不会展开）。",
       autoPlaceholder: "自动查找",
       found: (path: string) => `当前用的是 ${path}`,
       bundled: "随 SuDuo 捆绑，不用设置路径。",

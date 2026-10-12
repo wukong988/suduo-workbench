@@ -143,7 +143,7 @@ export function openTerminalLogin(agentId: string, text: Messages["agents"]["sec
     .catch((cause: unknown) => reportFailure(cause, { surface: "action" }));
 }
 
-export function AgentAction({ agentId, action, rechecking, onRecheck }: { agentId: string; action: AgentActionDto; rechecking: boolean; onRecheck(): void }) {
+function AgentAction({ agentId, action, rechecking, onRecheck }: { agentId: string; action: AgentActionDto; rechecking: boolean; onRecheck(): void }) {
   const text = useT().agents.section;
   switch (action.kind) {
     case "copy_install_command":

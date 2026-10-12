@@ -11,7 +11,7 @@ import { classifyFailure } from "../../feedback/classify.js";
 import { currentLocale } from "../../i18n/locale.js";
 import { messagesFor, type Messages } from "../../i18n/messages/index.js";
 import { formatDay } from "./format.js";
-import type { SettingsSectionId } from "./sections.js";
+import { MODEL_SERVICE_TARGET, type SettingsSectionId } from "./sections.js";
 
 /**
  * 诊断页的健康检查（需求 §4.7）：把各处的状态汇总成「每项一句结论 + 修复入口」。
@@ -20,11 +20,14 @@ import type { SettingsSectionId } from "./sections.js";
  */
 export type HealthStatus = "ok" | "warn" | "fail" | "checking" | "unknown";
 
-/** 修复入口：去某个分组、去某家 Agent 的详情页（模型服务在 Codex 的详情页里，A1），或去登录。 */
-export type HealthFix = { label: string; section: SettingsSectionId } | { label: string; agentId: string } | { label: string; login: true };
+/** 修复入口：去某个分组、去某家 Agent 的详情页（可落到页上某一块，模型服务在 Codex 详情页的「接入」里，A1），或去登录。 */
+export type HealthFix =
+  | { label: string; section: SettingsSectionId }
+  | { label: string; agentId: string; anchor?: string }
+  | { label: string; login: true };
 
-/** 「模型服务」的修复入口：Codex 的详情页。 */
-const CODEX_FIX = "codex";
+/** 「模型服务」的修复入口：Codex 详情页的「接入」一块。 */
+const CODEX_FIX = { agentId: MODEL_SERVICE_TARGET.agentId, anchor: MODEL_SERVICE_TARGET.anchor };
 
 export interface HealthItem {
   /** 各家 Agent 一项（多 Agent S12）：`agent:<id>`。 */
@@ -154,6 +157,32 @@ export function codexAccessState(
   return isDefault ? "missing" : "notNeeded";
 }
 
+/** 「模型服务」要提醒时的程度与原因：设置导航「AI Agent」上的提示点与总览里 Codex 一行的提示共用这一个判定。 */
+export interface CodexAccessAlert {
+  tone: "danger" | "warning";
+  /** unreadable：读不到配置；missing：没配好且默认 Agent 是 Codex；modelsFailed：配好了但读不到模型清单；configWarning：Codex 对配置有提醒。 */
+  reason: "unreadable" | "missing" | "modelsFailed" | "configWarning";
+}
+
+function failed(probe: Probe<unknown>): boolean {
+  return probe.error !== undefined && probe.error !== null;
+}
+
+/** 与诊断、Codex 详情页同一判定（codexAccessState）；没问题、还在检查或用不到 Codex 时为 null。 */
+export function codexAccessAlert(
+  provider: Probe<ModelProviderSettingsDto>,
+  models: Probe<CodexModelsResponse>,
+  warning: { summary: string | null } | null,
+  codex: CodexAccessContext,
+): CodexAccessAlert | null {
+  if (failed(provider)) return { tone: "danger", reason: "unreadable" };
+  const access = codexAccessState(provider.data, codex.account, codex.isDefault);
+  if (access === "missing") return { tone: "danger", reason: "missing" };
+  if (access !== "ready") return null;
+  if (failed(models)) return { tone: "danger", reason: "modelsFailed" };
+  return warning === null ? null : { tone: "warning", reason: "configWarning" };
+}
+
 export function modelHealth(
   provider: Probe<ModelProviderSettingsDto>,
   models: Probe<CodexModelsResponse>,
@@ -165,13 +194,13 @@ export function modelHealth(
   const title = text.titles.model;
   if (provider.pending) return { key: "model", title, status: "checking", detail: text.checking };
   if (provider.data === undefined) {
-    return { key: "model", title, status: "fail", detail: text.model.unreadable(classifyFailure(provider.error).message), fix: { label: text.fix.view, agentId: CODEX_FIX } };
+    return { key: "model", title, status: "fail", detail: text.model.unreadable(classifyFailure(provider.error).message), fix: { label: text.fix.view, ...CODEX_FIX } };
   }
   // 没配服务地址时：用 ChatGPT 等方式登录了 Codex 也能用，接着看模型清单。
   const access = codexAccessState(provider.data, codex.account, codex.isDefault);
   if (access === "checking") return { key: "model", title, status: "checking", detail: text.checking };
   if (access === "missing") {
-    return { key: "model", title, status: "warn", detail: text.model.notConfigured, fix: { label: text.fix.configure, agentId: CODEX_FIX } };
+    return { key: "model", title, status: "warn", detail: text.model.notConfigured, fix: { label: text.fix.configure, ...CODEX_FIX } };
   }
   if (access === "notNeeded") return { key: "model", title, status: "ok", detail: text.model.notNeeded };
   if (models.pending) return { key: "model", title, status: "checking", detail: text.model.verifying };
@@ -181,7 +210,7 @@ export function modelHealth(
       title,
       status: "fail",
       detail: text.model.listFailed(classifyFailure(models.error).message),
-      fix: { label: text.fix.check, agentId: CODEX_FIX },
+      fix: { label: text.fix.check, ...CODEX_FIX },
     };
   }
   if (warning !== null) {
@@ -190,7 +219,7 @@ export function modelHealth(
       title,
       status: "warn",
       detail: text.model.configWarning(warning.summary),
-      fix: { label: text.fix.view, agentId: CODEX_FIX },
+      fix: { label: text.fix.view, ...CODEX_FIX },
     };
   }
   return { key: "model", title, status: "ok", detail: text.model.ok(models.data.models.length) };

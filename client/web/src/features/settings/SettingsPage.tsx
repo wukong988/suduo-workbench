@@ -15,11 +15,9 @@ import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/utils";
 import { settingsQuery } from "../../app/queries.js";
 import { useCarried, useCarrySource, useLossCheck, useT } from "../../i18n/provider.js";
-import { configWarningOf, useCodexStatus } from "./codex-status.js";
 import { SettingsFrameContext, type SettingsFrameValue } from "./components/frame.js";
 import { useNotifyState } from "./notify-preference.js";
-import { codexAccessState, modelProviderConfigured } from "./health.js";
-import { agentSettingsQuery, codexAccountQuery, codexModelsQuery, mcpServersQuery, modelProviderQuery, workspaceMappingsQuery } from "./queries.js";
+import { mcpServersQuery, workspaceMappingsQuery } from "./queries.js";
 import {
   rememberSection,
   searchEntryKey,
@@ -36,7 +34,7 @@ import { AgentDetail } from "./sections/agents/AgentDetail.js";
 import { AgentsOverview } from "./sections/agents/AgentsOverview.js";
 import { DesktopSection } from "./sections/DesktopSection.js";
 import { AppearanceSection } from "./sections/AppearanceSection.js";
-import { DiagnosticsSection } from "./sections/DiagnosticsSection.js";
+import { DiagnosticsSection, useCodexAccessAlert } from "./sections/DiagnosticsSection.js";
 import { ExecutionSection } from "./sections/ExecutionSection.js";
 import { McpSection, troubledMcpServers } from "./sections/McpSection.js";
 import { NotificationsSection } from "./sections/NotificationsSection.js";
@@ -182,7 +180,7 @@ function SectionView({ section, agentId }: { section: SettingsSectionId; agentId
   }
 }
 
-/** 搜索结果跳转后滚到那一行并高亮一下；分组内容可能还在加载，稍等它出现。 */
+/** 带锚点进来（搜索结果、修复入口）时滚到那一行（块）并高亮一下；分组内容可能还在加载，稍等它出现。 */
 function flashRow(anchor: string): () => void {
   let tries = 0;
   let timer = 0;
@@ -193,7 +191,8 @@ function flashRow(anchor: string): () => void {
       if (tries++ < 30) timer = window.setTimeout(attempt, 100);
       return;
     }
-    row.scrollIntoView?.({ block: "center" });
+    // 一行滚到中间；一整块（如 Codex 的「接入」）从块标题开始显示。
+    row.scrollIntoView?.({ block: row.hasAttribute("data-setting-row") ? "center" : "start" });
     row.dataset["flash"] = "false";
     void row.offsetWidth;
     row.dataset["flash"] = "true";
@@ -219,16 +218,8 @@ type Alert = "danger" | "warning";
 function useSectionAlerts(): Partial<Record<SettingsSectionId, Alert>> {
   const settings = useQuery(settingsQuery).data;
   const mappings = useQuery(workspaceMappingsQuery);
-  const provider = useQuery(modelProviderQuery);
-  const models = useQuery(codexModelsQuery);
-  const agentSettings = useQuery(agentSettingsQuery);
-  // 没配服务地址时才看 Codex 自己登没登录（每读一次要起一个 Codex 进程）。
-  const account = useQuery({
-    ...codexAccountQuery,
-    enabled: provider.data !== undefined && !modelProviderConfigured(provider.data),
-  });
+  const codexAccess = useCodexAccessAlert();
   const mcp = useQuery(mcpServersQuery);
-  const warning = configWarningOf(useCodexStatus());
   const notify = useNotifyState();
 
   const alerts: Partial<Record<SettingsSectionId, Alert>> = {};
@@ -236,17 +227,8 @@ function useSectionAlerts(): Partial<Record<SettingsSectionId, Alert>> {
   if (mappings.data?.some((item) => item.verification !== undefined && !item.verification.available) === true) {
     alerts.workspace = "danger";
   }
-  // 「模型服务」只管 Codex：与诊断、Codex 详情页同一判定（codexAccessState）；它在 AI Agent › Codex 里，提示点亮在「AI Agent」上。
-  const access = codexAccessState(
-    provider.data,
-    { data: account.data, error: account.error, pending: account.isPending },
-    (agentSettings.data?.defaultAgentId ?? "codex") === "codex",
-  );
-  if (provider.isError || access === "missing" || (access === "ready" && models.isError)) {
-    alerts.agents = "danger";
-  } else if (access === "ready" && warning !== null) {
-    alerts.agents = "warning";
-  }
+  // 「模型服务」只管 Codex，在 AI Agent › Codex 里：提示点亮在「AI Agent」上，总览里 Codex 一行给同一判定的提示（codexAccessAlert）。
+  if (codexAccess !== null) alerts.agents = codexAccess.tone;
   const troubled = troubledMcpServers(mcp.data?.items ?? []);
   if (troubled.length > 0) {
     alerts.mcp = troubled.some((item) => item.status.startupState === "failed") ? "danger" : "warning";

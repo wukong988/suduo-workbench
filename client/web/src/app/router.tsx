@@ -27,7 +27,7 @@ import {
   DEFAULT_SETTINGS_SECTION,
   isSettingsSection,
   MODEL_SERVICE_TARGET,
-  readLastSection,
+  readLastTarget,
   targetFromLegacyHash,
   type SettingsTarget,
 } from "../features/settings/sections.js";
@@ -394,9 +394,13 @@ const trialRoute = createRoute({ getParentRoute: () => shellRoute, path: "/trial
 
 // ---------- 设置 ----------
 
-/** 跳到设置里的一个位置（分组，或 AI Agent 下某家的详情页），可带行锚点。 */
+/**
+ * 跳到设置里的一个位置（分组，或 AI Agent 下某家的详情页）。地址自带的行锚点优先；
+ * 没带时用位置自己的锚点（原「模型服务」落到 Codex 详情页的「接入」一块）。
+ */
 function SettingsTargetRedirect({ target, hash }: { target: SettingsTarget; hash?: string }) {
-  const anchor = hash === undefined || hash === "" ? {} : { hash };
+  const row = hash === undefined || hash === "" ? target.anchor : hash;
+  const anchor = row === undefined ? {} : { hash: row };
   if (target.agentId !== undefined) {
     return <Navigate to="/settings/agents/$agentId" params={{ agentId: target.agentId }} {...anchor} replace />;
   }
@@ -409,7 +413,7 @@ function SettingsIndexRedirect() {
   // 用它会在应用内跳转（从 /my 到 /settings#mcp）时丢掉锚点；下面的跳转发出后地址会变，所以只读首次。
   const hash = useRouterState({ select: (state) => state.location.hash });
   const [target] = useState<SettingsTarget>(
-    () => targetFromLegacyHash(hash) ?? { section: readLastSection() ?? DEFAULT_SETTINGS_SECTION },
+    () => targetFromLegacyHash(hash) ?? readLastTarget() ?? { section: DEFAULT_SETTINGS_SECTION },
   );
   return <SettingsTargetRedirect target={target} />;
 }
@@ -419,7 +423,7 @@ const settingsRoute = createRoute({ getParentRoute: () => shellRoute, path: "/se
 function SettingsSectionRoute() {
   const { section } = useParams({ strict: false }) as { section: string };
   const hash = useRouterState({ select: (state) => state.location.hash });
-  // 原「模型服务」分组（0.11 及以前的链接、书签）：现在在 AI Agent › Codex 里，行锚点照带（A1，需求 4.11）。
+  // 原「模型服务」分组（0.11 及以前的链接、书签）：现在在 AI Agent › Codex 里，行锚点照带，没带时落到「接入」一块（A1，需求 4.11）。
   if (section === "model") return <SettingsTargetRedirect target={MODEL_SERVICE_TARGET} hash={hash} />;
   if (!isSettingsSection(section)) {
     return <Navigate to="/settings/$section" params={{ section: DEFAULT_SETTINGS_SECTION }} replace />;

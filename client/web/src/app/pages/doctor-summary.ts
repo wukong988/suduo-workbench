@@ -16,8 +16,6 @@ export interface DoctorSummaryItem {
   title: string;
   status: SummaryStatus;
   detail: string;
-  /** 需要用户去设置里处理时给出的设置页地址（模型服务在 AI Agent › Codex 里，A1）。 */
-  settingsPath?: string;
 }
 
 const find = (checks: readonly DoctorCheck[], id: string) => checks.find((check) => check.id === id);
@@ -56,26 +54,14 @@ export function summarizeDoctor(checks: readonly DoctorCheck[], t: Messages = me
   items.push(
     auth === undefined || auth.status === "pass"
       ? { key: "model", title: titles.model, status: "ok", detail: text.modelReady }
-      : {
-          key: "model",
-          title: titles.model,
-          status: "warn",
-          detail: text.modelMissing,
-          settingsPath: "/settings/agents/codex",
-        },
+      : { key: "model", title: titles.model, status: "warn", detail: text.modelMissing },
   );
 
   const reach = find(checks, "network.provider_reachability");
   const socket = find(checks, "network.websocket_reachability");
   // 只有 fail 才是连不上模型服务：新版 Codex 在这一项里还会以 warning 报「桌面端更新 CDN 不可达」，与模型服务无关。
   if (reach !== undefined && reach.status === "fail") {
-    items.push({
-      key: "network",
-      title: titles.network,
-      status: "fail",
-      detail: text.networkUnreachable,
-      settingsPath: "/settings/proxy",
-    });
+    items.push({ key: "network", title: titles.network, status: "fail", detail: text.networkUnreachable });
   } else if (socket !== undefined && socket.status !== "pass") {
     items.push({ key: "network", title: titles.network, status: "ok", detail: text.networkViaHttps });
   } else {

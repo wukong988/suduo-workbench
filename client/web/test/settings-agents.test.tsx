@@ -31,6 +31,7 @@ vi.mock("sonner", () => ({
   Toaster: () => null,
 }));
 
+import { settingAnchorId } from "../src/features/settings/sections.js";
 import { applyLocalePreference } from "../src/i18n/locale.js";
 import {
   buttonByText,
@@ -211,6 +212,70 @@ describe("AI Agent 总览", () => {
     await settle();
     expect(q(claude!, "agent-enabled-switch")?.getAttribute("aria-checked")).toBe("true");
   });
+
+  it("连续切两家时，前一家保存失败只回退它自己，不把后一家也改回去", async () => {
+    const h = await open("/settings/agents");
+    let rejectFirst: (cause: Error) => void = () => undefined;
+    apiMocks.updateAgentSettings
+      .mockImplementationOnce(() => new Promise((_, reject) => (rejectFirst = reject)))
+      .mockImplementationOnce(() => new Promise(() => undefined));
+    // 之后的重新读取停在半路：界面上只剩先改界面与回退这两步。
+    apiMocks.listLocalAgents.mockImplementation(() => new Promise(() => undefined));
+    const toggle = (id: string) => q(h.node.querySelector(`[data-testid="agent-overview-row"][data-agent-id="${id}"]`)!, "agent-enabled-switch");
+    await click(toggle("opencode"));
+    await click(toggle("claude-code"));
+    expect([toggle("opencode")?.getAttribute("aria-checked"), toggle("claude-code")?.getAttribute("aria-checked")]).toEqual(["true", "false"]);
+
+    await act(async () => rejectFirst(new Error("disk full")));
+    await settle();
+    expect([toggle("opencode")?.getAttribute("aria-checked"), toggle("claude-code")?.getAttribute("aria-checked")]).toEqual(["false", "false"]);
+  });
+
+  it("Codex 一行的「接入」提示与「AI Agent」导航提示点同一判定；点它到 Codex 详情页的接入块", async () => {
+    // 配好了、模型清单也读到了：没有提示。
+    let h = await open("/settings/agents");
+    const codexRow = () => h.node.querySelector<HTMLElement>('[data-testid="agent-overview-row"][data-agent-id="codex"]')!;
+    expect(q(codexRow(), "agent-access-alert")).toBeNull();
+    expect(q(h.node, "settings-nav-agents")?.querySelector("[data-alert]")).toBeNull();
+    await h.unmount();
+
+    // 没配服务地址、Codex 也没登录，默认 Agent 是 Codex：危险色「接入未配置」。
+    apiMocks.modelProvider.mockResolvedValue(modelProviderSettings({ configured: false, baseUrl: "", apiKeyMasked: null }));
+    h = harness = await renderSettings("/settings/agents");
+    await vi.waitFor(() => expect(q(codexRow(), "agent-access-alert")).not.toBeNull());
+    const pill = q(codexRow(), "agent-access-alert");
+    expect(pill?.textContent).toBe("接入未配置");
+    expect(pill?.dataset["reason"]).toBe("missing");
+    expect(pill?.querySelector("[data-tone]")?.getAttribute("data-tone")).toBe("danger");
+    expect(pill?.getAttribute("aria-label")).toBe("接入未配置：去 Codex 的「接入」处理");
+    expect(q(h.node, "settings-nav-agents")?.querySelector("[data-alert]")?.getAttribute("data-alert")).toBe("danger");
+    // 只有 Codex 一行有。
+    expect(h.node.querySelectorAll('[data-testid="agent-access-alert"]')).toHaveLength(1);
+    await click(pill);
+    expect(h.pathname()).toBe("/settings/agents/codex#codex-access");
+    await h.unmount();
+
+    // 配好了但读不到模型清单：危险色。
+    apiMocks.modelProvider.mockResolvedValue(modelProviderSettings());
+    apiMocks.codexModels.mockRejectedValue(new Error("401"));
+    h = harness = await renderSettings("/settings/agents");
+    await vi.waitFor(() => expect(q(codexRow(), "agent-access-alert")?.dataset["reason"]).toBe("modelsFailed"));
+    expect(q(codexRow(), "agent-access-alert")?.querySelector("[data-tone]")?.getAttribute("data-tone")).toBe("danger");
+    expect(q(h.node, "settings-nav-agents")?.querySelector("[data-alert]")?.getAttribute("data-alert")).toBe("danger");
+    await h.unmount();
+
+    // Codex 对配置有提醒：警告色。
+    apiMocks.codexModels.mockResolvedValue({ models: ["gpt-5"], items: [] });
+    h = harness = await renderSettings("/settings/agents");
+    await act(async () =>
+      MockEventSource.instances.at(-1)?.emit("status", {
+        entries: [{ nativeType: "configWarning", payload: { summary: "未知的 service_tier", details: null }, receivedAt: 1 }],
+      }),
+    );
+    expect(q(codexRow(), "agent-access-alert")?.textContent).toBe("接入有提醒");
+    expect(q(codexRow(), "agent-access-alert")?.querySelector("[data-tone]")?.getAttribute("data-tone")).toBe("warning");
+    expect(q(h.node, "settings-nav-agents")?.querySelector("[data-alert]")?.getAttribute("data-alert")).toBe("warning");
+  });
 });
 
 describe("Agent 详情页", () => {
@@ -219,9 +284,13 @@ describe("Agent 详情页", () => {
     const group = q(node, "settings-group-agents");
     expect(group?.querySelector("h2")?.textContent).toBe("Codex");
     expect(q(node, "agent-detail-back")?.textContent).toBe("AI Agent");
+    // 返回链接不把详情页标成「AI Agent」总览本身（前缀匹配会标 aria-current）。
+    expect(q(node, "agent-detail-back")?.getAttribute("aria-current")).toBeNull();
+    expect(q(node, "agent-detail-back")?.getAttribute("href")).toBe("/settings/agents");
     expect(group?.querySelector("header")?.textContent).toContain("OpenAI · SuDuo 自带");
-    // 模型服务的全部内容都在「接入」里，行为不变。
+    // 模型服务的全部内容都在「接入」里，行为不变；块锚点 #codex-access 落在这一块上。
     const access = q(node, "codex-access");
+    expect(document.getElementById(settingAnchorId("codex-access"))).toBe(access);
     expect(access?.querySelector("h3")?.textContent).toBe("接入");
     expect(access?.querySelector<HTMLInputElement>("#model-base-url")?.value).toBe("https://llm.example.com/v1");
     expect(q(access!, "model-api-key-masked")).not.toBeNull();
@@ -279,7 +348,8 @@ describe("Agent 详情页", () => {
     const input = node.querySelector<HTMLInputElement>('[data-testid="agent-path-input"]');
     expect(input?.placeholder).toBe("/Users/me/.local/bin/claude");
     expect(node.querySelector('[data-setting-row="agent-path"]')?.textContent).toContain("当前用的是 /Users/me/.local/bin/claude");
-    await act(async () => setInputValue(input, "  /opt/claude/bin/claude "));
+    // Windows「复制为路径」带的成对引号与首尾空白在保存前去掉。
+    await act(async () => setInputValue(input, '  "/opt/claude/bin/claude" '));
     expect(document.querySelector('[data-testid="settings-dirty-bar"]')).not.toBeNull();
 
     apiMocks.updateAgentSettings.mockResolvedValueOnce(agentSettings({ "claude-code": "/opt/claude/bin/claude" }));
@@ -331,6 +401,16 @@ describe("Agent 详情页", () => {
     expect([...(auto?.querySelectorAll("td") ?? [])].map((cell) => cell.textContent)).toEqual(["越界时确认", "直接改", "运行命令前问你", "允许"]);
   });
 
+  it("执行与安全：分列表的列头来自 known-agents；「只读」一行注明用在哪里；「越界时确认」的说明不偏向某一家", async () => {
+    const { node } = await open("/settings/execution");
+    const matrix = q(node, "execution-permission-matrix");
+    expect([...(matrix?.querySelectorAll("thead th[data-profile]") ?? [])].map((cell) => cell.textContent)).toEqual(["Codex", "Claude Code", "OpenCode"]);
+    const readonly = matrix?.querySelector("tbody tr");
+    expect(readonly?.querySelector("td")?.textContent).toBe("只读用于评审、讨论、房间任务；新会话默认不能选");
+    expect(q(node, "permission-readonly-note")?.textContent).toBe("用于评审、讨论、房间任务；新会话默认不能选");
+    expect(q(node, "settings-approval-auto")?.textContent).toContain("按各家 Agent 的方式放行项目内的常规操作，越界才问你；具体见下表。");
+  });
+
   it("不认识的 Agent 回到总览", async () => {
     const h = await open("/settings/agents/nope");
     await settle();
@@ -357,13 +437,26 @@ describe("Agent 详情页", () => {
 });
 
 describe("诊断的修复入口", () => {
-  it("模型服务没配好时「去配置」落到 Codex 详情页；各家 Agent 没通过时去它自己的详情页", async () => {
+  it("模型服务没配好时「去配置」落到 Codex 详情页的接入块；各家 Agent 没通过时去它自己的详情页", async () => {
     apiMocks.modelProvider.mockResolvedValue(modelProviderSettings({ configured: false, baseUrl: "", apiKeyMasked: null }));
     apiMocks.agentSettings.mockResolvedValue(agentSettings());
     const h = await open("/settings/diagnostics");
     await vi.waitFor(() => expect(h.node.querySelector('[data-testid="health-item"][data-key="model"]')?.getAttribute("data-status")).toBe("warn"));
-    await click(buttonByText(h.node.querySelector('[data-testid="health-item"][data-key="model"]')!, "去配置"));
-    expect(h.pathname()).toBe("/settings/agents/codex");
+    // jsdom 没有 scrollIntoView：记下滚到了哪个元素、怎么滚的。
+    const proto = Element.prototype as { scrollIntoView?: (options?: ScrollIntoViewOptions) => void };
+    const scrolled: { element: Element; options: ScrollIntoViewOptions | undefined }[] = [];
+    proto.scrollIntoView = function (this: Element, options?: ScrollIntoViewOptions) {
+      scrolled.push({ element: this, options });
+    };
+    try {
+      await click(buttonByText(h.node.querySelector('[data-testid="health-item"][data-key="model"]')!, "去配置"));
+      expect(h.pathname()).toBe("/settings/agents/codex#codex-access");
+      // 落到「接入」这一块，从块标题开始显示。
+      await vi.waitFor(() => expect(scrolled.map((item) => item.element)).toContain(q(h.node, "codex-access")));
+      expect(scrolled.find((item) => item.element === q(h.node, "codex-access"))?.options).toEqual({ block: "start" });
+    } finally {
+      delete proto.scrollIntoView;
+    }
 
     await act(async () => void h.router.navigate({ to: "/settings/diagnostics" }));
     await settle();

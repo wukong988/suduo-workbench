@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { shortenPath } from "../src/features/settings/format.js";
 import {
   agentHealthItems,
+  codexAccessAlert,
   doctorHealth,
   loginHealth,
   mcpHealth,
@@ -10,13 +11,17 @@ import {
   serviceHealth,
   workspaceHealth,
 } from "../src/features/settings/health.js";
+import { profileName } from "../src/features/settings/agent-permissions.js";
 import {
+  agentSettingsTarget,
   searchEntryKey,
   searchSettings,
   SETTINGS_SEARCH_INDEX,
+  settingsHref,
   settingsSections,
   targetFromLegacyHash,
 } from "../src/features/settings/sections.js";
+import { normalizeBinPath } from "../src/features/settings/sections/agents/AgentDetail.js";
 import { effortOptions, parseContextWindow, originLabel } from "../src/features/settings/sections/ModelSection.js";
 import { networkReason, validateProxyUrl } from "../src/features/settings/sections/ProxySection.js";
 import { validateServiceUrl } from "../src/features/settings/sections/ServiceSection.js";
@@ -38,10 +43,21 @@ describe("设置分组与搜索", () => {
     expect(targetFromLegacyHash("#security")).toEqual({ section: "execution" });
     expect(targetFromLegacyHash("#diagnostics")).toEqual({ section: "diagnostics" });
     expect(targetFromLegacyHash("proxy")).toEqual({ section: "proxy" });
-    expect(targetFromLegacyHash("#model")).toEqual({ section: "agents", agentId: "codex" });
+    expect(targetFromLegacyHash("#model")).toEqual({ section: "agents", agentId: "codex", anchor: "codex-access" });
     expect(targetFromLegacyHash("#agents")).toEqual({ section: "agents" });
     expect(targetFromLegacyHash("")).toBeNull();
     expect(targetFromLegacyHash("#nope")).toBeNull();
+  });
+
+  it("进模型服务的入口落到 Codex 详情页的「接入」一块；其他家落到详情页顶部", () => {
+    expect(agentSettingsTarget("codex")).toEqual({ section: "agents", agentId: "codex", anchor: "codex-access" });
+    expect(settingsHref(agentSettingsTarget("codex"))).toBe("/settings/agents/codex#codex-access");
+    expect(settingsHref(agentSettingsTarget("claude-code"))).toBe("/settings/agents/claude-code");
+    expect(settingsHref({ section: "proxy", anchor: "proxy-test" })).toBe("/settings/proxy#proxy-test");
+  });
+
+  it("Agent 名字只有 known-agents 一份：执行与安全分列表的列头也从那里取", () => {
+    expect([profileName("codex"), profileName("claude"), profileName("opencode")]).toEqual(["Codex", "Claude Code", "OpenCode"]);
   });
 
   it("分组按 A1 的信息架构：通用（含 AI Agent、执行与安全、网络代理）· 能力（Skills、MCP）· 其他；没有「Codex」段与「模型服务」", () => {
@@ -225,9 +241,15 @@ describe("诊断结论", () => {
       contextWindow: null,
       origins: { providerId: null, baseUrl: null, model: null, reasoningEffort: null, contextWindow: null },
     };
+    // 修复入口落到 Codex 详情页的「接入」一块（A1）。
     expect(modelHealth({ pending: false, data: { ...provider, apiKeyMasked: null } }, { pending: true }, null)).toMatchObject({
       status: "warn",
-      fix: { agentId: "codex" },
+      fix: { label: "去配置", agentId: "codex", anchor: "codex-access" },
+    });
+    expect(modelHealth({ pending: false, data: provider }, { pending: false, error: new Error("401") }, null).fix).toEqual({
+      label: "去检查",
+      agentId: "codex",
+      anchor: "codex-access",
     });
     expect(modelHealth({ pending: false, data: provider }, { pending: false, error: new Error("401") }, null).status).toBe("fail");
     expect(
@@ -251,6 +273,48 @@ describe("诊断结论", () => {
     expect(
       modelHealth({ pending: false, data: unset }, { pending: false, error: new Error("x") }, null, { account: { pending: false, data: none }, isDefault: false }),
     ).toMatchObject({ status: "ok", detail: "Codex 还没配置；默认 Agent 不是 Codex，用到 Codex 时再配置" });
+  });
+
+  it("「模型服务」的提醒（导航「AI Agent」提示点与总览 Codex 一行共用）：读不到 / 没配好 / 模型清单失败为危险，配置提醒为警告", () => {
+    const provider = {
+      providerId: "g",
+      providerName: "g",
+      baseUrl: "https://llm",
+      apiKeyMasked: "由 Codex 管理",
+      model: null,
+      reasoningEffort: null,
+      contextWindow: null,
+      origins: { providerId: null, baseUrl: null, model: null, reasoningEffort: null, contextWindow: null },
+    };
+    const unset = { ...provider, baseUrl: "", apiKeyMasked: null };
+    const none = { mode: "none" as const, email: null, plan: null, requiresOpenaiAuth: true };
+    const ok = { pending: false, data: { models: ["a"] } };
+    const codexDefault = { account: { pending: false, data: none }, isDefault: true };
+    expect(codexAccessAlert({ pending: false, error: new Error("x") }, ok, null, codexDefault)).toEqual({ tone: "danger", reason: "unreadable" });
+    expect(codexAccessAlert({ pending: false, data: unset }, ok, null, codexDefault)).toEqual({ tone: "danger", reason: "missing" });
+    expect(codexAccessAlert({ pending: false, data: provider }, { pending: false, error: new Error("401") }, { summary: null }, codexDefault)).toEqual({
+      tone: "danger",
+      reason: "modelsFailed",
+    });
+    expect(codexAccessAlert({ pending: false, data: provider }, ok, { summary: "未知字段" }, codexDefault)).toEqual({ tone: "warning", reason: "configWarning" });
+    expect(codexAccessAlert({ pending: false, data: provider }, ok, null, codexDefault)).toBeNull();
+    // 还在读 Codex 的登录、或默认 Agent 不是 Codex：不提醒。
+    expect(codexAccessAlert({ pending: false, data: unset }, ok, null, { account: { pending: true }, isDefault: true })).toBeNull();
+    expect(codexAccessAlert({ pending: false, data: unset }, ok, null, { ...codexDefault, isDefault: false })).toBeNull();
+    // 正常读取时 error 是 null，不算失败。
+    expect(codexAccessAlert({ pending: false, data: provider, error: null }, { pending: false, data: { models: ["a"] }, error: null }, null, codexDefault)).toBeNull();
+  });
+
+  it("可执行文件路径：去掉首尾空白与成对的首尾引号，空了表示自动查找；~ 不展开、不拦", () => {
+    expect(normalizeBinPath('  "C:\\Program Files\\nodejs\\claude.cmd"  ')).toBe("C:\\Program Files\\nodejs\\claude.cmd");
+    expect(normalizeBinPath("'/opt/bin/claude'")).toBe("/opt/bin/claude");
+    expect(normalizeBinPath(" /usr/local/bin/claude ")).toBe("/usr/local/bin/claude");
+    expect(normalizeBinPath('"  /opt/bin/claude "')).toBe("/opt/bin/claude");
+    expect(normalizeBinPath("~/bin/claude")).toBe("~/bin/claude");
+    // 不成对的引号原样留着（不猜）。
+    expect(normalizeBinPath('"/opt/bin/claude')).toBe('"/opt/bin/claude');
+    expect(normalizeBinPath("   ")).toBeNull();
+    expect(normalizeBinPath('""')).toBeNull();
   });
 
   it("网络、MCP、代码目录", () => {

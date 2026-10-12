@@ -1,7 +1,7 @@
 /**
  * SuDuo 认识的本机 Agent（与本机服务的配置表 `server/src/application/agents/catalog.ts` 一一对应，
  * `server/test/agents-catalog.test.ts` 核对两边一致）。只用于不必等检测结果的地方：设置搜索、
- * 详情页在列表还没读到时的标题。名字是产品名，不翻译。
+ * 详情页在列表还没读到时的标题、「执行与安全」分列表的列头。名字是产品名，不翻译；前端只在这里写一份。
  */
 export interface KnownAgent {
   id: string;

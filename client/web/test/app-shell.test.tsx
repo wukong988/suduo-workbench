@@ -368,10 +368,10 @@ describe("应用壳：路由与拦截", () => {
     await act(async () => root?.unmount());
     container?.remove();
 
-    // 0.11 记下的上次分组是「模型服务」：落到 AI Agent。
+    // 0.11 记下的上次分组是「模型服务」：落到 Codex 详情页的「接入」一块。
     localStorage.setItem("suduo.settings.section", "model");
     await renderApp("/settings");
-    expect(locationOf()).toBe("/settings/agents");
+    expect(`${locationOf()}${window.location.hash}`).toBe("/settings/agents/codex#codex-access");
   });
 
   it("AI Agent 详情页按地址打开；原「模型服务」的旧地址与锚点都跳到 Codex 详情页（A1）", async () => {
@@ -382,8 +382,9 @@ describe("应用壳：路由与拦截", () => {
     await act(async () => root?.unmount());
     container?.remove();
 
+    // 不带行锚点：落到 Codex 详情页的「接入」一块（原模型服务的全部内容）。
     node = await renderApp("/settings/model");
-    expect(locationOf()).toBe("/settings/agents/codex");
+    expect(`${locationOf()}${window.location.hash}`).toBe("/settings/agents/codex#codex-access");
     stub = node.querySelector('[data-testid="settings-stub"]');
     expect([stub?.getAttribute("data-section"), stub?.getAttribute("data-agent")]).toEqual(["agents", "codex"]);
     await act(async () => root?.unmount());
@@ -396,7 +397,7 @@ describe("应用壳：路由与拦截", () => {
     container?.remove();
 
     await renderApp("/settings#model");
-    expect(locationOf()).toBe("/settings/agents/codex");
+    expect(`${locationOf()}${window.location.hash}`).toBe("/settings/agents/codex#codex-access");
     await act(async () => root?.unmount());
     container?.remove();
 

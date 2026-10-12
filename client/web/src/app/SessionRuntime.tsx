@@ -113,6 +113,7 @@ import { Drawer, type DrawerState } from "../components/Drawer.js";
 import { ConfirmDialog, RegionError } from "../feedback/components/index.js";
 import { showMessage } from "../ui/message.js";
 import { isUsable } from "../features/agents/queries.js";
+import { agentSettingsTarget, settingsHref } from "../features/settings/sections.js";
 import { classifyFailure } from "../feedback/classify.js";
 import { reportFailure } from "../feedback/report.js";
 import { routeFeedback } from "../feedback/routes.js";
@@ -318,8 +319,8 @@ export function SessionRuntime(props: {
     })();
   }, []);
 
-  // 去这家 Agent 的设置详情页：Codex 的全局默认与模型服务在 AI Agent › Codex 里（A1）。
-  const openSettingsPage = useCallback((agentId: string) => navigateInApp(`/settings/agents/${encodeURIComponent(agentId)}`), []);
+  // 去这家 Agent 的设置详情页：Codex 的全局默认与模型服务在 AI Agent › Codex 的「接入」一块里（A1）。
+  const openSettingsPage = useCallback((agentId: string) => navigateInApp(settingsHref(agentSettingsTarget(agentId))), []);
   const [error, setError] = useState<RuntimeError | null>(null);
   /**
    * PR1：原来的 `busy` 被发送 / 上传 / 预览 / diff / 审批五件互不相干的事共用，

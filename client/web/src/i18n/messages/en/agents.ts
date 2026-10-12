@@ -11,6 +11,13 @@ export const agents = {
     listLabel: "AI agents",
     openDetail: (name: string) => `${name} details`,
     enable: (name: string) => `Turn on ${name}`,
+    accessAlert: {
+      unreadable: "Can't read access settings",
+      missing: "Access not set up",
+      modelsFailed: "Access unreachable",
+      configWarning: "Access has warnings",
+      open: (label: string) => `${label}: go to Codex's Access settings`,
+    },
     recheckAll: "Check all again",
     termsNote: "Service regions and terms of use are set by each vendor.",
     channel: {
@@ -71,12 +78,14 @@ export const agents = {
     },
     enabled: {
       title: "Turned on",
-      description: "When it's off, you can't pick it to start work, delegate, review, or share it into a room. Sessions that are already open aren't affected.",
+      description:
+        "When it's off, you can't pick it to start work, delegate, review, or share it into a room. Sessions that are already open aren't affected, but if it's already shared into a room, it stops running that room's tasks.",
       defaultNote: "It's the default for new sessions. While it's off, the first available agent is picked instead.",
     },
     path: {
       title: "Executable path",
-      description: "Leave blank to look in PATH and the usual install folders. Enter the full path if it's installed somewhere unusual.",
+      description:
+        "Leave blank to look in PATH and the usual install folders. If it's installed somewhere unusual, enter the full path (starting from the root or drive letter; ~ isn't expanded).",
       autoPlaceholder: "Find automatically",
       found: (path: string) => `Currently using ${path}`,
       bundled: "Bundled with SuDuo, so there's no path to set.",

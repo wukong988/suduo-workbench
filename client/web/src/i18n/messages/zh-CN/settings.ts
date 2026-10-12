@@ -84,8 +84,8 @@ export const settings = {
     agentsDefault: { title: "新会话默认用", keywords: "默认 Agent AI Agent Codex Claude Code OpenCode Gemini Copilot Cursor Qwen Kimi 开工 agent default" },
     agentsList: { title: "本机的 Agent", keywords: "AI Agent 安装 登录 状态 版本 启用 停用 可执行文件 路径 Claude Code Codex OpenCode Gemini Copilot Cursor Qwen Kimi 未登录 agents login install" },
     agentsConcurrency: { title: "同时运行", keywords: "并发 同时 运行 排队 上限 concurrency" },
-    /** 各家 Agent 的详情页：标题是 Agent 的名字（产品名），这里只放关键词；搜到 Agent 名字时才出现。 */
-    agentDetail: { title: "Agent 详情", keywords: "AI Agent 详情 状态 安装 安装命令 登录 版本 启用 停用 可执行文件 路径 权限 诊断" },
+    /** 各家 Agent 的详情页：标题是 Agent 的名字（产品名，见 known-agents），这里只放关键词；搜到 Agent 名字时才出现。 */
+    agentDetail: { keywords: "AI Agent 详情 状态 安装 安装命令 登录 版本 启用 停用 可执行文件 路径 权限 诊断" },
     desktopOpenAtLogin: { title: "开机自启", keywords: "开机 启动 自启动 登录时打开 桌面应用 open at login startup" },
     desktopUpdates: { title: "更新", keywords: "更新 升级 新版本 检查更新 桌面应用 update" },
   },

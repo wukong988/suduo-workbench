@@ -66,6 +66,8 @@ export function AgentDetail({ agentId }: { agentId: string }) {
         <Link
           to="/settings/$section"
           params={{ section: "agents" }}
+          // 只在总览本身算「当前页」：详情页地址在它下面，默认的前缀匹配会把返回链接标成当前页（aria-current）。
+          activeOptions={{ exact: true }}
           aria-label={text.backLabel}
           className="-ml-1 inline-flex w-fit items-center gap-0.5 rounded-xs text-small text-muted-foreground no-underline outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
           data-testid="agent-detail-back"
@@ -235,6 +237,17 @@ function StatusRows({ agent, isDefault }: { agent: AgentDto; isDefault: boolean 
 }
 
 /**
+ * 路径输入框里的字 → 要保存的值：去掉首尾空白与一对首尾引号（Windows「复制为路径」会带双引号），空了表示自动查找。
+ * `~` 不展开（服务端照字面找），说明文字里提示填完整路径；不做拦截，找不到时状态里会说。
+ */
+export function normalizeBinPath(raw: string): string | null {
+  const trimmed = raw.trim();
+  const quoted = /^(["'])(.*)\1$/.exec(trimmed);
+  const value = quoted === null ? trimmed : (quoted[2] ?? "").trim();
+  return value === "" ? null : value;
+}
+
+/**
  * 可执行文件路径（后端早已支持 binOverride，A1 补界面）：填了只认它，留空自动查找。
  * 草稿型输入，走底部保存条；保存后服务端丢掉这一家的检测缓存，列表重新检测。
  */
@@ -247,11 +260,11 @@ function AgentPathRow({ agent, override, loading }: { agent: AgentDto; override:
   const [saving, setSaving] = useState(false);
   // 没在编辑时跟随服务端的新值；正在编辑时不打断。
   if (baseline !== override) {
-    const untouched = draft.trim() === (baseline ?? "");
+    const untouched = normalizeBinPath(draft) === baseline;
     setBaseline(override);
     if (untouched) setDraft(override ?? "");
   }
-  const dirty = draft.trim() !== (override ?? "");
+  const dirty = normalizeBinPath(draft) !== override;
   useUnsavedChanges(`agent-path-${agent.id}`, dirty, text.title);
 
   const save = async (value: string | null) => {
@@ -298,7 +311,7 @@ function AgentPathRow({ agent, override, loading }: { agent: AgentDto; override:
       <SaveBar
         dirty={dirty}
         saving={saving}
-        onSave={() => void save(draft.trim() === "" ? null : draft.trim())}
+        onSave={() => void save(normalizeBinPath(draft))}
         onDiscard={() => setDraft(override ?? "")}
       />
     </SettingsRow>

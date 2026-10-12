@@ -199,8 +199,15 @@ export function useToggleMcpServer() {
   return mutation;
 }
 
+/** 列表里某一家的启用状态改成 enabled，其他家不动。 */
+function withAgentEnabled(list: AgentListDto | undefined, agentId: string, enabled: boolean): AgentListDto | undefined {
+  if (list === undefined) return undefined;
+  return { ...list, agents: list.agents.map((agent) => (agent.id === agentId ? { ...agent, enabled } : agent)) };
+}
+
 /**
  * 某家 Agent 的启用开关（Agent 接入整合 A1；接口早已有，补上界面）：先改界面，失败回滚并提示。
+ * 回滚只退这一家的 enabled（不拿整张列表的快照盖回去）：连续切了两家时，前一家失败不会把后一家也改回去。
  * 服务端改完会丢掉这一家的检测缓存，列表随后重新检测、刷新。
  */
 export function useToggleAgentEnabled() {
@@ -211,17 +218,15 @@ export function useToggleAgentEnabled() {
       api.updateAgentSettings({ agents: [{ id: agentId, enabled }] }),
     onMutate: async ({ agentId, enabled }) => {
       await queryClient.cancelQueries({ queryKey: localAgentsKey });
-      const before = queryClient.getQueryData<AgentListDto>(localAgentsKey);
-      if (before !== undefined) {
-        queryClient.setQueryData<AgentListDto>(localAgentsKey, {
-          ...before,
-          agents: before.agents.map((agent) => (agent.id === agentId ? { ...agent, enabled } : agent)),
-        });
-      }
+      const before = queryClient.getQueryData<AgentListDto>(localAgentsKey)?.agents.find((agent) => agent.id === agentId)?.enabled;
+      queryClient.setQueryData<AgentListDto>(localAgentsKey, (list) => withAgentEnabled(list, agentId, enabled));
       return { before };
     },
     onError: (cause, variables, context) => {
-      if (context?.before !== undefined) queryClient.setQueryData(localAgentsKey, context.before);
+      const before = context?.before;
+      if (before !== undefined) {
+        queryClient.setQueryData<AgentListDto>(localAgentsKey, (list) => withAgentEnabled(list, variables.agentId, before));
+      }
       reportFailure(cause, {
         surface: "action",
         id: `agent-enabled-${variables.agentId}`,
