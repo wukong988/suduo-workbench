@@ -11,7 +11,6 @@ import { useT } from "../../i18n/provider.js";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { StartOptions } from "../agents/StartOptions.js";
-import { rememberAgent } from "../agents/queries.js";
 
 /**
  * 会话之间的关系（多 Agent 协作 S7，需求 4.1 / 4.2）：消息里引用别的会话（`[标题](suduo://session/<ID>)`）、
@@ -155,13 +154,12 @@ export function ContinueSessionDialog({
   useEffect(() => {
     if (open) setError(null);
   }, [open]);
-  const start = async () => {
-    if (options === null) return;
+  const start = async (chosen: (SessionStartOptions & { agentId: string }) | null = options) => {
+    if (chosen === null) return;
     setCreating(true);
     setError(null);
     try {
-      const created = await api.continueSession(session.id, options);
-      rememberAgent(options.agentId);
+      const created = await api.continueSession(session.id, chosen);
       pendingDrafts.set(created.id, text.prefill(sessionLinkText(session)));
       onOpenChange(false);
       await navigate({ to: "/sessions/$sessionId", params: { sessionId: created.id } });
@@ -178,7 +176,16 @@ export function ContinueSessionDialog({
           <DialogTitle>{text.title}</DialogTitle>
           <DialogDescription>{text.description(session.title)}</DialogDescription>
         </DialogHeader>
-        {open ? <StartOptions onChange={setOptions} onNavigate={() => onOpenChange(false)} avoidAgentId={session.agentId} /> : null}
+        {open ? (
+          <StartOptions
+            onChange={setOptions}
+            onNavigate={() => onOpenChange(false)}
+            avoidAgentId={session.agentId}
+            projectPath={session.workspacePath ?? null}
+            // 提示卡的「仍然开工」（A3）：选中的 Agent 没就绪也照样开。
+            onStartAnyway={(chosen) => void start(chosen)}
+          />
+        ) : null}
         {error === null ? null : <InlineError kind={error.kind}>{text.failed(error.message)}</InlineError>}
         <DialogFooter>
           <Button variant="secondary" disabled={creating} onClick={() => onOpenChange(false)}>

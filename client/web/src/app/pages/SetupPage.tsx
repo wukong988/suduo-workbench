@@ -1,47 +1,66 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { SUDUO_KEY_AGENT_IDS, type AgentDto } from "@suduo/client-contracts";
 import {
   AlertTriangleIcon,
   CheckIcon,
   ChevronDownIcon,
   CircleCheckIcon,
+  CopyIcon,
   RotateCwIcon,
   XCircleIcon,
 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { api, type RequirementsProjectDto } from "../../api/client.js";
+import { api, type RequirementsProjectDto, type RequirementsSettingsDto } from "../../api/client.js";
 import { classifyFailure } from "../../feedback/classify.js";
 import { InlineError } from "../../feedback/components/index.js";
+import { reportFailure } from "../../feedback/report.js";
 import type { Failure } from "../../feedback/types.js";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { RadioCard, RadioGroup } from "@/components/ui/radio-group";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { rememberProjectId } from "../project-context.js";
 import { projectsQuery, queryKeys, settingsQuery } from "../queries.js";
 import { summarizeDoctor, type SummaryStatus } from "./doctor-summary.js";
-import { recordEnvironmentPending, recordMappingPending } from "./setup-pending.js";
+import {
+  readSetupAgents,
+  recordAgentsPending,
+  recordMappingPending,
+  recordRuntimePending,
+  rememberSetupAgents,
+} from "./setup-pending.js";
 import { LoginForm } from "./LoginForm.js";
 import { useCarried, useCarrySource, useT } from "../../i18n/provider.js";
-import { isUsable } from "../../features/agents/queries.js";
-import { AgentRow, useAgentControls } from "../../features/settings/sections/AgentsSection.js";
-import { ItemList } from "../../features/settings/components/kit.js";
+import { isUsable, localAgentsKey, localAgentsQuery, needsAttention, putLocalAgent } from "../../features/agents/queries.js";
+import { openSettings, ReadinessCard } from "../../features/agents/ReadinessCard.js";
+import { AgentLoginRow, AccessPanel } from "../../features/settings/sections/agents/AccessPanel.js";
+import { agentStatusDetail, copyInstallCommand, STATUS_TONE, useAgentControls } from "../../features/settings/sections/AgentsSection.js";
+import { ItemList, ItemRow, StatusPill } from "../../features/settings/components/kit.js";
+import { doctorQuery } from "../../features/settings/queries.js";
 
 /**
- * 首启向导（需求 §4.2）：连接服务 → 登录 → 环境检查 → 连接 Agent（多 Agent S12）→ 关联项目代码 → 完成。
- * 当前步骤写在 URL（?step=），刷新后回到同一步；已完成的前置步骤会自动跳过。
+ * 首启向导（需求 §4.2；Agent 接入整合 A3，D7 / 4.9）：连接团队服务（含登录）→ 选择 AI Agent（检测本机已装的，可多选）
+ * → 完成所选 Agent 的接入（可跳过）→ 关联项目代码 → 完成（含本机环境的一行汇总）。
+ * 当前步骤写在 URL（?step=），刷新后回到同一步；前置条件不满足时不能跳步。原「检查本机环境」里只针对 Codex 的模型、Key 警告去掉，
+ * Node、Git、本机服务的检查并进完成页。
  */
-const STEPS = ["service", "login", "environment", "agents", "project", "done"] as const;
+const STEPS = ["service", "agents", "access", "project", "done"] as const;
 /** 路由的 ?step= 校验（加减步骤时只改上面这一处；测试与路由共用）。 */
 export function validateSetupSearch(search: Record<string, unknown>): { step?: number } {
   const step = Number(search["step"]);
   return Number.isInteger(step) && step >= 1 && step <= STEPS.length ? { step } : {};
 }
+
+/** 「我的工作」里待办回到向导的哪一步（关联代码目录）。 */
+export const SETUP_PROJECT_STEP = STEPS.indexOf("project") + 1;
 
 export function SetupPage() {
   const t = useT();
@@ -50,8 +69,8 @@ export function SetupPage() {
   const navigate = useNavigate();
   const settings = useQuery(settingsQuery).data;
   const requested = search.step ?? 1;
-  // 前置条件不满足时不允许跳步：未配置只能在第 1 步，未登录最多到第 2 步。
-  const maxStep = settings?.configured !== true ? 1 : settings.session === null ? 2 : STEPS.length;
+  // 前置条件不满足时不允许跳步：没连上团队服务、没登录都只能在第 1 步（登录并在第 1 步里）。
+  const maxStep = settings?.configured !== true || settings.session === null ? 1 : STEPS.length;
   const step = Math.min(requested, maxStep);
   const go = (next: number) => void navigate({ to: "/setup", search: { step: next } });
 
@@ -108,12 +127,11 @@ export function SetupPage() {
           <div className="flex flex-col gap-1.5">
             <span className="text-caption text-subtle-foreground">{text.progress(step, STEPS.length)}</span>
           </div>
-          {step === 1 ? <ServiceStep initial={settings?.baseUrl ?? ""} onDone={(loggedIn) => go(loggedIn ? 3 : 2)} /> : null}
-          {step === 2 ? <LoginStep onBack={() => go(1)} onDone={() => go(3)} /> : null}
-          {step === 3 ? <EnvironmentStep onBack={() => go(2)} onDone={() => go(4)} /> : null}
-          {step === 4 ? <AgentsStep onBack={() => go(3)} onDone={() => go(5)} /> : null}
-          {step === 5 ? <ProjectStep onBack={() => go(4)} onDone={() => go(6)} /> : null}
-          {step === 6 ? <DoneStep /> : null}
+          {step === 1 ? <ConnectStep settings={settings} onDone={() => go(2)} /> : null}
+          {step === 2 ? <AgentsStep onBack={() => go(1)} onDone={() => go(3)} /> : null}
+          {step === 3 ? <AccessStep onBack={() => go(2)} onDone={() => go(4)} /> : null}
+          {step === 4 ? <ProjectStep onBack={() => go(3)} onDone={() => go(5)} /> : null}
+          {step === 5 ? <DoneStep /> : null}
         </div>
       </main>
     </div>
@@ -129,7 +147,54 @@ function StepHeading({ title, description }: { title: string; description: strin
   );
 }
 
-function ServiceStep({ initial, onDone }: { initial: string; onDone(loggedIn: boolean): void }) {
+/**
+ * 第 1 步：连接团队服务（含登录，A3）。没连上时填地址并测试；连上了显示地址（可更换），没登录就在这一步登录，登录后进下一步。
+ */
+function ConnectStep({ settings, onDone }: { settings: RequirementsSettingsDto | undefined; onDone(): void }) {
+  const t = useT();
+  const text = t.setup.wizard.service;
+  const [editing, setEditing] = useState(false);
+  if (settings?.configured !== true || settings.baseUrl === null || editing) {
+    return (
+      <ServiceForm
+        initial={settings?.baseUrl ?? ""}
+        onDone={(loggedIn) => {
+          setEditing(false);
+          if (loggedIn) onDone();
+        }}
+        {...(settings?.configured === true && editing ? { onCancel: () => setEditing(false) } : {})}
+      />
+    );
+  }
+  return (
+    <>
+      <StepHeading title={text.title} description={text.description} />
+      <div className="flex items-center gap-2 rounded-md border border-border bg-card px-3.5 py-2.5 text-small" data-testid="setup-service-connected">
+        <CircleCheckIcon className="size-4 shrink-0 text-success" aria-hidden="true" />
+        <span className="min-w-0 flex-1 truncate font-mono">{text.connected(settings.baseUrl)}</span>
+        <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>
+          {text.change}
+        </Button>
+      </div>
+      {settings.session === null ? (
+        <>
+          <StepHeading title={t.setup.wizard.login.title} description={t.setup.wizard.login.description} />
+          <LoginForm onAuthenticated={onDone} />
+        </>
+      ) : (
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-small text-muted-foreground">{text.signedIn(settings.session.user.displayName)}</span>
+          <Button size="lg" variant="primary" onClick={onDone}>
+            {t.setup.wizard.next}
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** 团队服务地址：测试连接通过才能保存；已连上时可以「取消」回到登录。 */
+function ServiceForm({ initial, onDone, onCancel }: { initial: string; onDone(loggedIn: boolean): void; onCancel?: () => void }) {
   const t = useT();
   const text = t.setup.wizard.service;
   const queryClient = useQueryClient();
@@ -211,7 +276,12 @@ function ServiceStep({ initial, onDone }: { initial: string; onDone(loggedIn: bo
         </div>
       </form>
       {error === null ? null : <InlineError kind={error.kind}>{error.message}</InlineError>}
-      <div className="flex justify-end">
+      <div className="flex justify-end gap-2">
+        {onCancel === undefined ? null : (
+          <Button size="lg" variant="ghost" onClick={onCancel}>
+            {text.cancel}
+          </Button>
+        )}
         <Button
           size="lg"
           variant="primary"
@@ -227,119 +297,57 @@ function ServiceStep({ initial, onDone }: { initial: string; onDone(loggedIn: bo
   );
 }
 
-function LoginStep({ onBack, onDone }: { onBack(): void; onDone(): void }) {
-  const t = useT();
-  return (
-    <>
-      <StepHeading title={t.setup.wizard.login.title} description={t.setup.wizard.login.description} />
-      <LoginForm onAuthenticated={onDone} />
-      <div>
-        <Button variant="ghost" size="lg" onClick={onBack}>
-          {t.setup.wizard.back}
-        </Button>
-      </div>
-    </>
-  );
-}
-
-const STATUS_ICON: Record<SummaryStatus, ReactNode> = {
-  ok: <CircleCheckIcon className="size-4 text-success" />,
-  warn: <AlertTriangleIcon className="size-4 text-warning" />,
-  fail: <XCircleIcon className="size-4 text-danger" />,
-};
-
-function EnvironmentStep({ onBack, onDone }: { onBack(): void; onDone(): void }) {
-  const t = useT();
-  const text = t.setup.wizard.environment;
-  const doctor = useQuery({ queryKey: ["doctor"], queryFn: () => api.runDoctor(), staleTime: 0 });
-  const summary = doctor.data === undefined ? [] : summarizeDoctor(doctor.data.checks, t);
-  const problems = summary.filter((item) => item.status !== "ok").length;
-
-  return (
-    <>
-      <StepHeading title={text.title} description={text.description} />
-      <div className="rounded-lg border border-border bg-card" role="status" aria-live="polite" aria-busy={doctor.isFetching}>
-        {doctor.isPending
-          ? ["codex", "model", "network", "runtime"].map((key) => (
-              <div key={key} className="flex items-center gap-3 border-b border-border px-4 py-3.5 last:border-b-0">
-                <Spinner className="text-subtle-foreground" />
-                <div className="flex flex-1 flex-col gap-1.5">
-                  <Skeleton className="h-3 w-28" />
-                  <Skeleton className="h-2.5 w-52" />
-                </div>
-              </div>
-            ))
-          : null}
-        {doctor.isError ? (
-          <div className="px-4 py-4 text-small text-danger">{text.failed(classifyFailure(doctor.error).message)}</div>
-        ) : null}
-        {summary.map((item) => (
-          <div key={item.key} className="flex items-center gap-3 border-b border-border px-4 py-3.5 last:border-b-0">
-            {STATUS_ICON[item.status]}
-            <div className="flex min-w-0 flex-1 flex-col">
-              <span className="text-body font-medium">{item.title}</span>
-              <span className="text-small text-muted-foreground">{item.detail}</span>
-            </div>
-          </div>
-        ))}
-      </div>
-      {doctor.data === undefined ? null : (
-        <Collapsible>
-          <CollapsibleTrigger className="group inline-flex items-center gap-1 text-small text-muted-foreground hover:text-foreground">
-            <ChevronDownIcon className="size-3.5 transition-transform group-data-[state=open]:rotate-180" />
-            {text.showAll(doctor.data.checks.length)}
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <ul className="m-0 mt-2 flex max-h-64 list-none flex-col gap-1 overflow-y-auto rounded-md bg-code-bg p-3 font-mono text-caption text-muted-foreground">
-              {doctor.data.checks.map((check, index) => (
-                <li key={`${check.name}-${index}`}>
-                  [{check.status}] {check.name} · {check.message}
-                </li>
-              ))}
-            </ul>
-          </CollapsibleContent>
-        </Collapsible>
-      )}
-      {problems > 0 ? (
-        <Banner tone="warning">{text.problems(problems)}</Banner>
-      ) : null}
-      <div className="flex items-center justify-between">
-        <Button variant="ghost" size="lg" onClick={onBack}>
-          {t.setup.wizard.back}
-        </Button>
-        <div className="flex gap-2">
-          <Button size="lg" loading={doctor.isFetching && !doctor.isPending} onClick={() => void doctor.refetch()}>
-            <RotateCwIcon />
-            {text.recheck}
-          </Button>
-          <Button
-            size="lg"
-            variant="primary"
-            disabled={doctor.isPending}
-            onClick={() => {
-              // 没通过的项留到「我的工作」顶部的清单里；检查没跑成就不改原来的记录。
-              if (doctor.data !== undefined) recordEnvironmentPending(summary);
-              onDone();
-            }}
-          >
-            {t.setup.wizard.next}
-          </Button>
-        </div>
-      </div>
-    </>
-  );
+/** 第 2 步默认勾哪些：装好了的（没装、停用、这版接不上的不勾）；都没有时勾默认的那家。 */
+export function defaultSetupPick(agents: readonly AgentDto[], defaultAgentId: string): string[] {
+  const installed = agents.filter((agent) => agent.runtimeAvailable && agent.enabled && agent.status !== "not_installed" && agent.status !== "checking");
+  if (installed.length > 0) return installed.map((agent) => agent.id);
+  return agents.some((agent) => agent.id === defaultAgentId) ? [defaultAgentId] : [];
 }
 
 /**
- * 连接 Agent（多 Agent S12）：本机检测到的各家 Agent 与安装、登录入口（用户自己在终端里登录，SuDuo 不读凭据，
- * ADR-0016），选新会话默认用哪家。可以直接下一步：Codex 随 SuDuo 自带，之后在设置「AI Agent」里也能改。
+ * 第 2 步：选择 AI Agent（A3）。检测本机已装的，可多选；默认勾上装好了的。选了不止一家时选「新会话默认用」哪家
+ * （改了才保存到设置）。没装的给官方安装命令（SuDuo 不代装，R12）。
  */
 function AgentsStep({ onBack, onDone }: { onBack(): void; onDone(): void }) {
   const t = useT();
   const text = t.setup.wizard.agents;
-  const { agents, rechecking, recheck, setDefault } = useAgentControls();
-  const list = agents.data?.agents ?? [];
-  const usable = list.filter(isUsable);
+  const queryClient = useQueryClient();
+  const { agents, rechecking, recheck } = useAgentControls();
+  const list = (agents.data?.agents ?? []).filter((agent) => agent.runtimeAvailable);
+  const detecting = list.some((agent) => agent.status === "checking");
+  const currentDefault = agents.data?.defaultAgentId ?? null;
+  // 用户动过之前按检测结果给默认勾选（还在检测时先不勾）；回到这一步时沿用上次选的。
+  const [picked, setPicked] = useState<readonly string[] | null>(readSetupAgents);
+  const selected = picked ?? (detecting || agents.data === undefined ? [] : defaultSetupPick(list, agents.data.defaultAgentId));
+  const [defaultChoice, setDefaultChoice] = useState<string | null>(null);
+  const defaultId =
+    defaultChoice !== null && selected.includes(defaultChoice)
+      ? defaultChoice
+      : currentDefault !== null && selected.includes(currentDefault)
+        ? currentDefault
+        : (list.find((agent) => selected.includes(agent.id) && isUsable(agent))?.id ?? selected[0] ?? null);
+  const [saving, setSaving] = useState(false);
+  const toggle = (agentId: string, on: boolean) =>
+    setPicked(on ? [...selected.filter((id) => id !== agentId), agentId] : selected.filter((id) => id !== agentId));
+
+  const next = async () => {
+    const ordered = list.filter((agent) => selected.includes(agent.id)).map((agent) => agent.id);
+    rememberSetupAgents(ordered);
+    if (defaultId !== null && defaultId !== currentDefault) {
+      setSaving(true);
+      try {
+        await api.updateAgentSettings({ defaultAgentId: defaultId });
+        await queryClient.invalidateQueries({ queryKey: localAgentsKey });
+      } catch (cause) {
+        reportFailure(cause, { surface: "action", title: t.settings.saveFailed });
+        return;
+      } finally {
+        setSaving(false);
+      }
+    }
+    onDone();
+  };
+
   return (
     <>
       <StepHeading title={text.title} description={text.description} />
@@ -353,19 +361,34 @@ function AgentsStep({ onBack, onDone }: { onBack(): void; onDone(): void }) {
       ) : (
         <ItemList label={text.listLabel} data-testid="setup-agents">
           {list.map((agent) => (
-            <AgentRow
+            <AgentPickRow
               key={agent.id}
               agent={agent}
-              isDefault={agent.id === agents.data?.defaultAgentId}
-              canBeDefault={usable.includes(agent)}
-              rechecking={rechecking.has(agent.id)}
-              onRecheck={() => void recheck([agent.id])}
-              onSetDefault={() => setDefault(agent.id)}
-              stacked
+              checked={selected.includes(agent.id)}
+              isDefault={agent.id === currentDefault}
+              onCheckedChange={(on) => toggle(agent.id, on)}
             />
           ))}
         </ItemList>
       )}
+      {selected.length > 1 && defaultId !== null ? (
+        <Field label={text.defaultLabel}>
+          <Select value={defaultId} onValueChange={setDefaultChoice}>
+            <SelectTrigger className="w-64" data-testid="setup-default-agent">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {list
+                .filter((agent) => selected.includes(agent.id))
+                .map((agent) => (
+                  <SelectItem key={agent.id} value={agent.id} disabled={!isUsable(agent) && agent.status !== "checking"}>
+                    {agent.displayName}
+                  </SelectItem>
+                ))}
+            </SelectContent>
+          </Select>
+        </Field>
+      ) : null}
       <p className="m-0 text-caption text-subtle-foreground">{text.note}</p>
       <div className="flex items-center justify-between">
         <Button variant="ghost" size="lg" onClick={onBack}>
@@ -376,12 +399,171 @@ function AgentsStep({ onBack, onDone }: { onBack(): void; onDone(): void }) {
             <RotateCwIcon />
             {text.recheck}
           </Button>
-          <Button size="lg" variant="primary" onClick={onDone} data-testid="setup-agents-next">
+          <Button
+            size="lg"
+            variant="primary"
+            loading={saving}
+            disabled={selected.length === 0}
+            disabledReason={text.noneSelected}
+            onClick={() => void next()}
+            data-testid="setup-agents-next"
+          >
             {t.setup.wizard.next}
           </Button>
         </div>
       </div>
     </>
+  );
+}
+
+/** 第 2 步里每家一行：勾选、名称、状态与说明；没装的给复制安装命令。 */
+function AgentPickRow({
+  agent,
+  checked,
+  isDefault,
+  onCheckedChange,
+}: {
+  agent: AgentDto;
+  checked: boolean;
+  isDefault: boolean;
+  onCheckedChange(checked: boolean): void;
+}) {
+  const t = useT();
+  const section = t.agents.section;
+  const detail = !agent.enabled ? section.reason.disabled : agentStatusDetail(agent, section);
+  const install = agent.status === "not_installed" ? (agent.actions.find((action) => action.kind === "copy_install_command")?.command ?? null) : null;
+  const id = `setup-agent-${agent.id}`;
+  return (
+    <ItemRow data-testid="setup-agent" data-agent-id={agent.id} data-status={agent.status}>
+      <Checkbox
+        id={id}
+        checked={checked}
+        disabled={!agent.enabled || agent.status === "checking"}
+        onCheckedChange={(value) => onCheckedChange(value === true)}
+        aria-label={t.setup.wizard.agents.pick(agent.displayName)}
+        data-testid="setup-agent-pick"
+      />
+      <label htmlFor={id} className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5">
+        <span className="flex flex-wrap items-center gap-2">
+          <span className="text-body font-medium text-foreground">{agent.displayName}</span>
+          <StatusPill tone={STATUS_TONE[agent.status]}>{section.status[agent.status]}</StatusPill>
+          {isDefault ? <StatusPill tone="neutral">{section.defaultBadge}</StatusPill> : null}
+          {agent.status === "checking" ? <Spinner size="sm" /> : null}
+        </span>
+        <span className="text-caption text-subtle-foreground">
+          {[section.channel[agent.channel], agent.version === null ? null : section.version(agent.version), detail].filter((part) => part !== null).join(" · ")}
+        </span>
+      </label>
+      {install === null ? null : (
+        <Button variant="secondary" size="sm" onClick={() => copyInstallCommand(install, section)}>
+          <CopyIcon />
+          {section.actions.copy_install_command}
+        </Button>
+      )}
+    </ItemRow>
+  );
+}
+
+/**
+ * 第 3 步：完成所选 Agent 的接入（A3，需求 4.9）。Codex、Claude Code 内嵌「接入」面板（A2：自己的登录 / SuDuo 保管的 Key、
+ * 检测）；其他家：要提示时是提示卡（登录与自动检测），否则是在终端中登录那一行。没装、版本过低的给安装 / 升级命令。
+ * 就绪的收起，可以展开再看。可以跳过：离开时还没就绪的留到「我的工作」顶部，按现在的状态实时显示。
+ */
+function AccessStep({ onBack, onDone }: { onBack(): void; onDone(): void }) {
+  const t = useT();
+  const text = t.setup.wizard.access;
+  const queryClient = useQueryClient();
+  const { agents, rechecking, recheck } = useAgentControls();
+  const [picked] = useState(readSetupAgents);
+  const all = agents.data?.agents ?? [];
+  const chosen = all.filter((agent) => agent.runtimeAvailable && (picked ?? [agents.data?.defaultAgentId]).includes(agent.id));
+  const notReady = chosen.filter((agent) => needsAttention(agent) || agent.status === "checking").map((agent) => agent.id);
+
+  const leave = () => {
+    recordAgentsPending(notReady);
+    onDone();
+  };
+
+  return (
+    <>
+      <StepHeading title={text.title} description={text.description} />
+      {agents.isPending ? (
+        <Skeleton className="h-32" />
+      ) : chosen.length === 0 ? (
+        <p className="m-0 text-small text-muted-foreground">{text.none}</p>
+      ) : (
+        <ul className="m-0 flex list-none flex-col gap-3 p-0" aria-label={text.listLabel} data-testid="setup-access">
+          {chosen.map((agent) => (
+            <AccessItem
+              key={agent.id}
+              agent={agent}
+              rechecking={rechecking.has(agent.id)}
+              onRecheck={() => void recheck([agent.id])}
+              onAgentChange={(next) => putLocalAgent(queryClient, next)}
+            />
+          ))}
+        </ul>
+      )}
+      <div className="flex items-center justify-between">
+        <Button variant="ghost" size="lg" onClick={onBack}>
+          {t.setup.wizard.back}
+        </Button>
+        <Button size="lg" variant={notReady.length === 0 ? "primary" : "secondary"} onClick={leave} data-testid="setup-access-next">
+          {notReady.length === 0 ? t.setup.wizard.next : text.skip}
+        </Button>
+      </div>
+    </>
+  );
+}
+
+function AccessItem({
+  agent,
+  rechecking,
+  onRecheck,
+  onAgentChange,
+}: {
+  agent: AgentDto;
+  rechecking: boolean;
+  onRecheck(): void;
+  onAgentChange(agent: AgentDto): void;
+}) {
+  const t = useT();
+  const text = t.setup.wizard.access;
+  const section = t.agents.section;
+  const ready = !needsAttention(agent) && agent.status !== "checking";
+  const [open, setOpen] = useState(!ready);
+  const missing = agent.status === "not_installed" || agent.status === "version_unsupported";
+  const source = t.agents.detail.access.source;
+  const body = missing ? (
+    <ReadinessCard agent={agent} onAgentChange={onAgentChange} onNavigate={openSettings} />
+  ) : SUDUO_KEY_AGENT_IDS.includes(agent.id) ? (
+    <AccessPanel agentId={agent.id} agent={agent} name={agent.displayName} vendor={agent.vendor} rechecking={rechecking} onRecheck={onRecheck} />
+  ) : needsAttention(agent) ? (
+    <ReadinessCard agent={agent} onAgentChange={onAgentChange} onNavigate={openSettings} />
+  ) : (
+    <AgentLoginRow agentId={agent.id} agent={agent} rechecking={rechecking} onRecheck={onRecheck} />
+  );
+  return (
+    <li className="rounded-lg border border-border bg-card px-4 py-3" data-testid="setup-access-agent" data-agent-id={agent.id} data-status={agent.status}>
+      <Collapsible open={open} onOpenChange={setOpen}>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-body font-medium text-foreground">{agent.displayName}</span>
+          <StatusPill tone={STATUS_TONE[agent.status]}>{ready ? text.ready : section.status[agent.status]}</StatusPill>
+          {agent.effectiveSource === "unknown" ? null : (
+            <span className="text-caption text-subtle-foreground">
+              {agent.effectiveSource === "agent_key" ? source.agent_key(agent.displayName) : source[agent.effectiveSource]}
+            </span>
+          )}
+          <CollapsibleTrigger asChild>
+            <Button size="sm" variant="ghost" className="ml-auto">
+              <ChevronDownIcon className={cn("transition-transform", open && "rotate-180")} />
+              {open ? text.collapse : text.expand}
+            </Button>
+          </CollapsibleTrigger>
+        </div>
+        <CollapsibleContent className="pt-2">{body}</CollapsibleContent>
+      </Collapsible>
+    </li>
   );
 }
 
@@ -500,21 +682,101 @@ function ProjectStep({ onBack, onDone }: { onBack(): void; onDone(): void }) {
   );
 }
 
+/**
+ * 完成（A3，需求 4.9）：完成时至少一家 Agent 就绪，或明确告知「还没有可用的 Agent」及去处；本机环境（Node、Git、本机服务）一行汇总，
+ * 没通过的留到「我的工作」顶部（按现在的状态实时显示）。
+ */
 function DoneStep() {
   const t = useT();
+  const text = t.setup.wizard.done;
   const navigate = useNavigate();
+  const agents = useQuery(localAgentsQuery);
+  const doctor = useQuery({ ...doctorQuery, staleTime: 0 });
+  const runtime = doctor.data === undefined ? null : (summarizeDoctor(doctor.data.checks, t).find((item) => item.key === "runtime") ?? null);
+  const runtimeStatus = runtime?.status ?? null;
+  useEffect(() => {
+    if (runtimeStatus !== null) recordRuntimePending(runtimeStatus !== "ok");
+  }, [runtimeStatus]);
+  // 还有在检测的先不下结论（列表在检测完之前每秒刷新一次）。
+  const detected = agents.data !== undefined && !agents.data.agents.some((agent) => agent.runtimeAvailable && agent.status === "checking");
+  const usable = (agents.data?.agents ?? []).filter((agent) => isUsable(agent) && !needsAttention(agent));
+  const noAgent = detected && usable.length === 0;
+
   return (
     <div className="flex flex-col items-start gap-5">
-      <span className="flex size-12 items-center justify-center rounded-full bg-success-soft text-success">
-        <CheckIcon className="size-6" strokeWidth={2.4} />
+      <span className={cn("flex size-12 items-center justify-center rounded-full", noAgent ? "bg-warning-soft text-warning" : "bg-success-soft text-success")}>
+        {noAgent ? <AlertTriangleIcon className="size-6" /> : <CheckIcon className="size-6" strokeWidth={2.4} />}
       </span>
       <div className="flex flex-col gap-1.5">
-        <h2 className="m-0 text-display font-semibold">{t.setup.wizard.done.title}</h2>
-        <p className="m-0 text-body text-muted-foreground">{t.setup.wizard.done.description}</p>
+        <h2 className="m-0 text-display font-semibold">{noAgent ? text.noAgentTitle : text.title}</h2>
+        <p className="m-0 text-body text-muted-foreground">{text.description}</p>
+      </div>
+      <div className="flex w-full flex-col gap-2" data-testid="setup-done-summary">
+        {!detected ? null : noAgent ? (
+          <Banner
+            tone="warning"
+            className="w-full items-start"
+            data-testid="setup-done-no-agent"
+            actions={
+              <Button size="sm" asChild>
+                <Link to="/settings/$section" params={{ section: "agents" }}>
+                  {text.openAgents}
+                </Link>
+              </Button>
+            }
+          >
+            {text.noAgent}
+          </Banner>
+        ) : (
+          <p className="m-0 flex items-center gap-2 text-small text-foreground" data-testid="setup-done-agents">
+            <CircleCheckIcon className="size-4 shrink-0 text-success" aria-hidden="true" />
+            {text.agentsReady(usable.map((agent) => agent.displayName).join(t.setup.doctor.runtimeFailureSeparator))}
+          </p>
+        )}
+        <EnvironmentLine doctor={doctor} runtime={runtime} />
       </div>
       <Button size="lg" variant="primary" onClick={() => void navigate({ to: "/my" })}>
-        {t.setup.wizard.done.enter}
+        {text.enter}
       </Button>
+    </div>
+  );
+}
+
+const STATUS_ICON: Record<SummaryStatus, ReactNode> = {
+  ok: <CircleCheckIcon className="size-4 shrink-0 text-success" />,
+  warn: <AlertTriangleIcon className="size-4 shrink-0 text-warning" />,
+  fail: <XCircleIcon className="size-4 shrink-0 text-danger" />,
+};
+
+/** 本机环境一行：Node、Git、本机服务（doctor 汇总里的「本机运行环境」）。 */
+function EnvironmentLine({
+  doctor,
+  runtime,
+}: {
+  doctor: { isPending: boolean; isError: boolean; isFetching: boolean; error: unknown; refetch(): unknown };
+  runtime: { status: SummaryStatus; detail: string } | null;
+}) {
+  const t = useT();
+  const text = t.setup.wizard.done.environment;
+  return (
+    <div className="flex w-full items-start gap-2 text-small" role="status" aria-live="polite" aria-busy={doctor.isFetching} data-testid="setup-done-environment" data-status={runtime?.status ?? "checking"}>
+      {doctor.isPending ? <Spinner className="mt-0.5 text-subtle-foreground" /> : runtime === null ? <AlertTriangleIcon className="mt-0.5 size-4 shrink-0 text-warning" /> : STATUS_ICON[runtime.status]}
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span>
+          <b className="font-medium text-foreground">{text.title}</b>
+          <span className="text-muted-foreground">
+            {" · "}
+            {doctor.isPending ? text.checking : doctor.isError ? text.failed(classifyFailure(doctor.error).message) : (runtime?.detail ?? "")}
+          </span>
+        </span>
+        {runtime !== null && runtime.status !== "ok" ? <span className="text-caption text-subtle-foreground">{text.later}</span> : null}
+      </span>
+      {doctor.isPending || runtime?.status === "ok" ? null : (
+        <Button size="sm" variant="ghost" loading={doctor.isFetching} onClick={() => void doctor.refetch()}>
+          <RotateCwIcon />
+          {text.recheck}
+        </Button>
+      )}
     </div>
   );
 }

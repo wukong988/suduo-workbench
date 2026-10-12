@@ -1,14 +1,25 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 499,
+  "total": 524,
   "files": {
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
     ],
     "web/src/app/pages/SetupPage.tsx": [
+      "setup-access",
+      "setup-access-agent",
+      "setup-access-next",
+      "setup-agent",
+      "setup-agent-pick",
       "setup-agents",
-      "setup-agents-next"
+      "setup-agents-next",
+      "setup-default-agent",
+      "setup-done-agents",
+      "setup-done-environment",
+      "setup-done-no-agent",
+      "setup-done-summary",
+      "setup-service-connected"
     ],
     "web/src/app/SessionRuntime.tsx": [
       "drawer-loading",
@@ -111,6 +122,19 @@
     ],
     "web/src/components/TablePreview.tsx": [
       "sheet-table"
+    ],
+    "web/src/features/agents/ReadinessCard.tsx": [
+      "readiness-card",
+      "readiness-copy-install",
+      "readiness-copy-upgrade",
+      "readiness-fill-path",
+      "readiness-login",
+      "readiness-proceed",
+      "readiness-recheck",
+      "readiness-source",
+      "readiness-trust",
+      "readiness-use-key",
+      "readiness-view-reason"
     ],
     "web/src/features/agents/StartOptions.tsx": [
       "start-agent",
@@ -466,6 +490,7 @@
       "turn",
       "turn-card",
       "turn-error",
+      "turn-error-open-access",
       "turn-error-switch-model",
       "turn-summary"
     ],
@@ -515,6 +540,7 @@
       "agent-access-panel",
       "agent-login",
       "agent-login-command",
+      "agent-login-watch",
       "codex-access",
       "codex-legacy-dialog",
       "codex-legacy-dismiss",
@@ -538,6 +564,7 @@
       "agent-path-input",
       "agent-path-reset",
       "agent-recheck",
+      "agent-trust-note",
       "agent-unverified",
       "agent-version",
       "settings-agent-detail",

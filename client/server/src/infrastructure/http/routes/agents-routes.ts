@@ -40,6 +40,11 @@ export function registerAgentsRoutes(server: FastifyInstance, dependencies: Agen
     agents.recheck(request.params.agentId),
   );
 
+  // 目录信任（A3，只有 Gemini 查）：只读 Agent 自己的信任清单，不替用户信任。
+  server.get<{ Params: { agentId: string }; Querystring: { path?: string } }>("/api/v1/agents/:agentId/folder-trust", async (request) =>
+    agents.folderTrust(request.params.agentId, request.query.path),
+  );
+
   server.post<{ Params: { agentId: string } }>("/api/v1/agents/:agentId/login", async (request): Promise<AgentLoginResultDto> => {
     const command = agents.loginCommand(request.params.agentId);
     const opened = dependencies.openTerminal ? await dependencies.openTerminal(command) : false;

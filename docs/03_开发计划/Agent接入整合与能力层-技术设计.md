@@ -579,6 +579,33 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 - 质量门（worktree `client/`）：typecheck、lint 通过；test 通过（contracts 12、desktop 47、server 945、web 1011）；testid 基线 499 对。
 - 「跟随默认」解析追加提交后：typecheck、lint、test 通过（contracts 12、desktop 47、server 913、web 1006；testid 基线静态 490 对、动态 15 处）；新增 `server/test/turn-model-defaults.test.ts`（规则单测 + 真的消息服务接真的委派、评审服务，证明走同一处解析）与前端「跟随默认」说明的用例。
 
+### A3 就绪与登录、首启——2026-10-12，分支 `feat/a3-readiness`（基于 A2 `6ea9f33`）【草稿：实测与复核待补】
+
+**实施要点**（路径相对 `client/`）
+- Codex 真实就绪（D-T2，`server/src/application/agents/agent-catalog-service.ts`）：选了 SuDuo 保管的 Key 且 Key 在 → 就绪（不读 Codex 账号）；否则读一次 `account/read`（选项 `codexAccount` 取代 A2 的 `codexAccountMode`，`server-application.ts` 接 `CodexAccountService.account()`）：要 OpenAI 登录却没登录 → `auth_required` + `not_logged_in`；ChatGPT → 就绪 · 订阅；API Key / 其他 → 就绪 · Codex 自己的 Key；不要 OpenAI 登录的自定义服务商（0.11.0 遗留的 suduo 或用户自己的）→ 就绪 · Codex 自己的 Key 或网关；读失败或 12 秒没回 → `installed` + `auth_check_failed`（不挡人）。只在检测时读，结果随检测缓存（就绪 10 分钟、未就绪 1 分钟），列表请求不另起 app-server；ChatGPT 登录成功、退出登录时（`onAccountChanged`）丢掉 Codex 的检测缓存（新方法 `forget`）。
+- Claude 状态解析：`parseClaudeLoggedIn` / `parseClaudeAuthMethod` 取输出里第一个 `{` 到最后一个 `}` 再解析（前后夹着别的输出也能读）。
+- 未就绪不拒绝（D4 / R6 / D-T8）：服务端建会话、建线程本来就不看检测状态；`AGENT_NOT_READY` 只在真跑不起来时出现——找不到可执行文件（Claude、ACP 的 `not_installed`），或 ACP Agent 自己拒绝 `session/new`（没登录时它建不了会话，没有线程可绑，见偏差）；评审 / 试做 / 委派的 `AGENT_NOT_READY` 是「接不上、停用、做不到只读」，与检测状态无关，不动。前端 `isUsable` 改为「能开工」：没装、版本过低、还在检测、停用、接不上之外都能开工（`queries.ts`，另加 `needsAttention`、`canStartAnyway`、`putLocalAgent`）；委派、评审、试做、共享到讨论的选择里「需要登录」的能选并写明状态。开工对话框遇到 `AGENT_NOT_READY` 不再停在失败页，回到选 Agent 这一步（仍选刚才那家）并说「这家 Agent 没能开工：原因」，提示卡按最新状态给下一步。
+- 未就绪提示卡（`web/src/features/agents/ReadinessCard.tsx`，不依赖 QueryClient 与路由）：没装 → 复制安装命令（没有核实过的命令时去详情页填路径）/ 填写可执行文件路径；版本过低 → 复制升级命令；需要登录 → 登录（Codex 应用内发起 ChatGPT 登录并打开授权页，其他家 `/api/v1/agents/:id/login` 打开终端）+ Codex、Claude Code 的「使用 SuDuo 保管的 Key」（去详情页接入块）；检测出错 → 重新检测 / 查看原因；显示 `effectiveSource`；「仍然开工」只在需要登录、检测出错时有。开工对话框（`StartOptions` 选中的 Agent 下面）与会话输入框（`SessionRuntime`：所属 Agent 没就绪时输入框的位置换成提示卡，「仍然开工」后本次进会话期间不再挡；进会话时取一次状态，回合因登录或 Key 失败后再取）共用。提示卡出现时 `StartOptions` 不回报选项（对话框的「开工」不可点），「仍然开工」带着选项直接开工（`onStartAnyway`）；没装、版本过低的也能在下拉里选上看提示卡，停用、还在检测的不能选。
+- 登录后自动检测（R7 / D-T9，`web/src/features/agents/use-login-watch.ts`）：发起登录后每 5 秒 `POST /recheck`、最多 3 分钟；不用再提示了（就绪，或 ACP 这类开工前只知道「已安装」的）就停并刷新，超时停在「等待登录完成」、保留「重新检测」；卸载、换一家就停。提示卡与详情页的「在终端中登录」（`AccessPanel.tsx` 的 `AgentLoginRow`，Claude 与 ACP 各家）共用；Codex 详情页的 ChatGPT 登录沿用 A2 自己的登录状态轮询。
+- 第一个回合认证失败：时间线错误（`timeline.ts`）认出没登录、凭据失效、401（`shared.ts` 的 `turnErrorNeedsAccess`，Codex 看 `codexErrorInfo`）时带 `access`，错误卡旁「去接入」到这家详情页的接入块（`sections.ts` 的 `agentAccessTarget`：Codex `codex-access`，其他 `agent-access`）。
+- 默认 Agent（R10）：`preferredAgent` = 设置里的默认（需要登录也选它）→ 它没装 / 版本过低 / 停用时第一家就绪的 → 第一家能开工的；默认的那家还在检测时先等；删掉 `lastAgentId` / `rememberAgent`（开工对话框、接着做对话框）。`needsAgentChoice`：能开工（或还在检测）的不止一家、或只有一家却要提示、或一家都开不了工时停在选 Agent 这一步；只有一家且就绪才直接开工。设置里「新会话默认用」的说明同步改。
+- 首启向导（D7 / 4.9，`web/src/app/pages/SetupPage.tsx`）：连接团队服务（含登录：没连上填地址；连上了显示地址可更换，没登录就在这一步登录）→ 选择 AI Agent（检测本机已装的、可多选，默认勾装好了的；选了不止一家可改「新会话默认用」，改了才保存；没装的给复制安装命令）→ 完成接入（Codex、Claude Code 内嵌 A2 的接入面板，其他家要提示时是提示卡、否则是在终端中登录那一行，没装 / 版本过低给安装命令；就绪的收起；可「先跳过」）→ 关联项目代码（沿用）→ 完成（至少一家就绪时列出，没有就明确说「还差一个能用的 Agent」并给「去设置 AI Agent」；本机环境一行汇总 Node、Git、本机服务）。共 5 步（原 6 步），`?step=` 校验 1–5，未登录只能在第 1 步。原「检查本机环境」里只针对 Codex 的 Codex 命令行、模型服务、网络、沙箱几项不再出现在向导里（诊断里照旧）。
+- 「我的工作」首启待办实时（`setup-pending.ts`、`MyWorkPage.tsx`）：只记要盯的事（`runtime` / `agent:<id>` / `mapping`），不存当时的结论；本机环境看诊断、Agent 看检测状态（就绪即消失，「去接入」到接入块）、代码目录看实际关联。旧版存的 codex / model / network / sandbox 读的时候丢掉，旧版 runtime 按新方式实时检查。
+- Gemini 目录信任（需求 4.5 额外检查）：照 Gemini CLI 0.63 源码（`packages/core/src/utils/trust.js`）在 `server/src/application/agents/folder-trust.ts` 实现判定——环境变量 `GEMINI_RESTRICTED_MODE` / `GEMINI_CLI_TRUST_WORKSPACE` 优先；否则按 `~/.gemini/trustedFolders.json`（`GEMINI_CLI_HOME`、`GEMINI_CLI_TRUSTED_FOLDERS_PATH` 可改位置）最长匹配，`TRUST_PARENT` 指规则的上一级，macOS / Windows 不分大小写，没匹配为不信任（folder trust 默认开，没信任的目录里 Gemini 不连 MCP，SuDuo 工具用不上）。只在有把握时下结论：清单不存在、读不懂（带注释）、有系统级设置文件时为 unknown。不读 Gemini 的 settings.json（可能有 MCP 令牌，ADR-0016），不替用户信任。描述表加 `trustCheck: "gemini"`；新接口 `GET /api/v1/agents/:id/folder-trust?path=`（契约 `AgentFolderTrustDto`，别家 `not_applicable`）。提示卡按项目目录查：没信任 → 「这个项目目录还没被 Gemini 信任，SuDuo 的工具会连不上」+ 在 Gemini 里信任的方法（终端里进目录运行 gemini 选信任，或 `/permissions trust`）；unknown → 静态说明；Gemini 详情页的接入块只给静态说明（不针对某个项目）。
+- gate-c（只改，未跑）：`steps/helpers.ts` 的开工对话框——选 Agent 这一步出提示卡时点「仍然开工」，被 Agent 拒绝回到这一步时直接报错（`ui-text.ts` 加 `startSession.refused`）。gate-c 不走首启向导（`v2-user-path` 从登录页进），向导没有要改的步骤。testid 基线重生成（静态 511 对，动态仍 15 处）。
+
+**测试**：server 新增 `agent-readiness.test.ts`（Codex 就绪各分支、账号随检测缓存与 `forget`、Claude 带噪输出解析、Gemini 信任判定各分支与接口、需要登录照常建会话、没装照旧 400），`agent-access.test.ts` 跟着改选项名；web 新增 `agent-readiness.test.tsx`（提示卡各状态的主动作与「仍然开工」、Gemini 信任三种、自动检测的节奏 / 超时 / 卸载即停、认证失败的「去接入」），改 `multi-agent-ui`（能开工、要提示、默认规则、要不要先选）、`start-options`（R10 与「仍然开工」）、`app-shell`（不记上次用的；默认需要登录时的提示卡与「仍然开工」）、`i18n-setup`（新五步）、`my-work-page` / `my-work-i18n-en`（待办实时）、`room-share-panel`（需要登录的能共享）。
+
+**偏差**
+- ACP Agent 没登录时自己拒绝 `session/new`：没有线程可建，仍返回 `AGENT_NOT_READY`（reason `auth_required`）。这是 Agent 自己的拒绝、不是 SuDuo 的守卫；要「不拒绝」只能把 ACP 建会话推迟到第一个回合（线程 id 与 ACP 会话 id 要分开存、重启后续接要记映射），改动面大且与 A4 的 ACP 会话配置项交叠，没做。前端回到选 Agent 这一步、提示卡给登录。
+- 首启向导保留「关联项目代码」一步（需求 4.9 的流程里没写它）：没拿掉现有的引导，步数 6 → 5；要不要去掉请用户定。
+- 「版本过低」服务端没有检测前置拦截（所有 Agent 的 `minVersion` 都是 null，加了也是死代码）；前端按「跑不起来」处理（不能「仍然开工」）。
+- 0.11.0 遗留「还原」（A2 的 `POST /api/v1/settings/model-provider/restore`）会改变 `requiresOpenaiAuth`，服务端 Codex 的检测缓存没随之作废（最长 10 分钟后或「重新检测」才变）；在 A2 复核修正的 `model-provider-service.ts` 范围里，留给变基时一并处理。
+- Codex 提示卡发起 ChatGPT 登录后，自动检测每 5 秒 `recheck` 一次，每次起一个临时 app-server 读账号（3 分钟最多 36 次，只在停留期间）；A2 复核若给 `account()` 加了缓存，变基时让 `recheck` 绕过它。
+
+**实测与复核**：待主线程补（分支栈：Codex 没登录 / ChatGPT / 自定义服务商 / SuDuo 保管 Key 四种状态；Claude 未登录时提示卡登录与自动检测；首启三种路径——Codex ChatGPT 登录、Claude 用 SuDuo 保管的 Key、只装 OpenCode；Gemini 未信任目录的提示；独立复核；gate-c）。
+- 质量门（worktree `client/`）：typecheck、lint 通过；test 通过（contracts 12、desktop 47、server 922、web 1011）。
+
 ---
 
 ## 变更记录
@@ -597,3 +624,4 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 | 2026-10-12 | v1.9 | A2 主线程实测、第三轮复核与修正（第十三节） |
 | 2026-10-12 | v1.10 | A2 第四轮复核与修正（第十三节） |
 | 2026-10-12 | v2.0 | A4 实施记录草稿（第十三节） |
+| 2026-10-12 | v2.2 | A3 实施记录草稿（第十三节） |

@@ -111,6 +111,7 @@ export const myWork = {
     dismiss: "Don't show again",
     link: "Link",
     recheck: "Check again",
+    openAccess: "Go to access",
   },
   fixMapping: {
     title: "Choose a new local folder",

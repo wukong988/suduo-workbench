@@ -36,8 +36,8 @@ export async function pasteTinyPng(page: Page): Promise<void> {
  * 走完 P2 的「开始会话」对话框，返回新会话 id（取自 `/sessions/<id>` 路由）。
  *
  * 对话框按情况分步：检查 →（这条需求已有会话）选「新开一个会话」→（项目还没关联本机
- * 代码目录）手动输入 `projectRoot`，等到「可以读写」再「使用这个目录」→（能用的 Agent 不止一家）按默认选项开工
- * → 准备 → 进入会话。
+ * 代码目录）手动输入 `projectRoot`，等到「可以读写」再「使用这个目录」→（能用的 Agent 不止一家，或默认的那家没就绪）
+ * 按默认选项开工：没就绪时出提示卡（A3），点卡上的「仍然开工」→ 准备 → 进入会话。
  * 哪一步出现取决于前序步骤建立的状态，所以这里按页面实际状态推进，而不是写死顺序。
  * 文字按这一轮的界面语言从前端字典取（`context.ui`），中英两种验收共用。
  */
@@ -52,6 +52,8 @@ export async function completeStartSessionDialog(
   const directoryTitle = dialog.getByRole("heading", { name: text.directoryTitle });
   const startNew = dialog.getByRole("button", { name: text.createNew });
   const failed = dialog.getByText(text.failed, { exact: false });
+  // 开工被 Agent 自己拒绝（AGENT_NOT_READY）时回到选 Agent 这一步，并说「这家 Agent 没能开工：原因」。
+  const refused = dialog.getByText(text.refused, { exact: false });
   const startOptions = dialog.getByTestId("start-options");
   const deadline = Date.now() + timeoutMs;
   let directoryDone = false;
@@ -62,6 +64,9 @@ export async function completeStartSessionDialog(
     if (match?.[1]) return decodeURIComponent(match[1]);
     if (await failed.isVisible().catch(() => false)) {
       throw new Error("开始会话失败：" + ((await failed.textContent()) ?? ""));
+    }
+    if (await refused.isVisible().catch(() => false)) {
+      throw new Error("开始会话被 Agent 拒绝：" + ((await refused.textContent()) ?? ""));
     }
     if (!directoryDone && (await directoryTitle.isVisible().catch(() => false))) {
       directoryDone = true;
@@ -83,10 +88,13 @@ export async function completeStartSessionDialog(
       await startNew.click();
       continue;
     }
-    // 本机能用的 Agent 不止一家时多一步选 Agent（多 Agent S5）：按默认选项开工。
+    // 本机能用的 Agent 不止一家（多 Agent S5）、或默认的那家没就绪（A3）时多一步选 Agent：按默认选项开工。
+    // 没就绪时「开工」不可点，由提示卡的「仍然开工」开工（gate-c 的 Codex 用自定义服务商，通常是就绪的）。
     if (!optionsDone && (await startOptions.isVisible().catch(() => false))) {
       optionsDone = true;
-      await dialog.getByTestId("start-options-confirm").click();
+      const proceed = dialog.getByTestId("readiness-proceed");
+      if (await proceed.isVisible().catch(() => false)) await proceed.click();
+      else await dialog.getByTestId("start-options-confirm").click();
       continue;
     }
     await delay(200);

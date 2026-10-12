@@ -7,7 +7,9 @@ import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../../api/client.js";
 import { invalidateMappingCaches } from "../../app/mapping-cache.js";
 import { useCurrentProject, useRemoteProjectName } from "../../app/project-context.js";
+import { summarizeDoctor } from "../../app/pages/doctor-summary.js";
 import { clearSetupPending, readSetupPending } from "../../app/pages/setup-pending.js";
+import { SETUP_PROJECT_STEP } from "../../app/pages/SetupPage.js";
 import { settingsQuery } from "../../app/queries.js";
 import { classifyFailure } from "../../feedback/classify.js";
 import { InlineError } from "../../feedback/components/index.js";
@@ -23,6 +25,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { StatusIcon } from "@/components/ui/status-icon";
 import { cn } from "@/lib/utils";
 import { DirectoryPicker } from "../requirements/components/DirectoryPicker.js";
+import { localAgentsQuery, needsAttention } from "../agents/queries.js";
+import { openSettings } from "../agents/ReadinessCard.js";
+import { doctorQuery } from "../settings/queries.js";
+import { agentAccessTarget } from "../settings/sections.js";
 import { SessionStatusDot } from "../sessions/SessionStatusDot.js";
 import { formatElapsed } from "../sessions/stream/describe.js";
 import { flattenSessions, sessionListQuery } from "../sessions/session-list.js";
@@ -517,15 +523,66 @@ function SessionCard({ session, status, onOpen }: { session: SessionListItemDto;
 
 /**
  * 首启时跳过的事（需求 §4.2）：做完一项消失一项，全部完成后整块不显示；也可以直接关掉。
- * 代码目录那条以实际关联为准：已经有关联就不再提醒。
- * 存的是类型，标题按当前语言取（setup-pending.ts），所以每次渲染时按 t 读一遍。
+ * A3 起每一项按现在的状态实时算（不再是首启时的快照）：代码目录看实际关联；本机环境看诊断；Agent 看检测状态，就绪了就不再提醒。
+ * 存的是要盯的事（setup-pending.ts），标题按当前语言取。
  */
 function SetupChecklist({ mappingCount, onNavigate }: { mappingCount: number | null; onNavigate(step: number): void }) {
   const t = useT();
   const text = t.myWork.setupChecklist;
   const [dismissed, setDismissed] = useState(false);
-  const items = dismissed ? [] : readSetupPending(t);
-  const visible = items.filter((item) => item.key !== "mapping" || mappingCount === 0);
+  const stored = dismissed ? [] : readSetupPending();
+  const agentIds = stored.flatMap((item) => (item.key === "agent" ? [item.agentId] : []));
+  const watchRuntime = stored.some((item) => item.key === "runtime");
+  const agents = useQuery({ ...localAgentsQuery, enabled: agentIds.length > 0 });
+  const doctor = useQuery({ ...doctorQuery, enabled: watchRuntime });
+  const runtime = doctor.data === undefined ? null : (summarizeDoctor(doctor.data.checks, t).find((item) => item.key === "runtime") ?? null);
+  const visible = stored.flatMap((item): Array<{ key: string; title: string; detail: string; action: ReactNode }> => {
+    if (item.key === "mapping") {
+      if (mappingCount !== 0) return [];
+      return [
+        {
+          key: "mapping",
+          title: t.setup.pending.mappingTitle,
+          detail: t.setup.pending.mappingDetail,
+          action: (
+            <Button size="sm" variant="ghost" onClick={() => onNavigate(SETUP_PROJECT_STEP)}>
+              {text.link}
+            </Button>
+          ),
+        },
+      ];
+    }
+    if (item.key === "runtime") {
+      if (runtime === null || runtime.status === "ok") return [];
+      return [
+        {
+          key: "runtime",
+          title: runtime.title,
+          detail: runtime.detail,
+          action: (
+            <Button size="sm" variant="ghost" loading={doctor.isFetching} onClick={() => void doctor.refetch()}>
+              {text.recheck}
+            </Button>
+          ),
+        },
+      ];
+    }
+    const agent = agents.data?.agents.find((candidate) => candidate.id === item.agentId);
+    if (agent === undefined || !agent.runtimeAvailable || !agent.enabled || !needsAttention(agent)) return [];
+    const reason = agent.reasonCode === null ? null : t.agents.section.reason[agent.reasonCode];
+    return [
+      {
+        key: `agent:${agent.id}`,
+        title: t.setup.pending.agentTitle(agent.displayName),
+        detail: reason === null ? t.agents.section.status[agent.status] : `${t.agents.section.status[agent.status]} · ${reason}`,
+        action: (
+          <Button size="sm" variant="ghost" onClick={() => openSettings(agentAccessTarget(agent.id))}>
+            {text.openAccess}
+          </Button>
+        ),
+      },
+    ];
+  });
   if (visible.length === 0) return null;
   return (
     <section className="flex flex-col gap-2 rounded-lg border border-border bg-card px-4 py-3" aria-label={text.label} data-testid="setup-checklist">
@@ -552,9 +609,7 @@ function SetupChecklist({ mappingCount, onNavigate }: { mappingCount: number | n
               <span className="font-medium text-foreground">{item.title}</span>
               <span className="text-muted-foreground"> · {item.detail}</span>
             </span>
-            <Button size="sm" variant="ghost" onClick={() => onNavigate(item.key === "mapping" ? 5 : 3)}>
-              {item.key === "mapping" ? text.link : text.recheck}
-            </Button>
+            {item.action}
           </li>
         ))}
       </ul>

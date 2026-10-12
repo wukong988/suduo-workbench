@@ -38,6 +38,7 @@ describe("gate-c 界面文字取自前端字典", () => {
     expect(ui.startSession.directoryTitle).toBe("选择本机代码目录");
     expect(ui.startSession.createNew).toBe("新开一个会话");
     expect(ui.startSession.failed).toBe("没能开始会话");
+    expect(ui.startSession.refused).toBe("这家 Agent 没能开工");
     expect(ui.startSession.manual).toBe("手动输入路径");
     expect(ui.startSession.manualLabel).toBe("代码目录的绝对路径");
     expect(ui.startSession.useDirectory).toBe("使用这个目录");

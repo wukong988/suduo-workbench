@@ -1,7 +1,6 @@
 import { CheckIcon, CircleIcon, GitForkIcon, MessageSquareIcon, MessageSquarePlusIcon, RotateCwIcon } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link } from "@tanstack/react-router";
 import type { SessionDto, SessionStartOptions } from "@suduo/client-contracts";
 import { api, ApiClientError, type RequirementsSessionReferenceDto } from "../../../api/client.js";
 import { invalidateMappingCaches } from "../../../app/mapping-cache.js";
@@ -22,7 +21,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { DirectoryPicker } from "./DirectoryPicker.js";
-import { localAgentsQuery, preferredAgent, rememberAgent } from "../../agents/queries.js";
+import { localAgentsKey, localAgentsQuery, preferredAgent } from "../../agents/queries.js";
 import { needsAgentChoice, StartOptions } from "../../agents/StartOptions.js";
 import { TrialForm } from "../../trials/TrialForm.js";
 import { formatRelativeTime } from "../../../ui/format.js";
@@ -43,11 +42,12 @@ type Step =
   | { name: "checking" }
   | { name: "choose"; existing: RequirementsSessionReferenceDto[] }
   | { name: "directory"; initialPath: string; notice: DirectoryNotice | null }
-  | { name: "options" }
+  /** refused：开工时 Agent 自己拒绝了（如 ACP 没登录建不了会话，AGENT_NOT_READY）的说明，回到这一步看提示卡。 */
+  | { name: "options"; refused?: string }
   /** 并行试做（多 Agent 协作 S10）：从「选 Agent」那一步切过来。 */
   | { name: "trial" }
   | { name: "preparing"; startedAt: number; rootPath: string | null }
-  | { name: "failed"; failure: Failure; retry: "check" | "create"; agentNotReady: boolean };
+  | { name: "failed"; failure: Failure; retry: "check" | "create" };
 
 const SLOW_AFTER_MS = 15_000;
 
@@ -160,17 +160,21 @@ export function StartSessionDialog({
             const problem = directoryProblem(inspection);
             update(
               problem === null
-                ? { name: "failed", failure, retry, agentNotReady: false }
+                ? { name: "failed", failure, retry }
                 : { name: "directory", initialPath: "", notice: { reason: problem, path } },
             );
           });
         return;
       }
-      const agentNotReady = cause instanceof ApiClientError && cause.code === "AGENT_NOT_READY";
-      // Agent 没装或没登录：重试回到选 Agent 那一步（换一家，或修好后再开）。
-      update({ name: "failed", failure, retry: agentNotReady ? "check" : retry, agentNotReady });
+      if (cause instanceof ApiClientError && cause.code === "AGENT_NOT_READY") {
+        // 真跑不起来（没装），或 Agent 自己拒绝建会话（ACP 没登录时）：回到选 Agent 这一步，提示卡按最新状态说差哪一步（A3）。
+        void queryClient.invalidateQueries({ queryKey: localAgentsKey });
+        update({ name: "options", refused: failure.message });
+        return;
+      }
+      update({ name: "failed", failure, retry });
     },
-    [close, onBackgroundFailed, t, update],
+    [close, onBackgroundFailed, queryClient, t, update],
   );
 
   const create = useCallback(async () => {
@@ -182,7 +186,6 @@ export function StartSessionDialog({
         request.kind === "project"
           ? await api.createRequirementsProjectSession(request.remoteProjectId, start)
           : await api.createRequirementsSession(request.requirementId, start);
-      if (start.agentId !== undefined) rememberAgent(start.agentId);
       // await 期间用户可能已把对话框转到后台；重新读取，不用进入函数时的收窄结果。
       onReady(session, readEnded(ended) === "detached");
     } catch (cause) {
@@ -294,7 +297,19 @@ export function StartSessionDialog({
         ) : null}
         {step.name === "options" ? (
           <>
-            <StartOptions onChange={setStartOptions} onNavigate={close} />
+            {step.refused === undefined ? null : (
+              <InlineError kind="validation">{t.agents.readiness.startRefused(step.refused)}</InlineError>
+            )}
+            <StartOptions
+              onChange={setStartOptions}
+              onNavigate={close}
+              projectPath={rootPath.current}
+              initialAgentId={chosen.current?.agentId ?? null}
+              onStartAnyway={(options) => {
+                chosen.current = options;
+                void create();
+              }}
+            />
             <DialogFooter>
               {onTrialStarted === undefined ? null : (
                 <Button variant="ghost" className="mr-auto" title={t.collab.trial.entryHint} data-testid="start-trial" onClick={() => update({ name: "trial" })}>
@@ -342,13 +357,6 @@ export function StartSessionDialog({
               message={t.requirements.startSession.failed(step.failure.message)}
             />
             <DialogFooter>
-              {step.agentNotReady ? (
-                <Button variant="ghost" asChild>
-                  <Link to="/settings/$section" params={{ section: "agents" }} onClick={close}>
-                    {t.agents.picker.openSettings}
-                  </Link>
-                </Button>
-              ) : null}
               <Button variant="secondary" onClick={close}>{t.feedback.dialog.close}</Button>
               <Button variant="primary" onClick={() => void (step.retry === "check" ? check() : create())}>
                 <RotateCwIcon />

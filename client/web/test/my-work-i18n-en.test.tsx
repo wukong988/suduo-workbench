@@ -5,8 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MyWorkbenchResponse, RequirementListItemDto, SessionListItemDto } from "@suduo/client-contracts";
 import { api } from "../src/api/client.js";
 import { AppRoot } from "../src/app/AppRoot.js";
-import { summarizeDoctor } from "../src/app/pages/doctor-summary.js";
-import { readSetupPending, recordEnvironmentPending, recordMappingPending } from "../src/app/pages/setup-pending.js";
+import { recordAgentsPending, recordMappingPending, recordRuntimePending } from "../src/app/pages/setup-pending.js";
 import { applyLocalePreference } from "../src/i18n/locale.js";
 import { messagesFor } from "../src/i18n/messages/index.js";
 
@@ -228,78 +227,76 @@ describe("英文界面：我的工作", () => {
   });
 });
 
-describe("英文界面：首启留下的设置提醒", () => {
-  it("中文界面下记下的提醒，切到英文后标题按 key 显示为英文；检查结论是当时的快照，原样显示", async () => {
+const localAgent = (id: string, displayName: string, status: string) => ({
+  id,
+  displayName,
+  vendor: "v",
+  channel: "acp",
+  bundled: false,
+  runtimeAvailable: true,
+  enabled: true,
+  status,
+  reasonCode: status === "auth_required" ? "not_logged_in" : null,
+  reasonDetail: null,
+  version: null,
+  minVersion: null,
+  verifiedVersions: [],
+  versionVerified: null,
+  executablePath: null,
+  actions: [],
+  capabilities: [],
+  readOnlyCapable: false,
+  homepageUrl: "https://x.test",
+  termsUrl: null,
+  checkedAt: 1,
+  effectiveSource: "unknown" as const,
+});
+
+describe("英文界面：首启留下的设置提醒（A3：按现在的状态实时显示）", () => {
+  it("本机环境、没就绪的 Agent、代码目录：标题按当前语言，结论是现在的检查结果", async () => {
     applyLocalePreference("zh-CN");
-    recordEnvironmentPending(
-      summarizeDoctor([
-        { id: "suduo.codex-cli", name: "Codex CLI", status: "pass", message: "codex-cli 0.159.2", version: "0.159.2" },
-        { id: "auth.credentials", name: "Codex · auth · auth.credentials", status: "fail", message: "no Codex credentials were found" },
-      ]),
-    );
+    recordRuntimePending(true);
+    recordAgentsPending(["gemini"]);
     recordMappingPending(true);
-    expect(JSON.parse(localStorage.getItem("suduo.setup.pending") ?? "null")).toEqual([
-      { key: "model", detail: "Codex 还没登录：在「设置 › AI Agent › Codex」的接入里用 ChatGPT 账号登录，或改用 SuDuo 保管的 Key（已经改用的可以忽略这一条）" },
-      { key: "mapping" },
-    ]);
-    expect(readSetupPending().map((item) => item.title)).toEqual(["模型服务", "关联本机代码目录"]);
+    expect(JSON.parse(localStorage.getItem("suduo.setup.pending") ?? "null")).toEqual([{ key: "runtime" }, { key: "agent", agentId: "gemini" }, { key: "mapping" }]);
 
     stubShell({ mappingCount: 0 });
+    vi.spyOn(api, "runDoctor").mockResolvedValue({ status: "WARN", checks: [{ id: "suduo.git", name: "Git", status: "warn", message: "git not found" }] } as never);
+    vi.spyOn(api, "listLocalAgents").mockResolvedValue({ defaultAgentId: "codex", agents: [localAgent("gemini", "Gemini CLI", "auth_required")] } as never);
     vi.spyOn(api, "getMyWorkbench").mockResolvedValue(readyWorkbench());
     vi.spyOn(api, "listAllSessions").mockResolvedValue({ items: [], nextCursor: null });
     const page = await open();
 
     const checklist = section(page, "setup-checklist");
     expect(checklist.getAttribute("aria-label")).toBe("Unfinished setup");
-    expect(checklist.querySelector("h2")?.textContent).toBe("2 setup items left");
+    expect(checklist.querySelector("h2")?.textContent).toBe("3 setup items left");
     const rows = [...checklist.querySelectorAll("li")].map((row) => row.textContent);
-    expect(rows[0]).toBe(
-      "Model service · Codex 还没登录：在「设置 › AI Agent › Codex」的接入里用 ChatGPT 账号登录，或改用 SuDuo 保管的 Key（已经改用的可以忽略这一条）Check again",
-    );
-    expect(rows[1]).toBe(
+    expect(rows).toEqual([
+      "Local runtime · Git: git not foundCheck again",
+      "Gemini CLI access · Sign-in needed · Not signed inGo to access",
       "Link local folder · SuDuo doesn't know where the project code is yet. Choose its folder before you start a session.Link",
-    );
+    ]);
     expect(checklist.querySelector('[aria-label="Don\'t show again"]')).not.toBeNull();
   });
 
-  it("旧格式（存了成句的 title / detail）仍能显示：标题与代码目录那条按 key 取英文，检查结论照旧", async () => {
+  it("做完了就不再提醒：Agent 已就绪、环境正常、已有代码目录；旧版只针对 Codex 的项（model / network / sandbox）丢掉", async () => {
     localStorage.setItem(
       "suduo.setup.pending",
       JSON.stringify([
-        { key: "network", title: "网络", detail: "连不上模型服务。检查网络，或在设置里配置代理" },
-        { key: "mapping", title: "关联本机代码目录", detail: "还没有告诉 SuDuo 项目代码在哪里，开始会话前需要选一次。" },
-        { key: "bogus", title: "不认识", detail: "丢弃" },
-        { key: "runtime", title: "缺了结论" },
-      ]),
-    );
-    stubShell({ mappingCount: 0 });
-    vi.spyOn(api, "getMyWorkbench").mockResolvedValue(readyWorkbench());
-    vi.spyOn(api, "listAllSessions").mockResolvedValue({ items: [], nextCursor: null });
-    const page = await open();
-
-    const checklist = section(page, "setup-checklist");
-    expect(checklist.querySelector("h2")?.textContent).toBe("2 setup items left");
-    expect(checklist.textContent).toContain("Network · 连不上模型服务。检查网络，或在设置里配置代理");
-    expect(checklist.textContent).toContain("Link local folder · SuDuo doesn't know where the project code is yet.");
-    expect(checklist.textContent).not.toContain("关联本机代码目录");
-    expect(buttons(checklist).slice(1)).toEqual(["Check again", "Link"]);
-  });
-
-  it("旧格式里只剩一条（代码目录已关联时那条不显示）：单数", async () => {
-    localStorage.setItem(
-      "suduo.setup.pending",
-      JSON.stringify([
-        { key: "sandbox", title: "命令沙箱", detail: "bwrap: No permissions to create new namespace" },
-        { key: "mapping", title: "关联本机代码目录", detail: "还没有关联" },
+        { key: "model", detail: "Codex 还没登录" },
+        { key: "network", title: "网络", detail: "连不上模型服务" },
+        { key: "sandbox", detail: "bwrap" },
+        { key: "runtime", detail: "Node.js: 旧的结论" },
+        { key: "agent", agentId: "gemini" },
+        { key: "mapping" },
       ]),
     );
     stubShell({ mappingCount: 1 });
+    vi.spyOn(api, "runDoctor").mockResolvedValue({ status: "PASS", checks: [] } as never);
+    vi.spyOn(api, "listLocalAgents").mockResolvedValue({ defaultAgentId: "codex", agents: [localAgent("gemini", "Gemini CLI", "installed")] } as never);
     vi.spyOn(api, "getMyWorkbench").mockResolvedValue(readyWorkbench());
     vi.spyOn(api, "listAllSessions").mockResolvedValue({ items: [], nextCursor: null });
     const page = await open();
-
-    const checklist = section(page, "setup-checklist");
-    expect(checklist.querySelector("h2")?.textContent).toBe("1 setup item left");
-    expect(checklist.textContent).toContain("Command sandbox · bwrap: No permissions to create new namespace");
+    expect(page.querySelector('[data-testid="setup-checklist"]')).toBeNull();
   });
 });

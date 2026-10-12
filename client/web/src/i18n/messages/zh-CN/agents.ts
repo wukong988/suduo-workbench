@@ -4,7 +4,7 @@ export const agents = {
     description:
       "SuDuo 用你这台电脑上装好、登录好的 AI Agent 开工。登录都在各家自己的工具里完成，SuDuo 不读取、不保存你的订阅账号与令牌；Codex 与 Claude Code 也可以改用你交给 SuDuo 保管的 Key。",
     defaultTitle: "新会话默认用",
-    defaultDescription: "开工时默认选它；上次用过的 Agent 会优先。",
+    defaultDescription: "开工时默认选它；在开工对话框里改选只作用于那一次。它用不了（没装、停用）时选第一家就绪的。",
     listTitle: "本机的 Agent",
     listDescription: "点一行查看详情：安装与登录、可执行文件路径，以及四种确认方式在它上面的实际效果。",
     listLabel: "AI Agent 列表",
@@ -256,6 +256,54 @@ export const agents = {
       open: "用编辑器打开",
     },
   },
+  /**
+   * 未就绪提示卡（Agent 接入整合 A3，需求 4.5 / D4）：开工对话框与会话输入框里，Agent 没就绪时说清原因、给唯一的主动作与「仍然开工」。
+   */
+  readiness: {
+    label: (name: string) => `${name} 的状态`,
+    title: {
+      notInstalled: (name: string) => `${name} 还没装好`,
+      versionUnsupported: (name: string) => `${name} 的版本过低`,
+      authRequired: (name: string) => `${name} 需要登录`,
+      error: (name: string) => `没能检测 ${name}`,
+    },
+    body: {
+      notInstalled: "这台电脑上没有找到它。复制官方安装命令到终端里运行；装在不常见的位置时，填它的可执行文件路径。",
+      notInstalledNoCommand: "这台电脑上没有找到它。按官网说明安装；装在不常见的位置时，填它的可执行文件路径。",
+      versionUnsupported: (min: string | null, version: string | null) =>
+        `需要 ${min ?? "更新的版本"} 或更高${version === null ? "" : `，现在是 ${version}`}。用官方命令升级后重新检测。`,
+      authCodex: "用 ChatGPT 账号登录，或使用 SuDuo 保管的 Key。",
+      authClaude: "用 Claude 订阅登录（在终端里完成），或使用 SuDuo 保管的 Key。",
+      authOther: (name: string) => `在终端里用 ${name} 自己的命令登录。`,
+      error: (reason: string) => `检测时出了问题：${reason}。可以重新检测，或去详情页看原因。`,
+    },
+    source: (source: string) => `当前生效：${source}`,
+    actions: {
+      copyInstall: "复制安装命令",
+      copyUpgrade: "复制升级命令",
+      fillPath: "填写可执行文件路径",
+      login: "登录",
+      useKey: "使用 SuDuo 保管的 Key",
+      recheck: "重新检测",
+      viewReason: "查看原因",
+      proceed: "仍然开工",
+      openAuthAgain: "重新打开授权页",
+    },
+    watching: "正在等待登录完成，登录好后这里会自动刷新…",
+    timeout: "等待登录完成：还没检测到登录。登录好后点「重新检测」。",
+    loginOpened: "已打开终端，按提示登录；登录好后这里会自动刷新。",
+    loginFailed: "没能发起登录",
+    ready: (name: string) => `${name} 已就绪`,
+    /** 开工按钮在提示卡出现时不可点的原因。 */
+    startDisabled: "先处理上面的提示，或点「仍然开工」",
+    /** 开工时 Agent 自己拒绝了（如 ACP 没登录时建不了会话）：回到选 Agent 这一步。 */
+    startRefused: (message: string) => `这家 Agent 没能开工：${message}`,
+    geminiTrust: {
+      untrusted: "这个项目目录还没被 Gemini 信任，SuDuo 的工具会连不上。",
+      how: "在终端里进入这个目录运行 gemini，按提示选择信任这个文件夹（或在 Gemini 里输入 /permissions trust）。SuDuo 不会替你信任。",
+      unknown: "Gemini 只在它信任的目录里连 SuDuo 的工具；还没信任过这个目录的话，在终端里进入目录运行 gemini 并选择信任。",
+    },
+  },
   picker: {
     agent: "Agent",
     manage: "管理 Agent",
@@ -272,7 +320,6 @@ export const agents = {
     modelLater: "模型：开工后可选",
     modelLaterHint: (name: string) => `${name} 的模型要开过一次会话才知道，开工后可在会话的模型菜单里选。`,
     projectSettingsNote: "Claude Code 会加载这个仓库自带的 .claude 设置（包括放行规则与 hooks），和你在终端里打开它时一样。",
-    openSettings: "打开 AI Agent 设置",
   },
   /** 审批卡上 Agent 给的选项（Codex 只有前两种与拒绝、停止）。 */
   approval: {

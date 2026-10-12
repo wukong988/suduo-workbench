@@ -11,6 +11,7 @@ import {
   FolderTreeIcon,
   GlobeIcon,
   HandIcon,
+  KeyRoundIcon,
   RotateCwIcon,
   SearchIcon,
   SquareIcon,
@@ -49,6 +50,8 @@ export interface TurnViewActions {
   onSwitchModel?(): void;
   /** 回到这一轮开始前（用回合前的自动存档还原）。 */
   onRestoreBefore?(turn: TurnTimeline): void;
+  /** 认证失败（没登录、Key 无效）时去这家 Agent 详情页的「接入」（A3，需求 4.10）。 */
+  onOpenAccess?(): void;
   /** Codex 报回的是绝对路径：显示时换成项目内相对路径。 */
   displayPath?(path: string): string;
 }
@@ -100,6 +103,7 @@ export function TurnView({
           message={turn.error.message}
           onRetry={actions.onRetry === undefined ? undefined : () => actions.onRetry?.(turn)}
           onSwitchModel={turn.error.modelUnavailable === true ? actions.onSwitchModel : undefined}
+          onOpenAccess={turn.error.access === true ? actions.onOpenAccess : undefined}
         />
       )}
       {slot === undefined || slot === null ? null : (
@@ -402,7 +406,17 @@ function PlanMark({ status, running }: { status: PlanStepView["status"]; running
 
 // ---------- 结束 ----------
 
-function ErrorCard({ message, onRetry, onSwitchModel }: { message: string; onRetry?: (() => void) | undefined; onSwitchModel?: (() => void) | undefined }) {
+function ErrorCard({
+  message,
+  onRetry,
+  onSwitchModel,
+  onOpenAccess,
+}: {
+  message: string;
+  onRetry?: (() => void) | undefined;
+  onSwitchModel?: (() => void) | undefined;
+  onOpenAccess?: (() => void) | undefined;
+}) {
   const text = useT().conversation.turn.error;
   // 点过一次就不能再点：避免连点把同一句话排进队列好几份。
   const [retried, setRetried] = useState(false);
@@ -417,6 +431,12 @@ function ErrorCard({ message, onRetry, onSwitchModel }: { message: string; onRet
         <Button size="sm" variant="secondary" onClick={onSwitchModel} data-testid="turn-error-switch-model">
           <CpuIcon />
           {text.switchModel}
+        </Button>
+      )}
+      {onOpenAccess === undefined ? null : (
+        <Button size="sm" variant="secondary" onClick={onOpenAccess} data-testid="turn-error-open-access">
+          <KeyRoundIcon />
+          {text.openAccess}
         </Button>
       )}
       {onRetry === undefined ? null : (

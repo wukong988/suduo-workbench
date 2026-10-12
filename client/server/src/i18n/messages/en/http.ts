@@ -38,6 +38,7 @@ export const http = {
   agentSuDuoKeyUnsupported: (name: string) => `${name} can't use a key kept by SuDuo yet; use its own sign-in or config`,
   agentModelCodexOnly: "Model name and context limit apply to Codex only",
   agentLoginUnsupported: (name: string) => `${name} manages its own sign-in; SuDuo doesn't provide one`,
+  agentTrustPathInvalid: "The folder must be a full path (starting from the root or a drive letter)",
   skillSourceInvalid: 'source must be "zip" or "folder"',
   openModeInvalid: "mode must be one of open, reveal, vscode, or terminal",
   lineInvalid: "line must be a positive whole number",

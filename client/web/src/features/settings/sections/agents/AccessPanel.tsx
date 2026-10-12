@@ -28,7 +28,8 @@ import { messagesFor, type Messages } from "../../../../i18n/messages/index.js";
 import { useT } from "../../../../i18n/provider.js";
 import { showMessage } from "../../../../ui/message.js";
 import { usesSuDuoKey } from "../../../agents/access.js";
-import { localAgentsKey } from "../../../agents/queries.js";
+import { localAgentsKey, putLocalAgent } from "../../../agents/queries.js";
+import { useLoginWatch } from "../../../agents/use-login-watch.js";
 import { configWarningOf, useCodexStatus } from "../../codex-status.js";
 import { SaveBar, useUnsavedChanges } from "../../components/frame.js";
 import { rowDescId, rowLabelId, SectionSkeleton, SettingsBlock, SettingsRow, StatusPill } from "../../components/kit.js";
@@ -660,6 +661,7 @@ function KeyRow({
 
 /**
  * 用这家 Agent 自己的登录（Codex 以外）：在终端里跑官方登录命令、登录完重新检测（ADR-0016）。
+ * 发起登录后停留在这一页期间自动检测（A3，需求 R7，与提示卡共用 useLoginWatch）。
  * 详情页「接入」里 ACP 各家用的也是这一行（AgentDetail 的 AccessBlock）。
  */
 export function AgentLoginRow({
@@ -677,6 +679,8 @@ export function AgentLoginRow({
   const text = t.agents.detail.access;
   const section = t.agents.section;
   const command = agent?.actions.find((action) => action.kind === "open_terminal_login")?.command ?? null;
+  const queryClient = useQueryClient();
+  const watch = useLoginWatch(agentId, (next) => putLocalAgent(queryClient, next));
   return (
     <SettingsRow anchor="agent-login" title={text.loginTitle} description={text.loginDescription}>
       {agent === undefined ? null : agent.status === "not_installed" ? (
@@ -693,7 +697,13 @@ export function AgentLoginRow({
             </div>
           )}
           <div className="flex flex-wrap items-center gap-1.5">
-            <Button type="button" variant="secondary" size="sm" onClick={() => openTerminalLogin(agentId, section)} data-testid="agent-login">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => void openTerminalLogin(agentId, section).then((opened) => opened && watch.start())}
+              data-testid="agent-login"
+            >
               <TerminalIcon />
               {section.actions.open_terminal_login}
             </Button>
@@ -702,6 +712,11 @@ export function AgentLoginRow({
               {section.actions.recheck}
             </Button>
           </div>
+          {watch.phase === "idle" ? null : (
+            <p className="m-0 text-caption text-muted-foreground" role="status" data-testid="agent-login-watch" data-phase={watch.phase}>
+              {watch.phase === "watching" ? t.agents.readiness.watching : t.agents.readiness.timeout}
+            </p>
+          )}
         </>
       )}
     </SettingsRow>

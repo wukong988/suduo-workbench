@@ -116,6 +116,14 @@ export function agentSettingsTarget(agentId: string): SettingsTarget {
   return agentId === MODEL_SERVICE_TARGET.agentId ? MODEL_SERVICE_TARGET : { section: "agents", agentId };
 }
 
+/**
+ * 某家 Agent 详情页的「接入」块（A3：提示卡的「使用 SuDuo 保管的 Key」、时间线认证失败的「去接入」）。
+ * Codex 的接入块锚点沿用原模型服务的 codex-access（A1），其他家是 agent-access（AccessPanel / AccessBlock）。
+ */
+export function agentAccessTarget(agentId: string): SettingsTarget {
+  return agentId === MODEL_SERVICE_TARGET.agentId ? MODEL_SERVICE_TARGET : { section: "agents", agentId, anchor: "agent-access" };
+}
+
 /** 旧版 `/settings#组` 的锚点 → 新位置。 */
 const LEGACY_HASH: Readonly<Record<string, SettingsTarget>> = {
   account: { section: "account" },

@@ -5,7 +5,7 @@ export const agents = {
     description:
       "SuDuo starts work with the AI agents installed and signed in on this computer. Sign-in always happens in each agent's own tool; SuDuo never reads or stores your subscription accounts or tokens. Codex and Claude Code can also use a key you give SuDuo to keep.",
     defaultTitle: "Default for new sessions",
-    defaultDescription: "Preselected when you start a session; the agent you used last comes first.",
+    defaultDescription: "Preselected when you start a session; picking another in the start dialog applies to that session only. If it can't be used (not installed or turned off), the first ready agent is picked.",
     listTitle: "Agents on this computer",
     listDescription: "Click a row for details: installing and signing in, the executable path, and what each approval mode allows in that agent.",
     listLabel: "AI agents",
@@ -254,6 +254,49 @@ export const agents = {
       open: "Open in editor",
     },
   },
+  readiness: {
+    label: (name: string) => `${name} status`,
+    title: {
+      notInstalled: (name: string) => `${name} isn't installed`,
+      versionUnsupported: (name: string) => `${name} is too old`,
+      authRequired: (name: string) => `${name} needs you to sign in`,
+      error: (name: string) => `Couldn't check ${name}`,
+    },
+    body: {
+      notInstalled: "It wasn't found on this computer. Copy the official install command and run it in a terminal; if it's installed somewhere unusual, enter its executable path.",
+      notInstalledNoCommand: "It wasn't found on this computer. Install it as its website describes; if it's installed somewhere unusual, enter its executable path.",
+      versionUnsupported: (min: string | null, version: string | null) =>
+        `Needs ${min ?? "a newer version"} or later${version === null ? "" : `; this is ${version}`}. Upgrade with the official command, then check again.`,
+      authCodex: "Sign in with your ChatGPT account, or use a key kept by SuDuo.",
+      authClaude: "Sign in with your Claude subscription (in a terminal), or use a key kept by SuDuo.",
+      authOther: (name: string) => `Sign in with ${name}'s own command in a terminal.`,
+      error: (reason: string) => `Something went wrong while checking: ${reason}. Check again, or see the details page.`,
+    },
+    source: (source: string) => `In use: ${source}`,
+    actions: {
+      copyInstall: "Copy install command",
+      copyUpgrade: "Copy upgrade command",
+      fillPath: "Enter executable path",
+      login: "Sign in",
+      useKey: "Use a key kept by SuDuo",
+      recheck: "Check again",
+      viewReason: "See why",
+      proceed: "Start anyway",
+      openAuthAgain: "Reopen sign-in page",
+    },
+    watching: "Waiting for you to finish signing in; this updates by itself once you do…",
+    timeout: "Still waiting for sign-in: it hasn't shown up yet. Once you've signed in, click Check again.",
+    loginOpened: "A terminal is open. Follow the prompts to sign in; this updates by itself once you do.",
+    loginFailed: "Couldn't start sign-in",
+    ready: (name: string) => `${name} is ready`,
+    startDisabled: "Handle the notice above first, or click Start anyway",
+    startRefused: (message: string) => `Couldn't start with this agent: ${message}`,
+    geminiTrust: {
+      untrusted: "Gemini doesn't trust this project folder yet, so it can't reach SuDuo's tools.",
+      how: "In a terminal, go to this folder and run gemini, then choose to trust the folder when asked (or type /permissions trust inside Gemini). SuDuo won't trust it for you.",
+      unknown: "Gemini only connects to SuDuo's tools in folders it trusts. If you haven't trusted this folder yet, go to it in a terminal, run gemini, and choose to trust it.",
+    },
+  },
   picker: {
     agent: "Agent",
     manage: "Manage agents",
@@ -271,7 +314,6 @@ export const agents = {
     modelLaterHint: (name: string) => `${name}'s models are only known once a session has started. Pick one from the session's model menu after starting.`,
     projectSettingsNote:
       "Claude Code loads this repository's own .claude settings (including allow rules and hooks), the same as when you open it in a terminal.",
-    openSettings: "Open AI agent settings",
   },
   approval: {
     acceptAlways: {

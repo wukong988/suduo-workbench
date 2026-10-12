@@ -316,24 +316,48 @@ describe("我的工作", () => {
     expect(selected?.textContent).toBe("全部项目");
   });
 
-  it("首启跳过的事留在顶部；已经有代码目录关联的那条不显示；关掉后不再出现", async () => {
+  it("首启跳过的事留在顶部，按现在的状态显示；已经有代码目录关联的那条不显示；点「去接入」到这家的接入；关掉后不再出现", async () => {
     stubShell({ mappingCount: 1 });
     localStorage.setItem(
       "suduo.setup.pending",
       JSON.stringify([
-        { key: "model", title: "模型服务", detail: "还没有配置模型服务地址或 API Key" },
-        { key: "mapping", title: "关联本机代码目录", detail: "还没有告诉 SuDuo 项目代码在哪里" },
+        { key: "agent", agentId: "claude-code" },
+        { key: "mapping" },
         { key: "bogus", title: "不认识", detail: "丢弃" },
       ]),
     );
+    vi.spyOn(api, "listLocalAgents").mockResolvedValue({
+      defaultAgentId: "codex",
+      agents: [
+        {
+          id: "claude-code", displayName: "Claude Code", vendor: "Anthropic", channel: "claude-sdk", bundled: false, runtimeAvailable: true, enabled: true,
+          status: "auth_required", reasonCode: "not_logged_in", reasonDetail: null, version: null, minVersion: null, verifiedVersions: [], versionVerified: null,
+          executablePath: null, actions: [], capabilities: [], readOnlyCapable: true, homepageUrl: "https://x.test", termsUrl: null, checkedAt: 1, effectiveSource: "unknown",
+        },
+      ],
+    });
     vi.spyOn(api, "getMyWorkbench").mockResolvedValue(readyWorkbench());
     vi.spyOn(api, "listAllSessions").mockResolvedValue({ items: [], nextCursor: null });
     const page = await open();
 
     const checklist = section(page, "setup-checklist");
     expect(checklist.textContent).toContain("还有 1 项设置没做完");
-    expect(checklist.textContent).toContain("模型服务");
+    expect(checklist.textContent).toContain("Claude Code 的接入 · 需要登录 · 还没登录");
     expect(checklist.textContent).not.toContain("关联本机代码目录");
+    const access = [...checklist.querySelectorAll("button")].find((item) => item.textContent === "去接入");
+    await act(async () => access?.click());
+    await settle();
+    expect(`${window.location.pathname}${window.location.hash}`).toBe("/settings/agents/claude-code#agent-access");
+    await act(async () => window.history.pushState({}, "", "/my"));
+  });
+
+  it("关掉后不再出现", async () => {
+    stubShell({ mappingCount: 0 });
+    localStorage.setItem("suduo.setup.pending", JSON.stringify([{ key: "mapping" }]));
+    vi.spyOn(api, "getMyWorkbench").mockResolvedValue(readyWorkbench());
+    vi.spyOn(api, "listAllSessions").mockResolvedValue({ items: [], nextCursor: null });
+    const page = await open();
+    const checklist = section(page, "setup-checklist");
     await act(async () => checklist.querySelector<HTMLButtonElement>('[aria-label="不再提示"]')?.click());
     expect(page.querySelector('[data-testid="setup-checklist"]')).toBeNull();
     expect(localStorage.getItem("suduo.setup.pending")).toBeNull();
@@ -341,7 +365,7 @@ describe("我的工作", () => {
 
   it("没有任何关联时，代码目录那条显示，点「去关联」回到向导对应步骤", async () => {
     stubShell({ mappingCount: 0 });
-    localStorage.setItem("suduo.setup.pending", JSON.stringify([{ key: "mapping", title: "关联本机代码目录", detail: "还没有关联" }]));
+    localStorage.setItem("suduo.setup.pending", JSON.stringify([{ key: "mapping" }]));
     vi.spyOn(api, "getMyWorkbench").mockResolvedValue(readyWorkbench());
     vi.spyOn(api, "listAllSessions").mockResolvedValue({ items: [], nextCursor: null });
     const page = await open();
@@ -349,6 +373,6 @@ describe("我的工作", () => {
     const button = [...section(page, "setup-checklist").querySelectorAll("button")].find((item) => item.textContent === "去关联");
     await act(async () => button?.click());
     await settle();
-    expect(`${window.location.pathname}${window.location.search}`).toBe("/setup?step=5");
+    expect(`${window.location.pathname}${window.location.search}`).toBe("/setup?step=4");
   });
 });

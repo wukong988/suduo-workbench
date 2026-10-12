@@ -14,7 +14,7 @@ import { classifyFailure } from "../../../feedback/classify.js";
 import { RegionError } from "../../../feedback/components/index.js";
 import { useT } from "../../../i18n/provider.js";
 import type { Messages } from "../../../i18n/messages/index.js";
-import { isUsable, localAgentsQuery } from "../../agents/queries.js";
+import { isUsable, localAgentsQuery, needsAttention } from "../../agents/queries.js";
 import { useCloudFeature } from "../../requirements/cloud-features.js";
 import { requirementKeys } from "../../requirements/keys.js";
 import { api } from "../../../api/client.js";
@@ -414,7 +414,8 @@ function ShareAnotherAgent({
             data-testid={`share-another-${agent.id}`}
             onSelect={() => onPick(agent.id)}
           >
-            {isUsable(agent)
+            {/* 需要登录等也能共享（A3：不拒绝），名字后写上状态；没装、停用的不能选。 */}
+            {isUsable(agent) && !needsAttention(agent)
               ? agent.displayName
               : text.anotherNotReady(
                   agent.displayName,

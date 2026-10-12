@@ -7,7 +7,7 @@ import { InlineError } from "../../feedback/components/index.js";
 import { reportFailure } from "../../feedback/report.js";
 import { useT } from "../../i18n/provider.js";
 import { showMessage } from "../../ui/message.js";
-import { isUsable, localAgentsQuery } from "../agents/queries.js";
+import { isUsable, localAgentsQuery, needsAttention } from "../agents/queries.js";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DialogFooter } from "@/components/ui/dialog";
@@ -111,6 +111,8 @@ export function TrialForm({ target, onBack, onStarted }: { target: TrialTarget; 
                 />
                 <label htmlFor={id} className="cursor-pointer text-foreground">
                   {agent.displayName}
+                  {/* 需要登录等也能选（A3：不拒绝），名字后写上状态。 */}
+                  {needsAttention(agent) ? <span className="text-subtle-foreground">{t.agents.picker.unavailable(t.agents.section.status[agent.status])}</span> : null}
                 </label>
               </span>
             );

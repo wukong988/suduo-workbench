@@ -1,6 +1,6 @@
 import type { DelegationDto, EventEnvelope, JsonValue, ReviewDto, SharedDraftSummaryDto } from "@suduo/client-contracts";
 import type { ConversationMessage, CurrentStep, TurnMeta, TurnStatus } from "./reducer.js";
-import { completedAgentMessageText, codexErrorDescription, describeCodexError, localizeTurnError, noticeOf, objectValue, describePermissions, runtimeNoticeText } from "./shared.js";
+import { completedAgentMessageText, codexErrorDescription, describeCodexError, localizeTurnError, noticeOf, objectValue, describePermissions, runtimeNoticeText, turnErrorNeedsAccess } from "./shared.js";
 import {
   dynamicToolDetail,
   dynamicToolOutput,
@@ -92,6 +92,8 @@ export interface TurnError {
   retrying: boolean;
   /** Agent 报所选模型不可用（Claude 的 model_not_found，A4）：错误卡给「换一个模型」。 */
   modelUnavailable?: boolean;
+  /** 登录或 Key 的问题（没登录、凭据失效、401）：错误旁给「去接入」（A3，需求 4.10）。 */
+  access?: boolean;
 }
 
 export interface TurnSummary {
@@ -376,7 +378,11 @@ export function buildTimeline(
             ? codexErrorDescription(error, t)
             : { text: localizeTurnError(raw, t), reconnectAttempt: false };
         // 说法里已经带了第几次重连就照用；否则可重试的错误说成「正在自动重试」。
-        turn.timeline.error = { message: retrying && !described.reconnectAttempt ? retryText(raw, t) : described.text, retrying };
+        turn.timeline.error = {
+          message: retrying && !described.reconnectAttempt ? retryText(raw, t) : described.text,
+          retrying,
+          ...(turnErrorNeedsAccess(error, raw) ? { access: true } : {}),
+        };
         continue;
       }
       // 断线重建（code connection-rebuilt）按当前语言渲染；没有 code 的旧事件显示存下的原文。
@@ -419,11 +425,13 @@ export function buildTimeline(
       // 回合收口时 Claude 会把同一句报错原文再带一遍：已认出「模型不可用」的保留。
       if (failed && turn.timeline.error?.modelUnavailable !== true) {
         const error = objectValue(nativeTurn["error"] ?? payload["error"]);
+        const raw = String(payload["message"] ?? "");
         turn.timeline.error = {
           message: Object.keys(error).length > 0
             ? describeCodexError(error, t)
-            : localizeTurnError(String(payload["message"] ?? ""), t),
+            : localizeTurnError(raw, t),
           retrying: false,
+          ...(turnErrorNeedsAccess(error, raw) ? { access: true } : {}),
         };
       } else if (!failed && turn.timeline.error?.retrying === true) {
         turn.timeline.error = null;

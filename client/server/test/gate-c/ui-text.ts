@@ -66,6 +66,8 @@ export interface GateUiText {
     createNew: string;
     /** 「没能开始会话：原因」去掉原因与结尾标点的前半句。 */
     failed: string;
+    /** 开工被 Agent 自己拒绝、回到选 Agent 这一步时的「这家 Agent 没能开工：原因」前半句（A3）。 */
+    refused: string;
     manual: string;
     manualLabel: string;
     /** 目录可读写时的结论（不是 Git 仓库 / 是 Git 仓库，后者带分支时以它开头）。 */
@@ -153,6 +155,7 @@ function buildGateUiText(locale: Locale, dict: unknown): GateUiText {
       directoryTitle: text("requirements.startSession.directoryTitle"),
       createNew: text("requirements.startSession.choose.createNew"),
       failed: stripTrailingPunctuation(templateParts(template("requirements.startSession.failed"))[0]),
+      refused: stripTrailingPunctuation(templateParts(template("agents.readiness.startRefused"))[0]),
       manual: text("requirements.directoryPicker.manual"),
       manualLabel: text("requirements.directoryPicker.manualLabel"),
       readable: [

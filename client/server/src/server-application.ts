@@ -258,8 +258,8 @@ export function createSuDuoApplication(
     store: agentSettings,
     codexBin: options.codexBin,
     secrets,
-    // 只用来显示 Codex 的生效来源（ChatGPT / API Key），用最近一次读到的；codexAccount 在下面组装，用到时它已就绪。
-    codexAccountMode: () => codexAccount.lastKnownMode(),
+    // Codex 的就绪与生效来源（A3，D-T2）：检测时读一次 account/read，随检测缓存；codexAccount 在下面组装，检测时它已就绪。
+    codexAccount: () => codexAccount.account(),
   });
   // 各家 Agent 上一次报的模型列表（A4）：会话里拿到就记下，开工对话框与详情页用它。
   const agentModels = new AgentModelCache(agentModelsPathFor(settingsFile));
@@ -352,7 +352,11 @@ export function createSuDuoApplication(
     transport: options.runtimeTransport ?? new StdioCodexTransport(),
     codexBin: options.codexBin,
     env: () => codexEnvironment,
-    onAccountChanged: () => restartCodexWhenIdle(),
+    onAccountChanged: () => {
+      // 登录方式变了：Codex 的检测缓存作废（就绪与生效来源跟着变，A3）。
+      agentCatalog.forget("codex");
+      restartCodexWhenIdle();
+    },
   });
   // Codex 的模型清单取到就记进模型缓存（A4 复核中 2）：开回合解析「跟随默认」时，前后端用同一份清单判断默认推理强度配不配得上。
   const modelProviderService = new ModelProviderService({ controlPlane: runtime, onModelOptions: (items) => agentModels.set("codex", items) });

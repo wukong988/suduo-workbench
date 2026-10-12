@@ -14,6 +14,7 @@ import {
 } from "react";
 import { BACKFILL_OMITTED_EVENT_TYPES } from "@suduo/client-contracts";
 import type {
+  AgentDto,
   SessionAiRulesDto,
   GitCheckpointDto,
   ApprovalMode,
@@ -111,8 +112,9 @@ import { INSPECTOR_SIDE_BY_SIDE_QUERY, useMediaQuery } from "../ui/use-breakpoin
 import { Drawer, type DrawerState } from "../components/Drawer.js";
 import { ConfirmDialog, RegionError } from "../feedback/components/index.js";
 import { showMessage } from "../ui/message.js";
-import { isUsable } from "../features/agents/queries.js";
-import { agentSettingsTarget, settingsHref } from "../features/settings/sections.js";
+import { isUsable, needsAttention } from "../features/agents/queries.js";
+import { ReadinessCard } from "../features/agents/ReadinessCard.js";
+import { agentAccessTarget, agentSettingsTarget, settingsHref } from "../features/settings/sections.js";
 import { classifyFailure } from "../feedback/classify.js";
 import { reportFailure } from "../feedback/report.js";
 import { routeFeedback } from "../feedback/routes.js";
@@ -1170,6 +1172,30 @@ export function SessionRuntime(props: {
   const lastUserText = [...projection.messages].reverse().find((message) => message.role === "user")?.text ?? null;
   // 房间任务会话（ADR-0009）：由房间里的 @ 触发、回答发回房间，会话页只读（只是不给输入入口，服务端不拒绝）。
   const roomTaskSession = session?.kind === "room_task";
+  // 会话所属 Agent 的就绪状态（A3，需求 4.5）：没就绪时输入框的位置换成提示卡（原因 + 唯一主动作 + 「仍然开工」）。
+  // 不用 useQuery（同上）：进会话时取一次；回合因登录或 Key 失败后再取一次（运行时已把它标成需要登录）。
+  const sessionAgentId = session?.agentId ?? null;
+  const accessFailures = streamTimeline.filter((entry) => entry.kind === "turn" && entry.turn.error?.access === true).length;
+  const [sessionAgent, setSessionAgent] = useState<AgentDto | null>(null);
+  useEffect(() => {
+    if (sessionAgentId === null) return;
+    let cancelled = false;
+    void Promise.resolve()
+      .then(() => api.listLocalAgentsDetected())
+      .then((list) => {
+        if (!cancelled) setSessionAgent(list.agents.find((agent) => agent.id === sessionAgentId) ?? null);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionAgentId, accessFailures]);
+  /** 点过「仍然开工」的会话：这次进会话期间不再挡在输入框前。 */
+  const [proceededSession, setProceededSession] = useState<string | null>(null);
+  const readiness =
+    session !== null && sessionAgent !== null && sessionAgent.id === session.agentId && session.state !== "deleted" && needsAttention(sessionAgent) && proceededSession !== props.sessionId
+      ? sessionAgent
+      : null;
 
   return (
     <>
@@ -1252,6 +1278,8 @@ export function SessionRuntime(props: {
                       // ADR-0004 红线：还原会覆盖 Codex 正在写的文件，有回合在跑时不提供（与环境页的还原一致）；
                       // 在独立工作目录里干活的会话也不提供（检查点是原目录的，还原会改到原目录）。
                       ...(running > 0 || isolated ? {} : { onRestoreBefore: (turn: TurnTimeline) => void restoreBefore(turn) }),
+                      // 认证失败（没登录、Key 无效）：去这家 Agent 详情页的「接入」（A3，需求 4.10）。
+                      ...(session === null ? {} : { onOpenAccess: () => navigateInApp(settingsHref(agentAccessTarget(session.agentId))) }),
                     }}
                     empty={<EmptyConversation />}
                   />
@@ -1326,6 +1354,15 @@ export function SessionRuntime(props: {
                 )}
                 {roomTaskSession ? (
                   <RoomTaskReadonlyNotice roomTask={props.roomTask ?? null} onNavigate={navigateInApp} />
+                ) : readiness !== null ? (
+                  <ReadinessCard
+                    className="mx-auto w-full max-w-[760px]"
+                    agent={readiness}
+                    onAgentChange={setSessionAgent}
+                    onNavigate={(target) => navigateInApp(settingsHref(target))}
+                    onProceed={() => setProceededSession(props.sessionId)}
+                    projectPath={workRoot === "" ? null : workRoot}
+                  />
                 ) : (
                   <Composer
                     disabled={!session}

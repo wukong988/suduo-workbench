@@ -210,6 +210,15 @@ export const CONCURRENCY_MIN = 1;
 export const CONCURRENCY_MAX = 8;
 export const DEFAULT_GLOBAL_CONCURRENCY = 4;
 
+/**
+ * GET /api/v1/agents/:id/folder-trust?path=<绝对路径>（A3）：这个目录有没有被这家 Agent 信任。目前只有 Gemini CLI 查——
+ * 没信任的目录里它不连 MCP 服务，SuDuo 的工具用不上；SuDuo 不替用户信任。
+ * trusted / untrusted = 按 Agent 自己的信任清单有把握的结论；unknown = 没把握（界面只给静态说明）；not_applicable = 这家不查。
+ */
+export interface AgentFolderTrustDto {
+  state: "trusted" | "untrusted" | "unknown" | "not_applicable";
+}
+
 /** POST /api/v1/agents/:id/login 的结果：桌面环境打开了终端，或者返回命令让用户自己执行。 */
 export interface AgentLoginResultDto {
   opened: boolean;

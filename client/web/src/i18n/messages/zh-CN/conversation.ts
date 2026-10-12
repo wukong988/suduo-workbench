@@ -203,6 +203,8 @@ export const conversation = {
       retried: "已重新发送",
       /** 选的模型不可用（A4）：打开输入框底栏的模型菜单。 */
       switchModel: "换一个模型",
+      /** 认证失败（没登录、Key 无效）时去这家 Agent 详情页的「接入」（A3，需求 4.10）。 */
+      openAccess: "去接入",
     },
     viewChanges: "查看改动",
     restoreBefore: "回到开始前",
