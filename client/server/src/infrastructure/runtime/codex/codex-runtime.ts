@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import type {
   RuntimeToolServer,
   AgentRuntime,
@@ -47,6 +48,7 @@ import {
 import { initializeCodexConnection } from "../../transport/stdio-codex-transport.js";
 import { StdioRpcConnection } from "../../transport/rpc-connection.js";
 import { messagesFor } from "../../../i18n/messages/index.js";
+import { isManagedSkillPath, skillRootForms, skillsConfigOverride } from "./codex-skills.js";
 
 /**
  * Windows 下 PowerShell 5.1 的 Get-Content/Out-File 默认按系统 ANSI 代码页读写，
@@ -181,6 +183,11 @@ export class CodexRuntime implements AgentRuntime {
   private readonly pendingToolCalls = new Map<string, PendingToolCall>();
   private connection: RpcConnection | null = null;
   private extraSkillRoots: string[] = [];
+  /**
+   * SuDuo 能力库的 Skill 根目录（能力层 C1-3）：第一次有线程带着能力库的 Skill 建 / 续接时登记，与成员个人的 Skill 根一起下发
+   * （extraRoots 整组替换），重连后重放。null = 还没登记。
+   */
+  private managedSkillRoot: string | null = null;
   private connectionPromise: Promise<RpcConnection> | null = null;
   private pendingSessionId: string | null = null;
   private inboundOrdinal = 0;
@@ -263,6 +270,9 @@ export class CodexRuntime implements AgentRuntime {
           access?.config ?? null,
         ),
       };
+      // SuDuo 托管的 Skills（C1-3）：登记能力库根目录，本会话没启用的按 SKILL.md 路径关掉（建线程与续接都要带）。
+      const skillsConfig = await this.mountSkills(connection, input);
+      if (skillsConfig !== null) common.config = { ...(common.config ?? {}), ...skillsConfig };
       const result = await connection.request(
         input.mode === "create" ? "thread/start" : "thread/resume",
         input.mode === "create"
@@ -1271,9 +1281,10 @@ export class CodexRuntime implements AgentRuntime {
       });
       this.connection = connection;
       this.connectionAccess = accessFingerprint(this.access());
-      // 重连后必须重放：extraRoots 是连接级状态，丢了 skill 就再次「查无此技能」。
-      if (this.extraSkillRoots.length > 0) {
-        await this.applyExtraSkillRoots(connection, this.extraSkillRoots);
+      // 重连后必须重放：extraRoots 是连接级状态，丢了 skill 就再次「查无此技能」。能力库的根目录一起重放（C1-3）。
+      const skillRoots = this.allSkillRoots();
+      if (skillRoots.length > 0) {
+        await this.applyExtraSkillRoots(connection, skillRoots);
       }
       return connection;
     } catch (error) {
@@ -1293,7 +1304,32 @@ export class CodexRuntime implements AgentRuntime {
     }
     this.extraSkillRoots = next;
     const connection = await this.ensureConnection();
-    await this.applyExtraSkillRoots(connection, next);
+    await this.applyExtraSkillRoots(connection, this.allSkillRoots());
+  }
+
+  /** 成员个人的 Skill 根 + 能力库的根（还在的话）；extraRoots 每次整组下发。 */
+  private allSkillRoots(): string[] {
+    const managed = this.managedSkillRoot !== null && existsSync(this.managedSkillRoot) ? [this.managedSkillRoot] : [];
+    return [...new Set([...this.extraSkillRoots, ...managed])].sort();
+  }
+
+  /**
+   * 建线程 / 续接时挂 SuDuo 托管的 Skills（C1-3，技术设计 D-T14）：能力库根目录连接级登记一次（登记失败只记日志，下次再试，
+   * 不拦建线程）；返回线程配置里要合并的 skills.config（按 SKILL.md 路径关掉本会话没启用的），没有要关的返回 null。
+   */
+  private async mountSkills(connection: RpcConnection, input: StartThreadInput): Promise<Record<string, JsonValue> | null> {
+    const mount = input.skills;
+    if (mount === undefined || (mount.enabled.length === 0 && mount.disabled.length === 0)) return null;
+    if (this.managedSkillRoot !== mount.root) {
+      this.managedSkillRoot = mount.root;
+      try {
+        await this.applyExtraSkillRoots(connection, this.allSkillRoots());
+      } catch (error) {
+        this.managedSkillRoot = null;
+        console.warn(JSON.stringify({ event: "codex.skill_roots_failed", message: error instanceof Error ? error.message : String(error) }));
+      }
+    }
+    return skillsConfigOverride(mount);
   }
 
   async listSkills(cwd: string): Promise<RuntimeSkill[]> {
@@ -1308,6 +1344,7 @@ export class CodexRuntime implements AgentRuntime {
       return [];
     }
     const skills: RuntimeSkill[] = [];
+    const managedRoots = this.managedSkillRoot === null ? [] : skillRootForms(this.managedSkillRoot);
     for (const entry of data) {
       const list = requireObject(entry, "skills entry")["skills"];
       if (!Array.isArray(list)) {
@@ -1318,6 +1355,10 @@ export class CodexRuntime implements AgentRuntime {
         const name = skill["name"];
         const path = skill["path"];
         if (typeof name !== "string" || typeof path !== "string") {
+          continue;
+        }
+        // SuDuo 能力库里的 Skill 不算 Codex 自带的（「Codex 自带」页与输入框的 Skill 选择只列 Codex 自己的，C1-3）。
+        if (managedRoots.length > 0 && isManagedSkillPath(path, managedRoots)) {
           continue;
         }
         skills.push({

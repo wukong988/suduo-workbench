@@ -45,6 +45,35 @@ export interface StartThreadBase {
    * 运行时据此告诉用户之前的上下文 Agent 看不到了。新建线程不传。
    */
   hasHistory?: boolean;
+  /**
+   * SuDuo 托管的 Skills（能力层 C1-3，技术设计 D-T14）：建线程、续接都带（每次按当时的能力库与项目启用重新组装）。
+   * 运行时按自己的通道挂：Codex 登记能力库根目录 + 按 SKILL.md 路径关掉本会话没启用的；Claude 生成本地插件目录；
+   * ACP 不认（降级为 SuDuo 工具 skill_list / skill_read，由监督器挂）。不传 = 不管（测试与老调用方）。
+   */
+  skills?: RuntimeSkillMount;
+}
+
+/** 能力库里的一个 Skill（能力层 C1-3）。 */
+export interface RuntimeManagedSkill {
+  /** 能力编号。 */
+  id: string;
+  /** 能力库里的目录名（= 能力名；SKILL.md 同名时带了序号）。 */
+  name: string;
+  /** SKILL.md frontmatter 里的 name。 */
+  skillName: string;
+  description: string;
+  /** 安装目录（绝对路径，里面有 SKILL.md）。 */
+  dir: string;
+}
+
+/** 这次建线程 / 续接时挂的 SuDuo 托管 Skills。 */
+export interface RuntimeSkillMount {
+  /** 能力库的 Skill 根目录（`<数据目录>/capabilities/skills`）。 */
+  root: string;
+  /** 本会话启用的（本项目没单独关掉的；房间会话为空，R7）。 */
+  enabled: RuntimeManagedSkill[];
+  /** 能力库里本会话没启用的：根目录是 Codex 的连接级登记，它们也在里面，要按线程逐个关掉。 */
+  disabled: RuntimeManagedSkill[];
 }
 
 /** SuDuo 本机 MCP 工具服务的连接信息（ADR-0015）。 */

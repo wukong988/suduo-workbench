@@ -122,6 +122,9 @@ import { UpstreamMcpPool } from "./application/capabilities/upstream-mcp-pool.js
 import { CapabilityToolRegistry } from "./application/capabilities/capability-tools.js";
 import { ToolConsentService } from "./application/session-tools/tool-consent.js";
 import type { SuDuoToolGate } from "./infrastructure/mcp/tool-gate.js";
+import { ClaudeSkillPlugins } from "./application/capabilities/claude-skill-plugins.js";
+import { SkillMountService } from "./application/capabilities/skill-mount.js";
+import { withSkillTools } from "./application/capabilities/skill-tools.js";
 import { CapabilityRepository } from "./infrastructure/db/repositories/capability-repository.js";
 import { withLoopbackNoProxy } from "./infrastructure/mcp/loopback-no-proxy.js";
 
@@ -307,6 +310,8 @@ export function createSuDuoApplication(
   const inheritedAgentEnvironment = runtimeEnvironment(undefined);
   const agentEnvironment = { ...inheritedAgentEnvironment };
   applyProxySettings(agentEnvironment, inheritedAgentEnvironment, settingsService.proxySettings());
+  // 我的能力（能力层一期）的能力库目录：Skill 装在 skills/<名>/，Claude 会话的本地插件目录在 claude-plugins/<集合哈希>/（C1-3）。
+  const capabilitiesDir = options.capabilitiesDir ?? resolve(dirname(options.databasePath), "capabilities");
   const claudeRuntime = new ClaudeRuntime({
     toolGate,
     resolveExecutable: () => agentCatalog.executablePath(CLAUDE_AGENT_ID),
@@ -316,6 +321,8 @@ export function createSuDuoApplication(
     protectedDirs: [secretsDir],
     onAuthRequired: () => agentCatalog.markAuthRequired(CLAUDE_AGENT_ID),
     onSupportedModels: (models) => agentModels.set(CLAUDE_AGENT_ID, claudeModelOptions(models)),
+    // SuDuo 托管的 Skills 挂成本地插件 suduo（C1-3）；上次留下的集合目录在这里清掉。
+    skillPlugins: new ClaudeSkillPlugins({ dir: resolve(capabilitiesDir, "claude-plugins") }),
   });
   registry.register(claudeRuntime);
   // 标准 ACP 的各家 Agent（ADR-0014）：每家一个运行时实例，每个会话一个 Agent 进程。
@@ -338,7 +345,6 @@ export function createSuDuoApplication(
   });
   // 我的能力（能力层一期 C1-1，ADR-0019）：能力库在数据目录的 capabilities/；MCP 的第三方凭据与 Agent 的 Key 同一个本机密钥文件
   // （ADR-0018）。上游 MCP 每台机器每个服务一个进程，环境同交给 Agent 的那份（不带 SUDUO_*、带出网代理），SuDuo 退出时一并停。
-  const capabilitiesDir = options.capabilitiesDir ?? resolve(dirname(options.databasePath), "capabilities");
   const capabilityStore = new CapabilityStore({
     repository: new CapabilityRepository(database),
     secrets,
@@ -378,6 +384,9 @@ export function createSuDuoApplication(
       return ids;
     },
   });
+  // Skills 按会话挂载（能力层 C1-3，D-T14）：建线程、续接时按能力库与项目启用组装，房间会话不挂（R7）。
+  const skillMounts = new SkillMountService({ capabilities: () => capabilityStore.list(), skillsRoot: resolve(capabilitiesDir, "skills") });
+  supervisor.setSkillMounts(skillMounts);
   settingsService.setProxySettingsChangedHandler(async () => {
     // Claude 下次启动查询时生效（已在跑的查询不重启）。
     applyProxySettings(agentEnvironment, inheritedAgentEnvironment, settingsService.proxySettings());
@@ -484,6 +493,8 @@ export function createSuDuoApplication(
     },
     projectSessionRefs,
   );
+  // 会话详情带「本会话挂了哪些能力」（需求 4.4 的数据部分，C1-3 先给 Skills）。
+  sessionService.setCapabilities((session) => skillMounts.sessionCapabilities(session));
   // 跨会话读取（多 Agent 协作 S7）：从账本分层读另一个会话；改动用它的工作区基线（WorkspaceService 在下方组装）。
   const sessionReader = new SessionReaderService({
     sessions,
@@ -988,7 +999,16 @@ export function createSuDuoApplication(
   void workspace.collectBaselineGarbage();
   const server = buildHttpServer({
     requestGuard: new LoopbackGuard(),
-    toolMcp: { tokens: toolTokens, host: sessionTools, serverVersion: process.env["npm_package_version"] ?? "0" },
+    // ACP 会话的 Skill 降级（C1-3）：skill_list / skill_read 包在会话工具服务外面，其余工具原样交给它。
+    toolMcp: {
+      tokens: toolTokens,
+      host: withSkillTools(sessionTools, {
+        session: (sessionId) => sessions.getById(sessionId),
+        enabled: (session) => skillMounts.enabledFor(session),
+        skillsRoot: skillMounts.skillsRoot,
+      }),
+      serverVersion: process.env["npm_package_version"] ?? "0",
+    },
     idempotency: new IdempotencyService(idempotencyRecords),
     projects: projectService,
     sessions: sessionService,

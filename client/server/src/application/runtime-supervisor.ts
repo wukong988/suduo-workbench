@@ -16,6 +16,14 @@ import type { SessionThreadRecord } from "../infrastructure/db/repositories/sess
 import { ApiError, IndeterminateOperationError } from "./api-error.js";
 import { sessionRuntimeApprovalMode } from "./approval-mode-cap.js";
 import { mcpToolName } from "./session-tools/catalog.js";
+import {
+  skillThreadParams,
+  withSkillCatalog,
+  withSkillToolNames,
+  withSkillTools,
+  type SessionSkillAssembly,
+  type SkillMountAssembler,
+} from "./capabilities/skill-mount.js";
 import type { WorkspaceContext } from "./workspace-context.js";
 
 export class RuntimeSupervisor {
@@ -39,6 +47,19 @@ export class RuntimeSupervisor {
       capabilities?: (session: SessionRecord) => readonly string[];
     } | null = null,
   ) {}
+
+  /** SuDuo 托管的 Skills 按会话挂载（能力层 C1-3）；不接时不挂（测试与老调用方）。 */
+  private skillMounts: SkillMountAssembler | null = null;
+
+  setSkillMounts(skillMounts: SkillMountAssembler): void {
+    this.skillMounts = skillMounts;
+  }
+
+  /** 这次建线程 / 续接要挂的 Skills（按当时的能力库与项目启用组装；房间会话不挂）。 */
+  private assembleSkills(session: SessionRecord): SessionSkillAssembly | null {
+    if (this.skillMounts === null || typeof session.projectId !== "string") return null;
+    return this.skillMounts.assemble(session);
+  }
 
   /**
    * 这次建线程用哪种工具通道（ADR-0015）：运行时支持且工具服务在线时签令牌走 MCP（令牌授予这份工具清单），
@@ -111,7 +132,10 @@ export class RuntimeSupervisor {
     dynamicTools?: RuntimeToolSpec[];
   }): Promise<StartThreadResult> {
     const runtime = this.getRuntime(input.runtimeId);
-    const tools = this.toolChannel(runtime, input.session, input.dynamicTools);
+    // Skills（C1-3）：Codex / Claude 原生挂；ACP 降级为 skill_list / skill_read 两个 SuDuo 工具 + 开场目录。
+    const skills = this.assembleSkills(input.session);
+    const tools = this.toolChannel(runtime, input.session, withSkillTools(input.dynamicTools, skills, input.session.locale));
+    const developerInstructions = withSkillCatalog(input.developerInstructions, skills, input.session.locale);
     try {
       const started = await runtime.startThread({
         mode: "create",
@@ -119,10 +143,9 @@ export class RuntimeSupervisor {
         projectRoot: input.workspace.executionRoot,
         workspaceRoots: [input.workspace.executionRoot],
         approvalMode: sessionRuntimeApprovalMode(input.session, this.approvalModeEnvironment),
-        ...(input.developerInstructions === undefined
-          ? {}
-          : { developerInstructions: input.developerInstructions }),
+        ...(developerInstructions === undefined ? {} : { developerInstructions }),
         ...tools.params,
+        ...skillThreadParams(skills),
       });
       return tools.mcpTools === null ? started : markToolChannel(started, tools.mcpTools);
     } catch (error) {
@@ -197,17 +220,18 @@ export class RuntimeSupervisor {
       try {
         const setup = (await input.rebuildSetup?.().catch(() => null)) ?? null;
         const runtime = this.getRuntime(input.binding.threadRef.runtimeId);
-        const tools = this.toolChannel(runtime, input.session, setup?.dynamicTools);
+        const skills = this.assembleSkills(input.session);
+        const tools = this.toolChannel(runtime, input.session, withSkillTools(setup?.dynamicTools, skills, input.session.locale));
+        const developerInstructions = withSkillCatalog(setup?.developerInstructions, skills, input.session.locale);
         rebuilt = await runtime.startThread({
           mode: "create",
           sessionId: input.session.id,
           projectRoot: input.workspace.executionRoot,
           workspaceRoots: [input.workspace.executionRoot],
           approvalMode: sessionRuntimeApprovalMode(input.session, this.approvalModeEnvironment),
-          ...(setup?.developerInstructions === undefined
-            ? {}
-            : { developerInstructions: setup.developerInstructions }),
+          ...(developerInstructions === undefined ? {} : { developerInstructions }),
           ...tools.params,
+          ...skillThreadParams(skills),
         });
         if (tools.mcpTools !== null) {
           rebuilt = markToolChannel(rebuilt, tools.mcpTools);
@@ -277,8 +301,10 @@ export class RuntimeSupervisor {
     key: string,
   ): Promise<void> {
     const runtime = this.getRuntime(input.binding.threadRef.runtimeId);
+    // Skills 每次续接都重新组装（C1-3）：建线程以后装的、在这个项目里关掉的，续接时跟上。
+    const skills = this.assembleSkills(input.session);
     // 用 MCP 的线程续接时按记下的工具清单重签令牌并重新注入（ADR-0015）；老线程的 dynamicTools 由 Codex 自己恢复。
-    const toolNames = toolServerTools(input.binding.metadata);
+    const toolNames = withSkillToolNames(toolServerTools(input.binding.metadata), skills);
     const toolServer = toolNames === null ? null : this.issueToolServer(input.session, toolNames);
     if (toolNames !== null && toolServer === null) {
       // 工具服务还没在监听：现在续接会挂不上工具，而续接过的线程之后不会再续接。先不续接、不记为就绪，
@@ -298,6 +324,7 @@ export class RuntimeSupervisor {
         ...(toolServer === null ? {} : { toolServer }),
         hasHistory: (input.session.lastMessageSeq ?? null) !== null,
         ...(instructions === null ? {} : { developerInstructions: instructions }),
+        ...skillThreadParams(skills),
       });
       this.readyThreads.add(key);
     } catch (error) {

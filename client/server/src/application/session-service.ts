@@ -8,6 +8,7 @@ import {
   type ReasoningEffort,
   type RuntimeApprovalMode,
   type RuntimeToolSpec,
+  type SessionCapabilitiesDto,
   type SessionDto,
   type SessionLinksDto,
   type SessionStartOptions,
@@ -339,7 +340,19 @@ export class SessionService {
 
   get(id: string): SessionDto {
     const session = this.requireSession(id);
-    return { ...sessionDto(session, this.threads.listBySession(id)), links: this.links(session) };
+    const capabilities = this.capabilities?.(session);
+    return {
+      ...sessionDto(session, this.threads.listBySession(id)),
+      links: this.links(session),
+      ...(capabilities === undefined ? {} : { capabilities }),
+    };
+  }
+
+  /** 会话里挂了哪些能力（能力层一期，需求 4.4）：只有单个会话的详情带；没接时不带。 */
+  private capabilities: ((session: SessionRecord) => SessionCapabilitiesDto) | null = null;
+
+  setCapabilities(provider: (session: SessionRecord) => SessionCapabilitiesDto): void {
+    this.capabilities = provider;
   }
 
   /** 会话记录（不转 DTO）；不存在报 404。 */

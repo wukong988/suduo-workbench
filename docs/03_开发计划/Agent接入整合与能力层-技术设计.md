@@ -786,6 +786,36 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 - 三家挂 180 秒确认不超时；兜底时限 = Agent 工具超时前 30 秒（570 秒）。
 - 撤回的发评论卡转草稿：真实回合中断后草稿卡出现、发出成功。
 
+### C1-3 Skills 挂载——2026-10-12，分支 `feat/c1-skills-mount`（基于 C1-1 `f7963e5`）【草稿，待主线程实测与复核】
+
+按 D-T14 与 2026-10-12 实测把能力库里的 Skill 按会话挂到三条通道。只动 Skills 相关部分；工具转发与调用前确认是 C1-2，会话信息的界面是 C1-4。
+
+**实施要点**（路径相对 `client/`）
+- 契约：`StartThreadBase.skills?: RuntimeSkillMount`（`root` + 本会话 `enabled` / 能力库里没启用的 `disabled`，每项带能力编号、目录名、SKILL.md 的 name、用途、安装目录）；`SessionDto.capabilities?: SessionCapabilitiesDto`（只有单个会话的详情带：`skills[]` 每项带 `support: native / degraded`，`skillsNote: room / readonly / null`；MCP 部分留给 C1-2 / C1-4）。
+- 组装 `server/src/application/capabilities/skill-mount.ts`：启用集合 = 能力库里对会话所在项目启用的 Skill（没单独设置的启用，R9），安装目录里没有 SKILL.md 的跳过；房间会话不挂（R7：启用为空，能力库里的全部算「没启用」）；只读档也挂。支持程度按 Agent 通道（`capabilitySupport`）。读不了能力库返回 null，不拦开会话。监督器（`runtime-supervisor.ts`）在建线程、重建、续接三处组装（续接每次重组，期间改的启用续接时跟上），记下每个会话最近一次挂了什么给会话详情用（`SessionService.setCapabilities`）。日志 `skills.mounted`（Agent、方式、启用数、关掉数）。
+- Codex（原生，`codex-runtime.ts` + `codex-skills.ts`）：第一次有线程带着能力库的 Skill 建 / 续接时用 `skills/extraRoots/set` 登记 `<数据目录>/capabilities/skills`，与成员个人的 Skill 根整组下发、重连后重放（目录不在了就不带）；登记失败只记日志、下次再试。每个线程 start / resume 的 `config` 里按 **SKILL.md 路径**关掉本会话没启用的（`{"skills":{"config":[{"path":".../SKILL.md","enabled":false}]}}`），全部启用时不下发。`listSkills`（「Codex 自带」页与输入框的 Skill 选择）不列能力库里的。
+- Claude（原生，`claude-skill-plugins.ts` + `claude-runtime.ts`）：按启用集合（能力编号 + 目录名 + 安装目录的哈希）生成 `<数据目录>/capabilities/claude-plugins/<哈希>/`：`.claude-plugin/plugin.json`（name = `suduo`）、`skills/<目录名>` 软链到能力库（Windows 用目录联接，建不了时复制并记日志）；先在暂存目录建好再改名，同一集合的会话共用；查询结束（关掉、进程退出、本机服务退出）时释放，没人用就删（只删链接）；本机服务启动时清掉上次留下的。`query()` 传 `plugins: [{type:"local", path, skipMcpDiscovery:true}]`，`additionalDirectories` 放插件目录与**本会话启用的各 Skill 目录**（原路径与真实路径）。续接后集合变了，下个回合重启查询（续接不丢历史）。目录建不起来只记日志、这次不挂 Skill。
+- ACP（降级，`skill-tools.ts`）：会话走降级且确有启用的 Skill 时，监督器把 `suduo_skill_list` / `suduo_skill_read` 加进这个会话的工具清单（令牌授予；续接时按当时的启用换上或拿掉），开场说明后接 Skill 目录与「用到时用 skill_read 读全文」。两个工具包在会话工具服务外面（`withSkillTools`，`server-application.ts` 交给 MCP 端点），标 `readOnlyHint: true`：`skill_list` 列名称、用途、附属文件数；`skill_read` 读 SKILL.md 全文与附属文件清单，带 `file` 读附属文件或列子目录，长文分段（8000 字符，按 `offset` 接着读），二进制与超过 1MB 的不读。只读能力库里本会话启用的 Skill 的目录：拒绝绝对路径与 `..`，真实路径必须在这个 Skill 的目录里（符号链接指出去的不读），没启用的 Skill、房间会话一律不给。启用按调用时算。
+- 文案：服务端字典新增 `skillMount` 分区（中英）。
+
+**与派工 / 设计的偏差**
+- `additionalDirectories` 放的是插件目录 + 本会话启用的各 Skill 目录，没放整个能力库目录：同样消除读附属文件的确认（实测），且不把没启用的 Skill 也放进工作目录。
+- Codex 的 `skills.config` 只带 SuDuo 的关闭项：实测成员 `config.toml` 里的 `[[skills.config]]`（按 name 停用的）不会被线程覆盖冲掉，不必先读成员配置再合并。
+- 降级工具只在「ACP 且确有启用的 Skill」时挂（没 Skill 的会话不多两个空工具）；建线程时一个都没有、之后才装的，要到下次续接才出现。
+- Codex 的 `skills/list` 结果去掉能力库里的 Skill（不然「Codex 自带」页会把 SuDuo 托管的列成 Codex 自带的，按 name 停用还会写进 `config.toml`）。
+
+**自测（隔离环境，真实 CLI，假模型服务；脚本在会话草稿目录 `c1/c13/`）**
+- Codex 0.159.2 经本分支 `CodexRuntime`：只启用 alpha 的线程看到 alpha、看不到 SuDuo 的 beta，成员自己的同名 beta 照常可见，成员在 `config.toml` 停用的 gamma 仍停用；另一线程两个都启用都看得到；续接时改成全不启用后都看不到；`listSkills` 只列成员自己的。
+- Claude 2.1.284 + SDK 0.3.293 经本分支 `ClaudeRuntime`：Skill 列为 `suduo:alpha`、`suduo:alpha-2`（SKILL.md 都叫 alpha，Claude 按目录名区分、不冲突）；调用后「Launching skill: suduo:alpha」、正文进了上下文；询问档下经插件路径与真实路径读 `reference.md` 都不来问；没启用的 beta 不出现；只读档不列 Skill（Skill 工具禁用）；关掉后集合目录全部释放。
+
+**测试**：`server/test/skill-mount.test.ts`（20 个：组装的项目启用 / 房间 / 只读 / 最近一次挂载 / 读不了能力库；监督器对 Codex、ACP、房间会话的组装与续接重组、会话详情；Codex 的 skills.config 按路径关闭、extraRoots 与个人根并存与重放、登记失败不拦、skills/list 过滤；Claude 插件目录结构、哈希复用、释放与清理、复制退路、query 参数与集合变了重启查询；ACP 两个工具的列出、读取、分段、二进制、越界与软链拒读、没启用与房间不给、未授予时交还会话工具服务）。
+
+**待主线程实测**
+- 真实会话（18788 + 19091 分支栈）：Codex、Claude 会话里 Skill 是否被看到、会不会主动用；OpenCode 等 ACP 会话开场目录、`skill_list` / `skill_read` 实际调用（以及 C1-2 合入后询问档不再为这两个只读工具弹卡，需把它们列进 SuDuo 只读工具清单）。
+- Codex 线程运行中新装 Skill（根目录已登记）会不会被已在跑的线程看到；房间线程建于能力库为空时、之后装了 Skill 的情况同理。
+- Windows：目录联接、`rmSync` 删联接不碰能力库、复制退路；路径大小写不同时 `skills/list` 过滤。
+- Claude 自动档（acceptEdits）下 `additionalDirectories` 里的 Skill 目录也算工作目录，改 Skill 文件不会来问（与项目目录同等对待）——是否要另加拒写规则请用户定。
+
 ---
 
 ## 变更记录
@@ -813,3 +843,4 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 | 2026-10-12 | v2.7 | C1-1 第二轮复核与修正（第十三节） |
 | 2026-10-12 | v2.8 | C1-2 工具转发与调用前确认实施记录草稿（第十三节） |
 | 2026-10-12 | v2.9 | C1-2 主线程实测、独立复核第二轮与修正、三项已定（第十三节） |
+| 2026-10-12 | v2.10 | C1-3 Skills 挂载实施记录草稿（第十三节） |
