@@ -16,6 +16,14 @@ import type { SessionThreadRecord } from "../infrastructure/db/repositories/sess
 import { ApiError, IndeterminateOperationError } from "./api-error.js";
 import { sessionRuntimeApprovalMode } from "./approval-mode-cap.js";
 import { mcpToolName } from "./session-tools/catalog.js";
+import {
+  skillThreadParams,
+  withSkillCatalog,
+  withSkillToolNames,
+  withSkillTools,
+  type SessionSkillAssembly,
+  type SkillMountAssembler,
+} from "./capabilities/skill-mount.js";
 import type { WorkspaceContext } from "./workspace-context.js";
 
 export class RuntimeSupervisor {
@@ -39,6 +47,38 @@ export class RuntimeSupervisor {
       capabilities?: (session: SessionRecord) => readonly string[];
     } | null = null,
   ) {}
+
+  /** SuDuo 托管的 Skills 按会话挂载（能力层 C1-3）；不接时不挂（测试与老调用方）。 */
+  private skillMounts: SkillMountAssembler | null = null;
+
+  setSkillMounts(skillMounts: SkillMountAssembler): void {
+    this.skillMounts = skillMounts;
+  }
+
+  /**
+   * 发消息前（C1-3 聚焦复核中 1）：按这个会话现在该挂的 Skill 与它的线程现有的逐个比对（不靠全局水位：建线程途中能力库变了、
+   * 线程卸载了没续上的，都比得到），不一样就让运行时标为待重载（Codex 空闲时续接、Claude 下个回合重启查询）。
+   * 返回被标为待重载的线程；出错只记日志，不拦发消息。
+   */
+  refreshSkills(session: SessionRecord): string[] {
+    const mounts = this.skillMounts;
+    if (mounts?.mountFor === undefined || typeof session.projectId !== "string") return [];
+    try {
+      const mount = mounts.mountFor(session);
+      if (mount === undefined) return [];
+      const mountFor = (sessionId: string) => (sessionId === session.id ? mount : undefined);
+      return this.runtimes.list().flatMap((runtime) => runtime.refreshSkills?.(mountFor) ?? []);
+    } catch (error) {
+      console.warn(JSON.stringify({ event: "skills.refresh_failed", sessionId: session.id, message: error instanceof Error ? error.message : String(error) }));
+      return [];
+    }
+  }
+
+  /** 这次建线程 / 续接要挂的 Skills（按当时的能力库与项目启用组装；房间会话不挂）。 */
+  private assembleSkills(session: SessionRecord): SessionSkillAssembly | null {
+    if (this.skillMounts === null || typeof session.projectId !== "string") return null;
+    return this.skillMounts.assemble(session);
+  }
 
   /**
    * 这次建线程用哪种工具通道（ADR-0015）：运行时支持且工具服务在线时签令牌走 MCP（令牌授予这份工具清单），
@@ -111,7 +151,10 @@ export class RuntimeSupervisor {
     dynamicTools?: RuntimeToolSpec[];
   }): Promise<StartThreadResult> {
     const runtime = this.getRuntime(input.runtimeId);
-    const tools = this.toolChannel(runtime, input.session, input.dynamicTools);
+    // Skills（C1-3）：Codex / Claude 原生挂；ACP 降级为 skill_list / skill_read 两个 SuDuo 工具 + 开场目录。
+    const skills = this.assembleSkills(input.session);
+    const tools = this.toolChannel(runtime, input.session, withSkillTools(input.dynamicTools, skills, input.session.locale));
+    const developerInstructions = withSkillCatalog(input.developerInstructions, skills, input.session.locale);
     try {
       const started = await runtime.startThread({
         mode: "create",
@@ -119,10 +162,9 @@ export class RuntimeSupervisor {
         projectRoot: input.workspace.executionRoot,
         workspaceRoots: [input.workspace.executionRoot],
         approvalMode: sessionRuntimeApprovalMode(input.session, this.approvalModeEnvironment),
-        ...(input.developerInstructions === undefined
-          ? {}
-          : { developerInstructions: input.developerInstructions }),
+        ...(developerInstructions === undefined ? {} : { developerInstructions }),
         ...tools.params,
+        ...skillThreadParams(skills),
       });
       return tools.mcpTools === null ? started : markToolChannel(started, tools.mcpTools);
     } catch (error) {
@@ -181,9 +223,14 @@ export class RuntimeSupervisor {
     // 先让运行时换掉过期的连接，再做就绪检查：换下来的线程在这里续接，续接失败（如从没跑过回合、Codex 没有会话记录）
     // 就走下面的重建，而不是到开回合时才失败。换连接出错不在这里报，留给续接与开回合。
     await this.prepareTurn(input.binding.threadRef);
+    // 这个会话的 Skill 清单与线程现有的不一样：标为待重载，下面的就绪检查里续接（C1-3 复核）。
+    // 还没开过口的会话（没消息 = Codex 没有会话记录，卸载后续接不上）直接重建（聚焦复核低 1）。
+    const staleSkills = this.refreshSkills(input.session);
+    const rebuildForSkills = (input.session.lastMessageSeq ?? null) === null && staleSkills.includes(input.binding.threadRef.threadId);
     const key = threadKey(input.binding.threadRef.runtimeId, input.binding.threadRef.threadId);
     const swappedOut = this.readyThreads.has(key) && this.unloadedInRuntime(input.binding.threadRef);
     try {
+      if (rebuildForSkills) throw new SkillsChangedBeforeFirstTurn();
       await this.ensureReady(input);
       return null;
     } catch (resumeError) {
@@ -197,22 +244,28 @@ export class RuntimeSupervisor {
       try {
         const setup = (await input.rebuildSetup?.().catch(() => null)) ?? null;
         const runtime = this.getRuntime(input.binding.threadRef.runtimeId);
-        const tools = this.toolChannel(runtime, input.session, setup?.dynamicTools);
+        const skills = this.assembleSkills(input.session);
+        const tools = this.toolChannel(runtime, input.session, withSkillTools(setup?.dynamicTools, skills, input.session.locale));
+        const developerInstructions = withSkillCatalog(setup?.developerInstructions, skills, input.session.locale);
         rebuilt = await runtime.startThread({
           mode: "create",
           sessionId: input.session.id,
           projectRoot: input.workspace.executionRoot,
           workspaceRoots: [input.workspace.executionRoot],
           approvalMode: sessionRuntimeApprovalMode(input.session, this.approvalModeEnvironment),
-          ...(setup?.developerInstructions === undefined
-            ? {}
-            : { developerInstructions: setup.developerInstructions }),
+          ...(developerInstructions === undefined ? {} : { developerInstructions }),
           ...tools.params,
+          ...skillThreadParams(skills),
         });
         if (tools.mcpTools !== null) {
           rebuilt = markToolChannel(rebuilt, tools.mcpTools);
         }
       } catch {
+        // 为了换 Skill 清单才重建、却建不起来：照旧用原来的线程。
+        if (resumeError instanceof SkillsChangedBeforeFirstTurn) {
+          await this.ensureReady(input);
+          return null;
+        }
         throw resumeError;
       }
       this.markReady(rebuilt);
@@ -277,8 +330,10 @@ export class RuntimeSupervisor {
     key: string,
   ): Promise<void> {
     const runtime = this.getRuntime(input.binding.threadRef.runtimeId);
+    // Skills 每次续接都重新组装（C1-3）：建线程以后装的、在这个项目里关掉的，续接时跟上。
+    const skills = this.assembleSkills(input.session);
     // 用 MCP 的线程续接时按记下的工具清单重签令牌并重新注入（ADR-0015）；老线程的 dynamicTools 由 Codex 自己恢复。
-    const toolNames = toolServerTools(input.binding.metadata);
+    const toolNames = withSkillToolNames(toolServerTools(input.binding.metadata), skills);
     const toolServer = toolNames === null ? null : this.issueToolServer(input.session, toolNames);
     if (toolNames !== null && toolServer === null) {
       // 工具服务还没在监听：现在续接会挂不上工具，而续接过的线程之后不会再续接。先不续接、不记为就绪，
@@ -298,6 +353,7 @@ export class RuntimeSupervisor {
         ...(toolServer === null ? {} : { toolServer }),
         hasHistory: (input.session.lastMessageSeq ?? null) !== null,
         ...(instructions === null ? {} : { developerInstructions: instructions }),
+        ...skillThreadParams(skills),
       });
       this.readyThreads.add(key);
     } catch (error) {
@@ -305,6 +361,13 @@ export class RuntimeSupervisor {
         cause: error,
       });
     }
+  }
+}
+
+/** 还没开过口的会话，挂的 Skill 变了：不续接（续接不上），直接重建（C1-3 聚焦复核）。 */
+class SkillsChangedBeforeFirstTurn extends Error {
+  constructor() {
+    super("skills changed before the first turn");
   }
 }
 

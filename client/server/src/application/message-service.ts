@@ -166,6 +166,9 @@ export class MessageService {
           throw new QueuedSessionGoneError(fresh?.state ?? "deleted");
         }
         current = fresh;
+        // 排队期间能力库可能变了（C1-3 复核）：Skill 清单先换上，运行时开回合前按需续接。
+        // 测试里的假监督器没有这个方法。
+        this.supervisor.refreshSkills?.(current);
         if (checkpoints) {
           await this.git?.autoCheckpoint(project.id, project.rootPath, options.locale);
         }

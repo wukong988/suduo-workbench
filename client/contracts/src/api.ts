@@ -8,6 +8,7 @@ import type {
 import type { ApprovalMode, ReasoningEffort, RuntimeApprovalMode } from "./config.js";
 import type { CheckpointKind, Locale } from "./i18n.js";
 import type { AgentCapability } from "./agents.js";
+import type { SessionCapabilitiesDto } from "./capabilities.js";
 
 export type ErrorCode =
   | "VALIDATION_ERROR"
@@ -133,6 +134,8 @@ export interface SessionDto {
   rulesVersion?: number;
   /** 只有单个会话的详情带：接续自哪个会话、被哪些会话接着做（需求 4.2「两个会话互相显示」）。 */
   links?: SessionLinksDto;
+  /** 只有单个会话的详情带：本会话挂了哪些能力（能力层一期，需求 4.4）。旧服务端不返回。 */
+  capabilities?: SessionCapabilitiesDto;
 }
 
 /** 与父会话的关系：委派、接着做、评审、试做。 */

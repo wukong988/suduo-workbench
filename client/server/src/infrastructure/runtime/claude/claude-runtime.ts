@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type {
@@ -26,7 +27,9 @@ import {
   type RuntimeApprovalMode,
   type RuntimeEventDraft,
   type RuntimeInput,
+  type RuntimeManagedSkill,
   type RuntimeNoticePayload,
+  type RuntimeSkillMount,
   type RuntimeSubscribeOptions,
   type RuntimeToolServer,
   type StartThreadInput,
@@ -39,7 +42,8 @@ import { withLoopbackNoProxy } from "../../mcp/loopback-no-proxy.js";
 import { staticToolEntry, toolGateLabel, toolVerdictAsync, type SuDuoToolGate } from "../../mcp/tool-gate.js";
 import { AgentNotReadyError } from "../agent-not-ready.js";
 import { EventChannel } from "../event-channel.js";
-import { SUDUO_TOOL_HOOK_MATCHER, claudePermissionOptions, sameQueryShape, suDuoHookDecision } from "./claude-permissions.js";
+import { SUDUO_TOOL_HOOK_MATCHER, claudePermissionOptions, claudeWriteProtectRules, sameQueryShape, suDuoHookDecision } from "./claude-permissions.js";
+import { skillReadAllowed, skillReadRoots } from "./claude-skill-access.js";
 import { ClaudeTurnTranslator, type TranslatedEvent } from "./claude-translator.js";
 
 export const CLAUDE_RUNTIME_ID = "claude-local";
@@ -80,7 +84,30 @@ export interface ClaudeRuntimeOptions {
    * 不传时按令牌授予的 SuDuo 工具当只读放行。
    */
   toolGate?: SuDuoToolGate;
+  /** SuDuo 托管的 Skills 生成的本地插件目录（能力层 C1-3）；不传时不挂 Skill。 */
+  skillPlugins?: ClaudeSkillPluginHost;
+  /**
+   * 所有档位都拒写的目录（C1-3，用户 2026-10-12 定：能力库的 Skill 根与 Claude 插件目录）：Edit / Write / MultiEdit / NotebookEdit
+   * 各一条拒绝规则，原路径与真实路径都拒；读照常。
+   */
+  writeProtectedDirs?: readonly string[];
   log?(line: Record<string, unknown>): void;
+}
+
+/**
+ * SuDuo 托管 Skills 的本地插件目录（能力层 C1-3，见 application/capabilities/claude-skill-plugins.ts）：
+ * 按启用集合给出插件目录，查询结束时释放。
+ */
+export interface ClaudeSkillPluginHost {
+  acquire(skills: readonly RuntimeManagedSkill[]): ClaudeSkillPluginLease | null;
+}
+
+export interface ClaudeSkillPluginLease {
+  /** 交给 query 的 plugins。 */
+  path: string;
+  /** 插件目录与本会话启用的各 Skill 目录：里面的只读工具在 canUseTool 里直接放行（C1-3 复核，不放进 additionalDirectories）。 */
+  directories: string[];
+  release(): void;
 }
 
 /** Claude 查询的接入（见 application/agents/launch-access.ts 的 claudeLaunch）。 */
@@ -120,6 +147,14 @@ interface ClaudeSession {
   queryMode: RuntimeApprovalMode | null;
   /** 活着的查询启动时用的接入（ClaudeLaunch.fingerprint，用 Claude 自己的为空串）；接入变了要重启查询（A2）。 */
   queryAccess: string;
+  /** 本会话挂的 SuDuo 托管 Skills（建线程、续接时组装，C1-3）；null = 不挂。 */
+  skills: RuntimeSkillMount | null;
+  /** 活着的查询启动时用的 Skill 集合（skillSetFingerprint）；集合变了要重启查询。 */
+  querySkills: string;
+  /** 活着的查询占着的插件目录；查询结束时释放。 */
+  skillLease: ClaudeSkillPluginLease | null;
+  /** 活着的查询里只读直接放行的目录（插件目录与各 Skill 目录的真实路径）。 */
+  skillReadRoots: string[];
   /** 查询正在启动（同一会话只启动一条，并发的回合等它）。 */
   starting: Promise<InputQueue> | null;
   /** 正在跑的回合；Claude 一次只跑一个，后来的排在 queued 里（SuDuo 侧本来也会排队）。 */
@@ -186,6 +221,10 @@ export class ClaudeRuntime implements AgentRuntime {
       translator: new ClaudeTurnTranslator({ threadId, cwd: input.projectRoot }),
       queryMode: null,
       queryAccess: "",
+      skills: input.skills ?? null,
+      querySkills: "",
+      skillLease: null,
+      skillReadRoots: [],
       starting: null,
       activeTurnId: null,
       queued: [],
@@ -195,6 +234,8 @@ export class ClaudeRuntime implements AgentRuntime {
       historyExpected: input.mode === "resume" && input.hasHistory === true,
     };
     if (existing !== undefined) {
+      // 续接时重新组装过的 Skill 集合（C1-3）：下个回合开始时集合变了就重启查询。
+      if (input.skills !== undefined) existing.skills = input.skills;
       if (input.toolServer !== undefined) {
         existing.toolServer = input.toolServer;
         // 续接时令牌重签了：活着的查询换上新令牌（旧的已作废）。
@@ -330,6 +371,11 @@ export class ClaudeRuntime implements AgentRuntime {
     if (effortChanged) session.effort = turn.effort;
     const live = session.query;
     if (live === null || session.queryMode === null) return;
+    // 本会话启用的 Skill 集合变了（续接时重新组装过，C1-3）：重启查询（续接不丢历史），用上新的插件目录。
+    if (session.querySkills !== skillSetFingerprint(session.skills)) {
+      this.closeQuery(session);
+      return;
+    }
     // 跨只读 / 完全访问，或接入改了（A2：换了接入方式、Key 或地址）：重启查询，下面续接时用上新的。
     if (!sameQueryShape(session.queryMode, turn.approvalMode) || session.queryAccess !== (this.options.launch?.(turn.approvalMode === "readonly")?.fingerprint ?? "")) {
       this.closeQuery(session);
@@ -411,6 +457,7 @@ export class ClaudeRuntime implements AgentRuntime {
     if (launch !== null) {
       this.log({ event: "launch.assembled", agent: CLAUDE_AGENT_ID, access: "suduo_key", sessionId: session.sessionId });
     }
+    const skillPlugin = this.acquireSkillPlugin(session);
     const options: Options = {
       cwd: session.cwd,
       pathToClaudeCodeExecutable: executable,
@@ -425,13 +472,15 @@ export class ClaudeRuntime implements AgentRuntime {
       ...(permissions.tools === undefined ? {} : { tools: permissions.tools }),
       strictMcpConfig: permissions.strictMcpConfig,
       allowedTools: permissions.allowedTools,
-      disallowedTools: permissions.disallowedTools,
+      disallowedTools: [...permissions.disallowedTools, ...claudeWriteProtectRules(pathForms(this.options.writeProtectedDirs ?? []))],
       includePartialMessages: true,
       systemPrompt:
         session.developerInstructions === undefined
           ? { type: "preset", preset: "claude_code" }
           : { type: "preset", preset: "claude_code", append: session.developerInstructions },
       mcpServers: this.mcpServers(session),
+      // SuDuo 托管的 Skills（C1-3）：本地插件 `suduo`。不放进 additionalDirectories（复核：自动档会连带放行改、删），读附属文件见 canUseTool。
+      ...(skillPlugin === null ? {} : { plugins: [{ type: "local" as const, path: skillPlugin.path, skipMcpDiscovery: true }] }),
       canUseTool: this.canUseTool(session, connectionId),
       hooks: this.suDuoHooks(session),
       ...(typeof session.model === "string" ? { model: session.model } : {}),
@@ -447,6 +496,7 @@ export class ClaudeRuntime implements AgentRuntime {
     session.connectionId = connectionId;
     session.queryMode = session.approvalMode;
     session.queryAccess = launch?.fingerprint ?? "";
+    session.querySkills = skillSetFingerprint(session.skills);
     void this.pump(session, query, connectionId);
     this.reportModels(query);
     return input;
@@ -490,6 +540,7 @@ export class ClaudeRuntime implements AgentRuntime {
     // 查询结束（我们关掉的、进程退出或出错）：这条查询上的审批作废，正在跑的回合收口。
     session.query = null;
     session.input = null;
+    this.releaseSkillPlugin(session);
     for (const [approvalRef, pending] of session.approvals) {
       if (pending.connectionId === connectionId) session.approvals.delete(approvalRef);
     }
@@ -501,6 +552,8 @@ export class ClaudeRuntime implements AgentRuntime {
 
   private canUseTool(session: ClaudeSession, connectionId: string): CanUseTool {
     return (toolName, input, options) => {
+      // 读 SuDuo 挂的 Skill 的附属文件（C1-3 复核）：插件目录与本会话的 Skill 目录里只读不来问。
+      if (skillReadAllowed(toolName, input, options.blockedPath, session.skillReadRoots)) return Promise.resolve({ behavior: "allow", updatedInput: input });
       if (toolName === "AskUserQuestion") {
         // 选择题式提问的界面还没有（S5）：让它在回复里直接问。
         return Promise.resolve({ behavior: "deny", message: "Ask the user in your reply instead; this client can't show multiple-choice questions." });
@@ -683,6 +736,43 @@ export class ClaudeRuntime implements AgentRuntime {
     session.input?.end();
     session.input = null;
     query?.close();
+    this.releaseSkillPlugin(session);
+  }
+
+  /**
+   * 这条查询要挂的 Skill 插件目录（C1-3）：本会话有启用的 Skill 才挂；目录建不起来不拦查询，只是这次不挂 Skill
+   * （技术设计 4.1「能力挂载单项失败不阻断开会话」）。
+   */
+  private acquireSkillPlugin(session: ClaudeSession): ClaudeSkillPluginLease | null {
+    this.releaseSkillPlugin(session);
+    const enabled = session.skills?.enabled ?? [];
+    const host = this.options.skillPlugins;
+    if (enabled.length === 0 || host === undefined) return null;
+    try {
+      session.skillLease = host.acquire(enabled);
+    } catch (error) {
+      this.log({ event: "claude.skill_plugin_failed", sessionId: session.sessionId, message: messageOf(error) });
+      return null;
+    }
+    if (session.skillLease !== null) this.log({ event: "claude.skills_mounted", sessionId: session.sessionId, skills: enabled.length });
+    session.skillReadRoots = skillReadRoots(session.skillLease?.directories ?? []);
+    return session.skillLease;
+  }
+
+  private releaseSkillPlugin(session: ClaudeSession): void {
+    session.skillLease?.release();
+    session.skillLease = null;
+    session.skillReadRoots = [];
+  }
+
+  /** 能力库或项目启用变了（C1-3 复核）：换上现在该挂的，下个回合开始时集合变了就重启查询（不打断进行中的回合）。 */
+  refreshSkills(mountFor: (sessionId: string) => RuntimeSkillMount | undefined): string[] {
+    for (const session of this.sessions.values()) {
+      const next = mountFor(session.sessionId);
+      if (next !== undefined) session.skills = next;
+    }
+    // 线程不用重载（查询重启时续接）。
+    return [];
   }
 
   private startFailure(session: ClaudeSession, error: unknown): string {
@@ -890,6 +980,27 @@ function turnIdOf(payload: JsonValue): string | null {
   const turn = payload["turn"];
   if (turn !== null && typeof turn === "object" && !Array.isArray(turn) && typeof turn["id"] === "string") return turn["id"];
   return null;
+}
+
+/** 目录的原路径与真实路径（数据目录经过软链时两种写法都要拒；目录还不在时只有原路径）。 */
+function pathForms(dirs: readonly string[]): string[] {
+  return [
+    ...new Set(
+      dirs.flatMap((dir) => {
+        try {
+          return [dir, realpathSync(dir)];
+        } catch {
+          return [dir];
+        }
+      }),
+    ),
+  ];
+}
+
+/** 启用的 Skill 集合（查询要不要因为集合变了重启）。 */
+function skillSetFingerprint(skills: RuntimeSkillMount | null): string {
+  const enabled = skills?.enabled ?? [];
+  return enabled.length === 0 ? "" : JSON.stringify(enabled.map((skill) => [skill.id, skill.name, skill.dir]).sort());
 }
 
 function messageOf(error: unknown): string {

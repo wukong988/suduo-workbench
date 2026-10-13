@@ -8,6 +8,7 @@ import type { CapabilitySourceDto } from "@suduo/client-contracts";
 import { ApiError, type ErrorText } from "../api-error.js";
 import { SafeUnzipError, safeUnzip } from "../safe-unzip.js";
 import type { InstalledSkill } from "./capability-store.js";
+import { skillManifestFiles } from "../../infrastructure/runtime/skill-manifests.js";
 
 /**
  * Skill 安装（需求 4.3，技术设计 D-T14）：装到 `<数据目录>/capabilities/skills/<名>/`，不写任何 Agent 的目录（R1）。
@@ -69,8 +70,10 @@ export class SkillInstaller {
     try {
       const source = await this.fill(request, staging, content);
       const manifest = await readManifest(content);
+      // 根以外的 SKILL.md（C1-3 复核）：各家只认根上的，嵌套的不生效，安装结果里提示一句。
+      const nestedSkillFiles = skillManifestFiles(content).filter((file) => file !== "SKILL.md");
       const { name, installDir } = await this.moveIn(content, manifest.name);
-      return { name, skillName: manifest.name, description: manifest.description, preview: manifest.preview, installDir, source };
+      return { name, skillName: manifest.name, description: manifest.description, preview: manifest.preview, installDir, source, nestedSkillFiles };
     } finally {
       await rm(staging, { recursive: true, force: true });
     }

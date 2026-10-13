@@ -91,6 +91,11 @@ export interface SkillCapabilityDto {
   preview: string;
   /** 安装目录：`<数据目录>/capabilities/skills/<名>/`。 */
   installDir: string;
+  /**
+   * 目录里根以外的 SKILL.md（相对路径，C1-3 复核）：各家 Agent 只认根上的，嵌套的不会作为 Skill 生效（Codex 上也按线程关掉）。
+   * 安装结果据此提示一句；老记录没有为空。
+   */
+  nestedSkillFiles?: string[];
 }
 
 export interface CapabilityDto {
@@ -228,3 +233,28 @@ export const CAPABILITY_TOOL_NAME_MAX = 64;
 
 /** 命令行方式的上游 MCP 空闲多久停（D-T13）。 */
 export const UPSTREAM_MCP_IDLE_MS = 10 * 60_000;
+
+/**
+ * 会话里挂了哪些能力（需求 4.4 的数据部分，C1-3 起；只有单个会话的详情带）。Skills 由 C1-3 填，
+ * MCP 的部分由 C1-2 / C1-4 补。挂载按建线程 / 续接时的能力库与项目启用组装，期间改了启用要到下次续接才生效。
+ */
+export interface SessionCapabilitiesDto {
+  skills: SessionSkillCapabilityDto[];
+  /**
+   * room = 房间会话（讨论里 @ 的共享 Agent）不提供能力库（R7），skills 为空；
+   * readonly = Claude 只读档禁用了 Skill 工具：Skill 照样挂上，但这一档里模型用不了；
+   * null = 正常。
+   */
+  skillsNote: "room" | "readonly" | null;
+}
+
+export interface SessionSkillCapabilityDto {
+  capabilityId: string;
+  /** 能力名（能力库里的目录名）。 */
+  name: string;
+  /** SKILL.md 的 name。 */
+  skillName: string;
+  description: string;
+  /** native = Agent 原生加载（Codex 登记目录、Claude 本地插件）；degraded = 经 SuDuo 工具 skill_list / skill_read。 */
+  support: CapabilitySupportLevel;
+}
