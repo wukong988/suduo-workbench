@@ -23,7 +23,8 @@ import type {
   StartTurnResult,
   ThreadRef,
 } from "@suduo/client-contracts";
-import { RUNTIME_APPROVAL_MODE_POLICIES, SUDUO_MCP_SERVER_NAME } from "@suduo/client-contracts";
+import { RUNTIME_APPROVAL_MODE_POLICIES, SUDUO_MCP_SERVER_NAME, TOOL_CALL_CONFIRM_OPTIONS, toolCallArguments } from "@suduo/client-contracts";
+import { toolGateLabel, toolVerdict, type SuDuoToolGate } from "../../mcp/tool-gate.js";
 import {
   isApprovalServerRequest,
   mapApprovalDecision,
@@ -96,7 +97,15 @@ export interface CodexRuntimeOptions {
    * 用 Codex 自己的登录或配置时为 null。每次建线程、续接、开回合时取当时的值。
    */
   access?: () => CodexThreadAccess | null;
+  /**
+   * 工具调用前确认的闸门（能力层一期 C1-2，ADR-0020）：SuDuo 工具服务的写调用 Codex 会发征求同意请求，
+   * 据此判断只读 / 写、来源与本会话是否已完全同意。不传时按令牌授予的 SuDuo 工具当只读放行。
+   */
+  toolGate?: SuDuoToolGate;
 }
+
+/** Codex 征求同意请求的方法名（`default_tools_approval_mode = "writes"` 时，写工具调用前发来）。 */
+const ELICITATION_METHOD = "mcpServer/elicitation/request";
 
 /** 线程级接入（application/agents/launch-access.ts 的 codexAccess 生成）：服务商、配置覆盖（令牌在里面）、可选的模型名。 */
 export interface CodexThreadAccess {
@@ -162,6 +171,12 @@ export class CodexRuntime implements AgentRuntime {
   /** 因为换接入而主动关掉的连接：它的消息流结束不算断线，不发错误、不触发恢复。 */
   private readonly swappedConnections = new Set<string>();
   private readonly pendingApprovals = new Map<string, PendingNativeApproval>();
+  /**
+   * 进行中的 SuDuo 工具调用（Codex 的 mcpToolCall 条目，服务 suduo）：线程 → 调用。征求同意请求里没有工具名与 callId，
+   * 用同一线程进行中的调用按参数对上（C1-2，2026-10-12 实测）。
+   */
+  private readonly suDuoCalls = new Map<string, Array<{ itemId: string; turnId: string | null; tool: string; arguments: JsonValue; claimed: boolean }>>();
+  private readonly toolGate: SuDuoToolGate | undefined;
   /** 还没回包的客户端自定义工具调用（ADR-0008），按 callRef 索引。 */
   private readonly pendingToolCalls = new Map<string, PendingToolCall>();
   private connection: RpcConnection | null = null;
@@ -185,6 +200,7 @@ export class CodexRuntime implements AgentRuntime {
     this.sessionLocale = options.sessionLocale ?? null;
     this.platform = options.platform ?? process.platform;
     this.access = options.access ?? (() => null);
+    this.toolGate = options.toolGate;
   }
 
   async startThread(input: StartThreadInput): Promise<StartThreadResult> {
@@ -462,6 +478,8 @@ export class CodexRuntime implements AgentRuntime {
     if (pending.threadRef.threadId !== input.threadRef.threadId) {
       throw new Error("Codex approval thread mismatch");
     }
+    // 征求同意：先摘掉再回包——Codex 收到回包后会发 serverRequest/resolved，不能再被当成「撤回」。
+    if (pending.nativeMethod === ELICITATION_METHOD) this.pendingApprovals.delete(input.approvalRef);
     await connection.respond(
       pending.requestId,
       mapApprovalDecision(pending.nativeMethod, input.decision, pending.requestedPermissions),
@@ -532,7 +550,15 @@ export class CodexRuntime implements AgentRuntime {
         if (message.kind === "response") {
           continue;
         }
-        if (message.kind === "notification") this.trackTurn(connection, message.method, message.params);
+        if (message.kind === "notification") {
+          this.trackTurn(connection, message.method, message.params);
+          this.trackSuDuoCall(message.method, message.params);
+        }
+        if (message.kind === "server-request" && message.method === ELICITATION_METHOD && isSuDuoToolElicitation(message.params)) {
+          const card = await this.suDuoToolElicitation(connection, message.id, message.params);
+          if (card !== null) yield card;
+          continue;
+        }
         if (isApprovalServerRequest(message)) {
           const threadRef = extractThreadRef(this.runtimeId, message.params);
           if (!threadRef) {
@@ -662,6 +688,21 @@ export class CodexRuntime implements AgentRuntime {
         if (message.method === "serverRequest/resolved") {
           // Codex 撤回了一个还没回包的工具调用（回合被中断等）：通知上层作废确认卡。
           const requestId = String(asRecord(message.params)["requestId"] ?? "");
+          // 还没决定的工具调用前确认卡（征求同意）：Codex 已不再等（回合中断），撤卡（C1-2；迟到的同意 Codex 也会忽略）。
+          for (const [approvalRef, pending] of this.pendingApprovals) {
+            if (pending.nativeMethod !== ELICITATION_METHOD || pending.connectionId !== connection.connectionId || String(pending.requestId) !== requestId) continue;
+            this.pendingApprovals.delete(approvalRef);
+            yield {
+              source: "runtime:" + this.runtimeId,
+              type: "approval.withdrawn",
+              payload: { approvalRef, reason: "Codex withdrew this confirmation request (the turn ended)" },
+              threadRef: pending.threadRef,
+              turnRef: null,
+              ts: Date.now(),
+              dedupeKey: connection.connectionId + ":" + String(this.inboundOrdinal) + ":approval-withdrawn",
+              ...this.sessionHintFor(pending.threadRef.threadId),
+            };
+          }
           for (const [callRef, pending] of this.pendingToolCalls) {
             if (
               pending.connectionId === connection.connectionId &&
@@ -744,6 +785,97 @@ export class CodexRuntime implements AgentRuntime {
         this.clearTurns();
       }
     }
+  }
+
+  /** 记下进行中的 SuDuo 工具调用（item/started mcpToolCall，服务 suduo），完成时去掉（C1-2）。 */
+  private trackSuDuoCall(method: string, params: JsonValue | undefined): void {
+    if (method !== "item/started" && method !== "item/completed") return;
+    const object = asRecord(params);
+    const item = asRecord(object["item"]);
+    if (item["type"] !== "mcpToolCall" || item["server"] !== SUDUO_MCP_SERVER_NAME || typeof item["id"] !== "string") return;
+    const threadId = extractThreadRef(this.runtimeId, params)?.threadId;
+    if (threadId === undefined) return;
+    const calls = (this.suDuoCalls.get(threadId) ?? []).filter((call) => call.itemId !== item["id"]);
+    if (method === "item/started" && typeof item["tool"] === "string") {
+      calls.push({ itemId: item["id"], turnId: extractTurnRef(params)?.turnId ?? null, tool: item["tool"], arguments: item["arguments"] ?? null, claimed: false });
+    }
+    if (calls.length === 0) this.suDuoCalls.delete(threadId);
+    else this.suDuoCalls.set(threadId, calls.slice(-50));
+  }
+
+  /**
+   * SuDuo 工具调用前的征求同意（C1-2，ADR-0020；`default_tools_approval_mode = "writes"`）：用同一线程进行中的调用
+   * 按参数对上是哪个工具（请求里只有英文说明带工具名），问闸门——只读或本会话已完全同意的直接回 accept；其余弹确认卡，
+   * 用户决定后由 approve 回 accept / decline（不回 persist：完全同意由 SuDuo 记住，不交给 Codex）。
+   */
+  private async suDuoToolElicitation(connection: RpcConnection, id: JsonRpcId, rawParams: JsonValue | undefined): Promise<RuntimeEventDraft | null> {
+    const params = asRecord(rawParams);
+    const threadRef = extractThreadRef(this.runtimeId, rawParams);
+    if (threadRef === null) {
+      // 认不出属于哪个会话：拒绝（Codex 把拒绝交回模型）。
+      await connection.respond(id, { action: "decline" }).catch(() => undefined);
+      return this.runtimeErrorEvent(connection.connectionId, "tool confirmation request missing thread reference");
+    }
+    const meta = asRecord(params["_meta"]);
+    const turnId = typeof params["turnId"] === "string" ? params["turnId"] : null;
+    const located = this.locateSuDuoCall(threadRef.threadId, turnId, meta["tool_params"]);
+    const toolName = located?.tool ?? toolNameFromMessage(params["message"]) ?? "";
+    const sessionId = this.threadSessions.get(threadRef.threadId) ?? null;
+    const verdict =
+      sessionId === null
+        ? ({ verdict: "ask", entry: null } as const)
+        : toolVerdict(this.toolGate, sessionId, this.loadedThreads.get(threadRef.threadId)?.input.toolServer ?? null, toolName);
+    if (verdict.verdict === "allow") {
+      await connection.respond(id, { action: "accept" }).catch(() => undefined);
+      return null;
+    }
+    const approvalRef = randomUUID();
+    const entry = verdict.entry;
+    const args = toolCallArguments(meta["tool_params"] ?? located?.arguments ?? null);
+    this.pendingApprovals.set(approvalRef, { approvalRef, connectionId: connection.connectionId, requestId: id, nativeMethod: ELICITATION_METHOD, threadRef });
+    const label = toolGateLabel(entry, toolName);
+    return {
+      source: "runtime:" + this.runtimeId,
+      type: "approval.requested",
+      payload: {
+        kind: "other",
+        approvalRef,
+        connectionId: connection.connectionId,
+        requestId: String(id),
+        nativeMethod: ELICITATION_METHOD,
+        request: { threadId: threadRef.threadId, turnId, itemId: located?.itemId ?? null, tool: entry?.tool ?? toolName, arguments: args },
+        subject: "tool",
+        options: TOOL_CALL_CONFIRM_OPTIONS as unknown as JsonValue,
+        display: { toolName: label },
+        toolCall: {
+          tool: entry?.tool ?? toolName,
+          upstreamTool: entry?.upstreamTool ?? null,
+          source: (entry?.source ?? { kind: "suduo" }) as unknown as JsonValue,
+          risk: "write",
+          arguments: args,
+          agentId: "codex",
+          agentName: "Codex",
+          channel: "agent",
+          expiresAt: null,
+        },
+        extensions: { codex: { nativeType: ELICITATION_METHOD } },
+      },
+      threadRef,
+      turnRef: turnId === null ? null : { threadId: threadRef.threadId, turnId },
+      ts: Date.now(),
+      dedupeKey: connection.connectionId + ":" + String(this.inboundOrdinal),
+      ...this.sessionHintFor(threadRef.threadId),
+    };
+  }
+
+  /** 同一线程（同一回合）进行中、还没对上过的 SuDuo 调用里，参数一致的最近一个；对不上时取最近一个还没对上的。 */
+  private locateSuDuoCall(threadId: string, turnId: string | null, toolParams: JsonValue | undefined): { itemId: string; tool: string; arguments: JsonValue } | null {
+    const calls = (this.suDuoCalls.get(threadId) ?? []).filter((call) => !call.claimed && (turnId === null || call.turnId === null || call.turnId === turnId));
+    const wanted = canonicalJson(toolParams ?? null);
+    const match = [...calls].reverse().find((call) => canonicalJson(call.arguments) === wanted) ?? (calls.length === 1 ? calls[0] : undefined);
+    if (match === undefined) return null;
+    match.claimed = true;
+    return { itemId: match.itemId, tool: match.tool, arguments: match.arguments };
   }
 
   /** 哪些线程有回合在跑（换 app-server 只在都没有时做）：开回合通知记上；结束通知、「不在运行」的状态通知、线程关闭清掉。 */
@@ -1531,6 +1663,31 @@ function unsupportedRequestNotice(method: string): string {
   return "Codex sent a request SuDuo doesn't support yet, so it was skipped. Codex will keep going.";
 }
 
+/** 征求同意请求是 SuDuo 工具服务的工具调用确认吗（C1-2）：serverName = suduo 且 _meta.codex_approval_kind = mcp_tool_call。 */
+function isSuDuoToolElicitation(params: JsonValue | undefined): boolean {
+  const object = asRecord(params);
+  return object["serverName"] === SUDUO_MCP_SERVER_NAME && asRecord(object["_meta"])["codex_approval_kind"] === "mcp_tool_call";
+}
+
+/** 对不上进行中的调用时，从英文说明里取工具名（`Allow the suduo MCP server to run tool "write_note"?`）。 */
+function toolNameFromMessage(message: JsonValue | undefined): string | null {
+  if (typeof message !== "string") return null;
+  const match = /run tool "([^"]+)"/.exec(message);
+  return match?.[1] ?? null;
+}
+
+/** 键排序后的 JSON（参数比对用）。 */
+function canonicalJson(value: JsonValue): string {
+  const normalize = (input: JsonValue): JsonValue => {
+    if (Array.isArray(input)) return input.map(normalize);
+    if (input !== null && typeof input === "object") {
+      return Object.fromEntries(Object.keys(input).sort().map((key) => [key, normalize(input[key] as JsonValue)]));
+    }
+    return input;
+  };
+  return JSON.stringify(normalize(value));
+}
+
 interface PendingToolCall {
   callRef: string;
   connectionId: string;
@@ -1557,8 +1714,9 @@ function dynamicToolsParam(
 
 /**
  * 线程级配置覆盖（Codex 深合并）：房间档关掉所有者的 MCP 与连接器；SuDuo 工具服务按 S0 实测的配置注入——
- * 带令牌的请求头、长工具超时（写工具会等用户确认）、工具直接放行（不配时 never 档会拒绝调用；
- * 写操作的确认由 SuDuo 自己的确认卡负责）。两者都没有时不下发 config。
+ * 带令牌的请求头、长工具超时（兜底确认会挂起等用户）、`default_tools_approval_mode = "writes"`（C1-2，ADR-0020：
+ * 只读工具直接调，写工具调用前发征求同意请求，SuDuo 弹确认卡；只读标注由 SuDuo 在 tools/list 里重写）。
+ * 两者都没有时不下发 config。
  */
 export function threadConfig(
   roomOff: Record<string, JsonValue> | null,
@@ -1580,7 +1738,7 @@ export function threadConfig(
         http_headers: { Authorization: `Bearer ${toolServer.token}` },
         tool_timeout_sec: toolServer.toolTimeoutSec,
         startup_timeout_sec: 20,
-        default_tools_approval_mode: "approve",
+        default_tools_approval_mode: "writes",
       },
     };
   }

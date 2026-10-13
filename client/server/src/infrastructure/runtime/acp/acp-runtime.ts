@@ -6,6 +6,8 @@ import { Readable, Writable } from "node:stream";
 import type * as acp from "@agentclientprotocol/sdk";
 import {
   SUDUO_MCP_SERVER_NAME,
+  TOOL_CALL_CONFIRM_OPTIONS,
+  toolCallArguments,
   type AgentRuntime,
   type ApprovalDecision,
   type ApprovalOption,
@@ -26,6 +28,7 @@ import {
   type ThreadRef,
 } from "@suduo/client-contracts";
 import { withLoopbackNoProxy } from "../../mcp/loopback-no-proxy.js";
+import { toolGateLabel, toolVerdict, type SuDuoToolGate } from "../../mcp/tool-gate.js";
 import { AgentNotReadyError } from "../agent-not-ready.js";
 import { EventChannel } from "../event-channel.js";
 import { acpProfile, pickMode, type AcpProfile } from "./acp-profiles.js";
@@ -59,6 +62,11 @@ export interface AcpRuntimeOptions {
   idleMs?: number;
   /** 启动、建会话的超时；默认 90 秒（Node 写的 CLI 首次启动慢）。 */
   startTimeoutMs?: number;
+  /**
+   * 工具调用前确认的闸门（能力层一期 C1-2，ADR-0020）：SuDuo 工具的只读 / 写、来源与本会话是否已完全同意。
+   * 不传时按令牌授予的 SuDuo 工具当只读放行。
+   */
+  toolGate?: SuDuoToolGate;
   log?(line: Record<string, unknown>): void;
 }
 
@@ -101,6 +109,8 @@ interface PendingPermission {
   options: acp.PermissionOption[];
   toolCallId: string;
   connectionId: string;
+  /** SuDuo 工具的调用前确认卡（C1-2）：同意只回「允许一次」（Qwen 的「总是允许」会写进用户仓库，ADR-0020 第 3 条）。 */
+  toolCall?: true;
 }
 
 interface AcpSession {
@@ -216,6 +226,14 @@ export class AcpRuntime implements AgentRuntime {
       throw new Error("ACP permission request is not pending: " + input.approvalRef);
     }
     session.approvals.delete(input.approvalRef);
+    if (pending.toolCall === true && input.decision !== "cancel") {
+      // 同意 / 完全同意都只回「允许一次」（完全同意由 SuDuo 记住）；拒绝回「拒绝一次」，Agent 没给这个选项就按取消回。
+      const accepted = input.decision === "accept" || input.decision === "acceptForSession" || input.decision === "acceptAlways";
+      const option = pending.options.find((candidate) => candidate.kind === (accepted ? "allow_once" : "reject_once"));
+      if (!accepted) session.translator.markDeclined(pending.toolCallId);
+      pending.resolve(option === undefined ? { outcome: { outcome: "cancelled" } } : { outcome: { outcome: "selected", optionId: option.optionId } });
+      return { acknowledged: true };
+    }
     if (input.decision === "cancel") {
       session.translator.markDeclined(pending.toolCallId);
       session.translator.markInterruptRequested();
@@ -435,12 +453,29 @@ export class AcpRuntime implements AgentRuntime {
     const allow = optionFor(request.options, "accept") ?? request.options.find((option) => option.kind === "allow_always");
     const reject = optionFor(request.options, "decline") ?? request.options.find((option) => option.kind === "reject_always");
     const answer = (option: acp.PermissionOption | undefined) => Promise.resolve(option === undefined ? cancelled : { outcome: { outcome: "selected" as const, optionId: option.optionId } });
+    // SuDuo 工具服务的工具（C1-2，ADR-0020；严格认：工具类型为 other、标题是 SuDuo 的写法、且在这个会话被授予的工具里）：
+    // 只读回「允许一次」；写在只读档拒绝，其余档弹 SuDuo 的确认卡（完全同意过的直接允许一次）。ACP 回包只用「允许一次」。
+    const suDuoTool = suDuoPermissionTool(request.toolCall);
+    const verdict = suDuoTool === null ? null : toolVerdict(this.options.toolGate, session.sessionId, session.toolServer, suDuoTool);
+    if (verdict !== null && verdict.entry !== null) {
+      // Agent 没给「允许一次」时只读也不放行（只有「总是允许」会写进 Agent 的设置，例如 Qwen 写进用户仓库）：按取消回；
+      // 写照样出卡，同意时同样没有「允许一次」可回，按取消回（approve 里）。
+      const allowOnce = request.options.find((option) => option.kind === "allow_once");
+      if (verdict.verdict === "allow") {
+        if (allowOnce === undefined) this.log({ event: "acp.suduo_tool_no_allow_once", agent: this.agentId });
+        return answer(allowOnce);
+      }
+      if (session.approvalMode === "readonly") {
+        // 同理只回「拒绝一次」（没有就按取消回），不回「总是拒绝」。
+        session.translator.markDeclined(request.toolCall.toolCallId);
+        return answer(request.options.find((option) => option.kind === "reject_once"));
+      }
+      return this.suDuoToolCard(session, connectionId, request, verdict.entry);
+    }
     switch (session.approvalMode) {
       case "readonly":
-        // SuDuo 自己的工具：只读会话的令牌只授予这个会话该有的 SuDuo 工具（读工具，评审会话另有交回意见的
-        // review_submit；没有改文件、跑命令、对外写），认得出且在授予清单里就放行。Gemini 把它们报成 other，
-        // 不认的话房间任务里读不到需求（2026-10-08 实测）。
-        if (readKinds.has(kind) || grantedSuDuoTool(session, request.toolCall)) return answer(allow);
+        // 只读会话里认得出、在授予清单里的 SuDuo 工具已在上面放行；这里只放行读类工具。
+        if (readKinds.has(kind)) return answer(allow);
         session.translator.markDeclined(request.toolCall.toolCallId);
         return answer(reject);
       case "full":
@@ -472,6 +507,47 @@ export class AcpRuntime implements AgentRuntime {
             subject: described.subject,
             options: choices as unknown as JsonValue,
             display: described.display,
+          },
+        },
+      ]);
+    });
+  }
+
+  /** SuDuo 写工具的调用前确认卡（C1-2）：与 Codex、Claude 同一种卡；决定后在 approve 里回「允许一次」/「拒绝一次」。 */
+  private suDuoToolCard(
+    session: AcpSession,
+    connectionId: string,
+    request: acp.RequestPermissionRequest,
+    entry: NonNullable<ReturnType<typeof toolVerdict>["entry"]>,
+  ): Promise<acp.RequestPermissionResponse> {
+    const approvalRef = randomUUID();
+    const args = toolCallArguments(request.toolCall.rawInput ?? null);
+    return new Promise<acp.RequestPermissionResponse>((resolve) => {
+      session.approvals.set(approvalRef, { resolve, options: request.options, toolCallId: request.toolCall.toolCallId, connectionId, toolCall: true });
+      this.emit(session, [
+        {
+          type: "approval.requested",
+          payload: {
+            kind: "other",
+            approvalRef,
+            connectionId,
+            requestId: request.toolCall.toolCallId,
+            nativeMethod: "session/request_permission",
+            request: { itemId: request.toolCall.toolCallId, tool: entry.tool, arguments: args },
+            subject: "tool",
+            options: TOOL_CALL_CONFIRM_OPTIONS as unknown as JsonValue,
+            display: { toolName: toolGateLabel(entry, entry.tool) },
+            toolCall: {
+              tool: entry.tool,
+              upstreamTool: entry.upstreamTool,
+              source: entry.source as unknown as JsonValue,
+              risk: "write",
+              arguments: args,
+              agentId: this.agentId,
+              agentName: this.options.agentName,
+              channel: "agent",
+              expiresAt: null,
+            },
           },
         },
       ]);
@@ -868,8 +944,3 @@ function quoteWindows(value: string): string {
   return /[\s"&|<>^]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 }
 
-/** 权限请求是这个会话有权用的 SuDuo 工具（严格认标题，且在令牌授予的清单里）。 */
-function grantedSuDuoTool(session: { toolServer: RuntimeToolServer | null }, toolCall: { title?: string | null; kind?: string | null }): boolean {
-  const name = suDuoPermissionTool(toolCall);
-  return name !== null && session.toolServer?.tools?.includes(name) === true;
-}

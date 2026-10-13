@@ -1,3 +1,5 @@
+import type { JsonValue } from "./events.js";
+
 /**
  * 会话里的 SuDuo 工具（ADR-0008）：本机服务通过 Codex 的 dynamicTools 挂到会话线程上，
  * 模型调用时由本机服务执行。这里是前后端共用的名字、展示文案与确认卡载荷。
@@ -37,6 +39,12 @@ export type RetiredSuDuoToolName = (typeof RETIRED_SUDUO_TOOL_NAMES)[number];
 
 /** 新会话实际挂的 SuDuo 工具。 */
 export type ActiveSuDuoToolName = Exclude<SuDuoToolName, RetiredSuDuoToolName>;
+
+/**
+ * SuDuo 自带工具里的对外写工具（能力层一期 C1-2，D-T11「固定清单」）：调用前要确认，其余按只读。
+ * 运行时没接调用前确认的闸门时也据此判断。
+ */
+export const SUDUO_WRITE_TOOL_NAMES = ["suduo_comment_submit"] as const satisfies readonly ActiveSuDuoToolName[];
 
 export function isRetiredSuDuoToolName(value: string): value is RetiredSuDuoToolName {
   return (RETIRED_SUDUO_TOOL_NAMES as readonly string[]).includes(value);
@@ -98,6 +106,133 @@ export interface SuDuoToolConfirmationDto {
    * pending=true 表示那张卡还没决定。
    */
   duplicateOf: { at: number; pending?: boolean } | null;
+}
+
+/**
+ * 工具调用前确认（能力层一期 C1-2，ADR-0020）：SuDuo 工具服务里的写工具（SuDuo 自带的写工具与「我的 MCP」的写工具）
+ * 在调用之前弹的确认卡。三条通道（Codex 的征求同意、Claude 的权限回调、ACP 的权限请求）与工具服务的兜底共用这一种卡，
+ * 放在审批载荷顶层的 `toolCall`。决定只有三种：同意（只放行这一次）、完全同意（本会话之后的全部写操作不再询问，
+ * SuDuo 自己记住，ADR-0020 第 3 条）、拒绝。
+ */
+export interface ToolCallConfirmationDto {
+  /** 交给 Agent 的工具名（SuDuo 工具服务里的名字，不带 suduo 前缀；我的 MCP 为 `<短名>__<工具名>`）。认不出时为空串。 */
+  tool: string;
+  /** 我的 MCP：上游服务里的原名；SuDuo 自带工具为 null。 */
+  upstreamTool: string | null;
+  source: ToolCallSourceDto;
+  /** 一期只有写操作要确认。 */
+  risk: "write";
+  /** 调用参数（原样；太大时为截断后的 JSON 文本）。 */
+  arguments: JsonValue;
+  /** 哪家 Agent 想调用（显示「Claude Code 想调用 …」）。 */
+  agentId: string | null;
+  agentName: string | null;
+  /** agent = Agent 调用前来问（征求同意 / 权限回调 / 权限请求）；fallback = Agent 不会来问，工具服务挂起这次调用来问。 */
+  channel: "agent" | "fallback";
+  /** fallback：到这个时刻还没决定就按「未同意」返回（R10）。 */
+  expiresAt: number | null;
+  /**
+   * 发评论（SuDuo 自带的对外写工具）的卡另带要发到哪条需求、本会话是否发过相同内容（只告知，不拒绝；ADR-0004）。
+   * 本机服务在入账前补上；其他工具没有。
+   */
+  comment?: {
+    requirement: { number: number | null; title: string | null } | null;
+    duplicateOf: { at: number; pending?: boolean } | null;
+  };
+}
+
+/** 工具来源：SuDuo 自带，或成员在 SuDuo 里添加的「我的 MCP」（显示「我的 MCP <名>」）。 */
+export type ToolCallSourceDto = { kind: "suduo" } | { kind: "capability"; capabilityId: string; name: string };
+
+/** 工具服务兜底挂起的确认卡在审批表里的原生方法名（Agent 来问的卡用各家自己的方法名）。 */
+export const SUDUO_TOOL_CONFIRM_METHOD = "suduo/tool-confirm";
+
+/**
+ * 兜底确认卡的连接 id：不属于任何运行时连接；与发评论的草稿卡（`SUDUO_MCP_CONNECTION_ID`）不同，本机服务重启时作废
+ * （调用已经不在了，没有草稿语义，R10）。
+ */
+export const SUDUO_TOOL_CONFIRM_CONNECTION_ID = "suduo-tool-confirm";
+
+/** 工具调用前确认卡的三个选项（ADR-0020 第 3 条）。 */
+export const TOOL_CALL_CONFIRM_OPTIONS = [
+  { id: "accept", decision: "accept" },
+  { id: "acceptForSession", decision: "acceptForSession" },
+  { id: "decline", decision: "decline" },
+] as const;
+
+/** 调用参数存进确认卡的上限（JSON 字符数）；超过就存截断后的 JSON 文本。 */
+const TOOL_CALL_ARGUMENTS_LIMIT = 16_000;
+
+/** 确认卡里放的参数：原样，太大时截成 JSON 文本。 */
+export function toolCallArguments(args: unknown): JsonValue {
+  let text: string;
+  try {
+    text = JSON.stringify(args ?? null);
+  } catch {
+    return null;
+  }
+  if (text.length <= TOOL_CALL_ARGUMENTS_LIMIT) return (args ?? null) as JsonValue;
+  return text.slice(0, TOOL_CALL_ARGUMENTS_LIMIT) + "…";
+}
+
+/** 从审批载荷里认出工具调用前确认卡；形状对不上返回 null。 */
+export function toolCallConfirmationOf(payload: unknown): ToolCallConfirmationDto | null {
+  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const raw = (payload as Record<string, unknown>)["toolCall"];
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const card = raw as Record<string, unknown>;
+  if (typeof card["tool"] !== "string" || card["risk"] !== "write") return null;
+  return {
+    tool: card["tool"],
+    upstreamTool: typeof card["upstreamTool"] === "string" ? card["upstreamTool"] : null,
+    source: toolCallSourceOf(card["source"]) ?? { kind: "suduo" },
+    risk: "write",
+    arguments: (card["arguments"] ?? null) as JsonValue,
+    agentId: typeof card["agentId"] === "string" ? card["agentId"] : null,
+    agentName: typeof card["agentName"] === "string" ? card["agentName"] : null,
+    channel: card["channel"] === "fallback" ? "fallback" : "agent",
+    expiresAt: typeof card["expiresAt"] === "number" ? card["expiresAt"] : null,
+    ...commentOf(card["comment"]),
+  };
+}
+
+function commentOf(value: unknown): Pick<ToolCallConfirmationDto, "comment"> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return {};
+  const comment = value as Record<string, unknown>;
+  const requirement = comment["requirement"] as Record<string, unknown> | null | undefined;
+  const duplicate = comment["duplicateOf"] as Record<string, unknown> | null | undefined;
+  return {
+    comment: {
+      requirement:
+        requirement !== null && typeof requirement === "object"
+          ? { number: typeof requirement["number"] === "number" ? requirement["number"] : null, title: typeof requirement["title"] === "string" ? requirement["title"] : null }
+          : null,
+      duplicateOf:
+        duplicate !== null && typeof duplicate === "object" && typeof duplicate["at"] === "number"
+          ? { at: duplicate["at"], ...(duplicate["pending"] === true ? { pending: true } : {}) }
+          : null,
+    },
+  };
+}
+
+/** 认出工具来源（账本里的 `source`）；不是「我的 MCP」的写法返回 null（= SuDuo 自带）。 */
+export function toolCallSourceOf(value: unknown): ToolCallSourceDto | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  const source = value as Record<string, unknown>;
+  if (source["kind"] === "capability" && typeof source["capabilityId"] === "string" && typeof source["name"] === "string") {
+    return { kind: "capability", capabilityId: source["capabilityId"], name: source["name"] };
+  }
+  return source["kind"] === "suduo" ? { kind: "suduo" } : null;
+}
+
+/**
+ * 账本里 SuDuo 工具调用（`dynamicToolCall`）的附加字段（C1-2，需求 4.4）：本机服务在入账前补上，时间线据此显示来源
+ * 与「已按完全同意放行」。`source` 缺省 = SuDuo 自带。
+ */
+export interface SuDuoToolItemExtras {
+  source?: ToolCallSourceDto;
+  /** full = 这次写调用是按本会话的「完全同意」放行的（没再问）。 */
+  consent?: "full";
 }
 
 /** `GET /api/v1/sessions/:id/context`：会话关联的 SuDuo 上下文。 */

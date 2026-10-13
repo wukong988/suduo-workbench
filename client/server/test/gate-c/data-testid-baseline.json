@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 524,
+  "total": 531,
   "files": {
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
@@ -382,10 +382,16 @@
     ],
     "web/src/features/sessions/ApprovalDock.tsx": [
       "approval-accept",
+      "approval-accept-session",
       "approval-card",
       "approval-decline",
       "approval-more",
       "approval-origin",
+      "tool-call-duplicate",
+      "tool-call-fallback",
+      "tool-call-meta",
+      "tool-call-params",
+      "tool-call-title",
       "tool-confirm-comment",
       "tool-confirm-duplicate",
       "tool-confirm-title"
@@ -487,6 +493,7 @@
       "change-card",
       "plan-checklist",
       "tool-card",
+      "tool-consent-note",
       "turn",
       "turn-card",
       "turn-error",

@@ -13,7 +13,13 @@ export async function consumeRuntimeUntilAborted(input: {
    * 客户端自定义工具调用（ADR-0008）：`tool.call-*` 事件不进账本（Codex 自己的
    * dynamicToolCall item 已经在账本里），交给工具服务异步执行。
    */
-  toolCalls?: { handle(event: RuntimeEventDraft): void };
+  toolCalls?: {
+    handle(event: RuntimeEventDraft): void;
+    /** 入账前给 SuDuo 工具调用补来源与「已按完全同意放行」（能力层一期 C1-2）。 */
+    decorate?(event: RuntimeEventDraft): RuntimeEventDraft;
+    /** 回合结束：还挂着的兜底确认按未同意返回（C1-2）。 */
+    turnEnded?(event: RuntimeEventDraft): void;
+  };
   signal: AbortSignal;
   onError?(error: unknown): void;
   onActivity?(): void;
@@ -52,8 +58,15 @@ export async function consumeRuntimeUntilAborted(input: {
           }
           continue;
         }
+        let ingestable = event;
         try {
-          input.ingestor.ingest(event);
+          ingestable = input.toolCalls?.decorate?.(event) ?? event;
+          if (event.type === "turn.completed" || event.type === "turn.interrupted") input.toolCalls?.turnEnded?.(event);
+        } catch (error) {
+          input.onError?.(error);
+        }
+        try {
+          input.ingestor.ingest(ingestable);
         } catch (error) {
           input.onError?.(error);
         }

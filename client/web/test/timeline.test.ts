@@ -473,3 +473,34 @@ describe("会话时间线 · SuDuo 自定义工具（ADR-0008）", () => {
     expect(stepsOf(onlyTurn(resolved.timeline))[0]).toMatchObject({ title: "已批准：发评论到 REQ-1「订单详情」", status: "completed" });
   });
 });
+
+describe("会话时间线 · 工具调用前确认与我的 MCP（能力层一期）", () => {
+  const toolCall = (ref: string, card: Record<string, JsonValue>) =>
+    ev("approval.requested", { kind: "other", approvalRef: ref, nativeMethod: "mcpServer/elicitation/request", subject: "tool", request: { tool: String(card["tool"]) }, toolCall: card });
+  const jira = { tool: "jira__create_issue", upstreamTool: "create_issue", source: { kind: "capability", capabilityId: "c1", name: "jira" }, risk: "write", arguments: {}, agentId: "codex", agentName: "Codex", channel: "agent", expiresAt: null };
+
+  it("确认卡的步骤说清要调用什么；完全同意写成「本会话之后的写操作不再询问」", () => {
+    const projection = projectEvents([
+      started(),
+      toolCall("ap-1", jira),
+      ev("approval.resolved", { decision: "acceptForSession", approvalRef: "ap-1", acknowledged: true }),
+      toolCall("ap-2", { ...jira, tool: "comment_submit", upstreamTool: null, source: { kind: "suduo" } }),
+    ]);
+    expect(shape(onlyTurn(projection.timeline).blocks)).toEqual([
+      "steps:已完全同意（本会话之后的写操作不再询问）：我的 MCP jira · create_issue|等你确认：发评论",
+    ]);
+  });
+
+  it("我的 MCP 的工具调用显示来源（旧事件没有来源时用短名）；按完全同意放行的标注出来", () => {
+    const projection = projectEvents([
+      started(),
+      item("completed", { id: "c-1", type: "dynamicToolCall", tool: "suduo_jira__create_issue", arguments: { title: "x" }, status: "completed", success: true, contentItems: [], source: { kind: "capability", capabilityId: "c1", name: "Jira Cloud" }, consent: "full" }),
+      item("completed", { id: "c-2", type: "dynamicToolCall", tool: "suduo_db_ro__lookup", arguments: {}, status: "completed", success: true, contentItems: [] }),
+      item("completed", { id: "c-3", type: "dynamicToolCall", tool: "suduo_requirement_get", arguments: {}, status: "completed", success: true, contentItems: [] }),
+    ]);
+    const block = onlyTurn(projection.timeline).blocks[0];
+    const steps = block?.kind === "steps" ? block.steps : [];
+    expect(steps.map((step) => step.title)).toEqual(["调用 我的 MCP Jira Cloud · create_issue", "调用 我的 MCP db_ro · lookup", "查看需求"]);
+    expect(steps.map((step) => step.note)).toEqual(["已按完全同意放行", undefined, undefined]);
+  });
+});

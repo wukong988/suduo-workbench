@@ -6,9 +6,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { JsonValue, RuntimeEventDraft, ThreadRef } from "@suduo/client-contracts";
 import { OMITTED_IMAGE_URL } from "../src/infrastructure/runtime/suduo-tool-item.js";
 import { snippetDiff } from "../src/infrastructure/runtime/snippet-diff.js";
-import { claudePermissionOptions, sameQueryShape } from "../src/infrastructure/runtime/claude/claude-permissions.js";
-import { ClaudeRuntime, claudeEffort, describePermission, sessionRules, type ClaudeSdk } from "../src/infrastructure/runtime/claude/claude-runtime.js";
+import { claudePermissionOptions, sameQueryShape, suDuoHookDecision } from "../src/infrastructure/runtime/claude/claude-permissions.js";
+import { ClaudeRuntime, claudeEffort, describePermission, sessionRules, suDuoMcpToolName, type ClaudeSdk } from "../src/infrastructure/runtime/claude/claude-runtime.js";
 import { ClaudeTurnTranslator, type TranslatedEvent } from "../src/infrastructure/runtime/claude/claude-translator.js";
+import type { SuDuoToolGate } from "../src/infrastructure/mcp/tool-gate.js";
+import { testToolConsent } from "./helpers/tool-consent.js";
 
 /** 多 Agent S3：Claude Code 运行时（ADR-0014，技术设计 2.4、4.1、4.2；S0 实测）。 */
 
@@ -158,8 +160,10 @@ describe("Claude 消息翻译成 SuDuo 的条目", () => {
 });
 
 describe("权限档位与审批卡", () => {
-  it("四档映射；SuDuo 工具服务整个放行；只读只加载用户级设置、关 hooks、只用 SuDuo 的 MCP、禁写", () => {
-    expect(claudePermissionOptions("ask")).toMatchObject({ permissionMode: "default", settingSources: ["user", "project", "local"], strictMcpConfig: false, allowedTools: ["mcp__suduo"] });
+  it("四档映射；SuDuo 工具不再整体放行（只读档除外，C1-2）；只读只加载用户级设置、关 hooks、只用 SuDuo 的 MCP、禁写", () => {
+    // 询问 / 自动 / 完全访问：SuDuo 工具交给 canUseTool 按只读 / 写判定（ADR-0020）
+    expect(claudePermissionOptions("ask")).toMatchObject({ permissionMode: "default", settingSources: ["user", "project", "local"], strictMcpConfig: false, allowedTools: [] });
+    expect(claudePermissionOptions("full").allowedTools).not.toContain("mcp__suduo");
     expect(claudePermissionOptions("auto")).toMatchObject({ permissionMode: "acceptEdits" });
     expect(claudePermissionOptions("full")).toMatchObject({ permissionMode: "bypassPermissions", allowDangerouslySkipPermissions: true });
     const readonly = claudePermissionOptions("readonly");
@@ -278,7 +282,7 @@ class FakeQuery {
   }
 }
 
-function setup(options: { exists?: boolean; executable?: string | null; startDelayMs?: number; idleMs?: number; models?: ModelInfo[] } = {}) {
+function setup(options: { exists?: boolean; executable?: string | null; startDelayMs?: number; idleMs?: number; models?: ModelInfo[]; toolGate?: SuDuoToolGate } = {}) {
   const queries: FakeQuery[] = [];
   const reportedModels: ModelInfo[][] = [];
   const sdk: ClaudeSdk = {
@@ -300,6 +304,7 @@ function setup(options: { exists?: boolean; executable?: string | null; startDel
     onAuthRequired: () => (authRequired += 1),
     onSupportedModels: (models) => reportedModels.push(models),
     ...(options.idleMs === undefined ? {} : { idleMs: options.idleMs }),
+    ...(options.toolGate === undefined ? {} : { toolGate: options.toolGate }),
   });
   const abort = new AbortController();
   const events: RuntimeEventDraft[] = [];
@@ -590,5 +595,100 @@ describe("Claude 运行时", () => {
     await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(1));
     await context.runtime.startTurn({ ...turnInput(threadRef, "二"), reasoningEffort: "low" });
     await vi.waitFor(() => expect(context.queries[0]!.calls).toContain('applyFlagSettings:{"effortLevel":"low"}'));
+  });
+});
+
+describe("SuDuo 工具调用前确认（能力层一期 C1-2）", () => {
+  const suduo = { name: "suduo", source: "dynamic" };
+  const ask = (context: ReturnType<typeof setup>, tool: string, input: Record<string, unknown>, toolUseID: string, signal = new AbortController().signal) =>
+    context.queries[0]!.options.canUseTool!(`mcp__suduo__${tool}`, input, {
+      signal,
+      toolUseID,
+      requestId: "req-" + toolUseID,
+      mcpServer: suduo,
+      suggestions: [{ type: "addRules", rules: [{ toolName: `mcp__suduo__${tool}` }], behavior: "allow", destination: "localSettings" }],
+    } as never);
+  const cards = (context: ReturnType<typeof setup>) => context.ofType("approval.requested").map((event) => event.payload as Record<string, JsonValue>);
+
+  it("canUseTool：只读直接放行；写弹 SuDuo 的确认卡，同意 / 完全同意只回 allow（不带 updatedPermissions），拒绝回 deny；完全同意后不再问", async () => {
+    const consent = testToolConsent();
+    const context = setup({ toolGate: consent });
+    const threadRef = await started(context);
+    await context.runtime.startTurn(turnInput(threadRef, "写"));
+    await vi.waitFor(() => expect(context.queries).toHaveLength(1));
+    // 询问档不再整体放行 SuDuo 工具：交给 canUseTool
+    expect(context.queries[0]!.options.allowedTools).not.toContain("mcp__suduo");
+    expect(await ask(context, "requirement_get", {}, "tu-r")).toEqual({ behavior: "allow", updatedInput: {} });
+    expect(await ask(context, "shop_db__lookup", { id: "1" }, "tu-l")).toEqual({ behavior: "allow", updatedInput: { id: "1" } });
+    expect(cards(context)).toHaveLength(0);
+
+    const pending = ["a", "b", "c"].map((id) => ask(context, "shop_db__create_item", { title: id }, "tu-" + id));
+    await vi.waitFor(() => expect(cards(context)).toHaveLength(3));
+    expect(cards(context)[0]).toMatchObject({
+      kind: "other",
+      subject: "tool",
+      nativeMethod: "claude/canUseTool",
+      request: { itemId: "tu-a", tool: "shop_db__create_item" },
+      display: { toolName: "Shop DB · create_item" },
+      toolCall: { tool: "shop_db__create_item", upstreamTool: "create_item", source: { kind: "capability", name: "Shop DB" }, arguments: { title: "a" }, agentId: "claude-code", agentName: "Claude Code", channel: "agent" },
+    });
+    expect((cards(context)[0]!["options"] as Array<Record<string, JsonValue>>).map((option) => option["id"])).toEqual(["accept", "acceptForSession", "decline"]);
+    const refs = cards(context).map((card) => String(card["approvalRef"]));
+    for (const [index, decision] of (["accept", "acceptForSession", "decline"] as const).entries()) {
+      await context.runtime.approve({ sessionId: "s-1", threadRef, approvalRef: refs[index]!, decision });
+    }
+    const [accept, session, decline] = await Promise.all(pending);
+    expect(accept).toEqual({ behavior: "allow", updatedInput: { title: "a" } });
+    expect(session).toEqual({ behavior: "allow", updatedInput: { title: "b" } });
+    expect(decline).toMatchObject({ behavior: "deny" });
+
+    // 完全同意（由 ApprovalService 记进会话状态）之后：写也直接放行，留下通行票与标注
+    consent.grantFullConsent("s-1");
+    expect(await ask(context, "comment_submit", { body: "x" }, "tu-d")).toEqual({ behavior: "allow", updatedInput: { body: "x" } });
+    expect(cards(context)).toHaveLength(3);
+    expect(consent.takeTicket("s-1", "comment_submit")).toBe(true);
+    expect(consent.takeConsentMark("s-1", "comment_submit")).toBe(true);
+  });
+
+  it("Claude 撤回等确认的 SuDuo 写调用：卡片作废", async () => {
+    const context = setup({ toolGate: testToolConsent() });
+    const threadRef = await started(context);
+    await context.runtime.startTurn(turnInput(threadRef, "写"));
+    await vi.waitFor(() => expect(context.queries).toHaveLength(1));
+    const abort = new AbortController();
+    const result = ask(context, "shop_db__create_item", { title: "x" }, "tu-x", abort.signal);
+    await vi.waitFor(() => expect(cards(context)).toHaveLength(1));
+    abort.abort();
+    expect(await result).toMatchObject({ behavior: "deny" });
+    await vi.waitFor(() => expect(context.ofType("approval.withdrawn")).toHaveLength(1));
+  });
+
+  it("PreToolUse 钩子：写工具在完全访问档回 ask（转进 canUseTool）、只读档回 deny；只读工具不表态", async () => {
+    const hookOf = async (approvalMode: "ask" | "readonly" | "full") => {
+      const context = setup({ toolGate: testToolConsent() });
+      const threadRef = await started(context, approvalMode === "readonly" ? "readonly" : "ask");
+      await context.runtime.startTurn({ ...turnInput(threadRef, "一"), approvalMode });
+      await vi.waitFor(() => expect(context.queries).toHaveLength(1));
+      const matcher = context.queries[0]!.options.hooks!.PreToolUse![0]!;
+      expect(matcher.matcher).toBe("^mcp__suduo__");
+      return (tool: string) => matcher.hooks[0]!({ hook_event_name: "PreToolUse", tool_name: `mcp__suduo__${tool}`, tool_input: {}, tool_use_id: "tu", session_id: "x", transcript_path: "", cwd: "/repo" } as never, "tu", { signal: new AbortController().signal });
+    };
+    const full = await hookOf("full");
+    expect(await full("shop_db__create_item")).toMatchObject({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask" } });
+    expect(await full("comment_submit")).toMatchObject({ hookSpecificOutput: { permissionDecision: "ask" } });
+    expect(await full("unknown_tool")).toMatchObject({ hookSpecificOutput: { permissionDecision: "ask" } });
+    expect(await full("shop_db__lookup")).toEqual({});
+    const readonly = await hookOf("readonly");
+    expect(await readonly("shop_db__create_item")).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
+    expect(await readonly("requirement_get")).toEqual({});
+  });
+
+  it("认 SuDuo 工具看服务名：别家叫别的名字的服务不算；老 CLI 不带服务名时看前缀", () => {
+    expect(suDuoMcpToolName("mcp__suduo__shop_db__create_item", { name: "suduo", source: "dynamic" })).toBe("shop_db__create_item");
+    expect(suDuoMcpToolName("mcp__suduo__requirement_get", undefined)).toBe("requirement_get");
+    expect(suDuoMcpToolName("mcp__suduo__x", { name: "other", source: "user" })).toBeNull();
+    expect(suDuoMcpToolName("mcp__github__x", { name: "github", source: "user" })).toBeNull();
+    expect(suDuoHookDecision("auto", "write")).toBe("ask");
+    expect(suDuoHookDecision("readonly", "read")).toBeNull();
   });
 });

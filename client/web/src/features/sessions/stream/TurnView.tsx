@@ -233,6 +233,11 @@ function StepRow({ step, now }: { step: TimelineStep; now: number }) {
           {step.sessionRead === undefined ? step.title : <SessionReadTitle read={step.sessionRead} />}
           {step.progress === null ? null : <span className="text-subtle-foreground"> · {step.progress}</span>}
         </span>
+        {step.note === undefined ? null : (
+          <span className="shrink-0 rounded-xs bg-muted px-1 text-caption text-muted-foreground" data-testid="tool-consent-note">
+            {step.note}
+          </span>
+        )}
         {step.exitCode !== null && step.exitCode !== 0 ? (
           <span className="shrink-0 rounded-xs bg-danger-soft px-1 font-mono text-caption text-danger">{text.exitCode(step.exitCode)}</span>
         ) : null}

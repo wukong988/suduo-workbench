@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type {
   CanUseTool,
+  HookCallbackMatcher,
+  HookEvent,
   McpServerConfig,
   ModelInfo,
   Options,
@@ -13,6 +15,8 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import {
   SUDUO_MCP_SERVER_NAME,
+  TOOL_CALL_CONFIRM_OPTIONS,
+  toolCallArguments,
   type AgentRuntime,
   type ApprovalOption,
   type ApproveInput,
@@ -32,9 +36,10 @@ import {
   type ThreadRef,
 } from "@suduo/client-contracts";
 import { withLoopbackNoProxy } from "../../mcp/loopback-no-proxy.js";
+import { staticToolEntry, toolGateLabel, toolVerdict, type SuDuoToolGate } from "../../mcp/tool-gate.js";
 import { AgentNotReadyError } from "../agent-not-ready.js";
 import { EventChannel } from "../event-channel.js";
-import { claudePermissionOptions, sameQueryShape } from "./claude-permissions.js";
+import { SUDUO_TOOL_HOOK_MATCHER, claudePermissionOptions, sameQueryShape, suDuoHookDecision } from "./claude-permissions.js";
 import { ClaudeTurnTranslator, type TranslatedEvent } from "./claude-translator.js";
 
 export const CLAUDE_RUNTIME_ID = "claude-local";
@@ -70,6 +75,11 @@ export interface ClaudeRuntimeOptions {
   onSupportedModels?(models: ModelInfo[]): void;
   /** 没有回合在跑多久后关掉查询（下个回合续接）；默认 10 分钟。 */
   idleMs?: number;
+  /**
+   * 工具调用前确认的闸门（能力层一期 C1-2，ADR-0020）：SuDuo 工具的只读 / 写、来源与本会话是否已完全同意。
+   * 不传时按令牌授予的 SuDuo 工具当只读放行。
+   */
+  toolGate?: SuDuoToolGate;
   log?(line: Record<string, unknown>): void;
 }
 
@@ -87,6 +97,8 @@ interface PendingApproval {
   input: Record<string, unknown>;
   suggestions: PermissionUpdate[];
   connectionId: string;
+  /** SuDuo 工具的调用前确认卡（C1-2）：同意只回 allow，不回 updatedPermissions（会写进项目的 .claude/settings.local.json）。 */
+  toolCall?: true;
 }
 
 interface ClaudeSession {
@@ -228,6 +240,11 @@ export class ClaudeRuntime implements AgentRuntime {
       throw new Error("Claude approvalRef is not pending: " + input.approvalRef);
     }
     session.approvals.delete(input.approvalRef);
+    if (pending.toolCall === true && (input.decision === "accept" || input.decision === "acceptForSession" || input.decision === "acceptAlways")) {
+      // 「完全同意」由 SuDuo 记住（ADR-0020 第 3 条），这里只放行这一次。
+      pending.resolve({ behavior: "allow", updatedInput: pending.input });
+      return { acknowledged: true };
+    }
     switch (input.decision) {
       case "accept":
         pending.resolve({ behavior: "allow", updatedInput: pending.input });
@@ -416,6 +433,7 @@ export class ClaudeRuntime implements AgentRuntime {
           : { type: "preset", preset: "claude_code", append: session.developerInstructions },
       mcpServers: this.mcpServers(session),
       canUseTool: this.canUseTool(session, connectionId),
+      hooks: this.suDuoHooks(session),
       ...(typeof session.model === "string" ? { model: session.model } : {}),
       ...(claudeEffort(session.effort) === null ? {} : { effort: claudeEffort(session.effort)! }),
       stderr: (data: string) => {
@@ -487,6 +505,8 @@ export class ClaudeRuntime implements AgentRuntime {
         // 选择题式提问的界面还没有（S5）：让它在回复里直接问。
         return Promise.resolve({ behavior: "deny", message: "Ask the user in your reply instead; this client can't show multiple-choice questions." });
       }
+      const suDuoTool = suDuoMcpToolName(toolName, options.mcpServer);
+      if (suDuoTool !== null) return this.suDuoToolPermission(session, connectionId, suDuoTool, input, options);
       const approvalRef = randomUUID();
       const suggestions = options.suggestions ?? [];
       const described = describePermission(toolName, input, {
@@ -531,6 +551,95 @@ export class ClaudeRuntime implements AgentRuntime {
           },
         ]);
       });
+    };
+  }
+
+  /**
+   * SuDuo 工具的调用前确认（C1-2，ADR-0020）：只读、或本会话已完全同意的写直接放行；其余弹 SuDuo 的确认卡
+   * （同意 / 完全同意 / 拒绝），与 Codex、ACP 同一种卡。
+   */
+  private suDuoToolPermission(
+    session: ClaudeSession,
+    connectionId: string,
+    tool: string,
+    input: Record<string, unknown>,
+    options: Parameters<CanUseTool>[2],
+  ): Promise<PermissionResult> {
+    const verdict = toolVerdict(this.options.toolGate, session.sessionId, session.toolServer, tool);
+    if (verdict.verdict === "allow") return Promise.resolve({ behavior: "allow", updatedInput: input });
+    const approvalRef = randomUUID();
+    const entry = verdict.entry;
+    const args = toolCallArguments(input);
+    return new Promise<PermissionResult>((resolve) => {
+      session.approvals.set(approvalRef, { resolve, toolUseId: options.toolUseID, input, suggestions: [], connectionId, toolCall: true });
+      options.signal.addEventListener(
+        "abort",
+        () => {
+          if (!session.approvals.delete(approvalRef)) return;
+          resolve({ behavior: "deny", message: "The request was withdrawn." });
+          this.emitRaw(session, { type: "approval.withdrawn", payload: { approvalRef, reason: "Claude withdrew this permission request" } });
+        },
+        { once: true },
+      );
+      this.emit(session, [
+        {
+          type: "approval.requested",
+          payload: {
+            kind: "other",
+            approvalRef,
+            connectionId,
+            requestId: options.requestId,
+            nativeMethod: "claude/canUseTool",
+            request: { toolName: "mcp__" + SUDUO_MCP_SERVER_NAME + "__" + tool, itemId: options.toolUseID, tool: entry?.tool ?? tool, arguments: args },
+            subject: "tool",
+            options: TOOL_CALL_CONFIRM_OPTIONS as unknown as JsonValue,
+            display: { toolName: toolGateLabel(entry, tool) },
+            toolCall: {
+              tool: entry?.tool ?? tool,
+              upstreamTool: entry?.upstreamTool ?? null,
+              source: (entry?.source ?? { kind: "suduo" }) as unknown as JsonValue,
+              risk: "write",
+              arguments: args,
+              agentId: CLAUDE_AGENT_ID,
+              agentName: "Claude Code",
+              channel: "agent",
+              expiresAt: null,
+            },
+          },
+        },
+      ]);
+    });
+  }
+
+  /**
+   * SuDuo 工具的 PreToolUse 钩子（C1-2，2026-10-12 实测）：写工具在完全访问档回 "ask" 转进 canUseTool（否则不问就执行），
+   * 在只读档回 "deny"（只读档整体放行 SuDuo 工具，写的要拦下）。只读工具不表态。钩子是 SDK 回调，不受
+   * `disableAllHooks` 影响；不写任何设置文件。
+   */
+  private suDuoHooks(session: ClaudeSession): Partial<Record<HookEvent, HookCallbackMatcher[]>> {
+    return {
+      PreToolUse: [
+        {
+          matcher: SUDUO_TOOL_HOOK_MATCHER,
+          hooks: [
+            async (input) => {
+              const toolName = "tool_name" in input && typeof input.tool_name === "string" ? input.tool_name : "";
+              const tool = suDuoMcpToolName(toolName, undefined);
+              if (tool === null) return {};
+              const entry = this.options.toolGate === undefined ? staticToolEntry(session.toolServer, tool) : this.options.toolGate.describe(session.sessionId, tool);
+              const decision = suDuoHookDecision(session.approvalMode, entry?.risk ?? "write");
+              if (decision === null) return {};
+              return {
+                hookSpecificOutput: {
+                  hookEventName: "PreToolUse",
+                  permissionDecision: decision,
+                  permissionDecisionReason: decision === "deny" ? "This session is read-only, so SuDuo doesn't run write tools." : "SuDuo asks before write tools run.",
+                },
+              };
+            },
+          ],
+        },
+      ],
     };
   }
 
@@ -671,6 +780,18 @@ export function describePermission(
 }
 
 const FILE_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
+
+/**
+ * 认出 SuDuo 工具服务的工具（C1-2）：权限回调带的 MCP 服务名是 suduo（老 CLI 不带这个字段时看工具名前缀）；
+ * 返回 SuDuo 工具服务里的名字（不带前缀），不是返回 null。
+ */
+export function suDuoMcpToolName(toolName: string, mcpServer: { name: string; source: string } | undefined): string | null {
+  const prefix = "mcp__" + SUDUO_MCP_SERVER_NAME + "__";
+  if (!toolName.startsWith(prefix)) return null;
+  if (mcpServer !== undefined && mcpServer.name !== SUDUO_MCP_SERVER_NAME) return null;
+  const name = toolName.slice(prefix.length);
+  return name === "" ? null : name;
+}
 
 /** SuDuo 的推理强度 → Claude 的（low / medium / high / xhigh / max）；跟随默认为 null。 */
 export function claudeEffort(effort: string | null | undefined): "low" | "medium" | "high" | "xhigh" | "max" | null {

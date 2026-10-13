@@ -29,37 +29,61 @@ export class RuntimeSupervisor {
      * SuDuo 本机 MCP 工具服务（ADR-0015）：令牌表与当前地址（本机服务还没监听时为 null）。
      * 不传时一律走 dynamicTools（测试与老调用方）。
      */
-    private readonly toolServer: { tokens: ToolTokenRegistry; url: () => string | null } | null = null,
+    private readonly toolServer: {
+      tokens: ToolTokenRegistry;
+      url: () => string | null;
+      /**
+       * 这个会话挂哪些「我的 MCP」（能力层一期 C1-2，能力编号）：建线程 / 续接签令牌时按当时的能力库算；
+       * 房间会话由调用方给空（ADR-0009、R7）。不传 = 不挂。
+       */
+      capabilities?: (session: SessionRecord) => readonly string[];
+    } | null = null,
   ) {}
 
   /**
    * 这次建线程用哪种工具通道（ADR-0015）：运行时支持且工具服务在线时签令牌走 MCP（令牌授予这份工具清单），
-   * 否则沿用 dynamicTools。没有工具（项目没关联等）时什么都不挂。
+   * 否则沿用 dynamicTools。没有 SuDuo 工具（项目没关联等）但挂了「我的 MCP」（C1-2）时也签令牌走 MCP；
+   * 两样都没有时什么都不挂。
    */
   private toolChannel(
     runtime: AgentRuntime,
-    sessionId: string,
+    session: SessionRecord,
     dynamicTools: RuntimeToolSpec[] | undefined,
   ): { params: { toolServer?: RuntimeToolServer; dynamicTools?: RuntimeToolSpec[] }; mcpTools: string[] | null } {
-    if (dynamicTools === undefined || dynamicTools.length === 0) {
+    const toolNames = (dynamicTools ?? []).map((tool) => tool.name);
+    const capabilityIds = runtime.supportsToolServer === true ? this.capabilityIds(session) : [];
+    if (toolNames.length === 0 && capabilityIds.length === 0) {
       return { params: dynamicTools === undefined ? {} : { dynamicTools }, mcpTools: null };
     }
-    const toolNames = dynamicTools.map((tool) => tool.name);
-    const toolServer = runtime.supportsToolServer === true ? this.issueToolServer(sessionId, toolNames) : null;
-    return toolServer === null
-      ? { params: { dynamicTools }, mcpTools: null }
-      : { params: { toolServer }, mcpTools: toolNames };
+    const toolServer = runtime.supportsToolServer === true ? this.issueToolServer(session, toolNames, capabilityIds) : null;
+    if (toolServer === null) {
+      return { params: dynamicTools === undefined || dynamicTools.length === 0 ? {} : { dynamicTools }, mcpTools: null };
+    }
+    return { params: { toolServer }, mcpTools: toolNames };
   }
 
-  /** 工具服务在线时给会话签令牌（作废旧的）；没在监听时返回 null。 */
-  private issueToolServer(sessionId: string, toolNames: readonly string[]): RuntimeToolServer | null {
+  /** 这个会话挂的「我的 MCP」（C1-2）：能力库读不出来不阻断开会话（技术设计 4.1），只是这次不挂。 */
+  private capabilityIds(session: SessionRecord): readonly string[] {
+    try {
+      return this.toolServer?.capabilities?.(session) ?? [];
+    } catch (error) {
+      console.warn(JSON.stringify({ event: "launch.capabilities_failed", sessionId: session.id, message: error instanceof Error ? error.message : String(error) }));
+      return [];
+    }
+  }
+
+  /**
+   * 工具服务在线时给会话签令牌（作废旧的）；没在监听时返回 null。令牌授予 SuDuo 自带工具与这时能力库里给这个会话挂的
+   * 「我的 MCP」（C1-2：续接时按当时的能力库重新算）。
+   */
+  private issueToolServer(session: SessionRecord, toolNames: readonly string[], capabilityIds: readonly string[] = this.capabilityIds(session)): RuntimeToolServer | null {
     const url = this.toolServer?.url() ?? null;
     if (this.toolServer === null || url === null) {
       return null;
     }
     return {
       url,
-      token: this.toolServer.tokens.issue(sessionId, toolNames, SUDUO_MCP_TOOL_TIMEOUT_SEC),
+      token: this.toolServer.tokens.issue(session.id, toolNames, SUDUO_MCP_TOOL_TIMEOUT_SEC, capabilityIds),
       toolTimeoutSec: SUDUO_MCP_TOOL_TIMEOUT_SEC,
       tools: toolNames.map(mcpToolName),
     };
@@ -87,7 +111,7 @@ export class RuntimeSupervisor {
     dynamicTools?: RuntimeToolSpec[];
   }): Promise<StartThreadResult> {
     const runtime = this.getRuntime(input.runtimeId);
-    const tools = this.toolChannel(runtime, input.session.id, input.dynamicTools);
+    const tools = this.toolChannel(runtime, input.session, input.dynamicTools);
     try {
       const started = await runtime.startThread({
         mode: "create",
@@ -173,7 +197,7 @@ export class RuntimeSupervisor {
       try {
         const setup = (await input.rebuildSetup?.().catch(() => null)) ?? null;
         const runtime = this.getRuntime(input.binding.threadRef.runtimeId);
-        const tools = this.toolChannel(runtime, input.session.id, setup?.dynamicTools);
+        const tools = this.toolChannel(runtime, input.session, setup?.dynamicTools);
         rebuilt = await runtime.startThread({
           mode: "create",
           sessionId: input.session.id,
@@ -255,7 +279,7 @@ export class RuntimeSupervisor {
     const runtime = this.getRuntime(input.binding.threadRef.runtimeId);
     // 用 MCP 的线程续接时按记下的工具清单重签令牌并重新注入（ADR-0015）；老线程的 dynamicTools 由 Codex 自己恢复。
     const toolNames = toolServerTools(input.binding.metadata);
-    const toolServer = toolNames === null ? null : this.issueToolServer(input.session.id, toolNames);
+    const toolServer = toolNames === null ? null : this.issueToolServer(input.session, toolNames);
     if (toolNames !== null && toolServer === null) {
       // 工具服务还没在监听：现在续接会挂不上工具，而续接过的线程之后不会再续接。先不续接、不记为就绪，
       // 下次用到时再来（不抛错：抛错会让发消息那条路改为重建线程、丢掉历史）。
