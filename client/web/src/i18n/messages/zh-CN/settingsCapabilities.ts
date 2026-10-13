@@ -59,6 +59,9 @@ export const settingsCapabilities = {
     separator: "、",
     credentialEmpty: "未填",
     noDescription: "没有说明",
+    /** 目录里根以外的 SKILL.md（各家 Agent 只认根上的）；最多列 3 个。 */
+    nestedSkills: (files: readonly string[]) =>
+      `目录里还有 ${String(files.length)} 个嵌套的 SKILL.md（${files.slice(0, 3).join("、")}${files.length > 3 ? " 等" : ""}）：各家 Agent 只认根上的那个，嵌套的不会作为 Skill 生效。要用它们，请分别添加成 Skill。`,
     moreActions: (name: string) => `「${name}」的更多操作`,
     test: "测试",
     edit: "修改",

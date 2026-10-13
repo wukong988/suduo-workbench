@@ -335,6 +335,12 @@ function CapabilityRow({
             {skill.description === "" ? text.noDescription : skill.description}
           </span>
         )}
+        {/* 嵌套的 SKILL.md 不生效（C1-3：各家只认根上的，Codex 上也按线程关掉）：装上时如实告诉。 */}
+        {skill === null || (skill.nestedSkillFiles ?? []).length === 0 ? null : (
+          <span className="text-caption text-warning" data-testid="capability-nested-skills" title={(skill.nestedSkillFiles ?? []).join("\n")}>
+            {text.nestedSkills(skill.nestedSkillFiles ?? [])}
+          </span>
+        )}
         <SupportList capability={capability} agents={agents} />
         {mcp === null ? null : (
           <span className="flex flex-wrap gap-x-1.5 text-caption text-muted-foreground">
