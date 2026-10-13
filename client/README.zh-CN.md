@@ -76,6 +76,17 @@ Claude Code 也一样：用它自己的登录（`claude auth login`，或它自�
 
 在 SuDuo 0.11.0 的 **设置 → 模型服务** 里配置过（那时会写进 `~/.codex`）的，Codex 的 **接入** 里会列出当时写入的内容，你可以保留，或只删掉 SuDuo 写过的那几项。
 
+## 我的 MCP 与 Skills
+
+在 **设置 → 能力 → 我的能力** 里把 MCP 和 Skills 交给 SuDuo 装一次，每家 Agent 开会话时都会自动挂上；SuDuo 不把它们写进任何 Agent 自己的配置。
+
+- **MCP**：命令行（stdio）或 HTTP 地址，可带环境变量、请求头和密钥变量（在参数或地址里用 `${名}` 引用）。密钥只存在本机数据目录的 `secrets/access.json` 里，不上传、不进日志，界面上只显示掩码。「测试」会真连一次，列出每个工具以及它是只读还是会写。
+- **Skills**：可以从本地目录、zip 文件或 git 仓库添加，SuDuo 在数据目录的 `capabilities/skills/` 里存一份。Codex 和 Claude Code 原生加载；其他 Agent 在会话开头拿到 Skill 列表，用到时再读全文。
+- **按项目启用**：每个项目可以单独开关。讨论房间里的会话不挂。
+- **写之前先确认**：自报只读的工具直接调用；其余工具调用前，SuDuo 会出一张卡：「同意」「完全同意」（本会话之后的写操作不再问）或「拒绝」。只读档里写操作一律不执行。
+
+**设置 → 能力 → Skills（Codex 自带）** 和 **MCP（Codex 自带）** 仍然改的是 Codex 自己的配置，只对 Codex 生效。会话头里的「会话信息」按钮能看到这个会话挂了哪些能力。
+
 ## 连接团队
 
 1. **设置 → 需求服务**：填入团队服务器的地址，注册或登录。
@@ -104,7 +115,7 @@ $env:SUDUO_LOCALE = "zh-CN"; pnpm start      # Windows PowerShell（对当前窗
 
 ```bash
 git fetch --tags
-git checkout v0.12.0    # 团队使用的版本
+git checkout v0.13.0    # 团队使用的版本
 pnpm install
 pnpm start              # 会自动重新构建
 ```

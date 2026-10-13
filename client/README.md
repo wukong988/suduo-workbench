@@ -74,6 +74,17 @@ Claude Code works the same way: its own sign-in (`claude auth login`, or its own
 
 If you set a model service under **Settings → Model service** in SuDuo 0.11.0 (which wrote to `~/.codex`), Codex's **Access** section shows what was written and lets you keep it, or remove only the entries SuDuo wrote.
 
+## Your MCP servers and Skills
+
+Under **Settings → Capabilities → My capabilities**, give SuDuo your MCP servers and Skills once. Every agent gets them in each session, and SuDuo doesn't write them into any agent's own configuration.
+
+- **MCP servers**: a command (stdio) or an HTTP address, with environment variables, headers and secret variables (referenced as `${NAME}` in arguments or the address). Secrets are kept on this computer in `secrets/access.json` in the data folder, are never uploaded or logged, and show only as a mask. **Test** connects once and lists each tool and whether it's read-only or writes.
+- **Skills**: from a local folder, a zip file or a git repository. SuDuo keeps a copy in `capabilities/skills/` in its data folder. Codex and Claude Code load them natively; other agents get a list at the start of the session and read a Skill in full when they need it.
+- **Projects**: turn each one on or off per project. Discussion room sessions don't get them.
+- **Confirm before writing**: tools that declare themselves read-only run without asking. Before any other tool runs, SuDuo shows a card: **Approve**, **Approve all** (no more questions for the rest of that session) or **Decline**. In read-only mode writes never run.
+
+**Settings → Capabilities → Skills (Codex only)** and **MCP (Codex only)** still edit Codex's own configuration and apply only to Codex. The session info button in a session's header shows what that session has mounted.
+
 ## Connect to your team
 
 1. **Settings → Requirements service**: enter your team's server address, then register or sign in.
@@ -102,7 +113,7 @@ Stop SuDuo first (`Ctrl+C` in the window running `pnpm start`; on Windows `pnpm 
 
 ```bash
 git fetch --tags
-git checkout v0.12.0    # the release your team uses
+git checkout v0.13.0    # the release your team uses
 pnpm install
 pnpm start              # rebuilds automatically
 ```
