@@ -1,7 +1,7 @@
 import type { SessionCapabilitiesDto, SessionDto } from "@suduo/client-contracts";
 import { Link } from "@tanstack/react-router";
 import { InfoIcon, PlugIcon, PuzzleIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { api } from "../../api/client.js";
 import type { StreamNotice } from "../../event-projection/reducer.js";
 import { useT } from "../../i18n/provider.js";
@@ -18,6 +18,7 @@ export function SessionInfoButton({ session, notices }: { session: SessionDto; n
   const t = useT();
   const text = t.conversation.sessionInfo;
   const [open, setOpen] = useState(false);
+  const titleId = useId();
   if (session.capabilities === undefined && notices.length === 0) return null;
   const label = notices.length === 0 ? text.button : text.buttonWithNotices(notices.length);
   return (
@@ -29,8 +30,8 @@ export function SessionInfoButton({ session, notices }: { session: SessionDto; n
           {notices.length === 0 ? null : <span className="absolute top-1 right-1 size-1.5 rounded-full bg-warning" aria-hidden="true" />}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="max-h-[70vh] w-96 overflow-y-auto" data-testid="session-info-panel">
-        <p className="m-0 mb-2 text-small font-medium text-foreground">{text.title}</p>
+      <PopoverContent align="end" className="max-h-[70vh] w-96 overflow-y-auto" aria-labelledby={titleId} data-testid="session-info-panel">
+        <p id={titleId} className="m-0 mb-2 text-small font-medium text-foreground">{text.title}</p>
         {open ? <LiveCapabilities sessionId={session.id} initial={session.capabilities} readonly={session.approvalMode === "readonly"} /> : null}
         {notices.length === 0 ? null : (
           <section className="mt-3 border-t border-border pt-3" data-testid="session-info-notices">
@@ -86,6 +87,11 @@ export function SessionCapabilities({ capabilities, readonly }: { capabilities: 
             <PlugIcon className="size-3.5 shrink-0 text-subtle-foreground" aria-hidden="true" />
             {text.mcpTitle}
           </p>
+          {capabilities.mcpPending ? (
+            <p className="m-0 pl-5 text-caption text-warning" role="note" data-testid="session-capabilities-pending">
+              {text.mcpPending}
+            </p>
+          ) : null}
           <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
             {mcp.map((item) => (
               <li

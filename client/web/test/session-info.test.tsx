@@ -33,6 +33,7 @@ function capabilities(patch: Partial<SessionCapabilitiesDto> = {}): SessionCapab
     skillsNote: null,
     mcp: [{ capabilityId: "mcp-1", name: "jira", shortName: "jira", toolCount: 8, readCount: 6, writeCount: 2 }],
     mcpNote: null,
+    mcpPending: false,
     ...patch,
   };
 }
@@ -122,6 +123,17 @@ describe("「能力」一节", () => {
     expect(mcp?.textContent).toContain("工具数还不知道");
     expect(q(node, "session-capabilities-write")?.textContent).toBe("只读会话：写操作不执行");
     expect(q(node, "session-capability-skill")).toBeNull();
+    expect(q(node, "session-capabilities-pending")).toBeNull();
+  });
+
+  it("本次启动后还没接上过：写明列的是下次开回合时会挂上的", async () => {
+    const node = await render(
+      <SessionCapabilities
+        capabilities={capabilities({ skills: [], mcpPending: true, mcp: [{ capabilityId: "mcp-1", name: "jira", shortName: "jira", toolCount: 2, readCount: 1, writeCount: 1 }] })}
+        readonly={false}
+      />,
+    );
+    expect(q(node, "session-capabilities-pending")?.textContent).toBe("SuDuo 这次启动后，这个会话还没接上：下面是下次开回合时会挂上的。");
   });
 
   it("降级：标「降级」并写明经 SuDuo 的 skill_list / skill_read 读取；Claude 只读档说明用不了 Skill", async () => {
@@ -169,7 +181,7 @@ describe("「能力」一节", () => {
     const cases: Array<[SessionCapabilitiesDto, boolean]> = [
       [capabilities({ skills: [{ capabilityId: "sk-1", name: "commit-style", skillName: "commit-style", description: "", support: "native" }] }), false],
       [capabilities({ mcp: [{ capabilityId: "m", name: "jira", shortName: "jira", toolCount: 1, readCount: 1, writeCount: 0 }], skills: [{ capabilityId: "sk-1", name: "x", skillName: "x", description: "", support: "degraded" }], skillsNote: "readonly" }), true],
-      [capabilities({ mcp: [{ capabilityId: "m", name: "jira", shortName: "jira", toolCount: null, readCount: null, writeCount: null }], skills: [] }), false],
+      [capabilities({ mcp: [{ capabilityId: "m", name: "jira", shortName: "jira", toolCount: null, readCount: null, writeCount: null }], skills: [], mcpPending: true }), false],
       [capabilities({ skills: [], skillsNote: "room", mcp: [], mcpNote: "room" }), true],
       [capabilities({ skills: [], mcp: [] }), false],
     ];
@@ -185,6 +197,7 @@ describe("「能力」一节", () => {
     expect(texts[0]).toContain("8 tools: 6 read-only / 2 write");
     expect(texts[1]).toContain("1 tool: 1 read-only / 0 write");
     expect(texts[1]).toContain("skill_list / skill_read");
+    expect(texts[2]).toContain("These will be mounted on its next turn");
     expect(texts[4]).toContain("Add them in Settings › My capabilities");
   });
 });
@@ -212,6 +225,9 @@ describe("会话信息按钮", () => {
     expect(apiMocks.getSession).toHaveBeenCalledWith("s-1");
     const panel = q(document.body, "session-info-panel");
     expect(panel?.textContent).toContain("会话信息");
+    // 面板有可访问名：指向标题。
+    const labelledBy = panel?.getAttribute("aria-labelledby") ?? "";
+    expect(document.getElementById(labelledBy)?.textContent).toBe("会话信息");
     expect(q(panel!, "session-info-notices")?.textContent).toContain("模型不支持图片");
   });
 

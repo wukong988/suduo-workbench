@@ -104,18 +104,18 @@ function stack(options: { tools?: UpstreamTool[] } = {}) {
   supervisor.setSkillMounts(skills);
   const sessions = new SessionRepository(database);
   const service = new SessionService(database, projects, sessions, new SessionThreadRepository(database), supervisor);
-  service.setCapabilities(sessionCapabilitiesProvider({ skills, tokens, tools: capabilityTools, store }));
+  service.setCapabilities(sessionCapabilitiesProvider({ skills, mounted: (sessionId) => supervisor.mountedMcpFor(sessionId), tools: capabilityTools, store }));
   const setup = { developerInstructions: "需求卡", dynamicTools: [{ name: "suduo_requirement_get", description: "读需求", inputSchema: { type: "object" } }] };
   const addMcp = (name: string) =>
     store.createMcp({
       name,
       config: { transport: "stdio", command: "node", args: ["server.mjs"], env: [{ name: "API_TOKEN", secret: true, value: SECRET }, { name: "REGION", value: "eu" }] },
     });
-  return { store, capabilityTools, pool, tokens, runtime, service, shop, setup, addMcp };
+  return { store, capabilityTools, pool, tokens, supervisor, runtime, service, shop, setup, addMcp };
 }
 
 describe("会话详情里的我的 MCP（C1-5a）", () => {
-  it("普通会话：列出本会话令牌授予的我的 MCP（名称、短名）；工具数先取测试统计，列过上游后用列出的；不含任何凭据", async () => {
+  it("普通会话：列出本会话实际挂上的我的 MCP（名称、短名）；工具数先取测试统计，列过上游后用列出的；不含任何凭据", async () => {
     const s = stack();
     const jira = s.addMcp("Jira Cloud");
     const db = s.addMcp("db readonly");
@@ -129,6 +129,7 @@ describe("会话详情里的我的 MCP（C1-5a）", () => {
         { capabilityId: jira.id, name: "Jira Cloud", shortName: jira.shortName, toolCount: null, readCount: null, writeCount: null },
       ],
       mcpNote: null,
+      mcpPending: false,
     });
 
     // 测试记下的统计
@@ -165,24 +166,34 @@ describe("会话详情里的我的 MCP（C1-5a）", () => {
   it("没有我的 MCP、或在这个项目里关掉了：mcp 为空、mcpNote 为 null", async () => {
     const s = stack();
     const none = await s.service.create(s.shop.id, { title: "t", agentId: "codex" }, s.setup, { locale: "zh-CN" });
-    expect(s.service.get(none.id).capabilities).toEqual({ skills: [], skillsNote: null, mcp: [], mcpNote: null });
+    expect(s.service.get(none.id).capabilities).toEqual({ skills: [], skillsNote: null, mcp: [], mcpNote: null, mcpPending: false });
     const jira = s.addMcp("Jira Cloud");
     s.store.setProjects(jira.id, { overrides: [{ projectId: "p-shop", enabled: false }] });
     const off = await s.service.create(s.shop.id, { title: "t2", agentId: "codex" }, s.setup, { locale: "zh-CN" });
     expect(s.service.get(off.id).capabilities?.mcp).toEqual([]);
   });
 
-  it("按令牌：签令牌之后在项目里关掉的，续接前仍列着；这次运行里没签过令牌时按现在的项目启用算", async () => {
+  it("按实际挂上的：之后在项目里关掉的，续接前仍列着；这次运行里还没接上过时按现在的项目启用算并标 mcpPending", async () => {
     const s = stack();
     const jira = s.addMcp("Jira Cloud");
     const created = await s.service.create(s.shop.id, { title: "t", agentId: "codex" }, s.setup, { locale: "zh-CN" });
     s.store.setProjects(jira.id, { overrides: [{ projectId: "p-shop", enabled: false }] });
-    expect(s.service.get(created.id).capabilities?.mcp.map((item) => item.name)).toEqual(["Jira Cloud"]);
-    // 像本机服务重启后、还没续接时：没有令牌，按现在的设置（已关掉）
-    s.tokens.revoke(created.id);
-    expect(s.service.get(created.id).capabilities?.mcp).toEqual([]);
-    s.store.setProjects(jira.id, { overrides: [] });
-    expect(s.service.get(created.id).capabilities?.mcp.map((item) => item.name)).toEqual(["Jira Cloud"]);
+    expect(s.service.get(created.id).capabilities).toMatchObject({ mcp: [{ name: "Jira Cloud" }], mcpPending: false });
+    // 像本机服务重启后、还没续接时：监督器没记录，按现在的设置（已关掉）
+    const restarted = (projectId: string, enabled: readonly string[]) =>
+      sessionMcpCapabilities({ id: created.id, projectId }, { mountedIds: () => null, forProject: () => enabled, get: (id) => s.store.get(id), listedStats: () => null });
+    expect(restarted("p-shop", [])).toEqual({ mcp: [], mcpNote: null, mcpPending: false });
+    // 打开着的：列出来，但标明是「下次开回合时会挂的」
+    expect(restarted("p-shop", [jira.id])).toMatchObject({ mcp: [{ name: "Jira Cloud" }], mcpPending: true });
+  });
+
+  it("建线程时什么都没挂（没有 SuDuo 工具、也没有我的 MCP），之后添加的 MCP 不当成已挂（复核：令牌只在有工具时才签）", async () => {
+    const s = stack();
+    const bare = await s.service.create(s.shop.id, { title: "t", agentId: "codex" }, { developerInstructions: "需求卡" }, { locale: "zh-CN" });
+    expect(s.tokens.grantFor(bare.id)).toBeNull();
+    expect(s.supervisor.mountedMcpFor(bare.id)).toEqual([]);
+    s.addMcp("Jira Cloud");
+    expect(s.service.get(bare.id).capabilities).toMatchObject({ mcp: [], mcpPending: false });
   });
 
   it("令牌签过之后删掉的能力不再列出；读能力库出错不拦会话详情", async () => {
@@ -197,7 +208,7 @@ describe("会话详情里的我的 MCP（C1-5a）", () => {
     const broken = sessionMcpCapabilities(
       { id: "s-x", projectId: "p-shop" },
       {
-        grantedIds: () => null,
+        mountedIds: () => null,
         forProject: () => {
           throw new Error("database is locked");
         },
@@ -206,8 +217,24 @@ describe("会话详情里的我的 MCP（C1-5a）", () => {
         log: (line) => lines.push(line),
       },
     );
-    expect(broken).toEqual({ mcp: [], mcpNote: null });
+    expect(broken).toEqual({ mcp: [], mcpNote: null, mcpPending: false });
     expect(lines[0]).toMatchObject({ event: "session.capabilities_failed", sessionId: "s-x" });
+
+    // 只有「找不到」算已删除；读库失败不悄悄少一项，而是整节为空并记日志。
+    const unreadable = sessionMcpCapabilities(
+      { id: "s-y", projectId: "p-shop" },
+      {
+        mountedIds: () => ["cap-1"],
+        forProject: () => [],
+        get: () => {
+          throw new Error("disk I/O error");
+        },
+        listedStats: () => null,
+        log: (line) => lines.push(line),
+      },
+    );
+    expect(unreadable).toEqual({ mcp: [], mcpNote: null, mcpPending: false });
+    expect(lines[1]).toMatchObject({ event: "session.capabilities_failed", sessionId: "s-y", message: "disk I/O error" });
   });
 
   it("工具表的列出统计只认配置没变的（listedStats）", async () => {

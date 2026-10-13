@@ -2,7 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { Page } from "playwright";
 import type { CapabilityDto, SessionDto } from "@suduo/client-contracts";
-import { capture, MODEL_WRAP_UP_TIMEOUT_MS, openSection } from "./helpers.js";
+import { capture, expandStepGroups, MODEL_WRAP_UP_TIMEOUT_MS, openSection } from "./helpers.js";
 import type { GateCStep } from "./types.js";
 
 /** 假上游 MCP（命令行方式）：lookup 自报只读、create_item 没标只读 = 写（C1-1 的测试夹具）。 */
@@ -103,6 +103,7 @@ export const capabilityMountStep: GateCStep = {
       // 4. 回合完成。模型若再调一次 create_item（例如重试），照样同意；只读工具弹卡判失败。
       const deadline = Date.now() + MODEL_WRAP_UP_TIMEOUT_MS;
       while (Date.now() < deadline) {
+        await rejectOtherApproval(page);
         if (await card.isVisible().catch(() => false)) {
           const again = await card.getAttribute("data-tool").catch(() => null);
           if (again !== null && again !== createTool) throw new Error(`只读工具不应弹确认卡，实际又弹了 ${again}`);
@@ -119,10 +120,7 @@ export const capabilityMountStep: GateCStep = {
       await page.getByTestId("interrupt-turn").waitFor({ state: "hidden", timeout: 5_000 });
 
       // 时间线：两次调用都写着来源（回合结束后步骤组收成一行，先展开）。
-      const collapsed = page.getByTestId("turn-card").locator('button[aria-expanded="false"]');
-      for (let index = await collapsed.count(); index > 0; index -= 1) {
-        await collapsed.first().click();
-      }
+      await expandStepGroups(page);
       const toolCards = page.getByTestId("tool-card");
       await toolCards.filter({ hasText: `调用 我的 MCP ${NAME} · create_item` }).first().waitFor({ timeout: 20_000 });
       if ((await toolCards.filter({ hasText: `调用 我的 MCP ${NAME} · lookup` }).count()) === 0) {
@@ -181,6 +179,7 @@ async function waitForCardOrTurnEnd(page: Page, timeoutMs: number): Promise<"car
   const deadline = Date.now() + timeoutMs;
   let started = false;
   while (Date.now() < deadline) {
+    await rejectOtherApproval(page);
     if (await card.isVisible().catch(() => false)) return "card";
     const live = await running.isVisible().catch(() => false);
     if (live) started = true;
@@ -192,6 +191,19 @@ async function waitForCardOrTurnEnd(page: Page, timeoutMs: number): Promise<"car
     await delay(300);
   }
   throw new Error(`${String(timeoutMs / 1000)} 秒内既没见到工具调用前确认卡，回合也没结束`);
+}
+
+/**
+ * 模型没按要求只调这两个 MCP 工具、去跑命令或改文件时（每步确认档会弹普通审批卡）：拒掉并直接判失败，说清楚是什么卡，
+ * 不白等到超时。
+ */
+async function rejectOtherApproval(page: Page): Promise<void> {
+  const other = page.locator('[data-testid="approval-card"]:not([data-variant="tool-call"])').first();
+  if (!(await other.isVisible().catch(() => false))) return;
+  const variant = (await other.getAttribute("data-variant").catch(() => null)) ?? "unknown";
+  const text = ((await other.textContent().catch(() => "")) ?? "").replace(/\s+/g, " ").slice(0, 160);
+  await other.getByTestId("approval-decline").click().catch(() => undefined);
+  throw new Error(`模型没按要求只调用 MCP 工具，弹了别的审批卡（${variant}：${text}），已拒绝`);
 }
 
 /** 在页面里调本机服务的接口（同源，带幂等键）。 */

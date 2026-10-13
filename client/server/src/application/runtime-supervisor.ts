@@ -48,6 +48,17 @@ export class RuntimeSupervisor {
     } | null = null,
   ) {}
 
+  /**
+   * 这次本机服务运行里，各会话最近一次建线程 / 续接时实际挂上的「我的 MCP」（能力编号；没挂为空数组）。会话信息据此显示
+   * 「挂了什么」（C1-5a 复核）：令牌只在有工具时才签，光看令牌分不出「挂了 0 个」和「还没接上」。
+   */
+  private readonly mountedMcp = new Map<string, readonly string[]>();
+
+  /** 这个会话最近一次建线程 / 续接时实际挂上的「我的 MCP」；这次运行里还没接上过为 null。 */
+  mountedMcpFor(sessionId: string): readonly string[] | null {
+    return this.mountedMcp.get(sessionId) ?? null;
+  }
+
   /** SuDuo 托管的 Skills 按会话挂载（能力层 C1-3）；不接时不挂（测试与老调用方）。 */
   private skillMounts: SkillMountAssembler | null = null;
 
@@ -93,10 +104,12 @@ export class RuntimeSupervisor {
     const toolNames = (dynamicTools ?? []).map((tool) => tool.name);
     const capabilityIds = runtime.supportsToolServer === true ? this.capabilityIds(session) : [];
     if (toolNames.length === 0 && capabilityIds.length === 0) {
+      this.mountedMcp.set(session.id, []);
       return { params: dynamicTools === undefined ? {} : { dynamicTools }, mcpTools: null };
     }
     const toolServer = runtime.supportsToolServer === true ? this.issueToolServer(session, toolNames, capabilityIds) : null;
     if (toolServer === null) {
+      this.mountedMcp.set(session.id, []);
       return { params: dynamicTools === undefined || dynamicTools.length === 0 ? {} : { dynamicTools }, mcpTools: null };
     }
     return { params: { toolServer }, mcpTools: toolNames };
@@ -121,6 +134,7 @@ export class RuntimeSupervisor {
     if (this.toolServer === null || url === null) {
       return null;
     }
+    this.mountedMcp.set(session.id, [...capabilityIds]);
     return {
       url,
       token: this.toolServer.tokens.issue(session.id, toolNames, SUDUO_MCP_TOOL_TIMEOUT_SEC, capabilityIds),
@@ -335,6 +349,8 @@ export class RuntimeSupervisor {
     // 用 MCP 的线程续接时按记下的工具清单重签令牌并重新注入（ADR-0015）；老线程的 dynamicTools 由 Codex 自己恢复。
     const toolNames = withSkillToolNames(toolServerTools(input.binding.metadata), skills);
     const toolServer = toolNames === null ? null : this.issueToolServer(input.session, toolNames);
+    // 建线程时没走工具通道的线程，续接也不补（我的 MCP 要到新会话才有，已知限制）：记为挂了 0 个。
+    if (toolNames === null) this.mountedMcp.set(input.session.id, []);
     if (toolNames !== null && toolServer === null) {
       // 工具服务还没在监听：现在续接会挂不上工具，而续接过的线程之后不会再续接。先不续接、不记为就绪，
       // 下次用到时再来（不抛错：抛错会让发消息那条路改为重建线程、丢掉历史）。

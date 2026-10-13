@@ -102,6 +102,7 @@ export const conversation = {
       toolCountUnknown: "Tool count not known yet (never tested or connected)",
       writeConfirm: "Write operations ask for your confirmation before they run",
       writeReadonly: "Read-only session: write operations are not run",
+      mcpPending: "This session hasn't reconnected since SuDuo started. These will be mounted on its next turn.",
       skillsTitle: "Skills",
       native: "Native",
       degraded: "Fallback",

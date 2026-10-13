@@ -503,7 +503,7 @@ export function createSuDuoApplication(
   );
   // 会话详情带「本会话挂了哪些能力」（需求 4.4 的数据部分）：Skills（C1-3）与我的 MCP（C1-5a：本会话当前令牌授予的，
   // 没签过令牌时按本项目启用算；工具数取这次列过的或上次测试的统计）。
-  sessionService.setCapabilities(sessionCapabilitiesProvider({ skills: skillMounts, tokens: toolTokens, tools: capabilityTools, store: capabilityStore }));
+  sessionService.setCapabilities(sessionCapabilitiesProvider({ skills: skillMounts, mounted: (sessionId) => supervisor.mountedMcpFor(sessionId), tools: capabilityTools, store: capabilityStore }));
   // 跨会话读取（多 Agent 协作 S7）：从账本分层读另一个会话；改动用它的工作区基线（WorkspaceService 在下方组装）。
   const sessionReader = new SessionReaderService({
     sessions,

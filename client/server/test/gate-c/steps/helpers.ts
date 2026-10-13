@@ -215,3 +215,14 @@ export async function waitForNewCodexDescendant(
   }
   throw new Error("supervisor did not start a new codex app-server process");
 }
+
+/**
+ * 把收起的步骤组都展开（回合结束后步骤组默认收成一行，工具卡不渲染）。只点步骤组自己的标题按钮：组里有输出的工具行
+ * 也带 aria-expanded，混进来会把已经展开的组又点回去；每点一次重新数，直到没有收着的组。
+ */
+export async function expandStepGroups(page: Page): Promise<void> {
+  const collapsed = page.getByTestId("turn-card").locator(':scope > button[aria-expanded="false"]');
+  for (let guard = 0; guard < 50 && (await collapsed.count()) > 0; guard += 1) {
+    await collapsed.first().click();
+  }
+}

@@ -247,12 +247,14 @@ export interface SessionCapabilitiesDto {
    */
   skillsNote: "room" | "readonly" | null;
   /**
-   * 本会话挂的「我的 MCP」（C1-5a）：本会话当前工具令牌授予的（C1-2：签令牌时本项目启用的）；这次本机服务运行里还没签过令牌时，
-   * 按现在的能力库与项目启用算（= 下次开回合 / 续接会挂的）。按名称排序。
+   * 本会话挂的「我的 MCP」（C1-5a）：最近一次建线程 / 续接时实际挂上的（C1-2：按当时本项目启用的；挂了 0 个就是空）。
+   * 这次本机服务运行里这个会话还没接上过时，按现在的能力库与项目启用算（下次开回合续接时会挂的），并标 mcpPending。按名称排序。
    */
   mcp: SessionMcpCapabilityDto[];
   /** room = 房间会话不挂我的 MCP（R7），mcp 为空；null = 正常。 */
   mcpNote: "room" | null;
+  /** true = mcp 是「下次开回合时会挂的」（这次本机服务运行里还没接上过），不是已经挂上的。 */
+  mcpPending: boolean;
 }
 
 export interface SessionMcpCapabilityDto {

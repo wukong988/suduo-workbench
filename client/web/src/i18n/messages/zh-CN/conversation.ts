@@ -110,6 +110,8 @@ export const conversation = {
       writeConfirm: "写操作在调用之前会请你确认",
       /** 只读会话（评审等）：写操作直接拒绝，不弹确认。 */
       writeReadonly: "只读会话：写操作不执行",
+      /** 这次本机服务运行里还没接上过：列的是下次开回合时会挂的。 */
+      mcpPending: "SuDuo 这次启动后，这个会话还没接上：下面是下次开回合时会挂上的。",
       skillsTitle: "Skills",
       native: "原生",
       degraded: "降级",

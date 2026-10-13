@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 602,
+  "total": 603,
   "files": {
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
@@ -440,6 +440,7 @@
       "session-capabilities-degraded",
       "session-capabilities-empty",
       "session-capabilities-note",
+      "session-capabilities-pending",
       "session-capabilities-write",
       "session-capability-mcp",
       "session-capability-skill",
