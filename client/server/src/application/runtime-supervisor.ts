@@ -56,18 +56,21 @@ export class RuntimeSupervisor {
   }
 
   /**
-   * 能力库或项目启用变了（C1-3 复核）：各运行时把已加载线程的 Skill 挂载换成现在的（Codex 空闲时续接、Claude 下个回合重启查询）。
-   * 发消息前调；出错只记日志，不拦发消息。
+   * 发消息前（C1-3 聚焦复核中 1）：按这个会话现在该挂的 Skill 与它的线程现有的逐个比对（不靠全局水位：建线程途中能力库变了、
+   * 线程卸载了没续上的，都比得到），不一样就让运行时标为待重载（Codex 空闲时续接、Claude 下个回合重启查询）。
+   * 返回被标为待重载的线程；出错只记日志，不拦发消息。
    */
-  refreshSkills(): void {
+  refreshSkills(session: SessionRecord): string[] {
     const mounts = this.skillMounts;
-    if (mounts === null || mounts.libraryChanged === undefined || mounts.mountFor === undefined) return;
+    if (mounts?.mountFor === undefined || typeof session.projectId !== "string") return [];
     try {
-      if (!mounts.libraryChanged()) return;
-      const mountFor = (sessionId: string) => mounts.mountFor?.(sessionId);
-      for (const runtime of this.runtimes.list()) runtime.refreshSkills?.(mountFor);
+      const mount = mounts.mountFor(session);
+      if (mount === undefined) return [];
+      const mountFor = (sessionId: string) => (sessionId === session.id ? mount : undefined);
+      return this.runtimes.list().flatMap((runtime) => runtime.refreshSkills?.(mountFor) ?? []);
     } catch (error) {
-      console.warn(JSON.stringify({ event: "skills.refresh_failed", message: error instanceof Error ? error.message : String(error) }));
+      console.warn(JSON.stringify({ event: "skills.refresh_failed", sessionId: session.id, message: error instanceof Error ? error.message : String(error) }));
+      return [];
     }
   }
 
@@ -217,14 +220,17 @@ export class RuntimeSupervisor {
      */
     rebuildSetup?: () => Promise<{ developerInstructions?: string; dynamicTools?: RuntimeToolSpec[] } | null>;
   }): Promise<StartThreadResult | null> {
-    // 能力库变了：已加载线程的 Skill 清单先换上（这个线程要重载的话，下面的就绪检查里续接，C1-3 复核）。
-    this.refreshSkills();
     // 先让运行时换掉过期的连接，再做就绪检查：换下来的线程在这里续接，续接失败（如从没跑过回合、Codex 没有会话记录）
     // 就走下面的重建，而不是到开回合时才失败。换连接出错不在这里报，留给续接与开回合。
     await this.prepareTurn(input.binding.threadRef);
+    // 这个会话的 Skill 清单与线程现有的不一样：标为待重载，下面的就绪检查里续接（C1-3 复核）。
+    // 还没开过口的会话（没消息 = Codex 没有会话记录，卸载后续接不上）直接重建（聚焦复核低 1）。
+    const staleSkills = this.refreshSkills(input.session);
+    const rebuildForSkills = (input.session.lastMessageSeq ?? null) === null && staleSkills.includes(input.binding.threadRef.threadId);
     const key = threadKey(input.binding.threadRef.runtimeId, input.binding.threadRef.threadId);
     const swappedOut = this.readyThreads.has(key) && this.unloadedInRuntime(input.binding.threadRef);
     try {
+      if (rebuildForSkills) throw new SkillsChangedBeforeFirstTurn();
       await this.ensureReady(input);
       return null;
     } catch (resumeError) {
@@ -255,6 +261,11 @@ export class RuntimeSupervisor {
           rebuilt = markToolChannel(rebuilt, tools.mcpTools);
         }
       } catch {
+        // 为了换 Skill 清单才重建、却建不起来：照旧用原来的线程。
+        if (resumeError instanceof SkillsChangedBeforeFirstTurn) {
+          await this.ensureReady(input);
+          return null;
+        }
         throw resumeError;
       }
       this.markReady(rebuilt);
@@ -350,6 +361,13 @@ export class RuntimeSupervisor {
         cause: error,
       });
     }
+  }
+}
+
+/** 还没开过口的会话，挂的 Skill 变了：不续接（续接不上），直接重建（C1-3 聚焦复核）。 */
+class SkillsChangedBeforeFirstTurn extends Error {
+  constructor() {
+    super("skills changed before the first turn");
   }
 }
 

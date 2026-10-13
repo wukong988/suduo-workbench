@@ -808,7 +808,7 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 - 拒写（同一环境，数据目录路径里带空格与 `[1]`）：自动档、完全访问档用 Edit / Write 改 Skill 文件（经插件路径与真实路径、在 Skill 目录里新建）都报「denied by your permission settings」、不来问、文件没变；询问档 Read 照常；项目目录里写照常。
 - Claude 2.1.284 + SDK 0.3.293 经本分支 `ClaudeRuntime`：Skill 列为 `suduo:alpha`、`suduo:alpha-2`（SKILL.md 都叫 alpha，Claude 按目录名区分、不冲突）；调用后「Launching skill: suduo:alpha」、正文进了上下文；询问档下经插件路径与真实路径读 `reference.md` 都不来问；没启用的 beta 不出现；只读档不列 Skill（Skill 工具禁用）；关掉后集合目录全部释放。
 
-**测试**：`server/test/skill-mount.test.ts`（31 个，含变基后新增的闸门只读判定；含复核新增：Codex 复核的两条序列（真实能力库 + 监督器 + 假连接）、刷新与忙时不重载、没跑过回合跳过、嵌套 SKILL.md 关闭项、并发登记、读不了能力库的兜底、canUseTool 放行范围、插件目录清理时机、skill_read 超 1MB / 中间一级软链 / Skill 目录整个指向库外；以及：拒写规则的生成与 glob 转义、各档位查询都带规则（含真实路径）；组装的项目启用 / 房间 / 只读 / 最近一次挂载 / 读不了能力库；监督器对 Codex、ACP、房间会话的组装与续接重组、会话详情；Codex 的 skills.config 按路径关闭、extraRoots 与个人根并存与重放、登记失败不拦、skills/list 过滤；Claude 插件目录结构、哈希复用、释放与清理、复制退路、query 参数与集合变了重启查询；ACP 两个工具的列出、读取、分段、二进制、越界与软链拒读、没启用与房间不给、未授予时交还会话工具服务）。
+**测试**：`server/test/skill-mount.test.ts`（35 个，含聚焦复核新增的序列①②、没开过口直接重建、花括号 `..`、库外 Skill 不挂；变基后新增的闸门只读判定；含复核新增：Codex 复核的两条序列（真实能力库 + 监督器 + 假连接）、刷新与忙时不重载、没跑过回合跳过、嵌套 SKILL.md 关闭项、并发登记、读不了能力库的兜底、canUseTool 放行范围、插件目录清理时机、skill_read 超 1MB / 中间一级软链 / Skill 目录整个指向库外；以及：拒写规则的生成与 glob 转义、各档位查询都带规则（含真实路径）；组装的项目启用 / 房间 / 只读 / 最近一次挂载 / 读不了能力库；监督器对 Codex、ACP、房间会话的组装与续接重组、会话详情；Codex 的 skills.config 按路径关闭、extraRoots 与个人根并存与重放、登记失败不拦、skills/list 过滤；Claude 插件目录结构、哈希复用、释放与清理、复制退路、query 参数与集合变了重启查询；ACP 两个工具的列出、读取、分段、二进制、越界与软链拒读、没启用与房间不给、未授予时交还会话工具服务）。
 
 **独立复核与修正（2026-10-12）**
 - 高 1（Claude 自动档可经工作目录不问就改、删能力库）：插件目录与 Skill 目录不再放进 `additionalDirectories`；改在 canUseTool 开头对 Read / Glob / Grep 放行（`claude-skill-access.ts`：目标与 blockedPath 解析软链后须落在插件目录或本会话启用的 Skill 目录里，不存在的不放行，Glob / Grep 的匹配式不能带 `..` 或绝对路径）；拒写规则保留。真实 CLI：询问档经插件路径、真实路径读附属文件都不来问；自动档 Bash `rm` 能力库文件、`rm -rf` 插件目录里的文件都被直接拒（「Permission to use Bash … has been denied」，Claude 按 Edit 拒绝规则检查 Bash 的写路径），文件还在。
@@ -823,6 +823,13 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 - Claude canUseTool：Skill 目录的只读放行在开头，只认 Read / Glob / Grep，与 C1-2 对 `mcp__suduo__*` 的风险判断互不吞掉；PreToolUse 钩子不变（插件目录里没有钩子）。
 - Codex：skills.config 与 extraRoots 照旧在线程配置里，与 `default_tools_approval_mode = "writes"` 并存；「能力库变了 → 线程重载」只在没回合在跑时卸载再续接，不发回合开始 / 结束 / 断开事件，不影响 C1-2 按这些事件清通行票。
 - 真实 CLI 复测（变基后）：Codex 的两条序列与嵌套同前；Claude 询问档读附属文件不问、自动档 Bash `rm` 被拒；MCP 端点（真实 Fastify + 令牌）上 `tools/list` 两个工具标只读、`skill_list` / `skill_read` 正常、`..` 越界被拒。
+
+**聚焦复核与修正（2026-10-12，主线程实测已过：Codex / Claude / OpenCode 都按能力库里的 Skill 写出带前缀的提交信息，全程无确认卡）**
+- 中 1（全局水位只检测一次、Codex 只标当前连接上已加载的线程）：撤掉能力库指纹的全局水位。改为发消息前（以及在本机队列里等过的回合开之前）按**这个会话**现在该挂的与它的线程现有的逐个比对（`RuntimeSupervisor.refreshSkills(session)` → 运行时 `refreshSkills` 只认这个会话）；Codex 的比对覆盖已加载、卸载后没续上（`unloadedThreads`）与换连接后待续接（`resumeOnUse`）的线程，开回合的兜底续接用待重载的新清单（`staleSkills.get(id) ?? reload.skills`），不再用记下的旧清单。测试覆盖「装 N 时房间线程还在建、别的会话先发了消息」与「上次续接失败卸载着」两条序列。
+- 低 1（没跑过回合的线程被标待重载 → 只续接的路径一直失败）：Codex 只对有会话记录的线程（续接来的、本运行时里开过回合的）报待重载；还没开过口的会话发消息时，监督器发现它的线程挂的 Skill 变了就直接重建（建不起来照旧用原线程），恢复归档等只走 `ensureReady` 的路径不受影响。
+- 低 2：Glob / Grep 的匹配式里只要带 `..`（含 `{..,x}` 花括号写法）就不放行。
+- 低 3：Claude 插件只挂、只放行真实路径在能力库根目录里的 Skill（同 `skill_read`）。
+- 低 4：删插件集合目录（释放、启动清理、半成品）先把 `skills/` 下的链接逐个只删链接本身（`unlink`，Windows 目录联接退到不递归的 `rmdir`），再递归删剩下的。**Windows 上联接的删除行为待实机验证。**
 
 **已知限制**
 - 完全访问档里 Bash 仍能改能力库（实测 `rm`、`sed -i` 成功，`>` 重定向被拒）；自动档里 Bash 的 `rm` 被拒。
@@ -865,3 +872,4 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 | 2026-10-12 | v2.9 | C1-2 主线程实测、独立复核第二轮与修正、三项已定（第十三节） |
 | 2026-10-12 | v2.10 | C1-3 Skills 挂载实施记录草稿（第十三节） |
 | 2026-10-12 | v2.11 | C1-3 独立复核与修正（第十三节） |
+| 2026-10-12 | v2.12 | C1-3 聚焦复核与修正（第十三节） |

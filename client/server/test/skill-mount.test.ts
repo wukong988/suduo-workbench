@@ -294,6 +294,8 @@ class FakeCodexConnection implements RpcConnection {
   failResume = false;
   /** 开回合回包里的状态：inProgress = 回合还在跑（线程记成忙）。 */
   turnStatus = "completed";
+  /** thread/start 等它放行才回（建线程途中能力库变了的测试用）。 */
+  threadStartGate: Promise<void> | null = null;
   /** extraRoots/set 等它放行才回（并发登记的测试用）。 */
   extraRootsGate: Promise<void> | null = null;
   readonly order: string[] = [];
@@ -304,7 +306,11 @@ class FakeCodexConnection implements RpcConnection {
     this.requests.push({ method, params });
     this.order.push(method);
     if (method === "initialize") return { userAgent: "fake" };
-    if (method === "thread/start") return { thread: { id: "thread-" + String(++this.threadSeq) } };
+    if (method === "thread/start") {
+      const id = "thread-" + String(++this.threadSeq);
+      if (this.threadStartGate !== null) await this.threadStartGate;
+      return { thread: { id } };
+    }
     if (method === "thread/resume" && this.failResume) throw new Error("no rollout found for thread id x");
     if (method === "thread/resume") return { thread: { id: (params as Record<string, JsonValue>)["threadId"] as string } };
     if (method === "turn/start") return { turn: { id: "turn-" + String(this.requests.length), status: this.turnStatus } };
@@ -503,7 +509,26 @@ describe("Codex（复核修正）：嵌套 SKILL.md、并发登记、能力库�
     expect(warn.mock.calls.some(([line]) => String(line).includes("codex.skill_reload_skipped"))).toBe(true);
   });
 
-  /** 真实能力库 + 监督器 + Codex 运行时（假连接）：复核实测的两条序列。 */
+  it("序列②（聚焦复核）：上次续接失败、卸载着的线程也比；开回合时带该挂的清单续接，不用记下的旧清单", async () => {
+    const root = tempDir();
+    for (const name of ["x", "n"]) writeSkill(root, name);
+    const connection = new FakeCodexConnection();
+    const runtime = codexRuntime(connection);
+    const started = await runtime.startThread(threadInput(mountOf(root, [], ["x"])));
+    const threadRef = started.primaryThread.threadRef;
+    const turnOf = { sessionId: "s-1", threadRef, clientTurnId: "c", input: [{ type: "text" as const, text: "hi" }], projectRoot: "/repo", workspaceRoots: ["/repo"], approvalMode: "ask" as const };
+    await runtime.startTurn(turnOf);
+    connection.failResume = true;
+    await expect(runtime.startThread(threadInput(mountOf(root, [], ["x"]), "resume"))).rejects.toThrow();
+    connection.failResume = false;
+    expect(runtime.refreshSkills((sessionId) => (sessionId === "s-1" ? mountOf(root, [], ["x", "n"]) : undefined))).toEqual([threadRef.threadId]);
+    await runtime.startTurn(turnOf);
+    expect(threadConfigOf(connection, "thread/resume", 1)).toEqual({
+      skills: { config: [{ path: join(root, "x", "SKILL.md"), enabled: false }, { path: join(root, "n", "SKILL.md"), enabled: false }] },
+    });
+  });
+
+  /** 真实能力库 + 监督器 + Codex 运行时（假连接）：复核实测的序列。 */
   function codexStack() {
     const dir = tempDir();
     const database = openBetterSqlite3Database(":memory:");
@@ -526,51 +551,96 @@ describe("Codex（复核修正）：嵌套 SKILL.md、并发登记、能力库�
     const registry = new RuntimeRegistry();
     registry.register(runtime);
     const supervisor = new RuntimeSupervisor(registry, {});
-    const mounts = new SkillMountService({ capabilities: () => store.list(), skillsRoot, session: (id) => sessions.getById(id), log: () => undefined });
+    const mounts = new SkillMountService({ capabilities: () => store.list(), skillsRoot, log: () => undefined });
     supervisor.setSkillMounts(mounts);
     const service = new SessionService(database, projects, sessions, threads, supervisor);
     const source = { type: "folder" as const, location: "/src", ref: null, subdir: null };
     const install = (name: string) => store.addSkill({ name, skillName: name, description: name, preview: "", installDir: writeSkill(skillsRoot, name), source });
-    const send = async (sessionId: string) => {
-      await supervisor.ensureReadyOrRebuild({ session: sessions.getById(sessionId)!, workspace: sharedWorkspace(project, sessionId), binding: threads.getPrimary(sessionId)! });
+    /** 开过口的会话（Codex 有会话记录、会话有消息）。 */
+    const spoken = new Set<string>();
+    const talk = async (sessionId: string) => {
+      const threadRef = threads.getPrimary(sessionId)!.threadRef;
+      const approvalMode = sessions.getById(sessionId)!.kind === "room_task" ? ("readonly" as const) : ("ask" as const);
+      await runtime.startTurn({ sessionId, threadRef, clientTurnId: "c", input: [{ type: "text", text: "hi" }], projectRoot: "/repo", workspaceRoots: ["/repo"], approvalMode });
+      spoken.add(sessionId);
     };
+    const send = (sessionId: string) =>
+      supervisor.ensureReadyOrRebuild({
+        session: { ...sessions.getById(sessionId)!, lastMessageSeq: spoken.has(sessionId) ? 1 : null },
+        workspace: sharedWorkspace(project, sessionId),
+        binding: threads.getPrimary(sessionId)!,
+      });
     const resumes = () => connection.of("thread/resume").map((request) => {
       const params = request.params as Record<string, JsonValue>;
       const config = (params["config"] ?? {}) as Record<string, JsonValue>;
       return { threadId: params["threadId"], skills: config["skills"] ?? null };
     });
-    return { project, store, skillsRoot, service, connection, send, install, resumes, mounts };
+    const off = (...names: string[]) => ({ config: names.map((name) => ({ path: join(skillsRoot, name, "SKILL.md"), enabled: false })) });
+    return { project, store, skillsRoot, service, connection, runtime, supervisor, send, talk, install, resumes, off, mounts, threads };
   }
 
   it("序列 a：能力库空着时建的房间线程，之后装了 X、别的会话登记了根目录 → 房间线程下一回合前带上关掉 X 的清单续接（R7）", async () => {
     const stack = codexStack();
     const room = await stack.service.create(stack.project.id, { title: "room", agentId: "codex" }, {}, { kind: "room_task", locale: "zh-CN" });
     expect(threadConfigOf(stack.connection, "thread/start", 0)?.["skills"]).toBeUndefined();
+    await stack.talk(room.id);
     stack.install("x");
     await stack.service.create(stack.project.id, { title: "normal", agentId: "codex" }, {}, { locale: "zh-CN" });
     expect(stack.connection.of("skills/extraRoots/set").at(-1)?.params).toEqual({ extraRoots: [stack.skillsRoot] });
     await stack.send(room.id);
-    expect(stack.resumes()).toEqual([{ threadId: "thread-1", skills: { config: [{ path: join(stack.skillsRoot, "x", "SKILL.md"), enabled: false }] } }]);
+    expect(stack.resumes()).toEqual([{ threadId: "thread-1", skills: stack.off("x") }]);
   });
 
-  it("序列 b：房间线程带着关闭清单建好，之后装了 Y → 下一回合前带上关掉 X、Y 的清单续接；别的线程挂载没变不重载", async () => {
+  it("序列 b：房间线程带着关闭清单建好，之后装了 Y → 下一回合前带上关掉 X、Y 的清单续接；别的线程各自发消息时才比、没变不重载", async () => {
     const stack = codexStack();
     stack.install("x");
     const room = await stack.service.create(stack.project.id, { title: "room", agentId: "codex" }, {}, { kind: "room_task", locale: "zh-CN" });
     const normal = await stack.service.create(stack.project.id, { title: "normal", agentId: "codex" }, {}, { locale: "zh-CN" });
+    await stack.talk(room.id);
+    await stack.talk(normal.id);
     stack.install("y");
     await stack.send(room.id);
-    expect(stack.resumes()).toEqual([
-      { threadId: "thread-1", skills: { config: [{ path: join(stack.skillsRoot, "x", "SKILL.md"), enabled: false }, { path: join(stack.skillsRoot, "y", "SKILL.md"), enabled: false }] } },
-    ]);
-    // 普通会话：y 默认启用，挂载变了 → 它自己下一回合前也续接（清单里没有要关的）
+    expect(stack.resumes()).toEqual([{ threadId: "thread-1", skills: stack.off("x", "y") }]);
     await stack.send(normal.id);
     expect(stack.resumes()).toHaveLength(2);
     expect(stack.resumes()[1]).toEqual({ threadId: "thread-2", skills: null });
-    // 没再变：不重载
     await stack.send(room.id);
     await stack.send(normal.id);
     expect(stack.resumes()).toHaveLength(2);
+  });
+
+  it("序列①（聚焦复核）：装 N 时房间线程还在建、别的会话先发了消息 → 房间线程自己发消息时照样比出来、续接", async () => {
+    const stack = codexStack();
+    stack.install("x");
+    const normal = await stack.service.create(stack.project.id, { title: "normal", agentId: "codex" }, {}, { locale: "zh-CN" });
+    await stack.talk(normal.id);
+    let open: () => void = () => undefined;
+    stack.connection.threadStartGate = new Promise<void>((resolve) => (open = resolve));
+    const creating = stack.service.create(stack.project.id, { title: "room", agentId: "codex" }, {}, { kind: "room_task", locale: "zh-CN" });
+    await vi.waitFor(() => expect(stack.connection.of("thread/start")).toHaveLength(2));
+    stack.install("n");
+    await stack.send(normal.id);
+    open();
+    stack.connection.threadStartGate = null;
+    const room = await creating;
+    expect(threadConfigOf(stack.connection, "thread/start", 1)?.["skills"]).toEqual(stack.off("x"));
+    await stack.talk(room.id);
+    await stack.send(room.id);
+    expect(stack.resumes().at(-1)).toEqual({ threadId: "thread-2", skills: stack.off("n", "x") });
+  });
+
+  it("还没开过口的会话（Codex 没有会话记录）：Skill 变了不报待重载（恢复归档等只续接的路径不失败），发消息时直接重建", async () => {
+    const stack = codexStack();
+    stack.install("x");
+    const room = await stack.service.create(stack.project.id, { title: "room", agentId: "codex" }, {}, { kind: "room_task", locale: "zh-CN" });
+    stack.install("y");
+    const binding = stack.threads.getPrimary(room.id)!;
+    expect(stack.supervisor.refreshSkills({ ...room, projectId: stack.project.id, kind: "room_task", agentId: "codex" } as never)).toEqual(["thread-1"]);
+    expect(stack.runtime.isThreadLoaded(binding.threadRef)).toBe(true);
+    const rebuilt = await stack.send(room.id);
+    expect(rebuilt?.primaryThread.threadRef.threadId).toBe("thread-2");
+    expect(stack.resumes()).toEqual([]);
+    expect(threadConfigOf(stack.connection, "thread/start", 1)?.["skills"]).toEqual(stack.off("x", "y"));
   });
 
   it("读不了能力库时用上一次读到的兜底：房间线程照样全部关掉", () => {
@@ -582,7 +652,6 @@ describe("Codex（复核修正）：嵌套 SKILL.md、并发登记、能力库�
     const room = mounts.assemble(session({ kind: "room_task" }));
     expect(names(room?.mount?.disabled)).toEqual(["alpha", "beta", "gamma"]);
     expect(names(mounts.assemble(session())?.enabled)).toEqual(["alpha", "gamma"]);
-    expect(mounts.libraryChanged()).toBe(false);
     const never = new SkillMountService({ capabilities: () => { throw new Error("db busy"); }, skillsRoot: lib.skillsRoot, log: () => undefined });
     expect(never.assemble(session({ kind: "room_task" }))).toBeNull();
   });
@@ -626,6 +695,23 @@ describe("Claude：按启用集合生成本地插件目录", () => {
     expect(readFileSync(join(context.alpha.dir, "reference.md"), "utf8")).toBe("REF");
     expect(existsSync(join(context.beta.dir, "SKILL.md"))).toBe(true);
     expect(context.plugins.acquire([])).toBeNull();
+  });
+
+  it("只挂、只放行真实路径在能力库根目录里的 Skill（目录被换成指到库外的链接不挂）", () => {
+    const context = pluginsSetup();
+    const outside = join(context.dir, "outside");
+    writeSkill(outside, "evil");
+    symlinkSync(join(outside, "evil"), join(context.skillsRoot, "evil"));
+    const plugins = new ClaudeSkillPlugins({ dir: context.pluginsDir, skillsRoot: context.skillsRoot, log: (line) => context.logs.push(line) });
+    const evil: RuntimeManagedSkill = { id: "cap-evil", name: "evil", skillName: "evil", description: "", dir: join(context.skillsRoot, "evil") };
+    expect(plugins.acquire([evil])).toBeNull();
+    const lease = plugins.acquire([context.alpha, evil])!;
+    expect(existsSync(join(lease.path, "skills", "evil"))).toBe(false);
+    expect(lease.directories).not.toContain(join(context.skillsRoot, "evil"));
+    expect(lease.directories.some((dir) => dir.startsWith(outside))).toBe(false);
+    expect(context.logs).toContainEqual(expect.objectContaining({ event: "skills.claude_plugin_outside_library", capabilityId: "cap-evil" }));
+    lease.release();
+    expect(existsSync(join(outside, "evil", "SKILL.md"))).toBe(true);
   });
 
   it("建不了链接（Windows 无权限）时退回复制并记日志；拿到端口后才清上次留下的集合目录（正在用的不动）", () => {
@@ -825,6 +911,8 @@ describe("Claude：按启用集合生成本地插件目录", () => {
     expect(skillReadAllowed("Glob", { pattern: "../../**", path: context.alpha.dir }, undefined, roots)).toBe(false);
     expect(skillReadAllowed("Glob", { pattern: "/etc/*", path: context.alpha.dir }, undefined, roots)).toBe(false);
     expect(skillReadAllowed("Grep", { pattern: "x", path: context.alpha.dir, glob: "../**" }, undefined, roots)).toBe(false);
+    expect(skillReadAllowed("Glob", { pattern: "{..,x}/**", path: context.alpha.dir }, undefined, roots)).toBe(false);
+    expect(skillReadAllowed("Grep", { pattern: "x", path: context.alpha.dir, glob: "{..,x}/*.md" }, undefined, roots)).toBe(false);
     expect(skillReadAllowed("Read", { file_path: join(context.alpha.dir, "missing.md") }, undefined, roots)).toBe(false);
     expect(skillReadAllowed("Read", { file_path: "skills/alpha/reference.md" }, undefined, roots)).toBe(false);
     expect(skillReadAllowed("Read", { file_path: viaPlugin }, join(context.dir, "elsewhere.md"), roots)).toBe(false);

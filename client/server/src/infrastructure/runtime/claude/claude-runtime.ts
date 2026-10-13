@@ -766,11 +766,13 @@ export class ClaudeRuntime implements AgentRuntime {
   }
 
   /** 能力库或项目启用变了（C1-3 复核）：换上现在该挂的，下个回合开始时集合变了就重启查询（不打断进行中的回合）。 */
-  refreshSkills(mountFor: (sessionId: string) => RuntimeSkillMount | undefined): void {
+  refreshSkills(mountFor: (sessionId: string) => RuntimeSkillMount | undefined): string[] {
     for (const session of this.sessions.values()) {
       const next = mountFor(session.sessionId);
       if (next !== undefined) session.skills = next;
     }
+    // 线程不用重载（查询重启时续接）。
+    return [];
   }
 
   private startFailure(session: ClaudeSession, error: unknown): string {

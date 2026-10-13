@@ -313,7 +313,7 @@ export function createSuDuoApplication(
   // 我的能力（能力层一期）的能力库目录：Skill 装在 skills/<名>/，Claude 会话的本地插件目录在 claude-plugins/<集合哈希>/（C1-3）。
   const capabilitiesDir = options.capabilitiesDir ?? resolve(dirname(options.databasePath), "capabilities");
   const claudePluginsDir = resolve(capabilitiesDir, "claude-plugins");
-  const claudeSkillPlugins = new ClaudeSkillPlugins({ dir: claudePluginsDir });
+  const claudeSkillPlugins = new ClaudeSkillPlugins({ dir: claudePluginsDir, skillsRoot: resolve(capabilitiesDir, "skills") });
   const claudeRuntime = new ClaudeRuntime({
     toolGate,
     resolveExecutable: () => agentCatalog.executablePath(CLAUDE_AGENT_ID),
@@ -392,8 +392,6 @@ export function createSuDuoApplication(
   const skillMounts = new SkillMountService({
     capabilities: () => capabilityStore.list(),
     skillsRoot: resolve(capabilitiesDir, "skills"),
-    // 能力库变了时刷新已加载线程的 Skill 清单（C1-3 复核）。
-    session: (sessionId) => sessions.getById(sessionId),
   });
   supervisor.setSkillMounts(skillMounts);
   settingsService.setProxySettingsChangedHandler(async () => {

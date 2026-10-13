@@ -351,9 +351,18 @@ export class CodexRuntime implements AgentRuntime {
   }
 
   isThreadLoaded(threadRef: ThreadRef): boolean {
-    // Skill 清单待重载（C1-3 复核）且没回合在跑：报「没加载」，监督器重新组装后续接。
-    const staleSkills = this.staleSkills.has(threadRef.threadId) && !this.busyThreads.has(threadRef.threadId);
-    return !this.resumeOnUse.has(threadRef.threadId) && !staleSkills;
+    // Skill 清单待重载（C1-3 复核）、没回合在跑、且有 Codex 会话记录（跑过回合或续接来的）：报「没加载」，监督器重新组装后续接。
+    // 还没跑过回合的不报：卸载后续接不上（no rollout found），只走 ensureReady 的路径（例如恢复归档）会一直失败；
+    // 发消息时由监督器直接重建（聚焦复核低 1）。
+    const id = threadRef.threadId;
+    const staleSkills = this.staleSkills.has(id) && !this.busyThreads.has(id) && this.hasRollout(id);
+    return !this.resumeOnUse.has(id) && !staleSkills;
+  }
+
+  /** 这个线程有 Codex 会话记录吗：续接来的，或在本运行时里开过回合。 */
+  private hasRollout(threadId: string): boolean {
+    const input = this.loadedThreads.get(threadId)?.input ?? this.unloadedThreads.get(threadId)?.input ?? this.resumeOnUse.get(threadId);
+    return input?.mode === "resume" || this.threadsWithTurns.has(threadId);
   }
 
   async startTurn(input: StartTurnInput): Promise<StartTurnResult> {
@@ -388,7 +397,9 @@ export class CodexRuntime implements AgentRuntime {
       // 接入（A2）改了：同一个 app-server 里线程还在内存中，卸载再续接换不掉服务商与令牌（2026-10-12 实测），
       // 所以空闲时换了一个 app-server，原来加载着的线程记在 resumeOnUse 里。发消息时监督器在 prepareTurn 之后
       // 已经续接过；这里兜的是监督器检查之后、开回合之前别的会话触发了换连接（或在本机队列里等过）的情况。
-      await this.startThread({ ...reload, mode: "resume", threadRef: input.threadRef, approvalMode: input.approvalMode });
+      // Skill 清单待重载的（C1-3 聚焦复核）：带该挂的续接，不用记下的旧清单。
+      const skills = this.staleSkills.get(input.threadRef.threadId) ?? reload.skills;
+      await this.startThread({ ...reload, mode: "resume", threadRef: input.threadRef, approvalMode: input.approvalMode, ...(skills === undefined ? {} : { skills }) });
       connection = await this.ensureConnection();
     }
     const accessModel = this.loadedThreads.get(input.threadRef.threadId)?.accessModel ?? null;
@@ -1348,18 +1359,27 @@ export class CodexRuntime implements AgentRuntime {
   }
 
   /**
-   * 能力库或项目启用变了（C1-3 复核）：当前连接上已加载的线程里，挂载与现在该挂的不一样的标为待重载。
+   * 能力库或项目启用变了（C1-3 复核；聚焦复核中 1：不只当前连接上已加载的，卸载了没续上、换连接后待续接的也算）：
+   * 线程现有的 Skill 挂载与现在该挂的不一样就标为待重载，一样了就撤掉标记。返回被标为待重载的线程。
    * 不然连接级登记的根目录下新装的 Skill 会漏进带着旧关闭清单（或建线程时能力库还空着、没带清单）的线程，包括房间线程（R7）。
    */
-  refreshSkills(mountFor: (sessionId: string) => RuntimeSkillMount | undefined): void {
-    const current = this.connection?.connectionId ?? null;
-    for (const [threadId, loaded] of this.loadedThreads) {
-      if (loaded.connectionId !== current) continue;
-      const next = mountFor(loaded.input.sessionId);
+  refreshSkills(mountFor: (sessionId: string) => RuntimeSkillMount | undefined): string[] {
+    const inputs = new Map<string, StartThreadInput>();
+    for (const [threadId, loaded] of this.loadedThreads) inputs.set(threadId, loaded.input);
+    for (const [threadId, unloaded] of this.unloadedThreads) inputs.set(threadId, unloaded.input);
+    for (const [threadId, input] of this.resumeOnUse) inputs.set(threadId, input);
+    const stale: string[] = [];
+    for (const [threadId, input] of inputs) {
+      const next = mountFor(input.sessionId);
       if (next === undefined) continue;
-      if (skillMountKey(next) === skillMountKey(loaded.input.skills)) this.staleSkills.delete(threadId);
-      else this.staleSkills.set(threadId, next);
+      if (skillMountKey(next) === skillMountKey(input.skills)) {
+        this.staleSkills.delete(threadId);
+      } else {
+        this.staleSkills.set(threadId, next);
+        stale.push(threadId);
+      }
     }
+    return stale;
   }
 
   /** 待重载的线程在开回合前（没回合在跑时）带新的 Skill 清单续接：监督器没赶上时的兜底（如在本机队列里等过）。 */
@@ -1368,7 +1388,7 @@ export class CodexRuntime implements AgentRuntime {
     const skills = this.staleSkills.get(threadId);
     const loaded = this.loadedThreads.get(threadId);
     if (skills === undefined || loaded === undefined || this.busyThreads.has(threadId) || loaded.connectionId !== this.connection?.connectionId) return false;
-    if (loaded.input.mode === "create" && !this.threadsWithTurns.has(threadId)) {
+    if (!this.hasRollout(threadId)) {
       // 还没跑过回合：Codex 没有会话记录，卸载后续接不上（2026-10-12 实测 no rollout found）。这一回合照旧用原来的清单；
       // 走监督器那条路时会重建线程（已知限制：在本机队列里等的期间能力库变了，且线程还没跑过回合）。
       console.warn(JSON.stringify({ event: "codex.skill_reload_skipped", threadId, reason: "no turns yet" }));
