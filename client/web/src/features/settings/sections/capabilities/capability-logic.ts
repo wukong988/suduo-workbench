@@ -89,6 +89,20 @@ export function keepsStoredSecret(field: FieldDraft, kind: FieldKind): boolean {
   return field.secret && field.stored !== null && field.value === "" && sameFieldName(field.name, field.stored.name, kind);
 }
 
+/**
+ * 打开编辑时已存的密钥，这次保存后会被清掉：取消了「密钥」、改了或清空了名字（空行会被忽略）。
+ * 仍是密钥、名字没改、填了新值 = 换成新值，不算清掉。只用来告知，不拦（ADR-0004）。
+ */
+export function clearsStoredSecret(field: FieldDraft, kind: FieldKind): boolean {
+  if (field.stored === null || keepsStoredSecret(field, kind)) return false;
+  return !(field.secret && field.value !== "" && sameFieldName(field.name, field.stored.name, kind));
+}
+
+/** 删掉了整行的已存密钥（名字）：保存后这些值会被清掉。 */
+export function removedStoredSecrets(initial: readonly FieldDraft[], current: readonly FieldDraft[]): string[] {
+  return initial.filter((field) => field.stored !== null && !current.some((row) => row.key === field.key)).map((field) => field.stored!.name);
+}
+
 function isBlank(field: FieldDraft): boolean {
   return field.name.trim() === "" && field.value === "";
 }
@@ -269,11 +283,16 @@ export function nextOverrides(projects: CapabilityProjectsDto, projectId: string
   return enabled ? rest : [...rest, { projectId, enabled: false }];
 }
 
-/** 列表缓存里换掉一项（测试、按项目启用、修改之后）。 */
+/**
+ * 列表缓存里换掉一项（测试、按项目启用、修改之后）。回包可能乱序到：服务端每次改动都让 updatedAt 变大，
+ * 比缓存里的旧的回包不写（免得晚到的旧结果盖掉新的）。
+ */
 export function withCapability(list: CapabilityListDto | undefined, next: CapabilityDto): CapabilityListDto | undefined {
   if (list === undefined) return undefined;
-  const exists = list.items.some((item) => item.id === next.id);
-  return { ...list, items: exists ? list.items.map((item) => (item.id === next.id ? next : item)) : [...list.items, next] };
+  const current = list.items.find((item) => item.id === next.id);
+  if (current === undefined) return { ...list, items: [...list.items, next] };
+  if (next.updatedAt < current.updatedAt) return list;
+  return { ...list, items: list.items.map((item) => (item.id === next.id ? next : item)) };
 }
 
 /** 先改界面：某一项的按项目启用换成 overrides（allProjects 按服务端的算法：没有被关掉的项目）。 */

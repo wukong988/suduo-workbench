@@ -137,6 +137,28 @@ function segment(control: string, label: string, scope: ParentNode = document): 
   return [...scope.querySelectorAll<HTMLElement>(`[data-testid="${control}"] button`)].find((button) => button.textContent?.trim().startsWith(label));
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (cause: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
+function setTextareaValue(element: HTMLTextAreaElement | null, value: string): void {
+  if (element === null) throw new Error("textarea not found");
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(element, value);
+  element.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+async function openEdit(node: ParentNode): Promise<HTMLElement> {
+  await openMenu(rows(node)[0]!.querySelector('[data-testid="capability-more"]'));
+  await click(menuItem("修改"));
+  return document.querySelector<HTMLElement>('[data-testid="capability-mcp-form"]')!;
+}
+
 async function type(selector: string, value: string, scope: ParentNode = document) {
   const input = scope.querySelector<HTMLInputElement>(selector);
   await act(async () => setInputValue(input, value));
@@ -365,6 +387,97 @@ describe("我的能力：添加 / 修改 MCP", () => {
     expect(form.querySelector('[data-testid="capability-transport-change"]')?.textContent).toContain("环境变量（含已保存的密钥）不再保留");
   });
 
+  it("已存的密钥这次保存会被清掉时在原处说明（取消密钥、改名、清空名字、删掉整行），只告知不拦", async () => {
+    apiMocks.updateMcpCapability.mockResolvedValue(mcpCapability());
+    const { node } = await open("/settings/capabilities");
+    const form = await openEdit(node);
+    const token = () => form.querySelector<HTMLElement>('[data-testid="capability-field-row"][data-kind="env"]')!;
+    expect(form.querySelector('[data-testid="capability-field-clears"]')).toBeNull();
+    // 换成新值不算清掉。
+    await type('[data-testid="capability-field-value"]', "new-value", token());
+    expect(form.querySelector('[data-testid="capability-field-clears"]')).toBeNull();
+    await type('[data-testid="capability-field-value"]', "", token());
+    // 取消「密钥」。
+    await click(token().querySelector('[data-testid="capability-field-secret"]'));
+    expect(token().querySelector('[data-testid="capability-field-clears"]')?.textContent).toBe("保存后会清掉 TOKEN 已存的值（••••abcd）");
+    await click(token().querySelector('[data-testid="capability-field-secret"]'));
+    expect(form.querySelector('[data-testid="capability-field-clears"]')).toBeNull();
+    // 改名、清空名字。
+    await type('[data-testid="capability-field-name"]', "TOKEN2", token());
+    expect(token().querySelector('[data-testid="capability-field-clears"]')).not.toBeNull();
+    await type('[data-testid="capability-field-name"]', "", token());
+    expect(token().querySelector('[data-testid="capability-field-clears"]')).not.toBeNull();
+    // 删掉整行。
+    await click(token().querySelector('[data-testid="capability-field-remove"]'));
+    expect(form.querySelector('[data-testid="capability-field-removed"]')?.textContent).toBe("删掉的 TOKEN：保存后会清掉已存的值");
+    // 不拦：照样能保存。
+    await click(form.querySelector('[data-testid="capability-mcp-submit"]'));
+    expect(apiMocks.updateMcpCapability).toHaveBeenCalledWith("cap-mcp", {
+      config: expect.objectContaining({ env: [{ name: "MODE", value: "readonly" }] }),
+    });
+  });
+
+  it("密钥的复选框读屏念出是哪一项；密钥框不用会被填登录密码的写法", async () => {
+    const { node } = await open("/settings/capabilities");
+    const form = await openEdit(node);
+    const token = form.querySelector<HTMLElement>('[data-testid="capability-field-row"][data-kind="env"]')!;
+    expect(token.querySelector('[data-testid="capability-field-secret"]')?.getAttribute("aria-label")).toBe("环境变量第 1 项（TOKEN）标为密钥");
+    // jsdom 没有 -webkit-text-security：退回 new-password 密码框，并请密码管理器忽略。
+    const value = token.querySelector<HTMLInputElement>('[data-testid="capability-field-value"]')!;
+    expect(value.type).toBe("password");
+    expect(value.getAttribute("autocomplete")).toBe("new-password");
+    expect(value.hasAttribute("data-1p-ignore")).toBe(true);
+    expect(value.getAttribute("data-lpignore")).toBe("true");
+    const secretVar = form.querySelector<HTMLInputElement>('[data-testid="capability-field-row"][data-kind="var"] [data-testid="capability-field-value"]')!;
+    expect(secretVar.getAttribute("autocomplete")).toBe("new-password");
+  });
+
+  it("支持遮挡时：密钥是普通文本框 / 多行框加圆点遮挡（不是密码框）；环境变量的值可以多行，换行原样发出", async () => {
+    vi.stubGlobal("CSS", { supports: (property: string) => property === "-webkit-text-security" });
+    apiMocks.createMcpCapability.mockResolvedValue(mcpCapability({ id: "cap-pem" }));
+    const { node } = await open("/settings/capabilities");
+    await click(node.querySelector('[data-testid="capability-add"]'));
+    const form = document.querySelector<HTMLElement>('[data-testid="capability-mcp-form"]')!;
+    await type('[data-testid="capability-mcp-name"]', "pem", form);
+    await type('[data-testid="capability-mcp-command"]', "node", form);
+    await click(form.querySelector('[data-testid="capability-field-add"][data-kind="env"]'));
+    const envRow = form.querySelector<HTMLElement>('[data-testid="capability-field-row"][data-kind="env"]')!;
+    await type('[data-testid="capability-field-name"]', "PRIVATE_KEY", envRow);
+    await click(envRow.querySelector('[data-testid="capability-field-secret"]'));
+    const value = envRow.querySelector<HTMLTextAreaElement>('[data-testid="capability-field-value"]')!;
+    expect(value.tagName).toBe("TEXTAREA");
+    expect(value.dataset["secretMask"]).toBe("css");
+    expect(value.className).toContain("[-webkit-text-security:disc]");
+    const pem = "-----BEGIN KEY-----\nabc\n-----END KEY-----";
+    await act(async () => setTextareaValue(value, pem));
+    await click(form.querySelector('[data-testid="capability-field-add"][data-kind="var"]'));
+    const varValue = form.querySelector<HTMLInputElement>('[data-testid="capability-field-row"][data-kind="var"] [data-testid="capability-field-value"]')!;
+    expect(varValue.type).toBe("text");
+    expect(varValue.dataset["secretMask"]).toBe("css");
+    await click(form.querySelector('[data-testid="capability-field-row"][data-kind="var"] [data-testid="capability-field-remove"]'));
+    await click(form.querySelector('[data-testid="capability-mcp-submit"]'));
+    expect(apiMocks.createMcpCapability).toHaveBeenCalledWith({
+      name: "pem",
+      config: { transport: "stdio", command: "node", args: [], env: [{ name: "PRIVATE_KEY", secret: true, value: pem }], secretVars: [] },
+    });
+  });
+
+  it("遮挡不了多行时（退回单行密钥框）：粘贴的内容有换行就说一句", async () => {
+    const { node } = await open("/settings/capabilities");
+    const form = await openEdit(node);
+    const token = form.querySelector<HTMLElement>('[data-testid="capability-field-row"][data-kind="env"]')!;
+    const value = token.querySelector<HTMLInputElement>('[data-testid="capability-field-value"]')!;
+    await act(async () => {
+      const event = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "clipboardData", { value: { getData: () => "line1\nline2" } });
+      value.dispatchEvent(event);
+    });
+    expect(token.querySelector('[data-testid="capability-field-newline"]')?.textContent).toContain("换行被去掉了");
+    // 非密钥的环境变量本来就是多行框。
+    const mode = form.querySelectorAll<HTMLElement>('[data-testid="capability-field-row"][data-kind="env"]')[1]!;
+    expect(mode.querySelector('[data-testid="capability-field-value"]')?.tagName).toBe("TEXTAREA");
+  });
+
   it("修改时什么都没改：直接关掉，不发请求", async () => {
     const { node } = await open("/settings/capabilities");
     await openMenu(rows(node)[0]!.querySelector('[data-testid="capability-more"]'));
@@ -426,6 +539,58 @@ describe("我的能力：测试", () => {
   });
 });
 
+describe("我的能力：测试的结果不串", () => {
+  const result = (name: string): McpCapabilityTestDto => ({
+    ok: true,
+    durationMs: 10,
+    server: { name, version: null },
+    tools: [],
+    error: null,
+    capability: mcpCapability({}, { tools: { total: 0, read: 0, write: 0, testedAt: 1 } }),
+  });
+
+  it("测试进行中改了连接方式并保存：旧的那次回来就丢掉，不写回结果与列表", async () => {
+    const pending = deferred<McpCapabilityTestDto>();
+    apiMocks.testMcpCapability.mockReturnValueOnce(pending.promise);
+    apiMocks.updateMcpCapability.mockResolvedValue(mcpCapability({ updatedAt: 5 }, { command: "uvx", tools: null }));
+    const { node } = await open("/settings/capabilities");
+    await click(rows(node)[0]!.querySelector('[data-testid="capability-test"]'));
+    expect(node.querySelector<HTMLElement>('[data-testid="capability-test-result"]')?.dataset["status"]).toBe("running");
+    const form = await openEdit(node);
+    await type('[data-testid="capability-mcp-command"]', "uvx", form);
+    apiMocks.listCapabilities.mockResolvedValue(listOf(mcpCapability({ updatedAt: 5 }, { command: "uvx", tools: null }), skillCapability()));
+    await click(form.querySelector('[data-testid="capability-mcp-submit"]'));
+    await settle();
+    expect(node.querySelector('[data-testid="capability-test-result"]')).toBeNull();
+    await act(async () => pending.resolve(result("old")));
+    await settle();
+    expect(node.querySelector('[data-testid="capability-test-result"]')).toBeNull();
+    expect(rows(node)[0]?.querySelector('[data-testid="capability-tools"]')?.textContent).toContain("还没测试");
+  });
+
+  it("两次测试并发：晚回来的旧那次不盖掉新的", async () => {
+    const first = deferred<McpCapabilityTestDto>();
+    const second = deferred<McpCapabilityTestDto>();
+    apiMocks.testMcpCapability.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    apiMocks.updateMcpCapability.mockResolvedValue(mcpCapability({ updatedAt: 5 }));
+    const { node } = await open("/settings/capabilities");
+    await click(rows(node)[0]!.querySelector('[data-testid="capability-test"]'));
+    // 改了连接方式，前一次作废；再测一次。
+    const form = await openEdit(node);
+    await type('[data-testid="capability-mcp-command"]', "uvx", form);
+    await click(form.querySelector('[data-testid="capability-mcp-submit"]'));
+    await settle();
+    await click(rows(node)[0]!.querySelector('[data-testid="capability-test"]'));
+    await act(async () => second.resolve(result("new-server")));
+    await settle();
+    await act(async () => first.resolve(result("old-server")));
+    await settle();
+    const panel = node.querySelector<HTMLElement>('[data-testid="capability-test-result"]')!;
+    expect(panel.textContent).toContain("new-server");
+    expect(panel.textContent).not.toContain("old-server");
+  });
+});
+
 describe("我的能力：按项目启用", () => {
   it("逐个项目开关即时保存（整组替换，保留没列出的项目的设置）；「全部项目启用」清空单独设置", async () => {
     apiMocks.listCapabilities.mockResolvedValue(
@@ -462,6 +627,48 @@ describe("我的能力：按项目启用", () => {
     expect(apiMocks.setCapabilityProjects).toHaveBeenLastCalledWith("cap-mcp", { overrides: [] });
     await settle();
     expect(rows(node)[0]?.querySelector('[data-testid="capability-projects"]')?.textContent).toBe("全部项目");
+  });
+
+  it("连着切两个项目：串行发出，每次按最新状态算整组；前一次失败只退回那一个项目，重试在最新状态上重算", async () => {
+    apiMocks.listRequirementsMappingsVerified.mockResolvedValue({ items: [mapping("p1", "r1", "one"), mapping("p2", "r2", "two")] });
+    const first = deferred<CapabilityDto>();
+    const second = deferred<CapabilityDto>();
+    apiMocks.setCapabilityProjects.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const { node } = await open("/settings/capabilities");
+    await click(rows(node)[0]!.querySelector('[data-testid="capability-projects"]'));
+    const dialog = document.querySelector<HTMLElement>('[data-testid="capability-projects-dialog"]')!;
+    const switches = () => [...dialog.querySelectorAll<HTMLElement>('[data-testid="capability-project-switch"]')];
+    await click(switches()[0]);
+    await click(switches()[1]);
+    // 第二次等第一次回来才发。
+    expect(apiMocks.setCapabilityProjects).toHaveBeenCalledTimes(1);
+    expect(apiMocks.setCapabilityProjects).toHaveBeenLastCalledWith("cap-mcp", { overrides: [{ projectId: "p1", enabled: false }] });
+    expect(rows(node)[0]?.querySelector('[data-testid="capability-projects"]')?.textContent).toBe("部分项目（2 个关掉）");
+    await act(async () => first.reject(new Error("boom")));
+    await settle();
+    expect(apiMocks.setCapabilityProjects).toHaveBeenCalledTimes(2);
+    // p1 退回打开，p2 照旧关掉：第二次按这时的状态发。
+    expect(apiMocks.setCapabilityProjects).toHaveBeenLastCalledWith("cap-mcp", { overrides: [{ projectId: "p2", enabled: false }] });
+    expect(switches().map((item) => item.getAttribute("aria-checked"))).toEqual(["true", "false"]);
+    const p2Only = mcpCapability({ updatedAt: 3, projects: { allProjects: false, overrides: [{ projectId: "p2", enabled: false }] } });
+    await act(async () => second.resolve(p2Only));
+    await settle();
+    expect(rows(node)[0]?.querySelector('[data-testid="capability-projects"]')?.textContent).toBe("部分项目（1 个关掉）");
+    // 重试前一次（关掉 p1）：在最新状态（p2 已关）上重算。
+    apiMocks.setCapabilityProjects.mockResolvedValueOnce(
+      mcpCapability({ updatedAt: 4, projects: { allProjects: false, overrides: [{ projectId: "p2", enabled: false }, { projectId: "p1", enabled: false }] } }),
+    );
+    const retry = (toastMocks.error.mock.calls[0]?.[1] as { action?: { onClick(): void } } | undefined)?.action;
+    expect(retry).toBeDefined();
+    await act(async () => retry!.onClick());
+    await settle();
+    expect(apiMocks.setCapabilityProjects).toHaveBeenLastCalledWith("cap-mcp", {
+      overrides: [
+        { projectId: "p2", enabled: false },
+        { projectId: "p1", enabled: false },
+      ],
+    });
+    expect(rows(node)[0]?.querySelector('[data-testid="capability-projects"]')?.textContent).toBe("部分项目（2 个关掉）");
   });
 
   it("保存失败：回滚并提示", async () => {

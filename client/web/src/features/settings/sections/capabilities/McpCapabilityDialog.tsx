@@ -11,8 +11,10 @@ import { FormDialog, InlineError } from "../../../../feedback/components/index.j
 import { reportFailure } from "../../../../feedback/report.js";
 import type { Failure } from "../../../../feedback/types.js";
 import { useT } from "../../../../i18n/provider.js";
+import { MultilineValue, SecretInput, textSecuritySupported } from "../../components/SecretInput.js";
 import {
   buildMcpUpdate,
+  clearsStoredSecret,
   draftsEqual,
   emptyMcpDraft,
   hasErrors,
@@ -20,6 +22,7 @@ import {
   mcpConfigInput,
   mcpDraftFrom,
   newFieldDraft,
+  removedStoredSecrets,
   undefinedVarRefs,
   validateMcpDraft,
   type FieldDraft,
@@ -61,7 +64,8 @@ export function McpCapabilityDialog({
   }
   const creating = target === "new";
   const existing = target !== null && target !== "new" ? target : null;
-  const dirty = !draftsEqual(draft, initialFor(target));
+  const initial = initialFor(target);
+  const dirty = !draftsEqual(draft, initial);
   const errors = validateMcpDraft(draft, t);
   const shown = attempted ? errors : { fields: {}, rows: {} };
   const missingVars = undefinedVarRefs(draft);
@@ -173,6 +177,7 @@ export function McpCapabilityDialog({
               label={text.env}
               hint={text.envHint}
               rows={draft.env}
+              initial={initial.env}
               error={shown.rows.env}
               onChange={(rows) => set("env", rows)}
             />
@@ -193,6 +198,7 @@ export function McpCapabilityDialog({
               label={text.headers}
               hint={text.headersHint}
               rows={draft.headers}
+              initial={initial.headers}
               error={shown.rows.header}
               onChange={(rows) => set("headers", rows)}
             />
@@ -204,6 +210,7 @@ export function McpCapabilityDialog({
           label={text.secretVars}
           hint={text.secretVarsHint}
           rows={draft.secretVars}
+          initial={initial.secretVars}
           error={shown.rows.var}
           onChange={(rows) => set("secretVars", rows)}
         />
@@ -235,13 +242,16 @@ export function McpCapabilityDialog({
 
 /**
  * 环境变量 / 请求头 / 密钥变量的编辑行：名字、值、「密钥」（密钥变量一律是密钥）、删除。
- * 密钥的值用密码框；已保存的密钥在值框里提示掩码，留空 = 保留。
+ * 密钥的值遮成圆点（SecretInput：不用密码框，免得浏览器填进登录密码或提示保存）；已保存的密钥在值框里提示掩码，留空 = 保留。
+ * 环境变量的值可以多行（私钥之类），用多行框；浏览器遮不了多行时退回单行密钥框，粘贴的内容有换行就说一句。
+ * 打开编辑时已存的密钥这次保存会被清掉（取消了「密钥」、改了或清空了名字、删了这一行）时在原处说明——只告知，不拦（ADR-0004）。
  */
 function FieldsEditor({
   kind,
   label,
   hint,
   rows,
+  initial,
   error,
   onChange,
 }: {
@@ -249,13 +259,18 @@ function FieldsEditor({
   label: string;
   hint: string;
   rows: readonly FieldDraft[];
+  /** 打开对话框时的这一组（看哪些已存的密钥会被清掉）。 */
+  initial: readonly FieldDraft[];
   error: { message: string; rowKey: string } | undefined;
   onChange(rows: FieldDraft[]): void;
 }) {
   const text = useT().settingsCapabilities.fields;
   const hintId = useId();
   const errorId = useId();
+  const [pastedNewline, setPastedNewline] = useState<ReadonlySet<string>>(new Set());
+  const multilineMasked = textSecuritySupported();
   const update = (key: string, patch: Partial<FieldDraft>) => onChange(rows.map((row) => (row.key === key ? { ...row, ...patch } : row)));
+  const removed = removedStoredSecrets(initial, rows);
   return (
     <fieldset
       className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0"
@@ -266,63 +281,90 @@ function FieldsEditor({
       <legend className="mb-1.5 p-0 text-small font-medium text-foreground">{label}</legend>
       {rows.map((row, index) => {
         const kept = keepsStoredSecret(row, kind);
+        const clears = clearsStoredSecret(row, kind);
         const invalid = error?.rowKey === row.key;
+        const valueProps = {
+          "aria-label": text.valueLabel(label, index + 1),
+          "data-secret": row.secret ? "true" : "false",
+          className: "font-mono",
+          placeholder: kept && row.stored !== null ? text.keepPlaceholder(row.stored.masked) : row.secret ? text.secretPlaceholder : text.valuePlaceholder,
+          value: row.value,
+        };
         return (
-          <div
-            key={row.key}
-            className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)_auto_auto] items-center gap-2"
-            data-testid="capability-field-row"
-            data-kind={kind}
-          >
-            <Input
-              aria-label={text.nameLabel(label, index + 1)}
-              aria-invalid={invalid || undefined}
-              data-testid="capability-field-name"
-              className="font-mono"
-              placeholder={text.namePlaceholder[kind]}
-              value={row.name}
-              onChange={(event) => update(row.key, { name: event.target.value })}
-            />
-            <Input
-              aria-label={text.valueLabel(label, index + 1)}
-              data-testid="capability-field-value"
-              data-secret={row.secret ? "true" : "false"}
-              type={row.secret ? "password" : "text"}
-              autoComplete="off"
-              spellCheck={false}
-              className="font-mono"
-              placeholder={kept && row.stored !== null ? text.keepPlaceholder(row.stored.masked) : row.secret ? text.secretPlaceholder : text.valuePlaceholder}
-              value={row.value}
-              onChange={(event) => update(row.key, { value: event.target.value })}
-            />
-            {kind === "var" ? (
-              <span className="inline-flex items-center gap-1 text-caption text-subtle-foreground">
-                <KeyRoundIcon aria-hidden="true" className="size-3.5" />
-                {text.alwaysSecret}
-              </span>
-            ) : (
-              <label className="inline-flex cursor-pointer items-center gap-1.5 text-caption text-foreground">
-                <Checkbox
-                  data-testid="capability-field-secret"
-                  checked={row.secret}
-                  onCheckedChange={(checked) => update(row.key, { secret: checked === true })}
+          <div key={row.key} className="flex flex-col gap-1" data-testid="capability-field-row" data-kind={kind}>
+            <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)_auto_auto] items-start gap-2">
+              <Input
+                aria-label={text.nameLabel(label, index + 1)}
+                aria-invalid={invalid || undefined}
+                data-testid="capability-field-name"
+                className="font-mono"
+                placeholder={text.namePlaceholder[kind]}
+                value={row.name}
+                onChange={(event) => update(row.key, { name: event.target.value })}
+              />
+              {kind === "env" && (!row.secret || multilineMasked) ? (
+                <MultilineValue {...valueProps} data-testid="capability-field-value" masked={row.secret} onChange={(event) => update(row.key, { value: event.target.value })} />
+              ) : row.secret ? (
+                <SecretInput
+                  {...valueProps}
+                  data-testid="capability-field-value"
+                  onChange={(event) => update(row.key, { value: event.target.value })}
+                  onPaste={(event) => {
+                    if (kind !== "env" || !/[\r\n]/.test(event.clipboardData.getData("text"))) return;
+                    setPastedNewline((current) => new Set(current).add(row.key));
+                  }}
                 />
-                {text.secret}
-              </label>
-            )}
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="ghost"
-              aria-label={text.remove(row.name.trim())}
-              data-testid="capability-field-remove"
-              onClick={() => onChange(rows.filter((item) => item.key !== row.key))}
-            >
-              <XIcon />
-            </Button>
+              ) : (
+                <Input {...valueProps} data-testid="capability-field-value" autoComplete="off" spellCheck={false} onChange={(event) => update(row.key, { value: event.target.value })} />
+              )}
+              <div className="flex h-(--ctl-h) items-center">
+                {kind === "var" ? (
+                  <span className="inline-flex items-center gap-1 text-caption text-subtle-foreground">
+                    <KeyRoundIcon aria-hidden="true" className="size-3.5" />
+                    {text.alwaysSecret}
+                  </span>
+                ) : (
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-caption text-foreground">
+                    <Checkbox
+                      aria-label={text.secretLabel(label, index + 1, row.name.trim())}
+                      data-testid="capability-field-secret"
+                      checked={row.secret}
+                      onCheckedChange={(checked) => update(row.key, { secret: checked === true })}
+                    />
+                    <span aria-hidden="true">{text.secret}</span>
+                  </label>
+                )}
+              </div>
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="ghost"
+                className="mt-0.5"
+                aria-label={text.remove(row.name.trim())}
+                data-testid="capability-field-remove"
+                onClick={() => onChange(rows.filter((item) => item.key !== row.key))}
+              >
+                <XIcon />
+              </Button>
+            </div>
+            {clears && row.stored !== null ? (
+              <p className="m-0 text-caption text-warning" data-testid="capability-field-clears" role="status">
+                {text.clearsStored(row.stored.name, row.stored.masked)}
+              </p>
+            ) : null}
+            {pastedNewline.has(row.key) && row.secret ? (
+              <p className="m-0 text-caption text-warning" data-testid="capability-field-newline" role="status">
+                {text.newlineDropped}
+              </p>
+            ) : null}
           </div>
         );
       })}
+      {removed.length === 0 ? null : (
+        <p className="m-0 text-caption text-warning" data-testid="capability-field-removed" role="status">
+          {text.removedStored(removed)}
+        </p>
+      )}
       {error === undefined ? null : (
         <p id={errorId} role="alert" className="m-0 text-caption text-danger">
           {error.message}

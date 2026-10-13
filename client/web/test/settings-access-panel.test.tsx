@@ -185,7 +185,12 @@ describe("Codex 的接入", () => {
     expect(row(access, "access-mode")?.getAttribute("data-setting-aliases")).toBe("model-chatgpt agent-login");
     const input = node.querySelector<HTMLInputElement>('[data-testid="access-key-input"]');
     expect(input).not.toBeNull();
+    // 不让浏览器把登录密码填进来、也不提示保存（C1-4 复核）：jsdom 没有 -webkit-text-security，退回 new-password 密码框。
     expect(input?.type).toBe("password");
+    expect(input?.getAttribute("autocomplete")).toBe("new-password");
+    expect(input?.dataset["secretMask"]).toBe("password");
+    expect(input?.hasAttribute("data-1p-ignore")).toBe(true);
+    expect(input?.getAttribute("data-lpignore")).toBe("true");
 
     await act(async () => setInputValue(input, "short"));
     await click(q(access, "access-key-save"));

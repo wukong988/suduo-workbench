@@ -133,6 +133,7 @@ export const settingsCapabilities = {
     secretPlaceholder: "Value (kept on this computer, shown masked)",
     keepPlaceholder: (masked: string) => `Saved ${masked}; leave empty to keep`,
     secret: "Secret",
+    secretLabel: (label: string, index: number, name: string) => `${label}, item ${String(index)}${name === "" ? "" : ` (${name})`}, secret`,
     alwaysSecret: "Secret",
     remove: (name: string) => (name === "" ? "Remove this item" : `Remove ${name}`),
     nameInvalid: {
@@ -142,6 +143,9 @@ export const settingsCapabilities = {
     },
     nameRequired: "This item has a value; give it a name too",
     duplicated: (name: string) => `Duplicate name: ${name}`,
+    clearsStored: (name: string, masked: string) => `Saving clears the stored value of ${name} (${masked})`,
+    removedStored: (names: readonly string[]) => `Removed ${names.join(", ")}: saving clears the stored values`,
+    newlineDropped: "This browser's secret field is single-line, so line breaks in the pasted text were removed. Enter multi-line values (such as private keys) in the SuDuo desktop app or Chrome.",
     valueNewline: (name: string) => `The value of ${name} can't contain line breaks`,
   },
   skillForm: {

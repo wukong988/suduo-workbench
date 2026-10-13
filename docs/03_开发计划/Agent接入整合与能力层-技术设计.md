@@ -845,7 +845,7 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 
 ---
 
-### C1-4 能力页——2026-10-12，分支 `feat/c1-capability-page`（基于 main `0ca9d55`，含 C1-1）【草稿；主线程走查与独立复核待补】
+### C1-4 能力页——2026-10-12，分支 `feat/c1-capability-page`（基于 main `0ca9d55`，含 C1-1）【草稿；独立复核与修正见本节末；主线程走查待补】
 
 只做设置页：「我的能力」页与两个旧页面（Codex 自带）的页头。用 C1-1 的接口，后端与契约未改。不碰审批坞与会话页（C1-2 / C1-3）。
 
@@ -872,6 +872,18 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 
 **测试**：`web/test/settings-capabilities.test.tsx`（21 个：MCP 行的各项显示与凭据只有掩码、Skills 视图与降级标注与预览、锚点切视图、空状态；添加 MCP 的必填 / 密钥密码框 / 带值发出 / 密钥变量与未定义引用提醒、变量名不合法指出那一行、HTTP 地址校验与请求头密钥、修改时密钥留空 = 不发值且只改名称只发 name、换连接方式的告知、没改不发请求；测试成功列工具与只读 / 写、连不上如实说明且不当接口错误；按项目启用的整组替换（保留列表外的关掉项）与「全部项目启用」、失败回滚；删除 MCP、删除 Skill 留下目录时提示、都删掉不打扰；添加 Skill 的 git 与改名说明、本地目录只要求能读、zip 超限不上传、zip 读成 base64；两个旧页面的页头与跳转）、`web/test/capability-logic.test.ts`（10 个纯逻辑）、`web/test/settings-logic.test.ts`（导航三项、搜索收录我的能力与两个视图）、`settings-i18n-en.test.tsx`（英文导航名）。
 - 质量门（worktree `client/`，`TMPDIR=/private/tmp/claude-501/c1dt`）：typecheck、lint 通过；test 通过（contracts 12、desktop 47、server 1012、web 1072）；`testid:check` 通过。gate-c 未跑。
+
+**独立复核与修正（2026-10-12，同分支追加提交）**——复核结论高 1、中 2、低 4，全部修了：
+1. 【高】gate-c `settings-codex` 还在点「Skills」「MCP 服务」两个旧导航名（改名后必定超时）→ 改为「Skills（Codex 自带）」「MCP（Codex 自带）」；全仓再搜旧名：gate-c 其余步骤、web 测试、英文冒烟里没有别的按导航名定位的地方（「MCP 服务」只剩旧页面自己的正文与诊断项标题，不是导航名）。
+2. 【中】修改 MCP 时已存密钥被悄悄清掉（取消「密钥」、改名、清空名字后整行被当空行丢掉、删掉整行）→ 逻辑 `clearsStoredSecret` / `removedStoredSecrets`，在原处说明「保存后会清掉 TOKEN 已存的值（••••abcd）」、删掉的行在这一组下面说明；仍是密钥、名字没改、填了新值 = 换新值，不提示。只告知、不拦（ADR-0004）。
+3. 【中】密钥框用 `type=password` + `autocomplete=off`：Chrome 对密码框忽略 off，同源登录表单存的密码可能被填进来覆盖已存密钥，提交后还会提示把第三方密钥存进浏览器 → 新组件 `web/src/features/settings/components/SecretInput.tsx`：支持 `-webkit-text-security` 时（Chromium、Safari、桌面版）用普通文本框 + 圆点遮挡（不是密码框，浏览器不填、不提示保存）；不支持时退回密码框 + `autocomplete="new-password"`；都带 `data-1p-ignore`、`data-lpignore="true"` 等让密码管理器忽略。能力页的密钥字段与 A2 的 `AccessPanel`（SuDuo 保管的 Key）一并换用。
+4. 【低】环境变量的值是单行框，粘贴 PEM 私钥换行被静默删 → 环境变量的值改多行框（`MultilineValue`，密钥时同样遮挡）；浏览器遮不了多行、退回单行密码框时，粘贴内容有换行就说一句「换行被去掉了，多行的值请在桌面版或 Chrome 里填」。
+5. 【低】测试结果竞态 → 每次测试带令牌，收起 / 改了连接方式 / 删除 / 再测一次都让旧令牌作废，回来时不是这次就丢掉（不显示、不写列表）；列表缓存的 `withCapability` 另按 `updatedAt` 丢弃比缓存旧的回包（服务端每次改动都让它变大），免得晚到的旧回包盖掉新的。
+6. 【低】按项目启用重试用旧整组、并行整组替换会乱序 → 变量改为「哪个项目开 / 关」或「全部项目启用」；mutation 加 `scope` 串行，每次发出前在最新缓存上重算整组；失败只把那一个项目退回（「全部项目启用」失败则重读），重试同样在最新状态上重算。
+7. 【低】每行的「密钥」复选框读屏只念「密钥」→ `aria-label` 带上组名、第几项与字段名（「环境变量第 1 项（TOKEN）标为密钥」）。
+- gate-c `capabilities-page`：密钥框的断言从「是密码框」改为「遮成圆点」（`data-secret-mask=css` 且计算样式 `-webkit-text-security: disc`，或退回的 `new-password` 密码框）。构建产物里 `[-webkit-text-security:disc]`、`[field-sizing:content]` 两个任意属性类都生成了（vite build 到临时目录核对）。
+- 补的测试：已存密钥被清掉的四种情形与换新值不提示、照样能保存；复选框的读屏名与退回密码框时的属性；支持遮挡时密钥是文本框 / 多行框且多行值原样发出；退回单行时粘贴换行的提示；测试进行中改连接方式后旧结果丢弃、两次并发晚回的旧结果不盖新的；连着切两个项目串行发出、失败只退回那一个、重试在最新状态上重算；A2 的 Key 输入框属性（`settings-access-panel.test.tsx`）。测试 5、6 两条在去掉令牌 / `scope` 时确实失败。
+- 质量门（`client/`）：typecheck、lint 通过；test 通过（contracts 12、desktop 47、server 1012、web 1079）；`testid:check` 通过（静态 583 对，动态仍 15 处）。第一次全量里 `server/test/trial-service.test.ts` 的「发起」一例等待超时失败过一次（本分支没改 `server/src`，单独重跑 3 次 2 次过，全量重跑通过），属已有的时序不稳，未处理。
 
 **待主线程走查**
 - 分支栈上看一遍布局：行内信息较多（名称、两枚徽标、来源、支持、工具与凭据），八家 Agent 时支持一行会换行；测试结果展开、对话框里的编辑行在窄窗口下的样子；深色主题下降级的警告色。
@@ -907,3 +919,4 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 | 2026-10-12 | v2.11 | C1-3 独立复核与修正（第十三节） |
 | 2026-10-12 | v2.12 | C1-3 聚焦复核与修正（第十三节） |
 | 2026-10-12 | v2.13 | C1-4 能力页实施记录草稿（第十三节） |
+| 2026-10-12 | v2.14 | C1-4 独立复核与修正（第十三节） |

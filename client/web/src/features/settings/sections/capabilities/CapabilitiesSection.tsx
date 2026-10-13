@@ -13,7 +13,7 @@ import {
   Trash2Icon,
   XCircleIcon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -44,6 +44,8 @@ const VIEW_ANCHOR: Readonly<Record<CapabilityKind, string>> = { mcp: "capability
 
 type TestState = { status: "running" } | { status: "done"; result: McpCapabilityTestDto } | { status: "failed"; failure: Failure };
 
+let testSeed = 0;
+
 /**
  * 设置 › 能力 › 我的能力（能力层一期 C1-4，需求 4.1 与第十一节布局）：SuDuo 托管的 MCP 与 Skills，两个视图 +「添加」。
  * 每项显示名称、类型、来源、启用的项目、对每家 Agent 的支持（原生 ✓ / 降级 ◐）；MCP 另显示工具数与只读 / 写统计、凭据（只有掩码）。
@@ -69,6 +71,8 @@ export function CapabilitiesSection() {
   const [pendingRemoval, setPendingRemoval] = useState<CapabilityDto | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   const [tests, setTests] = useState<Readonly<Record<string, TestState>>>({});
+  /** 每项能力当前这次测试的令牌：回来时已不是这次（收起了、改了连接方式、删了、又测了一次）就丢掉结果。 */
+  const testTokens = useRef(new Map<string, number>());
   const [previewing, setPreviewing] = useState<string | null>(null);
 
   const items = capabilities.data?.items ?? [];
@@ -86,15 +90,24 @@ export function CapabilitiesSection() {
       else next[id] = state;
       return next;
     });
+  /** 收起 / 作废这一项的测试结果（还在路上的那次回来也不再显示）。 */
+  const clearTest = (id: string) => {
+    testTokens.current.delete(id);
+    setTest(id, null);
+  };
 
   const runTest = async (capability: CapabilityDto) => {
+    const token = ++testSeed;
+    testTokens.current.set(capability.id, token);
     setTest(capability.id, { status: "running" });
+    const current = () => testTokens.current.get(capability.id) === token;
     try {
       const result = await api.testMcpCapability(capability.id);
+      if (!current()) return;
       replace(result.capability);
       setTest(capability.id, { status: "done", result });
     } catch (cause) {
-      setTest(capability.id, { status: "failed", failure: classifyFailure(cause) });
+      if (current()) setTest(capability.id, { status: "failed", failure: classifyFailure(cause) });
     }
   };
 
@@ -108,7 +121,7 @@ export function CapabilitiesSection() {
         // 记录删了、安装目录留下了（不在能力库里 / 删不掉）：不是错误，如实告诉是哪个目录。
         if (result?.keptInstallDir != null) showMessage(text.remove.keptDir(result.keptInstallDir), "warning");
       }
-      setTest(capability.id, null);
+      clearTest(capability.id);
       await reload();
     } catch (cause) {
       reportFailure(cause, { surface: "action", title: text.remove.failed });
@@ -176,7 +189,7 @@ export function CapabilitiesSection() {
                   previewing={previewing === capability.id}
                   busy={removing === capability.id}
                   onTest={() => void runTest(capability)}
-                  onCloseTest={() => setTest(capability.id, null)}
+                  onCloseTest={() => clearTest(capability.id)}
                   onEdit={() => setEditing(capability)}
                   onProjects={() => setProjectsFor(capability.id)}
                   onTogglePreview={() => setPreviewing((current) => (current === capability.id ? null : capability.id))}
@@ -201,7 +214,7 @@ export function CapabilitiesSection() {
           setEditing(null);
           replace(capability);
           // 连接方式改了：上次的测试结果不再算数。
-          if (configChanged) setTest(capability.id, null);
+          if (configChanged) clearTest(capability.id);
           setView("mcp");
           void reload();
         }}

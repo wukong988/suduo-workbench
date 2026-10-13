@@ -60,8 +60,14 @@ export const capabilitiesPageStep: GateCStep = {
       await envRow.getByTestId("capability-field-name").fill("FAKE_MCP_TOKEN");
       await envRow.getByTestId("capability-field-secret").click();
       const secretInput = envRow.getByTestId("capability-field-value");
-      if ((await secretInput.getAttribute("type")) !== "password") {
-        throw new Error("标为密钥的值应该用密码框输入");
+      // 密钥框遮成圆点：Chromium 用文本框 + -webkit-text-security（不是密码框，浏览器不会填登录密码、不提示保存）。
+      const mask = await secretInput.getAttribute("data-secret-mask");
+      const security = await secretInput.evaluate((element) => getComputedStyle(element).getPropertyValue("-webkit-text-security"));
+      if (!(mask === "css" && security === "disc") && !(mask === "password" && (await secretInput.getAttribute("type")) === "password")) {
+        throw new Error(`标为密钥的值应遮成圆点输入，实际 data-secret-mask=${String(mask)}、-webkit-text-security=${security}`);
+      }
+      if ((await secretInput.getAttribute("type")) === "password" && (await secretInput.getAttribute("autocomplete")) !== "new-password") {
+        throw new Error("退回密码框时应为 autocomplete=new-password（不填已存的登录密码）");
       }
       await secretInput.fill(SECRET);
       await form.getByTestId("capability-mcp-submit").click();

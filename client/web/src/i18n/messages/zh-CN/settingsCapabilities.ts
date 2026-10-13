@@ -136,11 +136,16 @@ export const settingsCapabilities = {
     secretPlaceholder: "值（存在本机，只显示掩码）",
     keepPlaceholder: (masked: string) => `已保存 ${masked}，留空 = 保留`,
     secret: "密钥",
+    secretLabel: (label: string, index: number, name: string) => `${label}第 ${String(index)} 项${name === "" ? "" : `（${name}）`}标为密钥`,
     alwaysSecret: "密钥",
     remove: (name: string) => (name === "" ? "删除这一项" : `删除 ${name}`),
     nameInvalid: { env: "变量名要以字母或下划线开头，只含字母、数字、下划线", header: "请求头名只能用字母、数字和 - 等符号", var: "变量名要以字母或下划线开头，只含字母、数字、下划线，最多 64 个字符" },
     nameRequired: "这一项填了值，还要填名字",
     duplicated: (name: string) => `名字重复了：${name}`,
+    /** 已存的密钥这次保存会被清掉（只告知）。 */
+    clearsStored: (name: string, masked: string) => `保存后会清掉 ${name} 已存的值（${masked}）`,
+    removedStored: (names: readonly string[]) => `删掉的 ${names.join("、")}：保存后会清掉已存的值`,
+    newlineDropped: "这个浏览器的密钥框只能单行，粘贴内容里的换行被去掉了；多行的值（如私钥）请在 SuDuo 桌面版或 Chrome 里填写。",
     valueNewline: (name: string) => `${name} 的值不能有换行`,
   },
   /** 添加 Skill。 */

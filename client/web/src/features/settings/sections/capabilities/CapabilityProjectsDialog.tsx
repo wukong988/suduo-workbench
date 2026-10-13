@@ -18,9 +18,23 @@ import { disabledProjectCount, enabledIn, hiddenDisabledCount, nextOverrides, pr
 
 const PROJECTS_MUTATION_KEY = ["settings", "capabilities", "projects"] as const;
 
+/** 一次改动：某个项目开 / 关，或「全部项目启用」。 */
+export type ProjectsChange = { projectId: string; enabled: boolean } | "all";
+
+function applyChange(overrides: readonly CapabilityProjectOverrideDto[], change: ProjectsChange): CapabilityProjectOverrideDto[] {
+  return change === "all" ? [] : nextOverrides({ allProjects: true, overrides: [...overrides] }, change.projectId, change.enabled);
+}
+
+function overridesOf(list: CapabilityListDto | undefined, id: string): CapabilityProjectOverrideDto[] {
+  return list?.items.find((item) => item.id === id)?.projects.overrides ?? [];
+}
+
 /**
- * 按项目启用（R9、D9）的写入：先改界面，失败回滚并提示「未能保存 · 重试」。
- * PUT 是整组替换：连着切两个项目时两次请求并行，只有最后一个还在路上的写缓存 / 回滚，其余失败时重读服务端。
+ * 按项目启用（R9、D9）的写入。变量只记「哪个项目开 / 关」，不记整组：
+ * - 先改界面（在最新的缓存上算这次改动）；
+ * - 同一个 scope 串行发出，每次发之前在最新的缓存上重算整组（PUT 是整组替换，不会被晚到的旧整组盖掉）；
+ * - 失败时只把这一个项目退回去（「全部项目启用」失败则重读），再提示「没能保存 · 重试」，重试同样在最新状态上重算；
+ * - 只有最后一个还在路上的写缓存，其余由它带上。
  */
 export function useSetCapabilityProjects() {
   const queryClient = useQueryClient();
@@ -28,19 +42,28 @@ export function useSetCapabilityProjects() {
   const isLast = () => queryClient.isMutating({ mutationKey: PROJECTS_MUTATION_KEY }) <= 1;
   const mutation = useMutation({
     mutationKey: PROJECTS_MUTATION_KEY,
-    mutationFn: ({ id, overrides }: { id: string; overrides: CapabilityProjectOverrideDto[] }) => api.setCapabilityProjects(id, { overrides }),
-    onMutate: async ({ id, overrides }) => {
+    scope: { id: "settings-capability-projects" },
+    mutationFn: ({ id, change }: { id: string; change: ProjectsChange }) =>
+      api.setCapabilityProjects(id, { overrides: applyChange(overridesOf(queryClient.getQueryData<CapabilityListDto>(settingsKeys.capabilities), id), change) }),
+    onMutate: async ({ id, change }) => {
       await queryClient.cancelQueries({ queryKey: settingsKeys.capabilities });
-      const before = queryClient.getQueryData<CapabilityListDto>(settingsKeys.capabilities);
-      queryClient.setQueryData<CapabilityListDto>(settingsKeys.capabilities, (list) => withProjects(list, id, overrides));
-      return { before };
+      const before = overridesOf(queryClient.getQueryData<CapabilityListDto>(settingsKeys.capabilities), id);
+      queryClient.setQueryData<CapabilityListDto>(settingsKeys.capabilities, (list) => withProjects(list, id, applyChange(overridesOf(list, id), change)));
+      return { wasEnabled: change === "all" ? null : !before.some((item) => item.projectId === change.projectId && !item.enabled) };
     },
     onError: (cause, variables, context) => {
-      if (!isLast()) void queryClient.invalidateQueries({ queryKey: settingsKeys.capabilities });
-      else if (context?.before !== undefined) queryClient.setQueryData(settingsKeys.capabilities, context.before);
+      const { id, change } = variables;
+      if (change === "all" || context?.wasEnabled == null) {
+        void queryClient.invalidateQueries({ queryKey: settingsKeys.capabilities });
+      } else {
+        const wasEnabled = context.wasEnabled;
+        queryClient.setQueryData<CapabilityListDto>(settingsKeys.capabilities, (list) =>
+          withProjects(list, id, applyChange(overridesOf(list, id), { projectId: change.projectId, enabled: wasEnabled })),
+        );
+      }
       reportFailure(cause, {
         surface: "action",
-        id: `capability-projects-${variables.id}`,
+        id: `capability-projects-${id}`,
         title: t.settingsCapabilities.saveFailed,
         retry: () => mutation.mutate(variables),
       });
@@ -67,9 +90,9 @@ export function CapabilityProjectsDialog({ capability, onOpenChange }: { capabil
   const [saved, track] = useSaveIndicator();
   const options = useMemo(() => projectOptions(mappings.data ?? [], remote.data), [mappings.data, remote.data]);
 
-  const save = (overrides: CapabilityProjectOverrideDto[]) => {
+  const save = (change: ProjectsChange) => {
     if (capability === null) return;
-    track(setProjects.mutateAsync({ id: capability.id, overrides }));
+    track(setProjects.mutateAsync({ id: capability.id, change }));
   };
 
   const projects = capability?.projects ?? { allProjects: true, overrides: [] };
@@ -95,7 +118,7 @@ export function CapabilityProjectsDialog({ capability, onOpenChange }: { capabil
             variant="secondary"
             disabled={projects.overrides.length === 0}
             data-testid="capability-projects-all"
-            onClick={() => save([])}
+            onClick={() => save("all")}
           >
             {text.enableAll}
           </Button>
@@ -136,7 +159,7 @@ export function CapabilityProjectsDialog({ capability, onOpenChange }: { capabil
                   aria-label={text.toggle(option.name)}
                   checked={enabledIn(projects, option.id)}
                   data-testid="capability-project-switch"
-                  onCheckedChange={(checked) => save(nextOverrides(projects, option.id, checked))}
+                  onCheckedChange={(checked) => save({ projectId: option.id, enabled: checked })}
                 />
               </ItemRow>
             ))}
