@@ -32,6 +32,8 @@ export interface ToolConfirmationHandler {
   isToolConfirmation(approval: ApprovalRecord): boolean;
   /** 从不抛错：执行结果（成功、失败、未同意）写进返回值，随审批一起入账。 */
   confirm(approval: ApprovalRecord, decision: ApprovalDecision): Promise<JsonValue>;
+  /** 一张审批卡刚作废（传作废前的记录）：Agent 来问的发评论卡据此留成待发出草稿（C1-2）。从不抛错。 */
+  orphaned?(approval: ApprovalRecord): void;
 }
 
 /**
@@ -249,6 +251,7 @@ export class ApprovalService {
           : reason,
         ...this.approvalRefs(approval),
       });
+      this.notifyOrphaned(approval);
       count += 1;
     }
     return count;
@@ -263,6 +266,7 @@ export class ApprovalService {
           reason: "runtime connection closed",
           ...this.approvalRefs(approval),
         });
+        this.notifyOrphaned(approval);
         count += 1;
       }
     }
@@ -275,10 +279,20 @@ export class ApprovalService {
     for (const approval of this.approvals.listPendingOrDeciding()) {
       if (approval.runtimeApprovalRef === runtimeApprovalRef && approval.status === "pending") {
         this.ledger.orphanApproval({ approval, reason, ...this.approvalRefs(approval) });
+        this.notifyOrphaned(approval);
         count += 1;
       }
     }
     return count;
+  }
+
+  /** 卡片作废后告诉工具服务（Agent 来问的发评论卡留成草稿）；出错只吞掉，不影响作废本身。 */
+  private notifyOrphaned(approval: ApprovalRecord): void {
+    try {
+      this.toolConfirmations?.orphaned?.(approval);
+    } catch {
+      // 留草稿是尽力而为。
+    }
   }
 
   /** 与 approval.resolved 同一套推导：线程取绑定，回合取审批请求里的 turnId。 */

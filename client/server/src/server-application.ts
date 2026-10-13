@@ -357,6 +357,7 @@ export function createSuDuoApplication(
   const toolConsent = new ToolConsentService({
     grantFor: (sessionId) => toolTokens.grantFor(sessionId),
     capabilityTool: (capabilityIds, mcpName) => capabilityTools.lookup(capabilityIds, mcpName),
+    resolveCapabilityTool: (capabilityIds, mcpName) => capabilityTools.resolve(capabilityIds, mcpName),
     approvals,
   });
   let httpServer: FastifyInstance | null = null;

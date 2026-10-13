@@ -488,3 +488,25 @@ describe("SuDuo 工具调用前确认（能力层一期 C1-2）", () => {
     expect(answers(context)).toEqual(["reject-once", "allow-once", "allow-once"]);
   });
 });
+
+describe("SuDuo 工具调用前确认 · 复核第二轮（C1-2）", () => {
+  const answers = (context: ReturnType<typeof setup>) =>
+    context.calls().filter((call) => call["method"] === "permission-answer").map((call) => (call["outcome"] as Record<string, string>)["optionId"] ?? (call["outcome"] as Record<string, string>)["outcome"]);
+
+  it("只读档里完全同意也不放行写（拒绝一次、不记票）；Agent 没给「允许一次」时只读工具退回「总是允许」，写从不回「总是」", async () => {
+    const consent = testToolConsent();
+    consent.grantFullConsent("s-1");
+    const context = setup({ toolGate: consent });
+    const threadRef = await create(context, "readonly");
+    await context.runtime.startTurn(turn(threadRef, "tool-permission other|mcp__suduo__shop_db__create_item", "readonly"));
+    await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(1));
+    expect(consent.takeTicket("s-1", "shop_db__create_item")).toBe(false);
+    await context.runtime.startTurn(turn(threadRef, "tool-permission-always other|requirement_get (suduo MCP Server)", "readonly"));
+    await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(2));
+    await context.runtime.startTurn(turn(threadRef, "tool-permission-always other|mcp__suduo__shop_db__create_item", "ask"));
+    await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(3));
+    expect(context.ofType("approval.requested")).toHaveLength(0);
+    // 写（已完全同意）没有「允许一次」可回：按取消回，不回「总是允许」
+    expect(answers(context)).toEqual(["reject-once", "allow-always", "cancelled"]);
+  });
+});

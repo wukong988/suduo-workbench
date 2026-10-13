@@ -36,7 +36,7 @@ import {
   type ThreadRef,
 } from "@suduo/client-contracts";
 import { withLoopbackNoProxy } from "../../mcp/loopback-no-proxy.js";
-import { staticToolEntry, toolGateLabel, toolVerdict, type SuDuoToolGate } from "../../mcp/tool-gate.js";
+import { staticToolEntry, toolGateLabel, toolVerdictAsync, type SuDuoToolGate } from "../../mcp/tool-gate.js";
 import { AgentNotReadyError } from "../agent-not-ready.js";
 import { EventChannel } from "../event-channel.js";
 import { SUDUO_TOOL_HOOK_MATCHER, claudePermissionOptions, sameQueryShape, suDuoHookDecision } from "./claude-permissions.js";
@@ -558,15 +558,16 @@ export class ClaudeRuntime implements AgentRuntime {
    * SuDuo 工具的调用前确认（C1-2，ADR-0020）：只读、或本会话已完全同意的写直接放行；其余弹 SuDuo 的确认卡
    * （同意 / 完全同意 / 拒绝），与 Codex、ACP 同一种卡。
    */
-  private suDuoToolPermission(
+  private async suDuoToolPermission(
     session: ClaudeSession,
     connectionId: string,
     tool: string,
     input: Record<string, unknown>,
     options: Parameters<CanUseTool>[2],
   ): Promise<PermissionResult> {
-    const verdict = toolVerdict(this.options.toolGate, session.sessionId, session.toolServer, tool);
-    if (verdict.verdict === "allow") return Promise.resolve({ behavior: "allow", updatedInput: input });
+    const verdict = await toolVerdictAsync(this.options.toolGate, session.sessionId, session.toolServer, tool, session.approvalMode === "readonly");
+    if (verdict.verdict === "allow") return { behavior: "allow", updatedInput: input };
+    if (verdict.verdict === "deny") return { behavior: "deny", message: "This session is read-only, so SuDuo doesn't run write tools." };
     const approvalRef = randomUUID();
     const entry = verdict.entry;
     const args = toolCallArguments(input);
@@ -626,7 +627,12 @@ export class ClaudeRuntime implements AgentRuntime {
               const toolName = "tool_name" in input && typeof input.tool_name === "string" ? input.tool_name : "";
               const tool = suDuoMcpToolName(toolName, undefined);
               if (tool === null) return {};
-              const entry = this.options.toolGate === undefined ? staticToolEntry(session.toolServer, tool) : this.options.toolGate.describe(session.sessionId, tool);
+              // 工具表里还没有（我的 MCP 的清单没列出来）就先去列一遍，仍不知道再按写处理（复核低 5b）。
+              const gate = this.options.toolGate;
+              const entry =
+                gate === undefined
+                  ? staticToolEntry(session.toolServer, tool)
+                  : (gate.describe(session.sessionId, tool) ?? (await gate.describeAsync?.(session.sessionId, tool).catch(() => null)) ?? null);
               const decision = suDuoHookDecision(session.approvalMode, entry?.risk ?? "write");
               if (decision === null) return {};
               return {

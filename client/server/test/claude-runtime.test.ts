@@ -11,6 +11,7 @@ import { ClaudeRuntime, claudeEffort, describePermission, sessionRules, suDuoMcp
 import { ClaudeTurnTranslator, type TranslatedEvent } from "../src/infrastructure/runtime/claude/claude-translator.js";
 import type { SuDuoToolGate } from "../src/infrastructure/mcp/tool-gate.js";
 import { testToolConsent } from "./helpers/tool-consent.js";
+import { ToolConsentService } from "../src/application/session-tools/tool-consent.js";
 
 /** 多 Agent S3：Claude Code 运行时（ADR-0014，技术设计 2.4、4.1、4.2；S0 实测）。 */
 
@@ -690,5 +691,39 @@ describe("SuDuo 工具调用前确认（能力层一期 C1-2）", () => {
     expect(suDuoMcpToolName("mcp__github__x", { name: "github", source: "user" })).toBeNull();
     expect(suDuoHookDecision("auto", "write")).toBe("ask");
     expect(suDuoHookDecision("readonly", "read")).toBeNull();
+  });
+});
+
+describe("SuDuo 工具调用前确认 · 复核第二轮（C1-2）", () => {
+  it("只读档里完全同意也不放行写（canUseTool 回 deny、不出卡）；钩子遇到工具表还没列出的工具先去列，只读的不当成写拒掉", async () => {
+    let listed = false;
+    const consent = new ToolConsentService({
+      grantFor: (sessionId) => (sessionId === "s-1" ? { sessionId, toolNames: ["suduo_requirement_get"], toolTimeoutSec: 600, capabilityIds: ["cap-1"] } : null),
+      capabilityTool: (_ids, name) =>
+        listed && name === "shop_db__lookup"
+          ? { capabilityId: "cap-1", capabilityName: "Shop DB", shortName: "shop_db", exposedName: name, upstreamName: "lookup", risk: "read", tool: { name: "lookup" } }
+          : listed && name === "shop_db__create_item"
+            ? { capabilityId: "cap-1", capabilityName: "Shop DB", shortName: "shop_db", exposedName: name, upstreamName: "create_item", risk: "write", tool: { name: "create_item" } }
+            : null,
+      resolveCapabilityTool: async () => {
+        listed = true;
+        return null;
+      },
+      approvals: { listBySession: () => [] },
+    });
+    consent.grantFullConsent("s-1");
+    const context = setup({ toolGate: consent });
+    const threadRef = await started(context, "readonly");
+    await context.runtime.startTurn(turnInput(threadRef, "读", "readonly"));
+    await vi.waitFor(() => expect(context.queries).toHaveLength(1));
+    const hook = context.queries[0]!.options.hooks!.PreToolUse![0]!.hooks[0]!;
+    const run = (tool: string) => hook({ hook_event_name: "PreToolUse", tool_name: `mcp__suduo__${tool}`, tool_input: {}, tool_use_id: "tu", session_id: "x", transcript_path: "", cwd: "/repo" } as never, "tu", { signal: new AbortController().signal });
+    expect(await run("shop_db__lookup")).toEqual({});
+    expect(listed).toBe(true);
+    expect(await run("shop_db__create_item")).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
+    const result = await context.queries[0]!.options.canUseTool!("mcp__suduo__shop_db__create_item", { title: "x" }, { signal: new AbortController().signal, toolUseID: "tu-w", requestId: "r", mcpServer: { name: "suduo", source: "dynamic" } } as never);
+    expect(result).toMatchObject({ behavior: "deny" });
+    expect(context.ofType("approval.requested")).toHaveLength(0);
+    expect(consent.takeTicket("s-1", "shop_db__create_item")).toBe(false);
   });
 });

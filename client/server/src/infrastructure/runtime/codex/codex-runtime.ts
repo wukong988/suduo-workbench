@@ -824,9 +824,10 @@ export class CodexRuntime implements AgentRuntime {
     const verdict =
       sessionId === null
         ? ({ verdict: "ask", entry: null } as const)
-        : toolVerdict(this.toolGate, sessionId, this.loadedThreads.get(threadRef.threadId)?.input.toolServer ?? null, toolName);
-    if (verdict.verdict === "allow") {
-      await connection.respond(id, { action: "accept" }).catch(() => undefined);
+        : toolVerdict(this.toolGate, sessionId, this.loadedThreads.get(threadRef.threadId)?.input.toolServer ?? null, toolName, this.loadedThreads.get(threadRef.threadId)?.readonly === true);
+    if (verdict.verdict === "allow" || verdict.verdict === "deny") {
+      // 只读档的写（Codex 在 never 档本来就自动拒，不会来问；万一来了）直接拒，不出卡。
+      await connection.respond(id, { action: verdict.verdict === "allow" ? "accept" : "decline" }).catch(() => undefined);
       return null;
     }
     const approvalRef = randomUUID();

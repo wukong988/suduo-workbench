@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  SUDUO_MCP_CONNECTION_ID,
   SUDUO_TOOL_CONFIRM_CONNECTION_ID,
   SUDUO_TOOL_CONFIRM_METHOD,
   TOOL_CALL_CONFIRM_OPTIONS,
@@ -13,6 +14,7 @@ import {
   type ApproveInput,
   type ApproveResult,
   type JsonValue,
+  type RuntimeApprovalMode,
   type RuntimeEventDraft,
   type StartThreadInput,
   type StartThreadResult,
@@ -80,7 +82,7 @@ class IdleRuntime implements AgentRuntime {
   async *subscribe(): AsyncIterable<RuntimeEventDraft> {}
 }
 
-function setup(options: { confirmAfterMs?: number } = {}) {
+function setup(options: { confirmAfterMs?: number; capabilityTools?: Pick<CapabilityToolRegistry, "list" | "resolve" | "call"> } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "suduo-tool-confirm-"));
   dirs.push(dir);
   const database = openBetterSqlite3Database(":memory:");
@@ -101,6 +103,7 @@ function setup(options: { confirmAfterMs?: number } = {}) {
   const pool = new UpstreamMcpPool({ log: () => undefined, baseEnv: () => ({ PATH: process.env["PATH"] ?? "" }) });
   cleanups.push(() => pool.close());
   const lines: Array<Record<string, unknown>> = [];
+  const mode: { current: RuntimeApprovalMode } = { current: "ask" };
   const capabilityTools = new CapabilityToolRegistry({ store, pool, log: (line) => lines.push(line) });
   const tokens = new ToolTokenRegistry();
   const consent = new ToolConsentService({ grantFor: (id) => tokens.grantFor(id), capabilityTool: (ids, name) => capabilityTools.lookup(ids, name), approvals });
@@ -118,8 +121,9 @@ function setup(options: { confirmAfterMs?: number } = {}) {
     sessions,
     tools: new RequirementTools(remote),
     log: (line) => lines.push(line),
-    capabilityTools,
+    capabilityTools: options.capabilityTools ?? capabilityTools,
     consent,
+    approvalMode: () => mode.current,
     ...(options.confirmAfterMs === undefined ? {} : { mcpDraftAfterMs: options.confirmAfterMs }),
   });
   const approvalService = new ApprovalService(approvals, threads, registry, ledger);
@@ -135,7 +139,7 @@ function setup(options: { confirmAfterMs?: number } = {}) {
     await vi.waitFor(() => expect(approvals.listBySession(session.id).some((approval) => approval.status === "pending")).toBe(true));
     return approvals.listBySession(session.id).find((approval) => approval.status === "pending")!;
   };
-  return { session, sessions, project, threads, approvals, ledger, store, tokens, consent, service, approvalService, runtime, remote, capability, grant, issue, pendingCard, lines };
+  return { session, sessions, project, threads, approvals, ledger, store, tokens, consent, service, approvalService, runtime, remote, capability, grant, issue, pendingCard, lines, mode };
 }
 
 const live = (signal = new AbortController().signal) => ({ requestKey: "s:1", signal });
@@ -250,7 +254,7 @@ describe("写调用：调用前确认与兜底（ADR-0020）", () => {
     const context = setup();
     const pending = context.service.callTool(context.grant, "shop_db__create_item", { title: "E" }, live());
     await context.pendingCard();
-    context.service.turnEnded({ source: "runtime:codex-local", type: "turn.completed", payload: { turn: { id: "turn-1", status: "interrupted" } }, threadRef: THREAD_REF, turnRef: { threadId: "thread-1", turnId: "turn-1" }, ts: 1 });
+    context.service.sessionLifecycle({ source: "runtime:codex-local", type: "turn.completed", payload: { turn: { id: "turn-1", status: "interrupted" } }, threadRef: THREAD_REF, turnRef: { threadId: "thread-1", turnId: "turn-1" }, ts: 1 });
     expect(text(await pending)).toContain("回合已中断");
     expect(context.approvals.listBySession(context.session.id)[0]?.status).toBe("orphaned");
 
@@ -473,7 +477,7 @@ describe("通行票不残留（独立复核第 1 条）", () => {
     expect(context.consent.takeTicket(context.session.id, "shop_db__nope")).toBe(false);
     // 问过却没调用：回合结束后作废，之后一次没问的写调用照样兜底来问
     context.consent.admit(context.session.id, "shop_db__create_item", "user");
-    context.service.turnEnded({ source: "runtime:codex-local", type: "turn.completed", payload: { turn: { id: "turn-1", status: "completed" } }, threadRef: THREAD_REF, turnRef: { threadId: "thread-1", turnId: "turn-1" }, ts: 1 });
+    context.service.sessionLifecycle({ source: "runtime:codex-local", type: "turn.completed", payload: { turn: { id: "turn-1", status: "completed" } }, threadRef: THREAD_REF, turnRef: { threadId: "thread-1", turnId: "turn-1" }, ts: 1 });
     const pending = context.service.callTool(context.grant, "shop_db__create_item", { title: "I" }, live());
     const card = await context.pendingCard();
     await context.approvalService.decide(card.id, { decision: "decline" });
@@ -545,5 +549,140 @@ describe("Agent 来问的发评论确认卡（独立复核第 2 条：检测全�
     // 别的工具的卡不动
     const other = { ...cardEvent("x"), payload: { toolCall: { tool: "shop_db__create_item", risk: "write", source: { kind: "suduo" }, channel: "agent" } } };
     expect(context.service.decorate(other)).toBe(other);
+  });
+});
+
+const lifecycle = (type: string): RuntimeEventDraft => ({ source: "runtime:codex-local", type, payload: { turn: { id: "turn-2" } }, threadRef: THREAD_REF, turnRef: { threadId: "thread-1", turnId: "turn-2" }, ts: 1 });
+const agentCommentCard = (context: ReturnType<typeof setup>, ref: string, tool = "comment_submit", body = "待确认的口径") => {
+  const binding = context.threads.getPrimary(context.session.id)!;
+  return context.ledger.appendApprovalRequested({
+    sessionId: context.session.id,
+    sessionThreadId: binding.id,
+    kind: "other",
+    runtimeConnectionId: "conn-1",
+    runtimeRequestId: ref,
+    runtimeApprovalRef: ref,
+    event: {
+      source: "runtime:codex-local",
+      type: "approval.requested",
+      payload: {
+        kind: "other",
+        approvalRef: ref,
+        connectionId: "conn-1",
+        requestId: ref,
+        nativeMethod: "claude/canUseTool",
+        request: { tool },
+        options: TOOL_CALL_CONFIRM_OPTIONS as unknown as JsonValue,
+        toolCall: { tool, upstreamTool: null, source: { kind: "suduo" }, risk: "write", arguments: { body }, agentId: "claude-code", agentName: "Claude Code", channel: "agent", expiresAt: null },
+      },
+      threadRef: THREAD_REF,
+      turnRef: null,
+      ts: Date.now(),
+      dedupeKey: "card:" + ref,
+    },
+  }).approval;
+};
+
+describe("独立复核第二轮（C1-2）", () => {
+  it("中 1：只读档里完全同意也不放行写——闸门直接拒（不记票），工具服务对我的 MCP 与发评论都不执行、不出卡；只读工具照常", async () => {
+    const context = setup();
+    await context.service.listTools(context.grant); // Agent 建连接时先列工具，工具表随之填上
+    context.consent.grantFullConsent(context.session.id);
+    expect(context.consent.preCall(context.session.id, "shop_db__create_item", { readonly: true })).toMatchObject({ verdict: "deny", reason: "readonly" });
+    expect(context.consent.takeTicket(context.session.id, "shop_db__create_item")).toBe(false);
+    expect(context.consent.preCall(context.session.id, "shop_db__create_item")).toMatchObject({ verdict: "allow", reason: "full-consent" });
+    context.consent.forgetTurn(context.session.id);
+    context.mode.current = "readonly";
+    const write = await context.service.callTool(context.grant, "shop_db__create_item", { title: "R" }, live());
+    expect(isError(write)).toBe(true);
+    expect(text(write)).toContain("只读档");
+    context.consent.admit(context.session.id, "comment_submit", "user");
+    expect(text(await context.service.callTool(context.grant, "comment_submit", { body: "x" }, live()))).toContain("只读档");
+    expect(context.remote.callsOf("createComment")).toHaveLength(0);
+    expect(context.approvals.listBySession(context.session.id)).toHaveLength(0);
+    expect(text(await context.service.callTool(context.grant, "shop_db__lookup", { id: "2" }, live()))).toContain("id=2");
+  });
+
+  it("中 2：写工具强制 destructiveHint / openWorldHint 为 true（上游标了 false 也一样）；只读工具保留上游标注", async () => {
+    const entry = (tool: string, annotations: Record<string, JsonValue>, risk: "read" | "write") => ({
+      capabilityId: "cap-x",
+      capabilityName: "X",
+      shortName: "x",
+      exposedName: "x__" + tool,
+      upstreamName: tool,
+      risk,
+      tool: { name: tool, description: tool, inputSchema: { type: "object" }, annotations },
+    });
+    const stub = {
+      list: async () => [entry("put", { readOnlyHint: false, destructiveHint: false, openWorldHint: false, title: "Put" }, "write"), entry("get", { readOnlyHint: true, openWorldHint: false }, "read")],
+      resolve: async () => null,
+      call: async () => ({ result: {}, ok: true, error: null }),
+    };
+    const context = setup({ capabilityTools: stub });
+    const tools = await context.service.listTools({ ...context.grant, capabilityIds: ["cap-x"] });
+    expect(tools.find((tool) => tool.name === "x__put")?.annotations).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true, title: "Put" });
+    expect(tools.find((tool) => tool.name === "x__get")?.annotations).toEqual({ readOnlyHint: true, openWorldHint: false });
+    expect(tools.find((tool) => tool.name === "comment_submit")?.annotations).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
+    expect(tools.find((tool) => tool.name === "requirement_get")?.annotations).toEqual({ readOnlyHint: true });
+  });
+
+  it("低 3：票只在本回合有效——回合开始、Agent 连接关闭、要恢复、整个运行时断开都清掉", () => {
+    const context = setup();
+    const sid = context.session.id;
+    for (const type of ["turn.started", "runtime.connection-closed", "runtime.recovery-required"]) {
+      context.consent.admit(sid, "shop_db__create_item", "user");
+      context.service.sessionLifecycle(lifecycle(type));
+      expect(context.consent.takeTicket(sid, "shop_db__create_item")).toBe(false);
+    }
+    context.consent.admit(sid, "shop_db__create_item", "user");
+    context.service.runtimeClosed("other-runtime");
+    expect(context.consent.sessionsWithTickets()).toEqual([sid]);
+    context.service.runtimeClosed("codex-local");
+    expect(context.consent.takeTicket(sid, "shop_db__create_item")).toBe(false);
+    // 别的事件不动票
+    context.consent.admit(sid, "shop_db__create_item", "user");
+    context.service.sessionLifecycle(lifecycle("item.started"));
+    expect(context.consent.takeTicket(sid, "shop_db__create_item")).toBe(true);
+  });
+
+  it("低 4：预先同意的发评论，准备期间调用已取消就不发出", async () => {
+    const context = setup();
+    context.consent.admit(context.session.id, "comment_submit", "user");
+    const abort = new AbortController();
+    const original = context.remote.getRequirement.bind(context.remote);
+    context.remote.getRequirement = async (...args: Parameters<typeof original>) => {
+      abort.abort();
+      return original(...args);
+    };
+    const result = await context.service.callTool(context.grant, "comment_submit", { body: "取消了" }, live(abort.signal));
+    expect(isError(result)).toBe(true);
+    expect(context.remote.callsOf("createComment")).toHaveLength(0);
+    expect(context.approvals.listBySession(context.session.id)).toHaveLength(0);
+  });
+
+  it("主线程定：Agent 来问的发评论卡被撤回 / 连接断开 / 重启作废时，评论留成待发出草稿，之后照样能发出；我的 MCP 的卡不转草稿", async () => {
+    const context = setup();
+    const card = agentCommentCard(context, "w-1");
+    expect(context.approvalService.orphanWithdrawn("w-1", "Claude withdrew this permission request")).toBe(1);
+    expect(context.approvals.getById(card.id)?.status).toBe("orphaned");
+    const draft = await context.pendingCard();
+    expect(draft.runtimeConnectionId).toBe(SUDUO_MCP_CONNECTION_ID);
+    expect(draft.requestPayload).toMatchObject({ nativeMethod: "item/tool/call", suDuoTool: { tool: "comment_submit", comment: { body: "待确认的口径" }, requirement: { id: "req-1" } } });
+    // 本机服务重启时草稿卡留着（ADR-0015）
+    expect(context.approvalService.orphanPersistedPending("restart")).toBe(0);
+    await context.approvalService.decide(draft.id, { decision: "accept" });
+    expect(context.remote.callsOf("createComment")).toHaveLength(1);
+
+    // 连接断开作废的也留草稿
+    agentCommentCard(context, "w-2", "comment_submit", "第二条");
+    expect(context.approvalService.orphanConnection("conn-1")).toBe(1);
+    await vi.waitFor(() => expect(context.approvals.listBySession(context.session.id).filter((approval) => approval.status === "pending")).toHaveLength(1));
+
+    // 我的 MCP 的卡、已经决定中的卡不转草稿
+    const before = context.approvals.listBySession(context.session.id).length;
+    agentCommentCard(context, "w-3", "shop_db__create_item");
+    context.approvalService.orphanWithdrawn("w-3", "withdrawn");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(context.approvals.listBySession(context.session.id)).toHaveLength(before + 1);
   });
 });

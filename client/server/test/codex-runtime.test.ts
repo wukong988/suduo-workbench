@@ -506,6 +506,19 @@ describe("SuDuo 工具调用前确认（能力层一期 C1-2，2026-10-12 实测
     expect(connection.errors.map((error) => error.id)).toEqual([92]);
   });
 
+  it("只读档的线程：写调用的征求同意（万一来了）即使已完全同意也回 decline、不记票（复核第二轮中 1）", async () => {
+    const connection = new FakeRpcConnection();
+    const consent = testToolConsent();
+    consent.grantFullConsent("s-1");
+    const runtime = createRuntime(connection, consent);
+    await runtime.startThread({ mode: "create", sessionId: "s-1", projectRoot: "/tmp/project", workspaceRoots: ["/tmp/project"], approvalMode: "readonly" });
+    connection.inbound = [startedCall("call-a", "shop_db__create_item", { title: "A" }), elicitation(97, { title: "A" })];
+    const events = await drain(runtime);
+    expect(events.filter((event) => event.type === "approval.requested")).toHaveLength(0);
+    expect(connection.responses).toEqual([{ id: 97, result: { action: "decline" } }]);
+    expect(consent.takeTicket("s-1", "shop_db__create_item")).toBe(false);
+  });
+
   it("没接闸门：令牌授予的 SuDuo 工具按固定清单（只读放行、发评论出卡），认不出的照样出卡", async () => {
     const connection = new FakeRpcConnection();
     const runtime = createRuntime(connection);

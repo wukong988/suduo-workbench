@@ -25,6 +25,8 @@ export interface ToolConsentOptions {
   grantFor(sessionId: string): ToolGrant | null;
   /** 「我的 MCP」工具表的同步查询（只查缓存）。 */
   capabilityTool?(capabilityIds: readonly string[], mcpName: string): CapabilityToolEntry | null;
+  /** 缓存里没有时去上游列一遍（最多等一会儿）。 */
+  resolveCapabilityTool?(capabilityIds: readonly string[], mcpName: string): Promise<CapabilityToolEntry | null>;
   /** 审批表：认回本会话以前点过的「完全同意」。 */
   approvals: Pick<ApprovalRepository, "listBySession">;
   now?: () => number;
@@ -56,9 +58,11 @@ export class ToolConsentService implements SuDuoToolGate {
     };
   }
 
-  preCall(sessionId: string, mcpName: string): ToolGateVerdict {
+  preCall(sessionId: string, mcpName: string, options: { readonly?: boolean } = {}): ToolGateVerdict {
     const entry = this.describe(sessionId, mcpName);
     if (entry?.risk === "read") return { verdict: "allow", reason: "read", entry };
+    // 只读档：写（与认不出的）一律拒，先于完全同意判断——用户选了只读，完全同意不越过它（复核中 1）。
+    if (options.readonly === true) return { verdict: "deny", reason: "readonly", entry };
     // 认得出的写工具、本会话已完全同意：直接放行，记一张通行票（工具服务不再挂起）与一条标注（时间线显示）。
     // 认不出的工具不按完全同意放行：不知道它是什么，照样问。
     if (entry !== null && this.hasFullConsent(sessionId)) {
@@ -66,6 +70,15 @@ export class ToolConsentService implements SuDuoToolGate {
       return { verdict: "allow", reason: "full-consent", entry };
     }
     return { verdict: "ask", entry };
+  }
+
+  async describeAsync(sessionId: string, mcpName: string): Promise<ToolGateEntry | null> {
+    const known = this.describe(sessionId, mcpName);
+    if (known !== null) return known;
+    const grant = this.options.grantFor(sessionId);
+    if (grant === null || (grant.capabilityIds ?? []).length === 0 || this.options.resolveCapabilityTool === undefined) return null;
+    await this.options.resolveCapabilityTool(grant.capabilityIds ?? [], mcpName).catch(() => null);
+    return this.describe(sessionId, mcpName);
   }
 
   /** 本会话已「完全同意」（含本机服务重启前点的：从审批表里认回来）。 */
@@ -104,7 +117,12 @@ export class ToolConsentService implements SuDuoToolGate {
     return this.take(this.tickets, sessionId, mcpName);
   }
 
-  /** 回合结束：这个会话剩下的通行票与标注都不再算数（问过却没调用的不能留给之后的调用）。 */
+  /** 手上还有通行票的会话（运行时整条连接断开时据此清票）。 */
+  sessionsWithTickets(): string[] {
+    return [...new Set([...this.tickets.keys()].map((key) => key.slice(0, key.indexOf("\u0000"))))];
+  }
+
+  /** 回合开始 / 结束、连接断开：这个会话剩下的通行票与标注都不再算数（问过却没调用的不能留给之后的调用）。 */
   forgetTurn(sessionId: string): void {
     const prefix = sessionId + "\u0000";
     for (const store of [this.tickets, this.marks]) {
