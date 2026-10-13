@@ -262,3 +262,103 @@ describe("SuDuo 工具确认卡（需求 4.3）", () => {
   });
 });
 
+
+describe("工具调用前确认卡（能力层一期，ADR-0020）", () => {
+  const toolCallApproval = (toolCall: Record<string, unknown>, status: ApprovalDto["status"] = "pending"): ApprovalDto =>
+    ({
+      ...approval("other", {}),
+      id: "ap-call",
+      status,
+      request: {
+        nativeMethod: "claude/canUseTool",
+        subject: "tool",
+        options: [
+          { id: "accept", decision: "accept" },
+          { id: "acceptForSession", decision: "acceptForSession" },
+          { id: "decline", decision: "decline" },
+        ],
+        request: { tool: toolCall["tool"] },
+        toolCall,
+      },
+    }) as ApprovalDto;
+  const jira = {
+    tool: "jira__create_issue",
+    upstreamTool: "create_issue",
+    source: { kind: "capability", capabilityId: "cap-1", name: "jira" },
+    risk: "write",
+    arguments: { project: "SHOP", title: "订单详情" },
+    agentId: "claude-code",
+    agentName: "Claude Code",
+    channel: "agent",
+    expiresAt: null,
+  };
+  const renderReady = async (...args: Parameters<typeof renderDock>) => {
+    const node = await renderDock(...args);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 450));
+    });
+    return node;
+  };
+  const buttonText = (node: HTMLElement) => [...node.querySelectorAll<HTMLButtonElement>("button")].map((button) => button.textContent?.trim());
+
+  it("写明 Agent、调用什么、写操作与来源、参数；按钮「拒绝 / 完全同意 / 同意」，决定带回选项", async () => {
+    const onDecide = vi.fn().mockResolvedValue(undefined);
+    const node = await renderReady({ approvals: [toolCallApproval(jira)], onDecide, agentName: "会话的 Agent" });
+    const card = node.querySelector<HTMLElement>('[data-testid="approval-card"]');
+    expect(card?.dataset["variant"]).toBe("tool-call");
+    expect(card?.dataset["tool"]).toBe("jira__create_issue");
+    expect(node.querySelector('[data-testid="tool-call-title"]')?.textContent).toBe("Claude Code 想调用 我的 MCP jira · create_issue");
+    expect(node.querySelector('[data-testid="tool-call-meta"]')?.textContent).toBe("写操作 · 来源：我的 MCP jira");
+    expect(node.querySelector('[data-testid="tool-call-params"]')?.textContent).toContain('"project": "SHOP"');
+    expect(node.querySelector('[data-testid="tool-call-fallback"]')).toBeNull();
+    expect(buttonText(node)).toEqual(["拒绝", "完全同意", "同意"]);
+    await act(async () => node.querySelector<HTMLButtonElement>('[data-testid="approval-accept-session"]')?.click());
+    expect(onDecide).toHaveBeenCalledWith(expect.objectContaining({ id: "ap-call" }), "acceptForSession", "acceptForSession");
+  });
+
+  it("SuDuo 自带工具用动作名、来源写 SuDuo；兜底卡说明 Agent 没先来问；没有参数时写明", async () => {
+    const node = await renderReady({
+      approvals: [toolCallApproval({ ...jira, tool: "comment_submit", upstreamTool: null, source: { kind: "suduo" }, arguments: {}, agentName: "Codex", channel: "fallback", expiresAt: 5 })],
+      onDecide: vi.fn(),
+    });
+    expect(node.querySelector('[data-testid="tool-call-title"]')?.textContent).toBe("Codex 想调用 发评论");
+    expect(node.querySelector('[data-testid="tool-call-meta"]')?.textContent).toBe("写操作 · 来源：SuDuo");
+    expect(node.querySelector('[data-testid="tool-call-params"]')?.textContent).toBe("（没有参数）");
+    expect(node.querySelector('[data-testid="tool-call-fallback"]')?.textContent).toContain("Agent 没有先来问");
+  });
+
+  it("发评论：说清发到哪条需求，本会话发过相同内容时提示（只告知）", async () => {
+    const at = new Date(2026, 9, 1, 14, 32).getTime();
+    const node = await renderReady({
+      approvals: [
+        toolCallApproval({
+          ...jira,
+          tool: "comment_submit",
+          upstreamTool: null,
+          source: { kind: "suduo" },
+          arguments: { body: "口径已确认" },
+          agentName: "Codex",
+          comment: { requirement: { number: 1, title: "订单详情" }, duplicateOf: { at } },
+        }),
+      ],
+      onDecide: vi.fn(),
+    });
+    expect(node.querySelector('[data-testid="tool-call-title"]')?.textContent).toBe("Codex 想调用 发评论到 REQ-1「订单详情」");
+    expect(node.querySelector('[data-testid="tool-call-duplicate"]')?.textContent).toBe("本会话 14:32 已发过相同内容");
+    expect(node.querySelector<HTMLButtonElement>('[data-testid="approval-accept"]')?.disabled).toBe(false);
+  });
+
+  it("写操作不接受回车代为同意；Esc 是拒绝；执行中按钮不可点", async () => {
+    const onDecide = vi.fn().mockResolvedValue(undefined);
+    const node = await renderReady({ approvals: [toolCallApproval(jira)], onDecide });
+    const dock = node.querySelector('[data-testid="approval-card"]');
+    await press(dock, "Enter");
+    expect(onDecide).not.toHaveBeenCalled();
+    await press(dock, "Escape");
+    expect(onDecide).toHaveBeenCalledWith(expect.objectContaining({ id: "ap-call" }), "decline", "decline");
+    await act(async () => root?.unmount());
+    root = null;
+    const busy = await renderReady({ approvals: [toolCallApproval(jira, "deciding")], onDecide: vi.fn() });
+    expect(busy.querySelector<HTMLButtonElement>('[data-testid="approval-accept-session"]')?.disabled).toBe(true);
+  });
+});

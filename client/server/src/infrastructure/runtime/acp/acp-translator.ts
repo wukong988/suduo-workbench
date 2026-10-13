@@ -376,9 +376,10 @@ export function suDuoToolName(tool: { title: string; name: string | null }): str
   for (const candidate of [tool.name, tool.title]) {
     if (candidate === null || candidate === "") continue;
     const text = candidate.trim();
-    const prefixed = new RegExp(`^(?:mcp__)?${SUDUO_MCP_SERVER_NAME}(?:__|[_./:])([a-z][a-z_]*)\\b`, "i").exec(text);
+    // 名字里可以有数字与连字符：「我的 MCP」的工具是 `<短名>__<工具名>`（C1-2）。
+    const prefixed = new RegExp(`^(?:mcp__)?${SUDUO_MCP_SERVER_NAME}(?:__|[_./:])([a-z0-9][a-z0-9_-]*)\\b`, "i").exec(text);
     if (prefixed) return prefixed[1]!.toLowerCase();
-    const suffixed = new RegExp(`^([a-z][a-z_]*)\\s*\\(${SUDUO_MCP_SERVER_NAME}(?: MCP Server)?\\)`, "i").exec(text);
+    const suffixed = new RegExp(`^([a-z0-9][a-z0-9_-]*)\\s*\\(${SUDUO_MCP_SERVER_NAME}(?: MCP Server)?\\)`, "i").exec(text);
     if (suffixed) return suffixed[1]!.toLowerCase();
   }
   return null;
@@ -392,9 +393,9 @@ export function suDuoToolName(tool: { title: string; name: string | null }): str
 export function suDuoPermissionTool(toolCall: { title?: string | null; kind?: string | null }): string | null {
   if (toolCall.kind !== undefined && toolCall.kind !== null && toolCall.kind !== "other") return null;
   const title = (toolCall.title ?? "").trim();
-  const suffixed = new RegExp(`^([a-z][a-z_]*) \\(${SUDUO_MCP_SERVER_NAME} MCP Server\\)$`, "i").exec(title);
+  const suffixed = new RegExp(`^([a-z0-9][a-z0-9_-]*) \\(${SUDUO_MCP_SERVER_NAME} MCP Server\\)$`, "i").exec(title);
   if (suffixed) return suffixed[1]!.toLowerCase();
-  const prefixed = new RegExp(`^mcp__${SUDUO_MCP_SERVER_NAME}__([a-z][a-z_]*)$`, "i").exec(title);
+  const prefixed = new RegExp(`^mcp__${SUDUO_MCP_SERVER_NAME}__([a-z0-9][a-z0-9_-]*)$`, "i").exec(title);
   if (prefixed) return prefixed[1]!.toLowerCase();
   return null;
 }

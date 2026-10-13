@@ -110,7 +110,7 @@ function setup(options: { draftAfterMs?: number } = {}) {
     await vi.waitFor(() => expect(approvals.listBySession(session.id).some((approval) => approval.status === "pending")).toBe(true));
     return approvals.listBySession(session.id).find((approval) => approval.status === "pending")!;
   };
-  const text = (result: { content: Array<{ type: string; text?: string }> }) => result.content.map((item) => item.text ?? "").join("\n");
+  const text = (result: unknown) => ((result as { content?: Array<{ type: string; text?: string }> }).content ?? []).map((item) => item.text ?? "").join("\n");
   return { session, sessionWithoutRef, service, approvalService, approvals, remote, pendingCard, text, sessions, refs, project };
 }
 
@@ -152,7 +152,7 @@ describe("MCP 下发的工具定义", () => {
 describe("会话工具服务的 MCP 一侧", () => {
   it("tools/list 给令牌授予的清单；只读工具直接执行；清单外的不执行", async () => {
     const { session, service, text } = setup();
-    expect(service.listTools(grant(session.id)).map((tool) => tool.name)).toEqual([
+    expect((await service.listTools(grant(session.id))).map((tool) => tool.name)).toEqual([
       "requirement_get",
       "requirement_comments",
       "requirement_attachments",
@@ -179,7 +179,7 @@ describe("会话工具服务的 MCP 一侧", () => {
     expect((await service.callTool(grant(session.id), "room_history", {}, live())).isError).toBe(true);
     // 会话范围里有、但这个线程没被授予的工具也不执行
     const narrow = { sessionId: session.id, toolNames: ["suduo_requirement_get"], toolTimeoutSec: 600 };
-    expect(service.listTools(narrow).map((tool) => tool.name)).toEqual(["requirement_get"]);
+    expect((await service.listTools(narrow)).map((tool) => tool.name)).toEqual(["requirement_get"]);
     expect((await service.callTool(narrow, "notes_read", {}, live())).isError).toBe(true);
   });
 
@@ -188,7 +188,7 @@ describe("会话工具服务的 MCP 一侧", () => {
     const reviewer = sessions.create({ projectId: project.id, title: "评审", graph: { parentSessionId: session.id, rootSessionId: session.id, relation: "review" } });
     refs.create({ sessionId: reviewer.id, remoteProjectId: "proj-1", remoteRequirementId: "req-1", requirementVersion: 2, requirementNumber: 1, requirementTitle: "商家端-订单详情优化" });
     const reviewerGrant = { sessionId: reviewer.id, toolNames: ["suduo_requirement_get", "suduo_review_submit"], toolTimeoutSec: 600 };
-    expect(service.listTools(reviewerGrant).map((tool) => tool.name)).toEqual(["requirement_get", "review_submit"]);
+    expect((await service.listTools(reviewerGrant)).map((tool) => tool.name)).toEqual(["requirement_get", "review_submit"]);
     // 评审工具没接上时回「不可用」，而不是「没有这个工具」——说明它过了放行检查。
     const result = await service.callTool(reviewerGrant, "review_submit", { findings: [], summary: "没问题" }, live());
     expect(text(result)).toContain("评审工具暂时不可用");
@@ -196,9 +196,9 @@ describe("会话工具服务的 MCP 一侧", () => {
     expect(text(await service.callTool(mainGrant, "review_submit", { findings: [], summary: "x" }, live()))).toContain("SuDuo 没有工具");
   });
 
-  it("建线程时 Agent 就来取清单：那时需求关联还没写入，清单照样完整（S2 端到端发现的时序）", () => {
+  it("建线程时 Agent 就来取清单：那时需求关联还没写入，清单照样完整（S2 端到端发现的时序）", async () => {
     const { service, sessionWithoutRef } = setup();
-    const names = service.listTools(grant(sessionWithoutRef.id)).map((tool) => tool.name);
+    const names = (await service.listTools(grant(sessionWithoutRef.id))).map((tool) => tool.name);
     expect(names).toContain("comment_submit");
     expect(names).toHaveLength(17);
   });
@@ -436,7 +436,7 @@ describe("Codex 线程配置覆盖", () => {
           http_headers: { Authorization: "Bearer t" },
           tool_timeout_sec: 600,
           startup_timeout_sec: 20,
-          default_tools_approval_mode: "approve",
+          default_tools_approval_mode: "writes",
         },
       },
       apps: { _default: { enabled: false } },

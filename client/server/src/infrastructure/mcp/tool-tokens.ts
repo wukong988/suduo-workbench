@@ -10,6 +10,11 @@ export interface ToolGrant {
   toolNames: readonly string[];
   /** 给这个 Agent 配的工具超时（秒）：写工具据此在超时前转草稿。 */
   toolTimeoutSec: number;
+  /**
+   * 这个会话挂的「我的 MCP」（能力层一期 C1-2，能力编号）：建线程 / 续接签令牌时按当时的能力库与项目启用算出；
+   * 房间会话没有（ADR-0009、R7）。不带 = 没有。
+   */
+  capabilityIds?: readonly string[];
 }
 
 /**
@@ -22,11 +27,11 @@ export class ToolTokenRegistry {
   private readonly bySession = new Map<string, string>();
 
   /** 给会话签一个新令牌，作废它之前的令牌；返回令牌原文（只交给 Agent，不落盘）。 */
-  issue(sessionId: string, toolNames: readonly string[], toolTimeoutSec: number): string {
+  issue(sessionId: string, toolNames: readonly string[], toolTimeoutSec: number, capabilityIds: readonly string[] = []): string {
     this.revoke(sessionId);
     const token = randomBytes(32).toString("base64url");
     const hash = hashToken(token);
-    this.byHash.set(hash, { sessionId, toolNames: [...toolNames], toolTimeoutSec });
+    this.byHash.set(hash, { sessionId, toolNames: [...toolNames], toolTimeoutSec, ...(capabilityIds.length === 0 ? {} : { capabilityIds: [...capabilityIds] }) });
     this.bySession.set(sessionId, hash);
     return token;
   }
@@ -34,6 +39,12 @@ export class ToolTokenRegistry {
   /** 令牌授予的会话与工具；无效或已作废返回 null。 */
   resolve(token: string): ToolGrant | null {
     return this.byHash.get(hashToken(token)) ?? null;
+  }
+
+  /** 会话当前有效令牌授予的东西（调用前确认按它认工具，C1-2）；没有为 null。 */
+  grantFor(sessionId: string): ToolGrant | null {
+    const hash = this.bySession.get(sessionId);
+    return hash === undefined ? null : (this.byHash.get(hash) ?? null);
   }
 
   revoke(sessionId: string): void {

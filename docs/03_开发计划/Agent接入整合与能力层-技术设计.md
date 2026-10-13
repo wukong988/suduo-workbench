@@ -734,6 +734,58 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 
 **第二轮补的测试**：重叠条目（stored 照抄、deflate 空块重解）按坏文件拒收且 3 秒内，登记偏小的 deflate 仍按超额拒收（能力库与 0.11.0 两边）；组长收 SIGTERM 就退、子进程忽略 SIGTERM 还占着管道时，停用与关闭两条路都把整组停掉（假上游 `FAKE_MCP_STUBBORN_CHILD`；这个测试在第一轮修正后的代码上确实失败）；先遮挡再截断（错误输出与 HTTP 回包）；NUL 与冲突路径两边都回 400、全局目录与暂存目录不留东西。导出签名不变（`describeUpstreamError` 只加了可选参数）。
 
+### C1-2 工具转发与调用前确认——2026-10-12，分支 `feat/c1-tool-confirm`（变基到 main `0ca9d55` 后为 `a3ad3e7`，复核修正另提交）【主线程已实测；独立复核两轮已修】
+
+做「我的 MCP」经 SuDuo 工具服务转发、三条通道的调用前确认、工具服务兜底、「完全同意」。不做能力页（C1-4）与 Skills（C1-3）。
+
+**实施要点**（路径相对 `client/`）
+- 契约 `contracts/src/session-tools.ts`：`ToolCallConfirmationDto`（工具、上游原名、来源 SuDuo / 我的 MCP、风险 write、参数、Agent、通道 agent / fallback、兜底截止时刻）放在审批载荷顶层的 `toolCall`；`TOOL_CALL_CONFIRM_OPTIONS`（accept / acceptForSession / decline，界面写「同意 / 完全同意 / 拒绝」）；兜底卡的原生方法 `suduo/tool-confirm` 与连接 id `suduo-tool-confirm`；账本里 SuDuo 工具条目的附加字段 `source`、`consent: "full"`；`toolCallConfirmationOf` / `toolCallSourceOf` / `toolCallArguments`（参数超 16 000 字符存截断文本）。
+- 令牌（`tool-tokens.ts`）：授予里加 `capabilityIds`（这个会话挂的我的 MCP）与 `grantFor(sessionId)`。监督器（`runtime-supervisor.ts`）建线程 / 续接 / 重建签令牌时按当时的能力库算：`server-application.ts` 给的规则是房间会话（`kind = room_task`）为空（ADR-0009、R7），其余 = 本项目启用的 MCP（R9），并在后台预热上游。没有 SuDuo 工具（本机项目会话）但挂了我的 MCP 时也签令牌（工具清单为空，线程照样记下工具通道，续接时重签）。能力库读不出来不阻断开会话。
+- 工具表 `application/capabilities/capability-tools.ts`：挂的能力逐个经 C1-1 连接池列工具（并行；一个上游最多等 10 秒，等不到先用上次的、后台列完——Codex 连 SuDuo 工具服务的启动时限是 20 秒，不能让一个启动慢的 MCP 拖垮整个工具服务）；按 C1-1 的命名函数加命名空间、按自报标注判只读 / 写；按能力缓存（`updated_at` 变了作废），供调用前确认同步查（名字大小写对不上再按不分大小写找一次：ACP 的权限请求标题会被转成小写）。转发调用结果原样返回；上游失败给按会话语言的说明（密钥遮掉）作为 isError 文字结果。
+- 工具服务（`session-tool-service.ts`）：`tools/list` 改为异步，SuDuo 自带工具按固定清单（`catalog.ts` 的 `suDuoToolRisk`：只有发评论是写）、我的 MCP 按自报标注，**一律重写 `annotations.readOnlyHint`**（只读 true、写 false），其余上游标注、标题、输出 schema 原样。`tools/call`：令牌里的 SuDuo 工具走原路径；其余按挂的能力找工具转发，写调用先看「调用前确认」：有通行票（Agent 调用前问过、用户同意）或本会话已完全同意 → 直接转发；都没有 = Agent 没来问（例如 Codex 完全访问档）→ **兜底**挂起并弹确认卡（`channel: fallback`），同意才转发；拒绝、等到 Agent 工具超时前 30 秒（与发评论草稿同一时限）、回合结束（`turn.completed` / `turn.interrupted`）、Agent 断开都按「未同意」返回，卡片作废，不转草稿（R10）。发评论：有通行票或完全同意时直接发出（修掉 ACP 询问档的两次确认），否则照旧 ADR-0015 的挂起 + 草稿。日志 `suduo.tool.forwarded` 只记能力编号、上游工具名、只读 / 写、放行方式与结果，不记参数与结果内容。
+- 调用前确认的会话状态 `application/session-tools/tool-consent.ts`（`ToolConsentService`，实现运行时用的 `infrastructure/mcp/tool-gate.ts` 闸门接口）：判定（令牌授予 + 工具表）、**完全同意**按会话记在 SuDuo（来源就是审批表里被点了「完全同意」的工具确认卡——本机服务重启后从审批表认回来，新会话没有；不交给 Agent 写盘）、通行票与标注（按（会话, 工具名）计数，不做参数哈希；工具服务收到调用一进来就取票（不论之后是否执行），回合结束清掉本会话剩下的票，决定没交到 Agent 时撤票，10 分钟过期兜底；认不出工具名时不发票，交给兜底再问）。没接闸门时（测试）SuDuo 自带工具按契约里的固定写工具清单 `SUDUO_WRITE_TOOL_NAMES` 判定。审批服务（`approval-service.ts`）决定工具确认卡时先记下（同意 → 通行票；完全同意 → 会话不再询问），再把决定交给 Agent——Agent 收到同意马上调用，工具服务那时已认得这张票。入账前（`runtime-consumer.ts` → `decorate`）给 SuDuo 工具条目补 `source` 与 `consent: "full"`；给 Agent 来问的发评论卡补 `toolCall.comment`（发到哪条需求、本会话发过 / 还有一张相同内容——与原来的发评论卡一样只告知，ADR-0004「检测全留」；调用前确认后直接发出的评论记在内存里供比对）。
+- Codex（`codex-runtime.ts`、`codex-approval-mapper.ts`）：SuDuo 工具服务的 `default_tools_approval_mode` 由 `approve` 改为 `writes`。跟踪进行中的 `mcpToolCall`（服务 suduo）条目；`mcpServer/elicitation/request` 按 `serverName = suduo` + `_meta.codex_approval_kind = mcp_tool_call` 认出，用同线程同回合进行中、还没对上的调用按参数（键排序后比较）找工具，对不上时从英文说明里取工具名；问闸门：只读或已完全同意直接回 `{action: "accept"}`，其余出卡，决定后回 `accept` / `decline`（不回 `persist`）。收到 `serverRequest/resolved` 时撤卡（`approval.withdrawn`）；回包前先摘掉挂着的请求。别家 MCP 的征求同意维持现状（回「不支持」）。
+- Claude（`claude-permissions.ts`、`claude-runtime.ts`）：询问 / 自动 / 完全访问档的 `allowedTools` 不再含 `mcp__suduo`；`canUseTool` 以 `opts.mcpServer.name === "suduo"`（老 CLI 不带时看 `mcp__suduo__` 前缀）认出 SuDuo 工具，问闸门：只读与已完全同意的写直接 allow，其余出卡，同意 / 完全同意只回 `allow`（**不回 `updatedPermissions`**）。SDK 的 PreToolUse 钩子（matcher `^mcp__suduo__`）对写工具在完全访问档回 `ask`（转进 canUseTool）、在只读档回 `deny`；只读工具不表态。只读档仍整体放行 SuDuo 工具（只读工具不问），写的由钩子拦。
+- ACP（`acp-runtime.ts`、`acp-translator.ts`）：`session/request_permission` 识别为 SuDuo 工具（类型 other、标题是 SuDuo 的写法、在授予的工具里，或是挂的我的 MCP 工具；名字规则放宽到数字与连字符）时：只读回「允许一次」；写在只读档拒绝，其余档（含完全访问档）出卡，同意 / 完全同意都回「允许一次」，拒绝回「拒绝一次」。Agent 没给「允许一次」选项时按取消回（不回「总是允许」）；只读档拒写只回「拒绝一次」（不回「总是拒绝」）。
+- 前端：审批坞新增工具调用前确认卡（`ApprovalDock.tsx`：「Claude Code 想调用 我的 MCP jira · create_issue」、写操作 · 来源、参数、兜底说明，按钮「拒绝 / 完全同意 / 同意」，出现 400 毫秒后才可点，回车不代为同意、Esc 拒绝）；时间线上我的 MCP 的工具调用写「调用 我的 MCP <名> · <工具>」（旧事件没有来源时用短名），按完全同意放行的步骤旁标「已按完全同意放行」，确认步骤的「完全同意」写成「本会话之后的写操作不再询问」。文案进中英字典；testid 基线更新（新增 7 个）。
+
+**与派工 / 设计的偏差**
+- **兜底的判定**：设计写「按会话档位静态决定（例如 Codex 完全访问）」，实现改为「这次写调用之前 Agent 问过没有」——通行票按（会话, 工具名）计数，不做参数哈希。效果覆盖设计的情形（Codex 完全访问档不发征求同意 → 没票 → 兜底），另外也兜住各家某个档位意外不来问的情况（例如 Claude 只读档钩子没拦住、ACP 某家 yolo 模式不发权限请求），不必为每家每档维护「会不会问」的表。独立复核指出「问过却没调用」的残票可能让之后一次没问的写调用直接执行，已改为：入口即取票、回合结束清票、交付失败撤票、不发通配票；残留窗口只剩「同一回合里同意过一次、Agent 没调用、又换成不来问的方式调用同名工具」。
+- **SuDuo 自带工具的写**：按固定清单只有发评论是写；结论笔记、委派、评审、交接包草稿仍按只读（与 C1-2 之前一样直接执行）。Codex 只读档因此会自动拒掉发评论（`writes` 下写工具在 never 档自动拒），Claude 只读档由钩子拒——三家只读档一致「不写」；之前 Codex / Claude 只读档调发评论会弹 SuDuo 的发评论卡。
+- **完全同意的记法**：没加表，直接从审批表里「被点了完全同意的工具确认卡」认回（重启后仍有效）；一个会话点过一次，之后全部写操作（含发评论）都不再问。
+- **本机项目会话**（没关联 SuDuo 项目、原来没有工具服务）也签令牌挂我的 MCP；C1-2 之前建的、没有工具通道记号的老线程续接时不会补挂（要新开会话）。
+- **已定（主线程在用户全权授权下决定，2026-10-12）**：
+  1. Agent 来问的发评论卡还没决定就作废（Agent 撤回、回合中断、连接断开、本机服务重启）时，评论保留成待发出草稿（与 ADR-0015 挂起 + 草稿一致），用户之后在审批坞发出或不发；我的 MCP 的卡不转草稿（R10）。
+  2. 只读档里发评论直接拒（用户选的只读档，不弹卡）；我的 MCP 的写同样直接拒；只读档里「完全同意」不越过档位。
+  3. 委派 / 评审 / 试做会话照挂我的 MCP（只排除房间会话，R7），写仍逐次确认（或按本会话完全同意）。
+- 兜底卡的 `turnRef` 为空（工具服务不知道是哪个回合），时间线把它放在没有回合归属的位置，与发评论的草稿卡相同。
+- 会话信息里列出本会话挂了哪些 MCP（需求 4.4 的前半句）没做，留给 C1-4（能力页 / 会话信息）。
+
+**测试**：新增 `server/test/tool-confirm.test.ts`（16 个：经 MCP 端点的工具清单与只读标注重写、只读转发且凭据注入（假上游回显环境变量）、令牌外不执行、通行票直接转发、兜底同意 / 拒绝 / 超时 / 回合中断 / Agent 断开、完全同意之后不再问且入账标注、重启后从审批表认回、新会话照样问、发评论预先同意直接发出、审批服务记票与完全同意、房间会话不挂 / 本机会话也签令牌 / 续接重算 / 能力库出错不阻断、上游列得慢不拖垮与只列一次、上游报错遮密钥、残票三条、发评论卡的需求与重复提示）；`codex-runtime.test.ts` +4（按参数对上调用出卡、三种决定的回包、只读与完全同意直接 accept 并留票、撤卡与别家 MCP、没接闸门按固定清单）；`claude-runtime.test.ts` +4（canUseTool 只读放行 / 写出卡 / 三种决定 / 完全同意后不问、撤回、钩子三档、服务名识别）；`acp-runtime.test.ts` +2（用 `fake-acp-agent.mjs`：询问档只读放行、写一张卡、同意 / 拒绝 / 完全同意后不问、只回「允许一次」；只读档拒写、完全访问档照样问）；web `approval-dock.test.tsx` +4、`timeline.test.ts` +2。改了既有断言：Codex 线程配置 `approve → writes`、Claude 询问档 `allowedTools` 不再含 `mcp__suduo`、工具清单改为异步。
+
+**独立复核**（subagent，只读）：必须修 2 条（残票可致之后一次写调用不经确认执行；Agent 通道的发评论卡丢了需求上下文与重复提示）、建议修 3 条（ACP 退路可能回「总是允许」；静态退路把发评论当只读；委派等会话挂我的 MCP）——前 4 条已修（见上），第 5 条与发评论撤回不留草稿列为待用户定。未修（复核列为可以不修）：完全同意在交付失败时仍记在内存、参数对不上且只剩一个调用时可能对错工具（工具服务兜住）、会话中途停用的 MCP 到续接前仍可调用、兜底卡 `executed` 在转发前记下、不分大小写的查找。
+
+**质量门**（client，按退出码）：`pnpm typecheck` 0、`pnpm lint` 0、`pnpm test` 0（server 116 个文件 / 1026 个测试，web 112 / 1046）、`pnpm testid:check` 通过（新增 7 个 testid，基线已更新）。
+
+**主线程实测**（2026-10-12，真实 Codex / Claude / OpenCode）：三家只读工具不问、写弹卡、完全同意后不再问；Codex 完全访问档走兜底卡；只读档交叉评审（Claude、Codex）正常交回。
+
+**独立复核第二轮与修正**（高 0，可合入；以下按复核编号）
+- 中 1 只读档叠加完全同意仍放行写：闸门 `preCall` 加只读档参数，写（与认不出的）先判档位、直接拒（verdict `deny`，不记票），再看完全同意；三家运行时把这一回合是否只读传进去（ACP 回「拒绝一次」、Claude 回 deny、Codex 回 decline）；工具服务对只读档里的写调用（我的 MCP 与发评论）一律不执行、不出卡、不按完全同意放行，回「只读档不执行写操作」。
+- 中 2 写工具原样保留上游 `destructiveHint` / `openWorldHint`：写工具一律重写为 `readOnlyHint:false, destructiveHint:true, openWorldHint:true`（SuDuo 的发评论同样）；只读工具保留上游其余标注。补测 Codex 0.159.2（`scratchpad/c1/probe/codex-hints-probe.mjs`，隔离 CODEX_HOME、假模型与假 MCP）：`writes` 下只看 `readOnlyHint`——写工具不论标「不破坏、封闭世界」还是强制 true，询问档都来问、只读档都自动拒、完全访问档都不问；只读工具标封闭世界照常直接调。强制 true 是防它以后看别的标注。
+- 低 3 残票跨回合：通行票只在发出它的回合里有效——回合开始、结束、Agent 连接关闭（`runtime.connection-closed`）、要恢复（`runtime.recovery-required`）都清本会话的票，整个运行时的消费循环结束时清这个运行时上会话的票（没有给票记回合编号：工具服务收到调用时不知道是哪个回合，按回合边界清票等效）。
+- 低 4 预先同意的发评论不看是否已取消：准备评论之后先判调用是否已取消，再看通行票 / 完全同意。
+- 低 5a ACP 没给「允许一次」：SuDuo 只读工具退回「总是允许」（只在 Agent 没给「允许一次」时才会走到；Qwen 的「总是允许」会写进 `.qwen/settings.json`，只读工具可接受）；写工具从不回「总是允许 / 总是拒绝」（没有「允许一次」就按取消回）。
+- 低 5b Claude 只读档钩子把还没列出的我的 MCP 只读工具当写拒：闸门加 `describeAsync`（缓存里没有就去上游列一遍，最多等 10 秒），钩子与 canUseTool、ACP 的权限请求判定前先用它，仍不知道再按写处理。
+- 主线程定的撤回留草稿：审批服务作废卡片（撤回、连接关闭、断开 / 重启）时通知工具服务，Agent 来问、还没决定的发评论卡重新准备成原来的发评论草稿卡（`SUDUO_MCP_CONNECTION_ID`，重启不作废）。
+- 测试 +8：`tool-confirm.test.ts` +5（只读档叠加完全同意、写工具标注重写、各种回合边界与断开清票、准备期间取消不发出、撤回 / 断开留草稿且之后能发出、我的 MCP 卡不转草稿）、Codex / Claude / ACP 各 +1（只读档叠加完全同意；Claude 钩子先列工具；ACP 没有「允许一次」时只读回「总是允许」、写按取消）；`fake-acp-agent.mjs` 加只给「总是」选项的剧本。质量门：typecheck / lint / test 0（server 116 / 1046，web 112 / 1046），testid 检查通过。
+
+**仍待实测**
+- Claude 只读档（dontAsk + 整体放行 SuDuo 工具）里钩子回 deny 是否拦得住写工具（第二道是工具服务的只读档拒绝）；同意后项目 `.claude/settings.local.json` 没有新增规则。
+- ACP 其他家（Gemini / Qwen）：我的 MCP 工具在权限请求里的标题写法；yolo 档是否还发权限请求（不发则走兜底）。
+- 真实命令行 MCP（npx）第一次启动超过 10 秒：第一次 tools/list 不含它的工具，后台列完后是否可用（要不要重连）。
+- 三家挂 180 秒确认不超时；兜底时限 = Agent 工具超时前 30 秒（570 秒）。
+- 撤回的发评论卡转草稿：真实回合中断后草稿卡出现、发出成功。
+
 ---
 
 ## 变更记录
@@ -759,3 +811,5 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 | 2026-10-12 | v2.5 | C1-1 能力库（后端基础）实施记录草稿（第十三节） |
 | 2026-10-12 | v2.6 | C1-1 主线程实测、独立复核与修正（第十三节） |
 | 2026-10-12 | v2.7 | C1-1 第二轮复核与修正（第十三节） |
+| 2026-10-12 | v2.8 | C1-2 工具转发与调用前确认实施记录草稿（第十三节） |
+| 2026-10-12 | v2.9 | C1-2 主线程实测、独立复核第二轮与修正、三项已定（第十三节） |

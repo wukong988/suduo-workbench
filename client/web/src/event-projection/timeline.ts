@@ -1,4 +1,4 @@
-import type { DelegationDto, EventEnvelope, JsonValue, ReviewDto, SharedDraftSummaryDto } from "@suduo/client-contracts";
+import { toolCallConfirmationOf, type DelegationDto, type EventEnvelope, type JsonValue, type ReviewDto, type SharedDraftSummaryDto } from "@suduo/client-contracts";
 import type { ConversationMessage, CurrentStep, TurnMeta, TurnStatus } from "./reducer.js";
 import { completedAgentMessageText, codexErrorDescription, describeCodexError, localizeTurnError, noticeOf, objectValue, describePermissions, runtimeNoticeText, turnErrorNeedsAccess } from "./shared.js";
 import {
@@ -8,6 +8,7 @@ import {
   sessionReadRef,
   suDuoToolConfirmationOf,
   suDuoToolConfirmationTitle,
+  toolCallSubject,
   type SessionReadRef,
 } from "./suduo-tools.js";
 import { currentLocale } from "../i18n/locale.js";
@@ -59,6 +60,8 @@ export interface TimelineStep {
   seq: number;
   /** Agent 读另一个会话的步骤（多 Agent 协作 S7）：读的哪个会话、哪一层；界面据此显示会话名。 */
   sessionRead?: SessionReadRef;
+  /** 步骤旁的小标注：按本会话「完全同意」放行的写调用写「已按完全同意放行」（能力层一期，ADR-0020）。 */
+  note?: string;
 }
 
 export interface FileChangeEntry {
@@ -519,9 +522,16 @@ export function buildTimeline(
       const step = newStep(`approval:${ref}`, "approval", "", event);
       step.status = "waiting";
       const request = objectValue(payload["request"]);
-      // SuDuo 写工具的确认卡（发评论 / 发布确认版）：说成「发评论到 REQ-1「…」」。
+      // SuDuo 写工具的确认卡（发评论 / 发布确认版）：说成「发评论到 REQ-1「…」」；工具调用前确认卡（能力层一期）：
+      // 说成「我的 MCP jira · create_issue」或 SuDuo 工具的动作名。
       const toolConfirmation = suDuoToolConfirmationOf(event.payload);
-      step.detail = toolConfirmation === null ? approvalSubject(request, t) : suDuoToolConfirmationTitle(toolConfirmation, t);
+      const toolCall = toolConfirmation === null ? toolCallConfirmationOf(event.payload) : null;
+      step.detail =
+        toolConfirmation !== null
+          ? suDuoToolConfirmationTitle(toolConfirmation, t)
+          : toolCall !== null
+            ? toolCallSubject(toolCall, t)
+            : approvalSubject(request, t);
       // v2 文件改动审批只带 itemId：从同一 item 的改动卡里取要改的文件。
       if (step.detail === "" && typeof request["itemId"] === "string") {
         const changes = turn.files.get(request["itemId"])?.changes ?? [];
@@ -531,7 +541,9 @@ export function buildTimeline(
       const kind =
         toolConfirmation !== null
           ? "suduo-tool"
-          : payload["kind"] === "command" && request["kind"] === "writeStdin"
+          : toolCall !== null
+            ? "tool-call"
+            : payload["kind"] === "command" && request["kind"] === "writeStdin"
             ? "stdin"
             : String(payload["kind"] ?? "other");
       step.title = approvalTitle(kind, step.detail, "waiting", t);
@@ -728,7 +740,8 @@ function describeItem(step: TimelineStep, item: Record<string, JsonValue>, type:
       // SuDuo 工具（ADR-0008）：动作名 + 关键参数 + 返回的文字；未知工具显示原名。
       const tool = typeof item["tool"] === "string" ? item["tool"] : "";
       step.kind = "tool";
-      step.title = dynamicToolTitle(tool, t);
+      step.title = dynamicToolTitle(tool, t, item["source"]);
+      if (item["consent"] === "full") step.note = t.timeline.suDuoTool.fullConsent;
       step.detail = dynamicToolDetail(tool, item["arguments"], t);
       const read = sessionReadRef(tool, item["arguments"]);
       if (read !== null) step.sessionRead = read;
@@ -798,7 +811,8 @@ function approvalTitle(kind: string, subject: string, state: string, t: Messages
     case "accept":
       return text.state.accepted(what);
     case "acceptForSession":
-      return text.state.acceptedForSession(what);
+      // 工具调用前确认卡上的「完全同意」：本会话之后的全部写操作都不再询问（ADR-0020）。
+      return kind === "tool-call" ? text.state.fullConsent(what) : text.state.acceptedForSession(what);
     case "decline":
       return text.state.declined(what);
     case "cancel":
@@ -813,7 +827,7 @@ function approvalTitle(kind: string, subject: string, state: string, t: Messages
 /** 要确认的事：有具体对象时带上对象（命令只取第一行），没有时只说动作。 */
 function approvalWhat(kind: string, subject: string, text: Messages["timeline"]["approval"]): string {
   if (subject !== "") {
-    if (kind === "suduo-tool") return subject;
+    if (kind === "suduo-tool" || kind === "tool-call") return subject;
     if (kind === "command") return text.subject.command(firstLine(subject));
     if (kind === "stdin") return text.subject.stdin(firstLine(subject));
     if (kind === "file-change") return text.subject.fileChange(subject);

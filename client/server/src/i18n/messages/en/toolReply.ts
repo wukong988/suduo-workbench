@@ -148,4 +148,13 @@ export const toolReply = {
     runFailed: (reason: string) => `An error occurred while running it: ${reason}`,
     image: "(image)",
   },
+  capability: {
+    upstreamFailed: (name: string, reason: string) => `The call to my MCP "${name}" failed: ${reason}`,
+    declined: "The user didn't approve, so this call wasn't run.",
+    timedOut:
+      "Timed out waiting for the user to confirm, so this counts as not approved and the call wasn't run. Don't do the same thing another way; if it's needed, ask the user to try again when they're back.",
+    interrupted: "The turn was interrupted, so this call wasn't run.",
+    noThread: "Couldn't find the session thread to ask the user, so this call wasn't run.",
+    readonlySession: "This session is read-only, so SuDuo doesn't run write actions and this call wasn't run. If it's needed, ask the user to switch the approval mode and try again.",
+  },
 } satisfies ServerMessages["toolReply"];

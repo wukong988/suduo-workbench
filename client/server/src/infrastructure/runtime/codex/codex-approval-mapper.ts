@@ -126,6 +126,10 @@ export function mapApprovalDecision(
   } else if (decision === "declineAlways") {
     decision = "decline";
   }
+  if (nativeMethod === "mcpServer/elicitation/request") {
+    // SuDuo 工具调用前确认（C1-2，2026-10-12 实测）：只回 action；「完全同意」由 SuDuo 记住，不回 persist（不让 Codex 记）。
+    return { action: decision === "accept" || decision === "acceptForSession" ? "accept" : decision === "cancel" ? "cancel" : "decline" };
+  }
   if (
     nativeMethod === "item/commandExecution/requestApproval" ||
     nativeMethod === "item/fileChange/requestApproval"

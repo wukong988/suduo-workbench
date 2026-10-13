@@ -6,6 +6,8 @@ import { Readable, Writable } from "node:stream";
 import type * as acp from "@agentclientprotocol/sdk";
 import {
   SUDUO_MCP_SERVER_NAME,
+  TOOL_CALL_CONFIRM_OPTIONS,
+  toolCallArguments,
   type AgentRuntime,
   type ApprovalDecision,
   type ApprovalOption,
@@ -26,6 +28,7 @@ import {
   type ThreadRef,
 } from "@suduo/client-contracts";
 import { withLoopbackNoProxy } from "../../mcp/loopback-no-proxy.js";
+import { toolGateLabel, toolVerdictAsync, type SuDuoToolGate, type ToolGateEntry } from "../../mcp/tool-gate.js";
 import { AgentNotReadyError } from "../agent-not-ready.js";
 import { EventChannel } from "../event-channel.js";
 import { acpProfile, pickMode, type AcpProfile } from "./acp-profiles.js";
@@ -59,6 +62,11 @@ export interface AcpRuntimeOptions {
   idleMs?: number;
   /** 启动、建会话的超时；默认 90 秒（Node 写的 CLI 首次启动慢）。 */
   startTimeoutMs?: number;
+  /**
+   * 工具调用前确认的闸门（能力层一期 C1-2，ADR-0020）：SuDuo 工具的只读 / 写、来源与本会话是否已完全同意。
+   * 不传时按令牌授予的 SuDuo 工具当只读放行。
+   */
+  toolGate?: SuDuoToolGate;
   log?(line: Record<string, unknown>): void;
 }
 
@@ -101,6 +109,8 @@ interface PendingPermission {
   options: acp.PermissionOption[];
   toolCallId: string;
   connectionId: string;
+  /** SuDuo 工具的调用前确认卡（C1-2）：同意只回「允许一次」（Qwen 的「总是允许」会写进用户仓库，ADR-0020 第 3 条）。 */
+  toolCall?: true;
 }
 
 interface AcpSession {
@@ -216,6 +226,14 @@ export class AcpRuntime implements AgentRuntime {
       throw new Error("ACP permission request is not pending: " + input.approvalRef);
     }
     session.approvals.delete(input.approvalRef);
+    if (pending.toolCall === true && input.decision !== "cancel") {
+      // 同意 / 完全同意都只回「允许一次」（完全同意由 SuDuo 记住）；拒绝回「拒绝一次」，Agent 没给这个选项就按取消回。
+      const accepted = input.decision === "accept" || input.decision === "acceptForSession" || input.decision === "acceptAlways";
+      const option = pending.options.find((candidate) => candidate.kind === (accepted ? "allow_once" : "reject_once"));
+      if (!accepted) session.translator.markDeclined(pending.toolCallId);
+      pending.resolve(option === undefined ? { outcome: { outcome: "cancelled" } } : { outcome: { outcome: "selected", optionId: option.optionId } });
+      return { acknowledged: true };
+    }
     if (input.decision === "cancel") {
       session.translator.markDeclined(pending.toolCallId);
       session.translator.markInterruptRequested();
@@ -421,7 +439,7 @@ export class AcpRuntime implements AgentRuntime {
   }
 
   /** 档位策略能直接答的就答（只读拒写、完全访问放行、自动档放行编辑）；其余交给用户。 */
-  private requestPermission(connectionId: string, request: acp.RequestPermissionRequest): Promise<acp.RequestPermissionResponse> {
+  private async requestPermission(connectionId: string, request: acp.RequestPermissionRequest): Promise<acp.RequestPermissionResponse> {
     const session = this.sessions.get(request.sessionId);
     const cancelled: acp.RequestPermissionResponse = { outcome: { outcome: "cancelled" } };
     if (session === undefined || session.process?.connectionId !== connectionId) {
@@ -435,12 +453,16 @@ export class AcpRuntime implements AgentRuntime {
     const allow = optionFor(request.options, "accept") ?? request.options.find((option) => option.kind === "allow_always");
     const reject = optionFor(request.options, "decline") ?? request.options.find((option) => option.kind === "reject_always");
     const answer = (option: acp.PermissionOption | undefined) => Promise.resolve(option === undefined ? cancelled : { outcome: { outcome: "selected" as const, optionId: option.optionId } });
+    // SuDuo 工具服务的工具（C1-2，ADR-0020；严格认：工具类型为 other、标题是 SuDuo 的写法、且在这个会话被授予的工具里）。
+    const suDuoTool = suDuoPermissionTool(request.toolCall);
+    if (suDuoTool !== null) {
+      const handled = await this.suDuoPermission(session, connectionId, request, suDuoTool);
+      if (handled !== null) return handled;
+    }
     switch (session.approvalMode) {
       case "readonly":
-        // SuDuo 自己的工具：只读会话的令牌只授予这个会话该有的 SuDuo 工具（读工具，评审会话另有交回意见的
-        // review_submit；没有改文件、跑命令、对外写），认得出且在授予清单里就放行。Gemini 把它们报成 other，
-        // 不认的话房间任务里读不到需求（2026-10-08 实测）。
-        if (readKinds.has(kind) || grantedSuDuoTool(session, request.toolCall)) return answer(allow);
+        // 只读会话里认得出、在授予清单里的 SuDuo 工具已在上面放行；这里只放行读类工具。
+        if (readKinds.has(kind)) return answer(allow);
         session.translator.markDeclined(request.toolCall.toolCallId);
         return answer(reject);
       case "full":
@@ -472,6 +494,75 @@ export class AcpRuntime implements AgentRuntime {
             subject: described.subject,
             options: choices as unknown as JsonValue,
             display: described.display,
+          },
+        },
+      ]);
+    });
+  }
+
+  /**
+   * SuDuo 工具的权限请求（C1-2）：只读回「允许一次」（Agent 没给这个选项时退回「总是允许」——只读工具，复核低 5a）；
+   * 只读档里的写拒绝（只回「拒绝一次」，先于完全同意，复核中 1）；本会话已完全同意的写回「允许一次」；其余弹 SuDuo 的确认卡。
+   * 写从不回「总是允许 / 总是拒绝」（Qwen 会写进用户仓库的 .qwen/settings.json）。认不出（不在授予的工具里）返回 null，走通用审批。
+   */
+  private async suDuoPermission(
+    session: AcpSession,
+    connectionId: string,
+    request: acp.RequestPermissionRequest,
+    tool: string,
+  ): Promise<acp.RequestPermissionResponse | null> {
+    const verdict = await toolVerdictAsync(this.options.toolGate, session.sessionId, session.toolServer, tool, session.approvalMode === "readonly");
+    if (verdict.entry === null) return null;
+    const option = (kind: acp.PermissionOptionKind) => request.options.find((candidate) => candidate.kind === kind);
+    const select = (chosen: acp.PermissionOption | undefined): acp.RequestPermissionResponse =>
+      chosen === undefined ? { outcome: { outcome: "cancelled" } } : { outcome: { outcome: "selected", optionId: chosen.optionId } };
+    if (verdict.verdict === "allow") {
+      if (verdict.reason === "read") return select(option("allow_once") ?? option("allow_always"));
+      if (option("allow_once") === undefined) this.log({ event: "acp.suduo_tool_no_allow_once", agent: this.agentId });
+      return select(option("allow_once"));
+    }
+    if (verdict.verdict === "deny") {
+      session.translator.markDeclined(request.toolCall.toolCallId);
+      return select(option("reject_once"));
+    }
+    return this.suDuoToolCard(session, connectionId, request, verdict.entry);
+  }
+
+  /** SuDuo 写工具的调用前确认卡（C1-2）：与 Codex、Claude 同一种卡；决定后在 approve 里回「允许一次」/「拒绝一次」。 */
+  private suDuoToolCard(
+    session: AcpSession,
+    connectionId: string,
+    request: acp.RequestPermissionRequest,
+    entry: ToolGateEntry,
+  ): Promise<acp.RequestPermissionResponse> {
+    const approvalRef = randomUUID();
+    const args = toolCallArguments(request.toolCall.rawInput ?? null);
+    return new Promise<acp.RequestPermissionResponse>((resolve) => {
+      session.approvals.set(approvalRef, { resolve, options: request.options, toolCallId: request.toolCall.toolCallId, connectionId, toolCall: true });
+      this.emit(session, [
+        {
+          type: "approval.requested",
+          payload: {
+            kind: "other",
+            approvalRef,
+            connectionId,
+            requestId: request.toolCall.toolCallId,
+            nativeMethod: "session/request_permission",
+            request: { itemId: request.toolCall.toolCallId, tool: entry.tool, arguments: args },
+            subject: "tool",
+            options: TOOL_CALL_CONFIRM_OPTIONS as unknown as JsonValue,
+            display: { toolName: toolGateLabel(entry, entry.tool) },
+            toolCall: {
+              tool: entry.tool,
+              upstreamTool: entry.upstreamTool,
+              source: entry.source as unknown as JsonValue,
+              risk: "write",
+              arguments: args,
+              agentId: this.agentId,
+              agentName: this.options.agentName,
+              channel: "agent",
+              expiresAt: null,
+            },
           },
         },
       ]);
@@ -868,8 +959,3 @@ function quoteWindows(value: string): string {
   return /[\s"&|<>^]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 }
 
-/** 权限请求是这个会话有权用的 SuDuo 工具（严格认标题，且在令牌授予的清单里）。 */
-function grantedSuDuoTool(session: { toolServer: RuntimeToolServer | null }, toolCall: { title?: string | null; kind?: string | null }): boolean {
-  const name = suDuoPermissionTool(toolCall);
-  return name !== null && session.toolServer?.tools?.includes(name) === true;
-}

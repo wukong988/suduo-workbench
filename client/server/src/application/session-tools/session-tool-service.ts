@@ -2,17 +2,29 @@ import type { HandoffTools } from "../collab/handoff-tools.js";
 import { randomUUID } from "node:crypto";
 import {
   SUDUO_MCP_CONNECTION_ID,
+  SUDUO_TOOL_CONFIRM_CONNECTION_ID,
+  SUDUO_TOOL_CONFIRM_METHOD,
   SUDUO_TOOL_NATIVE_METHOD,
+  TOOL_CALL_CONFIRM_OPTIONS,
   currentSuDuoToolName,
   isRetiredSuDuoToolName,
+  toolCallArguments,
+  toolCallConfirmationOf,
   type ApprovalDecision,
   type JsonValue,
+  type RuntimeApprovalMode,
   type Locale,
   type RuntimeEventDraft,
   type RuntimeRegistry,
   type RuntimeToolCallRequest,
   type SuDuoToolConfirmationDto,
+  type SuDuoToolItemExtras,
+  type ToolCallConfirmationDto,
 } from "@suduo/client-contracts";
+import { AGENT_CATALOG } from "../agents/catalog.js";
+import { sessionRuntimeApprovalMode } from "../approval-mode-cap.js";
+import type { CapabilityToolEntry, CapabilityToolRegistry } from "../capabilities/capability-tools.js";
+import type { ToolConsentService } from "./tool-consent.js";
 import type { SessionReaderService } from "../context/session-reader.js";
 import type { DelegationTools } from "../collab/delegation-tools.js";
 import type { ReviewTools } from "../collab/review-tools.js";
@@ -21,9 +33,22 @@ import type { SessionRepository } from "../../infrastructure/db/repositories/ses
 import type { SessionThreadRecord, SessionThreadRepository } from "../../infrastructure/db/repositories/session-thread-repository.js";
 import type { ToolConfirmationHandler } from "../approval-service.js";
 import type { EventLedger } from "../event-ledger.js";
-import type { McpToolCallResult, McpToolContent, McpToolDefinition, McpToolHost } from "../../infrastructure/mcp/mcp-endpoint.js";
+import type { McpForwardedResult, McpToolCallResult, McpToolContent, McpToolDefinition, McpToolHost } from "../../infrastructure/mcp/mcp-endpoint.js";
+import { toolGateLabel } from "../../infrastructure/mcp/tool-gate.js";
 import type { ToolGrant } from "../../infrastructure/mcp/tool-tokens.js";
-import { internalToolName, isDelegationToolName, isHandoffToolName, isReviewToolName, isWriteTool, mcpToolSpecsFor, mcpToolText, sessionToolNames, type SessionToolScope } from "./catalog.js";
+import {
+  internalToolName,
+  isDelegationToolName,
+  isHandoffToolName,
+  isReviewToolName,
+  isWriteTool,
+  mcpToolName,
+  mcpToolSpecsFor,
+  mcpToolText,
+  sessionToolNames,
+  suDuoToolRisk,
+  type SessionToolScope,
+} from "./catalog.js";
 import { failure, limitToolResult, textResult, toolFormat, type ToolResult } from "./format.js";
 import type { RequirementTools, ToolSessionContext } from "./requirement-tools.js";
 import type { RoomTools } from "./room-tools.js";
@@ -58,6 +83,13 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
    * 记 executing：之后到点或 Agent 断开都不再回「已存为草稿」，等执行结果（免得告诉 Agent 没发、其实发了）。
    */
   private readonly mcpPending = new Map<string, { settle: (result: ToolResult) => void; executing: boolean; signal: AbortSignal }>();
+  /**
+   * 兜底挂起、等用户在确认卡上决定的「我的 MCP」写调用（C1-2，R10）：callRef → 会话与回调。超时、回合中断、Agent 断开
+   * 都按「未同意」返回（不转草稿）。
+   */
+  private readonly confirmPending = new Map<string, { sessionId: string; settle: (outcome: ConfirmOutcome) => void }>();
+  /** 调用前确认后直接发出的评论（重复提示用；只在内存里，原来的发评论卡的结果在审批表里）。 */
+  private readonly sentComments = new Map<string, Array<{ fingerprint: string; at: number }>>();
 
   constructor(
     private readonly deps: {
@@ -85,6 +117,12 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
       log?: (line: Record<string, unknown>) => void;
       /** 测试用：经 MCP 等确认等多久转草稿；默认比给 Agent 配的工具超时早 30 秒。 */
       mcpDraftAfterMs?: number;
+      /** 「我的 MCP」的工具表与转发（能力层一期 C1-2）；不传时令牌里的能力一概不提供。 */
+      capabilityTools?: Pick<CapabilityToolRegistry, "list" | "resolve" | "call">;
+      /** 调用前确认的会话状态（通行票、完全同意、标注；C1-2）；不传时写工具一律兜底挂起来问。 */
+      consent?: ToolConsentService;
+      /** 会话这一回合的审批档（只读档里的写调用一律不执行，复核中 1）；不传时按会话记录推算。 */
+      approvalMode?: (sessionId: string) => RuntimeApprovalMode | null;
     },
   ) {}
 
@@ -103,25 +141,48 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
     this.deps.handoffTools = tools;
   }
 
-  /** MCP tools/list（ADR-0015）：给令牌授予的工具（建线程时定下），说明不用代码模式的写法。 */
-  listTools(grant: ToolGrant): McpToolDefinition[] {
-    return mcpToolSpecsFor(grant.toolNames, this.localeOf(grant.sessionId)).map((spec) => ({
+  /**
+   * MCP tools/list（ADR-0015）：给令牌授予的工具（建线程时定下），说明不用代码模式的写法；再加上令牌里挂的「我的 MCP」
+   * 的工具（C1-2，去上游列）。只读 / 写由 SuDuo 判定并重写 `readOnlyHint`（ADR-0020 第 2 条）：只读的一律标 true。
+   */
+  async listTools(grant: ToolGrant): Promise<McpToolDefinition[]> {
+    const own: McpToolDefinition[] = mcpToolSpecsFor(grant.toolNames, this.localeOf(grant.sessionId)).map((spec) => ({
       name: spec.name,
       description: spec.description,
       inputSchema: spec.inputSchema,
+      annotations: suDuoToolRisk(internalToolName(spec.name)) === "read" ? { readOnlyHint: true } : WRITE_ANNOTATIONS,
     }));
+    const capabilityIds = grant.capabilityIds ?? [];
+    const registry = this.deps.capabilityTools;
+    if (capabilityIds.length === 0 || registry === undefined) return own;
+    const taken = new Set(own.map((tool) => tool.name));
+    const entries = await registry.list(capabilityIds).catch((error: unknown) => {
+      this.log({ event: "suduo.tool.capability_list_failed", sessionId: grant.sessionId, message: logReason(error) });
+      return [] as CapabilityToolEntry[];
+    });
+    return [...own, ...entries.filter((entry) => !taken.has(entry.exposedName)).map(capabilityToolDefinition)];
   }
 
-  /** MCP tools/call（ADR-0015）：只读工具直接执行；写工具建确认卡、挂起等用户决定，等太久转草稿。 */
+  /**
+   * MCP tools/call（ADR-0015）：只读工具直接执行；写工具 Agent 调用前已经问过（有通行票）或本会话已完全同意的直接执行，
+   * 否则兜底：发评论建确认卡、挂起等用户决定，等太久转草稿（ADR-0015 第 4 条）；「我的 MCP」的写调用挂起等确认，
+   * 超时或回合中断按「未同意」返回（C1-2，R10）。「我的 MCP」的调用转发到上游，结果原样返回。
+   */
   async callTool(
     grant: ToolGrant,
     name: string,
     args: Record<string, unknown>,
     call: { requestKey: string; signal: AbortSignal },
-  ): Promise<McpToolCallResult> {
+  ): Promise<McpToolCallResult | McpForwardedResult> {
     const startedAt = Date.now();
     const sessionId = grant.sessionId;
     const internal = internalToolName(name);
+    // 通行票一进来就取（C1-2）：后面不论这次调用是否真的执行，Agent 问过的那一次都用掉了，不留给之后的调用。
+    // 只有写调用才会有票（只读不问）。
+    const ticket = this.deps.consent?.takeTicket(sessionId, name) === true;
+    if (!grant.toolNames.includes(internal) && (grant.capabilityIds ?? []).length > 0 && this.deps.capabilityTools !== undefined) {
+      return this.callCapabilityTool(grant, name, args, call, startedAt, ticket);
+    }
     const context = this.deps.context.toolContext(sessionId);
     if (context === null) {
       return toMcpResult(failure(toolFormat(this.localeOf(sessionId)).t.toolReply.dispatch.noProject));
@@ -132,9 +193,14 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
       const reason = context.room !== undefined ? f.t.toolReply.dispatch.roomReadOnly(internal) : f.t.toolReply.dispatch.unknownTool(name);
       return toMcpResult(failure(reason));
     }
+    if (isWriteTool(internal) && this.readonlySession(sessionId)) {
+      // 只读档：用户选了只读，写调用一律不执行（不弹卡、不按完全同意放行；复核中 1，主线程定）。
+      this.log({ event: "suduo.tool.readonly_denied", sessionId, tool: internal });
+      return toMcpResult(failure(f.t.toolReply.capability.readonlySession));
+    }
     const draftAt = startedAt + (this.deps.mcpDraftAfterMs ?? (grant.toolTimeoutSec - MCP_DRAFT_MARGIN_SEC) * 1000);
     const result = await (isWriteTool(internal)
-      ? this.mcpWrite(context, internal, args, call, draftAt)
+      ? this.mcpWrite(context, internal, args, call, draftAt, ticket)
       : this.runReadTool(context, internal, args, { signal: call.signal, toolTimeoutSec: grant.toolTimeoutSec })
     ).catch((error: unknown) => failure(f.t.toolReply.dispatch.runFailed(f.reasonOf(error))));
     this.log({ event: "suduo.tool.mcp_call", sessionId, tool: internal, success: result.success, durationMs: Date.now() - startedAt });
@@ -148,6 +214,8 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
     call: { requestKey: string; signal: AbortSignal },
     /** 到这个时刻还没确认就转草稿：Agent 的工具超时减余量，从请求到达算起（准备阶段也算在内）。 */
     draftAt: number,
+    /** Agent 调用前已经问过（通行票已在入口取走）。 */
+    ticket = false,
   ): Promise<ToolResult> {
     const text = toolFormat(context.locale).t.toolReply;
     const binding = this.deps.threads.getPrimary(context.sessionId);
@@ -159,39 +227,18 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
       return prepared;
     }
     if (call.signal.aborted) {
-      // 准备期间 Agent 已经走了：不建卡，免得留下没人等的卡。
+      // 准备期间 Agent 已经走了（回合中断等）：不发出、也不建卡，免得留下没人等的卡（复核低 4：预先同意的也先看这个）。
       return failure(text.write.incomplete);
     }
-    const callRef = "mcp:" + randomUUID();
-    const confirmation: SuDuoToolConfirmationDto = {
-      ...prepared,
-      duplicateOf: this.findDuplicate(context.sessionId, prepared),
-    };
-    this.deps.ledger.appendApprovalRequested({
-      sessionId: context.sessionId,
-      sessionThreadId: binding.id,
-      kind: "other",
-      runtimeConnectionId: SUDUO_MCP_CONNECTION_ID,
-      runtimeRequestId: call.requestKey,
-      runtimeApprovalRef: callRef,
-      event: {
-        source: "suduo:mcp",
-        type: "approval.requested",
-        payload: {
-          kind: "other",
-          approvalRef: callRef,
-          connectionId: SUDUO_MCP_CONNECTION_ID,
-          requestId: call.requestKey,
-          nativeMethod: SUDUO_TOOL_NATIVE_METHOD,
-          request: { threadId: binding.threadRef.threadId, turnId: null, callId: callRef, tool, arguments: args as JsonValue },
-          suDuoTool: confirmation as unknown as JsonValue,
-        },
-        threadRef: binding.threadRef,
-        turnRef: null,
-        ts: Date.now(),
-        dedupeKey: "tool-confirm:" + callRef,
-      },
-    });
+    const approved = this.preApproved(context.sessionId, mcpToolName(tool), ticket);
+    if (approved !== null) {
+      // Agent 调用前已经问过（确认卡上点了同意），或本会话已完全同意：直接发出，不再挂起再问一次（ADR-0020）。
+      this.log({ event: "suduo.tool.pre_approved", sessionId: context.sessionId, tool, how: approved });
+      const sent = await this.deps.tools.executeWrite(context, { ...prepared, duplicateOf: null });
+      if (sent.success) this.rememberSentComment(context.sessionId, fingerprintOf(prepared));
+      return sent;
+    }
+    const callRef = this.appendCommentCard(context.sessionId, binding, prepared, call.requestKey, args);
     this.log({ event: "suduo.tool.awaiting_confirmation", sessionId: context.sessionId, tool, channel: "mcp" });
     return new Promise<ToolResult>((resolve) => {
       const settle = (result: ToolResult) => {
@@ -212,6 +259,350 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
       this.mcpPending.set(callRef, entry);
       call.signal.addEventListener("abort", draft, { once: true });
     });
+  }
+
+  /**
+   * 发评论的确认卡（不属于任何运行时连接，ADR-0015）：挂起中的调用与「待发出草稿」用同一种卡——用户之后在审批坞里
+   * 发出或不发。返回卡的 callRef（`mcp:` 开头）。
+   */
+  private appendCommentCard(sessionId: string, binding: SessionThreadRecord, prepared: SuDuoToolConfirmationDto, requestKey: string, args: Record<string, unknown>): string {
+    const callRef = "mcp:" + randomUUID();
+    const confirmation: SuDuoToolConfirmationDto = { ...prepared, duplicateOf: this.findDuplicate(sessionId, prepared) };
+    this.deps.ledger.appendApprovalRequested({
+      sessionId,
+      sessionThreadId: binding.id,
+      kind: "other",
+      runtimeConnectionId: SUDUO_MCP_CONNECTION_ID,
+      runtimeRequestId: requestKey,
+      runtimeApprovalRef: callRef,
+      event: {
+        source: "suduo:mcp",
+        type: "approval.requested",
+        payload: {
+          kind: "other",
+          approvalRef: callRef,
+          connectionId: SUDUO_MCP_CONNECTION_ID,
+          requestId: requestKey,
+          nativeMethod: SUDUO_TOOL_NATIVE_METHOD,
+          request: { threadId: binding.threadRef.threadId, turnId: null, callId: callRef, tool: "suduo_comment_submit", arguments: args as JsonValue },
+          suDuoTool: confirmation as unknown as JsonValue,
+        },
+        threadRef: binding.threadRef,
+        turnRef: null,
+        ts: Date.now(),
+        dedupeKey: "tool-confirm:" + callRef,
+      },
+    });
+    return callRef;
+  }
+
+  /** 这个会话这一回合是只读档吗（复核中 1）。查不到会话按不是只读（工具服务另有通行票 / 确认兜底）。 */
+  private readonlySession(sessionId: string): boolean {
+    try {
+      if (this.deps.approvalMode !== undefined) return this.deps.approvalMode(sessionId) === "readonly";
+      const session = this.deps.sessions.getById(sessionId);
+      return session !== null && sessionRuntimeApprovalMode(session) === "readonly";
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * 审批卡作废时（ApprovalService 转来；C1-2 主线程定）：Agent 来问的发评论卡还没决定就被撤回（回合中断、Agent 撤回、
+   * 连接断开、本机服务重启），评论保留成待发出草稿——与 ADR-0015 挂起 + 草稿的语义一致，用户之后发出或丢弃。
+   * 「我的 MCP」的卡不转草稿（R10）。准备草稿要查远程（需求），不在这里等。
+   */
+  orphaned(approval: ApprovalRecord): void {
+    if (approval.status !== "pending") return;
+    const card = toolCallConfirmationOf(approval.requestPayload);
+    if (card === null || card.tool !== mcpToolName("suduo_comment_submit") || card.channel !== "agent") return;
+    const args = isRecord(card.arguments) ? card.arguments : {};
+    void (async () => {
+      const context = this.deps.context.toolContext(approval.sessionId);
+      const binding = this.deps.threads.getById(approval.sessionThreadId);
+      if (context === null || binding === null) return;
+      const prepared = await this.deps.tools.prepareComment(context, args);
+      if ("contentItems" in prepared) {
+        this.log({ event: "suduo.tool.draft_skipped", sessionId: approval.sessionId, reason: "comment not valid" });
+        return;
+      }
+      this.appendCommentCard(approval.sessionId, binding, prepared, "draft:" + approval.id, args);
+      this.log({ event: "suduo.tool.withdrawn_to_draft", sessionId: approval.sessionId });
+    })().catch((error: unknown) => this.log({ event: "suduo.tool.draft_failed", message: logReason(error) }));
+  }
+
+  /**
+   * 这次写调用 Agent 调用前已经问过吗（C1-2）：有通行票 → ticket；没有但本会话已完全同意 → full（记一条标注，
+   * 时间线显示「已按完全同意放行」）；都没有 → null（兜底来问）。没接调用前确认时一律 null（照旧兜底）。
+   */
+  private preApproved(sessionId: string, mcpName: string, ticket: boolean): "ticket" | "full-consent" | null {
+    const consent = this.deps.consent;
+    if (consent === undefined) return null;
+    if (ticket) return "ticket";
+    if (consent.hasFullConsent(sessionId)) {
+      consent.markFullConsent(sessionId, mcpName);
+      return "full-consent";
+    }
+    return null;
+  }
+
+  /**
+   * 「我的 MCP」的调用（C1-2）：按令牌里挂的能力找工具（不在里面的不执行）；写调用先过调用前确认（通行票 / 完全同意 /
+   * 兜底挂起来问）；然后转发到上游、结果原样返回，日志只记能力编号、工具、只读 / 写与结果，不记参数与结果内容。
+   */
+  private async callCapabilityTool(
+    grant: ToolGrant,
+    name: string,
+    args: Record<string, unknown>,
+    call: { requestKey: string; signal: AbortSignal },
+    startedAt: number,
+    ticket: boolean,
+  ): Promise<McpToolCallResult | McpForwardedResult> {
+    const sessionId = grant.sessionId;
+    const locale = this.safeLocaleOf(() => sessionId);
+    const text = toolFormat(locale).t.toolReply;
+    const registry = this.deps.capabilityTools!;
+    const entry = await registry.resolve(grant.capabilityIds ?? [], name, call.signal).catch(() => null);
+    if (entry === null) {
+      return toMcpResult(failure(text.dispatch.unknownTool(name)));
+    }
+    let how: "read" | "ticket" | "full-consent" | "confirmed" = "read";
+    if (entry.risk === "write" && this.readonlySession(sessionId)) {
+      // 只读档：写调用一律不执行，先于通行票与完全同意（复核中 1）。
+      this.log({ event: "suduo.tool.readonly_denied", sessionId, capabilityId: entry.capabilityId, tool: entry.upstreamName });
+      return toMcpResult(failure(text.capability.readonlySession));
+    }
+    if (entry.risk === "write") {
+      const approved = this.preApproved(sessionId, entry.exposedName, ticket);
+      if (approved !== null) {
+        how = approved;
+      } else {
+        const outcome = await this.confirmFallback(grant, entry, args, call, startedAt);
+        if (outcome !== "accept") {
+          this.log({ event: "suduo.tool.forward_not_approved", sessionId, capabilityId: entry.capabilityId, tool: entry.upstreamName, outcome });
+          const reason =
+            outcome === "decline"
+              ? text.capability.declined
+              : outcome === "timeout"
+                ? text.capability.timedOut
+                : outcome === "no-thread"
+                  ? text.capability.noThread
+                  : text.capability.interrupted;
+          return toMcpResult(failure(reason));
+        }
+        how = "confirmed";
+      }
+    }
+    const forwarded = await registry.call(entry, args, { signal: call.signal, locale });
+    this.log({
+      event: "suduo.tool.forwarded",
+      sessionId,
+      capabilityId: entry.capabilityId,
+      tool: entry.upstreamName,
+      risk: entry.risk,
+      consent: how,
+      success: forwarded.ok,
+      ...(forwarded.error === null ? {} : { error: forwarded.error }),
+      durationMs: Date.now() - startedAt,
+    });
+    return forwarded.result;
+  }
+
+  /**
+   * 兜底确认（C1-2，ADR-0020 第 4 条）：Agent 没来问（例如 Codex 完全访问档）的「我的 MCP」写调用，挂起并弹确认卡；
+   * 用户同意 / 完全同意才转发。等到 Agent 工具超时前 30 秒（与发评论的草稿时限相同）、回合中断或 Agent 断开都按未同意：
+   * 卡片作废，不转草稿（R10：避免 Agent 换了别的路后再补发造成重复副作用）。
+   */
+  private confirmFallback(
+    grant: ToolGrant,
+    entry: CapabilityToolEntry,
+    args: Record<string, unknown>,
+    call: { requestKey: string; signal: AbortSignal },
+    startedAt: number,
+  ): Promise<ConfirmOutcome> {
+    const sessionId = grant.sessionId;
+    const binding = this.deps.threads.getPrimary(sessionId);
+    if (!binding) return Promise.resolve("no-thread");
+    if (call.signal.aborted) return Promise.resolve("interrupted");
+    const callRef = "confirm:" + randomUUID();
+    const expiresAt = startedAt + (this.deps.mcpDraftAfterMs ?? (grant.toolTimeoutSec - MCP_DRAFT_MARGIN_SEC) * 1000);
+    const agentId = this.safeAgentOf(sessionId);
+    const card: ToolCallConfirmationDto = {
+      tool: entry.exposedName,
+      upstreamTool: entry.upstreamName,
+      source: { kind: "capability", capabilityId: entry.capabilityId, name: entry.capabilityName },
+      risk: "write",
+      arguments: toolCallArguments(args),
+      agentId,
+      agentName: agentId === null ? null : (AGENT_CATALOG.find((agent) => agent.id === agentId)?.displayName ?? agentId),
+      channel: "fallback",
+      expiresAt,
+    };
+    const label = toolGateLabel({ tool: entry.exposedName, risk: "write", source: card.source, upstreamTool: entry.upstreamName }, entry.exposedName);
+    this.deps.ledger.appendApprovalRequested({
+      sessionId,
+      sessionThreadId: binding.id,
+      kind: "other",
+      runtimeConnectionId: SUDUO_TOOL_CONFIRM_CONNECTION_ID,
+      runtimeRequestId: call.requestKey,
+      runtimeApprovalRef: callRef,
+      event: {
+        source: "suduo:mcp",
+        type: "approval.requested",
+        payload: {
+          kind: "other",
+          approvalRef: callRef,
+          connectionId: SUDUO_TOOL_CONFIRM_CONNECTION_ID,
+          requestId: call.requestKey,
+          nativeMethod: SUDUO_TOOL_CONFIRM_METHOD,
+          request: { threadId: binding.threadRef.threadId, turnId: null, callId: callRef, tool: entry.exposedName, arguments: card.arguments },
+          subject: "tool",
+          options: TOOL_CALL_CONFIRM_OPTIONS as unknown as JsonValue,
+          display: { toolName: label },
+          toolCall: card as unknown as JsonValue,
+        },
+        threadRef: binding.threadRef,
+        turnRef: null,
+        ts: Date.now(),
+        dedupeKey: "tool-call-confirm:" + callRef,
+      },
+    });
+    this.log({ event: "suduo.tool.awaiting_confirmation", sessionId, capabilityId: entry.capabilityId, tool: entry.upstreamName, channel: "fallback" });
+    return new Promise<ConfirmOutcome>((resolve) => {
+      const settle = (outcome: ConfirmOutcome) => {
+        if (!this.confirmPending.delete(callRef)) return;
+        clearTimeout(timer);
+        call.signal.removeEventListener("abort", onAbort);
+        if (outcome !== "accept" && outcome !== "decline") this.orphanConfirmation(callRef, outcome);
+        resolve(outcome);
+      };
+      const onAbort = () => settle("interrupted");
+      const timer = setTimeout(() => settle("timeout"), Math.max(0, expiresAt - Date.now()));
+      timer.unref?.();
+      this.confirmPending.set(callRef, { sessionId, settle });
+      call.signal.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+
+  /** 兜底确认卡等不到了（超时、回合中断、Agent 断开）：卡片作废，原因只进账本。 */
+  private orphanConfirmation(callRef: string, outcome: ConfirmOutcome): void {
+    try {
+      for (const approval of this.deps.approvals.listPendingOrDeciding()) {
+        if (approval.runtimeApprovalRef !== callRef || approval.status !== "pending") continue;
+        const binding = this.deps.threads.getById(approval.sessionThreadId);
+        this.deps.ledger.orphanApproval({
+          approval,
+          reason: outcome === "timeout" ? "timed out waiting for confirmation; treated as not approved" : "the call ended before it was confirmed; treated as not approved",
+          threadRef: binding?.threadRef ?? null,
+          turnRef: null,
+        });
+      }
+    } catch (error) {
+      this.log({ event: "suduo.tool.confirmation_orphan_failed", message: logReason(error) });
+    }
+  }
+
+  /**
+   * 入账前给 SuDuo 工具调用补上来源与「已按完全同意放行」（C1-2，需求 4.4）：只动 `dynamicToolCall`；「我的 MCP」的
+   * 条目带 `source`，完成时取一条完全同意的标注带 `consent: "full"`。出错就原样返回（不影响入账）。
+   */
+  decorate(event: RuntimeEventDraft): RuntimeEventDraft {
+    if (event.type === "approval.requested") return this.decorateCommentCard(event);
+    if (event.type !== "item.started" && event.type !== "item.completed") return event;
+    const consent = this.deps.consent;
+    if (consent === undefined || !isRecord(event.payload)) return event;
+    const item = event.payload["item"];
+    if (!isRecord(item) || item["type"] !== "dynamicToolCall" || typeof item["tool"] !== "string") return event;
+    const internal = currentSuDuoToolName(item["tool"]);
+    if (!internal.startsWith("suduo_")) return event;
+    try {
+      const sessionId = this.sessionOf(event).sessionId;
+      if (sessionId === null) return event;
+      const entry = consent.describe(sessionId, mcpToolName(internal));
+      const extras: SuDuoToolItemExtras = {};
+      if (entry?.source.kind === "capability") extras.source = entry.source;
+      if (event.type === "item.completed" && entry?.risk === "write" && consent.takeConsentMark(sessionId, entry.tool)) extras.consent = "full";
+      if (extras.source === undefined && extras.consent === undefined) return event;
+      return { ...event, payload: { ...event.payload, item: { ...item, ...(extras as unknown as Record<string, JsonValue>) } } };
+    } catch (error) {
+      this.log({ event: "suduo.tool.decorate_failed", message: logReason(error) });
+      return event;
+    }
+  }
+
+  /**
+   * Agent 来问的发评论确认卡（C1-2）：入账前补上发到哪条需求、本会话是否发过 / 还有一张相同内容的卡
+   * （与原来的发评论卡同样只告知、不拒绝，ADR-0004「检测全留」）。查不到就原样。
+   */
+  private decorateCommentCard(event: RuntimeEventDraft): RuntimeEventDraft {
+    const card = toolCallConfirmationOf(event.payload);
+    if (card === null || card.tool !== mcpToolName("suduo_comment_submit") || card.channel !== "agent" || !isRecord(event.payload)) return event;
+    try {
+      const sessionId = this.sessionOf(event).sessionId;
+      if (sessionId === null) return event;
+      const requirement = this.deps.context.describe(sessionId).requirement;
+      const body = isRecord(card.arguments) && typeof card.arguments["body"] === "string" ? card.arguments["body"].trim() : "";
+      const duplicateOf = requirement === null || body === "" ? null : this.commentDuplicate(sessionId, requirement.remoteRequirementId, body);
+      const comment = { requirement: requirement === null ? null : { number: requirement.number, title: requirement.title }, duplicateOf };
+      const toolCall = event.payload["toolCall"];
+      return { ...event, payload: { ...event.payload, toolCall: { ...(isRecord(toolCall) ? toolCall : {}), comment: comment as unknown as JsonValue } } };
+    } catch (error) {
+      this.log({ event: "suduo.tool.decorate_failed", message: logReason(error) });
+      return event;
+    }
+  }
+
+  /** 本会话里发过（原来的发评论卡、或调用前确认后直接发出的）或还有一张待确认的相同内容。 */
+  private commentDuplicate(sessionId: string, requirementId: string, body: string): { at: number; pending?: boolean } | null {
+    const fingerprint = `comment:${requirementId}:${body}`;
+    const sent = this.sentComments.get(sessionId)?.findLast((entry) => entry.fingerprint === fingerprint);
+    if (sent !== undefined) return { at: sent.at };
+    const legacy = this.findDuplicate(sessionId, { tool: "comment_submit", requirement: { id: requirementId, projectId: "", number: null, title: null }, comment: { body }, duplicateOf: null });
+    if (legacy !== null) return legacy;
+    for (const approval of this.deps.approvals.listBySession(sessionId)) {
+      if (approval.status !== "pending" && approval.status !== "deciding") continue;
+      const waiting = toolCallConfirmationOf(approval.requestPayload);
+      if (waiting?.tool === "comment_submit" && isRecord(waiting.arguments) && typeof waiting.arguments["body"] === "string" && waiting.arguments["body"].trim() === body) {
+        return { at: approval.requestedAt, pending: true };
+      }
+    }
+    return null;
+  }
+
+  private rememberSentComment(sessionId: string, fingerprint: string): void {
+    const list = this.sentComments.get(sessionId) ?? [];
+    list.push({ fingerprint, at: Date.now() });
+    this.sentComments.set(sessionId, list.slice(-50));
+  }
+
+  /**
+   * 会话的回合边界与连接断开（复核低 3）：通行票只在发出它的那个回合里有效——回合开始、结束、Agent 连接断开或要恢复时
+   * 清掉本会话剩下的票（问过却没调用的不能留给之后的调用）；回合结束与断开时，还挂着的兜底确认按未同意返回（R10）。
+   */
+  sessionLifecycle(event: RuntimeEventDraft): void {
+    const ends = event.type === "turn.completed" || event.type === "turn.interrupted" || event.type === "runtime.connection-closed" || event.type === "runtime.recovery-required";
+    if (!ends && event.type !== "turn.started") return;
+    const sessionId = this.sessionOf(event).sessionId;
+    if (sessionId === null) return;
+    this.deps.consent?.forgetTurn(sessionId);
+    if (!ends) return;
+    for (const pending of [...this.confirmPending.values()]) {
+      if (pending.sessionId === sessionId) pending.settle("interrupted");
+    }
+  }
+
+  /** 整个运行时的连接断了（消费循环结束）：这个运行时上的会话的通行票都作废。 */
+  runtimeClosed(runtimeId: string): void {
+    const consent = this.deps.consent;
+    if (consent === undefined) return;
+    for (const sessionId of consent.sessionsWithTickets()) {
+      try {
+        const binding = this.deps.threads.getPrimary(sessionId);
+        if (binding === null || binding.threadRef.runtimeId === runtimeId) consent.forgetTurn(sessionId);
+      } catch {
+        consent.forgetTurn(sessionId);
+      }
+    }
   }
 
   /** runtime-consumer 的入口：不 await，避免卡住所有会话共用的订阅循环。 */
@@ -239,6 +630,14 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
 
   /** 审批坞上的决定（ApprovalService 转来）。从不抛错：执行结果写进返回值。 */
   async confirm(approval: ApprovalRecord, decision: ApprovalDecision): Promise<JsonValue> {
+    if (isFallbackConfirmation(approval)) {
+      // 兜底确认卡（C1-2）：把决定交给挂着的调用；转发在调用那边进行，这里不等它。完全同意已由 ApprovalService 记下。
+      const pending = this.confirmPending.get(approval.runtimeApprovalRef);
+      const accepted = decision === "accept" || decision === "acceptForSession" || decision === "acceptAlways";
+      pending?.settle(accepted ? "accept" : "decline");
+      this.log({ event: "suduo.tool.confirmed", sessionId: approval.sessionId, channel: "fallback", accepted, delivered: pending !== undefined });
+      return { executed: accepted && pending !== undefined, delivered: pending !== undefined };
+    }
     const pendingMcp = this.mcpPending.get(approval.runtimeApprovalRef);
     if (pendingMcp !== undefined) {
       pendingMcp.executing = true;
@@ -570,6 +969,15 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
     return (sessionId === null ? null : this.deps.sessions.getById(sessionId)?.locale) ?? FALLBACK_LOCALE;
   }
 
+  /** 会话用的 Agent（确认卡写「Claude Code 想调用 …」）；查不到为 null。 */
+  private safeAgentOf(sessionId: string): string | null {
+    try {
+      return this.deps.sessions.getById(sessionId)?.agentId ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   private log(line: Record<string, unknown>): void {
     (this.deps.log ?? ((value) => console.info(JSON.stringify(value))))(line);
   }
@@ -610,8 +1018,35 @@ export function confirmationOf(approval: ApprovalRecord): SuDuoToolConfirmationD
 
 export function isToolConfirmation(approval: ApprovalRecord): boolean {
   const payload = approval.requestPayload;
-  return isRecord(payload) && payload["nativeMethod"] === SUDUO_TOOL_NATIVE_METHOD;
+  return isRecord(payload) && (payload["nativeMethod"] === SUDUO_TOOL_NATIVE_METHOD || payload["nativeMethod"] === SUDUO_TOOL_CONFIRM_METHOD);
 }
+
+/** 工具服务兜底挂起的「我的 MCP」写调用确认卡（C1-2）。 */
+function isFallbackConfirmation(approval: ApprovalRecord): boolean {
+  const payload = approval.requestPayload;
+  return isRecord(payload) && payload["nativeMethod"] === SUDUO_TOOL_CONFIRM_METHOD;
+}
+
+/** 兜底确认的结局：同意、拒绝、超时、回合中断 / Agent 断开、找不到线程。 */
+type ConfirmOutcome = "accept" | "decline" | "timeout" | "interrupted" | "no-thread";
+
+/** 「我的 MCP」的工具 → tools/list 的一项：上游的定义原样，只重写只读标注（ADR-0020 第 2 条）。 */
+function capabilityToolDefinition(entry: CapabilityToolEntry): McpToolDefinition {
+  const tool = entry.tool;
+  return {
+    name: entry.exposedName,
+    description: typeof tool.description === "string" ? tool.description : "",
+    inputSchema: tool.inputSchema ?? { type: "object" },
+    ...(typeof tool.title === "string" ? { title: tool.title } : {}),
+    ...(tool["outputSchema"] !== undefined && tool["outputSchema"] !== null ? { outputSchema: tool["outputSchema"] as JsonValue } : {}),
+    // 写工具另外强制 destructiveHint / openWorldHint 为 true（复核中 2）：上游标「不破坏、封闭世界」的写工具也按写对待。
+    // 2026-10-12 实测 Codex 0.159.2 的 writes 只看 readOnlyHint（三种标法都来问），这里是防它以后看别的标注。
+    annotations: entry.risk === "read" ? { ...(tool.annotations ?? {}), readOnlyHint: true } : { ...(tool.annotations ?? {}), ...WRITE_ANNOTATIONS },
+  };
+}
+
+/** 写工具交给 Agent 的标注：只读 false，破坏性与开放世界都按最保守的 true。 */
+const WRITE_ANNOTATIONS: Record<string, JsonValue> = { readOnlyHint: false, destructiveHint: true, openWorldHint: true };
 
 function fingerprintOf(confirmation: SuDuoToolConfirmationDto): string {
   return `comment:${confirmation.requirement.id}:${confirmation.comment?.body ?? ""}`;

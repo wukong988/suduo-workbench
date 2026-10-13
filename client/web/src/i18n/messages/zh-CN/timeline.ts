@@ -57,6 +57,8 @@ export const timeline = {
       waiting: (what: string) => `等你确认：${what}`,
       accepted: (what: string) => `已批准：${what}`,
       acceptedForSession: (what: string) => `已批准（本会话同类不再询问）：${what}`,
+      /** 工具调用前确认卡上点了「完全同意」（ADR-0020）。 */
+      fullConsent: (what: string) => `已完全同意（本会话之后的写操作不再询问）：${what}`,
       declined: (what: string) => `已拒绝：${what}`,
       cancelled: (what: string) => `已拒绝并中断：${what}`,
       deliveryFailed: (what: string) => `审批没能送达：${what}`,
@@ -190,6 +192,12 @@ export const timeline = {
       suduo_room_search: "搜索房间消息",
       suduo_room_file_view: "查看房间文件",
     },
+    /** 「我的 MCP」的工具调用（能力层一期，需求 4.4）：「调用 我的 MCP jira · create_issue」。 */
+    capabilityTool: (name: string, tool: string) => `调用 我的 MCP ${name} · ${tool}`,
+    /** 确认卡与审批步骤里要调用的东西：「我的 MCP jira · create_issue」。 */
+    capabilitySubject: (name: string, tool: string) => `我的 MCP ${name} · ${tool}`,
+    /** 按本会话的「完全同意」放行、没再问的写调用。 */
+    fullConsent: "已按完全同意放行",
     commentOn: (target: string) => `发评论到 ${target}`,
     publishTo: (target: string) => `发布确认版到 ${target}`,
     requirement: {

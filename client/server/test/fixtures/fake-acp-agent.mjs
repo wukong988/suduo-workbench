@@ -108,6 +108,21 @@ class FakeAgent {
       record({ method: "permission-answer", outcome: response.outcome });
       return { stopReason: response.outcome.outcome === "cancelled" ? "cancelled" : "end_turn" };
     }
+    if (text.includes("tool-permission-always ")) {
+      // 只给「总是允许 / 总是拒绝」的 Agent（没有「允许一次」）。
+      const spec = text.slice(text.indexOf("tool-permission-always ") + "tool-permission-always ".length).trim();
+      const [kind, title] = spec.split("|");
+      const response = await this.connection.requestPermission({
+        sessionId,
+        toolCall: { toolCallId: "call-tool", title, kind, rawInput: {} },
+        options: [
+          { optionId: "allow-always", name: "Always allow", kind: "allow_always" },
+          { optionId: "reject-always", name: "Always reject", kind: "reject_always" },
+        ],
+      });
+      record({ method: "permission-answer", outcome: response.outcome });
+      return { stopReason: response.outcome.outcome === "cancelled" ? "cancelled" : "end_turn" };
+    }
     if (text.includes("tool-permission ")) {
       // 工具的权限请求：「tool-permission <kind>|<标题>」，kind 为 other 时即 Gemini 报 MCP 工具的写法。
       const spec = text.slice(text.indexOf("tool-permission ") + "tool-permission ".length).trim();

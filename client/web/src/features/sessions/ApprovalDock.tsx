@@ -1,11 +1,13 @@
-import type {
-  ApprovalDecision,
-  ApprovalDto,
-  ApprovalKind,
-  JsonValue,
-  SuDuoToolConfirmationDto,
+import {
+  toolCallConfirmationOf,
+  type ApprovalDecision,
+  type ApprovalDto,
+  type ApprovalKind,
+  type JsonValue,
+  type SuDuoToolConfirmationDto,
+  type ToolCallConfirmationDto,
 } from "@suduo/client-contracts";
-import { ChevronDownIcon, FileDiffIcon, HandIcon, InfoIcon, SendIcon } from "lucide-react";
+import { ChevronDownIcon, FileDiffIcon, HandIcon, InfoIcon, SendIcon, WrenchIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { FileChangeEntry } from "../../event-projection/timeline.js";
 import { Button } from "@/components/ui/button";
@@ -21,6 +23,7 @@ import {
   duplicateNotice,
   suDuoToolConfirmationOf,
   suDuoToolConfirmationTitle,
+  toolCallSubject,
 } from "../../event-projection/suduo-tools.js";
 import { useT } from "../../i18n/provider.js";
 import { currentLocale } from "../../i18n/locale.js";
@@ -35,6 +38,9 @@ import { messagesFor, type Messages } from "../../i18n/messages/index.js";
  * SuDuo 写工具（发评论、发布确认版）的确认卡也在这里（需求 4.3）：逐字展示评论全文或待发布文件，
  * 按钮是「发出 / 不发」「发布 / 不发布」。它们对外且不能撤回（ADR-0004 红线），所以只能点按钮确认，
  * 回车不会替你发出；Esc 仍是「不发」。
+ *
+ * 工具调用前确认卡（能力层一期，ADR-0020）：三条通道（Codex / Claude / ACP）与工具服务兜底共用一种卡，写明哪家 Agent、
+ * 调用什么、来源（SuDuo / 我的 MCP）、写操作与参数，按钮「拒绝 / 完全同意 / 同意」。同样只能点按钮确认，Esc 是拒绝。
  */
 export type ApprovalDecisionInput = ApprovalDecision;
 
@@ -125,7 +131,7 @@ export function ApprovalDock({
 
   useEffect(() => {
     if (current === undefined) return undefined;
-    const externalWrite = suDuoToolConfirmationOf(current.request) !== null;
+    const externalWrite = suDuoToolConfirmationOf(current.request) !== null || toolCallConfirmationOf(current.request) !== null;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.isComposing) return;
       if (event.key !== "Enter" && event.key !== "Escape") return;
@@ -175,6 +181,36 @@ export function ApprovalDock({
           position={ordered.length > 1 ? ordered.length : null}
           deciding={deciding}
           onDecide={decide}
+        />
+      </section>
+    );
+  }
+  const toolCall = toolCallConfirmationOf(current.request);
+  if (toolCall !== null) {
+    return (
+      <section
+        ref={dockRef}
+        tabIndex={-1}
+        className="group/dock mx-auto mb-2 w-full max-w-[760px] rounded-lg border border-warning/40 bg-card shadow-2 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        aria-label={text.label}
+        data-testid="approval-card"
+        data-status={current.status === "deciding" ? "deciding" : "pending"}
+        data-variant="tool-call"
+        data-tool={toolCall.tool}
+      >
+        {current.origin === undefined ? null : (
+          <div className="flex px-3.5 pt-3">
+            <OriginBadge origin={current.origin} />
+          </div>
+        )}
+        <ToolCallCard
+          key={current.id}
+          card={toolCall}
+          agentName={current.origin?.agentName ?? toolCall.agentName ?? agentName}
+          executing={current.status === "deciding"}
+          position={ordered.length > 1 ? ordered.length : null}
+          deciding={deciding}
+          onDecide={(decision) => decide(decision, decision)}
         />
       </section>
     );
@@ -386,6 +422,113 @@ function ToolConfirmationCard({
     </>
   );
 }
+
+/**
+ * 工具调用前确认卡（能力层一期，ADR-0020）：标题「Claude Code 想调用 我的 MCP jira · create_issue」，写明写操作与来源、
+ * 参数原样；「完全同意」= 本会话之后的写操作都不再询问（SuDuo 记住，不交给 Agent）。
+ */
+function ToolCallCard({
+  card,
+  agentName,
+  executing,
+  position,
+  deciding,
+  onDecide,
+}: {
+  card: ToolCallConfirmationDto;
+  agentName: string | null;
+  executing: boolean;
+  position: number | null;
+  deciding: ApprovalDecisionInput | null;
+  onDecide(decision: "accept" | "acceptForSession" | "decline"): void;
+}) {
+  const t = useT();
+  const text = t.conversation.approval.toolCall;
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setArmed(true), TOOL_CARD_ARM_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+  const busy = deciding !== null || executing || !armed;
+  const params = toolCallParams(card.arguments);
+  const duplicate = card.comment === undefined ? null : duplicateNotice(card.comment, t);
+  return (
+    <>
+      <header className="flex items-center gap-2 px-3.5 pt-3 text-small">
+        <WrenchIcon className="size-4 shrink-0 text-warning" aria-hidden="true" />
+        <span className="min-w-0 font-medium break-words text-foreground" data-testid="tool-call-title">
+          {text.title(agentName, toolCallSubject(card, t))}
+        </span>
+        {position === null ? null : (
+          <span className="ml-auto shrink-0 text-caption text-subtle-foreground" aria-label={t.conversation.approval.position(position)}>
+            1/{position}
+          </span>
+        )}
+      </header>
+      <div className="flex flex-col gap-1.5 px-3.5 pt-2">
+        <p className="m-0 text-small text-muted-foreground" data-testid="tool-call-meta">
+          <span className="font-medium text-warning">{text.risk}</span>
+          {" · "}
+          {card.source.kind === "capability" ? text.sourceCapability(card.source.name) : text.sourceSuDuo}
+        </p>
+        <pre
+          className="m-0 max-h-48 overflow-auto rounded-sm bg-code-bg px-2.5 py-2 font-mono text-caption break-words whitespace-pre-wrap text-foreground"
+          data-testid="tool-call-params"
+        >
+          {params === "" ? text.noParams : params}
+        </pre>
+        {duplicate === null ? null : (
+          <p className="m-0 flex items-center gap-1.5 text-small text-foreground" role="note" data-testid="tool-call-duplicate">
+            <InfoIcon className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
+            {duplicate}
+          </p>
+        )}
+        {card.channel === "fallback" ? (
+          <p className="m-0 flex items-center gap-1.5 text-small text-foreground" role="note" data-testid="tool-call-fallback">
+            <InfoIcon className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
+            {text.fallback}
+          </p>
+        ) : null}
+      </div>
+      <footer className="flex flex-wrap items-center gap-2 px-3.5 py-3">
+        <span className="min-w-0 flex-1 basis-40 text-caption text-subtle-foreground">
+          {text.warning}
+          <span className="invisible group-focus/dock:visible" aria-hidden="true">
+            {" "}· <Kbd>Esc</Kbd> {text.decline}
+          </span>
+        </span>
+        <Button variant="secondary" size="sm" loading={deciding === "decline"} disabled={busy} data-testid="approval-decline" onClick={() => onDecide("decline")}>
+          {text.decline}
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
+          loading={deciding === "acceptForSession"}
+          disabled={busy}
+          title={text.acceptForSessionHint}
+          data-testid="approval-accept-session"
+          onClick={() => onDecide("acceptForSession")}
+        >
+          {text.acceptForSession}
+        </Button>
+        <Button variant="primary" size="sm" loading={deciding === "accept" || executing} disabled={busy} data-testid="approval-accept" onClick={() => onDecide("accept")}>
+          {text.accept}
+        </Button>
+      </footer>
+    </>
+  );
+}
+
+/** 确认卡上的参数：对象按缩进的 JSON 显示，太长的截断（完整参数在审批记录里）。 */
+function toolCallParams(args: JsonValue): string {
+  if (args === null) return "";
+  if (typeof args === "string") return args.length > TOOL_CALL_PARAMS_CHARS ? `${args.slice(0, TOOL_CALL_PARAMS_CHARS)}…` : args;
+  if (typeof args === "object" && !Array.isArray(args) && Object.keys(args).length === 0) return "";
+  const text = JSON.stringify(args, null, 2);
+  return text.length > TOOL_CALL_PARAMS_CHARS ? `${text.slice(0, TOOL_CALL_PARAMS_CHARS)}…` : text;
+}
+
+const TOOL_CALL_PARAMS_CHARS = 4_000;
 
 /** 工具确认卡出现后多久才能点（防止上一张卡的连击落到这张不可撤回的卡上）。 */
 const TOOL_CARD_ARM_DELAY_MS = 400;

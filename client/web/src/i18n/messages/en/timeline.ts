@@ -52,6 +52,7 @@ export const timeline = {
       waiting: (what: string) => `Waiting for you: ${what}`,
       accepted: (what: string) => `Approved: ${what}`,
       acceptedForSession: (what: string) => `Approved (won't ask again this session): ${what}`,
+      fullConsent: (what: string) => `Approved all (no more asking for write actions this session): ${what}`,
       declined: (what: string) => `Declined: ${what}`,
       cancelled: (what: string) => `Declined and stopped: ${what}`,
       deliveryFailed: (what: string) => `Approval not delivered: ${what}`,
@@ -181,6 +182,9 @@ export const timeline = {
       suduo_room_search: "Search room messages",
       suduo_room_file_view: "View room file",
     },
+    capabilityTool: (name: string, tool: string) => `Call my MCP ${name} · ${tool}`,
+    capabilitySubject: (name: string, tool: string) => `my MCP ${name} · ${tool}`,
+    fullConsent: "Allowed by \"approve all\"",
     commentOn: (target: string) => `Comment on ${target}`,
     publishTo: (target: string) => `Publish confirmed version to ${target}`,
     requirement: {

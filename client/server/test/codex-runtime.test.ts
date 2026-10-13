@@ -8,6 +8,8 @@ import {
   type RpcRequestOptions,
 } from "@suduo/client-contracts";
 import { CodexRuntime } from "../src/infrastructure/runtime/codex/codex-runtime.js";
+import type { SuDuoToolGate } from "../src/infrastructure/mcp/tool-gate.js";
+import { testToolConsent } from "./helpers/tool-consent.js";
 import { RuntimeRegistry } from "../src/infrastructure/runtime/runtime-registry.js";
 
 describe("T4 CodexRuntime", () => {
@@ -400,6 +402,147 @@ describe("T4 CodexRuntime", () => {
   });
 });
 
+describe("SuDuo 工具调用前确认（能力层一期 C1-2，2026-10-12 实测形状）", () => {
+  const startedCall = (id: string, tool: string, args: JsonValue): RpcInbound => ({
+    kind: "notification",
+    method: "item/started",
+    params: { threadId: "thread-1", turnId: "turn-1", item: { type: "mcpToolCall", id, server: "suduo", tool, status: "inProgress", arguments: args, readOnlyHint: false } },
+  });
+  const elicitation = (id: number, toolParams: JsonValue, tool = "x", serverName = "suduo"): RpcInbound => ({
+    kind: "server-request",
+    id,
+    method: "mcpServer/elicitation/request",
+    params: {
+      threadId: "thread-1",
+      turnId: "turn-1",
+      serverName,
+      mode: "form",
+      _meta: { codex_approval_kind: "mcp_tool_call", tool_description: "d", tool_params: toolParams, tool_params_display: [] },
+      message: `Allow the ${serverName} MCP server to run tool "${tool}"?`,
+      requestedSchema: { type: "object", properties: {} },
+    },
+  });
+  const start = async (runtime: CodexRuntime) =>
+    (await runtime.startThread({ mode: "create", sessionId: "s-1", projectRoot: "/tmp/project", workspaceRoots: ["/tmp/project"], approvalMode: "ask" })).primaryThread.threadRef;
+  const drain = async (runtime: CodexRuntime) => {
+    const events = [];
+    for await (const event of runtime.subscribe({ signal: new AbortController().signal })) events.push(event);
+    return events;
+  };
+
+  it("写工具：按参数对上进行中的调用弹 SuDuo 的确认卡；同意 / 完全同意回 accept（不回 persist），拒绝回 decline", async () => {
+    const connection = new FakeRpcConnection();
+    const runtime = createRuntime(connection, testToolConsent());
+    const threadRef = await start(runtime);
+    connection.inbound = [
+      startedCall("call-a", "shop_db__create_item", { title: "A" }),
+      startedCall("call-b", "comment_submit", { body: "B" }),
+      elicitation(71, { body: "B" }),
+      elicitation(72, { title: "A" }),
+      // 对不上进行中的调用：从说明里取工具名
+      elicitation(73, { title: "C" }, "shop_db__create_item"),
+    ];
+    const cards = (await drain(runtime)).filter((event) => event.type === "approval.requested").map((event) => asObject(event.payload));
+    expect(cards).toHaveLength(3);
+    expect(cards[0]).toMatchObject({
+      nativeMethod: "mcpServer/elicitation/request",
+      subject: "tool",
+      request: { itemId: "call-b", tool: "comment_submit" },
+      toolCall: { tool: "comment_submit", source: { kind: "suduo" }, risk: "write", arguments: { body: "B" }, agentName: "Codex", channel: "agent" },
+    });
+    expect((cards[0]!["options"] as JsonValue[]).map((option) => asObject(option)["id"])).toEqual(["accept", "acceptForSession", "decline"]);
+    expect(cards[1]).toMatchObject({
+      request: { itemId: "call-a" },
+      display: { toolName: "Shop DB · create_item" },
+      toolCall: { tool: "shop_db__create_item", upstreamTool: "create_item", source: { kind: "capability", capabilityId: "cap-1", name: "Shop DB" } },
+    });
+    expect(cards[2]).toMatchObject({ request: { itemId: null }, toolCall: { tool: "shop_db__create_item", arguments: { title: "C" } } });
+    for (const [index, decision] of (["accept", "acceptForSession", "decline"] as const).entries()) {
+      await runtime.approve({ sessionId: "s-1", threadRef, approvalRef: String(cards[index]!["approvalRef"]), decision });
+    }
+    expect(connection.responses).toEqual([
+      { id: 71, result: { action: "accept" } },
+      { id: 72, result: { action: "accept" } },
+      { id: 73, result: { action: "decline" } },
+    ]);
+  });
+
+  it("只读工具、本会话已完全同意的写：直接回 accept，不出卡（完全同意时给工具服务留通行票与标注）", async () => {
+    const connection = new FakeRpcConnection();
+    const consent = testToolConsent();
+    const runtime = createRuntime(connection, consent);
+    await start(runtime);
+    consent.grantFullConsent("s-1");
+    connection.inbound = [startedCall("call-r", "shop_db__lookup", { id: "1" }), elicitation(81, { id: "1" }), startedCall("call-w", "shop_db__create_item", { title: "W" }), elicitation(82, { title: "W" })];
+    const events = await drain(runtime);
+    expect(events.filter((event) => event.type === "approval.requested")).toHaveLength(0);
+    expect(connection.responses).toEqual([
+      { id: 81, result: { action: "accept" } },
+      { id: 82, result: { action: "accept" } },
+    ]);
+    expect(consent.takeTicket("s-1", "shop_db__create_item")).toBe(true);
+    expect(consent.takeConsentMark("s-1", "shop_db__create_item")).toBe(true);
+    expect(consent.takeTicket("s-1", "shop_db__lookup")).toBe(false);
+  });
+
+  it("回合中断（serverRequest/resolved）撤卡、迟到的决定不再回包；别家 MCP 的征求同意照旧回「不支持」", async () => {
+    const connection = new FakeRpcConnection();
+    const runtime = createRuntime(connection, testToolConsent());
+    const threadRef = await start(runtime);
+    connection.inbound = [
+      startedCall("call-a", "shop_db__create_item", { title: "A" }),
+      elicitation(91, { title: "A" }),
+      { kind: "notification", method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "interrupted" } } },
+      { kind: "notification", method: "serverRequest/resolved", params: { threadId: "thread-1", requestId: 91 } },
+      elicitation(92, { q: 1 }, "search", "github"),
+    ];
+    const events = await drain(runtime);
+    const card = asObject(events.find((event) => event.type === "approval.requested")!.payload);
+    const withdrawn = events.filter((event) => event.type === "approval.withdrawn");
+    expect(withdrawn.map((event) => asObject(event.payload)["approvalRef"])).toEqual([card["approvalRef"]]);
+    expect(withdrawn[0]?.sessionHint).toBe("s-1");
+    await expect(runtime.approve({ sessionId: "s-1", threadRef, approvalRef: String(card["approvalRef"]), decision: "accept" })).rejects.toThrow(/not pending/);
+    expect(connection.responses.filter((response) => response.id === 91)).toEqual([]);
+    expect(connection.errors.map((error) => error.id)).toEqual([92]);
+  });
+
+  it("只读档的线程：写调用的征求同意（万一来了）即使已完全同意也回 decline、不记票（复核第二轮中 1）", async () => {
+    const connection = new FakeRpcConnection();
+    const consent = testToolConsent();
+    consent.grantFullConsent("s-1");
+    const runtime = createRuntime(connection, consent);
+    await runtime.startThread({ mode: "create", sessionId: "s-1", projectRoot: "/tmp/project", workspaceRoots: ["/tmp/project"], approvalMode: "readonly" });
+    connection.inbound = [startedCall("call-a", "shop_db__create_item", { title: "A" }), elicitation(97, { title: "A" })];
+    const events = await drain(runtime);
+    expect(events.filter((event) => event.type === "approval.requested")).toHaveLength(0);
+    expect(connection.responses).toEqual([{ id: 97, result: { action: "decline" } }]);
+    expect(consent.takeTicket("s-1", "shop_db__create_item")).toBe(false);
+  });
+
+  it("没接闸门：令牌授予的 SuDuo 工具按固定清单（只读放行、发评论出卡），认不出的照样出卡", async () => {
+    const connection = new FakeRpcConnection();
+    const runtime = createRuntime(connection);
+    await runtime.startThread({
+      mode: "create",
+      sessionId: "s-1",
+      projectRoot: "/tmp/project",
+      workspaceRoots: ["/tmp/project"],
+      approvalMode: "ask",
+      toolServer: { url: "http://127.0.0.1:1/mcp", token: "t", toolTimeoutSec: 600, tools: ["comment_submit", "requirement_get"] },
+    });
+    connection.inbound = [
+      startedCall("c0", "requirement_get", {}),
+      elicitation(94, {}),
+      startedCall("c1", "comment_submit", { body: "x" }),
+      elicitation(95, { body: "x" }),
+      elicitation(96, { title: "y" }, "unknown_tool"),
+    ];
+    const events = await drain(runtime);
+    expect(connection.responses).toEqual([{ id: 94, result: { action: "accept" } }]);
+    expect(events.filter((event) => event.type === "approval.requested").map((event) => asObject(asObject(event.payload)["toolCall"])["tool"])).toEqual(["comment_submit", "unknown_tool"]);
+  });
+});
+
 class FakeRpcConnection implements RpcConnection {
   readonly connectionId = "fake-connection";
   readonly transportKind = "stdio" as const;
@@ -510,7 +653,7 @@ class FakeRpcConnection implements RpcConnection {
   async close(): Promise<void> {}
 }
 
-function createRuntime(connection: FakeRpcConnection): CodexRuntime {
+function createRuntime(connection: FakeRpcConnection, toolGate?: SuDuoToolGate): CodexRuntime {
   const transport: CodexTransportFactory = {
     kind: "stdio",
     connect: async () => connection,
@@ -518,6 +661,7 @@ function createRuntime(connection: FakeRpcConnection): CodexRuntime {
   return new CodexRuntime({
     transport,
     codexBin: "fake-codex",
+    ...(toolGate === undefined ? {} : { toolGate }),
   });
 }
 

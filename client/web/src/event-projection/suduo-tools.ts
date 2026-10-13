@@ -1,8 +1,11 @@
 import {
   SUDUO_TOOL_NATIVE_METHOD,
   currentSuDuoToolName,
+  toolCallSourceOf,
   type JsonValue,
   type SuDuoToolConfirmationDto,
+  type ToolCallConfirmationDto,
+  type ToolCallSourceDto,
 } from "@suduo/client-contracts";
 import { formatRequirementNumber } from "@suduo/cloud-contracts";
 import { formatClock } from "../ui/format.js";
@@ -76,7 +79,7 @@ export function requirementLabel(
 
 /** 重复提示（只告知，不拒绝；ADR-0004）：「本会话 14:32 已发过相同内容」。 */
 export function duplicateNotice(
-  confirmation: SuDuoToolConfirmationDto,
+  confirmation: Pick<SuDuoToolConfirmationDto, "duplicateOf">,
   t: Messages = messagesFor(currentLocale()),
 ): string | null {
   if (confirmation.duplicateOf === null) return null;
@@ -85,11 +88,41 @@ export function duplicateNotice(
   return confirmation.duplicateOf.pending === true ? text.duplicatePending(at) : text.duplicateSent(at);
 }
 
-/** 时间线上工具步骤的标题：认识的 suduo 工具用动作名，其它显示「调用 原名」。 */
-export function dynamicToolTitle(tool: string, t: Messages = messagesFor(currentLocale())): string {
-  const label = suDuoToolTitle(currentSuDuoToolName(tool), t);
+/**
+ * 时间线上工具步骤的标题：认识的 suduo 工具用动作名；「我的 MCP」的工具（`suduo_<短名>__<工具名>`，能力层一期）说成
+ * 「调用 我的 MCP <名> · <工具名>」——来源取条目上的 `source`，没有时（旧事件）用短名；其它显示「调用 原名」。
+ */
+export function dynamicToolTitle(tool: string, t: Messages = messagesFor(currentLocale()), source?: JsonValue): string {
+  const internal = currentSuDuoToolName(tool);
+  const label = suDuoToolTitle(internal, t);
   if (label !== null) return label;
+  const capability = capabilityToolParts(internal, toolCallSourceOf(source));
+  if (capability !== null) return t.timeline.suDuoTool.capabilityTool(capability.name, capability.tool);
   return tool === "" ? t.timeline.step.callUnnamedTool : t.timeline.step.callTool(tool);
+}
+
+/** `suduo_<短名>__<工具名>` → 来源名与工具名（SuDuo 自带工具的名字里没有 `__`）；不是这种写法返回 null。 */
+function capabilityToolParts(internal: string, source: ToolCallSourceDto | null): { name: string; tool: string } | null {
+  if (!internal.startsWith("suduo_")) return null;
+  const exposed = internal.slice("suduo_".length);
+  const split = exposed.indexOf("__");
+  if (split <= 0) return null;
+  const shortName = exposed.slice(0, split);
+  return { name: source?.kind === "capability" ? source.name : shortName, tool: exposed.slice(split + 2) };
+}
+
+/**
+ * 工具调用前确认卡（能力层一期，ADR-0020）要调用的东西：「我的 MCP jira · create_issue」或 SuDuo 自带工具的动作名（「发评论」）；
+ * 认不出的工具写原名。
+ */
+export function toolCallSubject(card: ToolCallConfirmationDto, t: Messages = messagesFor(currentLocale())): string {
+  if (card.source.kind === "capability") return t.timeline.suDuoTool.capabilitySubject(card.source.name, card.upstreamTool ?? card.tool);
+  // 发评论：说清发到哪条需求（与原来的发评论卡同一说法）。
+  if (card.tool === "comment_submit" && card.comment !== undefined) {
+    return t.timeline.suDuoTool.commentOn(requirementLabel(card.comment.requirement ?? { number: null, title: null }, t));
+  }
+  const label = suDuoToolTitle("suduo_" + card.tool, t);
+  return label ?? (card.tool === "" ? t.timeline.step.callUnnamedTool : card.tool);
 }
 
 /** 任一 SuDuo 工具（需求、房间、会话工具）的动作名；不认识的返回 null。 */

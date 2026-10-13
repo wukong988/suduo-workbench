@@ -13,7 +13,15 @@ export async function consumeRuntimeUntilAborted(input: {
    * 客户端自定义工具调用（ADR-0008）：`tool.call-*` 事件不进账本（Codex 自己的
    * dynamicToolCall item 已经在账本里），交给工具服务异步执行。
    */
-  toolCalls?: { handle(event: RuntimeEventDraft): void };
+  toolCalls?: {
+    handle(event: RuntimeEventDraft): void;
+    /** 入账前给 SuDuo 工具调用补来源与「已按完全同意放行」（能力层一期 C1-2）。 */
+    decorate?(event: RuntimeEventDraft): RuntimeEventDraft;
+    /** 回合开始 / 结束、连接断开：清掉本会话剩下的通行票，还挂着的兜底确认按未同意返回（C1-2）。 */
+    sessionLifecycle?(event: RuntimeEventDraft): void;
+    /** 整个运行时的连接断了：这个运行时上的会话的通行票都作废（C1-2）。 */
+    runtimeClosed?(runtimeId: string): void;
+  };
   signal: AbortSignal;
   onError?(error: unknown): void;
   onActivity?(): void;
@@ -47,13 +55,21 @@ export async function consumeRuntimeUntilAborted(input: {
           // 一个会话的 Agent 连接关了 / Agent 撤回了审批请求：只作废相应的卡（ADR-0017 故障隔离），不进账本。
           try {
             routeApprovalLifecycle(input.approvals, event);
+            if (event.type === "runtime.connection-closed") input.toolCalls?.sessionLifecycle?.(event);
           } catch (error) {
             input.onError?.(error);
           }
           continue;
         }
+        let ingestable = event;
         try {
-          input.ingestor.ingest(event);
+          ingestable = input.toolCalls?.decorate?.(event) ?? event;
+          input.toolCalls?.sessionLifecycle?.(event);
+        } catch (error) {
+          input.onError?.(error);
+        }
+        try {
+          input.ingestor.ingest(ingestable);
         } catch (error) {
           input.onError?.(error);
         }
@@ -65,6 +81,11 @@ export async function consumeRuntimeUntilAborted(input: {
     }
     if (input.signal.aborted) {
       return;
+    }
+    try {
+      input.toolCalls?.runtimeClosed?.(input.runtime.runtimeId);
+    } catch (error) {
+      input.onError?.(error);
     }
     try {
       // 只作废这个运行时的确认卡：多 Agent 时别家 Agent 的会话不受影响（ADR-0017 故障隔离）。

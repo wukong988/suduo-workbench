@@ -54,9 +54,11 @@ export interface ClaudePermissionOptions {
 }
 
 /**
- * SuDuo 审批档 → Claude Code 的权限参数（ADR-0014 第 5 条、技术设计 2.4）。SuDuo 工具服务整个放行：
- * 只读工具不该每次问；发评论有 SuDuo 自己的确认卡（与 Codex 配 default_tools_approval_mode = approve 同理）。
- * 令牌只授予这个会话该有的工具，只读档拿到的清单里本来就没有写工具。
+ * SuDuo 审批档 → Claude Code 的权限参数（ADR-0014 第 5 条、技术设计 2.4）。
+ *
+ * SuDuo 工具服务（C1-2，ADR-0020）：询问 / 自动 / 完全访问档不再整体放行 `mcp__suduo`，由 canUseTool 按 SuDuo 的
+ * 只读 / 写判定（只读放行、写弹确认卡）；完全访问档 canUseTool 不调，由 PreToolUse 钩子把写工具转回 canUseTool
+ * （见 suDuoHookDecision）。只读档仍整体放行 SuDuo 工具（只读工具不问），写工具由钩子拒掉（与 Codex 只读档自动拒写一致）。
  */
 export function claudePermissionOptions(mode: RuntimeApprovalMode, protectedDirs: readonly string[] = []): ClaudePermissionOptions {
   const suDuoTools = "mcp__" + SUDUO_MCP_SERVER_NAME;
@@ -77,7 +79,7 @@ export function claudePermissionOptions(mode: RuntimeApprovalMode, protectedDirs
   const common = {
     settingSources: ["user", "project", "local"] as Array<"user" | "project" | "local">,
     strictMcpConfig: false,
-    allowedTools: [suDuoTools],
+    allowedTools: [] as string[],
     disallowedTools: protectedRules,
   };
   switch (mode) {
@@ -88,6 +90,19 @@ export function claudePermissionOptions(mode: RuntimeApprovalMode, protectedDirs
     case "full":
       return { ...common, permissionMode: "bypassPermissions", allowDangerouslySkipPermissions: true };
   }
+}
+
+/** PreToolUse 钩子只看 SuDuo 工具服务的工具（SDK 的 matcher 按正则匹配工具名）。 */
+export const SUDUO_TOOL_HOOK_MATCHER = "^mcp__" + SUDUO_MCP_SERVER_NAME + "__";
+
+/**
+ * SuDuo 工具的 PreToolUse 钩子决定（C1-2，2026-10-12 实测）：写工具在只读档拒掉；其余档回 "ask"——完全访问档里
+ * canUseTool 本来不调，"ask" 把它转进 canUseTool 弹 SuDuo 的确认卡（询问 / 自动档本来就进 canUseTool，结果一样）。
+ * 只读工具不表态（null），按各档原样处理。
+ */
+export function suDuoHookDecision(mode: RuntimeApprovalMode, risk: "read" | "write"): "ask" | "deny" | null {
+  if (risk === "read") return null;
+  return mode === "readonly" ? "deny" : "ask";
 }
 
 /**

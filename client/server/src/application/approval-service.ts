@@ -1,4 +1,4 @@
-import { SUDUO_MCP_CONNECTION_ID } from "@suduo/client-contracts";
+import { SUDUO_MCP_CONNECTION_ID, toolCallConfirmationOf } from "@suduo/client-contracts";
 import type {
   ApprovalDecision,
   ApprovalOption,
@@ -32,10 +32,24 @@ export interface ToolConfirmationHandler {
   isToolConfirmation(approval: ApprovalRecord): boolean;
   /** 从不抛错：执行结果（成功、失败、未同意）写进返回值，随审批一起入账。 */
   confirm(approval: ApprovalRecord, decision: ApprovalDecision): Promise<JsonValue>;
+  /** 一张审批卡刚作废（传作废前的记录）：Agent 来问的发评论卡据此留成待发出草稿（C1-2）。从不抛错。 */
+  orphaned?(approval: ApprovalRecord): void;
+}
+
+/**
+ * 工具调用前确认的会话状态（C1-2，ADR-0020）：用户在确认卡上同意时记通行票（工具服务收到这次调用直接执行），
+ * 点「完全同意」时记下本会话不再询问。实现见 `session-tools/tool-consent.ts`。
+ */
+export interface ToolCallConsentSink {
+  admit(sessionId: string, mcpName: string, how: "user" | "full-consent"): void;
+  /** 交给 Agent 失败时撤回刚记的票。 */
+  revoke(sessionId: string, mcpName: string): void;
+  grantFullConsent(sessionId: string): void;
 }
 
 export class ApprovalService {
   private toolConfirmations: ToolConfirmationHandler | null = null;
+  private toolConsent: ToolCallConsentSink | null = null;
 
   constructor(
     private readonly approvals: ApprovalRepository,
@@ -47,6 +61,11 @@ export class ApprovalService {
   /** 工具服务依赖账本与本服务的仓库，构造顺序上晚于本服务，所以用 setter 接上。 */
   setToolConfirmationHandler(handler: ToolConfirmationHandler): void {
     this.toolConfirmations = handler;
+  }
+
+  /** 调用前确认的会话状态（C1-2）；同样晚于本服务构造。 */
+  setToolConsent(consent: ToolCallConsentSink): void {
+    this.toolConsent = consent;
   }
 
   list(sessionId: string, query: ListApprovalsQuery) {
@@ -105,7 +124,9 @@ export class ApprovalService {
       throw new ApiError(409, "APPROVAL_NOT_PENDING", (t) => t.session.approvalThreadLost);
     }
     const toolConfirmations = this.toolConfirmations;
-    if (toolConfirmations?.isToolConfirmation(deciding)) {
+    const isToolConfirmation = toolConfirmations?.isToolConfirmation(deciding) === true;
+    this.recordToolCallConsent(deciding, input.decision, isToolConfirmation);
+    if (toolConfirmations !== null && isToolConfirmation) {
       // 工具确认卡：执行（或不执行）对外写操作并回复工具调用，结果随审批入账。
       const outcome = await toolConfirmations.confirm(deciding, input.decision);
       this.ledger.resolveApproval({
@@ -134,6 +155,9 @@ export class ApprovalService {
         ...(option === null ? {} : { optionId: option.id }),
       });
     } catch (error) {
+      // 没交到 Agent：刚记的通行票撤回（Agent 不会来调用了）。
+      const card = toolCallConfirmationOf(deciding.requestPayload);
+      if (card !== null) this.toolConsent?.revoke(deciding.sessionId, card.tool);
       this.ledger.failApprovalDelivery({
         approval: deciding,
         error: asJsonError(error),
@@ -180,6 +204,20 @@ export class ApprovalService {
   }
 
   /**
+   * 工具调用前确认卡（C1-2）：同意 / 完全同意先记下来，再把决定交给 Agent——Agent 收到同意马上就会调用，
+   * 工具服务那时要已经认得这张通行票。完全同意不交给 Agent 写盘（ADR-0020 第 3 条），由 SuDuo 记住。
+   * 工具服务自己挂起的兜底卡不发通行票（挂着的调用直接拿到决定）。
+   */
+  private recordToolCallConsent(approval: ApprovalRecord, decision: ApprovalDecision, fallbackCard: boolean): void {
+    const consent = this.toolConsent;
+    if (consent === null) return;
+    const card = toolCallConfirmationOf(approval.requestPayload);
+    if (card === null || (decision !== "accept" && decision !== "acceptForSession")) return;
+    if (decision === "acceptForSession") consent.grantFullConsent(approval.sessionId);
+    if (!fallbackCard) consent.admit(approval.sessionId, card.tool, "user");
+  }
+
+  /**
    * 进程内连接断开时（`options.inProcess`）跳过「正在执行」的工具确认卡：用户已点「发出」、
    * 远程写正在进行，由进行中的 decide 照实入账（否则评论已发出却记成作废）。
    * 本机服务重启时没有进行中的 decide，全部作废。
@@ -213,6 +251,7 @@ export class ApprovalService {
           : reason,
         ...this.approvalRefs(approval),
       });
+      this.notifyOrphaned(approval);
       count += 1;
     }
     return count;
@@ -227,6 +266,7 @@ export class ApprovalService {
           reason: "runtime connection closed",
           ...this.approvalRefs(approval),
         });
+        this.notifyOrphaned(approval);
         count += 1;
       }
     }
@@ -239,10 +279,20 @@ export class ApprovalService {
     for (const approval of this.approvals.listPendingOrDeciding()) {
       if (approval.runtimeApprovalRef === runtimeApprovalRef && approval.status === "pending") {
         this.ledger.orphanApproval({ approval, reason, ...this.approvalRefs(approval) });
+        this.notifyOrphaned(approval);
         count += 1;
       }
     }
     return count;
+  }
+
+  /** 卡片作废后告诉工具服务（Agent 来问的发评论卡留成草稿）；出错只吞掉，不影响作废本身。 */
+  private notifyOrphaned(approval: ApprovalRecord): void {
+    try {
+      this.toolConfirmations?.orphaned?.(approval);
+    } catch {
+      // 留草稿是尽力而为。
+    }
   }
 
   /** 与 approval.resolved 同一套推导：线程取绑定，回合取审批请求里的 turnId。 */

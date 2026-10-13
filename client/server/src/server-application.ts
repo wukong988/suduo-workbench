@@ -119,6 +119,9 @@ import { RoomTaskSessionRepository } from "./infrastructure/db/repositories/room
 import { CapabilityStore } from "./application/capabilities/capability-store.js";
 import { SkillInstaller } from "./application/capabilities/skill-installer.js";
 import { UpstreamMcpPool } from "./application/capabilities/upstream-mcp-pool.js";
+import { CapabilityToolRegistry } from "./application/capabilities/capability-tools.js";
+import { ToolConsentService } from "./application/session-tools/tool-consent.js";
+import type { SuDuoToolGate } from "./infrastructure/mcp/tool-gate.js";
 import { CapabilityRepository } from "./infrastructure/db/repositories/capability-repository.js";
 import { withLoopbackNoProxy } from "./infrastructure/mcp/loopback-no-proxy.js";
 
@@ -281,7 +284,14 @@ export function createSuDuoApplication(
     inheritedCodexEnvironment,
     settingsService.proxySettings(),
   );
+  // 工具调用前确认的闸门（能力层一期 C1-2，ADR-0020）：会话状态（令牌、能力库工具表、完全同意）在下方组装，
+  // 运行时只在 Agent 来问时用到它，那时已就绪。
+  const toolGate: SuDuoToolGate = {
+    describe: (sessionId, mcpName) => toolConsent.describe(sessionId, mcpName),
+    preCall: (sessionId, mcpName) => toolConsent.preCall(sessionId, mcpName),
+  };
   const runtime = new CodexRuntime({
+    toolGate,
     transport: options.runtimeTransport ?? new StdioCodexTransport(),
     codexBin: options.codexBin,
     env: codexEnvironment,
@@ -298,6 +308,7 @@ export function createSuDuoApplication(
   const agentEnvironment = { ...inheritedAgentEnvironment };
   applyProxySettings(agentEnvironment, inheritedAgentEnvironment, settingsService.proxySettings());
   const claudeRuntime = new ClaudeRuntime({
+    toolGate,
     resolveExecutable: () => agentCatalog.executablePath(CLAUDE_AGENT_ID),
     env: () => agentChildEnv(agentEnvironment) as Record<string, string>,
     // 用 SuDuo 保管的 Key 时走 flag 层设置文件（A2）；每次启动查询时取。所有档位都拒读 SuDuo 的密钥目录。
@@ -310,6 +321,7 @@ export function createSuDuoApplication(
   // 标准 ACP 的各家 Agent（ADR-0014）：每家一个运行时实例，每个会话一个 Agent 进程。
   const acpRuntimes = AGENT_CATALOG.filter((agent) => agent.channel === "acp" && agent.runtimeAvailable).map((agent) => {
     const acpRuntime = new AcpRuntime({
+      toolGate,
       agentId: agent.id,
       agentName: agent.displayName,
       launch: () => {
@@ -338,8 +350,16 @@ export function createSuDuoApplication(
     clientVersion: process.env["npm_package_version"] ?? "0",
   });
   const skillInstaller = new SkillInstaller({ rootDir: capabilitiesDir });
+  // 「我的 MCP」的工具表与转发（C1-2）：会话挂哪些能力在签令牌时定；工具清单去上游列，调用经连接池转发（凭据在那里注入）。
+  const capabilityTools = new CapabilityToolRegistry({ store: capabilityStore, pool: upstreamMcp });
   // SuDuo 本机 MCP 工具服务（ADR-0015）：令牌只在内存；地址取本机服务实际监听的端口（还没监听时为 null，退回 dynamicTools）。
   const toolTokens = new ToolTokenRegistry();
+  const toolConsent = new ToolConsentService({
+    grantFor: (sessionId) => toolTokens.grantFor(sessionId),
+    capabilityTool: (capabilityIds, mcpName) => capabilityTools.lookup(capabilityIds, mcpName),
+    resolveCapabilityTool: (capabilityIds, mcpName) => capabilityTools.resolve(capabilityIds, mcpName),
+    approvals,
+  });
   let httpServer: FastifyInstance | null = null;
   const toolServerUrl = (): string | null => {
     const address = httpServer?.server.address();
@@ -347,7 +367,17 @@ export function createSuDuoApplication(
       ? `http://127.0.0.1:${String(address.port)}${MCP_ENDPOINT_PATH}`
       : null;
   };
-  const supervisor = new RuntimeSupervisor(registry, process.env, { tokens: toolTokens, url: toolServerUrl });
+  const supervisor = new RuntimeSupervisor(registry, process.env, {
+    tokens: toolTokens,
+    url: toolServerUrl,
+    // 「我的 MCP」按项目启用（R9）；房间会话不挂（ADR-0009、R7：房间成员不借用所有者的第三方凭据）。
+    capabilities: (session) => {
+      if (session.kind === "room_task") return [];
+      const ids = capabilityTools.forProject(session.projectId);
+      capabilityTools.warm(ids);
+      return ids;
+    },
+  });
   settingsService.setProxySettingsChangedHandler(async () => {
     // Claude 下次启动查询时生效（已在跑的查询不重启）。
     applyProxySettings(agentEnvironment, inheritedAgentEnvironment, settingsService.proxySettings());
@@ -486,6 +516,8 @@ export function createSuDuoApplication(
     roomTools: new RoomTools(requirementsRemote),
     sessionReader,
     sessions,
+    capabilityTools,
+    consent: toolConsent,
   });
   // 登录 / 退出 / 改服务地址后：上游推送重连、本机 Agent 重新登记、续期重新排期（下方组装后绑定）。
   let remoteConnectionChanged: () => void = () => undefined;
@@ -527,8 +559,9 @@ export function createSuDuoApplication(
     registry,
     ledger,
   );
-  // 工具确认卡的决定由会话工具服务执行（ADR-0008）。
+  // 工具确认卡的决定由会话工具服务执行（ADR-0008）；工具调用前确认的同意 / 完全同意记进会话状态（C1-2）。
   approvalService.setToolConfirmationHandler(sessionTools);
+  approvalService.setToolConsent(toolConsent);
   // 全局 skills：SuDuo 自带 CODEX_HOME 下的 skills + 用户目录 .codex/skills
   //（Windows 安装版 CODEX_HOME 与用户个人 codex 隔离，个人 skills 靠后者可见）。
   // provider 化：设置页切换开关后无须重启即可生效。

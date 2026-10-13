@@ -152,6 +152,22 @@ export const conversation = {
       send: "发出",
       dontSend: "不发",
     },
+    /** 工具调用前确认卡（能力层一期，ADR-0020）：SuDuo 工具服务里的写工具调用之前问你。 */
+    toolCall: {
+      /** 「Claude Code 想调用 我的 MCP jira · create_issue」。 */
+      title: (agent: string | null, what: string) => `${agent ?? "Agent"} 想调用 ${what}`,
+      risk: "写操作",
+      sourceSuDuo: "来源：SuDuo",
+      sourceCapability: (name: string) => `来源：我的 MCP ${name}`,
+      noParams: "（没有参数）",
+      warning: "写操作可能改动外部系统，执行后不一定能撤回",
+      /** Agent 没先来问（例如完全访问档），SuDuo 拦下了这次调用。 */
+      fallback: "Agent 没有先来问，SuDuo 暂停了这次调用等你决定；等太久按未同意处理",
+      accept: "同意",
+      acceptForSession: "完全同意",
+      acceptForSessionHint: "本会话之后的写操作都不再询问",
+      decline: "拒绝",
+    },
   },
   /** 消息流。 */
   stream: {

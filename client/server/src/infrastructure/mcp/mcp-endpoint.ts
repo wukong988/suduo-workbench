@@ -7,6 +7,14 @@ export interface McpToolDefinition {
   name: string;
   description: string;
   inputSchema: JsonValue;
+  /** 「我的 MCP」的工具带上游的标题与输出 schema（原样转发）。 */
+  title?: string;
+  outputSchema?: JsonValue;
+  /**
+   * 标注（C1-2，ADR-0020 第 2 条）：`readOnlyHint` 由 SuDuo 按自己的判定重写——只读工具一律标 true
+   * （Codex 的 `default_tools_approval_mode = "writes"` 据此只问写，只读档才不会自动拒掉只读工具），写工具标 false。
+   */
+  annotations?: Record<string, JsonValue>;
 }
 
 export type McpToolContent =
@@ -18,15 +26,19 @@ export interface McpToolCallResult {
   isError: boolean;
 }
 
+/** 转发「我的 MCP」的调用结果：上游原样（content、isError、structuredContent……）。 */
+export type McpForwardedResult = Record<string, JsonValue>;
+
 /** 工具的业务实现由会话工具服务提供（ADR-0015：MCP 只是外壳）。 */
 export interface McpToolHost {
-  listTools(grant: ToolGrant): McpToolDefinition[];
+  /** 「我的 MCP」的工具要去上游列（C1-2），所以是异步的。 */
+  listTools(grant: ToolGrant): McpToolDefinition[] | Promise<McpToolDefinition[]>;
   callTool(
     grant: ToolGrant,
     name: string,
     args: Record<string, unknown>,
     call: { requestKey: string; signal: AbortSignal },
-  ): Promise<McpToolCallResult>;
+  ): Promise<McpToolCallResult | McpForwardedResult>;
 }
 
 export const MCP_ENDPOINT_PATH = "/mcp";
@@ -98,7 +110,7 @@ export function registerMcpEndpoint(
       case "ping":
         return sendResult(reply, id, {});
       case "tools/list":
-        return sendResult(reply, id, { tools: deps.host.listTools(grant) as unknown as JsonValue });
+        return sendResult(reply, id, { tools: (await deps.host.listTools(grant)) as unknown as JsonValue });
       case "tools/call": {
         const name = message.params?.["name"];
         const rawArgs = message.params?.["arguments"];

@@ -1,4 +1,4 @@
-import { REVIEW_FOCUSES, REVIEW_SEVERITIES, type ActiveSuDuoToolName, type Locale, type RuntimeToolSpec } from "@suduo/client-contracts";
+import { REVIEW_FOCUSES, REVIEW_SEVERITIES, SUDUO_WRITE_TOOL_NAMES, type ActiveSuDuoToolName, type Locale, type RuntimeToolSpec } from "@suduo/client-contracts";
 import { messagesFor, type ServerMessages } from "../../i18n/messages/index.js";
 
 /**
@@ -403,7 +403,7 @@ const READ_TOOLS: ActiveSuDuoToolName[] = [
 ];
 
 /** 对外写工具：只挂在需求会话上，目标需求只从会话派生。 */
-const WRITE_TOOLS: ActiveSuDuoToolName[] = ["suduo_comment_submit"];
+const WRITE_TOOLS: ActiveSuDuoToolName[] = [...SUDUO_WRITE_TOOL_NAMES];
 
 /**
  * 需求房间里的需求只读工具（ADR-0009）：不含结论笔记（所有者私有）与对外写工具
@@ -466,6 +466,15 @@ export function isRoomToolName(name: string): name is RoomToolName {
 
 export function isWriteTool(name: string): name is "suduo_comment_submit" {
   return (WRITE_TOOLS as string[]).includes(name);
+}
+
+/**
+ * SuDuo 自带工具的只读 / 写（能力层一期 C1-2，D-T11「SuDuo 自带工具按固定清单」）：对外写工具（发评论）是写，
+ * 其余（读需求、本机笔记、会话读取、委派、评审、交接包草稿等）按只读——它们要么只读，要么只动本机 / 有自己的确认流程，
+ * 与 C1-2 之前一样直接执行。下发清单时据此标 `readOnlyHint`。
+ */
+export function suDuoToolRisk(internal: string): "read" | "write" {
+  return isWriteTool(internal) ? "write" : "read";
 }
 
 /** 经 SuDuo 本机 MCP 工具服务（ADR-0015）下发时去掉的前缀：各家 Agent 会自己加服务名前缀（S0 实测）。 */
