@@ -130,6 +130,23 @@ async function open(path: string): Promise<SettingsHarness> {
 }
 
 const rows = (node: ParentNode) => [...node.querySelectorAll<HTMLElement>('[data-testid="capability-row"]')];
+
+/** 等到 get() 拿到东西（CI 机器慢时视图切换、菜单弹出要多几轮）。 */
+async function eventually<T>(get: () => T | null | undefined, rounds = 50): Promise<T> {
+  for (let index = 0; index < rounds; index += 1) {
+    const value = get();
+    if (value !== null && value !== undefined) return value;
+    await settle(1);
+  }
+  throw new Error("等不到期望的元素");
+}
+
+/** 打开某一类能力第一行的「更多」菜单并点一项。 */
+async function chooseRowAction(node: ParentNode, kind: "mcp" | "skill", action: string): Promise<void> {
+  const row = await eventually(() => rows(node).find((item) => item.dataset["kind"] === kind));
+  await openMenu(row.querySelector('[data-testid="capability-more"]'));
+  await click(await eventually(() => menuItem(action)));
+}
 const dialog = () => document.querySelector<HTMLElement>('[data-testid="form-dialog"]');
 
 /** 分段控件里的一项（按文字找）。 */
@@ -691,8 +708,7 @@ describe("我的能力：删除", () => {
   it("MCP：确认后删除", async () => {
     apiMocks.removeMcpCapability.mockResolvedValue(undefined);
     const { node } = await open("/settings/capabilities");
-    await openMenu(rows(node)[0]!.querySelector('[data-testid="capability-more"]'));
-    await click(menuItem("删除"));
+    await chooseRowAction(node, "mcp", "删除");
     const confirm = document.querySelector<HTMLElement>('[data-testid="confirm-dialog"]')!;
     expect(confirm.textContent).toContain("删除「db-readonly」？");
     expect(confirm.textContent).toContain("凭据一并删除");
@@ -704,8 +720,7 @@ describe("我的能力：删除", () => {
   it("Skill：留下了安装目录时如实告诉是哪个目录（提示，不是错误）", async () => {
     apiMocks.removeSkillCapability.mockResolvedValue({ id: "cap-skill", keptInstallDir: "/elsewhere/commit-style" });
     const { node } = await open("/settings/capabilities#capability-skills");
-    await openMenu(rows(node)[0]!.querySelector('[data-testid="capability-more"]'));
-    await click(menuItem("删除"));
+    await chooseRowAction(node, "skill", "删除");
     await click(buttonByText(document.querySelector('[data-testid="confirm-dialog"]')!, "删除"));
     expect(apiMocks.removeSkillCapability).toHaveBeenCalledWith("cap-skill");
     expect(toastMocks.warning).toHaveBeenCalledTimes(1);
@@ -719,8 +734,7 @@ describe("我的能力：删除", () => {
   it("Skill：都删掉了就不打扰", async () => {
     apiMocks.removeSkillCapability.mockResolvedValue(null);
     const { node } = await open("/settings/capabilities#capability-skills");
-    await openMenu(rows(node)[0]!.querySelector('[data-testid="capability-more"]'));
-    await click(menuItem("删除"));
+    await chooseRowAction(node, "skill", "删除");
     await click(buttonByText(document.querySelector('[data-testid="confirm-dialog"]')!, "删除"));
     expect(apiMocks.removeSkillCapability).toHaveBeenCalled();
     expect(toastMocks.warning).not.toHaveBeenCalled();

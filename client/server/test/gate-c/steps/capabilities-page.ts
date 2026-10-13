@@ -110,6 +110,8 @@ export const capabilitiesPageStep: GateCStep = {
         throw new Error("修改时已保存的密钥应留空、只在提示里显示掩码");
       }
       await expectNoSecret(page, "修改对话框");
+      // 菜单的关闭动画（约 150 毫秒）还没放完时按 Esc，会被正在关的菜单接走、对话框不关：等它离开页面再按。
+      await page.waitForFunction(() => document.querySelector('[role="menu"]') === null, undefined, { timeout: 5_000 });
       await page.keyboard.press("Escape");
       await edit.waitFor({ state: "hidden" });
       const listed = await page.evaluate(async () => (await fetch("/api/v1/capabilities")).text());
