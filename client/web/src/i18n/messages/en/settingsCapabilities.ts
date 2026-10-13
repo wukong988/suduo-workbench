@@ -60,6 +60,8 @@ export const settingsCapabilities = {
     separator: ", ",
     credentialEmpty: "not set",
     noDescription: "No description",
+    nestedSkills: (files: readonly string[]) =>
+      `This folder also has ${String(files.length)} nested SKILL.md ${files.length === 1 ? "file" : "files"} (${files.slice(0, 3).join(", ")}${files.length > 3 ? ", …" : ""}). Agents only load the one at the top of the folder, so nested ones don't work as Skills. To use them, add each one as its own Skill.`,
     moreActions: (name: string) => `More actions for “${name}”`,
     test: "Test",
     edit: "Edit",

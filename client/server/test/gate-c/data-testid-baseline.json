@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 603,
+  "total": 604,
   "files": {
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
@@ -631,6 +631,7 @@
       "capability-list",
       "capability-more",
       "capability-name",
+      "capability-nested-skills",
       "capability-preview-toggle",
       "capability-projects",
       "capability-remove",

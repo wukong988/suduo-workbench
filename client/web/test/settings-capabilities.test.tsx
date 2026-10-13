@@ -253,6 +253,24 @@ describe("我的能力：列表", () => {
     expect(localStorage.getItem("suduo.settings.capabilities.view")).toBe('"skill"');
   });
 
+  it("Skill 目录里有嵌套的 SKILL.md 时如实提示它们不生效；没有就不提", async () => {
+    const base = skillCapability().skill!;
+    apiMocks.listCapabilities.mockResolvedValue(
+      listOf(
+        skillCapability({ skill: { ...base, nestedSkillFiles: ["tools/lint/SKILL.md", "a/SKILL.md", "b/SKILL.md", "c/SKILL.md"] } }),
+        skillCapability({ id: "cap-plain", name: "plain" }),
+      ),
+    );
+    const { node } = await open("/settings/capabilities");
+    await click(segment("capability-view", "Skills", node));
+    const [nested, plain] = rows(node);
+    const hint = nested?.querySelector<HTMLElement>('[data-testid="capability-nested-skills"]');
+    expect(hint?.textContent).toContain("目录里还有 4 个嵌套的 SKILL.md（tools/lint/SKILL.md、a/SKILL.md、b/SKILL.md 等）");
+    expect(hint?.textContent).toContain("嵌套的不会作为 Skill 生效");
+    expect(hint?.title).toBe("tools/lint/SKILL.md\na/SKILL.md\nb/SKILL.md\nc/SKILL.md");
+    expect(plain?.querySelector('[data-testid="capability-nested-skills"]')).toBeNull();
+  });
+
   it("搜索结果带 #capability-skills 进来时直接是 Skills 视图", async () => {
     const { node } = await open("/settings/capabilities#capability-skills");
     expect(rows(node).map((row) => row.dataset["kind"])).toEqual(["skill"]);

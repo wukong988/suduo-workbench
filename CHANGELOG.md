@@ -2,6 +2,57 @@
 
 [中文](CHANGELOG.zh-CN.md)
 
+## 0.13.0 — 2026-10-13
+
+This release adds **My capabilities**: give your MCP servers and Skills to SuDuo once, and every AI agent gets them in every session, without SuDuo writing to any agent's own configuration. Before an agent calls an MCP tool that writes, SuDuo asks you first: **Approve**, **Approve all** (no more questions for the rest of this session), or **Decline**. Only the client changed.
+
+### Added
+
+- **Settings → Capabilities → My capabilities**: one place for the MCP servers and Skills SuDuo keeps for you.
+  - Each item shows where it came from, which projects use it, and how each agent supports it. MCP items also show their tools (how many are read-only and how many write) and their credentials, masked.
+  - **Add MCP**: a command (stdio) or an HTTP address, with environment variables, headers and secret variables (referenced as `${NAME}` in arguments or the address). Secrets stay on your computer, in `secrets/access.json` in the data folder. They're never uploaded, logged or written into any agent's configuration, and the app shows only a mask. When you edit an item, leaving a secret empty keeps the saved value.
+  - **Test** connects once and lists every tool, whether it's read-only or writes, and its parameters.
+  - **Add Skill** from a local folder, a zip file or a git repository, then preview its instructions. If the folder has nested `SKILL.md` files, the Skill says they won't be loaded.
+  - **Projects**: turn each capability on or off per project.
+- **MCP for every agent**: your MCP servers reach Codex, Claude Code, OpenCode and the other ACP agents through SuDuo's local tool server. SuDuo starts or connects to each server once, shares it across sessions, and adds the credentials only when it calls the server.
+- **Confirm before writing**:
+  - Tools that declare themselves read-only run without asking. Every other tool counts as a write, and SuDuo shows a card before the call with the tool, its source and its arguments.
+  - **Approve all** lets every later write in that session through, including posting comments. A new session asks again.
+  - This works in every permission mode, including full access: when an agent doesn't ask first (for example Codex in full access), SuDuo holds the call and asks you itself.
+  - In read-only mode writes are declined and never run, even after **Approve all**.
+- **Skills for every agent**:
+  - Codex and Claude Code load SuDuo's Skills natively.
+  - OpenCode and the other ACP agents get a list of Skills at the start of the session and read one in full with SuDuo's `skill_list` / `skill_read` tools when they need it.
+  - SuDuo doesn't write to `~/.codex`, `~/.claude` or your repository for this.
+- **Session info**: a button in the session header shows the MCP servers and Skills mounted in that session and how the agent supports them, with a link to My capabilities when there are none.
+- The timeline shows which of your MCP servers a tool call came from, and marks steps approved with **Approve all**.
+
+### Changed
+
+- The **Session info** button is always in the session header. Runtime notices, which had their own icon, are now in the same panel.
+- **Skills** and **MCP servers** in settings are now named **Skills (Codex only)** and **MCP (Codex only)**. They still write to Codex's own configuration, and each page links to My capabilities.
+- Discussion room sessions don't get your capabilities. Delegation, review and trial sessions do get your MCP servers, and writes are still confirmed.
+- In read-only mode, posting a comment is declined right away instead of showing the comment card.
+- In OpenCode and other ACP agents, posting a comment you already approved no longer asks a second time.
+
+### Upgrading
+
+- No server upgrade needed: this release changes only the client. The server's version number moves to 0.13.0, but its code is the same as 0.12.0.
+- Desktop app: 0.11.x and 0.12.0 tell you about this version. On Windows, install it in the app. On macOS, download it from the Releases page, quit SuDuo from the menu bar, then replace SuDuo in Applications. Your data is kept.
+- Client run from source: `git fetch --tags && git checkout v0.13.0`, `pnpm install`, then `pnpm start`. The local database gets one new migration (`027_capabilities`), which runs automatically on start.
+- MCP servers and Skills you set up on the Codex-only pages stay where they are. To use them with every agent, add them again under My capabilities.
+
+### Known limitations
+
+- Remote MCP servers that need an OAuth sign-in aren't supported yet. Set them up in the agent's own command line instead.
+- Values of secret variables used in command arguments are visible in this computer's process list. Use environment variables where the server supports them.
+- Adding an MCP server, or turning one on or off for a project, reaches sessions that are already connected only after SuDuo reconnects them (for example after a restart). Skills follow such changes from the next message. **Session info** shows what each session actually has; if a server you just added isn't there, start a new session.
+- In Claude Code's read-only mode, Skills are mounted but the model can't use them.
+- In full access mode, commands that Claude Code runs can still change the Skills SuDuo keeps (its file tools can't).
+- Turning off a Skill by name on the **Skills (Codex only)** page also turns off a Skill of the same name from My capabilities in Codex sessions.
+- On Windows, Skill links for Claude Code haven't been tested on a real machine yet.
+- The other known limitations of 0.12.0 still apply.
+
 ## 0.12.0 — 2026-10-12
 
 This release organizes settings and starting work around your AI agents. Each agent has one page, and you connect it in one of two ways: with its own sign-in or configuration, or with your own key that SuDuo keeps on your computer. SuDuo no longer changes `~/.codex`. An agent that isn't ready no longer blocks you from starting, and model lists now come from each agent. Only the client changed.
