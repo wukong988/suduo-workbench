@@ -235,8 +235,8 @@ export const CAPABILITY_TOOL_NAME_MAX = 64;
 export const UPSTREAM_MCP_IDLE_MS = 10 * 60_000;
 
 /**
- * 会话里挂了哪些能力（需求 4.4 的数据部分，C1-3 起；只有单个会话的详情带）。Skills 由 C1-3 填，
- * MCP 的部分由 C1-2 / C1-4 补。挂载按建线程 / 续接时的能力库与项目启用组装，期间改了启用要到下次续接才生效。
+ * 会话里挂了哪些能力（需求 4.4 的数据部分；只有单个会话的详情带）。Skills 由 C1-3 填，我的 MCP 由 C1-5a 填。
+ * 挂载按建线程 / 续接时的能力库与项目启用组装，期间改了启用要到下次续接才生效。不含任何凭据。
  */
 export interface SessionCapabilitiesDto {
   skills: SessionSkillCapabilityDto[];
@@ -246,6 +246,30 @@ export interface SessionCapabilitiesDto {
    * null = 正常。
    */
   skillsNote: "room" | "readonly" | null;
+  /**
+   * 本会话挂的「我的 MCP」（C1-5a）：最近一次建线程 / 续接时实际挂上的（C1-2：按当时本项目启用的；挂了 0 个就是空）。
+   * 这次本机服务运行里这个会话还没接上过时，按现在的能力库与项目启用算（下次开回合续接时会挂的），并标 mcpPending。按名称排序。
+   */
+  mcp: SessionMcpCapabilityDto[];
+  /** room = 房间会话不挂我的 MCP（R7），mcp 为空；null = 正常。 */
+  mcpNote: "room" | null;
+  /** true = mcp 是「下次开回合时会挂的」（这次本机服务运行里还没接上过），不是已经挂上的。 */
+  mcpPending: boolean;
+}
+
+export interface SessionMcpCapabilityDto {
+  capabilityId: string;
+  /** 能力的显示名（时间线与确认卡写「我的 MCP <名>」）。 */
+  name: string;
+  /** 短名：交给 Agent 的工具名是 `<短名>__<工具名>`。 */
+  shortName: string;
+  /**
+   * 工具数：这次本机服务运行里去上游列过的（配置没变）优先，否则取最近一次「测试」的统计；都没有（没测过、也还没连上过）为 null。
+   * 三项同为 null 或同为数字，toolCount = readCount + writeCount。
+   */
+  toolCount: number | null;
+  readCount: number | null;
+  writeCount: number | null;
 }
 
 export interface SessionSkillCapabilityDto {

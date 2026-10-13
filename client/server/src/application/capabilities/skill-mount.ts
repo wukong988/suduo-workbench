@@ -114,8 +114,8 @@ export class SkillMountService implements SkillMountAssembler {
     return this.compute(session)?.enabled ?? [];
   }
 
-  /** 会话详情里的「本会话挂了哪些 Skill」：最近一次挂载的；本进程里还没挂过就按现在的设置算。 */
-  sessionCapabilities(session: SkillMountSession): SessionCapabilitiesDto {
+  /** 会话详情里的「本会话挂了哪些 Skill」：最近一次挂载的；本进程里还没挂过就按现在的设置算。我的 MCP 那一半见 session-capabilities.ts。 */
+  sessionCapabilities(session: SkillMountSession): Pick<SessionCapabilitiesDto, "skills" | "skillsNote"> {
     const assembly = this.mounted.get(session.id) ?? this.compute(session);
     const room = session.kind === "room_task";
     const readonlyClaude = this.channelOf(session.agentId ?? "codex") === "claude-sdk" && session.approvalMode === "readonly";

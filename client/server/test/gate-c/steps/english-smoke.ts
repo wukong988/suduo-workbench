@@ -23,6 +23,7 @@ import { openKeyPage } from "../visual-baseline.js";
 import {
   capture,
   completeStartSessionDialog,
+  expandStepGroups,
   MODEL_WRAP_UP_TIMEOUT_MS,
   openSection,
   pickSkill,
@@ -208,15 +209,19 @@ export const englishSessionTurnStep: GateCStep = {
     await waitForTurnTerminal(page, MODEL_WRAP_UP_TIMEOUT_MS);
     await capture(context, "en-06-session-turn.png");
     // 回合结束后步骤组默认收成一行，工具卡不渲染：先把收起的步骤组都展开，工具卡里的系统文字也要查到。
-    const collapsed = page.getByTestId("turn-card").locator('button[aria-expanded="false"]');
-    for (let index = await collapsed.count(); index > 0; index -= 1) {
-      await collapsed.first().click();
-    }
+    await expandStepGroups(page);
     await page.getByTestId("tool-card").first().waitFor({ timeout: 10_000 });
     await auditUntranslatedText(context, "session", {
       allowed: [ACCEPT_PROMPT],
       mustCover: ["conversation-stream", "tool-card", "message-input"],
     });
+    // 会话信息（能力层 C1-5a）：「能力」一节（英文冒烟里没加我的能力，是空状态与「去设置添加」）与运行提示也要是英文。
+    await page.getByTestId("session-info-button").click();
+    const info = page.getByTestId("session-info-panel");
+    await info.getByTestId("session-capabilities").waitFor({ timeout: 10_000 });
+    await auditUntranslatedText(context, "session-info", { mustCover: ["session-info-panel", "session-capabilities"] });
+    await page.keyboard.press("Escape");
+    await info.waitFor({ state: "hidden" });
   },
 };
 

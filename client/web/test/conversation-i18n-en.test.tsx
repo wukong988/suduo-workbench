@@ -222,7 +222,7 @@ describe("会话区英文界面", () => {
     expect(q(node, "rename-session")?.getAttribute("aria-label")).toBe("Rename session");
     expect(q(node, "session-status")?.textContent).toBe("Waiting for you");
     expect(q(node, "side-requirement-entry")?.textContent).toBe("Linked requirement");
-    expect(node.querySelector('[aria-label="1 runtime notice"]')).not.toBeNull();
+    expect(node.querySelector('[aria-label="Session info (1 runtime notice)"]')).not.toBeNull();
     expect(node.querySelector('[aria-label="Show inspector panel"]')).not.toBeNull();
   });
 

@@ -119,6 +119,18 @@ export class CapabilityToolRegistry {
     }
   }
 
+  /**
+   * 这次本机服务运行里去上游列过的工具统计（会话信息用，C1-5a）：只认配置没变的（能力改过就作废）；没列过为 null。
+   * 只查缓存，不去连上游。
+   */
+  listedStats(id: string): { total: number; read: number; write: number } | null {
+    const cached = this.cache.get(id);
+    if (cached === undefined || cached.stamp !== this.stampOf(id)) return null;
+    let read = 0;
+    for (const entry of cached.byExposed.values()) if (entry.risk === "read") read += 1;
+    return { total: cached.byExposed.size, read, write: cached.byExposed.size - read };
+  }
+
   /** 开会话签令牌时先在后台列一遍（Agent 马上会来取清单，给上游多一点启动时间）。 */
   warm(capabilityIds: readonly string[]): void {
     for (const id of capabilityIds) void this.shared(id);
