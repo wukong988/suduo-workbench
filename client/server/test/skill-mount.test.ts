@@ -34,8 +34,10 @@ import { CapabilityRepository } from "../src/infrastructure/db/repositories/capa
 import { ProjectRepository } from "../src/infrastructure/db/repositories/project-repository.js";
 import { SessionRepository } from "../src/infrastructure/db/repositories/session-repository.js";
 import { SessionThreadRepository } from "../src/infrastructure/db/repositories/session-thread-repository.js";
-import type { McpToolHost } from "../src/infrastructure/mcp/mcp-endpoint.js";
+import type { McpToolCallResult, McpToolHost } from "../src/infrastructure/mcp/mcp-endpoint.js";
 import { ToolTokenRegistry, type ToolGrant } from "../src/infrastructure/mcp/tool-tokens.js";
+import { staticToolVerdict } from "../src/infrastructure/mcp/tool-gate.js";
+import { ToolConsentService } from "../src/application/session-tools/tool-consent.js";
 import { claudeWriteProtectRules } from "../src/infrastructure/runtime/claude/claude-permissions.js";
 import { skillReadAllowed, skillReadRoots } from "../src/infrastructure/runtime/claude/claude-skill-access.js";
 import { ClaudeRuntime, type ClaudeSdk } from "../src/infrastructure/runtime/claude/claude-runtime.js";
@@ -870,23 +872,34 @@ describe("ACP 降级：skill_list / skill_read", () => {
     const grant = (sessionId: string, toolNames = ["suduo_requirement_get", "suduo_skill_list", "suduo_skill_read"]): ToolGrant => ({ sessionId, toolNames, toolTimeoutSec: 600 });
     const call = async (sessionId: string, name: string, args: Record<string, unknown> = {}) => {
       const result = await host.callTool(grant(sessionId), name, args, { requestKey: "k", signal: new AbortController().signal });
-      return { text: result.content.map((item) => (item.type === "text" ? item.text : "")).join(""), isError: result.isError };
+      const content = (result as McpToolCallResult).content;
+      return { text: content.map((item) => (item.type === "text" ? item.text : "")).join(""), isError: result["isError"] === true };
     };
     return { ...lib, inner, host, grant, call };
   }
 
   it("工具清单：授予了才列出，标只读；没授予时原样交给会话工具服务", async () => {
     const context = toolsSetup();
-    expect(context.host.listTools(context.grant("s-acp"))).toEqual([
+    expect(await context.host.listTools(context.grant("s-acp"))).toEqual([
       { name: "requirement_get", description: "读需求", inputSchema: { type: "object" } },
       expect.objectContaining({ name: "skill_list", annotations: { readOnlyHint: true } }),
       expect.objectContaining({ name: "skill_read", annotations: { readOnlyHint: true }, inputSchema: expect.objectContaining({ required: ["name"] }) }),
     ]);
-    expect(context.host.listTools(context.grant("s-acp", ["suduo_requirement_get"])).map((tool) => tool.name)).toEqual(["requirement_get"]);
+    expect((await context.host.listTools(context.grant("s-acp", ["suduo_requirement_get"]))).map((tool) => tool.name)).toEqual(["requirement_get"]);
     const result = await context.host.callTool(context.grant("s-acp", ["suduo_requirement_get"]), "skill_list", {}, { requestKey: "k", signal: new AbortController().signal });
-    expect(result.content).toEqual([{ type: "text", text: "inner:skill_list" }]);
+    expect(result["content"]).toEqual([{ type: "text", text: "inner:skill_list" }]);
     expect((await context.call("s-acp", "requirement_get")).text).toBe("inner:requirement_get");
     expect(context.inner.calls).toEqual(["skill_list", "requirement_get"]);
+  });
+
+  it("调用前确认的闸门把两个工具判为 SuDuo 只读：询问档直接放行、只读档也放行、静态判定同样（C1-2 合入后）", () => {
+    const grant: ToolGrant = { sessionId: "s-acp", toolNames: ["suduo_requirement_get", "suduo_skill_list", "suduo_skill_read"], toolTimeoutSec: 600 };
+    const consent = new ToolConsentService({ grantFor: () => grant, approvals: { listBySession: () => [] } });
+    for (const name of ["skill_list", "skill_read"]) {
+      expect(consent.preCall("s-acp", name)).toMatchObject({ verdict: "allow", reason: "read" });
+      expect(consent.preCall("s-acp", name, { readonly: true })).toMatchObject({ verdict: "allow", reason: "read" });
+      expect(staticToolVerdict({ url: "http://127.0.0.1:1/mcp", token: "t", toolTimeoutSec: 600, tools: ["skill_list", "skill_read"] }, name, true)).toMatchObject({ verdict: "allow" });
+    }
   });
 
   it("skill_list 列本会话启用的；skill_read 读 SKILL.md 全文与附属文件清单、读附属文件、读子目录", async () => {

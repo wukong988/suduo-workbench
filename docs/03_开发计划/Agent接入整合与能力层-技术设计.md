@@ -786,7 +786,7 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 - 三家挂 180 秒确认不超时；兜底时限 = Agent 工具超时前 30 秒（570 秒）。
 - 撤回的发评论卡转草稿：真实回合中断后草稿卡出现、发出成功。
 
-### C1-3 Skills 挂载——2026-10-12，分支 `feat/c1-skills-mount`（基于 C1-1 `f7963e5`）【草稿，待主线程实测与复核】
+### C1-3 Skills 挂载——2026-10-12，分支 `feat/c1-skills-mount`（基于 C1-1 `f7963e5`，已变基到 main `17fec1c`，含 C1-1、C1-2）【草稿，待主线程实测与复核】
 
 按 D-T14 与 2026-10-12 实测把能力库里的 Skill 按会话挂到三条通道。只动 Skills 相关部分；工具转发与调用前确认是 C1-2，会话信息的界面是 C1-4。
 
@@ -808,7 +808,7 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 - 拒写（同一环境，数据目录路径里带空格与 `[1]`）：自动档、完全访问档用 Edit / Write 改 Skill 文件（经插件路径与真实路径、在 Skill 目录里新建）都报「denied by your permission settings」、不来问、文件没变；询问档 Read 照常；项目目录里写照常。
 - Claude 2.1.284 + SDK 0.3.293 经本分支 `ClaudeRuntime`：Skill 列为 `suduo:alpha`、`suduo:alpha-2`（SKILL.md 都叫 alpha，Claude 按目录名区分、不冲突）；调用后「Launching skill: suduo:alpha」、正文进了上下文；询问档下经插件路径与真实路径读 `reference.md` 都不来问；没启用的 beta 不出现；只读档不列 Skill（Skill 工具禁用）；关掉后集合目录全部释放。
 
-**测试**：`server/test/skill-mount.test.ts`（30 个，含复核新增：Codex 复核的两条序列（真实能力库 + 监督器 + 假连接）、刷新与忙时不重载、没跑过回合跳过、嵌套 SKILL.md 关闭项、并发登记、读不了能力库的兜底、canUseTool 放行范围、插件目录清理时机、skill_read 超 1MB / 中间一级软链 / Skill 目录整个指向库外；以及：拒写规则的生成与 glob 转义、各档位查询都带规则（含真实路径）；组装的项目启用 / 房间 / 只读 / 最近一次挂载 / 读不了能力库；监督器对 Codex、ACP、房间会话的组装与续接重组、会话详情；Codex 的 skills.config 按路径关闭、extraRoots 与个人根并存与重放、登记失败不拦、skills/list 过滤；Claude 插件目录结构、哈希复用、释放与清理、复制退路、query 参数与集合变了重启查询；ACP 两个工具的列出、读取、分段、二进制、越界与软链拒读、没启用与房间不给、未授予时交还会话工具服务）。
+**测试**：`server/test/skill-mount.test.ts`（31 个，含变基后新增的闸门只读判定；含复核新增：Codex 复核的两条序列（真实能力库 + 监督器 + 假连接）、刷新与忙时不重载、没跑过回合跳过、嵌套 SKILL.md 关闭项、并发登记、读不了能力库的兜底、canUseTool 放行范围、插件目录清理时机、skill_read 超 1MB / 中间一级软链 / Skill 目录整个指向库外；以及：拒写规则的生成与 glob 转义、各档位查询都带规则（含真实路径）；组装的项目启用 / 房间 / 只读 / 最近一次挂载 / 读不了能力库；监督器对 Codex、ACP、房间会话的组装与续接重组、会话详情；Codex 的 skills.config 按路径关闭、extraRoots 与个人根并存与重放、登记失败不拦、skills/list 过滤；Claude 插件目录结构、哈希复用、释放与清理、复制退路、query 参数与集合变了重启查询；ACP 两个工具的列出、读取、分段、二进制、越界与软链拒读、没启用与房间不给、未授予时交还会话工具服务）。
 
 **独立复核与修正（2026-10-12）**
 - 高 1（Claude 自动档可经工作目录不问就改、删能力库）：插件目录与 Skill 目录不再放进 `additionalDirectories`；改在 canUseTool 开头对 Read / Glob / Grep 放行（`claude-skill-access.ts`：目标与 blockedPath 解析软链后须落在插件目录或本会话启用的 Skill 目录里，不存在的不放行，Glob / Grep 的匹配式不能带 `..` 或绝对路径）；拒写规则保留。真实 CLI：询问档经插件路径、真实路径读附属文件都不来问；自动档 Bash `rm` 能力库文件、`rm -rf` 插件目录里的文件都被直接拒（「Permission to use Bash … has been denied」，Claude 按 Edit 拒绝规则检查 Bash 的写路径），文件还在。
@@ -816,6 +816,13 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 - 中 3（嵌套 SKILL.md 关不掉）：关闭项枚举 Skill 目录里所有 SKILL.md（跳过点开头的目录与软链，`infrastructure/runtime/skill-manifests.ts`）；启用的 Skill 也关掉非根的嵌套 SKILL.md（与 Claude、ACP 只认根上的一致）。安装时记下嵌套的，`SkillCapabilityDto.nestedSkillFiles` 给界面提示「嵌套的不生效」。
 - 低 4：读不了能力库时用上一次读到的兜底（房间线程照样全部关掉）。低 6：Claude 插件集合目录的清理挪到拿到端口之后（`onListen`），正在用的不清。低 7：首次登记根目录存成 Promise，并发建线程的等它登记完。
 - 另核实（隔离 HOME / CLAUDE_CONFIG_DIR，挂与不挂插件对比）：`plugins` / `--plugin-dir` 不在 `~/.claude` 里留插件目录或设置；只多出 `~/.claude.json` 的使用统计 `pluginUsage["suduo@inline"]`（CLI 自己写的，同 12.3 的使用统计），会话记录里有 Skill 清单与插件路径（会话内容本身）。
+
+**变基到 C1-2 之后（2026-10-12）**
+- `skill_list` / `skill_read` 在令牌授予清单里、不在 SuDuo 写工具清单里，调用前确认的闸门（`tool-consent.ts` 与静态判定）把它们判为只读：Codex 收到 `readOnlyHint: true`，Claude / ACP 询问档直接放行、只读档也放行（测试覆盖）。
+- MCP 端点的工具宿主改成异步（C1-2 要去上游列「我的 MCP」）：`withSkillTools` 跟着改为异步，仍包在会话工具服务外面。
+- Claude canUseTool：Skill 目录的只读放行在开头，只认 Read / Glob / Grep，与 C1-2 对 `mcp__suduo__*` 的风险判断互不吞掉；PreToolUse 钩子不变（插件目录里没有钩子）。
+- Codex：skills.config 与 extraRoots 照旧在线程配置里，与 `default_tools_approval_mode = "writes"` 并存；「能力库变了 → 线程重载」只在没回合在跑时卸载再续接，不发回合开始 / 结束 / 断开事件，不影响 C1-2 按这些事件清通行票。
+- 真实 CLI 复测（变基后）：Codex 的两条序列与嵌套同前；Claude 询问档读附属文件不问、自动档 Bash `rm` 被拒；MCP 端点（真实 Fastify + 令牌）上 `tools/list` 两个工具标只读、`skill_list` / `skill_read` 正常、`..` 越界被拒。
 
 **已知限制**
 - 完全访问档里 Bash 仍能改能力库（实测 `rm`、`sed -i` 成功，`>` 重定向被拒）；自动档里 Bash 的 `rm` 被拒。

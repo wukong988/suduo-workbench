@@ -2,7 +2,7 @@ import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { Locale, RuntimeManagedSkill } from "@suduo/client-contracts";
 import { messagesFor } from "../../i18n/messages/index.js";
-import type { McpToolCallResult, McpToolDefinition, McpToolHost } from "../../infrastructure/mcp/mcp-endpoint.js";
+import type { McpForwardedResult, McpToolCallResult, McpToolDefinition, McpToolHost } from "../../infrastructure/mcp/mcp-endpoint.js";
 import type { ToolGrant } from "../../infrastructure/mcp/tool-tokens.js";
 import { formatBytes, TOOL_TEXT_LIMIT, toolFormat } from "../session-tools/format.js";
 import { SKILL_LIST_TOOL, isSkillToolName, skillToolSpecs, type SkillMountSession } from "./skill-mount.js";
@@ -37,17 +37,15 @@ export interface SkillToolDeps {
   log?: (line: Record<string, unknown>) => void;
 }
 
-/** MCP 工具定义带上只读标注（ACP / 将来的确认都按它判断）。 */
-type AnnotatedToolDefinition = McpToolDefinition & { annotations: { readOnlyHint: true } };
-
 export function withSkillTools(host: McpToolHost, deps: SkillToolDeps): McpToolHost {
   const granted = (grant: ToolGrant, internal: string) => grant.toolNames.includes(internal);
   return {
-    listTools(grant: ToolGrant): McpToolDefinition[] {
-      const base = host.listTools(grant);
+    // 两个工具都是只读：标 readOnlyHint（调用前确认的闸门按 SuDuo 固定清单也判为只读，C1-2）。
+    async listTools(grant: ToolGrant): Promise<McpToolDefinition[]> {
+      const base = await host.listTools(grant);
       if (!grant.toolNames.some(isSkillToolName)) return base;
       const locale = deps.session(grant.sessionId)?.locale ?? "zh-CN";
-      const extra: AnnotatedToolDefinition[] = skillToolSpecs(locale)
+      const extra: McpToolDefinition[] = skillToolSpecs(locale)
         .filter((spec) => granted(grant, spec.name))
         .map((spec) => ({
           name: spec.name.slice(MCP_PREFIX.length),
@@ -57,7 +55,7 @@ export function withSkillTools(host: McpToolHost, deps: SkillToolDeps): McpToolH
         }));
       return [...base, ...extra];
     },
-    async callTool(grant, name, args, call): Promise<McpToolCallResult> {
+    async callTool(grant, name, args, call): Promise<McpToolCallResult | McpForwardedResult> {
       const internal = MCP_PREFIX + name;
       if (!isSkillToolName(internal) || !granted(grant, internal)) return host.callTool(grant, name, args, call);
       const startedAt = Date.now();
