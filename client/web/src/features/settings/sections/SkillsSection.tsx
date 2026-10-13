@@ -35,6 +35,7 @@ import {
   workspaceMappingsQuery,
 } from "../queries.js";
 import { defaultSkillProjectId, skillProjectOptions } from "../skill-project-context.js";
+import { CodexOnlyNote } from "./capabilities/CodexOnlyNote.js";
 import { useQueryFailure } from "../use-query-failure.js";
 
 function scopeLabel(text: Messages["settingsAgent"]["skills"], scope: string): string {
@@ -42,7 +43,7 @@ function scopeLabel(text: Messages["settingsAgent"]["skills"], scope: string): s
   return Object.hasOwn(labels, scope) ? (labels[scope] ?? text.scopeOther) : text.scopeOther;
 }
 
-/** Skills：个人 Skills 目录开关、安装 / 卸载、按项目启停。 */
+/** Skills（Codex 自带，D10）：个人 Skills 目录开关、安装 / 卸载、按项目启停。只对 Codex 生效，页头指向「我的能力」。 */
 export function SkillsSection() {
   const text = useT().settingsAgent.skills;
   const queryClient = useQueryClient();
@@ -130,6 +131,7 @@ export function SkillsSection() {
 
   return (
     <SettingsSection id="skills" description={text.description}>
+      <CodexOnlyNote page="skills" />
       <SettingsRow
         anchor="global-skills"
         title={text.global.title}

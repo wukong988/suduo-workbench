@@ -2,7 +2,7 @@ import { capture, openSection } from "./helpers.js";
 import type { GateCStep } from "./types.js";
 
 /**
- * MCP 设置页（UI/UX 重设计 P4 起为独立分组 `/settings/mcp`）。
+ * MCP 设置页（UI/UX 重设计 P4 起为独立分组 `/settings/mcp`；能力层 C1-4 起导航名为「MCP（Codex 自带）」，SuDuo 托管的在「我的能力」，见 capabilities-page）。
  *
  * 这是 D7 全局投影链路的最终验收点之一，也是「用户能不能自己看出问题」的检验：
  * 配一个**命令不存在**的 stdio 服务器，设置页必须显示「没有连上 / 未确认连接」，
@@ -39,9 +39,9 @@ export const mcpSettingsStep: GateCStep = {
       // 分组导航亮起提示点（启用了但没连上）
       const navLink = context.page
         .getByRole("navigation", { name: "设置分组" })
-        .getByRole("link", { name: /^MCP 服务/ });
+        .getByRole("link", { name: /^MCP（Codex 自带）/ });
       if (!/有问题|需要留意/.test((await navLink.textContent()) ?? "")) {
-        throw new Error("有 MCP 服务没连上时，「MCP 服务」分组应有提示点");
+        throw new Error("有 MCP 服务没连上时，「MCP（Codex 自带）」分组应有提示点");
       }
 
       // 2. 展开「查看原因」后必须给出说明（有官方原文就显示原文，没有则明说没有）

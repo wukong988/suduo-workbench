@@ -22,6 +22,8 @@ export const settingsKeys = {
   skills: ["settings", "skills"] as const,
   skillCatalog: (localProjectId: string) => ["settings", "skills", "catalog", localProjectId] as const,
   mcp: ["settings", "mcp"] as const,
+  /** 我的能力（能力层一期 C1-4）。 */
+  capabilities: ["settings", "capabilities"] as const,
   /** 与首启向导的环境检查共用。 */
   doctor: ["doctor"] as const,
   serviceHealth: (baseUrl: string) => ["settings", "diagnostics", "service", baseUrl] as const,
@@ -109,6 +111,14 @@ export function skillCatalogQuery(localProjectId: string) {
 export const mcpServersQuery = queryOptions({
   queryKey: settingsKeys.mcp,
   queryFn: () => api.listMcpServers(),
+  staleTime: 15_000,
+  retry: false,
+});
+
+/** 我的能力（SuDuo 托管的 MCP 与 Skills）与支持矩阵的列。 */
+export const capabilitiesQuery = queryOptions({
+  queryKey: settingsKeys.capabilities,
+  queryFn: () => api.listCapabilities(),
   staleTime: 15_000,
   retry: false,
 });

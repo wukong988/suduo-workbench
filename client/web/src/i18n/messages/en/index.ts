@@ -8,6 +8,7 @@ import { feedback } from "./feedback.js";
 import { settings } from "./settings.js";
 import { settingsConnection } from "./settingsConnection.js";
 import { settingsAgent } from "./settingsAgent.js";
+import { settingsCapabilities } from "./settingsCapabilities.js";
 import { requirements } from "./requirements.js";
 import { requirementDetail } from "./requirementDetail.js";
 import { myWork } from "./myWork.js";
@@ -19,4 +20,4 @@ import { agents } from "./agents.js";
 import { sessionLinks } from "./sessionLinks.js";
 import { collab } from "./collab.js";
 
-export const en = { common, sessions, setup, shell, timeline, feedback, settings, settingsConnection, settingsAgent, requirements, requirementDetail, myWork, overview, rooms, conversation, workbench, agents, sessionLinks, collab } satisfies Messages;
+export const en = { common, sessions, setup, shell, timeline, feedback, settings, settingsConnection, settingsAgent, settingsCapabilities, requirements, requirementDetail, myWork, overview, rooms, conversation, workbench, agents, sessionLinks, collab } satisfies Messages;

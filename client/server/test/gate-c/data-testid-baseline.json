@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 531,
+  "total": 591,
   "files": {
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
@@ -607,6 +607,76 @@
       "settings-density",
       "settings-locale",
       "settings-theme"
+    ],
+    "web/src/features/settings/sections/capabilities/CapabilitiesSection.tsx": [
+      "capabilities-page",
+      "capability-add",
+      "capability-credentials",
+      "capability-description",
+      "capability-edit",
+      "capability-list",
+      "capability-more",
+      "capability-name",
+      "capability-preview-toggle",
+      "capability-projects",
+      "capability-remove",
+      "capability-row",
+      "capability-source",
+      "capability-support",
+      "capability-support-legend",
+      "capability-test",
+      "capability-test-error",
+      "capability-test-result",
+      "capability-tool",
+      "capability-tool-list",
+      "capability-tools",
+      "capability-view"
+    ],
+    "web/src/features/settings/sections/capabilities/CapabilityProjectsDialog.tsx": [
+      "capability-project-list",
+      "capability-project-row",
+      "capability-project-switch",
+      "capability-projects-all",
+      "capability-projects-dialog",
+      "capability-projects-state"
+    ],
+    "web/src/features/settings/sections/capabilities/CodexOnlyNote.tsx": [
+      "codex-only-link",
+      "codex-only-note"
+    ],
+    "web/src/features/settings/sections/capabilities/McpCapabilityDialog.tsx": [
+      "capability-field-add",
+      "capability-field-clears",
+      "capability-field-name",
+      "capability-field-newline",
+      "capability-field-remove",
+      "capability-field-removed",
+      "capability-field-row",
+      "capability-field-secret",
+      "capability-field-value",
+      "capability-fields",
+      "capability-mcp-args",
+      "capability-mcp-command",
+      "capability-mcp-form",
+      "capability-mcp-name",
+      "capability-mcp-submit",
+      "capability-mcp-transport",
+      "capability-mcp-url",
+      "capability-transport-change",
+      "capability-undefined-vars"
+    ],
+    "web/src/features/settings/sections/capabilities/SkillInstallDialog.tsx": [
+      "capability-skill-folder",
+      "capability-skill-form",
+      "capability-skill-git-ref",
+      "capability-skill-git-subdir",
+      "capability-skill-git-url",
+      "capability-skill-installed",
+      "capability-skill-preview",
+      "capability-skill-source",
+      "capability-skill-submit",
+      "capability-skill-zip",
+      "capability-skill-zip-chosen"
     ],
     "web/src/features/settings/sections/ChatGptAccount.tsx": [
       "model-chatgpt",

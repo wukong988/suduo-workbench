@@ -101,10 +101,10 @@ export const settingsCodexStep: GateCStep = {
     await modelBlock.waitFor({ timeout: 30_000 });
     await modelBlock.getByTestId("agent-default-model").waitFor({ timeout: 60_000 });
 
-    // 3. Skills 与 MCP 各有分组
-    await nav.getByRole("link", { name: /^Skills/ }).click();
+    // 3. Skills 与 MCP 各有分组（能力层 C1-4 起导航名为「…（Codex 自带）」，SuDuo 托管的在「我的能力」）
+    await nav.getByRole("link", { name: /^Skills（Codex 自带）/ }).click();
     await page.getByRole("switch", { name: "使用个人 Skills 目录" }).waitFor();
-    await nav.getByRole("link", { name: /^MCP 服务/ }).click();
+    await nav.getByRole("link", { name: /^MCP（Codex 自带）/ }).click();
     await page.getByTestId("mcp-panel").waitFor({ timeout: 30_000 });
 
     // 4. 诊断：每项给出确定结论；MCP 一项必须读到列表（不接受「没能完成检查」）

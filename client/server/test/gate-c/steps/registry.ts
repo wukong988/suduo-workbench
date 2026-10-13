@@ -2,6 +2,7 @@ import type { Locale } from "@suduo/client-contracts";
 import { a11yAuditStep } from "./a11y-audit.js";
 import { assistantApprovalStep } from "./assistant-approval.js";
 import { assistantAttachmentStep } from "./assistant-attachment.js";
+import { capabilitiesPageStep } from "./capabilities-page.js";
 import { changesAndDiffStep } from "./changes-and-diff.js";
 import { attributionBadgeStep } from "./attribution-badge.js";
 import { queueAutoDispatchStep } from "./queue-auto-dispatch.js";
@@ -49,6 +50,8 @@ export const gateCSteps = defineGateCSteps(
   settingsShellStep,
   settingsCodexStep,
   mcpSettingsStep,
+  // 能力层一期 C1-4：我的能力（添加命令行 MCP → 测试 → 密钥不露 → 删除）。
+  capabilitiesPageStep,
   visualCloseoutStep,
   a11yAuditStep,
   extensionSeamStep,
@@ -90,6 +93,7 @@ export const gateCStepPrerequisites: Readonly<Record<string, readonly string[]>>
     "settings-shell": ["v2-user-path"],
     "settings-codex": ["v2-user-path"],
     "mcp-settings": ["v2-user-path"],
+    "capabilities-page": ["v2-user-path"],
     "visual-closeout": ["v2-user-path"],
     "a11y-audit": ["v2-user-path"],
     "extension-seam": [],

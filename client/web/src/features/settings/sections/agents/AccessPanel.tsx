@@ -32,6 +32,7 @@ import { localAgentsKey, needsAttention, putLocalAgent } from "../../../agents/q
 import { terminalLoginWatch, useLoginWatch } from "../../../agents/use-login-watch.js";
 import { configWarningOf, useCodexStatus } from "../../codex-status.js";
 import { SaveBar, useUnsavedChanges } from "../../components/frame.js";
+import { SecretInput } from "../../components/SecretInput.js";
 import { rowDescId, rowLabelId, SectionSkeleton, SettingsBlock, SettingsRow, StatusPill } from "../../components/kit.js";
 import { TestConnection, type TestOutcome } from "../../components/TestConnection.js";
 import { codexAccessState, codexSetting } from "../../health.js";
@@ -607,12 +608,9 @@ function KeyRow({
             void save();
           }}
         >
-          <Input
+          <SecretInput
             id="access-key-input"
-            type="password"
-            autoComplete="off"
             autoFocus
-            spellCheck={false}
             data-testid="access-key-input"
             className="min-w-0 flex-1 font-mono"
             placeholder={text.placeholder}

@@ -411,7 +411,7 @@ async function sentCounts(
   return { roomMessages: context.requirementsFixture.roomMessageBodies().length, ...session };
 }
 
-/** 设置：外观（语言选项，当前为 English）、模型服务（Codex 配置提醒）、执行与安全（锁定说明）、诊断。 */
+/** 设置：外观（语言选项，当前为 English）、模型服务（Codex 配置提醒）、执行与安全（锁定说明）、我的能力、诊断。 */
 export const englishSettingsStep: GateCStep = {
   id: "en-settings",
   async run(context) {
@@ -476,6 +476,13 @@ export const englishSettingsStep: GateCStep = {
     }
     await page.getByTestId("execution-permission-matrix").waitFor();
     await auditUntranslatedText(context, "settings-execution", { mustCover: ["settings-lock-reason", "execution-permission-matrix"] });
+
+    // 我的能力（能力层 C1-4）：页头、视图切换与列表（或空状态）都是英文。
+    await nav.getByRole("link", { name: new RegExp(`^${escapeRegExp(text.sections.capabilities)}`, "u") }).click();
+    await page.getByRole("heading", { level: 2, name: text.sections.capabilities, exact: true }).waitFor();
+    const capabilities = page.getByTestId("capabilities-page");
+    await capabilities.locator('[data-testid="empty-state"], [data-testid="capability-list"]').first().waitFor({ timeout: 20_000 });
+    await auditUntranslatedText(context, "settings-capabilities", { mustCover: ["capabilities-page"] });
 
     // 诊断：各项结论与处理建议来自本机服务（按请求语言生成），等全部检查落定再查。
     await nav.getByRole("link", { name: new RegExp(`^${escapeRegExp(text.sections.diagnostics)}`, "u") }).click();

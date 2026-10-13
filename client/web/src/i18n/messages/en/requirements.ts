@@ -202,6 +202,7 @@ export const requirements = {
   },
   directoryPicker: {
     manualLabel: "Absolute path to the local folder",
+    manualLabelFolder: "Absolute path to the folder",
     up: "Parent folder",
     location: "Current location",
     loading: "Reading folders",
@@ -232,6 +233,8 @@ export const requirements = {
       notGitRepo: "Can read and write, but not a Git repository: sessions can't save checkpoints",
       ok: "Can read and write · Git repository",
       okOnBranch: (branch: string) => `Can read and write · Git repository · On branch ${branch}`,
+      noRead: "SuDuo needs to read this folder",
+      readable: "Can read",
     },
   },
 } satisfies Messages["requirements"];

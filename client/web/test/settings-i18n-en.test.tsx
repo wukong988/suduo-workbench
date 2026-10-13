@@ -105,8 +105,9 @@ describe("设置页：英文界面", () => {
       "AI agents",
       "Execution and safety",
       "Network proxy",
-      "Skills",
-      "MCP servers",
+      "My capabilities",
+      "Skills (Codex only)",
+      "MCP (Codex only)",
       "Diagnostics",
       "About",
     ]);

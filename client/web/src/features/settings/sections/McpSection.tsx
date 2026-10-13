@@ -37,6 +37,7 @@ import { formatMs, TestConnection, timed, type TestOutcome } from "../components
 import { buildMcpUpdate, draftFor, parseArgs, splitEnvVars, type McpDraft } from "../mcp-edit.js";
 import { mcpServersQuery, reportMcpWrite, settingsKeys, useToggleMcpServer } from "../queries.js";
 import { useQueryFailure } from "../use-query-failure.js";
+import { CodexOnlyNote } from "./capabilities/CodexOnlyNote.js";
 
 /**
  * 连接状态与登录状态的文字见字典 settingsAgent.mcp（startup / auth）。
@@ -71,7 +72,7 @@ export function troubledMcpServers(items: readonly McpServerDto[]): McpServerDto
   return items.filter((item) => item.enabled && (item.status.startupState === "failed" || item.status.startupState === "unknown"));
 }
 
-/** MCP 服务：给 Codex 接上外部工具。能看出「没配、没登录、还是没连上」，并当场修。 */
+/** MCP 服务（Codex 自带，D10）：给 Codex 接上外部工具。能看出「没配、没登录、还是没连上」，并当场修。页头指向「我的能力」。 */
 export function McpSection() {
   const text = useT().settingsAgent.mcp;
   const queryClient = useQueryClient();
@@ -126,6 +127,7 @@ export function McpSection() {
         </Button>
       }
     >
+      <CodexOnlyNote page="mcp" />
       <SettingsRow anchor="mcp-test" title={text.test.title} description={text.test.description}>
         <TestConnection run={test} onTestingChange={setTesting} />
       </SettingsRow>
