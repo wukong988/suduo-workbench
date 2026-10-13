@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type {
@@ -41,7 +42,7 @@ import { withLoopbackNoProxy } from "../../mcp/loopback-no-proxy.js";
 import { staticToolEntry, toolGateLabel, toolVerdictAsync, type SuDuoToolGate } from "../../mcp/tool-gate.js";
 import { AgentNotReadyError } from "../agent-not-ready.js";
 import { EventChannel } from "../event-channel.js";
-import { SUDUO_TOOL_HOOK_MATCHER, claudePermissionOptions, sameQueryShape, suDuoHookDecision } from "./claude-permissions.js";
+import { SUDUO_TOOL_HOOK_MATCHER, claudePermissionOptions, claudeWriteProtectRules, sameQueryShape, suDuoHookDecision } from "./claude-permissions.js";
 import { ClaudeTurnTranslator, type TranslatedEvent } from "./claude-translator.js";
 
 export const CLAUDE_RUNTIME_ID = "claude-local";
@@ -84,6 +85,11 @@ export interface ClaudeRuntimeOptions {
   toolGate?: SuDuoToolGate;
   /** SuDuo 托管的 Skills 生成的本地插件目录（能力层 C1-3）；不传时不挂 Skill。 */
   skillPlugins?: ClaudeSkillPluginHost;
+  /**
+   * 所有档位都拒写的目录（C1-3，用户 2026-10-12 定：能力库的 Skill 根与 Claude 插件目录）：Edit / Write / MultiEdit / NotebookEdit
+   * 各一条拒绝规则，原路径与真实路径都拒；读照常。
+   */
+  writeProtectedDirs?: readonly string[];
   log?(line: Record<string, unknown>): void;
 }
 
@@ -462,7 +468,7 @@ export class ClaudeRuntime implements AgentRuntime {
       ...(permissions.tools === undefined ? {} : { tools: permissions.tools }),
       strictMcpConfig: permissions.strictMcpConfig,
       allowedTools: permissions.allowedTools,
-      disallowedTools: permissions.disallowedTools,
+      disallowedTools: [...permissions.disallowedTools, ...claudeWriteProtectRules(pathForms(this.options.writeProtectedDirs ?? []))],
       includePartialMessages: true,
       systemPrompt:
         session.developerInstructions === undefined
@@ -958,6 +964,21 @@ function turnIdOf(payload: JsonValue): string | null {
   const turn = payload["turn"];
   if (turn !== null && typeof turn === "object" && !Array.isArray(turn) && typeof turn["id"] === "string") return turn["id"];
   return null;
+}
+
+/** 目录的原路径与真实路径（数据目录经过软链时两种写法都要拒；目录还不在时只有原路径）。 */
+function pathForms(dirs: readonly string[]): string[] {
+  return [
+    ...new Set(
+      dirs.flatMap((dir) => {
+        try {
+          return [dir, realpathSync(dir)];
+        } catch {
+          return [dir];
+        }
+      }),
+    ),
+  ];
 }
 
 /** 启用的 Skill 集合（查询要不要因为集合变了重启）。 */

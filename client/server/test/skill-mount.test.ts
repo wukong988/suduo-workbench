@@ -36,6 +36,7 @@ import { SessionRepository } from "../src/infrastructure/db/repositories/session
 import { SessionThreadRepository } from "../src/infrastructure/db/repositories/session-thread-repository.js";
 import type { McpToolHost } from "../src/infrastructure/mcp/mcp-endpoint.js";
 import { ToolTokenRegistry, type ToolGrant } from "../src/infrastructure/mcp/tool-tokens.js";
+import { claudeWriteProtectRules } from "../src/infrastructure/runtime/claude/claude-permissions.js";
 import { ClaudeRuntime, type ClaudeSdk } from "../src/infrastructure/runtime/claude/claude-runtime.js";
 import { CodexRuntime } from "../src/infrastructure/runtime/codex/codex-runtime.js";
 import { RuntimeRegistry } from "../src/infrastructure/runtime/runtime-registry.js";
@@ -493,7 +494,7 @@ describe("Claude：按启用集合生成本地插件目录", () => {
     }
   }
 
-  function claudeSetup(plugins: ClaudeSkillPlugins) {
+  function claudeSetup(plugins: ClaudeSkillPlugins, writeProtectedDirs?: string[]) {
     const queries: MiniQuery[] = [];
     const sdk: ClaudeSdk = {
       query: ({ prompt, options }) => {
@@ -503,7 +504,14 @@ describe("Claude：按启用集合生成本地插件目录", () => {
       },
       sessionExists: async () => false,
     };
-    const runtime = new ClaudeRuntime({ resolveExecutable: () => "/usr/local/bin/claude", env: () => ({ PATH: "/bin" }), sdk, skillPlugins: plugins, log: () => undefined });
+    const runtime = new ClaudeRuntime({
+      resolveExecutable: () => "/usr/local/bin/claude",
+      env: () => ({ PATH: "/bin" }),
+      sdk,
+      skillPlugins: plugins,
+      ...(writeProtectedDirs === undefined ? {} : { writeProtectedDirs }),
+      log: () => undefined,
+    });
     const events: RuntimeEventDraft[] = [];
     const abort = new AbortController();
     cleanups.push(() => abort.abort());
@@ -555,6 +563,41 @@ describe("Claude：按启用集合生成本地插件目录", () => {
     expect(context.plugins.activeSets()).toBe(0);
     expect(existsSync(nextPath)).toBe(false);
     expect(existsSync(join(context.alpha.dir, "SKILL.md"))).toBe(true);
+  });
+
+  it("拒写规则：改文件的四个工具各一条，// 绝对路径、glob 特殊字符换成 ?、Windows 盘符", () => {
+    expect(claudeWriteProtectRules(["/data/capabilities/skills/"])).toEqual([
+      "Edit(//data/capabilities/skills/**)",
+      "Write(//data/capabilities/skills/**)",
+      "MultiEdit(//data/capabilities/skills/**)",
+      "NotebookEdit(//data/capabilities/skills/**)",
+    ]);
+    expect(claudeWriteProtectRules(["/Users/me/data [1] (x86)/a*b{1,2}/!#?/claude-plugins"])[0]).toBe("Edit(//Users/me/data ?1? ?x86?/a?b?1,2?/???/claude-plugins/**)");
+    expect(claudeWriteProtectRules(["C:\\Users\\me\\SuDuo\\capabilities\\skills"])[1]).toBe("Write(//c/Users/me/SuDuo/capabilities/skills/**)");
+    expect(claudeWriteProtectRules([])).toEqual([]);
+  });
+
+  it("各档位的查询都带 Skill 目录的拒写规则（原路径与真实路径），读不拦", async () => {
+    const context = pluginsSetup();
+    // 数据目录经过软链：两种写法都拒
+    const linkedRoot = join(context.dir, "linked-capabilities");
+    symlinkSync(join(context.dir, "capabilities"), linkedRoot);
+    const dirs = [join(linkedRoot, "skills"), join(linkedRoot, "claude-plugins")];
+    mkdirSync(join(context.dir, "capabilities", "claude-plugins"), { recursive: true });
+    const { runtime, queries } = claudeSetup(context.plugins, dirs);
+    const mount: RuntimeSkillMount = { root: context.skillsRoot, enabled: [context.alpha], disabled: [] };
+    const modes = ["ask", "auto", "full", "readonly"] as const;
+    for (const [index, mode] of modes.entries()) {
+      const started = await runtime.startThread({ mode: "create", sessionId: "s-" + mode, projectRoot: "/repo", workspaceRoots: ["/repo"], approvalMode: mode, skills: mount });
+      await runtime.startTurn({ ...turn(started.primaryThread.threadRef), sessionId: "s-" + mode, approvalMode: mode });
+      await vi.waitFor(() => expect(queries).toHaveLength(index + 1));
+      const disallowed = queries[index]!.options.disallowedTools ?? [];
+      for (const dir of [...dirs, context.skillsRoot, join(context.dir, "capabilities", "claude-plugins")]) {
+        for (const tool of ["Edit", "Write", "MultiEdit", "NotebookEdit"]) expect(disallowed).toContain(`${tool}(/${dir}/**)`);
+      }
+      expect(disallowed.some((rule) => rule.startsWith("Read(") && rule.includes("capabilities"))).toBe(false);
+    }
+    runtime.close();
   });
 
   it("没有启用的 Skill 不传 plugins / additionalDirectories", async () => {

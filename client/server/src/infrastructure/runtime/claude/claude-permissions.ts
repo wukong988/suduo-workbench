@@ -112,7 +112,7 @@ export function suDuoHookDecision(mode: RuntimeApprovalMode, risk: "read" | "wri
  * 读得到密钥；反斜杠转义也不可靠（`\?`、`[1]` 与 `*` 混在一起时失效）；换成 `?` 在各种组合下都挡得住（2026-10-12 实测），
  * 代价是同一位置换了别的字符的兄弟目录也一并拒读，只多挡、不少挡。
  */
-export function claudeAbsolutePathRule(tool: "Read", dir: string): string {
+export function claudeAbsolutePathRule(tool: "Read" | ClaudeFileWriteTool, dir: string): string {
   const posix = dir.replace(/\\/g, "/").replace(/\/+$/, "");
   const drive = /^([A-Za-z]):\//.exec(posix);
   const path = drive === null ? posix.replace(/^\/+/, "") : `${drive[1]!.toLowerCase()}/${posix.slice(3)}`;
@@ -130,4 +130,16 @@ export function sameQueryShape(a: RuntimeApprovalMode, b: RuntimeApprovalMode): 
 
 function queryShape(mode: RuntimeApprovalMode): "readonly" | "bypass" | "normal" {
   return mode === "readonly" ? "readonly" : mode === "full" ? "bypass" : "normal";
+}
+
+/** 改文件的内置工具（拒写规则用）。 */
+export const CLAUDE_FILE_WRITE_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit"] as const;
+export type ClaudeFileWriteTool = (typeof CLAUDE_FILE_WRITE_TOOLS)[number];
+
+/**
+ * 所有档位都拒写的目录（能力层 C1-3，用户 2026-10-12 定：SuDuo 能力库的 Skill 与 Claude 插件目录）：每个目录给改文件的
+ * 四个工具各一条拒绝规则，写法同拒读密钥目录（`//` 绝对路径、glob 特殊字符换成 `?`）。读照常；完全访问档里 Bash 仍能改（已知限制）。
+ */
+export function claudeWriteProtectRules(dirs: readonly string[]): string[] {
+  return dirs.flatMap((dir) => CLAUDE_FILE_WRITE_TOOLS.map((tool) => claudeAbsolutePathRule(tool, dir)));
 }

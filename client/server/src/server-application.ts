@@ -312,6 +312,7 @@ export function createSuDuoApplication(
   applyProxySettings(agentEnvironment, inheritedAgentEnvironment, settingsService.proxySettings());
   // 我的能力（能力层一期）的能力库目录：Skill 装在 skills/<名>/，Claude 会话的本地插件目录在 claude-plugins/<集合哈希>/（C1-3）。
   const capabilitiesDir = options.capabilitiesDir ?? resolve(dirname(options.databasePath), "capabilities");
+  const claudePluginsDir = resolve(capabilitiesDir, "claude-plugins");
   const claudeRuntime = new ClaudeRuntime({
     toolGate,
     resolveExecutable: () => agentCatalog.executablePath(CLAUDE_AGENT_ID),
@@ -322,7 +323,9 @@ export function createSuDuoApplication(
     onAuthRequired: () => agentCatalog.markAuthRequired(CLAUDE_AGENT_ID),
     onSupportedModels: (models) => agentModels.set(CLAUDE_AGENT_ID, claudeModelOptions(models)),
     // SuDuo 托管的 Skills 挂成本地插件 suduo（C1-3）；上次留下的集合目录在这里清掉。
-    skillPlugins: new ClaudeSkillPlugins({ dir: resolve(capabilitiesDir, "claude-plugins") }),
+    skillPlugins: new ClaudeSkillPlugins({ dir: claudePluginsDir }),
+    // 各档位都不让 Claude 用文件工具改能力库里的 Skill 与插件目录（用户 2026-10-12 定）；读照常。
+    writeProtectedDirs: [resolve(capabilitiesDir, "skills"), claudePluginsDir],
   });
   registry.register(claudeRuntime);
   // 标准 ACP 的各家 Agent（ADR-0014）：每家一个运行时实例，每个会话一个 Agent 进程。
