@@ -719,7 +719,9 @@ describe("我的能力：删除", () => {
 
   it("Skill：留下了安装目录时如实告诉是哪个目录（提示，不是错误）", async () => {
     apiMocks.removeSkillCapability.mockResolvedValue({ id: "cap-skill", keptInstallDir: "/elsewhere/commit-style" });
-    const { node } = await open("/settings/capabilities#capability-skills");
+    // 不带 #capability-skills 进来：那样设置页会在找到锚点后（每 100 毫秒找一次）把焦点挪进列表，慢机器上正好关掉刚打开的菜单。
+    const { node } = await open("/settings/capabilities");
+    await click(segment("capability-view", "Skills", node));
     await chooseRowAction(node, "skill", "删除");
     await click(buttonByText(document.querySelector('[data-testid="confirm-dialog"]')!, "删除"));
     expect(apiMocks.removeSkillCapability).toHaveBeenCalledWith("cap-skill");
@@ -733,7 +735,8 @@ describe("我的能力：删除", () => {
 
   it("Skill：都删掉了就不打扰", async () => {
     apiMocks.removeSkillCapability.mockResolvedValue(null);
-    const { node } = await open("/settings/capabilities#capability-skills");
+    const { node } = await open("/settings/capabilities");
+    await click(segment("capability-view", "Skills", node));
     await chooseRowAction(node, "skill", "删除");
     await click(buttonByText(document.querySelector('[data-testid="confirm-dialog"]')!, "删除"));
     expect(apiMocks.removeSkillCapability).toHaveBeenCalled();
