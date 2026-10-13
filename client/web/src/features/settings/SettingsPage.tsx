@@ -34,6 +34,7 @@ import { AgentDetail } from "./sections/agents/AgentDetail.js";
 import { AgentsOverview } from "./sections/agents/AgentsOverview.js";
 import { DesktopSection } from "./sections/DesktopSection.js";
 import { AppearanceSection } from "./sections/AppearanceSection.js";
+import { CapabilitiesSection } from "./sections/capabilities/CapabilitiesSection.js";
 import { DiagnosticsSection, useCodexAccessAlert } from "./sections/DiagnosticsSection.js";
 import { ExecutionSection } from "./sections/ExecutionSection.js";
 import { McpSection, troubledMcpServers } from "./sections/McpSection.js";
@@ -165,6 +166,8 @@ function SectionView({ section, agentId }: { section: SettingsSectionId; agentId
       return agentId === undefined ? <AgentsOverview /> : <AgentDetail agentId={agentId} />;
     case "execution":
       return <ExecutionSection />;
+    case "capabilities":
+      return <CapabilitiesSection />;
     case "skills":
       return <SkillsSection />;
     case "mcp":

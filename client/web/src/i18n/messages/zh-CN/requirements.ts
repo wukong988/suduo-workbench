@@ -208,6 +208,8 @@ export const requirements = {
   /** 本机代码目录选择器（开始会话、关联目录对话框、首次设置向导共用）。 */
   directoryPicker: {
     manualLabel: "代码目录的绝对路径",
+    /** 只需要读的目录（安装 Skill，能力层 C1-4）。 */
+    manualLabelFolder: "文件夹的绝对路径",
     up: "上一级目录",
     location: "当前位置",
     loading: "正在读取目录",
@@ -237,6 +239,9 @@ export const requirements = {
       notGitRepo: "可以读写，但不是 Git 仓库：会话里将无法保存检查点",
       ok: "可以读写 · 是 Git 仓库",
       okOnBranch: (branch: string) => `可以读写 · 是 Git 仓库 · 当前分支 ${branch}`,
+      /** 只需要读的目录（安装 Skill，能力层 C1-4）。 */
+      noRead: "SuDuo 需要能读这个目录",
+      readable: "可以读取",
     },
   },
 };

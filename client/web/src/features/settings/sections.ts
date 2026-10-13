@@ -1,5 +1,6 @@
 import {
   BellIcon,
+  BlocksIcon,
   BotIcon,
   FolderGit2Icon,
   GlobeIcon,
@@ -23,8 +24,10 @@ import { messagesFor, type Messages } from "../../i18n/messages/index.js";
 /**
  * 设置分组（需求 §4.7；Agent 接入整合 A1，需求 4.1）。分组即路由：`/settings/$section`；
  * 每家 Agent 的详情页是 `/settings/agents/$agentId`（导航上仍落在「AI Agent」）。
- * 分段：通用（本机与团队，含 AI Agent、对所有 Agent 生效的执行与安全、网络代理）→ 能力（Skills、MCP）→ 其他（排障与版本）。
+ * 分段：通用（本机与团队，含 AI Agent、对所有 Agent 生效的执行与安全、网络代理）→ 能力 → 其他（排障与版本）。
  * 原「Codex」一段拆掉：「模型服务」并入 AI Agent › Codex（旧地址 `/settings/model` 跳过去）。
+ * 能力（能力层一期 C1-4，需求 4.1 / D10）：「我的能力」（SuDuo 托管，所有 Agent 自动挂上）排第一；
+ * 0.11.0 的 Skills、MCP 两页保留原功能与地址，作为「Codex 自带」（写入 Codex 的配置，只对 Codex 生效）。
  */
 export const SETTINGS_SECTION_IDS = [
   "appearance",
@@ -35,6 +38,7 @@ export const SETTINGS_SECTION_IDS = [
   "agents",
   "execution",
   "proxy",
+  "capabilities",
   "skills",
   "mcp",
   "desktop",
@@ -63,6 +67,7 @@ const SECTION_LAYOUT: readonly Omit<SettingsSectionMeta, "title">[] = [
   { id: "agents", icon: BotIcon, band: "general" },
   { id: "execution", icon: ShieldCheckIcon, band: "general" },
   { id: "proxy", icon: GlobeIcon, band: "general" },
+  { id: "capabilities", icon: BlocksIcon, band: "capabilities" },
   { id: "skills", icon: PuzzleIcon, band: "capabilities" },
   { id: "mcp", icon: PlugIcon, band: "capabilities" },
   { id: "desktop", icon: MonitorIcon, band: "other" },
@@ -213,6 +218,10 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   { section: "execution", anchor: "approval", key: "approval" },
   { section: "execution", anchor: "full-access", key: "fullAccess" },
   { section: "execution", anchor: "checkpoint", key: "checkpoint" },
+  // 我的能力（C1-4）：整页一条；MCP、Skills 两个视图各一条（落到对应视图的列表，页面按锚点切换视图）。
+  { section: "capabilities", anchor: "my-capabilities", key: "myCapabilities" },
+  { section: "capabilities", anchor: "capability-mcp", key: "capabilityMcp" },
+  { section: "capabilities", anchor: "capability-skills", key: "capabilitySkills" },
   { section: "skills", anchor: "global-skills", key: "globalSkills" },
   { section: "skills", anchor: "install-skill", key: "installSkill" },
   { section: "skills", anchor: "skill-list", key: "skillList" },

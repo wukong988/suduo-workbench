@@ -73,7 +73,7 @@ describe("设置分组与搜索", () => {
     expect([profileName("codex"), profileName("claude"), profileName("opencode")]).toEqual(["Codex", "Claude Code", "OpenCode"]);
   });
 
-  it("分组按 A1 的信息架构：通用（含 AI Agent、执行与安全、网络代理）· 能力（Skills、MCP）· 其他；没有「Codex」段与「模型服务」", () => {
+  it("分组按 A1 的信息架构：通用（含 AI Agent、执行与安全、网络代理）· 能力（我的能力排第一，Skills、MCP 是 Codex 自带）· 其他；没有「Codex」段与「模型服务」", () => {
     const sections = settingsSections(undefined, true);
     expect(sections.map((section) => section.title)).toEqual([
       "外观",
@@ -84,18 +84,29 @@ describe("设置分组与搜索", () => {
       "AI Agent",
       "执行与安全",
       "网络代理",
-      "Skills",
-      "MCP 服务",
+      "我的能力",
+      "Skills（Codex 自带）",
+      "MCP（Codex 自带）",
       "桌面应用",
       "诊断",
       "关于",
     ]);
     const band = (name: string) => sections.filter((section) => section.band === name).map((section) => section.id);
     expect(band("general")).toEqual(["appearance", "notifications", "account", "service", "workspace", "agents", "execution", "proxy"]);
-    expect(band("capabilities")).toEqual(["skills", "mcp"]);
+    expect(band("capabilities")).toEqual(["capabilities", "skills", "mcp"]);
     expect(band("other")).toEqual(["desktop", "diagnostics", "about"]);
     expect(messagesFor("zh-CN").settings.bands).toEqual({ general: "通用", capabilities: "能力", other: "其他" });
     expect(sections.map((section) => section.id)).not.toContain("model");
+  });
+
+  it("设置搜索收录「我的能力」与它的 MCP、Skills 两个视图（C1-4）；Codex 自带的两页仍搜得到，所在分组写明 Codex 自带", () => {
+    expect(searchSettings("我的能力").map((item) => item.anchor)).toEqual(["my-capabilities", "capability-mcp", "capability-skills"]);
+    expect(searchSettings("我的能力")[0]).toMatchObject({ section: "capabilities", title: "我的能力", where: "我的能力" });
+    expect(searchSettings("my capabilities").map((item) => item.anchor)).toContain("my-capabilities");
+    expect(searchSettings("凭据 MCP").map((item) => item.anchor)).toContain("capability-mcp");
+    expect(searchSettings("git zip").map((item) => item.anchor)).toEqual(["capability-skills"]);
+    expect(searchSettings("Codex 自带").map((item) => item.anchor)).toEqual(["global-skills", "install-skill", "skill-list", "mcp-servers"]);
+    expect(searchSettings("登录 mcp").find((item) => item.anchor === "mcp-servers")?.where).toBe("MCP（Codex 自带）");
   });
 
   it("搜索按标题、分组名和关键词匹配，多个词需同时命中", () => {

@@ -1,7 +1,7 @@
 import { capture, openSection } from "./helpers.js";
 import type { GateCStep } from "./types.js";
 
-/** 设置导航里分组链接的顺序（gate-c 在浏览器里跑，没有「桌面应用」）。Agent 接入整合 A1 的信息架构。 */
+/** 设置导航里分组链接的顺序（gate-c 在浏览器里跑，没有「桌面应用」）。Agent 接入整合 A1 的信息架构；能力组 C1-4 起是三项。 */
 const NAV_ORDER = [
   "appearance",
   "notifications",
@@ -11,6 +11,7 @@ const NAV_ORDER = [
   "agents",
   "execution",
   "proxy",
+  "capabilities",
   "skills",
   "mcp",
   "diagnostics",
@@ -24,6 +25,7 @@ const NAV_ORDER = [
  * 1. 分组深链接刷新后仍停在原组；旧版 `/settings#组` 重定向到对应分组；原「模型服务」的旧地址跳到 AI Agent › Codex。
  * 2. 分组导航：通用 · 能力 · 其他三段，没有「Codex」段与「模型服务」；可达各组（按可访问名定位，异常红点不影响名称前缀），
  *    AI Agent 总览点一行进这家的详情页、导航仍落在「AI Agent」。
+ *    能力组三项（C1-4）：我的能力、Skills（Codex 自带）、MCP（Codex 自带）；两个旧页面的页头写明只对 Codex 生效，并能跳到我的能力。
  * 3. `SUDUO_MAX_APPROVAL_MODE` 生效时「执行与安全」显示锁定态：「完全访问」不可选，
  *    说明写清是管理员限制、该找谁（界面主文案不出现环境变量名）。
  * 4. 多字段表单有未保存的更改时，离开分组先提醒：继续编辑留在原处，放弃后才离开。
@@ -81,8 +83,20 @@ export const settingsShellStep: GateCStep = {
     await page.getByTestId("agent-detail-back").click();
     await page.waitForURL((url) => url.pathname === "/settings/agents", { timeout: 20_000 });
 
-    await nav.getByRole("link", { name: /^Skills/ }).click();
-    await page.getByRole("heading", { level: 2, name: "Skills" }).waitFor();
+    // 能力组（C1-4）：Codex 自带的两页写明只对 Codex 生效，页头能跳到「我的能力」。
+    await nav.getByRole("link", { name: /^Skills（Codex 自带）/ }).click();
+    await page.getByRole("heading", { level: 2, name: "Skills（Codex 自带）", exact: true }).waitFor();
+    const codexOnly = page.getByTestId("codex-only-note");
+    await codexOnly.waitFor();
+    const codexOnlyText = (await codexOnly.textContent()) ?? "";
+    if (!codexOnlyText.includes("只对 Codex 生效") || !codexOnlyText.includes("我的能力")) {
+      throw new Error(`Skills（Codex 自带）的页头应写明只对 Codex 生效并指向「我的能力」，实际为：${codexOnlyText}`);
+    }
+    await nav.getByRole("link", { name: /^MCP（Codex 自带）/ }).click();
+    await page.getByRole("heading", { level: 2, name: "MCP（Codex 自带）", exact: true }).waitFor();
+    await page.getByTestId("codex-only-link").click();
+    await page.waitForURL((url) => url.pathname === "/settings/capabilities", { timeout: 20_000 });
+    await page.getByRole("heading", { level: 2, name: "我的能力", exact: true }).waitFor();
 
     // 3. 锁定态：gate-c 的服务以 SUDUO_MAX_APPROVAL_MODE=auto 启动
     await nav.getByRole("link", { name: /^执行与安全/ }).click();

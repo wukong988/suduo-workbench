@@ -845,6 +845,39 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 
 ---
 
+### C1-4 能力页——2026-10-12，分支 `feat/c1-capability-page`（基于 main `0ca9d55`，含 C1-1）【草稿；主线程走查与独立复核待补】
+
+只做设置页：「我的能力」页与两个旧页面（Codex 自带）的页头。用 C1-1 的接口，后端与契约未改。不碰审批坞与会话页（C1-2 / C1-3）。
+
+**实施要点**（路径相对 `client/`）
+- 导航（`web/src/features/settings/sections.ts`）：「能力」组三项——「我的能力」（新，`/settings/capabilities`，排第一）、「Skills（Codex 自带）」、「MCP（Codex 自带）」；后两项是 0.11.0 的旧页面，路由不变（`/settings/skills`、`/settings/mcp`）。改的是字典里的分组名（`settings.sections`），旧地址 `/settings#capability` 仍落到 Skills（旧链接指的就是旧页）。设置搜索新增三条：「我的能力」（整页）、「我的 MCP」「我的 Skills」（落到对应视图，页面按锚点 `#capability-mcp` / `#capability-skills` 切换视图）；旧页面的四条关键词补「Codex 自带」，所在分组随分组名显示「…（Codex 自带）」。
+- 旧页面页头（`sections/capabilities/CodexOnlyNote.tsx`，D10）：Skills、MCP 两页顶部一条说明——「写入 Codex 的配置，只对 Codex 生效；想让各家 Agent 都能用，在『我的能力』里添加」+「去我的能力」跳转。原功能不动。
+- 我的能力页（`sections/capabilities/CapabilitiesSection.tsx`，需求 4.1 与第十一节布局）：页头「添加 MCP / 添加 Skill」（跟当前视图走）；分段切换「MCP n」「Skills n」（视图记在本机，`usePersistentState`）。每项一行：名称、类型（MCP · 命令行 / HTTP、Skill）、启用的项目（「全部项目」/「部分项目（n 个关掉）」，点开按项目启用）、来源（手动添加 / 本地目录 / zip / git，带地址、分支、子目录；MCP 显示命令与参数或地址，`${名}` 原样）、对每家 Agent 的支持（来自接口的 `agents` 列与 `support`：原生 ✓、降级 ◐ 并写「降级」，列表下一行图例说明）。MCP 另有工具统计（「工具 6 个（全部只读）」「2 个（1 个只读、1 个会写）」，没测过提示去测试）与凭据（当前连接方式下标为密钥的环境变量 / 请求头 + 密钥变量，只有「已填掩码 / 未填」）；Skill 另有说明与「看正文预览」。空状态：「还没有添加 MCP / Skill」+「装一次，所有 Agent 自动挂上…」+ 添加入口。
+- 测试（需求 4.2）：MCP 行上的「测试」按钮（`POST /mcp/:id/test`），结果在行下展开：连上了（服务名与版本、用时、工具数与只读 / 写统计、逐个工具的名字、只读 / 写徽标、说明、参数摘要与「必填」，以及「只读直接调用、写在调用前确认、没标只读的按写处理」一句）；连不上（`ok: false`）显示「没有连上」+ 服务端给的原因（已遮密钥，`data-code` 带错误类别），不当成接口失败；接口本身失败才是错误提示。测试后用回包里的 `capability` 更新列表（工具统计）。
+- 添加 / 修改 MCP（`McpCapabilityDialog.tsx`，需求 4.2）：名称（修改时提示工具名前缀 `<短名>__` 不随名称变）、连接方式（命令行：命令、参数一行文本——复用 `mcp-edit.ts` 的 `formatArgs` / `parseArgs` 无损往返；HTTP：地址）、环境变量 / 请求头编辑行（名字、值、「密钥」勾选、删除；密钥用密码框）、「密钥变量」编辑行（一律是密钥；说明写「在参数或地址里写 `${名}` 引用……参数里的值在本机进程列表里看得见，能用环境变量的尽量用环境变量」）；参数 / 地址里引用了没定义的 `${名}` 时提醒一句（服务端原样传，不拦）；底部两句：密钥只存本机（修改时留空 = 保留）、OAuth 的远程 MCP 暂不支持。修改时：已保存的密钥值框留空、提示里显示掩码，名字没改、值留空、仍标密钥 = 不发值（服务端保留）；只改名称只发 `name`（不让 SuDuo 停掉在跑的连接），什么都没改直接关；换了连接方式提示原来那种方式的字段（含已存密钥）保存后不再保留（告知，不拦）。前端校验与服务端同一套规则（名称、命令、地址、变量名 / 请求头名、重名、请求头与密钥变量的值不能换行），只为早点告诉用户；服务端报错照样显示在表单里。
+- 添加 Skill（`SkillInstallDialog.tsx`，需求 4.3）：来源三选一——本地目录（复用 `DirectoryPicker`，新增 `purpose="read"`：只判断能不能读、不提 Git 与「也关联给了」，手动输入的标签改为「文件夹的绝对路径」）、zip（选文件，超过 30 MiB 当场说明不上传，读成 base64 随请求发）、git（地址必填，分支 / 标签、子目录可选，说明只取最新一版、最长 2 分钟、要密码的直接失败）。装好后对话框里显示「已安装」、名称、说明、正文预览；能力名与 SKILL.md 的 name 不同（同名加了序号）时说一句。
+- 按项目启用（`CapabilityProjectsDialog.tsx`，R9、D9）：项目来自已有查询（关联了代码目录的项目 `workspaceMappingsQuery`，同一个本机项目只列一次；名字用需求服务上的项目名 `projectsQuery`，拿不到用本机名）。每个项目一个开关，即时保存（`PUT /:id/projects` 整组替换：关掉 = 记 `enabled: false`，打开 = 去掉这条单独设置；别的项目——包括列表里没有的——原样带上）；「全部项目启用」= 清空单独设置。先改界面，失败回滚并提示「没能保存 · 重试」；连着切两个时只有最后一次写缓存（同 `useUpdateLocalSettings` 的做法）。列表外还有单独关掉的项目时说一句。没有关联目录时给「去关联代码目录」。
+- 删除：确认对话框（`confirm-policy` 新增 `delete-capability`）说明后果（MCP：凭据一并删除；Skill：能力库里的那份删除、原文件夹或仓库不受影响）。Skill 删除回 200 + `keptInstallDir` 时用提示（warning，不是错误）告诉「安装目录没有删掉：<目录>，需要的话请自己处理」。
+- 数据层：`api/client.ts` 加 8 个方法（列表、MCP 增改删与测试、Skill 安装与删除、按项目启用）；`queries.ts` 加 `capabilitiesQuery`（键 `["settings","capabilities"]`）。纯逻辑在 `sections/capabilities/capability-logic.ts`（草稿与校验、「留空 = 保留」、只发改了的部分、展示摘要、按项目启用的整组计算）。
+- 文案：新字典分区 `settingsCapabilities`（中英）；`settings.sections` / `settings.search` 增改；`requirements.directoryPicker` 加 `manualLabelFolder`、`verdict.readable / noRead`。英文字典无中文。
+- gate-c（只改，未跑）：新增一步 `capabilities-page`（`server/test/gate-c/steps/capabilities-page.ts`，排在 `mcp-settings` 之后，前置 `v2-user-path`）：打开 `/settings/capabilities`、导航停在「我的能力」且能力组是三项 → 添加命令行 MCP（`node` + `server/test/fixtures/fake-upstream-mcp.mjs`，环境变量 `FAKE_MCP_TOKEN` 标为密钥）→ 列表里凭据只有掩码 → 测试列出 2 个工具、`lookup` 只读、`create_item` 写，工具统计更新 → 页面源码、所有输入框的值、修改对话框（值留空、提示里是掩码）、`GET /api/v1/capabilities` 回包里都没有密钥明文 → 删除（确认后）行消失；中途失败时 `finally` 经接口删掉这一项。`settings-shell`：导航顺序加 `capabilities`；原来点「Skills」改为点「Skills（Codex 自带）」并核对页头说明，再到「MCP（Codex 自带）」点「去我的能力」跳到 `/settings/capabilities`。`mcp-settings`：导航链接名改为「MCP（Codex 自带）」。英文冒烟 `en-settings`：加开「My capabilities」页做漏翻检查（`ui-text` 的 `settings.sections` 加 `capabilities`）。testid 基线重生成（静态 580 对，新增 56 个都是静态的；动态仍 15 处）。
+
+**与派工 / 设计的偏差**
+- 「嵌套 SKILL.md 若接口返回提示就显示一句」：C1-1 的安装接口不返回这类提示（只回 `CapabilityDto`），没做；接口加了再接。
+- 需求第十一节草图里「我的能力 │ Codex 自带」是页内两栏；按派工做成导航三项（Codex 自带两页仍是独立分组）。
+- 本地目录选择复用了需求页的 `DirectoryPicker`（加 `purpose` 参数），没有另做一个。
+- 「测试」不在保存时自动跑（会启动用户填的命令）：保存后行上有「测试」按钮，没测过时工具统计一栏提示去测试。
+
+**ADR-0004 自查**：没有新增拒绝式守卫。前端校验都是服务端已有规则的提前告知（服务端照样校验）；zip 30 MiB 是服务端与 0.11.0 已有的上限，前端只是不白传；引用了没定义的 `${名}`、换连接方式丢字段、列表外的关掉项都只告知不拦；删除只做一次确认（与旧页一致），留下的目录如实告知。
+
+**测试**：`web/test/settings-capabilities.test.tsx`（21 个：MCP 行的各项显示与凭据只有掩码、Skills 视图与降级标注与预览、锚点切视图、空状态；添加 MCP 的必填 / 密钥密码框 / 带值发出 / 密钥变量与未定义引用提醒、变量名不合法指出那一行、HTTP 地址校验与请求头密钥、修改时密钥留空 = 不发值且只改名称只发 name、换连接方式的告知、没改不发请求；测试成功列工具与只读 / 写、连不上如实说明且不当接口错误；按项目启用的整组替换（保留列表外的关掉项）与「全部项目启用」、失败回滚；删除 MCP、删除 Skill 留下目录时提示、都删掉不打扰；添加 Skill 的 git 与改名说明、本地目录只要求能读、zip 超限不上传、zip 读成 base64；两个旧页面的页头与跳转）、`web/test/capability-logic.test.ts`（10 个纯逻辑）、`web/test/settings-logic.test.ts`（导航三项、搜索收录我的能力与两个视图）、`settings-i18n-en.test.tsx`（英文导航名）。
+- 质量门（worktree `client/`，`TMPDIR=/private/tmp/claude-501/c1dt`）：typecheck、lint 通过；test 通过（contracts 12、desktop 47、server 1012、web 1072）；`testid:check` 通过。gate-c 未跑。
+
+**待主线程走查**
+- 分支栈上看一遍布局：行内信息较多（名称、两枚徽标、来源、支持、工具与凭据），八家 Agent 时支持一行会换行；测试结果展开、对话框里的编辑行在窄窗口下的样子；深色主题下降级的警告色。
+- 真实假上游（gate-c 同款）走一遍：添加 → 测试 → 修改（只改名 / 改命令 / 密钥留空保留）→ 按项目启用 → 删除；HTTP 方式带 `Authorization` 密钥；三种 Skill 来源各装一个（git 经代理时的「仍在安装…」）。
+- gate-c 新步骤与 `settings-shell` 改动在虚拟机上真跑一遍（中文全量 + 英文冒烟）。
+
 ## 变更记录
 
 | 日期 | 版本 | 变更 |
@@ -873,3 +906,4 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 | 2026-10-12 | v2.10 | C1-3 Skills 挂载实施记录草稿（第十三节） |
 | 2026-10-12 | v2.11 | C1-3 独立复核与修正（第十三节） |
 | 2026-10-12 | v2.12 | C1-3 聚焦复核与修正（第十三节） |
+| 2026-10-12 | v2.13 | C1-4 能力页实施记录草稿（第十三节） |

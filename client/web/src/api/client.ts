@@ -27,6 +27,14 @@ import type {
   TrialTarget,
   UpdateAgentSettingsRequest,
   McpServerDto,
+  CapabilityDto,
+  CapabilityListDto,
+  CapabilityRemoveResultDto,
+  CreateMcpCapabilityRequest,
+  InstallSkillCapabilityRequest,
+  McpCapabilityTestDto,
+  UpdateCapabilityProjectsRequest,
+  UpdateMcpCapabilityRequest,
   ApprovalDto,
   AttachmentDto,
   CreateSessionRequest,
@@ -913,6 +921,37 @@ export const api = {
       method: "POST",
       body: {},
     }),
+
+  // ── 能力层一期「我的能力」（C1-1 的接口；C1-4 的设置页用）。读回里密钥只有已填 / 掩码。
+  listCapabilities: () => request<CapabilityListDto>("/api/v1/capabilities"),
+
+  createMcpCapability: (body: CreateMcpCapabilityRequest) =>
+    request<CapabilityDto>("/api/v1/capabilities/mcp", { method: "POST", body }),
+
+  /** 不带的部分不改；密钥字段不带值 = 保留已存的。 */
+  updateMcpCapability: (id: string, body: UpdateMcpCapabilityRequest) =>
+    request<CapabilityDto>(`/api/v1/capabilities/mcp/${encodeURIComponent(id)}`, { method: "PUT", body }),
+
+  removeMcpCapability: (id: string) =>
+    request<void>(`/api/v1/capabilities/mcp/${encodeURIComponent(id)}`, { method: "DELETE", expectedStatus: 204 }),
+
+  /** 连不上不是接口错误：200 + ok = false 并带原因。 */
+  testMcpCapability: (id: string) =>
+    request<McpCapabilityTestDto>(`/api/v1/capabilities/mcp/${encodeURIComponent(id)}/test`, { method: "POST", body: {} }),
+
+  installSkillCapability: (body: InstallSkillCapabilityRequest) =>
+    request<CapabilityDto>("/api/v1/capabilities/skills", { method: "POST", body }),
+
+  /** 都删掉了回 204（这里给 null）；留下了安装目录时回 200 + 那个目录（记录照删，不是错误）。 */
+  removeSkillCapability: async (id: string): Promise<CapabilityRemoveResultDto | null> =>
+    (await request<CapabilityRemoveResultDto | undefined>(`/api/v1/capabilities/skills/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      expectedStatus: 204,
+    })) ?? null,
+
+  /** 整组替换单独设置；空数组 = 回到对所有项目启用。 */
+  setCapabilityProjects: (id: string, body: UpdateCapabilityProjectsRequest) =>
+    request<CapabilityDto>(`/api/v1/capabilities/${encodeURIComponent(id)}/projects`, { method: "PUT", body }),
 
   /** pr9：设置页内嵌自检卡片用的 JSON 读取（HTML /doctor 页仍保留）。 */
   runDoctor: () => request<DoctorResultDto>("/api/v1/doctor"),

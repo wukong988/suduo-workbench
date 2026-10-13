@@ -28,18 +28,22 @@ import type { Messages } from "../../../i18n/messages/index.js";
  * 选中后即时检查：能否读写、是否 Git 仓库、当前分支。
  * 键盘：↑↓ 移动，Enter / 空格选中，→ 进入子目录，← 回上一级（列表只占一个 Tab 位）。
  * 目录已关联给其他项目时只提示、不拦（一个目录可以关联多个项目，ADR-0004）。
+ * `purpose="read"`：只需要读的目录（安装 Skill，能力层 C1-4）——只看能不能读，不提 Git 与「也关联给了」。
  */
 export function DirectoryPicker({
   value,
   onChange,
   onValidityChange,
   remoteProjectId,
+  purpose = "code",
 }: {
   value: string;
   onChange(path: string): void;
   onValidityChange?(valid: boolean): void;
   /** 正在给哪个项目选目录：这个项目自己的关联不算「也关联给了」。 */
   remoteProjectId?: string;
+  /** code：项目的代码目录（要能读写、最好是 Git 仓库）；read：只读取（如 Skill 文件夹）。 */
+  purpose?: "code" | "read";
 }) {
   const t = useT();
   const text = t.requirements.directoryPicker;
@@ -60,8 +64,8 @@ export function DirectoryPicker({
     staleTime: 5_000,
     retry: false,
   });
-  const verdict = judge(deferredValue === "" ? undefined : inspection.data, t);
-  const otherProjectIds = deferredValue === "" ? [] : otherLinkedProjects(inspection.data, remoteProjectId);
+  const verdict = judge(deferredValue === "" ? undefined : inspection.data, t, purpose);
+  const otherProjectIds = deferredValue === "" || purpose === "read" ? [] : otherLinkedProjects(inspection.data, remoteProjectId);
   // 只有真要显示「也关联给了」时才取项目名。
   const projects = useQuery({ ...projectsQuery, enabled: otherProjectIds.length > 0 });
 
@@ -141,12 +145,12 @@ export function DirectoryPicker({
     <div className="flex flex-col gap-3">
       {manual ? (
         <div className="flex flex-col gap-1.5">
-          <label htmlFor="directory-manual" className="text-small font-medium">{text.manualLabel}</label>
+          <label htmlFor="directory-manual" className="text-small font-medium">{purpose === "read" ? text.manualLabelFolder : text.manualLabel}</label>
           <Input
             id="directory-manual"
             autoFocus
             className="font-mono"
-            placeholder="/Users/you/code/order-center"
+            placeholder={purpose === "read" ? "/Users/you/skills/commit-style" : "/Users/you/code/order-center"}
             value={value}
             onChange={(event) => onChange(event.target.value)}
           />
@@ -307,11 +311,13 @@ const TONE_CLASS = { idle: "text-subtle-foreground", ok: "text-success", warn: "
 function judge(
   inspection: LocalDirInspectionDto | undefined,
   t: Messages,
+  purpose: "code" | "read" = "code",
 ): { tone: keyof typeof TONE_CLASS; text: string } {
   const text = t.requirements.directoryPicker.verdict;
   if (inspection === undefined) return { tone: "idle", text: text.idle };
   if (!inspection.exists) return { tone: "error", text: text.missing };
   if (!inspection.isDirectory) return { tone: "error", text: text.notDirectory };
+  if (purpose === "read") return inspection.readable ? { tone: "ok", text: text.readable } : { tone: "error", text: text.noRead };
   if (!inspection.readable || !inspection.writable) return { tone: "error", text: text.noAccess };
   if (!inspection.isGitRepo) return { tone: "warn", text: text.notGitRepo };
   return { tone: "ok", text: inspection.branch === null ? text.ok : text.okOnBranch(inspection.branch) };
