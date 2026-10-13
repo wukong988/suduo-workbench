@@ -88,11 +88,40 @@ export const conversation = {
     rename: "重命名会话",
     requirementHint: "关联需求：在检查面板查看",
     requirementFallback: "关联需求",
-    noticesLabel: (count: number) => `运行提示 ${String(count)} 条`,
     noticesTitle: "运行提示",
     openInspector: "打开检查面板",
     closeInspector: "收起检查面板",
     inspector: "检查面板",
+  },
+  /**
+   * 会话头的「会话信息」（能力层一期 C1-5a，需求 4.4）：本会话挂了哪些能力（我的 MCP、Skills）与运行提示。
+   * 运行提示的标题沿用 header.noticesTitle。
+   */
+  sessionInfo: {
+    button: "会话信息",
+    /** 有运行提示时按钮的可访问名。 */
+    buttonWithNotices: (count: number) => `会话信息（运行提示 ${String(count)} 条）`,
+    title: "会话信息",
+    capabilities: {
+      title: "能力",
+      mcpTitle: "我的 MCP",
+      toolCount: (total: number, read: number, write: number) => `${String(total)} 个工具：${String(read)} 个只读 / ${String(write)} 个写`,
+      toolCountUnknown: "工具数还不知道（没测试过，也还没连上过）",
+      writeConfirm: "写操作在调用之前会请你确认",
+      /** 只读会话（评审等）：写操作直接拒绝，不弹确认。 */
+      writeReadonly: "只读会话：写操作不执行",
+      skillsTitle: "Skills",
+      native: "原生",
+      degraded: "降级",
+      nativeHint: "这家 Agent 原生加载这个 Skill",
+      degradedNote: "这家 Agent 通过 SuDuo 的 skill_list / skill_read 读取 Skill",
+      room: "房间会话（讨论里 @ 的共享 Agent）不提供我的能力：不挂我的 MCP，也不挂 Skills",
+      skillsReadonly: "Claude 只读档用不了 Skill：Skill 已挂上，但这一档里模型调用不了",
+      empty: "这个会话没有挂我的能力。",
+      add: "去「设置 › 我的能力」添加",
+      /** 挂载在开回合、续接时定下。 */
+      footnote: "按开回合或续接时的设置挂载；之后改了启用，下次续接才生效。",
+    },
   },
   /** 输入框底栏的模型与推理强度（本会话）。档位名在 sessions.effort。 */
   model: {

@@ -1,6 +1,6 @@
 import type { SessionDto } from "@suduo/client-contracts";
 import { Link } from "@tanstack/react-router";
-import { FileTextIcon, FolderGit2Icon, ForwardIcon, GitForkIcon, InfoIcon, PanelRightIcon, PencilIcon, ScanSearchIcon, Share2Icon } from "lucide-react";
+import { FileTextIcon, FolderGit2Icon, ForwardIcon, GitForkIcon, PanelRightIcon, PencilIcon, ScanSearchIcon, Share2Icon } from "lucide-react";
 import { useState } from "react";
 import type { StreamNotice } from "../../event-projection/reducer.js";
 import { useLossCheck, useT } from "../../i18n/provider.js";
@@ -8,14 +8,14 @@ import { sessionStatusLabel, type SessionUiStatus } from "../../ui/session-statu
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Kbd } from "@/components/ui/kbd";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { SessionInfoButton } from "./SessionInfo.js";
 import { SessionStatusDot } from "./SessionStatusDot.js";
 
 /**
  * 会话头（需求 §4.5）：标题（原地重命名）、关联需求、代码目录、状态；
- * 模型配置类提示收进这里的提示图标，不进对话流；右侧开关检查面板（⌘J）。
+ * 会话信息（本会话挂的能力、运行提示——模型配置类提示收在这里，不进对话流）；右侧开关检查面板（⌘J）。
  */
 export function SessionHeader({
   session,
@@ -137,24 +137,8 @@ export function SessionHeader({
           <span className="truncate">{folder}</span>
         </span>
       )}
-      {notices.length === 0 ? null : (
-        <Popover>
-          {/* 不与 Tooltip 叠两层 asChild 触发器：直接用 title。 */}
-          <PopoverTrigger asChild>
-            <Button size="icon-sm" variant="ghost" aria-label={text.noticesLabel(notices.length)} title={text.noticesTitle}>
-              <InfoIcon />
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent align="end" className="w-96">
-            <p className="m-0 mb-2 text-small font-medium text-foreground">{text.noticesTitle}</p>
-            <ul className="m-0 flex list-none flex-col gap-2 p-0">
-              {notices.map((notice) => (
-                <li key={notice.id} className="text-small text-muted-foreground">{notice.text}</li>
-              ))}
-            </ul>
-          </PopoverContent>
-        </Popover>
-      )}
+      {/* 会话信息：本会话挂的能力（C1-5a）与运行提示（模型配置类提示收在这里，不进对话流）。 */}
+      <SessionInfoButton session={session} notices={notices} />
       {trialId === undefined ? null : (
         <Button asChild size="sm" variant="ghost">
           <Link to="/trials/$trialId" params={{ trialId }} data-testid="open-trial">

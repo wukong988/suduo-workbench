@@ -22,6 +22,7 @@ import type {
 } from "@suduo/client-contracts";
 import { CapabilityStore } from "../src/application/capabilities/capability-store.js";
 import { ClaudeSkillPlugins, claudeSkillSetKey } from "../src/application/capabilities/claude-skill-plugins.js";
+import { sessionCapabilitiesProvider } from "../src/application/capabilities/session-capabilities.js";
 import { SkillMountService, withSkillCatalog, withSkillToolNames, withSkillTools } from "../src/application/capabilities/skill-mount.js";
 import { withSkillTools as withSkillToolHost } from "../src/application/capabilities/skill-tools.js";
 import { RuntimeSupervisor, toolServerTools } from "../src/application/runtime-supervisor.js";
@@ -228,7 +229,8 @@ function sessionsStack() {
   const supervisor = new RuntimeSupervisor(registry, {}, { tokens, url: () => "http://127.0.0.1:1/mcp" });
   supervisor.setSkillMounts(lib.mounts);
   const service = new SessionService(lib.database, lib.projects, sessions, threads, supervisor);
-  service.setCapabilities((record) => lib.mounts.sessionCapabilities(record));
+  // 与本机服务同一套装配：Skills + 我的 MCP（这里的监督器不挂我的 MCP，令牌里没有能力 → mcp 为空）。
+  service.setCapabilities(sessionCapabilitiesProvider({ skills: lib.mounts, tokens, tools: { forProject: () => [], listedStats: () => null }, store: lib.store }));
   const setup = { developerInstructions: "需求卡", dynamicTools: [{ name: "suduo_requirement_get", description: "读需求", inputSchema: { type: "object" } }] };
   return { ...lib, sessions, threads, codex, acp, supervisor, service, setup, tokens };
 }
@@ -248,6 +250,8 @@ describe("监督器：建线程、续接时组装并交给运行时", () => {
         { capabilityId: stack.gamma.id, name: "gamma", skillName: "gamma", description: "gamma 的用途", support: "native" },
       ],
       skillsNote: null,
+      mcp: [],
+      mcpNote: null,
     });
   });
 
@@ -280,7 +284,7 @@ describe("监督器：建线程、续接时组装并交给运行时", () => {
     expect(input.toolServer?.tools).toEqual(["requirement_get"]);
     expect(input.developerInstructions).toBe("需求卡");
     expect(input.skills?.enabled).toEqual([]);
-    expect(stack.service.get(created.id).capabilities).toEqual({ skills: [], skillsNote: "room" });
+    expect(stack.service.get(created.id).capabilities).toEqual({ skills: [], skillsNote: "room", mcp: [], mcpNote: "room" });
   });
 });
 

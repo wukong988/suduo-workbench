@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 591,
+  "total": 602,
   "files": {
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
@@ -433,6 +433,19 @@
       "share-snapshot",
       "share-write-handoff",
       "side-requirement-entry"
+    ],
+    "web/src/features/sessions/SessionInfo.tsx": [
+      "session-capabilities",
+      "session-capabilities-add",
+      "session-capabilities-degraded",
+      "session-capabilities-empty",
+      "session-capabilities-note",
+      "session-capabilities-write",
+      "session-capability-mcp",
+      "session-capability-skill",
+      "session-info-button",
+      "session-info-notices",
+      "session-info-panel"
     ],
     "web/src/features/sessions/SessionList.tsx": [
       "new-session",

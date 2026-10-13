@@ -217,6 +217,13 @@ export const englishSessionTurnStep: GateCStep = {
       allowed: [ACCEPT_PROMPT],
       mustCover: ["conversation-stream", "tool-card", "message-input"],
     });
+    // 会话信息（能力层 C1-5a）：「能力」一节（英文冒烟里没加我的能力，是空状态与「去设置添加」）与运行提示也要是英文。
+    await page.getByTestId("session-info-button").click();
+    const info = page.getByTestId("session-info-panel");
+    await info.getByTestId("session-capabilities").waitFor({ timeout: 10_000 });
+    await auditUntranslatedText(context, "session-info", { mustCover: ["session-info-panel", "session-capabilities"] });
+    await page.keyboard.press("Escape");
+    await info.waitFor({ state: "hidden" });
   },
 };
 

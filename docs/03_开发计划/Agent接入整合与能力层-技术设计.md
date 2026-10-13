@@ -843,8 +843,6 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 - Codex 线程运行中新装 Skill（根目录已登记）会不会被已在跑的线程看到；房间线程建于能力库为空时、之后装了 Skill 的情况同理。
 - Windows：目录联接、`rmSync` 删联接不碰能力库、复制退路；路径大小写不同时 `skills/list` 过滤。
 
----
-
 ### C1-4 能力页——2026-10-12，分支 `feat/c1-capability-page`（基于 main `0ca9d55`，含 C1-1）【草稿；独立复核与修正见本节末；主线程走查待补】
 
 只做设置页：「我的能力」页与两个旧页面（Codex 自带）的页头。用 C1-1 的接口，后端与契约未改。不碰审批坞与会话页（C1-2 / C1-3）。
@@ -890,6 +888,33 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 - 真实假上游（gate-c 同款）走一遍：添加 → 测试 → 修改（只改名 / 改命令 / 密钥留空保留）→ 按项目启用 → 删除；HTTP 方式带 `Authorization` 密钥；三种 Skill 来源各装一个（git 经代理时的「仍在安装…」）。
 - gate-c 新步骤与 `settings-shell` 改动在虚拟机上真跑一遍（中文全量 + 英文冒烟）。
 
+### C1-5a 会话信息里的能力与 gate-c 能力挂载——2026-10-13，分支 `feat/c1-session-capabilities`（基于 main `298f34f`，含 C1-1 至 C1-3）【草稿，待主线程实测与复核】
+
+补需求 4.4 的前半句（会话信息里列出本会话挂了哪些能力），并按第五节给 gate-c 加「能力挂载」一步。不改挂载、转发与确认的逻辑。
+
+**实施要点**（路径相对 `client/`）
+- 契约 `contracts/src/capabilities.ts`：`SessionCapabilitiesDto` 加 `mcp: SessionMcpCapabilityDto[]`（`capabilityId / name / shortName / toolCount / readCount / writeCount`）与 `mcpNote: "room" | null`。只有名称、短名与统计，不含命令、环境变量与任何凭据（R6）。
+- 服务端 `server/src/application/capabilities/session-capabilities.ts`：`sessionMcpCapabilities` 按 C1-2 的令牌授予取本会话挂的我的 MCP（`ToolTokenRegistry.grantFor(sessionId).capabilityIds`）；这次本机服务运行里还没签过令牌（会话没开过回合、重启后还没续接）时按现在的项目启用算（`CapabilityToolRegistry.forProject`，= 下次会挂的）。房间会话为空并标 `room`（R7）。令牌签过之后删掉的能力不列。工具数优先用这次运行里去上游列过的（`CapabilityToolRegistry.listedStats`，新增：只认配置没变的缓存），否则用最近一次「测试」记下的统计，都没有给 null。按名称排序。读能力库出错只记日志 `session.capabilities_failed`、这一节为空，不拦会话详情。`sessionCapabilitiesProvider` 把 Skills（C1-3，`SkillMountService.sessionCapabilities` 返回类型收窄为 Skills 那一半）与我的 MCP 合成会话详情的 `capabilities`，`server-application.ts` 用它装配。
+- 前端 `web/src/features/sessions/SessionInfo.tsx`：会话头原来只有运行提示时才出现的提示图标，改为常驻的「会话信息」按钮（`session-info-button`；有运行提示时按钮带一个小点、可访问名写条数；旧服务端没有 `capabilities` 又没有提示时不显示）。面板（`session-info-panel`）打开时重取一次会话详情（挂载在开回合 / 续接时才定、工具数在 Agent 连上来列过之后才知道），取不到用打开前的那份。「能力」一节（`session-capabilities`）：我的 MCP 每项写名称与「n 个工具：a 个只读 / b 个写」（不知道时如实说），下面一句「写操作在调用之前会请你确认」（只读会话写「写操作不执行」）；Skills 每项写名称、说明与「原生 / 降级」，有降级时写明「这家 Agent 通过 SuDuo 的 skill_list / skill_read 读取 Skill」；`skillsNote = readonly` 说明 Claude 只读档用不了 Skill；房间会话一句说明、不给添加入口；什么都没挂时空状态加「去「设置 › 我的能力」添加」（链接 `/settings/capabilities`，C1-4 的页面；C1-4 合入前这个地址会落回默认分组）。运行提示挪到同一个面板下半部分。文案进中英字典（`conversation.sessionInfo`）。testid 基线更新（新增 11 个，静态 542 对）。
+- gate-c 新步骤 `server/test/gate-c/steps/capability-mount.ts`（登记在 `mcp-settings` 之后，前置 `v2-user-path`；C1-4 的 `capabilities-page` 合入后排它后面）：经 `/api/v1/capabilities/mcp` 加命令行 MCP（假上游 `fake-upstream-mcp.mjs`，`FAKE_MCP_TOKEN` 标为密钥）→ 经 `/api/v2/projects/:id/sessions` 开 Codex 会话（每步确认档）→ 发消息要求依次调 `<短名>__lookup` 与 `<短名>__create_item` → 审批坞里的工具调用前确认卡只为 `create_item` 弹出（`data-tool`），标题与来源写「我的 MCP gate-c-mount」，点「同意」→ 回合完成，时间线上两次调用都写「调用 我的 MCP gate-c-mount · …」→ 会话信息面板「能力」里这个 MCP 显示「2 个工具：1 个只读 / 1 个写」→ 确认卡、面板与会话详情接口里都没有密钥 → 删掉能力（中途失败也删）。模型没调用时（回合结束还没见到卡）换一句更直接的话再发一次；之后若又为 `create_item` 弹卡照样同意，为只读工具弹卡、或没调 `lookup` 都判失败。截图 20–22。
+- 英文冒烟 `en-session-turn` 末尾打开会话信息面板查漏翻（英文冒烟没加我的能力，查的是空状态与添加入口）。
+
+**与派工 / 设计的偏差**
+- `toolCount / readCount / writeCount` 可为 null（没测过、也还没连上过时不编数字）。
+- 会话信息没有现成的面板：派工说的「右上角的信息按钮」原来只在有运行提示时出现、内容只有提示，这次改成常驻的「会话信息」并把提示收进去。
+- 「写操作调用前会确认」在只读会话（评审等）里改写成「写操作不执行」（C1-2 已定只读档直接拒写）。没有区分本会话是否已点过「完全同意」（之后的写不再询问），界面暂不提示。
+
+**测试**：`server/test/session-capabilities.test.ts`（6 个：普通会话按令牌列出、工具数从未知到测试统计再到列出的、详情里无密钥 / 命令 / 环境变量、改连接方式回到未知；房间会话；没有我的 MCP 与项目里关掉；签令牌后关掉仍列、没有令牌按现在的启用；删掉的不列与读库出错不拦；`listedStats` 只认配置没变的）；`skill-mount.test.ts` 改用合成的 provider（断言补 `mcp`、`mcpNote`）。web `session-info.test.tsx`（9 个：MCP 与 Skills 正常、工具数未知与只读会话、降级与 Claude 只读档、房间、空状态与入口地址、英文各分支无中文、没有能力数据时不显示按钮、打开时重取与运行提示、重取失败用原来的）；`conversation-i18n-en.test.tsx` 改按钮名断言。
+
+**质量门**（client，按退出码）：`pnpm typecheck` 0、`pnpm lint` 0、`pnpm test` 0（contracts 12、desktop 47、server 118 个文件 / 1087、web 113 / 1055）、`pnpm testid:check` 通过（542 对）。gate-c 只写了步骤代码，未跑。
+
+**待主线程实测**
+- gate-c 中文全量的 `capability-mount`（虚拟机、真实 Codex）：模型是否稳定按顺序调两个工具、确认卡是否只为写工具弹出、面板里的工具数是否为 2；英文冒烟 `en-session-turn` 新加的面板漏翻检查。
+- 分支栈上 Claude / OpenCode 会话的会话信息（原生 / 降级、Claude 只读档说明）、房间任务会话的说明。
+- 与 C1-4 合并：`registry.ts` 的顺序（放到 `capabilities-page` 之后）、testid 基线重生成。
+
+---
+
 ## 变更记录
 
 | 日期 | 版本 | 变更 |
@@ -920,3 +945,4 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 | 2026-10-12 | v2.12 | C1-3 聚焦复核与修正（第十三节） |
 | 2026-10-12 | v2.13 | C1-4 能力页实施记录草稿（第十三节） |
 | 2026-10-12 | v2.14 | C1-4 独立复核与修正（第十三节） |
+| 2026-10-13 | v2.15 | C1-5a 会话信息里的能力与 gate-c 能力挂载实施记录草稿（第十三节） |

@@ -1,0 +1,230 @@
+// @vitest-environment jsdom
+
+import type { SessionCapabilitiesDto, SessionDto } from "@suduo/client-contracts";
+import { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+/** 会话头的「会话信息」：本会话挂的能力（能力层一期 C1-5a，需求 4.4）与运行提示。 */
+
+const apiMocks = vi.hoisted(() => ({ getSession: vi.fn() }));
+vi.mock("../src/api/client.js", () => ({ api: apiMocks }));
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ to, params, children, ...rest }: { to: string; params?: Record<string, string>; children?: ReactNode } & Record<string, unknown>) => {
+    const href = Object.entries(params ?? {}).reduce((path, [key, value]) => path.replace(`$${key}`, value), to);
+    return (
+      <a href={href} {...rest}>
+        {children}
+      </a>
+    );
+  },
+}));
+
+const { SessionCapabilities, SessionInfoButton } = await import("../src/features/sessions/SessionInfo.js");
+const { applyLocalePreference } = await import("../src/i18n/locale.js");
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const CJK = /[\u3000-\u303f\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]/u;
+
+function capabilities(patch: Partial<SessionCapabilitiesDto> = {}): SessionCapabilitiesDto {
+  return {
+    skills: [{ capabilityId: "sk-1", name: "commit-style", skillName: "commit-style", description: "本组提交信息的写法", support: "native" }],
+    skillsNote: null,
+    mcp: [{ capabilityId: "mcp-1", name: "jira", shortName: "jira", toolCount: 8, readCount: 6, writeCount: 2 }],
+    mcpNote: null,
+    ...patch,
+  };
+}
+
+function sessionFixture(patch: Partial<SessionDto> = {}): SessionDto {
+  return {
+    id: "s-1",
+    projectId: "p1",
+    title: "导出接口",
+    state: "active",
+    purpose: "general",
+    approvalMode: "ask",
+    model: null,
+    reasoningEffort: null,
+    kind: "normal",
+    agentId: "codex",
+    createdAt: 1,
+    updatedAt: 1,
+    lastActivityAt: 1,
+    version: 1,
+    threads: [],
+    capabilities: capabilities(),
+    ...patch,
+  };
+}
+
+let root: Root | null = null;
+let container: HTMLDivElement | null = null;
+async function render(node: ReactNode): Promise<HTMLDivElement> {
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root?.render(node));
+  return container;
+}
+async function settle(): Promise<void> {
+  for (let index = 0; index < 4; index += 1) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+}
+const q = (node: ParentNode, id: string) => node.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+const all = (node: ParentNode, id: string) => [...node.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)];
+
+beforeEach(() => {
+  applyLocalePreference("zh-CN");
+});
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  container?.remove();
+  root = null;
+  container = null;
+  document.body.innerHTML = "";
+  vi.clearAllMocks();
+  applyLocalePreference("system");
+  localStorage.clear();
+});
+
+describe("「能力」一节", () => {
+  it("我的 MCP：名称、工具数（n 个只读 / m 个写）、写操作调用前确认；Skills：名称、说明、原生；不出现空状态", async () => {
+    const node = await render(<SessionCapabilities capabilities={capabilities()} readonly={false} />);
+    const mcp = all(node, "session-capability-mcp");
+    expect(mcp.map((item) => item.dataset["name"])).toEqual(["jira"]);
+    expect(mcp[0]?.dataset["toolCount"]).toBe("8");
+    expect(mcp[0]?.textContent).toContain("8 个工具：6 个只读 / 2 个写");
+    expect(q(node, "session-capabilities-write")?.textContent).toBe("写操作在调用之前会请你确认");
+    const skill = q(node, "session-capability-skill");
+    expect(skill?.dataset["support"]).toBe("native");
+    expect(skill?.textContent).toContain("commit-style");
+    expect(skill?.textContent).toContain("原生");
+    expect(skill?.textContent).toContain("本组提交信息的写法");
+    expect(q(node, "session-capabilities-degraded")).toBeNull();
+    expect(q(node, "session-capabilities-empty")).toBeNull();
+    expect(q(node, "session-capabilities")?.textContent).toContain("下次续接才生效");
+  });
+
+  it("工具数不知道时如实说；只读会话写「写操作不执行」", async () => {
+    const node = await render(
+      <SessionCapabilities
+        capabilities={capabilities({ skills: [], mcp: [{ capabilityId: "mcp-1", name: "jira", shortName: "jira", toolCount: null, readCount: null, writeCount: null }] })}
+        readonly
+      />,
+    );
+    const mcp = q(node, "session-capability-mcp");
+    expect(mcp?.dataset["toolCount"]).toBeUndefined();
+    expect(mcp?.textContent).toContain("工具数还不知道");
+    expect(q(node, "session-capabilities-write")?.textContent).toBe("只读会话：写操作不执行");
+    expect(q(node, "session-capability-skill")).toBeNull();
+  });
+
+  it("降级：标「降级」并写明经 SuDuo 的 skill_list / skill_read 读取；Claude 只读档说明用不了 Skill", async () => {
+    const node = await render(
+      <SessionCapabilities
+        capabilities={capabilities({
+          mcp: [],
+          skills: [{ capabilityId: "sk-1", name: "commit-style", skillName: "commit-style", description: "", support: "degraded" }],
+          skillsNote: "readonly",
+        })}
+        readonly={false}
+      />,
+    );
+    const skill = q(node, "session-capability-skill");
+    expect(skill?.dataset["support"]).toBe("degraded");
+    expect(skill?.textContent).toContain("降级");
+    expect(q(node, "session-capabilities-degraded")?.textContent).toBe("这家 Agent 通过 SuDuo 的 skill_list / skill_read 读取 Skill");
+    const note = q(node, "session-capabilities-note");
+    expect(note?.dataset["note"]).toBe("readonly");
+    expect(note?.textContent).toContain("Claude 只读档用不了 Skill");
+    expect(q(node, "session-capability-mcp")).toBeNull();
+  });
+
+  it("房间会话：说明不提供我的能力，不给「去设置添加」", async () => {
+    const node = await render(<SessionCapabilities capabilities={capabilities({ skills: [], skillsNote: "room", mcp: [], mcpNote: "room" })} readonly />);
+    const note = q(node, "session-capabilities-note");
+    expect(note?.dataset["note"]).toBe("room");
+    expect(note?.textContent).toContain("房间会话");
+    expect(q(node, "session-capabilities-empty")).toBeNull();
+    expect(q(node, "session-capabilities-add")).toBeNull();
+  });
+
+  it("什么都没挂：空状态与「去设置 › 我的能力」入口", async () => {
+    const node = await render(<SessionCapabilities capabilities={capabilities({ skills: [], mcp: [] })} readonly={false} />);
+    expect(q(node, "session-capabilities-empty")?.textContent).toContain("这个会话没有挂我的能力");
+    const add = q(node, "session-capabilities-add");
+    expect(add?.getAttribute("href")).toBe("/settings/capabilities");
+    expect(add?.textContent).toBe("去「设置 › 我的能力」添加");
+    expect(q(node, "session-capability-mcp")).toBeNull();
+    expect(q(node, "session-capability-skill")).toBeNull();
+  });
+
+  it("英文界面：各分支都没有中文（人写的说明除外）", async () => {
+    applyLocalePreference("en");
+    const cases: Array<[SessionCapabilitiesDto, boolean]> = [
+      [capabilities({ skills: [{ capabilityId: "sk-1", name: "commit-style", skillName: "commit-style", description: "", support: "native" }] }), false],
+      [capabilities({ mcp: [{ capabilityId: "m", name: "jira", shortName: "jira", toolCount: 1, readCount: 1, writeCount: 0 }], skills: [{ capabilityId: "sk-1", name: "x", skillName: "x", description: "", support: "degraded" }], skillsNote: "readonly" }), true],
+      [capabilities({ mcp: [{ capabilityId: "m", name: "jira", shortName: "jira", toolCount: null, readCount: null, writeCount: null }], skills: [] }), false],
+      [capabilities({ skills: [], skillsNote: "room", mcp: [], mcpNote: "room" }), true],
+      [capabilities({ skills: [], mcp: [] }), false],
+    ];
+    const texts: string[] = [];
+    for (const [value, readonly] of cases) {
+      const node = await render(<SessionCapabilities capabilities={value} readonly={readonly} />);
+      texts.push(node.textContent ?? "");
+      await act(async () => root?.unmount());
+      container?.remove();
+    }
+    root = null;
+    expect(texts.filter((text) => CJK.test(text))).toEqual([]);
+    expect(texts[0]).toContain("8 tools: 6 read-only / 2 write");
+    expect(texts[1]).toContain("1 tool: 1 read-only / 0 write");
+    expect(texts[1]).toContain("skill_list / skill_read");
+    expect(texts[4]).toContain("Add them in Settings › My capabilities");
+  });
+});
+
+describe("会话信息按钮", () => {
+  it("没有能力数据、也没有运行提示时不显示（旧服务端）", async () => {
+    const legacy: SessionDto = sessionFixture();
+    delete legacy.capabilities;
+    const node = await render(<SessionInfoButton session={legacy} notices={[]} />);
+    expect(q(node, "session-info-button")).toBeNull();
+  });
+
+  it("打开时重取会话详情（工具数在 Agent 连上来之后才知道），运行提示也在面板里", async () => {
+    apiMocks.getSession.mockResolvedValue(
+      sessionFixture({ capabilities: capabilities({ mcp: [{ capabilityId: "mcp-1", name: "jira", shortName: "jira", toolCount: 3, readCount: 2, writeCount: 1 }] }) }),
+    );
+    const initial = sessionFixture({ capabilities: capabilities({ mcp: [{ capabilityId: "mcp-1", name: "jira", shortName: "jira", toolCount: null, readCount: null, writeCount: null }] }) });
+    const node = await render(<SessionInfoButton session={initial} notices={[{ id: "n1", ts: 1, text: "模型不支持图片", level: "info" }]} />);
+    const button = q(node, "session-info-button");
+    expect(button?.getAttribute("aria-label")).toBe("会话信息（运行提示 1 条）");
+    expect(q(document.body, "session-info-panel")).toBeNull();
+    await act(async () => button?.click());
+    // 等重取回来（轮询，不靠固定的几次让出）。
+    await vi.waitFor(() => expect(q(document.body, "session-capability-mcp")?.dataset["toolCount"]).toBe("3"));
+    expect(apiMocks.getSession).toHaveBeenCalledWith("s-1");
+    const panel = q(document.body, "session-info-panel");
+    expect(panel?.textContent).toContain("会话信息");
+    expect(q(panel!, "session-info-notices")?.textContent).toContain("模型不支持图片");
+  });
+
+  it("重取失败时用打开前的那份；没有运行提示时按钮名就是「会话信息」", async () => {
+    apiMocks.getSession.mockRejectedValue(new Error("offline"));
+    const node = await render(<SessionInfoButton session={sessionFixture()} notices={[]} />);
+    const button = q(node, "session-info-button");
+    expect(button?.getAttribute("aria-label")).toBe("会话信息");
+    await act(async () => button?.click());
+    await vi.waitFor(() => expect(apiMocks.getSession).toHaveBeenCalled());
+    await settle();
+    const panel = q(document.body, "session-info-panel");
+    expect(q(panel!, "session-capability-mcp")?.dataset["toolCount"]).toBe("8");
+    expect(q(panel!, "session-info-notices")).toBeNull();
+  });
+});

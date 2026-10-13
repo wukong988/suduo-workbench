@@ -84,12 +84,35 @@ export const conversation = {
     rename: "Rename session",
     requirementHint: "Linked requirement: view in the inspector panel",
     requirementFallback: "Linked requirement",
-    noticesLabel: (count: number) =>
-      plural("en", count, { one: "1 runtime notice", other: `${String(count)} runtime notices` }),
     noticesTitle: "Runtime notices",
     openInspector: "Show inspector panel",
     closeInspector: "Hide inspector panel",
     inspector: "Inspector panel",
+  },
+  sessionInfo: {
+    button: "Session info",
+    buttonWithNotices: (count: number) =>
+      plural("en", count, { one: "Session info (1 runtime notice)", other: `Session info (${String(count)} runtime notices)` }),
+    title: "Session info",
+    capabilities: {
+      title: "Capabilities",
+      mcpTitle: "My MCP",
+      toolCount: (total: number, read: number, write: number) =>
+        `${plural("en", total, { one: "1 tool", other: `${String(total)} tools` })}: ${String(read)} read-only / ${String(write)} write`,
+      toolCountUnknown: "Tool count not known yet (never tested or connected)",
+      writeConfirm: "Write operations ask for your confirmation before they run",
+      writeReadonly: "Read-only session: write operations are not run",
+      skillsTitle: "Skills",
+      native: "Native",
+      degraded: "Fallback",
+      nativeHint: "This agent loads the skill natively",
+      degradedNote: "This agent reads skills through SuDuo's skill_list / skill_read tools",
+      room: "Room sessions (shared agents @-mentioned in discussions) don't get your capabilities: no My MCP, no skills",
+      skillsReadonly: "Claude can't use skills in read-only mode: they are mounted, but the model can't invoke them in this mode",
+      empty: "No capabilities of yours are mounted in this session.",
+      add: "Add them in Settings › My capabilities",
+      footnote: "Mounted with the settings at turn start or resume; changes take effect at the next resume.",
+    },
   },
   model: {
     defaultModel: "Default model",
