@@ -17,6 +17,7 @@ import type {
   RuntimeNoticePayload,
   RuntimeSecurityPolicy,
   RuntimeSkill,
+  RuntimeSkillMount,
   RuntimeSubscribeOptions,
   StartThreadInput,
   StartThreadResult,
@@ -48,7 +49,7 @@ import {
 import { initializeCodexConnection } from "../../transport/stdio-codex-transport.js";
 import { StdioRpcConnection } from "../../transport/rpc-connection.js";
 import { messagesFor } from "../../../i18n/messages/index.js";
-import { isManagedSkillPath, skillRootForms, skillsConfigOverride } from "./codex-skills.js";
+import { isManagedSkillPath, skillMountKey, skillRootForms, skillsConfigOverride } from "./codex-skills.js";
 
 /**
  * Windows 下 PowerShell 5.1 的 Get-Content/Out-File 默认按系统 ANSI 代码页读写，
@@ -188,6 +189,15 @@ export class CodexRuntime implements AgentRuntime {
    * （extraRoots 整组替换），重连后重放。null = 还没登记。
    */
   private managedSkillRoot: string | null = null;
+  /** 正在登记能力库根目录（并发建线程的等它登记完再建，免得先建的线程看不到 Skill）。 */
+  private managedRootReady: Promise<void> | null = null;
+  /**
+   * 能力库或项目启用变了、要带新的 Skill 清单重新续接的线程（C1-3 复核）：线程 id → 该带的挂载。有回合在跑时不动，
+   * 空闲时由监督器（isThreadLoaded 报 false）或开回合时续接。
+   */
+  private readonly staleSkills = new Map<string, RuntimeSkillMount>();
+  /** 在本运行时里开过回合的线程（有 Codex 会话记录，卸载后能续接）。 */
+  private readonly threadsWithTurns = new Set<string>();
   private connectionPromise: Promise<RpcConnection> | null = null;
   private pendingSessionId: string | null = null;
   private inboundOrdinal = 0;
@@ -303,6 +313,7 @@ export class CodexRuntime implements AgentRuntime {
       });
       this.unloadedThreads.delete(threadId);
       this.resumeOnUse.delete(threadId);
+      this.staleSkills.delete(threadId);
       // 忙时没换成 app-server、按新接入在旧连接上建 / 续接了线程：下次空闲时必须换。
       if (this.connection === connection && accessFingerprint(access) !== this.connectionAccess) this.connectionAccess = MIXED_ACCESS;
       // thread/start|resume 回报线程当前生效的模型与推理强度，作为粘性覆盖判断的起点。
@@ -340,7 +351,9 @@ export class CodexRuntime implements AgentRuntime {
   }
 
   isThreadLoaded(threadRef: ThreadRef): boolean {
-    return !this.resumeOnUse.has(threadRef.threadId);
+    // Skill 清单待重载（C1-3 复核）且没回合在跑：报「没加载」，监督器重新组装后续接。
+    const staleSkills = this.staleSkills.has(threadRef.threadId) && !this.busyThreads.has(threadRef.threadId);
+    return !this.resumeOnUse.has(threadRef.threadId) && !staleSkills;
   }
 
   async startTurn(input: StartTurnInput): Promise<StartTurnResult> {
@@ -360,6 +373,7 @@ export class CodexRuntime implements AgentRuntime {
     security: (typeof RUNTIME_APPROVAL_MODE_POLICIES)[keyof typeof RUNTIME_APPROVAL_MODE_POLICIES],
   ): Promise<StartTurnResult> {
     let connection = await this.ensureConnection();
+    if (await this.reloadStaleSkills(input)) connection = await this.ensureConnection();
     const loaded = this.loadedThreads.get(input.threadRef.threadId);
     const unloaded = this.unloadedThreads.get(input.threadRef.threadId);
     const reload =
@@ -442,6 +456,7 @@ export class CodexRuntime implements AgentRuntime {
       "turn",
     );
     const turnId = requireString(turn["id"], "turn.id");
+    this.threadsWithTurns.add(input.threadRef.threadId);
     // 开回合通知可能比回包晚到：回包说回合还在进行时先把线程记成忙（并入进行中回合时线程本来就忙，结束通知照样清掉）；
     // 回包已是终态（completed / interrupted / failed）的不记。
     const turnStatus = turn["status"];
@@ -1322,14 +1337,45 @@ export class CodexRuntime implements AgentRuntime {
     if (mount === undefined || (mount.enabled.length === 0 && mount.disabled.length === 0)) return null;
     if (this.managedSkillRoot !== mount.root) {
       this.managedSkillRoot = mount.root;
-      try {
-        await this.applyExtraSkillRoots(connection, this.allSkillRoots());
-      } catch (error) {
+      this.managedRootReady = this.applyExtraSkillRoots(connection, this.allSkillRoots()).catch((error: unknown) => {
         this.managedSkillRoot = null;
+        this.managedRootReady = null;
         console.warn(JSON.stringify({ event: "codex.skill_roots_failed", message: error instanceof Error ? error.message : String(error) }));
-      }
+      });
     }
+    await this.managedRootReady;
     return skillsConfigOverride(mount);
+  }
+
+  /**
+   * 能力库或项目启用变了（C1-3 复核）：当前连接上已加载的线程里，挂载与现在该挂的不一样的标为待重载。
+   * 不然连接级登记的根目录下新装的 Skill 会漏进带着旧关闭清单（或建线程时能力库还空着、没带清单）的线程，包括房间线程（R7）。
+   */
+  refreshSkills(mountFor: (sessionId: string) => RuntimeSkillMount | undefined): void {
+    const current = this.connection?.connectionId ?? null;
+    for (const [threadId, loaded] of this.loadedThreads) {
+      if (loaded.connectionId !== current) continue;
+      const next = mountFor(loaded.input.sessionId);
+      if (next === undefined) continue;
+      if (skillMountKey(next) === skillMountKey(loaded.input.skills)) this.staleSkills.delete(threadId);
+      else this.staleSkills.set(threadId, next);
+    }
+  }
+
+  /** 待重载的线程在开回合前（没回合在跑时）带新的 Skill 清单续接：监督器没赶上时的兜底（如在本机队列里等过）。 */
+  private async reloadStaleSkills(input: StartTurnInput): Promise<boolean> {
+    const threadId = input.threadRef.threadId;
+    const skills = this.staleSkills.get(threadId);
+    const loaded = this.loadedThreads.get(threadId);
+    if (skills === undefined || loaded === undefined || this.busyThreads.has(threadId) || loaded.connectionId !== this.connection?.connectionId) return false;
+    if (loaded.input.mode === "create" && !this.threadsWithTurns.has(threadId)) {
+      // 还没跑过回合：Codex 没有会话记录，卸载后续接不上（2026-10-12 实测 no rollout found）。这一回合照旧用原来的清单；
+      // 走监督器那条路时会重建线程（已知限制：在本机队列里等的期间能力库变了，且线程还没跑过回合）。
+      console.warn(JSON.stringify({ event: "codex.skill_reload_skipped", threadId, reason: "no turns yet" }));
+      return false;
+    }
+    await this.startThread({ ...loaded.input, mode: "resume", threadRef: input.threadRef, approvalMode: input.approvalMode, skills });
+    return true;
   }
 
   async listSkills(cwd: string): Promise<RuntimeSkill[]> {

@@ -43,6 +43,7 @@ import { staticToolEntry, toolGateLabel, toolVerdictAsync, type SuDuoToolGate } 
 import { AgentNotReadyError } from "../agent-not-ready.js";
 import { EventChannel } from "../event-channel.js";
 import { SUDUO_TOOL_HOOK_MATCHER, claudePermissionOptions, claudeWriteProtectRules, sameQueryShape, suDuoHookDecision } from "./claude-permissions.js";
+import { skillReadAllowed, skillReadRoots } from "./claude-skill-access.js";
 import { ClaudeTurnTranslator, type TranslatedEvent } from "./claude-translator.js";
 
 export const CLAUDE_RUNTIME_ID = "claude-local";
@@ -104,7 +105,7 @@ export interface ClaudeSkillPluginHost {
 export interface ClaudeSkillPluginLease {
   /** 交给 query 的 plugins。 */
   path: string;
-  /** 交给 additionalDirectories（读 Skill 的附属文件不再来问，2026-10-12 实测）。 */
+  /** 插件目录与本会话启用的各 Skill 目录：里面的只读工具在 canUseTool 里直接放行（C1-3 复核，不放进 additionalDirectories）。 */
   directories: string[];
   release(): void;
 }
@@ -152,6 +153,8 @@ interface ClaudeSession {
   querySkills: string;
   /** 活着的查询占着的插件目录；查询结束时释放。 */
   skillLease: ClaudeSkillPluginLease | null;
+  /** 活着的查询里只读直接放行的目录（插件目录与各 Skill 目录的真实路径）。 */
+  skillReadRoots: string[];
   /** 查询正在启动（同一会话只启动一条，并发的回合等它）。 */
   starting: Promise<InputQueue> | null;
   /** 正在跑的回合；Claude 一次只跑一个，后来的排在 queued 里（SuDuo 侧本来也会排队）。 */
@@ -221,6 +224,7 @@ export class ClaudeRuntime implements AgentRuntime {
       skills: input.skills ?? null,
       querySkills: "",
       skillLease: null,
+      skillReadRoots: [],
       starting: null,
       activeTurnId: null,
       queued: [],
@@ -475,10 +479,8 @@ export class ClaudeRuntime implements AgentRuntime {
           ? { type: "preset", preset: "claude_code" }
           : { type: "preset", preset: "claude_code", append: session.developerInstructions },
       mcpServers: this.mcpServers(session),
-      // SuDuo 托管的 Skills（C1-3）：本地插件 `suduo`；插件目录与能力库里的 Skill 目录放进工作目录，读附属文件不再来问。
-      ...(skillPlugin === null
-        ? {}
-        : { plugins: [{ type: "local" as const, path: skillPlugin.path, skipMcpDiscovery: true }], additionalDirectories: skillPlugin.directories }),
+      // SuDuo 托管的 Skills（C1-3）：本地插件 `suduo`。不放进 additionalDirectories（复核：自动档会连带放行改、删），读附属文件见 canUseTool。
+      ...(skillPlugin === null ? {} : { plugins: [{ type: "local" as const, path: skillPlugin.path, skipMcpDiscovery: true }] }),
       canUseTool: this.canUseTool(session, connectionId),
       hooks: this.suDuoHooks(session),
       ...(typeof session.model === "string" ? { model: session.model } : {}),
@@ -550,6 +552,8 @@ export class ClaudeRuntime implements AgentRuntime {
 
   private canUseTool(session: ClaudeSession, connectionId: string): CanUseTool {
     return (toolName, input, options) => {
+      // 读 SuDuo 挂的 Skill 的附属文件（C1-3 复核）：插件目录与本会话的 Skill 目录里只读不来问。
+      if (skillReadAllowed(toolName, input, options.blockedPath, session.skillReadRoots)) return Promise.resolve({ behavior: "allow", updatedInput: input });
       if (toolName === "AskUserQuestion") {
         // 选择题式提问的界面还没有（S5）：让它在回复里直接问。
         return Promise.resolve({ behavior: "deny", message: "Ask the user in your reply instead; this client can't show multiple-choice questions." });
@@ -751,12 +755,22 @@ export class ClaudeRuntime implements AgentRuntime {
       return null;
     }
     if (session.skillLease !== null) this.log({ event: "claude.skills_mounted", sessionId: session.sessionId, skills: enabled.length });
+    session.skillReadRoots = skillReadRoots(session.skillLease?.directories ?? []);
     return session.skillLease;
   }
 
   private releaseSkillPlugin(session: ClaudeSession): void {
     session.skillLease?.release();
     session.skillLease = null;
+    session.skillReadRoots = [];
+  }
+
+  /** 能力库或项目启用变了（C1-3 复核）：换上现在该挂的，下个回合开始时集合变了就重启查询（不打断进行中的回合）。 */
+  refreshSkills(mountFor: (sessionId: string) => RuntimeSkillMount | undefined): void {
+    for (const session of this.sessions.values()) {
+      const next = mountFor(session.sessionId);
+      if (next !== undefined) session.skills = next;
+    }
   }
 
   private startFailure(session: ClaudeSession, error: unknown): string {

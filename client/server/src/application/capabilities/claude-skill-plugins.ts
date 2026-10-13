@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RuntimeManagedSkill } from "@suduo/client-contracts";
 
@@ -8,9 +8,10 @@ import type { RuntimeManagedSkill } from "@suduo/client-contracts";
  * `<数据目录>/capabilities/claude-plugins/<集合哈希>/`，经 `query({ plugins: [{ type: "local", path }] })` 传入：
  * - `.claude-plugin/plugin.json` 的 name 固定为 `suduo`：Skill 在 Claude 里叫 `suduo:<名>`，不与成员自带的同名 Skill 冲突；
  * - `skills/<名>` 软链到能力库里的安装目录（Claude 跟随软链）；Windows 用目录联接（junction），建不了时退回复制并记日志；
- * - 同一集合的会话共用一个目录；不再被任何活着的查询用时删掉（删的是链接，不碰能力库）；本机服务启动时清掉上次留下的。
- * 读 Skill 的附属文件时 Claude 会查「工作目录」，软链路径与真实路径都查（实测）：租约给出插件目录与各 Skill 的真实目录，
- * 由运行时放进 additionalDirectories。不写 `~/.claude` 与成员仓库（R1）。
+ * - 同一集合的会话共用一个目录；不再被任何活着的查询用时删掉（删的是链接，不碰能力库）；本机服务拿到端口后清掉上次留下的
+ *   （cleanupStale，复核：别的实例可能还在用同一个数据目录时不能先清）。
+ * 读 Skill 的附属文件时 Claude 会查「工作目录」，软链路径与真实路径都查（实测）：租约给出插件目录与各 Skill 目录，由运行时在
+ * canUseTool 里放行其中的只读工具（复核：不放进 additionalDirectories）。不写 `~/.claude` 与成员仓库（R1）。
  */
 
 /** 插件名（Skill 的命名空间）。 */
@@ -19,7 +20,7 @@ export const CLAUDE_SKILL_PLUGIN_NAME = "suduo";
 export interface ClaudeSkillPluginLease {
   /** 插件目录（交给 query 的 plugins）。 */
   path: string;
-  /** 交给 additionalDirectories 的目录：插件目录与各 Skill 在能力库里的目录（原路径与真实路径）。 */
+  /** 插件目录与各 Skill 在能力库里的目录（原路径与真实路径）：运行时放行其中的只读工具。 */
   directories: string[];
   /** 集合指纹：启用集合变了，查询要重启才用得上新的。 */
   key: string;
@@ -55,11 +56,26 @@ export class ClaudeSkillPlugins implements ClaudeSkillPluginHost {
 
   constructor(private readonly options: ClaudeSkillPluginsOptions) {
     this.platform = options.platform ?? process.platform;
-    // 上次进程留下的集合目录（用它们的查询随上次的进程一起结束了）。rm 不跟随软链，能力库不受影响。
+  }
+
+  /**
+   * 清掉上次进程留下的集合目录（用它们的查询随上次的进程一起结束了）；正在用的不动。rm 不跟随软链，能力库不受影响。
+   * 本机服务拿到端口之后再调（复核：同一数据目录的另一个实例可能还开着）。
+   */
+  cleanupStale(): void {
+    let entries: string[];
     try {
-      rmSync(options.dir, { recursive: true, force: true });
-    } catch (error) {
-      this.log({ event: "skills.claude_plugins_cleanup_failed", message: messageOf(error) });
+      entries = readdirSync(this.options.dir);
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (this.refs.has(entry)) continue;
+      try {
+        rmSync(join(this.options.dir, entry), { recursive: true, force: true });
+      } catch (error) {
+        this.log({ event: "skills.claude_plugins_cleanup_failed", entry, message: messageOf(error) });
+      }
     }
   }
 

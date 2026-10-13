@@ -55,6 +55,22 @@ export class RuntimeSupervisor {
     this.skillMounts = skillMounts;
   }
 
+  /**
+   * 能力库或项目启用变了（C1-3 复核）：各运行时把已加载线程的 Skill 挂载换成现在的（Codex 空闲时续接、Claude 下个回合重启查询）。
+   * 发消息前调；出错只记日志，不拦发消息。
+   */
+  refreshSkills(): void {
+    const mounts = this.skillMounts;
+    if (mounts === null || mounts.libraryChanged === undefined || mounts.mountFor === undefined) return;
+    try {
+      if (!mounts.libraryChanged()) return;
+      const mountFor = (sessionId: string) => mounts.mountFor?.(sessionId);
+      for (const runtime of this.runtimes.list()) runtime.refreshSkills?.(mountFor);
+    } catch (error) {
+      console.warn(JSON.stringify({ event: "skills.refresh_failed", message: error instanceof Error ? error.message : String(error) }));
+    }
+  }
+
   /** 这次建线程 / 续接要挂的 Skills（按当时的能力库与项目启用组装；房间会话不挂）。 */
   private assembleSkills(session: SessionRecord): SessionSkillAssembly | null {
     if (this.skillMounts === null || typeof session.projectId !== "string") return null;
@@ -201,6 +217,8 @@ export class RuntimeSupervisor {
      */
     rebuildSetup?: () => Promise<{ developerInstructions?: string; dynamicTools?: RuntimeToolSpec[] } | null>;
   }): Promise<StartThreadResult | null> {
+    // 能力库变了：已加载线程的 Skill 清单先换上（这个线程要重载的话，下面的就绪检查里续接，C1-3 复核）。
+    this.refreshSkills();
     // 先让运行时换掉过期的连接，再做就绪检查：换下来的线程在这里续接，续接失败（如从没跑过回合、Codex 没有会话记录）
     // 就走下面的重建，而不是到开回合时才失败。换连接出错不在这里报，留给续接与开回合。
     await this.prepareTurn(input.binding.threadRef);

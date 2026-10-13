@@ -56,6 +56,8 @@ export interface SkillCapabilityConfig {
   description: string;
   preview: string;
   source: CapabilitySourceDto;
+  /** 根以外的 SKILL.md（C1-3 复核；老记录没有）。 */
+  nestedSkillFiles?: string[];
 }
 
 export interface CapabilityRecord {
@@ -79,6 +81,8 @@ export interface InstalledSkill {
   preview: string;
   installDir: string;
   source: CapabilitySourceDto;
+  /** 根以外的 SKILL.md（相对路径）：各家 Agent 只认根上的。 */
+  nestedSkillFiles?: string[];
 }
 
 export interface CapabilityStoreOptions {
@@ -193,7 +197,7 @@ export class CapabilityStore {
       ...base,
       source: skill.source,
       mcp: null,
-      skill: { skillName: skill.skillName, description: skill.description, preview: skill.preview, installDir: record.installDir ?? "" },
+      skill: { skillName: skill.skillName, description: skill.description, preview: skill.preview, installDir: record.installDir ?? "", nestedSkillFiles: skill.nestedSkillFiles ?? [] },
     };
   }
 
@@ -242,7 +246,13 @@ export class CapabilityStore {
     const id = this.newId();
     const shortName = uniqueShortName(skill.name, "skill", (candidate) => this.options.repository.shortNameTaken(candidate));
     const now = this.now();
-    const config: SkillCapabilityConfig = { skillName: skill.skillName, description: skill.description, preview: skill.preview, source: skill.source };
+    const config: SkillCapabilityConfig = {
+      skillName: skill.skillName,
+      description: skill.description,
+      preview: skill.preview,
+      source: skill.source,
+      ...(skill.nestedSkillFiles === undefined || skill.nestedSkillFiles.length === 0 ? {} : { nestedSkillFiles: skill.nestedSkillFiles }),
+    };
     // 库里只存 skills/ 下的目录名；不在能力库里的（不该发生）原样存绝对路径，删除时不碰它。
     const installDir = sameDir(dirname(skill.installDir), this.skillsRoot()) ? basename(skill.installDir) : skill.installDir;
     this.options.repository.insert({ id, kind: "skill", name: skill.name, shortName, config: config as unknown as JsonValue, installDir, createdAt: now, updatedAt: now });

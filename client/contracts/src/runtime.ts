@@ -274,4 +274,10 @@ export interface AgentRuntime {
   listSkills?(cwd: string): Promise<RuntimeSkill[]>;
   /** 启用/停用 skill（停用可为其余 skill 让出描述预算）。 */
   setSkillEnabled?(name: string, enabled: boolean): Promise<void>;
+  /**
+   * 能力库或项目启用变了（能力层 C1-3 复核）：已加载的线程换成现在的 Skill 挂载。mountFor 按会话给出现在该挂的；
+   * 给不出（读不了能力库）时返回 undefined，运行时保留原来的。不能在回合中途生效：Codex 标为待重载、空闲时续接，
+   * Claude 下个回合重启查询。
+   */
+  refreshSkills?(mountFor: (sessionId: string) => RuntimeSkillMount | undefined): void;
 }

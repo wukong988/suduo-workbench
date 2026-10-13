@@ -313,6 +313,7 @@ export function createSuDuoApplication(
   // 我的能力（能力层一期）的能力库目录：Skill 装在 skills/<名>/，Claude 会话的本地插件目录在 claude-plugins/<集合哈希>/（C1-3）。
   const capabilitiesDir = options.capabilitiesDir ?? resolve(dirname(options.databasePath), "capabilities");
   const claudePluginsDir = resolve(capabilitiesDir, "claude-plugins");
+  const claudeSkillPlugins = new ClaudeSkillPlugins({ dir: claudePluginsDir });
   const claudeRuntime = new ClaudeRuntime({
     toolGate,
     resolveExecutable: () => agentCatalog.executablePath(CLAUDE_AGENT_ID),
@@ -322,8 +323,8 @@ export function createSuDuoApplication(
     protectedDirs: [secretsDir],
     onAuthRequired: () => agentCatalog.markAuthRequired(CLAUDE_AGENT_ID),
     onSupportedModels: (models) => agentModels.set(CLAUDE_AGENT_ID, claudeModelOptions(models)),
-    // SuDuo 托管的 Skills 挂成本地插件 suduo（C1-3）；上次留下的集合目录在这里清掉。
-    skillPlugins: new ClaudeSkillPlugins({ dir: claudePluginsDir }),
+    // SuDuo 托管的 Skills 挂成本地插件 suduo（C1-3）；上次留下的集合目录在拿到端口后清掉（见 onListen）。
+    skillPlugins: claudeSkillPlugins,
     // 各档位都不让 Claude 用文件工具改能力库里的 Skill 与插件目录（用户 2026-10-12 定）；读照常。
     writeProtectedDirs: [resolve(capabilitiesDir, "skills"), claudePluginsDir],
   });
@@ -388,7 +389,12 @@ export function createSuDuoApplication(
     },
   });
   // Skills 按会话挂载（能力层 C1-3，D-T14）：建线程、续接时按能力库与项目启用组装，房间会话不挂（R7）。
-  const skillMounts = new SkillMountService({ capabilities: () => capabilityStore.list(), skillsRoot: resolve(capabilitiesDir, "skills") });
+  const skillMounts = new SkillMountService({
+    capabilities: () => capabilityStore.list(),
+    skillsRoot: resolve(capabilitiesDir, "skills"),
+    // 能力库变了时刷新已加载线程的 Skill 清单（C1-3 复核）。
+    session: (sessionId) => sessions.getById(sessionId),
+  });
   supervisor.setSkillMounts(skillMounts);
   settingsService.setProxySettingsChangedHandler(async () => {
     // Claude 下次启动查询时生效（已在跑的查询不重启）。
@@ -1090,6 +1096,8 @@ export function createSuDuoApplication(
   });
   httpServer = server;
   server.addHook("onListen", (done) => {
+    // 端口拿到了（这个数据目录归这个实例）：清掉上次进程留下的 Claude 插件集合目录（C1-3 复核）。
+    claudeSkillPlugins.cleanupStale();
     restoration = restore();
     // 重启前排着的委派消息：等已挂线程续接完再发（MCP 通道的续接在监听之后才有地址）。
     void restoration

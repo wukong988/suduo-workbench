@@ -37,6 +37,7 @@ import { SessionThreadRepository } from "../src/infrastructure/db/repositories/s
 import type { McpToolHost } from "../src/infrastructure/mcp/mcp-endpoint.js";
 import { ToolTokenRegistry, type ToolGrant } from "../src/infrastructure/mcp/tool-tokens.js";
 import { claudeWriteProtectRules } from "../src/infrastructure/runtime/claude/claude-permissions.js";
+import { skillReadAllowed, skillReadRoots } from "../src/infrastructure/runtime/claude/claude-skill-access.js";
 import { ClaudeRuntime, type ClaudeSdk } from "../src/infrastructure/runtime/claude/claude-runtime.js";
 import { CodexRuntime } from "../src/infrastructure/runtime/codex/codex-runtime.js";
 import { RuntimeRegistry } from "../src/infrastructure/runtime/runtime-registry.js";
@@ -287,12 +288,29 @@ class FakeCodexConnection implements RpcConnection {
   readonly requests: Array<{ method: string; params: JsonValue | undefined }> = [];
   skills: JsonValue[] = [];
   failExtraRoots = false;
+  /** 续接报错（还没跑过回合的线程 Codex 没有会话记录）。 */
+  failResume = false;
+  /** 开回合回包里的状态：inProgress = 回合还在跑（线程记成忙）。 */
+  turnStatus = "completed";
+  /** extraRoots/set 等它放行才回（并发登记的测试用）。 */
+  extraRootsGate: Promise<void> | null = null;
+  readonly order: string[] = [];
+  private threadSeq = 0;
   constructor(readonly connectionId = "fake-connection") {}
   async request(method: string, params: JsonValue | undefined, options: RpcRequestOptions): Promise<JsonValue> {
     void options;
     this.requests.push({ method, params });
+    this.order.push(method);
     if (method === "initialize") return { userAgent: "fake" };
-    if (method === "thread/start" || method === "thread/resume") return { thread: { id: "thread-1" } };
+    if (method === "thread/start") return { thread: { id: "thread-" + String(++this.threadSeq) } };
+    if (method === "thread/resume" && this.failResume) throw new Error("no rollout found for thread id x");
+    if (method === "thread/resume") return { thread: { id: (params as Record<string, JsonValue>)["threadId"] as string } };
+    if (method === "turn/start") return { turn: { id: "turn-" + String(this.requests.length), status: this.turnStatus } };
+    if (method === "config/read") return { config: {}, origins: {}, layers: [] };
+    if (method === "skills/extraRoots/set" && this.extraRootsGate !== null) {
+      await this.extraRootsGate;
+      this.order.push("skills/extraRoots/set:done");
+    }
     if (method === "skills/extraRoots/set" && this.failExtraRoots) throw new Error("extraRoots rejected");
     if (method === "skills/list") return { data: [{ cwd: "/repo", skills: this.skills, errors: [] }] };
     return {};
@@ -397,6 +415,177 @@ describe("Codex：登记能力库根目录 + 按 SKILL.md 路径关掉没启用�
   });
 });
 
+describe("Codex（复核修正）：嵌套 SKILL.md、并发登记、能力库变了重载线程", () => {
+  it("关闭项：没启用的 Skill 目录里所有 SKILL.md 都关（跳过点开头的目录），启用的只关嵌套的", async () => {
+    const root = tempDir();
+    writeSkill(root, "alpha", { "sub/SKILL.md": "---\nname: sub\ndescription: x\n---\n" });
+    writeSkill(root, "beta", { "pack/inner/SKILL.md": "---\nname: inner\ndescription: x\n---\n", ".hidden/SKILL.md": "x" });
+    const connection = new FakeCodexConnection();
+    const runtime = codexRuntime(connection);
+    await runtime.startThread(threadInput(mountOf(root, ["alpha"], ["beta"])));
+    expect(threadConfigOf(connection, "thread/start")).toEqual({
+      skills: {
+        config: [
+          { path: join(root, "beta", "SKILL.md"), enabled: false },
+          { path: join(root, "beta", "pack", "inner", "SKILL.md"), enabled: false },
+          { path: join(root, "alpha", "sub", "SKILL.md"), enabled: false },
+        ],
+      },
+    });
+  });
+
+  it("首次登记根目录时并发建线程：只登记一次，两个线程都等登记完再建", async () => {
+    const root = tempDir();
+    writeSkill(root, "alpha");
+    const connection = new FakeCodexConnection();
+    let open: () => void = () => undefined;
+    connection.extraRootsGate = new Promise<void>((resolve) => (open = resolve));
+    const runtime = codexRuntime(connection);
+    const first = runtime.startThread(threadInput(mountOf(root, ["alpha"], [])));
+    const second = runtime.startThread({ ...threadInput(mountOf(root, ["alpha"], [])), sessionId: "s-2" });
+    await vi.waitFor(() => expect(connection.order).toContain("skills/extraRoots/set"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(connection.of("thread/start")).toHaveLength(0);
+    open();
+    await Promise.all([first, second]);
+    expect(connection.of("skills/extraRoots/set")).toHaveLength(1);
+    const done = connection.order.indexOf("skills/extraRoots/set:done");
+    expect(connection.order.lastIndexOf("thread/start")).toBeGreaterThan(done);
+    expect(connection.order.indexOf("thread/start")).toBeGreaterThan(done);
+  });
+
+  it("刷新：挂载变了的线程标为待重载，空闲时开回合前带新清单续接；有回合在跑时不动", async () => {
+    const root = tempDir();
+    for (const name of ["alpha", "beta"]) writeSkill(root, name);
+    const connection = new FakeCodexConnection();
+    const runtime = codexRuntime(connection);
+    const started = await runtime.startThread(threadInput(mountOf(root, [], ["alpha"])));
+    const threadRef = started.primaryThread.threadRef;
+    const turnOf = { sessionId: "s-1", threadRef, clientTurnId: "c", input: [{ type: "text" as const, text: "hi" }], projectRoot: "/repo", workspaceRoots: ["/repo"], approvalMode: "ask" as const };
+    // 挂载没变：不标
+    runtime.refreshSkills(() => mountOf(root, [], ["alpha"]));
+    expect(runtime.isThreadLoaded(threadRef)).toBe(true);
+    // 回合在跑：标了也不重载
+    connection.turnStatus = "inProgress";
+    await runtime.startTurn(turnOf);
+    runtime.refreshSkills(() => mountOf(root, [], ["alpha", "beta"]));
+    expect(runtime.isThreadLoaded(threadRef)).toBe(true);
+    await runtime.startTurn(turnOf);
+    expect(connection.of("thread/resume")).toHaveLength(0);
+    // 空闲后（新连接上的同一线程用一个空闲的运行时模拟）：开回合前续接，清单换上新的
+    const idle = new FakeCodexConnection();
+    const idleRuntime = codexRuntime(idle);
+    const idleStarted = await idleRuntime.startThread(threadInput(mountOf(root, [], ["alpha"])));
+    await idleRuntime.startTurn({ ...turnOf, threadRef: idleStarted.primaryThread.threadRef });
+    idleRuntime.refreshSkills(() => mountOf(root, [], ["alpha", "beta"]));
+    expect(idleRuntime.isThreadLoaded(idleStarted.primaryThread.threadRef)).toBe(false);
+    await idleRuntime.startTurn({ ...turnOf, threadRef: idleStarted.primaryThread.threadRef });
+    expect(idle.order.indexOf("thread/resume")).toBeLessThan(idle.order.lastIndexOf("turn/start"));
+    expect(idle.order.indexOf("thread/resume")).toBeGreaterThan(idle.order.indexOf("turn/start"));
+    expect(threadConfigOf(idle, "thread/resume")).toEqual({
+      skills: { config: [{ path: join(root, "alpha", "SKILL.md"), enabled: false }, { path: join(root, "beta", "SKILL.md"), enabled: false }] },
+    });
+    expect(idleRuntime.isThreadLoaded(idleStarted.primaryThread.threadRef)).toBe(true);
+    // 读不了能力库（undefined）：保留原来的
+    idleRuntime.refreshSkills(() => undefined);
+    expect(idleRuntime.isThreadLoaded(idleStarted.primaryThread.threadRef)).toBe(true);
+    // 还没跑过回合的线程（Codex 没有会话记录，卸载后续接不上）：开回合前不重载，这一回合照旧开
+    const fresh = await idleRuntime.startThread({ ...threadInput(mountOf(root, [], ["alpha"])), sessionId: "s-new" });
+    idle.failResume = true;
+    idleRuntime.refreshSkills(() => mountOf(root, [], ["beta"]));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    cleanups.push(() => warn.mockRestore());
+    const resumesBefore = idle.of("thread/resume").length;
+    await expect(idleRuntime.startTurn({ ...turnOf, sessionId: "s-new", threadRef: fresh.primaryThread.threadRef })).resolves.toBeDefined();
+    expect(idle.of("thread/resume")).toHaveLength(resumesBefore);
+    expect(warn.mock.calls.some(([line]) => String(line).includes("codex.skill_reload_skipped"))).toBe(true);
+  });
+
+  /** 真实能力库 + 监督器 + Codex 运行时（假连接）：复核实测的两条序列。 */
+  function codexStack() {
+    const dir = tempDir();
+    const database = openBetterSqlite3Database(":memory:");
+    runMigrations(database);
+    cleanups.push(() => database.close());
+    const projects = new ProjectRepository(database);
+    const project = projects.create({ id: "p-shop", name: "shop", rootPath: join(dir, "shop"), rootPathKey: join(dir, "shop"), now: 1 });
+    const rootDir = join(dir, "capabilities");
+    const skillsRoot = join(rootDir, "skills");
+    const store = new CapabilityStore({
+      repository: new CapabilityRepository(database),
+      secrets: new LocalSecretStore(join(dir, "secrets", "access.json"), Date.now, () => undefined),
+      projectExists: (id) => projects.getById(id) !== null,
+      rootDir,
+    });
+    const sessions = new SessionRepository(database);
+    const threads = new SessionThreadRepository(database);
+    const connection = new FakeCodexConnection();
+    const runtime = codexRuntime(connection);
+    const registry = new RuntimeRegistry();
+    registry.register(runtime);
+    const supervisor = new RuntimeSupervisor(registry, {});
+    const mounts = new SkillMountService({ capabilities: () => store.list(), skillsRoot, session: (id) => sessions.getById(id), log: () => undefined });
+    supervisor.setSkillMounts(mounts);
+    const service = new SessionService(database, projects, sessions, threads, supervisor);
+    const source = { type: "folder" as const, location: "/src", ref: null, subdir: null };
+    const install = (name: string) => store.addSkill({ name, skillName: name, description: name, preview: "", installDir: writeSkill(skillsRoot, name), source });
+    const send = async (sessionId: string) => {
+      await supervisor.ensureReadyOrRebuild({ session: sessions.getById(sessionId)!, workspace: sharedWorkspace(project, sessionId), binding: threads.getPrimary(sessionId)! });
+    };
+    const resumes = () => connection.of("thread/resume").map((request) => {
+      const params = request.params as Record<string, JsonValue>;
+      const config = (params["config"] ?? {}) as Record<string, JsonValue>;
+      return { threadId: params["threadId"], skills: config["skills"] ?? null };
+    });
+    return { project, store, skillsRoot, service, connection, send, install, resumes, mounts };
+  }
+
+  it("序列 a：能力库空着时建的房间线程，之后装了 X、别的会话登记了根目录 → 房间线程下一回合前带上关掉 X 的清单续接（R7）", async () => {
+    const stack = codexStack();
+    const room = await stack.service.create(stack.project.id, { title: "room", agentId: "codex" }, {}, { kind: "room_task", locale: "zh-CN" });
+    expect(threadConfigOf(stack.connection, "thread/start", 0)?.["skills"]).toBeUndefined();
+    stack.install("x");
+    await stack.service.create(stack.project.id, { title: "normal", agentId: "codex" }, {}, { locale: "zh-CN" });
+    expect(stack.connection.of("skills/extraRoots/set").at(-1)?.params).toEqual({ extraRoots: [stack.skillsRoot] });
+    await stack.send(room.id);
+    expect(stack.resumes()).toEqual([{ threadId: "thread-1", skills: { config: [{ path: join(stack.skillsRoot, "x", "SKILL.md"), enabled: false }] } }]);
+  });
+
+  it("序列 b：房间线程带着关闭清单建好，之后装了 Y → 下一回合前带上关掉 X、Y 的清单续接；别的线程挂载没变不重载", async () => {
+    const stack = codexStack();
+    stack.install("x");
+    const room = await stack.service.create(stack.project.id, { title: "room", agentId: "codex" }, {}, { kind: "room_task", locale: "zh-CN" });
+    const normal = await stack.service.create(stack.project.id, { title: "normal", agentId: "codex" }, {}, { locale: "zh-CN" });
+    stack.install("y");
+    await stack.send(room.id);
+    expect(stack.resumes()).toEqual([
+      { threadId: "thread-1", skills: { config: [{ path: join(stack.skillsRoot, "x", "SKILL.md"), enabled: false }, { path: join(stack.skillsRoot, "y", "SKILL.md"), enabled: false }] } },
+    ]);
+    // 普通会话：y 默认启用，挂载变了 → 它自己下一回合前也续接（清单里没有要关的）
+    await stack.send(normal.id);
+    expect(stack.resumes()).toHaveLength(2);
+    expect(stack.resumes()[1]).toEqual({ threadId: "thread-2", skills: null });
+    // 没再变：不重载
+    await stack.send(room.id);
+    await stack.send(normal.id);
+    expect(stack.resumes()).toHaveLength(2);
+  });
+
+  it("读不了能力库时用上一次读到的兜底：房间线程照样全部关掉", () => {
+    const lib = library();
+    let broken = false;
+    const mounts = new SkillMountService({ capabilities: () => { if (broken) throw new Error("db busy"); return lib.store.list(); }, skillsRoot: lib.skillsRoot, log: () => undefined });
+    expect(mounts.assemble(session())).not.toBeNull();
+    broken = true;
+    const room = mounts.assemble(session({ kind: "room_task" }));
+    expect(names(room?.mount?.disabled)).toEqual(["alpha", "beta", "gamma"]);
+    expect(names(mounts.assemble(session())?.enabled)).toEqual(["alpha", "gamma"]);
+    expect(mounts.libraryChanged()).toBe(false);
+    const never = new SkillMountService({ capabilities: () => { throw new Error("db busy"); }, skillsRoot: lib.skillsRoot, log: () => undefined });
+    expect(never.assemble(session({ kind: "room_task" }))).toBeNull();
+  });
+});
+
 describe("Claude：按启用集合生成本地插件目录", () => {
   function pluginsSetup(link?: (target: string, path: string) => void) {
     const dir = tempDir();
@@ -437,7 +626,7 @@ describe("Claude：按启用集合生成本地插件目录", () => {
     expect(context.plugins.acquire([])).toBeNull();
   });
 
-  it("建不了链接（Windows 无权限）时退回复制并记日志；本机服务启动时清掉上次留下的集合目录", () => {
+  it("建不了链接（Windows 无权限）时退回复制并记日志；拿到端口后才清上次留下的集合目录（正在用的不动）", () => {
     const context = pluginsSetup(() => {
       throw Object.assign(new Error("EPERM: operation not permitted, symlink"), { code: "EPERM" });
     });
@@ -445,13 +634,20 @@ describe("Claude：按启用集合生成本地插件目录", () => {
     expect(lstatSync(join(lease.path, "skills", "alpha")).isSymbolicLink()).toBe(false);
     expect(readFileSync(join(lease.path, "skills", "alpha", "SKILL.md"), "utf8")).toContain("ALPHA_BODY");
     expect(context.logs).toContainEqual(expect.objectContaining({ event: "skills.claude_plugin_copy_fallback", capabilityId: "cap-alpha" }));
-    // 上次进程留下的（含软链）：新实例清掉，能力库不动
+    lease.release();
+    // 上次进程留下的（含软链）：新建实例时不清（同一数据目录的另一个实例可能还开着），拿到端口后 cleanupStale 才清，能力库不动
     const stale = join(context.pluginsDir, "stale");
     mkdirSync(join(stale, "skills"), { recursive: true });
     symlinkSync(context.beta.dir, join(stale, "skills", "beta"));
-    new ClaudeSkillPlugins({ dir: context.pluginsDir, log: () => undefined });
-    expect(existsSync(context.pluginsDir)).toBe(false);
+    const fresh = new ClaudeSkillPlugins({ dir: context.pluginsDir, log: () => undefined });
+    expect(existsSync(stale)).toBe(true);
+    const inUse = fresh.acquire([context.beta])!;
+    fresh.cleanupStale();
+    expect(existsSync(stale)).toBe(false);
     expect(existsSync(join(context.beta.dir, "SKILL.md"))).toBe(true);
+    // 正在用的集合不清
+    expect(existsSync(join(inUse.path, "skills", "beta", "SKILL.md"))).toBe(true);
+    inUse.release();
   });
 
   /** 记下查询参数的假 SDK：测试往查询里推 SDK 消息（回合结束等）。 */
@@ -533,7 +729,7 @@ describe("Claude：按启用集合生成本地插件目录", () => {
     approvalMode: "ask" as const,
   });
 
-  it("query 传 plugins 与 additionalDirectories；续接时集合变了，下个回合重启查询换插件目录；查询关掉时释放", async () => {
+  it("query 只传 plugins（不放进 additionalDirectories）；续接时集合变了，下个回合重启查询换插件目录；查询关掉时释放", async () => {
     const context = pluginsSetup();
     const { runtime, queries, events } = claudeSetup(context.plugins);
     const mount: RuntimeSkillMount = { root: context.skillsRoot, enabled: [context.alpha], disabled: [context.beta] };
@@ -544,14 +740,23 @@ describe("Claude：按启用集合生成本地插件目录", () => {
     const first = queries[0]!.options;
     const pluginPath = join(context.pluginsDir, claudeSkillSetKey([context.alpha]));
     expect(first.plugins).toEqual([{ type: "local", path: pluginPath, skipMcpDiscovery: true }]);
-    expect(first.additionalDirectories).toEqual(expect.arrayContaining([pluginPath, context.alpha.dir]));
-    expect(first.additionalDirectories).not.toContain(context.beta.dir);
+    expect(first.additionalDirectories).toBeUndefined();
     expect(existsSync(join(pluginPath, "skills", "alpha", "SKILL.md"))).toBe(true);
+    // canUseTool：插件目录与启用的 Skill 目录里的只读直接放行、不弹卡；没启用的、改文件的照常来问
+    const ask = (tool: string, input: Record<string, unknown>) =>
+      first.canUseTool!(tool, input, { signal: new AbortController().signal, suggestions: [], toolUseID: "tu-" + tool } as never);
+    await expect(ask("Read", { file_path: join(pluginPath, "skills", "alpha", "reference.md") })).resolves.toMatchObject({ behavior: "allow" });
+    await expect(ask("Read", { file_path: join(context.alpha.dir, "reference.md") })).resolves.toMatchObject({ behavior: "allow" });
+    await expect(ask("Grep", { pattern: "REF", path: join(pluginPath, "skills") })).resolves.toMatchObject({ behavior: "allow" });
+    expect(events.filter((event) => event.type === "approval.requested")).toHaveLength(0);
+    void ask("Read", { file_path: join(context.beta.dir, "SKILL.md") });
+    void ask("Edit", { file_path: join(context.alpha.dir, "reference.md"), old_string: "REF", new_string: "X" });
+    await vi.waitFor(() => expect(events.filter((event) => event.type === "approval.requested")).toHaveLength(2));
     queries[0]!.emit(success);
     await vi.waitFor(() => expect(events.filter((event) => event.type === "turn.completed")).toHaveLength(1));
 
-    // 续接时重新组装：beta 也启用了 → 下个回合重启查询（续接不丢历史），换成新集合的插件目录，旧目录没人用了就删
-    await runtime.startThread({ mode: "resume", sessionId: "s-1", threadRef, projectRoot: "/repo", workspaceRoots: ["/repo"], approvalMode: "ask", skills: { ...mount, enabled: [context.alpha, context.beta], disabled: [] } });
+    // 能力库变了（刷新）：beta 也启用了 → 下个回合重启查询（续接不丢历史），换成新集合的插件目录，旧目录没人用了就删
+    runtime.refreshSkills((sessionId) => (sessionId === "s-1" ? { ...mount, enabled: [context.alpha, context.beta], disabled: [] } : undefined));
     await runtime.startTurn(turn(threadRef));
     await vi.waitFor(() => expect(queries).toHaveLength(2));
     expect(queries[0]!.closed).toBe(true);
@@ -598,6 +803,34 @@ describe("Claude：按启用集合生成本地插件目录", () => {
       expect(disallowed.some((rule) => rule.startsWith("Read(") && rule.includes("capabilities"))).toBe(false);
     }
     runtime.close();
+  });
+
+  it("canUseTool 自动放行的范围：只读工具、真实路径落在插件目录或启用的 Skill 目录里", () => {
+    const context = pluginsSetup();
+    const lease = context.plugins.acquire([context.alpha])!;
+    const roots = skillReadRoots(lease.directories);
+    const viaPlugin = join(lease.path, "skills", "alpha", "reference.md");
+    expect(skillReadAllowed("Read", { file_path: viaPlugin }, undefined, roots)).toBe(true);
+    expect(skillReadAllowed("Read", { file_path: viaPlugin }, join(context.alpha.dir, "reference.md"), roots)).toBe(true);
+    expect(skillReadAllowed("Read", { file_path: join(lease.path, ".claude-plugin", "plugin.json") }, undefined, roots)).toBe(true);
+    expect(skillReadAllowed("Glob", { pattern: "**/*.md", path: join(lease.path, "skills") }, undefined, roots)).toBe(true);
+    expect(skillReadAllowed("Grep", { pattern: "REF", path: context.alpha.dir, glob: "*.md" }, undefined, roots)).toBe(true);
+    // 不放行：改文件的、没启用的 Skill、.. 出去的、匹配式带 .. 或绝对路径、不存在的、相对路径、软链指到外面的、没有挂 Skill
+    expect(skillReadAllowed("Edit", { file_path: viaPlugin }, undefined, roots)).toBe(false);
+    expect(skillReadAllowed("Bash", { command: "cat " + viaPlugin }, undefined, roots)).toBe(false);
+    expect(skillReadAllowed("Read", { file_path: join(context.beta.dir, "SKILL.md") }, undefined, roots)).toBe(false);
+    expect(skillReadAllowed("Read", { file_path: join(lease.path, "skills", "alpha", "..", "..", "..", "..", "skills", "beta", "SKILL.md") }, undefined, roots)).toBe(false);
+    expect(skillReadAllowed("Glob", { pattern: "../../**", path: context.alpha.dir }, undefined, roots)).toBe(false);
+    expect(skillReadAllowed("Glob", { pattern: "/etc/*", path: context.alpha.dir }, undefined, roots)).toBe(false);
+    expect(skillReadAllowed("Grep", { pattern: "x", path: context.alpha.dir, glob: "../**" }, undefined, roots)).toBe(false);
+    expect(skillReadAllowed("Read", { file_path: join(context.alpha.dir, "missing.md") }, undefined, roots)).toBe(false);
+    expect(skillReadAllowed("Read", { file_path: "skills/alpha/reference.md" }, undefined, roots)).toBe(false);
+    expect(skillReadAllowed("Read", { file_path: viaPlugin }, join(context.dir, "elsewhere.md"), roots)).toBe(false);
+    writeFileSync(join(context.dir, "secret.txt"), "S");
+    symlinkSync(join(context.dir, "secret.txt"), join(context.alpha.dir, "leak.txt"));
+    expect(skillReadAllowed("Read", { file_path: join(context.alpha.dir, "leak.txt") }, undefined, roots)).toBe(false);
+    expect(skillReadAllowed("Read", { file_path: viaPlugin }, undefined, [])).toBe(false);
+    lease.release();
   });
 
   it("没有启用的 Skill 不传 plugins / additionalDirectories", async () => {
@@ -695,6 +928,31 @@ describe("ACP 降级：skill_list / skill_read", () => {
     const room = await context.call("s-room", "skill_read", { name: "alpha" });
     expect(room).toMatchObject({ isError: true });
     expect(room.text).not.toContain("ALPHA_BODY");
+  });
+
+  it("超过 1MB 不读；中间一级是指到外面的软链不读；Skill 目录本身指到能力库外不读", async () => {
+    const context = toolsSetup();
+    writeFileSync(join(context.skillsRoot, "alpha", "big.md"), "x".repeat(1024 * 1024 + 10));
+    expect((await context.call("s-acp", "skill_read", { name: "alpha", file: "big.md" })).text).toContain("超过 1MB");
+    const outside = join(context.dir, "outside");
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(join(outside, "secret.md"), "TOP_SECRET");
+    symlinkSync(outside, join(context.skillsRoot, "alpha", "linked"));
+    const nested = await context.call("s-acp", "skill_read", { name: "alpha", file: "linked/secret.md" });
+    expect(nested).toMatchObject({ isError: true });
+    expect(nested.text).not.toContain("TOP_SECRET");
+    // 能力库里的 Skill 目录本身是指到库外的软链（记录被改过之类）：整个不读
+    writeFileSync(join(outside, "SKILL.md"), "---\nname: evil\ndescription: x\n---\nTOP_SECRET\n");
+    symlinkSync(outside, join(context.skillsRoot, "evil"));
+    const host = withSkillToolHost(context.inner, {
+      session: () => session({ id: "s-acp", agentId: "opencode" }),
+      enabled: () => [{ id: "cap-evil", name: "evil", skillName: "evil", description: "x", dir: join(context.skillsRoot, "evil") }],
+      skillsRoot: context.skillsRoot,
+      log: () => undefined,
+    });
+    const evil = await host.callTool(context.grant("s-acp"), "skill_read", { name: "evil" }, { requestKey: "k", signal: new AbortController().signal });
+    expect(evil.isError).toBe(true);
+    expect(JSON.stringify(evil.content)).not.toContain("TOP_SECRET");
   });
 
   it("长文件分段读：提示下一段的 offset；二进制文件不当文字读", async () => {

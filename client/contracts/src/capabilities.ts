@@ -91,6 +91,11 @@ export interface SkillCapabilityDto {
   preview: string;
   /** 安装目录：`<数据目录>/capabilities/skills/<名>/`。 */
   installDir: string;
+  /**
+   * 目录里根以外的 SKILL.md（相对路径，C1-3 复核）：各家 Agent 只认根上的，嵌套的不会作为 Skill 生效（Codex 上也按线程关掉）。
+   * 安装结果据此提示一句；老记录没有为空。
+   */
+  nestedSkillFiles?: string[];
 }
 
 export interface CapabilityDto {

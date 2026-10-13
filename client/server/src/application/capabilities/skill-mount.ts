@@ -57,8 +57,12 @@ export interface SessionSkillAssembly {
 
 /** 监督器建线程 / 续接时用的组装入口。 */
 export interface SkillMountAssembler {
-  /** 读不了能力库时返回 null（不挂、不拦开会话，需求技术设计 4.1「能力挂载单项失败不阻断开会话」）。 */
+  /** 读不了能力库、也没有上一次读到的时返回 null（不挂、不拦开会话，技术设计 4.1「能力挂载单项失败不阻断开会话」）。 */
   assemble(session: SkillMountSession): SessionSkillAssembly | null;
+  /** 能力库（Skill 的增删、按项目启用、安装目录还在不在）自上次检查以来变了吗（C1-3 复核）。 */
+  libraryChanged?(): boolean;
+  /** 这个会话现在该挂的（运行时刷新已加载线程用）；查不到会话或读不了能力库时 undefined。 */
+  mountFor?(sessionId: string): RuntimeSkillMount | undefined;
 }
 
 export interface SkillMountServiceOptions {
@@ -68,12 +72,18 @@ export interface SkillMountServiceOptions {
   skillsRoot: string;
   /** Agent → 通道；默认查 Agent 描述表。 */
   channelOf?: (agentId: string) => AgentChannel | null;
+  /** 会话记录（能力库变了时刷新已加载的线程用）；不传时不刷新。 */
+  session?: (sessionId: string) => SkillMountSession | null;
   log?: (line: Record<string, unknown>) => void;
 }
 
 export class SkillMountService implements SkillMountAssembler {
   /** 每个会话最近一次建线程 / 续接时挂了什么（只在内存里；本机服务重启后续接时重新记）。 */
   private readonly mounted = new Map<string, SessionSkillAssembly>();
+  /** 上一次读到的能力库（读不了时兜底：房间线程照样带上全部关闭的清单，C1-3 复核）。 */
+  private lastRecords: readonly CapabilityRecord[] | null = null;
+  /** 上次检查时能力库的指纹（第一次组装时记下）。 */
+  private checkedFingerprint: string | null = null;
 
   constructor(private readonly options: SkillMountServiceOptions) {}
 
@@ -83,6 +93,7 @@ export class SkillMountService implements SkillMountAssembler {
 
   assemble(session: SkillMountSession): SessionSkillAssembly | null {
     const assembly = this.compute(session);
+    if (this.checkedFingerprint === null && this.lastRecords !== null) this.checkedFingerprint = libraryFingerprint(this.lastRecords);
     if (assembly === null) return null;
     this.mounted.set(session.id, assembly);
     if (assembly.mount !== null) {
@@ -96,6 +107,25 @@ export class SkillMountService implements SkillMountAssembler {
       });
     }
     return assembly;
+  }
+
+  libraryChanged(): boolean {
+    const records = this.read(false);
+    if (records === null) return false;
+    const fingerprint = libraryFingerprint(records);
+    const changed = this.checkedFingerprint !== null && fingerprint !== this.checkedFingerprint;
+    this.checkedFingerprint = fingerprint;
+    if (changed) this.log({ event: "skills.library_changed" });
+    return changed;
+  }
+
+  mountFor(sessionId: string): RuntimeSkillMount | undefined {
+    const session = this.options.session?.(sessionId) ?? null;
+    if (session === null) return undefined;
+    const assembly = this.compute(session);
+    if (assembly === null) return undefined;
+    this.mounted.set(sessionId, assembly);
+    return assembly.mount ?? undefined;
   }
 
   /** 本会话现在启用的 Skills（ACP 的 skill_list / skill_read 按调用时的启用算，不必等续接）。 */
@@ -120,14 +150,20 @@ export class SkillMountService implements SkillMountAssembler {
     };
   }
 
-  private compute(session: SkillMountSession): SessionSkillAssembly | null {
-    let records: readonly CapabilityRecord[];
+  /** 读能力库；读不了时（fallback）用上一次读到的，也没有就 null。 */
+  private read(fallback: boolean): readonly CapabilityRecord[] | null {
     try {
-      records = this.options.capabilities();
+      this.lastRecords = this.options.capabilities();
+      return this.lastRecords;
     } catch (error) {
-      this.log({ event: "skills.mount_failed", sessionId: session.id, message: error instanceof Error ? error.message : String(error) });
-      return null;
+      this.log({ event: "skills.library_read_failed", cached: fallback && this.lastRecords !== null, message: error instanceof Error ? error.message : String(error) });
+      return fallback ? this.lastRecords : null;
     }
+  }
+
+  private compute(session: SkillMountSession): SessionSkillAssembly | null {
+    const records = this.read(true);
+    if (records === null) return null;
     const library = records
       .filter((record) => record.kind === "skill" && record.installDir !== null && existsSync(join(record.installDir, "SKILL.md")))
       .map(managedSkill)
@@ -155,6 +191,21 @@ export class SkillMountService implements SkillMountAssembler {
   private log(line: Record<string, unknown>): void {
     (this.options.log ?? ((value) => console.info(JSON.stringify(value))))(line);
   }
+}
+
+/** 能力库里与 Skill 挂载有关的部分：Skill 的增删、安装目录、按项目启用、SKILL.md 还在不在。 */
+function libraryFingerprint(records: readonly CapabilityRecord[]): string {
+  return JSON.stringify(
+    records
+      .filter((record) => record.kind === "skill")
+      .map((record) => [
+        record.id,
+        record.installDir,
+        record.installDir !== null && existsSync(join(record.installDir, "SKILL.md")),
+        [...record.projects].sort((left, right) => left.projectId.localeCompare(right.projectId)).map((override) => `${override.projectId}:${String(override.enabled)}`),
+      ])
+      .sort((left, right) => String(left[0]).localeCompare(String(right[0]))),
+  );
 }
 
 /** 没单独设置的项目一律启用（R9，同 CapabilityStore.enabledFor）。 */
