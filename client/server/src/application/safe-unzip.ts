@@ -7,7 +7,11 @@ import { inflateRawSync } from "node:zlib";
  * 分配输出缓冲，两个数都是 zip 自己写的，可以造假——登记 0、上千个目录项指向同一段数据，30 MiB 的 zip 能让它分配几十 GiB
  * （C1-1 独立复核）；登记偏小的 deflate 条目它照样解到底（写不进缓冲的字节丢掉，CPU 照烧）。这里自己读中央目录：
  * 每一项在分配之前按它真正要分配的字节数记账，stored 照登记大小切片（越界就算坏文件），deflate 用 zlib 的
- * maxOutputLength 解到剩余额度为止——超出立刻停，内存与 CPU 都有上限。
+ * maxOutputLength 解到剩余额度为止——超出立刻停，内存有上限。
+ *
+ * CPU：解出来的字节有上限还不够——一条全是空块（解出 0 字节）的 deflate 流，目录里登记上千项都指向它，每项都要重解一遍
+ * （第二轮复核：约 29 MiB × 2000 项能同步卡住本机服务几分钟）。所以各项的数据区间不许重叠、压缩后大小的合计不许超过
+ * zip 本身：每个输入字节最多解一次，解压的工作量不超过「zip 大小 + 解出额度」。
  */
 
 export interface SafeUnzipLimits {
@@ -65,6 +69,9 @@ export function safeUnzip(bytes: Uint8Array, limits: SafeUnzipLimits, skip: (pat
   const entries: SafeUnzipEntry[] = [];
   let files = 0;
   let total = 0;
+  let compressedTotal = 0;
+  /** 已经解过的数据区间 [起, 止)。 */
+  const ranges: Array<[number, number]> = [];
   for (let index = 0; index < count; index += 1) {
     if (u32(offset) !== CENTRAL) corrupted();
     const flags = u16(offset + 8);
@@ -109,6 +116,14 @@ export function safeUnzip(bytes: Uint8Array, limits: SafeUnzipLimits, skip: (pat
     if (u32(localOffset) !== LOCAL) corrupted();
     const dataStart = localOffset + 30 + u16(localOffset + 26) + u16(localOffset + 28);
     const compressed = slice(bytes, dataStart, compressedSize);
+    // 每个输入字节最多解一次：合计不超过 zip 本身，区间不与解过的重叠（多项指向同一段数据的算坏文件）。
+    compressedTotal += compressedSize;
+    if (compressedTotal > bytes.length) corrupted();
+    if (compressedSize > 0) {
+      const end = dataStart + compressedSize;
+      if (ranges.some(([start, stop]) => dataStart < stop && start < end)) corrupted();
+      ranges.push([dataStart, end]);
+    }
     const remaining = limits.maxBytes - total;
     let data: Uint8Array;
     if (method === 0) {

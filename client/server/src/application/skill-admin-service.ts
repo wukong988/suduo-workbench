@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
-import { cp, mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { cp, mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { InstallSkillRequest, SkillDto } from "@suduo/client-contracts";
@@ -96,16 +97,36 @@ export class SkillAdminService {
       skillName = sanitizeName(top);
     }
 
-    const target = await this.prepareTarget(skillName, input.overwrite === true);
-    for (const [rawPath, data] of entries) {
-      const relativePath = normalizeEntry(rawPath).slice(prefix.length);
-      if (relativePath === "") {
-        continue;
+    const target = join(this.globalRoot, skillName);
+    if (existsSync(target) && input.overwrite !== true) {
+      throw new ApiError(409, "VERSION_CONFLICT", (t) => t.config.skill.alreadyExists(skillName));
+    }
+    // 先写暂存目录（放在全局 skills 目录旁边，同一个文件系统），写好再整个改名进去：同时有 a 与 a/b 这类写不进去的
+    // 路径回 400，不在全局 skills 目录里留下写了一半的目录（C1-1 第二轮复核）。
+    const staging = join(dirname(this.globalRoot), `.suduo-skill-staging-${randomUUID()}`);
+    try {
+      await mkdir(staging, { recursive: true });
+      for (const [rawPath, data] of entries) {
+        const relativePath = normalizeEntry(rawPath).slice(prefix.length);
+        if (relativePath === "") {
+          continue;
+        }
+        const destination = join(staging, relativePath);
+        assertContained(staging, destination);
+        try {
+          await mkdir(dirname(destination), { recursive: true });
+          await writeFile(destination, data);
+        } catch {
+          throw new ApiError(400, "VALIDATION_ERROR", (t) => t.config.skill.zipUnsafePath(rawPath));
+        }
       }
-      const destination = join(target, relativePath);
-      assertContained(target, destination);
-      await mkdir(dirname(destination), { recursive: true });
-      await writeFile(destination, data);
+      if (existsSync(target)) {
+        await rm(target, { recursive: true, force: true });
+      }
+      await mkdir(this.globalRoot, { recursive: true });
+      await rename(staging, target);
+    } finally {
+      await rm(staging, { recursive: true, force: true });
     }
     return this.requireInstalled(skillName);
   }
@@ -187,6 +208,7 @@ function assertSafeEntryPath(path: string): void {
   const normalized = normalizeEntry(path);
   if (
     normalized.startsWith("/") ||
+    normalized.includes("\u0000") ||
     /^[A-Za-z]:/.test(normalized) ||
     normalized
       .split("/")

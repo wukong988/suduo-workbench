@@ -137,6 +137,57 @@ function overlappingStoredZip(count: number, size: number): Uint8Array {
   return new Uint8Array(out);
 }
 
+/** 一段数据（stored 或 deflate）配 count 个中央目录项都指向它（登记的解压后大小写 0）。 */
+function sharedDataZip(stream: Uint8Array, method: number, count: number): Uint8Array {
+  const name = strToU8("SKILL.md");
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(method, 8);
+  local.writeUInt32LE(stream.length, 18);
+  local.writeUInt16LE(name.length, 26);
+  const body = Buffer.concat([local, name, stream]);
+  const centrals: Buffer[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const entryName = Buffer.from(`f${String(index)}.md`);
+    const header = Buffer.alloc(46);
+    header.writeUInt32LE(0x02014b50, 0);
+    header.writeUInt16LE(method, 10);
+    header.writeUInt32LE(stream.length, 20);
+    header.writeUInt16LE(entryName.length, 28);
+    centrals.push(Buffer.concat([header, entryName]));
+  }
+  const central = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(count, 8);
+  end.writeUInt16LE(count, 10);
+  end.writeUInt32LE(central.length, 12);
+  end.writeUInt32LE(body.length, 16);
+  return new Uint8Array(Buffer.concat([body, central, end]));
+}
+
+/** 全是空的固定 Huffman 块（每块 10 位，解出 0 字节）的 deflate 流，约 bytes 字节。 */
+function emptyFixedBlocks(bytes: number): Uint8Array {
+  const blocks = Math.floor((bytes * 8) / 10) - 1;
+  const out = new Uint8Array(bytes + 2);
+  let bit = 0;
+  const put = (value: number, bits: number) => {
+    for (let index = 0; index < bits; index += 1) {
+      if ((value >> index) & 1) out[bit >> 3]! |= 1 << (bit & 7);
+      bit += 1;
+    }
+  };
+  for (let index = 0; index < blocks; index += 1) {
+    put(0, 1);
+    put(1, 2);
+    put(0, 7);
+  }
+  put(1, 1);
+  put(1, 2);
+  put(0, 7);
+  return out.subarray(0, (bit + 7) >> 3);
+}
+
 /** 把 zip 中央目录里每一项登记的解压后大小改成 0（deflate 条目照样能解出原来那么大）。 */
 function understateSizes(zip: Uint8Array): Uint8Array {
   const out = new Uint8Array(zip);
@@ -490,24 +541,51 @@ describe("Skill 安装", () => {
     expect(readdirSync(join(rootDir, "skills"))).toEqual(["commit-style"]);
   });
 
-  it("zip 炸弹：登记大小造假的 stored 条目（多项指向同一段数据）与登记偏小的 deflate 条目都在分配之前拦下；0.11.0 的 Skills 页同样", async () => {
+  it("zip 炸弹：多项指向同一段数据（stored 照抄、deflate 空块重解）按坏文件拦下且很快；登记偏小的 deflate 解到额度就停；0.11.0 的 Skills 页同样", async () => {
     const { installer, dir } = setup();
     const overlapping = overlappingStoredZip(60, 1024 * 1024);
     expect(overlapping.length).toBeLessThan(2 * 1024 * 1024);
+    // 一条全是空块（解出 0 字节）的 deflate 流，目录里 200 项都指向它（第二轮复核的 CPU 炸弹）。
+    const emptyBlocks = sharedDataZip(emptyFixedBlocks(5 * 1024 * 1024), 8, 200);
     const understated = understateSizes(zipSync({ "SKILL.md": strToU8(SKILL_MD), "big.bin": new Uint8Array(60 * 1024 * 1024) }, { level: 1 }));
     const legacy = new SkillAdminService(join(dir, "legacy-skills"));
-    for (const zip of [overlapping, understated]) {
+    for (const [zip, expected] of [
+      [overlapping, "zip 解压失败"],
+      [emptyBlocks, "zip 解压失败"],
+      [understated, "50 MiB"],
+    ] as const) {
       const startedAt = Date.now();
       const error = await apiErrorAsync(installer.install({ source: "zip", fileName: "bomb.zip", dataBase64: Buffer.from(zip).toString("base64") }));
-      expect(error.message).toContain("50 MiB");
+      expect(error.message).toContain(expected);
       const legacyError = await apiErrorAsync(legacy.install({ source: "zip", fileName: "bomb.zip", dataBase64: Buffer.from(zip).toString("base64") }));
-      expect(legacyError.message).toContain("50 MiB");
-      expect(Date.now() - startedAt).toBeLessThan(5_000);
+      expect(legacyError.message).toContain(expected === "50 MiB" ? "50 MiB" : "解压失败");
+      expect(Date.now() - startedAt).toBeLessThan(3_000);
     }
     // 正常的 zip 两边照装。
     const fine = zipSync({ "fine/SKILL.md": strToU8(SKILL_MD), "fine/a.txt": strToU8("a") });
     expect((await installer.install({ source: "zip", fileName: "fine.zip", dataBase64: Buffer.from(fine).toString("base64") })).name).toBe("commit-style");
     expect((await legacy.install({ source: "zip", fileName: "fine.zip", dataBase64: Buffer.from(fine).toString("base64") })).name).toBe("commit-style");
+  });
+
+  it("zip 路径含 NUL、或同时有 a 与 a/b：两边都回 400；0.11.0 的 Skills 页不在全局目录里留下写了一半的目录", async () => {
+    const { installer, dir, rootDir } = setup();
+    const legacyRoot = join(dir, "codex-home", "skills");
+    const legacy = new SkillAdminService(legacyRoot);
+    const nul = zipSync({ "SKILL.md": strToU8(SKILL_MD), "a\u0000b.txt": strToU8("x") });
+    const conflict = zipSync({ "SKILL.md": strToU8(SKILL_MD), a: strToU8("x"), "a/b": strToU8("y") });
+    for (const zip of [nul, conflict]) {
+      const data = Buffer.from(zip).toString("base64");
+      const error = await apiErrorAsync(installer.install({ source: "zip", fileName: "bad.zip", dataBase64: data }));
+      expect(error.statusCode).toBe(400);
+      expect(error.message).toContain("非法路径");
+      const legacyError = await apiErrorAsync(legacy.install({ source: "zip", fileName: "bad.zip", dataBase64: data }));
+      expect(legacyError.statusCode).toBe(400);
+      expect(legacyError.message).toContain("非法路径");
+    }
+    expect(existsSync(join(rootDir, "skills")) ? readdirSync(join(rootDir, "skills")) : []).toEqual([]);
+    expect(existsSync(legacyRoot) ? readdirSync(legacyRoot) : []).toEqual([]);
+    // 暂存目录也收拾干净了。
+    expect(readdirSync(join(dir, "codex-home")).filter((name) => name.startsWith(".suduo-skill-staging-"))).toEqual([]);
   });
 
   it("git：clone --depth 1 到临时目录，按子目录复制、不保留 .git；地址里的凭据不显示；不认的地址拒收", async () => {

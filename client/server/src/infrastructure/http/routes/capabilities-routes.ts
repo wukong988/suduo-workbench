@@ -57,6 +57,8 @@ export function registerCapabilitiesRoutes(server: FastifyInstance, dependencies
     const id = request.params.id;
     const record = store.get(id);
     const target = store.upstreamTarget(id);
+    // 密钥在调用之前取好：测试途中换了密钥，上游拿到（可能打出来）的是这一份。
+    const secrets = store.secretValues(id);
     const startedAt = Date.now();
     try {
       const list = await pool.listTools(target);
@@ -70,7 +72,8 @@ export function registerCapabilitiesRoutes(server: FastifyInstance, dependencies
       return { ok: true, durationMs: Date.now() - startedAt, server: list.server, tools, error: null, capability: store.describe(updated) };
     } catch (error) {
       if (!(error instanceof UpstreamMcpError)) throw error;
-      const message = scrubSecrets(describeUpstreamError(error, messagesFor(request.locale)), store.secretValues(id));
+      // 先遮密钥再截断（describeUpstreamError 带 secrets）；外面再遮一遍兜底（说明文字以外的地方不会有密钥，遮了也无妨）。
+      const message = scrubSecrets(describeUpstreamError(error, messagesFor(request.locale), secrets), secrets);
       return { ok: false, durationMs: Date.now() - startedAt, server: null, tools: [], error: { code: error.code, message }, capability: store.describe(store.get(id)) };
     }
   });

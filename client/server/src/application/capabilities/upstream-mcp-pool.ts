@@ -66,9 +66,12 @@ export class UpstreamMcpError extends Error {
   }
 }
 
-/** 给人看的失败说明（按请求的语言）。带着原文，给出去之前用 scrubSecrets 遮掉密钥。 */
-export function describeUpstreamError(error: UpstreamMcpError, t: ServerMessages): string {
-  const text = error.detail.text ?? "";
+/**
+ * 给人看的失败说明（按请求的语言）。传了 secrets 就先对原文遮掉密钥、再截断（第二轮复核：先截断的话截断点落在密钥中间时
+ * 半截露出来）；secrets 要在调用上游之前取好（调用途中换了密钥，上游拿到的是旧的）。没传时调用方自己 scrubSecrets。
+ */
+export function describeUpstreamError(error: UpstreamMcpError, t: ServerMessages, secrets: readonly string[] = []): string {
+  const text = scrubSecrets(error.detail.text ?? "", secrets);
   const messages = t.capability.upstream;
   switch (error.code) {
     case "spawn_failed":
@@ -80,7 +83,7 @@ export function describeUpstreamError(error: UpstreamMcpError, t: ServerMessages
     case "aborted":
       return messages.aborted;
     case "http_status":
-      return messages.httpStatus(error.detail.httpStatus ?? 0, text);
+      return messages.httpStatus(error.detail.httpStatus ?? 0, text.slice(0, 500));
     case "unreachable":
       return messages.unreachable(text);
     case "protocol":
@@ -150,8 +153,10 @@ const DEFAULT_CALL_TIMEOUT_MS = 120_000;
 const KILL_GRACE_MS = 3_000;
 /** SIGKILL 之后最多再等这么久（孙进程占着输出管道时 close 事件可能一直不来）。 */
 const EXIT_WAIT_MS = 2_000;
-/** 错误输出只留最后这么多字符（给报错用）。 */
+/** 错误输出只留最后这么多字符（给报错用；从完整的一行开始，不留被截断的半行——里面可能是半截密钥）。 */
 const STDERR_TAIL = 4_096;
+/** HTTP 错误回包留这么多字符（说明里只给前 500 个，先遮密钥再截断）。 */
+const HTTP_ERROR_BODY = 64 * 1024;
 /** 一行 JSON-RPC 的上限：超过就当对方坏了。 */
 const MAX_LINE = 64 * 1024 * 1024;
 const MAX_LIST_PAGES = 50;
@@ -188,6 +193,11 @@ export class UpstreamMcpPool {
   private shutDown = false;
   /** 还活着的命令行服务的 PID（停到一半的也算，直到进程真的退了）。 */
   private readonly livePids = new Set<number>();
+  /**
+   * 还没确认清掉的进程组（组长 PID）：组长退了，组里忽略 SIGTERM 的子进程可能还在（还占着管道）。组长退出后宽限期
+   * 一到就对整组 SIGKILL（第二轮复核）；SuDuo 退出时对剩下的组一并 SIGKILL。
+   */
+  private readonly groups = new Set<number>();
 
   constructor(private readonly options: UpstreamMcpPoolOptions = {}) {
     this.idleMs = options.idleMs ?? UPSTREAM_MCP_IDLE_MS;
@@ -248,6 +258,9 @@ export class UpstreamMcpPool {
     await Promise.allSettled(entries.map((entry) => this.closeEntry(entry)));
     const deadline = Date.now() + KILL_GRACE_MS + EXIT_WAIT_MS;
     while (this.livePids.size > 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+    // 组长都退了（或等到头了）：组里还剩的一律 SIGKILL。
+    for (const pid of this.groups) killTree(pid, "SIGKILL");
+    this.groups.clear();
     if (this.exitHook !== null) {
       process.removeListener("exit", this.exitHook);
       this.exitHook = null;
@@ -298,6 +311,7 @@ export class UpstreamMcpPool {
     const onSpawn = (pid: number) => {
       entry.pid = pid;
       this.livePids.add(pid);
+      this.groups.add(pid);
     };
     entry.connection = this.open(target, onSpawn, () => this.onExit(entry)).then(
       (connection) => {
@@ -366,13 +380,20 @@ export class UpstreamMcpPool {
     if (entry.pid !== null) this.killPid(entry.pid);
   }
 
-  /** 按 PID 停一个还没就绪的服务：先 SIGTERM，宽限期后还活着就 SIGKILL。 */
+  /** 按进程组停一个还没就绪的服务：先 SIGTERM，宽限期到了不管组长退没退，对整组 SIGKILL。 */
   private killPid(pid: number): void {
     killTree(pid, "SIGTERM");
-    const forced = setTimeout(() => {
-      if (this.livePids.has(pid)) killTree(pid, "SIGKILL");
+    this.reapGroup(pid);
+  }
+
+  /** 宽限期到了对整组 SIGKILL（组已经没了就什么都不发生），然后不再记着它。 */
+  private reapGroup(pid: number): void {
+    const timer = setTimeout(() => {
+      if (!this.groups.has(pid)) return;
+      killTree(pid, "SIGKILL");
+      this.groups.delete(pid);
     }, KILL_GRACE_MS);
-    forced.unref?.();
+    timer.unref?.();
   }
 
   /** 从池里拿掉（不停进程：进程已退或另有人负责停）。 */
@@ -389,7 +410,11 @@ export class UpstreamMcpPool {
   /** 进程自己退了：拿掉，下次用到时重新启动。 */
   private onExit(entry: Entry): void {
     const pid = entry.pid;
-    if (pid !== null) this.livePids.delete(pid);
+    if (pid !== null) {
+      this.livePids.delete(pid);
+      // 组长退了：组里可能还剩忽略 SIGTERM 的子进程，宽限期后整组 SIGKILL。
+      this.reapGroup(pid);
+    }
     if (!entry.closed) this.log({ event: "upstream_mcp.exited", capabilityId: entry.id, pid });
     this.drop(entry);
   }
@@ -398,7 +423,7 @@ export class UpstreamMcpPool {
   private installExitHook(): void {
     if (this.exitHook !== null) return;
     this.exitHook = () => {
-      for (const pid of this.livePids) killTree(pid, "SIGKILL");
+      for (const pid of this.groups) killTree(pid, "SIGKILL");
     };
     process.on("exit", this.exitHook);
   }
@@ -463,7 +488,14 @@ class StdioConnection implements UpstreamConnection {
     child.stdout?.on("data", (chunk: string) => this.onData(chunk));
     child.stderr?.setEncoding("utf8");
     child.stderr?.on("data", (chunk: string) => {
-      this.stderrTail = (this.stderrTail + chunk).slice(-STDERR_TAIL);
+      const tail = this.stderrTail + chunk;
+      if (tail.length <= STDERR_TAIL) {
+        this.stderrTail = tail;
+      } else {
+        const cut = tail.slice(-STDERR_TAIL);
+        const newline = cut.indexOf("\n");
+        this.stderrTail = newline >= 0 ? cut.slice(newline + 1) : cut;
+      }
     });
     // 对方先退了还往 stdin 写会报 EPIPE、停进程时的报错：都交给 close 事件处理。
     child.stdin?.on("error", () => undefined);
@@ -563,8 +595,9 @@ class StdioConnection implements UpstreamConnection {
     if (!this.closed) {
       this.child.stdin?.end();
       if (this.child.pid !== undefined) killTree(this.child.pid, "SIGTERM");
+      // 宽限期到了对整组 SIGKILL，不看组长退没退（组长退了、组里的子进程可能还在，第二轮复核）。
       const forced = setTimeout(() => {
-        if (!this.closed && this.child.pid !== undefined) killTree(this.child.pid, "SIGKILL");
+        if (this.child.pid !== undefined) killTree(this.child.pid, "SIGKILL");
       }, KILL_GRACE_MS);
       forced.unref?.();
       // 等进程退出，但有上限（SIGKILL 之后再等一会儿）。
@@ -666,13 +699,11 @@ function killTree(pid: number, signal: "SIGTERM" | "SIGKILL"): void {
     return;
   }
   try {
+    // 只发给进程组（子进程都是 detached 起的，自成一组）：组已经没了就算了，不退回去按单个 PID 发——
+    // 那个 PID 可能已经被别的进程用了。
     process.kill(-pid, signal);
   } catch {
-    try {
-      process.kill(pid, signal);
-    } catch {
-      // 已经没了。
-    }
+    // 已经没了。
   }
 }
 
@@ -794,7 +825,7 @@ class HttpConnection implements UpstreamConnection {
       if (!response.ok) {
         const location = response.status >= 300 && response.status < 400 ? response.headers.get("location") : null;
         const body = await response.text().catch(() => "");
-        const text = location === null ? body.trim().slice(0, 500) : `Location: ${location}`;
+        const text = location === null ? body.trim().slice(0, HTTP_ERROR_BODY) : `Location: ${location}`;
         throw new UpstreamMcpError("http_status", { httpStatus: response.status, text });
       }
       if (id === null) {

@@ -305,8 +305,13 @@ async function extractZip(dataBase64: string, target: string): Promise<void> {
     if (relativePath === "") continue;
     const destination = join(target, relativePath);
     if (!contains(target, destination)) throw validation((t) => t.config.skill.zipEntryEscapes);
-    await mkdir(dirname(destination), { recursive: true });
-    await writeFile(destination, data);
+    try {
+      await mkdir(dirname(destination), { recursive: true });
+      await writeFile(destination, data);
+    } catch {
+      // 写不进去（同时有 a 与 a/b 这类冲突的路径）：按 zip 有问题回 400（第二轮复核），暂存目录由 install 收尾。
+      throw validation((t) => t.config.skill.zipUnsafePath(rawPath));
+    }
   }
 }
 
@@ -316,7 +321,12 @@ function normalizeEntry(path: string): string {
 
 function assertSafeEntryPath(path: string): void {
   const normalized = normalizeEntry(path);
-  if (normalized.startsWith("/") || /^[A-Za-z]:/.test(normalized) || normalized.split("/").some((segment) => segment === ".." || segment === "")) {
+  if (
+    normalized.startsWith("/") ||
+    normalized.includes("\u0000") ||
+    /^[A-Za-z]:/.test(normalized) ||
+    normalized.split("/").some((segment) => segment === ".." || segment === "")
+  ) {
     throw validation((t) => t.config.skill.zipUnsafePath(path));
   }
 }

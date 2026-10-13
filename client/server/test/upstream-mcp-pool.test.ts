@@ -215,6 +215,34 @@ describe("关闭与退出（复核后补的）", () => {
   });
 });
 
+describe("进程组与报错遮挡（第二轮复核后补的）", () => {
+  it("组长收 SIGTERM 就退、组里的子进程忽略 SIGTERM 还占着管道：宽限期到了整组 SIGKILL（停用与关闭两条路都是）", async () => {
+    const { pool } = newPool();
+    for (const how of ["stop", "close"] as const) {
+      const target = stdioTarget({ FAKE_MCP_STUBBORN_CHILD: "1" }, `stubborn-${how}`);
+      const text = textOf(await pool.callTool(target, "lookup", { id: "1" }));
+      const leader = Number(/pid=(\d+)/.exec(text)![1]);
+      const child = Number(/child=(\d+)/.exec(text)![1]);
+      expect(isAlive(child)).toBe(true);
+      if (how === "stop") pool.stop(target.id);
+      else await pool.close();
+      await waitFor(() => !isAlive(leader) && !isAlive(child), 8_000);
+    }
+  });
+
+  it("说明先遮密钥再截断：截断点落在密钥中间时也不露半截", () => {
+    const t = messagesFor("zh-CN");
+    const exited = new UpstreamMcpError("exited", { status: "exit 1", text: "x" + SECRET + "y".repeat(990) });
+    expect(describeUpstreamError(exited, t)).toContain(SECRET.slice(-10));
+    const scrubbedExit = describeUpstreamError(exited, t, [SECRET]);
+    expect(scrubbedExit).not.toContain(SECRET.slice(-10));
+    expect(scrubbedExit).toContain("••••");
+    const http = new UpstreamMcpError("http_status", { httpStatus: 401, text: "z".repeat(490) + SECRET });
+    expect(describeUpstreamError(http, t)).toContain(SECRET.slice(0, 10));
+    expect(describeUpstreamError(http, t, [SECRET])).not.toContain(SECRET.slice(0, 10));
+  });
+});
+
 function pgrep(pattern: string): number[] {
   try {
     return execFileSync("pgrep", ["-f", pattern]).toString().trim().split("\n").filter((line) => line !== "").map(Number);

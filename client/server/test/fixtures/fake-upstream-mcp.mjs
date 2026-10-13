@@ -7,8 +7,10 @@
 //   FAKE_MCP_SLOW_MS      tools/call 晚这么久再回（核对超时）
 //   FAKE_MCP_SLOW_INIT_MS initialize 晚这么久再回（核对启动途中关闭）
 //   FAKE_MCP_SLOW_LIST_MS tools/list 晚这么久再回（核对测试途中改配置）
+//   FAKE_MCP_STUBBORN_CHILD 起一个忽略 SIGTERM、占着 stdio 管道的子进程（同一进程组），lookup 的结果里带出它的 PID
 // 命令行参数 --fail-with <值>：把值打到 stderr 后以退出码 2 退出（核对参数里的 ${名} 在启动时替换）。
 // create_item 的参数 crash = true 时进程直接退出（核对退出后重启）。
+import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 
 const failWith = process.argv.indexOf("--fail-with");
@@ -36,6 +38,14 @@ const tools = [
   },
 ];
 
+// 子进程装好 SIGTERM 处理之后经 fd 3 报一声，initialize 等它（否则 SIGTERM 可能赶在它装好之前到，测不到「忽略」）。
+const stubborn = process.env.FAKE_MCP_STUBBORN_CHILD
+  ? spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); require('node:fs').writeSync(3, 'ready'); setInterval(() => {}, 1000);"], {
+      stdio: ["inherit", "inherit", "inherit", "pipe"],
+    })
+  : null;
+const stubbornReady = stubborn === null ? Promise.resolve() : new Promise((resolve) => stubborn.stdio[3].once("data", resolve));
+
 const send = (message) => process.stdout.write(JSON.stringify(message) + "\n");
 
 // 有的服务往 stdout 打非 JSON 的东西：客户端要能跳过。
@@ -48,6 +58,7 @@ rl.on("line", async (line) => {
   if (message.id === undefined) return;
   switch (message.method) {
     case "initialize":
+      await stubbornReady;
       if (process.env.FAKE_MCP_SLOW_INIT_MS) await new Promise((resolve) => setTimeout(resolve, Number(process.env.FAKE_MCP_SLOW_INIT_MS)));
       send({ jsonrpc: "2.0", id: message.id, result: { protocolVersion: message.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "fake-upstream", version: "1.0.0" } } });
       return;
@@ -65,7 +76,8 @@ rl.on("line", async (line) => {
       if (process.env.FAKE_MCP_SLOW_MS) await new Promise((resolve) => setTimeout(resolve, Number(process.env.FAKE_MCP_SLOW_MS)));
       if (name === "create_item" && args?.crash === true) process.exit(3);
       if (name === "lookup") {
-        send({ jsonrpc: "2.0", id: message.id, result: { content: [{ type: "text", text: `pid=${process.pid} token=${process.env.FAKE_MCP_TOKEN ?? ""} id=${args?.id ?? ""}` }] } });
+        const child = stubborn === null ? "" : ` child=${stubborn.pid}`;
+        send({ jsonrpc: "2.0", id: message.id, result: { content: [{ type: "text", text: `pid=${process.pid} token=${process.env.FAKE_MCP_TOKEN ?? ""} id=${args?.id ?? ""}${child}` }] } });
         return;
       }
       if (name === "create_item") {
