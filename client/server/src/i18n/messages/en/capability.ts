@@ -31,7 +31,6 @@ export const capability: typeof zh = {
     frontmatterInvalid: (detail: string) => `Couldn't read the SKILL.md frontmatter: ${detail}`,
     nameMissing: "The SKILL.md frontmatter has no name",
     descriptionMissing: "The SKILL.md frontmatter has no description",
-    installDirOutside: (path: string) => `The install folder isn't inside the capability library, so it wasn't deleted: ${path}`,
   },
   upstream: {
     spawnFailed: (detail: string) => `Couldn't start the command: ${detail}`,

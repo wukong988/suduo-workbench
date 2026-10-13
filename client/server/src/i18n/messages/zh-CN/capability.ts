@@ -30,7 +30,6 @@ export const capability = {
     frontmatterInvalid: (detail: string) => `SKILL.md 的 frontmatter 读不懂：${detail}`,
     nameMissing: "SKILL.md 的 frontmatter 缺少 name",
     descriptionMissing: "SKILL.md 的 frontmatter 缺少 description",
-    installDirOutside: (path: string) => `安装目录不在能力库里，没有删除它：${path}`,
   },
   /** 连上游 MCP 的失败（测试结果里如实给出）。 */
   upstream: {

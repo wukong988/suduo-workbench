@@ -2,10 +2,10 @@ import { existsSync } from "node:fs";
 import { cp, mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { unzipSync } from "fflate";
 import type { InstallSkillRequest, SkillDto } from "@suduo/client-contracts";
 import { discoverSkills } from "./workspace-service.js";
 import { ApiError } from "./api-error.js";
+import { SafeUnzipError, safeUnzip } from "./safe-unzip.js";
 
 const MAX_ZIP_BYTES = 30 * 1024 * 1024;
 const MAX_UNPACKED_BYTES = 50 * 1024 * 1024;
@@ -55,26 +55,25 @@ export class SkillAdminService {
     if (bytes.length > MAX_ZIP_BYTES) {
       throw new ApiError(400, "VALIDATION_ERROR", (t) => t.config.skill.zipTooLarge);
     }
-    let files: Record<string, Uint8Array>;
+    // 每一项在分配之前按真正要分配的字节数记账（safeUnzip：zip 登记的大小可以造假，C1-1 独立复核）；路径在分配之前检查。
+    let entries: Array<[string, Uint8Array]>;
     try {
-      files = unzipSync(new Uint8Array(bytes));
-    } catch {
+      entries = safeUnzip(new Uint8Array(bytes), { maxFiles: MAX_ENTRIES, maxBytes: MAX_UNPACKED_BYTES }, (path) => {
+        assertSafeEntryPath(path);
+        return false;
+      }).map((entry) => [entry.path, entry.data]);
+    } catch (error) {
+      if (!(error instanceof SafeUnzipError)) throw error;
+      if (error.reason === "too_many_files") {
+        throw new ApiError(400, "VALIDATION_ERROR", (t) => t.config.skill.zipTooManyFiles);
+      }
+      if (error.reason === "too_large") {
+        throw new ApiError(400, "VALIDATION_ERROR", (t) => t.config.skill.unpackedTooLarge);
+      }
       throw new ApiError(400, "VALIDATION_ERROR", (t) => t.config.skill.zipCorrupted);
     }
-    const entries = Object.entries(files).filter(([path]) => !path.endsWith("/"));
     if (entries.length === 0) {
       throw new ApiError(400, "VALIDATION_ERROR", (t) => t.config.skill.zipEmpty);
-    }
-    if (entries.length > MAX_ENTRIES) {
-      throw new ApiError(400, "VALIDATION_ERROR", (t) => t.config.skill.zipTooManyFiles);
-    }
-    let total = 0;
-    for (const [path, data] of entries) {
-      assertSafeEntryPath(path);
-      total += data.length;
-    }
-    if (total > MAX_UNPACKED_BYTES) {
-      throw new ApiError(400, "VALIDATION_ERROR", (t) => t.config.skill.unpackedTooLarge);
     }
 
     // 结构判定：单一顶层目录含 SKILL.md → 用该目录名；根含 SKILL.md → 用 zip 文件名。

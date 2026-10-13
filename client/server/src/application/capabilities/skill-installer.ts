@@ -1,12 +1,12 @@
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
 import { copyFile, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { unzipSync } from "fflate";
 import { parse as parseYaml } from "yaml";
 import type { CapabilitySourceDto } from "@suduo/client-contracts";
 import { ApiError, type ErrorText } from "../api-error.js";
+import { SafeUnzipError, safeUnzip } from "../safe-unzip.js";
 import type { InstalledSkill } from "./capability-store.js";
 
 /**
@@ -122,9 +122,9 @@ export class SkillInstaller {
       request.url,
       target,
     ];
+    // 要输密码 / 确认主机时直接失败、不卡住：git 自己不问（GIT_TERMINAL_PROMPT=0），ssh 那边靠没有控制终端
+    // （默认的 runGit 在 POSIX 上让 git 自成会话）。不改 GIT_SSH_COMMAND：会盖掉成员自己配的 core.sshCommand（C1-1 复核）。
     const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
-    // 要输密码 / 确认主机时直接失败，不卡住（成员自己配的 GIT_SSH_COMMAND 优先）。
-    env["GIT_SSH_COMMAND"] ??= "ssh -o BatchMode=yes";
     const result = await this.runGit(args, { cwd: dirname(target), timeoutMs: GIT_TIMEOUT_MS, env });
     if (result.notFound) throw validation((t) => t.capability.skill.gitUnavailable);
     if (result.timedOut) throw validation((t) => t.capability.skill.gitTimedOut);
@@ -274,27 +274,23 @@ async function extractZip(dataBase64: string, target: string): Promise<void> {
   const bytes = Buffer.from(dataBase64, "base64");
   if (bytes.length === 0) throw validation((t) => t.config.skill.zipEmptyContent);
   if (bytes.length > MAX_ZIP_BYTES) throw validation((t) => t.config.skill.zipTooLarge);
-  // 解压前按目录里登记的大小先算一遍（防解压炸弹）；解出来再按实际大小算一遍。
-  const declared: Budget = { files: 0, bytes: 0 };
-  let files: Record<string, Uint8Array>;
+  // 每一项在分配之前按真正要分配的字节数记账（safeUnzip，防解压炸弹）；路径在分配之前检查。
+  let entries: Array<[string, Uint8Array]>;
   try {
-    files = unzipSync(new Uint8Array(bytes), {
-      filter: (file) => {
-        const path = normalizeEntry(file.name);
-        if (path.endsWith("/") || path.split("/").includes(".git")) return false;
-        assertSafeEntryPath(file.name);
-        spend(declared, file.originalSize);
-        return true;
-      },
-    });
+    entries = safeUnzip(new Uint8Array(bytes), { maxFiles: MAX_FILES, maxBytes: MAX_TOTAL_BYTES }, (path) => {
+      if (normalizeEntry(path).split("/").includes(".git")) return true;
+      assertSafeEntryPath(path);
+      return false;
+    }).map((entry) => [entry.path, entry.data]);
   } catch (error) {
-    if (error instanceof ApiError) throw error;
-    throw validation((t) => t.config.skill.zipCorrupted);
+    if (error instanceof SafeUnzipError) {
+      if (error.reason === "too_many_files") throw validation((t) => t.capability.skill.tooManyFiles);
+      if (error.reason === "too_large") throw validation((t) => t.capability.skill.tooLarge);
+      throw validation((t) => t.config.skill.zipCorrupted);
+    }
+    throw error;
   }
-  const entries = Object.entries(files);
   if (entries.length === 0) throw validation((t) => t.config.skill.zipEmpty);
-  const actual: Budget = { files: 0, bytes: 0 };
-  for (const [, data] of entries) spend(actual, data.length);
   const paths = entries.map(([path]) => normalizeEntry(path));
   let prefix = "";
   if (!paths.includes("SKILL.md")) {
@@ -366,19 +362,36 @@ function validation(text: ErrorText): ApiError {
   return new ApiError(400, "VALIDATION_ERROR", text);
 }
 
+/**
+ * 跑 git：POSIX 上自成会话（detached）、没有控制终端——ssh 要密码 / 确认主机指纹时打不开终端，直接失败，
+ * 不会在启动 SuDuo 的终端里卡住；超时按进程组停（连同 ssh、git-remote-https）。
+ */
 const defaultRunGit: GitRunner = (args, options) =>
   new Promise((resolvePromise) => {
-    execFile("git", args, { cwd: options.cwd, env: options.env, timeout: options.timeoutMs, maxBuffer: 1024 * 1024, windowsHide: true }, (error, _stdout, stderr) => {
-      if (error === null) {
-        resolvePromise({ exitCode: 0, stderr: String(stderr), timedOut: false, notFound: false });
-        return;
-      }
-      const failure = error as NodeJS.ErrnoException & { killed?: boolean; signal?: string | null; code?: string | number };
-      resolvePromise({
-        exitCode: typeof failure.code === "number" ? failure.code : null,
-        stderr: String(stderr),
-        timedOut: failure.killed === true && failure.signal === "SIGTERM",
-        notFound: failure.code === "ENOENT",
-      });
+    const detached = process.platform !== "win32";
+    let stderr = "";
+    let timedOut = false;
+    let settled = false;
+    const done = (result: { exitCode: number | null; notFound: boolean }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolvePromise({ ...result, stderr, timedOut });
+    };
+    const child = spawn("git", args, { cwd: options.cwd, env: options.env, stdio: ["ignore", "ignore", "pipe"], windowsHide: true, detached });
+    child.stderr?.setEncoding("utf8");
+    child.stderr?.on("data", (chunk: string) => {
+      stderr = (stderr + chunk).slice(-64 * 1024);
     });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        if (detached && child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+        else child.kill("SIGKILL");
+      } catch {
+        // 已经退了。
+      }
+    }, options.timeoutMs);
+    child.once("error", (error: NodeJS.ErrnoException) => done({ exitCode: null, notFound: error.code === "ENOENT" }));
+    child.once("close", (code) => done({ exitCode: code, notFound: false }));
   });

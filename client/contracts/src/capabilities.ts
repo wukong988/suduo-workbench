@@ -70,13 +70,15 @@ export interface McpToolStatsDto {
 
 export interface McpCapabilityDto {
   transport: McpTransportKind;
-  /** 命令行方式：命令与参数；HTTP 方式为 null / 空。 */
+  /** 命令行方式：命令与参数（参数里的 `${名}` 原样给出，不替换）；HTTP 方式为 null / 空。 */
   command: string | null;
   args: string[];
   env: CapabilityFieldDto[];
-  /** HTTP 方式（Streamable HTTP）的地址；命令行方式为 null。 */
+  /** HTTP 方式（Streamable HTTP）的地址（`${名}` 原样给出）；命令行方式为 null。 */
   url: string | null;
   headers: CapabilityFieldDto[];
+  /** 密钥变量（都是密钥：只有已填 / 掩码）。 */
+  secretVars: CapabilityFieldDto[];
   /** 没测过为 null。 */
   tools: McpToolStatsDto | null;
 }
@@ -132,9 +134,15 @@ export interface CapabilityFieldInput {
   value?: string;
 }
 
+/**
+ * 密钥变量（secretVars）：给不能走环境变量 / 请求头的凭据用——连接串是位置参数、令牌在地址里。值存本机密钥文件，
+ * 在 args 与 url 里写 `${名}` 引用（名：字母或下划线开头，字母、数字、下划线），启动进程 / 发请求时才替换；
+ * 落盘与读回里只有 `${名}` 与掩码。没定义或没填的引用原样留着。每项一律当密钥（secret 字段忽略），值不能有换行。
+ * 注意：替换进命令行参数的值在子进程的命令行里看得见（同一台机器上 ps 可见），能用环境变量的尽量用环境变量。
+ */
 export type McpCapabilityConfigInput =
-  | { transport: "stdio"; command: string; args?: string[]; env?: CapabilityFieldInput[] }
-  | { transport: "http"; url: string; headers?: CapabilityFieldInput[] };
+  | { transport: "stdio"; command: string; args?: string[]; env?: CapabilityFieldInput[]; secretVars?: CapabilityFieldInput[] }
+  | { transport: "http"; url: string; headers?: CapabilityFieldInput[]; secretVars?: CapabilityFieldInput[] };
 
 /** POST /api/v1/capabilities/mcp。 */
 export interface CreateMcpCapabilityRequest {
@@ -153,6 +161,16 @@ export type InstallSkillCapabilityRequest =
   | { source: "folder"; path: string }
   | { source: "zip"; fileName: string; dataBase64: string }
   | { source: "git"; url: string; ref?: string; subdir?: string };
+
+/**
+ * DELETE /api/v1/capabilities/skills/:id 删完但留下了安装目录时的回包（200；目录都删掉了回 204、没有回包）：
+ * 目录不在能力库里（记录被改过，不碰库外的文件）或删不掉（被占用、没权限），记录照删，目录请人自己处理。
+ */
+export interface CapabilityRemoveResultDto {
+  id: string;
+  /** 留下没删的安装目录；都删掉了为 null。 */
+  keptInstallDir: string | null;
+}
 
 /** PUT /api/v1/capabilities/:id/projects：整组替换单独设置；空数组 = 回到对所有项目启用。 */
 export interface UpdateCapabilityProjectsRequest {

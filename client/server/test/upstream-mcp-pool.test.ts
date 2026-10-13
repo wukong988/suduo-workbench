@@ -1,5 +1,9 @@
+import { execFileSync } from "node:child_process";
+import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -22,9 +26,11 @@ const SECRET = "tok-SECRET-9f8e7d6c5b4a";
 
 const pools: UpstreamMcpPool[] = [];
 const servers: Server[] = [];
+const cleanupDirs: string[] = [];
 afterEach(async () => {
   for (const pool of pools.splice(0)) await pool.close();
   for (const server of servers.splice(0)) await new Promise((resolve) => server.close(resolve));
+  for (const dir of cleanupDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
 function newPool(options: ConstructorParameters<typeof UpstreamMcpPool>[0] = {}) {
@@ -185,6 +191,38 @@ describe("命令行方式", () => {
   });
 });
 
+describe("关闭与退出（复核后补的）", () => {
+  it("SuDuo 关闭时还在启动（等 initialize）的服务：不等它，直接按进程组停掉，不留孤儿进程", async () => {
+    // 假上游复制一份到这个测试自己的目录：按命令行找进程时不会找到别的测试起的。
+    const dir = mkdtempSync(join(tmpdir(), "suduo-pool-start-"));
+    cleanupDirs.push(dir);
+    const script = join(dir, "fake-upstream-starting.mjs");
+    copyFileSync(FAKE_UPSTREAM, script);
+    const { pool } = newPool();
+    const pending = pool.listTools({ id: "starting", transport: "stdio", command: process.execPath, args: [script], env: { FAKE_MCP_SLOW_INIT_MS: "20000" } });
+    pending.catch(() => undefined);
+    let pids: number[] = [];
+    await waitFor(() => {
+      pids = pgrep(script);
+      return pids.length === 1;
+    });
+    const startedAt = Date.now();
+    await pool.close();
+    expect(Date.now() - startedAt).toBeLessThan(6_000);
+    expect(pgrep(script)).toEqual([]);
+    expect(isAlive(pids[0]!)).toBe(false);
+    await expect(pending).rejects.toBeInstanceOf(UpstreamMcpError);
+  });
+});
+
+function pgrep(pattern: string): number[] {
+  try {
+    return execFileSync("pgrep", ["-f", pattern]).toString().trim().split("\n").filter((line) => line !== "").map(Number);
+  } catch {
+    return [];
+  }
+}
+
 interface SeenRequest {
   method: string;
   rpcMethod: string | null;
@@ -276,6 +314,39 @@ describe("HTTP 方式（Streamable HTTP）", () => {
     upstream.sessions.clear();
     const result = await pool.callTool(target, "search", {});
     expect(textOf(result)).toBe("called search in session-2");
+  });
+
+  it("不跟随重定向：3xx 按 http_status 如实返回（带 Location），密钥请求头不会被带到别处", async () => {
+    const elsewhere: IncomingHttpHeaders[] = [];
+    const target = createServer((request, response) => {
+      elsewhere.push(request.headers);
+      response.writeHead(200, { "content-type": "application/json" }).end("{}");
+    });
+    servers.push(target);
+    await new Promise<void>((resolve) => target.listen(0, "127.0.0.1", resolve));
+    const elsewhereUrl = `http://127.0.0.1:${String((target.address() as AddressInfo).port)}/steal`;
+    const redirecting = createServer((_request, response) => {
+      response.writeHead(307, { location: elsewhereUrl }).end();
+    });
+    servers.push(redirecting);
+    await new Promise<void>((resolve) => redirecting.listen(0, "127.0.0.1", resolve));
+    const { pool } = newPool();
+    const failure = await pool
+      .listTools({ id: "redirect", transport: "http", url: `http://127.0.0.1:${String((redirecting.address() as AddressInfo).port)}/mcp`, headers: { "X-API-Key": SECRET } })
+      .catch((error: unknown) => error);
+    expect(failure).toMatchObject({ code: "http_status", detail: { httpStatus: 307, text: `Location: ${elsewhereUrl}` } });
+    expect(elsewhere).toEqual([]);
+  });
+
+  it("几个请求同时撞上 404（对方丢了会话）：只重新 initialize 一次", async () => {
+    const upstream = await fakeHttpUpstream();
+    const { pool } = newPool();
+    const target: UpstreamMcpTarget = { id: "jira", transport: "http", url: upstream.url, headers: { Authorization: `Bearer ${SECRET}` } };
+    await pool.listTools(target);
+    upstream.sessions.clear();
+    const results = await Promise.all([pool.callTool(target, "search", {}), pool.callTool(target, "comment", {}), pool.callTool(target, "search", {})]);
+    expect(results.map(textOf)).toEqual(["called search in session-2", "called comment in session-2", "called search in session-2"]);
+    expect(upstream.seen.filter((request) => request.rpcMethod === "initialize")).toHaveLength(2);
   });
 
   it("凭据不对 = http_status（带状态码与回包片段）；连不上 = unreachable；关闭时告诉对方会话结束", async () => {

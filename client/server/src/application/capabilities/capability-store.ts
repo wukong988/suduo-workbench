@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
-import { relative, resolve, isAbsolute } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type {
   CapabilityAgentColumnDto,
   CapabilityDto,
@@ -8,6 +8,7 @@ import type {
   CapabilityKind,
   CapabilityListDto,
   CapabilityProjectOverrideDto,
+  CapabilityRemoveResultDto,
   CapabilitySourceDto,
   JsonValue,
   McpToolStatsDto,
@@ -22,9 +23,13 @@ import type { UpstreamMcpTarget } from "./upstream-mcp-pool.js";
 /**
  * 我的能力库（能力层一期 C1-1，需求 4.1–4.3、R6、R9）：MCP 与 Skills 的增删改查、短名、按项目启用。
  *
- * 第三方凭据（ADR-0018）：标为密钥的环境变量 / 请求头的值存本机密钥文件（LocalSecretStore，600），
- * ref = `capability:<id>:env.<变量名>` / `capability:<id>:header.<小写请求头名>`；config_json 里只留
- * `{ name, secret: true }`（「这里有个密钥」）。读回只给已填 / 掩码；明文只在启动上游连接（upstreamTarget）时取出。
+ * 第三方凭据（ADR-0018）：标为密钥的环境变量 / 请求头、以及「密钥变量」的值存本机密钥文件（LocalSecretStore，600），
+ * ref = `capability:<id>:env.<变量名>` / `capability:<id>:header.<小写请求头名>` / `capability:<id>:var.<变量名>`；
+ * config_json 里只留 `{ name, secret: true }`（「这里有个密钥」）。读回只给已填 / 掩码；明文只在启动上游连接
+ * （upstreamTarget）时取出。密钥变量在命令行参数与地址里以 `${名}` 引用，那时才替换（C1-1 复核：连接串是位置参数、
+ * 令牌在地址里的 MCP 也能把凭据标成密钥）。
+ *
+ * Skill 的安装目录：库里只存 skills/ 下的目录名，绝对路径按当前的能力库目录算（数据目录搬家、经符号链接启动都不受影响）。
  */
 
 /** config_json 里的一个环境变量 / 请求头。密钥字段不带 value。 */
@@ -34,9 +39,10 @@ export interface StoredField {
   value?: string;
 }
 
+/** vars：密钥变量（都是密钥；在 args / url 里以 `${名}` 引用）。C1-1 首版存的记录没有这一项。 */
 export type McpServerConfig =
-  | { transport: "stdio"; command: string; args: string[]; env: StoredField[] }
-  | { transport: "http"; url: string; headers: StoredField[] };
+  | { transport: "stdio"; command: string; args: string[]; env: StoredField[]; vars?: StoredField[] }
+  | { transport: "http"; url: string; headers: StoredField[]; vars?: StoredField[] };
 
 export interface McpCapabilityConfig {
   server: McpServerConfig;
@@ -93,6 +99,9 @@ const ARG_MAX = 4096;
 const FIELDS_MAX = 64;
 const VALUE_MAX = 16_384;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+/** 密钥变量名（`${名}` 里的名）。 */
+const VAR_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+const VAR_REFERENCE = /\$\{([A-Za-z_][A-Za-z0-9_]{0,63})\}/g;
 /** HTTP 的 token 字符（RFC 9110）。 */
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/;
 // eslint-disable-next-line no-control-regex -- 名称、命令里不能有控制字符
@@ -111,8 +120,19 @@ export function capabilitySecretPrefix(capabilityId: string): string {
   return `capability:${capabilityId}:`;
 }
 
-function fieldRef(capabilityId: string, transport: McpServerConfig["transport"], name: string): string {
-  return transport === "stdio" ? `${capabilitySecretPrefix(capabilityId)}env.${name}` : `${capabilitySecretPrefix(capabilityId)}header.${name.toLowerCase()}`;
+type FieldKind = "env" | "header" | "var";
+
+function fieldRef(capabilityId: string, kind: FieldKind, name: string): string {
+  return `${capabilitySecretPrefix(capabilityId)}${kind}.${kind === "header" ? name.toLowerCase() : name}`;
+}
+
+function fieldKindOf(transport: McpServerConfig["transport"]): FieldKind {
+  return transport === "stdio" ? "env" : "header";
+}
+
+/** 把 `${名}` 换成密钥变量的值；没定义或没填的引用原样留着（上游会如实报错）。 */
+function substituteVars(text: string, values: ReadonlyMap<string, string>): string {
+  return text.replace(VAR_REFERENCE, (whole, name: string) => values.get(name) ?? whole);
 }
 
 export class CapabilityStore {
@@ -151,7 +171,7 @@ export class CapabilityStore {
     const base = { id: record.id, kind: record.kind, name: record.name, shortName: record.shortName, projects, support, createdAt: record.createdAt, updatedAt: record.updatedAt };
     if (record.mcp !== null) {
       const server = record.mcp.server;
-      const fields = (stored: StoredField[]) => stored.map((field) => this.fieldDto(record.id, server.transport, field));
+      const fields = (stored: StoredField[], kind: FieldKind) => stored.map((field) => this.fieldDto(record.id, kind, field));
       return {
         ...base,
         source: record.mcp.source,
@@ -159,9 +179,10 @@ export class CapabilityStore {
           transport: server.transport,
           command: server.transport === "stdio" ? server.command : null,
           args: server.transport === "stdio" ? server.args : [],
-          env: server.transport === "stdio" ? fields(server.env) : [],
+          env: server.transport === "stdio" ? fields(server.env, "env") : [],
           url: server.transport === "http" ? server.url : null,
-          headers: server.transport === "http" ? fields(server.headers) : [],
+          headers: server.transport === "http" ? fields(server.headers, "header") : [],
+          secretVars: fields(server.vars ?? [], "var"),
           tools: record.mcp.tools,
         },
         skill: null,
@@ -222,27 +243,36 @@ export class CapabilityStore {
     const shortName = uniqueShortName(skill.name, "skill", (candidate) => this.options.repository.shortNameTaken(candidate));
     const now = this.now();
     const config: SkillCapabilityConfig = { skillName: skill.skillName, description: skill.description, preview: skill.preview, source: skill.source };
-    this.options.repository.insert({ id, kind: "skill", name: skill.name, shortName, config: config as unknown as JsonValue, installDir: skill.installDir, createdAt: now, updatedAt: now });
+    // 库里只存 skills/ 下的目录名；不在能力库里的（不该发生）原样存绝对路径，删除时不碰它。
+    const installDir = sameDir(dirname(skill.installDir), this.skillsRoot()) ? basename(skill.installDir) : skill.installDir;
+    this.options.repository.insert({ id, kind: "skill", name: skill.name, shortName, config: config as unknown as JsonValue, installDir, createdAt: now, updatedAt: now });
     return this.get(id);
   }
 
   /**
-   * 删除：Skill 先删安装目录（删不掉就报错、记录留着，人可以再删一次），再清凭据、删记录。
-   * 安装目录不在能力库里（记录被改过）时不删文件，只报错（不可逆的字节损失是红线，ADR-0004）。
+   * 删除：清凭据、删记录；Skill 连安装目录一起删。安装目录不在能力库里（记录被改过）时不删那些文件、照删记录，
+   * 删不掉目录（被占用、没权限）时也照删记录——都在结果里告知留下的目录，人可以自己删（ADR-0004：不为保护文件拒删记录）。
    */
-  async remove(id: string, kind: CapabilityKind): Promise<void> {
+  async remove(id: string, kind: CapabilityKind): Promise<CapabilityRemoveResultDto> {
     const record = this.requireKind(id, kind);
-    if (record.installDir !== null) {
-      const skillsRoot = resolve(this.options.rootDir, "skills");
-      const target = resolve(record.installDir);
-      const inside = relative(skillsRoot, target);
-      if (inside === "" || inside.startsWith("..") || isAbsolute(inside)) {
-        throw new ApiError(400, "VALIDATION_ERROR", (t) => t.capability.skill.installDirOutside(target));
+    let keptInstallDir: string | null = null;
+    const raw = this.options.repository.getById(id)?.installDir ?? null;
+    if (raw !== null) {
+      const dirName = this.libraryDirName(raw);
+      if (dirName === null) {
+        keptInstallDir = record.installDir;
+      } else {
+        const target = join(this.skillsRoot(), dirName);
+        try {
+          await rm(target, { recursive: true, force: true });
+        } catch {
+          keptInstallDir = target;
+        }
       }
-      await rm(target, { recursive: true, force: true });
     }
     this.options.secrets.deleteByPrefix(capabilitySecretPrefix(id));
     this.options.repository.delete(id);
+    return { id, keptInstallDir };
   }
 
   /** 按项目启用：整组替换单独设置（空数组 = 回到对所有项目启用）。 */
@@ -264,21 +294,25 @@ export class CapabilityStore {
     return this.get(id);
   }
 
-  /** 连上游用的连接方式：密钥填进去（只交给连接池，不落盘、不进日志）。没填的密钥字段不带。 */
+  /**
+   * 连上游用的连接方式：密钥填进去，参数与地址里的 `${名}` 换成密钥变量的值（只交给连接池，不落盘、不进日志）。
+   * 没填的密钥字段不带。注意：替换进命令行参数的值在子进程的命令行里看得见（ps），能用环境变量的尽量用环境变量。
+   */
   upstreamTarget(id: string): UpstreamMcpTarget {
     const record = this.requireKind(id, "mcp");
     const server = record.mcp!.server;
-    const values = (fields: StoredField[]) => {
+    const values = (fields: StoredField[], kind: FieldKind) => {
       const result: Record<string, string> = {};
       for (const field of fields) {
-        const value = field.secret ? this.options.secrets.get(fieldRef(id, server.transport, field.name)) : (field.value ?? "");
+        const value = field.secret ? this.options.secrets.get(fieldRef(id, kind, field.name)) : (field.value ?? "");
         if (value !== null) result[field.name] = value;
       }
       return result;
     };
+    const vars = new Map(Object.entries(values(server.vars ?? [], "var")));
     return server.transport === "stdio"
-      ? { id, transport: "stdio", command: server.command, args: [...server.args], env: values(server.env) }
-      : { id, transport: "http", url: server.url, headers: values(server.headers) };
+      ? { id, transport: "stdio", command: server.command, args: server.args.map((arg) => substituteVars(arg, vars)), env: values(server.env, "env") }
+      : { id, transport: "http", url: substituteVars(server.url, vars), headers: values(server.headers, "header") };
   }
 
   /** 这项能力已填的密钥值（报错说明给人看之前遮掉它们）。 */
@@ -286,11 +320,32 @@ export class CapabilityStore {
     const record = this.get(id);
     if (record.mcp === null) return [];
     const server = record.mcp.server;
-    const fields = server.transport === "stdio" ? server.env : server.headers;
+    const kind = fieldKindOf(server.transport);
+    const fields: Array<[StoredField, FieldKind]> = [
+      ...(server.transport === "stdio" ? server.env : server.headers).map((field): [StoredField, FieldKind] => [field, kind]),
+      ...(server.vars ?? []).map((field): [StoredField, FieldKind] => [field, "var"]),
+    ];
     return fields
-      .filter((field) => field.secret)
-      .map((field) => this.options.secrets.get(fieldRef(id, server.transport, field.name)))
+      .filter(([field]) => field.secret)
+      .map(([field, fieldKind]) => this.options.secrets.get(fieldRef(id, fieldKind, field.name)))
       .filter((value): value is string => value !== null);
+  }
+
+  private skillsRoot(): string {
+    return resolve(this.options.rootDir, "skills");
+  }
+
+  /**
+   * 库里记的安装目录 → skills/ 下的目录名；不像能力库里的目录时为 null（不删文件）。
+   * C1-1 首版存的是绝对路径：形如 `…/capabilities/skills/<名>` 的按目录名认（数据目录可能搬过家）。
+   */
+  private libraryDirName(raw: string): string | null {
+    if (isAbsolute(raw)) {
+      const parent = dirname(raw);
+      if (!sameDir(parent, this.skillsRoot()) && !(basename(parent) === "skills" && basename(dirname(parent)) === "capabilities")) return null;
+      raw = basename(raw);
+    }
+    return raw === "" || raw === "." || raw === ".." || raw.includes("/") || raw.includes("\\") ? null : raw;
   }
 
   private requireKind(id: string, kind: CapabilityKind): CapabilityRecord {
@@ -307,31 +362,36 @@ export class CapabilityStore {
   /** 新配置里的密钥：带值的写进密钥文件，空串清掉，不带的保留；不再用的 ref 一并删掉。返回存进 config_json 的样子。 */
   private applySecrets(id: string, parsed: ParsedServerConfig, previous: McpServerConfig | null): McpServerConfig {
     const keep = new Set<string>();
-    const stored: StoredField[] = [];
-    for (const field of parsed.fields) {
-      if (!field.secret) {
-        stored.push({ name: field.name, secret: false, value: field.value ?? "" });
-        continue;
-      }
-      stored.push({ name: field.name, secret: true });
-      const ref = fieldRef(id, parsed.transport, field.name);
-      if (field.value === undefined) {
-        if (previous !== null) keep.add(ref);
-      } else if (field.value !== "") {
-        this.options.secrets.set(ref, field.value);
-        keep.add(ref);
-      }
-    }
+    const store = (fields: ParsedField[], kind: FieldKind): StoredField[] =>
+      fields.map((field) => {
+        if (!field.secret) return { name: field.name, secret: false, value: field.value ?? "" };
+        const ref = fieldRef(id, kind, field.name);
+        if (field.value === undefined) {
+          if (previous !== null) keep.add(ref);
+        } else if (field.value !== "") {
+          this.options.secrets.set(ref, field.value);
+          keep.add(ref);
+        }
+        return { name: field.name, secret: true };
+      });
+    const fields = store(parsed.fields, fieldKindOf(parsed.transport));
+    const vars = store(parsed.vars, "var");
     this.options.secrets.deleteByPrefix(capabilitySecretPrefix(id), keep);
     return parsed.transport === "stdio"
-      ? { transport: "stdio", command: parsed.command, args: parsed.args, env: stored }
-      : { transport: "http", url: parsed.url, headers: stored };
+      ? { transport: "stdio", command: parsed.command, args: parsed.args, env: fields, vars }
+      : { transport: "http", url: parsed.url, headers: fields, vars };
   }
 
-  private fieldDto(id: string, transport: McpServerConfig["transport"], field: StoredField): CapabilityFieldDto {
+  private fieldDto(id: string, kind: FieldKind, field: StoredField): CapabilityFieldDto {
     if (!field.secret) return { name: field.name, secret: false, value: field.value ?? "", filled: true, masked: null };
-    const value = this.options.secrets.get(fieldRef(id, transport, field.name));
+    const value = this.options.secrets.get(fieldRef(id, kind, field.name));
     return { name: field.name, secret: true, value: null, filled: value !== null, masked: value === null ? null : maskSecret(value) };
+  }
+
+  /** 记录里的安装目录 → 绝对路径（按当前的能力库目录算；不像能力库里的目录时原样给出）。 */
+  private installDirOf(raw: string): string {
+    const dirName = this.libraryDirName(raw);
+    return dirName === null ? raw : join(this.skillsRoot(), dirName);
   }
 
   private record(row: CapabilityRow): CapabilityRecord {
@@ -341,7 +401,7 @@ export class CapabilityStore {
       kind: row.kind,
       name: row.name,
       shortName: row.shortName,
-      installDir: row.installDir,
+      installDir: row.installDir === null ? null : this.installDirOf(row.installDir),
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
       mcp: row.kind === "mcp" ? (config as unknown as McpCapabilityConfig) : null,
@@ -358,8 +418,8 @@ interface ParsedField {
 }
 
 type ParsedServerConfig =
-  | { transport: "stdio"; command: string; args: string[]; fields: ParsedField[] }
-  | { transport: "http"; url: string; fields: ParsedField[] };
+  | { transport: "stdio"; command: string; args: string[]; fields: ParsedField[]; vars: ParsedField[] }
+  | { transport: "http"; url: string; fields: ParsedField[]; vars: ParsedField[] };
 
 function parseServerConfig(raw: unknown): ParsedServerConfig {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) throw validation((t) => t.capability.configInvalid);
@@ -373,17 +433,18 @@ function parseServerConfig(raw: unknown): ParsedServerConfig {
     if (!Array.isArray(args) || args.length > ARGS_MAX || args.some((arg) => typeof arg !== "string" || arg.length > ARG_MAX || arg.includes("\u0000"))) {
       throw validation((t) => t.capability.argsInvalid);
     }
-    return { transport: "stdio", command: command.trim(), args: args as string[], fields: parseFields(config["env"], "env") };
+    return { transport: "stdio", command: command.trim(), args: args as string[], fields: parseFields(config["env"], "env"), vars: parseFields(config["secretVars"], "secretVars") };
   }
   if (config["transport"] === "http") {
     const url = config["url"];
     if (typeof url !== "string" || !isHttpUrl(url.trim())) throw validation((t) => t.capability.urlInvalid);
-    return { transport: "http", url: url.trim(), fields: parseFields(config["headers"], "headers") };
+    return { transport: "http", url: url.trim(), fields: parseFields(config["headers"], "headers"), vars: parseFields(config["secretVars"], "secretVars") };
   }
   throw validation((t) => t.capability.configInvalid);
 }
 
-function parseFields(raw: unknown, kind: "env" | "headers"): ParsedField[] {
+/** env / headers / secretVars（密钥变量一律是密钥，名字同环境变量的规则）。 */
+function parseFields(raw: unknown, kind: "env" | "headers" | "secretVars"): ParsedField[] {
   const list = raw ?? [];
   if (!Array.isArray(list) || list.length > FIELDS_MAX) throw validation((t) => t.capability.fieldsInvalid(kind));
   const seen = new Set<string>();
@@ -393,19 +454,25 @@ function parseFields(raw: unknown, kind: "env" | "headers"): ParsedField[] {
     }
     const field = item as { name: string; secret?: unknown; value?: unknown };
     const name = field.name.trim();
-    if (kind === "env" ? !ENV_NAME.test(name) : !HEADER_NAME.test(name)) {
-      throw validation((t) => (kind === "env" ? t.capability.envNameInvalid(name) : t.capability.headerNameInvalid(name)));
+    const valid = kind === "env" ? ENV_NAME.test(name) : kind === "secretVars" ? VAR_NAME.test(name) : HEADER_NAME.test(name);
+    if (!valid) {
+      throw validation((t) => (kind === "headers" ? t.capability.headerNameInvalid(name) : t.capability.envNameInvalid(name)));
     }
-    const key = kind === "env" ? name : name.toLowerCase();
+    const key = kind === "headers" ? name.toLowerCase() : name;
     if (seen.has(key)) throw validation((t) => t.capability.fieldDuplicated(name));
     seen.add(key);
     const value = field.value;
+    // 请求头的值、会替换进地址的密钥变量不能有换行等控制字符；环境变量的值可以多行（私钥之类）。
     if (value !== undefined && (typeof value !== "string" || value.length > VALUE_MAX || (kind === "env" ? value.includes("\u0000") : HEADER_VALUE_FORBIDDEN.test(value)))) {
       // 报错只带字段名，不带值（值可能是密钥）。
       throw validation((t) => t.capability.fieldValueInvalid(name));
     }
-    return { name, secret: field.secret === true, value: value as string | undefined };
+    return { name, secret: kind === "secretVars" || field.secret === true, value: value as string | undefined };
   });
+}
+
+function sameDir(left: string, right: string): boolean {
+  return resolve(left) === resolve(right);
 }
 
 function isHttpUrl(value: string): boolean {

@@ -21,8 +21,8 @@ export interface CapabilitiesRouteDependencies {
   };
 }
 
-/** zip 以 base64 放在 JSON 里上送：30 MiB 的 zip 编码后约 40 MiB。 */
-const SKILL_BODY_LIMIT = 42 * 1024 * 1024;
+/** zip 以 base64 放在 JSON 里上送：30 MiB 的 zip 编码后约 40 MiB（0.11.0 的 Skills 页同用）。 */
+export const SKILL_BODY_LIMIT = 42 * 1024 * 1024;
 
 /**
  * 能力层一期接口（需求第十节）。请求体里的密钥不进日志：这里不记请求体，报错说明只带字段名；
@@ -63,7 +63,10 @@ export function registerCapabilitiesRoutes(server: FastifyInstance, dependencies
       const names = exposedToolNames(record.shortName, list.tools.map((tool) => tool.name));
       const tools = list.tools.map((tool) => toolDto(tool, names.get(tool.name) ?? tool.name));
       const read = tools.filter((tool) => tool.risk === "read").length;
-      const updated = store.recordToolStats(id, { total: tools.length, read, write: tools.length - read, testedAt: Date.now() });
+      // 测试期间被删了：照常 404；连接方式被改了：结果照给，但不记成新配置的统计（C1-1 复核）。
+      const current = store.get(id);
+      const unchanged = JSON.stringify(store.upstreamTarget(id)) === JSON.stringify(target);
+      const updated = unchanged ? store.recordToolStats(id, { total: tools.length, read, write: tools.length - read, testedAt: Date.now() }) : current;
       return { ok: true, durationMs: Date.now() - startedAt, server: list.server, tools, error: null, capability: store.describe(updated) };
     } catch (error) {
       if (!(error instanceof UpstreamMcpError)) throw error;
@@ -76,9 +79,10 @@ export function registerCapabilitiesRoutes(server: FastifyInstance, dependencies
     reply.code(201).send(store.describe(store.addSkill(await skills.install(request.body)))),
   );
 
+  // 留下了安装目录（不在能力库里 / 删不掉）时回 200 告知是哪个目录，记录照删。
   server.delete<{ Params: { id: string } }>("/api/v1/capabilities/skills/:id", async (request, reply) => {
-    await store.remove(request.params.id, "skill");
-    return reply.code(204).send();
+    const result = await store.remove(request.params.id, "skill");
+    return result.keptInstallDir === null ? reply.code(204).send() : reply.code(200).send(result);
   });
 
   server.put<{ Params: { id: string } }>("/api/v1/capabilities/:id/projects", async (request) =>

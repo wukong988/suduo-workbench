@@ -90,13 +90,35 @@ export function describeUpstreamError(error: UpstreamMcpError, t: ServerMessages
   }
 }
 
-/** 把说明里出现的密钥值换成掩码（上游的错误输出可能把收到的环境变量、请求头原样打出来）。太短的值不换（会误伤正常文字）。 */
+/**
+ * 把说明里出现的密钥换成掩码（上游的错误输出可能把收到的环境变量、请求头原样打出来）。不只换整个值：值里按空白分开的
+ * 每一段（`Bearer sk-x` 里的 `sk-x`，至少 8 个字符）与地址里的密码也换（C1-1 复核）。太短的片段不换（会误伤正常文字）。
+ */
 export function scrubSecrets(text: string, secrets: readonly string[]): string {
+  const fragments = new Set<string>();
+  for (const secret of secrets) {
+    if (secret.length >= 4) fragments.add(secret);
+    for (const part of secret.split(/\s+/)) {
+      if (part.length >= 8) fragments.add(part);
+      const password = urlPassword(part);
+      if (password !== null && password.length >= 4) fragments.add(password);
+    }
+  }
   let result = text;
-  for (const secret of [...secrets].sort((left, right) => right.length - left.length)) {
-    if (secret.length >= 4) result = result.split(secret).join("••••");
+  for (const fragment of [...fragments].sort((left, right) => right.length - left.length)) {
+    result = result.split(fragment).join("••••");
   }
   return result;
+}
+
+function urlPassword(value: string): string | null {
+  if (!/^[a-z][a-z0-9+.-]*:\/\/[^/\s]*:[^/\s]*@/i.test(value)) return null;
+  try {
+    const password = new URL(value).password;
+    return password === "" ? null : decodeURIComponent(password);
+  } catch {
+    return null;
+  }
 }
 
 export interface UpstreamCallOptions {
@@ -126,6 +148,8 @@ const DEFAULT_LIST_TIMEOUT_MS = 30_000;
 const DEFAULT_CALL_TIMEOUT_MS = 120_000;
 /** 停进程：先 SIGTERM，等这么久还没退就 SIGKILL。 */
 const KILL_GRACE_MS = 3_000;
+/** SIGKILL 之后最多再等这么久（孙进程占着输出管道时 close 事件可能一直不来）。 */
+const EXIT_WAIT_MS = 2_000;
 /** 错误输出只留最后这么多字符（给报错用）。 */
 const STDERR_TAIL = 4_096;
 /** 一行 JSON-RPC 的上限：超过就当对方坏了。 */
@@ -146,6 +170,8 @@ interface Entry {
   connection: Promise<UpstreamConnection>;
   /** 启动成功后的连接（running() 与退出时用）。 */
   ready: UpstreamConnection | null;
+  /** 命令行方式：子进程一起来就记下（还在等 initialize 时也要能按 PID 停）。 */
+  pid: number | null;
   active: number;
   /** 配置改了 / 删了：手上的调用做完就停，不再接新调用。 */
   retired: boolean;
@@ -214,12 +240,14 @@ export class UpstreamMcpPool {
     this.settle(entry);
   }
 
-  /** SuDuo 退出：全部立刻停，等进程退完。 */
+  /** SuDuo 退出：全部立刻停，等进程退完（最多等到 SIGKILL 之后再一会儿）。 */
   async close(): Promise<void> {
     this.shutDown = true;
     const entries = [...this.all];
     this.current.clear();
     await Promise.allSettled(entries.map((entry) => this.closeEntry(entry)));
+    const deadline = Date.now() + KILL_GRACE_MS + EXIT_WAIT_MS;
+    while (this.livePids.size > 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
     if (this.exitHook !== null) {
       process.removeListener("exit", this.exitHook);
       this.exitHook = null;
@@ -261,18 +289,22 @@ export class UpstreamMcpPool {
       fingerprint,
       connection: Promise.resolve(null as never),
       ready: null,
+      pid: null,
       active: 0,
       retired: false,
       closed: false,
       idleTimer: null,
     };
-    entry.connection = this.open(target, () => this.onExit(entry)).then(
+    const onSpawn = (pid: number) => {
+      entry.pid = pid;
+      this.livePids.add(pid);
+    };
+    entry.connection = this.open(target, onSpawn, () => this.onExit(entry)).then(
       (connection) => {
         entry.ready = connection;
-        if (connection.pid !== null) {
-          this.livePids.add(connection.pid);
-          this.log({ event: "upstream_mcp.started", capabilityId: target.id, pid: connection.pid });
-        }
+        if (connection.pid !== null) this.log({ event: "upstream_mcp.started", capabilityId: target.id, pid: connection.pid });
+        // 启动途中已经被停了（关闭、退役）：起来的这个也停掉。
+        if (entry.closed) void connection.close();
         return connection;
       },
       (error: unknown) => {
@@ -287,7 +319,7 @@ export class UpstreamMcpPool {
     return entry;
   }
 
-  private open(target: UpstreamMcpTarget, onExit: (status: string) => void): Promise<UpstreamConnection> {
+  private open(target: UpstreamMcpTarget, onSpawn: (pid: number) => void, onExit: (status: string) => void): Promise<UpstreamConnection> {
     const startTimeoutMs = this.options.startTimeoutMs ?? DEFAULT_START_TIMEOUT_MS;
     const clientInfo = { name: "suduo", version: this.options.clientVersion ?? "0" };
     if (target.transport === "stdio") {
@@ -297,6 +329,7 @@ export class UpstreamMcpPool {
         cwd: this.options.cwd ?? homedir(),
         timeoutMs: startTimeoutMs,
         clientInfo,
+        onSpawn,
         onExit,
       });
     }
@@ -324,8 +357,22 @@ export class UpstreamMcpPool {
   private async closeEntry(entry: Entry): Promise<void> {
     if (entry.closed) return;
     this.drop(entry);
-    const connection = await entry.connection.catch(() => null);
-    await connection?.close();
+    if (entry.ready !== null) {
+      await entry.ready.close();
+      return;
+    }
+    // 还在启动（等 initialize，最长 60 秒）：不等它，直接按进程组停；启动那边会收到「进程退出」自己收尾
+    // （C1-1 复核：SuDuo 退出的兜底只等 10 秒，等启动会留下孤儿进程）。HTTP 方式没有进程，起来后由 entryFor 收尾。
+    if (entry.pid !== null) this.killPid(entry.pid);
+  }
+
+  /** 按 PID 停一个还没就绪的服务：先 SIGTERM，宽限期后还活着就 SIGKILL。 */
+  private killPid(pid: number): void {
+    killTree(pid, "SIGTERM");
+    const forced = setTimeout(() => {
+      if (this.livePids.has(pid)) killTree(pid, "SIGKILL");
+    }, KILL_GRACE_MS);
+    forced.unref?.();
   }
 
   /** 从池里拿掉（不停进程：进程已退或另有人负责停）。 */
@@ -341,7 +388,7 @@ export class UpstreamMcpPool {
 
   /** 进程自己退了：拿掉，下次用到时重新启动。 */
   private onExit(entry: Entry): void {
-    const pid = entry.ready?.pid ?? null;
+    const pid = entry.pid;
     if (pid !== null) this.livePids.delete(pid);
     if (!entry.closed) this.log({ event: "upstream_mcp.exited", capabilityId: entry.id, pid });
     this.drop(entry);
@@ -403,12 +450,15 @@ class StdioConnection implements UpstreamConnection {
   private stderrTail = "";
   private closed = false;
   private readonly exited: Promise<void>;
+  private markExited: () => void = () => undefined;
 
   private constructor(
     private readonly child: ChildProcess,
-    private readonly onExit: (status: string) => void,
+    onExit: (status: string) => void,
   ) {
-    this.exited = new Promise((resolve) => child.once("close", () => resolve()));
+    this.exited = new Promise((resolve) => {
+      this.markExited = resolve;
+    });
     child.stdout?.setEncoding("utf8");
     child.stdout?.on("data", (chunk: string) => this.onData(chunk));
     child.stderr?.setEncoding("utf8");
@@ -418,13 +468,22 @@ class StdioConnection implements UpstreamConnection {
     // 对方先退了还往 stdin 写会报 EPIPE、停进程时的报错：都交给 close 事件处理。
     child.stdin?.on("error", () => undefined);
     child.on("error", () => undefined);
-    child.once("close", (code, signal) => {
+    // 正常以 close 事件（输出管道都关了）为准，回包不会丢；孙进程占着管道时 close 可能一直不来，exit 之后最多再等 1 秒。
+    let finished = false;
+    const finish = (code: number | null, signal: NodeJS.Signals | null) => {
+      if (finished) return;
+      finished = true;
       const status = signal ?? (code === null ? "unknown" : `exit ${String(code)}`);
       this.closed = true;
       const error = new UpstreamMcpError("exited", { status, text: this.stderrTail.trim() });
       for (const request of this.pending.values()) request.reject(error);
       this.pending.clear();
+      this.markExited();
       onExit(status);
+    };
+    child.once("close", finish);
+    child.once("exit", (code, signal) => {
+      setTimeout(() => finish(code, signal), 1_000).unref?.();
     });
   }
 
@@ -434,9 +493,17 @@ class StdioConnection implements UpstreamConnection {
 
   static async start(
     target: Extract<UpstreamMcpTarget, { transport: "stdio" }>,
-    options: { env: Record<string, string>; cwd: string; timeoutMs: number; clientInfo: { name: string; version: string }; onExit: (status: string) => void },
+    options: {
+      env: Record<string, string>;
+      cwd: string;
+      timeoutMs: number;
+      clientInfo: { name: string; version: string };
+      onSpawn: (pid: number) => void;
+      onExit: (status: string) => void;
+    },
   ): Promise<StdioConnection> {
     const child = spawnCommand(target.command, target.args, options.env, options.cwd);
+    if (child.pid !== undefined) options.onSpawn(child.pid);
     const spawned = new Promise<void>((resolve, reject) => {
       child.once("spawn", () => resolve());
       child.once("error", (error: NodeJS.ErrnoException) =>
@@ -500,8 +567,15 @@ class StdioConnection implements UpstreamConnection {
         if (!this.closed && this.child.pid !== undefined) killTree(this.child.pid, "SIGKILL");
       }, KILL_GRACE_MS);
       forced.unref?.();
-      await this.exited;
+      // 等进程退出，但有上限（SIGKILL 之后再等一会儿）。
+      let capTimer: NodeJS.Timeout | undefined;
+      const cap = new Promise<void>((resolve) => {
+        capTimer = setTimeout(resolve, KILL_GRACE_MS + EXIT_WAIT_MS);
+        capTimer.unref?.();
+      });
+      await Promise.race([this.exited, cap]);
       clearTimeout(forced);
+      clearTimeout(capTimer);
     }
   }
 
@@ -609,6 +683,7 @@ class HttpConnection implements UpstreamConnection {
   private sessionId: string | null = null;
   private protocolVersion: string | null = null;
   private seq = 0;
+  private reinitializing: Promise<void> | null = null;
 
   private constructor(
     private readonly target: Extract<UpstreamMcpTarget, { transport: "http" }>,
@@ -626,16 +701,23 @@ class HttpConnection implements UpstreamConnection {
   }
 
   async request(method: string, params: Record<string, unknown>, options: { timeoutMs: number; signal?: AbortSignal }): Promise<unknown> {
+    const used = this.sessionId;
     try {
       return await this.send(method, params, options);
     } catch (error) {
       // 对方丢了会话（规范：带会话编号的请求回 404 = 会话没了，要重新 initialize）：重连一次再发。
-      if (error instanceof UpstreamMcpError && error.code === "http_status" && error.detail.httpStatus === 404 && this.sessionId !== null) {
-        this.sessionId = null;
-        await this.initialize(options.timeoutMs);
-        return this.send(method, params, options);
+      // 同时有几个请求都撞上 404 时只重连一次（还是那个会话编号才重连，别人已经换了新的就直接重发）。
+      if (!(error instanceof UpstreamMcpError && error.code === "http_status" && error.detail.httpStatus === 404 && used !== null)) throw error;
+      if (this.sessionId === used && this.reinitializing === null) {
+        this.reinitializing = (async () => {
+          this.sessionId = null;
+          await this.initialize(options.timeoutMs);
+        })().finally(() => {
+          this.reinitializing = null;
+        });
       }
-      throw error;
+      if (this.reinitializing !== null) await this.reinitializing;
+      return this.send(method, params, options);
     }
   }
 
@@ -647,6 +729,7 @@ class HttpConnection implements UpstreamConnection {
     await this.fetchImpl(this.target.url, {
       method: "DELETE",
       headers: { ...this.target.headers, "mcp-session-id": sessionId },
+      redirect: "manual",
       signal: AbortSignal.timeout(2_000),
     })
       .then((response) => response.body?.cancel())
@@ -699,6 +782,8 @@ class HttpConnection implements UpstreamConnection {
           method: "POST",
           headers: this.headers(),
           body: JSON.stringify(message),
+          // 不跟随重定向（C1-1 复核）：跨源 3xx 会把密钥请求头与工具参数带到别处，降级到 http 时还是明文。3xx 按 http_status 如实返回。
+          redirect: "manual",
           signal: controller.signal,
         });
       } catch (error) {
@@ -707,8 +792,10 @@ class HttpConnection implements UpstreamConnection {
       const sessionId = response.headers.get("mcp-session-id");
       if (sessionId !== null && sessionId !== "") this.sessionId = sessionId;
       if (!response.ok) {
+        const location = response.status >= 300 && response.status < 400 ? response.headers.get("location") : null;
         const body = await response.text().catch(() => "");
-        throw new UpstreamMcpError("http_status", { httpStatus: response.status, text: body.trim().slice(0, 500) });
+        const text = location === null ? body.trim().slice(0, 500) : `Location: ${location}`;
+        throw new UpstreamMcpError("http_status", { httpStatus: response.status, text });
       }
       if (id === null) {
         await response.body?.cancel().catch(() => undefined);
