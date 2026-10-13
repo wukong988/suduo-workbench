@@ -21,5 +21,6 @@ import { review } from "./review.js";
 import { trial } from "./trial.js";
 import { sharedDraft } from "./sharedDraft.js";
 import { codexAccount } from "./codexAccount.js";
+import { capability } from "./capability.js";
 
-export const en = { common, checkpoint, session, activity, remote, workspace, config, doctor, http, room, toolText, prompt, toolSpec, roomPrompt, toolReply, cli, sessionContext, delegation, review, trial, sharedDraft, codexAccount } satisfies ServerMessages;
+export const en = { common, checkpoint, session, activity, remote, workspace, config, doctor, http, room, toolText, prompt, toolSpec, roomPrompt, toolReply, cli, sessionContext, delegation, review, trial, sharedDraft, codexAccount, capability } satisfies ServerMessages;

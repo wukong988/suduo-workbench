@@ -105,7 +105,12 @@ const SHARED_DRAFTS_URL = new URL(
   import.meta.url,
 );
 
-const V2_MIGRATION_VERSIONS = new Set([1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]);
+const CAPABILITIES_URL = new URL(
+  "./migrations/027_capabilities.sql",
+  import.meta.url,
+);
+
+const V2_MIGRATION_VERSIONS = new Set([1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]);
 
 export function loadM1Migrations(): Migration[] {
   return [
@@ -203,6 +208,11 @@ export function loadM1Migrations(): Migration[] {
       version: 26,
       name: "shared_drafts",
       sql: readFileSync(SHARED_DRAFTS_URL, "utf8"),
+    },
+    {
+      version: 27,
+      name: "capabilities",
+      sql: readFileSync(CAPABILITIES_URL, "utf8"),
     },
   ];
 }

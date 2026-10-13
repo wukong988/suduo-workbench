@@ -116,6 +116,11 @@ import { RoomAgentRunner } from "./application/room-agent/runner.js";
 import { RoomTools } from "./application/session-tools/room-tools.js";
 import { TokenRefresher } from "./application/token-refresher.js";
 import { RoomTaskSessionRepository } from "./infrastructure/db/repositories/room-task-session-repository.js";
+import { CapabilityStore } from "./application/capabilities/capability-store.js";
+import { SkillInstaller } from "./application/capabilities/skill-installer.js";
+import { UpstreamMcpPool } from "./application/capabilities/upstream-mcp-pool.js";
+import { CapabilityRepository } from "./infrastructure/db/repositories/capability-repository.js";
+import { withLoopbackNoProxy } from "./infrastructure/mcp/loopback-no-proxy.js";
 
 export interface SuDuoApplicationOptions {
   databasePath: string;
@@ -129,6 +134,8 @@ export interface SuDuoApplicationOptions {
   settingsFile?: string;
   /** 成员交给 SuDuo 的密钥（Agent 接入整合 A2，ADR-0018）：默认在数据库所在目录的 secrets/access.json。 */
   secretsFile?: string;
+  /** 我的能力库目录（能力层一期，Skill 装在它的 skills/ 下）：默认在数据库所在目录的 capabilities/。 */
+  capabilitiesDir?: string;
   /** 远程需求服务初始地址（用户可在 V2 设置中覆盖）。 */
   requirementsServiceUrl?: string;
   /** V2 专属本机数据目录：token / config。 */
@@ -317,6 +324,20 @@ export function createSuDuoApplication(
     registry.register(acpRuntime);
     return acpRuntime;
   });
+  // 我的能力（能力层一期 C1-1，ADR-0019）：能力库在数据目录的 capabilities/；MCP 的第三方凭据与 Agent 的 Key 同一个本机密钥文件
+  // （ADR-0018）。上游 MCP 每台机器每个服务一个进程，环境同交给 Agent 的那份（不带 SUDUO_*、带出网代理），SuDuo 退出时一并停。
+  const capabilitiesDir = options.capabilitiesDir ?? resolve(dirname(options.databasePath), "capabilities");
+  const capabilityStore = new CapabilityStore({
+    repository: new CapabilityRepository(database),
+    secrets,
+    projectExists: (projectId) => projects.getById(projectId) !== null,
+    rootDir: capabilitiesDir,
+  });
+  const upstreamMcp = new UpstreamMcpPool({
+    baseEnv: () => withLoopbackNoProxy(agentChildEnv(agentEnvironment) as Record<string, string>),
+    clientVersion: process.env["npm_package_version"] ?? "0",
+  });
+  const skillInstaller = new SkillInstaller({ rootDir: capabilitiesDir });
   // SuDuo 本机 MCP 工具服务（ADR-0015）：令牌只在内存；地址取本机服务实际监听的端口（还没监听时为 null，退回 dynamicTools）。
   const toolTokens = new ToolTokenRegistry();
   let httpServer: FastifyInstance | null = null;
@@ -959,6 +980,7 @@ export function createSuDuoApplication(
     trials: trialService,
     sharedDrafts: sharedDraftService,
     codexAccount,
+    capabilities: { store: capabilityStore, pool: upstreamMcp, skills: skillInstaller },
     sessionAiRules: projectRulesService,
     aiActivity,
     aiCollabRemote: requirementsRemote,
@@ -1050,6 +1072,7 @@ export function createSuDuoApplication(
       claudeRuntime.close();
       for (const acpRuntime of acpRuntimes) acpRuntime.close();
       await Promise.allSettled([
+        upstreamMcp.close(),
         runtime.close(),
         ...consumers,
         restoration,

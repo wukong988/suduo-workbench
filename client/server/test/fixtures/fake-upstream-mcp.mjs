@@ -1,0 +1,71 @@
+#!/usr/bin/env node
+// 假上游 MCP（命令行方式，能力层一期 C1-1 测试用）：换行分隔的 JSON-RPC。
+// 两个工具：lookup（自报只读）、create_item（没标只读 = 写）。
+// 环境变量控制行为：
+//   FAKE_MCP_TOKEN        lookup 的结果里带出它（核对凭据经环境变量注入）
+//   FAKE_MCP_FAIL_START   启动时把它打到 stderr 后以退出码 2 退出（核对报错里的密钥被遮掉）
+//   FAKE_MCP_SLOW_MS      tools/call 晚这么久再回（核对超时）
+// create_item 的参数 crash = true 时进程直接退出（核对退出后重启）。
+import { createInterface } from "node:readline";
+
+if (process.env.FAKE_MCP_FAIL_START) {
+  process.stderr.write(`fatal: cannot connect with ${process.env.FAKE_MCP_FAIL_START}\n`);
+  process.exit(2);
+}
+
+const tools = [
+  {
+    name: "lookup",
+    description: "Look up a record (read only).",
+    inputSchema: { type: "object", properties: { id: { type: "string" }, verbose: { type: ["boolean", "null"] } }, required: ["id"] },
+    annotations: { readOnlyHint: true, title: "Lookup" },
+  },
+  {
+    name: "create_item",
+    description: "Create an item.",
+    inputSchema: { type: "object", properties: { title: { type: "string" }, crash: { type: "boolean" } } },
+  },
+];
+
+const send = (message) => process.stdout.write(JSON.stringify(message) + "\n");
+
+// 有的服务往 stdout 打非 JSON 的东西：客户端要能跳过。
+process.stdout.write("fake upstream MCP starting\n");
+
+const rl = createInterface({ input: process.stdin });
+rl.on("line", async (line) => {
+  if (line.trim() === "") return;
+  const message = JSON.parse(line);
+  if (message.id === undefined) return;
+  switch (message.method) {
+    case "initialize":
+      send({ jsonrpc: "2.0", id: message.id, result: { protocolVersion: message.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "fake-upstream", version: "1.0.0" } } });
+      return;
+    case "tools/list":
+      // 分两页给，核对翻页。
+      if (message.params?.cursor === "page-2") {
+        send({ jsonrpc: "2.0", id: message.id, result: { tools: [tools[1]] } });
+      } else {
+        send({ jsonrpc: "2.0", id: message.id, result: { tools: [tools[0]], nextCursor: "page-2" } });
+      }
+      return;
+    case "tools/call": {
+      const { name, arguments: args } = message.params;
+      if (process.env.FAKE_MCP_SLOW_MS) await new Promise((resolve) => setTimeout(resolve, Number(process.env.FAKE_MCP_SLOW_MS)));
+      if (name === "create_item" && args?.crash === true) process.exit(3);
+      if (name === "lookup") {
+        send({ jsonrpc: "2.0", id: message.id, result: { content: [{ type: "text", text: `pid=${process.pid} token=${process.env.FAKE_MCP_TOKEN ?? ""} id=${args?.id ?? ""}` }] } });
+        return;
+      }
+      if (name === "create_item") {
+        send({ jsonrpc: "2.0", id: message.id, result: { content: [{ type: "text", text: `created ${args?.title ?? ""}` }] } });
+        return;
+      }
+      send({ jsonrpc: "2.0", id: message.id, error: { code: -32602, message: `unknown tool ${name}` } });
+      return;
+    }
+    default:
+      send({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "method not found" } });
+  }
+});
+rl.on("close", () => process.exit(0));

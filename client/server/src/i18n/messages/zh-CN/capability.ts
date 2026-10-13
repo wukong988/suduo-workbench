@@ -1,0 +1,47 @@
+/** 能力层一期：我的能力（MCP、Skills）的输入校验、安装与连上游时的报错。 */
+export const capability = {
+  notFound: "找不到这项能力，可能已经删除了",
+  nameInvalid: "名称不能为空，最多 64 个字符，不能有换行等控制字符",
+  configInvalid: "config 必须是对象，transport 只能是 stdio（命令行）或 http",
+  commandInvalid: "命令不能为空，最多 1024 个字符，不能有换行等控制字符",
+  argsInvalid: "参数必须是字符串数组，最多 64 项，每项最多 4096 个字符",
+  urlInvalid: "地址必须是 http:// 或 https:// 开头的完整地址",
+  /** field 是接口字段名（env / headers）。 */
+  fieldsInvalid: (field: string) => `${field} 必须是数组，每项带 name，最多 64 项`,
+  envNameInvalid: (name: string) => `环境变量名不合法：${name}（字母或下划线开头，只含字母、数字、下划线）`,
+  headerNameInvalid: (name: string) => `请求头名不合法：${name}`,
+  fieldDuplicated: (name: string) => `名字重复了：${name}`,
+  fieldValueInvalid: (name: string) => `${name} 的值不合法（最多 16384 个字符；请求头的值不能有换行等控制字符）`,
+  projectsInvalid: "overrides 必须是 { projectId, enabled } 组成的数组",
+  projectUnknown: (projectId: string) => `没有这个项目：${projectId}`,
+  skill: {
+    sourceInvalid: "source 只能是 folder（本地目录）、zip 或 git",
+    tooManyFiles: "文件数超过 2000 个的上限",
+    tooLarge: "总大小超过 50 MiB 的上限",
+    gitUrlInvalid: "git 地址只支持 https://、http://、ssh://、git://、file://、user@host:path 或本机的绝对路径",
+    gitRefInvalid: "分支或标签名不合法",
+    subdirInvalid: "子目录必须是仓库里的相对路径，不能有 ..",
+    subdirNotFound: (subdir: string) => `仓库里没有这个目录：${subdir}`,
+    gitUnavailable: "没找到 git，请先安装 git",
+    gitFailed: (detail: string) => `git clone 失败：${detail}`,
+    gitTimedOut: "git clone 超过 2 分钟没完成",
+    missingSkillFile: "没有找到 SKILL.md（应在根目录；zip 也可以在唯一的顶层目录里）",
+    frontmatterMissing: "SKILL.md 开头缺少 frontmatter（用 --- 包起来，写明 name 与 description）",
+    frontmatterInvalid: (detail: string) => `SKILL.md 的 frontmatter 读不懂：${detail}`,
+    nameMissing: "SKILL.md 的 frontmatter 缺少 name",
+    descriptionMissing: "SKILL.md 的 frontmatter 缺少 description",
+    installDirOutside: (path: string) => `安装目录不在能力库里，没有删除它：${path}`,
+  },
+  /** 连上游 MCP 的失败（测试结果里如实给出）。 */
+  upstream: {
+    spawnFailed: (detail: string) => `启动命令失败：${detail}`,
+    exited: (status: string, output: string) =>
+      output === "" ? `MCP 进程已退出（${status}）` : `MCP 进程已退出（${status}）：${output}`,
+    timeout: (seconds: number) => `等了 ${String(seconds)} 秒没有回应`,
+    aborted: "调用已取消",
+    httpStatus: (status: number, body: string) => (body === "" ? `对方回了 HTTP ${String(status)}` : `对方回了 HTTP ${String(status)}：${body}`),
+    unreachable: (detail: string) => `连不上：${detail}`,
+    protocol: (detail: string) => `对方回的不是能认的 MCP 消息：${detail}`,
+    rpcError: (code: number, message: string) => `对方报错（${String(code)}）：${message}`,
+  },
+};

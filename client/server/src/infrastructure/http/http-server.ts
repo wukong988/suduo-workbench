@@ -102,6 +102,7 @@ import { registerReviewsRoutes, type ReviewsRouteDependencies } from "./routes/r
 import { registerTrialsRoutes, type TrialsRouteDependencies } from "./routes/trials-routes.js";
 import { registerSharedDraftsRoutes, type SharedDraftsRouteDependencies } from "./routes/shared-drafts-routes.js";
 import { registerCodexAccountRoutes, type CodexAccountRouteDependencies } from "./routes/codex-account-routes.js";
+import { registerCapabilitiesRoutes, type CapabilitiesRouteDependencies } from "./routes/capabilities-routes.js";
 import { MCP_ENDPOINT_PATH, registerMcpEndpoint, type McpToolHost } from "../mcp/mcp-endpoint.js";
 import type { ToolTokenRegistry } from "../mcp/tool-tokens.js";
 import {
@@ -137,6 +138,7 @@ export interface HttpServerDependencies
     TrialsRouteDependencies,
     SharedDraftsRouteDependencies,
     CodexAccountRouteDependencies,
+    CapabilitiesRouteDependencies,
     McpRouteDependencies,
     LocalDirectoryRouteDependencies,
     SystemActivityRouteDependencies {
@@ -183,7 +185,8 @@ export interface HttpServerDependencies
   doctor(locale: Locale): Promise<DoctorResult>;
   webRoot: string;
   sseHeartbeatMs?: number;
-  logger?: boolean;
+  /** Fastify 的请求日志；测试可以传一个收集输出的流（核对密钥不进日志）。 */
+  logger?: boolean | { level?: string; stream: { write(line: string): void } };
   activity?: { touch(): void; retainStream(): () => void };
   requestShutdown?(reason: string): void;
   /** 运行形态与桌面外壳分配的实例标识，随 /healthz 带出（客户端桌面应用技术设计 决策 8）。 */
@@ -286,6 +289,7 @@ export function buildHttpServer(
   registerTrialsRoutes(server, dependencies);
   registerSharedDraftsRoutes(server, dependencies);
   registerCodexAccountRoutes(server, dependencies);
+  registerCapabilitiesRoutes(server, dependencies);
   if (dependencies.mcp) {
     registerMcpRoutes(server, { mcp: dependencies.mcp });
   }

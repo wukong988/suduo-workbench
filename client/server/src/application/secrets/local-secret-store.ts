@@ -8,7 +8,8 @@ import { removePrivateFile, writePrivateJson } from "../../infrastructure/requir
  * 日志一律不记（不是「脱敏后记」：凡是碰 Key 的地方都不往日志里写参数）。读回接口只给掩码（maskSecret）。
  * 明文只在这个目录（还有 Claude 的启动设置文件，见 launch-access.ts）与注入 SuDuo 启动的进程时出现。
  *
- * ref 的写法：`agent:<id>`（这家 Agent 的 Key）；以后能力层的第三方凭据用 `capability:<id>:<字段>`。
+ * ref 的写法：`agent:<id>`（这家 Agent 的 Key）；能力层的第三方凭据用 `capability:<id>:<字段>`
+ *（字段是 `env.<变量名>` 或 `header.<请求头名>`，见 application/capabilities/capability-store.ts）。
  */
 interface SecretFile {
   schemaVersion: 1;
@@ -52,6 +53,16 @@ export class LocalSecretStore {
     if (current.entries[ref] === undefined) return;
     const entries = { ...current.entries };
     delete entries[ref];
+    this.write({ ...current, entries });
+  }
+
+  /** 删掉 ref 以 prefix 开头、且不在 keep 里的项（删能力、改能力的配置时清掉不再用的凭据）。 */
+  deleteByPrefix(prefix: string, keep: ReadonlySet<string> = new Set()): void {
+    const current = this.loadForWrite();
+    const doomed = Object.keys(current.entries).filter((ref) => ref.startsWith(prefix) && !keep.has(ref));
+    if (doomed.length === 0) return;
+    const entries = { ...current.entries };
+    for (const ref of doomed) delete entries[ref];
     this.write({ ...current, entries });
   }
 
