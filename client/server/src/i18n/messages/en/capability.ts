@@ -1,0 +1,46 @@
+import type { capability as zh } from "../zh-CN/capability.js";
+
+/** English for capabilities phase 1: input checks, installs and upstream MCP errors. */
+export const capability: typeof zh = {
+  notFound: "This capability wasn't found. It may have been deleted.",
+  nameInvalid: "The name can't be empty, must be at most 64 characters and can't contain control characters",
+  configInvalid: "config must be an object and transport must be stdio (command) or http",
+  commandInvalid: "The command can't be empty, must be at most 1024 characters and can't contain control characters",
+  argsInvalid: "Arguments must be an array of up to 64 strings, each at most 4096 characters",
+  urlInvalid: "The URL must be a full address starting with http:// or https://",
+  fieldsInvalid: (field: string) => `${field} must be an array of up to 64 items, each with a name`,
+  envNameInvalid: (name: string) => `Invalid environment variable name: ${name} (start with a letter or underscore; letters, digits and underscores only)`,
+  headerNameInvalid: (name: string) => `Invalid header name: ${name}`,
+  fieldDuplicated: (name: string) => `Duplicate name: ${name}`,
+  fieldValueInvalid: (name: string) => `Invalid value for ${name} (at most 16384 characters; header values can't contain line breaks or other control characters)`,
+  projectsInvalid: "overrides must be an array of { projectId, enabled }",
+  projectUnknown: (projectId: string) => `No such project: ${projectId}`,
+  skill: {
+    sourceInvalid: "source must be folder, zip or git",
+    tooManyFiles: "More than the 2,000-file limit",
+    tooLarge: "Over the 50 MiB total size limit",
+    gitUrlInvalid: "Git addresses must be https://, http://, ssh://, git://, file://, user@host:path or an absolute local path",
+    gitRefInvalid: "Invalid branch or tag name",
+    subdirInvalid: "The folder must be a relative path inside the repository, without ..",
+    subdirNotFound: (subdir: string) => `The repository has no such folder: ${subdir}`,
+    gitUnavailable: "Git wasn't found. Install git first.",
+    gitFailed: (detail: string) => `git clone failed: ${detail}`,
+    gitTimedOut: "git clone didn't finish within 2 minutes",
+    missingSkillFile: "No SKILL.md found (it must be at the root; a zip may also have it in its only top-level folder)",
+    frontmatterMissing: "SKILL.md must start with frontmatter (between --- lines, with name and description)",
+    frontmatterInvalid: (detail: string) => `Couldn't read the SKILL.md frontmatter: ${detail}`,
+    nameMissing: "The SKILL.md frontmatter has no name",
+    descriptionMissing: "The SKILL.md frontmatter has no description",
+  },
+  upstream: {
+    spawnFailed: (detail: string) => `Couldn't start the command: ${detail}`,
+    exited: (status: string, output: string) =>
+      output === "" ? `The MCP process exited (${status})` : `The MCP process exited (${status}): ${output}`,
+    timeout: (seconds: number) => `No response after ${String(seconds)} seconds`,
+    aborted: "The call was cancelled",
+    httpStatus: (status: number, body: string) => (body === "" ? `The server returned HTTP ${String(status)}` : `The server returned HTTP ${String(status)}: ${body}`),
+    unreachable: (detail: string) => `Couldn't connect: ${detail}`,
+    protocol: (detail: string) => `The reply isn't a valid MCP message: ${detail}`,
+    rpcError: (code: number, message: string) => `The server returned an error (${String(code)}): ${message}`,
+  },
+};

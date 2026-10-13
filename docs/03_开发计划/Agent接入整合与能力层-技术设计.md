@@ -670,6 +670,70 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 3. Windows 11 实机验收（客户端源码运行需求 §十四、桌面版）。
 4. 官网更新说明与下载页是否同步到 0.12.0（上线前先问）。
 
+### C1-1 能力库（后端基础）——2026-10-12，分支 `feat/c1-capability-store`（基于 main `a60afae`）【草稿；主线程实测与独立复核修正见本节末】
+
+只做后端基础：契约、迁移、存储、上游连接池、纯规则、Skill 安装、接口。不接运行时、不做确认、不做界面（C1-2 / C1-3 / C1-4）。
+
+**实施要点**（路径相对 `client/`）
+- 契约 `contracts/src/capabilities.ts`：`CapabilityDto`（id、kind、name、shortName、来源、按项目启用、每家 Agent 的 `native / degraded`、MCP 详情或 Skill 详情）、`CapabilityFieldDto`（密钥字段只有 `filled` 与掩码，`value` 恒为 null）、`McpCapabilityConfigInput`（命令行：command / args / env；HTTP：url / headers）、`McpCapabilityTestDto`（工具清单：上游名、交给 Agent 的名字、`risk`、参数摘要）、`InstallSkillCapabilityRequest`（folder / zip / git）、`UpstreamMcpErrorCode`、常量 `CAPABILITY_TOOL_NAME_MAX = 64`、`UPSTREAM_MCP_IDLE_MS = 10 分钟`。
+- 迁移 `027_capabilities.sql`：`capabilities(id, kind, name, short_name UNIQUE, config_json, install_dir, created_at, updated_at)`；`capability_projects(capability_id → capabilities ON DELETE CASCADE, project_id → projects ON DELETE CASCADE, enabled)`，没有行 = 这个项目启用（R9），`enabled = 0` 是在这个项目关掉。仓库层 `infrastructure/db/repositories/capability-repository.ts`。
+- 存储 `server/src/application/capabilities/capability-store.ts`：增删改查；短名添加时由名称生成、之后不变；密钥字段的值进 `LocalSecretStore`（ref = `capability:<id>:env.<变量名>` / `capability:<id>:header.<小写请求头名>`），`config_json` 里只留 `{ name, secret: true }`；修改时密钥字段不带值 = 保留、空串 = 清掉，去掉的字段与换了传输方式留下的凭据一并删（`LocalSecretStore` 新增 `deleteByPrefix`）；删除时清掉这项能力的全部凭据，Skill 连安装目录一起删；按项目启用整组替换；`upstreamTarget(id)` 只在连上游时取出明文；`enabledFor(projectId)` 给 C1-2 组装用。最近一次测试的工具统计记在 `config_json.tools`，连接方式变了就作废。
+- 纯规则 `capability-rules.ts`（供 C1-2 复用）：`toolRisk`（只有 `annotations.readOnlyHint === true` 才是 read）；`namespacedToolName` / `exposedToolNames`（`<短名>__<工具名>`，不安全字符换下划线，超过 64 截断加 `_` + 6 位哈希，同一服务里撞名的改用带哈希的写法）；`uniqueShortName`（小写、`[a-z0-9_]`、连续下划线并一个、最长 32、生成不出来用 mcp / skill、冲突加 `_2`、不占 `suduo`）；`capabilitySupport`；`toolParams`（inputSchema 顶层摘要）。
+- 上游连接池 `upstream-mcp-pool.ts`（D-T13）：没有 MCP SDK 直接依赖（`@modelcontextprotocol/sdk` 只是 Claude Agent SDK 的传递依赖），照 `mcp-endpoint.ts` 手写最小 JSON-RPC 客户端，没新增依赖。命令行：每个能力一个子进程、多会话共用，按需启动，空闲 10 分钟停；POSIX 下自成进程组、按组停（npx 拉起的子进程一起停），Windows 用 `taskkill /T`，`.cmd` 经 `cmd.exe`（同 ACP 运行时）；命令不是路径时用 `resolveExecutable` 找（桌面版 PATH 不全）；环境 = 交给 Agent 的那份（去掉 SUDUO_*、带出网代理、NO_PROXY 补本机）+ 能力自己的环境变量；工作目录为用户主目录；SuDuo 关闭时 `close()` 等进程退完，兜底在 `process` 的 exit 事件里 SIGKILL 还活着的 PID。HTTP（Streamable HTTP）：每个请求带上配置的请求头（密钥在这里注入），记 `Mcp-Session-Id` 与协议版本，回包 JSON 或 SSE 都认，对方 404（会话没了）时重新 initialize 一次，关闭时 DELETE 会话。只做 `initialize`、`tools/list`（翻页）、`tools/call`；对方发来的请求只回 ping，其余回「不支持」。配置变了（连接方式加密钥的指纹不同）旧连接退役：手上的调用做完再停。错误如实分 8 类（`spawn_failed / exited / timeout / aborted / http_status / unreachable / protocol / rpc_error`），给人看的说明按请求语言生成，密钥值换成掩码（`scrubSecrets`）。日志只记事件名、能力编号与 PID。
+- Skill 安装 `skill-installer.ts`（4.3、D-T14）：先在 `<数据目录>/capabilities/staging/<uuid>/` 备好、校验 SKILL.md 的 frontmatter（用 `yaml` 解析，要 name 与 description），再整个改名进 `capabilities/skills/<名>/`——失败不留半成品，启动时清掉残留的暂存目录。本地目录必须是绝对路径；zip 沿用 0.11.0 的规则与上限（30 MiB、解压后 50 MiB、2000 个文件、防目录穿越）（解压的记账方式复核后改了，见本节末第 1 条）；git：`git -c protocol.ext.allow=never clone --depth 1 [--branch <ref>] -- <地址> <暂存目录>`，`GIT_TERMINAL_PROMPT=0`（ssh 不交互的做法复核后改了，见本节末第 10 条），2 分钟超时；地址只认 https / http / ssh / git / file、`user@host:path`、本机绝对路径，不能以 `-` 开头；可选子目录（不能有 `..`；实际路径必须在仓库里，指向仓库外的符号链接不认，免得把本机别处的文件抄进能力库）。复制时跳过 `.git`、符号链接与特殊文件，文件数与总大小同样有上限。显示的 git 地址与 git 报错去掉地址里的用户名密码。同名时目录名加序号（`commit-style-2`），能力名 = 目录名；返回正文前 20 行（≤ 2000 字）做预览。
+- 接口 `server/src/infrastructure/http/routes/capabilities-routes.ts`：`GET /api/v1/capabilities`（`items` + 支持矩阵的列 `agents` = 这个版本能驱动的 Agent）；`POST /api/v1/capabilities/mcp`（201）、`PUT /mcp/:id`（带 config 时让旧连接退役）、`DELETE /mcp/:id`（204）；`POST /mcp/:id/test`（连上游列工具与只读 / 写判定，成功记工具统计；连不上不是接口错误：200 + `ok: false` + 原因）；`POST /skills`（201，请求体上限 42 MiB，容得下 30 MiB zip 的 base64）、`DELETE /skills/:id`（204）；`PUT /:id/projects`。类型对不上（拿 Skill 的编号删 MCP）按 404。请求体不进日志，报错只带字段名。`server-application.ts` 装配（`capabilitiesDir` 选项，默认数据库所在目录的 `capabilities/`；`main.ts` 传 `<数据目录>/capabilities`），`close()` 时停连接池。
+- 文案：服务端字典新增 `capability` 分区（中英）。HTTP 依赖的 `logger` 允许传日志流（测试核对密钥不进日志）。
+
+**与派工 / 设计的偏差**
+- 凭据 ref 细化为 `capability:<id>:env.<名>` / `header.<小写名>`（同一能力换传输方式时不会撞名；请求头名不分大小写）。
+- 按项目启用的表多了外键（项目、能力删了行跟着删）；PUT 是整组替换「单独设置」，不是增量。
+- Skill 同名只给目录名与能力名加序号，不改 SKILL.md 的 name：两个 frontmatter 同名的 Skill 在 Codex / Claude 里怎么显示留给 C1-3 实测。
+- ~~删除 Skill 时安装目录不在能力库里拒删并报错~~——复核指出这是新增的拒绝式守卫（红线只够「不删库外的文件」，不够「拒删记录」），已改，见本节末第 4 条。本片没有其他拒绝式守卫：短名、目录名冲突都加序号，不 409。
+- HTTP 方式的上游 MCP 不走出网代理（Node 的 fetch 不认 HTTP_PROXY）；命令行方式的子进程继承代理环境变量。需要时再接 `proxy-connectivity-service` 的隧道。
+
+**发现（早已存在，未修）**：0.11.0 的 `POST /api/v1/skills/install` 用 Fastify 默认的 1 MiB 请求体上限，zip 大于约 750 KB 就会被拒（413），与它声称的 30 MiB 上限不符（按代码判断，未实测）——复核时一并修了，见本节末第 1、9 条。
+
+**测试**：`server/test/capabilities.test.ts`（19 个：纯规则、存储、Skill 三种来源与校验失败、接口全流程含日志与控制台无密钥、应用装配与关闭停进程）、`server/test/upstream-mcp-pool.test.ts`（12 个：按需启动、复用、空闲停、有调用不算空闲、退出后重启、超时、取消、启动失败、配置变了退役、关闭；HTTP 请求头注入、会话编号、SSE、404 重连、401、连不上、关闭发 DELETE）；假上游 `server/test/fixtures/fake-upstream-mcp.mjs`（一个只读、一个写工具）。迁移版本断言（storage、session-migrations）加 27。
+
+**待主线程实测**
+- 真实命令行 MCP（npx / uvx 的包）：第一次 npx 下载是否在 60 秒启动上限内；停的时候 npx 拉起的子进程是否一并退出；桌面版从图形界面启动时 `npx` / `uvx` 找不找得到。
+- 真实 Streamable HTTP MCP（带令牌）：SSE 回包、会话编号、关闭时 DELETE；需要出网代理的网络里连不连得上。
+- Windows：`.cmd` 经 `cmd.exe`、`taskkill /T` 停进程树；git 在 PATH 里找不到时的提示。
+- SuDuo 被强杀（SIGKILL）时上游进程：多数 stdio 服务读到 stdin 关闭会自己退，不退的会留下（下次启动不清理）。
+- 真实私有 git 地址：要凭据时直接失败、不卡住（BatchMode / GIT_TERMINAL_PROMPT）。
+
+**主线程实测（2026-10-12，wt-c1a 构建起 18790，临时数据目录 stack-c1，带出网代理）**
+- 命令行假上游（`FAKE_MCP_TOKEN` 作密钥）：创建、测试正常，lookup 只读、create_item 写；回包与服务日志里搜不到密钥；上游进程的命令行参数里没有密钥。
+- 真实 npx 上游 `@modelcontextprotocol/server-everything`（命令行）：首次下载 + 启动 + 列工具 41.9 秒（在 60 秒启动上限内），13 个工具（9 读 4 写）；删除能力后 npm exec 与它的 node 子进程都退出（进程组停干净）。
+- 真实 Streamable HTTP 上游（server-everything streamableHttp，本机 3001）：带密钥请求头 Authorization，测试两次都 ok、13 个工具；列表里请求头只回已填 + 掩码；日志无密钥。
+- Skill 安装：本地目录、zip（同名自动加序号 demo-style-2）、git（`https://github.com/anthropics/skills` 子目录 `skills/pdf`，经代理约 75 秒）都成功；删除 Skill、删除 MCP 都是 204。
+- 按项目启用：不存在的项目编号回 400（输入校验）。
+
+**独立复核与修正（2026-10-12，追加在同一分支上）**——复核结论 1 高 4 中，另有几条低；全部修了：
+1. **【高】zip 炸弹防护可绕过**：原来按 zip 登记的「解压后大小」记账，而 fflate 解 stored 条目按登记的「压缩后大小」复制——2000 个 stored 目录项登记 0、都指向同一段约 29 MiB 的数据，不到 30 MiB 的 zip 能让它分配约 58 GiB；登记偏小的 deflate 条目它也照样解到底（CPU 照烧）。改为新模块 `server/src/application/safe-unzip.ts`：自己读中央目录（含 ZIP64），每一项在分配之前按真正要分配的字节数记账——stored 按登记的压缩后大小（照它切片、越界算坏文件），deflate 用 zlib 的 `maxOutputLength` 解到剩余额度为止、超出立刻停；路径检查也在分配之前。（这一版只管住了内存，CPU 并没有上限——第二轮复核指出，见下。）能力库与 0.11.0 的 Skills 页（`SkillAdminService`）都改用它；0.11.0 的 `/api/v1/skills/install` 请求体上限对齐为 42 MiB（原来是 Fastify 默认的 1 MiB）。
+2. **【中】HTTP 方式跟随重定向**：跨源 3xx 会把密钥请求头（如 X-API-Key）与工具参数带过去，降级到 http 时还是明文。POST 与关闭时的 DELETE 都改 `redirect: "manual"`，3xx 按 `http_status` 返回（说明里带 Location）。
+3. **【中】关闭 SuDuo 时正在启动的命令行服务留孤儿**：PID 原来要等 initialize 成功才登记，关闭时先等启动（最长 60 秒），而 `main.ts` 兜底 10 秒就退出，子进程又自成进程组。改为子进程一起来就登记 PID；还没就绪的连接关闭时不等，直接按进程组停（SIGTERM，3 秒后还活着 SIGKILL）；`close()` 最多再等 5 秒让进程退完。顺带（低 7）：进程退出原来只认 close 事件、等待没有上限——孙进程占着输出管道时 close 可能一直不来；改为 exit 之后最多再等 1 秒，停进程的等待有上限。
+4. **【中】Skill 安装目录存绝对路径**：数据目录搬家或经符号链接路径启动后，删除一直 400，记录永远删不掉——这是新增的拒绝式守卫。改为库里只存 `skills/` 下的目录名、绝对路径按当前能力库目录算（首版存的、形如 `…/capabilities/skills/<名>` 的绝对路径按目录名认）；记录指向能力库外（被改过）时不碰那些文件、照删记录，删不掉目录（被占用、没权限）时也照删记录，两种情况都回 200 + `CapabilityRemoveResultDto.keptInstallDir` 告知留下的目录（都删掉了照旧 204）。
+5. **【中】参数和地址里的凭据没法标密钥**（R6）：如 server-postgres 的连接串是位置参数、托管 MCP 的令牌在地址路径里。新增「密钥变量」`secretVars`（契约 `McpCapabilityConfigInput` 两种传输方式都可带，读回 `McpCapabilityDto.secretVars`）：一律当密钥，值存本机密钥文件（ref = `capability:<id>:var.<名>`），在 args 与 url 里写 `${名}` 引用；落盘与读回只有 `${名}` 与掩码，启动进程 / 发请求时（`upstreamTarget`）才替换，没定义或没填的引用原样留着；值不能有换行。**已知限制**：替换进命令行参数的值在子进程的命令行里看得见（同一台机器上 `ps` 可见）——只能缓解，界面上应建议能用环境变量的用环境变量。
+6. （低）`scrubSecrets` 原来只按整个值替换：请求头 `Bearer sk-x` 时上游回 `invalid sk-x` 会原样出现。改为值里按空白分开、至少 8 个字符的每一段，以及地址里的密码，也一并换成掩码。
+7. （低）见第 3 条。
+8. （低）测试途中改配置 / 删除：删了照常 404；连接方式被改了时结果照给，但不记成新配置的工具统计。
+9. （低）请求体超上限原来被全局错误处理变成 500：改为 413 + `VALIDATION_ERROR` 与明确说明（服务端字典 `http.bodyTooLarge`）。
+10. （低）原来的 `GIT_SSH_COMMAND=ssh -o BatchMode=yes` 会盖掉成员自己配的 `core.sshCommand`：不再设它；改为 POSIX 上让 git 自成会话（没有控制终端，ssh 要密码 / 确认主机指纹时直接失败，不在启动 SuDuo 的终端里卡住），超时按进程组停。
+11. （低）HTTP 方式几个请求同时撞上 404（对方丢了会话）会各建一个会话：改为只重新 initialize 一次，其余等它再重发。
+
+**对已有导出的改动**（C1-2 / C1-3 已基于 `f7963e5` 并行开发）：`CapabilityStore.remove` 返回 `Promise<CapabilityRemoveResultDto>`（原 `Promise<void>`）；`McpServerConfig` 两种传输方式加可选 `vars`；`McpCapabilityDto` 加 `secretVars`、`McpCapabilityConfigInput` 加可选 `secretVars`；新增 `CapabilityRemoveResultDto`；`capabilities.install_dir` 列改存目录名（`CapabilityRecord.installDir` 仍是绝对路径，由存储按当前能力库目录算）。连接池、纯规则、`SkillInstaller` 的签名不变。
+
+**复核后补的测试**：zip 炸弹（重叠 stored 条目、登记偏小的 deflate 条目，能力库与 0.11.0 两边都拦、5 秒内）、0.11.0 Skills 页收得下 1 MiB 以上的 zip、超上限回 413；启动途中关闭（进程被停、不留孤儿）；HTTP 3xx 不跟随、并发 404 只重连一次；密钥变量（落盘与回包无明文、启动时替换、上游的报错里遮掉）；片段遮掉；数据目录搬家后删除 Skill、首版绝对路径、库外目录与删不掉时照删记录；测试途中改配置不记统计；git 不改 `GIT_SSH_COMMAND`。
+
+**第二轮复核与修正（2026-10-12）**——结论高 0、可合入，合入前再修四条：
+1. **【中】safe-unzip 的 CPU 上限不成立**：一条约 29 MiB、全是空块（解出 0 字节）的 deflate 流，中央目录登记上千项都指向同一段，每项都要重解一遍、产出 0 不占额度——2000 项约 210 秒同步卡住本机服务（0.11.0 的 Skills 页现在收 42 MiB，同样能触发）。改为：各项压缩后大小的合计超过 zip 本身算坏文件，且各项的数据区间不许与解过的重叠（两样都做）。每个输入字节最多解一次，解压工作量不超过「zip 大小 + 50 MiB 解出额度」。复核的攻击脚本复测：29 MiB 空块流单项约 0.1 秒解完，20 / 200 项立刻按坏文件拒收；重叠 stored、ZIP64 各种造假、越界、加密、未知压缩方式都是坏文件或超额，没有原生异常。
+2. **【低】进程组孤儿**：组长收 SIGTERM 就退、组里的子进程忽略 SIGTERM 还占着管道时，exit 后 1 秒就算退完、不再记着这个 PID，3 秒时的 SIGKILL 被跳过。改为：宽限期一到不管组长退没退，对整组 SIGKILL；组长自己退了（崩溃、空闲停）之后也在宽限期后对整组 SIGKILL；SuDuo 关闭与进程退出的兜底对还记着的组一律 SIGKILL。按组发信号失败（组已经没了）不再退回按单个 PID 发（那个 PID 可能已被别的进程复用）。Windows 上 `taskkill /T` 在组长已退时找不到孤儿子进程——已知限制。
+3. **【低】报错遮挡漏半截密钥**：原来先截断（错误输出取最后 1000 字、HTTP 回包取前 500 字）后遮挡，截断点落在密钥中间时半截露出；测试接口出错时才去取密钥，测试途中换了密钥旧的不会被遮。改为：`describeUpstreamError` 新增可选的第三个参数 `secrets`，先对原文遮挡再截断；测试接口在调用上游之前取好密钥；错误输出的尾巴从完整的一行开始存（不留被截断的半行），HTTP 错误回包存前 64 KiB、说明里再给前 500 字。
+4. **【低】（0.11.0 老问题）**：zip 里的路径含 NUL、或同时有 `a` 与 `a/b` 时抛原生异常（500），0.11.0 那条路还会在 `~/.codex/skills` 留下写了一半的目录。改为：两边的路径检查都拒收 NUL；写文件出错按「zip 含非法路径」回 400；0.11.0 改为先写到全局 skills 目录旁边的暂存目录（`.suduo-skill-staging-<uuid>`），写好再整个改名进去，失败时暂存目录删掉。
+
+**第二轮补的测试**：重叠条目（stored 照抄、deflate 空块重解）按坏文件拒收且 3 秒内，登记偏小的 deflate 仍按超额拒收（能力库与 0.11.0 两边）；组长收 SIGTERM 就退、子进程忽略 SIGTERM 还占着管道时，停用与关闭两条路都把整组停掉（假上游 `FAKE_MCP_STUBBORN_CHILD`；这个测试在第一轮修正后的代码上确实失败）；先遮挡再截断（错误输出与 HTTP 回包）；NUL 与冲突路径两边都回 400、全局目录与暂存目录不留东西。导出签名不变（`describeUpstreamError` 只加了可选参数）。
+
 ---
 
 ## 变更记录
@@ -692,3 +756,6 @@ Agent 想调用 X（经 SuDuo MCP 端点）
 | 2026-10-12 | v2.2 | A5 诊断异步、带生效来源、桌面版钥匙串评估（第十三节） |
 | 2026-10-12 | v2.3 | 0.12.0 交付总结：授权下的决定、已知限制、后续候选、等用户定的事（第十三节） |
 | 2026-10-12 | v2.4 | 「完全同意」范围定为本会话全部写操作（D-T 调用前确认、第十三节待定事项） |
+| 2026-10-12 | v2.5 | C1-1 能力库（后端基础）实施记录草稿（第十三节） |
+| 2026-10-12 | v2.6 | C1-1 主线程实测、独立复核与修正（第十三节） |
+| 2026-10-12 | v2.7 | C1-1 第二轮复核与修正（第十三节） |

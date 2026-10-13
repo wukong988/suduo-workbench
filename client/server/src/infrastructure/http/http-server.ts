@@ -102,6 +102,7 @@ import { registerReviewsRoutes, type ReviewsRouteDependencies } from "./routes/r
 import { registerTrialsRoutes, type TrialsRouteDependencies } from "./routes/trials-routes.js";
 import { registerSharedDraftsRoutes, type SharedDraftsRouteDependencies } from "./routes/shared-drafts-routes.js";
 import { registerCodexAccountRoutes, type CodexAccountRouteDependencies } from "./routes/codex-account-routes.js";
+import { registerCapabilitiesRoutes, SKILL_BODY_LIMIT, type CapabilitiesRouteDependencies } from "./routes/capabilities-routes.js";
 import { MCP_ENDPOINT_PATH, registerMcpEndpoint, type McpToolHost } from "../mcp/mcp-endpoint.js";
 import type { ToolTokenRegistry } from "../mcp/tool-tokens.js";
 import {
@@ -137,6 +138,7 @@ export interface HttpServerDependencies
     TrialsRouteDependencies,
     SharedDraftsRouteDependencies,
     CodexAccountRouteDependencies,
+    CapabilitiesRouteDependencies,
     McpRouteDependencies,
     LocalDirectoryRouteDependencies,
     SystemActivityRouteDependencies {
@@ -183,7 +185,8 @@ export interface HttpServerDependencies
   doctor(locale: Locale): Promise<DoctorResult>;
   webRoot: string;
   sseHeartbeatMs?: number;
-  logger?: boolean;
+  /** Fastify 的请求日志；测试可以传一个收集输出的流（核对密钥不进日志）。 */
+  logger?: boolean | { level?: string; stream: { write(line: string): void } };
   activity?: { touch(): void; retainStream(): () => void };
   requestShutdown?(reason: string): void;
   /** 运行形态与桌面外壳分配的实例标识，随 /healthz 带出（客户端桌面应用技术设计 决策 8）。 */
@@ -231,6 +234,13 @@ export function buildHttpServer(
       void reply
         .code(error.statusCode)
         .send(errorResponse(error, request.id, locale));
+      return;
+    }
+    // 请求体超过路由的上限（例如 Skill 的 zip 太大）：如实回 413，不当成服务出错。
+    if ((error as { code?: unknown }).code === "FST_ERR_CTP_BODY_TOO_LARGE") {
+      void reply
+        .code(413)
+        .send(errorResponse(new ApiError(413, "VALIDATION_ERROR", (t) => t.http.bodyTooLarge), request.id, locale));
       return;
     }
     request.log.error(error);
@@ -286,6 +296,7 @@ export function buildHttpServer(
   registerTrialsRoutes(server, dependencies);
   registerSharedDraftsRoutes(server, dependencies);
   registerCodexAccountRoutes(server, dependencies);
+  registerCapabilitiesRoutes(server, dependencies);
   if (dependencies.mcp) {
     registerMcpRoutes(server, { mcp: dependencies.mcp });
   }
@@ -517,7 +528,8 @@ export function buildHttpServer(
     return reply.code(204).send();
   });
 
-  server.post("/api/v1/skills/install", async (request) => {
+  // zip 以 base64 放在 JSON 里上送：30 MiB 的 zip 编码后约 40 MiB（默认 1 MiB 的请求体上限装不下，C1-1 复核顺带对齐）。
+  server.post("/api/v1/skills/install", { bodyLimit: SKILL_BODY_LIMIT }, async (request) => {
     const body = requireObject<InstallSkillRequest>(request.body);
     if (body.source !== "zip" && body.source !== "folder") {
       throw validation((t) => t.http.skillSourceInvalid);
