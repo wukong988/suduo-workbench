@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 590,
+  "total": 591,
   "files": {
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
@@ -623,6 +623,7 @@
       "capability-row",
       "capability-source",
       "capability-support",
+      "capability-support-legend",
       "capability-test",
       "capability-test-error",
       "capability-test-result",

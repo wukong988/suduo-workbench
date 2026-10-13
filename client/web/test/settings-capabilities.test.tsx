@@ -214,7 +214,8 @@ describe("我的能力：列表", () => {
     expect(credentials).toContain("DB_PASSWORD 未填");
     // 非密钥的环境变量不算凭据。
     expect(credentials).not.toContain("MODE");
-    expect(node.textContent).toContain("✓ 原生");
+    // MCP 各家都是原生，「原生 / 降级」的说明只放在 Skills 下。
+    expect(node.querySelector('[data-testid="capability-support-legend"]')).toBeNull();
   });
 
   it("切到 Skills 视图：Skill 显示说明、git 来源，ACP 各家标降级；可展开正文预览；视图记在本机", async () => {
@@ -228,6 +229,7 @@ describe("我的能力：列表", () => {
     const degraded = row?.querySelector<HTMLElement>('[data-testid="capability-support"][data-agent-id="opencode"]');
     expect(degraded?.dataset["level"]).toBe("degraded");
     expect(degraded?.textContent).toContain("降级");
+    expect(node.querySelector('[data-testid="capability-support-legend"]')?.textContent).toContain("◐ 降级");
     expect(node.querySelector('[data-testid="capability-add"]')?.textContent).toContain("添加 Skill");
     await click(row?.querySelector('[data-testid="capability-preview-toggle"]'));
     expect(node.querySelector('[data-testid="capability-skill-preview"]')?.textContent).toContain("Use imperative mood.");

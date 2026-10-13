@@ -202,7 +202,12 @@ export function CapabilitiesSection() {
             </ItemList>
           )}
         </div>
-        {shown.length > 0 ? <p className="m-0 text-caption text-subtle-foreground">{text.list.supportLegend}</p> : null}
+        {/* 只有 Skill 有降级（MCP 经 SuDuo 工具服务转发，各家都是原生），说明只放在 Skills 下。 */}
+        {view === "skill" && shown.length > 0 ? (
+          <p className="m-0 text-caption text-subtle-foreground" data-testid="capability-support-legend">
+            {text.list.supportLegend}
+          </p>
+        ) : null}
       </div>
 
       <McpCapabilityDialog
@@ -317,8 +322,8 @@ function CapabilityRow({
             <Badge variant={capability.projects.overrides.some((item) => !item.enabled) ? "warning" : "neutral"}>{projectsText(capability.projects, text)}</Badge>
           </button>
         </div>
-        <span className="flex min-w-0 flex-wrap gap-x-1.5 text-caption text-subtle-foreground" data-testid="capability-source">
-          <span>{text.source[source.type]}</span>
+        <span className="flex min-w-0 gap-x-1.5 text-caption text-subtle-foreground" data-testid="capability-source">
+          <span className="shrink-0">{text.source[source.type]}</span>
           {sourceDetail.map((part) => (
             <span key={part} className="min-w-0 truncate font-mono" title={part}>
               · {part}
