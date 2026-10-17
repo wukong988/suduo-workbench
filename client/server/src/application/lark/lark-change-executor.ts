@@ -174,6 +174,11 @@ export class LarkChangeExecutor {
     };
   }
 
+  /** 这张表的字段（以登录者本人的身份读，30 秒缓存）：改动提案按字段 id 找回现在的字段名（字段改了名也认得，X6）。 */
+  fieldList(baseToken: string, tableId: string): Promise<LarkFieldDto[]> {
+    return this.fields(baseToken, tableId, false);
+  }
+
   /** 缓存里的字段清单（没有或过期为 null，不发请求）。 */
   cachedFields(baseToken: string, tableId: string): LarkFieldDto[] | null {
     const cached = this.fieldCache.get(`${this.deps.currentUser()?.openId ?? ""}|${baseToken}|${tableId}`);

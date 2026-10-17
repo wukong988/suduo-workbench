@@ -3,6 +3,9 @@ import type {
   AgentRunFailureCategory,
   AgentRunStatus,
   AgentShareDuration,
+  ChangeProposalFailureCode,
+  ChangeProposalOperation,
+  ChangeProposalStatus,
 } from "@suduo/cloud-contracts";
 import type { ReactNode } from "react";
 
@@ -104,6 +107,11 @@ export const rooms = {
   },
   message: {
     systemAuthor: "系统",
+    /** 改动提案写入后讨论里的系统消息（X6）：「X 确认写入了 Lark · 字段」。 */
+    proposalApplied: (actor: string, operation: ChangeProposalOperation, fields: readonly string[]) => {
+      const list = fields.length === 0 ? "" : ` · ${fields.join("、")}`;
+      return operation === "create" ? `${actor} 在 Lark 里新建了一行${list}` : operation === "delete" ? `${actor} 在 Lark 里删除了一行` : `${actor} 确认写入了 Lark${list}`;
+    },
     someone: "有人",
     label: (name: string, time: string) => `${name}，${time}`,
     replyLabel: (name: string) => `回复 ${name} 的消息`,
@@ -438,6 +446,90 @@ export const rooms = {
     menuLabel: (count: number, unread: number, mentioned: boolean) =>
       `进入讨论：${String(count)} 个讨论${unread > 0 ? `，${String(unread)} 条未读` : ""}${mentioned ? "，有人 @ 你" : ""}`,
     newRoom: "新建讨论",
+  },
+  /**
+   * 讨论里的改动提案卡（需求看板接入 Lark X6；需求 4.8、11.2「改动提案卡（我来确认）」、11.3 线框）：
+   * 讲「以你的 Lark 身份」「以 Lark 账号 X」，不讲令牌；SuDuo 不拦人，只说明原因与下一步（11.4）。
+   */
+  proposal: {
+    title: "改动提案",
+    status: {
+      pending: "待确认",
+      applied: "已写入",
+      dismissed: "不用了",
+      failed: "写入失败",
+    } satisfies Record<ChangeProposalStatus, string>,
+    cardLabel: (status: string) => `改动提案，${status}`,
+    unvalidated: "未校验",
+    unvalidatedHint: "所有者读不到这张表的字段，提案按字段名记下。确认前可以展开看看 Lark 当前内容，SuDuo 会以你的身份核对。",
+    operation: {
+      update: "改字段",
+      create: "新建行",
+      delete: "删除行",
+    } satisfies Record<ChangeProposalOperation, string>,
+    mode: { append: "追加", set: "替换" },
+    fieldsCount: (count: number) => `改 ${String(count)} 个字段`,
+    record: (title: string, code: string | null) => (code === null ? title : `${title}（${code}）`),
+    untitled: "（无标题）",
+    recordId: (id: string) => `行 ${id}`,
+    newRow: "新的一行",
+    cleared: "（清空）",
+    deleteNote: "删除这一行：Lark 里删除后可能无法恢复。",
+    showCurrent: "看 Lark 当前内容",
+    hideCurrent: "收起 Lark 当前内容",
+    previewLoading: "正在以你的 Lark 身份读取…",
+    previewAs: (name: string) => `以你的 Lark 账号「${name}」读到`,
+    previewFailed: (message: string) => `读不到 Lark 当前内容：${message}`,
+    previewSignIn: "用你的 Lark 账号登录后显示当前内容。",
+    previewTimeout: "5 秒内没读到当前内容，下面只列要写的内容。",
+    previewUnreadable: "读不到当前内容，下面只列要写的内容。",
+    renamed: (from: string, to: string) => `字段「${from}」已改名为「${to}」`,
+    problems: "对不上的地方（确认前请核对）：",
+    dismiss: "不用了",
+    apply: "确认写入",
+    applyDelete: "删除这一行",
+    applying: "正在写入…",
+    applyAnyway: "仍然写入",
+    retry: "重试",
+    copy: "复制内容",
+    /** 复制出去的一行：「待决策（追加）：注册是否强制验证手机号？」。 */
+    copyField: (name: string, mode: string, value: string) => `${name}（${mode}）：${value}`,
+    copied: "已复制提案内容",
+    copyFailed: "没能复制，请手动选取",
+    openInLark: "在 Lark 打开",
+    signIn: "登录 Lark 后写入",
+    setup: "设置 Lark 后写入",
+    relogin: "重新登录后写入",
+    asYou: "以你的 Lark 身份写入",
+    appliedBy: (who: string, time: string, larkName: string | null) => (larkName === null ? `${who} ${time} 写入` : `${who} ${time} 以 Lark 账号「${larkName}」写入`),
+    dismissedBy: (who: string, time: string) => `${who} ${time} 不用了`,
+    dismissedAfter: (who: string) => `之后 ${who} 点了「不用了」，已写入的内容不受影响。`,
+    failedBy: (who: string, time: string) => `${who} ${time} 尝试写入`,
+    failed: (reason: string) => `写入失败：${reason}`,
+    failure: {
+      permission: "没有编辑这张表（或这一行）的权限",
+      record_not_found: "这一行在 Lark 里找不到了（可能已删除）",
+      field_changed: "字段已改名或删除",
+      invalid_value: "取值写不进去（字段类型可能变了）",
+      login_expired: "Lark 登录已过期",
+      unconfirmed: "结果未确认，请先在 Lark 里核对",
+      rate_limited: "Lark 太忙了，稍后重试",
+      out_of_scope: "这一行不在本项目现在接入的 Lark 表里",
+      other: "Lark 没有写成功",
+    } satisfies Record<ChangeProposalFailureCode, string>,
+    failureField: (reason: string, field: string) => `${reason}（字段「${field}」）`,
+    confirmDelete: {
+      title: "删除这一行？",
+      description: (record: string) => `将以你的 Lark 身份删除「${record}」。Lark 里删除后可能无法恢复。`,
+      confirm: "删除这一行",
+    },
+    appliedToast: "已写入 Lark",
+    notRecorded: "已写入 Lark，但 SuDuo 里没记上这次写入。不要再点一次，稍后刷新看看。",
+    failedToast: (reason: string) => `写入 Lark 失败：${reason}`,
+    dismissFailed: "没能记下「不用了」",
+    applyFailed: "没能写入 Lark",
+    onRun: (count: number) => `${String(count)} 个改动提案`,
+    onRunPending: (count: number) => `${String(count)} 个改动提案待确认`,
   },
   /** 讨论悬浮窗口。 */
   window: {

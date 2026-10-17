@@ -24,6 +24,7 @@ import {
   runStatusText,
 } from "../model.js";
 import { newClientId, sendRoomMessage } from "../pending.js";
+import { RunProposalsChip } from "./ChangeProposalCard.js";
 import { useRunAction } from "../queries.js";
 
 /**
@@ -169,6 +170,8 @@ export function RunStatusLine({ run, meId, onOpen }: { run: AgentRunSummaryDto; 
         <span className="min-w-0 truncate">{text}</span>
         <ChevronRightIcon className="size-3 shrink-0 text-subtle-foreground" aria-hidden="true" />
       </button>
+      {/* 外部讨论（X6）：这次任务提了几个改动提案，点开话题看。 */}
+      <RunProposalsChip run={run} onOpen={onOpen} />
       <RunActions run={run} meId={meId} />
     </div>
   );

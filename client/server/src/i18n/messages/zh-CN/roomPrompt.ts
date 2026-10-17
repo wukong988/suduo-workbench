@@ -32,10 +32,13 @@ export const roomPrompt = {
     requirementToolRules: [
       "- 这个房间属于上面的需求：需求详情、评论、附件用 suduo_requirement_get / suduo_requirement_comments / suduo_requirement_attachments / suduo_attachment_view 查看（参数 number 省略即为这条需求）。",
     ],
-    /** 外部讨论（挂在 Lark 的一行上，X5；需求 4.7、R11，ADR-0022）：只读这一行与它链接的 Lark 文档，不改 Lark。 */
+    /**
+     * 外部讨论（挂在 Lark 的一行上，X5 / X6；需求 4.7、4.8、R11，ADR-0022）：只读这一行与它链接的 Lark 文档；要改 Lark 时提改动提案，
+     * 由讨论里的人确认后以他们自己的 Lark 身份写入。
+     */
     externalToolRules: [
       "- 这个讨论属于下面这条 Lark 需求：suduo_requirement_get（不给 number）读这一行的当前内容；它链接的 Lark 文档用 suduo_lark_doc_read 读（只能读这一行链接字段里的文档）。",
-      "- 你不能修改 Lark：需要改时在回答里写清楚改哪个字段、改成什么，由人去 Lark 里改。",
+      "- 你不能直接修改 Lark：需要改时用 suduo_change_propose 提出改动提案（改哪一行、哪个字段、改成什么），讨论里的人确认后以他们自己的 Lark 身份写入。只在有人要求改、或明确要把结论写回 Lark 时才提；同一处改动只提一次，提完在回答里简单说明即可，不用把要写的内容再完整重复一遍。",
     ],
     externalHeading: "## 这个讨论所属的 Lark 需求",
     /** 续接的话题：这一次重新读到的需求卡（与开场里的不同时以它为准）。 */
@@ -94,6 +97,11 @@ export const roomPrompt = {
     agentName: (owner: string, agent: string) => `${owner} 的 ${agent}`,
     agentWithDevice: (owner: string, agent: string, device: string) => `${owner} 的 ${agent} · ${device}`,
     systemAuthor: "系统",
+    /** 改动提案写入后的系统消息（X6），与前端讨论里显示的同一写法。 */
+    proposalApplied: (actor: string, operation: "update" | "create" | "delete", fields: readonly string[]) => {
+      const list = fields.length === 0 ? "" : ` · ${fields.join("、")}`;
+      return operation === "create" ? `${actor} 在 Lark 里新建了一行${list}` : operation === "delete" ? `${actor} 在 Lark 里删除了一行` : `${actor} 确认写入了 Lark${list}`;
+    },
     unknownUser: "未知用户",
     clipped: (total: number) => `……（这条共 ${total} 字，后面省略）`,
     fileKind: { image: "图片", video: "视频", file: "文件" },

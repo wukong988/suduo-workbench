@@ -167,6 +167,13 @@ export function rootMessages(items: readonly RoomMessageDto[]): RoomMessageDto[]
 
 // ───────────────────────────── 房间列表与未读 ─────────────────────────────
 
+/** 系统消息的文字：认得的类型（X6：改动提案写入）按看的人的语言写，否则用正文（英文兜底）。 */
+export function systemMessageText(message: Pick<RoomMessageDto, "body" | "system">, t: Messages = messagesFor(currentLocale())): string {
+  const system = message.system;
+  if (system?.kind === "change_proposal_applied") return t.rooms.message.proposalApplied(system.params.actorName, system.params.operation, system.params.fields);
+  return message.body;
+}
+
 export function messageAuthorName(
   message: Pick<RoomMessageDto, "agent" | "author" | "authorKind">,
   t: Messages = messagesFor(currentLocale()),
@@ -183,8 +190,8 @@ function filesPreview(first: Pick<RoomFileDto, "fileName" | "kind">, count: numb
   return count > 1 ? t.rooms.preview.more(head, count) : head;
 }
 
-export function messagePreview(message: Pick<RoomMessageDto, "body" | "files">, t: Messages = messagesFor(currentLocale())): string {
-  const text = summaryPreview(message.body, 80);
+export function messagePreview(message: Pick<RoomMessageDto, "body" | "files" | "system">, t: Messages = messagesFor(currentLocale())): string {
+  const text = summaryPreview(systemMessageText(message, t), 80);
   if (text !== "") return text;
   const file = message.files[0];
   return file === undefined ? "" : filesPreview(file, message.files.length, t);
@@ -209,6 +216,7 @@ export function lastMessageOf(message: RoomMessageDto, t: Messages = messagesFor
     text: summaryPreview(message.body, 80),
     firstFile: first === undefined ? null : { fileName: first.fileName, kind: first.kind },
     fileCount: message.files.length,
+    ...(message.system === undefined ? {} : { system: message.system }),
   };
 }
 
@@ -224,6 +232,9 @@ export function lastMessageAuthor(last: RoomLastMessageDto, t: Messages = messag
 
 /** 「最后一条」的预览：有正文给正文，只有附件时按第一个附件与附件数用当前语言渲染；老云端没有结构化字段时显示兜底文字。 */
 export function lastMessagePreview(last: RoomLastMessageDto, t: Messages = messagesFor(currentLocale())): string {
+  // 系统消息认得类型时按看的人的语言写（X6：改动提案写入）。
+  const system = last.system ?? null;
+  if (system?.kind === "change_proposal_applied") return summaryPreview(t.rooms.message.proposalApplied(system.params.actorName, system.params.operation, system.params.fields), 80);
   if (last.text === undefined) return last.preview;
   if (last.text !== "") return last.text;
   return last.firstFile == null ? last.preview : filesPreview(last.firstFile, last.fileCount ?? 1, t);

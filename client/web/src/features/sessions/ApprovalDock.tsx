@@ -701,7 +701,7 @@ function LarkChangeCard({
 }
 
 /** 「字段 / 当前 / 写入后」（新建时没有「当前」一列）。值很长时在格子里滚动；被截断的（clipped）在表下写明只显示了前 N 字。 */
-function LarkChangeTable({ change, creating }: { change: LarkChangePreviewDto; creating: boolean }) {
+export function LarkChangeTable({ change, creating }: { change: LarkChangePreviewDto; creating: boolean }) {
   const t = useT();
   const lark = t.conversation.approval.lark;
   const cell = "px-2 py-1.5 align-top break-words whitespace-pre-wrap";

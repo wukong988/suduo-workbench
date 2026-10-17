@@ -79,7 +79,8 @@ export function invalidateForEvent(queryClient: QueryClient, event: Requirements
       void queryClient.invalidateQueries({ queryKey: larkBoardKeys.items(event.projectId) });
       const id = event.externalItemId;
       if (id === undefined) return;
-      if (event.what === "activity") void queryClient.invalidateQueries({ queryKey: larkBoardKeys.activity(id) });
+      // SuDuo 动态：写入记录；讨论里的改动提案新建或有了新决定（X6）也会多一条动态。
+      if (event.what === "activity" || event.what === "proposals") void queryClient.invalidateQueries({ queryKey: larkBoardKeys.activity(id) });
       if (event.what === "rooms") void queryClient.invalidateQueries({ queryKey: roomKeys.externalItemRooms(id) });
       if (event.what === "shared_items") void queryClient.invalidateQueries({ queryKey: larkBoardKeys.sharedItems(id) });
       if (event.what === "ai_activity") void queryClient.invalidateQueries({ queryKey: larkBoardKeys.aiActivity(id) });

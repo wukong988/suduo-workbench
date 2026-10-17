@@ -43,6 +43,7 @@ import {
   internalToolName,
   isDelegationToolName,
   isHandoffToolName,
+  isChangeProposeToolName,
   isLarkToolName,
   isLarkWriteTool,
   isReviewToolName,
@@ -57,6 +58,7 @@ import {
 } from "./catalog.js";
 import { failure, limitToolResult, textResult, toolFormat, type ToolResult } from "./format.js";
 import type { RequirementTools, ToolSessionContext } from "./requirement-tools.js";
+import type { ChangeProposalTools } from "./change-proposal-tools.js";
 import type { LarkTools } from "./lark-tools.js";
 import type { RoomTools } from "./room-tools.js";
 import type { SessionContextService } from "./session-context.js";
@@ -124,6 +126,8 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
       handoffTools?: HandoffTools;
       /** 会话里的 Lark 工具（需求看板接入 Lark X4）；不传时 Lark 工具一律回「不可用」。 */
       larkTools?: LarkTools;
+      /** 讨论里的改动提案（需求看板接入 Lark X6）；不传时 suduo_change_propose 回「不可用」。 */
+      proposalTools?: Pick<ChangeProposalTools, "propose">;
       /**
        * 会话记录：会话没关联 SuDuo 项目（取不到工具上下文）时，按它记下的语言回包；
        * 会话记录也查不到时用 `FALLBACK_LOCALE`。必填，免得漏接时英文会话悄悄收到中文。
@@ -159,6 +163,11 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
   /** Lark 工具同理（依赖 Lark 账号与看板）。 */
   setLarkTools(tools: LarkTools): void {
     this.deps.larkTools = tools;
+  }
+
+  /** 改动提案工具同理（依赖 Lark 工具与执行器，X6）。 */
+  setProposalTools(tools: Pick<ChangeProposalTools, "propose">): void {
+    this.deps.proposalTools = tools;
   }
 
   /**
@@ -936,6 +945,11 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
         case "suduo_delegate_cancel":
           return delegation.cancel(context, args);
       }
+    }
+    if (isChangeProposeToolName(tool)) {
+      // 讨论里的改动提案（X6）：只存 SuDuo 自己的提案，不写 Lark（只读档里照常可用）。
+      const proposals = this.deps.proposalTools;
+      return proposals === undefined ? Promise.resolve(failure(text.dispatch.unknownTool(tool))) : proposals.propose(context, args);
     }
     if (isLarkToolName(tool)) {
       const lark = this.deps.larkTools;

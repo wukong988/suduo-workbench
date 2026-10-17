@@ -9,9 +9,10 @@ import { avatarTone } from "@/components/ui/avatar";
 import { Markdown } from "../../../ui/markdown.js";
 import { useT } from "../../../i18n/provider.js";
 import { UserAvatar } from "../../requirements/components/UserAvatar.js";
-import { agentName, mentionHighlights } from "../model.js";
+import { agentName, mentionHighlights, systemMessageText } from "../model.js";
 import type { PendingRoomMessage } from "../pending.js";
 import { agentsQuery } from "../queries.js";
+import { ReplyProposals, RunProposals } from "./ChangeProposalCard.js";
 import { RoomFiles } from "./RoomFile.js";
 import { RunCard, RunStatusLine } from "./RunStatusLine.js";
 import { formatClock, formatDateTime, formatRelativeTime } from "../../../ui/format.js";
@@ -60,7 +61,7 @@ export const MessageItem = memo(function MessageItem({
   if (message.authorKind === "system") {
     return (
       <div className="px-5 py-1.5 text-center text-caption text-subtle-foreground" data-testid="room-message" data-message-id={message.id} data-seq={message.seq} data-kind="system">
-        {message.body}
+        {systemMessageText(message, t)}
       </div>
     );
   }
@@ -95,6 +96,8 @@ export const MessageItem = memo(function MessageItem({
           </div>
         )}
         <RoomFiles files={message.files} />
+        {/* 外部讨论（X6）：Agent 回答下面挂这次任务提出的改动提案。 */}
+        {message.agent === null ? null : <ReplyProposals messageId={message.id} />}
         {variant === "stream"
           ? message.runs.map((run) => <RunStatusLine key={run.id} run={run} meId={meId} onOpen={() => onOpenThread(run.threadRootId)} />)
           : message.runs.length === 0
@@ -102,7 +105,11 @@ export const MessageItem = memo(function MessageItem({
             : (
                 <div className="mt-1.5 flex flex-col gap-1.5">
                   {message.runs.map((run) => (
-                    <RunCard key={run.id} run={run} meId={meId} onViewDetail={() => onOpenRun(run)} />
+                    <div key={run.id} className="flex flex-col">
+                      <RunCard run={run} meId={meId} onViewDetail={() => onOpenRun(run)} />
+                      {/* 回答出来之前，改动提案挂在任务卡下面。 */}
+                      <RunProposals run={run} />
+                    </div>
                   ))}
                 </div>
               )}

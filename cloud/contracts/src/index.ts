@@ -1,6 +1,7 @@
 export * from "./activity.js";
 export * from "./ai-collab.js";
 export * from "./auth.js";
+export * from "./change-proposals.js";
 export * from "./artifact-versions.js";
 export * from "./collaboration.js";
 export * from "./errors.js";

@@ -137,6 +137,11 @@ export const larkBoard: typeof zh = {
     createdRow: "created this row in Lark",
     deletedRow: "deleted this row in Lark",
     as: (name: string) => `as ${name} in Lark`,
+    proposalCreated: (agent: string, detail: string) => `proposed a change via ${agent}${detail === "" ? "" : ` · ${detail}`}`,
+    proposalApplied: (detail: string) => `wrote a proposed change to Lark${detail === "" ? "" : ` · ${detail}`}`,
+    proposalDismissed: (detail: string) => `didn't use a proposed change${detail === "" ? "" : ` · ${detail}`}`,
+    proposalFailed: (detail: string, reason: string) => `couldn't write to Lark${detail === "" ? "" : ` (${detail})`}: ${reason}`,
+    proposalUnvalidated: "Not checked",
   },
   session: {
     start: "Start",

@@ -40,6 +40,16 @@ export const larkTools = {
       description: "删除本项目接入的 Lark 表里的一行。Lark 里删除后可能无法恢复：每次都会请用户确认（「完全同意」也不覆盖）。只在用户明确要求时调用。",
       recordId: "要删除的行 id（必填）。",
     },
+    /** 讨论里的改动提案（X6；需求 4.8、R11，ADR-0022）：只存 SuDuo 自己的提案，不写 Lark。 */
+    changePropose: {
+      description:
+        "在讨论里提出对 Lark 的改动提案（你不能直接改 Lark）：说清改哪一行、哪些字段、改成什么。提案以卡片挂在你的回答下面，讨论里的人点「确认写入」后，以他们自己的 Lark 身份写入。" +
+        "operation：update 改字段、create 新建一行、delete 删除一行；update 与 delete 的 record_id 缺省是这个讨论所属的那一行。fields 的写法同 Lark 写工具：字段名 → 新值，文字字段可写 {\"append\": \"…\"} 追加在原内容后面。" +
+        "只在讨论里有人要求改 Lark、或明确需要把结论写回 Lark 时提出；同一处改动只提一次。",
+      operation: "update（改字段）、create（新建一行）或 delete（删除一行）。",
+      recordId: "行 id（rec 开头）：update、delete 可省略，缺省是这个讨论所属的那一行；create 不用给。",
+      fields: "字段名 → 新值，或 {\"append\": \"追加的文字\"}（只用于文字字段）；delete 不用给。",
+    },
   },
 
   /** 开场里的工具用法（挂了 Lark 工具的会话）。 */
@@ -88,6 +98,22 @@ export const larkTools = {
       docNoLinks: "这个讨论所属的那一行没有链接 Lark 文档：讨论里只能读这一行链接字段里的 Lark 文档。",
       docNotLinked: (links: string) => `讨论里只能读这一行链接字段里的 Lark 文档，这个链接不在其中。这一行链接的文档：\n${links}`,
       docLinkLine: (field: string, url: string) => `- ${field}：${url}`,
+    },
+    /** 改动提案（suduo_change_propose，X6；需求 4.8、R11，技术设计 K21）。 */
+    proposal: {
+      notRoom: "改动提案只在挂在 Lark 一行上的讨论里用。",
+      noRun: "本机没记下这次任务（本机服务可能刚重启过）：没能提出提案。请在回答里写清楚要改什么。",
+      operationInvalid: "operation 要写 update（改字段）、create（新建一行）或 delete（删除一行）。",
+      oldTable: "这个讨论所属的那一行来自之前接的表；改动提案只作用于现在接入的那张表。请在回答里写清楚要改什么，由人去 Lark 里改。",
+      outOfScope: "这个讨论所属的那一行不在本项目接入的 Lark 表里（或项目已断开 Lark 看板）：不能提改动提案。请在回答里写清楚要改什么，由人去 Lark 里改。",
+      tooLarge: (kb: number) => `提案太大（超过 ${kb}KB）：拆成几条，或只写要点。`,
+      saveFailed: (reason: string) => `改动提案没存上：${reason}。请在回答里写清楚要改什么。`,
+      created: (target: string, summary: string) =>
+        `已提出改动提案：${target} · ${summary}。提案卡挂在你的回答下面，等讨论里的人确认后以他们自己的 Lark 身份写入。在回答里简单说明改了什么、为什么；同一处改动不要再提一次。`,
+      unvalidated: "这台电脑（你的所有者）读不到这张表的字段：提案按字段名收下、标为「未校验」，确认的人预览时会以自己的身份再核对。",
+      operations: { update: "改字段", create: "新建一行", delete: "删除一行" },
+      fieldAppend: (name: string) => `${name}（追加）`,
+      newRow: "新的一行",
     },
     /** 登录状态（K13、K22）：工具在，用不了时说明；写工具不弹确认卡。 */
     notConfigured: "需要先在 SuDuo 里设置 Lark（设置 › Lark：填应用后用自己的 Lark 账号登录）。请告诉用户这一步；设置好后接着用，不用重开会话。",

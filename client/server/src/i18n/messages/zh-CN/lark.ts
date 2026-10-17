@@ -48,4 +48,23 @@ export const lark = {
     viewIdInvalid: "视图 id 不对。",
     recordIdInvalid: "行 id 不对。",
   },
+  /**
+   * 讨论里的改动提案（X6）：点按者本机预览、执行时给人看的说明（提案卡上「对不上的地方」与写入失败的原因），按点按者的界面语言。
+   * 讲原因与下一步，不拦人（需求 4.8、11.4）。
+   */
+  proposal: {
+    notFound: "这条改动提案已经找不到了。",
+    roomMissing: "找不到这条提案所属的讨论或那一行。",
+    recordNotFound: "这一行在 Lark 里找不到了（可能已删除，或你没有它的权限）。",
+    unknownField: (name: string) => `表里没有字段「${name}」（可能改了名、删了，或名字写错了）。`,
+    unsupported: (name: string, type: string) => `字段「${name}」现在是${type}，SuDuo 写不了：请在 Lark 里改。`,
+    invalidValue: (name: string, expected: string) => `字段「${name}」的值写不进去：${expected}。`,
+    fieldsRequired: "提案里没有要写的字段。",
+    tooMany: (limit: number) => `一次最多写 ${limit} 个字段。`,
+    outOfScope: "这一行不在本项目现在接入的 Lark 表里，SuDuo 不写它：请在 Lark 里处理。",
+    permission: "你的 Lark 账号没有编辑这张表（或这一行）的权限。",
+    unconfirmed: (reason: string) => `结果未确认（${reason}）：请先在 Lark 里核对，再决定要不要重试。`,
+    rateLimited: "Lark 现在太忙了，稍后再试。",
+    failed: (reason: string) => `Lark 没有写成功：${reason}`,
+  },
 };

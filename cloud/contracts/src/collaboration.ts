@@ -86,7 +86,7 @@ export const AUDIT_RESOURCE_TYPES = [
   "external_board",
   /** 外部条目（锚点）的建立与写入记录：属于外部条目（external_item_id），不属于需求。 */
   "external_item",
-  /** 讨论里的改动提案（X6 起使用）：同样属于外部条目。 */
+  /** 讨论里的改动提案（X6）：同样属于外部条目（讨论所属的那一行）。 */
   "change_proposal",
 ] as const;
 
@@ -152,9 +152,9 @@ export const AI_COLLAB_AUDIT_ACTIONS = ["shared_item.published", "shared_item.re
 export type AiCollabAuditAction = (typeof AI_COLLAB_AUDIT_ACTIONS)[number];
 
 /**
- * 外部看板的审计动作：接入 / 修改 / 断开属于项目；外部条目的建立与写入记录属于外部条目，出现在它的 SuDuo 动态
- * （`/v2/external-items/:id/activity`）。同房间动作，暂不并入 `AUDIT_ACTIONS`，`/v2/audit` 过渡期内不返回。
- * 改动提案的动作（`change_proposal.*`）随 X6 加入。
+ * 外部看板的审计动作：接入 / 修改 / 断开属于项目；外部条目的建立与写入记录、讨论里的改动提案（X6：提出、确认写入、不用了、
+ * 写入失败）属于外部条目，出现在它的 SuDuo 动态（`/v2/external-items/:id/activity`）。同房间动作，暂不并入 `AUDIT_ACTIONS`，
+ * `/v2/audit` 过渡期内不返回。
  */
 export const EXTERNAL_BOARD_AUDIT_ACTIONS = [
   "external_board.connected",
@@ -162,6 +162,10 @@ export const EXTERNAL_BOARD_AUDIT_ACTIONS = [
   "external_board.disconnected",
   "external_item.created",
   "external_item.written",
+  "change_proposal.created",
+  "change_proposal.applied",
+  "change_proposal.dismissed",
+  "change_proposal.failed",
 ] as const;
 
 export type ExternalBoardAuditAction = (typeof EXTERNAL_BOARD_AUDIT_ACTIONS)[number];

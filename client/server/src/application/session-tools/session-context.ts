@@ -231,6 +231,16 @@ export class SessionContextService {
     this.roomExternalTarget = resolver;
   }
 
+  /**
+   * 房间任务会话正在执行的那次任务（X6：改动提案挂在它上面）：由房间模块按本机正在执行的任务给出（只在内存里）。
+   * 没接上或这时没在执行时为 null，提案工具如实说明。
+   */
+  private roomActiveRun: ((sessionId: string) => string | null) | null = null;
+
+  setRoomActiveRun(resolver: (sessionId: string) => string | null): void {
+    this.roomActiveRun = resolver;
+  }
+
   toolContext(sessionId: string): ToolSessionContext | null {
     const session = this.deps.sessions.getById(sessionId);
     if (!session) {
@@ -263,6 +273,7 @@ export class SessionContextService {
           roomName: roomTask.roomName,
           agentId: roomTask.agentId,
           allowedTools: sessionToolNames(roomTaskScope(roomTask)),
+          runId: this.roomActiveRun?.(sessionId) ?? null,
         },
       };
     }

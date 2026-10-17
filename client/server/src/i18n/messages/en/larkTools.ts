@@ -37,6 +37,15 @@ export const larkTools: typeof zh = {
       description: "Delete a row of this project's connected Lark table. A row deleted in Lark may not be recoverable: SuDuo asks the user every time (Allow all doesn't cover it). Only call it when the user explicitly asks.",
       recordId: "Id of the row to delete (required).",
     },
+    changePropose: {
+      description:
+        "Propose a change to Lark in this discussion (you can't change Lark directly): say which row, which fields and what to change them to. The proposal shows as a card under your answer, and when a person in the discussion clicks Write it, it's written as their own Lark identity. " +
+        "operation: update changes fields, create adds a row, delete deletes a row; for update and delete, record_id defaults to the row this discussion belongs to. fields works like the Lark write tools: field name → new value, and text fields can take {\"append\": \"…\"} to add after the existing text. " +
+        "Only propose when someone in the discussion asks for a change in Lark, or a conclusion clearly needs to go back to Lark; propose each change once.",
+      operation: "update (change fields), create (add a row) or delete (delete a row).",
+      recordId: "Row id (starts with rec). Optional for update and delete, defaulting to the row this discussion belongs to; not used for create.",
+      fields: "Field name → new value, or {\"append\": \"text to add\"} (text fields only). Not used for delete.",
+    },
   },
   rules: {
     tools: "This project has a Lark board connected: the suduo_lark_* tools read and write that table as the signed-in member's Lark identity; SuDuo asks the user to confirm before changing fields, creating or deleting rows. Only write to Lark when the user asks.",
@@ -74,6 +83,21 @@ export const larkTools: typeof zh = {
       docNoLinks: "The row this discussion belongs to doesn't link any Lark docs. In a discussion, only Lark docs in this row's link fields can be read.",
       docNotLinked: (links: string) => `In a discussion, only Lark docs in this row's link fields can be read, and this link isn't one of them. Docs this row links:\n${links}`,
       docLinkLine: (field: string, url: string) => `- ${field}: ${url}`,
+    },
+    proposal: {
+      notRoom: "Change proposals are only for discussions on a Lark row.",
+      noRun: "This computer hasn't recorded this task (the local service may have just restarted), so no proposal was made. Say in your answer what should change.",
+      operationInvalid: "operation must be update (change fields), create (add a row) or delete (delete a row).",
+      oldTable: "The row this discussion belongs to is from a previously connected table; change proposals only apply to the table connected now. Say in your answer what should change, and leave it to a person in Lark.",
+      outOfScope: "The row this discussion belongs to isn't in a Lark table this project connected (or the project disconnected its Lark board), so no change proposal can be made. Say in your answer what should change, and leave it to a person in Lark.",
+      tooLarge: (kb: number) => `The proposal is too large (over ${String(kb)} KB): split it up, or keep to the key points.`,
+      saveFailed: (reason: string) => `The change proposal wasn't saved: ${reason}. Say in your answer what should change.`,
+      created: (target: string, summary: string) =>
+        `Change proposed: ${target} · ${summary}. The proposal card shows under your answer and waits for a person in the discussion to confirm it; it's written as their own Lark identity. Briefly say in your answer what changes and why; don't propose the same change again.`,
+      unvalidated: "This computer (your owner's) can't read this table's fields, so the proposal was taken by field name and marked Not checked; whoever confirms it checks it again with their own identity when previewing.",
+      operations: { update: "change fields", create: "add a row", delete: "delete a row" },
+      fieldAppend: (name: string) => `${name} (append)`,
+      newRow: "a new row",
     },
     notConfigured: "Lark needs to be set up in SuDuo first (Settings › Lark: enter the app, then sign in with your own Lark account). Tell the user about this step; once it's set up, keep going—no need to start a new session.",
     notLoggedIn: "The user needs to sign in to Lark in SuDuo first (there's a Lark not signed in · Sign in banner at the top of the session). Tell the user; after signing in, keep going—no need to start a new session.",

@@ -365,6 +365,7 @@ function setup(
   });
   runner.start();
   context.setRoomExternalTargets((externalItemId) => runner.externalTarget(externalItemId));
+  context.setRoomActiveRun((sessionId) => runner.activeRunId(sessionId));
   cleanups.push(() => {
     runner.stop();
     database.close();
@@ -705,7 +706,7 @@ describe("RoomAgentRunner", () => {
       await until(() => context.runtime.turns.length === 1, "turn");
       expect(reads).toEqual([["proj-1", "recA", { baseToken: "bascn1", tableId: "tbl1" }]]);
       const names = context.runtime.threads[0]!.dynamicTools?.map((tool) => tool.name) ?? [];
-      expect(names).toEqual(["suduo_room_history", "suduo_room_search", "suduo_room_file_view", "suduo_requirement_get", "suduo_lark_doc_read"]);
+      expect(names).toEqual(["suduo_room_history", "suduo_room_search", "suduo_room_file_view", "suduo_requirement_get", "suduo_lark_doc_read", "suduo_change_propose"]);
       const instructions = context.runtime.threads[0]!.developerInstructions ?? "";
       expect(instructions).toContain("## 这个讨论所属的 Lark 需求");
       expect(instructions).toContain("LK-12「注册流程简化（新）」（开发中 · 优先级 P1 · 负责人 产品-小李）");
@@ -713,7 +714,8 @@ describe("RoomAgentRunner", () => {
       expect(instructions).toContain("待决策：注册是否强制验证手机号？");
       expect(instructions).toContain("- 需求文档：需求文档 https://acme.larksuite.com/docx/doxcnPrd");
       expect(instructions).toContain("只能读这一行链接字段里的文档");
-      expect(instructions).toContain("你不能修改 Lark");
+      // 要改 Lark 时提改动提案（X6），由讨论里的人确认后以他们自己的 Lark 身份写入。
+      expect(instructions).toContain("你不能直接修改 Lark：需要改时用 suduo_change_propose 提出改动提案");
       expect(instructions).not.toContain("suduo_lark_record_update");
       expect(context.remote.callsOf("getRequirement")).toHaveLength(0);
       const record = context.roomTasks.get("agent-1", "room-1", "m-4")!;
@@ -722,7 +724,8 @@ describe("RoomAgentRunner", () => {
       expect(context.context.toolContext(record.sessionId)).toMatchObject({
         requirement: null,
         external: { externalItemId: "item-12", number: 12, recordId: "recA", baseToken: "bascn1", tableId: "tbl1", title: "注册流程简化（新）" },
-        room: { allowedTools: names },
+        // 执行中：改动提案挂在这次任务上（X6）。
+        room: { allowedTools: names, runId: "run-x" },
       });
       // 读取说明：一开始就回写一次进度，完成时也带上。
       await until(() => context.remote.progress.some((entry) => entry.body.contextCode !== undefined), "context progress");

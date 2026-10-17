@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type {
   AuditResourceType,
+  ChangeProposalActivityDto,
   ExternalItemActivityAction,
   ExternalItemActivityEntryDto,
   ExternalItemDto,
@@ -175,6 +176,7 @@ export class ExternalItemRepository {
               AND um.room_id = r.id
               AND um.seq > me.last_read_seq
               AND NOT (um.author_kind = 'user' AND um.author_id = me.user_id)
+              AND um.author_kind <> 'system'
           ) unread ON true
           WHERE r.external_item_id = listed.id
         ) counts ON true
@@ -305,6 +307,33 @@ function mapActivity(row: ActivityRow): ExternalItemActivityEntryDto {
     resourceId: row.resource_id,
     createdAt: row.created_at.toISOString(),
     write: row.action === "external_item.written" ? writeRecord(row.after_json) : null,
+    proposal: row.action.startsWith("change_proposal.") ? proposalActivity(row.after_json) : null,
+  };
+}
+
+/**
+ * 改动提案那几条（X6）：从审计的 after_json 整理出提的 Agent、字段名、Lark 账号与失败原因。字段缺了按空值兜底
+ * （审计只追加，不因为格式读不出来就丢条目）。
+ */
+function proposalActivity(after: Record<string, unknown> | null): ChangeProposalActivityDto {
+  const value = after ?? {};
+  const operation = (EXTERNAL_WRITE_OPERATIONS as readonly unknown[]).includes(value["operation"])
+    ? (value["operation"] as ChangeProposalActivityDto["operation"])
+    : "update";
+  const agent = value["agent"] === undefined || value["agent"] === null ? null : objectOf(value["agent"]);
+  const larkUser = value["larkUser"] === undefined || value["larkUser"] === null ? null : objectOf(value["larkUser"]);
+  const result = objectOf(value["result"]);
+  return {
+    proposalId: stringOf(value["proposalId"]),
+    roomId: stringOf(value["roomId"]),
+    operation,
+    title: stringOf(value["title"]),
+    fields: Array.isArray(value["fields"]) ? value["fields"].filter((field): field is string => typeof field === "string") : [],
+    agent: agent === null ? null : { kind: stringOf(agent["kind"]) || "codex", ownerName: stringOf(agent["ownerName"]), deviceName: stringOf(agent["deviceName"]) },
+    larkUser: larkUser === null ? null : { openId: stringOf(larkUser["openId"]), name: stringOf(larkUser["name"]) },
+    code: typeof result["code"] === "string" ? result["code"] : null,
+    message: typeof result["message"] === "string" ? result["message"] : null,
+    validated: typeof value["validated"] === "boolean" ? value["validated"] : null,
   };
 }
 

@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 748,
+  "total": 770,
   "files": {
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
@@ -248,6 +248,7 @@
     "web/src/features/lark/board/LarkRecordContent.tsx": [
       "lark-activity",
       "lark-activity-empty",
+      "lark-activity-entry",
       "lark-anchor-fallback",
       "lark-links",
       "lark-mapped-fields",
@@ -382,6 +383,29 @@
     ],
     "web/src/features/rooms/components/AgentRunDetail.tsx": [
       "run-detail"
+    ],
+    "web/src/features/rooms/components/ChangeProposalCard.tsx": [
+      "change-proposal-card",
+      "proposal-actions",
+      "proposal-apply",
+      "proposal-copy",
+      "proposal-delete-note",
+      "proposal-dismiss",
+      "proposal-dismissed-after",
+      "proposal-fields",
+      "proposal-gate",
+      "proposal-open-in-lark",
+      "proposal-outcome",
+      "proposal-preview",
+      "proposal-preview-toggle",
+      "proposal-problems",
+      "proposal-status",
+      "proposal-target",
+      "proposal-unvalidated",
+      "proposal-value",
+      "reply-proposals",
+      "run-proposals",
+      "run-proposals-chip"
     ],
     "web/src/features/rooms/components/MentionPicker.tsx": [
       "mention-option",

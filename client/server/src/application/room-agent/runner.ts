@@ -271,6 +271,12 @@ export class RoomAgentRunner {
     return this.externalTargets.get(externalItemId) ?? null;
   }
 
+  /** 这个任务会话正在执行的那次任务（改动提案挂在它上面，X6）；不在执行时为 null。 */
+  activeRunId(sessionId: string): string | null {
+    const active = this.active;
+    return active !== null && active.sessionId === sessionId ? active.run.id : null;
+  }
+
   /** 所有者视角（`GET /api/v2/agents/self`）：正在执行的任务与排队数。 */
   status(): { activeRun: AgentRunSummaryDto | null; queuedRuns: number } {
     return { activeRun: this.active?.run ?? null, queuedRuns: this.queue.size };

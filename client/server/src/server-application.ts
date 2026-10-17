@@ -83,6 +83,8 @@ import { LarkAuth } from "./application/lark/lark-auth.js";
 import { LarkBoardService } from "./application/lark/lark-board-service.js";
 import { LarkChangeExecutor } from "./application/lark/lark-change-executor.js";
 import { LarkTools } from "./application/session-tools/lark-tools.js";
+import { ChangeProposalTools } from "./application/session-tools/change-proposal-tools.js";
+import { ChangeProposalService } from "./application/lark/change-proposal-service.js";
 import { ExternalSessionRefRepository } from "./infrastructure/db/repositories/external-session-ref-repository.js";
 import { LarkBitable } from "./infrastructure/lark/lark-bitable.js";
 import { LarkClient } from "./infrastructure/lark/lark-client.js";
@@ -534,6 +536,20 @@ export function createSuDuoApplication(
     remote: requirementsRemote,
     log: (line) => console.info(JSON.stringify(line)),
   });
+  // 讨论里的改动提案（X6）：所有者本机的提案工具（只存 SuDuo 自己的提案）与点按者本机的预览 / 执行（同一个按表串行的执行器）。
+  const proposalTools = new ChangeProposalTools({
+    lark: larkTools,
+    executor: larkChanges,
+    remote: requirementsRemote,
+    log: (line) => console.info(JSON.stringify(line)),
+  });
+  const changeProposals = new ChangeProposalService({
+    remote: requirementsRemote,
+    board: (remoteProjectId) => larkTools.config(remoteProjectId),
+    executor: larkChanges,
+    connection: () => larkAuth.connection(),
+    log: (line) => console.info(JSON.stringify(line)),
+  });
   sessionContext.setLark({
     boardOf: (remoteProjectId) => larkTools.config(remoteProjectId),
     record: (remoteProjectId, recordId, location) => larkBoard.record(remoteProjectId, recordId, location),
@@ -611,6 +627,7 @@ export function createSuDuoApplication(
     capabilityTools,
     consent: toolConsent,
     larkTools,
+    proposalTools,
   });
   // 登录 / 退出 / 改服务地址后：上游推送重连、本机 Agent 重新登记、续期重新排期（下方组装后绑定）。
   let remoteConnectionChanged: () => void = () => undefined;
@@ -1052,6 +1069,7 @@ export function createSuDuoApplication(
   const runner = roomRunner;
   sessionContext.setRoomRebuilder((record) => runner.rebuildSetup(record));
   sessionContext.setRoomExternalTargets((externalItemId) => runner.externalTarget(externalItemId));
+  sessionContext.setRoomActiveRun((sessionId) => runner.activeRunId(sessionId));
   const tokenRefresher = new TokenRefresher({
     settings: requirementsSettings,
     credentials: requirementsCredentials,
@@ -1148,6 +1166,7 @@ export function createSuDuoApplication(
     codexAccount,
     lark: larkAuth,
     larkBoard: { service: larkBoard, remote: requirementsRemote },
+    changeProposals: { service: changeProposals, remote: requirementsRemote },
     capabilities: { store: capabilityStore, pool: upstreamMcp, skills: skillInstaller },
     sessionAiRules: projectRulesService,
     aiActivity,

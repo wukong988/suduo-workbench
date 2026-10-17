@@ -1,6 +1,7 @@
-import type { ExternalFieldMapping, ExternalItemDto } from "@suduo/cloud-contracts";
+import type { ChangeProposalDto, ExternalFieldMapping, ExternalItemDto } from "@suduo/cloud-contracts";
 import type { LarkSite } from "./lark.js";
 import type { SessionStartOptions } from "./api.js";
+import type { LarkChangePreviewDto } from "./session-tools.js";
 
 /**
  * Lark 看板（需求看板接入 Lark 多维表格 X3；需求 4.2–4.4、4.11、11.2–11.3；技术设计 4.1、七）：
@@ -230,4 +231,32 @@ export function larkTableUrl(linkBase: string, tableId: string, viewId: string |
 export interface StartLarkRecordSessionRequest extends SessionStartOptions {
   baseToken?: string;
   tableId?: string;
+}
+
+/**
+ * 讨论里的改动提案（需求看板接入 Lark X6；需求 4.8、R12、R26；技术设计 4.4、K21；ADR-0022）：提案存在云端，执行在点按者本机、
+ * 以点按者本人的 Lark 身份。
+ * - `GET /api/v2/change-proposals/:id/preview`：以看的人本人的身份读这一行的当前内容，整理成「字段 / 当前 / 写入后」；
+ *   对不上的地方（未校验的提案、提案之后表结构变了）在 `problems` 里说明，不挡确认（ADR-0004：告知不拒绝）；
+ * - `POST /api/v2/change-proposals/:id/apply`：以看的人本人的身份执行，结果作为一条决定记到云端（写成了另记写入记录）。
+ *   看的人的 Lark 现在用不了（没设置、没登录、要重新登录、应用有问题）时报对应的错误码（`LARK_NOT_LOGGED_IN` 等），不记决定，界面引导登录。
+ */
+export interface ChangeProposalPreviewDto {
+  /** 读到的当前内容与写入后（以看的人的身份，R26）；读不到时只列要写的内容，`previewError` 写明原因。 */
+  preview: LarkChangePreviewDto;
+  /** 对不上的地方，每条一句（按请求语言）：字段不在了、取值写不进去、这一行找不到了、不在本项目接入的表里等。 */
+  problems: string[];
+  /** 提案时的字段名与现在不同（字段改了名，按字段 id 认出来的）。 */
+  renamed: Array<{ from: string; to: string }>;
+}
+
+export interface ApplyChangeProposalResponse {
+  /** applied = 写成了；failed = Lark 那边没写成（原因已作为一条「写入失败」记下）。 */
+  outcome: "applied" | "failed";
+  /** 追加了这条决定之后的提案；没记到云端时为 null。 */
+  proposal: ChangeProposalDto | null;
+  /** 决定记到云端了吗：写成了却没记上时界面说明「已写入 Lark，SuDuo 里没记上」，不要再点一次。 */
+  recorded: boolean;
+  /** 失败的说明（按请求语言）。 */
+  message?: string;
 }

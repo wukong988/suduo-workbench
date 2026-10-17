@@ -142,6 +142,12 @@ export const larkBoard = {
     createdRow: "在 Lark 里新建了这一行",
     deletedRow: "在 Lark 里删除了这一行",
     as: (name: string) => `以 ${name} 的 Lark 身份`,
+    /** 讨论里的改动提案（X6）：谁通过哪个 Agent 提出、谁确认写入 / 不用了、写入失败。detail 是改了什么（字段名，或「新建行 / 删除行 · 标题」），可能为空串。 */
+    proposalCreated: (agent: string, detail: string) => `通过 ${agent} 提出了改动提案${detail === "" ? "" : ` · ${detail}`}`,
+    proposalApplied: (detail: string) => `确认写入了 Lark${detail === "" ? "" : ` · ${detail}`}`,
+    proposalDismissed: (detail: string) => `不用这条改动提案${detail === "" ? "" : ` · ${detail}`}`,
+    proposalFailed: (detail: string, reason: string) => `写入 Lark 失败${detail === "" ? "" : `（${detail}）`}：${reason}`,
+    proposalUnvalidated: "未校验",
   },
   /** 会话（需求看板接入 Lark X4；需求 4.5、4.6、4.10、11.2「开工」「会话里的 Lark 工具」）。 */
   session: {

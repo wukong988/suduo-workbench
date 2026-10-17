@@ -2,6 +2,7 @@ import type {
   RoomMentionDto,
   RoomMessageAuthorKind,
   RoomMessageDto,
+  RoomMessageSystemContent,
   UserSummaryDto,
 } from "@suduo/cloud-contracts";
 import { THREAD_LAST_REPLIERS } from "../../application/rooms/constants.js";
@@ -35,6 +36,8 @@ interface MessageRow {
   reply_count: number;
   last_reply_at: Date | null;
   created_at: Date;
+  system_kind: string | null;
+  system_params: unknown;
   author_json: UserSummaryDto | null;
   agent_json: AgentJson | null;
 }
@@ -42,7 +45,7 @@ interface MessageRow {
 const MESSAGE_SELECT = `
   SELECT
     m.id, m.room_id, m.seq, m.client_id, m.author_kind, m.body, m.mentions, m.thread_root_id,
-    m.reply_count, m.last_reply_at, m.created_at,
+    m.reply_count, m.last_reply_at, m.created_at, m.system_kind, m.system_params,
     ${userJson("m.author_id")} AS author_json,
     ${agentJson("m.agent_id")} AS agent_json
   FROM room_messages m
@@ -59,6 +62,8 @@ export interface InsertMessageInput {
   body: string;
   mentions: RoomMentionDto[];
   threadRootId: string | null;
+  /** 系统消息的类型 + 参数（X6：改动提案写入）；其余消息不给。 */
+  system?: RoomMessageSystemContent | null;
 }
 
 export interface MessagePageInput {
@@ -109,8 +114,8 @@ export class MessageRepository {
     const inserted = await executor.query<{ created_at: Date }>(
       `
         INSERT INTO room_messages (
-          id, room_id, seq, client_id, author_kind, author_id, agent_id, body, mentions, thread_root_id
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10)
+          id, room_id, seq, client_id, author_kind, author_id, agent_id, body, mentions, thread_root_id, system_kind, system_params
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12::jsonb)
         RETURNING created_at
       `,
       [
@@ -124,6 +129,8 @@ export class MessageRepository {
         input.body,
         JSON.stringify(input.mentions),
         input.threadRootId,
+        input.system?.kind ?? null,
+        input.system === undefined || input.system === null ? null : JSON.stringify(input.system.params),
       ],
     );
     if (input.threadRootId !== null) {
@@ -309,9 +316,32 @@ export class MessageRepository {
             }
           : null,
       runs: (runsByMessage.get(row.id) ?? []).map((run) => mapRun(run).summary),
+      ...messageSystemFields(row.system_kind, row.system_params),
       createdAt: row.created_at.toISOString(),
     }));
   }
+}
+
+/**
+ * 认识的系统消息类型才带出类型 + 参数；不认识的（更新的云端写入的）只给正文，前端照常显示兜底文字。
+ * 房间列表的「最后一条」也用它。
+ */
+export function roomMessageSystem(kind: string | null, raw: unknown): RoomMessageSystemContent | null {
+  if (kind !== "change_proposal_applied" || raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const params = raw as Record<string, unknown>;
+  const text = (key: string) => (typeof params[key] === "string" ? params[key] : "");
+  const operation = params["operation"];
+  if (operation !== "update" && operation !== "create" && operation !== "delete") return null;
+  const fields = Array.isArray(params["fields"]) ? params["fields"].filter((field): field is string => typeof field === "string") : [];
+  return {
+    kind: "change_proposal_applied",
+    params: { proposalId: text("proposalId"), actorName: text("actorName"), larkUserName: text("larkUserName"), operation, fields },
+  };
+}
+
+function messageSystemFields(kind: string | null, raw: unknown): Pick<RoomMessageDto, "system"> {
+  const system = roomMessageSystem(kind, raw);
+  return system === null ? {} : { system };
 }
 
 interface ReplierRow {

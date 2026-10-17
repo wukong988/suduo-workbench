@@ -1,4 +1,5 @@
 import type { UserSummaryDto } from "./auth.js";
+import type { ChangeProposalActivityDto } from "./change-proposals.js";
 import type { AuditResourceType, RecordedAuditAction } from "./collaboration.js";
 import type { RequirementsCursorPage, RequirementsCursorQuery } from "./pagination.js";
 
@@ -233,15 +234,20 @@ export interface ExternalWriteRecordDto {
 
 /**
  * `external_item.changed` 推送里的 `what`：这个外部条目哪一块变了，前端据此只重取那一块。
- * item = 外部条目本身（新建、标题快照）；activity = SuDuo 动态（写入记录）；其余随挂载目标泛化（X5）与改动提案（X6）启用。
+ * item = 外部条目本身（新建、标题快照）；activity = SuDuo 动态（写入记录）；rooms / shared_items / ai_activity 随挂载目标泛化（X5）；
+ * proposals = 挂在这一行讨论里的改动提案新建或有了新决定（X6；SuDuo 动态也随之多一条）。
  */
 export const EXTERNAL_ITEM_CHANGED_PARTS = ["item", "rooms", "shared_items", "ai_activity", "activity", "proposals"] as const;
 export type ExternalItemChangedPart = (typeof EXTERNAL_ITEM_CHANGED_PARTS)[number];
 
-/** 外部条目的 SuDuo 动态收录的审计动作（X6 起加改动提案的动作）。 */
+/** 外部条目的 SuDuo 动态收录的审计动作：建立、写入记录，讨论里的改动提案（X6：谁通过哪个 Agent 提出、谁确认写入 / 不用了、写入失败）。 */
 export const EXTERNAL_ITEM_ACTIVITY_ACTIONS = [
   "external_item.created",
   "external_item.written",
+  "change_proposal.created",
+  "change_proposal.applied",
+  "change_proposal.dismissed",
+  "change_proposal.failed",
 ] as const satisfies readonly RecordedAuditAction[];
 
 export type ExternalItemActivityAction = (typeof EXTERNAL_ITEM_ACTIVITY_ACTIONS)[number];
@@ -258,6 +264,8 @@ export interface ExternalItemActivityEntryDto {
   createdAt: string;
   /** `external_item.written` 时为写入记录；其余为 null。 */
   write: ExternalWriteRecordDto | null;
+  /** `change_proposal.*` 时为改动提案的内容（X6 起；老云端没有这一项）；其余为 null。 */
+  proposal?: ChangeProposalActivityDto | null;
 }
 
 /** GET /v2/external-items/:id/activity：游标分页，最新在前。 */

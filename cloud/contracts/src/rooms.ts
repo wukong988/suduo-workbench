@@ -1,4 +1,5 @@
 import type { UserSummaryDto } from "./auth.js";
+import type { ChangeProposalDto, RoomMessageSystemContent } from "./change-proposals.js";
 import type { ExternalSite, ExternalSource } from "./external-boards.js";
 
 /**
@@ -80,6 +81,8 @@ export interface RoomLastMessageDto {
   /** 第一个附件与附件总数（只有附件时前端据此给预览）。 */
   firstFile?: { fileName: string; kind: RoomFileKind } | null;
   fileCount?: number;
+  /** 最后一条是系统消息、且类型认得时的类型 + 参数（X6 起：改动提案写入），前端据此按自己的语言显示预览；其余没有。 */
+  system?: RoomMessageSystemContent | null;
 }
 
 export interface RoomDto {
@@ -214,6 +217,11 @@ export interface RoomMessageDto {
   thread: RoomThreadSummaryDto | null;
   /** 这条消息唤起的 Agent 任务（消息下的状态行）。 */
   runs: AgentRunSummaryDto[];
+  /**
+   * 系统消息的类型 + 参数（X6 起：改动提案写入后的「X 确认写入了 Lark · 字段」）：新前端按它用自己的语言渲染，
+   * body 是英文兜底。认不出的类型（更新的云端写入的）不带，前端显示 body。老云端没有这一项。
+   */
+  system?: RoomMessageSystemContent;
   createdAt: string;
 }
 
@@ -490,6 +498,8 @@ export const ROOM_EVENT_TYPES = [
   "room.members",
   "room.shares",
   "room.share_request",
+  /** 讨论里的改动提案新建或有了新决定（X6，带 proposal）。较早的客户端不认识，直接忽略。 */
+  "room.change_proposal",
   "agent.presence",
   "user.presence",
 ] as const;
@@ -505,6 +515,8 @@ export interface RoomEventDto {
   run?: AgentRunSummaryDto;
   share?: AgentShareDto;
   shareRequest?: AgentShareRequestDto;
+  /** `room.change_proposal`：提案的最新样子（含决定记录与推出的状态）。 */
+  proposal?: ChangeProposalDto;
   agent?: AgentDto;
   user?: { id: string; online: boolean };
   occurredAt: string;

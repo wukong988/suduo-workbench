@@ -32,7 +32,7 @@ export const roomPrompt = {
     ],
     externalToolRules: [
       "- This discussion belongs to the Lark requirement below: suduo_requirement_get (without number) reads this row's current content; read the Lark docs it links with suduo_lark_doc_read (only docs in this row's link fields).",
-      "- You can't change Lark: when something should change, say in your answer which field to change and to what, and leave the change to a person in Lark.",
+      "- You can't change Lark directly: when something should change, propose it with suduo_change_propose (which row, which field, what value); a person in the discussion confirms it and it's written as their own Lark identity. Only propose when someone asks for a change or a conclusion clearly needs to go back to Lark; propose each change once, then just briefly mention it in your answer—no need to repeat the full content.",
     ],
     externalHeading: "## The Lark requirement this discussion belongs to",
     externalRefreshHeading: "[The Lark requirement this discussion belongs to, read again this time. Where it differs from the earlier setup, this one wins]",
@@ -82,6 +82,10 @@ export const roomPrompt = {
     agentName: (owner: string, agent: string) => `${owner}'s ${agent}`,
     agentWithDevice: (owner: string, agent: string, device: string) => `${owner}'s ${agent} · ${device}`,
     systemAuthor: "System",
+    proposalApplied: (actor: string, operation: "update" | "create" | "delete", fields: readonly string[]) => {
+      const list = fields.length === 0 ? "" : ` · ${fields.join(", ")}`;
+      return operation === "create" ? `${actor} created a row in Lark${list}` : operation === "delete" ? `${actor} deleted a row in Lark` : `${actor} wrote to Lark${list}`;
+    },
     unknownUser: "Unknown user",
     clipped: (total: number) => `… (this message has ${characters(total)}; the rest is left out)`,
     fileKind: { image: "Image", video: "Video", file: "File" },

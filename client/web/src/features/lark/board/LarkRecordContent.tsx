@@ -1,6 +1,6 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import type { LarkCellDto, LarkRecordDto, LarkRecordLinkDto } from "@suduo/client-contracts";
-import type { ExternalItemActivityEntryDto, ExternalItemDto } from "@suduo/cloud-contracts";
+import { agentKindName, type ChangeProposalActivityDto, type ExternalItemActivityEntryDto, type ExternalItemDto } from "@suduo/cloud-contracts";
 import { ExternalLinkIcon, FileTextIcon, LinkIcon, TableIcon } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -11,6 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { classifyFailure } from "../../../feedback/classify.js";
 import { RegionError } from "../../../feedback/components/index.js";
+import type { Messages } from "../../../i18n/messages/index.js";
 import { useT } from "../../../i18n/provider.js";
 import { formatDateTime, formatRelativeTime } from "../../../ui/format.js";
 import { UserAvatar } from "../../requirements/components/UserAvatar.js";
@@ -215,7 +216,7 @@ export function LarkActivityFeed({ externalItemId, limit }: { externalItemId: st
   const text = t.larkBoard.peek;
   const query = useInfiniteQuery(externalItemActivityQuery(externalItemId));
   const entries = useMemo(() => {
-    const all = query.data?.pages.flatMap((page) => page.items) ?? [];
+    const all = activityEntries(query.data?.pages.flatMap((page) => page.items) ?? []);
     return limit === undefined ? all : all.slice(0, limit);
   }, [query.data, limit]);
   if (query.isPending) {
@@ -247,26 +248,65 @@ export function LarkActivityFeed({ externalItemId, limit }: { externalItemId: st
   );
 }
 
+/**
+ * 动态去重（X6）：改动提案确认写入时既有「确认写入了 Lark」（change_proposal.applied），又有一条来源是这条提案的写入记录；
+ * 两条都在这一行上时只留前者（它写明了是改动提案、以哪个 Lark 账号）。写到别的行的写入记录在那一行上照常显示。
+ */
+export function activityEntries(entries: readonly ExternalItemActivityEntryDto[]): ExternalItemActivityEntryDto[] {
+  const applied = new Set(entries.filter((entry) => entry.action === "change_proposal.applied" && entry.proposal != null).map((entry) => entry.proposal!.proposalId));
+  return entries.filter((entry) => !(entry.write !== null && entry.write.origin.kind === "proposal" && entry.write.origin.ref !== null && applied.has(entry.write.origin.ref)));
+}
+
+function proposalDetail(proposal: ChangeProposalActivityDto, t: Messages): string {
+  const fields = proposal.fields.join(t.lark.listSeparator);
+  if (proposal.operation === "update") return fields;
+  const operation = t.rooms.proposal.operation[proposal.operation];
+  const extra = proposal.operation === "delete" ? proposal.title : fields;
+  return extra === "" ? operation : `${operation} · ${extra}`;
+}
+
 function ActivityEntry({ entry }: { entry: ExternalItemActivityEntryDto }) {
   const t = useT();
   const text = t.larkBoard.activity;
+  const proposal = entry.proposal ?? null;
+  // 改动提案改了什么：改字段写字段名；新建 / 删除写「新建行 / 删除行」（删除带上那一行的标题）。
+  const detail = proposal === null ? "" : proposalDetail(proposal, t);
   let summary: string;
-  if (entry.action === "external_item.created" || entry.write === null) summary = text.created;
+  let larkUser: string | null = entry.write?.larkUser.name ?? null;
+  if (entry.action === "change_proposal.created" && proposal !== null) {
+    const agent = proposal.agent === null ? "Agent" : t.rooms.agent.name(proposal.agent.ownerName, agentKindName(proposal.agent.kind));
+    summary = text.proposalCreated(agent, detail);
+    larkUser = null;
+  } else if (entry.action === "change_proposal.applied" && proposal !== null) {
+    summary = text.proposalApplied(detail);
+    larkUser = proposal.larkUser?.name ?? null;
+  } else if (entry.action === "change_proposal.dismissed" && proposal !== null) {
+    summary = text.proposalDismissed(detail);
+    larkUser = null;
+  } else if (entry.action === "change_proposal.failed" && proposal !== null) {
+    const code = proposal.code;
+    const reasons = t.rooms.proposal.failure;
+    summary = text.proposalFailed(detail, code !== null && code in reasons ? reasons[code as keyof typeof reasons] : (proposal.message ?? reasons.other));
+    larkUser = proposal.larkUser?.name ?? null;
+  } else if (entry.action === "external_item.created" || entry.write === null) summary = text.created;
   else if (entry.write.operation === "create") summary = text.createdRow;
   else if (entry.write.operation === "delete") summary = text.deletedRow;
   else summary = text.written(entry.write.fields.map((field) => field.name).join(t.lark.listSeparator));
   return (
-    <li className="flex gap-2.5 text-small">
+    <li className="flex gap-2.5 text-small" data-testid="lark-activity-entry" data-action={entry.action}>
       <UserAvatar user={entry.actor} size="md" className="mt-px" />
       <div className="flex min-w-0 flex-1 flex-col">
         <span>
           <strong className="font-semibold">{entry.actor.displayName}</strong> <span className="text-muted-foreground">{summary}</span>
+          {entry.action === "change_proposal.created" && proposal?.validated === false ? (
+            <span className="ml-1.5 text-caption text-warning">{text.proposalUnvalidated}</span>
+          ) : null}
         </span>
         <span className="text-caption text-subtle-foreground">
           <time dateTime={entry.createdAt} title={formatDateTime(entry.createdAt)}>
             {formatRelativeTime(entry.createdAt)}
           </time>
-          {entry.write === null ? null : <> · {text.as(entry.write.larkUser.name)}</>}
+          {larkUser === null ? null : <> · {text.as(larkUser)}</>}
         </span>
       </div>
     </li>

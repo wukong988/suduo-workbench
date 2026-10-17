@@ -276,8 +276,9 @@ Agent 调 suduo_lark_record_update { record_id?（外部条目会话缺省当前
 
 | 表 | 关键字段 | 说明 |
 |------|----------|------|
-| `room_change_proposals` | `id`、`room_id`（FK）、`run_id`（FK agent_runs）、`external_item_id`（FK）、`proposed_by_agent_id`、`operation`（`update` / `create` / `delete`）、`record_id`（create 时为空）、`payload jsonb`（字段 id → 取值或 `{append}`，含提案时的字段名快照；上限 32KB）、`validated boolean`（所有者读不到字段时为 false，点按者预览时再校验）、`created_at` | 提案本体，创建后不改 |
-| `room_change_proposal_decisions` | `id`、`proposal_id`（FK）、`decision`（`applied` / `dismissed` / `failed`）、`decided_by`、`lark_user jsonb`（执行时的 Lark 账号：名字、`open_id`）、`result jsonb`（失败原因码与说明、写入后的 record_id）、`created_at` | 只追加；显示状态由记录推出（K7） |
+| `room_change_proposals` | `id`、`room_id`（FK）、`run_id`（FK agent_runs）、`external_item_id`（FK）、`proposed_by_agent_id`、`operation`（`update` / `create` / `delete`）、`record_id`（create 时为空）、`title`（提案时这一行的标题）、`payload jsonb`（字段数组 `{fieldId（读不到时为 null）, name（字段名快照）, mode: set \| append, value, text}`；服务端按 32KB 判断，库里兜底 64KB）、`validated boolean`（所有者读不到字段时为 false，点按者预览时再校验）、`created_at` | 提案本体，创建后不改 |
+| `room_change_proposal_decisions` | `id`、`proposal_id`（FK）、`decision`（`applied` / `dismissed` / `failed`）、`decided_by`、`lark_user jsonb`（执行时的 Lark 账号：名字、`open_id`）、`result jsonb`（失败原因码 `code`、说明 `message`、字段 `field`、写入后的 `recordId`）、`created_at` | 只追加；显示状态由记录推出（K7） |
+| `room_messages` 加列（X6 实现时补） | `system_kind`、`system_params jsonb` | 讨论里的系统消息存类型 + 参数（同 012 评论的做法），首个类型 `change_proposal_applied`（「X 确认写入了 Lark · 字段」）；`body` 存英文兜底给老客户端。系统消息不计未读 |
 
 ### 6.2 本机迁移
 
@@ -330,7 +331,8 @@ Agent 调 suduo_lark_record_update { record_id?（外部条目会话缺省当前
 | `/v2/projects/:id/rooms?targets=requirement\|external\|all` | GET | 缺省 `requirement`（项目讨论 + 需求讨论，与现在一致）；新客户端一律传 `all`，在前端按当前看板筛（侧栏角标因此包含两个看板） |
 | `/v2/agent-runs/:runId/change-proposals` | POST | 房间任务提出提案（所有者本机调用） |
 | `/v2/rooms/:id/change-proposals` | GET | 讨论里的提案（含决定记录与推出的显示状态） |
-| `/v2/change-proposals/:id/decisions` | POST | 追加一条决定 |
+| `/v2/change-proposals/:id` | GET | 单条提案（X6 实现时补：点按者本机预览、执行时按 id 取） |
+| `/v2/change-proposals/:id/decisions` | POST | 追加一条决定（从不按状态拒绝；applied 时在提案所在的话题里发系统消息）。推房间事件 `room.change_proposal`（带提案，老客户端忽略）与 `external_item.changed {what: proposals}` |
 
 `RoomDto` 增加 `externalItem: { id, number, title, url, source, site, baseToken, tableId, recordId } | null`（X5 实现时补了这一行在外部的位置：前端据此链接到这一行的详情、读这一行；老云端没有这一项，类型上是可选）；`kind` 为 `external` 时 `requirement` 为空。外部讨论缺省名是英文兜底「<标题> room」（同需求讨论的「REQ-n room」，前端总会传按界面语言生成的「<标题> 讨论」）。
 
@@ -352,7 +354,8 @@ Agent 调 suduo_lark_record_update { record_id?（外部条目会话缺省当前
 | `/api/v2/projects/:id/lark/records/:recordId/sessions` | POST | 从这一行开会话 |
 | `/api/v2/projects/:id/lark/records/:recordId/rooms` | POST | 建讨论（先合并外部条目） |
 | `/api/v2/change-proposals/:id/preview` | GET | 读当前值 |
-| `/api/v2/change-proposals/:id/apply` | POST | 用本机凭据执行 |
+| `/api/v2/change-proposals/:id/apply` | POST | 用本机凭据执行（看的人的 Lark 用不了时报 `LARK_*` 错误码、不记决定；写成了另记写入记录，来源 `proposal`） |
+| `/api/v2/rooms/:id/change-proposals`、`/api/v2/change-proposals/:id`、`/api/v2/change-proposals/:id/decisions` | GET / GET / POST | 一比一转发到云端（界面用后者记「不用了」） |
 | 房间转发 `rooms-routes.ts` | — | 转发项目房间列表时带上查询参数（现在不带，`targets` 会被丢掉） |
 
 本机会话列表 `SessionListItemDto` 增加 `externalItem: { externalItemId, number, title, recordId } | null`（`requirement` 保持只表示 SuDuo 需求）；会话头部、我的工作、会话列表按它显示 `LK-n` 并链接到 Lark 行的详情。
@@ -541,3 +544,4 @@ THIRD_PARTY_NOTICES.md  [MODIFY] 新增 undici
 | 2026-10-17 | X4：补 12.7（写接口、文档接口按文档核对）；外部条目会话同时记所属项目（`v2_project_session_refs`），toolContext 先认外部条目；Lark 工具的看板配置在工具里按项目缓存 30 秒（没放进同步的 toolContext） |
 | 2026-10-17 | X5 独立复核：讨论里读这一行前在所有者本机核对范围（本项目接着的或接过的表，`GET external-board` 另带 `knownTables`），不在范围里不读、任务卡写「不在本项目接入的表里」；续接的话题把这一次重新读到的需求卡放在回合输入前面；外部条目列表的讨论数改为 `counts=1` 才算；讨论头部补 4.11 的「这一行来自之前接的表」「这个项目已不再接 Lark 看板」 |
 | 2026-10-17 | X5：019 另加 `agent_runs.context_code / context_params`（任务卡的读取说明，K21）；`RoomDto.externalItem` 带这一行在外部的位置；外部讨论任务会话的那一行（base / table / record）记在本机内存里（`room_task_sessions` 只记外部条目 id，toolContext 是同步的）；讨论里的 `suduo_lark_doc_read` 先以所有者身份读这一行、链接对得上才读（K12）；所有者那边的提醒放在 `LarkConnectionDto.roomTaskNotice`（只在内存） |
+| 2026-10-17 | X6：020 另加 `room_messages.system_kind / system_params`（系统消息类型 + 参数，不计未读）与 `GET /v2/change-proposals/:id`；房间事件加 `room.change_proposal`；决定的 `result` 多一个 `field`；提案只给本项目现在接入的那张表提与执行（同会话里的写工具；所属那一行来自之前接的表时说明），点按者本机执行前同样核对；任务会话的「正在执行的那次任务」由房间模块在内存里给出（改动提案挂在它上面）；外部条目的 SuDuo 动态里，确认写入与来源是这条提案的写入记录只显示前者 |

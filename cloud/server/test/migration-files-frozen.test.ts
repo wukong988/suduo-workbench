@@ -28,6 +28,7 @@ const FROZEN: Record<string, string> = {
   "017_ai_collab.sql": "fa6985f95510e5115f0575656ea50c4bbff83611e11f8859448ebbc613df3c59",
   "018_external_boards.sql": "783baadd807784efdd4aa5cad71d8cda1aeab42f4a4222f54447feeefde02a83",
   "019_external_item_targets.sql": "dfbee9ebd0d6b97516c328987d2423003f48d7d9703cfacb1316947f41a9b8de",
+  "020_change_proposals.sql": "9db566ea035d2425fc5a9604a43ed4871a540e1234be13c2e91c9e1a74c4dbc2",
 };
 
 const MIGRATIONS = new URL("../migrations/", import.meta.url);

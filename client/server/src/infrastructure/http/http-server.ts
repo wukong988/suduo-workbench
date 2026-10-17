@@ -104,6 +104,7 @@ import { registerSharedDraftsRoutes, type SharedDraftsRouteDependencies } from "
 import { registerCodexAccountRoutes, type CodexAccountRouteDependencies } from "./routes/codex-account-routes.js";
 import { registerLarkRoutes, type LarkRouteDependencies } from "./routes/lark-routes.js";
 import { registerLarkBoardRoutes, type LarkBoardRouteDependencies } from "./routes/lark-board-routes.js";
+import { registerChangeProposalRoutes, type ChangeProposalRouteDependencies } from "./routes/change-proposals-routes.js";
 import { registerCapabilitiesRoutes, SKILL_BODY_LIMIT, type CapabilitiesRouteDependencies } from "./routes/capabilities-routes.js";
 import { MCP_ENDPOINT_PATH, registerMcpEndpoint, type McpToolHost } from "../mcp/mcp-endpoint.js";
 import type { ToolTokenRegistry } from "../mcp/tool-tokens.js";
@@ -142,6 +143,7 @@ export interface HttpServerDependencies
     CodexAccountRouteDependencies,
     LarkRouteDependencies,
     LarkBoardRouteDependencies,
+    ChangeProposalRouteDependencies,
     CapabilitiesRouteDependencies,
     McpRouteDependencies,
     LocalDirectoryRouteDependencies,
@@ -302,6 +304,7 @@ export function buildHttpServer(
   registerCodexAccountRoutes(server, dependencies);
   registerLarkRoutes(server, dependencies);
   registerLarkBoardRoutes(server, dependencies);
+  registerChangeProposalRoutes(server, dependencies);
   registerCapabilitiesRoutes(server, dependencies);
   if (dependencies.mcp) {
     registerMcpRoutes(server, { mcp: dependencies.mcp });

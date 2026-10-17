@@ -3,6 +3,7 @@ import type {
   AgentRunSummaryDto,
   AgentShareDto,
   AgentShareRequestDto,
+  ChangeProposalDto,
   RoomDto,
   RoomEventDto,
   RoomMessageDto,
@@ -51,6 +52,10 @@ export const roomEvent = {
   },
   shareRequest(projectId: string, shareRequest: AgentShareRequestDto): RoomEventDraft {
     return { type: "room.share_request", projectId, roomId: shareRequest.roomId, shareRequest };
+  },
+  /** 改动提案新建或有了新决定（X6）：带提案的最新样子（含推出的状态，对谁都一样）。 */
+  changeProposal(projectId: string, proposal: ChangeProposalDto): RoomEventDraft {
+    return { type: "room.change_proposal", projectId, roomId: proposal.roomId, proposal };
   },
   agentPresence(agent: AgentDto): RoomEventDraft {
     return { type: "agent.presence", projectId: null, roomId: null, agent };

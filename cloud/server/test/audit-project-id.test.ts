@@ -17,6 +17,7 @@ import {
   type RequirementDto,
   type AgentDto,
   type AgentShareDto,
+  type ChangeProposalDto,
   type ExternalItemActivityEntryDto,
   type ExternalItemDto,
   type ProjectExternalBoardDto,
@@ -148,6 +149,7 @@ describe("审计项目归属与写入完备性", () => {
     let sharedItem: SharedItemDetailDto | undefined;
     let externalBoard: ProjectExternalBoardDto | undefined;
     let externalItem: ExternalItemDto | undefined;
+    let proposal: ChangeProposalDto | undefined;
 
     const cases: Record<RecordedAuditAction, AuditCase> = {
       "project.created": {
@@ -623,6 +625,39 @@ describe("审计项目归属与写入完备性", () => {
           }];
         },
       },
+      // 改动提案（X6）：外部讨论、Agent 与任务直接写库（不经 HTTP，不产生别的审计），只看提案自己的审计。
+      "change_proposal.created": {
+        invoke: async () => {
+          const currentItem = required(externalItem, "外部条目");
+          const runId = await seedExternalRun(actorId, currentItem);
+          const payload = {
+            operation: "update", recordId: currentItem.recordId, title: "审计外部条目", validated: true,
+            fields: [{ fieldId: "fldStatus", name: "状态", mode: "set", value: "测试中", text: "测试中" }],
+          };
+          const response = await server.inject({
+            method: "POST", url: `/v2/agent-runs/${runId}/change-proposals`, headers: authorization(actorId), payload,
+          });
+          expect(response.statusCode, response.body).toBe(201);
+          proposal = response.json<ChangeProposalDto>();
+          return [{
+            action: "change_proposal.created", projectId: currentItem.projectId, resourceType: "change_proposal", resourceId: proposal.id,
+            before: null,
+            after: {
+              proposalId: proposal.id, roomId: proposal.roomId, runId, operation: "update", recordId: currentItem.recordId, title: "审计外部条目",
+              fields: ["状态"], validated: true, agent: { kind: "codex", ownerName: "Audit User", deviceName: "审计设备" },
+            },
+          }];
+        },
+      },
+      "change_proposal.applied": {
+        invoke: async () => decisionCase(actorId, required(proposal, "改动提案"), "applied"),
+      },
+      "change_proposal.dismissed": {
+        invoke: async () => decisionCase(actorId, required(proposal, "改动提案"), "dismissed"),
+      },
+      "change_proposal.failed": {
+        invoke: async () => decisionCase(actorId, required(proposal, "改动提案"), "failed"),
+      },
     };
 
     for (const action of RECORDED_AUDIT_ACTIONS) {
@@ -867,6 +902,50 @@ describe("审计项目归属与写入完备性", () => {
     await expect(tableCount("requirement_comments")).resolves.toBe(0);
   });
 });
+
+/** 外部讨论里的一次 Agent 任务（直接写库：外部讨论、话题根消息、Agent、任务）。 */
+async function seedExternalRun(actorId: string, item: ExternalItemDto): Promise<string> {
+  const roomId = randomUUID();
+  const messageId = randomUUID();
+  const agentId = randomUUID();
+  const runId = randomUUID();
+  await pool.query("INSERT INTO rooms (id, project_id, external_item_id, kind, name, last_seq, created_by) VALUES ($1, $2, $3, 'external', '审计外部讨论', 1, $4)", [
+    roomId,
+    item.projectId,
+    item.id,
+    actorId,
+  ]);
+  await pool.query("INSERT INTO room_messages (id, room_id, seq, author_kind, author_id, body) VALUES ($1, $2, 1, 'user', $3, '@Codex 改一下状态')", [messageId, roomId, actorId]);
+  await pool.query("INSERT INTO agents (id, owner_id, kind, device_key, device_name) VALUES ($1, $2, 'codex', 'audit-proposal-device', '审计设备')", [agentId, actorId]);
+  await pool.query(
+    "INSERT INTO agent_runs (id, room_id, agent_id, trigger_message_id, thread_root_id, triggered_by, status) VALUES ($1, $2, $3, $4, $4, $5, 'running')",
+    [runId, roomId, agentId, messageId, actorId],
+  );
+  return runId;
+}
+
+/** 一条决定的审计（确认写入另发系统消息，不产生别的审计）。 */
+async function decisionCase(actorId: string, proposal: ChangeProposalDto, decision: "applied" | "dismissed" | "failed"): Promise<AuditExpectation[]> {
+  const larkUser = decision === "dismissed" ? undefined : { openId: "ou_audit", name: "Audit Lark" };
+  const result = decision === "failed" ? { code: "permission", message: "没有编辑这张表的权限" } : decision === "applied" ? { recordId: proposal.recordId! } : undefined;
+  const response = await server.inject({
+    method: "POST",
+    url: `/v2/change-proposals/${proposal.id}/decisions`,
+    headers: authorization(actorId),
+    payload: { decision, ...(larkUser === undefined ? {} : { larkUser }), ...(result === undefined ? {} : { result }) },
+  });
+  expect(response.statusCode, response.body).toBe(200);
+  const projectId = (await pool.query<{ project_id: string }>("SELECT project_id FROM rooms WHERE id = $1", [proposal.roomId])).rows[0]!.project_id;
+  const decisionId = response.json<ChangeProposalDto>().decisions.at(-1)!.id;
+  return [{
+    action: `change_proposal.${decision}`, projectId, resourceType: "change_proposal", resourceId: proposal.id,
+    before: null,
+    after: {
+      proposalId: proposal.id, roomId: proposal.roomId, decisionId, operation: "update", recordId: proposal.recordId, title: "审计外部条目",
+      fields: ["状态"], larkUser: larkUser ?? null, result: result ?? null,
+    },
+  }];
+}
 
 async function createActor(): Promise<string> {
   const actorId = randomUUID();

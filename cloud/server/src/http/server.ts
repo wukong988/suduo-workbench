@@ -50,6 +50,7 @@ import { currentSchemaVersion } from "../infrastructure/migration-runner.js";
 import { actorId, downloadDisposition, headerValue, idSchema } from "./http-helpers.js";
 import { singleMultipartFile } from "./multipart.js";
 import { registerAgentRunRoutes } from "./routes/agent-runs-routes.js";
+import { registerChangeProposalRoutes } from "./routes/change-proposals-routes.js";
 import { registerAgentRoutes } from "./routes/agents-routes.js";
 import { registerRoomRoutes } from "./routes/rooms-routes.js";
 import { registerCommentFileRoutes } from "./routes/comment-files-routes.js";
@@ -680,6 +681,7 @@ export async function buildHttpServer(
     registerRoomRoutes(server, rooms, events);
     registerAgentRoutes(server, rooms);
     registerAgentRunRoutes(server, rooms);
+    registerChangeProposalRoutes(server, rooms, events);
   }
 
   /**

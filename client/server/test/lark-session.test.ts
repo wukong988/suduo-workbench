@@ -13,17 +13,21 @@ import type {
   StartTurnResult,
 } from "@suduo/client-contracts";
 import { toolCallConfirmationOf } from "@suduo/client-contracts";
-import type { ExternalItemDto, ProjectExternalBoardDto } from "@suduo/cloud-contracts";
+import type { ChangeProposalDto, CreateChangeProposalRequest, DecideChangeProposalRequest, ExternalItemDto, ProjectExternalBoardDto } from "@suduo/cloud-contracts";
+import { changeProposalStatus } from "@suduo/cloud-contracts";
 import { ApprovalService } from "../src/application/approval-service.js";
 import { EventLedger } from "../src/application/event-ledger.js";
 import { LarkBoardService } from "../src/application/lark/lark-board-service.js";
 import { LarkChangeExecutor, LarkWriteUnconfirmedError } from "../src/application/lark/lark-change-executor.js";
+import { ChangeProposalService } from "../src/application/lark/change-proposal-service.js";
 import { RequirementsV2Service } from "../src/application/requirements-v2-service.js";
+import { messagesFor } from "../src/i18n/messages/index.js";
 import { RuntimeSupervisor } from "../src/application/runtime-supervisor.js";
 import { SessionService } from "../src/application/session-service.js";
-import { delegateChildDropsTool, reviewerDropsTool, sessionToolNames, sessionToolSpecs, trialDropsTool } from "../src/application/session-tools/catalog.js";
+import { delegateChildDropsTool, reviewerDropsTool, sessionToolNames, sessionToolSpecs, suDuoToolRisk, trialDropsTool } from "../src/application/session-tools/catalog.js";
 import { formatTargetCode } from "../src/application/session-tools/format.js";
 import { LarkTools } from "../src/application/session-tools/lark-tools.js";
+import { ChangeProposalTools } from "../src/application/session-tools/change-proposal-tools.js";
 import { RequirementTools } from "../src/application/session-tools/requirement-tools.js";
 import { SessionContextService } from "../src/application/session-tools/session-context.js";
 import { SessionToolService } from "../src/application/session-tools/session-tool-service.js";
@@ -227,6 +231,7 @@ async function harness(options: { kind?: LarkConnectionKind; items?: ExternalIte
   const bitable = new LarkBitable(new LarkClient({ tokens, fetch, sleep: async () => undefined }));
   const connection = () => connectionOf(kind);
   const items = [...(options.items ?? [])];
+  const proposals = new Map<string, ChangeProposalDto>();
   let nextNumber = 20;
   const remote = {
     getProject: vi.fn(async (id: string) => ({ id, name: "商城" })),
@@ -248,6 +253,50 @@ async function harness(options: { kind?: LarkConnectionKind; items?: ExternalIte
     listAttachments: vi.fn(async () => ({ items: [] })),
     listSharedItems: vi.fn(async () => ({ items: [] })),
     createExternalItemRoom: vi.fn(async (externalItemId: string, input: { name?: string; memberIds?: string[] }) => ({ id: "room-x", kind: "external", externalItemId, ...input })),
+    // 改动提案（X6）：云端存提案与决定（推出的状态同契约）。
+    createChangeProposal: vi.fn(async (runId: string, input: CreateChangeProposalRequest) => {
+      const proposal: ChangeProposalDto = {
+        id: `proposal-${String(proposals.size + 1)}`,
+        roomId: "room-1",
+        runId,
+        replyMessageId: null,
+        externalItemId: "item-1",
+        agent: { id: "agent-1", kind: "codex", owner: USER, deviceName: "Mac", label: "x" },
+        operation: input.operation,
+        recordId: input.operation === "create" ? null : (input.recordId ?? null),
+        title: input.title ?? "",
+        fields: input.fields,
+        validated: input.validated,
+        createdAt: "2026-10-17T00:00:00.000Z",
+        status: "pending",
+        decisions: [],
+      };
+      proposals.set(proposal.id, proposal);
+      return proposal;
+    }),
+    getChangeProposal: vi.fn(async (id: string) => {
+      const proposal = proposals.get(id);
+      if (proposal === undefined) throw new Error("missing proposal");
+      return proposal;
+    }),
+    decideChangeProposal: vi.fn(async (id: string, input: DecideChangeProposalRequest) => {
+      const proposal = proposals.get(id)!;
+      const decisions = [
+        ...proposal.decisions,
+        { id: `d-${String(proposal.decisions.length + 1)}`, proposalId: id, decision: input.decision, decidedBy: USER, larkUser: input.larkUser ?? null, result: input.result ?? null, createdAt: "2026-10-17T00:00:00.000Z" },
+      ];
+      const next = { ...proposal, decisions, status: changeProposalStatus(decisions) };
+      proposals.set(id, next);
+      return next;
+    }),
+    getRoom: vi.fn(async (roomId: string) => ({
+      id: roomId,
+      projectId: PROJECT,
+      kind: "external",
+      name: "注册流程简化 讨论",
+      requirement: null,
+      externalItem: { id: "item-1", number: 12, title: "注册流程简化", url: "https://acme.larksuite.com/record/rec1", source: "lark", site: "lark", baseToken: BASE, tableId: TABLE, recordId: "rec1" },
+    })),
   };
   const board = new LarkBoardService({ bitable, remote, appSite: () => "lark", larkUserKey: () => "ou_me" });
   const executor = new LarkChangeExecutor({ bitable, currentUser: () => connection().user, sleep: async () => undefined });
@@ -304,6 +353,8 @@ async function harness(options: { kind?: LarkConnectionKind; items?: ExternalIte
     grantFor: (sessionId) => (grants.has(sessionId) ? { sessionId, toolNames: grants.get(sessionId)!, toolTimeoutSec: 600 } : null),
     approvals,
   });
+  const proposalTools = new ChangeProposalTools({ lark: larkTools, executor, remote });
+  const changeProposals = new ChangeProposalService({ remote: remote as never, board: (id) => larkTools.config(id), executor, connection });
   const tools = new SessionToolService({
     runtimes: registry,
     threads,
@@ -313,6 +364,7 @@ async function harness(options: { kind?: LarkConnectionKind; items?: ExternalIte
     sessions,
     tools: new RequirementTools(remote as never),
     larkTools,
+    proposalTools,
     consent,
     log: () => undefined,
     mcpDraftAfterMs: 5_000,
@@ -334,6 +386,8 @@ async function harness(options: { kind?: LarkConnectionKind; items?: ExternalIte
     fake,
     remote,
     items,
+    proposals,
+    changeProposals,
     bitable,
     connection,
     board,
@@ -744,7 +798,14 @@ describe("讨论（房间任务）里的 Lark（X5；需求 4.7、R11，ADR-0022
     h.context.setRoomExternalTargets((id) =>
       id === "item-1" ? { externalItemId: "item-1", number: 12, title: "注册流程简化", site: "lark", baseToken: BASE, tableId: TABLE, recordId: "rec1" } : null,
     );
-    expect(sessionToolNames("room_external")).toEqual(["suduo_room_history", "suduo_room_search", "suduo_room_file_view", "suduo_requirement_get", "suduo_lark_doc_read"]);
+    expect(sessionToolNames("room_external")).toEqual([
+      "suduo_room_history",
+      "suduo_room_search",
+      "suduo_room_file_view",
+      "suduo_requirement_get",
+      "suduo_lark_doc_read",
+      "suduo_change_propose",
+    ]);
     const got = h.text(await h.call(session.id, "requirement_get", {}));
     expect(got).toContain("# LK-12「注册流程简化」");
     expect(got).toContain("以 小苏 的 Lark 身份读到");
@@ -1065,5 +1126,267 @@ describe("本机端点 POST /api/v2/projects/:projectId/lark/records/:recordId/s
     expect(createLarkRecordSession).toHaveBeenLastCalledWith(PROJECT, "rec1", "zh-CN", {}, {});
     expect((await post({ title: "x" })).statusCode).toBe(400);
     expect((await post({ tableId: 1 })).statusCode).toBe(400);
+  });
+});
+
+describe("讨论里的改动提案（X6；需求 4.8、R11、R12、R16、R18、R26；技术设计 4.4、K21；ADR-0022）", () => {
+  const ROOM_TARGET = { externalItemId: "item-1", number: 12, title: "注册流程简化", site: "lark" as const, baseToken: BASE, tableId: TABLE, recordId: "rec1" };
+
+  async function proposalTask(h: Awaited<ReturnType<typeof harness>>, options: { runId?: string | null; target?: typeof ROOM_TARGET | null } = {}) {
+    const session = h.sessions.create({ projectId: h.project.id, title: "讨论任务", kind: "room_task", state: "active", locale: "zh-CN" });
+    h.roomTasks.upsert({
+      agentId: "agent-1",
+      roomId: "room-1",
+      threadRootId: "m-1",
+      sessionId: session.id,
+      remoteProjectId: PROJECT,
+      roomName: "注册流程简化 讨论",
+      requirementId: null,
+      externalItemId: "item-1",
+      requirementVersion: null,
+      lastTriggerSeq: 0,
+      lastRunId: null,
+      createdAt: Date.now(),
+    });
+    h.grants.set(session.id, sessionToolNames("room_external"));
+    h.context.setRoomExternalTargets(() => (options.target === undefined ? ROOM_TARGET : options.target));
+    h.context.setRoomActiveRun((id) => (id === session.id ? (options.runId === undefined ? "run-1" : options.runId) : null));
+    return session;
+  }
+
+  const rec1 = (h: Awaited<ReturnType<typeof harness>>) => h.table().records.find((record) => record.record_id === "rec1")!;
+
+  it("工具只挂在外部讨论的房间任务上，判为只读（只存 SuDuo 自己的提案）；说明按会话语言", () => {
+    expect(sessionToolNames("room_external")).toContain("suduo_change_propose");
+    for (const scope of ["room", "room_requirement", "requirement", "project", "external"] as const) {
+      expect(sessionToolNames(scope)).not.toContain("suduo_change_propose");
+    }
+    expect(suDuoToolRisk("suduo_change_propose")).toBe("read");
+    const zh = sessionToolSpecs("room_external", "zh-CN").find((spec) => spec.name === "suduo_change_propose")!;
+    expect(zh.description).toContain("改动提案");
+    expect(zh.inputSchema).toMatchObject({ required: ["operation"], properties: { operation: { enum: ["update", "create", "delete"] } } });
+    const en = sessionToolSpecs("room_external", "en").find((spec) => spec.name === "suduo_change_propose")!;
+    expect(en.description).toContain("Propose a change to Lark");
+    // 开场规则：要改 Lark 时提改动提案，不再叫人去 Lark 里改。
+    expect(messagesFor("zh-CN").roomPrompt.setup.externalToolRules.join("\n")).toContain("suduo_change_propose");
+    expect(messagesFor("en").roomPrompt.setup.externalToolRules.join("\n")).toContain("suduo_change_propose");
+  });
+
+  it("所有者读得到：以所有者身份校验，记下字段 id 与名字、标题；不写 Lark；回 Agent 一句确认", async () => {
+    const h = await harness({ items: [itemOf({ id: "item-1", number: 12 })] });
+    const session = await proposalTask(h);
+    const writesBefore = h.fake.requests.filter((request) => request.method !== "GET" && request.path.includes("/records")).length;
+    const result = await h.call(session.id, "change_propose", { operation: "update", fields: { 进展: { append: "10/17 已接入验证码服务" }, 状态: "测试中" } });
+    expect(result.isError).toBe(false);
+    expect(h.text(result)).toContain("已提出改动提案：LK-12「注册流程简化」");
+    expect(h.text(result)).toContain("改字段 · 进展（追加） · 状态");
+    expect(h.text(result)).not.toContain("未校验");
+    expect(h.remote.createChangeProposal).toHaveBeenCalledWith("run-1", {
+      operation: "update",
+      recordId: "rec1",
+      title: "注册流程简化",
+      validated: true,
+      fields: [
+        { fieldId: "fldProgress", name: "进展", mode: "append", value: "10/17 已接入验证码服务", text: "10/17 已接入验证码服务" },
+        { fieldId: "fldStatus", name: "状态", mode: "set", value: "测试中", text: "测试中" },
+      ],
+    });
+    // 提案本身不写 Lark（只有 search / batch_get / fields 这类读）。
+    expect(h.fake.requests.filter((request) => request.method !== "GET" && request.path.includes("/records") && !request.path.endsWith("/search") && !request.path.endsWith("/batch_get")).length).toBe(writesBefore);
+    expect(rec1(h).fields["状态"]).toBe("开发中");
+
+    // 输入不对（读得到时）：说明交回 Agent，不提。
+    const unknown = await h.call(session.id, "change_propose", { operation: "update", fields: { 不存在: "x" } });
+    expect(unknown.isError).toBe(true);
+    expect(h.text(unknown)).toContain("表里没有字段「不存在」");
+    const badOption = await h.call(session.id, "change_propose", { operation: "update", fields: { 状态: "上线了" } });
+    expect(h.text(badOption)).toContain("没有选项「上线了」");
+    const missingRow = await h.call(session.id, "change_propose", { operation: "delete", record_id: "recNope" });
+    expect(h.text(missingRow)).toContain("不在本项目接入的 Lark 表里");
+    expect(h.text(await h.call(session.id, "change_propose", { operation: "rename" }))).toContain("operation 要写");
+    expect(h.text(await h.call(session.id, "change_propose", { operation: "update" }))).toContain("fields");
+    expect(h.remote.createChangeProposal).toHaveBeenCalledTimes(1);
+
+    // 删除缺省是讨论所属的那一行；新建记下新行的标题。
+    await h.call(session.id, "change_propose", { operation: "delete" });
+    expect(h.remote.createChangeProposal).toHaveBeenLastCalledWith("run-1", expect.objectContaining({ operation: "delete", recordId: "rec1", fields: [], validated: true }));
+    await h.call(session.id, "change_propose", { operation: "create", fields: { 需求名: "注册验证码", 状态: "待办" } });
+    expect(h.remote.createChangeProposal).toHaveBeenLastCalledWith("run-1", expect.objectContaining({ operation: "create", recordId: null, title: "注册验证码", validated: true }));
+  });
+
+  it("所有者读不到（没登录）：按字段名收下、标为未校验（K21）；告诉 Agent 确认的人会再核对", async () => {
+    const h = await harness({ items: [itemOf({ id: "item-1", number: 12 })], kind: "signed_out" });
+    const session = await proposalTask(h);
+    const result = await h.call(session.id, "change_propose", { operation: "update", fields: { 进展: { append: "补一句" }, 工时: 3 } });
+    expect(result.isError).toBe(false);
+    expect(h.text(result)).toContain("未校验");
+    expect(h.remote.createChangeProposal).toHaveBeenCalledWith("run-1", {
+      operation: "update",
+      recordId: "rec1",
+      title: "注册流程简化",
+      validated: false,
+      fields: [
+        { fieldId: null, name: "进展", mode: "append", value: "补一句", text: "补一句" },
+        { fieldId: null, name: "工时", mode: "set", value: 3, text: "3" },
+      ],
+    });
+    expect(h.fake.requests.filter((request) => request.path.includes("/bitable/"))).toEqual([]);
+    // 追加要是一段文字（不读 Lark 也能看出来）。
+    expect(h.text(await h.call(session.id, "change_propose", { operation: "update", fields: { 进展: { append: 3 } } }))).toContain("append 要写一段文字");
+  });
+
+  it("范围：讨论所属那一行来自之前接的表、或不在本项目接过的表里时不提；本机没记下这次任务时如实说明", async () => {
+    const h = await harness({ items: [itemOf({ id: "item-1", number: 12 })] });
+    h.remote.getExternalBoard.mockResolvedValue({ board: boardConfig(), knownTables: [{ baseToken: BASE, tableId: OLD_TABLE }] } as never);
+    const oldRow = await proposalTask(h, { target: { ...ROOM_TARGET, tableId: OLD_TABLE, recordId: "recOld" } });
+    expect(h.text(await h.call(oldRow.id, "change_propose", { operation: "update", fields: { 备注: "x" } }))).toContain("之前接的表");
+
+    const other = await harness({ items: [itemOf({ id: "item-1", number: 12 })] });
+    const outside = await proposalTask(other, { target: { ...ROOM_TARGET, tableId: "tblElsewhere" } });
+    expect(other.text(await other.call(outside.id, "change_propose", { operation: "update", fields: { 进展: "x" } }))).toContain("不在本项目接入的 Lark 表里");
+    const noRun = await proposalTask(other, { runId: null });
+    expect(other.text(await other.call(noRun.id, "change_propose", { operation: "update", fields: { 进展: "x" } }))).toContain("没能提出提案");
+    const noTarget = await proposalTask(other, { target: null });
+    expect(other.text(await other.call(noTarget.id, "change_propose", { operation: "update", fields: { 进展: "x" } }))).toContain("这次读不到这个讨论所属的那一行");
+    expect(other.remote.createChangeProposal).not.toHaveBeenCalled();
+    expect(h.remote.createChangeProposal).not.toHaveBeenCalled();
+  });
+
+  async function proposed(h: Awaited<ReturnType<typeof harness>>, input: Partial<CreateChangeProposalRequest> = {}) {
+    return h.remote.createChangeProposal("run-1", {
+      operation: "update",
+      recordId: "rec1",
+      title: "注册流程简化",
+      validated: true,
+      fields: [{ fieldId: "fldProgress", name: "进展", mode: "append", value: "10/17 已接入验证码服务", text: "10/17 已接入验证码服务" }],
+      ...input,
+    });
+  }
+
+  it("预览以看的人本人的身份读当前内容（追加显示原内容 + 新的一段、以谁的身份）；字段改了名按 id 认出并告知；未校验的对不上就说明", async () => {
+    const h = await harness({ items: [itemOf({ id: "item-1", number: 12 })] });
+    const proposal = await proposed(h);
+    const preview = await h.changeProposals.preview(proposal.id, "zh-CN");
+    expect(preview.problems).toEqual([]);
+    expect(preview.renamed).toEqual([]);
+    expect(preview.preview).toMatchObject({
+      operation: "update",
+      record: { recordId: "rec1", title: "注册流程简化", code: "LK-12" },
+      identity: { name: "小苏" },
+      fields: [{ name: "进展", current: "10/16 完成手机号登录改造", appended: "10/17 已接入验证码服务" }],
+    });
+
+    // 字段改了名：按字段 id 找回现在的名字（另起一个，避开 30 秒的字段缓存）。
+    const later = await harness({ items: [itemOf({ id: "item-1", number: 12 })] });
+    later.table().fields.find((field) => field.field_id === "fldProgress")!.field_name = "进度说明";
+    later.table().records[0]!.fields["进度说明"] = later.table().records[0]!.fields["进展"];
+    delete later.table().records[0]!.fields["进展"];
+    const renamed = await later.changeProposals.preview((await proposed(later)).id, "zh-CN");
+    expect(renamed.renamed).toEqual([{ from: "进展", to: "进度说明" }]);
+    expect(renamed.preview.fields[0]).toMatchObject({ name: "进度说明", appended: "10/17 已接入验证码服务" });
+
+    // 未校验、按名字对不上：说明（不挡确认）。
+    const unvalidated = await proposed(later, { validated: false, fields: [{ fieldId: null, name: "工时", mode: "set", value: 3, text: "3" }] });
+    const problems = await later.changeProposals.preview(unvalidated.id, "zh-CN");
+    expect(problems.problems).toEqual(["表里没有字段「工时」（可能改了名、删了，或名字写错了）。"]);
+    expect(problems.preview.fields).toEqual([{ name: "工时", current: null, next: "3" }]);
+    const english = await later.changeProposals.preview(unvalidated.id, "en");
+    expect(english.problems[0]).toContain('The table has no field "工时"');
+  });
+
+  it("确认写入：以点按者本人的身份执行，云端追加「已写入」（带 Lark 账号、写的是哪一行），另记写入记录（来源是这条提案）", async () => {
+    const h = await harness({ items: [itemOf({ id: "item-1", number: 12 })] });
+    const proposal = await proposed(h);
+    const response = await h.changeProposals.apply(proposal.id, "zh-CN");
+    expect(response).toMatchObject({ outcome: "applied", recorded: true, proposal: { status: "applied" } });
+    expect(rawText(rec1(h).fields["进展"])).toBe("10/16 完成手机号登录改造\n10/17 已接入验证码服务");
+    expect(h.remote.decideChangeProposal).toHaveBeenCalledWith(proposal.id, { decision: "applied", larkUser: { openId: "ou_me", name: "小苏" }, result: { recordId: "rec1" } });
+    await vi.waitFor(() => expect(h.remote.recordExternalWrite).toHaveBeenCalled());
+    expect(h.remote.recordExternalWrite).toHaveBeenCalledWith("item-1", {
+      operation: "update",
+      recordId: "rec1",
+      fields: [{ name: "进展", value: "+ 10/17 已接入验证码服务" }],
+      larkUser: { openId: "ou_me", name: "小苏" },
+      origin: { kind: "proposal", ref: proposal.id },
+    });
+    // 已写入之后再点（例如另一个人没看到推送）：照样执行（不按状态拒绝，K7）——同一字段被追加两次，人能在 Lark 里改回。
+    expect((await h.changeProposals.apply(proposal.id, "zh-CN")).outcome).toBe("applied");
+    expect(rawText(rec1(h).fields["进展"]).split("10/17 已接入验证码服务")).toHaveLength(3);
+
+    // 新建一行：先合并出新行的锚点，再记写入记录。
+    const create = await proposed(h, { operation: "create", recordId: null, title: "注册验证码", fields: [{ fieldId: "fldTitle", name: "需求名", mode: "set", value: "注册验证码", text: "注册验证码" }] });
+    expect((await h.changeProposals.apply(create.id, "zh-CN")).outcome).toBe("applied");
+    await vi.waitFor(() => expect(h.remote.ensureExternalItem).toHaveBeenCalledWith(PROJECT, expect.objectContaining({ baseToken: BASE, tableId: TABLE, title: "注册验证码" })));
+    await vi.waitFor(() => expect(h.remote.recordExternalWrite).toHaveBeenLastCalledWith("item-20", expect.objectContaining({ operation: "create", origin: { kind: "proposal", ref: create.id } })));
+  });
+
+  it("写入失败：记「写入失败」与原因（没权限、行已删、字段已改名），不自动重试；之后照样可以再确认", async () => {
+    const h = await harness({ items: [itemOf({ id: "item-1", number: 12 })] });
+    const proposal = await proposed(h);
+    const put = `PUT /open-apis/bitable/v1/apps/${BASE}/tables/${TABLE}/records/rec1`;
+    h.fake.on(put, () => ({ json: { code: 1254304, msg: "permission denied" } }));
+    const denied = await h.changeProposals.apply(proposal.id, "zh-CN");
+    expect(denied).toMatchObject({ outcome: "failed", recorded: true, message: "你的 Lark 账号没有编辑这张表（或这一行）的权限。", proposal: { status: "failed" } });
+    expect(h.remote.decideChangeProposal).toHaveBeenLastCalledWith(proposal.id, {
+      decision: "failed",
+      larkUser: { openId: "ou_me", name: "小苏" },
+      result: { code: "permission", message: "你的 Lark 账号没有编辑这张表（或这一行）的权限。" },
+    });
+    expect(h.fake.count(put)).toBe(1);
+    expect(h.remote.recordExternalWrite).not.toHaveBeenCalled();
+
+    h.fake.off(put);
+    expect((await h.changeProposals.apply(proposal.id, "zh-CN")).outcome).toBe("applied");
+
+    const gone = await proposed(h, { recordId: "recGone" });
+    expect(await h.changeProposals.apply(gone.id, "zh-CN")).toMatchObject({ outcome: "failed" });
+    expect(h.remote.decideChangeProposal).toHaveBeenLastCalledWith(gone.id, expect.objectContaining({ result: expect.objectContaining({ code: "record_not_found" }) }));
+    const renamedAway = await proposed(h, { validated: false, fields: [{ fieldId: null, name: "旧字段", mode: "set", value: "x", text: "x" }] });
+    await h.changeProposals.apply(renamedAway.id, "zh-CN");
+    expect(h.remote.decideChangeProposal).toHaveBeenLastCalledWith(renamedAway.id, expect.objectContaining({ result: expect.objectContaining({ code: "field_changed", field: "旧字段" }) }));
+
+    // 项目已不再接这张表（换表 / 断开）：说明原因、记为失败，不写（另起一个，避开 30 秒的看板配置缓存）。
+    const switched = await harness({ items: [itemOf({ id: "item-1", number: 12 })] });
+    switched.remote.getExternalBoard.mockResolvedValue({ board: { ...boardConfig(), tableId: "tblNew" } } as never);
+    const outside = await proposed(switched);
+    expect(await switched.changeProposals.apply(outside.id, "zh-CN")).toMatchObject({ outcome: "failed", message: expect.stringContaining("不在本项目现在接入的 Lark 表里") });
+    expect(switched.fake.requests.filter((request) => request.method === "PUT")).toEqual([]);
+  });
+
+  it("点按者没登录 / 要重新登录：报 Lark 的错误码（界面引导登录），不记决定、不代为执行（R12）；云端没记上决定时如实告诉界面", async () => {
+    const h = await harness({ items: [itemOf({ id: "item-1", number: 12 })], kind: "signed_out" });
+    const proposal = await proposed(h);
+    await expect(h.changeProposals.apply(proposal.id, "zh-CN")).rejects.toMatchObject({ code: "LARK_NOT_LOGGED_IN" });
+    await expect(h.changeProposals.preview(proposal.id, "zh-CN")).rejects.toMatchObject({ code: "LARK_NOT_LOGGED_IN" });
+    h.setKind("needs_relogin");
+    await expect(h.changeProposals.apply(proposal.id, "zh-CN")).rejects.toMatchObject({ code: "LARK_NEEDS_RELOGIN" });
+    h.setKind("no_app");
+    await expect(h.changeProposals.apply(proposal.id, "zh-CN")).rejects.toMatchObject({ code: "LARK_NOT_CONFIGURED" });
+    expect(h.remote.decideChangeProposal).not.toHaveBeenCalled();
+    expect(h.fake.requests.filter((request) => request.path.includes("/bitable/"))).toEqual([]);
+
+    h.setKind("signed_in");
+    h.remote.decideChangeProposal.mockRejectedValueOnce(new Error("cloud down"));
+    const unrecorded = await h.changeProposals.apply(proposal.id, "zh-CN");
+    expect(unrecorded).toEqual({ outcome: "applied", proposal: null, recorded: false });
+  });
+
+  it("本机端点：预览、执行交给服务（按请求语言）；列表、单条、决定一比一转发到云端", async () => {
+    const preview = vi.fn(async () => ({ preview: { operation: "update", record: { recordId: "rec1", title: "", code: null }, fields: [], identity: null }, problems: [], renamed: [] }));
+    const apply = vi.fn(async () => ({ outcome: "applied", proposal: null, recorded: false }));
+    const forward = vi.fn(async (input: { method: string; path: string; body?: unknown }) => ({ status: 200, body: { forwarded: input.path, body: input.body ?? null } }));
+    const context = createMinimalHttpContext(new FakeRuntime(), { changeProposals: { service: { preview, apply } as never, remote: { forward } as never } });
+    cleanups.push(() => context.close());
+    const headers = { host: "127.0.0.1:8787", origin: "http://127.0.0.1:8787", "x-suduo-locale": "en" };
+    expect((await context.server.inject({ method: "GET", url: "/api/v2/change-proposals/p-1/preview", headers })).statusCode).toBe(200);
+    expect(preview).toHaveBeenCalledWith("p-1", "en");
+    expect((await context.server.inject({ method: "POST", url: "/api/v2/change-proposals/p-1/apply", headers })).json()).toEqual({ outcome: "applied", proposal: null, recorded: false });
+    expect(apply).toHaveBeenCalledWith("p-1", "en");
+    expect((await context.server.inject({ method: "GET", url: "/api/v2/rooms/r-1/change-proposals", headers })).json()).toEqual({ forwarded: "/v2/rooms/r-1/change-proposals", body: null });
+    expect((await context.server.inject({ method: "GET", url: "/api/v2/change-proposals/p-1", headers })).json()).toMatchObject({ forwarded: "/v2/change-proposals/p-1" });
+    expect((await context.server.inject({ method: "POST", url: "/api/v2/change-proposals/p-1/decisions", headers, payload: { decision: "dismissed" } })).json()).toEqual({
+      forwarded: "/v2/change-proposals/p-1/decisions",
+      body: { decision: "dismissed" },
+    });
   });
 });

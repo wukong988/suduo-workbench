@@ -84,6 +84,10 @@ export interface ToolSessionContext {
     roomName: string;
     agentId: string;
     allowedTools: readonly string[];
+    /**
+     * 这个任务会话正在执行的那次 Agent 任务（X6：改动提案挂在它上面）；本机这时没有在执行它（任务之外的调用、本机服务刚重启）为 null。
+     */
+    runId?: string | null;
   };
   /**
    * 从外部看板（Lark）的一行开的会话（需求看板接入 Lark X4）：这一行在 Lark 的位置与锚点；其他会话缺省或为 null。

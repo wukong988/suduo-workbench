@@ -11,6 +11,7 @@ import { useT } from "../../../i18n/provider.js";
 import { useMediaQuery } from "../../../ui/use-breakpoint.js";
 import { EMPTY_MESSAGES } from "../model.js";
 import { NO_PANEL, type RoomPanelState } from "../panel.js";
+import { ChangeProposalsProvider } from "../proposals.js";
 import { hidePending, usePendingMessages } from "../pending.js";
 import { useRoomMessages } from "../queries.js";
 import { useRoomReadMarker } from "../read-marker.js";
@@ -132,10 +133,11 @@ export function RoomBody({
     </div>
   );
 
-  return layout === "window" ? (
-    <WindowSplit main={main} side={thread} />
-  ) : (
-    <PageSplit main={main} side={thread} wide={panel.run !== null} />
+  // 外部讨论（X6）：消息流与话题面板共用一份改动提案（回答下面、任务卡下面各取自己的那几张）。
+  return (
+    <ChangeProposalsProvider room={room}>
+      {layout === "window" ? <WindowSplit main={main} side={thread} /> : <PageSplit main={main} side={thread} wide={panel.run !== null} />}
+    </ChangeProposalsProvider>
   );
 }
 

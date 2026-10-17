@@ -172,6 +172,36 @@ function larkSpecs(locale: Locale): Record<SuDuoLarkToolName, RuntimeToolSpec> {
   };
 }
 
+/**
+ * 讨论里的改动提案（需求看板接入 Lark X6；需求 4.8、R11，ADR-0022，技术设计七「SuDuo 工具」）：只在外部讨论的房间任务上挂。
+ * 判为只读——它只写 SuDuo 自己的提案（云端），不写 Lark；房间任务固定只读档，标成写会被拒（先例 suduo_handoff_submit / suduo_review_submit）。
+ * 名字不在契约的 SuDuoToolName 里（与房间工具一样）。
+ */
+export const CHANGE_PROPOSE_TOOL_NAME = "suduo_change_propose";
+
+export function isChangeProposeToolName(name: string): name is typeof CHANGE_PROPOSE_TOOL_NAME {
+  return name === CHANGE_PROPOSE_TOOL_NAME;
+}
+
+function changeProposeSpec(locale: Locale): RuntimeToolSpec {
+  const d = messagesFor(locale).toolSpec;
+  const spec = messagesFor(locale).larkTools.spec.changePropose;
+  return {
+    name: CHANGE_PROPOSE_TOOL_NAME,
+    description: spec.description + d.textReturn(CHANGE_PROPOSE_TOOL_NAME),
+    inputSchema: {
+      type: "object",
+      properties: {
+        operation: { type: "string", enum: ["update", "create", "delete"], description: spec.operation },
+        record_id: { type: "string", description: spec.recordId },
+        fields: { type: "object", description: spec.fields, additionalProperties: true },
+      },
+      required: ["operation"],
+      additionalProperties: false,
+    },
+  };
+}
+
 export const LARK_TOOL_NAMES: readonly SuDuoLarkToolName[] = SUDUO_LARK_TOOL_NAMES;
 
 export function isLarkToolName(name: string): name is SuDuoLarkToolName {
@@ -496,16 +526,17 @@ const ROOM_REQUIREMENT_TOOLS: ActiveSuDuoToolName[] = [
 
 /**
  * 外部讨论（挂在 Lark 的一行上，X5）里的只读工具（需求 4.7、R11，ADR-0022 读的有限例外，技术设计 K12）：
- * 读这一行（suduo_requirement_get 不给编号）与这一行链接字段里的 Lark 文档（suduo_lark_doc_read 只认这些链接）。
- * 不挂 Lark 的写工具、找行与看字段（房间不借用所有者的第三方凭据，能力层 R7）；改动提案随 X6 加。
+ * 读这一行（suduo_requirement_get 不给编号）与这一行链接字段里的 Lark 文档（suduo_lark_doc_read 只认这些链接），
+ * 以及提出改动提案（suduo_change_propose，X6：只存 SuDuo 自己的提案，由讨论里的人确认后以他们自己的 Lark 身份写入）。
+ * 不挂 Lark 的写工具、找行与看字段（房间不借用所有者的第三方凭据，能力层 R7）。
  */
-const ROOM_EXTERNAL_TOOLS: string[] = ["suduo_requirement_get", "suduo_lark_doc_read"];
+const ROOM_EXTERNAL_TOOLS: string[] = ["suduo_requirement_get", "suduo_lark_doc_read", CHANGE_PROPOSE_TOOL_NAME];
 
 /**
  * requirement = 需求会话；project = 项目会话；external = 从外部看板（Lark）的一行开的会话（X4）：需求只读工具（不带编号时
  * 指这一行）、笔记、会话读取、委派、请求评审、交接包（X5）与 Lark 工具，不挂发评论；
  * room = 房间任务会话（项目默认房间）：只有房间工具；room_requirement = 需求房间的房间任务会话：房间工具 + 需求只读工具；
- * room_external = 外部讨论的房间任务会话（X5）：房间工具 + 读这一行与它链接的 Lark 文档。
+ * room_external = 外部讨论的房间任务会话（X5 / X6）：房间工具 + 读这一行与它链接的 Lark 文档 + 提出改动提案。
  */
 export type SessionToolScope = "requirement" | "project" | "external" | "room" | "room_requirement" | "room_external";
 
@@ -524,7 +555,9 @@ export function sessionToolSpecs(scope: SessionToolScope, locale: Locale, option
   const handoffs = handoffSpecs(locale, d);
   const names = options.lark === true && (scope === "requirement" || scope === "project") ? [...sessionToolNames(scope), ...LARK_TOOL_NAMES] : sessionToolNames(scope);
   return names.map((name) =>
-    isLarkToolName(name)
+    isChangeProposeToolName(name)
+      ? changeProposeSpec(locale)
+      : isLarkToolName(name)
       ? larks[name]
       : isRoomToolName(name)
       ? rooms[name]
@@ -579,8 +612,8 @@ export function isLarkWriteTool(name: string): boolean {
 
 /**
  * SuDuo 自带工具的只读 / 写（能力层一期 C1-2，D-T11「SuDuo 自带工具按固定清单」）：对外写工具（发评论、Lark 的写与删）是写，
- * 其余（读需求、本机笔记、会话读取、委派、评审、交接包草稿等）按只读——它们要么只读，要么只动本机 / 有自己的确认流程，
- * 与 C1-2 之前一样直接执行。下发清单时据此标 `readOnlyHint`。
+ * 其余（读需求、本机笔记、会话读取、委派、评审、交接包草稿、讨论里的改动提案等）按只读——它们要么只读，要么只动本机 / SuDuo
+ * 自己的数据、有自己的确认流程（改动提案由讨论里的人确认后才写 Lark），与 C1-2 之前一样直接执行。下发清单时据此标 `readOnlyHint`。
  */
 export function suDuoToolRisk(internal: string): "read" | "write" {
   return isWriteTool(internal) ? "write" : "read";
@@ -599,7 +632,17 @@ export function internalToolName(mcpName: string): string {
   return MCP_TOOL_PREFIX + mcpName;
 }
 
-const KNOWN_TOOL_NAMES = new Set<string>([...READ_TOOLS, ...WRITE_TOOLS, ...ROOM_TOOL_NAMES, ...SESSION_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, ...REVIEW_TOOL_NAMES, ...HANDOFF_TOOL_NAMES, ...LARK_TOOL_NAMES]);
+const KNOWN_TOOL_NAMES = new Set<string>([
+  ...READ_TOOLS,
+  ...WRITE_TOOLS,
+  ...ROOM_TOOL_NAMES,
+  ...SESSION_TOOL_NAMES,
+  ...DELEGATION_TOOL_NAMES,
+  ...REVIEW_TOOL_NAMES,
+  ...HANDOFF_TOOL_NAMES,
+  ...LARK_TOOL_NAMES,
+  CHANGE_PROPOSE_TOOL_NAME,
+]);
 
 /** 说明与回复文字里提到的 SuDuo 工具名换成 MCP 名（只换认识的工具名，其余原样）。 */
 export function mcpToolText(text: string): string {
@@ -621,7 +664,9 @@ export function mcpToolSpecsFor(toolNames: readonly string[], locale: Locale): R
   const handoffs = handoffSpecs(locale, d);
   const larks = larkSpecs(locale);
   return toolNames.flatMap((name): RuntimeToolSpec[] => {
-    const spec = isLarkToolName(name)
+    const spec = isChangeProposeToolName(name)
+      ? changeProposeSpec(locale)
+      : isLarkToolName(name)
       ? larks[name]
       : isRoomToolName(name)
       ? rooms[name]

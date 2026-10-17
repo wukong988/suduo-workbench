@@ -58,6 +58,8 @@ import type {
   CodexLoginStatusDto,
   LarkConnectionDto,
   LarkBoardDto,
+  ApplyChangeProposalResponse,
+  ChangeProposalPreviewDto,
   LarkInspectDto,
   LarkRecordDto,
   InspectLarkLinkRequest,
@@ -171,6 +173,9 @@ import type {
   DisconnectProjectExternalBoardResponse,
   ListExternalItemsResponse,
   ListExternalItemActivityResponse,
+  ListChangeProposalsResponse,
+  ChangeProposalDto,
+  DecideChangeProposalRequest,
 } from "@suduo/cloud-contracts";
 import { ROOM_FILE_MAX_BYTES } from "@suduo/cloud-contracts";
 
@@ -920,6 +925,18 @@ export const api = {
     request<ListExternalItemActivityResponse>(
       `/api/v2/external-items/${encodeURIComponent(externalItemId)}/activity${cursor === undefined ? "" : `?cursor=${encodeURIComponent(cursor)}`}`,
     ),
+
+  // ── 讨论里的改动提案（需求看板接入 Lark X6）：列表与「不用了」转发到云端；预览、确认写入在本机以你本人的 Lark 身份执行。
+  listChangeProposals: (roomId: string, options: { signal?: AbortSignal } = {}) =>
+    request<ListChangeProposalsResponse>(`/api/v2/rooms/${encodeURIComponent(roomId)}/change-proposals`, options.signal === undefined ? {} : { signal: options.signal }),
+  /** 以你本人的 Lark 身份读这一行的当前内容（未校验的提案这时核对字段）。 */
+  previewChangeProposal: (proposalId: string) => request<ChangeProposalPreviewDto>(`/api/v2/change-proposals/${encodeURIComponent(proposalId)}/preview`),
+  /** 以你本人的 Lark 身份写入；Lark 用不了时报 LARK_NOT_LOGGED_IN 等（不记决定）。 */
+  applyChangeProposal: (proposalId: string) =>
+    request<ApplyChangeProposalResponse>(`/api/v2/change-proposals/${encodeURIComponent(proposalId)}/apply`, { method: "POST", body: {} }),
+  /** 追加一条决定（界面只用来记「不用了」）。 */
+  decideChangeProposal: (proposalId: string, body: DecideChangeProposalRequest) =>
+    request<ChangeProposalDto>(`/api/v2/change-proposals/${encodeURIComponent(proposalId)}/decisions`, { method: "POST", body }),
 
   // ── 多 Agent（ADR-0014）：本机 Agent 的列表、检测、登录与设置；会话级模型选项按 Agent 取。
   /** 不等检测：没检测完的标 checking，轮询补上。 */

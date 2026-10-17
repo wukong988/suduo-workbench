@@ -14,6 +14,7 @@ import { LAST_MESSAGE_PREVIEW_LENGTH } from "../../application/rooms/constants.j
 import { roomFileKind } from "../../application/rooms/file-types.js";
 import { notFound } from "../../application/errors.js";
 import type { Database, QueryExecutor } from "../database.js";
+import { roomMessageSystem } from "./message-repository.js";
 import { ONLINE_SINCE, agentLabel, requiredRow, userJson } from "./sql.js";
 
 /** 写路径用的房间基本信息（锁行后读取）。 */
@@ -67,6 +68,8 @@ interface RoomRow {
   /** 第一个附件（按位置）：文件名与内容类型（种类由内容类型定）。 */
   last_message_first_file_json: { fileName: string; contentType: string } | null;
   last_message_file_count: number | null;
+  last_message_system_kind: string | null;
+  last_message_system_params: unknown;
 }
 
 /**
@@ -109,7 +112,9 @@ function roomSelect(tail: string): string {
       last_message.agent_device_name AS last_message_agent_device_name,
       last_message.agent_kind AS last_message_agent_kind,
       last_message.first_file_json AS last_message_first_file_json,
-      last_message.file_count AS last_message_file_count
+      last_message.file_count AS last_message_file_count,
+      last_message.system_kind AS last_message_system_kind,
+      last_message.system_params AS last_message_system_params
     FROM rooms r
     JOIN projects p ON p.id = r.project_id
     LEFT JOIN requirements req ON req.id = r.requirement_id
@@ -129,6 +134,7 @@ function roomSelect(tail: string): string {
         AND um.room_id = r.id
         AND um.seq > COALESCE(me.last_read_seq, 0)
         AND NOT (um.author_kind = 'user' AND um.author_id = viewer.id)
+        AND um.author_kind <> 'system'
         AND (me.user_id IS NOT NULL OR um.created_at > viewer.created_at)
     ) unread ON true
     LEFT JOIN LATERAL (
@@ -137,6 +143,8 @@ function roomSelect(tail: string): string {
         lm.body,
         lm.created_at,
         lm.author_kind,
+        lm.system_kind,
+        lm.system_params,
         lu.display_name AS author_name,
         la.device_name AS agent_device_name,
         la.kind AS agent_kind,
@@ -472,6 +480,7 @@ function mapLastMessage(row: RoomRow, seq: number, createdAt: Date): RoomLastMes
   const file = row.last_message_first_file_json;
   const firstFile = file === null ? null : { fileName: file.fileName, kind: roomFileKind(file.contentType) };
   const fileCount = row.last_message_file_count ?? 0;
+  const system = authorKind === "system" ? roomMessageSystem(row.last_message_system_kind, row.last_message_system_params) : null;
   return {
     seq,
     authorName: agent !== null ? agentLabel(agent.ownerName, agent.deviceName, agent.kind) : authorKind === "user" ? authorName : "System",
@@ -482,6 +491,7 @@ function mapLastMessage(row: RoomRow, seq: number, createdAt: Date): RoomLastMes
     text,
     firstFile,
     fileCount,
+    ...(system === null ? {} : { system }),
   };
 }
 
