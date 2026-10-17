@@ -12,6 +12,13 @@ import type { LarkClient } from "./lark-client.js";
  * - `POST …/tables/:table_id/records/batch_get`（体 `{record_ids ≤ 100, with_shared_url, automatic_fields}`）→ `records[]`、`absent_record_ids`、`forbidden_record_ids`
  * - `GET  /open-apis/wiki/v2/spaces/get_node?token=` → `data.node.obj_type / obj_token / title`
  * 行的 `fields` 以字段名为键（不是字段 id）。
+ *
+ * X4 起加写接口与读文档（同样按文档核对，2026-10-17）：
+ * - `PUT    …/tables/:table_id/records/:record_id`（体 `{fields}`，只改给出的字段，null 清空）→ `data.record {record_id, fields}`
+ * - `POST   …/tables/:table_id/records`（体 `{fields}`）→ `data.record {record_id, fields}`
+ * - `DELETE …/tables/:table_id/records/:record_id` → `data {deleted, record_id}`
+ * - `GET    /open-apis/docx/v1/documents/:document_id/raw_content` → `data.content`（纯文本）；`GET …/documents/:document_id` → `data.document.title`
+ * 同一张表不支持并发写（1254291 写冲突、1254607 数据未就绪、1254608 重复提交）：由 LarkChangeExecutor 按表串行并重试。
  */
 
 /** 分页接口每页条数（tables / fields / views 的上限 100）。 */
@@ -153,6 +160,53 @@ export class LarkBitable {
       absent: [...(data?.absent_record_ids ?? [])],
       forbidden: [...(data?.forbidden_record_ids ?? [])],
     };
+  }
+
+  /** 改一行（只改给出的字段）。返回 Lark 回的 record_id。 */
+  async updateRecord(baseToken: string, tableId: string, recordId: string, fields: Record<string, unknown>): Promise<{ recordId: string }> {
+    const data = await this.client.request<{ record?: RawRecord | null } | null>({
+      method: "PUT",
+      path: `/open-apis/bitable/v1/apps/${enc(baseToken)}/tables/${enc(tableId)}/records/${enc(recordId)}`,
+      body: { fields },
+    });
+    return { recordId: data?.record?.record_id ?? recordId };
+  }
+
+  /** 新建一行。返回新行的 record_id（Lark 没给时为空串）。 */
+  async createRecord(baseToken: string, tableId: string, fields: Record<string, unknown>): Promise<{ recordId: string }> {
+    const data = await this.client.request<{ record?: RawRecord | null } | null>({
+      method: "POST",
+      path: `/open-apis/bitable/v1/apps/${enc(baseToken)}/tables/${enc(tableId)}/records`,
+      body: { fields },
+    });
+    return { recordId: data?.record?.record_id ?? "" };
+  }
+
+  /** 删除一行。 */
+  async deleteRecord(baseToken: string, tableId: string, recordId: string): Promise<{ deleted: boolean }> {
+    const data = await this.client.request<{ deleted?: boolean } | null>({
+      method: "DELETE",
+      path: `/open-apis/bitable/v1/apps/${enc(baseToken)}/tables/${enc(tableId)}/records/${enc(recordId)}`,
+    });
+    return { deleted: data?.deleted !== false };
+  }
+
+  /** 文档的纯文本正文。 */
+  async docRawContent(documentId: string): Promise<string> {
+    const data = await this.client.request<{ content?: string } | null>({
+      method: "GET",
+      path: `/open-apis/docx/v1/documents/${enc(documentId)}/raw_content`,
+    });
+    return typeof data?.content === "string" ? data.content : "";
+  }
+
+  /** 文档标题；读不到为空串（不影响读正文）。 */
+  async docTitle(documentId: string): Promise<string> {
+    const data = await this.client.request<{ document?: { title?: string } } | null>({
+      method: "GET",
+      path: `/open-apis/docx/v1/documents/${enc(documentId)}`,
+    });
+    return data?.document?.title ?? "";
   }
 
   /** 知识库节点 → 实际的文档（多维表格时 obj_token 就是 app_token）。 */

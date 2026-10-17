@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { LarkBoardColumnDto } from "@suduo/client-contracts";
 import type { ExternalItemDto } from "@suduo/cloud-contracts";
-import { ChevronDownIcon, ChevronUpIcon, Maximize2Icon, XIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronUpIcon, Maximize2Icon, PlayIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,8 @@ import { Kbd } from "@/components/ui/kbd";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useT } from "../../../i18n/provider.js";
+import { useOptionalSessionLauncher } from "../../../app/shell/SessionLauncher.js";
+import { LocalSessions } from "../../requirements/sections/LocalSessions.js";
 import { useLarkConnection } from "../connection.js";
 import { LarkGate } from "../LarkGate.js";
 import { AnchorFallback, LarkRecordContent } from "./LarkRecordContent.js";
@@ -20,7 +22,8 @@ import { larkRecordQuery } from "./queries.js";
 /**
  * Lark 行速览（需求 4.4，线框「Lark 行预览面板」）：看板 / 列表右侧 480px，窄于 1440px 时盖在看板上（与 SuDuo 需求速览同一做法）。
  * 头部：标题区的锚点短代号、分列值、上一条 / 下一条、打开完整页、关闭；底部「在 Lark 打开」。
- * 「开工」「讨论」随 X4 / X5 加在底部左侧（与 SuDuo 需求速览的「开始会话 ｜ 讨论」同一位置）。
+ * 底部「开工」（X4，主要按钮；没登录 Lark 也能开，R27）｜「讨论」（X5 加）｜「在 Lark 打开」；内容下面是这一行的本机会话
+ * （读不到 Lark 时也照常显示，需求 4.4）。
  */
 export function LarkPeek({
   projectId,
@@ -64,6 +67,16 @@ export function LarkPeek({
   const columnName = record.data?.column?.name ?? column?.name ?? null;
   const openUrl = record.data?.sharedUrl ?? tableUrl;
   const title = record.data?.title ?? null;
+  const launcher = useOptionalSessionLauncher();
+  const startTitle = (title ?? item?.titleSnapshot ?? "").trim();
+  const start = () =>
+    launcher?.launch({
+      kind: "external",
+      remoteProjectId: projectId,
+      recordId,
+      title: startTitle,
+      subject: [code, startTitle === "" ? t.larkBoard.session.untitled : startTitle].filter((part) => part !== null).join(" "),
+    });
 
   return (
     <aside
@@ -125,10 +138,21 @@ export function LarkPeek({
             <PeekSkeleton />
           )}
         </LarkGate>
+        <section className="flex flex-col gap-2" aria-label={t.larkBoard.session.rail.sessions}>
+          <h3 className="m-0 text-small font-semibold">{t.larkBoard.session.rail.sessions}</h3>
+          <LocalSessions projectId={projectId} larkRow={{ recordId }} limit={3} />
+        </section>
       </div>
 
-      <div className="flex shrink-0 justify-end gap-2 border-t border-border px-5 py-3">
-        {/* X4 / X5：「开工」「讨论」放在这里左侧。 */}
+      <div className="flex shrink-0 items-center gap-2 border-t border-border px-5 py-3">
+        {launcher === null ? null : (
+          <Button variant="primary" title={t.larkBoard.session.startHint} disabled={launcher.launching} onClick={start} data-testid="lark-peek-start">
+            <PlayIcon />
+            {t.larkBoard.session.start}
+          </Button>
+        )}
+        {/* X5：「讨论」放在这里。 */}
+        <div className="flex-1" />
         <OpenInLarkButton url={openUrl} variant="secondary" />
       </div>
     </aside>

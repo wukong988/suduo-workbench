@@ -1,4 +1,4 @@
-import { toolCallConfirmationOf } from "@suduo/client-contracts";
+import { isAlwaysAskToolName, toolCallConfirmationOf } from "@suduo/client-contracts";
 import type { ApprovalRepository } from "../../infrastructure/db/repositories/approval-repository.js";
 import type { SuDuoToolGate, ToolGateEntry, ToolGateVerdict } from "../../infrastructure/mcp/tool-gate.js";
 import type { ToolGrant } from "../../infrastructure/mcp/tool-tokens.js";
@@ -64,8 +64,8 @@ export class ToolConsentService implements SuDuoToolGate {
     // 只读档：写（与认不出的）一律拒，先于完全同意判断——用户选了只读，完全同意不越过它（复核中 1）。
     if (options.readonly === true) return { verdict: "deny", reason: "readonly", entry };
     // 认得出的写工具、本会话已完全同意：直接放行，记一张通行票（工具服务不再挂起）与一条标注（时间线显示）。
-    // 认不出的工具不按完全同意放行：不知道它是什么，照样问。
-    if (entry !== null && this.hasFullConsent(sessionId)) {
+    // 认不出的工具不按完全同意放行：不知道它是什么，照样问。删除 Lark 的行每次都问（K11）。
+    if (entry !== null && !alwaysAsks(entry) && this.hasFullConsent(sessionId)) {
       this.admit(sessionId, entry.tool, "full-consent");
       return { verdict: "allow", reason: "full-consent", entry };
     }
@@ -170,6 +170,11 @@ export class ToolConsentService implements SuDuoToolGate {
   private now(): number {
     return (this.options.now ?? Date.now)();
   }
+}
+
+/** SuDuo 自带工具里每次都要问的（删除 Lark 的行，K11）；「我的 MCP」不在此列。 */
+function alwaysAsks(entry: ToolGateEntry): boolean {
+  return entry.source.kind === "suduo" && isAlwaysAskToolName(internalToolName(entry.tool));
 }
 
 function keyOf(sessionId: string, tool: string): string {

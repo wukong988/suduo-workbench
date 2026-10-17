@@ -4,7 +4,8 @@ import type { AddressInfo } from "node:net";
 /**
  * 测试用的本地假 Lark（需求看板接入 Lark X2，技术设计第五节「集成（本机，假 Lark 服务）」）：
  * 设备授权、令牌（设备码与续期，refresh token 单次有效、每次换新）、撤销、user_info、头像与一个开放接口；
- * X3 起加多维表格（app、tables、fields、views、records/search、records/batch_get）与知识库 get_node，数据放在 `bases` / `wikiNodes` 里。
+ * X3 起加多维表格（app、tables、fields、views、records/search、records/batch_get）与知识库 get_node，数据放在 `bases` / `wikiNodes` 里；
+ * X4 起加写行（新建 / 更新 / 删除，可注入写冲突与写入延迟，记下同时在写的最大数）与文档（docx raw_content、文档标题，放在 `docs` 里）。
  * 默认行为照真实接口的形状写（字段名按飞书开放平台文档核对，见 lark-bitable.ts）；每个端点都可以用 `on(...)` 覆盖。测试从不访问真实的 Lark。
  */
 export interface FakeRequest {
@@ -93,6 +94,16 @@ export class FakeLark {
   readonly bases = new Map<string, FakeBase>();
   /** 知识库节点（token → 实际的文档）。 */
   readonly wikiNodes = new Map<string, { obj_type: string; obj_token: string; title: string }>();
+  /** 文档（document_id → 标题与纯文本正文）。 */
+  readonly docs = new Map<string, { title: string; content: string }>();
+  /** 接下来几次写请求回写冲突（1254291，HTTP 200，同真实接口）。 */
+  writeConflicts = 0;
+  /** 写请求处理前等多久（测按表串行）。 */
+  writeDelayMs = 0;
+  /** 同时在处理的写请求的最大数。 */
+  maxConcurrentWrites = 0;
+  private writesInFlight = 0;
+  private recordCounter = 0;
   private counter = 0;
   private readonly handlers = new Map<string, Handler>();
   private server: Server | null = null;
@@ -170,7 +181,7 @@ export class FakeLark {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 
-  private defaultReply(request: FakeRequest): FakeReply {
+  private async defaultReply(request: FakeRequest): Promise<FakeReply> {
     switch (`${request.method} ${request.path}`) {
       case "POST /oauth/v1/device_authorization":
         return {
@@ -235,10 +246,70 @@ export class FakeLark {
         return { json: { code: 0, msg: "success", data: { node: { ...node, node_token: request.query.get("token"), space_id: "space-1", obj_edit_time: "1700000000" } } } };
       }
       default: {
+        const docx = this.docxReply(request);
+        if (docx !== null) return docx;
+        const write = await this.writeReply(request);
+        if (write !== null) return write;
         const bitable = this.bitableReply(request);
         if (bitable !== null) return bitable;
         return { status: 404, json: { code: 404, msg: "not found" } };
       }
+    }
+  }
+
+  /** 文档：`GET /open-apis/docx/v1/documents/:id`（标题）与 `…/raw_content`（纯文本）。 */
+  private docxReply(request: FakeRequest): FakeReply | null {
+    const match = /^\/open-apis\/docx\/v1\/documents\/([^/]+)(\/raw_content)?$/u.exec(request.path);
+    if (match === null || request.method !== "GET") return null;
+    if (!this.authorized(request)) return { status: 401, json: { code: 99991668, msg: "Invalid access token for authorization" } };
+    const doc = this.docs.get(decodeURIComponent(match[1]!));
+    if (doc === undefined) return { status: 404, json: { code: 1770002, msg: "not found" } };
+    if (match[2] !== undefined) return ok({ content: doc.content });
+    return ok({ document: { document_id: match[1], revision_id: 1, title: doc.title } });
+  }
+
+  /** 写行：`POST …/records`、`PUT …/records/:id`、`DELETE …/records/:id`（同一张表不支持并发写，测试里可注入写冲突）。 */
+  private async writeReply(request: FakeRequest): Promise<FakeReply | null> {
+    const match = /^\/open-apis\/bitable\/v1\/apps\/([^/]+)\/tables\/([^/]+)\/records(?:\/([^/]+))?$/u.exec(request.path);
+    if (match === null) return null;
+    const [, appToken, tableId, recordId] = match;
+    const create = request.method === "POST" && recordId === undefined;
+    const update = request.method === "PUT" && recordId !== undefined && recordId !== "search" && recordId !== "batch_get";
+    const remove = request.method === "DELETE" && recordId !== undefined;
+    if (!create && !update && !remove) return null;
+    if (!this.authorized(request)) return { status: 401, json: { code: 99991668, msg: "Invalid access token for authorization" } };
+    this.writesInFlight += 1;
+    this.maxConcurrentWrites = Math.max(this.maxConcurrentWrites, this.writesInFlight);
+    try {
+      if (this.writeDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, this.writeDelayMs));
+      if (this.writeConflicts > 0) {
+        this.writeConflicts -= 1;
+        return { json: { code: 1254291, msg: "Write conflict" } };
+      }
+      const table = this.bases.get(decodeURIComponent(appToken!))?.tables.find((candidate) => candidate.table_id === decodeURIComponent(tableId!));
+      if (table === undefined) return { json: { code: 1254041, msg: "TableIdNotFound" } };
+      const body = parseJson(request.body);
+      const fields = (body["fields"] ?? {}) as Record<string, unknown>;
+      if (create) {
+        this.recordCounter += 1;
+        const record: FakeRecord = { record_id: `recNew${String(this.recordCounter)}`, fields: { ...fields } };
+        table.records.push(record);
+        return ok({ record: { id: record.record_id, record_id: record.record_id, fields: record.fields } });
+      }
+      const index = table.records.findIndex((candidate) => candidate.record_id === decodeURIComponent(recordId!));
+      if (index < 0) return { json: { code: 1254043, msg: "RecordIdNotFound" } };
+      if (remove) {
+        table.records.splice(index, 1);
+        return ok({ deleted: true, record_id: recordId });
+      }
+      const record = table.records[index]!;
+      for (const [name, value] of Object.entries(fields)) {
+        if (value === null) delete record.fields[name];
+        else record.fields[name] = value;
+      }
+      return ok({ record: { id: record.record_id, record_id: record.record_id, fields } });
+    } finally {
+      this.writesInFlight -= 1;
     }
   }
 

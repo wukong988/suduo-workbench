@@ -16,7 +16,6 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import {
   SUDUO_MCP_SERVER_NAME,
-  TOOL_CALL_CONFIRM_OPTIONS,
   toolCallArguments,
   type AgentRuntime,
   type ApprovalOption,
@@ -39,7 +38,7 @@ import {
   type ThreadRef,
 } from "@suduo/client-contracts";
 import { withLoopbackNoProxy } from "../../mcp/loopback-no-proxy.js";
-import { staticToolEntry, toolGateLabel, toolVerdictAsync, type SuDuoToolGate } from "../../mcp/tool-gate.js";
+import { staticToolEntry, toolCardExtras, toolGateLabel, toolVerdictAsync, type SuDuoToolGate } from "../../mcp/tool-gate.js";
 import { AgentNotReadyError } from "../agent-not-ready.js";
 import { EventChannel } from "../event-channel.js";
 import { SUDUO_TOOL_HOOK_MATCHER, claudePermissionOptions, claudeWriteProtectRules, sameQueryShape, suDuoHookDecision } from "./claude-permissions.js";
@@ -621,8 +620,11 @@ export class ClaudeRuntime implements AgentRuntime {
     const verdict = await toolVerdictAsync(this.options.toolGate, session.sessionId, session.toolServer, tool, session.approvalMode === "readonly");
     if (verdict.verdict === "allow") return { behavior: "allow", updatedInput: input };
     if (verdict.verdict === "deny") return { behavior: "deny", message: "This session is read-only, so SuDuo doesn't run write tools." };
-    const approvalRef = randomUUID();
     const entry = verdict.entry;
+    // 出卡前的补充（K10、K11、K22，见 tool-gate.ts）：不出卡时放行这一次，由工具调用本身说明。
+    const extras = await toolCardExtras(this.options.toolGate, session.sessionId, entry?.tool ?? tool, input);
+    if (extras.skip === true) return { behavior: "allow", updatedInput: input };
+    const approvalRef = randomUUID();
     const args = toolCallArguments(input);
     return new Promise<PermissionResult>((resolve) => {
       session.approvals.set(approvalRef, { resolve, toolUseId: options.toolUseID, input, suggestions: [], connectionId, toolCall: true });
@@ -646,7 +648,7 @@ export class ClaudeRuntime implements AgentRuntime {
             nativeMethod: "claude/canUseTool",
             request: { toolName: "mcp__" + SUDUO_MCP_SERVER_NAME + "__" + tool, itemId: options.toolUseID, tool: entry?.tool ?? tool, arguments: args },
             subject: "tool",
-            options: TOOL_CALL_CONFIRM_OPTIONS as unknown as JsonValue,
+            options: extras.options as unknown as JsonValue,
             display: { toolName: toolGateLabel(entry, tool) },
             toolCall: {
               tool: entry?.tool ?? tool,
@@ -658,6 +660,7 @@ export class ClaudeRuntime implements AgentRuntime {
               agentName: "Claude Code",
               channel: "agent",
               expiresAt: null,
+              ...(extras.larkChange === undefined ? {} : { larkChange: extras.larkChange as unknown as JsonValue }),
             },
           },
         },

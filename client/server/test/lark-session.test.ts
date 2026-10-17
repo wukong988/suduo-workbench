@@ -1,0 +1,754 @@
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type {
+  AgentRuntime,
+  ApproveResult,
+  LarkConnectionDto,
+  LarkConnectionKind,
+  RuntimeEventDraft,
+  StartThreadInput,
+  StartThreadResult,
+  StartTurnResult,
+} from "@suduo/client-contracts";
+import { toolCallConfirmationOf } from "@suduo/client-contracts";
+import type { ExternalItemDto, ProjectExternalBoardDto } from "@suduo/cloud-contracts";
+import { ApprovalService } from "../src/application/approval-service.js";
+import { EventLedger } from "../src/application/event-ledger.js";
+import { LarkBoardService } from "../src/application/lark/lark-board-service.js";
+import { LarkChangeExecutor } from "../src/application/lark/lark-change-executor.js";
+import { RequirementsV2Service } from "../src/application/requirements-v2-service.js";
+import { RuntimeSupervisor } from "../src/application/runtime-supervisor.js";
+import { SessionService } from "../src/application/session-service.js";
+import { delegateChildDropsTool, reviewerDropsTool, sessionToolNames, sessionToolSpecs, trialDropsTool } from "../src/application/session-tools/catalog.js";
+import { formatTargetCode } from "../src/application/session-tools/format.js";
+import { LarkTools } from "../src/application/session-tools/lark-tools.js";
+import { RequirementTools } from "../src/application/session-tools/requirement-tools.js";
+import { SessionContextService } from "../src/application/session-tools/session-context.js";
+import { SessionToolService } from "../src/application/session-tools/session-tool-service.js";
+import { ToolConsentService } from "../src/application/session-tools/tool-consent.js";
+import { SessionListService } from "../src/application/session-list-service.js";
+import { MyWorkbenchService } from "../src/application/my-workbench-service.js";
+import { openBetterSqlite3Database } from "../src/infrastructure/db/better-sqlite3-database.js";
+import { runMigrations } from "../src/infrastructure/db/migration-runner.js";
+import { ApprovalRepository } from "../src/infrastructure/db/repositories/approval-repository.js";
+import { EventRepository } from "../src/infrastructure/db/repositories/event-repository.js";
+import { ExternalSessionRefRepository } from "../src/infrastructure/db/repositories/external-session-ref-repository.js";
+import { ProjectRepository } from "../src/infrastructure/db/repositories/project-repository.js";
+import { ProjectSessionRefRepository } from "../src/infrastructure/db/repositories/project-session-ref-repository.js";
+import { RequirementSessionRefRepository } from "../src/infrastructure/db/repositories/requirement-session-ref-repository.js";
+import { RoomTaskSessionRepository } from "../src/infrastructure/db/repositories/room-task-session-repository.js";
+import { SessionListRepository } from "../src/infrastructure/db/repositories/session-list-repository.js";
+import { SessionRepository } from "../src/infrastructure/db/repositories/session-repository.js";
+import { SessionThreadRepository } from "../src/infrastructure/db/repositories/session-thread-repository.js";
+import { WorkspaceMappingRepository } from "../src/infrastructure/db/repositories/workspace-mapping-repository.js";
+import { LarkBitable } from "../src/infrastructure/lark/lark-bitable.js";
+import { LarkClient, type LarkTokenSource } from "../src/infrastructure/lark/lark-client.js";
+import { LarkApiError } from "../src/infrastructure/lark/lark-errors.js";
+import { appendText, LARK_FIELD_TYPES, parseLarkWrite } from "../src/infrastructure/lark/lark-values.js";
+import { RequirementsCredentialStore } from "../src/infrastructure/requirements-v2/credential-store.js";
+import type { RequirementsRemoteClient } from "../src/infrastructure/requirements-v2/remote-client.js";
+import { RequirementsSettingsStore } from "../src/infrastructure/requirements-v2/settings-store.js";
+import { RuntimeRegistry } from "../src/infrastructure/runtime/runtime-registry.js";
+import { FakeLark, type FakeTable } from "./helpers/fake-lark.js";
+import { createMinimalHttpContext } from "./helpers/minimal-http-context.js";
+
+/**
+ * 需求看板接入 Lark X4（会话）：从 Lark 行开会话（登录 / 没登录 R27 / 旧表）、外部条目需求卡与线程重建、toolContext 的查找顺序、
+ * 需求工具在 Lark 行上、suduo_lark_* 工具（读、写、取值转换、追加、不在表里、没登录不出卡、按表串行与写冲突重试、写入记录带 Lark 账号）、
+ * 确认卡预览、删除不受完全同意覆盖、试做不挂写工具、会话列表 / 我的工作 / 试做标签用 LK-n。全部对着本地假 Lark，从不访问真实的 Lark。
+ */
+
+const BASE = "bascnBase1";
+const TABLE = "tblReq";
+const OLD_TABLE = "tblOld";
+const PROJECT = "proj-1";
+const USER = { id: "user-1", displayName: "小苏" };
+const cleanups: Array<() => Promise<void> | void> = [];
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+const STATUS_OPTIONS = [
+  { id: "opt1", name: "待办", color: 0 },
+  { id: "opt2", name: "开发中", color: 5 },
+  { id: "opt3", name: "测试中", color: 9 },
+];
+
+function reqTable(): FakeTable {
+  return {
+    table_id: TABLE,
+    name: "需求",
+    fields: [
+      { field_id: "fldTitle", field_name: "需求名", type: LARK_FIELD_TYPES.text, ui_type: "Text", is_primary: true, property: null },
+      { field_id: "fldStatus", field_name: "状态", type: LARK_FIELD_TYPES.singleSelect, ui_type: "SingleSelect", property: { options: STATUS_OPTIONS } },
+      { field_id: "fldPri", field_name: "优先级", type: LARK_FIELD_TYPES.singleSelect, ui_type: "SingleSelect", property: { options: [{ id: "p1", name: "P1", color: 2 }] } },
+      { field_id: "fldOwner", field_name: "负责人", type: LARK_FIELD_TYPES.user, ui_type: "User", property: null },
+      { field_id: "fldModule", field_name: "模块", type: LARK_FIELD_TYPES.multiSelect, ui_type: "MultiSelect", property: { options: [{ id: "m1", name: "账号", color: 4 }, { id: "m2", name: "订单", color: 3 }] } },
+      { field_id: "fldProgress", field_name: "进展", type: LARK_FIELD_TYPES.text, ui_type: "Text", property: null },
+      { field_id: "fldDoc", field_name: "需求文档", type: LARK_FIELD_TYPES.url, ui_type: "Url", property: null },
+      { field_id: "fldDue", field_name: "截止", type: LARK_FIELD_TYPES.dateTime, ui_type: "DateTime", property: null },
+    ],
+    views: [{ view_id: "vewAll", view_name: "全部", view_type: "grid" }],
+    records: [
+      {
+        record_id: "rec1",
+        fields: {
+          需求名: [{ type: "text", text: "注册流程简化" }],
+          状态: "开发中",
+          优先级: "P1",
+          负责人: [{ id: "ou_li", name: "小李" }],
+          模块: ["账号"],
+          进展: [{ type: "text", text: "10/16 完成手机号登录改造" }],
+          需求文档: { link: "https://acme.larksuite.com/docx/doxcnPrd", text: "需求文档" },
+        },
+      },
+      { record_id: "rec2", fields: { 需求名: [{ type: "text", text: "订单导出" }], 状态: "待办", 模块: ["订单"] } },
+    ],
+  };
+}
+
+function oldTable(): FakeTable {
+  return {
+    table_id: OLD_TABLE,
+    name: "旧需求表",
+    fields: [
+      { field_id: "fldName", field_name: "名称", type: LARK_FIELD_TYPES.text, ui_type: "Text", is_primary: true, property: null },
+      { field_id: "fldNote", field_name: "备注", type: LARK_FIELD_TYPES.text, ui_type: "Text", property: null },
+    ],
+    views: [],
+    records: [{ record_id: "recOld", fields: { 名称: "旧表里的一行", 备注: "以前的说明" } }],
+  };
+}
+
+function boardConfig(): ProjectExternalBoardDto {
+  return {
+    id: "board-1",
+    projectId: PROJECT,
+    source: "lark",
+    site: "lark",
+    baseToken: BASE,
+    tableId: TABLE,
+    viewId: null,
+    url: `https://acme.larksuite.com/base/${BASE}?table=${TABLE}`,
+    tableName: "需求",
+    fieldMapping: {
+      title: "fldTitle",
+      column: "fldStatus",
+      priority: "fldPri",
+      assignee: "fldOwner",
+      tags: ["fldModule"],
+      links: ["fldDoc"],
+      sections: ["fldProgress"],
+    },
+    createdBy: USER,
+    updatedBy: USER,
+    createdAt: "2026-10-17T00:00:00.000Z",
+    updatedAt: "2026-10-17T00:00:00.000Z",
+  };
+}
+
+function itemOf(patch: Partial<ExternalItemDto>): ExternalItemDto {
+  return {
+    id: "item-1",
+    projectId: PROJECT,
+    source: "lark",
+    site: "lark",
+    baseToken: BASE,
+    tableId: TABLE,
+    recordId: "rec1",
+    url: "https://acme.larksuite.com/record/rec1",
+    titleSnapshot: "注册流程简化",
+    number: 12,
+    createdBy: USER,
+    createdAt: "2026-10-17T00:00:00.000Z",
+    updatedAt: "2026-10-17T00:00:00.000Z",
+    ...patch,
+  };
+}
+
+class FakeRuntime implements AgentRuntime {
+  readonly runtimeId = "codex-local";
+  readonly runtimeKind = "codex";
+  readonly threadStarts: StartThreadInput[] = [];
+  private ordinal = 0;
+  async startThread(input: StartThreadInput): Promise<StartThreadResult> {
+    this.threadStarts.push(input);
+    const thread = { threadRef: { runtimeId: this.runtimeId, runtimeKind: this.runtimeKind, threadId: `thread-${String(++this.ordinal)}` }, role: "primary", metadata: {} };
+    return { primaryThread: thread, threads: [thread] };
+  }
+  async startTurn(): Promise<StartTurnResult> {
+    throw new Error("unused");
+  }
+  async approve(): Promise<ApproveResult> {
+    return { acknowledged: true };
+  }
+  async interrupt(): Promise<void> {}
+  async *subscribe(): AsyncIterable<RuntimeEventDraft> {}
+}
+
+function connectionOf(kind: LarkConnectionKind): LarkConnectionDto {
+  const signedIn = kind === "signed_in";
+  return {
+    kind,
+    app: kind === "no_app" ? null : { site: "lark", appId: "cli_x", appIdMasked: "cli_••", secretSet: true, consoleUrl: "https://open.larksuite.com/app/cli_x" },
+    user: signedIn ? { name: "小苏", avatarUrl: null, openId: "ou_me", tenantKey: "t1" } : null,
+    authorizedAt: null,
+    accessExpiresAt: null,
+    refreshExpiresAt: null,
+    grantedScopes: [],
+    missingScopes: [],
+    reason: null,
+    reloginSince: null,
+    pendingLogin: null,
+    proxyNote: null,
+    saveFailed: false,
+  };
+}
+
+async function harness(options: { kind?: LarkConnectionKind; items?: ExternalItemDto[]; board?: ProjectExternalBoardDto | null } = {}) {
+  const fake = await new FakeLark().start();
+  cleanups.push(() => fake.close());
+  fake.bases.set(BASE, { name: "迭代计划", tables: [reqTable(), oldTable()] });
+  const token = fake.issue().access_token;
+  let kind: LarkConnectionKind = options.kind ?? "signed_in";
+  // 与 LarkAuth 一致：没登录 / 需要重新登录时拿不到令牌。
+  const tokens: LarkTokenSource = {
+    accessToken: async () => {
+      if (kind === "signed_in") return token;
+      throw new LarkApiError(kind === "needs_relogin" ? "needs_relogin" : kind === "no_app" ? "not_configured" : "not_logged_in", kind);
+    },
+    recoverAccessToken: async () => token,
+    openBaseUrl: () => fake.base,
+  };
+  const bitable = new LarkBitable(new LarkClient({ tokens, fetch, sleep: async () => undefined }));
+  const connection = () => connectionOf(kind);
+  const items = [...(options.items ?? [])];
+  let nextNumber = 20;
+  const remote = {
+    getProject: vi.fn(async (id: string) => ({ id, name: "商城" })),
+    getProjectAiRules: vi.fn(async () => ({ version: 0, content: "" })),
+    getExternalBoard: vi.fn(async () => ({ board: options.board === undefined ? boardConfig() : options.board })),
+    listExternalItems: vi.fn(async (_projectId: string, query: { baseToken?: string; tableId?: string } = {}) => ({
+      items: items.filter((item) => (query.baseToken === undefined || item.baseToken === query.baseToken) && (query.tableId === undefined || item.tableId === query.tableId)),
+    })),
+    updateExternalItemTitle: vi.fn(async (id: string, title: string) => ({ ...items.find((item) => item.id === id)!, titleSnapshot: title })),
+    ensureExternalItem: vi.fn(async (_projectId: string, input: { baseToken: string; tableId: string; recordId: string; title: string; url: string; site: "lark" | "feishu" }) => {
+      const existing = items.find((item) => item.baseToken === input.baseToken && item.tableId === input.tableId && item.recordId === input.recordId);
+      if (existing !== undefined) return existing;
+      const created = itemOf({ id: `item-${String(nextNumber)}`, number: nextNumber, baseToken: input.baseToken, tableId: input.tableId, recordId: input.recordId, titleSnapshot: input.title, url: input.url, site: input.site });
+      nextNumber += 1;
+      items.push(created);
+      return created;
+    }),
+    recordExternalWrite: vi.fn<(id: string, input: unknown) => Promise<unknown>>(async () => ({})),
+    listAttachments: vi.fn(async () => ({ items: [] })),
+    listSharedItems: vi.fn(async () => ({ items: [] })),
+  };
+  const board = new LarkBoardService({ bitable, remote, appSite: () => "lark", larkUserKey: () => "ou_me" });
+  const executor = new LarkChangeExecutor({ bitable, currentUser: () => connection().user, sleep: async () => undefined });
+  const larkTools = new LarkTools({ bitable, board, executor, connection, remote });
+
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "suduo-lark-session-")));
+  cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  const database = openBetterSqlite3Database(":memory:");
+  cleanups.push(() => database.close());
+  runMigrations(database);
+  const projects = new ProjectRepository(database);
+  const sessions = new SessionRepository(database);
+  const threads = new SessionThreadRepository(database);
+  const events = new EventRepository(database);
+  const approvals = new ApprovalRepository(database);
+  const refs = new RequirementSessionRefRepository(database);
+  const projectRefs = new ProjectSessionRefRepository(database);
+  const externalRefs = new ExternalSessionRefRepository(database);
+  const roomTasks = new RoomTaskSessionRepository(database);
+  const mappings = new WorkspaceMappingRepository(database);
+  const ledger = new EventLedger(database, events, approvals, { publish: () => undefined });
+  const project = projects.create({ name: "商城", rootPath: root, rootPathKey: root });
+  const context = new SessionContextService({ sessions, projects, projectRefs, refs, remote: remote as never, roomTasks, externalRefs });
+  context.setLark({ boardOf: (id) => larkTools.config(id), record: (id, recordId, location) => board.record(id, recordId, location), who: () => connection().user?.name ?? null });
+  const runtime = new FakeRuntime();
+  const registry = new RuntimeRegistry();
+  registry.register(runtime);
+  const supervisor = new RuntimeSupervisor(registry);
+  const sessionService = new SessionService(database, projects, sessions, threads, supervisor, undefined, undefined, refs, undefined, null, projectRefs, externalRefs);
+  const dataDir = join(root, ".v2");
+  const settings = new RequirementsSettingsStore(dataDir);
+  settings.setBaseUrl("https://requirements.fixture");
+  const requirementsV2 = new RequirementsV2Service(
+    settings,
+    new RequirementsCredentialStore(dataDir),
+    remote as unknown as RequirementsRemoteClient,
+    mappings,
+    projects,
+    sessionService,
+    refs,
+    database,
+    context,
+  );
+  requirementsV2.setLark({ record: (id, recordId, location) => board.record(id, recordId, location), appSite: () => "lark", externalRefs });
+  mappings.save({ remoteProjectId: PROJECT, localProjectId: project.id, serverOrigin: "https://requirements.fixture" });
+  const grants = new Map<string, string[]>();
+  const consent = new ToolConsentService({
+    grantFor: (sessionId) => (grants.has(sessionId) ? { sessionId, toolNames: grants.get(sessionId)!, toolTimeoutSec: 600 } : null),
+    approvals,
+  });
+  const tools = new SessionToolService({
+    runtimes: registry,
+    threads,
+    approvals,
+    ledger,
+    context,
+    sessions,
+    tools: new RequirementTools(remote as never),
+    larkTools,
+    consent,
+    log: () => undefined,
+    mcpDraftAfterMs: 5_000,
+  });
+  const approvalService = new ApprovalService(approvals, threads, registry, ledger);
+  approvalService.setToolConfirmationHandler(tools);
+  approvalService.setToolConsent(consent);
+  const text = (result: unknown) => ((result as { content?: Array<{ type: string; text?: string }> }).content ?? []).map((item) => item.text ?? "").join("\n");
+  const call = (sessionId: string, name: string, args: Record<string, unknown>, signal = new AbortController().signal) => {
+    const toolNames = grants.get(sessionId) ?? runtime.threadStarts.find((start) => start.sessionId === sessionId)?.dynamicTools?.map((tool) => tool.name) ?? [];
+    grants.set(sessionId, toolNames);
+    return tools.callTool({ sessionId, toolNames, toolTimeoutSec: 600 }, name, args, { requestKey: `${sessionId}:${name}`, signal });
+  };
+  const pendingCard = async (sessionId: string) => {
+    await vi.waitFor(() => expect(approvals.listBySession(sessionId).some((approval) => approval.status === "pending")).toBe(true));
+    return approvals.listBySession(sessionId).find((approval) => approval.status === "pending")!;
+  };
+  return {
+    fake,
+    remote,
+    items,
+    board,
+    larkTools,
+    executor,
+    database,
+    project,
+    sessions,
+    threads,
+    approvals,
+    approvalService,
+    externalRefs,
+    projectRefs,
+    context,
+    requirementsV2,
+    runtime,
+    tools,
+    consent,
+    grants,
+    text,
+    call,
+    pendingCard,
+    root,
+    setKind: (next: LarkConnectionKind) => (kind = next),
+    table: () => fake.bases.get(BASE)!.tables.find((table) => table.table_id === TABLE)!,
+  };
+}
+
+describe("取值转换（写，lark-values）", () => {
+  const field = (type: number, options: string[] = []) => ({ name: "f", type, options: options.map((name, index) => ({ id: String(index), name, color: index })) });
+
+  it("文本、数字、单选（按选项名，大小写宽松）、多选、日期（ISO 或毫秒）、复选框、超链接、null 清空", () => {
+    expect(parseLarkWrite(field(LARK_FIELD_TYPES.text), "你好")).toEqual({ ok: true, intent: { kind: "set", value: "你好", text: "你好" } });
+    expect(parseLarkWrite(field(LARK_FIELD_TYPES.number), "3.5")).toEqual({ ok: true, intent: { kind: "set", value: 3.5, text: "3.5" } });
+    expect(parseLarkWrite(field(LARK_FIELD_TYPES.singleSelect, ["开发中", "Done"]), " done ")).toEqual({ ok: true, intent: { kind: "set", value: "Done", text: "Done" } });
+    expect(parseLarkWrite(field(LARK_FIELD_TYPES.multiSelect, ["账号", "订单"]), ["订单", "账号", "订单"])).toEqual({ ok: true, intent: { kind: "set", value: ["订单", "账号"], text: "订单, 账号" } });
+    expect(parseLarkWrite(field(LARK_FIELD_TYPES.multiSelect, ["账号", "订单"]), "账号，订单")).toMatchObject({ ok: true, intent: { value: ["账号", "订单"] } });
+    expect(parseLarkWrite(field(LARK_FIELD_TYPES.dateTime), "2026-10-17")).toEqual({ ok: true, intent: { kind: "set", value: Date.parse("2026-10-17"), text: "2026-10-17T00:00:00.000Z" } });
+    expect(parseLarkWrite(field(LARK_FIELD_TYPES.dateTime), 1_700_000_000_000)).toMatchObject({ ok: true, intent: { value: 1_700_000_000_000 } });
+    expect(parseLarkWrite(field(LARK_FIELD_TYPES.checkbox), "true")).toMatchObject({ ok: true, intent: { value: true, text: "true" } });
+    expect(parseLarkWrite(field(LARK_FIELD_TYPES.url), "https://a.test/x")).toMatchObject({ ok: true, intent: { value: { text: "https://a.test/x", link: "https://a.test/x" } } });
+    expect(parseLarkWrite(field(LARK_FIELD_TYPES.url), { link: "https://a.test", text: "文档" })).toMatchObject({ ok: true, intent: { value: { text: "文档", link: "https://a.test" } } });
+    expect(parseLarkWrite(field(LARK_FIELD_TYPES.text), null)).toEqual({ ok: true, intent: { kind: "set", value: null, text: "" } });
+  });
+
+  it("追加只用于文字字段、新建不能追加；取值不对与不支持的类型说明原因", () => {
+    expect(parseLarkWrite(field(LARK_FIELD_TYPES.text), { append: "补一句" })).toEqual({ ok: true, intent: { kind: "append", text: "补一句" } });
+    expect(parseLarkWrite(field(LARK_FIELD_TYPES.number), { append: "x" })).toEqual({ ok: false, problem: { kind: "invalid", expected: "appendTextOnly" } });
+    expect(parseLarkWrite(field(LARK_FIELD_TYPES.text), { append: "x" }, { create: true })).toEqual({ ok: false, problem: { kind: "invalid", expected: "createNoAppend" } });
+    expect(parseLarkWrite(field(LARK_FIELD_TYPES.text), { append: "" })).toEqual({ ok: false, problem: { kind: "invalid", expected: "appendString" } });
+    expect(parseLarkWrite(field(LARK_FIELD_TYPES.number), "abc")).toEqual({ ok: false, problem: { kind: "invalid", expected: "number" } });
+    expect(parseLarkWrite(field(LARK_FIELD_TYPES.singleSelect, ["A"]), "B")).toEqual({ ok: false, problem: { kind: "unknownOption", value: "B" } });
+    expect(parseLarkWrite(field(LARK_FIELD_TYPES.dateTime), "明天")).toEqual({ ok: false, problem: { kind: "invalid", expected: "date" } });
+    expect(parseLarkWrite(field(LARK_FIELD_TYPES.checkbox), "yes")).toEqual({ ok: false, problem: { kind: "invalid", expected: "checkbox" } });
+    expect(parseLarkWrite(field(LARK_FIELD_TYPES.url), "ftp://x")).toEqual({ ok: false, problem: { kind: "invalid", expected: "url" } });
+    expect(parseLarkWrite(field(LARK_FIELD_TYPES.user), "小李")).toEqual({ ok: false, problem: { kind: "unsupported", type: LARK_FIELD_TYPES.user } });
+    expect(appendText("第一行", "第二行")).toBe("第一行\n第二行");
+    expect(appendText(null, "只有它")).toBe("只有它");
+  });
+});
+
+describe("LarkChangeExecutor：预览、执行、按表串行与写冲突重试", () => {
+  it("预览读当前值（追加显示整段与追加的那段、以谁的身份）；行不在表里、字段不存在、取值不对返回 problem", async () => {
+    const { executor } = await harness();
+    const change = { operation: "update" as const, baseToken: BASE, tableId: TABLE, recordId: "rec1", fields: { 状态: "测试中", 进展: { append: "10/17 接入验证码" } } };
+    const preview = await executor.preview(change, { code: "LK-12" });
+    expect(preview).toEqual({
+      ok: true,
+      preview: {
+        operation: "update",
+        record: { recordId: "rec1", title: "注册流程简化", code: "LK-12" },
+        fields: [
+          { name: "状态", current: "开发中", next: "测试中" },
+          { name: "进展", current: "10/16 完成手机号登录改造", next: "10/16 完成手机号登录改造\n10/17 接入验证码", appended: "10/17 接入验证码" },
+        ],
+        identity: { name: "小苏" },
+      },
+    });
+    expect(await executor.preview({ ...change, recordId: "recNope" })).toEqual({ ok: false, problem: { kind: "record_not_found", recordId: "recNope" } });
+    expect(await executor.preview({ ...change, fields: { 不存在: "x" } })).toMatchObject({ ok: false, problem: { kind: "unknown_field", name: "不存在" } });
+    expect(await executor.preview({ ...change, fields: { 状态: "上线" } })).toMatchObject({ ok: false, problem: { kind: "value", name: "状态", problem: { kind: "unknownOption", value: "上线" } } });
+  });
+
+  it("5 秒内读不到当前值：照样出预览，写明「读不到当前值」（timeout）", async () => {
+    const { executor, fake } = await harness();
+    fake.on(`POST /open-apis/bitable/v1/apps/${BASE}/tables/${TABLE}/records/batch_get`, () => new Promise((resolve) => setTimeout(() => resolve({ json: { code: 0, data: { records: [] } } }), 300)));
+    const preview = await executor.preview({ operation: "update", baseToken: BASE, tableId: TABLE, recordId: "rec1", fields: { 状态: "测试中" } }, { timeoutMs: 50 });
+    expect(preview).toMatchObject({ ok: true, preview: { previewError: "timeout", fields: [{ name: "状态", current: null, next: "测试中" }] } });
+  });
+
+  it("执行：追加在执行时读当前值；新建回新行；删除；同一张表的写一个一个来；写冲突间隔重试最多 3 次", async () => {
+    const { executor, fake, table } = await harness();
+    fake.writeDelayMs = 30;
+    const [first, second] = await Promise.all([
+      executor.apply({ operation: "update", baseToken: BASE, tableId: TABLE, recordId: "rec1", fields: { 进展: { append: "A" } } }),
+      executor.apply({ operation: "update", baseToken: BASE, tableId: TABLE, recordId: "rec1", fields: { 进展: { append: "B" } } }),
+    ]);
+    expect(fake.maxConcurrentWrites).toBe(1);
+    expect(first.fields).toEqual([{ name: "进展", value: "10/16 完成手机号登录改造\nA" }]);
+    expect(second.fields).toEqual([{ name: "进展", value: "10/16 完成手机号登录改造\nA\nB" }]);
+    expect(second.identity).toMatchObject({ name: "小苏", openId: "ou_me" });
+    fake.writeDelayMs = 0;
+    fake.writeConflicts = 3;
+    const created = await executor.apply({ operation: "create", baseToken: BASE, tableId: TABLE, recordId: null, fields: { 需求名: "新需求", 状态: "待办", 截止: "2026-10-20" } });
+    expect(created).toMatchObject({ operation: "create", title: "新需求" });
+    expect(table().records.find((record) => record.record_id === created.recordId)?.fields).toEqual({ 需求名: "新需求", 状态: "待办", 截止: Date.parse("2026-10-20") });
+    fake.writeConflicts = 4;
+    await expect(executor.apply({ operation: "delete", baseToken: BASE, tableId: TABLE, recordId: "rec2", fields: {} })).rejects.toMatchObject({ code: 1254291 });
+    const deleted = await executor.apply({ operation: "delete", baseToken: BASE, tableId: TABLE, recordId: "rec2", fields: {} });
+    expect(deleted).toMatchObject({ operation: "delete", recordId: "rec2", title: "订单导出", fields: [] });
+    expect(table().records.some((record) => record.record_id === "rec2")).toBe(false);
+  });
+});
+
+describe("从 Lark 行开会话（需求 4.5、R27；技术设计 4.2）", () => {
+  it("已登录：建立 / 合并锚点（LK-n），需求卡有位置、分列、优先级、负责人、标签、分段与链接，挂 Lark 工具、不挂发评论；会话记下外部条目", async () => {
+    const h = await harness();
+    const session = await h.requirementsV2.createLarkRecordSession(PROJECT, "rec1", "zh-CN", {});
+    expect(h.remote.ensureExternalItem).toHaveBeenCalledWith(PROJECT, expect.objectContaining({ source: "lark", site: "lark", baseToken: BASE, tableId: TABLE, recordId: "rec1", title: "注册流程简化", url: "https://example.larksuite.com/record/rec1" }));
+    expect(session.title).toBe("注册流程简化");
+    const ref = h.externalRefs.getBySessionId(session.id)!;
+    expect(ref).toMatchObject({ remoteProjectId: PROJECT, externalItemNumber: 20, titleSnapshot: "注册流程简化", site: "lark", baseToken: BASE, tableId: TABLE, recordId: "rec1" });
+    // 同时记了所属项目：项目会话的那些路径照常认得它。
+    expect(h.projectRefs.getBySessionId(session.id)?.remoteProjectId).toBe(PROJECT);
+    const start = h.runtime.threadStarts.at(-1)!;
+    const card = start.developerInstructions ?? "";
+    expect(card).toContain("# SuDuo 需求会话（Lark）");
+    expect(card).toContain("你在处理 Lark 看板上的一行 LK-20「注册流程简化」（开发中 · 优先级 P1 · 负责人 小李）。");
+    expect(card).toContain(`位置：Lark 国际版 多维表格 base ${BASE} · 表 ${TABLE} · 行 rec1。`);
+    expect(card).toContain("suduo_lark_* 工具不给 record_id 时就是当前这一行。");
+    expect(card).toContain("以 小苏 的 Lark 身份读到");
+    expect(card).toContain("标签：账号");
+    expect(card).toContain("进展：10/16 完成手机号登录改造");
+    expect(card).toContain("- 需求文档：需求文档 https://acme.larksuite.com/docx/doxcnPrd");
+    const tools = (start.dynamicTools ?? []).map((tool) => tool.name);
+    expect(tools).toEqual(sessionToolNames("external"));
+    expect(tools).toContain("suduo_lark_record_delete");
+    expect(tools).not.toContain("suduo_comment_submit");
+    expect(tools).not.toContain("suduo_handoff_submit");
+    // toolContext：外部条目会话在项目会话之前认出来。
+    expect(h.context.toolContext(session.id)).toMatchObject({ remoteProjectId: PROJECT, requirement: null, external: { externalItemId: "item-20", number: 20, recordId: "rec1" } });
+    expect(h.context.describe(session.id)).toMatchObject({ kind: "external", externalItem: { number: 20, title: "注册流程简化", recordId: "rec1" } });
+  });
+
+  it("没登录 Lark 也能开（R27）：需求卡只有标题与链接，说明读不到的原因；锚点的标题快照不被空标题覆盖", async () => {
+    const h = await harness({ kind: "signed_out", items: [itemOf({})] });
+    const session = await h.requirementsV2.createLarkRecordSession(PROJECT, "rec1", "zh-CN", {});
+    expect(h.remote.ensureExternalItem).toHaveBeenCalledWith(PROJECT, expect.objectContaining({ recordId: "rec1", title: "", url: "https://acme.larksuite.com/record/rec1" }));
+    expect(session.title).toBe("注册流程简化");
+    const card = h.runtime.threadStarts.at(-1)!.developerInstructions ?? "";
+    expect(card).toContain("LK-12「注册流程简化」");
+    expect(card).toContain("在 Lark 打开：https://acme.larksuite.com/record/rec1");
+    expect(card).toContain("读不到 Lark 这一行的内容（");
+    expect(card).not.toContain("<需求证据>");
+    // 工具照样挂上（与登录状态无关，K13）。
+    expect((h.runtime.threadStarts.at(-1)!.dynamicTools ?? []).map((tool) => tool.name)).toContain("suduo_lark_record_update");
+  });
+
+  it("换表前旧表的行：按它自己的 base / table 读，按 Lark 原字段名列出，注明来自之前接的表", async () => {
+    const h = await harness({ items: [itemOf({ id: "item-old", number: 3, tableId: OLD_TABLE, recordId: "recOld", titleSnapshot: "旧表里的一行", url: "https://acme.larksuite.com/record/recOld" })] });
+    const session = await h.requirementsV2.createLarkRecordSession(PROJECT, "recOld", "zh-CN", {}, { baseToken: BASE, tableId: OLD_TABLE });
+    expect(h.externalRefs.getBySessionId(session.id)).toMatchObject({ externalItemId: "item-old", externalItemNumber: 3, tableId: OLD_TABLE, recordId: "recOld" });
+    const card = h.runtime.threadStarts.at(-1)!.developerInstructions ?? "";
+    expect(card).toContain("LK-3「旧表里的一行」");
+    expect(card).toContain("这一行来自之前接的表");
+    expect(card).toContain("备注：以前的说明");
+  });
+
+  it("线程重建按外部条目重新组装需求卡（不走需求的 rebuildSetup）；英文会话的卡是英文", async () => {
+    const h = await harness();
+    const session = await h.requirementsV2.createLarkRecordSession(PROJECT, "rec1", "en", {});
+    const rebuilt = await h.context.rebuildSetup(session.id);
+    expect(rebuilt?.developerInstructions).toContain("# SuDuo requirement session (Lark)");
+    expect(rebuilt?.developerInstructions).toContain("You're working on a row of the Lark board: LK-20");
+    expect(rebuilt?.dynamicTools.map((tool) => tool.name)).toEqual(sessionToolNames("external"));
+    h.setKind("needs_relogin");
+    const minimal = await h.context.rebuildSetup(session.id);
+    expect(minimal?.developerInstructions).toContain("Couldn't read this Lark row");
+  });
+
+  it("接着做 / 委派仍挂这一行；需求会话、项目会话在有 Lark 看板时挂 Lark 工具，没接看板时不挂", async () => {
+    const h = await harness();
+    const session = await h.requirementsV2.createLarkRecordSession(PROJECT, "rec1", "zh-CN", {});
+    const continued = await h.requirementsV2.continueSession(session.id, "zh-CN", {});
+    expect(h.externalRefs.getBySessionId(continued.id)).toMatchObject({ externalItemId: "item-20", recordId: "rec1" });
+    expect(h.sessions.getById(continued.id)?.relation).toBe("continue");
+    expect(h.remote.ensureExternalItem).toHaveBeenCalledTimes(1);
+    const project = await h.requirementsV2.createProjectSession(PROJECT, "zh-CN", {});
+    const projectTools = (h.runtime.threadStarts.at(-1)!.dynamicTools ?? []).map((tool) => tool.name);
+    expect(projectTools).toEqual(expect.arrayContaining(["suduo_lark_record_get", "suduo_lark_record_update", "suduo_lark_record_delete"]));
+    expect(h.context.toolContext(project.id)?.external).toBeUndefined();
+    const none = await harness({ board: null });
+    await none.requirementsV2.createProjectSession(PROJECT, "zh-CN", {});
+    expect((none.runtime.threadStarts.at(-1)!.dynamicTools ?? []).some((tool) => tool.name.startsWith("suduo_lark_"))).toBe(false);
+  });
+
+  it("工具清单：并行试做不挂 Lark 的写与删，委派的子会话保留，评审会话不挂写", () => {
+    const names = sessionToolSpecs("project", "zh-CN", { lark: true }).map((tool) => tool.name);
+    const kept = (drop: (name: string) => boolean) => names.filter((name) => !drop(name));
+    expect(kept(trialDropsTool)).not.toEqual(expect.arrayContaining(["suduo_lark_record_update"]));
+    expect(kept(trialDropsTool).filter((name) => name.startsWith("suduo_lark_"))).toEqual(["suduo_lark_record_get", "suduo_lark_record_search", "suduo_lark_fields", "suduo_lark_doc_read"]);
+    expect(kept(delegateChildDropsTool)).toEqual(expect.arrayContaining(["suduo_lark_record_update", "suduo_lark_record_create", "suduo_lark_record_delete"]));
+    expect(kept(reviewerDropsTool).some((name) => name === "suduo_lark_record_delete")).toBe(false);
+  });
+});
+
+describe("会话里的 Lark 工具（需求 4.6、R10、R16、R17；技术设计 K10、K11、K13、K22）", () => {
+  it("读：缺省当前行（以谁的身份、短代号、字段与角色、在 Lark 打开）；按关键字与字段值找；字段清单；给了不在表里的行说明", async () => {
+    const h = await harness({ items: [itemOf({ id: "item-1", number: 12 })] });
+    const session = await h.requirementsV2.createLarkRecordSession(PROJECT, "rec1", "zh-CN", {});
+    const got = h.text(await h.call(session.id, "lark_record_get", {}));
+    expect(got).toContain("# LK-12「注册流程简化」");
+    expect(got).toContain("以 小苏 的 Lark 身份读到");
+    expect(got).toContain("- 状态（看板分列）：开发中");
+    expect(got).toContain("在 Lark 打开：https://example.larksuite.com/record/rec1");
+    const search = h.text(await h.call(session.id, "lark_record_search", { field_equals: { 模块: "订单" } }));
+    expect(search).toContain("找到 1 行");
+    expect(search).toContain("- rec2 · 订单导出 · 待办");
+    expect(h.text(await h.call(session.id, "lark_record_search", { query: "注册" }))).toContain("- rec1 · 注册流程简化");
+    const fields = h.text(await h.call(session.id, "lark_fields", {}));
+    expect(fields).toContain("- 状态 · 单选 · 看板分列 · 选项：待办, 开发中, 测试中");
+    expect(fields).toContain("- 负责人 · 人员 · 负责人 · 不能用工具写");
+    const missing = await h.call(session.id, "lark_record_get", { record_id: "recNope" });
+    expect(missing.isError).toBe(true);
+    expect(h.text(missing)).toContain("行 recNope 不在本项目接入的 Lark 表里");
+  });
+
+  it("读文档：docx 直接给正文；知识库链接换成文档；太长的存到 LK-n 文件夹的 materials；不是 Lark 文档的说明", async () => {
+    const h = await harness({ items: [itemOf({})] });
+    h.fake.docs.set("doxcnPrd", { title: "注册流程 PRD", content: "第一节\n第二节" });
+    h.fake.docs.set("doxcnLong", { title: "长文档", content: "长".repeat(9_000) });
+    h.fake.wikiNodes.set("wikcnPrd", { obj_type: "docx", obj_token: "doxcnPrd", title: "注册流程 PRD（知识库）" });
+    const session = await h.requirementsV2.createLarkRecordSession(PROJECT, "rec1", "zh-CN", {});
+    const doc = h.text(await h.call(session.id, "lark_doc_read", { url: "https://acme.larksuite.com/docx/doxcnPrd" }));
+    expect(doc).toContain("# 注册流程 PRD");
+    expect(doc).toContain("第一节\n第二节");
+    expect(h.text(await h.call(session.id, "lark_doc_read", { url: "https://acme.larksuite.com/wiki/wikcnPrd" }))).toContain("# 注册流程 PRD（知识库）");
+    const long = h.text(await h.call(session.id, "lark_doc_read", { url: "https://acme.larksuite.com/docx/doxcnLong" }));
+    const path = /已存到 (\S+)（/u.exec(long)?.[1];
+    expect(path).toBe(join(".suduo", "requirements", "LK-12-注册流程简化", "materials", "lark-doc-doxcnLong.md"));
+    expect(readFileSync(join(h.root, path!), "utf8")).toHaveLength(9_000);
+    expect(h.text(await h.call(session.id, "lark_doc_read", { url: "https://www.figma.com/file/x" }))).toContain("这不是 Lark 文档的链接");
+  });
+
+  it("没登录：读写工具都说明「需要登录」，写工具不出确认卡（K22）；登录后接着用", async () => {
+    const h = await harness({ kind: "signed_out" });
+    const session = await h.requirementsV2.createLarkRecordSession(PROJECT, "rec1", "zh-CN", {});
+    const write = await h.call(session.id, "lark_record_update", { fields: { 状态: "测试中" } });
+    expect(write.isError).toBe(true);
+    expect(h.text(write)).toContain("需要先在 SuDuo 里登录 Lark");
+    expect(h.approvals.listBySession(session.id)).toHaveLength(0);
+    expect(h.text(await h.call(session.id, "lark_record_get", {}))).toContain("需要先在 SuDuo 里登录 Lark");
+    expect(await h.tools.cardExtras(session.id, "lark_record_update", { fields: { 状态: "测试中" } })).toEqual({ skip: true });
+    h.setKind("no_app");
+    expect(h.text(await h.call(session.id, "lark_fields", {}))).toContain("需要先在 SuDuo 里设置 Lark");
+    h.setKind("signed_in");
+    expect(h.text(await h.call(session.id, "lark_fields", {}))).toContain("表「需求」的 8 个字段");
+  });
+
+  it("兜底确认：卡上带预览与以谁的身份；同意后以本人身份写入并记写入记录（Lark 账号、会话）；拒绝不写", async () => {
+    const h = await harness({ items: [itemOf({ id: "item-1", number: 12 })] });
+    const session = await h.requirementsV2.createLarkRecordSession(PROJECT, "rec1", "zh-CN", {});
+    const pending = h.call(session.id, "lark_record_update", { fields: { 状态: "测试中", 进展: { append: "10/17 接入验证码" } } });
+    const card = await h.pendingCard(session.id);
+    const confirmation = toolCallConfirmationOf(card.requestPayload)!;
+    expect(confirmation).toMatchObject({
+      tool: "lark_record_update",
+      channel: "fallback",
+      larkChange: {
+        operation: "update",
+        record: { recordId: "rec1", title: "注册流程简化", code: "LK-12" },
+        identity: { name: "小苏" },
+        fields: [
+          { name: "状态", current: "开发中", next: "测试中" },
+          { name: "进展", appended: "10/17 接入验证码" },
+        ],
+      },
+    });
+    await h.approvalService.decide(card.id, { decision: "accept" });
+    const result = await pending;
+    expect(h.text(result)).toContain("已以 小苏 的 Lark 身份改了 LK-12「注册流程简化」");
+    expect(h.table().records.find((record) => record.record_id === "rec1")?.fields["状态"]).toBe("测试中");
+    await vi.waitFor(() => expect(h.remote.recordExternalWrite).toHaveBeenCalled());
+    expect(h.remote.recordExternalWrite).toHaveBeenCalledWith("item-1", {
+      operation: "update",
+      recordId: "rec1",
+      fields: [
+        { name: "状态", value: "测试中" },
+        { name: "进展", value: "10/16 完成手机号登录改造\n10/17 接入验证码" },
+      ],
+      larkUser: { openId: "ou_me", name: "小苏" },
+      origin: { kind: "session", ref: session.id },
+    });
+    // 拒绝：不写，回 Agent「没有同意」。
+    const declined = h.call(session.id, "lark_record_update", { fields: { 状态: "待办" } });
+    await h.approvalService.decide((await h.pendingCard(session.id)).id, { decision: "decline" });
+    expect(h.text(await declined)).toContain("用户没有同意这次写入 Lark");
+    expect(h.table().records.find((record) => record.record_id === "rec1")?.fields["状态"]).toBe("测试中");
+  });
+
+  it("写别的行（不是会话自己的）：先合并出锚点再记写入记录；行不在表里、字段不对直接说明，不出卡", async () => {
+    const h = await harness();
+    const session = await h.requirementsV2.createProjectSession(PROJECT, "zh-CN", {});
+    const pending = h.call(session.id, "lark_record_update", { record_id: "rec2", fields: { 状态: "开发中" } });
+    await h.approvalService.decide((await h.pendingCard(session.id)).id, { decision: "accept" });
+    expect((await pending).isError).toBe(false);
+    await vi.waitFor(() => expect(h.remote.recordExternalWrite).toHaveBeenCalled());
+    expect(h.remote.ensureExternalItem).toHaveBeenCalledWith(PROJECT, expect.objectContaining({ recordId: "rec2", title: "订单导出" }));
+    expect((h.remote.recordExternalWrite.mock.calls[0] as unknown[])[0]).toBe("item-20");
+    const before = h.approvals.listBySession(session.id).length;
+    expect(h.text(await h.call(session.id, "lark_record_update", { record_id: "recNope", fields: { 状态: "待办" } }))).toContain("行 recNope 不在本项目接入的 Lark 表里");
+    expect(h.text(await h.call(session.id, "lark_record_update", { record_id: "rec2", fields: { 优先级: "P9" } }))).toContain("没有选项「P9」");
+    expect(h.text(await h.call(session.id, "lark_record_update", { record_id: "rec2", fields: { 负责人: "小李" } }))).toContain("一期不支持写入");
+    expect(h.text(await h.call(session.id, "lark_record_update", { fields: { 状态: "待办" } }))).toContain("请在参数 record_id 里给出行 id");
+    expect(h.approvals.listBySession(session.id)).toHaveLength(before);
+  });
+
+  it("删除每次都问（K11）：完全同意也不覆盖、卡上没有「完全同意」；改字段在完全同意后直接执行", async () => {
+    const h = await harness({ items: [itemOf({ id: "item-1", number: 12 })] });
+    const session = await h.requirementsV2.createLarkRecordSession(PROJECT, "rec1", "zh-CN", {});
+    // 第一张改字段的卡点「完全同意」。
+    const first = h.call(session.id, "lark_record_update", { fields: { 状态: "测试中" } });
+    await h.approvalService.decide((await h.pendingCard(session.id)).id, { decision: "acceptForSession" });
+    expect((await first).isError).toBe(false);
+    expect(h.consent.hasFullConsent(session.id)).toBe(true);
+    // 之后改字段不再问。
+    const before = h.approvals.listBySession(session.id).length;
+    expect((await h.call(session.id, "lark_record_update", { fields: { 状态: "待办" } })).isError).toBe(false);
+    expect(h.approvals.listBySession(session.id)).toHaveLength(before);
+    // 删除仍要问；卡上只有同意 / 拒绝，选「完全同意」报参数错。
+    expect(h.consent.preCall(session.id, "lark_record_delete")).toMatchObject({ verdict: "ask" });
+    expect(h.consent.preCall(session.id, "lark_record_update")).toMatchObject({ verdict: "allow", reason: "full-consent" });
+    const removing = h.call(session.id, "lark_record_delete", { record_id: "rec2" });
+    const card = await h.pendingCard(session.id);
+    expect((card.requestPayload as { options: Array<{ id: string }> }).options.map((option) => option.id)).toEqual(["accept", "decline"]);
+    expect(toolCallConfirmationOf(card.requestPayload)?.larkChange).toMatchObject({ operation: "delete", record: { recordId: "rec2", title: "订单导出" }, fields: [] });
+    await expect(h.approvalService.decide(card.id, { decision: "acceptForSession" })).rejects.toMatchObject({ statusCode: 400 });
+    await h.approvalService.decide(card.id, { decision: "accept" });
+    expect(h.text(await removing)).toContain("已以 小苏 的 Lark 身份删除了 「订单导出」");
+    expect(await h.tools.cardExtras(session.id, "lark_record_delete", { record_id: "rec1" })).toMatchObject({ options: [{ id: "accept" }, { id: "decline" }] });
+  });
+
+  it("兜底确认等太久按未同意，不写、不转草稿", async () => {
+    const h = await harness();
+    const session = await h.requirementsV2.createLarkRecordSession(PROJECT, "rec1", "zh-CN", {});
+    const controller = new AbortController();
+    const pending = h.call(session.id, "lark_record_update", { fields: { 状态: "测试中" } }, controller.signal);
+    await h.pendingCard(session.id);
+    controller.abort();
+    expect(h.text(await pending)).toContain("按没有同意处理，没有执行");
+    expect(h.table().records.find((record) => record.record_id === "rec1")?.fields["状态"]).toBe("开发中");
+    expect(h.approvals.listBySession(session.id).every((approval) => approval.status !== "pending")).toBe(true);
+  });
+
+  it("需求工具在 Lark 行上：不带编号读这一行、评论附件请去 Lark 看；结论笔记存在 LK-n 文件夹；Agent 来问时的卡带预览", async () => {
+    const h = await harness({ items: [itemOf({ id: "item-1", number: 12 })] });
+    const session = await h.requirementsV2.createLarkRecordSession(PROJECT, "rec1", "zh-CN", {});
+    const got = h.text(await h.call(session.id, "requirement_get", {}));
+    expect(got).toContain("# LK-12「注册流程简化」");
+    expect(got).toContain("评论与附件请在 Lark 里看");
+    expect(h.text(await h.call(session.id, "requirement_comments", {}))).toContain("这条需求在 Lark");
+    expect(h.text(await h.call(session.id, "requirement_attachments", {}))).toContain("这条需求在 Lark");
+    const saved = h.text(await h.call(session.id, "notes_save", { content: "结论：先做手机号" }));
+    expect(saved).toContain(join(".suduo", "requirements", "LK-12-注册流程简化", "notes.md"));
+    expect(h.text(await h.call(session.id, "notes_read", {}))).toContain("结论：先做手机号");
+    h.setKind("signed_out");
+    expect(h.text(await h.call(session.id, "requirement_get", {}))).toContain("SuDuo 记下的标题是「注册流程简化」");
+    h.setKind("signed_in");
+    const extras = await h.tools.cardExtras(session.id, "lark_record_update", { fields: { 状态: "测试中" } });
+    expect(extras).toMatchObject({ options: [{ id: "accept" }, { id: "acceptForSession" }, { id: "decline" }], larkChange: { record: { code: "LK-12" }, fields: [{ name: "状态", current: "开发中", next: "测试中" }] } });
+    expect(await h.tools.cardExtras(session.id, "lark_record_update", { fields: { 不存在: 1 } })).toEqual({ skip: true });
+    expect(await h.tools.cardExtras(session.id, "comment_submit", { body: "x" })).toMatchObject({ options: [{ id: "accept" }, { id: "acceptForSession" }, { id: "decline" }] });
+  });
+});
+
+describe("列表、我的工作、试做标签用 LK-n", () => {
+  it("会话列表与我的工作带外部条目（requirement 仍只表示 SuDuo 需求，不按需求查云端）", async () => {
+    const h = await harness();
+    const session = await h.requirementsV2.createLarkRecordSession(PROJECT, "rec1", "zh-CN", {});
+    const list = new SessionListService({ list: new SessionListRepository(h.database), threads: h.threads, events: new EventRepository(h.database), approvals: h.approvals });
+    const item = list.list({ state: "active" }, "zh-CN").items.find((entry) => entry.id === session.id)!;
+    expect(item.requirement).toBeNull();
+    expect(item.externalItem).toEqual({ externalItemId: "item-20", number: 20, title: "注册流程简化", recordId: "rec1", baseToken: BASE, tableId: TABLE });
+    expect(item.project.remoteProjectId).toBe(PROJECT);
+    const listRequirementsByIds = vi.fn(async () => []);
+    const workbench = new MyWorkbenchService({
+      refs: new RequirementSessionRefRepository(h.database),
+      externalRefs: h.externalRefs,
+      approvals: h.approvals,
+      sessions: h.sessions,
+      events: new EventRepository(h.database),
+      projects: new ProjectRepository(h.database),
+      mappings: { list: () => [] },
+      remote: { getProjectStats: vi.fn(), listAudit: vi.fn(), listRequirementsByIds } as never,
+    });
+    const response = await workbench.getWorkbench("zh-CN");
+    const card = response.sessions.status === "ready" ? response.sessions.data.find((entry) => entry.sessionId === session.id) : undefined;
+    expect(card).toMatchObject({ requirement: null, externalItem: { remoteProjectId: PROJECT, externalItemId: "item-20", number: 20, title: "注册流程简化", recordId: "rec1" } });
+    expect(listRequirementsByIds.mock.calls.flat(2)).not.toContain("item-20");
+    expect(formatTargetCode({ kind: "external", source: "lark", number: 20 })).toBe("LK-20");
+    expect(formatTargetCode({ kind: "requirement", number: 3 })).toBe("REQ-3");
+    // 试做从 Lark 行发起：本机项目 + 外部条目（标签 LK-n）。
+    const local = await h.requirementsV2.localProjectFor({ remoteProjectId: PROJECT, larkRecordId: "rec1" });
+    expect(local).toMatchObject({ remoteProjectId: PROJECT, requirement: null, external: { id: "item-20", number: 20, title: "注册流程简化" } });
+  });
+});
+
+describe("本机端点 POST /api/v2/projects/:projectId/lark/records/:recordId/sessions", () => {
+  it("开工选项与旧表的 base / table 交给服务；多余字段与非字符串报 400；语言头按会话语言", async () => {
+    const createLarkRecordSession = vi.fn(async () => ({ id: "s-new" }));
+    const context = createMinimalHttpContext(new FakeRuntime(), { requirementsV2: { createLarkRecordSession } as unknown as RequirementsV2Service });
+    cleanups.push(() => context.close());
+    const post = (payload: Record<string, unknown>, headers: Record<string, string> = {}) =>
+      context.server.inject({
+        method: "POST",
+        url: `/api/v2/projects/${PROJECT}/lark/records/rec1/sessions`,
+        headers: { host: "127.0.0.1:8787", origin: "http://127.0.0.1:8787", ...headers },
+        payload,
+      });
+    const created = await post({ agentId: "codex", approvalMode: "ask", baseToken: BASE, tableId: OLD_TABLE }, { "x-suduo-locale": "en" });
+    expect(created.statusCode).toBe(201);
+    expect(createLarkRecordSession).toHaveBeenCalledWith(PROJECT, "rec1", "en", { agentId: "codex", approvalMode: "ask" }, { baseToken: BASE, tableId: OLD_TABLE });
+    expect((await post({}, { "x-suduo-locale": "zh-CN" })).statusCode).toBe(201);
+    expect(createLarkRecordSession).toHaveBeenLastCalledWith(PROJECT, "rec1", "zh-CN", {}, {});
+    expect((await post({ title: "x" })).statusCode).toBe(400);
+    expect((await post({ tableId: 1 })).statusCode).toBe(400);
+  });
+});

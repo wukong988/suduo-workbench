@@ -184,6 +184,29 @@ export const conversation = {
       dontSend: "不发",
     },
     /** 工具调用前确认卡（能力层一期，ADR-0020）：SuDuo 工具服务里的写工具调用之前问你。 */
+    /** Lark 写工具的确认卡（需求看板接入 Lark X4；需求 11.3「会话确认卡」）。 */
+    lark: {
+      titleWrite: (agent: string | null) => `${agent ?? "Agent"} 想写入 Lark`,
+      titleCreate: (agent: string | null) => `${agent ?? "Agent"} 想在 Lark 里新建一行`,
+      titleDelete: (agent: string | null) => `${agent ?? "Agent"} 想删除 Lark 里的一行`,
+      /** 「注册流程简化（LK-12） · 以 小苏 的 Lark 身份写入」。 */
+      recordLabel: (title: string, code: string | null) => (code === null ? title : `${title}（${code}）`),
+      untitledRecord: "（无标题）",
+      newRecord: "新的一行",
+      asWrite: (name: string) => `以 ${name} 的 Lark 身份写入`,
+      asDelete: (name: string) => `以 ${name} 的 Lark 身份删除`,
+      noIdentity: "还没登录 Lark",
+      tableLabel: "要写入的字段",
+      field: "字段",
+      current: "当前",
+      next: "写入后",
+      empty: "（空）",
+      previewTimeout: "5 秒内没读到当前值，下面只列出要写入的内容。",
+      previewUnreadable: "读不到这一行现在的值，下面只列出要写入的内容。",
+      rawParams: "原始参数",
+      deleteWarning: "Lark 里删除后可能无法恢复。删除每次都要确认。",
+      deleteAction: "删除这一行",
+    },
     toolCall: {
       /** 「Claude Code 想调用 我的 MCP jira · create_issue」。 */
       title: (agent: string | null, what: string) => `${agent ?? "Agent"} 想调用 ${what}`,

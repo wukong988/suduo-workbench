@@ -1,11 +1,23 @@
 import type { Locale, RuntimeToolOutputItem } from "@suduo/client-contracts";
 import {
+  formatExternalItemNumber,
   formatRequirementNumber,
+  type ExternalSource,
   type RequirementDto,
   type UserSummaryDto,
 } from "@suduo/cloud-contracts";
 import { messagesFor } from "../../i18n/messages/index.js";
 import { ApiError, IndeterminateOperationError, renderText } from "../api-error.js";
+
+/**
+ * 挂载目标的短代号（需求看板接入 Lark X4；技术设计 K4）：SuDuo 需求是「REQ-n」，外部看板的一行是来源前缀加编号（Lark 为「LK-n」）。
+ * 本机文件夹、试做分支、工具文字、会话读取里的标签都用它，不再写死「REQ-」。
+ */
+export type TargetCodeInput = { kind: "requirement"; number: number } | { kind: "external"; source: ExternalSource; number: number };
+
+export function formatTargetCode(target: TargetCodeInput): string {
+  return target.kind === "requirement" ? formatRequirementNumber(target.number) : formatExternalItemNumber(target.source, target.number);
+}
 
 /** 单次工具结果的文本上限：代码模式下整串都会进模型上下文，太长就让模型翻页或看文件。 */
 export const TOOL_TEXT_LIMIT = 12_000;
@@ -100,6 +112,8 @@ export function toolFormat(locale: Locale) {
     reasonOf: reason,
     requirementLabel: (requirement: Pick<RequirementDto, "number" | "title">): string =>
       text.requirementLabel(formatRequirementNumber(requirement.number), requirement.title),
+    /** 「LK-12「标题」」（任意挂载目标的短代号 + 标题）。 */
+    targetLabel: (code: string, title: string): string => text.requirementLabel(code, title),
     statusLabel: (status: RequirementDto["status"]): string => statusLabel(status, locale),
     /** 优先级名；无优先级（或旧版需求服务没给）时为「无」。 */
     priorityLabel: (priority: RequirementDto["priority"]): string =>

@@ -5,7 +5,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { useT } from "../../../i18n/provider.js";
-import { anchorCode, priorityTone } from "./model.js";
+import { anchorCode, larkOptionTone, priorityTone } from "./model.js";
 
 /** 卡片上最多显示几个标签，其余折成「+n」。 */
 const TAG_LIMIT = 3;
@@ -103,4 +103,23 @@ export function PriorityBadge({ priority, className }: { priority: LarkOptionVal
       <span className="truncate">{priority.name}</span>
     </Badge>
   );
+}
+
+/** 卡片上的「会话进行中」标记（X4）：有会话在跑时一个点，否则不显示。 */
+export function SessionMarkerView({ marker }: { marker: { count: number; running: boolean } }) {
+  const t = useT();
+  if (!marker.running) return null;
+  return (
+    <span className="inline-flex items-center gap-1 text-caption text-subtle-foreground" title={t.larkBoard.session.marker.sessions(marker.count)} data-testid="lark-card-running">
+      <span className="size-1.5 rounded-full bg-success" aria-hidden="true" />
+      {t.larkBoard.session.marker.running}
+    </span>
+  );
+}
+
+/** 看板列头前的小圆点：Lark 选项的颜色（映射到语义令牌）。 */
+export function OptionDot({ color }: { color: number | null }) {
+  const tone = larkOptionTone(color);
+  if (tone === null) return null;
+  return <span className={cn("size-2 shrink-0 rounded-full", tone)} aria-hidden="true" data-testid="lark-option-dot" />;
 }

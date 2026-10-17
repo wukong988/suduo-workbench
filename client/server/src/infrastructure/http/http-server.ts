@@ -1344,6 +1344,25 @@ function registerRequirementsV2Routes(
     }),
   );
 
+  // 从 Lark 的一行开会话（需求看板接入 Lark X4，需求 4.5）：开工选项同需求会话；换表后旧表的行另带 baseToken / tableId。
+  // 没登录 Lark 也能开（R27）。
+  server.post<{ Params: { projectId: string; recordId: string } }>(
+    "/api/v2/projects/:projectId/lark/records/:recordId/sessions",
+    async (request, reply) => {
+      const body = requireObject<Record<string, unknown>>(request.body === undefined || request.body === null ? {} : request.body);
+      const { baseToken, tableId, ...start } = body;
+      if ((baseToken !== undefined && typeof baseToken !== "string") || (tableId !== undefined && typeof tableId !== "string")) {
+        throw validation((t) => t.lark.board.tableIdInvalid);
+      }
+      return reply.code(201).send(
+        await service.createLarkRecordSession(request.params.projectId, request.params.recordId, request.locale, sessionStartOptions(start), {
+          ...(typeof baseToken === "string" && baseToken !== "" ? { baseToken } : {}),
+          ...(typeof tableId === "string" && tableId !== "" ? { tableId } : {}),
+        }),
+      );
+    },
+  );
+
   server.post<{ Params: { projectId: string } }>(
     "/api/v2/projects/:projectId/sessions",
     async (request, reply) => {

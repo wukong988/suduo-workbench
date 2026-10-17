@@ -276,6 +276,18 @@ export interface SessionListRequirementDto {
   title: string | null;
 }
 
+/** 会话挂在外部看板（Lark）的哪一行（开会话时的快照；需求看板接入 Lark X4）。 */
+export interface SessionListExternalItemDto {
+  externalItemId: string;
+  /** 短代号的数字（LK-12 的 12）。 */
+  number: number | null;
+  title: string | null;
+  recordId: string;
+  /** 这一行所在的表（换表后旧表的行带着它去详情页）。 */
+  baseToken: string;
+  tableId: string;
+}
+
 /** 最后一句话：空白已折叠，最长约 120 字（超出以 … 结尾）。 */
 export interface SessionMessagePreviewDto {
   role: "user" | "assistant";
@@ -285,8 +297,10 @@ export interface SessionMessagePreviewDto {
 /** 跨项目会话列表项：在 SessionDto 之上加项目、需求、预览与运行态。 */
 export interface SessionListItemDto extends SessionDto {
   project: SessionListProjectDto;
-  /** 非需求会话为 null。 */
+  /** 非需求会话为 null（只表示 SuDuo 的需求）。 */
   requirement: SessionListRequirementDto | null;
+  /** 从外部看板（Lark）的一行开的会话；其余为 null。 */
+  externalItem: SessionListExternalItemDto | null;
   kind: SessionKind;
   /** 非房间任务会话为 null。 */
   roomTask: SessionRoomTaskDto | null;

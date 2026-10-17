@@ -1,5 +1,5 @@
 import type { SessionListItemDto } from "@suduo/client-contracts";
-import { formatRequirementNumber } from "@suduo/cloud-contracts";
+import { formatExternalItemNumber, formatRequirementNumber } from "@suduo/cloud-contracts";
 import { ArchiveIcon, HashIcon, MessageCircleIcon, MessagesSquareIcon, MoreHorizontalIcon, PencilIcon, PlusIcon, SearchIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useLossCheck, useT } from "../../i18n/provider.js";
@@ -324,6 +324,13 @@ function SessionRow({
               )}
               {number === null || roomTask !== null ? null : (
                 <span className="shrink-0 rounded-xs bg-muted px-1 font-mono text-muted-foreground">{formatRequirementNumber(number)}</span>
+              )}
+              {item.externalItem == null || roomTask !== null ? null : (
+                // 从 Lark 行开的会话（X4）：短代号 LK-n + 小小的 Lark 标记。
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-xs bg-muted px-1 text-muted-foreground" title={item.externalItem.title ?? undefined} data-testid="session-row-lark">
+                  {item.externalItem.number === null ? null : <span className="font-mono">{formatExternalItemNumber("lark", item.externalItem.number)}</span>}
+                  <span>{t.larkBoard.session.mark}</span>
+                </span>
               )}
               {item.agentId === "codex" ? null : (
                 <span className="shrink-0 rounded-xs bg-muted px-1 text-muted-foreground" title={t.agents.badge(item.agent?.displayName ?? item.agentId)} data-testid="session-row-agent">

@@ -6,10 +6,12 @@ import {
   type RpcConnection,
   type RpcInbound,
   type RpcRequestOptions,
+  toolCallConfirmOptions,
 } from "@suduo/client-contracts";
 import { CodexRuntime } from "../src/infrastructure/runtime/codex/codex-runtime.js";
 import type { SuDuoToolGate } from "../src/infrastructure/mcp/tool-gate.js";
 import { testToolConsent } from "./helpers/tool-consent.js";
+import { ToolConsentService } from "../src/application/session-tools/tool-consent.js";
 import { RuntimeRegistry } from "../src/infrastructure/runtime/runtime-registry.js";
 
 describe("T4 CodexRuntime", () => {
@@ -465,6 +467,65 @@ describe("SuDuo 工具调用前确认（能力层一期 C1-2，2026-10-12 实测
       { id: 72, result: { action: "accept" } },
       { id: 73, result: { action: "decline" } },
     ]);
+  });
+
+  it("Lark 写工具（X4，K10 / K11 / K22）：卡上带「当前 → 写入后」的预览；删除卡没有「完全同意」，已完全同意也照样问；Lark 不能用时不出卡、回 accept 且不记票", async () => {
+    const connection = new FakeRpcConnection();
+    const consent = new ToolConsentService({
+      grantFor: (sessionId) =>
+        sessionId === "s-1" ? { sessionId, toolNames: ["suduo_lark_record_update", "suduo_lark_record_delete", "suduo_lark_record_create"], toolTimeoutSec: 600 } : null,
+      approvals: { listBySession: () => [] },
+    });
+    const larkChange = {
+      operation: "update" as const,
+      record: { recordId: "rec1", title: "注册流程简化", code: "LK-12" },
+      fields: [{ name: "状态", current: "开发中", next: "测试中" }],
+      identity: { name: "小苏" },
+    };
+    const extrasCalls: Array<{ tool: string; args: unknown }> = [];
+    const gate: SuDuoToolGate = {
+      describe: (sessionId, tool) => consent.describe(sessionId, tool),
+      preCall: (sessionId, tool, options) => consent.preCall(sessionId, tool, options),
+      cardExtras: async (_sessionId, tool, args) => {
+        extrasCalls.push({ tool, args });
+        if (tool === "lark_record_create") return { skip: true };
+        return { options: toolCallConfirmOptions(tool), ...(tool === "lark_record_update" ? { larkChange } : {}) };
+      },
+    };
+    const runtime = createRuntime(connection, gate);
+    await start(runtime);
+    consent.grantFullConsent("s-1");
+    connection.inbound = [startedCall("call-d", "lark_record_delete", { record_id: "rec9" }), elicitation(101, { record_id: "rec9" })];
+    const events = await drain(runtime);
+    const cards = events.filter((event) => event.type === "approval.requested").map((event) => asObject(event.payload));
+    // 删除：已完全同意也出卡，卡上只有同意 / 拒绝。
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({ toolCall: { tool: "lark_record_delete", risk: "write", channel: "agent" } });
+    expect((cards[0]!["options"] as JsonValue[]).map((option) => asObject(option)["id"])).toEqual(["accept", "decline"]);
+    expect(connection.responses).toEqual([]);
+    expect(consent.takeTicket("s-1", "lark_record_delete")).toBe(false);
+
+    // 没有完全同意时：改字段的卡上带预览；Lark 不能用（skip）时新建不出卡、回 accept、不发通行票（工具服务那边会兜底说明或再问）。
+    const second = new FakeRpcConnection();
+    const fresh = new ToolConsentService({
+      grantFor: (sessionId) => (sessionId === "s-1" ? { sessionId, toolNames: ["suduo_lark_record_update", "suduo_lark_record_create"], toolTimeoutSec: 600 } : null),
+      approvals: { listBySession: () => [] },
+    });
+    const runtime2 = createRuntime(second, { ...gate, describe: (a, b) => fresh.describe(a, b), preCall: (a, b, c) => fresh.preCall(a, b, c) });
+    await start(runtime2);
+    second.inbound = [
+      startedCall("call-u", "lark_record_update", { fields: { 状态: "测试中" } }),
+      elicitation(103, { fields: { 状态: "测试中" } }),
+      startedCall("call-c", "lark_record_create", { fields: { 需求名: "新" } }),
+      elicitation(102, { fields: { 需求名: "新" } }),
+    ];
+    const update = (await drain(runtime2)).filter((event) => event.type === "approval.requested").map((event) => asObject(event.payload));
+    expect(update).toHaveLength(1);
+    expect(update[0]).toMatchObject({ toolCall: { tool: "lark_record_update", larkChange } });
+    expect((update[0]!["options"] as JsonValue[]).map((option) => asObject(option)["id"])).toEqual(["accept", "acceptForSession", "decline"]);
+    expect(extrasCalls.find((call) => call.tool === "lark_record_update")?.args).toEqual({ fields: { 状态: "测试中" } });
+    expect(second.responses).toEqual([{ id: 102, result: { action: "accept" } }]);
+    expect(fresh.takeTicket("s-1", "lark_record_create")).toBe(false);
   });
 
   it("只读工具、本会话已完全同意的写：直接回 accept，不出卡（完全同意时给工具服务留通行票与标注）", async () => {

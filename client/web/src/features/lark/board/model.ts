@@ -1,4 +1,13 @@
-import type { LarkBoardColumnDto, LarkBoardRecordDto, LarkCellDto, LarkFieldDto, LarkMappingSlot, LarkOptionValueDto, LarkRecordCells } from "@suduo/client-contracts";
+import type {
+  LarkBoardColumnDto,
+  LarkBoardRecordDto,
+  LarkCellDto,
+  LarkFieldDto,
+  LarkMappingSlot,
+  LarkOptionValueDto,
+  LarkRecordCells,
+  SessionListItemDto,
+} from "@suduo/client-contracts";
 import type { ExternalFieldMapping, ExternalItemDto } from "@suduo/cloud-contracts";
 import { formatExternalItemNumber } from "@suduo/cloud-contracts";
 import type { Messages } from "../../../i18n/messages/index.js";
@@ -141,6 +150,56 @@ export function anchorIndex(items: readonly ExternalItemDto[] | undefined, baseT
 
 export function anchorCode(item: ExternalItemDto): string {
   return formatExternalItemNumber(item.source, item.number);
+}
+
+/** 会话挂的 Lark 行的短代号（LK-12）；没有编号为 null。 */
+export function externalCode(number: number | null): string | null {
+  return number === null ? null : formatExternalItemNumber("lark", number);
+}
+
+// ── 选项颜色（看板列头的小圆点） ──────────────────────────────────────────────
+
+/**
+ * Lark 选项的颜色序号（0–54，按色相循环）映射到现有的语义 / 状态令牌（不写色值，亮暗主题各自取值）。
+ * 只取个大概的色相，让列头和 Lark 里看起来对得上；没有颜色时不显示圆点。
+ */
+const OPTION_TONES = [
+  "bg-primary",
+  "bg-status-test",
+  "bg-status-done",
+  "bg-status-dev",
+  "bg-warning",
+  "bg-danger",
+  "bg-status-refine",
+  "bg-status-hold",
+  "bg-status-draft",
+  "bg-status-todo",
+] as const;
+
+export function larkOptionTone(color: number | null): string | null {
+  if (color === null || !Number.isInteger(color) || color < 0) return null;
+  return OPTION_TONES[color % OPTION_TONES.length]!;
+}
+
+// ── 卡片上的会话标记（X4） ────────────────────────────────────────────────────
+
+export interface LarkSessionMarker {
+  /** 这一行的本机会话数（不含已删除）。 */
+  count: number;
+  /** 有会话正在跑。 */
+  running: boolean;
+}
+
+/** 本机会话列表 → 看板这张表上每一行的会话标记（按行 id）。 */
+export function sessionMarkers(items: readonly SessionListItemDto[], tableId: string): Map<string, LarkSessionMarker> {
+  const markers = new Map<string, LarkSessionMarker>();
+  for (const item of items) {
+    const external = item.externalItem;
+    if (external === null || external === undefined || external.tableId !== tableId) continue;
+    const current = markers.get(external.recordId) ?? { count: 0, running: false };
+    markers.set(external.recordId, { count: current.count + 1, running: current.running || item.runStatus.running });
+  }
+  return markers;
 }
 
 /** 「刚刚更新 / x 分钟前更新 / 14:32 更新」。 */

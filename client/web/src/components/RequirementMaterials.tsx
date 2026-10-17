@@ -1,4 +1,5 @@
-import type { SessionContextDto } from "@suduo/client-contracts";
+import type { LarkRecordDto, SessionContextDto, SessionExternalItemDto } from "@suduo/client-contracts";
+import { formatExternalItemNumber } from "@suduo/cloud-contracts";
 import { DownloadIcon, ExternalLinkIcon, FileTextIcon, PaperclipIcon, RotateCwIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -31,6 +32,12 @@ export type SessionContextState =
   | { status: "error"; message: string };
 
 type Remote<T> = { status: "loading" } | { status: "ready"; value: T } | { status: "error"; message: string };
+
+/** Lark 行的详情页地址（需求看板接入 Lark X4）：带上这一行所在的表（换表后旧表的行照样打得开）。 */
+export function larkRecordHref(remoteProjectId: string, item: Pick<SessionExternalItemDto, "recordId" | "baseToken" | "tableId">): string {
+  const query = new URLSearchParams({ base: item.baseToken, table: item.tableId });
+  return `/p/${encodeURIComponent(remoteProjectId)}/requirements/lark/${encodeURIComponent(item.recordId)}?${query.toString()}`;
+}
 
 /** 需求详情页地址：`/p/<远程项目>/requirements/<编号>`；没有编号时用需求 ID（路由同样认）。 */
 export function requirementPageHref(context: SessionContextDto): string | null {
@@ -73,6 +80,9 @@ export function RequirementMaterials({
     );
   }
   const value = context.value;
+  if (value.kind === "external" && value.externalItem != null && value.remoteProjectId !== null) {
+    return <ExternalItemSummary key={value.externalItem.externalItemId} remoteProjectId={value.remoteProjectId} item={value.externalItem} onNavigate={onNavigate} />;
+  }
   if (value.requirement === null) {
     return (
       <div className="flex flex-col items-center gap-2 py-10 text-center" data-testid="requirement-materials" data-state="ready" data-linked="false">
@@ -163,6 +173,77 @@ function RequirementSummary({ context, onNavigate }: { context: SessionContextDt
           </ul>
         ) : null}
       </section>
+    </div>
+  );
+}
+
+/**
+ * 从 Lark 行开的会话（X4）：右栏「需求」标签显示这一行——短代号与 Lark 标记、分列、标题、优先级与负责人，「打开这一行」（站内详情）
+ * 与「在 Lark 打开」。以本人身份实时读；读不到时说明原因，显示开会话时记下的标题，可以重试（R2：查不到 ≠ 没有）。
+ */
+function ExternalItemSummary({ remoteProjectId, item, onNavigate }: { remoteProjectId: string; item: SessionExternalItemDto; onNavigate(path: string): void }) {
+  const t = useT();
+  const text = t.larkBoard.session.materials;
+  const key = `${item.baseToken}/${item.tableId}/${item.recordId}`;
+  const [record, retry] = useRemote<LarkRecordDto>(key, () => api.larkRecord(remoteProjectId, item.recordId, { baseToken: item.baseToken, tableId: item.tableId }));
+  const current = record.status === "ready" ? record.value : null;
+  const code = current?.externalItem != null ? formatExternalItemNumber(current.externalItem.source, current.externalItem.number) : item.number === null ? null : formatExternalItemNumber("lark", item.number);
+  const title = current?.title.trim() ? current.title : (item.title ?? t.larkBoard.session.untitled);
+  const href = larkRecordHref(remoteProjectId, item);
+  return (
+    <div className="flex flex-col gap-5" data-testid="requirement-materials" data-state="ready" data-linked="true" data-source="lark">
+      <section className="flex flex-col gap-1.5">
+        <div className="flex items-center gap-2">
+          {code === null ? null : <span className="shrink-0 font-mono text-caption text-subtle-foreground" data-testid="lark-material-code">{code}</span>}
+          <Badge variant="outline" data-testid="lark-material-mark">{t.larkBoard.session.mark}</Badge>
+          {current?.column == null ? null : <Badge variant="neutral">{current.column.name}</Badge>}
+        </div>
+        <h3 className="m-0 text-body font-semibold text-foreground" data-testid="requirement-material-title">{title}</h3>
+        {current === null ? null : (
+          <p className="m-0 text-caption text-subtle-foreground">
+            {[current.priority?.name ?? null, current.assignee.length === 0 ? null : current.assignee.join(t.lark.listSeparator)].filter((part) => part !== null).join(" · ") ||
+              text.fromLark}
+          </p>
+        )}
+        {record.status === "loading" ? <p className="m-0 text-caption text-subtle-foreground">{text.loading}</p> : null}
+        {record.status === "error" ? <Unavailable message={text.unreadable(record.message)} onRetry={retry} part="lark-record" /> : null}
+        <div className="flex flex-wrap items-center gap-3">
+          <a
+            href={href}
+            className="inline-flex w-fit items-center gap-1 rounded-xs text-small text-primary-text underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+            data-testid="requirement-material-open"
+            onClick={(event) => {
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+              event.preventDefault();
+              onNavigate(href);
+            }}
+          >
+            {text.openDetail}
+          </a>
+          {current?.sharedUrl == null ? null : (
+            <a
+              href={current.sharedUrl}
+              target="_blank"
+              rel="noreferrer noopener"
+              className="inline-flex w-fit items-center gap-1 rounded-xs text-small text-primary-text underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+              data-testid="lark-material-open-in-lark"
+            >
+              {text.openInLark}
+              <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
+            </a>
+          )}
+        </div>
+      </section>
+      {current === null || current.sections.length === 0 ? null : (
+        <section className="flex flex-col gap-3">
+          {current.sections.map((section) => (
+            <div key={section.fieldId} className="flex flex-col gap-1">
+              <h4 className="m-0 text-small font-semibold text-foreground">{section.name}</h4>
+              <p className="m-0 line-clamp-6 text-small whitespace-pre-wrap text-muted-foreground">{section.text}</p>
+            </div>
+          ))}
+        </section>
+      )}
     </div>
   );
 }

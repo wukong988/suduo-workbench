@@ -17,6 +17,7 @@ export const sharedDraft = {
   notDraft: "这份草稿已经丢弃了，不能再改、再发。",
   notDiscardable: "已发布的不能在这里丢弃（团队服务器上那份还在）；要收回去需求的「AI 协作」里撤回。",
   changedSinceOpen: "草稿在你编辑期间变了（Agent 又交了一版，或在别的页面改过）：可以载入最新的，或用你的修改覆盖。",
+  externalNotSupported: "这份草稿挂在外部看板的一行上，发布到外部条目还没接上（后续版本支持）。",
   changedSincePreview: "草稿在你预览之后变了（Agent 又交了一版，或在别的页面改过），这次没发出去：请看一遍最新的内容再发布。",
   publishNotFound: "发布失败：团队服务器上找不到这条需求，或服务器还不支持共享到需求（需要升级）。",
   snapshotTooLarge: (sizeKb: number, limitKb: number) => `选的回合合起来约 ${String(sizeKb)} KB，超过会话快照 ${String(limitKb)} KB 的上限：少选几轮再生成。`,

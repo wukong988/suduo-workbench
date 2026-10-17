@@ -224,7 +224,9 @@ export interface TrialDto {
   projectId: string;
   remoteProjectId: string | null;
   remoteRequirementId: string | null;
-  /** 「REQ-12 标题」；项目会话发起为 null。 */
+  /** 从外部看板（Lark）的一行发起时的外部条目；其余为 null。 */
+  externalItemId: string | null;
+  /** 「REQ-12 标题」或「LK-3 标题」；项目会话发起为 null。 */
   requirementLabel: string | null;
   task: string;
   /** 各版都基于这次提交。 */
@@ -251,7 +253,14 @@ export interface TrialPrecheckDto {
   localProjectId: string;
 }
 
-export type TrialTarget = { remoteRequirementId: string } | { remoteProjectId: string };
+/**
+ * 试做的目标：SuDuo 需求、项目，或外部看板（Lark）的一行（需求看板接入 Lark X4：`larkRecordId` 必填，
+ * 换表后旧表的行另带 `baseToken` / `tableId`）。
+ */
+export type TrialTarget =
+  | { remoteRequirementId: string }
+  | { remoteProjectId: string }
+  | { remoteProjectId: string; larkRecordId: string; baseToken?: string; tableId?: string };
 
 /** POST /api/v1/trials：同一任务交给两三家 Agent 各做一版。 */
 export interface StartTrialRequest {
@@ -305,7 +314,9 @@ export interface SharedDraftDto {
   sessionId: string | null;
   /** 从哪次评审生成（评审报告）。 */
   reviewId: string | null;
-  remoteRequirementId: string;
+  /** 挂在哪条 SuDuo 需求上；挂外部条目（X5 起）时为 null，`externalItemId` 非空。 */
+  remoteRequirementId: string | null;
+  externalItemId: string | null;
   agentId: string | null;
   title: string;
   content: SharedItemContent;

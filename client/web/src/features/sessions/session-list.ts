@@ -1,5 +1,5 @@
 import type { SessionKind, SessionListItemDto } from "@suduo/client-contracts";
-import { formatRequirementNumber } from "@suduo/cloud-contracts";
+import { formatExternalItemNumber, formatRequirementNumber } from "@suduo/cloud-contracts";
 import { infiniteQueryOptions, type InfiniteData } from "@tanstack/react-query";
 import { isToday, isYesterday } from "date-fns";
 import { api } from "../../api/client.js";
@@ -97,11 +97,14 @@ export function matchesSearch(item: SessionListItemDto, keyword: string): boolea
   const query = keyword.trim().toLowerCase();
   if (query === "") return true;
   const number = item.requirement?.number ?? null;
+  // 从 Lark 行开的会话（X4）：也按短代号（LK-12）与这一行的标题找。
+  const external = item.externalItem ?? null;
   const haystack = [
     item.title,
     item.roomTask?.roomName ?? "",
     item.requirement?.title ?? "",
     number === null ? "" : `${formatRequirementNumber(number)} ${number}`,
+    external === null ? "" : `${external.number === null ? "" : formatExternalItemNumber("lark", external.number)} ${external.title ?? ""}`,
     item.project.name,
     item.preview?.text ?? "",
   ]

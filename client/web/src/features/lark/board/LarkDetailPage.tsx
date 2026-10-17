@@ -1,10 +1,18 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import { ChevronRightIcon } from "lucide-react";
+import type { LarkRecordDto } from "@suduo/client-contracts";
+import type { ExternalItemDto } from "@suduo/cloud-contracts";
+import { ChevronRightIcon, PlayIcon } from "lucide-react";
 import { useEffect } from "react";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useT } from "../../../i18n/provider.js";
+import { useOptionalSessionLauncher } from "../../../app/shell/SessionLauncher.js";
+import { LocalDirectory } from "../../requirements/RequirementDetailPage.js";
+import { LocalSessions } from "../../requirements/sections/LocalSessions.js";
+import { OptionDot, PriorityBadge } from "./LarkCard.js";
 import { useLarkConnection } from "../connection.js";
 import { LarkGate } from "../LarkGate.js";
 import { AnchorFallback, LarkRecordContent } from "./LarkRecordContent.js";
@@ -29,7 +37,8 @@ export function validateLarkDetailSearch(search: Record<string, unknown>): LarkD
 
 /**
  * Lark 一行的详情页（需求 4.4）：`/p/$projectId/requirements/lark/$recordId`。内容与速览相同，排版放宽；Esc 回到看板。
- * 「开工」「讨论」「本机会话」随 X4 / X5 加进来；现在只有「在 Lark 打开」。
+ * 头部「开工」（X4，主要按钮）与「在 Lark 打开」；右栏与 SuDuo 需求详情页的属性栏同一样子：属性（分列、优先级、负责人、标签、LK-n）、
+ * 本机代码目录、本机会话（读不到 Lark 时也照常显示）。「讨论」「AI 协作」随 X5 加。
  */
 export function LarkDetailPage({ projectId, recordId, search }: { projectId: string; recordId: string; search: LarkDetailSearch }) {
   const t = useT();
@@ -52,6 +61,19 @@ export function LarkDetailPage({ projectId, recordId, search }: { projectId: str
   const tableUrl = config.data?.board?.url ?? null;
   const openUrl = record.data?.sharedUrl ?? anchor?.url ?? tableUrl;
   const code = anchor === null ? null : anchorCode(anchor);
+
+  const launcher = useOptionalSessionLauncher();
+  const startTitle = (record.data?.title ?? anchor?.titleSnapshot ?? "").trim();
+  const start = () =>
+    launcher?.launch({
+      kind: "external",
+      remoteProjectId: projectId,
+      recordId,
+      ...(search.base === undefined ? {} : { baseToken: search.base }),
+      ...(search.table === undefined ? {} : { tableId: search.table }),
+      title: startTitle,
+      subject: [code, startTitle === "" ? t.larkBoard.session.untitled : startTitle].filter((part) => part !== null).join(" "),
+    });
 
   const back = () => {
     if (fromList) {
@@ -100,27 +122,114 @@ export function LarkDetailPage({ projectId, recordId, search }: { projectId: str
           )}
         </nav>
         <div className="flex-1" />
-        {/* X4 / X5：「开工」「讨论」放在这里。 */}
+        {/* X5：「讨论」放在这里。 */}
         {openUrl === null ? null : <OpenInLarkButton url={openUrl} variant="secondary" />}
+        {launcher === null ? null : (
+          <Button variant="primary" title={t.larkBoard.session.startHint} disabled={launcher.launching} onClick={start} data-testid="lark-detail-start">
+            <PlayIcon />
+            {t.larkBoard.session.start}
+          </Button>
+        )}
       </header>
       <div className="flex min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-[880px] flex-col gap-6 px-8 py-6">
-          {record.data === undefined && anchor !== null && (!ready || record.isError) ? <AnchorFallback item={anchor} variant="page" /> : null}
-          <LarkGate connection={connection.data} purpose="detail">
-            {record.data !== undefined ? (
-              <LarkRecordContent record={record.data} variant="page" />
-            ) : record.isError ? (
-              <LarkFailureState error={record.error} scope="record" openUrl={tableUrl} busy={record.isFetching} onRetry={() => void record.refetch()} />
-            ) : (
-              <div className="flex flex-col gap-4" aria-busy="true" aria-label={text.loading}>
-                <Skeleton className="h-8 w-3/5" />
-                <Skeleton className="h-4 w-2/5" />
-                <Skeleton className="h-24 w-full" />
-              </div>
-            )}
-          </LarkGate>
+        <div className="mx-auto flex w-full max-w-[1120px] gap-10 px-8 py-6">
+          <div className="flex min-w-0 flex-1 flex-col gap-6">
+            {record.data === undefined && anchor !== null && (!ready || record.isError) ? <AnchorFallback item={anchor} variant="page" /> : null}
+            <LarkGate connection={connection.data} purpose="detail">
+              {record.data !== undefined ? (
+                <LarkRecordContent record={record.data} variant="page" />
+              ) : record.isError ? (
+                <LarkFailureState error={record.error} scope="record" openUrl={tableUrl} busy={record.isFetching} onRetry={() => void record.refetch()} />
+              ) : (
+                <div className="flex flex-col gap-4" aria-busy="true" aria-label={text.loading}>
+                  <Skeleton className="h-8 w-3/5" />
+                  <Skeleton className="h-4 w-2/5" />
+                  <Skeleton className="h-24 w-full" />
+                </div>
+              )}
+            </LarkGate>
+          </div>
+          <LarkPropertiesRail projectId={projectId} recordId={recordId} tableId={search.table} record={record.data ?? null} anchor={anchor} />
         </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * Lark 行详情的右栏（X4）：与 SuDuo 需求详情页的属性栏同一样子，只读（编辑去 Lark，R9）。属性来自以本人身份读到的这一行，
+ * 读不到时只有短代号；本机代码目录与本机会话照常显示（需求 4.4「读不到时」）。
+ */
+function LarkPropertiesRail({
+  projectId,
+  recordId,
+  tableId,
+  record,
+  anchor,
+}: {
+  projectId: string;
+  recordId: string;
+  tableId: string | undefined;
+  record: LarkRecordDto | null;
+  anchor: ExternalItemDto | null;
+}) {
+  const t = useT();
+  const text = t.larkBoard.session.rail;
+  const none = <span className="text-subtle-foreground">{text.none}</span>;
+  const assignees = record?.assignee.join(t.lark.listSeparator) ?? "";
+  return (
+    <aside className="hidden w-[280px] shrink-0 flex-col gap-6 lg:flex" aria-label={text.label} data-testid="lark-detail-rail">
+      <dl className="m-0 grid grid-cols-[72px_minmax(0,1fr)] items-center gap-x-3 gap-y-3 text-small">
+        {record === null || !record.fromCurrentTable ? null : (
+          <>
+            <dt className="text-subtle-foreground">{text.column}</dt>
+            <dd className="m-0 flex min-w-0 items-center gap-1.5" data-testid="lark-rail-column">
+              {record.column === null ? (
+                none
+              ) : (
+                <>
+                  <OptionDot color={record.column.color} />
+                  <span className="truncate">{record.column.name}</span>
+                </>
+              )}
+            </dd>
+            <dt className="text-subtle-foreground">{text.priority}</dt>
+            <dd className="m-0">{record.priority === null ? none : <PriorityBadge priority={record.priority} />}</dd>
+            <dt className="text-subtle-foreground">{text.assignee}</dt>
+            <dd className="m-0 flex min-w-0 items-center gap-1.5" title={assignees}>
+              {record.assignee.length === 0 ? (
+                none
+              ) : (
+                <>
+                  <Avatar size="md" aria-hidden="true">
+                    <AvatarFallback name={record.assignee[0] ?? ""} />
+                  </Avatar>
+                  <span className="truncate">{assignees}</span>
+                </>
+              )}
+            </dd>
+            <dt className="text-subtle-foreground">{text.tags}</dt>
+            <dd className="m-0 flex min-w-0 flex-wrap gap-1">
+              {record.tags.length === 0
+                ? none
+                : record.tags.map((tag, index) => (
+                    <Badge key={`${tag.name}-${String(index)}`} variant="outline" className="max-w-[160px]">
+                      <span className="truncate">{tag.name}</span>
+                    </Badge>
+                  ))}
+            </dd>
+          </>
+        )}
+        <dt className="text-subtle-foreground">{text.code}</dt>
+        <dd className="m-0 font-mono text-caption" data-testid="lark-rail-code">
+          {anchor === null ? <span className="font-sans text-subtle-foreground">{text.noCode}</span> : anchorCode(anchor)}
+        </dd>
+      </dl>
+      <LocalDirectory projectId={projectId} />
+      <section className="flex flex-col gap-2">
+        <h2 className="m-0 text-small font-semibold">{text.sessions}</h2>
+        <LocalSessions projectId={projectId} larkRow={{ recordId, tableId }} />
+      </section>
+    </aside>
   );
 }

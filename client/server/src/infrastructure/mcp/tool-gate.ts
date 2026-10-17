@@ -1,4 +1,10 @@
-import { SUDUO_WRITE_TOOL_NAMES, type RuntimeToolServer, type ToolCallSourceDto } from "@suduo/client-contracts";
+import {
+  SUDUO_WRITE_TOOL_NAMES,
+  toolCallConfirmOptions,
+  type LarkChangePreviewDto,
+  type RuntimeToolServer,
+  type ToolCallSourceDto,
+} from "@suduo/client-contracts";
 
 /**
  * 工具调用前确认的闸门（能力层一期 C1-2，ADR-0020）：三家运行时在 Agent 来问（Codex 征求同意、Claude 权限回调、
@@ -25,7 +31,18 @@ export type ToolGateVerdict =
   /** 只读档里的写（或认不出的）调用：直接拒（用户选了只读），不问、不按完全同意放行（C1-2 复核中 1）。 */
   | { verdict: "deny"; reason: "readonly"; entry: ToolGateEntry | null };
 
+/**
+ * 确认卡的补充（需求看板接入 Lark X4，技术设计 K10、K11、K22）：卡上的选项（删除 Lark 的行没有「完全同意」）与
+ * Lark 写工具的「字段 / 当前 / 写入后」预览。skip = 不出卡：Lark 不能用或输入不对，放行这一次调用（不发通行票），
+ * 由工具调用本身回说明（工具服务那边没有通行票，万一情况变了照样兜底再问）。
+ */
+export type ToolCardExtras =
+  | { skip: true }
+  | { skip?: false; options: ReadonlyArray<{ id: string; decision: string }>; larkChange?: LarkChangePreviewDto };
+
 export interface SuDuoToolGate {
+  /** 出卡前取补充（异步：Lark 写工具要读当前值，5 秒为限）；不接时按工具名给选项。 */
+  cardExtras?(sessionId: string, mcpName: string, args: unknown): Promise<ToolCardExtras>;
   /** 这个会话被授予的工具（MCP 名）；不在授予清单里、或认不出为 null。 */
   describe(sessionId: string, mcpName: string): ToolGateEntry | null;
   /** 调用前：只读放行；只读档里的写拒绝；本会话已「完全同意」的写放行；其余要问。 */
@@ -71,4 +88,15 @@ export async function toolVerdictAsync(gate: SuDuoToolGate | undefined, sessionI
 export function toolGateLabel(entry: ToolGateEntry | null, fallback: string): string {
   if (entry === null) return fallback;
   return entry.source.kind === "capability" ? `${entry.source.name} · ${entry.upstreamTool ?? entry.tool}` : entry.tool;
+}
+
+/** 运行时出卡前用：有闸门问闸门（出错按工具名给选项），没有按工具名给选项。 */
+export async function toolCardExtras(gate: SuDuoToolGate | undefined, sessionId: string | null, mcpName: string, args: unknown): Promise<ToolCardExtras> {
+  const fallback: ToolCardExtras = { options: toolCallConfirmOptions(mcpName) };
+  if (gate?.cardExtras === undefined || sessionId === null) return fallback;
+  try {
+    return await gate.cardExtras(sessionId, mcpName, args);
+  } catch {
+    return fallback;
+  }
 }

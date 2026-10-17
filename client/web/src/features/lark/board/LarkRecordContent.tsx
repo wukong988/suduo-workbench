@@ -43,7 +43,8 @@ export function LarkRecordContent({ record, variant }: { record: LarkRecordDto; 
           {text.oldTableDescription}
         </Banner>
       )}
-      {record.fromCurrentTable ? <MappedFields record={record} /> : null}
+      {/* 详情页宽屏时右栏已有这些属性（X4），这里只在窄屏显示（同 SuDuo 需求详情的 CompactProperties）。 */}
+      {record.fromCurrentTable ? <MappedFields record={record} className={variant === "page" ? "lg:hidden" : undefined} /> : null}
       {record.sections.map((section) => (
         <section key={section.fieldId} className="flex flex-col gap-1.5" data-testid="lark-section">
           <h3 className="m-0 text-small font-semibold">{section.name}</h3>
@@ -73,7 +74,7 @@ export function LarkRecordContent({ record, variant }: { record: LarkRecordDto; 
       )}
       <section className="flex flex-col gap-2.5">
         <h3 className="m-0 text-small font-semibold">{text.activity}</h3>
-        {/* 「讨论」「本机会话」「AI 协作」区块随 X4 / X5 加在这里（与 SuDuo 需求的速览同一位置）。 */}
+        {/* 「讨论」「AI 协作」区块随 X5 加在这里（与 SuDuo 需求的速览同一位置）；本机会话在速览底部与详情页右栏（X4）。 */}
         {record.externalItem === null ? (
           <p className="m-0 text-caption text-subtle-foreground" data-testid="lark-activity-empty">{text.activityEmpty}</p>
         ) : (
@@ -84,12 +85,12 @@ export function LarkRecordContent({ record, variant }: { record: LarkRecordDto; 
   );
 }
 
-function MappedFields({ record }: { record: LarkRecordDto }) {
+function MappedFields({ record, className }: { record: LarkRecordDto; className?: string | undefined }) {
   const t = useT();
   const text = t.larkBoard.peek.field;
   if (record.priority === null && record.assignee.length === 0 && record.tags.length === 0) return null;
   return (
-    <dl className="m-0 grid grid-cols-[72px_minmax(0,1fr)] gap-x-3 gap-y-2.5 text-small" data-testid="lark-mapped-fields">
+    <dl className={cn("m-0 grid grid-cols-[72px_minmax(0,1fr)] gap-x-3 gap-y-2.5 text-small", className)} data-testid="lark-mapped-fields">
       {record.priority === null ? null : (
         <>
           <dt className="text-subtle-foreground">{text.priority}</dt>

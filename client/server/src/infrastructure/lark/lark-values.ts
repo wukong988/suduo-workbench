@@ -307,3 +307,134 @@ function guessCell(value: unknown): LarkCellDto | null {
   }
   return { kind: "other", text: json.length > UNKNOWN_JSON_MAX ? `${json.slice(0, UNKNOWN_JSON_MAX)}…` : json };
 }
+
+// ── 写入侧的取值转换（需求看板接入 Lark X4；技术设计 4.4「取值转换（写）」） ─────────────────────────────
+
+/**
+ * 一期能写的字段类型：文本、数字、单选（按选项名）、多选、日期（ISO 或毫秒时间戳）、复选框、超链接。
+ * 人员、附件、关联、公式等不支持（工具与改动提案直接说明）。格式按飞书开放平台「新增 / 更新记录」文档核对（2026-10-17）：
+ * 文本是字符串，数字是数值，单选是选项名，多选是选项名数组，日期是毫秒时间戳，复选框是布尔，超链接是 `{text, link}`；写 null 清空。
+ */
+export const LARK_WRITABLE_TYPES: ReadonlySet<number> = new Set([
+  LARK_FIELD_TYPES.text,
+  LARK_FIELD_TYPES.number,
+  LARK_FIELD_TYPES.singleSelect,
+  LARK_FIELD_TYPES.multiSelect,
+  LARK_FIELD_TYPES.dateTime,
+  LARK_FIELD_TYPES.checkbox,
+  LARK_FIELD_TYPES.url,
+]);
+
+/** 写入时的字段说明（字段清单里的一项）。 */
+export interface LarkWriteField {
+  name: string;
+  type: number;
+  options?: readonly LarkOptionDto[];
+}
+
+/** 取值不对的原因（调用方按会话语言说明，输入校验，不是守卫）。 */
+export type LarkWriteProblem =
+  | { kind: "unsupported"; type: number }
+  | { kind: "invalid"; expected: "text" | "number" | "singleSelect" | "multiSelect" | "date" | "checkbox" | "url" | "appendTextOnly" | "appendString" | "createNoAppend" }
+  | { kind: "unknownOption"; value: string };
+
+/**
+ * 解析后的写入意图：set = 写这个值（`value` 是交给 Lark 的形状，`text` 是给人看的文字，清空时为空串）；
+ * append = 文字字段追加（执行时读当前值再拼，见 `appendText`）。
+ */
+export type LarkWriteIntent = { kind: "set"; value: unknown; text: string } | { kind: "append"; text: string };
+
+export function parseLarkWrite(field: LarkWriteField, raw: unknown, options: { create?: boolean } = {}): { ok: true; intent: LarkWriteIntent } | { ok: false; problem: LarkWriteProblem } {
+  if (!LARK_WRITABLE_TYPES.has(field.type)) return { ok: false, problem: { kind: "unsupported", type: field.type } };
+  const appendObject = record(raw);
+  if (appendObject !== null && "append" in appendObject && Object.keys(appendObject).length === 1) {
+    if (options.create === true) return invalid("createNoAppend");
+    if (field.type !== LARK_FIELD_TYPES.text) return invalid("appendTextOnly");
+    const text = appendObject["append"];
+    if (typeof text !== "string" || text.trim() === "") return invalid("appendString");
+    return { ok: true, intent: { kind: "append", text } };
+  }
+  if (raw === null) return { ok: true, intent: { kind: "set", value: null, text: "" } };
+  switch (field.type) {
+    case LARK_FIELD_TYPES.text:
+      return typeof raw === "string" ? set(raw, raw) : typeof raw === "number" && Number.isFinite(raw) ? set(String(raw), String(raw)) : invalid("text");
+    case LARK_FIELD_TYPES.number: {
+      const number = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() !== "" ? Number(raw.trim()) : Number.NaN;
+      return Number.isFinite(number) ? set(number, String(number)) : invalid("number");
+    }
+    case LARK_FIELD_TYPES.singleSelect: {
+      if (typeof raw !== "string" || raw.trim() === "") return invalid("singleSelect");
+      const option = findOption(field, raw);
+      if (option === null) return { ok: false, problem: { kind: "unknownOption", value: raw.trim() } };
+      return set(option, option);
+    }
+    case LARK_FIELD_TYPES.multiSelect: {
+      const list = Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(/[,，]/u) : null;
+      if (list === null || !list.every((item) => typeof item === "string")) return invalid("multiSelect");
+      const names: string[] = [];
+      for (const item of list as string[]) {
+        if (item.trim() === "") continue;
+        const option = findOption(field, item);
+        if (option === null) return { ok: false, problem: { kind: "unknownOption", value: item.trim() } };
+        if (!names.includes(option)) names.push(option);
+      }
+      return set(names, names.join(LIST_SEPARATOR));
+    }
+    case LARK_FIELD_TYPES.dateTime: {
+      const ms = dateMs(raw);
+      return ms === null ? invalid("date") : set(ms, new Date(ms).toISOString());
+    }
+    case LARK_FIELD_TYPES.checkbox: {
+      const value = raw === true || raw === "true" ? true : raw === false || raw === "false" ? false : null;
+      return value === null ? invalid("checkbox") : set(value, String(value));
+    }
+    case LARK_FIELD_TYPES.url: {
+      const entry = record(raw);
+      const link = entry === null ? (typeof raw === "string" ? raw.trim() : null) : str(entry["link"]);
+      if (link === null || !/^https?:\/\/\S+$/iu.test(link)) return invalid("url");
+      const text = entry === null ? link : (str(entry["text"]) ?? link);
+      return set({ text: text.trim() === "" ? link : text, link }, text.trim() === "" ? link : `${text} ${link}`);
+    }
+    default:
+      return { ok: false, problem: { kind: "unsupported", type: field.type } };
+  }
+}
+
+/** 文字追加（技术设计 4.3）：当前内容 + 换行 + 新内容；当前为空时就是新内容。 */
+export function appendText(current: string | null, addition: string): string {
+  const base = current ?? "";
+  return base.trim() === "" ? addition : `${base}\n${addition}`;
+}
+
+/** 字段类型能不能用工具写（工具说明里标出）。 */
+export function larkWritable(type: number): boolean {
+  return LARK_WRITABLE_TYPES.has(type);
+}
+
+function set(value: unknown, text: string): { ok: true; intent: LarkWriteIntent } {
+  return { ok: true, intent: { kind: "set", value, text } };
+}
+
+function invalid(expected: Extract<LarkWriteProblem, { kind: "invalid" }>["expected"]): { ok: false; problem: LarkWriteProblem } {
+  return { ok: false, problem: { kind: "invalid", expected } };
+}
+
+/** 选项名按原样匹配，找不到再忽略大小写与首尾空白；返回表里的写法。 */
+function findOption(field: LarkWriteField, value: string): string | null {
+  const options = field.options ?? [];
+  const exact = options.find((option) => option.name === value);
+  if (exact !== undefined) return exact.name;
+  const wanted = value.trim().toLowerCase();
+  return options.find((option) => option.name.trim().toLowerCase() === wanted)?.name ?? null;
+}
+
+/** 日期：毫秒时间戳（数字或数字串）或 ISO（2026-10-17、2026-10-17T10:00:00+08:00）。 */
+function dateMs(raw: unknown): number | null {
+  if (typeof raw === "number") return Number.isFinite(raw) && raw > 0 ? Math.round(raw) : null;
+  if (typeof raw !== "string") return null;
+  const value = raw.trim();
+  if (/^\d{10,13}$/u.test(value)) return Number(value);
+  if (!/^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/u.test(value)) return null;
+  const ms = Date.parse(value.replace(" ", "T"));
+  return Number.isFinite(ms) ? ms : null;
+}

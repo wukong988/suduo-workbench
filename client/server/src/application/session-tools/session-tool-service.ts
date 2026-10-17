@@ -2,11 +2,14 @@ import type { HandoffTools } from "../collab/handoff-tools.js";
 import { randomUUID } from "node:crypto";
 import {
   SUDUO_MCP_CONNECTION_ID,
+  SUDUO_MCP_TOOL_TIMEOUT_SEC,
   SUDUO_TOOL_CONFIRM_CONNECTION_ID,
   SUDUO_TOOL_CONFIRM_METHOD,
   SUDUO_TOOL_NATIVE_METHOD,
   TOOL_CALL_CONFIRM_OPTIONS,
   currentSuDuoToolName,
+  isAlwaysAskToolName,
+  toolCallConfirmOptions,
   isRetiredSuDuoToolName,
   toolCallArguments,
   toolCallConfirmationOf,
@@ -34,14 +37,17 @@ import type { SessionThreadRecord, SessionThreadRepository } from "../../infrast
 import type { ToolConfirmationHandler } from "../approval-service.js";
 import type { EventLedger } from "../event-ledger.js";
 import type { McpForwardedResult, McpToolCallResult, McpToolContent, McpToolDefinition, McpToolHost } from "../../infrastructure/mcp/mcp-endpoint.js";
-import { toolGateLabel } from "../../infrastructure/mcp/tool-gate.js";
+import { toolGateLabel, type ToolCardExtras } from "../../infrastructure/mcp/tool-gate.js";
 import type { ToolGrant } from "../../infrastructure/mcp/tool-tokens.js";
 import {
   internalToolName,
   isDelegationToolName,
   isHandoffToolName,
+  isLarkToolName,
+  isLarkWriteTool,
   isReviewToolName,
   isWriteTool,
+  LARK_TOOL_NAMES,
   mcpToolName,
   mcpToolSpecsFor,
   mcpToolText,
@@ -51,6 +57,7 @@ import {
 } from "./catalog.js";
 import { failure, limitToolResult, textResult, toolFormat, type ToolResult } from "./format.js";
 import type { RequirementTools, ToolSessionContext } from "./requirement-tools.js";
+import type { LarkTools } from "./lark-tools.js";
 import type { RoomTools } from "./room-tools.js";
 import type { SessionContextService } from "./session-context.js";
 
@@ -62,6 +69,10 @@ const FALLBACK_LOCALE: Locale = "zh-CN";
 
 /** 经 MCP 的写工具在 Agent 工具超时前多少秒转草稿（S0：Codex 超时既不断开也不取消，只能自己计时）。 */
 const MCP_DRAFT_MARGIN_SEC = 30;
+
+/** 旧的 dynamicTools 通道里 Lark 写工具挂起等确认的时限（同 MCP 通道：工具超时减余量）。 */
+const DYNAMIC_CONFIRM_MS = (SUDUO_MCP_TOOL_TIMEOUT_SEC - MCP_DRAFT_MARGIN_SEC) * 1000;
+
 
 /** 只进日志的报错说明：开发者看的，固定英文。 */
 function logReason(error: unknown): string {
@@ -90,6 +101,8 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
   private readonly confirmPending = new Map<string, { sessionId: string; settle: (outcome: ConfirmOutcome) => void }>();
   /** 调用前确认后直接发出的评论（重复提示用；只在内存里，原来的发评论卡的结果在审批表里）。 */
   private readonly sentComments = new Map<string, Array<{ fingerprint: string; at: number }>>();
+  /** 旧 dynamicTools 通道里挂起等确认的 Lark 写调用：Codex 撤回时中止。 */
+  private readonly dynamicCalls = new Map<string, AbortController>();
 
   constructor(
     private readonly deps: {
@@ -109,6 +122,8 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
       reviewTools?: ReviewTools;
       /** 交接包（多 Agent 协作 S11）；不传时交接包工具一律回「不可用」。 */
       handoffTools?: HandoffTools;
+      /** 会话里的 Lark 工具（需求看板接入 Lark X4）；不传时 Lark 工具一律回「不可用」。 */
+      larkTools?: LarkTools;
       /**
        * 会话记录：会话没关联 SuDuo 项目（取不到工具上下文）时，按它记下的语言回包；
        * 会话记录也查不到时用 `FALLBACK_LOCALE`。必填，免得漏接时英文会话悄悄收到中文。
@@ -139,6 +154,33 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
   /** 交接包工具同理（依赖草稿服务）。 */
   setHandoffTools(tools: HandoffTools): void {
     this.deps.handoffTools = tools;
+  }
+
+  /** Lark 工具同理（依赖 Lark 账号与看板）。 */
+  setLarkTools(tools: LarkTools): void {
+    this.deps.larkTools = tools;
+  }
+
+  /**
+   * Agent 来问时（Codex 征求同意、Claude 权限回调、ACP 权限请求）运行时在出卡前取的补充（技术设计 K10）：
+   * 卡上的选项（删除没有「完全同意」，K11）；Lark 写工具另带「字段 / 当前 / 写入后」的预览（5 秒为限）。
+   * Lark 不能用或输入不对时不出卡（K22）：运行时放行这一次调用（不发通行票），工具调用本身回说明；万一那时已能用、输入也对，
+   * 工具服务没有通行票，照样兜底挂起来问。出错时只给选项。
+   */
+  async cardExtras(sessionId: string, mcpName: string, args: unknown): Promise<ToolCardExtras> {
+    const options = toolCallConfirmOptions(mcpName);
+    const internal = internalToolName(mcpName);
+    if (!isLarkWriteTool(internal)) return { options };
+    try {
+      const context = this.deps.context.toolContext(sessionId);
+      const lark = this.deps.larkTools;
+      if (context === null || lark === undefined) return { options };
+      const preview = await lark.cardPreview(context, internal, isRecord(args) ? args : {});
+      return preview.skip ? { skip: true } : { options, larkChange: preview.larkChange };
+    } catch (error) {
+      this.log({ event: "suduo.tool.card_extras_failed", sessionId, message: logReason(error) });
+      return { options };
+    }
   }
 
   /**
@@ -199,9 +241,11 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
       return toMcpResult(failure(f.t.toolReply.capability.readonlySession));
     }
     const draftAt = startedAt + (this.deps.mcpDraftAfterMs ?? (grant.toolTimeoutSec - MCP_DRAFT_MARGIN_SEC) * 1000);
-    const result = await (isWriteTool(internal)
-      ? this.mcpWrite(context, internal, args, call, draftAt, ticket)
-      : this.runReadTool(context, internal, args, { signal: call.signal, toolTimeoutSec: grant.toolTimeoutSec })
+    const result = await (isLarkWriteTool(internal)
+      ? this.larkWrite(context, internal, args, call, draftAt, ticket)
+      : isWriteTool(internal)
+        ? this.mcpWrite(context, internal, args, call, draftAt, ticket)
+        : this.runReadTool(context, internal, args, { signal: call.signal, toolTimeoutSec: grant.toolTimeoutSec })
     ).catch((error: unknown) => failure(f.t.toolReply.dispatch.runFailed(f.reasonOf(error))));
     this.log({ event: "suduo.tool.mcp_call", sessionId, tool: internal, success: result.success, durationMs: Date.now() - startedAt });
     return toMcpResult(limitToolResult(result, f));
@@ -259,6 +303,58 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
       this.mcpPending.set(callRef, entry);
       call.signal.addEventListener("abort", draft, { once: true });
     });
+  }
+
+  /**
+   * Lark 写工具（X4；需求 4.6、R10；技术设计 4.3、K10、K11、K22）：
+   * 1. 登录状态与参数（不能用、看板没接、行不对时直接说明，不出卡，K22）；
+   * 2. Agent 调用前已问过（通行票）或本会话已完全同意（删除除外，K11）→ 直接执行；
+   * 3. 否则兜底挂起：先读当前值（5 秒为限）、字段与取值不对就说明（不出卡），再弹带「字段 / 当前 / 写入后」的确认卡；
+   *    超时、回合中断按「未同意」返回，不转草稿（K10，同能力层 R10）。
+   * 执行以登录者本人的 Lark 身份，按表串行，写成后记写入记录（R16）。
+   */
+  private async larkWrite(
+    context: ToolSessionContext,
+    tool: string,
+    args: Record<string, unknown>,
+    call: { requestKey: string; signal: AbortSignal },
+    expiresAt: number,
+    ticket: boolean,
+  ): Promise<ToolResult> {
+    const f = toolFormat(context.locale);
+    const lark = this.deps.larkTools;
+    if (lark === undefined) return failure(f.t.toolReply.dispatch.unknownTool(tool));
+    const prepared = await lark.prepareWrite(context, tool, args);
+    if (!prepared.ok) return prepared.result;
+    if (call.signal.aborted) return failure(f.t.larkTools.reply.write.interrupted);
+    const mcpName = mcpToolName(tool);
+    const approved = this.preApproved(context.sessionId, mcpName, ticket);
+    if (approved !== null) {
+      this.log({ event: "suduo.tool.pre_approved", sessionId: context.sessionId, tool, how: approved });
+      return lark.executeWrite(context, prepared.prepared);
+    }
+    const preview = await lark.preview(prepared.prepared);
+    if (!preview.ok) return failure(lark.problemText(preview.problem, f));
+    const agentId = this.safeAgentOf(context.sessionId);
+    const card: ToolCallConfirmationDto = {
+      tool: mcpName,
+      upstreamTool: null,
+      source: { kind: "suduo" },
+      risk: "write",
+      arguments: toolCallArguments(args),
+      agentId,
+      agentName: agentId === null ? null : (AGENT_CATALOG.find((agent) => agent.id === agentId)?.displayName ?? agentId),
+      channel: "fallback",
+      expiresAt,
+      larkChange: preview.preview,
+    };
+    const outcome = await this.askConfirmation(context.sessionId, card, mcpName, toolCallConfirmOptions(mcpName), call, expiresAt);
+    if (outcome !== "accept") {
+      this.log({ event: "suduo.tool.lark_not_approved", sessionId: context.sessionId, tool, outcome });
+      const write = f.t.larkTools.reply.write;
+      return failure(outcome === "decline" ? write.declined : outcome === "timeout" ? write.timedOut : outcome === "no-thread" ? write.noThread : write.interrupted);
+    }
+    return lark.executeWrite(context, prepared.prepared);
   }
 
   /**
@@ -339,6 +435,8 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
     const consent = this.deps.consent;
     if (consent === undefined) return null;
     if (ticket) return "ticket";
+    // 删除 Lark 的行每次都问，「完全同意」不覆盖（K11）。
+    if (isAlwaysAskToolName(internalToolName(mcpName))) return null;
     if (consent.hasFullConsent(sessionId)) {
       consent.markFullConsent(sessionId, mcpName);
       return "full-consent";
@@ -421,10 +519,6 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
     startedAt: number,
   ): Promise<ConfirmOutcome> {
     const sessionId = grant.sessionId;
-    const binding = this.deps.threads.getPrimary(sessionId);
-    if (!binding) return Promise.resolve("no-thread");
-    if (call.signal.aborted) return Promise.resolve("interrupted");
-    const callRef = "confirm:" + randomUUID();
     const expiresAt = startedAt + (this.deps.mcpDraftAfterMs ?? (grant.toolTimeoutSec - MCP_DRAFT_MARGIN_SEC) * 1000);
     const agentId = this.safeAgentOf(sessionId);
     const card: ToolCallConfirmationDto = {
@@ -439,6 +533,26 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
       expiresAt,
     };
     const label = toolGateLabel({ tool: entry.exposedName, risk: "write", source: card.source, upstreamTool: entry.upstreamName }, entry.exposedName);
+    this.log({ event: "suduo.tool.awaiting_confirmation", sessionId, capabilityId: entry.capabilityId, tool: entry.upstreamName, channel: "fallback" });
+    return this.askConfirmation(sessionId, card, label, TOOL_CALL_CONFIRM_OPTIONS, call, expiresAt);
+  }
+
+  /**
+   * 兜底挂起的确认卡（C1-2 的「我的 MCP」与 X4 的 Lark 写工具共用）：入账一张 toolCall 卡，等用户决定；到期、回合中断、
+   * Agent 断开都按未同意（卡片作废，不转草稿）。
+   */
+  private askConfirmation(
+    sessionId: string,
+    card: ToolCallConfirmationDto,
+    label: string,
+    options: ReadonlyArray<{ id: string; decision: string }>,
+    call: { requestKey: string; signal: AbortSignal },
+    expiresAt: number,
+  ): Promise<ConfirmOutcome> {
+    const binding = this.deps.threads.getPrimary(sessionId);
+    if (!binding) return Promise.resolve("no-thread");
+    if (call.signal.aborted) return Promise.resolve("interrupted");
+    const callRef = "confirm:" + randomUUID();
     this.deps.ledger.appendApprovalRequested({
       sessionId,
       sessionThreadId: binding.id,
@@ -455,9 +569,9 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
           connectionId: SUDUO_TOOL_CONFIRM_CONNECTION_ID,
           requestId: call.requestKey,
           nativeMethod: SUDUO_TOOL_CONFIRM_METHOD,
-          request: { threadId: binding.threadRef.threadId, turnId: null, callId: callRef, tool: entry.exposedName, arguments: card.arguments },
+          request: { threadId: binding.threadRef.threadId, turnId: null, callId: callRef, tool: card.tool, arguments: card.arguments },
           subject: "tool",
-          options: TOOL_CALL_CONFIRM_OPTIONS as unknown as JsonValue,
+          options: options as unknown as JsonValue,
           display: { toolName: label },
           toolCall: card as unknown as JsonValue,
         },
@@ -467,7 +581,6 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
         dedupeKey: "tool-call-confirm:" + callRef,
       },
     });
-    this.log({ event: "suduo.tool.awaiting_confirmation", sessionId, capabilityId: entry.capabilityId, tool: entry.upstreamName, channel: "fallback" });
     return new Promise<ConfirmOutcome>((resolve) => {
       const settle = (outcome: ConfirmOutcome) => {
         if (!this.confirmPending.delete(callRef)) return;
@@ -702,6 +815,26 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
       this.log({ event: "suduo.tool.room_denied", sessionId: context.sessionId, tool: request.tool });
       return;
     }
+    if (isLarkWriteTool(request.tool)) {
+      // 旧的 dynamicTools 通道（工具服务地址还没有时）：同 MCP 通道兜底挂起来问；Codex 撤回调用时中止。
+      if (!binding) {
+        await this.respond(event, request.callRef, failure(text.dispatch.threadMissing));
+        return;
+      }
+      if (this.readonlySession(context.sessionId)) {
+        await this.respond(event, request.callRef, failure(toolFormat(context.locale).t.larkTools.reply.write.readonlySession));
+        return;
+      }
+      const controller = new AbortController();
+      this.dynamicCalls.set(request.callRef, controller);
+      try {
+        const result = await this.larkWrite(context, request.tool, args, { requestKey: request.callRef, signal: controller.signal }, Date.now() + DYNAMIC_CONFIRM_MS, false);
+        await this.respond(event, request.callRef, result);
+      } finally {
+        this.dynamicCalls.delete(request.callRef);
+      }
+      return;
+    }
     if (isWriteTool(request.tool)) {
       if (!binding) {
         await this.respond(event, request.callRef, failure(text.dispatch.threadMissing));
@@ -804,6 +937,33 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
           return delegation.cancel(context, args);
       }
     }
+    if (isLarkToolName(tool)) {
+      const lark = this.deps.larkTools;
+      if (!lark) return Promise.resolve(failure(text.dispatch.unknownTool(tool)));
+      switch (tool) {
+        case "suduo_lark_record_get":
+          return lark.recordGet(context, args);
+        case "suduo_lark_record_search":
+          return lark.recordSearch(context, args);
+        case "suduo_lark_fields":
+          return lark.fields(context);
+        case "suduo_lark_doc_read":
+          return lark.docRead(context, args);
+        default:
+          return Promise.resolve(failure(text.dispatch.unknownTool(tool)));
+      }
+    }
+    const external = context.external ?? null;
+    if (external !== null && !hasNumber(args)) {
+      // 从 Lark 行开的会话（X4，技术设计 4.2）：不带编号的需求工具指这一行。读这一行从 Lark 实时读；评论与附件在 Lark 里看。
+      if (tool === "suduo_requirement_get") {
+        const lark = this.deps.larkTools;
+        return lark === undefined ? Promise.resolve(failure(toolFormat(context.locale).t.larkTools.reply.notConfigured)) : lark.currentRecord(context);
+      }
+      if (tool === "suduo_requirement_comments" || tool === "suduo_requirement_attachments" || tool === "suduo_attachment_view") {
+        return Promise.resolve(textResult(toolFormat(context.locale).t.larkTools.reply.elsewhere));
+      }
+    }
     const key = (requirementId: string) => context.sessionId + ":" + requirementId;
     const remember = (requirementId: string, sha256: string | null) => {
       this.notesReads.set(key(requirementId), sha256);
@@ -879,6 +1039,12 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
    * 这里若改成 orphaned，decide 的 resolve 会丢掉 CAS 而抛错，已发出的评论就没有记录了。
    */
   private cancel(callRef: string, reason: string): void {
+    const dynamic = this.dynamicCalls.get(callRef);
+    if (dynamic !== undefined) {
+      // 挂起等确认的 Lark 写调用：按未同意结束（卡片作废）。
+      dynamic.abort();
+      return;
+    }
     let found = false;
     for (const approval of this.deps.approvals.listPendingOrDeciding()) {
       if (approval.runtimeApprovalRef === callRef) {
@@ -1069,9 +1235,13 @@ function isRecord(value: unknown): value is Record<string, JsonValue> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/** 这个会话能用的工具：scope 的工具，加上按会话角色另加的（评审会话的提交评审意见，S9）。 */
+/**
+ * 这个会话能用的工具：scope 的工具，加上按会话角色另加的（评审会话的提交评审意见，S9）。需求会话、项目会话的 Lark 工具
+ * 只在项目有 Lark 看板时挂（建会话时定下，K13）：这里一律认得，实际挂没挂以令牌授予的为准。
+ */
 function scopeTools(context: ToolSessionContext): string[] {
-  const names = sessionToolNames(scopeOf(context));
+  const scope = scopeOf(context);
+  const names = scope === "requirement" || scope === "project" ? [...sessionToolNames(scope), ...LARK_TOOL_NAMES] : sessionToolNames(scope);
   return context.reviewer === true ? [...names, "suduo_review_submit"] : names;
 }
 
@@ -1080,7 +1250,14 @@ function scopeOf(context: ToolSessionContext): SessionToolScope {
   if (context.room !== undefined) {
     return context.requirement === null ? "room" : "room_requirement";
   }
+  if (context.external !== undefined && context.external !== null) return "external";
   return context.requirement === null ? "project" : "requirement";
+}
+
+/** 需求工具给了编号（number）吗：没给时在 Lark 行的会话里指这一行。 */
+function hasNumber(args: Record<string, unknown>): boolean {
+  const value = args["number"];
+  return typeof value === "number" || (typeof value === "string" && value.trim() !== "");
 }
 
 /** 内部工具结果 → MCP 内容：文字里的工具名换成 MCP 名，data URL 图片拆成 base64 与类型。 */

@@ -86,6 +86,7 @@ import type {
   SendMessageRequest,
   SessionContextDto,
   SessionDto,
+  SessionListExternalItemDto,
   SessionKind,
   JsonValue,
   UpdateSessionRequest,
@@ -205,6 +206,8 @@ export interface WorkspaceMappingVerification {
 
 export interface RequirementsSessionReferenceDto {
   session: SessionDto;
+  /** 从 Lark 的一行开的会话（X4）；其余为 null（较早的本机服务没有这个字段）。 */
+  externalItem?: SessionListExternalItemDto | null;
   requirement: {
     remoteRequirementId: string;
     requirementVersion: number;
@@ -554,6 +557,13 @@ export const api = {
     request<SessionDto>(
       `/api/v2/projects/${encodeURIComponent(projectId)}/sessions`,
       { method: "POST", body: { ...start } },
+    ),
+
+  /** 从 Lark 的一行开会话（需求看板接入 Lark X4）：旧表的行带上它自己的 base / table；没登录 Lark 也能开（R27）。 */
+  createLarkRecordSession: (projectId: string, recordId: string, start: SessionStartOptions = {}, at: { baseToken?: string; tableId?: string } = {}) =>
+    request<SessionDto>(
+      `/api/v2/projects/${encodeURIComponent(projectId)}/lark/records/${encodeURIComponent(recordId)}/sessions`,
+      { method: "POST", body: { ...start, ...(at.baseToken === undefined ? {} : { baseToken: at.baseToken }), ...(at.tableId === undefined ? {} : { tableId: at.tableId }) } },
     ),
 
   listRequirementsSessions: (projectId: string) =>

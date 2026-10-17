@@ -1,5 +1,6 @@
 import type { ExternalFieldMapping, ExternalItemDto } from "@suduo/cloud-contracts";
 import type { LarkSite } from "./lark.js";
+import type { SessionStartOptions } from "./api.js";
 
 /**
  * Lark 看板（需求看板接入 Lark 多维表格 X3；需求 4.2–4.4、4.11、11.2–11.3；技术设计 4.1、七）：
@@ -220,4 +221,13 @@ export function larkTableUrl(linkBase: string, tableId: string, viewId: string |
   const parameters = new URLSearchParams({ table: tableId });
   if (viewId !== null && viewId !== "") parameters.set("view", viewId);
   return `${linkBase}?${parameters.toString()}`;
+}
+
+/**
+ * POST /api/v2/projects/:projectId/lark/records/:recordId/sessions：从 Lark 的一行开会话（需求看板接入 Lark X4；需求 4.5）。
+ * 开工选项与从需求开会话相同；换表后旧表的行另带它自己的 base / table。没登录 Lark 也能开（R27：需求卡只有标题与链接）。
+ */
+export interface StartLarkRecordSessionRequest extends SessionStartOptions {
+  baseToken?: string;
+  tableId?: string;
 }

@@ -131,6 +131,64 @@ export const larkBoard = {
     deletedRow: "在 Lark 里删除了这一行",
     as: (name: string) => `以 ${name} 的 Lark 身份`,
   },
+  /** 会话（需求看板接入 Lark X4；需求 4.5、4.6、4.10、11.2「开工」「会话里的 Lark 工具」）。 */
+  session: {
+    start: "开工",
+    startHint: "从这一行开会话：Agent 能读这一行与它链接的 Lark 文档，改 Lark 前会请你确认",
+    /** 开工对话框顶部（R27：不阻止，推荐先登录）。 */
+    gate: {
+      signedOut: "没登录 Lark，需求卡只有标题与链接",
+      relogin: "Lark 登录已过期，需求卡只有标题与链接",
+      setup: "还没设置 Lark，需求卡只有标题与链接",
+      appError: "Lark 应用有问题，需求卡只有标题与链接",
+      description: "会话里随时登录后，Agent 就能读到完整内容。",
+      signIn: "用 Lark 登录（推荐）",
+      relogIn: "重新登录（推荐）",
+      goSetup: "去设置",
+      startAnyway: "仍然开工",
+    },
+    /** 会话头部与列表里的标记。 */
+    mark: "Lark",
+    chip: (code: string | null, title: string) => (code === null ? `${title} · Lark` : `${code} ${title} · Lark`),
+    untitled: "（无标题）",
+    /** 会话顶部的横幅（需求 11.2「会话里的 Lark 工具」列）。 */
+    banner: {
+      signedOut: "Lark 未登录：会话里的 Lark 工具要登录后才能用，登录后接着用，不用重开会话。",
+      relogin: "Lark 登录已过期：重新登录后接着用，不用重开会话。",
+      setup: "还没设置 Lark：设置并登录后，会话里的 Lark 工具才能用。",
+      appError: "Lark 应用有问题：去设置看看原因。",
+      signIn: "登录",
+      relogIn: "重新登录",
+      goSetup: "去设置",
+    },
+    /** 会话右栏「需求」标签里的 Lark 行。 */
+    materials: {
+      fromLark: "来自 Lark",
+      openDetail: "打开这一行",
+      openInLark: "在 Lark 打开",
+      loading: "正在从 Lark 读取这一行…",
+      unreadable: (message: string) => `读不到 Lark 这一行：${message}`,
+      snapshot: "SuDuo 记下的标题",
+      retry: "重试",
+    },
+    /** Lark 行详情页的右栏（与 SuDuo 需求详情页的属性栏同一样子）。 */
+    rail: {
+      label: "这一行的属性",
+      code: "短代号",
+      noCode: "还没在 SuDuo 里用过",
+      column: "分列",
+      priority: "优先级",
+      assignee: "负责人",
+      tags: "模块 / 标签",
+      none: "无",
+      sessions: "本机会话",
+    },
+    /** 卡片上的标记。 */
+    marker: {
+      running: "会话进行中",
+      sessions: (count: number) => `本机有 ${String(count)} 个会话`,
+    },
+  },
   /** 项目设置 › Lark 看板（需求 4.2、4.11）。 */
   settings: {
     heading: "Lark 看板",

@@ -105,12 +105,17 @@ const SHARED_DRAFTS_URL = new URL(
   import.meta.url,
 );
 
+const EXTERNAL_TARGETS_URL = new URL(
+  "./migrations/028_external_targets.sql",
+  import.meta.url,
+);
+
 const CAPABILITIES_URL = new URL(
   "./migrations/027_capabilities.sql",
   import.meta.url,
 );
 
-const V2_MIGRATION_VERSIONS = new Set([1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]);
+const V2_MIGRATION_VERSIONS = new Set([1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]);
 
 export function loadM1Migrations(): Migration[] {
   return [
@@ -213,6 +218,11 @@ export function loadM1Migrations(): Migration[] {
       version: 27,
       name: "capabilities",
       sql: readFileSync(CAPABILITIES_URL, "utf8"),
+    },
+    {
+      version: 28,
+      name: "external_targets",
+      sql: readFileSync(EXTERNAL_TARGETS_URL, "utf8"),
     },
   ];
 }

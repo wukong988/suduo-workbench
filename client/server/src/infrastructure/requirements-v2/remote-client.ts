@@ -70,10 +70,12 @@ import type {
   RecordAiActivityRequest,
   SaveProjectAiRulesResponse,
   SharedItemDetailDto,
+  EnsureExternalItemRequest,
   ExternalItemDto,
   GetProjectExternalBoardResponse,
   ListExternalItemsQuery,
   ListExternalItemsResponse,
+  RecordExternalWriteRequest,
 } from "@suduo/cloud-contracts";
 import { REQUIREMENTS_V2_ERROR_CODES, type RequirementsV2ErrorCode } from "@suduo/cloud-contracts";
 import type { Locale } from "@suduo/client-contracts";
@@ -833,6 +835,24 @@ export class RequirementsRemoteClient {
       withQuery(`/v2/projects/${encodeURIComponent(projectId)}/external-items`, { baseToken: query.baseToken, tableId: query.tableId }),
       { authenticated: true },
     );
+  }
+
+  /** 建立或合并外部条目（R6：同一行再建立返回已有的那一个；标题为空串不覆盖已有快照）。 */
+  ensureExternalItem(projectId: string, input: EnsureExternalItemRequest): Promise<ExternalItemDto> {
+    return this.request<ExternalItemDto>(`/v2/projects/${encodeURIComponent(projectId)}/external-items`, {
+      method: "POST",
+      body: input,
+      authenticated: true,
+    });
+  }
+
+  /** 记一条写入记录（R16；只是记录，对 Lark 的写入由本机服务做完后再记）。 */
+  recordExternalWrite(externalItemId: string, input: RecordExternalWriteRequest): Promise<unknown> {
+    return this.request<unknown>(`/v2/external-items/${encodeURIComponent(externalItemId)}/writes`, {
+      method: "POST",
+      body: input,
+      authenticated: true,
+    });
   }
 
   /** 更新标题快照（后写生效；内容没变时云端不推送）。 */

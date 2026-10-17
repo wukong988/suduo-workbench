@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { formatRequirementNumber } from "@suduo/cloud-contracts";
+import { formatExternalItemNumber, formatRequirementNumber } from "@suduo/cloud-contracts";
 import type { SessionListItemDto, WorkbenchActionDto } from "@suduo/client-contracts";
 import { AlertTriangleIcon, ArrowRightIcon, CheckCircle2Icon, FolderXIcon, HandIcon, HourglassIcon, ListChecksIcon, MessageSquareTextIcon, RefreshCwIcon, ScanSearchIcon, SparklesIcon, XIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
@@ -481,12 +481,16 @@ function sessionCardText(status: SessionUiStatus, session: SessionListItemDto, t
 /** 会话卡：状态点与文字同源（同一个 status）；副行写关联需求编号或项目，再给最后一句话。 */
 function SessionCard({ session, status, onOpen }: { session: SessionListItemDto; status: SessionUiStatus; onOpen(): void }) {
   const t = useT();
+  const external = session.externalItem ?? null;
   const requirementLabel =
-    session.requirement === null
-      ? session.project.name
-      : [session.requirement.number === null ? null : formatRequirementNumber(session.requirement.number), session.requirement.title]
-          .filter(Boolean)
-          .join(" ") || t.myWork.fallback.requirementSession;
+    external !== null
+      ? // 从 Lark 行开的会话（X4）：「LK-12 标题 · Lark」。
+        t.larkBoard.session.chip(external.number === null ? null : formatExternalItemNumber("lark", external.number), external.title ?? t.larkBoard.session.untitled)
+      : session.requirement === null
+        ? session.project.name
+        : [session.requirement.number === null ? null : formatRequirementNumber(session.requirement.number), session.requirement.title]
+            .filter(Boolean)
+            .join(" ") || t.myWork.fallback.requirementSession;
   const at = session.lastActivityAt ?? session.updatedAt;
   return (
     <li>

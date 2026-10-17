@@ -1,3 +1,4 @@
+import type { ExternalSessionRefRecord, ExternalSessionRefRepository } from "../infrastructure/db/repositories/external-session-ref-repository.js";
 import {
   type Locale,
   type MyWorkbenchResponse,
@@ -71,6 +72,11 @@ interface LocalWorkbenchModel {
 
 export interface MyWorkbenchServiceDependencies {
   refs: Pick<RequirementSessionRefRepository, "listAll">;
+  /**
+   * 从外部看板（Lark）的一行开的会话（X4）：用本机快照（短代号、标题）显示，不拿外部条目 id 去按需求查云端。
+   * 不给时这类会话按项目会话显示。
+   */
+  externalRefs?: Pick<ExternalSessionRefRepository, "getBySessionId">;
   approvals: Pick<ApprovalRepository, "countPendingGroupedBySession">;
   sessions: Pick<SessionRepository, "getById" | "listActiveByLastActivity">;
   events: Pick<EventRepository, "listRunStatusEventsForSessions">;
@@ -385,9 +391,21 @@ export class MyWorkbenchService {
               title: snapshot?.snapshot.title ?? null,
               snapshotStatus: snapshot?.status ?? "unreadable",
             },
+        externalItem: externalItemOf(ref === undefined ? (this.dependencies.externalRefs?.getBySessionId(session.id) ?? null) : null),
       };
     }));
   }
+}
+
+function externalItemOf(ref: ExternalSessionRefRecord | null): WorkbenchSessionDto["externalItem"] {
+  if (ref === null) return null;
+  return {
+    remoteProjectId: ref.remoteProjectId,
+    externalItemId: ref.externalItemId,
+    number: ref.externalItemNumber,
+    title: ref.titleSnapshot === "" ? null : ref.titleSnapshot,
+    recordId: ref.recordId,
+  };
 }
 
 function section<T>(

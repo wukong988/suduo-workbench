@@ -237,11 +237,16 @@ export class SharedDraftService {
     if (record.kind === "handoff" && (record.content as HandoffContent).summary.trim() === "") {
       throw new ApiError(400, "VALIDATION_ERROR", (t) => t.sharedDraft.handoffInvalid("summary"));
     }
+    const requirementId = record.remoteRequirementId;
+    if (requirementId === null) {
+      // 挂外部条目的草稿（X5 接上发布到外部条目）：X4 不会建出这种草稿，万一有也不往需求接口发。
+      throw new ApiError(409, "VALIDATION_ERROR", (t) => t.sharedDraft.externalNotSupported);
+    }
     const sizeBytes = Buffer.byteLength(JSON.stringify(record.content), "utf8");
     const limit = SHARED_ITEM_MAX_BYTES[record.kind];
     if (sizeBytes > limit) throw new ApiError(400, "VALIDATION_ERROR", (t) => t.sharedDraft.tooLarge(Math.ceil(sizeBytes / 1024), Math.floor(limit / 1024)));
     const published = await this.deps.remote
-      .publishSharedItem(record.remoteRequirementId, {
+      .publishSharedItem(requirementId, {
         kind: record.kind,
         title: record.title,
         content: record.content,
@@ -255,7 +260,7 @@ export class SharedDraftService {
       });
     const next = this.deps.drafts.update(id, { status: "published", publishedItemId: published.id }, this.now());
     if (record.kind === "handoff") {
-      this.deps.activity?.({ sessionId: record.sessionId, requirementId: record.remoteRequirementId, localRef: published.id, kind: "handoff", status: "completed", agentId: record.agentId ?? this.deps.sessions.getById(record.sessionId ?? "")?.agentId ?? "codex" });
+      this.deps.activity?.({ sessionId: record.sessionId, requirementId, localRef: published.id, kind: "handoff", status: "completed", agentId: record.agentId ?? this.deps.sessions.getById(record.sessionId ?? "")?.agentId ?? "codex" });
     }
     this.emit(next);
     return this.dto(next);
@@ -268,6 +273,7 @@ export class SharedDraftService {
       sessionId: record.sessionId,
       reviewId: record.reviewId,
       remoteRequirementId: record.remoteRequirementId,
+      externalItemId: record.externalItemId,
       agentId: record.agentId,
       title: record.title,
       content: record.content,

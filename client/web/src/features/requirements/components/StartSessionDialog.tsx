@@ -1,13 +1,15 @@
-import { CheckIcon, CircleIcon, GitForkIcon, MessageSquareIcon, MessageSquarePlusIcon, RotateCwIcon } from "lucide-react";
+import { CheckIcon, CircleIcon, GitForkIcon, LogInIcon, MessageSquareIcon, MessageSquarePlusIcon, RotateCwIcon, SettingsIcon } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { SessionDto, SessionStartOptions } from "@suduo/client-contracts";
+import { Link } from "@tanstack/react-router";
+import type { LarkConnectionKind, SessionDto, SessionStartOptions, TrialTarget } from "@suduo/client-contracts";
 import { api, ApiClientError, type RequirementsSessionReferenceDto } from "../../../api/client.js";
 import { invalidateMappingCaches } from "../../../app/mapping-cache.js";
 import { classifyFailure } from "../../../feedback/classify.js";
 import { InlineError, RegionError } from "../../../feedback/components/index.js";
 import { reportFailure } from "../../../feedback/report.js";
 import type { Failure } from "../../../feedback/types.js";
+import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -25,6 +27,8 @@ import { localAgentsKey, localAgentsQuery, preferredAgent } from "../../agents/q
 import { needsAgentChoice, StartOptions } from "../../agents/StartOptions.js";
 import { TrialForm } from "../../trials/TrialForm.js";
 import { formatRelativeTime } from "../../../ui/format.js";
+import { larkConnectionQuery } from "../../lark/connection.js";
+import { LarkLoginDialog } from "../../lark/LarkLoginDialog.js";
 import { useT } from "../../../i18n/provider.js";
 import type { Messages } from "../../../i18n/messages/index.js";
 
@@ -36,7 +40,12 @@ import type { Messages } from "../../../i18n/messages/index.js";
  */
 export type LaunchRequest =
   | { kind: "project"; remoteProjectId: string }
-  | { kind: "requirement"; remoteProjectId: string; requirementId: string };
+  | { kind: "requirement"; remoteProjectId: string; requirementId: string }
+  /**
+   * 从 Lark 的一行开工（需求看板接入 Lark X4，需求 4.5）：换表后旧表的行另带 base / table。没登录 Lark 时对话框推荐先登录，
+   * 也可以「仍然开工」（R27）。
+   */
+  | { kind: "external"; remoteProjectId: string; recordId: string; baseToken?: string; tableId?: string; title: string };
 
 type Step =
   | { name: "checking" }
@@ -46,6 +55,8 @@ type Step =
   | { name: "options"; refused?: string }
   /** 并行试做（多 Agent 协作 S10）：从「选 Agent」那一步切过来。 */
   | { name: "trial" }
+  /** 从 Lark 的一行开工、Lark 现在用不了（没设置、没登录、需要重新登录、应用有问题）：推荐先登录，也可以仍然开工（R27）。 */
+  | { name: "lark"; kind: Exclude<LarkConnectionKind, "signed_in"> }
   | { name: "preparing"; startedAt: number; rootPath: string | null }
   | { name: "failed"; failure: Failure; retry: "check" | "create" };
 
@@ -107,6 +118,8 @@ export function StartSessionDialog({
   // 开工选项：选项步里随选随更新；不用选时为 null（按默认开工）。
   const [startOptions, setStartOptions] = useState<(SessionStartOptions & { agentId: string }) | null>(null);
   const chosen = useRef<SessionStartOptions | null>(null);
+  /** 从 Lark 的一行开工：看过 Lark 的连接状态（登录了，或选了「仍然开工」）就不再拦这一步。 */
+  const larkChecked = useRef(request.kind !== "external");
 
   const update = useCallback((next: Step) => {
     if (ended.current !== "open") return;
@@ -185,7 +198,12 @@ export function StartSessionDialog({
       const session =
         request.kind === "project"
           ? await api.createRequirementsProjectSession(request.remoteProjectId, start)
-          : await api.createRequirementsSession(request.requirementId, start);
+          : request.kind === "external"
+            ? await api.createLarkRecordSession(request.remoteProjectId, request.recordId, start, {
+                ...(request.baseToken === undefined ? {} : { baseToken: request.baseToken }),
+                ...(request.tableId === undefined ? {} : { tableId: request.tableId }),
+              })
+            : await api.createRequirementsSession(request.requirementId, start);
       // await 期间用户可能已把对话框转到后台；重新读取，不用进入函数时的收窄结果。
       onReady(session, readEnded(ended) === "detached");
     } catch (cause) {
@@ -195,6 +213,16 @@ export function StartSessionDialog({
 
   /** 能用的 Agent 不止一家时先让人选；只有一家就直接用它开工。 */
   const chooseOrCreate = useCallback(async () => {
+    if (!larkChecked.current) {
+      // 从 Lark 的一行开工：Lark 用不了时先说明，推荐登录，也可以仍然开工（不阻止，R27）。查不到连接状态就照常往下走。
+      const connection = await queryClient.fetchQuery({ ...larkConnectionQuery, staleTime: 0 }).catch(() => null);
+      if (readEnded(ended) !== "open") return;
+      if (connection !== null && connection.kind !== "signed_in") {
+        update({ name: "lark", kind: connection.kind });
+        return;
+      }
+      larkChecked.current = true;
+    }
     // 不重试：拿不到列表就按默认 Agent 开工（服务端照样会说清楚这家 Agent 能不能用）。
     let agents = await queryClient.fetchQuery({ ...localAgentsQuery, retry: false }).catch(() => null);
     if (agents !== null && agents.agents.some((agent) => agent.runtimeAvailable && agent.status === "checking")) {
@@ -236,11 +264,17 @@ export function StartSessionDialog({
         update({ name: "directory", initialPath: "", notice: { reason: problem, path: mapping.rootPath } });
         return;
       }
-      if (request.kind === "requirement") {
+      if (request.kind === "requirement" || request.kind === "external") {
         const sessions = await api.listRequirementsSessions(request.remoteProjectId);
         if (ended.current !== "open") return;
         const existing = sessions.items
-          .filter((item) => item.requirement?.remoteRequirementId === request.requirementId)
+          .filter((item) =>
+            request.kind === "requirement"
+              ? item.requirement?.remoteRequirementId === request.requirementId
+              : item.externalItem != null &&
+                item.externalItem.recordId === request.recordId &&
+                (request.tableId === undefined || item.externalItem.tableId === request.tableId),
+          )
           .sort((a, b) => sessionActivity(b.session) - sessionActivity(a.session));
         if (existing.length > 0) {
           update({ name: "choose", existing });
@@ -332,9 +366,19 @@ export function StartSessionDialog({
             </DialogFooter>
           </>
         ) : null}
+        {step.name === "lark" ? (
+          <LarkGateBody
+            kind={step.kind}
+            onClose={close}
+            onContinue={() => {
+              larkChecked.current = true;
+              void chooseOrCreate();
+            }}
+          />
+        ) : null}
         {step.name === "trial" ? (
           <TrialForm
-            target={request.kind === "requirement" ? { remoteRequirementId: request.requirementId } : { remoteProjectId: request.remoteProjectId }}
+            target={trialTarget(request)}
             onBack={() => update({ name: "options" })}
             onStarted={(trialId) => {
               close();
@@ -346,7 +390,7 @@ export function StartSessionDialog({
           <PreparingBody
             startedAt={step.startedAt}
             rootPath={step.rootPath}
-            forRequirement={request.kind === "requirement"}
+            forRequirement={request.kind !== "project"}
             onHide={close}
           />
         ) : null}
@@ -372,6 +416,60 @@ export function StartSessionDialog({
 
 function readEnded<T>(ref: { current: T }): T {
   return ref.current;
+}
+
+function trialTarget(request: LaunchRequest): TrialTarget {
+  switch (request.kind) {
+    case "requirement":
+      return { remoteRequirementId: request.requirementId };
+    case "external":
+      return {
+        remoteProjectId: request.remoteProjectId,
+        larkRecordId: request.recordId,
+        ...(request.baseToken === undefined ? {} : { baseToken: request.baseToken }),
+        ...(request.tableId === undefined ? {} : { tableId: request.tableId }),
+      };
+    case "project":
+      return { remoteProjectId: request.remoteProjectId };
+  }
+}
+
+/**
+ * 从 Lark 的一行开工、Lark 现在用不了（需求 4.5、11.2「开工」列；R27）：顶部说明「需求卡只有标题与链接」，主要动作是就地登录
+ * （没设置应用时去设置），旁边「仍然开工」。登录成功后接着开工。
+ */
+function LarkGateBody({ kind, onClose, onContinue }: { kind: Exclude<LarkConnectionKind, "signed_in">; onClose(): void; onContinue(): void }) {
+  const t = useT();
+  const text = t.larkBoard.session.gate;
+  const [loginOpen, setLoginOpen] = useState(false);
+  const title = kind === "no_app" ? text.setup : kind === "needs_relogin" ? text.relogin : kind === "app_error" ? text.appError : text.signedOut;
+  const canLogIn = kind === "signed_out" || kind === "needs_relogin";
+  return (
+    <>
+      <Banner tone="warning" title={title} data-testid="start-lark-gate" data-state={kind}>
+        {text.description}
+      </Banner>
+      <DialogFooter>
+        <Button variant="secondary" onClick={onContinue} data-testid="start-lark-anyway">
+          {text.startAnyway}
+        </Button>
+        {canLogIn ? (
+          <Button variant="primary" onClick={() => setLoginOpen(true)} data-testid="start-lark-login">
+            <LogInIcon />
+            {kind === "needs_relogin" ? text.relogIn : text.signIn}
+          </Button>
+        ) : (
+          <Button variant="primary" asChild data-testid="start-lark-setup">
+            <Link to="/settings/$section" params={{ section: "lark" }} onClick={onClose}>
+              <SettingsIcon />
+              {text.goSetup}
+            </Link>
+          </Button>
+        )}
+      </DialogFooter>
+      <LarkLoginDialog open={loginOpen} onOpenChange={setLoginOpen} mode={kind === "needs_relogin" ? "relogin" : "login"} onSignedIn={onContinue} />
+    </>
+  );
 }
 
 function sessionActivity(session: SessionDto): number {

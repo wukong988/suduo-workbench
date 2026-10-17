@@ -17,6 +17,7 @@ export const sharedDraft: typeof zh = {
   notDraft: "This draft was discarded, so it can't be edited or published.",
   notDiscardable: "A published item can't be discarded here (the copy on the team server stays). To take it back, retract it under AI collaboration on the requirement.",
   changedSinceOpen: "The draft changed while you were editing (the agent submitted another version, or it was edited elsewhere). Load the latest, or overwrite it with your changes.",
+  externalNotSupported: "This draft is attached to a row on an external board; publishing to external items isn't available yet (coming in a later version).",
   changedSincePreview: "The draft changed after you previewed it (the agent submitted another version, or it was edited elsewhere), so it wasn't published. Review the latest content, then publish.",
   publishNotFound: "Couldn't publish: the team server can't find this requirement, or it doesn't support sharing to requirements yet (it needs an upgrade).",
   snapshotTooLarge: (sizeKb: number, limitKb: number) => `The selected rounds add up to about ${String(sizeKb)} KB, over the ${String(limitKb)} KB limit for a session snapshot. Pick fewer rounds and try again.`,

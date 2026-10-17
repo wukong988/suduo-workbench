@@ -1,5 +1,7 @@
 import { RulesNotice } from "../features/collab/RulesNotice.js";
 import { ShareContext } from "../features/collab/share-context.js";
+import { formatExternalItemNumber } from "@suduo/cloud-contracts";
+import { LarkSessionBanner } from "../features/lark/LarkSessionBanner.js";
 import { SharedDraftDialog } from "../features/collab/SharedDraftDialog.js";
 import { SnapshotDialog } from "../features/collab/SnapshotDialog.js";
 import {
@@ -401,6 +403,14 @@ export function SessionRuntime(props: {
     (contextRequirement === null
       ? null
       : { id: contextRequirement.remoteRequirementId, number: contextRequirement.number, title: contextRequirement.title });
+  // 从 Lark 行开的会话（X4）：会话头写「LK-12 标题 · Lark」，点开右栏「需求」标签（那里有这一行与去详情的入口）。
+  const contextExternal = context.status === "ready" && context.value.kind === "external" ? (context.value.externalItem ?? null) : null;
+  const headerRequirement =
+    contextExternal !== null
+      ? { title: t.larkBoard.session.chip(contextExternal.number === null ? null : formatExternalItemNumber("lark", contextExternal.number), contextExternal.title ?? t.larkBoard.session.untitled) }
+      : linkedRequirement === null
+        ? null
+        : { title: linkedRequirement.title };
   const [sideTab, setSideTab] = useState<SidePanelTab>(carried?.sideTab ?? "changes");
   useCarrySource(
     carryKey,
@@ -1218,7 +1228,7 @@ export function SessionRuntime(props: {
           <SessionHeader
             session={session}
             status={headStatus}
-            requirement={linkedRequirement === null ? null : { title: linkedRequirement.title }}
+            requirement={headerRequirement}
             projectRoot={session.workspacePath ?? projectRoot}
             notices={infoNotices}
             inspectorOpen={inspectorVisible}
@@ -1352,6 +1362,9 @@ export function SessionRuntime(props: {
                 )}
                 {context.status === "ready" && context.value.contextMode === "legacy" ? (
                   <LegacySessionBanner context={context.value} onNavigate={navigateInApp} />
+                ) : null}
+                {context.status === "ready" && context.value.remoteProjectId !== null && context.value.kind !== "none" && !roomTaskSession ? (
+                  <LarkSessionBanner remoteProjectId={context.value.remoteProjectId} external={context.value.kind === "external"} onNavigate={navigateInApp} />
                 ) : null}
                 {error && (
                   <div className="mx-auto mb-2 flex w-full max-w-[760px] items-start gap-2">

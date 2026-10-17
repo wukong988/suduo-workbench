@@ -11,6 +11,7 @@ import { SessionListRepository } from "../src/infrastructure/db/repositories/ses
 import { SessionRepository } from "../src/infrastructure/db/repositories/session-repository.js";
 import { SessionThreadRepository } from "../src/infrastructure/db/repositories/session-thread-repository.js";
 import { ProjectSessionRefRepository } from "../src/infrastructure/db/repositories/project-session-ref-repository.js";
+import { ExternalSessionRefRepository } from "../src/infrastructure/db/repositories/external-session-ref-repository.js";
 import { WorkspaceMappingRepository } from "../src/infrastructure/db/repositories/workspace-mapping-repository.js";
 
 function upgradeFrom(version: number) {
@@ -72,7 +73,7 @@ describe("018 目录关联按服务器区分、会话记住所属项目", () => 
         )
         .run();
 
-      expect(runMigrations(database, undefined, () => 2).appliedVersions).toEqual([18, 19, 20, 21, 22, 23, 24, 25, 26, 27]);
+      expect(runMigrations(database, undefined, () => 2).appliedVersions).toEqual([18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]);
 
       const refs = new ProjectSessionRefRepository(database);
       expect(refs.getBySessionId("plain-mapped")).toEqual({ sessionId: "plain-mapped", remoteProjectId: "proj-a", createdAt: 5 });
@@ -113,7 +114,7 @@ describe("017 会话语言迁移", () => {
   it("v16 本机库升级后存量会话的语言为 zh-CN（它们都是中文说明建的）", () => {
     const { database } = upgradeFrom(16);
     try {
-      expect(runMigrations(database, undefined, () => 2).appliedVersions).toEqual([17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]);
+      expect(runMigrations(database, undefined, () => 2).appliedVersions).toEqual([17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]);
       expect(new SessionRepository(database).getById("legacy-session")?.locale).toBe("zh-CN");
     } finally {
       database.close();
@@ -237,7 +238,7 @@ describe("014 会话列表元数据迁移", () => {
           sha: "a".repeat(64),
         });
 
-      expect(runMigrations(database, undefined, () => 2).appliedVersions).toEqual([14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]);
+      expect(runMigrations(database, undefined, () => 2).appliedVersions).toEqual([14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]);
 
       const row = (id: string) =>
         database
@@ -292,6 +293,94 @@ describe("014 会话列表元数据迁移", () => {
         },
       });
       expect(row(silent.id)).toMatchObject({ last_message_role: "user", last_message_text: "新消息" });
+    } finally {
+      database.close();
+    }
+  });
+});
+
+describe("028 外部条目（需求看板接入 Lark X4）", () => {
+  it("v27 本机库升级：共享草稿重建后旧行原样保留；需求与外部条目恰好一个；新表与新列就位", () => {
+    const { database } = upgradeFrom(27);
+    try {
+      database
+        .prepare(
+          [
+            "INSERT INTO shared_drafts (id, kind, session_id, review_id, remote_requirement_id, agent_id, title, content_json, status, published_item_id, user_edited, created_at, updated_at)",
+            "VALUES ('draft-1', 'handoff', 'legacy-session', NULL, 'req-1', 'codex', '交接', '{\"summary\":\"s\"}', 'published', 'item-1', 1, 10, 20)",
+          ].join(" "),
+        )
+        .run();
+      expect(runMigrations(database, undefined, () => 2).appliedVersions).toEqual([28]);
+      const draft = database.prepare("SELECT * FROM shared_drafts WHERE id = 'draft-1'").get<Record<string, unknown>>();
+      expect(draft).toMatchObject({
+        id: "draft-1",
+        kind: "handoff",
+        session_id: "legacy-session",
+        remote_requirement_id: "req-1",
+        external_item_id: null,
+        agent_id: "codex",
+        title: "交接",
+        status: "published",
+        published_item_id: "item-1",
+        user_edited: 1,
+        created_at: 10,
+        updated_at: 20,
+      });
+      // 挂外部条目的草稿：需求列为空、外部条目非空；两个都给或都不给是错的。
+      const insert = (id: string, requirement: string | null, external: string | null) =>
+        database
+          .prepare(
+            "INSERT INTO shared_drafts (id, kind, session_id, remote_requirement_id, external_item_id, title, content_json, status, created_at, updated_at) VALUES (@id, 'handoff', NULL, @requirement, @external, 't', '{}', 'draft', 1, 1)",
+          )
+          .run({ id, requirement, external });
+      insert("draft-external", null, "item-ext-1");
+      expect(() => insert("draft-both", "req-1", "item-ext-1")).toThrow();
+      expect(() => insert("draft-none", null, null)).toThrow();
+      const indexes = database.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'shared_drafts'").all<{ name: string }>().map((row) => row.name);
+      expect(indexes).toEqual(expect.arrayContaining(["shared_drafts_session_idx", "shared_drafts_review_idx"]));
+
+      const columns = (table: string) => database.prepare(`PRAGMA table_info(${table})`).all<{ name: string }>().map((row) => row.name);
+      expect(columns("room_task_sessions")).toContain("external_item_id");
+      expect(columns("trial_groups")).toContain("external_item_id");
+      expect(columns("v2_external_session_refs")).toEqual([
+        "session_id",
+        "remote_project_id",
+        "external_item_id",
+        "external_item_number",
+        "title_snapshot",
+        "site",
+        "base_token",
+        "table_id",
+        "record_id",
+        "created_at",
+      ]);
+      const external = new ExternalSessionRefRepository(database);
+      external.create({
+        sessionId: "legacy-session",
+        remoteProjectId: "proj-1",
+        externalItemId: "item-1",
+        externalItemNumber: 12,
+        titleSnapshot: " 注册流程简化 ",
+        site: "lark",
+        baseToken: "bascn1",
+        tableId: "tbl1",
+        recordId: "rec1",
+        now: 5,
+      });
+      expect(external.getBySessionId("legacy-session")).toEqual({
+        sessionId: "legacy-session",
+        remoteProjectId: "proj-1",
+        externalItemId: "item-1",
+        externalItemNumber: 12,
+        titleSnapshot: "注册流程简化",
+        site: "lark",
+        baseToken: "bascn1",
+        tableId: "tbl1",
+        recordId: "rec1",
+        createdAt: 5,
+      });
+      expect(external.listByExternalItemId("item-1").map((ref) => ref.sessionId)).toEqual(["legacy-session"]);
     } finally {
       database.close();
     }

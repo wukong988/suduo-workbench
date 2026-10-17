@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import type { LarkBoardDto, LarkBoardRecordDto } from "@suduo/client-contracts";
 import type { ProjectExternalBoardDto } from "@suduo/cloud-contracts";
@@ -50,11 +50,13 @@ import {
   groupByColumn,
   hasFilters,
   LARK_PRIORITY_NONE,
+  sessionMarkers,
   tagOptions,
   updatedLabel,
   type LarkBoardSearch,
 } from "./model.js";
 import { externalItemsQuery, larkBoardQuery, useRefreshLarkBoard } from "./queries.js";
+import { flattenSessions, sessionListQuery } from "../../sessions/session-list.js";
 
 type Search = RequirementsSearch & LarkBoardSearch;
 type SearchPatch = { [K in keyof Search]?: Search[K] | undefined };
@@ -125,6 +127,9 @@ export function LarkRequirementsPage({ projectId, config }: { projectId: string;
   const { refresh, refreshing } = useRefreshLarkBoard(projectId, search.lview);
   const data = board.data;
   const anchors = useMemo(() => anchorIndex(items.data?.items, config.baseToken, config.tableId), [items.data, config.baseToken, config.tableId]);
+  // 卡片上的「会话进行中」（X4）：本机这个项目的会话里挂在这张表的行上、正在跑的。
+  const localSessions = useInfiniteQuery(sessionListQuery("active", "normal", projectId));
+  const markers = useMemo(() => sessionMarkers(flattenSessions(localSessions.data), config.tableId), [localSessions.data, config.tableId]);
 
   // ---------- 搜索（本机筛选，输入防抖后写进地址；与 SuDuo 看板同一写法） ----------
   const [query, setQuery] = useState(search.q ?? "");
@@ -417,6 +422,7 @@ export function LarkRequirementsPage({ projectId, config }: { projectId: string;
                 columns={columns}
                 groups={groups}
                 anchors={anchors}
+                markers={markers}
                 selectedId={peekId ?? selectedId}
                 filtered={filtered}
                 onSelect={(record) => setSelectedId(record.recordId)}
@@ -427,6 +433,7 @@ export function LarkRequirementsPage({ projectId, config }: { projectId: string;
                 columns={columns}
                 groups={groups}
                 anchors={anchors}
+                markers={markers}
                 selectedId={peekId ?? selectedId}
                 filtered={filtered}
                 onSelect={(record) => setSelectedId(record.recordId)}

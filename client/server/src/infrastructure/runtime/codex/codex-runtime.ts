@@ -25,8 +25,8 @@ import type {
   StartTurnResult,
   ThreadRef,
 } from "@suduo/client-contracts";
-import { RUNTIME_APPROVAL_MODE_POLICIES, SUDUO_MCP_SERVER_NAME, TOOL_CALL_CONFIRM_OPTIONS, toolCallArguments } from "@suduo/client-contracts";
-import { toolGateLabel, toolVerdict, type SuDuoToolGate } from "../../mcp/tool-gate.js";
+import { RUNTIME_APPROVAL_MODE_POLICIES, SUDUO_MCP_SERVER_NAME, toolCallArguments } from "@suduo/client-contracts";
+import { toolCardExtras, toolGateLabel, toolVerdict, type SuDuoToolGate } from "../../mcp/tool-gate.js";
 import {
   isApprovalServerRequest,
   mapApprovalDecision,
@@ -866,9 +866,17 @@ export class CodexRuntime implements AgentRuntime {
       await connection.respond(id, { action: verdict.verdict === "allow" ? "accept" : "decline" }).catch(() => undefined);
       return null;
     }
-    const approvalRef = randomUUID();
     const entry = verdict.entry;
-    const args = toolCallArguments(meta["tool_params"] ?? located?.arguments ?? null);
+    const rawArgs = meta["tool_params"] ?? located?.arguments ?? null;
+    // 出卡前的补充（K10）：选项（删除 Lark 的行没有「完全同意」）与 Lark 写入的预览；Lark 不能用或输入不对时不出卡，
+    // 放行这一次（不发通行票），由工具调用本身说明（K22）。
+    const extras = await toolCardExtras(this.toolGate, sessionId, entry?.tool ?? toolName, rawArgs);
+    if (extras.skip === true) {
+      await connection.respond(id, { action: "accept" }).catch(() => undefined);
+      return null;
+    }
+    const approvalRef = randomUUID();
+    const args = toolCallArguments(rawArgs);
     this.pendingApprovals.set(approvalRef, { approvalRef, connectionId: connection.connectionId, requestId: id, nativeMethod: ELICITATION_METHOD, threadRef });
     const label = toolGateLabel(entry, toolName);
     return {
@@ -882,7 +890,7 @@ export class CodexRuntime implements AgentRuntime {
         nativeMethod: ELICITATION_METHOD,
         request: { threadId: threadRef.threadId, turnId, itemId: located?.itemId ?? null, tool: entry?.tool ?? toolName, arguments: args },
         subject: "tool",
-        options: TOOL_CALL_CONFIRM_OPTIONS as unknown as JsonValue,
+        options: extras.options as unknown as JsonValue,
         display: { toolName: label },
         toolCall: {
           tool: entry?.tool ?? toolName,
@@ -894,6 +902,7 @@ export class CodexRuntime implements AgentRuntime {
           agentName: "Codex",
           channel: "agent",
           expiresAt: null,
+          ...(extras.larkChange === undefined ? {} : { larkChange: extras.larkChange as unknown as JsonValue }),
         },
         extensions: { codex: { nativeType: ELICITATION_METHOD } },
       },

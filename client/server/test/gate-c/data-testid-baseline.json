@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 702,
+  "total": 728,
   "files": {
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
@@ -113,6 +113,9 @@
       "open-menu"
     ],
     "web/src/components/RequirementMaterials.tsx": [
+      "lark-material-code",
+      "lark-material-mark",
+      "lark-material-open-in-lark",
       "requirement-material-attachment",
       "requirement-material-error",
       "requirement-material-open",
@@ -219,19 +222,27 @@
     "web/src/features/lark/board/LarkBoardViews.tsx": [
       "lark-board",
       "lark-list",
-      "lark-row"
+      "lark-row",
+      "lark-row-running"
     ],
     "web/src/features/lark/board/LarkCard.tsx": [
       "lark-card",
       "lark-card-code",
+      "lark-card-running",
+      "lark-option-dot",
       "lark-priority"
     ],
     "web/src/features/lark/board/LarkDetailPage.tsx": [
-      "lark-detail"
+      "lark-detail",
+      "lark-detail-rail",
+      "lark-detail-start",
+      "lark-rail-code",
+      "lark-rail-column"
     ],
     "web/src/features/lark/board/LarkPeek.tsx": [
       "lark-peek",
-      "lark-peek-column"
+      "lark-peek-column",
+      "lark-peek-start"
     ],
     "web/src/features/lark/board/LarkRecordContent.tsx": [
       "lark-activity",
@@ -281,6 +292,11 @@
       "lark-login-retry",
       "lark-login-retrying"
     ],
+    "web/src/features/lark/LarkSessionBanner.tsx": [
+      "lark-session-banner",
+      "lark-session-banner-login",
+      "lark-session-banner-setup"
+    ],
     "web/src/features/my-work/MyWorkPage.tsx": [
       "session-activity",
       "setup-checklist",
@@ -321,6 +337,10 @@
       "requirement-peek"
     ],
     "web/src/features/requirements/components/StartSessionDialog.tsx": [
+      "start-lark-anyway",
+      "start-lark-gate",
+      "start-lark-login",
+      "start-lark-setup",
       "start-options-confirm",
       "start-session-dialog",
       "start-trial"
@@ -480,6 +500,13 @@
       "approval-decline",
       "approval-more",
       "approval-origin",
+      "lark-change-appended",
+      "lark-change-delete-warning",
+      "lark-change-preview-error",
+      "lark-change-raw-toggle",
+      "lark-change-row",
+      "lark-change-table",
+      "lark-change-target",
       "tool-call-duplicate",
       "tool-call-fallback",
       "tool-call-meta",
@@ -547,6 +574,7 @@
       "session-row",
       "session-row-agent",
       "session-row-continued-from",
+      "session-row-lark",
       "session-search",
       "sessions-empty",
       "sessions-rail"

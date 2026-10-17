@@ -6,7 +6,6 @@ import { Readable, Writable } from "node:stream";
 import type * as acp from "@agentclientprotocol/sdk";
 import {
   SUDUO_MCP_SERVER_NAME,
-  TOOL_CALL_CONFIRM_OPTIONS,
   toolCallArguments,
   type AgentRuntime,
   type ApprovalDecision,
@@ -28,7 +27,7 @@ import {
   type ThreadRef,
 } from "@suduo/client-contracts";
 import { withLoopbackNoProxy } from "../../mcp/loopback-no-proxy.js";
-import { toolGateLabel, toolVerdictAsync, type SuDuoToolGate, type ToolGateEntry } from "../../mcp/tool-gate.js";
+import { toolCardExtras, toolGateLabel, toolVerdictAsync, type SuDuoToolGate, type ToolCardExtras, type ToolGateEntry } from "../../mcp/tool-gate.js";
 import { AgentNotReadyError } from "../agent-not-ready.js";
 import { EventChannel } from "../event-channel.js";
 import { acpProfile, pickMode, type AcpProfile } from "./acp-profiles.js";
@@ -525,7 +524,10 @@ export class AcpRuntime implements AgentRuntime {
       session.translator.markDeclined(request.toolCall.toolCallId);
       return select(option("reject_once"));
     }
-    return this.suDuoToolCard(session, connectionId, request, verdict.entry);
+    // 出卡前的补充（K10、K11、K22，见 tool-gate.ts）：不出卡时回「允许一次」，由工具调用本身说明。
+    const extras = await toolCardExtras(this.options.toolGate, session.sessionId, verdict.entry.tool, request.toolCall.rawInput ?? null);
+    if (extras.skip === true) return select(option("allow_once"));
+    return this.suDuoToolCard(session, connectionId, request, verdict.entry, extras);
   }
 
   /** SuDuo 写工具的调用前确认卡（C1-2）：与 Codex、Claude 同一种卡；决定后在 approve 里回「允许一次」/「拒绝一次」。 */
@@ -534,6 +536,7 @@ export class AcpRuntime implements AgentRuntime {
     connectionId: string,
     request: acp.RequestPermissionRequest,
     entry: ToolGateEntry,
+    extras: Exclude<ToolCardExtras, { skip: true }>,
   ): Promise<acp.RequestPermissionResponse> {
     const approvalRef = randomUUID();
     const args = toolCallArguments(request.toolCall.rawInput ?? null);
@@ -550,7 +553,7 @@ export class AcpRuntime implements AgentRuntime {
             nativeMethod: "session/request_permission",
             request: { itemId: request.toolCall.toolCallId, tool: entry.tool, arguments: args },
             subject: "tool",
-            options: TOOL_CALL_CONFIRM_OPTIONS as unknown as JsonValue,
+            options: extras.options as unknown as JsonValue,
             display: { toolName: toolGateLabel(entry, entry.tool) },
             toolCall: {
               tool: entry.tool,
@@ -562,6 +565,7 @@ export class AcpRuntime implements AgentRuntime {
               agentName: this.options.agentName,
               channel: "agent",
               expiresAt: null,
+              ...(extras.larkChange === undefined ? {} : { larkChange: extras.larkChange as unknown as JsonValue }),
             },
           },
         },

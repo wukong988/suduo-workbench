@@ -10,7 +10,12 @@ export interface SharedDraftRecord {
   kind: SharedItemKind;
   sessionId: string | null;
   reviewId: string | null;
-  remoteRequirementId: string;
+  /**
+   * 挂在哪条 SuDuo 需求上。迁移 028 起改为可空：挂外部条目的草稿（X5 接上）这里为 null、`externalItemId` 非空，两者恰好一个。
+   * X4 还不会建挂外部条目的草稿。
+   */
+  remoteRequirementId: string | null;
+  externalItemId: string | null;
   agentId: string | null;
   title: string;
   content: SharedItemContent;
@@ -27,7 +32,8 @@ interface Row {
   kind: SharedItemKind;
   session_id: string | null;
   review_id: string | null;
-  remote_requirement_id: string;
+  remote_requirement_id: string | null;
+  external_item_id: string | null;
   agent_id: string | null;
   title: string;
   content_json: string;
@@ -116,6 +122,7 @@ function map(row: Row): SharedDraftRecord {
     sessionId: row.session_id,
     reviewId: row.review_id,
     remoteRequirementId: row.remote_requirement_id,
+    externalItemId: row.external_item_id,
     agentId: row.agent_id,
     title: row.title,
     content: parseJson(row.content_json) as unknown as SharedItemContent,
