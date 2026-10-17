@@ -162,7 +162,9 @@ function LinkList({ links }: { links: readonly LarkRecordLinkDto[] }) {
             >
               <Icon className="size-3.5 shrink-0" aria-hidden="true" />
               <span className="truncate">{link.text}</span>
-              {link.fieldName === "" ? null : <span className="shrink-0 text-caption text-subtle-foreground">{link.fieldName}</span>}
+              {link.fieldName === "" || link.fieldName === link.text ? null : (
+                <span className="shrink-0 text-caption text-subtle-foreground">{link.fieldName}</span>
+              )}
             </a>
           </li>
         );

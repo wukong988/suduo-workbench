@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import type { LarkBoardDto, LarkBoardRecordDto } from "@suduo/client-contracts";
 import type { ProjectExternalBoardDto } from "@suduo/cloud-contracts";
@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { requestProjectAction } from "../../../app/shell/shell-actions.js";
+import { classifyFailure } from "../../../feedback/classify.js";
 import { EmptyState } from "../../../feedback/components/index.js";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
@@ -36,12 +37,12 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { useT } from "../../../i18n/provider.js";
 import type { RequirementsSearch, RequirementsView } from "../../requirements/RequirementsPage.js";
-import { useLarkConnection } from "../connection.js";
+import { larkKeys, useLarkConnection } from "../connection.js";
 import { LarkGate } from "../LarkGate.js";
 import { BoardSourceSwitch } from "./BoardSourceSwitch.js";
 import { LarkBoardView, LarkListView } from "./LarkBoardViews.js";
 import { LarkPeek } from "./LarkPeek.js";
-import { LarkFailureState, LarkStateBlock, OpenInLarkButton } from "./LarkStates.js";
+import { LARK_CONNECTION_CODES, LarkFailureState, LarkStateBlock, OpenInLarkButton } from "./LarkStates.js";
 import {
   anchorIndex,
   columnLabel,
@@ -352,6 +353,9 @@ export function LarkRequirementsPage({ projectId, config }: { projectId: string;
           {data === undefined ? null : <ViewMenu board={data} onChange={(lview) => setSearch({ lview, lark: undefined })} />}
         </div>
 
+        {data !== undefined && board.isError ? (
+          <RefreshFailed error={board.error} busy={board.isFetching || refreshing} onRetry={() => void refresh()} />
+        ) : null}
         {data === undefined ? null : <BoardNotices board={data} onFixMapping={() => requestProjectAction("manage")} />}
 
         <div ref={viewRef} className="relative flex min-h-0 flex-1">
@@ -419,6 +423,35 @@ export function LarkRequirementsPage({ projectId, config }: { projectId: string;
           )}
         </div>
       </LarkGate>
+    </div>
+  );
+}
+
+/**
+ * 已有内容、但这次从 Lark 刷新失败（权限被收回、连不上、登录过期……）：保留上次读到的内容，横幅说明原因并可重试（告知，不清空）。
+ * 连接状态类的错误顺带重取连接状态，由 LarkGate 接手。
+ */
+function RefreshFailed({ error, busy, onRetry }: { error: unknown; busy: boolean; onRetry(): void }) {
+  const t = useT();
+  const queryClient = useQueryClient();
+  const failure = classifyFailure(error);
+  const code = failure.code ?? "";
+  useEffect(() => {
+    if (LARK_CONNECTION_CODES.has(code)) void queryClient.invalidateQueries({ queryKey: larkKeys.connection });
+  }, [code, queryClient]);
+  return (
+    <div className="border-b border-border px-5 py-2">
+      <Banner
+        tone="warning"
+        data-testid="lark-refresh-failed"
+        actions={
+          <Button size="sm" variant="ghost" loading={busy} onClick={onRetry}>
+            {t.feedback.retry}
+          </Button>
+        }
+      >
+        {t.larkBoard.states.refreshFailed(failure.message)}
+      </Banner>
     </div>
   );
 }

@@ -19,6 +19,7 @@ import { useT } from "../../../i18n/provider.js";
 import { larkKeys, useLarkConnection } from "../connection.js";
 import { LarkGate } from "../LarkGate.js";
 import { LarkCard } from "./LarkCard.js";
+import { LARK_CONNECTION_CODES } from "./LarkStates.js";
 import { fieldCandidates, mappingComplete, previewRecord } from "./model.js";
 import { larkBoardKeys } from "./queries.js";
 
@@ -28,7 +29,6 @@ export type ConnectLarkBoardMode = "connect" | "edit" | "change";
 /** Select 里「不对应 / 不按视图」的值（Radix 的选项不能是空串）。 */
 const NONE = "__none__";
 
-const CONNECTION_CODES = new Set(["LARK_NOT_CONFIGURED", "LARK_NOT_LOGGED_IN", "LARK_NEEDS_RELOGIN", "LARK_APP_ERROR"]);
 
 /** 字段对应里只留这张表里还在的字段（改对应时去掉已被删的）。 */
 function sanitizeMapping(mapping: ExternalFieldMapping, fields: readonly LarkFieldDto[]): ExternalFieldMapping {
@@ -107,7 +107,7 @@ export function ConnectLarkBoardDialog({
       setResult(null);
       setMapping(null);
       setInspectError(failure);
-      if (CONNECTION_CODES.has(failure.code ?? "")) void queryClient.invalidateQueries({ queryKey: larkKeys.connection });
+      if (LARK_CONNECTION_CODES.has(failure.code ?? "")) void queryClient.invalidateQueries({ queryKey: larkKeys.connection });
     } finally {
       setInspecting(false);
     }
@@ -195,7 +195,7 @@ export function ConnectLarkBoardDialog({
             </Field>
             <Button
               type="submit"
-              variant={table === null ? "primary" : "secondary"}
+              variant={ready && table === null ? "primary" : "secondary"}
               loading={inspecting}
               disabled={!ready || url.trim() === ""}
               disabledReason={!ready ? text.loginFirst : text.inspectFirst}
@@ -212,41 +212,41 @@ export function ConnectLarkBoardDialog({
               <span className="min-w-0">{text.recognized(result.baseName, table?.name ?? null, viewName)}</span>
             </p>
           )}
-          {result === null || (result.tables.length <= 1 && table !== null) ? null : (
+          {result === null ? null : (
             <div className="grid grid-cols-2 gap-x-4 gap-y-3">
-              <Field label={text.tableLabel} {...(table === null ? { hint: text.pickTable } : {})}>
-                <Select value={table?.id ?? ""} onValueChange={(tableId) => void inspect(url, tableId)}>
-                  <SelectTrigger size="sm" data-testid="lark-connect-table">
-                    <SelectValue placeholder={text.tablePlaceholder} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {result.tables.map((candidate) => (
-                      <SelectItem key={candidate.id} value={candidate.id}>
-                        {candidate.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Field>
-            </div>
-          )}
-          {table === null || result === null ? null : (
-            <div className="grid grid-cols-2 gap-x-4 gap-y-3">
-              <Field label={text.viewLabel}>
-                <Select value={viewId ?? NONE} onValueChange={(value) => setViewId(value === NONE ? null : value)}>
-                  <SelectTrigger size="sm" data-testid="lark-connect-view">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={NONE}>{text.noView}</SelectItem>
-                    {result.views.map((view) => (
-                      <SelectItem key={view.id} value={view.id}>
-                        {view.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Field>
+              {result.tables.length <= 1 && table !== null ? null : (
+                <Field label={text.tableLabel} {...(table === null ? { hint: text.pickTable } : {})}>
+                  <Select value={table?.id ?? ""} onValueChange={(tableId) => void inspect(url, tableId)}>
+                    <SelectTrigger size="sm" data-testid="lark-connect-table">
+                      <SelectValue placeholder={text.tablePlaceholder} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {result.tables.map((candidate) => (
+                        <SelectItem key={candidate.id} value={candidate.id}>
+                          {candidate.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+              )}
+              {table === null ? null : (
+                <Field label={text.viewLabel}>
+                  <Select value={viewId ?? NONE} onValueChange={(value) => setViewId(value === NONE ? null : value)}>
+                    <SelectTrigger size="sm" data-testid="lark-connect-view">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NONE}>{text.noView}</SelectItem>
+                      {result.views.map((view) => (
+                        <SelectItem key={view.id} value={view.id}>
+                          {view.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+              )}
             </div>
           )}
         </section>
@@ -298,9 +298,10 @@ export function ConnectLarkBoardDialog({
         <Button type="button" onClick={() => onOpenChange(false)}>
           {text.cancel}
         </Button>
+        {/* 每个对话框只有一个主要按钮：没登录时是「用 Lark 登录」，识别前是「识别」，识别后是「接入」。 */}
         <Button
           type="button"
-          variant="primary"
+          variant={table === null ? "secondary" : "primary"}
           loading={saving}
           disabled={!complete || !ready}
           disabledReason={!ready ? text.loginFirst : table === null ? text.inspectFirst : text.requiredHint}

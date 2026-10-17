@@ -73,6 +73,7 @@ export const larkBoard: typeof zh = {
     emptyTitle: "This table has no rows yet",
     emptyDescription: "The table is empty, or your Lark permissions don't let you see any rows (this happens when the table uses advanced permissions).",
     loadFailed: (message: string) => `Couldn't load the Lark board: ${message}`,
+    refreshFailed: (message: string) => `Couldn't refresh from Lark, so this is what was read last time: ${message}`,
     truncated: "This table has more than 5,000 rows; only the first 5,000 are shown. Open it in Lark to see everything, or pick a view when connecting.",
     mappingIssues: (count: number) =>
       count === 1
@@ -124,7 +125,7 @@ export const larkBoard: typeof zh = {
     heading: "Lark board",
     notConnected: "No Lark board yet. Once connected, the Requirements page can switch between the SuDuo board and the Lark board; their data stays separate.",
     connected: (table: string, site: string) => `Table “${table}” · ${site}`,
-    mappingLine: (summary: string) => `Field mapping: ${summary}`,
+    mappingLabel: "Field mapping:",
     mappingUnknown: "Sign in to Lark to see field names",
     issues: (slots: string) => `Fields that no longer match: ${slots}. Click “Edit field mapping” to pick again.`,
     connect: "Connect a Lark board",

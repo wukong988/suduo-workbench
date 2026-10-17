@@ -231,8 +231,8 @@ export function previewRecord(row: { recordId: string; cells: LarkRecordCells },
   };
 }
 
-/** 设置里的字段对应摘要：「标题 需求名 · 看板分列 状态 · …」；字段名取不到（没登录）时为 null。 */
-export function mappingSummary(mapping: ExternalFieldMapping, fields: readonly LarkFieldDto[] | null, t: Messages): string | null {
+/** 设置里的字段对应摘要：每项「标题 需求名」「看板分列 状态」…；字段名取不到（没登录）时为 null。 */
+export function mappingSummary(mapping: ExternalFieldMapping, fields: readonly LarkFieldDto[] | null, t: Messages): string[] | null {
   if (fields === null) return null;
   const name = (id: string) => fields.find((field) => field.id === id)?.name ?? null;
   const slots = t.larkBoard.connect.slots;
@@ -248,5 +248,5 @@ export function mappingSummary(mapping: ExternalFieldMapping, fields: readonly L
   add("tags", mapping.tags);
   add("links", mapping.links);
   add("sections", mapping.sections);
-  return parts.join(" · ");
+  return parts;
 }

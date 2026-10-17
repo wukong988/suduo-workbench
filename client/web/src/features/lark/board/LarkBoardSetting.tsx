@@ -76,8 +76,19 @@ export function LarkBoardSetting({ projectId, onLeave }: { projectId: string; on
                 <TableIcon className="size-3.5 shrink-0 text-subtle-foreground" aria-hidden="true" />
                 <span className="truncate">{text.connected(board.tableName, t.lark.sites[board.site])}</span>
               </p>
-              <p className="m-0 text-caption text-muted-foreground" title={summary ?? undefined}>
-                {text.mappingLine(summary ?? text.mappingUnknown)}
+              {/* 每一项（「负责人 负责人」）不在中间折行，放不下整项换行。 */}
+              <p className="m-0 flex flex-wrap gap-x-1.5 text-caption text-muted-foreground" data-testid="lark-board-setting-mapping">
+                <span>{text.mappingLabel}</span>
+                {summary === null ? (
+                  <span>{text.mappingUnknown}</span>
+                ) : (
+                  summary.map((part, index) => (
+                    <span key={part} className="whitespace-nowrap">
+                      {part}
+                      {index < summary.length - 1 ? " ·" : ""}
+                    </span>
+                  ))
+                )}
               </p>
               {issues.length === 0 ? null : (
                 <p className="m-0 flex items-start gap-1.5 text-caption text-warning" role="status" data-testid="lark-board-setting-issues">

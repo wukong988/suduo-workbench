@@ -465,6 +465,16 @@ describe("Lark 看板", () => {
     expect(apiMocks.larkConnection.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 
+  it("刷新失败：保留上次读到的内容，横幅说明原因并可重试（告知，不清空）", async () => {
+    await renderApp("/p/proj-1/requirements?board=lark");
+    apiMocks.larkBoard.mockRejectedValueOnce(new ApiClientError(403, "LARK_PERMISSION", "你在 Lark 里没有这张表的权限"));
+    await click($("lark-refresh"));
+    expect($$("lark-card")).toHaveLength(3);
+    expect($("lark-refresh-failed")?.textContent).toContain("没能从 Lark 刷新，下面是上次读到的内容：你在 Lark 里没有这张表的权限");
+    await click($("lark-refresh-failed")!.querySelector("button"));
+    expect($("lark-refresh-failed")).toBeNull();
+  });
+
   it("表是空的（含高级权限的说明）；超过 5000 行的横幅；字段对不上的横幅「去项目设置重选」", async () => {
     apiMocks.larkBoard.mockResolvedValue(boardData({ records: [] }));
     await renderApp("/p/proj-1/requirements?board=lark");

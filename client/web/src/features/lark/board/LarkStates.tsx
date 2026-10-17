@@ -11,7 +11,7 @@ import { useT } from "../../../i18n/provider.js";
 import { larkKeys } from "../connection.js";
 
 /** 这些错误说明本机的 Lark 连接状态变了（没设置、没登录、登录过期、应用有问题）：重取连接状态，交给 LarkGate 显示。 */
-const CONNECTION_CODES = new Set(["LARK_NOT_CONFIGURED", "LARK_NOT_LOGGED_IN", "LARK_NEEDS_RELOGIN", "LARK_APP_ERROR"]);
+export const LARK_CONNECTION_CODES: ReadonlySet<string> = new Set(["LARK_NOT_CONFIGURED", "LARK_NOT_LOGGED_IN", "LARK_NEEDS_RELOGIN", "LARK_APP_ERROR"]);
 
 /** 整块的说明：图标、标题、一句话、一个主要动作（需求 11.2：每个状态一个主要动作）。 */
 export function LarkStateBlock({
@@ -78,7 +78,7 @@ export function LarkFailureState({
   const failure = classifyFailure(error);
   const code = failure.code ?? "";
   useEffect(() => {
-    if (CONNECTION_CODES.has(code)) void queryClient.invalidateQueries({ queryKey: larkKeys.connection });
+    if (LARK_CONNECTION_CODES.has(code)) void queryClient.invalidateQueries({ queryKey: larkKeys.connection });
   }, [code, queryClient]);
 
   if (code === "LARK_PERMISSION") {
