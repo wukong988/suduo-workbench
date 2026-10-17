@@ -234,14 +234,16 @@ Agent 调 suduo_lark_record_update { record_id?（外部条目会话缺省当前
 
 ## 五、测试策略
 
-- [ ] 单元（本机，Lark 账号）：设备授权轮询（`authorization_pending` / `slow_down` / `access_denied` / `expired_token`、网络错误继续轮询、取消、已有进行中的登录时返回同一个）；代次号（退出时进行中的续期结果被丢弃并撤销、换账号失败保留旧登录、取消后的轮询结果被丢弃）；两个进程共用数据目录时的 20073 与令牌重读；只改 Secret 不退出；日志脱敏；续期单飞（并发调用只发一次）与「先写盘再交出」；续期错误码到状态的映射（20037 / 20064 / 20073 / 20074 / 网络错误 / 未知错误；续期成功后业务接口仍失败不改状态）；主动续期的时机；退出时撤销失败也删本机令牌；缺失权限计算；连接状态各 `kind` 的推导。
-- [ ] 单元（本机）：链接解析（base / wiki / docx、Lark 与飞书域名、与站点不符）；字段对应猜测；取值读写转换（每种支持的类型，含追加）；令牌缓存与刷新；按表串行与写冲突重试；代理 dispatcher 选择（http / https / socks 不支持 / NO_PROXY）；只读 / 写清单（`suduo_lark_*`、`suduo_change_propose`）；删除不受完全同意覆盖；试做会话去掉写工具；`toolContext` 查找顺序。
-- [ ] 集成（本机，假 Lark 服务）：测试里起一个本地 HTTP 假服务模拟 Lark 接口（设备授权、令牌与续期、撤销、user_info、fields、views、search、batch_get、create / update / delete、raw_content、get_node、写冲突错误、令牌失效），走通：登录 → 续期 → 退出；接入 → 看板 → 开会话 → 需求卡 → 写工具确认卡（预览成功 / 超时）→ 写入 → 写入记录；线程重建；房间任务 → 读本行文档 → 提案 → 确认执行；换表后旧行的显示。
-- [ ] 集成（云端）：外部看板配置合并写与审计；外部条目合并与编号；房间 `targets` 参数（缺省不含外部讨论）；共享对象、协作记录挂外部条目（含唯一键与两条 ON CONFLICT）；提案决定记录与显示状态推导（已写入后「不用了」不改显示）；系统消息与推送；迁移冻结测试补 018–020。
-- [ ] 前端：设置 › Lark 各状态与登录弹窗（授权码、倒计时、重新打开、取消、拒绝、超时）；就地登录后继续原操作；看板切换与记忆；Lark 看板只读（无拖拽、无改状态快捷键）；提案卡各状态；讨论 / 会话列表跟随当前看板与「全部」；侧栏讨论未读角标包含两个看板；设置 › Lark（同步改 `test/settings-logic.test.ts`）；英文界面渲染测试；`pnpm typecheck` 保证中英字典一致。
-- [ ] 兼容：老客户端连新云端（房间列表不出现外部讨论；老的所有者客户端收到外部讨论的任务时按项目讨论执行、不报错）；新客户端连老云端（没有 `external_board_v1` 时不显示任何 Lark 入口）。
-- [ ] 端到端：gate-c 不接真实 Lark，加一步用假 Lark 服务跑「接入 → 开会话 → 提案确认」。
-- [ ] 实测（主线程，人工）：用用户的应用走一遍真实登录（授权页、授权码、续期、退出与撤销），并确定最小权限集合；**只读**部分用用户提供的真实 Lark 表验证（看板、详情、需求卡、读文档）；**写入**只在用户另建的测试表上验证，不碰团队正在用的表（写入团队的表属于对外改动，需用户另行同意）；顺带实测 Lark 删除记录后能否恢复（K11）。
+> 2026-10-17 X7 收尾时按各片的测试逐项核对，「覆盖」写的是测试文件（路径相对 `client/` 或 `cloud/`）；没勾的是还没做完的。
+
+- [x] 单元（本机，Lark 账号）：设备授权轮询（`authorization_pending` / `slow_down` / `access_denied` / `expired_token`、网络错误继续轮询、取消、已有进行中的登录时返回同一个）；代次号（退出时进行中的续期结果被丢弃并撤销、换账号失败保留旧登录、取消后的轮询结果被丢弃）；两个进程共用数据目录时的 20073 与令牌重读；只改 Secret 不退出；日志脱敏；续期单飞（并发调用只发一次）与「先写盘再交出」；续期错误码到状态的映射（20037 / 20064 / 20073 / 20074 / 网络错误 / 未知错误；续期成功后业务接口仍失败不改状态）；主动续期的时机；退出时撤销失败也删本机令牌；缺失权限计算；连接状态各 `kind` 的推导。覆盖：`server/test/lark-auth.test.ts`、`server/test/lark-client.test.ts`（X2）。
+- [x] 单元（本机）：链接解析（base / wiki / docx、Lark 与飞书域名、与站点不符）；字段对应猜测；取值读写转换（每种支持的类型，含追加）；令牌缓存与刷新；按表串行与写冲突重试；代理 dispatcher 选择（http / https / socks 不支持 / NO_PROXY）；只读 / 写清单（`suduo_lark_*`、`suduo_change_propose`）；删除不受完全同意覆盖；试做会话去掉写工具；`toolContext` 查找顺序。覆盖：`server/test/lark-url-values.test.ts`、`lark-board.test.ts`、`lark-client.test.ts`、`lark-session.test.ts`、`session-context.test.ts`、`room-tools.test.ts`（X2–X6）。
+- [x] 集成（本机，假 Lark 服务）：测试里起一个本地 HTTP 假服务模拟 Lark 接口（`server/test/helpers/fake-lark.ts`：设备授权、令牌与续期、撤销、user_info、fields、views、search、batch_get、create / update / delete、raw_content、get_node、写冲突错误、令牌失效），走通：登录 → 续期 → 退出；接入 → 看板 → 开会话 → 需求卡 → 写工具确认卡（预览成功 / 超时）→ 写入 → 写入记录；线程重建；房间任务 → 读本行文档 → 提案 → 确认执行；换表后旧行的显示。覆盖：`lark-auth.test.ts`、`lark-board.test.ts`、`lark-session.test.ts`、`room-agent-runner.test.ts`。
+- [x] 集成（云端）：外部看板配置合并写与审计；外部条目合并与编号；房间 `targets` 参数（缺省不含外部讨论）；共享对象、协作记录挂外部条目（含唯一键与两条 ON CONFLICT）；提案决定记录与显示状态推导（已写入后「不用了」不改显示）；系统消息与推送；迁移冻结测试补 018–020。覆盖：`server/test/external-boards.test.ts`、`external-targets.test.ts`、`change-proposals.test.ts`、`migration-files-frozen.test.ts`（X1、X5、X6）。
+- [x] 前端：设置 › Lark 各状态与登录弹窗（授权码、倒计时、重新打开、取消、拒绝、超时）；就地登录后继续原操作；看板切换与记忆；Lark 看板只读（无拖拽、无改状态快捷键）；提案卡各状态；讨论 / 会话列表跟随当前看板与「全部」；侧栏讨论未读角标包含两个看板；设置 › Lark（同步改 `test/settings-logic.test.ts`）；英文界面渲染测试；`pnpm typecheck` 保证中英字典一致。覆盖：`web/test/lark-settings.test.tsx`、`lark-login.test.tsx`、`lark-board.test.tsx`、`lark-session-ui.test.tsx`、`lark-rooms-ui.test.tsx`、`change-proposals-ui.test.tsx`、`settings-logic.test.ts`。
+- [x] 兼容（部分）：新客户端连老云端（没有 `external_board_v1` 时不显示任何 Lark 入口，前端测试按功能开关）；云端项目房间列表缺省（老客户端的请求）不含外部讨论（`external-targets.test.ts`）。**没有直接测**：老的所有者客户端收到外部讨论的任务时按项目讨论执行——老客户端的代码不在仓库里，按代码推断（老版本把 `requirement` 为空的房间当项目讨论）能执行、不报错。
+- [ ] 端到端：gate-c 不接真实 Lark，加一步用假 Lark 服务跑「接入 → 开会话 → 提案确认」。X7 已加步骤 `lark-board`（含登录，中文全量与英文冒烟共用，见 12.8）；本机快速驱动中英各跑通；**官方 gate-c（虚拟机）待跑**。
+- [ ] 实测（主线程，人工）：用用户的应用走一遍真实登录（授权页、授权码、续期、退出与撤销），并确定最小权限集合；**只读**部分用用户提供的真实 Lark 表验证（看板、详情、需求卡、读文档）；**写入**只在用户另建的测试表上验证，不碰团队正在用的表（写入团队的表属于对外改动，需用户另行同意）；顺带实测 Lark 删除记录后能否恢复（K11）。仍未核实的见 12.5–12.7 与 CHANGELOG「已知限制」：富文本追加的写回格式、删除后能否恢复。
 
 ---
 
@@ -476,7 +478,7 @@ THIRD_PARTY_NOTICES.md  [MODIFY] 新增 undici
 | **X4 会话** | 028；从 Lark 行开会话；外部条目需求卡与线程重建；需求工具外部分支；`suduo_lark_*` 七个工具、确认卡预览（以谁的身份）、删除每次询问、未登录时的会话横幅；写入记录；目录与分支 `LK-n`；会话列表、会话头部、我的工作显示 | X3 |
 | **X5 讨论与协作** | 019；外部讨论（建、列表、头部、悬浮窗、侧栏角标）；房间任务外部需求卡与读本行文档；交接包、评审、协作记录挂外部条目；讨论与会话列表跟随当前看板 | X4 |
 | **X6 改动提案** | 020；`suduo_change_propose`；提案卡（含未登录时就地登录）、预览、以点按者身份确认执行、决定记录、系统消息、SuDuo 动态 | X5 |
-| **X7 收尾** | gate-c 假 Lark 步骤（含登录）；中英文档与 README（含「在 Lark 开发者后台要做的事」）；CHANGELOG；THIRD_PARTY_NOTICES；发布 0.14.0 | X6 |
+| **X7 收尾** | gate-c 假 Lark 步骤（含登录）；中英文档与 README（含「在 Lark 开发者后台要做的事」）；CHANGELOG；THIRD_PARTY_NOTICES；发布 0.14.0（发布前请用户同意推送与发版） | X6 |
 
 ---
 
@@ -530,6 +532,17 @@ THIRD_PARTY_NOTICES.md  [MODIFY] 新增 undici
 - 界面核对（假 Lark + 本机云端）：Codex 经征求同意弹出带「当前 → 写入后」的确认卡，同意后以本人身份写入并在 SuDuo 动态里记写入记录（Lark 账号、会话）；删除卡没有「完全同意」；没登录 Lark 时照样开工（需求卡只有标题与链接）。
 - **未核实**：Lark 删除记录后能否恢复（K11 仍按不可逆处理）；真实接口的写入回包与错误码是否与文档一致（需用户的测试表）。
 
+### 12.8 2026-10-17 X7 端到端：gate-c 的假 Lark 步骤（本机快速驱动，未用真实的 Lark）
+
+- 步骤 `lark-board`（`client/server/test/gate-c/steps/lark-board.ts`，中文全量与英文冒烟都排在最后，`sh scripts/gate-c-vm.sh gate-c lark-board` 可单跑，前置只有 `v2-user-path`）：
+  - gate-c 起一个假 Lark（`gate-c/lark-fixture.ts`，复用 `test/helpers/fake-lark.ts`；表的字段名、选项是英文，行的内容是中文，中文登记进英文漏翻检查的允许列表），本机服务经 `SUDUO_LARK_DEV_ENDPOINT` 指过去；gate-c 的服务环境另加 `NO_PROXY=127.0.0.1,localhost,::1`，免得继承的出网代理把本机请求绕走。
+  - 假云端的讨论、Agent 登记 / 共享 / 任务、外部看板、外部条目、改动提案与决定、系统消息、房间事件推送拆到 `gate-c/collab-fixture.ts`（项目默认房间的行为与拆分前一致）。外部看板与 Agent 登记默认关着，这一步开头才打开，之前的步骤（视觉基线、无障碍、英文漏翻）看到的界面不变。
+  - 走：设置 › Lark 填应用 → 保存后设备授权码登录（假 Lark 第一次轮询就发令牌）→ 项目设置接入（识别 → 自动猜的字段对应 → 接入，核对云端存下的配置与字段 id）→ 需求页切到 Lark 看板（卡片在对应的列）→ 速览 → 开工（会话头「LK-1 标题 · Lark」）→ 在这一行下建讨论 → 把本机 Codex 共享进讨论、在输入框里 @ 它 → 真实 Codex 在所有者本机只读执行，调 `suduo_change_propose` 提两条提案（追加 Progress、删除另一行），本机校验后存到假云端（没提全就在同一话题里再 @，最多共 3 次）→ 确认写入：卡片已写入（写明 Lark 账号）、话题里有系统消息、假 Lark 里那一行追加上了、这一行的 SuDuo 动态有「确认写入了 Lark · Progress」→ 删除提案点「删除这一行」先出二次确认（点取消，假 Lark 没收到删除请求）→ 在设置里退出 Lark 后，这张删除提案卡显示「登录 Lark 后写入」。
+- 本机快速驱动（macOS，不经 systemd，直接起 `client/server/dist/main.js`，Codex 走中转站）：
+  - `GATE_C_STEPS=lark-board` 中文与英文冒烟（`SUDUO_GATE_LOCALE=en`）各跑通；Codex 每次都在第一次 @ 后就提全了两条提案（35–45 秒）。英文冒烟这一步的 11 个页面漏翻检查都没有发现；第一轮发现演示数据里负责人的头像取名字的第一个字（「产」）被算作漏翻，负责人改成以拉丁字母开头。
+  - 英文冒烟全组（9 步）一次跑通；中文全量除 supervisor-recovery（要 systemd）外分四段跑通。跑全量时发现 X2 加「设置 › Lark」后 `settings-shell`、`capabilities-page` 两步里写死的设置导航顺序没跟上（缺 `lark`），一并改了。
+- 没做：官方 gate-c（Lima 虚拟机、systemd 安装的服务）由主线程跑；真实 Lark 上的端到端仍按「五、测试策略」最后一项人工实测。
+
 ---
 
 ## 变更记录
@@ -545,3 +558,4 @@ THIRD_PARTY_NOTICES.md  [MODIFY] 新增 undici
 | 2026-10-17 | X5 独立复核：讨论里读这一行前在所有者本机核对范围（本项目接着的或接过的表，`GET external-board` 另带 `knownTables`），不在范围里不读、任务卡写「不在本项目接入的表里」；续接的话题把这一次重新读到的需求卡放在回合输入前面；外部条目列表的讨论数改为 `counts=1` 才算；讨论头部补 4.11 的「这一行来自之前接的表」「这个项目已不再接 Lark 看板」 |
 | 2026-10-17 | X5：019 另加 `agent_runs.context_code / context_params`（任务卡的读取说明，K21）；`RoomDto.externalItem` 带这一行在外部的位置；外部讨论任务会话的那一行（base / table / record）记在本机内存里（`room_task_sessions` 只记外部条目 id，toolContext 是同步的）；讨论里的 `suduo_lark_doc_read` 先以所有者身份读这一行、链接对得上才读（K12）；所有者那边的提醒放在 `LarkConnectionDto.roomTaskNotice`（只在内存） |
 | 2026-10-17 | X6：020 另加 `room_messages.system_kind / system_params`（系统消息类型 + 参数，不计未读）与 `GET /v2/change-proposals/:id`；房间事件加 `room.change_proposal`；决定的 `result` 多一个 `field`；提案只给本项目现在接入的那张表提与执行（同会话里的写工具；所属那一行来自之前接的表时说明），点按者本机执行前同样核对；任务会话的「正在执行的那次任务」由房间模块在内存里给出（改动提案挂在它上面）；外部条目的 SuDuo 动态里，确认写入与来源是这条提案的写入记录只显示前者。独立复核后：提案改的不是讨论所属的那一行时，所有者只核对字段与取值、不读那一行（ADR-0022 读的例外只到「这一行」），提案标未校验；卡片按真正会写进去的取值显示，删除与改别的行以看的人本人的身份读这一行当前的标题（确认框也用它）；字段 id 现在的名字与提案里的名字对不上、表里又另有同名字段时说明并记为失败、不写；写之前就失败的记「没有写入」，不说「结果未确认」 |
+| 2026-10-17 | X7：gate-c 加 `lark-board` 步骤（假 Lark + 假云端的外部看板、Agent 任务与改动提案，真实 Codex 提提案；中文全量与英文冒烟共用），`settings-shell`、`capabilities-page` 的设置导航顺序补上 Lark，补 12.8；「五、测试策略」逐项核对并写明覆盖的测试；CHANGELOG「未发布」、中英 README 与客户端说明加 Lark 看板 |

@@ -19,6 +19,7 @@ import { openBetterSqlite3Database } from "../src/infrastructure/db/better-sqlit
 import { runMigrations } from "../src/infrastructure/db/migration-runner.js";
 import { ApprovalRepository } from "../src/infrastructure/db/repositories/approval-repository.js";
 import { EventRepository } from "../src/infrastructure/db/repositories/event-repository.js";
+import { startGateCLark } from "./gate-c/lark-fixture.js";
 import { startRequirementsServiceFixture } from "./gate-c/requirements-service-fixture.js";
 import { gateCStepsFor, resolveGateCStepSelection } from "./gate-c/steps/registry.js";
 import { runGateCSteps, type GateCStepContext } from "./gate-c/steps/types.js";
@@ -102,6 +103,8 @@ const origin = "http://127.0.0.1:" + String(port);
 const emptyCodexHome = resolve(artifactRoot, "empty-codex-home");
 mkdirSync(emptyCodexHome, { recursive: true });
 const requirementsFixture = await startRequirementsServiceFixture();
+// 假 Lark（需求看板接入 Lark X7）：本机服务经开发钩子 SUDUO_LARK_DEV_ENDPOINT 把 Lark 的开放接口与登录接口都指到它，gate-c 不访问真实的 Lark。
+const lark = await startGateCLark();
 
 const doctorNormal = runCapture(
   process.execPath,
@@ -166,6 +169,10 @@ try {
   );
   const envPath = resolve(installHome, ".config", "suduo", "suduo.env");
   appendFileSync(envPath, `SUDUO_REQUIREMENTS_SERVICE_URL=${requirementsFixture.origin}\n`);
+  // 同上：安装器只写固定白名单，假 Lark 的地址在这里追加（只认 loopback，桌面应用里不认）。
+  appendFileSync(envPath, `SUDUO_LARK_DEV_ENDPOINT=${lark.origin}\n`);
+  // 假 Lark 在本机：服务进程若继承了出网代理（如虚拟机里的系统代理），Lark 请求按 NO_PROXY 直连本机，不绕到代理上。
+  appendFileSync(envPath, "NO_PROXY=127.0.0.1,localhost,::1\n");
   // pr9：设置页要验「部署侧锁定审批上限」的表达。安装器只写固定 SUDUO_* 白名单，
   // 所以在这里追加——gate-c 拥有自己的 install-home，不影响用户真实部署。
   appendFileSync(envPath, "SUDUO_MAX_APPROVAL_MODE=auto\n");
@@ -229,6 +236,7 @@ try {
     runtimePidBeforeCrash: null,
     runtimePidAfterCrash: null,
     requirementsFixture,
+    lark,
     runCapture,
   };
   page.on("pageerror", (error) => gateContext.pageErrors.push(error.message));
@@ -385,6 +393,7 @@ try {
           queueAutoDispatch: gateContext.completedSteps.has("queue-auto-dispatch"),
           stopPausesQueue: gateContext.completedSteps.has("stop-pauses-queue"),
           interrupt: gateContext.completedSteps.has("final-interrupt"),
+          larkBoard: gateContext.completedSteps.has("lark-board"),
         },
         supervisor: {
           killedRuntimePid: gateContext.runtimePidBeforeCrash,
@@ -418,6 +427,7 @@ try {
   if (context) await context.close().catch(() => undefined);
   if (browser) await browser.close().catch(() => undefined);
   await requirementsFixture.close().catch(() => undefined);
+  await lark.close().catch(() => undefined);
   await cleanupOldService();
 }
 

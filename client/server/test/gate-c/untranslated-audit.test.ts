@@ -58,6 +58,13 @@ describe("英文界面漏翻检查", () => {
       "保存",
       "重试",
       "设置",
+      // 假 Lark 表（lark-fixture.ts）的字段名、选项是英文：这些常用词不能因为 Lark 演示数据被放过。
+      "状态",
+      "优先级",
+      "负责人",
+      "进展",
+      "待办",
+      "看板",
     ];
     for (const word of words) {
       expect(findUntranslated([{ where: "button", text: word }], allowed), word).toHaveLength(1);

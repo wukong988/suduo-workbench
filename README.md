@@ -64,6 +64,7 @@ SuDuo (速舵) is where a development team keeps its requirements and discussion
 - Files in comments, kept with the comment; save one as an attachment when it belongs to the requirement
 - Overview of status distribution, flow over time and requirements that have stalled
 - My work: what needs your answer, your requirements, your sessions and recent activity
+- Lark board: connect a Lark Base table to a project and switch between the SuDuo board and the Lark board. Sign in with your own Lark account; start sessions and discussions from Lark rows. Agents ask before they write to Lark, and changes proposed in discussions are written by the person who confirms them. See the [client guide](client/README.md#lark-board)
 
 **Discussion rooms**
 

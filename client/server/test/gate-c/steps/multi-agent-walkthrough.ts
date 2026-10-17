@@ -10,7 +10,7 @@ import type { GateCStep } from "./types.js";
  * 多 Agent「模拟示例」（多 Agent S12）：用走剧本的假 ACP Agent（占配置表里一家的位置，默认 OpenCode，
  * `SUDUO_GATE_WALKTHROUGH_AGENT` 可换）在真实的本机服务上走一遍——引用另一个会话、委派并等结果、请评审并把意见交回、
  * 并行试做两版后保留一版分支并清理。假 Agent 经 SuDuo 本机工具服务（MCP）真调工具，验的是 SuDuo 这一侧的链路；
- * 各家真实 Agent 的冒烟在装好对应 CLI 的机器上发布前手动跑。放在最后：要把项目目录变成 git 仓库（并行试做需要）。
+ * 各家真实 Agent 的冒烟在装好对应 CLI 的机器上发布前手动跑。放在后面（只在 Lark 看板步骤之前）：要把项目目录变成 git 仓库（并行试做需要）。
  */
 const FAKE_AGENT = fileURLToPath(new URL("../../fixtures/fake-script-agent.mjs", import.meta.url));
 const TIMEOUT_MS = 90_000;

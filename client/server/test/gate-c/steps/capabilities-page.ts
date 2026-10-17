@@ -41,8 +41,9 @@ export const capabilitiesPageStep: GateCStep = {
         links.map((link) => (link.getAttribute("data-testid") ?? "").replace(/^settings-nav-/, "")),
       );
       const start = band.indexOf("capabilities");
-      if (band.slice(start, start + 3).join(",") !== "capabilities,skills,mcp") {
-        throw new Error(`「能力」组应为 我的能力、Skills（Codex 自带）、MCP（Codex 自带），实际导航为 ${band.join(",")}`);
+      // 需求看板接入 Lark X2 起「我的能力」之后是 Lark（本机设置）。
+      if (band.slice(start, start + 4).join(",") !== "capabilities,lark,skills,mcp") {
+        throw new Error(`「能力」组应为 我的能力、Lark、Skills（Codex 自带）、MCP（Codex 自带），实际导航为 ${band.join(",")}`);
       }
       await nav.getByRole("link", { name: /^Skills（Codex 自带）/ }).waitFor();
       await nav.getByRole("link", { name: /^MCP（Codex 自带）/ }).waitFor();

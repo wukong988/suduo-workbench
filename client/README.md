@@ -91,6 +91,55 @@ Under **Settings → Capabilities → My capabilities**, give SuDuo your MCP ser
 2. For each project, choose the folder on your computer where its code lives.
 3. Open a requirement and start a session.
 
+## Lark board
+
+A project can connect a table in Lark Base. The Requirements page then gets a **SuDuo board | Lark board** switch: the Lark board shows that table, read live with your own Lark account. Its content stays in Lark and is separate from the SuDuo board. Your team's server needs to be on this release too; otherwise the Lark board doesn't appear.
+
+**What you need from your Lark admin**
+
+- A custom app in the Lark (or Feishu) developer console, and its **App ID** and **App Secret**.
+- These **user-identity** permissions turned on for the app, and then a **published version** (an admin may need to approve it):
+
+  | Permission | What it's for |
+  |---|---|
+  | `offline_access` | Staying signed in (without it you sign in again after about 2 hours) |
+  | `bitable:app` | Reading the table, and writing to it when you confirm |
+  | `docx:document:readonly` | Reading the Lark docs a row links to |
+  | `wiki:wiki:readonly` | Reading docs in the wiki |
+
+  **Settings → Capabilities → Lark** lists them with a **Copy list** button you can send to your admin.
+- No redirect URL is needed, and the app doesn't need to be added to the table as a collaborator: SuDuo works as each person, with their own Lark access.
+
+**Sign in.** Under **Settings → Capabilities → Lark**, choose the region (Lark international or Feishu; it must match the app), enter the App ID and App Secret, and save. Sign-in starts right away: click **Open Lark authorization page**, check that the page shows the same code, authorize, and come back to SuDuo. Only authorize a sign-in you just started yourself. The App Secret and your sign-in are kept in `secrets/` in SuDuo's data folder on this computer and never go to the team server. The sign-in renews automatically while you use SuDuo; **Sign out** also revokes the authorization in Lark.
+
+**Connect a board** (once per project; anyone on the team can do it). Open the project switcher → **Manage project** → **Lark board** → **Connect a Lark board**. Paste a link to the table or a view (a Base inside a wiki works too), click **Recognize**, check the field mapping SuDuo guessed (title and board column are required) and the preview, then click **Connect**. The table address and field mapping are stored on the team server. You can later edit the field mapping, change tables or disconnect; discussions and sessions on Lark rows are kept.
+
+**What SuDuo does with it**
+
+- Shows the table as a board or a list, with search, filters, a row preview and a detail page. It refreshes every 60 seconds while the page is open, and you can refresh by hand.
+- **Start** a session from a row. The session is labeled **LK-n** (a short code SuDuo gives the row; it doesn't use a `REQ-n` number), and the agent gets the row's fields, text and links. In a project with a Lark board, sessions have seven Lark tools: read a row, search rows, list fields, read a Lark doc, and update, create or delete a row. They work only on the connected table. Every write shows a card with the current and new values before it runs, and deleting a row always asks.
+- Discussions on a row. An agent mentioned there reads the row and its linked docs as its owner, and proposes changes instead of writing them. Anyone in the discussion can **Write it**, as themselves in Lark.
+- Every write is recorded in the row's **SuDuo activity**.
+
+**What it doesn't do**
+
+- Edit Lark from SuDuo's interface: edit, drag and add rows in Lark (**Open in Lark**).
+- Get Lark events: changes made in Lark appear with the next refresh.
+- Connect more than one table per project, or use an app identity: everything uses each person's own sign-in.
+
+**Troubleshooting**
+
+| What you see | What to do |
+|---|---|
+| **Not set up** | Enter the app under **Settings → Capabilities → Lark** |
+| **Signed out**, or "Sign in with Lark to show this table" | Sign in under **Settings → Capabilities → Lark**, or with the button where you are |
+| "Your Lark sign-in has expired" | **Sign in again**. The reason is shown: it wasn't used for more than 7 days, or the authorization is a year old; it was revoked in Lark, or the app's permissions changed; or the renewal was already used elsewhere |
+| **App problem** | Wrong App ID or App Secret, or Lark can't find the app: click **Change** and check them, and the region. The app is disabled, you're not in its availability scope, or refreshing sign-ins isn't turned on: ask your admin to fix it in the developer console, then sign in again |
+| Permissions marked **Missing** | Ask your admin to turn them on and publish a version, then sign in again to get them. Everything else keeps working meanwhile |
+| "You don't have access to this table in Lark" (or this row) | SuDuo reads as you: request access in Lark (**Open in Lark**). If the table uses advanced permissions, rows you can't see don't show up |
+| "Your Lark app can't open this table" | The table is in the other region (Lark international or Feishu). Switch to an app for that region in **Settings → Capabilities → Lark** |
+| Lark can't be reached behind a proxy | Lark requests use the HTTP or HTTPS proxy in **Settings → Network proxy** (or the proxy environment variables when that's empty). SOCKS proxies aren't supported for Lark; with only a SOCKS proxy, SuDuo connects directly |
+
 ## Language
 
 **Interface.** SuDuo follows your system language by default (as your browser reports it). To pick English or Simplified Chinese yourself, go to **Settings → Appearance → Language**. The choice is saved in this browser.

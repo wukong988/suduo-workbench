@@ -1,9 +1,4 @@
-import {
-  createServer,
-  type IncomingMessage,
-  type Server,
-  type ServerResponse,
-} from "node:http";
+import { createServer, type Server, type ServerResponse } from "node:http";
 import {
   REQUIREMENT_ASSIGNEE_FILTER_ME,
   REQUIREMENT_ASSIGNEE_FILTER_NONE,
@@ -23,9 +18,6 @@ import {
   type CommentDto,
   type CurrentUserDto,
   type ListArtifactVersionsResponse,
-  type ListAgentShareRequestsResponse,
-  type ListAgentSharesResponse,
-  type ListAgentsResponse,
   type ListAttachmentsResponse,
   type ListAuditResponse,
   type ListCommentsResponse,
@@ -33,8 +25,6 @@ import {
   type ListRequirementActivityResponse,
   type ListRequirementsByIdsResponse,
   type ListRequirementsResponse,
-  type ListRoomMembersResponse,
-  type ListRoomMessagesResponse,
   type ListRoomsResponse,
   type ListUsersResponse,
   type ProjectDto,
@@ -47,12 +37,20 @@ import {
   type RequirementStatus,
   type RequirementsEventDto,
   type RequirementsEventType,
-  type RoomDto,
-  type RoomMentionDto,
-  type RoomMessageDto,
-  type RoomViewerStateDto,
+  type RoomEventDto,
   type UserSummaryDto,
 } from "@suduo/cloud-contracts";
+import { createCollabFixture, type CollabFixture } from "./collab-fixture.js";
+import {
+  UUID,
+  fixtureUuid,
+  json,
+  notFound,
+  remoteUnavailable,
+  requestJson,
+  validationError,
+} from "./fixture-http.js";
+import { GATE_C_LARK_HUMAN_TEXTS } from "./lark-fixture.js";
 
 /**
  * 远程 requirements-v2 契约要求资源 id 为 UUID。可读含义留在键名和标题中，
@@ -90,11 +88,6 @@ export const GATE_C_FIXTURE_NUMBERS = {
   reqPatchFailure: 4,
   reqHold1: 5,
 } as const;
-
-/** 为重复事件或未来多版本保留有效 UUID 形状。 */
-function fixtureUuid(sequence: number): string {
-  return `10000000-0000-4000-8000-${String(sequence).padStart(12, "0")}`;
-}
 
 const me: UserSummaryDto = { id: GATE_C_FIXTURE_IDS.userMe, displayName: "Gate C 用户" };
 const teammate: UserSummaryDto = { id: GATE_C_FIXTURE_IDS.userTeammate, displayName: "Gate C 同事" };
@@ -147,6 +140,13 @@ export interface RequirementsServiceFixture {
   readMarkOf(requirementId: string): string | undefined;
   /** 项目讨论房间里所有消息的正文（按序号）：验证界面发出的消息经 BFF 到了远程。 */
   roomMessageBodies(): string[];
+  /**
+   * 打开外部看板（Lark）与本机 Agent 登记（需求看板接入 Lark X7）：之后健康检查声明 `external_board_v1`，
+   * 外部看板、外部条目、外部讨论、Agent 与任务、改动提案的接口可用。默认关着，之前的步骤看到的界面不变。
+   */
+  enableExternalBoard(): void;
+  /** 外部看板这一部分的现状（Lark 步骤核对接入、锚点与提案用；见 collab-fixture.ts）。 */
+  collab: Pick<CollabFixture, "externalBoard" | "externalItems" | "changeProposals" | "agents" | "agentRuns" | "externalRoomMessages">;
   close(): Promise<void>;
 }
 
@@ -230,7 +230,8 @@ function initialRequirements(): Map<string, FixtureRequirement> {
 }
 
 /**
- * 夹具里的人写内容与演示数据：项目名、人名、需求标题、材料名、评论、讨论消息。
+ * 夹具里的人写内容与演示数据：项目名、人名、需求标题、材料名、评论、讨论消息，以及假 Lark 表里的内容
+ * （表名、字段名、选项、行标题等，见 lark-fixture.ts）。
  * 只有系统生成的文字随界面语言变，这些原样显示（中英双语需求的用户原则）；
  * 英文冒烟检查「英文界面里有没有漏翻的中文」时，把它们当成允许出现的中文。
  */
@@ -243,6 +244,7 @@ export const GATE_C_FIXTURE_HUMAN_TEXTS: readonly string[] = [
   ORDINARY_COMMENT_BODY,
   GATE_C_HISTORY_PUBLISH_NOTE,
   ROOM_WELCOME_BODY,
+  ...GATE_C_LARK_HUMAN_TEXTS,
 ];
 
 export async function startRequirementsServiceFixture(): Promise<RequirementsServiceFixture> {
@@ -393,67 +395,39 @@ export async function startRequirementsServiceFixture(): Promise<RequirementsSer
   let remoteFailure = false;
   const readMarks = new Map<string, string>();
 
-  // ---------- 讨论房间：只有项目默认房间，够看消息流、发消息（英文冒烟） ----------
-  const roomId = GATE_C_FIXTURE_IDS.projectRoom;
-  const roomMessages: RoomMessageDto[] = [
-    {
-      id: GATE_C_FIXTURE_IDS.roomWelcomeMessage,
-      roomId,
-      seq: 1,
-      clientId: null,
-      authorKind: "user",
-      author: teammate,
-      agent: null,
-      body: ROOM_WELCOME_BODY,
-      mentions: [],
-      threadRootId: null,
-      files: [],
-      thread: null,
-      runs: [],
-      createdAt: ROOM_WELCOME_AT,
-    },
-  ];
-  // 预置消息已读：侧栏「讨论」不带未读数，中文全量的页面与改动前一致。
-  let roomLastReadSeq = 1;
-  const roomLastSeq = (): number => roomMessages.reduce((max, message) => Math.max(max, message.seq), 0);
-  const roomViewer = (): RoomViewerStateDto => ({
-    joined: true,
-    lastReadSeq: roomLastReadSeq,
-    unreadCount: roomMessages.filter(
-      (message) => message.seq > roomLastReadSeq && message.author?.id !== me.id,
-    ).length,
-    mentionCount: 0,
-  });
-  const projectRoom = (): RoomDto => {
-    const last = roomMessages.at(-1);
-    return {
-      id: roomId,
-      projectId: project.id,
-      kind: "project_default",
-      name: project.name,
-      requirement: null,
-      lastSeq: roomLastSeq(),
-      archivedAt: null,
-      createdBy: null,
-      createdAt: CREATED_AT,
-      memberCount: users.length,
-      viewer: roomViewer(),
-      lastMessage:
-        last === undefined
-          ? null
-          : {
-              seq: last.seq,
-              authorName: last.author?.displayName ?? "",
-              preview: last.body,
-              createdAt: last.createdAt,
-              authorKind: last.authorKind,
-              agent: null,
-              text: last.body,
-              firstFile: null,
-              fileCount: 0,
-            },
-    };
+  const writeEvent = (frame: string) => {
+    for (const client of eventClients) client.write(frame);
   };
+  /** 需求事件（无名事件）：需求、评论等，以及外部看板的 `external_board.changed` / `external_item.changed`。 */
+  const publish = (fields: Omit<RequirementsEventDto, "id" | "projectId" | "occurredAt">) => {
+    const event: RequirementsEventDto = {
+      id: fixtureUuid(100 + ++eventSequence),
+      projectId: project.id,
+      ...fields,
+      occurredAt: new Date().toISOString(),
+    };
+    writeEvent(`data: ${JSON.stringify(event)}\n\n`);
+  };
+
+  // ---------- 讨论、Agent 与外部看板（collab-fixture.ts）：项目默认房间一直在；外部看板由 Lark 步骤打开 ----------
+  let roomEventSequence = 0;
+  const collab = createCollabFixture({
+    project,
+    me,
+    users,
+    projectRoom: {
+      id: GATE_C_FIXTURE_IDS.projectRoom,
+      createdAt: CREATED_AT,
+      welcome: { id: GATE_C_FIXTURE_IDS.roomWelcomeMessage, author: teammate, body: ROOM_WELCOME_BODY, createdAt: ROOM_WELCOME_AT },
+    },
+    mentionAllLabel: MENTION_ALL_LABEL,
+    emitRequirementsEvent: (event) => publish(event),
+    // 房间事件：SSE 事件名 room，id 是单调递增的序号（本机服务断线重连时据此补发）。
+    emitRoomEvent: (event) => {
+      const dto: RoomEventDto = { ...event, id: (roomEventSequence += 1), occurredAt: new Date().toISOString() };
+      writeEvent(`event: room\nid: ${String(dto.id)}\ndata: ${JSON.stringify(dto)}\n\n`);
+    },
+  });
 
   const listAttachments = (requirementId: string): AttachmentDto[] =>
     [...attachments.values()].filter((attachment) => attachment.requirementId === requirementId);
@@ -495,17 +469,8 @@ export async function startRequirementsServiceFixture(): Promise<RequirementsSer
     ...artifactSummary(version),
     files: version.files,
   });
-  const emit = (type: RequirementsEventType, requirementId: string, requirementVersion: number) => {
-    const event: RequirementsEventDto = {
-      id: fixtureUuid(100 + ++eventSequence),
-      type,
-      projectId: project.id,
-      requirementId,
-      requirementVersion,
-      occurredAt: new Date().toISOString(),
-    };
-    for (const client of eventClients) client.write(`data: ${JSON.stringify(event)}\n\n`);
-  };
+  const emit = (type: RequirementsEventType, requirementId: string, requirementVersion: number) =>
+    publish({ type, requirementId, requirementVersion });
 
   const server = createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
@@ -514,9 +479,11 @@ export async function startRequirementsServiceFixture(): Promise<RequirementsSer
       return json(response, 200, {
         service: "suduo-requirements-service",
         status: "ok",
-        // 假云端没有 AI 协作的路由（共享对象、规范、协作记录）与外部看板的路由：不声明 ai_collab_v1、external_board_v1，
-        // 界面据此隐藏入口。
-        features: CLOUD_FEATURES.filter((feature) => feature !== "ai_collab_v1" && feature !== "external_board_v1"),
+        // 假云端没有 AI 协作的路由（共享对象、规范、协作记录）：不声明 ai_collab_v1，界面据此隐藏入口。
+        // 外部看板（external_board_v1）等 Lark 步骤打开后才声明（collab-fixture.ts），之前的步骤看到的界面不变。
+        features: CLOUD_FEATURES.filter(
+          (feature) => feature !== "ai_collab_v1" && (feature !== "external_board_v1" || collab.externalBoardEnabled()),
+        ),
         database: { status: "ok", schemaVersion: 0 },
         uptimeMs: 1,
       });
@@ -800,23 +767,11 @@ export async function startRequirementsServiceFixture(): Promise<RequirementsSer
       applyChange(found, me, patch);
       return json<RequirementDto>(response, 200, toDto(found));
     }
-    if (request.method === "GET" && url.pathname === `/v2/projects/${project.id}/rooms`) {
-      return json<ListRoomsResponse>(response, 200, { items: [projectRoom()] });
-    }
     const requirementRoomsMatch = /^\/v2\/requirements\/([^/]+)\/rooms$/u.exec(url.pathname);
     if (request.method === "GET" && requirementRoomsMatch?.[1]) {
       // 需求下没有讨论（建需求讨论不在 gate-c 范围内）。
       if (!requirements.has(decodeURIComponent(requirementRoomsMatch[1]))) return notFound(response);
       return json<ListRoomsResponse>(response, 200, { items: [] });
-    }
-    const roomMatch = /^\/v2\/rooms\/([^/]+)(\/[a-z/-]+)?$/u.exec(url.pathname);
-    if (roomMatch?.[1]) {
-      if (decodeURIComponent(roomMatch[1]) !== roomId) return notFound(response);
-      return handleRoom(request, response, url, roomMatch[2] ?? "");
-    }
-    if (request.method === "GET" && url.pathname === "/v2/agents") {
-      // 没有登记的 Agent：本机服务的登记 / 心跳仍落到 404，与改动前一致。
-      return json<ListAgentsResponse>(response, 200, { items: [] });
     }
     if (request.method === "GET" && url.pathname === "/v2/events") {
       response.writeHead(200, {
@@ -829,167 +784,10 @@ export async function startRequirementsServiceFixture(): Promise<RequirementsSer
       request.once("close", () => eventClients.delete(response));
       return;
     }
+    // 讨论（项目默认房间与外部讨论）、Agent 与任务、外部看板（打开之前与改动前一样：只有项目默认房间，Agent 登记 404）。
+    if (await collab.handle(request, response, url)) return;
     notFound(response);
   });
-
-  /** 项目默认房间的子资源：详情、成员、已读、消息（列表 / 发送 / 搜索）、共享（空）。 */
-  async function handleRoom(
-    request: IncomingMessage,
-    response: ServerResponse,
-    url: URL,
-    resource: string,
-  ): Promise<void> {
-    const route = `${request.method ?? "GET"} ${resource}`;
-    if (route === "GET ") return json<RoomDto>(response, 200, projectRoom());
-    if (route === "GET /members" || route === "POST /members") {
-      // 项目默认房间所有人都在（加入是空操作）。
-      return json<ListRoomMembersResponse>(response, 200, {
-        items: users.map((user) => ({ user, joinedAt: null, online: user.id === me.id })),
-      });
-    }
-    if (route === "POST /read") {
-      const body = await requestJson(request) as { upToSeq?: unknown };
-      if (typeof body.upToSeq !== "number" || !Number.isSafeInteger(body.upToSeq) || body.upToSeq < 0) {
-        return validationError(response);
-      }
-      // 与远程服务一致：只会前进，回退按位置不变处理。
-      roomLastReadSeq = Math.max(roomLastReadSeq, Math.min(body.upToSeq, roomLastSeq()));
-      return json<RoomViewerStateDto>(response, 200, roomViewer());
-    }
-    if (route === "GET /messages") return listRoomMessages(url, response);
-    if (route === "POST /messages") return sendRoomMessage(request, response);
-    if (route === "GET /messages/search") {
-      const query = url.searchParams.get("q")?.trim().toLowerCase();
-      const limit = queryInteger(url, "limit");
-      const before = queryInteger(url, "before");
-      if (!query || limit === null || before === null) return validationError(response);
-      const matched = roomMessages.filter((message) => message.body.toLowerCase().includes(query));
-      return json<ListRoomMessagesResponse>(
-        response,
-        200,
-        roomMessagePage(matched, { before, limit: Math.min(limit ?? 20, 50) }),
-      );
-    }
-    if (route === "GET /shares") return json<ListAgentSharesResponse>(response, 200, { items: [] });
-    if (route === "GET /share-requests") {
-      return json<ListAgentShareRequestsResponse>(response, 200, { items: [] });
-    }
-    notFound(response);
-  }
-
-  /** 主消息流只列顶层消息；带 threadRootId 时列话题（根 + 回复）。按序号正序。 */
-  function listRoomMessages(url: URL, response: ServerResponse): void {
-    const after = queryInteger(url, "after");
-    const before = queryInteger(url, "before");
-    const limit = queryInteger(url, "limit");
-    if (after === null || before === null || limit === null) return validationError(response);
-    const rootId = url.searchParams.get("threadRootId");
-    const scope = roomMessages.filter((message) =>
-      rootId === null ? message.threadRootId === null : message.id === rootId || message.threadRootId === rootId,
-    );
-    json<ListRoomMessagesResponse>(
-      response,
-      200,
-      roomMessagePage(scope, { after, before, limit: Math.min(Math.max(limit ?? 50, 1), 200) }),
-    );
-  }
-
-  function roomMessagePage(
-    scope: readonly RoomMessageDto[],
-    range: { after?: number | undefined; before?: number | undefined; limit: number },
-  ): ListRoomMessagesResponse {
-    const sorted = scope.toSorted((left, right) => left.seq - right.seq);
-    if (range.after !== undefined) {
-      const after = range.after;
-      const newer = sorted.filter((message) => message.seq > after);
-      return {
-        items: newer.slice(0, range.limit),
-        hasMoreBefore: sorted.some((message) => message.seq <= after),
-        hasMoreAfter: newer.length > range.limit,
-        lastSeq: roomLastSeq(),
-      };
-    }
-    const before = range.before;
-    const older = before === undefined ? sorted : sorted.filter((message) => message.seq < before);
-    return {
-      items: older.slice(-range.limit),
-      hasMoreBefore: older.length > range.limit,
-      hasMoreAfter: false,
-      lastSeq: roomLastSeq(),
-    };
-  }
-
-  async function sendRoomMessage(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    const body = await requestJson(request) as {
-      clientId?: unknown;
-      body?: unknown;
-      mentions?: unknown;
-      threadRootId?: unknown;
-      fileIds?: unknown;
-    };
-    if (typeof body.clientId !== "string" || body.clientId === "" || typeof body.body !== "string" || body.body.trim() === "") {
-      return validationError(response);
-    }
-    // 夹具不存房间文件：带文件的消息不在 gate-c 范围内。
-    if (body.fileIds !== undefined && (!Array.isArray(body.fileIds) || body.fileIds.length > 0)) {
-      return validationError(response);
-    }
-    const threadRootId = body.threadRootId ?? null;
-    const root = threadRootId === null
-      ? null
-      : roomMessages.find((message) => message.id === threadRootId && message.threadRootId === null);
-    if (root === undefined) return validationError(response);
-    // 网络重试带同一个 clientId：返回已有那条（ADR-0004 合并，不拒绝）。
-    const existing = roomMessages.find((message) => message.clientId === body.clientId);
-    if (existing !== undefined) return json<RoomMessageDto>(response, 200, existing);
-    const mentions = roomMentions(body.mentions);
-    if (mentions === null) return validationError(response);
-    const message: RoomMessageDto = {
-      id: fixtureUuid(700 + roomMessages.length),
-      roomId,
-      seq: roomLastSeq() + 1,
-      clientId: body.clientId,
-      authorKind: "user",
-      author: me,
-      agent: null,
-      body: body.body,
-      mentions,
-      threadRootId: root === null ? null : root.id,
-      files: [],
-      thread: null,
-      runs: [],
-      createdAt: new Date().toISOString(),
-    };
-    roomMessages.push(message);
-    if (root !== null) {
-      root.thread = {
-        replyCount: (root.thread?.replyCount ?? 0) + 1,
-        lastReplyAt: message.createdAt,
-        lastRepliers: [me],
-      };
-    }
-    // 自己发的消息不算未读。
-    roomLastReadSeq = message.seq;
-    json<RoomMessageDto>(response, 201, message);
-  }
-
-  /** @ 人与 @ 所有人；夹具没有 Agent，@ Agent 按参数不合法处理。 */
-  function roomMentions(raw: unknown): RoomMentionDto[] | null {
-    if (raw === undefined) return [];
-    if (!Array.isArray(raw)) return null;
-    const mentions: RoomMentionDto[] = [];
-    for (const item of raw as unknown[]) {
-      const mention = item as { kind?: unknown; id?: unknown };
-      if (mention.kind === "all") {
-        mentions.push({ kind: "all", id: null, label: MENTION_ALL_LABEL });
-        continue;
-      }
-      const user = mention.kind === "user" ? users.find((candidate) => candidate.id === mention.id) : undefined;
-      if (user === undefined) return null;
-      mentions.push({ kind: "user", id: user.id, label: user.displayName });
-    }
-    return mentions;
-  }
 
   /** 列表：状态、搜索（标题 / 描述，形如编号时同时按编号）、负责人、优先级；按更新时间倒序，`sort=priority` 时先按优先级。 */
   function listRequirements(url: URL, response: ServerResponse): void {
@@ -1128,50 +926,15 @@ export async function startRequirementsServiceFixture(): Promise<RequirementsSer
       requirements.set(id, { ...snapshot });
     },
     readMarkOf: (requirementId) => readMarks.get(requirementId),
-    roomMessageBodies: () => roomMessages.toSorted((left, right) => left.seq - right.seq).map((message) => message.body),
+    roomMessageBodies: () => collab.projectRoomMessageBodies(),
+    enableExternalBoard: () => collab.enableExternalBoard(),
+    collab,
     close: () => closeServer(server, eventClients),
   };
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
-
-/** 非负整数查询参数：没带为 undefined，写错为 null。 */
-function queryInteger(url: URL, name: string): number | undefined | null {
-  const raw = url.searchParams.get(name);
-  if (raw === null) return undefined;
-  const value = Number(raw);
-  return Number.isSafeInteger(value) && value >= 0 && String(value) === raw ? value : null;
-}
-
 function isRequirementStatus(value: unknown): value is RequirementStatus {
   return typeof value === "string" && (REQUIREMENT_STATUSES as readonly string[]).includes(value);
-}
-
-// 报错正文与远程服务一致用英文（中英双语 S5 起云端报错是英文）：英文冒烟里原样透出的报错不该带中文。
-function remoteUnavailable(response: ServerResponse): void {
-  json(response, 503, {
-    error: { code: "REMOTE_UNAVAILABLE", message: "Gate C fixture: the remote read model is switched off by the test" },
-  });
-}
-
-function notFound(response: ServerResponse): void {
-  json(response, 404, { error: { code: "NOT_FOUND", message: "Gate C fixture: resource not found" } });
-}
-
-function validationError(response: ServerResponse): void {
-  json(response, 400, { error: { code: "VALIDATION_ERROR", message: "Gate C fixture: invalid parameters" } });
-}
-
-/** 类型参数让每个成功响应都按契约 DTO 编译期校验。 */
-function json<T>(response: ServerResponse, status: number, body: T): void {
-  response.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
-  response.end(JSON.stringify(body));
-}
-
-async function requestJson(request: IncomingMessage): Promise<unknown> {
-  let body = "";
-  for await (const chunk of request) body += String(chunk);
-  return body === "" ? {} : JSON.parse(body) as unknown;
 }
 
 async function closeServer(server: Server, eventClients: Set<ServerResponse>): Promise<void> {

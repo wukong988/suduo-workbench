@@ -105,6 +105,30 @@ export interface GateUiText {
     lockReason: readonly [string, string];
     healthTitle: string;
   };
+  /** 需求看板接入 Lark（lark-board 步骤）：设置 › Lark、接入、看板、会话头部、改动提案卡与讨论里的系统消息。 */
+  lark: {
+    /** 登录弹窗成功时的「已登录为 X」。 */
+    loginSucceeded: (name: string) => string;
+    statusSignedIn: string;
+    statusSignedOut: string;
+    signOutConfirm: string;
+    /** 项目切换器里的「管理项目」（项目设置对话框，Lark 看板在里面接）。 */
+    manageProject: string;
+    /** 需求页看板切换里的「Lark 看板」。 */
+    boardSourceLark: string;
+    /** 会话头部的需求标记「LK-1 标题 · Lark」。 */
+    sessionChip: (code: string, title: string) => string;
+    proposalStatus: { pending: string; applied: string };
+    /** 看的人没登录 Lark 时写入按钮换成的「登录 Lark 后写入」。 */
+    proposalSignIn: string;
+    /** 删除提案的二次确认标题。 */
+    confirmDeleteTitle: string;
+    dialogCancel: string;
+    /** 讨论里确认写入后的系统消息「X 确认写入了 Lark · 字段」。 */
+    systemApplied: (actor: string, fields: readonly string[]) => string;
+    /** SuDuo 动态里的「确认写入了 Lark · 字段」。 */
+    activityApplied: (detail: string) => string;
+  };
 }
 
 /** 载入前端字典并取出 gate-c 用到的文字。 */
@@ -207,6 +231,30 @@ function buildGateUiText(locale: Locale, dict: unknown): GateUiText {
       lockReason: templateParts(template("settingsAgent.execution.approval.lockReason")),
       healthTitle: text("settings.diagnostics.healthTitle"),
     },
+    lark: {
+      loginSucceeded: template("lark.login.succeeded"),
+      statusSignedIn: text("lark.settings.status.signed_in"),
+      statusSignedOut: text("lark.settings.status.signed_out"),
+      signOutConfirm: text("lark.settings.account.signOutConfirm.confirm"),
+      manageProject: text("shell.projectSwitcher.manage"),
+      boardSourceLark: text("larkBoard.source.lark"),
+      sessionChip: (() => {
+        const render = readFunction(dict, "larkBoard.session.chip");
+        return (code: string, title = "") => render(code, title);
+      })(),
+      proposalStatus: {
+        pending: text("rooms.proposal.status.pending"),
+        applied: text("rooms.proposal.status.applied"),
+      },
+      proposalSignIn: text("rooms.proposal.signIn"),
+      confirmDeleteTitle: text("rooms.proposal.confirmDelete.title"),
+      dialogCancel: text("feedback.dialog.cancel"),
+      systemApplied: (() => {
+        const render = readFunction(dict, "rooms.message.proposalApplied");
+        return (actor: string, fields: readonly string[] = []) => render(actor, "update", fields);
+      })(),
+      activityApplied: template("larkBoard.activity.proposalApplied"),
+    },
   };
 }
 
@@ -236,6 +284,19 @@ function readTemplate(root: unknown, path: string): (value: string) => string {
   }
   return (argument) => {
     const result: unknown = (value as (input: string) => unknown)(argument);
+    if (typeof result !== "string") throw new Error(`前端字典 ${path} 返回的不是文字`);
+    return result;
+  };
+}
+
+/** 多参数的模板函数（参数类型由调用处按字典的签名给）。 */
+function readFunction(root: unknown, path: string): (...args: unknown[]) => string {
+  const value = readPath(root, path);
+  if (typeof value !== "function") {
+    throw new Error(`前端字典 ${path} 应为模板函数，实际为 ${typeof value}`);
+  }
+  return (...args) => {
+    const result: unknown = (value as (...input: unknown[]) => unknown)(...args);
     if (typeof result !== "string") throw new Error(`前端字典 ${path} 返回的不是文字`);
     return result;
   };
