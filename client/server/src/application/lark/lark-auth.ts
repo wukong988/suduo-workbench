@@ -246,8 +246,13 @@ export class LarkAuth {
       if (current !== null) await this.signOut();
       else this.generation += 1;
     }
+    if (!changed && request.appSecret !== null) {
+      // 只改 Secret：用旧 Secret 进行中的续期先结束，免得它的结果盖掉下面的清理（K18）。
+      while (this.refreshing !== null) await this.refreshing.catch(() => undefined);
+    }
     if (request.appSecret !== null) this.deps.secrets.set(LARK_APP_SECRET_REF, request.appSecret);
     this.deps.settings.setLarkApp({ site: request.site, appId: request.appId });
+    if (changed) this.afterAppChanged();
     this.loginAppError = null;
     this.refreshFailure = null;
     if (!changed && request.appSecret !== null) {
@@ -266,9 +271,19 @@ export class LarkAuth {
     const result = await this.signOut();
     this.deps.settings.setLarkApp(null);
     this.deps.secrets.delete(LARK_APP_SECRET_REF);
+    this.afterAppChanged();
     this.loginAppError = null;
     this.log({ event: "suduo.lark.app_deleted", revoked: result.revoked });
     return result;
+  }
+
+  /**
+   * 应用设置刚换过（或删了）：退出撤销的那段时间里别的标签页可能用旧设置开了登录，再取消一次；
+   * 代次再加 1，还在申请授权码的那一次回来时按新设置重来（K18）。
+   */
+  private afterAppChanged(): void {
+    this.cancelPendingLogins();
+    this.generation += 1;
   }
 
   // ── 登录（设备授权码，K16） ─────────────────────────────────────────────────
@@ -368,6 +383,8 @@ export class LarkAuth {
   async accessToken(): Promise<string> {
     const session = this.usableSession();
     if (session.accessExpiresAt - this.now() > ACCESS_REFRESH_MARGIN_MS) return session.accessToken;
+    // 没有 refresh token（没授予「保持登录」）：续不了，没过期就用到最后（过期由 usableSession 报需要重新登录）。
+    if (session.refreshToken === "") return session.accessToken;
     try {
       return (await this.refreshSession()).accessToken;
     } catch (error) {
@@ -551,7 +568,10 @@ export class LarkAuth {
     this.refreshFailure = null;
     this.userRefillAfter = 0;
     this.finish(entry, "succeeded", { user: user === null ? null : { ...user } });
-    if (previous !== null && previous.refreshToken !== "" && previous.refreshToken !== session.refreshToken) {
+    // 换账号才撤销旧的（技术设计 4.0）。同一账号重新登录（如管理员开通权限后）不撤销：Lark 的撤销若按「账号 + 应用」作废整份授权，
+    // 会连刚拿到的新令牌一起作废（未实测）；账号不确定时同样不撤销，旧授权可在 Lark 的账号设置里移除。
+    const accountChanged = previous?.user != null && user !== null && previous.user.openId !== user.openId;
+    if (previous !== null && accountChanged && previous.refreshToken !== "" && previous.refreshToken !== session.refreshToken) {
       void this.revokeQuietly(entry.app, previous.refreshToken);
     }
   }
@@ -647,8 +667,11 @@ export class LarkAuth {
     switch (outcome.kind) {
       case "tokens": {
         const tokens = outcome.tokens;
+        // 以文件里现在的会话为底（续期期间补取的账号信息不被旧快照盖掉）；refresh token 已被别人换过时仍以这次的快照为底。
+        const latest = this.readSession();
+        const base = latest !== null && latest.refreshToken === session.refreshToken && latest.appId === session.appId ? latest : session;
         const next: LarkSessionFile = {
-          ...session,
+          ...base,
           accessToken: tokens.accessToken,
           accessExpiresAt: now + tokens.expiresInSec * 1_000,
           refreshToken: tokens.refreshToken === "" ? session.refreshToken : tokens.refreshToken,
@@ -680,6 +703,10 @@ export class LarkAuth {
       }
       case "app_error": {
         const reason = outcome.reason;
+        if (this.deps.secrets.get(LARK_APP_SECRET_REF) !== app.appSecret) {
+          // 续期期间 App Secret 已改：这是旧 Secret 的结果，不记应用有问题、不退避，下次用新 Secret 再试。
+          throw new LarkApiError("app_error", outcome.message, { code: outcome.code, reason });
+        }
         const current = this.readSession();
         const appError = current?.appError?.reason === reason ? current.appError : { reason, since: now };
         this.patchSession(session, { appError });
@@ -857,11 +884,12 @@ export class LarkAuth {
     this.saveRetry.unref?.();
   }
 
+  /** 删登录会话：文件删掉之后才清内存里没写进去的那份（删不掉时它还在，不丢最新的令牌）。 */
   private deleteSession(): void {
+    removeSecretFile(this.deps.sessionFile);
     this.unsaved = null;
     if (this.saveRetry !== null) clearTimeout(this.saveRetry);
     this.saveRetry = null;
-    removeSecretFile(this.deps.sessionFile);
   }
 
   // ── 内部：杂项 ────────────────────────────────────────────────────────────

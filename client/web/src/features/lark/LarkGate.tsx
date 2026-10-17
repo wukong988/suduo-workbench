@@ -71,10 +71,45 @@ export function LarkGate({
   children: ReactNode;
   className?: string;
 }) {
-  const t = useT();
-  const text = t.lark.gate;
   const [loginMode, setLoginMode] = useState<LarkLoginMode | null>(null);
   const state = larkGateState(connection, purpose);
+  return (
+    <>
+      <GateBody state={state} connection={connection} purpose={purpose} variant={variant} onLogin={setLoginMode} className={className}>
+        {children}
+      </GateBody>
+      {/* 弹窗固定挂在这个位置（不随状态换分支而重挂）：登录成功后这里换成内容时，弹窗还要显示「已登录为 X」、自己关掉并回调 onSignedIn。 */}
+      <LarkLoginDialog
+        open={loginMode !== null}
+        onOpenChange={(open) => {
+          if (!open) setLoginMode(null);
+        }}
+        mode={loginMode ?? "login"}
+        {...(onSignedIn === undefined ? {} : { onSignedIn })}
+      />
+    </>
+  );
+}
+
+function GateBody({
+  state,
+  connection,
+  purpose,
+  variant,
+  onLogin,
+  className,
+  children,
+}: {
+  state: LarkGateState;
+  connection: LarkConnectionDto | undefined;
+  purpose: LarkGatePurpose;
+  variant: "block" | "inline";
+  onLogin(mode: LarkLoginMode): void;
+  className: string | undefined;
+  children: ReactNode;
+}) {
+  const t = useT();
+  const text = t.lark.gate;
 
   if (state.kind === "ready") {
     if (state.missing.length === 0) return <>{children}</>;
@@ -121,7 +156,7 @@ export function LarkGate({
     </Button>
   );
   const loginButton = (mode: LarkLoginMode, label: string) => (
-    <Button size={variant === "inline" ? "sm" : "md"} variant="primary" type="button" onClick={() => setLoginMode(mode)} data-testid="lark-gate-action">
+    <Button size={variant === "inline" ? "sm" : "md"} variant="primary" type="button" onClick={() => onLogin(mode)} data-testid="lark-gate-action">
       <LogInIcon />
       {label}
     </Button>
@@ -155,17 +190,6 @@ export function LarkGate({
     }
   }
 
-  const dialog = (
-    <LarkLoginDialog
-      open={loginMode !== null}
-      onOpenChange={(open) => {
-        if (!open) setLoginMode(null);
-      }}
-      mode={loginMode ?? "login"}
-      {...(onSignedIn === undefined ? {} : { onSignedIn })}
-    />
-  );
-
   if (variant === "inline") {
     return (
       <div className={cn("flex flex-wrap items-center gap-2.5 text-small", className)} data-testid="lark-gate" data-state={state.kind}>
@@ -174,7 +198,6 @@ export function LarkGate({
           {title}
         </span>
         {action}
-        {dialog}
       </div>
     );
   }
@@ -186,7 +209,6 @@ export function LarkGate({
       <h2 className="m-0 text-section font-semibold text-foreground">{title}</h2>
       {description === null ? null : <p className="m-0 max-w-[460px] text-small text-muted-foreground">{description}</p>}
       {action}
-      {dialog}
     </section>
   );
 }

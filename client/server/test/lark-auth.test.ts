@@ -529,6 +529,7 @@ describe("代次号、退出、换账号与改应用（K18）", () => {
     const old = session(context);
     context.fake.devicePolls = [{ status: 400, json: { error: "access_denied" } }];
     context.fake.userName = "Other";
+    context.fake.openId = "ou_other";
     expect(await signIn(context)).toMatchObject({ status: "failed", error: "denied" });
     expect(session(context)["refreshToken"]).toBe(old["refreshToken"]);
     expect(context.auth.connection()).toMatchObject({ kind: "signed_in", user: { name: "Sue" } });
@@ -542,6 +543,36 @@ describe("代次号、退出、换账号与改应用（K18）", () => {
     expect(done).toMatchObject({ status: "succeeded", user: { name: "Other" } });
     expect(context.auth.connection()).toMatchObject({ kind: "signed_in", user: { name: "Other" } });
     await waitFor(() => context.fake.revoked, (revoked) => revoked.includes(String(old["refreshToken"])));
+  });
+
+  it("同一账号重新登录（如管理员开通权限后）：替换为新的令牌，但不撤销旧的（避免 Lark 按账号作废整份授权）", async () => {
+    const context = await setup();
+    await signIn(context);
+    const old = session(context);
+    context.fake.scope = "offline_access bitable:app docx:document:readonly wiki:wiki:readonly";
+    expect(await signIn(context)).toMatchObject({ status: "succeeded", user: { openId: "ou_0123456789" } });
+    expect(session(context)["refreshToken"]).not.toBe(old["refreshToken"]);
+    expect(context.auth.connection().missingScopes).toEqual([]);
+    await sleep(50);
+    expect(context.fake.revoked).toEqual([]);
+  });
+
+  it("没有 refresh token（没授予「保持登录」）：access token 用到过期为止，之后需要重新登录；缺「保持登录」照实列出", async () => {
+    const context = await setup();
+    context.fake.accessExpiresIn = 120;
+    context.fake.on("POST /oauth/v3/token", () => {
+      const pair = context.fake.issue();
+      return { json: { code: 0, access_token: pair.access_token, expires_in: 120, scope: "bitable:app" } };
+    });
+    expect(await signIn(context)).toMatchObject({ status: "succeeded" });
+    const token = String(session(context)["accessToken"]);
+    expect(context.auth.connection().missingScopes).toContain("offline_access");
+    // 剩不到 5 分钟也照用，不去续（续不了）
+    expect(await context.auth.accessToken()).toBe(token);
+    expect(context.fake.requests.filter((item) => item.fields["grant_type"] === "refresh_token")).toHaveLength(0);
+    context.advance(3 * 60_000);
+    await expect(context.auth.accessToken()).rejects.toMatchObject({ kind: "needs_relogin", reason: "expired" });
+    expect(context.auth.connection()).toMatchObject({ kind: "needs_relogin", reason: "expired" });
   });
 
   it("换账号成功时旧登录正在续期：续期结果作废，拿到的新 refresh token 被撤销；调用方拿到新账号的令牌", async () => {
@@ -564,6 +595,7 @@ describe("代次号、退出、换账号与改应用（K18）", () => {
     });
     const pending = context.auth.accessToken();
     await sleep(20);
+    context.fake.openId = "ou_other";
     expect((await signIn(context)).status).toBe("succeeded");
     const newLogin = session(context);
     release();

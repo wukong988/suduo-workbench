@@ -52,6 +52,7 @@ export class FakeLark {
   accessExpiresIn = 7_200;
   refreshExpiresIn: number | null = 604_800;
   userName = "Sue";
+  openId = "ou_0123456789";
   private counter = 0;
   private readonly handlers = new Map<string, Handler>();
   private server: Server | null = null;
@@ -172,7 +173,7 @@ export class FakeLark {
               en_name: "Sue",
               avatar_url: "https://avatar.lark.test/big.png",
               avatar_thumb: "https://avatar.lark.test/thumb.png",
-              open_id: "ou_0123456789",
+              open_id: this.openId,
               union_id: "on_0123456789",
               tenant_key: "tenant-1",
             },

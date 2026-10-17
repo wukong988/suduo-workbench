@@ -2,7 +2,7 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router";
-import { act, type ReactNode } from "react";
+import { act, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LarkConnectionDto, LarkLoginStatusDto } from "@suduo/client-contracts";
@@ -274,6 +274,37 @@ describe("LarkGate", () => {
     await render(<LarkGate connection={connection({ missingScopes: ["bitable:app"] })} purpose="board"><p data-testid="content">board</p></LarkGate>, true);
     expect(button("content")?.textContent).toBe("board");
     expect(button("lark-gate-missing")?.textContent).toContain("缺少权限：多维表格读写");
+  });
+});
+
+describe("LarkGate 就地登录", () => {
+  it("登录成功后连接状态变成已登录：内容出现，弹窗仍显示「已登录为 X」后关闭，并回调 onSignedIn 继续原来的操作；之后不会自己再弹", async () => {
+    const onSignedIn = vi.fn();
+    const signedOut = connection({ kind: "signed_out", user: null });
+    const gate = (value: LarkConnectionDto) => (
+      <LarkGate connection={value} purpose="write" variant="inline" onSignedIn={onSignedIn}>
+        <p data-testid="content">card</p>
+      </LarkGate>
+    );
+    let setConnection: (value: LarkConnectionDto) => void = () => undefined;
+    function Harness() {
+      const [value, set] = useState(signedOut);
+      setConnection = set;
+      return gate(value);
+    }
+    await render(<Harness />, true);
+    await act(async () => button("lark-gate-action")!.click());
+    await flush();
+    apiMocks.larkLoginStatus.mockResolvedValue(status({ status: "succeeded", user: { name: "Sue", avatarUrl: null, openId: "ou_1", tenantKey: null } }));
+    await advance(2_000);
+    expect(button("lark-login-result")?.textContent).toBe("已登录为 Sue");
+    // 连接查询重取后变成已登录：Gate 换成内容
+    await act(async () => setConnection(connection()));
+    await flush();
+    expect(button("content")?.textContent).toBe("card");
+    await advance(1_300);
+    expect(onSignedIn).toHaveBeenCalledTimes(1);
+    expect(dialog()).toBeNull();
   });
 });
 
