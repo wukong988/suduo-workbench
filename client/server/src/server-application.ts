@@ -78,6 +78,8 @@ import { AgentSettingsStore, agentSettingsPathFor } from "./application/agents/a
 import { AgentAccessChecker } from "./application/agents/agent-access-check.js";
 import { LaunchAccess, OPENAI_DEFAULT_BASE_URL } from "./application/agents/launch-access.js";
 import { agentKeyRef, LocalSecretStore } from "./application/secrets/local-secret-store.js";
+import { LarkAuth } from "./application/lark/lark-auth.js";
+import { LarkDispatchers } from "./infrastructure/lark/proxy-dispatcher.js";
 import { AgentModelCache, agentModelsPathFor } from "./application/agents/agent-model-cache.js";
 import { acpModelOptions, claudeModelOptions, turnModelResolver } from "./application/agents/agent-models.js";
 import { terminalOpener } from "./application/agents/terminal-login.js";
@@ -438,6 +440,18 @@ export function createSuDuoApplication(
     codexBin: options.codexBin,
     codexHome,
   });
+  // Lark 账号（需求看板接入 Lark X2，ADR-0023）：成员本人登录，令牌存本机密钥目录的 lark-session.json；
+  // Lark 请求按「网络代理」设置走 undici 的 ProxyAgent（本机服务自己的其他请求仍不走代理）。
+  const larkDispatchers = new LarkDispatchers(() => settingsService.proxySettings());
+  const larkAuth = new LarkAuth({
+    settings: settingsService,
+    secrets,
+    sessionFile: resolve(secretsDir, "lark-session.json"),
+    fetch: larkDispatchers.fetch,
+    socksUnsupported: (url) => larkDispatchers.socksUnsupported(url),
+  });
+  // 主动续期：启动时、每 6 小时、电脑唤醒后（没登录时什么都不做）。
+  larkAuth.start();
   // 网络检查试连的地址：Codex 用 SuDuo 保管的 Key 时是它的地址（没填为 OpenAI 官方），否则是 Codex 自己配置里的服务商。
   const proxyConnectivity = new ProxyConnectivityService(settingsService, {
     modelGatewayBaseUrl: async () => {
@@ -1042,6 +1056,7 @@ export function createSuDuoApplication(
     trials: trialService,
     sharedDrafts: sharedDraftService,
     codexAccount,
+    lark: larkAuth,
     capabilities: { store: capabilityStore, pool: upstreamMcp, skills: skillInstaller },
     sessionAiRules: projectRulesService,
     aiActivity,
@@ -1132,6 +1147,8 @@ export function createSuDuoApplication(
       clearInterval(schedulerReconcile);
       clearInterval(stallCheck);
       await codexAccount.dispose();
+      await larkAuth.dispose();
+      await larkDispatchers.close();
       releaseOnTurnEnd();
       claudeRuntime.close();
       for (const acpRuntime of acpRuntimes) acpRuntime.close();

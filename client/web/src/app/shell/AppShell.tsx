@@ -7,6 +7,7 @@ import { useCurrentProject, useProjects } from "../project-context.js";
 import { RequirementsRealtimeProvider } from "../../features/requirements/realtime.js";
 import { RoomLauncher } from "../../features/rooms/window/RoomLauncher.js";
 import { RoomWindow } from "../../features/rooms/window/RoomWindow.js";
+import { LarkReminder } from "../../features/lark/LarkReminder.js";
 import { usePersistentState } from "../../ui/use-persistent-state.js";
 import { CommandPalette } from "./CommandPalette.js";
 import { ConnectionBanner } from "./ConnectionBanner.js";
@@ -136,6 +137,8 @@ export function AppShell() {
       {/* 讨论悬浮窗口与悬浮入口：挂在外壳上，切换页面不卸载。 */}
       <RoomWindow />
       <RoomLauncher />
+      {/* Lark 登录过期时提醒一次（需求看板接入 Lark X2，需求 11.2）。 */}
+      <LarkReminder />
       <CommandPalette onToggleSidebar={toggleSidebar} />
       <ShortcutsDialog />
       <CreateProjectDialog open={creatingProject} onOpenChange={setCreatingProject} />

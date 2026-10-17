@@ -102,6 +102,7 @@ import { registerReviewsRoutes, type ReviewsRouteDependencies } from "./routes/r
 import { registerTrialsRoutes, type TrialsRouteDependencies } from "./routes/trials-routes.js";
 import { registerSharedDraftsRoutes, type SharedDraftsRouteDependencies } from "./routes/shared-drafts-routes.js";
 import { registerCodexAccountRoutes, type CodexAccountRouteDependencies } from "./routes/codex-account-routes.js";
+import { registerLarkRoutes, type LarkRouteDependencies } from "./routes/lark-routes.js";
 import { registerCapabilitiesRoutes, SKILL_BODY_LIMIT, type CapabilitiesRouteDependencies } from "./routes/capabilities-routes.js";
 import { MCP_ENDPOINT_PATH, registerMcpEndpoint, type McpToolHost } from "../mcp/mcp-endpoint.js";
 import type { ToolTokenRegistry } from "../mcp/tool-tokens.js";
@@ -138,6 +139,7 @@ export interface HttpServerDependencies
     TrialsRouteDependencies,
     SharedDraftsRouteDependencies,
     CodexAccountRouteDependencies,
+    LarkRouteDependencies,
     CapabilitiesRouteDependencies,
     McpRouteDependencies,
     LocalDirectoryRouteDependencies,
@@ -296,6 +298,7 @@ export function buildHttpServer(
   registerTrialsRoutes(server, dependencies);
   registerSharedDraftsRoutes(server, dependencies);
   registerCodexAccountRoutes(server, dependencies);
+  registerLarkRoutes(server, dependencies);
   registerCapabilitiesRoutes(server, dependencies);
   if (dependencies.mcp) {
     registerMcpRoutes(server, { mcp: dependencies.mcp });

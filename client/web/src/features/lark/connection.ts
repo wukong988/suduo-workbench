@@ -1,0 +1,46 @@
+import { queryOptions, useQuery } from "@tanstack/react-query";
+import type { LarkConnectionDto, LarkScope, LarkSite } from "@suduo/client-contracts";
+import { api } from "../../api/client.js";
+import type { Messages } from "../../i18n/messages/index.js";
+
+/**
+ * Lark 连接状态（需求看板接入 Lark X2；需求 11.2）：设置 › Lark、各处就地登录（LarkGate）、侧栏提醒点与一次性提醒共用一份查询。
+ * 从浏览器授权回来聚焦窗口时重取（本机请求，很轻）；每 5 分钟兜底刷新一次，续期失败转「需要重新登录」时各处跟上。
+ */
+export const larkKeys = {
+  connection: ["lark", "connection"] as const,
+};
+
+export const larkConnectionQuery = queryOptions({
+  queryKey: larkKeys.connection,
+  queryFn: () => api.larkConnection(),
+  staleTime: 30_000,
+  retry: false,
+  refetchInterval: 5 * 60_000,
+});
+
+export function useLarkConnection() {
+  return useQuery(larkConnectionQuery);
+}
+
+/**
+ * 设置导航（与侧栏「设置」）上的提醒点（需求 11.2 提醒规则）：应用有问题为 danger；需要重新登录、缺少权限为 warning；
+ * 「未设置应用」不提醒（没打算用 Lark 的人不该被打扰）。
+ */
+export function larkAlert(connection: LarkConnectionDto | undefined): "danger" | "warning" | null {
+  if (connection === undefined) return null;
+  if (connection.kind === "app_error") return "danger";
+  if (connection.kind === "needs_relogin") return "warning";
+  if (connection.kind === "signed_in" && connection.missingScopes.length > 0) return "warning";
+  return null;
+}
+
+/** 权限名清单（复制给管理员用）。 */
+export function scopeChecklist(scopes: readonly LarkScope[], t: Messages): string {
+  return scopes.map((scope) => `${scope}  ${t.lark.scopes[scope].label}`).join("\n");
+}
+
+/** 没有应用时开发者后台的入口（按站点）。 */
+export function larkConsoleHome(site: LarkSite): string {
+  return site === "feishu" ? "https://open.feishu.cn/app" : "https://open.larksuite.com/app";
+}

@@ -2,6 +2,7 @@ import {
   BellIcon,
   BlocksIcon,
   BotIcon,
+  FeatherIcon,
   FolderGit2Icon,
   GlobeIcon,
   InfoIcon,
@@ -26,7 +27,7 @@ import { messagesFor, type Messages } from "../../i18n/messages/index.js";
  * 每家 Agent 的详情页是 `/settings/agents/$agentId`（导航上仍落在「AI Agent」）。
  * 分段：通用（本机与团队，含 AI Agent、对所有 Agent 生效的执行与安全、网络代理）→ 能力 → 其他（排障与版本）。
  * 原「Codex」一段拆掉：「模型服务」并入 AI Agent › Codex（旧地址 `/settings/model` 跳过去）。
- * 能力（能力层一期 C1-4，需求 4.1 / D10）：「我的能力」（SuDuo 托管，所有 Agent 自动挂上）排第一；
+ * 能力（能力层一期 C1-4，需求 4.1 / D10）：「我的能力」（SuDuo 托管，所有 Agent 自动挂上）排第一，其后是 Lark 账号（需求看板接入 Lark X2）；
  * 0.11.0 的 Skills、MCP 两页保留原功能与地址，作为「Codex 自带」（写入 Codex 的配置，只对 Codex 生效）。
  */
 export const SETTINGS_SECTION_IDS = [
@@ -39,6 +40,7 @@ export const SETTINGS_SECTION_IDS = [
   "execution",
   "proxy",
   "capabilities",
+  "lark",
   "skills",
   "mcp",
   "desktop",
@@ -68,6 +70,8 @@ const SECTION_LAYOUT: readonly Omit<SettingsSectionMeta, "title">[] = [
   { id: "execution", icon: ShieldCheckIcon, band: "general" },
   { id: "proxy", icon: GlobeIcon, band: "general" },
   { id: "capabilities", icon: BlocksIcon, band: "capabilities" },
+  // Lark 账号（需求看板接入 Lark X2，需求 11.1）：成员本人的 Lark 登录，在「能力」分组里排在「我的能力」之后。
+  { id: "lark", icon: FeatherIcon, band: "capabilities" },
   { id: "skills", icon: PuzzleIcon, band: "capabilities" },
   { id: "mcp", icon: PlugIcon, band: "capabilities" },
   { id: "desktop", icon: MonitorIcon, band: "other" },
@@ -222,6 +226,10 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   { section: "capabilities", anchor: "my-capabilities", key: "myCapabilities" },
   { section: "capabilities", anchor: "capability-mcp", key: "capabilityMcp" },
   { section: "capabilities", anchor: "capability-skills", key: "capabilitySkills" },
+  // Lark 账号（X2）：没设置应用时「账号」一行还没有，搜到它落在应用表单上（LarkSection 的 aliases）。
+  { section: "lark", anchor: "lark-account", key: "larkAccount" },
+  { section: "lark", anchor: "lark-app", key: "larkApp" },
+  { section: "lark", anchor: "lark-permissions", key: "larkPermissions" },
   { section: "skills", anchor: "global-skills", key: "globalSkills" },
   { section: "skills", anchor: "install-skill", key: "installSkill" },
   { section: "skills", anchor: "skill-list", key: "skillList" },

@@ -56,6 +56,12 @@ import type {
   CodexAccountDto,
   CodexLoginStartDto,
   CodexLoginStatusDto,
+  LarkConnectionDto,
+  LarkLoginStatusDto,
+  LarkLogoutResponse,
+  PutLarkAppRequest,
+  StartLarkLoginRequest,
+  StartLarkLoginResponse,
   CodexLegacyProviderDto,
   RestoreCodexLegacyProviderRequest,
   RestoreCodexLegacyProviderResult,
@@ -834,6 +840,19 @@ export const api = {
   cancelCodexLogin: (loginId: string) =>
     request<CodexLoginStatusDto>(`/api/v1/codex/account/login/${encodeURIComponent(loginId)}/cancel`, { method: "POST", body: {} }),
   codexLogout: () => request<CodexAccountDto>("/api/v1/codex/account/logout", { method: "POST", body: {} }),
+
+  // ── Lark 账号（需求看板接入 Lark X2，ADR-0023）：成员本人用设备授权码登录，令牌只在本机。
+  larkConnection: () => request<LarkConnectionDto>("/api/v1/lark/connection"),
+  /** 保存应用；App Secret 留空表示不改。App ID 或站点变了会先退出（K18）。 */
+  putLarkApp: (body: PutLarkAppRequest) => request<LarkConnectionDto>("/api/v1/lark/app", { method: "PUT", body }),
+  /** 删除应用设置（一并退出）。 */
+  deleteLarkApp: () => request<LarkLogoutResponse>("/api/v1/lark/app", { method: "DELETE" }),
+  /** 开始登录；已有进行中的登录就返回它（`restart: true` 才重开）。 */
+  startLarkLogin: (body: StartLarkLoginRequest = {}) => request<StartLarkLoginResponse>("/api/v1/lark/login", { method: "POST", body }),
+  larkLoginStatus: (loginId: string) => request<LarkLoginStatusDto>(`/api/v1/lark/login/${encodeURIComponent(loginId)}`),
+  cancelLarkLogin: (loginId: string) =>
+    request<LarkLoginStatusDto>(`/api/v1/lark/login/${encodeURIComponent(loginId)}/cancel`, { method: "POST", body: {} }),
+  larkLogout: () => request<LarkLogoutResponse>("/api/v1/lark/logout", { method: "POST", body: {} }),
 
   // ── 多 Agent（ADR-0014）：本机 Agent 的列表、检测、登录与设置；会话级模型选项按 Agent 取。
   /** 不等检测：没检测完的标 checking，轮询补上。 */

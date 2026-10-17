@@ -71,8 +71,8 @@ export async function httpGetStatus(
   }
 }
 
-/** 空设置代表不覆盖服务进程环境；自检也应按同一继承规则发起请求。 */
-function inheritUnsetProxySettings(settings: ProxySettings): ProxySettings {
+/** 空设置代表不覆盖服务进程环境；自检也应按同一继承规则发起请求（Lark 请求的代理也按它选，见 lark/proxy-dispatcher.ts）。 */
+export function inheritUnsetProxySettings(settings: ProxySettings): ProxySettings {
   return {
     httpProxy: settings.httpProxy || process.env["HTTP_PROXY"] || process.env["http_proxy"] || "",
     httpsProxy:
@@ -152,7 +152,7 @@ function selectProxy(target: URL, settings: ProxySettings): URL | null {
   return raw === "" ? null : new URL(raw);
 }
 
-function isNoProxyTarget(target: URL, noProxy: string): boolean {
+export function isNoProxyTarget(target: URL, noProxy: string): boolean {
   const host = target.hostname.toLowerCase();
   const port = target.port || (target.protocol === "https:" ? "443" : "80");
   return noProxy.split(",").some((raw) => {

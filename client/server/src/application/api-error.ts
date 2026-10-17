@@ -1,8 +1,8 @@
-import type { ErrorCode, JsonValue, Locale, LocalPathErrorCode } from "@suduo/client-contracts";
+import type { ErrorCode, JsonValue, LarkErrorCode, Locale, LocalPathErrorCode } from "@suduo/client-contracts";
 import type { RequirementsV2ErrorCode } from "@suduo/cloud-contracts";
 import { messagesFor, type ServerMessages } from "../i18n/messages/index.js";
 
-export type BffErrorCode = ErrorCode | RequirementsV2ErrorCode | LocalPathErrorCode;
+export type BffErrorCode = ErrorCode | RequirementsV2ErrorCode | LocalPathErrorCode | LarkErrorCode;
 
 export interface BffErrorResponse {
   error: {

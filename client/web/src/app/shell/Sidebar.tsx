@@ -50,6 +50,7 @@ import { useT } from "../../i18n/provider.js";
 import { applyThemePreference, useThemePreference, type ThemePreference } from "../../ui/theme.js";
 import { useCurrentProject } from "../project-context.js";
 import { settingsQuery } from "../queries.js";
+import { larkAlert, larkConnectionQuery } from "../../features/lark/connection.js";
 import { ProjectSwitcher } from "./ProjectSwitcher.js";
 import { setCommandPaletteOpen } from "./shell-actions.js";
 import { useLogout } from "./use-logout.js";
@@ -118,6 +119,8 @@ export function Sidebar({ collapsed, onToggleCollapse }: { collapsed: boolean; o
     refetchInterval: section === "rooms" ? false : 60_000,
   });
   const unread = totalUnread(rooms.data?.items);
+  // 设置 › Lark 需要动作时（需要重新登录、缺权限、应用有问题），「设置」上也带提醒点（需求 11.2 提醒规则）。
+  const larkTone = larkAlert(useQuery({ ...larkConnectionQuery, enabled: user !== null }).data);
 
   const projectLink = (
     to: "/p/$projectId/requirements" | "/p/$projectId/overview" | "/p/$projectId/rooms",
@@ -259,10 +262,18 @@ export function Sidebar({ collapsed, onToggleCollapse }: { collapsed: boolean; o
           to="/settings"
           aria-label={collapsed ? nav.settings : undefined}
           aria-current={section === "settings" ? "page" : undefined}
-          className={itemClass(section === "settings", collapsed)}
+          className={cn(itemClass(section === "settings", collapsed), "relative")}
         >
           <SettingsIcon />
-          {collapsed ? null : nav.settings}
+          {collapsed ? null : <span className="flex-1">{nav.settings}</span>}
+          {larkTone === null ? null : (
+            <span
+              aria-hidden="true"
+              data-testid="settings-lark-alert"
+              data-alert={larkTone}
+              className={cn("size-1.5 shrink-0 rounded-full", larkTone === "danger" ? "bg-danger" : "bg-warning", collapsed && "absolute top-1 right-1")}
+            />
+          )}
         </Link>
       </NavTip>
 

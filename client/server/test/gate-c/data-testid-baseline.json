@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 604,
+  "total": 645,
   "files": {
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
@@ -49,7 +49,8 @@
       "rooms-unread",
       "run-panel-button",
       "run-panel-count",
-      "sessions-attention"
+      "sessions-attention",
+      "settings-lark-alert"
     ],
     "web/src/app/shell/UpdateBanner.tsx": [
       "update-banner",
@@ -187,6 +188,22 @@
     ],
     "web/src/features/collab/StallNote.tsx": [
       "stall-note"
+    ],
+    "web/src/features/lark/LarkGate.tsx": [
+      "lark-gate",
+      "lark-gate-action",
+      "lark-gate-missing"
+    ],
+    "web/src/features/lark/LarkLoginDialog.tsx": [
+      "lark-login-cancel",
+      "lark-login-code",
+      "lark-login-countdown",
+      "lark-login-dialog",
+      "lark-login-open",
+      "lark-login-phishing",
+      "lark-login-result",
+      "lark-login-retry",
+      "lark-login-retrying"
     ],
     "web/src/features/my-work/MyWorkPage.tsx": [
       "session-activity",
@@ -724,6 +741,36 @@
     "web/src/features/settings/sections/ExecutionSection.tsx": [
       "settings-full-allowed",
       "settings-git-checkpoint"
+    ],
+    "web/src/features/settings/sections/LarkSection.tsx": [
+      "lark-account",
+      "lark-app",
+      "lark-app-edit",
+      "lark-app-error",
+      "lark-app-id",
+      "lark-app-remove",
+      "lark-app-save",
+      "lark-app-secret",
+      "lark-copy-scopes",
+      "lark-edit-app",
+      "lark-edit-save",
+      "lark-fix",
+      "lark-identity",
+      "lark-open-console",
+      "lark-pending-login",
+      "lark-proxy-note",
+      "lark-relogin",
+      "lark-relogin-banner",
+      "lark-save-failed",
+      "lark-scopes",
+      "lark-secret-missing",
+      "lark-setup",
+      "lark-sign-in",
+      "lark-sign-out",
+      "lark-site",
+      "lark-site-feishu",
+      "lark-site-lark",
+      "lark-switch"
     ],
     "web/src/features/settings/sections/McpSection.tsx": [
       "mcp-add",
