@@ -122,7 +122,7 @@ export const LARK_CARD_PREVIEW_TIMEOUT_MS = 5_000;
 const ITEMS_TTL_MS = 30_000;
 
 export class LarkTools {
-  private readonly configs = new Map<string, { at: number; board: ProjectExternalBoardDto | null }>();
+  private readonly configs = new Map<string, { at: number; board: ProjectExternalBoardDto | null; knownTables: Array<{ baseToken: string; tableId: string }> }>();
   private readonly rows = new Map<string, { at: number; fields: LarkFieldDto[]; records: LarkRecordRaw[]; truncated: boolean }>();
   private readonly items = new Map<string, { at: number; items: ExternalItemDto[] }>();
 
@@ -178,6 +178,7 @@ export class LarkTools {
       if (unavailable !== null) {
         return failure(f.t.larkTools.reply.get.currentUnavailable(textOf(unavailable), external.title, null));
       }
+      await this.requireRoomScope(ctx, external, f);
       return await this.readRecord(ctx, { baseToken: external.baseToken, tableId: external.tableId, recordId: external.recordId, current: true }, f, true);
     });
   }
@@ -513,6 +514,7 @@ export class LarkTools {
     const room = f.t.larkTools.reply.room;
     const external = ctx.external;
     if (external === null || external === undefined) throw new ToolFailure(failure(room.targetUnknown));
+    await this.requireRoomScope(ctx, external, f);
     let record: LarkRecordDto;
     try {
       record = await this.deps.board.record(ctx.remoteProjectId, external.recordId, { baseToken: external.baseToken, tableId: external.tableId });
@@ -536,11 +538,36 @@ export class LarkTools {
 
   /** 项目的看板配置（30 秒缓存）。 */
   async config(projectId: string): Promise<ProjectExternalBoardDto | null> {
+    return (await this.boardInfo(projectId)).board;
+  }
+
+  /**
+   * 讨论里读这一行的范围（ADR-0022 读的有限例外，X5 复核 H1）：只读本项目接着的看板上、或本项目接过的表里的行；
+   * 项目已断开 Lark 看板时不读。锚点的 base / table 是谁都能建的，不能拿它当范围——否则任何成员都能借所有者的 Lark 身份读别的表。
+   * 云端或网络一时出错时按「不在范围里」处理（宁可这次不读）。
+   */
+  async inRoomScope(projectId: string, baseToken: string, tableId: string): Promise<boolean> {
+    const info = await this.boardInfo(projectId).catch(() => null);
+    if (info === null || info.board === null) return false;
+    if (info.board.baseToken === baseToken && info.board.tableId === tableId) return true;
+    return info.knownTables.some((table) => table.baseToken === baseToken && table.tableId === tableId);
+  }
+
+  private async boardInfo(projectId: string): Promise<{ board: ProjectExternalBoardDto | null; knownTables: Array<{ baseToken: string; tableId: string }> }> {
     const cached = this.configs.get(projectId);
-    if (cached !== undefined && this.now() - cached.at < CONFIG_TTL_MS) return cached.board;
-    const board = (await this.deps.remote.getExternalBoard(projectId)).board;
-    this.configs.set(projectId, { at: this.now(), board });
-    return board;
+    if (cached !== undefined && this.now() - cached.at < CONFIG_TTL_MS) return cached;
+    const response = await this.deps.remote.getExternalBoard(projectId);
+    const entry = { at: this.now(), board: response.board, knownTables: response.knownTables ?? [] };
+    this.configs.set(projectId, entry);
+    return entry;
+  }
+
+  /** 讨论里这一行不在范围里时回给 Agent 的说明。 */
+  private async requireRoomScope(ctx: ToolSessionContext, external: ExternalToolTarget, f: ToolFormat): Promise<void> {
+    if (ctx.room === undefined) return;
+    if (!(await this.inRoomScope(ctx.remoteProjectId, external.baseToken, external.tableId))) {
+      throw new ToolFailure(failure(f.t.larkTools.reply.room.outOfScope));
+    }
   }
 
   private async tableRows(config: ProjectExternalBoardDto): Promise<{ fields: LarkFieldDto[]; records: LarkRecordRaw[]; truncated: boolean }> {

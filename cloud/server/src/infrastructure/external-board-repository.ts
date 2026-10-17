@@ -141,6 +141,33 @@ export class ExternalBoardRepository {
     });
   }
 
+  /**
+   * 这个项目接过的表（现在的与换表前的）：从外部看板的审计推出（接入、修改、断开的前后配置），去重。
+   * 讨论里的 Agent 读一行前据此核对范围（ADR-0022，X5）。
+   */
+  async knownTables(projectId: string): Promise<Array<{ baseToken: string; tableId: string }>> {
+    const result = await this.database.query<{ base_token: string; table_id: string }>(
+      `
+        SELECT DISTINCT known.base_token, known.table_id
+        FROM (
+          SELECT a.after_json->>'baseToken' AS base_token, a.after_json->>'tableId' AS table_id
+          FROM audit_logs a
+          WHERE a.project_id = $1 AND a.resource_type = 'external_board' AND a.after_json IS NOT NULL
+          UNION
+          SELECT a.before_json->>'baseToken', a.before_json->>'tableId'
+          FROM audit_logs a
+          WHERE a.project_id = $1 AND a.resource_type = 'external_board' AND a.before_json IS NOT NULL
+          UNION
+          SELECT b.base_token, b.table_id FROM project_external_boards b WHERE b.project_id = $1
+        ) known
+        WHERE known.base_token IS NOT NULL AND known.table_id IS NOT NULL
+        ORDER BY known.base_token, known.table_id
+      `,
+      [projectId],
+    );
+    return result.rows.map((row) => ({ baseToken: row.base_token, tableId: row.table_id }));
+  }
+
   private async find(projectId: string, executor: QueryExecutor): Promise<ProjectExternalBoardDto | null> {
     const result = await executor.query<BoardRow>(`${BOARD_SELECT} WHERE b.project_id = $1`, [projectId]);
     const row = result.rows[0];

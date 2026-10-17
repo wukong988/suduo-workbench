@@ -681,7 +681,7 @@ describe("RoomAgentRunner", () => {
       externalItem: null,
       fetchedAt: "2026-10-17T01:00:00.000Z",
     });
-    const fakeLark = (read: () => Promise<LarkRecordDto>, kind: "signed_in" | "signed_out" = "signed_in") => {
+    const fakeLark = (read: () => Promise<LarkRecordDto>, kind: "signed_in" | "signed_out" = "signed_in", inScope = true) => {
       const notes: unknown[] = [];
       const reads: unknown[] = [];
       const lark: RoomRunnerLark = {
@@ -689,6 +689,7 @@ describe("RoomAgentRunner", () => {
           reads.push(args);
           return read();
         },
+        inScope: async () => inScope,
         connection: () => ({ kind }),
         noteRoomTaskRead: (outcome) => notes.push(outcome),
       };
@@ -769,6 +770,61 @@ describe("RoomAgentRunner", () => {
       await until(() => context.remote.finished.length === 1, "finished");
       expect(context.remote.finished[0]!.body).toMatchObject({ status: "failed", contextCode: "owner_lark_no_access" });
       expect(notes).toEqual([expect.objectContaining({ reason: "no_access" })]);
+    });
+
+    it("这一行不在本项目接过的表里（锚点谁都能建，X5 复核 H1）：不读，需求卡说明不在范围里，任务卡写「不在本项目接入的表里」，不记提醒", async () => {
+      const { lark, notes, reads } = fakeLark(async () => larkRecord(), "signed_in", false);
+      const context = setup({ lark });
+      context.remote.rooms.set("room-1", externalRoom());
+      context.remote.messages = [message(4)];
+      context.emitRun(runFixture("run-o"));
+      await until(() => context.runtime.turns.length === 1, "turn");
+      expect(reads).toEqual([]);
+      const instructions = context.runtime.threads[0]!.developerInstructions ?? "";
+      expect(instructions).toContain("不在本项目接入的 Lark 表里");
+      expect(instructions).not.toContain("注册是否强制验证手机号");
+      const record = context.roomTasks.get("agent-1", "room-1", "m-4")!;
+      context.completeTurn(record.sessionId, "turn-1", "好。");
+      await until(() => context.remote.completed.length === 1, "completed");
+      expect(context.remote.completed[0]!.body).toMatchObject({ contextCode: "owner_lark_not_in_board" });
+      expect(notes).toEqual([]);
+    });
+
+    it("续接的话题：这一次重新读到的需求卡放在回合输入前面（与开场不同时以它为准，X5 复核 M1）；老版本建的任务会话（没记外部条目）换新的", async () => {
+      let signedIn = true;
+      const { lark } = fakeLark(async () => {
+        if (signedIn) return larkRecord();
+        throw new ApiError(409, "LARK_NOT_LOGGED_IN", (t) => t.lark.board.notLoggedIn);
+      });
+      const context = setup({ lark });
+      context.remote.rooms.set("room-1", externalRoom());
+      context.remote.messages = [message(4)];
+      context.emitRun(runFixture("run-a"));
+      await until(() => context.runtime.turns.length === 1, "first turn");
+      const record = context.roomTasks.get("agent-1", "room-1", "m-4")!;
+      context.completeTurn(record.sessionId, "turn-1", "好。");
+      await until(() => context.remote.completed.length === 1, "first completed");
+      expect(turnText(context.runtime.turns[0]!)).not.toContain("这一次重新读取的结果");
+      signedIn = false;
+      context.remote.messages = [message(4), message(5, { threadRootId: "m-4", body: "@陈思远的Codex 再看看" })];
+      context.emitRun(runFixture("run-b", { triggerMessageId: "m-5", threadRootId: "m-4" }));
+      await until(() => context.runtime.turns.length === 2, "second turn");
+      const second = turnText(context.runtime.turns[1]!);
+      expect(second.startsWith("[这个讨论所属的 Lark 需求：这一次重新读取的结果")).toBe(true);
+      expect(second).toContain("读不到 Lark 内容");
+      expect(context.runtime.threads).toHaveLength(1);
+      context.completeTurn(record.sessionId, "turn-2", "好。");
+      await until(() => context.remote.completed.length === 2, "second completed");
+      expect(context.remote.completed[1]!.body).toMatchObject({ contextCode: "owner_lark_signed_out" });
+
+      // 老版本建的任务会话：没记外部条目——不复用，新建一个带外部讨论工具的。
+      context.roomTasks.upsert({ ...context.roomTasks.get("agent-1", "room-1", "m-4")!, externalItemId: null });
+      signedIn = true;
+      context.remote.messages = [message(4), message(5, { threadRootId: "m-4" }), message(6, { threadRootId: "m-4", body: "@陈思远的Codex 第三次" })];
+      context.emitRun(runFixture("run-c", { triggerMessageId: "m-6", threadRootId: "m-4" }));
+      await until(() => context.runtime.turns.length === 3, "third turn");
+      expect(context.runtime.threads).toHaveLength(2);
+      expect(context.roomTasks.get("agent-1", "room-1", "m-4")).toMatchObject({ externalItemId: "item-12" });
     });
 
     it("非外部讨论的任务不带读取说明（老云端不认识这两项）", async () => {

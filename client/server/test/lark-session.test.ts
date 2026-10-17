@@ -763,6 +763,31 @@ describe("讨论（房间任务）里的 Lark（X5；需求 4.7、R11，ADR-0022
     expect(h.table().records.find((record) => record.record_id === "rec1")!.fields["进展"]).not.toBe("x");
   });
 
+  it("这一行不在本项目接过的表里（锚点谁都能建，X5 复核 H1）：读这一行、读它链接的文档都不读；换表前的旧表（接过的）照常读", async () => {
+    const h = await harness({ items: [itemOf({ id: "item-1", number: 12 })] });
+    h.fake.docs.set("doxcnPrd", { title: "注册流程 PRD", content: "第一节" });
+    const session = await roomTask(h);
+    const target = (tableId: string) => ({ externalItemId: "item-1", number: 12, title: "注册流程简化", site: "lark" as const, baseToken: BASE, tableId, recordId: "rec1" });
+    h.context.setRoomExternalTargets(() => target(OLD_TABLE));
+    const before = h.fake.requests.length;
+    const got = await h.call(session.id, "requirement_get", {});
+    expect(h.text(got)).toContain("不在本项目接入的 Lark 表里");
+    const doc = await h.call(session.id, "lark_doc_read", { url: "https://acme.larksuite.com/docx/doxcnPrd" });
+    expect(doc.isError).toBe(true);
+    expect(h.text(doc)).toContain("不在本项目接入的 Lark 表里");
+    expect(h.fake.requests.slice(before).filter((request) => request.path.includes("/bitable/") || request.path.includes("/docx/"))).toEqual([]);
+    // 项目接过的旧表（云端从看板的审计推出来）：照常读。
+    const fresh = await harness({ items: [itemOf({ id: "item-1", number: 12 })] });
+    fresh.remote.getExternalBoard.mockResolvedValue({ board: boardConfig(), knownTables: [{ baseToken: BASE, tableId: OLD_TABLE }] } as never);
+    const oldSession = await roomTask(fresh);
+    fresh.context.setRoomExternalTargets(() => ({ ...target(OLD_TABLE), recordId: "recOld" }));
+    expect(fresh.text(await fresh.call(oldSession.id, "requirement_get", {}))).toContain("旧表里的一行");
+    // 项目断开了 Lark 看板：不读。
+    expect(await fresh.larkTools.inRoomScope(PROJECT, BASE, TABLE)).toBe(true);
+    const disconnected = await harness({ items: [itemOf({ id: "item-1", number: 12 })], board: null });
+    expect(await disconnected.larkTools.inRoomScope(PROJECT, BASE, TABLE)).toBe(false);
+  });
+
   it("所有者没登录：读这一行与读文档都说「只依据讨论回答」，不让 Agent 叫人去登录；本机还没记下这一行的位置时如实说读不到", async () => {
     const h = await harness({ items: [itemOf({ id: "item-1", number: 12 })], kind: "signed_out" });
     const session = await roomTask(h);

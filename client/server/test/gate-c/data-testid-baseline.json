@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 746,
+  "total": 748,
   "files": {
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
@@ -423,7 +423,9 @@
       "room-header",
       "room-header-lark-row",
       "room-header-open-lark",
+      "room-lark-board-disconnected",
       "room-lark-missing",
+      "room-lark-old-table",
       "room-members-button"
     ],
     "web/src/features/rooms/components/RoomList.tsx": [

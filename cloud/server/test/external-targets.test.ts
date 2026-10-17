@@ -58,7 +58,7 @@ afterEach(async () => {
 const MISSING = "00000000-0000-4000-8000-000000000000";
 const handoff = { summary: "注册流程做完一半", decisions: ["先发验证码"], todo: ["补测试"], risks: [], branch: "suduo/LK-1-codex", files: ["src/register.ts"] };
 
-function inject(user: TestUser, method: "GET" | "POST" | "PATCH", url: string, payload?: unknown) {
+function inject(user: TestUser, method: "GET" | "POST" | "PATCH" | "PUT", url: string, payload?: unknown) {
   return context.server.inject({
     method,
     url,
@@ -67,7 +67,7 @@ function inject(user: TestUser, method: "GET" | "POST" | "PATCH", url: string, p
   });
 }
 
-async function json<T>(user: TestUser, method: "GET" | "POST" | "PATCH", url: string, payload?: unknown, status = 200): Promise<T> {
+async function json<T>(user: TestUser, method: "GET" | "POST" | "PATCH" | "PUT", url: string, payload?: unknown, status = 200): Promise<T> {
   const response = await inject(user, method, url, payload);
   expect(response.statusCode, response.body).toBe(status);
   return response.json<T>();
@@ -192,7 +192,7 @@ describe("外部讨论", () => {
     expect(await audits(project.id, "agent_share.opened")).toEqual([expect.objectContaining({ requirement_id: null, external_item_id: item.id })]);
   });
 
-  it("外部条目列表带讨论数（含已归档）与看的人的未读（只算没归档、已加入的）", async () => {
+  it("外部条目列表带 counts=1 时有讨论数（含已归档）与看的人的未读（只算没归档、已加入的）；缺省不算", async () => {
     const project = await createProject(context, alice, "商城");
     const first = await anchor(project.id, "recA");
     const second = await anchor(project.id, "recB", "另一行");
@@ -205,7 +205,7 @@ describe("外部讨论", () => {
 
     const counts = async (user: TestUser) =>
       Object.fromEntries(
-        (await json<ListExternalItemsResponse>(user, "GET", `/v2/projects/${project.id}/external-items`)).items.map((item) => [
+        (await json<ListExternalItemsResponse>(user, "GET", `/v2/projects/${project.id}/external-items?counts=1`)).items.map((item) => [
           item.id,
           [item.roomCount, item.unreadCount],
         ]),
@@ -216,6 +216,33 @@ describe("外部讨论", () => {
     expect(await counts(carol)).toEqual({ [first.id]: [2, 0], [second.id]: [0, 0] });
     await json(bob, "POST", `/v2/rooms/${room.id}/read`, { upToSeq: 100 });
     expect(await counts(bob)).toEqual({ [first.id]: [2, 0], [second.id]: [0, 0] });
+    const plain = await json<ListExternalItemsResponse>(bob, "GET", `/v2/projects/${project.id}/external-items`);
+    expect(plain.items[0]).not.toHaveProperty("roomCount");
+    expect((await inject(bob, "GET", `/v2/projects/${project.id}/external-items?counts=yes`)).statusCode).toBe(400);
+  });
+
+  it("看板配置带这个项目接过的全部表（现在的与换表前的，断开后也还在）", async () => {
+    const project = await createProject(context, alice, "商城");
+    const url = `/v2/projects/${project.id}/external-board`;
+    expect(await json(alice, "GET", url)).toEqual({ board: null, knownTables: [] });
+    const board = {
+      source: "lark",
+      site: "lark",
+      baseToken: "bascnPipeline01",
+      tableId: "tblPipeline01",
+      url: "https://example.larksuite.com/base/bascnPipeline01?table=tblPipeline01",
+      tableName: "需求",
+      fieldMapping: { title: "fldTitle", column: "fldStage", priority: null, assignee: null, tags: [], links: [], sections: [] },
+    };
+    await json(alice, "PUT", url, board);
+    await json(alice, "PUT", url, { ...board, tableId: "tblNew01" });
+    const known = await json<{ knownTables: Array<{ baseToken: string; tableId: string }> }>(bob, "GET", url);
+    expect(known.knownTables).toEqual([
+      { baseToken: "bascnPipeline01", tableId: "tblNew01" },
+      { baseToken: "bascnPipeline01", tableId: "tblPipeline01" },
+    ]);
+    await context.server.inject({ method: "DELETE", url, headers: alice.headers });
+    expect((await json<{ board: unknown; knownTables: unknown[] }>(bob, "GET", url)).knownTables).toHaveLength(2);
   });
 
   it("外部讨论任务的读取说明：progress / complete 带了就记下、没带不改；重试清掉", async () => {

@@ -49,15 +49,19 @@ export function RunIcon({ status, className }: { status: AgentRunStatus; classNa
   }
 }
 
+/** 这个标签页里已经提醒过的任务（按钮变成「已提醒」，不再重复发）。 */
+const remindedRuns = new Set<string>();
+
 /**
  * 所有者读不到 Lark 的那一行时，别人可以在这个话题里 @ 所有者提醒一下（需求 11.2「发起人能做的」，X5）：发一条普通消息，
- * 不另设机制；所有者那边另有侧栏提醒点与一次性提醒。
+ * 不另设机制；所有者那边另有侧栏提醒点与一次性提醒。只在近 24 小时的任务卡上给，提醒过的变成「已提醒」。
  */
 function RemindOwner({ run, meId }: { run: AgentRunSummaryDto; meId: string | null }) {
   const t = useT();
   const queryClient = useQueryClient();
   const user = useQuery(settingsQuery).data?.session?.user ?? null;
   const [sending, setSending] = useState(false);
+  const [reminded, setReminded] = useState(() => remindedRuns.has(run.id));
   const kind = remindKind(run, meId);
   if (kind === null) return null;
   const owner = run.agent.owner;
@@ -75,6 +79,8 @@ function RemindOwner({ run, meId }: { run: AgentRunSummaryDto; meId: string | nu
         author: user === null ? null : { id: user.id, displayName: user.displayName },
         createdAt: new Date().toISOString(),
       });
+      remindedRuns.add(run.id);
+      setReminded(true);
       showMessage(t.rooms.run.reminded, "success");
     } catch (cause) {
       reportFailure(cause, { surface: "action", title: t.rooms.run.remindFailed });
@@ -88,12 +94,13 @@ function RemindOwner({ run, meId }: { run: AgentRunSummaryDto; meId: string | nu
       variant="ghost"
       className="h-6 px-1.5"
       loading={sending}
+      disabled={reminded}
       aria-label={t.rooms.run.remindLabel(owner.displayName)}
       data-testid="run-remind-owner"
       onClick={() => void remind()}
     >
-      <AtSignIcon className="size-3" />
-      {kind === "signed_out" ? t.rooms.run.remind(owner.displayName) : t.rooms.run.remindAccess(owner.displayName)}
+      {reminded ? <CheckIcon className="size-3" /> : <AtSignIcon className="size-3" />}
+      {reminded ? t.rooms.run.remindedButton : kind === "signed_out" ? t.rooms.run.remind(owner.displayName) : t.rooms.run.remindAccess(owner.displayName)}
     </Button>
   );
 }

@@ -106,7 +106,7 @@ describe("项目的外部看板", () => {
   it("没接为 null；接入后读到配置；同样内容再存不写审计、不推送；改了写 updated（前后值）；后写生效", async () => {
     const project = await createProject(context, alice, "订单中心");
     const url = `/v2/projects/${project.id}/external-board`;
-    expect((await inject(bob, "GET", url)).json<GetProjectExternalBoardResponse>()).toEqual({ board: null });
+    expect((await inject(bob, "GET", url)).json<GetProjectExternalBoardResponse>()).toEqual({ board: null, knownTables: [] });
 
     const connected = await inject(alice, "PUT", url, board);
     expect(connected.statusCode, connected.body).toBe(200);
@@ -184,7 +184,7 @@ describe("项目的外部看板", () => {
     const audit = await auditRows(project.id, "external_board.disconnected");
     expect(audit).toHaveLength(1);
     expect(audit[0]).toMatchObject({ actor_id: bob.id, resource_id: dto.id, after_json: null, before_json: { tableId: board.tableId } });
-    expect((await inject(alice, "GET", url)).json<GetProjectExternalBoardResponse>()).toEqual({ board: null });
+    expect((await inject(alice, "GET", url)).json<GetProjectExternalBoardResponse>()).toMatchObject({ board: null });
     // 外部条目还在，照常读得到。
     expect((await inject(alice, "GET", `/v2/external-items/${item.id}`)).json<ExternalItemDto>()).toEqual(item);
     expect((await inject(alice, "DELETE", url)).json<DisconnectProjectExternalBoardResponse>()).toEqual({ disconnected: false });

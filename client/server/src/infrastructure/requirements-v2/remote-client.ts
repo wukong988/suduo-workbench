@@ -559,11 +559,7 @@ export class RequirementsRemoteClient {
     });
   }
 
-  /** 外部条目（Lark 的一行）上的讨论（需求看板接入 Lark X5）。 */
-  listExternalItemRooms(externalItemId: string): Promise<ListRoomsResponse> {
-    return this.request<ListRoomsResponse>(`/v2/external-items/${encodeURIComponent(externalItemId)}/rooms`, { authenticated: true });
-  }
-
+  /** 在外部条目（Lark 的一行）上建讨论（需求看板接入 Lark X5）；列表经本机转发（rooms-routes）。 */
   createExternalItemRoom(externalItemId: string, input: CreateExternalItemRoomRequest): Promise<RoomDto> {
     return this.request<RoomDto>(`/v2/external-items/${encodeURIComponent(externalItemId)}/rooms`, {
       method: "POST",
@@ -900,10 +896,6 @@ export class RequirementsRemoteClient {
       body: input,
       authenticated: true,
     });
-  }
-
-  getExternalItem(externalItemId: string): Promise<ExternalItemDto> {
-    return this.request<ExternalItemDto>(`/v2/external-items/${encodeURIComponent(externalItemId)}`, { authenticated: true });
   }
 
   /** 更新标题快照（后写生效；内容没变时云端不推送）。 */

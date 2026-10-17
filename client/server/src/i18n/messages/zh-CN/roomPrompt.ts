@@ -38,6 +38,8 @@ export const roomPrompt = {
       "- 你不能修改 Lark：需要改时在回答里写清楚改哪个字段、改成什么，由人去 Lark 里改。",
     ],
     externalHeading: "## 这个讨论所属的 Lark 需求",
+    /** 续接的话题：这一次重新读到的需求卡（与开场里的不同时以它为准）。 */
+    externalRefreshHeading: "[这个讨论所属的 Lark 需求：这一次重新读取的结果，与前面开场里的不同时以这里为准]",
     /** `heading` 是「LK-12「标题」（开发中 · 优先级 P1）」。 */
     externalRow: (heading: string) => `Lark 看板上的一行 ${heading}。`,
     /** 读到了：内容来自所有者的 Lark 权限（R26），讨论里没有 Lark 权限的人也看得到你的回答。 */

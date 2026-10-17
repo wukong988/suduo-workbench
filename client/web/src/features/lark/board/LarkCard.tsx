@@ -6,6 +6,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { useT } from "../../../i18n/provider.js";
+import { MentionBadge, UnreadBadge } from "../../rooms/components/RoomBadges.js";
 import { anchorCode, larkOptionTone, priorityTone, type LarkDiscussionMarker } from "./model.js";
 
 /** 卡片上最多显示几个标签，其余折成「+n」。 */
@@ -122,15 +123,12 @@ export function SessionMarkerView({ marker }: { marker: { count: number; running
 export function DiscussionMarkerView({ marker }: { marker: LarkDiscussionMarker }) {
   const t = useT();
   if (marker.unread <= 0) return null;
+  // 与讨论列表、讨论按钮同款的未读与 @ 小标记。
   return (
-    <span
-      className={cn("inline-flex items-center gap-1 text-caption font-medium", marker.mentioned ? "text-warning" : "text-primary-text")}
-      title={t.larkBoard.card.discussions(marker.unread, marker.mentioned)}
-      data-testid="lark-card-discussions"
-    >
-      <MessagesSquareIcon className="size-3.5" aria-hidden="true" />
-      {marker.mentioned ? "@" : null}
-      {marker.unread > 99 ? "99+" : marker.unread}
+    <span className="inline-flex items-center gap-1" title={t.larkBoard.card.discussions(marker.unread, marker.mentioned)} data-testid="lark-card-discussions">
+      <MessagesSquareIcon className="size-3.5 text-subtle-foreground" aria-hidden="true" />
+      {marker.mentioned ? <MentionBadge /> : null}
+      <UnreadBadge count={marker.unread} />
       <span className="sr-only">{t.larkBoard.card.discussions(marker.unread, marker.mentioned)}</span>
     </span>
   );

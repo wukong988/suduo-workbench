@@ -47,6 +47,8 @@ export const rooms = {
     externalLink: (title: string) => `Open the details of the Lark row “${title}”`,
     openInLark: "Open in Lark",
     rowMissing: "Can't find this row in Lark (it may have been deleted, or you don't have access)",
+    boardDisconnected: "This project no longer connects a Lark board",
+    oldTable: "This row is from a table connected earlier",
     join: "Join room",
     moreActions: "More room actions",
     rename: "Rename…",
@@ -209,6 +211,7 @@ export const rooms = {
       owner_lark_signed_out: (owner: string) => `${owner} isn't signed in to Lark; only the title was read`,
       owner_lark_no_access: (owner: string) => `${owner} can't open this row in Lark; only the title was read`,
       owner_lark_unavailable: (owner: string) => `${owner} couldn't read the Lark content this time; only the title was read`,
+      owner_lark_not_in_board: (owner: string) => `This row isn't in a Lark table this project connected, so it wasn't read with ${owner}'s Lark access; only the title was read`,
     },
     remind: (owner: string) => `Remind ${owner} to sign in`,
     remindAccess: (owner: string) => `Remind ${owner}`,
@@ -218,6 +221,7 @@ export const rooms = {
     remindNoAccessBody: (mention: string) =>
       `${mention} You can't open this row in Lark, so the agent in this room only read the title. You can request access to the row in Lark.`,
     reminded: "Reminder posted in the thread",
+    remindedButton: "Reminded",
     remindFailed: "Couldn't post the reminder",
     viewDetail: "View details",
     // 与 cloud-contracts 的英文兜底（agentRunReasonFallback）逐字一致，测试 rooms-run-texts-en 守着。

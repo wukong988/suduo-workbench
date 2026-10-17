@@ -34,8 +34,10 @@ export class ExternalBoardService {
     private readonly items: ExternalItemRepository,
   ) {}
 
+  /** 看板配置，另带这个项目接过的全部表（X5：讨论里的 Agent 读一行前据此核对范围）。 */
   async board(projectId: string): Promise<GetProjectExternalBoardResponse> {
-    return { board: await this.boards.get(projectId) };
+    const board = await this.boards.get(projectId);
+    return { board, knownTables: await this.boards.knownTables(projectId) };
   }
 
   /** 接入或修改：按项目合并写，内容没变时 changed 为 false（不写审计、不推送）。 */
@@ -82,7 +84,7 @@ export class ExternalBoardService {
     });
   }
 
-  /** 列表另带每一条的讨论数与看的人的未读数（X5）。 */
+  /** `counts=1` 时列表另带每一条的讨论数与看的人的未读数（X5）。 */
   async listItems(projectId: string, query: ListExternalItemsQuery, viewerId: string | null = null): Promise<ListExternalItemsResponse> {
     return {
       items: await this.items.list(
@@ -91,7 +93,7 @@ export class ExternalBoardService {
           ...(query.baseToken === undefined ? {} : { baseToken: query.baseToken }),
           ...(query.tableId === undefined ? {} : { tableId: query.tableId }),
         },
-        viewerId,
+        query.counts === "1" ? viewerId : undefined,
       ),
     };
   }

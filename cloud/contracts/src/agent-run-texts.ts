@@ -339,6 +339,11 @@ export const AGENT_RUN_CONTEXT_CODES = [
   "owner_lark_no_access",
   /** 其他原因没读到（连不上 Lark、限流、应用有问题）：「X 这次没读到 Lark 内容，只读到标题」。 */
   "owner_lark_unavailable",
+  /**
+   * 这一行不在本项目接过的 Lark 表里（或项目已断开 Lark 看板）：所有者本机不用所有者的身份读它（ADR-0022 读的例外只到本项目的行），
+   * 「这一行不在本项目接入的 Lark 表里，没有用 X 的 Lark 权限读，只读到标题」。
+   */
+  "owner_lark_not_in_board",
 ] as const;
 export type AgentRunContextCode = (typeof AGENT_RUN_CONTEXT_CODES)[number];
 

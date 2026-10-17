@@ -534,6 +534,14 @@ export class SessionContextService {
   }
 
   /**
+   * 外部讨论续接时这一次重新读到的需求卡（X5 复核 M1）：与开场里的不同时以它为准；读不到时告诉 Agent 只依据讨论回答。
+   */
+  roomExternalRefresh(input: RoomExternalSetup, ownerName: string, locale: Locale): string {
+    const f = toolFormat(locale);
+    return [f.t.roomPrompt.setup.externalRefreshHeading, ...this.roomExternalCard(input, ownerName, f)].join("\n");
+  }
+
+  /**
    * 外部讨论的需求卡（X5，需求 4.7）：标题、LK-n、Lark 里的位置、分列 / 优先级 / 负责人、标签、各段文字（同会话需求卡的限长）、链接；
    * 注明内容来自所有者的 Lark 权限。不带所有者的本机笔记（ADR-0009）。读不到时只有标题与链接，告诉 Agent 只依据讨论回答。
    */

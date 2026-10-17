@@ -24,6 +24,7 @@ import {
   upsertShareRequest,
 } from "./cache.js";
 import { roomKeys } from "./keys.js";
+import { larkKeys } from "../lark/connection.js";
 import { endOfLocalDay } from "./model.js";
 
 /**
@@ -61,7 +62,14 @@ export function applyRoomEvent(queryClient: QueryClient, event: RoomEventDto): v
       if (event.message !== undefined) applyIncomingMessage(queryClient, event.message);
       return;
     case "room.run":
-      if (event.run !== undefined) applyRun(queryClient, event.run);
+      if (event.run !== undefined) {
+        applyRun(queryClient, event.run);
+        // 我的 Agent 在外部讨论里读不到 Lark（X5）：本机连接状态里多了提醒，马上重取（侧栏提醒点与一次性提醒不用等 5 分钟）。
+        const code = event.run.contextCode ?? null;
+        if (event.run.agent.owner.id === meIdOf(queryClient) && (code === "owner_lark_signed_out" || code === "owner_lark_no_access")) {
+          void queryClient.invalidateQueries({ queryKey: larkKeys.connection });
+        }
+      }
       return;
     case "room.members":
       if (event.roomId !== null) void queryClient.invalidateQueries({ queryKey: roomKeys.members(event.roomId) });

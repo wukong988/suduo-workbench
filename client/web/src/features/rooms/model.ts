@@ -440,9 +440,14 @@ export function runContextText(run: Pick<AgentRunSummaryDto, "contextCode" | "co
   return context === null ? null : t.rooms.run.context[context.code](context.owner);
 }
 
+/** 「提醒 X」只在这么久之内的任务卡上给（早先的卡上不再给，免得翻历史时反复提醒，X5 复核）。 */
+export const REMIND_WINDOW_MS = 24 * 60 * 60_000;
+
 /** 所有者读不到这一行时，别人可以在话题里 @ 所有者提醒一下（需求 11.2「发起人能做的」）：未登录、打不开这一行两种。 */
-export function remindKind(run: AgentRunSummaryDto, meId: string | null): "signed_out" | "no_access" | null {
+export function remindKind(run: AgentRunSummaryDto, meId: string | null, now: number = Date.now()): "signed_out" | "no_access" | null {
   if (meId === null || run.agent.owner.id === meId) return null;
+  const at = Date.parse(run.finishedAt ?? run.createdAt);
+  if (Number.isFinite(at) && now - at > REMIND_WINDOW_MS) return null;
   const context = readAgentRunContext(run.contextCode, run.contextParams);
   if (context === null) return null;
   return context.code === "owner_lark_signed_out" ? "signed_out" : context.code === "owner_lark_no_access" ? "no_access" : null;

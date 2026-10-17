@@ -333,6 +333,7 @@ export const REQUIREMENTS_V2_SCHEMAS = {
     properties: {
       baseToken: externalToken,
       tableId: externalToken,
+      counts: { type: "string", enum: ["1"] },
     },
   },
   /** 建立或合并外部条目：标题超长由服务端截断，这里只挡明显不对的。 */

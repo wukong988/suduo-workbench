@@ -24,7 +24,8 @@ import { showMessage } from "../../../ui/message.js";
 import { UserAvatar } from "../../requirements/components/UserAvatar.js";
 import { usersQuery } from "../../requirements/queries.js";
 import { useLarkConnection } from "../../lark/connection.js";
-import { larkRecordQuery } from "../../lark/board/queries.js";
+import { externalBoardConfigQuery, larkRecordQuery } from "../../lark/board/queries.js";
+import { useCloudFeature } from "../../requirements/cloud-features.js";
 import { roomExternalCode, roomRequirementCode, roomTitle } from "../model.js";
 import { membersQuery, useJoinRoom, useUpdateRoom } from "../queries.js";
 import { LarkRoomMark } from "./RoomBadges.js";
@@ -161,25 +162,46 @@ function ExternalScope({ room }: { room: RoomDto }) {
 }
 
 /**
- * 外部讨论所属的那一行在 Lark 里读不到（找不到 / 没权限）时的提示（需求 4.7、R15）：只提示，讨论照常可用、可以归档，
- * 不自动归档、不封讨论（ADR-0004）。以看的人自己的 Lark 身份读；没登录时不读、不提示。
+ * 外部讨论所属那一行的提示（需求 4.7、4.11、R15）：只提示，讨论照常可用、可以归档，不自动归档、不封讨论（ADR-0004）。
+ * - 项目已断开 Lark 看板：「这个项目已不再接 Lark 看板」；
+ * - 这一行来自换表前的旧表：「这一行来自之前接的表」；
+ * - 在 Lark 里读不到（找不到 / 没权限）：「Lark 里找不到这一行……」。以看的人自己的 Lark 身份读；没登录时不读、不提示。
  */
 export function ExternalRoomNotice({ room, className }: { room: RoomDto; className?: string }) {
   const t = useT();
   const item = room.externalItem ?? null;
+  const supported = useCloudFeature("external_board_v1");
+  const config = useQuery({ ...externalBoardConfigQuery(room.projectId), enabled: supported && item !== null });
+  const board = config.data === undefined ? undefined : config.data.board;
   const ready = useLarkConnection().data?.kind === "signed_in";
   const record = useQuery({
     ...larkRecordQuery(room.projectId, item?.recordId ?? "", { baseToken: item?.baseToken, tableId: item?.tableId }),
-    enabled: ready && item !== null,
+    enabled: ready && item !== null && board != null,
   });
-  if (item === null || !record.isError) return null;
-  const code = classifyFailure(record.error).code;
-  if (code !== "LARK_NOT_FOUND" && code !== "LARK_PERMISSION") return null;
-  return (
-    <Banner tone="warning" className={className} data-testid="room-lark-missing">
-      {t.rooms.header.rowMissing}
-    </Banner>
-  );
+  if (item === null) return null;
+  if (board === null) {
+    return (
+      <Banner tone="info" className={className} data-testid="room-lark-board-disconnected">
+        {t.rooms.header.boardDisconnected}
+      </Banner>
+    );
+  }
+  const code = record.isError ? classifyFailure(record.error).code : null;
+  if (code === "LARK_NOT_FOUND" || code === "LARK_PERMISSION") {
+    return (
+      <Banner tone="warning" className={className} data-testid="room-lark-missing">
+        {t.rooms.header.rowMissing}
+      </Banner>
+    );
+  }
+  if (board !== undefined && (board.baseToken !== item.baseToken || board.tableId !== item.tableId)) {
+    return (
+      <Banner tone="info" className={className} data-testid="room-lark-old-table">
+        {t.rooms.header.oldTable}
+      </Banner>
+    );
+  }
+  return null;
 }
 
 function RenameDialog({

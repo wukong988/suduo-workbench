@@ -1042,6 +1042,7 @@ export function createSuDuoApplication(
     // 外部讨论（需求看板接入 Lark X5）：以所有者本人的 Lark 身份读这一行（ADR-0022 读的有限例外）；读不到时给所有者记提醒。
     lark: {
       record: (remoteProjectId, recordId, location) => larkBoard.record(remoteProjectId, recordId, location),
+      inScope: (remoteProjectId, location) => larkTools.inRoomScope(remoteProjectId, location.baseToken, location.tableId),
       connection: () => larkAuth.connection(),
       noteRoomTaskRead: (outcome) => larkAuth.noteRoomTaskRead(outcome),
     },

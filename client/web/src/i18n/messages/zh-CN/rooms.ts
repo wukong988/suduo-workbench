@@ -56,6 +56,9 @@ export const rooms = {
     openInLark: "在 Lark 打开",
     /** 这一行在 Lark 里读不到（R15：只提示，讨论照常）。 */
     rowMissing: "Lark 里找不到这一行（可能已删除，或你没有权限）",
+    /** 需求 4.11：断开后、换表后的外部讨论（只提示，讨论照常可用）。 */
+    boardDisconnected: "这个项目已不再接 Lark 看板",
+    oldTable: "这一行来自之前接的表",
     join: "加入讨论",
     moreActions: "房间的更多操作",
     rename: "改名…",
@@ -236,6 +239,7 @@ export const rooms = {
       owner_lark_signed_out: (owner: string) => `${owner} 的 Lark 未登录，只读到标题`,
       owner_lark_no_access: (owner: string) => `${owner} 在 Lark 里打不开这一行，只读到标题`,
       owner_lark_unavailable: (owner: string) => `${owner} 这次没读到 Lark 内容，只读到标题`,
+      owner_lark_not_in_board: (owner: string) => `这一行不在本项目接入的 Lark 表里，没有用 ${owner} 的 Lark 权限读，只读到标题`,
     },
     /** 发起人可以在话题里 @ 所有者提醒一下（普通消息）。 */
     remind: (owner: string) => `提醒 ${owner} 登录`,
@@ -244,6 +248,7 @@ export const rooms = {
     remindSignedOutBody: (mention: string) => `${mention} 你的 SuDuo 里 Lark 还没登录（或登录已过期），讨论里的 Agent 只读到了这一行的标题。登录后可以再 @ 一次 Agent。`,
     remindNoAccessBody: (mention: string) => `${mention} 你在 Lark 里打不开这一行，讨论里的 Agent 只读到了标题。可以在 Lark 里申请这一行的权限。`,
     reminded: "已在话题里提醒",
+    remindedButton: "已提醒",
     remindFailed: "没能发出提醒",
     /**
      * 任务失败 / 停止 / 离线的原因，键是原因 code（中英双语技术设计 §4.3）。云端与所有者本机只存 code + 参数，

@@ -84,9 +84,20 @@ export interface ProjectExternalBoardDto {
   updatedAt: string;
 }
 
+/** 一张外部表（base + table）。 */
+export interface ExternalTableRefDto {
+  baseToken: string;
+  tableId: string;
+}
+
 /** GET /v2/projects/:id/external-board：没接外部看板时 `board` 为 null。 */
 export interface GetProjectExternalBoardResponse {
   board: ProjectExternalBoardDto | null;
+  /**
+   * 这个项目接过的全部表（现在的与换表前的，按审计推出；X5 起有，老云端没有这一项）。讨论里的 Agent 在所有者本机读一行前，
+   * 据此确认这一行属于本项目接过的表（ADR-0022 读的有限例外只到「这一行」，不让任何人借所有者的身份读别的表）。
+   */
+  knownTables?: ExternalTableRefDto[];
 }
 
 /**
@@ -131,7 +142,7 @@ export interface ExternalItemDto {
   createdAt: string;
   updatedAt: string;
   /**
-   * 只在列表（`GET /v2/projects/:id/external-items`）里有（X5 起；老云端没有）：挂在这一行上的讨论数（含已归档的），
+   * 只在带 `counts=1` 的列表（`GET /v2/projects/:id/external-items?counts=1`）里有（X5 起；老云端没有）：挂在这一行上的讨论数（含已归档的），
    * 与看的人在这些讨论里的未读数（只算没归档、已加入的，同房间列表的未读口径）。卡片上的讨论未读、换表 / 断开时的
    * 「已挂在 Lark 行上的 N 个讨论」用它。
    */
@@ -143,6 +154,8 @@ export interface ExternalItemDto {
 export interface ListExternalItemsQuery {
   baseToken?: string;
   tableId?: string;
+  /** `1` 时每一条另带讨论数与看的人的未读（`roomCount`、`unreadCount`，X5）；缺省不算（本机读一行时顺手查锚点不需要）。 */
+  counts?: "1";
 }
 
 /** 按短代号升序，不分页（外部条目只在用到时才建，R7）。 */

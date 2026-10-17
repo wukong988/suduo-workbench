@@ -83,6 +83,7 @@ export const larkTools = {
       ownerSignedOut: "这台电脑（你的所有者）的 SuDuo 里 Lark 没有登录：读不到 Lark 内容。只依据讨论回答，不要猜这一行写了什么。",
       ownerAppError: (reason: string) => `这台电脑（你的所有者）的 SuDuo 里 Lark 应用有问题（${reason}）：读不到 Lark 内容，只依据讨论回答。`,
       targetUnknown: "这次读不到这个讨论所属的那一行（本机还没记下它在 Lark 的位置）：只依据讨论回答。",
+      outOfScope: "这个讨论所属的那一行不在本项目接入的 Lark 表里（或项目已断开 Lark 看板）：讨论里不用所有者的 Lark 身份读它。只依据讨论回答。",
       docRowUnreadable: (reason: string) => `读不到这个讨论所属的那一行（${reason}），没法核对这个文档是不是它链接的：讨论里只能读这一行链接字段里的 Lark 文档。`,
       docNoLinks: "这个讨论所属的那一行没有链接 Lark 文档：讨论里只能读这一行链接字段里的 Lark 文档。",
       docNotLinked: (links: string) => `讨论里只能读这一行链接字段里的 Lark 文档，这个链接不在其中。这一行链接的文档：\n${links}`,

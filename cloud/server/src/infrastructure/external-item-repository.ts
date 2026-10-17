@@ -133,12 +133,26 @@ export class ExternalItemRepository {
 
   /**
    * 项目的外部条目，按短代号升序；可按 base / table 筛。项目不在为 404。
-   * 每一条另带挂在上面的讨论数（含已归档的）与看的人在这些讨论里的未读数（X5；只算没归档、已加入的，
-   * 与房间列表同一口径：别人发的、序号大于已读位置的）。
+   * `counts` 给了（看的人，可为 null）时每一条另带挂在上面的讨论数（含已归档的）与看的人在这些讨论里的未读数
+   * （X5；只算没归档、已加入的，与房间列表同一口径：别人发的、序号大于已读位置的）；没给时不算（本机读一行时顺手查锚点用不到）。
    */
-  async list(projectId: string, filter: { baseToken?: string; tableId?: string }, viewerId: string | null = null): Promise<ExternalItemDto[]> {
+  async list(projectId: string, filter: { baseToken?: string; tableId?: string }, counts?: string | null): Promise<ExternalItemDto[]> {
     const project = await this.database.query("SELECT 1 FROM projects WHERE id = $1", [projectId]);
     if (project.rowCount === 0) throw notFound("Project");
+    if (counts === undefined) {
+      const plain = await this.database.query<ItemRow>(
+        `
+          ${ITEM_SELECT}
+          WHERE i.project_id = $1
+            AND ($2::varchar IS NULL OR i.base_token = $2)
+            AND ($3::varchar IS NULL OR i.table_id = $3)
+          ORDER BY i.number ASC
+        `,
+        [projectId, filter.baseToken ?? null, filter.tableId ?? null],
+      );
+      return plain.rows.map(mapItem);
+    }
+    const viewerId = counts;
     const result = await this.database.query<ItemRow & { room_count: number; unread_count: number }>(
       `
         SELECT listed.*, COALESCE(counts.room_count, 0) AS room_count, COALESCE(counts.unread_count, 0) AS unread_count

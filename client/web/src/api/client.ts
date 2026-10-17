@@ -913,8 +913,9 @@ export const api = {
     request<ProjectExternalBoardDto>(`/api/v2/projects/${encodeURIComponent(projectId)}/external-board`, { method: "PUT", body }),
   disconnectExternalBoard: (projectId: string) =>
     request<DisconnectProjectExternalBoardResponse>(`/api/v2/projects/${encodeURIComponent(projectId)}/external-board`, { method: "DELETE" }),
+  /** 带讨论数与我的未读（X5：卡片上的讨论未读、换表 / 断开时的讨论数）。 */
   externalItems: (projectId: string) =>
-    request<ListExternalItemsResponse>(`/api/v2/projects/${encodeURIComponent(projectId)}/external-items`),
+    request<ListExternalItemsResponse>(`/api/v2/projects/${encodeURIComponent(projectId)}/external-items?counts=1`),
   externalItemActivity: (externalItemId: string, cursor?: string) =>
     request<ListExternalItemActivityResponse>(
       `/api/v2/external-items/${encodeURIComponent(externalItemId)}/activity${cursor === undefined ? "" : `?cursor=${encodeURIComponent(cursor)}`}`,

@@ -373,6 +373,19 @@ describe("讨论列表与头部（需求 4.7、4.10、R14、R15）", () => {
     expect(apiMocks.larkRecord).toHaveBeenCalledWith("proj-1", "rec1", { baseToken: "bascnBase1", tableId: "tblReq" });
   });
 
+  it("换表前旧表的行：提示「这一行来自之前接的表」；项目断开了 Lark 看板：提示「这个项目已不再接 Lark 看板」，也不再去读这一行", async () => {
+    apiMocks.externalBoard.mockResolvedValue({ board: { id: "board-1", baseToken: "bascnBase1", tableId: "tblNew" } });
+    await renderRouted(() => <ExternalRoomNotice room={externalRoom()} />);
+    expect($("room-lark-old-table")?.textContent).toBe("这一行来自之前接的表");
+    await act(async () => root?.unmount());
+    host?.remove();
+    apiMocks.larkRecord.mockClear();
+    apiMocks.externalBoard.mockResolvedValue({ board: null, knownTables: [] });
+    await renderRouted(() => <ExternalRoomNotice room={externalRoom()} />);
+    expect($("room-lark-board-disconnected")?.textContent).toBe("这个项目已不再接 Lark 看板");
+    expect(apiMocks.larkRecord).not.toHaveBeenCalled();
+  });
+
   it("没登录 Lark 时不读这一行、不提示", async () => {
     apiMocks.larkConnection.mockResolvedValue(connection("signed_out"));
     await renderRouted(() => <ExternalRoomNotice room={externalRoom()} />);
@@ -396,7 +409,7 @@ describe("任务卡：读取说明与提醒所有者（需求 11.2「讨论任�
   });
 
   it("所有者没登录：写「X 的 Lark 未登录，只读到标题」；别人点「提醒 X 登录」在话题里 @ X 发一条普通消息；所有者自己看不到这个按钮", async () => {
-    const task = run({ status: "completed", agent: agent(), contextCode: "owner_lark_signed_out", contextParams: { owner: "小王" } });
+    const task = run({ status: "completed", agent: agent(), finishedAt: new Date().toISOString(), contextCode: "owner_lark_signed_out", contextParams: { owner: "小王" } });
     apiMocks.sendRoomMessage.mockImplementation(async (roomId: string, body: { clientId: string; body: string }) => ({
       id: "m-9",
       roomId,
@@ -425,7 +438,12 @@ describe("任务卡：读取说明与提醒所有者（需求 11.2「讨论任�
         threadRootId: task.threadRootId,
       }),
     );
+    // 提醒过的变成「已提醒」，不再重复发。
+    expect($("run-remind-owner")?.textContent).toBe("已提醒");
+    expect(($("run-remind-owner") as HTMLButtonElement).disabled).toBe(true);
     expect(remindKind(task, WANG.id)).toBeNull();
+    // 只在近 24 小时的任务卡上给。
+    expect(remindKind(task, ME.id, Date.parse(task.finishedAt!) + 25 * 60 * 60_000)).toBeNull();
     expect(remindKind({ ...task, contextCode: "owner_lark_no_access" }, ME.id)).toBe("no_access");
     expect(remindKind({ ...task, contextCode: "owner_lark_read" }, ME.id)).toBeNull();
     // 老云端没有这一项、认不出的 code：都不显示。
@@ -537,7 +555,14 @@ describe("英文界面", () => {
     ]) {
       expect(text).not.toMatch(CJK);
     }
-    const task = run({ status: "completed", agent: agent({ owner: { id: "u-wang", displayName: "Wang" } }), contextCode: "owner_lark_signed_out", contextParams: { owner: "Wang" } });
+    const task = run({
+      id: "run-en",
+      status: "completed",
+      agent: agent({ owner: { id: "u-wang", displayName: "Wang" } }),
+      finishedAt: new Date().toISOString(),
+      contextCode: "owner_lark_signed_out",
+      contextParams: { owner: "Wang" },
+    });
     await renderRouted(() => <RunCard run={task} meId={ME.id} onViewDetail={() => undefined} />);
     expect($("run-context")?.textContent).toBe("Wang isn't signed in to Lark; only the title was read");
     expect($("run-remind-owner")?.textContent).toBe("Remind Wang to sign in");

@@ -69,6 +69,7 @@ export const larkTools: typeof zh = {
       ownerSignedOut: "Lark isn't signed in in SuDuo on this computer (your owner's), so the Lark content can't be read. Answer from the discussion alone and don't guess what this row says.",
       ownerAppError: (reason: string) => `The Lark app in SuDuo on this computer (your owner's) has a problem (${reason}), so the Lark content can't be read. Answer from the discussion alone.`,
       targetUnknown: "Couldn't read the row this discussion belongs to this time (this computer hasn't recorded where it is in Lark yet). Answer from the discussion alone.",
+      outOfScope: "The row this discussion belongs to isn't in a Lark table this project connected (or the project disconnected its Lark board), so it isn't read with the owner's Lark identity in a discussion. Answer from the discussion alone.",
       docRowUnreadable: (reason: string) => `Couldn't read the row this discussion belongs to (${reason}), so there's no way to check whether it links this doc. In a discussion, only Lark docs in this row's link fields can be read.`,
       docNoLinks: "The row this discussion belongs to doesn't link any Lark docs. In a discussion, only Lark docs in this row's link fields can be read.",
       docNotLinked: (links: string) => `In a discussion, only Lark docs in this row's link fields can be read, and this link isn't one of them. Docs this row links:\n${links}`,

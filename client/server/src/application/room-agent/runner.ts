@@ -122,7 +122,11 @@ export interface RoomAgentRunnerDependencies {
   cancelQueued?: (sessionId: string) => void;
   events: Pick<EventRepository, "maxSeq" | "listAfter" | "hasTurnTerminal">;
   broker: { subscribe(sessionId: string, listener: (event: EventEnvelope<string, JsonValue>) => void): () => void };
-  context: { roomSetup(input: RoomSetupInput): Promise<ThreadSetup> };
+  context: {
+    roomSetup(input: RoomSetupInput): Promise<ThreadSetup>;
+    /** 外部讨论续接时这一次重新读到的需求卡（X5 复核 M1：任务卡上的读取说明与 Agent 这次看到的一致）。 */
+    roomExternalRefresh?(input: RoomExternalSetup, ownerName: string, locale: Locale): string;
+  };
   /**
    * 外部讨论（挂在 Lark 的一行上，X5）：以所有者本人的 Lark 身份读这一行（ADR-0022 读的有限例外）、连接状态、所有者那边的提醒。
    * 不传时外部讨论按「读不到」执行（需求卡只有标题与链接）。
@@ -151,6 +155,11 @@ export interface RoomAgentRunnerDependencies {
 /** 房间任务读 Lark 要用到的（本机服务组装时接上）。 */
 export interface RoomRunnerLark {
   record(remoteProjectId: string, recordId: string, location: { baseToken: string; tableId: string }): Promise<LarkRecordDto>;
+  /**
+   * 这一行在不在读取范围里（ADR-0022：只读本项目接着的或接过的表里的行；锚点谁都能建，不能拿它当范围，X5 复核 H1）。
+   * 不在范围里时不读，按读不到处理。
+   */
+  inScope(remoteProjectId: string, location: { baseToken: string; tableId: string }): Promise<boolean>;
   connection(): Pick<LarkConnectionDto, "kind">;
   /** 所有者这边的提醒（需求 11.2）：读不到时记下原因，读到了传 null 清掉。 */
   noteRoomTaskRead(outcome: { reason: LarkRoomTaskNoticeDto["reason"]; roomName: string | null; url: string | null } | null): void;
@@ -567,7 +576,12 @@ export class RoomAgentRunner {
       lastTriggerSeq: record.lastTriggerSeq,
       selfAgentId: agent.id,
     });
-    return this.executeTurn(active, record.sessionId, input.text, trigger.seq, room.name);
+    // 外部讨论续接（开场里的需求卡是建会话时读的）：把这一次重新读到的放在回合输入前面，以它为准（X5 复核 M1）。
+    const refresh =
+      external !== null && mode === "continue"
+        ? (this.deps.context.roomExternalRefresh?.(external, agent.owner.displayName, locale) ?? null)
+        : null;
+    return this.executeTurn(active, record.sessionId, refresh === null ? input.text : `${refresh}\n\n${input.text}`, trigger.seq, room.name);
   }
 
   /** 找这个话题的房间任务会话；没有（或已删除 / 归档）就新建一个隐藏会话。 */
@@ -581,7 +595,9 @@ export class RoomAgentRunner {
     external: ExternalRead | null,
   ): Promise<RoomTaskSessionRecord> {
     const existing = this.deps.roomTasks.get(agent.id, room.id, run.threadRootId);
-    if (existing !== null && this.deps.sessionRecords.getById(existing.sessionId)?.state === "active") {
+    // 外部讨论：老版本建的任务会话没记外部条目（工具与开场都是项目讨论的）——新建一个，免得读取说明与实际不符（X5 复核）。
+    const sameTarget = room.kind !== "external" || (existing?.externalItemId ?? null) === (room.externalItem?.id ?? null);
+    if (existing !== null && sameTarget && this.deps.sessionRecords.getById(existing.sessionId)?.state === "active") {
       return existing;
     }
     // 任务会话的语言 = 所有者此刻的界面语言：固定层与工具说明按它写，记进会话，重建线程时沿用。
@@ -676,6 +692,9 @@ export class RoomAgentRunner {
     const lark = this.deps.lark;
     try {
       if (lark === undefined) throw new ApiError(409, "LARK_NOT_CONFIGURED", (t) => t.lark.notConfigured);
+      if (!(await lark.inScope(room.projectId, { baseToken: ref.baseToken, tableId: ref.tableId }))) {
+        throw new ApiError(403, "LARK_PERMISSION", (t) => t.larkTools.reply.room.outOfScope, { reason: OUT_OF_SCOPE });
+      }
       record = await lark.record(room.projectId, ref.recordId, { baseToken: ref.baseToken, tableId: ref.tableId });
       if (record.title.trim() !== "") target.title = record.title;
     } catch (error) {
@@ -1118,8 +1137,12 @@ function reasonFields(reason: AgentRunReason): Pick<FinishAgentRunRequest, "reas
   };
 }
 
+/** 读取范围外（不是本项目接着的或接过的表）的标记：任务卡上单独说明，不算「打不开这一行」。 */
+const OUT_OF_SCOPE = "out_of_scope";
+
 /** 读不到外部讨论所属那一行时，任务卡上怎么说（需求 11.2「讨论任务里 Agent 所有者的状态」）。 */
 function externalReadCode(error: unknown, connection: LarkConnectionDto["kind"]): AgentRunContextCode {
+  if (error instanceof ApiError && error.details?.["reason"] === OUT_OF_SCOPE) return "owner_lark_not_in_board";
   const code = error instanceof ApiError ? error.code : null;
   if (code === "LARK_NOT_CONFIGURED" || code === "LARK_NOT_LOGGED_IN" || code === "LARK_NEEDS_RELOGIN") return "owner_lark_signed_out";
   if (code === "LARK_PERMISSION" || code === "LARK_NOT_FOUND" || code === "LARK_SITE_MISMATCH") return "owner_lark_no_access";
