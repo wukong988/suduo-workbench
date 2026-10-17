@@ -376,11 +376,14 @@ function ProposalOutcome({
 
 type ProposalText = Messages["rooms"]["proposal"];
 
-/** 失败原因：认得的 code 按看的人的语言说（带字段名）；认不出的用点按者写下的说明。 */
+/**
+ * 失败原因：认得的 code 按看的人的语言说（带字段名）；「其他」与认不出的用点按者写下的说明（X7 复核 L5：「其他」时说明里才有
+ * Lark 给的原因，不能换成笼统的「Lark 没有写成功」）。
+ */
 function failureReason(decision: ChangeProposalDecisionDto, text: ProposalText): string {
   const code = decision.result?.code ?? null;
-  const known = code !== null && code in text.failure ? text.failure[code as keyof ProposalText["failure"]] : null;
-  if (known === null) return decision.result?.message ?? text.failure.other;
+  const known = code !== null && code !== "other" && code in text.failure ? text.failure[code as keyof ProposalText["failure"]] : null;
+  if (known === null) return decision.result?.message || text.failure.other;
   const field = decision.result?.field;
   return field === undefined || field === "" ? known : text.failureField(known, field);
 }

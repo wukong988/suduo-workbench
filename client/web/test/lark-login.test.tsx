@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -70,8 +70,7 @@ function connection(patch: Partial<LarkConnectionDto> = {}): LarkConnectionDto {
 let root: Root | null = null;
 let node: HTMLDivElement | null = null;
 
-async function render(element: ReactNode, withRouter = false): Promise<HTMLDivElement> {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+async function render(element: ReactNode, withRouter = false, queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })): Promise<HTMLDivElement> {
   node = document.createElement("div");
   document.body.append(node);
   root = createRoot(node);
@@ -203,6 +202,60 @@ describe("登录弹窗", () => {
     expect(button("lark-login-retry")?.textContent).toBe("重新登录");
   });
 
+  it("在「已登录为 X」时点关闭：马上关闭并回调 onSignedIn（接着原来的操作），之后自动关闭的计时不再回调（X7 复核 M2）", async () => {
+    const onOpenChange = vi.fn();
+    const onSignedIn = vi.fn();
+    await render(<LarkLoginDialog open onOpenChange={onOpenChange} onSignedIn={onSignedIn} />);
+    apiMocks.larkLoginStatus.mockResolvedValue(status({ status: "succeeded", user: { name: "Sue", avatarUrl: null, openId: "ou_1", tenantKey: null } }));
+    await advance(2_000);
+    expect(button("lark-login-result")?.textContent).toBe("已登录为 Sue");
+    const close = Array.from(dialog()!.querySelectorAll("button")).find((element) => element.textContent === "关闭")!;
+    await act(async () => close.click());
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(onSignedIn).toHaveBeenCalledTimes(1);
+    await advance(2_000);
+    expect(onSignedIn).toHaveBeenCalledTimes(1);
+    // 不是取消：不通知本机服务取消这次登录。
+    expect(apiMocks.cancelLarkLogin).not.toHaveBeenCalled();
+  });
+
+  it("在另一个标签页里取消了这次登录：说明「已经取消了」+「重新登录」（不再一直转圈），点了重新申请授权码", async () => {
+    await render(<LarkLoginDialog open onOpenChange={() => undefined} />);
+    apiMocks.larkLoginStatus.mockResolvedValue(status({ status: "cancelled" }));
+    await advance(2_000);
+    expect(button("lark-login-result")?.dataset["result"]).toBe("cancelled");
+    expect(button("lark-login-result")?.textContent).toContain("这次登录已经取消了");
+    expect(dialog()!.textContent).not.toContain("正在向 Lark 申请授权码");
+    expect(button("lark-login-retry")?.textContent).toBe("重新登录");
+    await act(async () => button("lark-login-retry")!.click());
+    await flush();
+    expect(apiMocks.startLarkLogin).toHaveBeenCalledTimes(2);
+  });
+
+  it("登录成功：以 Lark 身份读到的一切（看板、行详情……）与提案预览整组重读，不只是连接状态（X7 复核 M3：可能换了账号）", async () => {
+    const boardFn = vi.fn(async () => ({ who: "old" }));
+    const previewFn = vi.fn(async () => ({ who: "old" }));
+    const otherFn = vi.fn(async () => 1);
+    function Readers() {
+      useQuery({ queryKey: ["lark", "project", "proj-1", "board", null], queryFn: boardFn });
+      useQuery({ queryKey: ["rooms", "proposal", "p-1", "preview"], queryFn: previewFn });
+      useQuery({ queryKey: ["req", "project", "proj-1"], queryFn: otherFn });
+      return null;
+    }
+    await render(
+      <>
+        <Readers />
+        <LarkLoginDialog open onOpenChange={() => undefined} mode="switch" />
+      </>,
+    );
+    expect(boardFn).toHaveBeenCalledTimes(1);
+    apiMocks.larkLoginStatus.mockResolvedValue(status({ status: "succeeded", user: { name: "Other", avatarUrl: null, openId: "ou_2", tenantKey: null } }));
+    await advance(2_000);
+    expect(boardFn).toHaveBeenCalledTimes(2);
+    expect(previewFn).toHaveBeenCalledTimes(2);
+    expect(otherFn).toHaveBeenCalledTimes(1);
+  });
+
   it("开始失败（如应用有问题）：说明原因 + 重试", async () => {
     apiMocks.startLarkLogin.mockRejectedValue(Object.assign(new Error("App ID 或 App Secret 不对"), { status: 400, code: "LARK_APP_ERROR" }));
     await render(<LarkLoginDialog open onOpenChange={() => undefined} />);
@@ -274,6 +327,18 @@ describe("LarkGate", () => {
     await render(<LarkGate connection={connection({ missingScopes: ["bitable:app"] })} purpose="board"><p data-testid="content">board</p></LarkGate>, true);
     expect(button("content")?.textContent).toBe("board");
     expect(button("lark-gate-missing")?.textContent).toContain("缺少权限：多维表格读写");
+    // 管理员开通后用同一个账号重新登录就拿到（需求 4.1；X7 复核 M4）：就地弹「重新登录 Lark」，不是「换个账号」。
+    expect(button("lark-gate-missing")?.textContent).toContain("管理员开通后，重新登录即可拿到");
+    await act(async () => button("lark-relogin-scopes")!.click());
+    await flush();
+    expect(dialog()?.textContent).toContain("重新登录 Lark");
+    expect(dialog()?.textContent).not.toContain("先在浏览器里切到那个 Lark 账号");
+  });
+
+  it("没授予「保持登录」、登录过期：原因照实说（约 2 小时就过期），不说「太久没用」（X7 复核 L2）", async () => {
+    await render(<LarkGate connection={connection({ kind: "needs_relogin", reason: "no_offline_access" })} purpose="board"><p>board</p></LarkGate>, true);
+    expect(button("lark-gate")?.textContent).toContain("没有拿到「保持登录」权限，大约 2 小时就会过期");
+    expect(button("lark-gate")?.textContent).not.toContain("太久没用");
   });
 });
 

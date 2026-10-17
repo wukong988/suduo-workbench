@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { AlertTriangleIcon, TableIcon } from "lucide-react";
 import { useState } from "react";
@@ -9,11 +9,11 @@ import { Button } from "@/components/ui/button";
 import { useT } from "../../../i18n/provider.js";
 import { showMessage } from "../../../ui/message.js";
 import { useCloudFeature } from "../../requirements/cloud-features.js";
-import { useLarkConnection } from "../connection.js";
+import { invalidateLarkData, useLarkConnection } from "../connection.js";
 import { ConnectLarkBoardDialog, type ConnectLarkBoardMode } from "./ConnectLarkBoardDialog.js";
 import { mappingSummary, writeBoardChoice } from "./model.js";
-import { flattenSessions, sessionListQuery } from "../../sessions/session-list.js";
-import { externalBoardConfigQuery, externalItemsQuery, invalidateLarkProject, larkBoardQuery } from "./queries.js";
+import { allSessionsQuery, flattenSessions } from "../../sessions/session-list.js";
+import { externalBoardConfigQuery, externalItemsQuery, larkBoardQuery } from "./queries.js";
 
 /**
  * 项目设置 › Lark 看板（需求 4.2、4.11，线框「已接入时」那一行）：没接时「接入 Lark 看板」；接了显示表名、站点、字段对应与对不上的字段，
@@ -43,11 +43,13 @@ export function LarkBoardSetting({ projectId, onLeave }: { projectId: string; on
   // 换表、断开前告知会保留多少（需求 4.11）：讨论数来自团队服务器上的锚点列表（X5 起带讨论数），会话数是本机挂在 Lark 行上的会话。
   // 只在要确认时取；数不出来（老服务器、取不到）就不写数字。
   const items = useQuery({ ...externalItemsQuery(projectId), enabled: supported && board !== null && confirm !== null });
-  const sessions = useInfiniteQuery({ ...sessionListQuery("active", "normal", projectId), enabled: supported && board !== null && confirm !== null });
+  // 会话逐页取全再数（X7 复核 L4：只数第一页会少算）；多到取不完时不写数字。
+  const sessions = useQuery({ ...allSessionsQuery("active", projectId), enabled: supported && board !== null && confirm !== null, refetchInterval: false });
   const roomCount = items.data === undefined || items.data.items.some((item) => item.roomCount === undefined) ? null : items.data.items.reduce((sum, item) => sum + (item.roomCount ?? 0), 0);
-  // 会话列表分页：没取完时数不准，就不写数字。
   const sessionCount =
-    sessions.data === undefined || sessions.hasNextPage ? null : flattenSessions(sessions.data).filter((item) => item.externalItem != null).length;
+    sessions.data === undefined || sessions.data.pages.some((page) => page.nextCursor !== null)
+      ? null
+      : flattenSessions(sessions.data).filter((item) => item.externalItem != null).length;
 
   if (!supported) return null;
 
@@ -55,7 +57,8 @@ export function LarkBoardSetting({ projectId, onLeave }: { projectId: string; on
     setBusy(true);
     try {
       await api.disconnectExternalBoard(projectId);
-      await invalidateLarkProject(queryClient, projectId);
+      // 断开：以 Lark 身份读到的一切整组重读（X7 复核 M3）。
+      await invalidateLarkData(queryClient);
       showMessage(text.disconnected, "success");
     } catch (cause) {
       reportFailure(cause, { surface: "action", title: text.failures.disconnect });

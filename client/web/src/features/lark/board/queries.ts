@@ -1,4 +1,4 @@
-import { infiniteQueryOptions, queryOptions, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { infiniteQueryOptions, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ProjectExternalBoardDto } from "@suduo/cloud-contracts";
 import { useCallback, useState, useSyncExternalStore } from "react";
 import { api } from "../../../api/client.js";
@@ -107,10 +107,6 @@ export function useRefreshLarkBoard(projectId: string, view: string | undefined)
   return { refresh, refreshing };
 }
 
-export function invalidateLarkProject(queryClient: QueryClient, projectId: string) {
-  return queryClient.invalidateQueries({ queryKey: larkBoardKeys.project(projectId) });
-}
-
 /**
  * 需求页现在看哪个看板（需求 D3、R2）：云端支持外部看板（`external_board_v1`）且项目接了 Lark 看板时才有得选；
  * 地址上的来源（`boardParamFromSearch`）优先，没有就用本机记住的选择；项目没接 Lark 看板时一律是 SuDuo 看板。
@@ -131,6 +127,8 @@ export function useBoardSource(projectId: string, param: "lark" | "suduo" | unde
     source: board === null ? ("suduo" as const) : wanted,
     board,
     pending,
+    /** 本机记住的选择（地址上的来源与它不同时，需求页会把地址上的记下来，X7 复核 M1）。 */
+    remembered,
     remember,
   };
 }

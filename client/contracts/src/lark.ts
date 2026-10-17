@@ -18,8 +18,11 @@ export type LarkScope = (typeof REQUIRED_LARK_SCOPES)[number];
 /** 本机连接状态（技术设计 4.0 的状态表）。登录进行中不是单独的状态，见 `pendingLogin`。 */
 export type LarkConnectionKind = "no_app" | "signed_out" | "signed_in" | "needs_relogin" | "app_error";
 
-/** 需要重新登录的原因：只认续期端点的 20037（过期）、20064（撤销）、20073（已用过）（K17）。 */
-export const LARK_RELOGIN_REASONS = ["expired", "revoked", "reused"] as const;
+/**
+ * 需要重新登录的原因：只认续期端点的 20037（过期）、20064（撤销）、20073（已用过）（K17）；
+ * no_offline_access = 登录时没授予「保持登录」（Lark 没给续期用的凭据），登录在 Lark 给的有效期（约 2 小时）到了就失效（X7 复核 L2）。
+ */
+export const LARK_RELOGIN_REASONS = ["expired", "revoked", "reused", "no_offline_access"] as const;
 export type LarkReloginReason = (typeof LARK_RELOGIN_REASONS)[number];
 
 /**

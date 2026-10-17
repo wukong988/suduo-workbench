@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import type { LarkBoardDto, LarkBoardRecordDto } from "@suduo/client-contracts";
 import type { ProjectExternalBoardDto } from "@suduo/cloud-contracts";
@@ -58,7 +58,7 @@ import {
 } from "./model.js";
 import { externalItemsQuery, larkBoardQuery, useRefreshLarkBoard } from "./queries.js";
 import { projectRoomsQuery } from "../../rooms/queries.js";
-import { flattenSessions, sessionListQuery } from "../../sessions/session-list.js";
+import { allSessionsQuery, flattenSessions } from "../../sessions/session-list.js";
 
 type Search = RequirementsSearch & LarkBoardSearch;
 type SearchPatch = { [K in keyof Search]?: Search[K] | undefined };
@@ -129,8 +129,8 @@ export function LarkRequirementsPage({ projectId, config }: { projectId: string;
   const { refresh, refreshing } = useRefreshLarkBoard(projectId, search.lview);
   const data = board.data;
   const anchors = useMemo(() => anchorIndex(items.data?.items, config.baseToken, config.tableId), [items.data, config.baseToken, config.tableId]);
-  // 卡片上的「会话进行中」（X4）：本机这个项目的会话里挂在这张表的行上、正在跑的。
-  const localSessions = useInfiniteQuery(sessionListQuery("active", "normal", projectId));
+  // 卡片上的「会话进行中」（X4）：本机这个项目的会话里挂在这张表的行上、正在跑的。逐页取全（X7 复核 L4：排在第一页之后的也算）。
+  const localSessions = useQuery(allSessionsQuery("active", projectId));
   const markers = useMemo(() => sessionMarkers(flattenSessions(localSessions.data), config.tableId), [localSessions.data, config.tableId]);
   // 卡片上的讨论未读（X5）：项目的讨论列表（侧栏同一份缓存，实时推送随时写进来）里挂在这张表的行上的。
   const rooms = useQuery(projectRoomsQuery(projectId));

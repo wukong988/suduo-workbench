@@ -1,5 +1,5 @@
 import type { LarkUserDto } from "@suduo/client-contracts";
-import { CheckCircle2Icon, ExternalLinkIcon, ShieldAlertIcon } from "lucide-react";
+import { CheckCircle2Icon, ExternalLinkIcon, LogInIcon, ShieldAlertIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
@@ -18,7 +18,8 @@ export type LarkLoginMode = "login" | "relogin" | "switch";
  * 用 Lark 登录的弹窗（需求 11.3 线框；技术设计 K16）：设置里与各处就地登录共用。打开就向本机服务申请授权码，
  * 「打开 Lark 授权页」是唯一的主要按钮（点按时才打开，不会被浏览器当成弹窗拦截；桌面应用经系统浏览器打开），
  * 授权页链接原样使用；显示授权码、倒计时与「只授权你自己刚在 SuDuo 里发起的登录」。成功显示「已登录为 X」后自动关闭并回调
- * onSignedIn（触发登录的地方据此继续原来的操作）；拒绝、失效、中断、应用有问题都给原因与重试。关闭即取消这次登录。
+ * onSignedIn（触发登录的地方据此继续原来的操作）；在「已登录为 X」时自己点关闭也一样回调（X7 复核 M2），只回调一次。
+ * 拒绝、失效、中断、应用有问题、在别的标签页里被取消都给原因与「重新登录 / 重试」。登录进行中关闭即取消这次登录。
  */
 export function LarkLoginDialog({
   open,
@@ -36,6 +37,17 @@ export function LarkLoginDialog({
   const { phase, start, cancel, reset } = useLarkLogin();
   const signedIn = useRef(onSignedIn);
   signedIn.current = onSignedIn;
+  const openChange = useRef(onOpenChange);
+  openChange.current = onOpenChange;
+  /** 已经回调过的那一次成功（自动关闭与手动关闭只回调一次）。 */
+  const completed = useRef<LarkLoginPhase | null>(null);
+
+  const finish = (done: Extract<LarkLoginPhase, { kind: "succeeded" }>) => {
+    if (completed.current === done) return;
+    completed.current = done;
+    openChange.current(false);
+    signedIn.current?.(done.user);
+  };
 
   // 打开就开始；关上就回到初始（下次打开重新开始，或接上进行中的那一次）。
   useEffect(() => {
@@ -47,15 +59,17 @@ export function LarkLoginDialog({
   // 成功：停一会儿让人看到结果，再关闭并继续原来的操作。
   useEffect(() => {
     if (phase.kind !== "succeeded") return;
-    const user = phase.user;
-    const timer = window.setTimeout(() => {
-      onOpenChange(false);
-      signedIn.current?.(user);
-    }, SUCCESS_CLOSE_MS);
+    const done = phase;
+    const timer = window.setTimeout(() => finish(done), SUCCESS_CLOSE_MS);
     return () => window.clearTimeout(timer);
   }, [phase]);
 
   const close = () => {
+    // 已经登录成功：关闭就是「好了」，照样接着原来的操作（不等自动关闭）。
+    if (phase.kind === "succeeded") {
+      finish(phase);
+      return;
+    }
     if (phase.kind === "pending") void cancel();
     onOpenChange(false);
   };
@@ -77,13 +91,30 @@ export function LarkLoginDialog({
   );
 }
 
+/**
+ * 「重新登录」按钮连同登录弹窗（缺权限时：管理员开通后，用同一个 Lark 账号重新登录一次就拿到新权限；需求 4.1、11.2；X7 复核 M4）。
+ * 登录成功后以 Lark 身份读到的内容整组重读，读不到的地方自己换成内容。
+ */
+export function LarkReloginButton({ variant = "secondary", size = "md" }: { variant?: "primary" | "secondary" | "ghost"; size?: "sm" | "md" }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button type="button" variant={variant} size={size} onClick={() => setOpen(true)} data-testid="lark-relogin-scopes">
+        <LogInIcon />
+        {t.lark.gate.reloginForScopes}
+      </Button>
+      <LarkLoginDialog open={open} onOpenChange={setOpen} mode="relogin" />
+    </>
+  );
+}
+
 function LoginBody({ phase, mode }: { phase: LarkLoginPhase; mode: LarkLoginMode }) {
   const t = useT();
   const text = t.lark.login;
   switch (phase.kind) {
     case "idle":
     case "starting":
-    case "cancelled":
       return (
         <p role="status" className="m-0 flex items-center gap-2 text-small text-muted-foreground">
           <Spinner size="sm" />
@@ -178,7 +209,6 @@ function LoginFooter({ phase, onClose, onRetry }: { phase: LarkLoginPhase; onClo
     case "idle":
     case "starting":
     case "pending":
-    case "cancelled":
       return (
         <Button type="button" variant="secondary" onClick={onClose} data-testid="lark-login-cancel">
           {text.cancel}
@@ -191,7 +221,7 @@ function LoginFooter({ phase, onClose, onRetry }: { phase: LarkLoginPhase; onClo
         </Button>
       );
     default: {
-      const again = phase.kind === "interrupted" || (phase.kind === "failed" && phase.error === "expired");
+      const again = phase.kind === "interrupted" || phase.kind === "cancelled" || (phase.kind === "failed" && phase.error === "expired");
       return (
         <>
           <Button type="button" variant="ghost" onClick={onClose}>
@@ -229,6 +259,8 @@ function failureText(phase: LarkLoginPhase, t: ReturnType<typeof useT>): string 
       }
     case "interrupted":
       return text.interrupted;
+    case "cancelled":
+      return text.cancelledElsewhere;
     case "start_failed":
       return text.startFailed(phase.failure.message);
     default:

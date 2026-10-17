@@ -16,12 +16,11 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { useT } from "../../../i18n/provider.js";
-import { larkKeys, useLarkConnection } from "../connection.js";
+import { invalidateLarkData, larkKeys, useLarkConnection } from "../connection.js";
 import { LarkGate } from "../LarkGate.js";
 import { LarkCard } from "./LarkCard.js";
 import { LARK_CONNECTION_CODES } from "./LarkStates.js";
 import { fieldCandidates, mappingComplete, previewRecord, sameMapping } from "./model.js";
-import { larkBoardKeys } from "./queries.js";
 
 /** 接入（新接一张表）、改字段对应（同一张表）、换表（重新粘贴链接）。 */
 export type ConnectLarkBoardMode = "connect" | "edit" | "change";
@@ -158,7 +157,8 @@ export function ConnectLarkBoardDialog({
         tableName: table.name.trim() === "" ? table.id : table.name,
         fieldMapping: mapping,
       });
-      await queryClient.invalidateQueries({ queryKey: larkBoardKeys.project(projectId) });
+      // 接入、改对应、换表：以 Lark 身份读到的一切整组重读（X7 复核 M3）。
+      await invalidateLarkData(queryClient);
       onOpenChange(false);
       onSaved(mode);
     } catch (cause) {

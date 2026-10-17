@@ -626,25 +626,32 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
 
   /**
    * 入账前给 SuDuo 工具调用补上来源与「已按完全同意放行」（C1-2，需求 4.4）：只动 `dynamicToolCall`；「我的 MCP」的
-   * 条目带 `source`，完成时取一条完全同意的标注带 `consent: "full"`。出错就原样返回（不影响入账）。
+   * 条目带 `source`，完成时取一条完全同意的标注带 `consent: "full"`。Lark 工具没做成、而本机的 Lark 现在用不了时带
+   * `larkUnavailable`（X7 复核 M6：会话页据此才提示登录）。出错就原样返回（不影响入账）。
    */
   decorate(event: RuntimeEventDraft): RuntimeEventDraft {
     if (event.type === "approval.requested") return this.decorateCommentCard(event);
     if (event.type !== "item.started" && event.type !== "item.completed") return event;
-    const consent = this.deps.consent;
-    if (consent === undefined || !isRecord(event.payload)) return event;
+    if (!isRecord(event.payload)) return event;
     const item = event.payload["item"];
     if (!isRecord(item) || item["type"] !== "dynamicToolCall" || typeof item["tool"] !== "string") return event;
     const internal = currentSuDuoToolName(item["tool"]);
     if (!internal.startsWith("suduo_")) return event;
     try {
-      const sessionId = this.sessionOf(event).sessionId;
-      if (sessionId === null) return event;
-      const entry = consent.describe(sessionId, mcpToolName(internal));
       const extras: SuDuoToolItemExtras = {};
-      if (entry?.source.kind === "capability") extras.source = entry.source;
-      if (event.type === "item.completed" && entry?.risk === "write" && consent.takeConsentMark(sessionId, entry.tool)) extras.consent = "full";
-      if (extras.source === undefined && extras.consent === undefined) return event;
+      // 这次 Lark 工具没做成、本机的 Lark 此刻也用不了（工具刚按 K22 回了「需要设置 / 登录」）：记在条目上，入账后不随重启丢失。
+      if (event.type === "item.completed" && item["success"] === false && isLarkToolName(internal)) {
+        const unusable = this.deps.larkTools?.unusableKind() ?? null;
+        if (unusable !== null) extras.larkUnavailable = unusable;
+      }
+      const consent = this.deps.consent;
+      const sessionId = consent === undefined ? null : this.sessionOf(event).sessionId;
+      if (consent !== undefined && sessionId !== null) {
+        const entry = consent.describe(sessionId, mcpToolName(internal));
+        if (entry?.source.kind === "capability") extras.source = entry.source;
+        if (event.type === "item.completed" && entry?.risk === "write" && consent.takeConsentMark(sessionId, entry.tool)) extras.consent = "full";
+      }
+      if (extras.source === undefined && extras.consent === undefined && extras.larkUnavailable === undefined) return event;
       return { ...event, payload: { ...event.payload, item: { ...item, ...(extras as unknown as Record<string, JsonValue>) } } };
     } catch (error) {
       this.log({ event: "suduo.tool.decorate_failed", message: logReason(error) });

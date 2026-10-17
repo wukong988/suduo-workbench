@@ -15,7 +15,8 @@ export const lark: typeof zh = {
   reloginReasons: {
     expired: "it wasn't used for a while (more than 7 days), or the authorization is a year old and Lark asks for it again",
     revoked: "the authorization was revoked (removed in Lark, or the app's permissions changed)",
-    reused: "the renewal for this sign-in was already used elsewhere, so it needs to be confirmed again",
+    reused: "the sign-in was picked up elsewhere (for example, by another SuDuo running on this computer), so you need to sign in again to confirm",
+    no_offline_access: "this sign-in didn't get the “Stay signed in” permission, so it expires after about 2 hours (ask your admin to turn it on in the developer console, then sign in again)",
   },
   appErrors: {
     invalid_secret: { title: "The App ID or App Secret is wrong", fix: "Check them with your admin, then choose Change to enter them again." },
@@ -99,6 +100,7 @@ export const lark: typeof zh = {
       missing: "Missing",
       adminHint: "Once your admin turns them on, sign in again to get the new permissions.",
       openConsole: "Open developer console",
+      relogin: "Sign in again",
       listLabel: "Permissions SuDuo needs",
     },
     app: {
@@ -137,7 +139,7 @@ export const lark: typeof zh = {
     expiresIn: (time: string) => `Expires in ${time}`,
     retrying: "Can't reach Lark right now. Retrying…",
     phishing: "Only authorize a sign-in you just started in SuDuo yourself. Don't authorize links or codes someone sent you.",
-    switchHint: "To switch accounts, first switch to the other Lark account in your browser, then open the authorization page. Your current sign-in keeps working until the new one succeeds.",
+    switchHint: "To use another account, switch to it in your browser first, then open the authorization page; to sign in again with the same account (for example, after your admin turned on new permissions), just open the page. Your current sign-in keeps working until the new one succeeds.",
     codeLabel: "Sign-in code",
     cancel: "Cancel",
     close: "Close",
@@ -146,6 +148,7 @@ export const lark: typeof zh = {
     denied: "You declined the authorization in Lark.",
     expired: "The sign-in code has expired.",
     interrupted: "Sign-in was interrupted. Sign in again.",
+    cancelledElsewhere: "This sign-in was cancelled (maybe in another tab).",
     appError: (title: string, fix: string) => `App problem: ${title}. ${fix}`,
     unknown: (detail: string) => `Sign-in didn't finish: ${detail}`,
     unknownDetail: "Lark didn't give a reason",
@@ -184,8 +187,9 @@ export const lark: typeof zh = {
     },
     reloginAction: "Sign in again",
     appErrorTitle: "There's a problem with the Lark app",
-    missing: (labels: string) => `Missing permissions: ${labels}`,
+    missing: (labels: string) => `Missing permissions: ${labels}. Once your admin turns them on, sign in again to get them.`,
     openConsole: "Open developer console",
+    reloginForScopes: "Sign in again",
     loading: "Loading the Lark connection…",
   },
   reminder: {

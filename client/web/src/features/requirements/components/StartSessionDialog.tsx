@@ -1,5 +1,5 @@
 import { CheckIcon, CircleIcon, GitForkIcon, LogInIcon, MessageSquareIcon, MessageSquarePlusIcon, RotateCwIcon, SettingsIcon } from "lucide-react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import type { LarkConnectionKind, SessionDto, SessionStartOptions, TrialTarget } from "@suduo/client-contracts";
@@ -437,11 +437,25 @@ function trialTarget(request: LaunchRequest): TrialTarget {
 /**
  * 从 Lark 的一行开工、Lark 现在用不了（需求 4.5、11.2「开工」列；R27）：顶部说明「需求卡只有标题与链接」，主要动作是就地登录
  * （没设置应用时去设置），旁边「仍然开工」。登录成功后接着开工。
+ * 说明跟着连接状态的查询走（X7 复核 M2），不停在打开对话框那一刻：在别的标签页里登录了、或登录弹窗在「已登录为 X」时被关掉，
+ * 这里看到已登录就直接接着开工，不会再说「未登录」、再申请一个授权码。只接着开工一次。
  */
-function LarkGateBody({ kind, onClose, onContinue }: { kind: Exclude<LarkConnectionKind, "signed_in">; onClose(): void; onContinue(): void }) {
+function LarkGateBody({ kind: initial, onClose, onContinue }: { kind: Exclude<LarkConnectionKind, "signed_in">; onClose(): void; onContinue(): void }) {
   const t = useT();
   const text = t.larkBoard.session.gate;
   const [loginOpen, setLoginOpen] = useState(false);
+  const live = useQuery(larkConnectionQuery).data?.kind;
+  const continued = useRef(false);
+  const proceed = useCallback(() => {
+    if (continued.current) return;
+    continued.current = true;
+    onContinue();
+  }, [onContinue]);
+  // 登录弹窗开着时由它回调（先让人看到「已登录为 X」）；没开着时看到已登录就接着开工。
+  useEffect(() => {
+    if (live === "signed_in" && !loginOpen) proceed();
+  }, [live, loginOpen, proceed]);
+  const kind: Exclude<LarkConnectionKind, "signed_in"> = live === undefined || live === "signed_in" ? initial : live;
   const title = kind === "no_app" ? text.setup : kind === "needs_relogin" ? text.relogin : kind === "app_error" ? text.appError : text.signedOut;
   const canLogIn = kind === "signed_out" || kind === "needs_relogin";
   return (
@@ -450,7 +464,7 @@ function LarkGateBody({ kind, onClose, onContinue }: { kind: Exclude<LarkConnect
         {text.description}
       </Banner>
       <DialogFooter>
-        <Button variant="secondary" onClick={onContinue} data-testid="start-lark-anyway">
+        <Button variant="secondary" onClick={proceed} data-testid="start-lark-anyway">
           {text.startAnyway}
         </Button>
         {canLogIn ? (
@@ -467,7 +481,7 @@ function LarkGateBody({ kind, onClose, onContinue }: { kind: Exclude<LarkConnect
           </Button>
         )}
       </DialogFooter>
-      <LarkLoginDialog open={loginOpen} onOpenChange={setLoginOpen} mode={kind === "needs_relogin" ? "relogin" : "login"} onSignedIn={onContinue} />
+      <LarkLoginDialog open={loginOpen} onOpenChange={setLoginOpen} mode={kind === "needs_relogin" ? "relogin" : "login"} onSignedIn={proceed} />
     </>
   );
 }

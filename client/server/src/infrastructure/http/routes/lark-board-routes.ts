@@ -9,6 +9,11 @@ export interface LarkBoardRouteDependencies {
   larkBoard?: {
     service: Pick<LarkBoardService, "inspect" | "board" | "record" | "dropCache">;
     remote: Pick<RequirementsRemoteClient, "forward">;
+    /**
+     * 本机改了看板配置之后（接入、改对应、换表、断开）：除了看板缓存，别处按项目缓存的配置也要丢掉——会话里的 Lark 工具按它决定
+     * 新会话挂不挂工具、读写哪张表（X7 复核 M3）。
+     */
+    onBoardChanged?: (projectId: string) => void;
   };
 }
 
@@ -75,7 +80,11 @@ export function registerLarkBoardRoutes(server: FastifyInstance, dependencies: L
     server.route({ method, url: localPath, handler });
   };
   const id = (params: Record<string, string>, key: string) => encodeURIComponent(params[key] ?? "");
-  const dropBoardCache = (params: Record<string, string>) => service.dropCache(params["projectId"] ?? "");
+  const dropBoardCache = (params: Record<string, string>) => {
+    const projectId = params["projectId"] ?? "";
+    service.dropCache(projectId);
+    lark.onBoardChanged?.(projectId);
+  };
 
   route("GET", "/api/v2/projects/:projectId/external-board", (p) => `/v2/projects/${id(p, "projectId")}/external-board`);
   route("PUT", "/api/v2/projects/:projectId/external-board", (p) => `/v2/projects/${id(p, "projectId")}/external-board`, { after: dropBoardCache });

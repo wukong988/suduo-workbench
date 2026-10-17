@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiClientError } from "../../api/client.js";
 import { classifyFailure } from "../../feedback/classify.js";
 import type { Failure } from "../../feedback/types.js";
-import { larkKeys } from "./connection.js";
+import { invalidateLarkData, larkKeys } from "./connection.js";
 
 /** 登录进行中时每隔这么久问一次结果（同 ChatGPT 登录，技术设计第九节）。 */
 export const LARK_LOGIN_POLL_MS = 2_000;
@@ -78,7 +78,11 @@ export function useLarkLogin(options: { onSucceeded?(user: LarkUserDto | null): 
           if (status.status === "succeeded") {
             setPhase({ kind: "succeeded", user: status.user });
             onSucceeded.current?.(status.user);
-          } else if (status.status === "failed") {
+            // 可能换了账号：以 Lark 身份读到的一切整组重读（X7 复核 M3），不只是连接状态。
+            void invalidateLarkData(queryClient);
+            return;
+          }
+          if (status.status === "failed") {
             setPhase({ kind: "failed", error: status.error ?? "unknown", appErrorReason: status.appErrorReason, detail: status.detail });
           } else {
             setPhase({ kind: "cancelled" });
@@ -101,16 +105,17 @@ export function useLarkLogin(options: { onSucceeded?(user: LarkUserDto | null): 
       stopped = true;
       window.clearInterval(timer);
     };
-  }, [loginId, refresh]);
+  }, [loginId, refresh, queryClient]);
 
   const cancel = useCallback(async () => {
-    epoch.current += 1;
+    const mine = ++epoch.current;
     if (loginId !== null) {
       // 取消没回包也照样收起：授权码 10 分钟后自己失效。
       await api.cancelLarkLogin(loginId).catch(() => undefined);
       refresh();
     }
-    setPhase({ kind: "cancelled" });
+    // 等回包期间弹窗已经关上（重置过）就不再改：下次打开时不显示「已取消」。
+    if (epoch.current === mine) setPhase({ kind: "cancelled" });
   }, [loginId, refresh]);
 
   const reset = useCallback(() => {

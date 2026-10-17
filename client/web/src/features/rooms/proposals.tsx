@@ -6,7 +6,7 @@ import { reportFailure } from "../../feedback/report.js";
 import { currentLocale } from "../../i18n/locale.js";
 import { messagesFor } from "../../i18n/messages/index.js";
 import { showMessage } from "../../ui/message.js";
-import { larkKeys } from "../lark/connection.js";
+import { invalidateLarkData, larkKeys } from "../lark/connection.js";
 import { roomKeys } from "./keys.js";
 
 /**
@@ -134,6 +134,8 @@ export function useApplyProposal() {
       else void queryClient.invalidateQueries({ queryKey: roomKeys.proposals(proposal.roomId) });
       void queryClient.invalidateQueries({ queryKey: roomKeys.proposalPreview(proposal.id) });
       if (response.outcome === "applied") {
+        // 写进了 Lark：这一行的详情、看板、其他提案的预览都可能变了，整组重读（X7 复核 M3）。
+        void invalidateLarkData(queryClient);
         if (response.recorded) showMessage(text.appliedToast, "success");
         else showMessage(text.notRecorded, "warning");
       } else {

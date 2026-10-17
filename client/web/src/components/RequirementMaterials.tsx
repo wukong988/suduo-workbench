@@ -180,13 +180,19 @@ function RequirementSummary({ context, onNavigate }: { context: SessionContextDt
 /**
  * 从 Lark 行开的会话（X4）：右栏「需求」标签显示这一行——短代号与 Lark 标记、分列、标题、优先级与负责人，「打开这一行」（站内详情）
  * 与「在 Lark 打开」。以本人身份实时读；读不到时说明原因，显示开会话时记下的标题，可以重试（R2：查不到 ≠ 没有）。
+ * 项目已断开 Lark 看板时注明「这个项目已不再接 Lark 看板」，这一行来自换表前的旧表时注明「来自之前接的表」（需求 4.11；X7 复核 M5）。
+ * 看板配置在团队服务器上，没登录 Lark 也查得到；查不到就不说。
  */
 function ExternalItemSummary({ remoteProjectId, item, onNavigate }: { remoteProjectId: string; item: SessionExternalItemDto; onNavigate(path: string): void }) {
   const t = useT();
   const text = t.larkBoard.session.materials;
   const key = `${item.baseToken}/${item.tableId}/${item.recordId}`;
   const [record, retry] = useRemote<LarkRecordDto>(key, () => api.larkRecord(remoteProjectId, item.recordId, { baseToken: item.baseToken, tableId: item.tableId }));
+  const [config] = useRemote(remoteProjectId, () => api.externalBoard(remoteProjectId));
   const current = record.status === "ready" ? record.value : null;
+  const board = config.status === "ready" ? config.value.board : undefined;
+  const disconnected = board === null;
+  const oldTable = board != null && (board.baseToken !== item.baseToken || board.tableId !== item.tableId);
   const code = current?.externalItem != null ? formatExternalItemNumber(current.externalItem.source, current.externalItem.number) : item.number === null ? null : formatExternalItemNumber("lark", item.number);
   const title = current?.title.trim() ? current.title : (item.title ?? t.larkBoard.session.untitled);
   const href = larkRecordHref(remoteProjectId, item);
@@ -205,6 +211,11 @@ function ExternalItemSummary({ remoteProjectId, item, onNavigate }: { remoteProj
               text.fromLark}
           </p>
         )}
+        {disconnected || oldTable ? (
+          <p className="m-0 text-caption text-muted-foreground" role="note" data-testid="lark-material-board-note" data-state={disconnected ? "disconnected" : "old-table"}>
+            {disconnected ? text.boardDisconnected : text.oldTable}
+          </p>
+        ) : null}
         {record.status === "loading" ? <p className="m-0 text-caption text-subtle-foreground">{text.loading}</p> : null}
         {record.status === "error" ? <Unavailable message={text.unreadable(record.message)} onRetry={retry} part="lark-record" /> : null}
         <div className="flex flex-wrap items-center gap-3">

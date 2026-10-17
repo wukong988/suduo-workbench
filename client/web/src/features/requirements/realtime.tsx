@@ -76,11 +76,15 @@ export function invalidateForEvent(queryClient: QueryClient, event: Requirements
     // 锚点有变化：锚点列表（卡片上的 LK-n、标题快照、讨论数）；其余只重取那一个锚点变了的那一块：
     // SuDuo 动态（写入记录）、讨论（X5，新讨论本身另由房间推送写进列表）、共享对象、协作记录。
     case "external_item.changed": {
-      void queryClient.invalidateQueries({ queryKey: larkBoardKeys.items(event.projectId) });
+      // 写入记录：有人（会话里的写工具，或确认写入提案——它同样记一条写入记录）写了 Lark，这个项目的看板与行详情也重读，
+      // 免得 SuDuo 动态里已经有这次写入、字段还是旧值（X7 复核 M3；本机服务收到同一帧时已丢掉自己的看板缓存）。
+      // 提案的新建 / 不用了不改 Lark，不为它重读整张表。
+      const written = event.what === "activity";
+      void queryClient.invalidateQueries({ queryKey: written ? larkBoardKeys.project(event.projectId) : larkBoardKeys.items(event.projectId) });
       const id = event.externalItemId;
       if (id === undefined) return;
       // SuDuo 动态：写入记录；讨论里的改动提案新建或有了新决定（X6）也会多一条动态。
-      if (event.what === "activity" || event.what === "proposals") void queryClient.invalidateQueries({ queryKey: larkBoardKeys.activity(id) });
+      if (written || event.what === "proposals") void queryClient.invalidateQueries({ queryKey: larkBoardKeys.activity(id) });
       if (event.what === "rooms") void queryClient.invalidateQueries({ queryKey: roomKeys.externalItemRooms(id) });
       if (event.what === "shared_items") void queryClient.invalidateQueries({ queryKey: larkBoardKeys.sharedItems(id) });
       if (event.what === "ai_activity") void queryClient.invalidateQueries({ queryKey: larkBoardKeys.aiActivity(id) });

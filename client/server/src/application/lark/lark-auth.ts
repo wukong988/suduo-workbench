@@ -135,6 +135,10 @@ export interface LarkAuthDependencies {
   tickMs?: number;
   /** 只记事件与结论，从不记令牌、Secret、授权码（K16）。 */
   log?: (line: Record<string, unknown>) => void;
+  /**
+   * 登录换了人或没了（新登录成功、退出）：本机按 Lark 身份缓存的看板与工具的看板配置据此丢掉，免得还显示上一个账号读到的内容（X7 复核 M3）。
+   */
+  onSessionChanged?: () => void;
 }
 
 /**
@@ -231,9 +235,9 @@ export class LarkAuth {
     if (session.needsRelogin !== null) {
       return { ...base, ...details, kind: "needs_relogin", reason: session.needsRelogin.reason, reloginSince: session.needsRelogin.since };
     }
-    // 没有 refresh token（没授予「保持登录」）且 access token 已过期：只能重新登录。
+    // 没有 refresh token（没授予「保持登录」）且 access token 已过期：只能重新登录。原因照实说（约 2 小时就过期，不是「太久没用」，X7 复核 L2）。
     if (session.refreshToken === "" && session.accessExpiresAt <= this.now()) {
-      return { ...base, ...details, kind: "needs_relogin", reason: "expired", reloginSince: session.accessExpiresAt };
+      return { ...base, ...details, kind: "needs_relogin", reason: "no_offline_access", reloginSince: session.accessExpiresAt };
     }
     if (session.appError !== null) return { ...base, ...details, kind: "app_error", reason: session.appError.reason };
     if (session.user === null) void this.refillUser();
@@ -599,6 +603,7 @@ export class LarkAuth {
     this.refreshFailure = null;
     this.userRefillAfter = 0;
     this.finish(entry, "succeeded", { user: user === null ? null : { ...user } });
+    this.deps.onSessionChanged?.();
     // 换账号才撤销旧的（技术设计 4.0）。同一账号重新登录（如管理员开通权限后）不撤销：Lark 的撤销若按「账号 + 应用」作废整份授权，
     // 会连刚拿到的新令牌一起作废（未实测）；账号不确定时同样不撤销，旧授权可在 Lark 的账号设置里移除。
     const accountChanged = previous?.user != null && user !== null && previous.user.openId !== user.openId;
@@ -675,7 +680,7 @@ export class LarkAuth {
     const session = this.sessionFor(app);
     if (session === null) throw notLoggedIn();
     if (session.needsRelogin !== null) throw needsRelogin(session.needsRelogin.reason);
-    if (session.refreshToken === "") throw needsRelogin("expired");
+    if (session.refreshToken === "") throw needsRelogin("no_offline_access");
     const failure = this.refreshFailure;
     if (background && failure !== null && failure.until > this.now()) throw failure.error;
     return await this.refreshWith(app, session, true);
@@ -791,6 +796,8 @@ export class LarkAuth {
     while (this.refreshing !== null) await this.refreshing.catch(() => undefined);
     this.generation += 1;
     this.refreshFailure = null;
+    // 换账号时新账号登录失败（如不在应用可用范围）记下的「应用有问题」只关那一次登录：退出后是「未登录」，下次登录再看（X7 复核 L2）。
+    this.loginAppError = null;
     const session = this.readSession();
     try {
       this.deleteSession();
@@ -798,6 +805,7 @@ export class LarkAuth {
       const detail = error instanceof Error && "code" in error ? String((error as NodeJS.ErrnoException).code) : "unknown";
       throw new ApiError(500, "RUNTIME_REQUEST_FAILED", (t) => t.lark.sessionRemoveFailed(detail));
     }
+    this.deps.onSessionChanged?.();
     if (session === null) return { revoked: true };
     const app = this.appCredentials();
     if (app === null || app.site !== session.site || app.appId !== session.appId || session.refreshToken === "") {
@@ -881,7 +889,7 @@ export class LarkAuth {
     const session = this.sessionFor(app);
     if (session === null) throw notLoggedIn();
     if (session.needsRelogin !== null) throw needsRelogin(session.needsRelogin.reason);
-    if (session.refreshToken === "" && session.accessExpiresAt <= this.now()) throw needsRelogin("expired");
+    if (session.refreshToken === "" && session.accessExpiresAt <= this.now()) throw needsRelogin("no_offline_access");
     return session;
   }
 

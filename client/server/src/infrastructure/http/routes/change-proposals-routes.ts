@@ -48,7 +48,22 @@ export function registerChangeProposalRoutes(server: FastifyInstance, dependenci
 
   server.get("/api/v2/rooms/:roomId/change-proposals", forward("GET", (p) => `/v2/rooms/${id(p, "roomId")}/change-proposals`));
   server.get("/api/v2/change-proposals/:proposalId", forward("GET", (p) => `/v2/change-proposals/${id(p, "proposalId")}`));
-  server.post("/api/v2/change-proposals/:proposalId/decisions", forward("POST", (p) => `/v2/change-proposals/${id(p, "proposalId")}/decisions`));
+  // 浏览器只能记「不用了」：「已写入」「写入失败」只由上面的 apply 在本机真的执行之后记（带的 Lark 账号是本机登录的那个），
+  // 不转发浏览器自己报的（X7 复核 L1）。这是谁能记哪种决定的界线，不是一致性守卫：不按提案现在的状态拦（K7）。
+  server.post<{ Params: { proposalId: string } }>("/api/v2/change-proposals/:proposalId/decisions", async (request, reply) => {
+    const body = requestBody(request.body);
+    const decision = body === undefined ? undefined : (body as Record<string, unknown>)["decision"];
+    if (decision !== "dismissed") {
+      throw new ApiError(400, "VALIDATION_ERROR", (t) => t.lark.proposal.decisionLocalOnly);
+    }
+    const result = await remote.forward({
+      method: "POST",
+      path: `/v2/change-proposals/${id(request.params, "proposalId")}/decisions`,
+      body: { decision: "dismissed" },
+    });
+    if (result.status === 204 || result.body === null) return reply.code(result.status).send();
+    return reply.code(result.status).send(result.body);
+  });
 }
 
 /** 浏览器没带体就不带；带了必须是 JSON object。 */

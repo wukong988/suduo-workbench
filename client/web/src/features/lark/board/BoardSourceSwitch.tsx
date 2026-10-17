@@ -18,7 +18,8 @@ export function BoardSourceSwitch({ projectId, className }: { projectId: string;
   const source = useBoardSource(projectId, boardParamFromSearch(search as Record<string, unknown>));
   if (!source.available) return null;
   const change = (next: BoardSource) => {
-    if (next === source.source) return;
+    // 地址与本机记住的不一致时（地址上带了来源），点当前显示的那个也照样记下、写进地址（X7 复核 M1），不是点了没反应。
+    if (next === source.source && next === source.remembered) return;
     source.remember(next);
     void navigate({
       to: "/p/$projectId/requirements",

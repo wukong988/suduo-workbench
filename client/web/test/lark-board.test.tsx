@@ -23,6 +23,7 @@ const apiMocks = vi.hoisted(() => ({
   startLarkLogin: vi.fn(),
   larkLoginStatus: vi.fn(),
   cancelLarkLogin: vi.fn(),
+  listAllSessions: vi.fn(),
 }));
 const toastMocks = vi.hoisted(() => ({ toast: vi.fn(), success: vi.fn(), error: vi.fn(), warning: vi.fn() }));
 
@@ -59,6 +60,7 @@ vi.mock("../src/features/requirements/RequirementsPage.js", async () => {
 import { ApiClientError } from "../src/api/client.js";
 import { parseRequirementsEvent } from "../src/components/requirements-v2/requirements-events.js";
 import { ConnectLarkBoardDialog } from "../src/features/lark/board/ConnectLarkBoardDialog.js";
+import { LarkBoardSetting } from "../src/features/lark/board/LarkBoardSetting.js";
 import { LarkDetailPage, validateLarkDetailSearch } from "../src/features/lark/board/LarkDetailPage.js";
 import { boardChoiceKey, filterRecords, LARK_PRIORITY_NONE, previewRecord, priorityTone, updatedLabel, validateLarkBoardSearch } from "../src/features/lark/board/model.js";
 import { larkBoardKeys } from "../src/features/lark/board/queries.js";
@@ -319,6 +321,9 @@ beforeEach(() => {
   apiMocks.externalItems.mockResolvedValue({ items: [anchor()] });
   apiMocks.larkRecord.mockResolvedValue(record());
   apiMocks.externalItemActivity.mockResolvedValue({ items: [], nextCursor: null });
+  apiMocks.listAllSessions.mockResolvedValue({ items: [], nextCursor: null });
+  apiMocks.startLarkLogin.mockResolvedValue({ loginId: "login-1", userCode: "KXQPM7TZM", verificationUri: "https://accounts.lark.test/verify", expiresAt: Date.now() + 600_000 });
+  apiMocks.larkLoginStatus.mockResolvedValue({ loginId: "login-1", status: "pending", user: null, error: null, appErrorReason: null, detail: null, expiresAt: Date.now() + 600_000, retrying: false });
 });
 
 afterEach(async () => {
@@ -331,6 +336,21 @@ afterEach(async () => {
   vi.clearAllMocks();
   vi.unstubAllGlobals();
   applyLocalePreference("system");
+});
+
+describe("项目设置 › Lark 看板（X7 复核 L4）", () => {
+  it("断开前告知会保留多少：会话逐页取全再数（每页 200），不是只数第一页", async () => {
+    const session = (id: string, lark: boolean) => ({ id, externalItem: lark ? { externalItemId: "item-1", number: 12, title: "x", recordId: "rec1", baseToken: "bascnBase1", tableId: "tblReq" } : null });
+    apiMocks.listAllSessions.mockImplementation(async (query: { cursor?: string }) =>
+      query.cursor === undefined ? { items: [session("s1", true), session("s2", false)], nextCursor: "c2" } : { items: [session("s3", true)], nextCursor: null },
+    );
+    apiMocks.externalItems.mockResolvedValue({ items: [anchor({ roomCount: 2 })] });
+    await renderPlain(<LarkBoardSetting projectId="proj-1" onLeave={() => undefined} />);
+    await click($("lark-board-disconnect"));
+    expect(document.body.textContent).toContain("已挂在 Lark 行上的 2 个讨论、2 个会话会保留");
+    expect(apiMocks.listAllSessions).toHaveBeenCalledWith(expect.objectContaining({ state: "active", remoteProjectId: "proj-1", limit: 200 }), expect.anything());
+    expect(apiMocks.listAllSessions).toHaveBeenCalledWith(expect.objectContaining({ cursor: "c2" }), expect.anything());
+  });
 });
 
 describe("看板切换", () => {
@@ -381,12 +401,36 @@ describe("看板切换", () => {
     expect($("suduo-page")).not.toBeNull();
     await act(async () => root!.unmount());
     root = null;
+    localStorage.setItem(boardChoiceKey("proj-1"), "lark");
     await renderApp("/p/proj-1/requirements?board=suduo");
     expect($("suduo-page")).not.toBeNull();
     await act(async () => root!.unmount());
     root = null;
+    localStorage.setItem(boardChoiceKey("proj-1"), "lark");
     await renderApp("/p/proj-1/requirements");
     expect($("lark-requirements-page")).not.toBeNull();
+  });
+
+  it("地址上的看板与本机记住的不同时，照地址显示并记下来（X7 复核 M1）：讨论列表、会话列表、悬浮入口按记住的筛，跟页面一致", async () => {
+    // 记住的是 SuDuo 看板，从 Lark 详情的面包屑 / Esc 回来（board=lark）：显示 Lark 看板，并记下 Lark。
+    localStorage.setItem(boardChoiceKey("proj-1"), "suduo");
+    await renderApp("/p/proj-1/requirements?board=lark");
+    expect($("lark-requirements-page")).not.toBeNull();
+    expect(localStorage.getItem(boardChoiceKey("proj-1"))).toBe("lark");
+    await act(async () => root!.unmount());
+    root = null;
+    // 带 SuDuo 看板专属参数的链接：显示 SuDuo 看板，同样记下。
+    await renderApp("/p/proj-1/requirements?status=draft");
+    expect($("suduo-page")).not.toBeNull();
+    expect(localStorage.getItem(boardChoiceKey("proj-1"))).toBe("suduo");
+    await act(async () => root!.unmount());
+    root = null;
+    // 项目没接 Lark 看板：地址上的 board=lark 不算数，也不记。
+    localStorage.setItem(boardChoiceKey("proj-1"), "suduo");
+    apiMocks.externalBoard.mockResolvedValue({ board: null });
+    await renderApp("/p/proj-1/requirements?board=lark");
+    expect($("suduo-page")).not.toBeNull();
+    expect(localStorage.getItem(boardChoiceKey("proj-1"))).toBe("suduo");
   });
 });
 
@@ -530,6 +574,9 @@ describe("Lark 看板", () => {
     expect(state.textContent).toContain("缺少 Lark 权限");
     expect(state.querySelector("a")?.getAttribute("href")).toBe("https://open.larksuite.com/app/cli_x");
     expect($("lark-state-permission")).toBeNull();
+    // 管理员开通后用同一个账号「重新登录」就拿到新权限（X7 复核 M4）：就地弹「重新登录 Lark」。
+    await click(state.querySelector('[data-testid="lark-relogin-scopes"]'));
+    expect($("lark-login-dialog")?.textContent).toContain("重新登录 Lark");
   });
 
   it("按 Lark 的视图读（lview 进请求）；列表视图按列分组", async () => {
@@ -800,12 +847,20 @@ describe("纯逻辑", () => {
     invalidateForEvent(client, { ...base, type: "external_board.changed" } as RequirementsEventDto);
     expect(invalidate).toHaveBeenCalledWith({ queryKey: larkBoardKeys.project("proj-1") });
     invalidate.mockClear();
+    // 写入记录：有人写了 Lark，这个项目的看板、行详情、锚点整组重读（X7 复核 M3），这一行的动态也重读。
     invalidateForEvent(client, { ...base, type: "external_item.changed", externalItemId: "item-1", what: "activity" } as RequirementsEventDto);
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: larkBoardKeys.items("proj-1") });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: larkBoardKeys.project("proj-1") });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: larkBoardKeys.activity("item-1") });
     invalidate.mockClear();
+    // 提案的新建 / 不用了不改 Lark：只重取锚点与这一行的动态，不重读整张表。
+    invalidateForEvent(client, { ...base, type: "external_item.changed", externalItemId: "item-1", what: "proposals" } as RequirementsEventDto);
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: larkBoardKeys.project("proj-1") });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: larkBoardKeys.activity("item-1") });
+    invalidate.mockClear();
+    // 只是锚点本身变了（标题快照）：只重取锚点列表。
     invalidateForEvent(client, { ...base, type: "external_item.changed", externalItemId: "item-1", what: "item" } as RequirementsEventDto);
     expect(invalidate).toHaveBeenCalledTimes(1);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: larkBoardKeys.items("proj-1") });
   });
 });
 

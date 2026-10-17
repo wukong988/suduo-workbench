@@ -55,7 +55,7 @@ vi.mock("../src/app/shell/SessionLauncher.js", () => ({
 const { StartSessionDialog } = await import("../src/features/requirements/components/StartSessionDialog.js");
 const { ApprovalDock } = await import("../src/features/sessions/ApprovalDock.js");
 const { RequirementMaterials } = await import("../src/components/RequirementMaterials.js");
-const { LarkSessionBanner } = await import("../src/features/lark/LarkSessionBanner.js");
+const { LarkSessionBanner, larkUnavailableInEvents } = await import("../src/features/lark/LarkSessionBanner.js");
 const { LarkDetailPage, validateLarkDetailSearch } = await import("../src/features/lark/board/LarkDetailPage.js");
 const { LarkBoardView } = await import("../src/features/lark/board/LarkBoardViews.js");
 const { larkOptionTone, sessionMarkers } = await import("../src/features/lark/board/model.js");
@@ -168,11 +168,10 @@ async function flush(rounds = 8) {
   }
 }
 
-async function render(view: ReactElement) {
+async function render(view: ReactElement, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await act(async () => root?.render(<QueryClientProvider client={client}><TooltipProvider>{view}</TooltipProvider></QueryClientProvider>));
   await flush();
   return host;
@@ -235,6 +234,36 @@ describe("开工对话框：从 Lark 的一行开（需求 4.5、R27）", () => 
     await flush();
     expect(apiMocks.createLarkRecordSession).toHaveBeenCalledTimes(1);
     expect(onReady).toHaveBeenCalledWith(expect.objectContaining({ id: "s-lark" }), false);
+  });
+
+  it("说明跟着连接状态走（X7 复核 M2）：在别处登录了（连接状态变成已登录），不再说「未登录」、不再申请授权码，直接接着开工，只开一次", async () => {
+    apiMocks.larkConnection.mockResolvedValue(connection("signed_out"));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onReady = vi.fn();
+    await render(<StartSessionDialog request={request} subject="LK-3" onClose={() => undefined} onReady={onReady} />, client);
+    expect($("start-lark-gate")?.dataset["state"]).toBe("signed_out");
+    // 另一个标签页里登录了：连接状态重取（回到窗口、提醒、定时）后是已登录。
+    apiMocks.larkConnection.mockResolvedValue(connection("signed_in"));
+    await act(async () => client.invalidateQueries({ queryKey: ["lark", "connection"] }));
+    await flush();
+    expect(apiMocks.startLarkLogin).not.toHaveBeenCalled();
+    expect(apiMocks.createLarkRecordSession).toHaveBeenCalledTimes(1);
+    expect(onReady).toHaveBeenCalledWith(expect.objectContaining({ id: "s-lark" }), false);
+    await act(async () => client.invalidateQueries({ queryKey: ["lark", "connection"] }));
+    await flush();
+    expect(apiMocks.createLarkRecordSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("说明跟着连接状态走：打开时没登录、之后变成登录过期，说明与按钮跟着换成「重新登录」", async () => {
+    apiMocks.larkConnection.mockResolvedValue(connection("signed_out"));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await render(<StartSessionDialog request={request} subject="LK-3" onClose={() => undefined} onReady={() => undefined} />, client);
+    expect($("start-lark-login")?.textContent).toBe("用 Lark 登录（推荐）");
+    apiMocks.larkConnection.mockResolvedValue(connection("needs_relogin"));
+    await act(async () => client.invalidateQueries({ queryKey: ["lark", "connection"] }));
+    await flush();
+    expect($("start-lark-gate")?.dataset["state"]).toBe("needs_relogin");
+    expect($("start-lark-login")?.textContent).toBe("重新登录（推荐）");
   });
 
   it("没设置应用：主要动作是去设置；登录过期：重新登录（推荐）", async () => {
@@ -433,6 +462,24 @@ describe("会话里的 Lark（需求 4.5、4.6、11.2）", () => {
     expect(onNavigate).toHaveBeenCalledWith("/p/proj-1/requirements/lark/rec1?base=bascnBase1&table=tblReq");
   });
 
+  it("项目已断开 Lark 看板：右栏注明「这个项目已不再接 Lark 看板」（没登录 Lark 也照样说明）；换表后旧表的行注明来自之前接的表（需求 4.11；X7 复核 M5）", async () => {
+    apiMocks.externalBoard.mockResolvedValue({ board: null });
+    apiMocks.larkRecord.mockRejectedValue(new Error("没登录 Lark"));
+    await render(<RequirementMaterials context={{ status: "ready", value: external }} onRetryContext={() => undefined} onNavigate={() => undefined} />);
+    expect($("lark-material-board-note")?.dataset["state"]).toBe("disconnected");
+    expect($("lark-material-board-note")?.textContent).toBe("这个项目已不再接 Lark 看板");
+    await act(async () => root?.unmount());
+    apiMocks.externalBoard.mockResolvedValue({ board: { id: "board-2", baseToken: "bascnBase1", tableId: "tblNew" } });
+    apiMocks.larkRecord.mockResolvedValue(larkRecord({ fromCurrentTable: false }));
+    await render(<RequirementMaterials context={{ status: "ready", value: external }} onRetryContext={() => undefined} onNavigate={() => undefined} />);
+    expect($("lark-material-board-note")?.textContent).toBe("这一行来自之前接的表");
+    await act(async () => root?.unmount());
+    // 还接着这张表：不说明。
+    apiMocks.externalBoard.mockResolvedValue({ board: { id: "board-1", baseToken: "bascnBase1", tableId: "tblReq" } });
+    await render(<RequirementMaterials context={{ status: "ready", value: external }} onRetryContext={() => undefined} onNavigate={() => undefined} />);
+    expect($("lark-material-board-note")).toBeNull();
+  });
+
   it("读不到这一行：说明原因，仍显示开会话时记下的标题", async () => {
     apiMocks.larkRecord.mockRejectedValue(new Error("没登录 Lark"));
     await render(<RequirementMaterials context={{ status: "ready", value: external }} onRetryContext={() => undefined} onNavigate={() => undefined} />);
@@ -440,49 +487,57 @@ describe("会话里的 Lark（需求 4.5、4.6、11.2）", () => {
     expect($("requirement-material-error")?.textContent).toContain("读不到 Lark 这一行");
   });
 
-  it("横幅：没登录时「Lark 未登录」+ 登录；登录过期时重新登录；没设置去设置；已登录、项目没接看板都不显示", async () => {
+  it("横幅（从 Lark 行开的会话）：没登录时「Lark 未登录」+ 登录；登录过期时重新登录；没设置去设置；已登录不显示", async () => {
     apiMocks.larkConnection.mockResolvedValue(connection("signed_out"));
     const onNavigate = vi.fn();
-    await render(<LarkSessionBanner remoteProjectId="proj-1" larkTools onNavigate={onNavigate} />);
+    await render(<LarkSessionBanner external toolUnavailable={false} onNavigate={onNavigate} />);
     expect($("lark-session-banner")?.textContent).toContain("Lark 未登录");
     expect($("lark-session-banner-login")?.textContent).toBe("登录");
     await act(async () => root?.unmount());
     apiMocks.larkConnection.mockResolvedValue(connection("needs_relogin"));
-    await render(<LarkSessionBanner remoteProjectId="proj-1" larkTools onNavigate={onNavigate} />);
+    await render(<LarkSessionBanner external toolUnavailable={false} onNavigate={onNavigate} />);
     expect($("lark-session-banner-login")?.textContent).toBe("重新登录");
     await act(async () => root?.unmount());
     apiMocks.larkConnection.mockResolvedValue(connection("no_app"));
-    await render(<LarkSessionBanner remoteProjectId="proj-1" larkTools onNavigate={onNavigate} />);
+    await render(<LarkSessionBanner external toolUnavailable={false} onNavigate={onNavigate} />);
     await act(async () => $("lark-session-banner-setup")?.click());
     expect(onNavigate).toHaveBeenCalledWith("/settings/lark");
     await act(async () => root?.unmount());
     apiMocks.larkConnection.mockResolvedValue(connection("signed_in"));
-    await render(<LarkSessionBanner remoteProjectId="proj-1" larkTools onNavigate={onNavigate} />);
-    expect($("lark-session-banner")).toBeNull();
-    await act(async () => root?.unmount());
-    // 不知道会话挂没挂（旧会话）：看项目现在有没有接 Lark 看板，没接就不显示。
-    apiMocks.larkConnection.mockResolvedValue(connection("signed_out"));
-    apiMocks.externalBoard.mockResolvedValue({ board: null });
-    await render(<LarkSessionBanner remoteProjectId="proj-1" larkTools={undefined} onNavigate={onNavigate} />);
+    await render(<LarkSessionBanner external toolUnavailable={false} onNavigate={onNavigate} />);
     expect($("lark-session-banner")).toBeNull();
   });
 
-  it("横幅按这个会话挂没挂 Lark 工具（建会话时定下，X4 复核）：不看项目现在有没有看板", async () => {
+  it("横幅只在这个会话真用到 Lark 时出现（X7 复核 M6）：项目会话、需求会话没调过 Lark 工具不提示；Lark 工具返回「需要登录」后才提示", async () => {
     apiMocks.larkConnection.mockResolvedValue(connection("signed_out"));
-    // 建会话时挂了，之后项目断开了看板：照样提示（工具还挂着，调用时会说明）。
-    apiMocks.externalBoard.mockResolvedValue({ board: null });
-    await render(<LarkSessionBanner remoteProjectId="proj-1" larkTools onNavigate={() => undefined} />);
-    expect($("lark-session-banner")?.textContent).toContain("Lark 未登录");
-    expect(apiMocks.externalBoard).not.toHaveBeenCalled();
-    await act(async () => root?.unmount());
-    // 建会话时没挂（项目后来才接看板）：不提示。
-    apiMocks.externalBoard.mockResolvedValue({ board: { id: "board-1", baseToken: "bascnBase1", tableId: "tblReq" } });
-    await render(<LarkSessionBanner remoteProjectId="proj-1" larkTools={false} onNavigate={() => undefined} />);
+    await render(<LarkSessionBanner external={false} toolUnavailable={false} onNavigate={() => undefined} />);
     expect($("lark-session-banner")).toBeNull();
+    // 没打算用 Lark 的人：连连接状态都不用查。
+    expect(apiMocks.larkConnection).not.toHaveBeenCalled();
     await act(async () => root?.unmount());
-    // 不知道：项目现在接着看板就提示。
-    await render(<LarkSessionBanner remoteProjectId="proj-1" larkTools={undefined} onNavigate={() => undefined} />);
+    await render(<LarkSessionBanner external={false} toolUnavailable onNavigate={() => undefined} />);
     expect($("lark-session-banner")?.textContent).toContain("Lark 未登录");
+  });
+
+  it("工具条目上的 larkUnavailable（本机服务入账时记）才算「Lark 工具返回了需要登录」：别的失败、别的工具不算", () => {
+    const completed = (item: Record<string, unknown>) => ({ seq: 1, type: "item.completed", payload: { item } }) as unknown as Parameters<typeof larkUnavailableInEvents>[0][number];
+    expect(larkUnavailableInEvents([])).toBe(false);
+    expect(larkUnavailableInEvents([completed({ type: "dynamicToolCall", tool: "suduo_lark_record_get", success: false })])).toBe(false);
+    expect(larkUnavailableInEvents([completed({ type: "commandExecution", larkUnavailable: "signed_out" })])).toBe(false);
+    expect(larkUnavailableInEvents([completed({ type: "dynamicToolCall", tool: "suduo_lark_record_get", success: false, larkUnavailable: "signed_out" })])).toBe(true);
+  });
+
+  it("横幅显示着时回到窗口就重取连接状态：在别处登录了，横幅消失", async () => {
+    apiMocks.larkConnection.mockResolvedValue(connection("signed_out"));
+    await render(<LarkSessionBanner external={false} toolUnavailable onNavigate={() => undefined} />);
+    expect($("lark-session-banner")).not.toBeNull();
+    apiMocks.larkConnection.mockResolvedValue(connection("signed_in"));
+    // 刚取过（30 秒内）也照样重取。
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    await flush();
+    expect($("lark-session-banner")).toBeNull();
   });
 
   it("会话列表：Lark 行的会话显示 LK-n 与 Lark 标记，也能按 LK-n 搜到", async () => {
@@ -594,6 +649,20 @@ describe("Lark 行详情与看板（X4）", () => {
       title: "注册流程简化",
       subject: "LK-12 注册流程简化",
     });
+  });
+
+  it("项目已断开 Lark 看板：详情注明「这个项目已不再接 Lark 看板」，不说「来自之前接的表」；没登录 Lark 也照样说明（需求 4.11；X7 复核 M5）", async () => {
+    apiMocks.externalBoard.mockResolvedValue({ board: null });
+    apiMocks.larkRecord.mockResolvedValue(larkRecord({ fromCurrentTable: false, fields: [{ id: "fldTitle", name: "需求名", cell: { kind: "text", text: "注册流程简化" } }] }));
+    await renderDetail("/p/proj-1/requirements/lark/rec1?base=bascnBase1&table=tblReq");
+    expect($("lark-record-title")?.textContent).toBe("注册流程简化");
+    expect($("lark-board-disconnected")?.textContent).toContain("这个项目已不再接 Lark 看板");
+    expect($("lark-old-table")).toBeNull();
+    await act(async () => root?.unmount());
+    apiMocks.larkConnection.mockResolvedValue(connection("signed_out"));
+    await renderDetail("/p/proj-1/requirements/lark/rec1?base=bascnBase1&table=tblReq");
+    expect($("lark-board-disconnected")?.textContent).toContain("这个项目已不再接 Lark 看板");
+    expect($("lark-anchor-fallback")?.textContent).toContain("注册流程简化");
   });
 
   it("看板列头前有 Lark 选项颜色的点（映射到语义令牌，没颜色不显示）；有会话在跑的卡片带标记", async () => {

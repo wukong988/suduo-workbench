@@ -87,6 +87,8 @@ export interface LarkToolsDependencies {
   /** 本机的 Lark 连接状态（LarkAuth.connection）。 */
   connection(): LarkConnectionDto;
   remote: LarkToolsRemote;
+  /** 写成之后（X7 复核 M3）：本机按项目缓存的看板数据据此丢掉，看板与详情下次读到的是写入后的值。 */
+  afterWrite?: (remoteProjectId: string) => void;
   now?: () => number;
   /** 只记事件与结论，不记表的内容。 */
   log?: (line: Record<string, unknown>) => void;
@@ -127,6 +129,30 @@ export class LarkTools {
   private readonly items = new Map<string, { at: number; items: ExternalItemDto[] }>();
 
   constructor(private readonly deps: LarkToolsDependencies) {}
+
+  /**
+   * 这个项目的看板配置变了（接入、改对应、换表、断开；本机改的，或别人改了、云端推来，X7 复核 M3）：丢掉它的配置与锚点清单缓存，
+   * 建会话时按新配置决定挂不挂 Lark 工具，工具也按新表读写。整表缓存按表记，一并清掉。
+   */
+  dropProject(remoteProjectId: string): void {
+    this.configs.delete(remoteProjectId);
+    const prefix = `${remoteProjectId}|`;
+    for (const key of [...this.items.keys()]) if (key.startsWith(prefix)) this.items.delete(key);
+    this.rows.clear();
+  }
+
+  /** 登录换了人或没了、或表里的内容在别处改了：丢掉全部缓存（下一次调用重读）。 */
+  dropAll(): void {
+    this.configs.clear();
+    this.items.clear();
+    this.rows.clear();
+  }
+
+  /** 本机的 Lark 现在用不了时是哪一种（没设置、没登录、要重新登录、应用有问题）；能用为 null。会话页的横幅据此判断（X7 复核 M6）。 */
+  unusableKind(): "no_app" | "signed_out" | "needs_relogin" | "app_error" | null {
+    const kind = this.deps.connection().kind;
+    return kind === "signed_in" ? null : kind;
+  }
 
   /**
    * Lark 现在能不能用（K22）：不能用时回给 Agent 的说明。讨论（房间任务，X5）里说的是所有者这台电脑的 Lark 状态，
@@ -435,6 +461,7 @@ export class LarkTools {
       return failure(reply.write.unconfirmed(f.reasonOf(error)));
     }
     this.rows.clear();
+    this.deps.afterWrite?.(prepared.remoteProjectId);
     void this.recordWrite(ctx, prepared, result);
     const who = result.identity?.name ?? this.who();
     const label = this.labelOf(prepared.code, result.title, result.recordId, f);

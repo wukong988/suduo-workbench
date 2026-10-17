@@ -28,6 +28,8 @@ export const roomKeys = {
   proposals: (roomId: string) => ["rooms", "room", roomId, "proposals"] as const,
   /** 以看的人本人的 Lark 身份读到的提案预览（X6）。 */
   proposalPreview: (proposalId: string) => ["rooms", "proposal", proposalId, "preview"] as const,
+  /** 全部提案预览（Lark 账号换了、写了 Lark 之后整组重读，X7 复核 M3）。 */
+  proposalPreviews: ["rooms", "proposal"] as const,
   agents: ["rooms", "agents"] as const,
   selfAgent: ["rooms", "agents", "self"] as const,
   run: (runId: string) => ["rooms", "run", runId] as const,

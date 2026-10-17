@@ -1,6 +1,6 @@
 import type { SessionKind, SessionListItemDto } from "@suduo/client-contracts";
 import { formatExternalItemNumber, formatRequirementNumber } from "@suduo/cloud-contracts";
-import { infiniteQueryOptions, type InfiniteData } from "@tanstack/react-query";
+import { infiniteQueryOptions, queryOptions, type InfiniteData } from "@tanstack/react-query";
 import { isToday, isYesterday } from "date-fns";
 import { api } from "../../api/client.js";
 import { currentLocale } from "../../i18n/locale.js";
@@ -60,6 +60,38 @@ export function sessionListQuery(
 }
 
 export type SessionListData = InfiniteData<Awaited<ReturnType<typeof api.listAllSessions>>, unknown>;
+
+/** 一次取全时每页的条数（本机服务允许的上限）与最多取几页。 */
+const ALL_PAGE_SIZE = 200;
+const ALL_MAX_PAGES = 50;
+
+/**
+ * 这个项目在本机的全部会话（逐页取完；X7 复核 L4）：要数全的地方用它——卡片上的「会话进行中」、换表 / 断开前告知「会保留 M 个会话」。
+ * 只看第一页会漏掉排在后面的。数据与分页查询同形（只有一页），列表缓存的原地修改、整组失效照样适用。
+ */
+export function allSessionsQuery(state: "active" | "archived", remoteProjectId: string) {
+  return queryOptions({
+    queryKey: [...sessionKeys.list(state, "normal", remoteProjectId), "all-pages"] as readonly string[],
+    queryFn: async ({ signal }): Promise<SessionListData> => {
+      const items: SessionListItemDto[] = [];
+      let cursor: string | undefined;
+      for (let page = 0; page < ALL_MAX_PAGES; page += 1) {
+        const response = await api.listAllSessions(
+          { state, remoteProjectId, limit: ALL_PAGE_SIZE, ...(cursor === undefined ? {} : { cursor }) },
+          { signal },
+        );
+        items.push(...response.items);
+        cursor = response.nextCursor ?? undefined;
+        if (cursor === undefined) break;
+      }
+      // 超过上限没取完时留着下一页的位置（nextCursor 不为空），数数的地方据此不写数字。
+      return { pages: [{ items, nextCursor: cursor ?? null }], pageParams: [undefined] };
+    },
+    refetchInterval: 10_000,
+    refetchIntervalInBackground: false,
+    staleTime: 5_000,
+  });
+}
 
 export function flattenSessions(data: SessionListData | undefined): SessionListItemDto[] {
   if (data === undefined) return [];

@@ -8,6 +8,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { classifyFailure } from "../../../feedback/classify.js";
 import { useT } from "../../../i18n/provider.js";
 import { useOptionalSessionLauncher } from "../../../app/shell/SessionLauncher.js";
 import { LocalDirectory } from "../../requirements/RequirementDetailPage.js";
@@ -17,7 +18,7 @@ import { LarkRoomButton, LarkRooms, type LarkRowRef } from "../../rooms/sections
 import { OptionDot, PriorityBadge } from "./LarkCard.js";
 import { useLarkConnection } from "../connection.js";
 import { LarkGate } from "../LarkGate.js";
-import { AnchorFallback, LarkRecordContent } from "./LarkRecordContent.js";
+import { AnchorFallback, LarkBoardDisconnectedNotice, LarkRecordContent } from "./LarkRecordContent.js";
 import { LarkFailureState, OpenInLarkButton } from "./LarkStates.js";
 import { anchorCode } from "./model.js";
 import { externalBoardConfigQuery, externalItemsQuery, larkRecordQuery } from "./queries.js";
@@ -61,6 +62,8 @@ export function LarkDetailPage({ projectId, recordId, search }: { projectId: str
     items.data?.items.find((item) => item.recordId === recordId && item.baseToken === baseToken && item.tableId === tableId) ??
     null;
   const tableUrl = config.data?.board?.url ?? null;
+  // 项目已断开 Lark 看板（需求 4.11）：讨论、会话还挂在这一行上，打开时说明（X7 复核 M5）。
+  const disconnected = config.data !== undefined && config.data.board === null;
   const openUrl = record.data?.sharedUrl ?? anchor?.url ?? tableUrl;
   const code = anchor === null ? null : anchorCode(anchor);
 
@@ -145,11 +148,15 @@ export function LarkDetailPage({ projectId, recordId, search }: { projectId: str
         <div className="mx-auto flex w-full max-w-[1120px] gap-10 px-8 py-6">
           <div className="flex min-w-0 flex-1 flex-col gap-6">
             {record.data === undefined && anchor !== null && (!ready || record.isError) ? <AnchorFallback item={anchor} variant="page" /> : null}
+            {disconnected && record.data === undefined ? <LarkBoardDisconnectedNotice /> : null}
             <LarkGate connection={connection.data} purpose="detail">
               {record.data !== undefined ? (
-                <LarkRecordContent record={record.data} variant="page" />
+                <LarkRecordContent record={record.data} variant="page" disconnected={disconnected} />
               ) : record.isError ? (
-                <LarkFailureState error={record.error} scope="record" openUrl={tableUrl} busy={record.isFetching} onRetry={() => void record.refetch()} />
+                // 已断开、又没带这一行所在的表时读不到：上面已说明「不再接 Lark 看板」，不再重复说没接。
+                disconnected && classifyFailure(record.error).code === "LARK_BOARD_NOT_CONFIGURED" ? null : (
+                  <LarkFailureState error={record.error} scope="record" openUrl={tableUrl} busy={record.isFetching} onRetry={() => void record.refetch()} />
+                )
               ) : (
                 <div className="flex flex-col gap-4" aria-busy="true" aria-label={text.loading}>
                   <Skeleton className="h-8 w-3/5" />

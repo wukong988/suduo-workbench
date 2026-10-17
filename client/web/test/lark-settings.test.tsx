@@ -210,6 +210,18 @@ describe("设置 › Lark", () => {
     expect(document.querySelector('[data-testid="lark-login-dialog"]')?.textContent).toContain("换个 Lark 账号");
   });
 
+  it("缺权限：权限一行有「重新登录」（管理员开通后用同一个账号重新登录即可拿到），打开的是「重新登录 Lark」，不是「换个账号」（X7 复核 M4）", async () => {
+    apiMocks.larkConnection.mockResolvedValue(SIGNED_IN);
+    await open();
+    const root = group();
+    const relogin = root.querySelector<HTMLElement>('[data-testid="lark-relogin-scopes"]');
+    expect(relogin?.textContent).toBe("重新登录");
+    await click(relogin);
+    const dialog = document.querySelector('[data-testid="lark-login-dialog"]')!;
+    expect(dialog.textContent).toContain("重新登录 Lark");
+    expect(dialog.textContent).not.toContain("换个 Lark 账号");
+  });
+
   it("需要重新登录：原因 + 上次的账号 +「重新登录」，带提醒点", async () => {
     apiMocks.larkConnection.mockResolvedValue(connection({ ...SIGNED_IN, kind: "needs_relogin", reason: "expired", reloginSince: 1, missingScopes: [] }));
     await open();

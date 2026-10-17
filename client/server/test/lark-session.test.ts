@@ -15,6 +15,7 @@ import type {
 import { toolCallConfirmationOf } from "@suduo/client-contracts";
 import type { ChangeProposalDto, CreateChangeProposalRequest, DecideChangeProposalRequest, ExternalItemDto, ProjectExternalBoardDto } from "@suduo/cloud-contracts";
 import { changeProposalStatus } from "@suduo/cloud-contracts";
+import { ApiError } from "../src/application/api-error.js";
 import { ApprovalService } from "../src/application/approval-service.js";
 import { EventLedger } from "../src/application/event-ledger.js";
 import { LarkBoardService } from "../src/application/lark/lark-board-service.js";
@@ -300,7 +301,9 @@ async function harness(options: { kind?: LarkConnectionKind; items?: ExternalIte
   };
   const board = new LarkBoardService({ bitable, remote, appSite: () => "lark", larkUserKey: () => "ou_me" });
   const executor = new LarkChangeExecutor({ bitable, currentUser: () => connection().user, sleep: async () => undefined });
-  const larkTools = new LarkTools({ bitable, board, executor, connection, remote });
+  // 写成之后（X7 复核 M3）：与 server-application 一致，丢掉这个项目的看板缓存；这里另记一笔供断言。
+  const afterWrite = vi.fn((projectId: string) => board.dropCache(projectId));
+  const larkTools = new LarkTools({ bitable, board, executor, connection, remote, afterWrite });
 
   const root = realpathSync(mkdtempSync(join(tmpdir(), "suduo-lark-session-")));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
@@ -354,7 +357,7 @@ async function harness(options: { kind?: LarkConnectionKind; items?: ExternalIte
     approvals,
   });
   const proposalTools = new ChangeProposalTools({ lark: larkTools, executor, remote });
-  const changeProposals = new ChangeProposalService({ remote: remote as never, board: (id) => larkTools.config(id), executor, connection });
+  const changeProposals = new ChangeProposalService({ remote: remote as never, board: (id) => larkTools.config(id), executor, connection, afterWrite });
   const tools = new SessionToolService({
     runtimes: registry,
     threads,
@@ -385,6 +388,7 @@ async function harness(options: { kind?: LarkConnectionKind; items?: ExternalIte
   return {
     fake,
     remote,
+    afterWrite,
     items,
     proposals,
     changeProposals,
@@ -1039,6 +1043,57 @@ describe("X4 独立复核的修正", () => {
   });
 });
 
+describe("X7 复核：缓存、挂工具与会话横幅的信号", () => {
+  it("建会话时查看板配置：云端一时出错按「挂」（调用时再看，K13 / K22）；云端明确答复没接或没有这个接口（404）不挂", async () => {
+    const h = await harness();
+    h.remote.getExternalBoard.mockRejectedValueOnce(new ApiError(503, "DEPENDENCY_UNAVAILABLE", (t) => t.remote.unavailable));
+    expect(await h.context.larkMounted(PROJECT)).toBe(true);
+    h.remote.getExternalBoard.mockRejectedValueOnce(new ApiError(404, "NOT_FOUND", (t) => t.remote.unavailable));
+    expect(await h.context.larkMounted(PROJECT)).toBe(false);
+    h.remote.getExternalBoard.mockResolvedValueOnce({ board: null });
+    expect(await h.context.larkMounted(PROJECT)).toBe(false);
+  });
+
+  it("接入看板后马上开的会话就挂 Lark 工具：本机改了配置（或云端推来）时丢掉工具的配置缓存（M3）", async () => {
+    const h = await harness({ board: null });
+    expect(await h.context.larkMounted(PROJECT)).toBe(false);
+    h.remote.getExternalBoard.mockResolvedValue({ board: boardConfig() });
+    // 30 秒的配置缓存还记着「没接」。
+    expect(await h.context.larkMounted(PROJECT)).toBe(false);
+    h.larkTools.dropProject(PROJECT);
+    expect(await h.context.larkMounted(PROJECT)).toBe(true);
+    // 断开同理。
+    h.remote.getExternalBoard.mockResolvedValue({ board: null });
+    h.larkTools.dropAll();
+    expect(await h.context.larkMounted(PROJECT)).toBe(false);
+  });
+
+  it("会话里的写工具与确认写入提案写成之后通知丢看板缓存（看板与详情读到写入后的值，M3）", async () => {
+    const h = await harness({ items: [itemOf({ id: "item-1", number: 12 })] });
+    const session = await h.requirementsV2.createLarkRecordSession(PROJECT, "rec1", "zh-CN", {});
+    const writing = h.call(session.id, "lark_record_update", { fields: { 状态: "测试中" } });
+    await h.approvalService.decide((await h.pendingCard(session.id)).id, { decision: "accept" });
+    expect((await writing).isError).toBe(false);
+    expect(h.afterWrite).toHaveBeenCalledWith(PROJECT);
+  });
+
+  it("Lark 工具没做成、而本机的 Lark 用不了：入账时在条目上记 larkUnavailable（会话页据此才提示登录，M6）；能用、或别的工具都不记", async () => {
+    const h = await harness({ kind: "signed_out" });
+    const completed = (tool: string, success: boolean): RuntimeEventDraft =>
+      ({ type: "item.completed", payload: { item: { type: "dynamicToolCall", id: "i1", tool, success, contentItems: [] } }, threadRef: null, turnRef: null, ts: 1 }) as unknown as RuntimeEventDraft;
+    const itemOfEvent = (event: RuntimeEventDraft) => (event.payload as { item: Record<string, unknown> }).item;
+    expect(itemOfEvent(h.tools.decorate(completed("suduo_lark_record_get", false)))["larkUnavailable"]).toBe("signed_out");
+    // 成功的、不是 Lark 的工具：不记。
+    expect(itemOfEvent(h.tools.decorate(completed("suduo_lark_record_get", true)))["larkUnavailable"]).toBeUndefined();
+    expect(itemOfEvent(h.tools.decorate(completed("suduo_requirement_get", false)))["larkUnavailable"]).toBeUndefined();
+    h.setKind("needs_relogin");
+    expect(itemOfEvent(h.tools.decorate(completed("suduo_lark_record_update", false)))["larkUnavailable"]).toBe("needs_relogin");
+    // 登录着时没做成（比如行不在表里）：不记。
+    h.setKind("signed_in");
+    expect(itemOfEvent(h.tools.decorate(completed("suduo_lark_record_get", false)))["larkUnavailable"]).toBeUndefined();
+  });
+});
+
 describe("列表、我的工作、试做标签用 LK-n", () => {
   it("会话列表与我的工作带外部条目（requirement 仍只表示 SuDuo 需求，不按需求查云端）", async () => {
     const h = await harness();
@@ -1326,6 +1381,8 @@ describe("讨论里的改动提案（X6；需求 4.8、R11、R12、R16、R18、R
     expect(response).toMatchObject({ outcome: "applied", recorded: true, proposal: { status: "applied" } });
     expect(rawText(rec1(h).fields["进展"])).toBe("10/16 完成手机号登录改造\n10/17 已接入验证码服务");
     expect(h.remote.decideChangeProposal).toHaveBeenCalledWith(proposal.id, { decision: "applied", larkUser: { openId: "ou_me", name: "小苏" }, result: { recordId: "rec1" } });
+    // 写成了：丢掉这个项目的看板缓存（X7 复核 M3）。
+    expect(h.afterWrite).toHaveBeenCalledWith(PROJECT);
     await vi.waitFor(() => expect(h.remote.recordExternalWrite).toHaveBeenCalled());
     expect(h.remote.recordExternalWrite).toHaveBeenCalledWith("item-1", {
       operation: "update",
@@ -1457,5 +1514,22 @@ describe("讨论里的改动提案（X6；需求 4.8、R11、R12、R16、R18、R
       forwarded: "/v2/change-proposals/p-1/decisions",
       body: { decision: "dismissed" },
     });
+    // 浏览器只能记「不用了」（X7 复核 L1）：带来的 Lark 账号、结果不转发；「已写入」「写入失败」只由本机的 apply 记。
+    forward.mockClear();
+    expect(
+      (await context.server.inject({ method: "POST", url: "/api/v2/change-proposals/p-1/decisions", headers, payload: { decision: "dismissed", larkUser: { openId: "ou_x", name: "X" } } })).json(),
+    ).toEqual({ forwarded: "/v2/change-proposals/p-1/decisions", body: { decision: "dismissed" } });
+    for (const decision of ["applied", "failed", "bogus"]) {
+      const response = await context.server.inject({
+        method: "POST",
+        url: "/api/v2/change-proposals/p-1/decisions",
+        headers,
+        payload: { decision, larkUser: { openId: "ou_x", name: "X" }, result: { recordId: "rec1" } },
+      });
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toMatchObject({ error: { code: "VALIDATION_ERROR" } });
+      expect(response.json().error.message).not.toMatch(/[\u4e00-\u9fff]/u);
+    }
+    expect(forward).toHaveBeenCalledTimes(1);
   });
 });

@@ -607,8 +607,32 @@ describe("代次号、退出、换账号与改应用（K18）", () => {
     expect(await context.auth.accessToken()).toBe(token);
     expect(context.fake.requests.filter((item) => item.fields["grant_type"] === "refresh_token")).toHaveLength(0);
     context.advance(3 * 60_000);
-    await expect(context.auth.accessToken()).rejects.toMatchObject({ kind: "needs_relogin", reason: "expired" });
-    expect(context.auth.connection()).toMatchObject({ kind: "needs_relogin", reason: "expired" });
+    // 原因照实说：没拿到「保持登录」、约 2 小时就过期（不是「太久没用」，X7 复核 L2）。
+    await expect(context.auth.accessToken()).rejects.toMatchObject({ kind: "needs_relogin", reason: "no_offline_access" });
+    expect(context.auth.connection()).toMatchObject({ kind: "needs_relogin", reason: "no_offline_access" });
+  });
+
+  it("换账号时新账号登录因应用问题失败（如不在可用范围）、之后退出：是「未登录」，不是「应用有问题」（X7 复核 L2）", async () => {
+    const context = await setup();
+    await signIn(context);
+    context.fake.devicePolls = [{ status: 400, json: { code: 20010, error: "unauthorized_client", error_description: "user not in availability" } }];
+    expect(await signIn(context)).toMatchObject({ status: "failed", error: "app_error", appErrorReason: "not_available" });
+    // 旧登录照常可用。
+    expect(context.auth.connection()).toMatchObject({ kind: "signed_in" });
+    await context.auth.logout();
+    expect(context.auth.connection()).toMatchObject({ kind: "signed_out", reason: null });
+  });
+
+  it("新登录成功、退出时通知（本机按 Lark 身份缓存的看板与工具缓存据此丢掉，X7 复核 M3）", async () => {
+    let changed = 0;
+    const context = await setup({ onSessionChanged: () => (changed += 1) });
+    await signIn(context);
+    expect(changed).toBe(1);
+    context.fake.devicePolls = [{ status: 400, json: { error: "access_denied" } }];
+    expect(await signIn(context)).toMatchObject({ status: "failed", error: "denied" });
+    expect(changed).toBe(1);
+    await context.auth.logout();
+    expect(changed).toBe(2);
   });
 
   it("换账号成功时旧登录正在续期：续期结果作废，拿到的新 refresh token 被撤销；调用方拿到新账号的令牌", async () => {

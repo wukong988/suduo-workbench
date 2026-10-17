@@ -27,8 +27,9 @@ const SECTION_COLLAPSE_LINES = 8;
  * Lark 一行的内容（需求 4.4，速览与详情页共用）：对应上的字段（优先级、负责人、模块 / 标签）、分段文字（纯文本，过长可展开）、
  * 链接（Lark 文档用文档图标，其余用链接图标，新标签页打开）；旧表的行按 Lark 原字段名逐个显示并注明；最后是「SuDuo 动态」。
  * SuDuo 的评论、附件、状态 / 负责人 / 优先级菜单不显示（Lark 有自己的，SuDuo 里只看不改）。
+ * `disconnected`：项目已断开 Lark 看板（需求 4.11）——注明「这个项目已不再接 Lark 看板」，而不是「来自之前接的表」（X7 复核 M5）。
  */
-export function LarkRecordContent({ record, variant }: { record: LarkRecordDto; variant: "peek" | "page" }) {
+export function LarkRecordContent({ record, variant, disconnected = false }: { record: LarkRecordDto; variant: "peek" | "page"; disconnected?: boolean }) {
   const t = useT();
   const text = t.larkBoard.peek;
   const title = record.title.trim() === "" ? t.larkBoard.card.untitled : record.title;
@@ -39,7 +40,9 @@ export function LarkRecordContent({ record, variant }: { record: LarkRecordDto; 
       ) : (
         <h1 className="m-0 text-display font-semibold break-words" data-testid="lark-record-title">{title}</h1>
       )}
-      {record.fromCurrentTable ? null : (
+      {disconnected ? (
+        <LarkBoardDisconnectedNotice />
+      ) : record.fromCurrentTable ? null : (
         <Banner tone="info" title={text.oldTable} data-testid="lark-old-table">
           {text.oldTableDescription}
         </Banner>
@@ -83,6 +86,16 @@ export function LarkRecordContent({ record, variant }: { record: LarkRecordDto; 
         )}
       </section>
     </>
+  );
+}
+
+/** 项目已断开 Lark 看板（需求 4.11）：挂在这一行上的讨论、会话照常可用，只说明（ADR-0004：告知不拒绝）。 */
+export function LarkBoardDisconnectedNotice() {
+  const t = useT();
+  return (
+    <Banner tone="info" title={t.larkBoard.peek.boardDisconnected} data-testid="lark-board-disconnected">
+      {t.larkBoard.peek.boardDisconnectedDescription}
+    </Banner>
   );
 }
 
@@ -286,7 +299,9 @@ function ActivityEntry({ entry }: { entry: ExternalItemActivityEntryDto }) {
   } else if (entry.action === "change_proposal.failed" && proposal !== null) {
     const code = proposal.code;
     const reasons = t.rooms.proposal.failure;
-    summary = text.proposalFailed(detail, code !== null && code in reasons ? reasons[code as keyof typeof reasons] : (proposal.message ?? reasons.other));
+    // 认得的原因按看的人的语言说；「其他」与认不出的用点按者记下的原话（X7 复核 L5：不吞掉 Lark 给的说明）。
+    const known = code !== null && code !== "other" && code in reasons ? reasons[code as keyof typeof reasons] : null;
+    summary = text.proposalFailed(detail, known ?? (proposal.message || reasons.other));
     larkUser = proposal.larkUser?.name ?? null;
   } else if (entry.action === "external_item.created" || entry.write === null) summary = text.created;
   else if (entry.write.operation === "create") summary = text.createdRow;
