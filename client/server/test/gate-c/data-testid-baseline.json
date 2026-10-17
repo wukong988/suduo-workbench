@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 696,
+  "total": 699,
   "files": {
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
@@ -212,6 +212,7 @@
       "lark-board-edit",
       "lark-board-setting",
       "lark-board-setting-issues",
+      "lark-board-setting-mapping",
       "lark-board-setting-table"
     ],
     "web/src/features/lark/board/LarkBoardViews.tsx": [
@@ -249,6 +250,7 @@
       "lark-mapping-issues",
       "lark-open-table",
       "lark-refresh",
+      "lark-refresh-failed",
       "lark-requirements-page",
       "lark-search",
       "lark-source-line",
@@ -257,7 +259,8 @@
       "lark-view-switch"
     ],
     "web/src/features/lark/board/LarkStates.tsx": [
-      "lark-open"
+      "lark-open",
+      "lark-state"
     ],
     "web/src/features/lark/LarkGate.tsx": [
       "lark-gate",

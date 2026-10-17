@@ -20,17 +20,18 @@ export function LarkStateBlock({
   description,
   action,
   className,
-  testId,
+  state,
 }: {
   icon: ReactNode;
   title: string;
   description?: string | null;
   action?: ReactNode;
   className?: string;
-  testId: string;
+  /** 哪一种说明（测试与端到端按它定位）。 */
+  state: "permission" | "not-found" | "site" | "no-board" | "empty";
 }) {
   return (
-    <section className={cn("flex flex-col items-center justify-center gap-3 px-6 py-12 text-center", className)} data-testid={testId}>
+    <section className={cn("flex flex-col items-center justify-center gap-3 px-6 py-12 text-center", className)} data-testid="lark-state" data-lark-state={state}>
       <span aria-hidden="true" className="flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground [&_svg]:size-5">
         {icon}
       </span>
@@ -84,7 +85,7 @@ export function LarkFailureState({
   if (code === "LARK_PERMISSION") {
     return (
       <LarkStateBlock
-        testId="lark-state-permission"
+        state="permission"
         icon={<LockKeyholeIcon />}
         title={scope === "board" ? text.states.permissionTitle : text.peek.permissionTitle}
         description={text.states.permissionDescription}
@@ -95,7 +96,7 @@ export function LarkFailureState({
   if (code === "LARK_NOT_FOUND") {
     return (
       <LarkStateBlock
-        testId="lark-state-not-found"
+        state="not-found"
         icon={<SearchXIcon />}
         title={scope === "board" ? text.states.notFoundTitle : text.peek.notFoundTitle}
         description={scope === "board" ? text.states.notFoundDescription : text.peek.notFoundDescription}
@@ -110,7 +111,7 @@ export function LarkFailureState({
     };
     return (
       <LarkStateBlock
-        testId="lark-state-site"
+        state="site"
         icon={<AlertTriangleIcon className="text-warning" />}
         title={text.states.siteMismatchTitle}
         description={site("linkSite") === "" ? failure.message : text.states.siteMismatchDescription(site("linkSite"), site("appSite"))}
@@ -126,7 +127,7 @@ export function LarkFailureState({
     );
   }
   if (code === "LARK_BOARD_NOT_CONFIGURED") {
-    return <LarkStateBlock testId="lark-state-no-board" icon={<InboxIcon />} title={text.states.noBoardTitle} description={text.states.noBoardDescription} />;
+    return <LarkStateBlock state="no-board" icon={<InboxIcon />} title={text.states.noBoardTitle} description={text.states.noBoardDescription} />;
   }
   return (
     <RegionError

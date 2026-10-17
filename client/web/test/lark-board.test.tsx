@@ -268,7 +268,11 @@ async function renderPlain(element: ReactNode): Promise<HTMLDivElement> {
   return node;
 }
 
-const $ = (testid: string) => document.querySelector<HTMLElement>(`[data-testid="${testid}"]`);
+const $ = (testid: string) => {
+  // 读不到时的说明块是同一个 testid，按种类区分：lark-state-permission → [data-testid="lark-state"][data-lark-state="permission"]。
+  const state = /^lark-state-(.+)$/u.exec(testid);
+  return document.querySelector<HTMLElement>(state === null ? `[data-testid="${testid}"]` : `[data-testid="lark-state"][data-lark-state="${state[1]!}"]`);
+};
 const $$ = (testid: string) => Array.from(document.querySelectorAll<HTMLElement>(`[data-testid="${testid}"]`));
 const location = () => router!.state.location;
 

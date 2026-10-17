@@ -370,7 +370,7 @@ export function LarkRequirementsPage({ projectId, config }: { projectId: string;
           ) : data.records.length === 0 ? (
             <div className="flex flex-1 items-center justify-center bg-background">
               <LarkStateBlock
-                testId="lark-state-empty"
+                state="empty"
                 icon={<InboxIcon />}
                 title={text.states.emptyTitle}
                 description={text.states.emptyDescription}
