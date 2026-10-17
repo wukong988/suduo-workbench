@@ -55,7 +55,7 @@ const LATE_TICK_MS = 5 * 60_000;
 const DEFAULT_REFRESH_LIFETIME_MS = 7 * 24 * 3_600_000;
 /** 登录结束后结果再留这么久，前端轮询还能取到（技术设计 6.3）。 */
 const FINISHED_KEEP_MS = 10 * 60_000;
-/** 续期因网络、应用问题或未知错误没成功：这么久内不再打 Lark（保留状态、下次再试）。 */
+/** 续期因网络、应用问题或未知错误没成功：后台主动续期这么久内不再打 Lark（保留状态、下次再试）；用户操作触发的续期不受它限制。 */
 const FAILURE_BACKOFF_MS = 60_000;
 /** 登录信息写盘失败后的重试间隔（K17）。 */
 const SAVE_RETRY_MS = 30_000;
@@ -385,6 +385,11 @@ export class LarkAuth {
     if (session.accessExpiresAt - this.now() > ACCESS_REFRESH_MARGIN_MS) return session.accessToken;
     // 没有 refresh token（没授予「保持登录」）：续不了，没过期就用到最后（过期由 usableSession 报需要重新登录）。
     if (session.refreshToken === "") return session.accessToken;
+    // 刚续期失败、旧令牌还能用：先用着，不反复打 Lark；旧令牌也快不能用了就照样立即再试（用户的操作不被退避挡住）。
+    const failure = this.refreshFailure;
+    if (failure !== null && failure.until > this.now() && session.accessExpiresAt - this.now() > ACCESS_STILL_USABLE_MS) {
+      return session.accessToken;
+    }
     try {
       return (await this.refreshSession()).accessToken;
     } catch (error) {
@@ -433,7 +438,7 @@ export class LarkAuth {
     const refreshExpiresAt = session.refreshExpiresAt ?? session.refreshedAt + DEFAULT_REFRESH_LIFETIME_MS;
     if (refreshExpiresAt - this.now() > PROACTIVE_WINDOW_MS) return;
     try {
-      await this.refreshSession();
+      await this.refreshSession({ background: true });
       this.log({ event: "suduo.lark.proactive_refreshed" });
     } catch (error) {
       this.log({ event: "suduo.lark.proactive_refresh_failed", kind: error instanceof LarkApiError ? error.kind : "unknown" });
@@ -628,16 +633,17 @@ export class LarkAuth {
 
   // ── 内部：续期 ────────────────────────────────────────────────────────────
 
-  private refreshSession(): Promise<LarkSessionFile> {
+  /** 单飞续期。background = 后台主动续期：失败后的退避只约束它，用户操作（看板、工具、提案）总会真的再试一次。 */
+  private refreshSession(options: { background?: boolean } = {}): Promise<LarkSessionFile> {
     if (this.refreshing !== null) return this.refreshing;
-    const run: Promise<LarkSessionFile> = this.runRefresh().finally(() => {
+    const run: Promise<LarkSessionFile> = this.runRefresh(options.background === true).finally(() => {
       if (this.refreshing === run) this.refreshing = null;
     });
     this.refreshing = run;
     return run;
   }
 
-  private async runRefresh(): Promise<LarkSessionFile> {
+  private async runRefresh(background: boolean): Promise<LarkSessionFile> {
     const app = this.appCredentials();
     if (app === null) throw notConfigured();
     const session = this.sessionFor(app);
@@ -645,7 +651,7 @@ export class LarkAuth {
     if (session.needsRelogin !== null) throw needsRelogin(session.needsRelogin.reason);
     if (session.refreshToken === "") throw needsRelogin("expired");
     const failure = this.refreshFailure;
-    if (failure !== null && failure.until > this.now()) throw failure.error;
+    if (background && failure !== null && failure.until > this.now()) throw failure.error;
     return await this.refreshWith(app, session, true);
   }
 

@@ -425,6 +425,22 @@ describe("令牌与续期（K17）", () => {
     expect(context.auth.connection().kind).toBe("signed_in");
   });
 
+  it("退避只约束后台续期：旧令牌快不能用时，用户操作照样立即再试", async () => {
+    const context = await setup();
+    context.fake.accessExpiresIn = 60;
+    await signIn(context);
+    const old = session(context)["accessToken"];
+    context.fake.on("POST /oauth/v3/token", () => ({ status: 400, json: { error: "invalid_grant", error_description: "weird" } }));
+    expect(await context.auth.accessToken()).toBe(old);
+    const failures = context.fake.count("POST /oauth/v3/token");
+    // 还在 60 秒退避期内，但旧令牌只剩 20 秒：照样去续，拿到新的
+    context.advance(40_000);
+    context.fake.on("POST /oauth/v3/token", () => ({ status: 200, json: { ...context.fake.issue(), code: 0 } }));
+    const fresh = await context.auth.accessToken();
+    expect(fresh).not.toBe(old);
+    expect(context.fake.count("POST /oauth/v3/token")).toBe(failures + 1);
+  });
+
   it("多个本机服务共用数据目录：收到 20073 先重读文件，已换成新的就直接用、不判需要重新登录", async () => {
     const context = await setup();
     context.fake.accessExpiresIn = 60;
