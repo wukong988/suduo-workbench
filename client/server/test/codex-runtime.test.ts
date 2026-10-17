@@ -6,9 +6,10 @@ import {
   type RpcConnection,
   type RpcInbound,
   type RpcRequestOptions,
+  type RuntimeEventDraft,
   toolCallConfirmOptions,
 } from "@suduo/client-contracts";
-import { CodexRuntime } from "../src/infrastructure/runtime/codex/codex-runtime.js";
+import { CodexRuntime, LateEvents, withLateEvents } from "../src/infrastructure/runtime/codex/codex-runtime.js";
 import type { SuDuoToolGate } from "../src/infrastructure/mcp/tool-gate.js";
 import { testToolConsent } from "./helpers/tool-consent.js";
 import { ToolConsentService } from "../src/application/session-tools/tool-consent.js";
@@ -495,6 +496,7 @@ describe("SuDuo 工具调用前确认（能力层一期 C1-2，2026-10-12 实测
     const runtime = createRuntime(connection, gate);
     await start(runtime);
     consent.grantFullConsent("s-1");
+    connection.lingerMs = 50;
     connection.inbound = [startedCall("call-d", "lark_record_delete", { record_id: "rec9" }), elicitation(101, { record_id: "rec9" })];
     const events = await drain(runtime);
     const cards = events.filter((event) => event.type === "approval.requested").map((event) => asObject(event.payload));
@@ -513,6 +515,7 @@ describe("SuDuo 工具调用前确认（能力层一期 C1-2，2026-10-12 实测
     });
     const runtime2 = createRuntime(second, { ...gate, describe: (a, b) => fresh.describe(a, b), preCall: (a, b, c) => fresh.preCall(a, b, c) });
     await start(runtime2);
+    second.lingerMs = 50;
     second.inbound = [
       startedCall("call-u", "lark_record_update", { fields: { 状态: "测试中" } }),
       elicitation(103, { fields: { 状态: "测试中" } }),
@@ -526,6 +529,47 @@ describe("SuDuo 工具调用前确认（能力层一期 C1-2，2026-10-12 实测
     expect(extrasCalls.find((call) => call.tool === "lark_record_update")?.args).toEqual({ fields: { 状态: "测试中" } });
     expect(second.responses).toEqual([{ id: 102, result: { action: "accept" } }]);
     expect(fresh.takeTicket("s-1", "lark_record_create")).toBe(false);
+  });
+
+  it("出卡前的补充慢（X4 复核）：不卡住所有会话共用的消息循环，后面的消息先交出；备卡期间被撤回就不出卡、不回包", async () => {
+    const consent = new ToolConsentService({
+      grantFor: (sessionId) => (sessionId === "s-1" ? { sessionId, toolNames: ["suduo_lark_record_update", "suduo_comment_submit"], toolTimeoutSec: 600 } : null),
+      approvals: { listBySession: () => [] },
+    });
+    const slowGate: SuDuoToolGate = {
+      describe: (sessionId, tool) => consent.describe(sessionId, tool),
+      preCall: (sessionId, tool, options) => consent.preCall(sessionId, tool, options),
+      cardExtras: (_sessionId, tool) => new Promise((resolve) => setTimeout(() => resolve({ options: toolCallConfirmOptions(tool) }), 80)),
+    };
+    const connection = new FakeRpcConnection();
+    const runtime = createRuntime(connection, slowGate);
+    await start(runtime);
+    connection.lingerMs = 200;
+    connection.inbound = [
+      startedCall("call-u", "lark_record_update", { fields: { 状态: "测试中" } }),
+      elicitation(111, { fields: { 状态: "测试中" } }),
+      // 备卡期间又来的消息：照常先交出。
+      startedCall("call-c", "comment_submit", { body: "后来的" }),
+    ];
+    const events = await drain(runtime);
+    const cardIndex = events.findIndex((event) => event.type === "approval.requested");
+    const laterIndex = events.findIndex((event) => event.type !== "approval.requested" && JSON.stringify(event.payload).includes("call-c"));
+    expect(cardIndex).toBeGreaterThan(-1);
+    expect(laterIndex).toBeGreaterThan(-1);
+    expect(laterIndex).toBeLessThan(cardIndex);
+
+    const withdrawn = new FakeRpcConnection();
+    const runtime2 = createRuntime(withdrawn, slowGate);
+    await start(runtime2);
+    withdrawn.lingerMs = 200;
+    withdrawn.inbound = [
+      startedCall("call-u", "lark_record_update", { fields: { 状态: "测试中" } }),
+      elicitation(112, { fields: { 状态: "测试中" } }),
+      { kind: "notification", method: "serverRequest/resolved", params: { threadId: "thread-1", requestId: 112 } },
+    ];
+    const events2 = await drain(runtime2);
+    expect(events2.filter((event) => event.type === "approval.requested")).toHaveLength(0);
+    expect(withdrawn.responses).toEqual([]);
   });
 
   it("只读工具、本会话已完全同意的写：直接回 accept，不出卡（完全同意时给工具服务留通行票与标注）", async () => {
@@ -621,6 +665,8 @@ class FakeRpcConnection implements RpcConnection {
   failConfigRead = false;
   /** 送完 inbound 后让消息流抛出这个错误（模拟连接异常断开）。 */
   failWith: Error | null = null;
+  /** 送完 inbound 后消息流再等这么久才结束。 */
+  lingerMs = 0;
 
   async request(
     method: string,
@@ -708,6 +754,8 @@ class FakeRpcConnection implements RpcConnection {
   }): AsyncIterable<RpcInbound> {
     void options;
     yield* this.inbound;
+    // 消息送完后连接再开一会儿（异步备好的确认卡要在连接还在时交出来）。
+    if (this.lingerMs > 0) await new Promise((resolve) => setTimeout(resolve, this.lingerMs));
     if (this.failWith !== null) throw this.failWith;
   }
 
@@ -732,3 +780,45 @@ function asObject(value: JsonValue | undefined): Record<string, JsonValue> {
   }
   return value as Record<string, JsonValue>;
 }
+
+describe("withLateEvents：Codex 消息与异步备好的确认卡合成一条流（X4 复核）", () => {
+  const event = (type: string) => ({ source: "test", type, payload: {}, threadRef: null, turnRef: null, ts: 0, dedupeKey: type }) as unknown as RuntimeEventDraft;
+  const note = (method: string) => ({ kind: "notification", method, params: {} }) as unknown as RpcInbound;
+
+  it("每次等都是新的 promise（不在同一个上越挂越多，独立复核 H1）；push 叫醒正在等的那一个", async () => {
+    const late = new LateEvents();
+    expect(late.changed()).not.toBe(late.changed());
+    let woke = false;
+    void late.changed().then(() => (woke = true));
+    late.push(event("a"));
+    await Promise.resolve();
+    expect(woke).toBe(true);
+    expect(late.take().map((item) => item.type)).toEqual(["a"]);
+    late.push(event("b"));
+    expect(late.discard((item) => item.type === "b")).toBe(true);
+    expect(late.discard((item) => item.type === "b")).toBe(false);
+    expect(late.take()).toEqual([]);
+  });
+
+  it("等 Codex 下一条消息时卡片先备好：先交出卡片，正在等的那条消息不丢、按顺序接着交", async () => {
+    const late = new LateEvents();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    async function* messages(): AsyncIterable<RpcInbound> {
+      yield note("first");
+      await gate;
+      yield note("second");
+    }
+    const seen: string[] = [];
+    const run = (async () => {
+      for await (const next of withLateEvents(messages(), late)) {
+        seen.push("event" in next ? `event:${next.event.type}` : `message:${(next.message as { method: string }).method}`);
+        if (seen.length === 2) release();
+      }
+    })();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    late.push(event("card"));
+    await run;
+    expect(seen).toEqual(["message:first", "event:card", "message:second"]);
+  });
+});

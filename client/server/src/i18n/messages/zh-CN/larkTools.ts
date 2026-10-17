@@ -28,7 +28,7 @@ export const larkTools = {
     },
     recordUpdate: {
       description:
-        "改本项目接入的 Lark 表里的一行。fields 是「字段名 → 新值」；文字字段可以写 {\"append\": \"…\"} 追加在原内容后面（换行接上）。支持文本、数字、单选（选项名）、多选（选项名数组）、日期（ISO 或毫秒时间戳）、复选框、超链接；写 null 清空。调用前 SuDuo 会请用户确认，确认卡上显示当前值与写入后的值。",
+        "改本项目接入的 Lark 表里的一行。fields 是「字段名 → 新值」；文字字段可以写 {\"append\": \"…\"} 追加在原内容后面（换行接上）。支持文本、数字、单选（选项名）、多选（选项名数组）、日期（ISO 或秒 / 毫秒时间戳）、复选框、超链接；写 null 清空。调用前 SuDuo 会请用户确认，确认卡上显示当前值与写入后的值。",
       recordId: "行 id；从 Lark 行开的会话可省略，缺省是当前这一行。",
       fields: "字段名 → 新值，或 {\"append\": \"追加的文字\"}（只用于文字字段）。",
     },
@@ -97,7 +97,7 @@ export const larkTools = {
       singleSelect: (options: string) => `要写一个选项名，可选：${options}`,
       multiSelect: (options: string) => `要写选项名的数组，可选：${options}`,
       unknownOption: (value: string, options: string) => `没有选项「${value}」，可选：${options}`,
-      date: "要写日期（ISO 格式，如 2026-10-17 或 2026-10-17T10:00:00+08:00，或毫秒时间戳）",
+      date: "要写日期（ISO 格式，如 2026-10-17 或 2026-10-17T10:00:00+08:00，或秒 / 毫秒时间戳）",
       checkbox: "要写 true 或 false",
       url: "要写 http(s) 链接，或 {\"link\": \"…\", \"text\": \"…\"}",
       appendTextOnly: "只有文字字段能追加（{\"append\": \"…\"}）",
@@ -154,6 +154,7 @@ export const larkTools = {
       readonlySession: "这个会话是只读档，SuDuo 不执行写入。",
       failed: (reason: string) => `写入 Lark 没有成功：${reason}`,
       unconfirmed: (reason: string) => `写入 Lark 的结果不确定（${reason}）：请让用户在 Lark 里核对，不要直接重试。`,
+      duplicateSubmit: "Lark 说这是重复提交，前一次可能已经生效",
       conflictRetried: "Lark 说这张表正在被写，SuDuo 间隔 1 秒重试了 3 次仍没写进去。",
     },
     /** 需求工具在 Lark 行上（技术设计 4.2）。 */

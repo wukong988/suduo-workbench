@@ -56,7 +56,7 @@ import type { SkillRootsProvider } from "./application/skill-roots.js";
 import { ProjectService } from "./application/project-service.js";
 import { consumeRuntimeUntilAborted } from "./application/runtime-consumer.js";
 import { RuntimeEventIngestor } from "./application/runtime-event-ingestor.js";
-import { RuntimeSupervisor } from "./application/runtime-supervisor.js";
+import { RuntimeSupervisor, toolServerTools } from "./application/runtime-supervisor.js";
 import { SessionService, type SessionThreadSetup } from "./application/session-service.js";
 import { SessionRunStatusService } from "./application/session-run-status-service.js";
 import { SessionListService } from "./application/session-list-service.js";
@@ -129,7 +129,7 @@ import { CapabilityStore } from "./application/capabilities/capability-store.js"
 import { SkillInstaller } from "./application/capabilities/skill-installer.js";
 import { UpstreamMcpPool } from "./application/capabilities/upstream-mcp-pool.js";
 import { CapabilityToolRegistry } from "./application/capabilities/capability-tools.js";
-import { ToolConsentService } from "./application/session-tools/tool-consent.js";
+import { suDuoToolGateOf, ToolConsentService } from "./application/session-tools/tool-consent.js";
 import type { SuDuoToolGate } from "./infrastructure/mcp/tool-gate.js";
 import { ClaudeSkillPlugins } from "./application/capabilities/claude-skill-plugins.js";
 import { SkillMountService } from "./application/capabilities/skill-mount.js";
@@ -306,12 +306,11 @@ export function createSuDuoApplication(
   );
   // 工具调用前确认的闸门（能力层一期 C1-2，ADR-0020）：会话状态（令牌、能力库工具表、完全同意）在下方组装，
   // 运行时只在 Agent 来问时用到它，那时已就绪。
-  const toolGate: SuDuoToolGate = {
-    describe: (sessionId, mcpName) => toolConsent.describe(sessionId, mcpName),
-    preCall: (sessionId, mcpName) => toolConsent.preCall(sessionId, mcpName),
-    // 出卡前的补充（需求看板接入 Lark X4，K10、K11、K22）：选项与 Lark 写入的预览，由会话工具服务给出。
-    cardExtras: (sessionId, mcpName, args) => sessionTools.cardExtras(sessionId, mcpName, args),
-  };
+  // 出卡前的补充（需求看板接入 Lark X4，K10、K11、K22）：选项与 Lark 写入的预览，由会话工具服务给出。
+  const toolGate: SuDuoToolGate = suDuoToolGateOf(
+    () => toolConsent,
+    (sessionId, mcpName, args) => sessionTools.cardExtras(sessionId, mcpName, args),
+  );
   const runtime = new CodexRuntime({
     toolGate,
     transport: options.runtimeTransport ?? new StdioCodexTransport(),
@@ -516,6 +515,10 @@ export function createSuDuoApplication(
     remote: requirementsRemote,
     roomTasks,
     externalRefs: externalSessionRefs,
+    toolNamesOf: (sessionId) => {
+      const binding = threads.getPrimary(sessionId);
+      return binding === null || binding === undefined ? null : toolServerTools(binding.metadata);
+    },
   });
   // 会话里的 Lark（X4）：有 Lark 看板的项目里所有会话都挂 Lark 工具（K13）；从 Lark 行开的会话的需求卡以本人身份读。
   const larkTools = new LarkTools({
@@ -530,6 +533,10 @@ export function createSuDuoApplication(
     boardOf: (remoteProjectId) => larkTools.config(remoteProjectId),
     record: (remoteProjectId, recordId, location) => larkBoard.record(remoteProjectId, recordId, location),
     who: () => larkAuth.currentUser()?.name ?? null,
+    anchorUrl: (remoteProjectId, target) =>
+      requirementsRemote
+        .listExternalItems(remoteProjectId, { baseToken: target.baseToken, tableId: target.tableId })
+        .then((response) => response.items.find((item) => item.id === target.externalItemId)?.url ?? null),
   });
   // 本机调度在下方组装；会话状态变化的回调运行时它已就绪。
   let cancelQueuedTurns: ((sessionId: string, reason?: string) => void) | null = null;

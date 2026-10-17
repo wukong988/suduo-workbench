@@ -25,7 +25,7 @@ export const larkTools: typeof zh = {
     },
     recordUpdate: {
       description:
-        "Change a row of this project's connected Lark table. fields maps field name → new value; text fields also take {\"append\": \"…\"} to add after the current content (on a new line). Supports text, number, single select (option name), multiple select (array of option names), date (ISO or millisecond timestamp), checkbox and URL; null clears a field. SuDuo asks the user to confirm before the call and shows the current and new values.",
+        "Change a row of this project's connected Lark table. fields maps field name → new value; text fields also take {\"append\": \"…\"} to add after the current content (on a new line). Supports text, number, single select (option name), multiple select (array of option names), date (ISO or a timestamp in seconds or milliseconds), checkbox and URL; null clears a field. SuDuo asks the user to confirm before the call and shows the current and new values.",
       recordId: "Row id. Optional in a session started from a Lark row; defaults to the current row.",
       fields: "Field name → new value, or {\"append\": \"text to add\"} (text fields only).",
     },
@@ -86,7 +86,7 @@ export const larkTools: typeof zh = {
       singleSelect: (options: string) => `it takes one option name; options: ${options}`,
       multiSelect: (options: string) => `it takes an array of option names; options: ${options}`,
       unknownOption: (value: string, options: string) => `there's no option "${value}"; options: ${options}`,
-      date: "it takes a date (ISO, like 2026-10-17 or 2026-10-17T10:00:00+08:00, or a millisecond timestamp)",
+      date: "it takes a date (ISO, like 2026-10-17 or 2026-10-17T10:00:00+08:00, or a timestamp in seconds or milliseconds)",
       checkbox: "it takes true or false",
       url: "it takes an http(s) link, or {\"link\": \"…\", \"text\": \"…\"}",
       appendTextOnly: "only text fields can be appended to ({\"append\": \"…\"})",
@@ -141,6 +141,7 @@ export const larkTools: typeof zh = {
       readonlySession: "This session is read-only, so SuDuo doesn't write.",
       failed: (reason: string) => `Writing to Lark didn't succeed: ${reason}`,
       unconfirmed: (reason: string) => `The result of the Lark write is uncertain (${reason}): ask the user to check in Lark; don't retry right away.`,
+      duplicateSubmit: "Lark says this is a duplicate submission; the earlier request may already have taken effect",
       conflictRetried: "Lark said the table is being written; SuDuo retried 3 times, 1 second apart, and it still didn't go in.",
     },
     elsewhere: "This requirement is in Lark: see its comments and attachments in Lark (suduo_lark_record_get reads the row's fields and links).",

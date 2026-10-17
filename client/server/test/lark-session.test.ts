@@ -17,7 +17,7 @@ import type { ExternalItemDto, ProjectExternalBoardDto } from "@suduo/cloud-cont
 import { ApprovalService } from "../src/application/approval-service.js";
 import { EventLedger } from "../src/application/event-ledger.js";
 import { LarkBoardService } from "../src/application/lark/lark-board-service.js";
-import { LarkChangeExecutor } from "../src/application/lark/lark-change-executor.js";
+import { LarkChangeExecutor, LarkWriteUnconfirmedError } from "../src/application/lark/lark-change-executor.js";
 import { RequirementsV2Service } from "../src/application/requirements-v2-service.js";
 import { RuntimeSupervisor } from "../src/application/runtime-supervisor.js";
 import { SessionService } from "../src/application/session-service.js";
@@ -27,7 +27,8 @@ import { LarkTools } from "../src/application/session-tools/lark-tools.js";
 import { RequirementTools } from "../src/application/session-tools/requirement-tools.js";
 import { SessionContextService } from "../src/application/session-tools/session-context.js";
 import { SessionToolService } from "../src/application/session-tools/session-tool-service.js";
-import { ToolConsentService } from "../src/application/session-tools/tool-consent.js";
+import { suDuoToolGateOf, ToolConsentService } from "../src/application/session-tools/tool-consent.js";
+import { toolCardExtras } from "../src/infrastructure/mcp/tool-gate.js";
 import { SessionListService } from "../src/application/session-list-service.js";
 import { MyWorkbenchService } from "../src/application/my-workbench-service.js";
 import { openBetterSqlite3Database } from "../src/infrastructure/db/better-sqlite3-database.js";
@@ -46,7 +47,7 @@ import { WorkspaceMappingRepository } from "../src/infrastructure/db/repositorie
 import { LarkBitable } from "../src/infrastructure/lark/lark-bitable.js";
 import { LarkClient, type LarkTokenSource } from "../src/infrastructure/lark/lark-client.js";
 import { LarkApiError } from "../src/infrastructure/lark/lark-errors.js";
-import { appendText, LARK_FIELD_TYPES, parseLarkWrite } from "../src/infrastructure/lark/lark-values.js";
+import { appendText, appendToRaw, LARK_FIELD_TYPES, parseLarkWrite, rawText } from "../src/infrastructure/lark/lark-values.js";
 import { RequirementsCredentialStore } from "../src/infrastructure/requirements-v2/credential-store.js";
 import type { RequirementsRemoteClient } from "../src/infrastructure/requirements-v2/remote-client.js";
 import { RequirementsSettingsStore } from "../src/infrastructure/requirements-v2/settings-store.js";
@@ -269,7 +270,13 @@ async function harness(options: { kind?: LarkConnectionKind; items?: ExternalIte
   const ledger = new EventLedger(database, events, approvals, { publish: () => undefined });
   const project = projects.create({ name: "商城", rootPath: root, rootPathKey: root });
   const context = new SessionContextService({ sessions, projects, projectRefs, refs, remote: remote as never, roomTasks, externalRefs });
-  context.setLark({ boardOf: (id) => larkTools.config(id), record: (id, recordId, location) => board.record(id, recordId, location), who: () => connection().user?.name ?? null });
+  context.setLark({
+    boardOf: (id) => larkTools.config(id),
+    record: (id, recordId, location) => board.record(id, recordId, location),
+    who: () => connection().user?.name ?? null,
+    // 与 server-application 一致：读不到这一行时需求卡用锚点记下的链接（R27）。
+    anchorUrl: (id, target) => remote.listExternalItems(id, { baseToken: target.baseToken, tableId: target.tableId }).then((response) => response.items.find((item) => item.id === target.externalItemId)?.url ?? null),
+  });
   const runtime = new FakeRuntime();
   const registry = new RuntimeRegistry();
   registry.register(runtime);
@@ -326,6 +333,8 @@ async function harness(options: { kind?: LarkConnectionKind; items?: ExternalIte
     fake,
     remote,
     items,
+    bitable,
+    connection,
     board,
     larkTools,
     executor,
@@ -422,8 +431,8 @@ describe("LarkChangeExecutor：预览、执行、按表串行与写冲突重试"
       executor.apply({ operation: "update", baseToken: BASE, tableId: TABLE, recordId: "rec1", fields: { 进展: { append: "B" } } }),
     ]);
     expect(fake.maxConcurrentWrites).toBe(1);
-    expect(first.fields).toEqual([{ name: "进展", value: "10/16 完成手机号登录改造\nA" }]);
-    expect(second.fields).toEqual([{ name: "进展", value: "10/16 完成手机号登录改造\nA\nB" }]);
+    expect(first.fields).toEqual([{ name: "进展", value: "10/16 完成手机号登录改造\nA", appended: "A" }]);
+    expect(second.fields).toEqual([{ name: "进展", value: "10/16 完成手机号登录改造\nA\nB", appended: "B" }]);
     expect(second.identity).toMatchObject({ name: "小苏", openId: "ou_me" });
     fake.writeDelayMs = 0;
     fake.writeConflicts = 3;
@@ -612,7 +621,8 @@ describe("会话里的 Lark 工具（需求 4.6、R10、R16、R17；技术设计
       recordId: "rec1",
       fields: [
         { name: "状态", value: "测试中" },
-        { name: "进展", value: "10/16 完成手机号登录改造\n10/17 接入验证码" },
+        // 追加只记追加的那段（X4 复核）：写入记录不存整段新值。
+        { name: "进展", value: "+ 10/17 接入验证码" },
       ],
       larkUser: { openId: "ou_me", name: "小苏" },
       origin: { kind: "session", ref: session.id },
@@ -633,6 +643,8 @@ describe("会话里的 Lark 工具（需求 4.6、R10、R16、R17；技术设计
     await vi.waitFor(() => expect(h.remote.recordExternalWrite).toHaveBeenCalled());
     expect(h.remote.ensureExternalItem).toHaveBeenCalledWith(PROJECT, expect.objectContaining({ recordId: "rec2", title: "订单导出" }));
     expect((h.remote.recordExternalWrite.mock.calls[0] as unknown[])[0]).toBe("item-20");
+    // 刚建的锚点下一张卡就用上（写入后清掉锚点清单缓存）。
+    expect(await h.tools.cardExtras(session.id, "lark_record_update", { record_id: "rec2", fields: { 状态: "待办" } })).toMatchObject({ larkChange: { record: { recordId: "rec2", code: "LK-20" } } });
     const before = h.approvals.listBySession(session.id).length;
     expect(h.text(await h.call(session.id, "lark_record_update", { record_id: "recNope", fields: { 状态: "待办" } }))).toContain("行 recNope 不在本项目接入的 Lark 表里");
     expect(h.text(await h.call(session.id, "lark_record_update", { record_id: "rec2", fields: { 优先级: "P9" } }))).toContain("没有选项「P9」");
@@ -696,6 +708,180 @@ describe("会话里的 Lark 工具（需求 4.6、R10、R16、R17；技术设计
     expect(extras).toMatchObject({ options: [{ id: "accept" }, { id: "acceptForSession" }, { id: "decline" }], larkChange: { record: { code: "LK-12" }, fields: [{ name: "状态", current: "开发中", next: "测试中" }] } });
     expect(await h.tools.cardExtras(session.id, "lark_record_update", { fields: { 不存在: 1 } })).toEqual({ skip: true });
     expect(await h.tools.cardExtras(session.id, "comment_submit", { body: "x" })).toMatchObject({ options: [{ id: "accept" }, { id: "acceptForSession" }, { id: "decline" }] });
+  });
+});
+
+describe("X4 独立复核的修正", () => {
+  const REC1_PUT = `PUT /open-apis/bitable/v1/apps/${BASE}/tables/${TABLE}/records/rec1`;
+  const CREATE_POST = `POST /open-apis/bitable/v1/apps/${BASE}/tables/${TABLE}/records`;
+  const rec1 = (h: Awaited<ReturnType<typeof harness>>) => h.table().records.find((record) => record.record_id === "rec1")!;
+
+  it("追加按原始值拼（HIGH A）：字符串接一行；纯文字分段合成整段；带链接 / 提及的分段原样保留、末尾加一段；很长也不截断", () => {
+    expect(appendToRaw("第一行", "第二行")).toEqual({ value: "第一行\n第二行", text: "第一行\n第二行" });
+    expect(appendToRaw(null, "只有它")).toEqual({ value: "只有它", text: "只有它" });
+    expect(appendToRaw([{ type: "text", text: "甲" }, { type: "text", text: "乙" }], "丙")).toEqual({ value: "甲乙\n丙", text: "甲乙\n丙" });
+    const rich = [{ type: "text", text: "见 " }, { type: "url", text: "PRD", link: "https://a.test/prd" }, { type: "mention", mentionType: "User", text: "@小李", token: "ou_li" }];
+    expect(appendToRaw(rich, "补充")).toEqual({ value: [...rich, { type: "text", text: "\n补充" }], text: "见 PRD@小李\n补充" });
+    const long = "长".repeat(25_000);
+    const appended = appendToRaw([{ type: "text", text: long }], "尾巴");
+    expect(appended.text).toHaveLength(25_000 + 3);
+    expect(rawText([{ type: "text", text: long }])).toHaveLength(25_000);
+  });
+
+  it("执行时追加保留富文本、长文不截断；预览标出只显示了前 2000 字（clipped）", async () => {
+    const h = await harness();
+    const long = "长".repeat(25_000);
+    const rich = [{ type: "url", text: "PRD", link: "https://a.test/prd" }, { type: "text", text: long }];
+    rec1(h).fields["进展"] = rich;
+    const change = { operation: "update" as const, baseToken: BASE, tableId: TABLE, recordId: "rec1", fields: { 进展: { append: "A" } } };
+    const preview = await h.executor.preview(change);
+    expect(preview.ok).toBe(true);
+    const field = preview.ok ? preview.preview.fields[0]! : null;
+    expect(field).toMatchObject({ name: "进展", appended: "A", clipped: true });
+    expect(field?.current).toHaveLength(2_001);
+    const result = await h.executor.apply(change);
+    expect(rec1(h).fields["进展"]).toEqual([...rich, { type: "text", text: "\nA" }]);
+    expect(result.fields[0]).toMatchObject({ name: "进展", appended: "A" });
+    expect(result.fields[0]!.value).toHaveLength(3 + 25_000 + 2);
+  });
+
+  it("写冲突重试时重新读这一行再拼（HIGH A）：别人刚写进去的不被旧值盖掉", async () => {
+    const h = await harness();
+    h.fake.on(REC1_PUT, () => {
+      // 第一次写时别人刚改了这一格，接口回写冲突；之后照常。
+      rec1(h).fields["进展"] = "别人刚写的";
+      h.fake.off(REC1_PUT);
+      return { json: { code: 1254291, msg: "Write conflict" } };
+    });
+    const result = await h.executor.apply({ operation: "update", baseToken: BASE, tableId: TABLE, recordId: "rec1", fields: { 进展: { append: "A" } } });
+    expect(rec1(h).fields["进展"]).toBe("别人刚写的\nA");
+    expect(result.fields).toEqual([{ name: "进展", value: "别人刚写的\nA", appended: "A" }]);
+  });
+
+  it("新建遇到重复提交（1254608）不再试、说结果未确认；改字段照样重试；请求过快只在执行器一层重试（LOW D）", async () => {
+    const h = await harness();
+    h.fake.on(CREATE_POST, () => ({ json: { code: 1254608, msg: "Duplicate submit" } }));
+    await expect(h.executor.apply({ operation: "create", baseToken: BASE, tableId: TABLE, recordId: null, fields: { 需求名: "新需求" } })).rejects.toBeInstanceOf(LarkWriteUnconfirmedError);
+    expect(h.fake.count(CREATE_POST)).toBe(1);
+    h.fake.on(REC1_PUT, () => {
+      h.fake.off(REC1_PUT);
+      return { json: { code: 1254608, msg: "Duplicate submit" } };
+    });
+    await h.executor.apply({ operation: "update", baseToken: BASE, tableId: TABLE, recordId: "rec1", fields: { 状态: "测试中" } });
+    expect(h.fake.count(REC1_PUT)).toBe(2);
+    expect(rec1(h).fields["状态"]).toBe("测试中");
+    // 追加、删行遇到重复提交也不再试（前一次可能已经生效：再试会多追加一遍，删行会读不到这一行）。
+    h.fake.on(REC1_PUT, () => ({ json: { code: 1254608, msg: "Duplicate submit" } }));
+    await expect(h.executor.apply({ operation: "update", baseToken: BASE, tableId: TABLE, recordId: "rec1", fields: { 进展: { append: "A" } } })).rejects.toBeInstanceOf(LarkWriteUnconfirmedError);
+    expect(h.fake.count(REC1_PUT)).toBe(3);
+    const REC2_DELETE = `DELETE /open-apis/bitable/v1/apps/${BASE}/tables/${TABLE}/records/rec2`;
+    h.fake.on(REC2_DELETE, () => ({ json: { code: 1254608, msg: "Duplicate submit" } }));
+    await expect(h.executor.apply({ operation: "delete", baseToken: BASE, tableId: TABLE, recordId: "rec2", fields: {} })).rejects.toBeInstanceOf(LarkWriteUnconfirmedError);
+    expect(h.fake.count(REC2_DELETE)).toBe(1);
+    h.fake.off(REC2_DELETE);
+    h.fake.off(REC1_PUT);
+    // 一直请求过快：执行器试 1 + 3 次，LarkClient 不再各自多试一次（否则是 8 次）。
+    h.fake.on(REC1_PUT, () => ({ status: 429, json: { code: 99991400, msg: "too many requests" } }));
+    await expect(h.executor.apply({ operation: "update", baseToken: BASE, tableId: TABLE, recordId: "rec1", fields: { 状态: "待办" } })).rejects.toMatchObject({ kind: "rate_limited" });
+    expect(h.fake.count(REC1_PUT)).toBe(3 + 4);
+    // 经工具调用：说结果不确定、请用户在 Lark 里核对（不说失败，也不让 Agent 直接重试）。
+    h.fake.off(REC1_PUT);
+    const session = await h.requirementsV2.createLarkRecordSession(PROJECT, "rec1", "zh-CN", {});
+    h.consent.admit(session.id, "lark_record_create", "user");
+    const created = h.text(await h.call(session.id, "lark_record_create", { fields: { 需求名: "新需求" } }));
+    expect(created).toContain("结果不确定");
+    expect(created).toContain("在 Lark 里核对，不要直接重试");
+    expect(h.fake.count(CREATE_POST)).toBe(2);
+  });
+
+  it("日期按秒给也认得（MEDIUM B）：小于 1e11 按秒；读不到当前值时预览按字段类型显示成时间", async () => {
+    const field = { name: "截止", type: LARK_FIELD_TYPES.dateTime, options: [] };
+    expect(parseLarkWrite(field, 1_700_000_000)).toEqual({ ok: true, intent: { kind: "set", value: 1_700_000_000_000, text: "2023-11-14T22:13:20.000Z" } });
+    expect(parseLarkWrite(field, "1700000000")).toMatchObject({ ok: true, intent: { value: 1_700_000_000_000 } });
+    expect(parseLarkWrite(field, 1_700_000_000_000)).toMatchObject({ ok: true, intent: { value: 1_700_000_000_000 } });
+    // 不像时间戳的数（写成数字的日期、9 位数字串）说明取值不对，不悄悄换算成 1970 年代。
+    expect(parseLarkWrite(field, 20261017)).toEqual({ ok: false, problem: { kind: "invalid", expected: "date" } });
+    expect(parseLarkWrite(field, "123456789")).toEqual({ ok: false, problem: { kind: "invalid", expected: "date" } });
+    const h = await harness();
+    const change = { operation: "update" as const, baseToken: BASE, tableId: TABLE, recordId: "rec1", fields: { 截止: 1_700_000_000 } };
+    await h.executor.preview(change);
+    expect(h.executor.placeholder(change).fields).toEqual([{ name: "截止", current: null, next: "2023-11-14T22:13:20.000Z" }]);
+    // 卡上的占位预览写别的行时，按缓存里的看板配置找字段类型（不是会话自己的表也显示成时间）。
+    const session = await h.requirementsV2.createProjectSession(PROJECT, "zh-CN", {});
+    await h.larkTools.config(PROJECT);
+    expect(h.larkTools.placeholderPreview(h.context.toolContext(session.id)!, "suduo_lark_record_update", { record_id: "rec2", fields: { 截止: 1_700_000_000 } }).fields).toEqual([
+      { name: "截止", current: null, next: "2023-11-14T22:13:20.000Z" },
+    ]);
+  });
+
+  it("出卡前的补充：云端一时出错照样出卡（读不到当前值）；整体超时也出卡（MEDIUM 2）", async () => {
+    const h = await harness({ items: [itemOf({ id: "item-1", number: 12 })] });
+    const session = await h.requirementsV2.createLarkRecordSession(PROJECT, "rec1", "zh-CN", {});
+    const ctx = h.context.toolContext(session.id)!;
+    const failing = new LarkTools({ bitable: h.bitable, board: h.board, executor: h.executor, connection: h.connection, remote: { ...h.remote, getExternalBoard: vi.fn(async () => Promise.reject(new Error("团队服务器连不上"))) } });
+    expect(await failing.cardPreview(ctx, "suduo_lark_record_delete", { record_id: "rec2" })).toEqual({
+      skip: false,
+      larkChange: { operation: "delete", record: { recordId: "rec2", title: "", code: null }, fields: [], identity: { name: "小苏" }, previewError: "unreadable" },
+    });
+    const hanging = new LarkTools({ bitable: h.bitable, board: h.board, executor: h.executor, connection: h.connection, remote: { ...h.remote, getExternalBoard: vi.fn(() => new Promise<never>(() => undefined)) } });
+    expect(await hanging.cardPreview(ctx, "suduo_lark_record_update", { fields: { 状态: "测试中" } }, 30)).toMatchObject({
+      skip: false,
+      larkChange: { operation: "update", record: { recordId: "rec1", title: "注册流程简化", code: "LK-12" }, fields: [{ name: "状态", next: "测试中" }], previewError: "timeout" },
+    });
+    // Lark 用不了与参数不对仍不出卡（K22）。
+    h.setKind("signed_out");
+    expect(await h.larkTools.cardPreview(ctx, "suduo_lark_record_delete", { record_id: "rec2" })).toEqual({ skip: true });
+  });
+
+  it("删除的通行票按参数对上（MEDIUM 2）：同意删 A 的票不会被删 B 的调用用掉", async () => {
+    const h = await harness({ items: [itemOf({ id: "item-1", number: 12 })] });
+    const session = await h.requirementsV2.createLarkRecordSession(PROJECT, "rec1", "zh-CN", {});
+    h.consent.admit(session.id, "lark_record_delete", "user", { record_id: "rec2" });
+    // 删别的行：没有它的票，兜底挂起来问。
+    const other = h.call(session.id, "lark_record_delete", { record_id: "rec1" });
+    const card = await h.pendingCard(session.id);
+    expect(toolCallConfirmationOf(card.requestPayload)?.arguments).toEqual({ record_id: "rec1" });
+    await h.approvalService.decide(card.id, { decision: "decline" });
+    expect(h.text(await other)).toContain("没有同意");
+    expect(h.table().records.some((record) => record.record_id === "rec1")).toBe(true);
+    // 票上的那一行：直接执行，不再问。
+    const before = h.approvals.listBySession(session.id).length;
+    expect(h.text(await h.call(session.id, "lark_record_delete", { record_id: "rec2" }))).toContain("删除了");
+    expect(h.approvals.listBySession(session.id)).toHaveLength(before);
+    expect(h.table().records.some((record) => record.record_id === "rec2")).toBe(false);
+    // 改字段的票不看参数（照旧）。
+    h.consent.admit(session.id, "lark_record_update", "user", { fields: { 状态: "待办" } });
+    expect(h.consent.takeTicket(session.id, "lark_record_update", { fields: { 状态: "测试中" } })).toBe(true);
+  });
+
+  it("运行时出卡前的补充有总时限（HIGH 1）：卡住或出错都按工具名给选项、照样出卡，删除没有完全同意", async () => {
+    const hanging = { describe: () => null, preCall: () => ({ verdict: "ask" }) as never, cardExtras: () => new Promise<never>(() => undefined) };
+    expect(await toolCardExtras(hanging, "s1", "lark_record_delete", { record_id: "rec1" }, 20)).toEqual({ options: [{ id: "accept", decision: "accept" }, { id: "decline", decision: "decline" }] });
+    const failing = { ...hanging, cardExtras: async () => Promise.reject(new Error("boom")) };
+    expect(await toolCardExtras(failing, "s1", "lark_record_update", {}, 20)).toMatchObject({ options: [{ id: "accept" }, { id: "acceptForSession" }, { id: "decline" }] });
+  });
+
+  it("运行时的工具闸门把「只读」传下去（LOW F）：只读档里写工具一律拒", async () => {
+    const h = await harness();
+    const session = await h.requirementsV2.createLarkRecordSession(PROJECT, "rec1", "zh-CN", {});
+    h.call(session.id, "lark_fields", {}).catch(() => undefined);
+    const gate = suDuoToolGateOf(() => h.consent, async () => ({ options: [] }));
+    expect(gate.preCall(session.id, "lark_record_update", { readonly: true })).toMatchObject({ verdict: "deny", reason: "readonly" });
+    expect(gate.preCall(session.id, "lark_record_update")).toMatchObject({ verdict: "ask" });
+  });
+
+  it("读不到这一行时需求卡照样给链接（R27）：线程重建与接着做用锚点记下的链接，锚点也查不到时用表的链接（LOW 6）", async () => {
+    const h = await harness({ items: [itemOf({ id: "item-1", number: 12, url: "https://acme.larksuite.com/record/rec1" })] });
+    const session = await h.requirementsV2.createLarkRecordSession(PROJECT, "rec1", "zh-CN", {});
+    h.setKind("signed_out");
+    expect((await h.context.rebuildSetup(session.id))?.developerInstructions).toContain("在 Lark 打开：https://acme.larksuite.com/record/rec1");
+    await h.requirementsV2.continueSession(session.id, "zh-CN", {});
+    expect(h.runtime.threadStarts.at(-1)?.developerInstructions).toContain("在 Lark 打开：https://acme.larksuite.com/record/rec1");
+    h.remote.listExternalItems.mockRejectedValue(new Error("团队服务器连不上"));
+    const tableUrl = `https://www.larksuite.com/base/${BASE}?table=${TABLE}`;
+    expect((await h.context.rebuildSetup(session.id))?.developerInstructions).toContain(`在 Lark 打开：${tableUrl}`);
+    await h.requirementsV2.continueSession(session.id, "zh-CN", {});
+    expect(h.runtime.threadStarts.at(-1)?.developerInstructions).toContain(`在 Lark 打开：${tableUrl}`);
   });
 });
 

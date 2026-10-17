@@ -26,7 +26,7 @@ import type {
   RoomTaskSessionRepository,
 } from "../../infrastructure/db/repositories/room-task-session-repository.js";
 import type { RequirementsRemoteClient } from "../../infrastructure/requirements-v2/remote-client.js";
-import { sessionToolNames, sessionToolSpecs } from "./catalog.js";
+import { isLarkToolName, sessionToolNames, sessionToolSpecs } from "./catalog.js";
 import {
   formatBytes,
   formatTime,
@@ -36,6 +36,7 @@ import {
 import { describeActivity, newestFirst, type ToolSessionContext } from "./requirement-tools.js";
 import { readNotes, resolveNotesDir } from "./requirement-dir.js";
 import { CARD_SECTIONS_TOTAL, CARD_SECTION_LIMIT, type ExternalToolTarget } from "./lark-tools.js";
+import { larkTableFallbackUrl } from "../../infrastructure/lark/lark-url.js";
 
 /** 新建线程时下发给 Codex 的开场内容：需求卡（developerInstructions）与工具清单。 */
 export interface ThreadSetup {
@@ -136,6 +137,8 @@ export interface SessionContextLark {
   record(remoteProjectId: string, recordId: string, options: { baseToken: string; tableId: string }): Promise<LarkRecordDto>;
   /** 当前登录的 Lark 账号名；没登录为 null。 */
   who(): string | null;
+  /** 外部条目（锚点）记下的链接；查不到为 null。读不到这一行时需求卡照样给链接（R27）。 */
+  anchorUrl?(remoteProjectId: string, target: ExternalToolTarget): Promise<string | null>;
 }
 
 /** 从 Lark 行开会话时组装需求卡要的东西（技术设计 4.2）。 */
@@ -171,8 +174,16 @@ export class SessionContextService {
       roomTasks?: Pick<RoomTaskSessionRepository, "getBySessionId">;
       /** 从外部看板（Lark）的一行开的会话（迁移 028）；不传时没有这类会话。 */
       externalRefs?: Pick<ExternalSessionRefRepository, "getBySessionId">;
+      /** 会话主线程建时挂的 SuDuo 工具（内部名）；不知道为 null。会话页据此判断挂没挂 Lark 工具。 */
+      toolNamesOf?: (sessionId: string) => readonly string[] | null;
     },
   ) {}
+
+  /** 这个会话挂没挂 Lark 工具（建会话时定下）；不知道为 undefined。 */
+  private larkToolsOf(sessionId: string): boolean | undefined {
+    const names = this.deps.toolNamesOf?.(sessionId) ?? null;
+    return names === null ? undefined : names.some((name) => isLarkToolName(name));
+  }
 
   /** Lark（X4）：本机服务组装时接上；没接时不挂 Lark 工具，从 Lark 行开的会话的卡只有标题。 */
   private lark: SessionContextLark | null = null;
@@ -311,10 +322,12 @@ export class SessionContextService {
     }
     const ref = this.deps.refs.getBySessionId(sessionId);
     if (ref !== null) {
+      const larkTools = this.larkToolsOf(sessionId);
       return {
         sessionId,
         kind: "requirement",
         contextMode: ref.contextMode,
+        ...(larkTools === undefined ? {} : { larkTools }),
         remoteProjectId: ref.remoteProjectId,
         requirement: {
           remoteRequirementId: ref.remoteRequirementId,
@@ -331,6 +344,7 @@ export class SessionContextService {
         sessionId,
         kind: "external",
         contextMode: "tools",
+        larkTools: this.larkToolsOf(sessionId) ?? true,
         remoteProjectId: externalRef.remoteProjectId,
         requirement: null,
         externalItem: {
@@ -345,8 +359,10 @@ export class SessionContextService {
       };
     }
     const projectRef = this.deps.projectRefs.getBySessionId(sessionId);
+    const larkTools = projectRef === null ? undefined : this.larkToolsOf(sessionId);
     return {
       sessionId,
+      ...(larkTools === undefined ? {} : { larkTools }),
       kind: projectRef === null ? "none" : "project",
       contextMode: projectRef === null ? null : "tools",
       remoteProjectId: projectRef?.remoteProjectId ?? null,
@@ -724,9 +740,10 @@ export class SessionContextService {
           sessionId,
         });
       } catch (error) {
-        // 需求查不到也要能继续对话：给一张最小的卡，工具照挂，模型可以自己再查。
+        // 需求查不到也要能继续对话：给一张最小的卡，工具照挂（项目接了 Lark 看板时 Lark 工具也照挂，K13），模型可以自己再查。
         const f = toolFormat(context.locale);
         const p = f.t.prompt;
+        const lark = await this.larkMounted(ref.remoteProjectId);
         return {
           developerInstructions: [
             p.requirementTitle,
@@ -737,8 +754,9 @@ export class SessionContextService {
             ),
             "",
             ...requirementRules(p),
+            ...(lark ? larkRules(f.t.larkTools) : []),
           ].join("\n"),
-          dynamicTools: sessionToolSpecs("requirement", context.locale),
+          dynamicTools: sessionToolSpecs("requirement", context.locale, { lark }),
         };
       }
     }
@@ -754,6 +772,10 @@ export class SessionContextService {
       } catch (error) {
         readError = error;
       }
+      const url =
+        record?.sharedUrl ??
+        (await lark?.anchorUrl?.(context.remoteProjectId, external).catch(() => null)) ??
+        larkTableFallbackUrl(external.site, external.baseToken, external.tableId);
       return this.externalSetup({
         locale: context.locale,
         projectRoot: context.projectRoot,
@@ -762,7 +784,7 @@ export class SessionContextService {
         target: external,
         record,
         readError,
-        url: record?.sharedUrl ?? null,
+        url,
       });
     }
     return this.projectSetup({ locale: context.locale, projectRoot: context.projectRoot, remoteProjectId: context.remoteProjectId });

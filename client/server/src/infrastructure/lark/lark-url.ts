@@ -75,3 +75,12 @@ export function larkLinkTarget(link: string): LarkLinkTarget {
   if (head === "base") return "lark_base";
   return "lark_other";
 }
+
+/**
+ * 一行没有自己的链接（读不到 Lark、锚点也没给）时退而求其次的表链接：去 Lark 里找这张表（需求 R27「需求卡有标题与链接」）。
+ * 租户子域名不知道，用站点的通用域名。
+ */
+export function larkTableFallbackUrl(site: LarkSite, baseToken: string, tableId: string): string {
+  const host = site === "feishu" ? "https://www.feishu.cn" : "https://www.larksuite.com";
+  return `${host}/base/${encodeURIComponent(baseToken)}?table=${encodeURIComponent(tableId)}`;
+}

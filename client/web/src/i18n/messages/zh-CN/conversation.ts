@@ -189,8 +189,9 @@ export const conversation = {
       titleWrite: (agent: string | null) => `${agent ?? "Agent"} 想写入 Lark`,
       titleCreate: (agent: string | null) => `${agent ?? "Agent"} 想在 Lark 里新建一行`,
       titleDelete: (agent: string | null) => `${agent ?? "Agent"} 想删除 Lark 里的一行`,
-      /** 「注册流程简化（LK-12） · 以 小苏 的 Lark 身份写入」。 */
-      recordLabel: (title: string, code: string | null) => (code === null ? title : `${title}（${code}）`),
+      /** 「注册流程简化（LK-12） · 以 小苏 的 Lark 身份写入」；没有锚点代号时括号里是行 id，读不到标题时只写行 id。 */
+      recordLabel: (title: string, id: string | null) => (id === null ? title : `${title}（${id}）`),
+      recordIdOnly: (id: string) => `行 ${id}`,
       untitledRecord: "（无标题）",
       newRecord: "新的一行",
       asWrite: (name: string) => `以 ${name} 的 Lark 身份写入`,
@@ -206,6 +207,10 @@ export const conversation = {
       rawParams: "原始参数",
       deleteWarning: "Lark 里删除后可能无法恢复。删除每次都要确认。",
       deleteAction: "删除这一行",
+      /** 当前值或写入后的值太长，卡上只显示了前面一段。 */
+      clipped: (max: number) => `内容较长，只显示前 ${max} 字；写入照完整内容。`,
+      /** 出卡前没拿到这一行的预览（补充失败）：卡按原始参数列出要写的内容。 */
+      previewMissing: "没拿到这一行的预览，下面按原始参数列出要写入的内容。",
     },
     toolCall: {
       /** 「Claude Code 想调用 我的 MCP jira · create_issue」。 */

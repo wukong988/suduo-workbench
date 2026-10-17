@@ -1364,7 +1364,11 @@ export function SessionRuntime(props: {
                   <LegacySessionBanner context={context.value} onNavigate={navigateInApp} />
                 ) : null}
                 {context.status === "ready" && context.value.remoteProjectId !== null && context.value.kind !== "none" && !roomTaskSession ? (
-                  <LarkSessionBanner remoteProjectId={context.value.remoteProjectId} external={context.value.kind === "external"} onNavigate={navigateInApp} />
+                  <LarkSessionBanner
+                    remoteProjectId={context.value.remoteProjectId}
+                    larkTools={context.value.kind === "external" ? true : context.value.larkTools}
+                    onNavigate={navigateInApp}
+                  />
                 ) : null}
                 {error && (
                   <div className="mx-auto mb-2 flex w-full max-w-[760px] items-start gap-2">

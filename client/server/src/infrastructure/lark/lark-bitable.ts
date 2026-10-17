@@ -18,7 +18,8 @@ import type { LarkClient } from "./lark-client.js";
  * - `POST   …/tables/:table_id/records`（体 `{fields}`）→ `data.record {record_id, fields}`
  * - `DELETE …/tables/:table_id/records/:record_id` → `data {deleted, record_id}`
  * - `GET    /open-apis/docx/v1/documents/:document_id/raw_content` → `data.content`（纯文本）；`GET …/documents/:document_id` → `data.document.title`
- * 同一张表不支持并发写（1254291 写冲突、1254607 数据未就绪、1254608 重复提交）：由 LarkChangeExecutor 按表串行并重试。
+ * 同一张表不支持并发写（1254291 写冲突、1254607 数据未就绪、1254608 重复提交）：由 LarkChangeExecutor 按表串行并重试；
+ * 写请求在 LarkClient 里不做限流重试（只在执行器一处重试）。
  */
 
 /** 分页接口每页条数（tables / fields / views 的上限 100）。 */
@@ -168,6 +169,7 @@ export class LarkBitable {
       method: "PUT",
       path: `/open-apis/bitable/v1/apps/${enc(baseToken)}/tables/${enc(tableId)}/records/${enc(recordId)}`,
       body: { fields },
+      retryRateLimit: false,
     });
     return { recordId: data?.record?.record_id ?? recordId };
   }
@@ -178,6 +180,7 @@ export class LarkBitable {
       method: "POST",
       path: `/open-apis/bitable/v1/apps/${enc(baseToken)}/tables/${enc(tableId)}/records`,
       body: { fields },
+      retryRateLimit: false,
     });
     return { recordId: data?.record?.record_id ?? "" };
   }
@@ -187,6 +190,7 @@ export class LarkBitable {
     const data = await this.client.request<{ deleted?: boolean } | null>({
       method: "DELETE",
       path: `/open-apis/bitable/v1/apps/${enc(baseToken)}/tables/${enc(tableId)}/records/${enc(recordId)}`,
+      retryRateLimit: false,
     });
     return { deleted: data?.deleted !== false };
   }

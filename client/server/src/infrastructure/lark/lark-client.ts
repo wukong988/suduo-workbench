@@ -20,6 +20,8 @@ export interface LarkRequest {
   query?: Readonly<Record<string, string | number | boolean | undefined>>;
   body?: unknown;
   timeoutMs?: number;
+  /** false：限流时不在这里等一下再试（写入由 LarkChangeExecutor 统一重试，免得两层重试叠在一起，X4 复核）。 */
+  retryRateLimit?: boolean;
 }
 
 /** 限流后等这么久重试一次（技术设计 4.0「限流 → 等待后重试」）。 */
@@ -51,7 +53,7 @@ export class LarkClient {
         throw toError(response, [token], "other");
       }
     }
-    if (classify(response) === "rate_limited") {
+    if (classify(response) === "rate_limited" && request.retryRateLimit !== false) {
       await (this.deps.sleep ?? defaultSleep)(RATE_LIMIT_RETRY_MS);
       response = await this.send(baseUrl, request, token);
     }

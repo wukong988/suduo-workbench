@@ -664,6 +664,28 @@ describe("SuDuo 工具调用前确认（能力层一期 C1-2）", () => {
     await vi.waitFor(() => expect(context.ofType("approval.withdrawn")).toHaveLength(1));
   });
 
+  it("备卡期间（出卡前的补充还没回来）Claude 撤回了这次请求：不出卡、回 deny（X4 复核）", async () => {
+    const consent = testToolConsent();
+    let release: () => void = () => undefined;
+    const gate = {
+      describe: consent.describe.bind(consent),
+      preCall: consent.preCall.bind(consent),
+      cardExtras: () => new Promise<{ options: Array<{ id: string; decision: string }> }>((resolve) => {
+        release = () => resolve({ options: [{ id: "accept", decision: "accept" }, { id: "decline", decision: "decline" }] });
+      }),
+    };
+    const context = setup({ toolGate: gate });
+    const threadRef = await started(context);
+    await context.runtime.startTurn(turnInput(threadRef, "写"));
+    await vi.waitFor(() => expect(context.queries).toHaveLength(1));
+    const abort = new AbortController();
+    const result = ask(context, "comment_submit", { body: "x" }, "tu-w", abort.signal);
+    abort.abort();
+    release();
+    expect(await result).toMatchObject({ behavior: "deny" });
+    expect(cards(context)).toHaveLength(0);
+  });
+
   it("PreToolUse 钩子：写工具在完全访问档回 ask（转进 canUseTool）、只读档回 deny；只读工具不表态", async () => {
     const hookOf = async (approvalMode: "ask" | "readonly" | "full") => {
       const context = setup({ toolGate: testToolConsent() });

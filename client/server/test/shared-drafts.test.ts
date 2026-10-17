@@ -65,7 +65,7 @@ function setup() {
     requirement: requirementOf.has(sessionId) ? { remoteRequirementId: requirementOf.get(sessionId)!, startVersion: 1, startedAt: "2026-10-01T00:00:00.000Z" } : null,
     ...patch,
   });
-  return { sessions, reviews, main, plain, rounds, ledger, remote, drafts, tools, ctx };
+  return { database, sessions, reviews, main, plain, rounds, ledger, remote, drafts, tools, ctx };
 }
 
 const text = (result: { contentItems: Array<{ type: string; text?: string }> }) => result.contentItems.map((item) => item.text ?? "").join("\n");
@@ -219,6 +219,15 @@ describe("共享对象草稿", () => {
     expect(drafts.discard(second.id).status).toBe("discarded");
     await expect(drafts.publish(second.id)).rejects.toMatchObject({ statusCode: 400 });
     expect(() => drafts.update(second.id, { title: "x" })).toThrow();
+  });
+
+  it("挂外部条目的草稿（X5 才接发布）：发布报参数错 400（不是版本冲突），不往需求接口发", async () => {
+    const { database, main, tools, drafts, remote, ctx } = setup();
+    tools.submit(ctx(main.id), { summary: "做完了" });
+    const draft = drafts.listBySession(main.id)[0]!;
+    database.prepare("UPDATE shared_drafts SET remote_requirement_id = NULL, external_item_id = 'item-1' WHERE id = ?").run([draft.id]);
+    await expect(drafts.publish(draft.id)).rejects.toMatchObject({ statusCode: 400, code: "VALIDATION_ERROR" });
+    expect(remote.callsOf("publishSharedItem")).toHaveLength(0);
   });
 });
 

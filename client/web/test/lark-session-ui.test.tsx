@@ -266,7 +266,7 @@ describe("开工对话框：从 Lark 的一行开（需求 4.5、R27）", () => 
 });
 
 describe("Lark 写入确认卡（需求 11.3；技术设计 K10、K11）", () => {
-  const card = (change: LarkChangePreviewDto, tool: string, withSession = true): ApprovalDto =>
+  const card = (change: LarkChangePreviewDto | undefined, tool: string, withSession = true, args: Record<string, unknown> = { fields: { 状态: "测试中" } }): ApprovalDto =>
     ({
       id: "ap-lark",
       sessionId: "s1",
@@ -280,7 +280,18 @@ describe("Lark 写入确认卡（需求 11.3；技术设计 K10、K11）", () =>
         subject: "tool",
         options: [{ id: "accept", decision: "accept" }, ...(withSession ? [{ id: "acceptForSession", decision: "acceptForSession" }] : []), { id: "decline", decision: "decline" }],
         request: { tool },
-        toolCall: { tool, upstreamTool: null, source: { kind: "suduo" }, risk: "write", arguments: { fields: { 状态: "测试中" } }, agentId: "codex", agentName: "Codex", channel: "agent", expiresAt: null, larkChange: change },
+        toolCall: {
+          tool,
+          upstreamTool: null,
+          source: { kind: "suduo" },
+          risk: "write",
+          arguments: args,
+          agentId: "codex",
+          agentName: "Codex",
+          channel: "agent",
+          expiresAt: null,
+          ...(change === undefined ? {} : { larkChange: change }),
+        },
       },
       requestedAt: 1,
       decidedAt: null,
@@ -346,6 +357,44 @@ describe("Lark 写入确认卡（需求 11.3；技术设计 K10、K11）", () =>
     expect(onDecide).toHaveBeenCalledWith(expect.anything(), "accept", "accept");
   });
 
+  it("出卡前的补充失败、卡上没带预览（X4 复核）：删除卡按工具名照样是删除卡，写明行 id，没有完全同意", async () => {
+    // 卡上声明的选项万一带了「完全同意」，删除卡也不给（按工具名定）。
+    const { node } = await renderReady(card(undefined, "lark_record_delete", true, { record_id: "recGone" }));
+    expect($("approval-card")?.dataset["variant"]).toBe("lark-delete");
+    expect($("approval-card")?.className).toContain("border-danger");
+    expect($("tool-call-title")?.textContent).toBe("Codex 想删除 Lark 里的一行");
+    expect($("lark-change-target")?.textContent).toBe("行 recGone");
+    expect($("lark-change-delete-warning")?.textContent).toBe("Lark 里删除后可能无法恢复。删除每次都要确认。");
+    expect($("lark-change-preview-error")?.textContent).toBe("没拿到这一行的预览，下面按原始参数列出要写入的内容。");
+    expect(buttons(node)).toEqual(["拒绝", "删除这一行"]);
+  });
+
+  it("卡上没带预览的改字段：按原始参数列出要写的字段（追加显示 + 那段），写明行 id", async () => {
+    const { node } = await renderReady(card(undefined, "lark_record_update", true, { record_id: "rec7", fields: { 状态: "测试中", 进展: { append: "10/17 接入验证码" }, 工时: 3 } }));
+    expect($("approval-card")?.dataset["variant"]).toBe("lark-update");
+    expect($("approval-card")?.className).not.toContain("border-danger");
+    expect($("lark-change-target")?.textContent).toBe("行 rec7");
+    const rows = [...node.querySelectorAll('[data-testid="lark-change-row"]')].map((row) => row.textContent);
+    expect(rows).toEqual(["状态（空）测试中", "进展（空）+ 10/17 接入验证码", "工时（空）3"]);
+    expect(buttons(node)).toEqual(["拒绝", "完全同意", "同意"]);
+  });
+
+  it("还没有锚点代号时写行 id；值太长被截断时写明「只显示前 N 字」", async () => {
+    await renderReady(
+      card(
+        {
+          operation: "update",
+          record: { recordId: "rec1", title: "注册流程简化", code: null },
+          fields: [{ name: "进展", current: `${"长".repeat(2000)}…`, next: `${"长".repeat(2000)}…`, appended: "新的一段", clipped: true }],
+          identity: { name: "小苏" },
+        },
+        "lark_record_update",
+      ),
+    );
+    expect($("lark-change-target")?.textContent).toBe("注册流程简化（rec1） · 以 小苏 的 Lark 身份写入");
+    expect($("lark-change-clipped")?.textContent).toBe("内容较长，只显示前 2000 字；写入照完整内容。");
+  });
+
   it("英文界面：没有中文的框架文字", async () => {
     applyLocalePreference("en");
     const { node } = await renderReady(card(update, "lark_record_update"));
@@ -354,6 +403,10 @@ describe("Lark 写入确认卡（需求 11.3；技术设计 K10、K11）", () =>
     const framework = [...node.querySelectorAll("th[scope='col'], footer button")].map((element) => element.textContent ?? "").join(" ");
     expect(framework).toBe("Field Current After Decline Approve all Approve");
     expect(CJK.test(framework)).toBe(false);
+    await act(async () => root?.unmount());
+    await renderReady(card(undefined, "lark_record_delete", false, { record_id: "recGone" }));
+    expect($("lark-change-target")?.textContent).toBe("Row recGone");
+    expect(CJK.test($("lark-change-preview-error")?.textContent ?? "")).toBe(false);
   });
 });
 
@@ -390,28 +443,46 @@ describe("会话里的 Lark（需求 4.5、4.6、11.2）", () => {
   it("横幅：没登录时「Lark 未登录」+ 登录；登录过期时重新登录；没设置去设置；已登录、项目没接看板都不显示", async () => {
     apiMocks.larkConnection.mockResolvedValue(connection("signed_out"));
     const onNavigate = vi.fn();
-    await render(<LarkSessionBanner remoteProjectId="proj-1" external onNavigate={onNavigate} />);
+    await render(<LarkSessionBanner remoteProjectId="proj-1" larkTools onNavigate={onNavigate} />);
     expect($("lark-session-banner")?.textContent).toContain("Lark 未登录");
     expect($("lark-session-banner-login")?.textContent).toBe("登录");
     await act(async () => root?.unmount());
     apiMocks.larkConnection.mockResolvedValue(connection("needs_relogin"));
-    await render(<LarkSessionBanner remoteProjectId="proj-1" external onNavigate={onNavigate} />);
+    await render(<LarkSessionBanner remoteProjectId="proj-1" larkTools onNavigate={onNavigate} />);
     expect($("lark-session-banner-login")?.textContent).toBe("重新登录");
     await act(async () => root?.unmount());
     apiMocks.larkConnection.mockResolvedValue(connection("no_app"));
-    await render(<LarkSessionBanner remoteProjectId="proj-1" external onNavigate={onNavigate} />);
+    await render(<LarkSessionBanner remoteProjectId="proj-1" larkTools onNavigate={onNavigate} />);
     await act(async () => $("lark-session-banner-setup")?.click());
     expect(onNavigate).toHaveBeenCalledWith("/settings/lark");
     await act(async () => root?.unmount());
     apiMocks.larkConnection.mockResolvedValue(connection("signed_in"));
-    await render(<LarkSessionBanner remoteProjectId="proj-1" external onNavigate={onNavigate} />);
+    await render(<LarkSessionBanner remoteProjectId="proj-1" larkTools onNavigate={onNavigate} />);
     expect($("lark-session-banner")).toBeNull();
     await act(async () => root?.unmount());
-    // 项目会话：项目没接 Lark 看板就不显示（没挂 Lark 工具）。
+    // 不知道会话挂没挂（旧会话）：看项目现在有没有接 Lark 看板，没接就不显示。
     apiMocks.larkConnection.mockResolvedValue(connection("signed_out"));
     apiMocks.externalBoard.mockResolvedValue({ board: null });
-    await render(<LarkSessionBanner remoteProjectId="proj-1" external={false} onNavigate={onNavigate} />);
+    await render(<LarkSessionBanner remoteProjectId="proj-1" larkTools={undefined} onNavigate={onNavigate} />);
     expect($("lark-session-banner")).toBeNull();
+  });
+
+  it("横幅按这个会话挂没挂 Lark 工具（建会话时定下，X4 复核）：不看项目现在有没有看板", async () => {
+    apiMocks.larkConnection.mockResolvedValue(connection("signed_out"));
+    // 建会话时挂了，之后项目断开了看板：照样提示（工具还挂着，调用时会说明）。
+    apiMocks.externalBoard.mockResolvedValue({ board: null });
+    await render(<LarkSessionBanner remoteProjectId="proj-1" larkTools onNavigate={() => undefined} />);
+    expect($("lark-session-banner")?.textContent).toContain("Lark 未登录");
+    expect(apiMocks.externalBoard).not.toHaveBeenCalled();
+    await act(async () => root?.unmount());
+    // 建会话时没挂（项目后来才接看板）：不提示。
+    apiMocks.externalBoard.mockResolvedValue({ board: { id: "board-1", baseToken: "bascnBase1", tableId: "tblReq" } });
+    await render(<LarkSessionBanner remoteProjectId="proj-1" larkTools={false} onNavigate={() => undefined} />);
+    expect($("lark-session-banner")).toBeNull();
+    await act(async () => root?.unmount());
+    // 不知道：项目现在接着看板就提示。
+    await render(<LarkSessionBanner remoteProjectId="proj-1" larkTools={undefined} onNavigate={() => undefined} />);
+    expect($("lark-session-banner")?.textContent).toContain("Lark 未登录");
   });
 
   it("会话列表：Lark 行的会话显示 LK-n 与 Lark 标记，也能按 LK-n 搜到", async () => {

@@ -1,4 +1,7 @@
 import {
+  isAlwaysAskToolName,
+  isSuDuoLarkWriteToolName,
+  LARK_CHANGE_PREVIEW_TEXT_MAX,
   toolCallConfirmationOf,
   type ApprovalDecision,
   type ApprovalDto,
@@ -191,10 +194,11 @@ export function ApprovalDock({
   }
   const toolCall = toolCallConfirmationOf(current.request);
   if (toolCall !== null) {
-    const larkChange = toolCall.larkChange ?? null;
-    const deleting = larkChange?.operation === "delete";
+    const larkChange = larkChangeOf(toolCall);
+    // 危险样式与删除提示按工具名定（不看有没有预览）：出卡前的补充失败时删除卡照样是删除卡。
+    const deleting = toolCall.source.kind === "suduo" && isAlwaysAskToolName(`suduo_${toolCall.tool}`);
     // 卡上声明的选项：删除 Lark 的行没有「完全同意」（K11）。
-    const allowForSession = approvalChoices(current.request).more.some((choice) => choice.decision === "acceptForSession");
+    const allowForSession = !deleting && approvalChoices(current.request).more.some((choice) => choice.decision === "acceptForSession");
     const cardProps = {
       card: toolCall,
       agentName: current.origin?.agentName ?? toolCall.agentName ?? agentName,
@@ -215,7 +219,7 @@ export function ApprovalDock({
         aria-label={text.label}
         data-testid="approval-card"
         data-status={current.status === "deciding" ? "deciding" : "pending"}
-        data-variant={larkChange === null ? "tool-call" : `lark-${larkChange.operation}`}
+        data-variant={larkChange === null ? "tool-call" : `lark-${larkChange.change.operation}`}
         data-tool={toolCall.tool}
       >
         {current.origin === undefined ? null : (
@@ -223,7 +227,11 @@ export function ApprovalDock({
             <OriginBadge origin={current.origin} />
           </div>
         )}
-        {larkChange === null ? <ToolCallCard key={current.id} {...cardProps} /> : <LarkChangeCard key={current.id} {...cardProps} change={larkChange} />}
+        {larkChange === null ? (
+          <ToolCallCard key={current.id} {...cardProps} />
+        ) : (
+          <LarkChangeCard key={current.id} {...cardProps} change={larkChange.change} previewMissing={larkChange.missing} deleting={deleting} />
+        )}
       </section>
     );
   }
@@ -545,6 +553,8 @@ function ToolCallCard({
 function LarkChangeCard({
   card,
   change,
+  previewMissing,
+  deleting,
   agentName,
   executing,
   position,
@@ -554,6 +564,10 @@ function LarkChangeCard({
 }: {
   card: ToolCallConfirmationDto;
   change: LarkChangePreviewDto;
+  /** 卡上没带预览（出卡前的补充失败），change 是按原始参数拼的：不显示以谁的身份写。 */
+  previewMissing: boolean;
+  /** 删除卡（按工具名定，K11）：危险样式、删除提示、按钮「删除这一行」。 */
+  deleting: boolean;
   agentName: string | null;
   executing: boolean;
   position: number | null;
@@ -571,12 +585,17 @@ function LarkChangeCard({
     return () => window.clearTimeout(timer);
   }, []);
   const busy = deciding !== null || executing || !armed;
-  const deleting = change.operation === "delete";
-  const creating = change.operation === "create";
+  const creating = !deleting && change.operation === "create";
   const params = toolCallParams(card.arguments);
   const title = deleting ? lark.titleDelete(agentName) : creating ? lark.titleCreate(agentName) : lark.titleWrite(agentName);
-  const recordTitle = creating && change.record.title === "" ? lark.newRecord : lark.recordLabel(change.record.title === "" ? lark.untitledRecord : change.record.title, change.record.code);
-  const identity = change.identity === null ? lark.noIdentity : deleting ? lark.asDelete(change.identity.name) : lark.asWrite(change.identity.name);
+  const recordTitle = larkRecordLabel(change, creating, lark);
+  const identity = previewMissing
+    ? null
+    : change.identity === null
+      ? lark.noIdentity
+      : deleting
+        ? lark.asDelete(change.identity.name)
+        : lark.asWrite(change.identity.name);
   const Icon = deleting ? Trash2Icon : WrenchIcon;
   return (
     <>
@@ -594,8 +613,12 @@ function LarkChangeCard({
       <div className="flex flex-col gap-2 px-3.5 pt-1.5">
         <p className="m-0 text-small text-muted-foreground" data-testid="lark-change-target">
           <span className="font-medium text-foreground">{recordTitle}</span>
-          {" · "}
-          {identity}
+          {identity === null ? null : (
+            <>
+              {" · "}
+              {identity}
+            </>
+          )}
         </p>
         {deleting ? (
           <p className="m-0 flex items-start gap-1.5 text-small text-danger" role="note" data-testid="lark-change-delete-warning">
@@ -603,14 +626,14 @@ function LarkChangeCard({
             {lark.deleteWarning}
           </p>
         ) : (
-          <LarkChangeTable change={change} />
+          <LarkChangeTable change={change} creating={creating} />
         )}
-        {change.previewError === undefined ? null : (
+        {previewMissing || change.previewError !== undefined ? (
           <p className="m-0 flex items-center gap-1.5 text-small text-foreground" role="note" data-testid="lark-change-preview-error">
             <InfoIcon className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
-            {change.previewError === "timeout" ? lark.previewTimeout : lark.previewUnreadable}
+            {previewMissing ? lark.previewMissing : change.previewError === "timeout" ? lark.previewTimeout : lark.previewUnreadable}
           </p>
-        )}
+        ) : null}
         {card.channel === "fallback" ? (
           <p className="m-0 flex items-center gap-1.5 text-small text-foreground" role="note" data-testid="tool-call-fallback">
             <InfoIcon className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
@@ -677,12 +700,12 @@ function LarkChangeCard({
   );
 }
 
-/** 「字段 / 当前 / 写入后」（新建时没有「当前」一列）。值很长时在格子里滚动。 */
-function LarkChangeTable({ change }: { change: LarkChangePreviewDto }) {
+/** 「字段 / 当前 / 写入后」（新建时没有「当前」一列）。值很长时在格子里滚动；被截断的（clipped）在表下写明只显示了前 N 字。 */
+function LarkChangeTable({ change, creating }: { change: LarkChangePreviewDto; creating: boolean }) {
   const t = useT();
   const lark = t.conversation.approval.lark;
-  const creating = change.operation === "create";
   const cell = "px-2 py-1.5 align-top break-words whitespace-pre-wrap";
+  const clipped = change.fields.some((field) => field.clipped === true);
   return (
     <div className="overflow-hidden rounded-sm border border-border">
       <table className="w-full table-fixed border-collapse text-small" aria-label={lark.tableLabel} data-testid="lark-change-table">
@@ -718,8 +741,62 @@ function LarkChangeTable({ change }: { change: LarkChangePreviewDto }) {
           ))}
         </tbody>
       </table>
+      {clipped ? (
+        <p className="m-0 border-t border-border px-2 py-1 text-caption text-subtle-foreground" role="note" data-testid="lark-change-clipped">
+          {lark.clipped(LARK_CHANGE_PREVIEW_TEXT_MAX)}
+        </p>
+      ) : null}
     </div>
   );
+}
+
+/**
+ * 卡上写的是哪一行：一定带上能认出这一行的东西（锚点代号 LK-12，没有锚点时是行 id）；读不到标题时只写行 id。
+ * 新建且还没有标题时是「新的一行」。
+ */
+function larkRecordLabel(change: LarkChangePreviewDto, creating: boolean, lark: Messages["conversation"]["approval"]["lark"]): string {
+  const id = change.record.code ?? change.record.recordId;
+  if (change.record.title === "") {
+    if (creating) return lark.newRecord;
+    return id === null ? lark.untitledRecord : lark.recordIdOnly(id);
+  }
+  return lark.recordLabel(change.record.title, id);
+}
+
+/**
+ * Lark 写工具的卡要显示的改动：卡上带了预览就用它；没带（出卡前的补充失败或超时）时按原始参数拼一份，
+ * 只列行 id 与要写的字段——删除卡、写入卡都照样认得出来（审查 X4 MEDIUM C）。其他工具为 null。
+ */
+export function larkChangeOf(card: ToolCallConfirmationDto): { change: LarkChangePreviewDto; missing: boolean } | null {
+  if (card.larkChange !== undefined) return { change: card.larkChange, missing: false };
+  if (card.source.kind !== "suduo") return null;
+  const tool = `suduo_${card.tool}`;
+  if (!isSuDuoLarkWriteToolName(tool)) return null;
+  const operation = tool === "suduo_lark_record_delete" ? "delete" : tool === "suduo_lark_record_create" ? "create" : "update";
+  const args = card.arguments !== null && typeof card.arguments === "object" && !Array.isArray(card.arguments) ? card.arguments : {};
+  const recordId = typeof args["record_id"] === "string" && args["record_id"] !== "" ? args["record_id"] : null;
+  const rawFields = args["fields"];
+  const fields =
+    operation === "delete" || rawFields === null || rawFields === undefined || typeof rawFields !== "object" || Array.isArray(rawFields)
+      ? []
+      : Object.entries(rawFields).map(([name, value]) => {
+          const appended = appendedArg(value);
+          return appended === null ? { name, current: null, next: argText(value) } : { name, current: null, next: appended, appended };
+        });
+  return { change: { operation, record: { recordId, title: "", code: null }, fields, identity: null }, missing: true };
+}
+
+/** 参数里的「追加」（`{ "append": "…" }`）：追加的那段；不是追加为 null。 */
+function appendedArg(value: JsonValue | undefined): string | null {
+  if (value === null || value === undefined || typeof value !== "object" || Array.isArray(value)) return null;
+  const appended = value["append"];
+  return typeof appended === "string" ? appended : null;
+}
+
+/** 参数里一个字段值的文字：字符串原样，其余按 JSON。 */
+function argText(value: JsonValue | undefined): string {
+  if (value === null || value === undefined) return "";
+  return typeof value === "string" ? value : JSON.stringify(value);
 }
 
 /** 确认卡上的参数：对象按缩进的 JSON 显示，太长的截断（完整参数在审批记录里）。 */

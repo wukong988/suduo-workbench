@@ -1,6 +1,6 @@
 import { isAlwaysAskToolName, toolCallConfirmationOf } from "@suduo/client-contracts";
 import type { ApprovalRepository } from "../../infrastructure/db/repositories/approval-repository.js";
-import type { SuDuoToolGate, ToolGateEntry, ToolGateVerdict } from "../../infrastructure/mcp/tool-gate.js";
+import type { SuDuoToolGate, ToolCardExtras, ToolGateEntry, ToolGateVerdict } from "../../infrastructure/mcp/tool-gate.js";
 import type { ToolGrant } from "../../infrastructure/mcp/tool-tokens.js";
 import type { CapabilityToolEntry } from "../capabilities/capability-tools.js";
 import { internalToolName, suDuoToolRisk } from "./catalog.js";
@@ -100,21 +100,22 @@ export class ToolConsentService implements SuDuoToolGate {
   /**
    * Agent 调用前已经问过这次写调用：记一张通行票（工具服务收到调用时直接执行）。按完全同意放行的另记一条标注。
    * 工具名认不出（空串）时不记：那次调用到工具服务时没有票，兜底再问一次（多问一次，不会少问）。
+   * 每次都要问的工具（删除 Lark 的行，K11）的票绑定到这次调用的参数（X4 复核）：问过的是删 A，就不能拿去删 B。
    */
-  admit(sessionId: string, mcpName: string, how: "user" | "full-consent"): void {
+  admit(sessionId: string, mcpName: string, how: "user" | "full-consent", args?: unknown): void {
     if (mcpName === "") return;
-    this.push(this.tickets, sessionId, mcpName);
+    this.push(this.tickets, sessionId, ticketTool(mcpName, args));
     if (how === "full-consent") this.push(this.marks, sessionId, mcpName);
   }
 
   /** 交给 Agent 失败（Agent 已撤回、连接断了）：撤回刚记的票。 */
-  revoke(sessionId: string, mcpName: string): void {
-    this.take(this.tickets, sessionId, mcpName);
+  revoke(sessionId: string, mcpName: string, args?: unknown): void {
+    this.take(this.tickets, sessionId, ticketTool(mcpName, args));
   }
 
-  /** 工具服务收到写调用：有通行票就用掉一张。 */
-  takeTicket(sessionId: string, mcpName: string): boolean {
-    return this.take(this.tickets, sessionId, mcpName);
+  /** 工具服务收到写调用：有通行票就用掉一张（每次都要问的工具按参数对上那一张）。 */
+  takeTicket(sessionId: string, mcpName: string, args?: unknown): boolean {
+    return this.take(this.tickets, sessionId, ticketTool(mcpName, args));
   }
 
   /** 手上还有通行票的会话（运行时整条连接断开时据此清票）。 */
@@ -172,6 +173,20 @@ export class ToolConsentService implements SuDuoToolGate {
   }
 }
 
+/** 通行票按什么记：一般按工具名；每次都要问的工具另带参数（键排好序的 JSON），只放行问过的那一次调用。 */
+function ticketTool(mcpName: string, args: unknown): string {
+  if (!isAlwaysAskToolName(internalToolName(mcpName))) return mcpName;
+  return mcpName + "\u0001" + canonicalJson(args ?? null);
+}
+
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value ?? null);
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  const entries = Object.entries(value as Record<string, unknown>).filter(([, item]) => item !== undefined);
+  entries.sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+  return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`).join(",")}}`;
+}
+
 /** SuDuo 自带工具里每次都要问的（删除 Lark 的行，K11）；「我的 MCP」不在此列。 */
 function alwaysAsks(entry: ToolGateEntry): boolean {
   return entry.source.kind === "suduo" && isAlwaysAskToolName(internalToolName(entry.tool));
@@ -179,4 +194,16 @@ function alwaysAsks(entry: ToolGateEntry): boolean {
 
 function keyOf(sessionId: string, tool: string): string {
   return sessionId + "\u0000" + tool;
+}
+
+/**
+ * 交给三家运行时的闸门（本机服务组装时用）：会话状态与出卡前的补充在后面才建好，这里按需取。
+ * preCall 把「这一回合是只读档」原样交下去（X4 复核：之前的包装丢了这个参数，只读档里的写会先弹卡、再被工具服务拒掉）。
+ */
+export function suDuoToolGateOf(consent: () => ToolConsentService, cardExtras: (sessionId: string, mcpName: string, args: unknown) => Promise<ToolCardExtras>): SuDuoToolGate {
+  return {
+    describe: (sessionId, mcpName) => consent().describe(sessionId, mcpName),
+    preCall: (sessionId, mcpName, options) => consent().preCall(sessionId, mcpName, options),
+    cardExtras,
+  };
 }

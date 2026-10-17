@@ -90,13 +90,29 @@ export function toolGateLabel(entry: ToolGateEntry | null, fallback: string): st
   return entry.source.kind === "capability" ? `${entry.source.name} · ${entry.upstreamTool ?? entry.tool}` : entry.tool;
 }
 
-/** 运行时出卡前用：有闸门问闸门（出错按工具名给选项），没有按工具名给选项。 */
-export async function toolCardExtras(gate: SuDuoToolGate | undefined, sessionId: string | null, mcpName: string, args: unknown): Promise<ToolCardExtras> {
+/** 出卡前的补充最多等这么久（闸门自己 5 秒为限，这里再兜一层，免得卡住确认卡）。 */
+export const TOOL_CARD_EXTRAS_TIMEOUT_MS = 6_000;
+
+/** 运行时出卡前用：有闸门问闸门（出错或超时按工具名给选项、照样出卡），没有按工具名给选项。 */
+export async function toolCardExtras(
+  gate: SuDuoToolGate | undefined,
+  sessionId: string | null,
+  mcpName: string,
+  args: unknown,
+  timeoutMs = TOOL_CARD_EXTRAS_TIMEOUT_MS,
+): Promise<ToolCardExtras> {
   const fallback: ToolCardExtras = { options: toolCallConfirmOptions(mcpName) };
   if (gate?.cardExtras === undefined || sessionId === null) return fallback;
+  let timer: NodeJS.Timeout | null = null;
   try {
-    return await gate.cardExtras(sessionId, mcpName, args);
+    const timeout = new Promise<ToolCardExtras>((resolve) => {
+      timer = setTimeout(() => resolve(fallback), timeoutMs);
+      timer.unref?.();
+    });
+    return await Promise.race([gate.cardExtras(sessionId, mcpName, args), timeout]);
   } catch {
     return fallback;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
   }
 }

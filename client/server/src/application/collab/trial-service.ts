@@ -124,7 +124,8 @@ export class TrialService {
 
   /** 发起前 / 采用前看一眼：是不是 git 仓库、当前分支、有没有未提交的改动、这个项目上次用的准备命令。 */
   async precheck(target: TrialTarget): Promise<TrialPrecheckDto> {
-    const { localProject } = await this.deps.resolveTarget(target);
+    // 只看本机项目（X4 复核）：从 Lark 的一行发起时不在发起前就建锚点、读 Lark，按所属项目找本机目录。
+    const { localProject } = await this.deps.resolveTarget("larkRecordId" in target ? { remoteProjectId: target.remoteProjectId } : target);
     const state = await this.deps.worktrees.inspect(localProject.rootPath);
     return {
       isGitRepo: state !== null,

@@ -623,6 +623,8 @@ export class ClaudeRuntime implements AgentRuntime {
     const entry = verdict.entry;
     // 出卡前的补充（K10、K11、K22，见 tool-gate.ts）：不出卡时放行这一次，由工具调用本身说明。
     const extras = await toolCardExtras(this.options.toolGate, session.sessionId, entry?.tool ?? tool, input);
+    // 备卡期间 Claude 已撤回这次请求（回合中断等，X4 复核）：不出卡、不记审批，按拒绝回（撤回后 Claude 不再看回包）。
+    if (options.signal.aborted) return { behavior: "deny", message: "The request was withdrawn." };
     if (extras.skip === true) return { behavior: "allow", updatedInput: input };
     const approvalRef = randomUUID();
     const args = toolCallArguments(input);

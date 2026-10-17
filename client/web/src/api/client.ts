@@ -653,6 +653,7 @@ export const api = {
     request<{ items: DelegationDto[] }>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/delegations/cancel-all`, { method: "POST", body: {} }),
 
   /** 并行试做（多 Agent 协作 S10）。 */
+  /** 发起前检查只看本机项目：从 Lark 的一行发起时也只按所属项目查（不在检查时建锚点、读 Lark，与本机服务一致）。 */
   trialPrecheck: (target: TrialTarget) =>
     request<TrialPrecheckDto>(
       `/api/v1/trials/precheck?${"remoteRequirementId" in target ? `remoteRequirementId=${encodeURIComponent(target.remoteRequirementId)}` : `remoteProjectId=${encodeURIComponent(target.remoteProjectId)}`}`,

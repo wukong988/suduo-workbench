@@ -240,7 +240,7 @@ export class SharedDraftService {
     const requirementId = record.remoteRequirementId;
     if (requirementId === null) {
       // 挂外部条目的草稿（X5 接上发布到外部条目）：X4 不会建出这种草稿，万一有也不往需求接口发。
-      throw new ApiError(409, "VALIDATION_ERROR", (t) => t.sharedDraft.externalNotSupported);
+      throw new ApiError(400, "VALIDATION_ERROR", (t) => t.sharedDraft.externalNotSupported);
     }
     const sizeBytes = Buffer.byteLength(JSON.stringify(record.content), "utf8");
     const limit = SHARED_ITEM_MAX_BYTES[record.kind];

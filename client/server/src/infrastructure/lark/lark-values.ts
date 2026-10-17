@@ -406,6 +406,40 @@ export function appendText(current: string | null, addition: string): string {
   return base.trim() === "" ? addition : `${base}\n${addition}`;
 }
 
+/**
+ * 按单元格的原始值追加（X4 复核：不能拿可读文字去拼——可读文字会截到 2 万字、@ 与链接会变成纯文字）：
+ * - 字符串或只有纯文字分段：拼成完整的字符串（不截断）再接上换行与新内容；
+ * - 带 @、链接等分段：原样保留所有分段，末尾加一个纯文字分段「换行 + 新内容」（这种写法开放平台文档没写明，Lark 不收时写入失败、什么都不改）；
+ * - 空：就是新内容。
+ * 返回要写进 Lark 的值与写入后的完整文字（给写入记录与回包）。
+ */
+export function appendToRaw(raw: unknown, addition: string): { value: unknown; text: string } {
+  if (raw === null || raw === undefined || (typeof raw === "string" && raw.trim() === "") || (Array.isArray(raw) && raw.length === 0)) {
+    return { value: addition, text: addition };
+  }
+  if (typeof raw === "string") {
+    const text = `${raw}\n${addition}`;
+    return { value: text, text };
+  }
+  const segments = Array.isArray(raw) ? raw : [raw];
+  const plain = segments.every((segment) => {
+    const entry = record(segment);
+    return entry === null ? typeof segment === "string" : (entry["type"] === undefined || entry["type"] === "text") && entry["link"] === undefined && entry["mentionType"] === undefined;
+  });
+  const fullText = segments.map((segment) => str(segment) ?? str(record(segment)?.["text"]) ?? str(record(segment)?.["name"]) ?? "").join("");
+  const text = fullText.trim() === "" ? addition : `${fullText}\n${addition}`;
+  if (plain) return { value: text, text };
+  return { value: [...segments, { type: "text", text: `\n${addition}` }], text };
+}
+
+/** 原始值里的完整文字（不截断），预览判断「只显示了前 N 字」用。 */
+export function rawText(raw: unknown): string {
+  if (raw === null || raw === undefined) return "";
+  if (typeof raw === "string") return raw;
+  const segments = Array.isArray(raw) ? raw : [raw];
+  return segments.map((segment) => str(segment) ?? str(record(segment)?.["text"]) ?? str(record(segment)?.["name"]) ?? "").join("");
+}
+
 /** 字段类型能不能用工具写（工具说明里标出）。 */
 export function larkWritable(type: number): boolean {
   return LARK_WRITABLE_TYPES.has(type);
@@ -428,12 +462,18 @@ function findOption(field: LarkWriteField, value: string): string | null {
   return options.find((option) => option.name.trim().toLowerCase() === wanted)?.name ?? null;
 }
 
-/** 日期：毫秒时间戳（数字或数字串）或 ISO（2026-10-17、2026-10-17T10:00:00+08:00）。 */
+/** 小于它的时间戳按秒算（1e11 毫秒是 1973 年，1e11 秒是 5138 年）：Agent 常给 10 位的秒级时间戳（X4 复核）。 */
+const SECONDS_BELOW = 1e11;
+/** 比它还小的数不像时间戳（1e9 秒是 2001 年；20261017 这种多半是写成数字的日期）：说明取值不对，不悄悄换算。 */
+const TIMESTAMP_MIN = 1e9;
+
+/** 日期：时间戳（数字或 10～13 位数字串；小于 1e11 按秒，否则按毫秒）或 ISO（2026-10-17、2026-10-17T10:00:00+08:00）。 */
 function dateMs(raw: unknown): number | null {
-  if (typeof raw === "number") return Number.isFinite(raw) && raw > 0 ? Math.round(raw) : null;
+  const fromNumber = (value: number) => (!Number.isFinite(value) || value < TIMESTAMP_MIN ? null : Math.round(value < SECONDS_BELOW ? value * 1000 : value));
+  if (typeof raw === "number") return fromNumber(raw);
   if (typeof raw !== "string") return null;
   const value = raw.trim();
-  if (/^\d{10,13}$/u.test(value)) return Number(value);
+  if (/^\d{10,13}$/u.test(value)) return fromNumber(Number(value));
   if (!/^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/u.test(value)) return null;
   const ms = Date.parse(value.replace(" ", "T"));
   return Number.isFinite(ms) ? ms : null;

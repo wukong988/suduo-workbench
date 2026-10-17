@@ -167,7 +167,8 @@ export const conversation = {
       titleWrite: (agent: string | null) => `${agent ?? "The agent"} wants to write to Lark`,
       titleCreate: (agent: string | null) => `${agent ?? "The agent"} wants to create a row in Lark`,
       titleDelete: (agent: string | null) => `${agent ?? "The agent"} wants to delete a row in Lark`,
-      recordLabel: (title: string, code: string | null) => (code === null ? title : `${title} (${code})`),
+      recordLabel: (title: string, id: string | null) => (id === null ? title : `${title} (${id})`),
+      recordIdOnly: (id: string) => `Row ${id}`,
       untitledRecord: "(untitled)",
       newRecord: "A new row",
       asWrite: (name: string) => `Writes as ${name}'s Lark identity`,
@@ -183,6 +184,8 @@ export const conversation = {
       rawParams: "Raw parameters",
       deleteWarning: "A row deleted in Lark may not be recoverable. Deleting always asks.",
       deleteAction: "Delete this row",
+      clipped: (max: number) => `Long value: showing the first ${max} characters. The full value is written.`,
+      previewMissing: "Couldn't get a preview of this row; the values to write are listed from the raw parameters.",
     },
     toolCall: {
       title: (agent: string | null, what: string) => `${agent ?? "The agent"} wants to call ${what}`,

@@ -126,6 +126,8 @@ interface AcpSession {
   activeTurnId: string | null;
   queued: QueuedTurn[];
   approvals: Map<string, PendingPermission>;
+  /** 正在备卡（出卡前的补充还没回来）的权限请求：取消回合时叫醒它们，答成取消（X4 复核）。 */
+  preparing: Set<() => void>;
   modes: { kind: "modes" | "config"; configId: string | null; available: string[] } | null;
   appliedMode: string | null;
   /** 模型与思考档位的配置项（Agent 支持时，A4）；当前值随 Agent 的回报更新。 */
@@ -525,7 +527,17 @@ export class AcpRuntime implements AgentRuntime {
       return select(option("reject_once"));
     }
     // 出卡前的补充（K10、K11、K22，见 tool-gate.ts）：不出卡时回「允许一次」，由工具调用本身说明。
-    const extras = await toolCardExtras(this.options.toolGate, session.sessionId, verdict.entry.tool, request.toolCall.rawInput ?? null);
+    const turnId = session.activeTurnId;
+    let wake: () => void = () => undefined;
+    const cancelled = new Promise<"cancelled">((resolve) => {
+      wake = () => resolve("cancelled");
+      session.preparing.add(wake);
+    });
+    const extras = await Promise.race([toolCardExtras(this.options.toolGate, session.sessionId, verdict.entry.tool, request.toolCall.rawInput ?? null), cancelled]);
+    session.preparing.delete(wake);
+    // 备卡期间回合已取消或结束（X4 复核）：不出卡，答成取消（取消时等着的权限请求都要答 cancelled）。
+    // 备卡前就不在回合里（turnId 为 null）时不据此取消，照常出卡（独立复核：不新加拒绝条件）。
+    if (extras === "cancelled" || (turnId !== null && session.activeTurnId !== turnId)) return { outcome: { outcome: "cancelled" } };
     if (extras.skip === true) return select(option("allow_once"));
     return this.suDuoToolCard(session, connectionId, request, verdict.entry, extras);
   }
@@ -575,6 +587,8 @@ export class AcpRuntime implements AgentRuntime {
 
   /** 取消当前回合：ACP 要求先把还在等的权限请求都答成 cancelled。 */
   private async cancel(session: AcpSession): Promise<void> {
+    for (const wake of [...session.preparing]) wake();
+    session.preparing.clear();
     for (const [approvalRef, pending] of session.approvals) {
       session.approvals.delete(approvalRef);
       pending.resolve({ outcome: { outcome: "cancelled" } });
@@ -758,6 +772,7 @@ export class AcpRuntime implements AgentRuntime {
       activeTurnId: null,
       queued: [],
       approvals: new Map(),
+      preparing: new Set(),
       modes: null,
       appliedMode: null,
       modelConfig: { model: null, effort: null },

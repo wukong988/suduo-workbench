@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 728,
+  "total": 729,
   "files": {
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
@@ -501,6 +501,7 @@
       "approval-more",
       "approval-origin",
       "lark-change-appended",
+      "lark-change-clipped",
       "lark-change-delete-warning",
       "lark-change-preview-error",
       "lark-change-raw-toggle",

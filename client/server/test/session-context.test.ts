@@ -554,6 +554,30 @@ describe("SessionContextService.describe / toolContext / rebuildSetup", () => {
     expect(projectCard?.dynamicTools).toHaveLength(14);
   });
 
+  it("需求查不到时的最小卡照样挂 Lark 工具（项目接了 Lark 看板，X4 复核）；describe 按建会话时挂的工具给 larkTools", async () => {
+    const { remote, sessions, projects, projectRefs, refs, requirementSession, project } = setup();
+    const toolNames = new Map<string, string[] | null>();
+    const service = new SessionContextService({ sessions, projects, projectRefs, refs, remote, toolNamesOf: (id) => toolNames.get(id) ?? null });
+    service.setLark({ boardOf: async () => ({ id: "board-1" }) as never, record: async () => null as never, who: () => null });
+    const current = requirementSession({ anchor: "known" });
+    remote.fail.getRequirement = new ApiError(503, "DEPENDENCY_UNAVAILABLE", "down");
+    const minimal = await service.rebuildSetup(current.id);
+    expect(minimal?.developerInstructions).toContain("需求详情暂时查不到");
+    expect(minimal?.developerInstructions).toContain("suduo_lark_");
+    expect(minimal?.dynamicTools.map((tool) => tool.name)).toEqual(sessionToolSpecs("requirement", "zh-CN", { lark: true }).map((tool) => tool.name));
+    expect(minimal?.dynamicTools.map((tool) => tool.name)).toContain("suduo_lark_record_update");
+    // 会话页的「Lark 未登录」横幅按建会话时挂的工具定：不知道时缺省。
+    expect(service.describe(current.id).larkTools).toBeUndefined();
+    toolNames.set(current.id, ["suduo_requirement_get", "suduo_lark_record_get"]);
+    expect(service.describe(current.id).larkTools).toBe(true);
+    toolNames.set(current.id, ["suduo_requirement_get"]);
+    expect(service.describe(current.id).larkTools).toBe(false);
+    const plain = sessions.create({ projectId: project.id, title: "项目会话" });
+    projectRefs.create({ sessionId: plain.id, remoteProjectId: "proj-1" });
+    toolNames.set(plain.id, ["suduo_lark_record_update"]);
+    expect(service.describe(plain.id)).toMatchObject({ kind: "project", larkTools: true });
+  });
+
   it("项目会话的所属项目按建时记下的算，不随目录关联或服务器变化；目录关联不会给普通会话安上项目", () => {
     const { root, sessions, mappings, projectRefs, service, project } = setup();
     const owned = sessions.create({ projectId: project.id, title: "A 项目的会话" });

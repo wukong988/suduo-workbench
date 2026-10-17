@@ -17,6 +17,7 @@ import { ApiError } from "../api-error.js";
 import { toApiError } from "../lark/lark-board-service.js";
 import {
   LarkChangeInputError,
+  LarkWriteUnconfirmedError,
   LARK_PREVIEW_TIMEOUT_MS,
   type LarkChange,
   type LarkChangeExecutor,
@@ -82,7 +83,7 @@ export interface LarkToolsDependencies {
   bitable: Pick<LarkBitable, "fields" | "search" | "wikiNode" | "docRawContent" | "docTitle">;
   /** 读一行（按字段对应整理，顺手更新锚点的标题快照）。 */
   board: { record(projectId: string, recordId: string, options?: { baseToken?: string; tableId?: string }): Promise<LarkRecordDto> };
-  executor: Pick<LarkChangeExecutor, "preview" | "apply">;
+  executor: Pick<LarkChangeExecutor, "preview" | "apply" | "placeholder">;
   /** 本机的 Lark 连接状态（LarkAuth.connection）。 */
   connection(): LarkConnectionDto;
   remote: LarkToolsRemote;
@@ -100,15 +101,30 @@ export interface PreparedLarkWrite {
   config: ProjectExternalBoardDto;
 }
 
+/**
+ * 工具回不了结果的说明。kind 决定 Agent 来问时出不出卡（X4 复核）：unavailable = Lark 现在用不了（K22，不出卡）；
+ * input = 参数本身不对（换个时候也不对，不出卡）；transient = 云端或网络一时出错（照样出卡，只是没有预览）。
+ */
+type FailureKind = "unavailable" | "input" | "transient";
+
 class ToolFailure extends Error {
-  constructor(readonly result: ToolResult) {
+  constructor(
+    readonly result: ToolResult,
+    readonly kind: FailureKind = "input",
+  ) {
     super("tool failure");
   }
 }
 
+/** 出卡前的补充整体最多等这么久（技术设计 K10）：含读看板配置、查锚点与读当前值。 */
+export const LARK_CARD_PREVIEW_TIMEOUT_MS = 5_000;
+/** 锚点清单的本机缓存（查短代号用）。 */
+const ITEMS_TTL_MS = 30_000;
+
 export class LarkTools {
   private readonly configs = new Map<string, { at: number; board: ProjectExternalBoardDto | null }>();
   private readonly rows = new Map<string, { at: number; fields: LarkFieldDto[]; records: LarkRecordRaw[]; truncated: boolean }>();
+  private readonly items = new Map<string, { at: number; items: ExternalItemDto[] }>();
 
   constructor(private readonly deps: LarkToolsDependencies) {}
 
@@ -258,7 +274,11 @@ export class LarkTools {
    * 写之前的准备（确认卡与执行共用）：登录状态（K22，不能用时不出卡）、看板配置、目标行在接入的表里、参数形状。
    * 字段与取值的校验在预览 / 执行时读 Lark 再做。
    */
-  async prepareWrite(ctx: ToolSessionContext, tool: string, args: Record<string, unknown>): Promise<{ ok: true; prepared: PreparedLarkWrite } | { ok: false; result: ToolResult }> {
+  async prepareWrite(
+    ctx: ToolSessionContext,
+    tool: string,
+    args: Record<string, unknown>,
+  ): Promise<{ ok: true; prepared: PreparedLarkWrite } | { ok: false; result: ToolResult; kind: FailureKind }> {
     const f = toolFormat(ctx.locale);
     const reply = f.t.larkTools.reply;
     try {
@@ -287,8 +307,8 @@ export class LarkTools {
       const change: LarkChange = { operation, baseToken: config.baseToken, tableId: config.tableId, recordId, fields };
       return { ok: true, prepared: { change, remoteProjectId: ctx.remoteProjectId, code: await this.codeFor(ctx, config, recordId), config } };
     } catch (error) {
-      if (error instanceof ToolFailure) return { ok: false, result: error.result };
-      return { ok: false, result: f.unavailable(reply.boardUnavailable(f.reasonOf(error)), error) };
+      if (error instanceof ToolFailure) return { ok: false, result: error.result, kind: error.kind };
+      return { ok: false, result: failure(reply.boardUnavailable(f.reasonOf(error))), kind: "transient" };
     }
   }
 
@@ -317,13 +337,64 @@ export class LarkTools {
     }
   }
 
-  /** 确认卡的预览给运行时（Agent 来问时，K10）：Lark 不能用或输入不对时不出卡（skip），由工具调用本身说明。 */
-  async cardPreview(ctx: ToolSessionContext, tool: string, args: Record<string, unknown>): Promise<{ skip: true } | { skip: false; larkChange: LarkChangePreviewDto }> {
-    const prepared = await this.prepareWrite(ctx, tool, args);
-    if (!prepared.ok) return { skip: true };
-    const preview = await this.preview(prepared.prepared);
-    if (!preview.ok) return { skip: true };
-    return { skip: false, larkChange: preview.preview };
+  /**
+   * 确认卡的预览给运行时（Agent 来问时，K10）：整体 5 秒为限（看板配置、锚点、当前值都算在内），超时照样出卡、写明读不到当前值。
+   * 只有 Lark 现在用不了（K22）与参数本身不对时不出卡（skip，由工具调用本身说明）；云端或网络一时出错照样出卡，只是没有预览（X4 复核：
+   * 一时的错误不能让调用不问就过去）。
+   */
+  async cardPreview(
+    ctx: ToolSessionContext,
+    tool: string,
+    args: Record<string, unknown>,
+    timeoutMs = LARK_CARD_PREVIEW_TIMEOUT_MS,
+  ): Promise<{ skip: true } | { skip: false; larkChange: LarkChangePreviewDto }> {
+    const started = this.now();
+    let timer: NodeJS.Timeout | null = null;
+    const timeout = new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => resolve("timeout"), timeoutMs);
+      timer.unref?.();
+    });
+    const work = (async (): Promise<{ skip: true } | { skip: false; larkChange: LarkChangePreviewDto }> => {
+      const prepared = await this.prepareWrite(ctx, tool, args);
+      if (!prepared.ok) {
+        if (prepared.kind === "transient") return { skip: false, larkChange: { ...this.placeholderPreview(ctx, tool, args), previewError: "unreadable" } };
+        return { skip: true };
+      }
+      const preview = await this.preview(prepared.prepared, Math.max(0, timeoutMs - (this.now() - started)));
+      if (!preview.ok) return { skip: true };
+      return { skip: false, larkChange: preview.preview };
+    })();
+    try {
+      const outcome = await Promise.race([work, timeout]);
+      if (outcome !== "timeout") return outcome;
+      void work.catch(() => undefined);
+      return { skip: false, larkChange: { ...this.placeholderPreview(ctx, tool, args), previewError: "timeout" } };
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+    }
+  }
+
+  /** 读不到当前值时卡上显示的内容：哪一行（会话自己的行带标题与短代号）、要写的字段与值、以谁的身份。 */
+  placeholderPreview(ctx: ToolSessionContext, tool: string, args: Record<string, unknown>): LarkChangePreviewDto {
+    const operation = tool === "suduo_lark_record_create" ? "create" : tool === "suduo_lark_record_delete" ? "delete" : "update";
+    const external = ctx.external ?? null;
+    const raw = args["record_id"];
+    const recordId = operation === "create" ? null : typeof raw === "string" && raw !== "" ? raw : operation === "update" ? (external?.recordId ?? null) : null;
+    const own = external !== null && recordId !== null && external.recordId === recordId;
+    const fields = operation === "delete" || args["fields"] === null || typeof args["fields"] !== "object" || Array.isArray(args["fields"]) ? {} : (args["fields"] as Record<string, unknown>);
+    // 字段类型（日期显示成时间等）按表从缓存里取：会话自己的行用它的表，别的行用缓存里的看板配置（不发请求）。
+    const board = own ? null : (this.configs.get(ctx.remoteProjectId)?.board ?? null);
+    const change: LarkChange = {
+      operation,
+      baseToken: board?.baseToken ?? external?.baseToken ?? "",
+      tableId: board?.tableId ?? external?.tableId ?? "",
+      recordId,
+      fields,
+    };
+    return this.deps.executor.placeholder(change, {
+      code: own && external.number !== null ? formatExternalItemNumber("lark", external.number) : null,
+      title: own ? external.title : "",
+    });
   }
 
   /**
@@ -340,6 +411,8 @@ export class LarkTools {
       result = await this.deps.executor.apply(prepared.change);
     } catch (error) {
       if (error instanceof LarkChangeInputError) return failure(this.problemText(error.problem, f));
+      // 新建遇到「重复提交」：前一次可能已经建了，请人去 Lark 里核对，不要直接重试。
+      if (error instanceof LarkWriteUnconfirmedError) return failure(reply.write.unconfirmed(f.t.larkTools.reply.write.duplicateSubmit));
       if (error instanceof LarkApiError) {
         const reason = toApiError(error).render(f.t);
         // 连不上、Lark 没回成功之外的状况：写没写进去说不准，提醒核对、不要直接重试。
@@ -351,7 +424,9 @@ export class LarkTools {
     void this.recordWrite(ctx, prepared, result);
     const who = result.identity?.name ?? this.who();
     const label = this.labelOf(prepared.code, result.title, result.recordId, f);
-    const summary = result.fields.map((field) => `${field.name} = ${field.value === "" ? reply.get.empty : f.truncate(field.value, 200)}`).join("; ");
+    const summary = result.fields
+      .map((field) => (field.appended === undefined ? `${field.name} = ${field.value === "" ? reply.get.empty : f.truncate(field.value, 200)}` : `${field.name} + ${f.truncate(field.appended, 200)}`))
+      .join("; ");
     switch (result.operation) {
       case "update":
         return textResult(reply.write.updated(label, summary, who));
@@ -414,12 +489,12 @@ export class LarkTools {
 
   private requireReady(f: ToolFormat): void {
     const unavailable = this.unavailable(f);
-    if (unavailable !== null) throw new ToolFailure(unavailable);
+    if (unavailable !== null) throw new ToolFailure(unavailable, "unavailable");
   }
 
   private async requireConfig(projectId: string, f: ToolFormat): Promise<ProjectExternalBoardDto> {
     const board = await this.config(projectId).catch((error: unknown) => {
-      throw new ToolFailure(failure(f.t.larkTools.reply.boardUnavailable(f.reasonOf(error))));
+      throw new ToolFailure(failure(f.t.larkTools.reply.boardUnavailable(f.reasonOf(error))), "transient");
     });
     if (board === null) throw new ToolFailure(failure(f.t.larkTools.reply.boardMissing));
     return board;
@@ -457,8 +532,15 @@ export class LarkTools {
     if (recordId === null) return null;
     const external = ctx.external;
     if (external !== null && external !== undefined && external.recordId === recordId && external.number !== null) return formatExternalItemNumber("lark", external.number);
-    const items = await this.deps.remote.listExternalItems(ctx.remoteProjectId, { baseToken: config.baseToken, tableId: config.tableId }).catch(() => null);
-    const item = items?.items.find((candidate) => candidate.recordId === recordId) ?? null;
+    // 锚点清单按（项目、表）缓存 30 秒（出卡前要快，X4 复核）；查不到就不写短代号。
+    const key = `${ctx.remoteProjectId}|${config.baseToken}|${config.tableId}`;
+    const cached = this.items.get(key);
+    let items = cached !== undefined && this.now() - cached.at < ITEMS_TTL_MS ? cached.items : null;
+    if (items === null) {
+      items = (await this.deps.remote.listExternalItems(ctx.remoteProjectId, { baseToken: config.baseToken, tableId: config.tableId }).catch(() => null))?.items ?? null;
+      if (items !== null) this.items.set(key, { at: this.now(), items });
+    }
+    const item = items?.find((candidate) => candidate.recordId === recordId) ?? null;
     return item === null ? null : formatExternalItemNumber(item.source, item.number);
   }
 
@@ -472,6 +554,8 @@ export class LarkTools {
     try {
       const external = ctx.external;
       const config = prepared.config;
+      // 目标行还没有锚点就先合并出一个（技术设计 4.3）。删除也一样：删掉的行在 SuDuo 留一个短代号与写入记录，事后查得到是谁、
+      // 在哪个会话删的（X4 复核定：可追溯比少一个锚点更重要）。
       const itemId =
         external !== null && external !== undefined && external.recordId === result.recordId && external.tableId === config.tableId && external.baseToken === config.baseToken
           ? external.externalItemId
@@ -486,10 +570,13 @@ export class LarkTools {
                 title: result.title,
               })
             ).id;
+      // 可能刚建了锚点：清掉这张表的锚点清单缓存，下一张卡就显示 LK-n。
+      this.items.delete(`${prepared.remoteProjectId}|${config.baseToken}|${config.tableId}`);
       await this.deps.remote.recordExternalWrite(itemId, {
         operation: result.operation,
         recordId: result.recordId,
-        fields: result.fields.slice(0, 50).map((field) => ({ name: field.name, value: field.value })),
+        // 追加只记追加的那段（「+ …」）：整段新值可能很长，云端截到 1000 字后就看不到追加了什么（X4 复核）。
+        fields: result.fields.slice(0, 50).map((field) => ({ name: field.name, value: field.appended === undefined ? field.value : `+ ${field.appended}` })),
         larkUser: { openId: identity.openId, name: identity.name },
         origin: { kind: "session", ref: ctx.sessionId },
       });

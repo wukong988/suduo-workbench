@@ -221,7 +221,7 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
     const internal = internalToolName(name);
     // 通行票一进来就取（C1-2）：后面不论这次调用是否真的执行，Agent 问过的那一次都用掉了，不留给之后的调用。
     // 只有写调用才会有票（只读不问）。
-    const ticket = this.deps.consent?.takeTicket(sessionId, name) === true;
+    const ticket = this.deps.consent?.takeTicket(sessionId, name, args) === true;
     if (!grant.toolNames.includes(internal) && (grant.capabilityIds ?? []).length > 0 && this.deps.capabilityTools !== undefined) {
       return this.callCapabilityTool(grant, name, args, call, startedAt, ticket);
     }

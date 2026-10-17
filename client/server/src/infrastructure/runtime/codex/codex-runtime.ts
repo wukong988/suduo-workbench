@@ -13,6 +13,7 @@ import type {
   Locale,
   RespondToolCallInput,
   RpcConnection,
+  RpcInbound,
   RuntimeEventDraft,
   RuntimeNoticePayload,
   RuntimeSecurityPolicy,
@@ -174,6 +175,11 @@ export class CodexRuntime implements AgentRuntime {
   /** 因为换接入而主动关掉的连接：它的消息流结束不算断线，不发错误、不触发恢复。 */
   private readonly swappedConnections = new Set<string>();
   private readonly pendingApprovals = new Map<string, PendingNativeApproval>();
+  /**
+   * 正在准备确认卡的征求同意（X4：Lark 写工具出卡前要读当前值，不能卡住所有会话共用的消息循环）：
+   * `连接 id + 请求 id` → 是否已被 Codex 撤回（serverRequest/resolved）。撤回了就不再出卡。
+   */
+  private readonly preparingElicitations = new Map<string, { withdrawn: boolean }>();
   /**
    * 进行中的 SuDuo 工具调用（Codex 的 mcpToolCall 条目，服务 suduo）：线程 → 调用。征求同意请求里没有工具名与 callId，
    * 用同一线程进行中的调用按参数对上（C1-2，2026-10-12 实测）。
@@ -577,10 +583,15 @@ export class CodexRuntime implements AgentRuntime {
     options: RuntimeSubscribeOptions,
   ): AsyncIterable<RuntimeEventDraft> {
     let connectionFailed = false;
+    // 异步备好的事件（征求同意的确认卡）：备好就插进来，不等 Codex 的下一条消息。
+    const late = new LateEvents();
     try {
-      for await (const message of connection.messages({
-        signal: options.signal,
-      })) {
+      for await (const next of withLateEvents(connection.messages({ signal: options.signal }), late)) {
+        if ("event" in next) {
+          yield next.event;
+          continue;
+        }
+        const message = next.message;
         for (const notice of this.pendingNotices.splice(0)) yield notice;
         this.inboundOrdinal += 1;
         if (message.kind === "response") {
@@ -591,8 +602,34 @@ export class CodexRuntime implements AgentRuntime {
           this.trackSuDuoCall(message.method, message.params);
         }
         if (message.kind === "server-request" && message.method === ELICITATION_METHOD && isSuDuoToolElicitation(message.params)) {
-          const card = await this.suDuoToolElicitation(connection, message.id, message.params);
-          if (card !== null) yield card;
+          // 不在这里等（X4 复核）：出卡前的补充（Lark 写入的预览）要访问 Lark 与云端，所有 Codex 会话共用这一条消息循环。
+          // 同步部分（对上进行中的调用、只读 / 已同意直接回包）照旧按到达顺序做；卡片备好后插进事件流。
+          const key = connection.connectionId + ":" + String(message.id);
+          const ordinal = this.inboundOrdinal;
+          this.preparingElicitations.set(key, { withdrawn: false });
+          void this.suDuoToolElicitation(connection, message.id, message.params, ordinal)
+            .then((card) => {
+              const state = this.preparingElicitations.get(key);
+              this.preparingElicitations.delete(key);
+              if (card === null) return;
+              // 备卡期间 Codex 已撤回（回合中断），或这条连接已断开 / 换了接入（待决定已清过，Codex 那边也不再等）：不出卡。
+              if (state?.withdrawn === true || this.connection !== connection) {
+                // 备卡期间 Codex 已撤回（回合中断）：不出卡，登记的待决定也摘掉。
+                const approvalRef = approvalRefOf(card);
+                if (approvalRef !== null) this.pendingApprovals.delete(approvalRef);
+                return;
+              }
+              late.push(card);
+            })
+            .catch(async (error: unknown) => {
+              this.preparingElicitations.delete(key);
+              // 备卡出错：按拒绝回包，免得 Codex 一直等（Codex 把拒绝交回模型）。
+              await connection.respond(message.id, { action: "decline" }).catch(() => undefined);
+              late.push(
+                // 异步出的错误事件用自己的去重键：不占消息序号，免得与随后那条消息的事件撞上。
+                this.runtimeErrorEvent(connection.connectionId, "tool confirmation failed: " + (error instanceof Error ? error.message : String(error)), `${key}:prep-error`),
+              );
+            });
           continue;
         }
         if (isApprovalServerRequest(message)) {
@@ -724,10 +761,15 @@ export class CodexRuntime implements AgentRuntime {
         if (message.method === "serverRequest/resolved") {
           // Codex 撤回了一个还没回包的工具调用（回合被中断等）：通知上层作废确认卡。
           const requestId = String(asRecord(message.params)["requestId"] ?? "");
+          // 还在备卡的征求同意（X4）：记下已撤回，备好后不出卡。
+          const preparing = this.preparingElicitations.get(connection.connectionId + ":" + requestId);
+          if (preparing !== undefined) preparing.withdrawn = true;
           // 还没决定的工具调用前确认卡（征求同意）：Codex 已不再等（回合中断），撤卡（C1-2；迟到的同意 Codex 也会忽略）。
           for (const [approvalRef, pending] of this.pendingApprovals) {
             if (pending.nativeMethod !== ELICITATION_METHOD || pending.connectionId !== connection.connectionId || String(pending.requestId) !== requestId) continue;
             this.pendingApprovals.delete(approvalRef);
+            // 卡已备好、还排在队里没交出去（X4）：直接丢掉，不先出卡再撤。
+            if (late.discard((event) => approvalRefOf(event) === approvalRef)) continue;
             yield {
               source: "runtime:" + this.runtimeId,
               type: "approval.withdrawn",
@@ -844,13 +886,13 @@ export class CodexRuntime implements AgentRuntime {
    * 按参数对上是哪个工具（请求里只有英文说明带工具名），问闸门——只读或本会话已完全同意的直接回 accept；其余弹确认卡，
    * 用户决定后由 approve 回 accept / decline（不回 persist：完全同意由 SuDuo 记住，不交给 Codex）。
    */
-  private async suDuoToolElicitation(connection: RpcConnection, id: JsonRpcId, rawParams: JsonValue | undefined): Promise<RuntimeEventDraft | null> {
+  private async suDuoToolElicitation(connection: RpcConnection, id: JsonRpcId, rawParams: JsonValue | undefined, ordinal: number = this.inboundOrdinal): Promise<RuntimeEventDraft | null> {
     const params = asRecord(rawParams);
     const threadRef = extractThreadRef(this.runtimeId, rawParams);
     if (threadRef === null) {
       // 认不出属于哪个会话：拒绝（Codex 把拒绝交回模型）。
       await connection.respond(id, { action: "decline" }).catch(() => undefined);
-      return this.runtimeErrorEvent(connection.connectionId, "tool confirmation request missing thread reference");
+      return this.runtimeErrorEvent(connection.connectionId, "tool confirmation request missing thread reference", `${connection.connectionId}:${String(ordinal)}:no-thread`);
     }
     const meta = asRecord(params["_meta"]);
     const turnId = typeof params["turnId"] === "string" ? params["turnId"] : null;
@@ -909,7 +951,7 @@ export class CodexRuntime implements AgentRuntime {
       threadRef,
       turnRef: turnId === null ? null : { threadId: threadRef.threadId, turnId },
       ts: Date.now(),
-      dedupeKey: connection.connectionId + ":" + String(this.inboundOrdinal),
+      dedupeKey: connection.connectionId + ":" + String(ordinal),
       ...this.sessionHintFor(threadRef.threadId),
     };
   }
@@ -1621,8 +1663,9 @@ export class CodexRuntime implements AgentRuntime {
   private runtimeErrorEvent(
     connectionId: string,
     message: string,
+    dedupeKey?: string,
   ): RuntimeEventDraft {
-    this.inboundOrdinal += 1;
+    if (dedupeKey === undefined) this.inboundOrdinal += 1;
     return {
       source: "runtime:" + this.runtimeId,
       type: "runtime.error",
@@ -1630,7 +1673,7 @@ export class CodexRuntime implements AgentRuntime {
       threadRef: null,
       turnRef: null,
       ts: Date.now(),
-      dedupeKey: connectionId + ":" + String(this.inboundOrdinal),
+      dedupeKey: dedupeKey ?? connectionId + ":" + String(this.inboundOrdinal),
       ...this.sessionHintFor(undefined),
     };
   }
@@ -1870,4 +1913,75 @@ function withAccessModel(defaults: CodexModelDefaults | null, model: string | nu
     configuredEffort: defaults?.configuredEffort ?? null,
     modelDefaultEffort: (name) => defaults?.modelDefaultEffort(name) ?? null,
   };
+}
+
+/** 确认卡事件里的 approvalRef；不是确认卡为 null。 */
+function approvalRefOf(event: RuntimeEventDraft): string | null {
+  const payload = event.payload;
+  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const ref = payload["approvalRef"];
+  return typeof ref === "string" ? ref : null;
+}
+
+/** 异步备好的事件排队，并能叫醒正在等 Codex 下一条消息的循环（X4）。 */
+export class LateEvents {
+  private readonly items: RuntimeEventDraft[] = [];
+  private wake: (() => void) | null = null;
+
+  push(event: RuntimeEventDraft): void {
+    this.items.push(event);
+    const wake = this.wake;
+    this.wake = null;
+    wake?.();
+  }
+
+  take(): RuntimeEventDraft[] {
+    return this.items.splice(0);
+  }
+
+  /** 丢掉还没交出去的、符合条件的事件；丢了返回 true。 */
+  discard(predicate: (event: RuntimeEventDraft) => boolean): boolean {
+    const before = this.items.length;
+    const kept = this.items.filter((event) => !predicate(event));
+    this.items.splice(0, this.items.length, ...kept);
+    return kept.length !== before;
+  }
+
+  /**
+   * 下一次 push 时完成。每次等都新建一个、只叫醒最近的那一个（独立复核 H1）：共用一个直到 push 才换的话，每条 Codex 消息
+   * 都在它上面挂一次 race 回调，连带消息本身一直留在内存里，长时间不出卡时只增不减。没用上的旧的没人引用，随即回收。
+   * 只有一个等的人（消息循环），take 与 changed 在同一个同步段里，push 只在微任务里发生，不会漏叫醒。
+   */
+  changed(): Promise<void> {
+    return new Promise<void>((resolve) => {
+      this.wake = resolve;
+    });
+  }
+}
+
+/**
+ * Codex 的消息与异步备好的事件合成一条流：有备好的事件先交出去；否则等 Codex 的下一条消息或新备好的事件，谁先到交谁。
+ * 正在等的那一次 next() 不丢：事件先到时下一轮接着等它。
+ */
+export async function* withLateEvents(messages: AsyncIterable<RpcInbound>, late: LateEvents): AsyncIterable<{ message: RpcInbound } | { event: RuntimeEventDraft }> {
+  const iterator = messages[Symbol.asyncIterator]();
+  let pending: Promise<IteratorResult<RpcInbound>> | null = null;
+  try {
+    for (;;) {
+      const ready = late.take();
+      if (ready.length > 0) {
+        for (const event of ready) yield { event };
+        continue;
+      }
+      pending ??= iterator.next();
+      const outcome = await Promise.race([pending.then((result) => ({ result })), late.changed().then(() => null)]);
+      if (outcome === null) continue;
+      pending = null;
+      if (outcome.result.done === true) return;
+      yield { message: outcome.result.value };
+    }
+  } finally {
+    // 不等：还有一次 next() 在等消息时，return() 要等它回来；中止信号会让它结束。
+    void iterator.return?.();
+  }
 }

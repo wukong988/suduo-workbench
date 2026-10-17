@@ -180,12 +180,18 @@ export interface ToolCallConfirmationDto {
 }
 
 /** Lark 写入的预览（确认卡与改动提案共用，技术设计 K10 / 4.3）。 */
+/** Lark 确认卡上当前值、写入后的值最多显示这么多字；再长的截断并标 clipped，卡上写明「只显示前 N 字」（写入照完整内容）。 */
+export const LARK_CHANGE_PREVIEW_TEXT_MAX = 2_000;
+
 export interface LarkChangePreviewDto {
   operation: "update" | "create" | "delete";
   /** 写哪一行：新建时 recordId 为 null；title 是这一行现在的标题（读不到为空串）；code 是锚点短代号（LK-12），还没有锚点为 null。 */
   record: { recordId: string | null; title: string; code: string | null };
-  /** 改哪些字段：current 是现在的值（新建、读不到为 null），next 是写入后的值；文字追加时 appended 是追加的那段。删除时为空。 */
-  fields: Array<{ name: string; current: string | null; next: string; appended?: string }>;
+  /**
+   * 改哪些字段：current 是现在的值（新建、读不到为 null），next 是写入后的值；文字追加时 appended 是追加的那段；
+   * clipped：当前值或写入后的值太长，只显示了前面一部分（界面写明）。删除时为空。
+   */
+  fields: Array<{ name: string; current: string | null; next: string; appended?: string; clipped?: true }>;
   /** 以谁的 Lark 身份写（R26）；没登录为 null。 */
   identity: { name: string } | null;
   /** 读不到当前值的原因（timeout = 5 秒内没读到；unreadable = 读取失败）：卡上写明，照样可以决定。 */
@@ -286,6 +292,7 @@ function larkChangeOf(value: unknown): Pick<ToolCallConfirmationDto, "larkChange
             current: typeof field["current"] === "string" ? field["current"] : null,
             next: field["next"],
             ...(typeof field["appended"] === "string" ? { appended: field["appended"] } : {}),
+            ...(field["clipped"] === true ? { clipped: true as const } : {}),
           },
         ];
       }),
@@ -354,6 +361,10 @@ export interface SessionContextDto {
   kind: "requirement" | "external" | "project" | "none";
   /** kind 为 external 时是那一行；其余缺省或为 null。 */
   externalItem?: SessionExternalItemDto | null;
+  /**
+   * 这个会话挂没挂 Lark 工具（建会话时定下，K13）；会话页据此决定要不要提示「Lark 未登录」。不知道（旧会话、没走工具服务的线程）时缺省。
+   */
+  larkTools?: boolean;
   /** tools = 新版（挂 suduo_* 工具）；legacy = 旧版（快照与现状文件，已不再刷新）；none 时为 null。 */
   contextMode: "tools" | "legacy" | null;
   remoteProjectId: string | null;

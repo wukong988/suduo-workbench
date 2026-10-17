@@ -473,6 +473,29 @@ describe("SuDuo 工具调用前确认（能力层一期 C1-2）", () => {
     expect(consent.takeTicket("s-1", "shop_db__create_item")).toBe(true);
   });
 
+  it("备卡期间回合被取消：不出卡，权限请求答成取消（X4 复核）", async () => {
+    const consent = testToolConsent();
+    let release: () => void = () => undefined;
+    const gate: SuDuoToolGate = {
+      describe: consent.describe.bind(consent),
+      preCall: consent.preCall.bind(consent),
+      cardExtras: () =>
+        new Promise((resolve) => {
+          release = () => resolve({ options: [{ id: "accept", decision: "accept" }, { id: "decline", decision: "decline" }] });
+        }),
+    };
+    const context = setup({ toolGate: gate });
+    const threadRef = await create(context);
+    const { turnRef } = await context.runtime.startTurn(turn(threadRef, "tool-permission other|mcp__suduo__shop_db__create_item"));
+    await vi.waitFor(() => expect(release).not.toBe(undefined));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await context.runtime.interrupt({ sessionId: "s-1", threadRef, turnId: turnRef.turnId });
+    await vi.waitFor(() => expect(context.ofType("turn.interrupted")).toHaveLength(1));
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(cards(context)).toHaveLength(0);
+  });
+
   it("只读档：SuDuo 写工具直接拒绝、只读工具放行；完全访问档：SuDuo 写工具照样来问", async () => {
     const context = setup({ toolGate: testToolConsent() });
     const threadRef = await create(context, "readonly");

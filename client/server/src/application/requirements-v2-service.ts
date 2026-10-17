@@ -47,6 +47,7 @@ import {
   type RequirementsSettingsStore,
 } from "../infrastructure/requirements-v2/settings-store.js";
 import { verifyWorkspaceMappingPath } from "./workspace-mapping-verifier.js";
+import { larkTableFallbackUrl } from "../infrastructure/lark/lark-url.js";
 
 export interface RequirementsSettingsView {
   configured: boolean;
@@ -550,7 +551,7 @@ export class RequirementsV2Service {
       readError = error;
     }
     const site: LarkSite = (fromCurrentTable ? config.site : existing?.site) ?? config?.site ?? lark.appSite() ?? "lark";
-    const url = record?.sharedUrl ?? existing?.url ?? (fromCurrentTable ? config.url : null) ?? fallbackTableUrl(site, baseToken, tableId);
+    const url = record?.sharedUrl ?? existing?.url ?? (fromCurrentTable ? config.url : null) ?? larkTableFallbackUrl(site, baseToken, tableId);
     const item = await this.remote.ensureExternalItem(remoteProjectId, {
       source: "lark",
       site,
@@ -641,7 +642,14 @@ export class RequirementsV2Service {
     } catch (error) {
       readError = error;
     }
-    return { remoteProjectId, target, record, readError, url: record?.sharedUrl ?? null };
+    // 读不到这一行时照样给链接（R27）：锚点的链接，再不行用表的链接。
+    const anchorUrl =
+      record?.sharedUrl ??
+      (await this.remote
+        .listExternalItems(remoteProjectId, { baseToken: target.baseToken, tableId: target.tableId })
+        .then((response) => response.items.find((item) => item.id === target.externalItemId)?.url ?? null)
+        .catch(() => null));
+    return { remoteProjectId, target, record, readError, url: anchorUrl ?? larkTableFallbackUrl(target.site, target.baseToken, target.tableId) };
   }
 
   /**
@@ -904,12 +912,6 @@ export class RequirementsV2Service {
       }
     }
   }
-}
-
-/** 锚点没给链接、也不是现在接的表时的兜底链接（去 Lark 里找这张表）。 */
-function fallbackTableUrl(site: LarkSite, baseToken: string, tableId: string): string {
-  const host = site === "feishu" ? "https://www.feishu.cn" : "https://www.larksuite.com";
-  return `${host}/base/${encodeURIComponent(baseToken)}?table=${encodeURIComponent(tableId)}`;
 }
 
 async function validateWorkspacePath(input: string): Promise<string> {
