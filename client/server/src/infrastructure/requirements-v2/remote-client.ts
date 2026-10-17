@@ -70,6 +70,10 @@ import type {
   RecordAiActivityRequest,
   SaveProjectAiRulesResponse,
   SharedItemDetailDto,
+  ExternalItemDto,
+  GetProjectExternalBoardResponse,
+  ListExternalItemsQuery,
+  ListExternalItemsResponse,
 } from "@suduo/cloud-contracts";
 import { REQUIREMENTS_V2_ERROR_CODES, type RequirementsV2ErrorCode } from "@suduo/cloud-contracts";
 import type { Locale } from "@suduo/client-contracts";
@@ -816,6 +820,28 @@ export class RequirementsRemoteClient {
 
   listAiActivity(requirementId: string): Promise<ListAiActivityResponse> {
     return this.request<ListAiActivityResponse>(`/v2/requirements/${encodeURIComponent(requirementId)}/ai-activity`, { authenticated: true });
+  }
+
+  // ── 外部看板（需求看板接入 Lark X3）：本机读 Lark 表前取项目的看板配置；读到一行时更新锚点的标题快照。
+
+  getExternalBoard(projectId: string): Promise<GetProjectExternalBoardResponse> {
+    return this.request<GetProjectExternalBoardResponse>(`/v2/projects/${encodeURIComponent(projectId)}/external-board`, { authenticated: true });
+  }
+
+  listExternalItems(projectId: string, query: ListExternalItemsQuery = {}): Promise<ListExternalItemsResponse> {
+    return this.request<ListExternalItemsResponse>(
+      withQuery(`/v2/projects/${encodeURIComponent(projectId)}/external-items`, { baseToken: query.baseToken, tableId: query.tableId }),
+      { authenticated: true },
+    );
+  }
+
+  /** 更新标题快照（后写生效；内容没变时云端不推送）。 */
+  updateExternalItemTitle(externalItemId: string, title: string): Promise<ExternalItemDto> {
+    return this.request<ExternalItemDto>(`/v2/external-items/${encodeURIComponent(externalItemId)}`, {
+      method: "PATCH",
+      body: { title },
+      authenticated: true,
+    });
   }
 
   /** 只把排队中改成执行中；已不是排队中时返回当前状态与 started=false（调用方跳过）。 */

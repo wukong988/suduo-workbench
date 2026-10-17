@@ -79,6 +79,9 @@ import { AgentAccessChecker } from "./application/agents/agent-access-check.js";
 import { LaunchAccess, OPENAI_DEFAULT_BASE_URL } from "./application/agents/launch-access.js";
 import { agentKeyRef, LocalSecretStore } from "./application/secrets/local-secret-store.js";
 import { LarkAuth } from "./application/lark/lark-auth.js";
+import { LarkBoardService } from "./application/lark/lark-board-service.js";
+import { LarkBitable } from "./infrastructure/lark/lark-bitable.js";
+import { LarkClient } from "./infrastructure/lark/lark-client.js";
 import { LarkDispatchers } from "./infrastructure/lark/proxy-dispatcher.js";
 import { AgentModelCache, agentModelsPathFor } from "./application/agents/agent-model-cache.js";
 import { acpModelOptions, claudeModelOptions, turnModelResolver } from "./application/agents/agent-models.js";
@@ -147,6 +150,11 @@ export interface SuDuoApplicationOptions {
   capabilitiesDir?: string;
   /** 远程需求服务初始地址（用户可在 V2 设置中覆盖）。 */
   requirementsServiceUrl?: string;
+  /**
+   * 仅供开发与界面验证：把 Lark 的开放接口与登录接口都指到本机的假 Lark（`SUDUO_LARK_DEV_ENDPOINT`，只接受 127.0.0.1 / localhost）。
+   * 不设时按站点用真实地址（lark-endpoints.ts）。
+   */
+  larkDevEndpoint?: string;
   /** V2 专属本机数据目录：token / config。 */
   v2DataDirectory?: string;
   sseHeartbeatMs?: number;
@@ -449,6 +457,16 @@ export function createSuDuoApplication(
     sessionFile: resolve(secretsDir, "lark-session.json"),
     fetch: larkDispatchers.fetch,
     socksUnsupported: (url) => larkDispatchers.socksUnsupported(url),
+    ...(options.larkDevEndpoint === undefined
+      ? {}
+      : { endpoints: () => ({ open: options.larkDevEndpoint!, accounts: options.larkDevEndpoint! }) }),
+  });
+  // Lark 看板（需求看板接入 Lark X3）：以本人身份读表，整理成看板与行详情；看板配置与锚点在云端。
+  const larkBoard = new LarkBoardService({
+    bitable: new LarkBitable(new LarkClient({ tokens: larkAuth, fetch: larkDispatchers.fetch })),
+    remote: requirementsRemote,
+    appSite: () => settingsService.larkApp()?.site ?? null,
+    larkUserKey: () => larkAuth.currentUser()?.openId ?? "",
   });
   // 主动续期：启动时、每 6 小时、电脑唤醒后（没登录时什么都不做）。
   larkAuth.start();
@@ -1057,6 +1075,7 @@ export function createSuDuoApplication(
     sharedDrafts: sharedDraftService,
     codexAccount,
     lark: larkAuth,
+    larkBoard: { service: larkBoard, remote: requirementsRemote },
     capabilities: { store: capabilityStore, pool: upstreamMcp, skills: skillInstaller },
     sessionAiRules: projectRulesService,
     aiActivity,

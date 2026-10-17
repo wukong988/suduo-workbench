@@ -1,0 +1,219 @@
+import type { ExternalFieldMapping, ExternalItemDto } from "@suduo/cloud-contracts";
+import type { LarkSite } from "./lark.js";
+
+/**
+ * Lark 看板（需求看板接入 Lark 多维表格 X3；需求 4.2–4.4、4.11、11.2–11.3；技术设计 4.1、七）：
+ * 本机以登录者本人的身份读 Lark 多维表格，交给前端的只是整理好的可读内容，SuDuo 不存行的内容（R3、R5）。
+ * - `POST /api/v2/lark/inspect`：识别粘贴的链接（多维表格 / 知识库里的多维表格），读表、字段、视图，猜字段对应，前 3 行预览；
+ * - `GET /api/v2/projects/:projectId/lark/board`：看板（按字段对应整理好的行、分列、字段与视图）；
+ * - `GET /api/v2/projects/:projectId/lark/records/:recordId`：一行的详情（含换表后旧表的行）。
+ */
+
+/** 链接的种类：多维表格、知识库节点（可能是多维表格）、文档、认不出。 */
+export type LarkLinkKind = "base" | "wiki" | "docx" | "unknown";
+
+/** 看板最多读这么多行（技术设计 4.4「读取上限」）；超出时界面提示「只显示前 5000 行」。 */
+export const LARK_BOARD_MAX_RECORDS = 5000;
+
+/** 单选 / 多选字段的一个选项。`color` 是 Lark 的颜色序号（界面不直接用色值，只按序号映射到语义色调）。 */
+export interface LarkOptionDto {
+  id: string;
+  name: string;
+  color: number | null;
+}
+
+/** 表里的一个字段（Lark 的 `type` 数字与 `ui_type`）。 */
+export interface LarkFieldDto {
+  id: string;
+  name: string;
+  type: number;
+  uiType: string | null;
+  isPrimary: boolean;
+  /** 单选、多选的选项，按 Lark 里的顺序；其他类型为空数组。 */
+  options: LarkOptionDto[];
+}
+
+export interface LarkViewDto {
+  id: string;
+  name: string;
+  /** grid / kanban / gallery / gantt / form 等；Lark 没给为 null。 */
+  type: string | null;
+}
+
+export interface LarkTableDto {
+  id: string;
+  name: string;
+}
+
+/** 单元格的可读形态。 */
+export type LarkCellKind = "text" | "number" | "select" | "date" | "checkbox" | "people" | "url" | "files" | "other";
+
+export interface LarkOptionValueDto {
+  name: string;
+  color: number | null;
+}
+
+export interface LarkLinkValueDto {
+  text: string;
+  url: string;
+}
+
+/**
+ * 一个单元格转成的可读内容（读取侧的取值转换，技术设计 4.4「取值展示（读）」）：`text` 总是给出（搜索、原样显示用），
+ * 其余按种类补充：单选 / 多选给 options，超链接给 links，人员与附件给 names，日期给 iso，复选框给 checked。
+ */
+export interface LarkCellDto {
+  kind: LarkCellKind;
+  text: string;
+  options?: LarkOptionValueDto[];
+  links?: LarkLinkValueDto[];
+  names?: string[];
+  iso?: string;
+  checked?: boolean;
+}
+
+/** 一行的单元格，按字段 id；空的单元格不出现。 */
+export type LarkRecordCells = Record<string, LarkCellDto>;
+
+/** POST /api/v2/lark/inspect。`tableId`：链接没指明表时，人在界面上选好表再识别一次。 */
+export interface InspectLarkLinkRequest {
+  url: string;
+  tableId?: string;
+}
+
+export interface LarkInspectDto {
+  site: LarkSite;
+  linkKind: "base" | "wiki";
+  baseToken: string;
+  baseName: string;
+  /** 粘贴的链接去掉查询串（`https://x.larksuite.com/base/<token>`）；表链接用 `larkTableUrl` 拼。 */
+  linkBase: string;
+  tables: LarkTableDto[];
+  /** 链接指明的（或请求里选的）表；没指明且不止一张表时为 null，界面让人选。只有一张表时就是它。 */
+  table: LarkTableDto | null;
+  /** 链接里带的视图（在 views 里才算）。 */
+  viewId: string | null;
+  views: LarkViewDto[];
+  fields: LarkFieldDto[];
+  /** 按字段名与类型猜的对应（技术设计 4.1）；还没选表时为 null。猜不出的标题 / 分列为空串，界面让人选。 */
+  guessedMapping: ExternalFieldMapping | null;
+  /** 前 3 行（按链接里的视图），全部字段的可读内容：界面按当前的对应即时渲染预览卡片。 */
+  preview: Array<{ recordId: string; cells: LarkRecordCells }>;
+}
+
+/** 看板的一列：分列字段的一个选项；`name` 为 null 是「没有分列值」的那一列（只在有这样的行时出现）。 */
+export interface LarkBoardColumnDto {
+  key: string;
+  name: string | null;
+  color: number | null;
+}
+
+/** 看板上的一行（卡片）。 */
+export interface LarkBoardRecordDto {
+  recordId: string;
+  title: string;
+  /** 所在列的 key（LarkBoardColumnDto.key）。 */
+  column: string;
+  priority: LarkOptionValueDto | null;
+  /** 负责人：人员字段是名字，文本字段是原文（一项）。 */
+  assignee: string[];
+  /** 模块 / 标签：单选、多选的选项（带颜色序号），文本为一项。 */
+  tags: LarkOptionValueDto[];
+  /** 第一段有内容的分段文字的开头（卡片上一行）。 */
+  summary: string;
+}
+
+export type LarkMappingSlot = keyof ExternalFieldMapping;
+
+/** 字段对应对不上（技术设计 K5：读取时检测，在设置里标出来让人重选）：字段被删了，或类型变了（分列不再是单选）。 */
+export interface LarkMappingIssueDto {
+  slot: LarkMappingSlot;
+  fieldId: string;
+  problem: "missing" | "wrong_type";
+}
+
+export interface LarkBoardSourceDto {
+  site: LarkSite;
+  baseToken: string;
+  tableId: string;
+  tableName: string;
+  /** 接入时的表链接（「在 Lark 打开」「在 Lark 里新建」）。 */
+  url: string;
+  /** 接入时选的视图。 */
+  configuredViewId: string | null;
+  /** 这次读用的视图（`?view=` 覆盖接入时的；空串表示不按视图）。 */
+  viewId: string | null;
+}
+
+/** GET /api/v2/projects/:projectId/lark/board?refresh=1&view=。 */
+export interface LarkBoardDto {
+  source: LarkBoardSourceDto;
+  mapping: ExternalFieldMapping;
+  /** 分列字段的选项（Lark 里的顺序），有没有分列值的行时末尾多一列。 */
+  columns: LarkBoardColumnDto[];
+  /** 字段对应用到的字段（筛选菜单、卡片用）。 */
+  fields: LarkFieldDto[];
+  views: LarkViewDto[];
+  records: LarkBoardRecordDto[];
+  /** 超过 LARK_BOARD_MAX_RECORDS 行，只读了前面这些。 */
+  truncated: boolean;
+  /** 从 Lark 读到的时刻（ISO）；本机缓存 30 秒。 */
+  fetchedAt: string;
+  mappingIssues: LarkMappingIssueDto[];
+}
+
+/** 链接指向哪里：Lark 文档、知识库、多维表格、其他 Lark 页面，或普通网页。 */
+export type LarkLinkTarget = "lark_doc" | "lark_wiki" | "lark_base" | "lark_other" | "web";
+
+export interface LarkRecordLinkDto {
+  text: string;
+  url: string;
+  target: LarkLinkTarget;
+  /** 来自哪个字段（字段名）。 */
+  fieldName: string;
+}
+
+export interface LarkRecordSectionDto {
+  fieldId: string;
+  name: string;
+  text: string;
+}
+
+export interface LarkRecordFieldDto {
+  id: string;
+  name: string;
+  cell: LarkCellDto;
+}
+
+/**
+ * GET /api/v2/projects/:projectId/lark/records/:recordId?baseToken=&tableId=：一行的详情。
+ * 换表后旧表的行（`fromCurrentTable` 为 false）不套用现在的字段对应：标题取主字段，其余按 Lark 原字段名逐个显示（需求 4.4、4.11）。
+ */
+export interface LarkRecordDto {
+  recordId: string;
+  site: LarkSite;
+  baseToken: string;
+  tableId: string;
+  fromCurrentTable: boolean;
+  title: string;
+  /** 在 Lark 里打开这一行的链接（batch_get 的 shared_url）；Lark 没给为 null。 */
+  sharedUrl: string | null;
+  column: LarkOptionValueDto | null;
+  priority: LarkOptionValueDto | null;
+  assignee: string[];
+  tags: LarkOptionValueDto[];
+  sections: LarkRecordSectionDto[];
+  links: LarkRecordLinkDto[];
+  /** 这一行所有有值的字段（Lark 里的顺序），旧表的行按它显示。 */
+  fields: LarkRecordFieldDto[];
+  /** 这一行在 SuDuo 的锚点（外部条目）；还没建过为 null（R7：只浏览不建）。 */
+  externalItem: ExternalItemDto | null;
+  fetchedAt: string;
+}
+
+/** 表链接：粘贴的链接去掉查询串后，带上表与视图（`?table=…&view=…`）。 */
+export function larkTableUrl(linkBase: string, tableId: string, viewId: string | null): string {
+  const parameters = new URLSearchParams({ table: tableId });
+  if (viewId !== null && viewId !== "") parameters.set("view", viewId);
+  return `${linkBase}?${parameters.toString()}`;
+}

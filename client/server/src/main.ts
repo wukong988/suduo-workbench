@@ -127,6 +127,10 @@ async function startFromEnvironment(): Promise<void> {
     ...(process.env["SUDUO_REQUIREMENTS_SERVICE_URL"] === undefined
       ? {}
       : { requirementsServiceUrl: process.env["SUDUO_REQUIREMENTS_SERVICE_URL"] }),
+    // 仅供开发与界面验证：Lark 接口指到本机的假 Lark（只认 loopback 地址，其余忽略）。
+    ...(larkDevEndpoint(process.env["SUDUO_LARK_DEV_ENDPOINT"]) === undefined
+      ? {}
+      : { larkDevEndpoint: larkDevEndpoint(process.env["SUDUO_LARK_DEV_ENDPOINT"])! }),
     v2DataDirectory:
       process.env["SUDUO_V2_DATA_DIR"] ?? resolve(dataDir, "requirements-v2"),
     sseHeartbeatMs: parseInteger(
@@ -278,4 +282,16 @@ function definedEnvironment(): Record<string, string> {
   return Object.fromEntries(
     Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
   );
+}
+
+/** `SUDUO_LARK_DEV_ENDPOINT`：只接受 http(s)://127.0.0.1 或 localhost（开发与界面验证用的假 Lark），其余一律忽略。 */
+function larkDevEndpoint(value: string | undefined): string | undefined {
+  if (value === undefined || value.trim() === "") return undefined;
+  try {
+    const url = new URL(value.trim());
+    if ((url.protocol !== "http:" && url.protocol !== "https:") || (url.hostname !== "127.0.0.1" && url.hostname !== "localhost")) return undefined;
+    return `${url.protocol}//${url.host}`;
+  } catch {
+    return undefined;
+  }
 }

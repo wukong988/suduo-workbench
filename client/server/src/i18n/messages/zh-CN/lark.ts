@@ -1,4 +1,4 @@
-import type { LarkAppErrorReason } from "@suduo/client-contracts";
+import type { LarkAppErrorReason, LarkSite } from "@suduo/client-contracts";
 
 /** Lark 账号（需求看板接入 Lark X2）：本机 Lark 接口的报错与说明。讲「以你的 Lark 身份」，不讲令牌等术语（需求 11.4）。 */
 export const lark = {
@@ -22,4 +22,30 @@ export const lark = {
     not_available: "你不在这个应用的可用范围里：请找管理员在开发者后台把你加进可用范围。",
     refresh_disabled: "这个应用没有开启「刷新登录」：请找管理员在开发者后台开启，之后重新登录。",
   } satisfies Record<LarkAppErrorReason, string>,
+  sites: {
+    lark: "Lark 国际版",
+    feishu: "飞书",
+  } satisfies Record<LarkSite, string>,
+  /** 接入与只读看板（X3）：以你的 Lark 身份读表失败时的说明（需求 11.2、11.4：讲原因与下一步，不讲令牌）。 */
+  board: {
+    notLoggedIn: "还没登录 Lark：用你自己的 Lark 账号登录后再试。",
+    needsRelogin: "Lark 登录已过期：重新登录后再试，SuDuo 里的数据都不受影响。",
+    appError: "Lark 应用有问题：请在 设置 › Lark 查看原因。",
+    permission: "你在 Lark 里没有这张表（或这一行）的权限。SuDuo 以你的 Lark 身份读，能看什么以 Lark 的权限为准。",
+    scopeMissing: "缺少 Lark 权限：请管理员在开发者后台为应用开通多维表格读写，之后重新登录。",
+    notFound: "Lark 里找不到这张表或这一行（可能已删除，或链接不对）。",
+    siteMismatch: (linkSite: string, appSite: string) =>
+      `这张表在 ${linkSite}，而你设置的 Lark 应用属于 ${appSite}：请粘贴 ${appSite} 的链接，或在 设置 › Lark 换成对应站点的应用。`,
+    rateLimited: "Lark 现在太忙了，请稍后再试。",
+    requestFailed: (detail: string) => `Lark 没有读成功：${detail}`,
+    notConfigured: "这个项目还没有接 Lark 看板。",
+    urlRequired: "请粘贴 Lark 多维表格的链接。",
+    linkInvalid: "认不出这个链接：请粘贴 Lark 多维表格（或知识库里的多维表格）的链接。",
+    linkIsDoc: "这是 Lark 文档的链接，不是多维表格：请打开那张多维表格，复制浏览器地址栏里的链接。",
+    wikiNotBase: "这个知识库页面不是多维表格：请粘贴多维表格的链接。",
+    tableNotFound: "这个多维表格里找不到链接指的那张表（可能已删除，或你没有权限），请重新选择。",
+    tableIdInvalid: "表 id 不对。",
+    viewIdInvalid: "视图 id 不对。",
+    recordIdInvalid: "行 id 不对。",
+  },
 };

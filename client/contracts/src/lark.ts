@@ -34,6 +34,27 @@ export const LARK_ERROR_CODES = [
   "LARK_NOT_CONFIGURED",
   /** 应用有问题；details.reason 是 LarkAppErrorReason。 */
   "LARK_APP_ERROR",
+  // ── 以下由 X3（接入与只读看板）起使用：本机读 Lark 表失败时，界面按它决定怎么说明、给什么下一步（需求 11.2）。
+  /** 应用设置好了，但还没登录。 */
+  "LARK_NOT_LOGGED_IN",
+  /** Lark 明确告知登录失效；details.reason 是 LarkReloginReason。 */
+  "LARK_NEEDS_RELOGIN",
+  /** 你在 Lark 里没有这张表 / 这一行的权限，或没授予所需权限（以本人身份读，权限以 Lark 为准）。 */
+  "LARK_PERMISSION",
+  /** 表、视图、行、知识库节点不存在（可能已删除）。 */
+  "LARK_NOT_FOUND",
+  /** 链接或看板所在的站点与你设置的 Lark 应用不同；details.linkSite / details.appSite。 */
+  "LARK_SITE_MISMATCH",
+  /** Lark 限流（稍后再试）。 */
+  "LARK_RATE_LIMITED",
+  /** 连不上 Lark（网络、代理、Lark 暂时不可用）。 */
+  "LARK_UNREACHABLE",
+  /** Lark 回了别的错误：说明里是 Lark 的原话。 */
+  "LARK_REQUEST_FAILED",
+  /** 这个项目没有接 Lark 看板。 */
+  "LARK_BOARD_NOT_CONFIGURED",
+  /** 链接认不出，或不是多维表格；details.kind 是 LarkLinkKind。 */
+  "LARK_LINK_INVALID",
 ] as const;
 export type LarkErrorCode = (typeof LARK_ERROR_CODES)[number];
 

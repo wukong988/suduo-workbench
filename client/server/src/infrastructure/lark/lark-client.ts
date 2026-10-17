@@ -78,7 +78,7 @@ export class LarkClient {
   }
 }
 
-/** 一次响应是不是「令牌失效」。错误码见 LARK_API_ERROR_CODES.tokenInvalid（X3 实测核对）。 */
+/** 一次响应是不是「令牌失效」。错误码见 LARK_API_ERROR_CODES.tokenInvalid（X3 已按文档核对）。 */
 export function isTokenInvalid(response: LarkHttpResponse): boolean {
   if (response.status === 401) return true;
   const code = codeOf(response);
