@@ -14,6 +14,8 @@ export const settings = {
     execution: "执行与安全",
     /** 能力层一期 C1-4：SuDuo 托管、所有 Agent 自动挂上；下面两项是 0.11.0 的旧页面（只对 Codex 生效）。 */
     capabilities: "我的能力",
+    /** 需求看板接入 Lark X2：成员本人的 Lark 账号。 */
+    lark: "Lark",
     skills: "Skills（Codex 自带）",
     mcp: "MCP（Codex 自带）",
     proxy: "网络代理",
@@ -74,6 +76,10 @@ export const settings = {
     myCapabilities: { title: "我的能力", keywords: "能力 MCP Skills Skill 工具 插件 所有 Agent 自动挂上 装一次 按项目启用 原生 降级 支持 capabilities" },
     capabilityMcp: { title: "我的 MCP", keywords: "MCP 添加 命令行 HTTP 测试 工具 只读 写 凭据 密钥 环境变量 请求头 secret token 所有 Agent" },
     capabilitySkills: { title: "我的 Skills", keywords: "Skill 安装 本地目录 zip git SKILL.md 所有 Agent 降级" },
+    /** Lark 账号（需求看板接入 Lark X2）。 */
+    larkAccount: { title: "Lark 账号", keywords: "Lark 飞书 feishu larksuite 登录 账号 授权 换账号 退出登录 重新登录 多维表格 看板 bitable" },
+    larkApp: { title: "Lark 应用", keywords: "Lark 飞书 feishu App ID App Secret 自建应用 站点 国际版 开发者后台 密钥" },
+    larkPermissions: { title: "Lark 权限", keywords: "Lark 飞书 权限 scope 开通 发布版本 offline_access bitable docx wiki 缺少权限" },
     globalSkills: { title: "使用个人 Skills 目录", keywords: "skill 全局 个人目录 Codex 自带" },
     installSkill: { title: "安装 Skill", keywords: "skill 安装 导入 Codex 自带" },
     skillList: { title: "已安装的 Skills", keywords: "skill 启用 停用 卸载 Codex 自带" },

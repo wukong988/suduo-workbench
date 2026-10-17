@@ -21,7 +21,7 @@ The paths are relative to the app's resources folder: `SuDuo.app/Contents/Resour
 
 ## client/ (frontend and local backend)
 
-465 packages.
+466 packages.
 
 | Package | Version | License |
 |---|---|---|
@@ -462,6 +462,7 @@ The paths are relative to the app's resources folder: `SuDuo.app/Contents/Resour
 | tunnel-agent | 0.6.0 | Apache-2.0 |
 | tw-animate-css | 1.4.0 | MIT |
 | type-is | 2.1.0 | MIT |
+| undici | 8.9.0 | MIT |
 | undici-types | 8.3.0 | MIT |
 | unified | 11.0.5 | MIT |
 | unist-util-find-after | 5.0.0 | MIT |

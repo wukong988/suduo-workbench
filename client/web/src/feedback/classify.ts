@@ -8,6 +8,9 @@ const CODE_KINDS: Record<string, FailureKind> = {
   LOGIN_CREDENTIALS_INVALID: "auth_expired",
   REMOTE_SERVICE_NOT_CONFIGURED: "not_configured",
   WORKSPACE_MAPPING_REQUIRED: "not_configured",
+  /** Lark 账号（X2）：还没设置应用 / 应用有问题（说明里写了原因与怎么办）。 */
+  LARK_NOT_CONFIGURED: "not_configured",
+  LARK_APP_ERROR: "validation",
   VERSION_CONFLICT: "version_conflict",
   IDEMPOTENCY_CONFLICT: "stale_state",
   IDEMPOTENCY_INDETERMINATE: "stale_state",

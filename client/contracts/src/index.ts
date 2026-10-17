@@ -16,3 +16,4 @@ export * from "./doctor.js";
 export * from "./desktop.js";
 export * from "./codex-account.js";
 export * from "./capabilities.js";
+export * from "./lark.js";

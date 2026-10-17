@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import type { Locale, SettingsDto, UpdateSettingsRequest } from "@suduo/client-contracts";
+import { LARK_SITES, type LarkSite, type Locale, type SettingsDto, type UpdateSettingsRequest } from "@suduo/client-contracts";
 import { UiLocaleStore, uiLocalePathFor } from "../i18n/ui-locale-store.js";
 import { maxApprovalMode } from "./approval-mode-cap.js";
 import { ApiError } from "./api-error.js";
@@ -19,6 +19,14 @@ interface SettingsFile {
   httpsProxy: string;
   allProxy: string;
   noProxy: string;
+  /** Lark 应用（站点、App ID；需求看板接入 Lark X2，技术设计 6.3）。App Secret 不在这里，在本机密钥文件。 */
+  lark: LarkAppSettings | null;
+}
+
+/** 本机设置的 Lark 应用（非密钥部分）。 */
+export interface LarkAppSettings {
+  site: LarkSite;
+  appId: string;
 }
 
 const DEFAULTS: SettingsFile = {
@@ -27,6 +35,7 @@ const DEFAULTS: SettingsFile = {
   gitAutoCheckpointDefault: true,
   defaultApprovalMode: "ask",
   ...EMPTY_PROXY_SETTINGS,
+  lark: null,
 };
 
 /**
@@ -141,6 +150,17 @@ export class SettingsService {
     return this.state.defaultApprovalMode;
   }
 
+  /** 本机设置的 Lark 应用；没设置为 null。 */
+  larkApp(): LarkAppSettings | null {
+    return this.state.lark === null ? null : { ...this.state.lark };
+  }
+
+  /** 保存或清除 Lark 应用（站点、App ID）；由 LarkAuth 调用，它负责先退出、取消登录等（K18）。 */
+  setLarkApp(value: LarkAppSettings | null): void {
+    this.state.lark = value === null ? null : { site: value.site, appId: value.appId };
+    this.save();
+  }
+
   /** 前端最近一次使用的界面语言；还没收到过为 null。 */
   locale(): Locale | null {
     return this.uiLocale.locale();
@@ -183,6 +203,7 @@ export class SettingsService {
         httpsProxy: readStoredProxy(parsed.httpsProxy),
         allProxy: readStoredProxy(parsed.allProxy),
         noProxy: readStoredNoProxy(parsed.noProxy),
+        lark: readStoredLarkApp(parsed.lark),
       };
     } catch {
       return { ...DEFAULTS };
@@ -214,6 +235,16 @@ function readStoredProxy(value: unknown): string {
   } catch {
     return "";
   }
+}
+
+function readStoredLarkApp(value: unknown): LarkAppSettings | null {
+  if (value === null || typeof value !== "object") return null;
+  const record = value as Record<string, unknown>;
+  const site = record["site"];
+  const appId = record["appId"];
+  if (typeof site !== "string" || !(LARK_SITES as readonly string[]).includes(site)) return null;
+  if (typeof appId !== "string" || appId.trim() === "") return null;
+  return { site: site as LarkSite, appId: appId.trim() };
 }
 
 function readStoredNoProxy(value: unknown): string {
