@@ -17,6 +17,7 @@ import { useCarried, useCarrySource, useT } from "../../i18n/provider.js";
 import { showMessage } from "../../ui/message.js";
 import type { SessionLiveRunState } from "../../ui/session-status.js";
 import { SessionList } from "./SessionList.js";
+import { sessionBoard, showScopeToggle, useBoardScope } from "../rooms/board-scope.js";
 import { flattenSessions, sessionKeys, sessionListQuery, type SessionFilter, type SessionListData } from "./session-list.js";
 
 /**
@@ -44,8 +45,15 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
     enabled: projectId !== undefined && (filter === "room-tasks" || session?.kind === "room_task"),
   });
   const list = filter === "room-tasks" ? roomTaskList : normalList;
-  const items = flattenSessions(list.data);
-  const normalItems = flattenSessions(normalList.data);
+  const allItems = flattenSessions(list.data);
+  const allNormalItems = flattenSessions(normalList.data);
+  // 会话列表跟着当前看板（需求看板接入 Lark X5，R14）：SuDuo 看板下是需求会话与项目会话，Lark 看板下是 Lark 行会话与项目会话；
+  // 可切「全部」。房间任务不分看板。正在看的会话总在列表里。
+  const boardScope = useBoardScope("sessions", projectId ?? "");
+  const inScope = (item: SessionListItemDto) => item.id === session?.id || boardScope.matches(sessionBoard(item));
+  const items = filter === "room-tasks" ? allItems : allItems.filter(inScope);
+  const normalItems = allNormalItems.filter(inScope);
+  const scopeToggle = filter !== "room-tasks" && showScopeToggle(boardScope, allNormalItems.map(sessionBoard));
   const setFilter = (next: SessionFilter) => {
     const nextSearch = next === "all" ? {} : { filter: next };
     if (activeId === null) void navigate({ to: "/sessions", search: nextSearch, replace: true });
@@ -228,6 +236,7 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
           <div className="h-full min-w-0 overflow-hidden border-r border-border bg-background">
             <SessionList
               items={items}
+              boardScope={scopeToggle ? { board: boardScope.board, scope: boardScope.scope, onChange: boardScope.setScope } : null}
               projectName={(item) => remoteProjectName(item.project.remoteProjectId, item.project.name) ?? item.project.name}
               loading={projectLoading || (projectId !== undefined && list.isPending)}
               error={listError}

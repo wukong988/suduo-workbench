@@ -82,12 +82,17 @@ export class ExternalBoardService {
     });
   }
 
-  async listItems(projectId: string, query: ListExternalItemsQuery): Promise<ListExternalItemsResponse> {
+  /** 列表另带每一条的讨论数与看的人的未读数（X5）。 */
+  async listItems(projectId: string, query: ListExternalItemsQuery, viewerId: string | null = null): Promise<ListExternalItemsResponse> {
     return {
-      items: await this.items.list(projectId, {
-        ...(query.baseToken === undefined ? {} : { baseToken: query.baseToken }),
-        ...(query.tableId === undefined ? {} : { tableId: query.tableId }),
-      }),
+      items: await this.items.list(
+        projectId,
+        {
+          ...(query.baseToken === undefined ? {} : { baseToken: query.baseToken }),
+          ...(query.tableId === undefined ? {} : { tableId: query.tableId }),
+        },
+        viewerId,
+      ),
     };
   }
 

@@ -1,6 +1,10 @@
 import type {
   AiActivityDto,
+  AnySharedItemDetailDto,
+  ExternalAiActivityDto,
   HandoffContent,
+  ListExternalAiActivityResponse,
+  ListExternalSharedItemsResponse,
   ListAiActivityResponse,
   ListProjectAiRulesVersionsResponse,
   ListSharedItemsResponse,
@@ -12,12 +16,11 @@ import type {
   ReviewReportContent,
   SaveProjectAiRulesResponse,
   SharedItemContent,
-  SharedItemDetailDto,
   SharedItemKind,
   SnapshotContent,
 } from "@suduo/cloud-contracts";
 import { PROJECT_AI_RULES_MAX_BYTES, SHARED_ITEM_FIELD_LIMITS, SHARED_ITEM_MAX_BYTES, SHARED_ITEM_TITLE_MAX } from "@suduo/cloud-contracts";
-import type { AiCollabRepository } from "../infrastructure/ai-collab-repository.js";
+import type { AiCollabRepository, CollabTarget } from "../infrastructure/ai-collab-repository.js";
 import { ApplicationError } from "./errors.js";
 
 const LIMITS = SHARED_ITEM_FIELD_LIMITS;
@@ -33,7 +36,8 @@ const SEVERITIES: ReadonlySet<string> = new Set<ReviewFindingSeverity>(["high", 
 export class AiCollabService {
   constructor(private readonly repository: AiCollabRepository) {}
 
-  async publish(actorId: string, requirementId: string, request: PublishSharedItemRequest): Promise<{ item: SharedItemDetailDto; projectId: string }> {
+  /** 发布到需求或外部条目（X5：`target` 说挂在哪）。 */
+  async publish(actorId: string, target: CollabTarget, request: PublishSharedItemRequest): Promise<{ item: AnySharedItemDetailDto; projectId: string }> {
     const truncated: string[] = [];
     const content = normalizeContent(request.kind, request.content, truncated);
     const sizeBytes = Buffer.byteLength(JSON.stringify(content), "utf8");
@@ -47,7 +51,7 @@ export class AiCollabService {
     const title = clip(clean(request.title).trim(), SHARED_ITEM_TITLE_MAX, "title", truncated);
     const { item, projectId } = await this.repository.publishSharedItem({
       actorId,
-      requirementId,
+      target,
       kind: request.kind,
       title: title === "" ? request.kind : title,
       content,
@@ -62,7 +66,11 @@ export class AiCollabService {
     return { items: await this.repository.listSharedItems(requirementId) };
   }
 
-  read(itemId: string, readerId: string): Promise<SharedItemDetailDto> {
+  async listExternal(externalItemId: string): Promise<ListExternalSharedItemsResponse> {
+    return { items: await this.repository.listExternalSharedItems(externalItemId) };
+  }
+
+  read(itemId: string, readerId: string): Promise<AnySharedItemDetailDto> {
     return this.repository.readSharedItem(itemId, readerId);
   }
 
@@ -70,7 +78,7 @@ export class AiCollabService {
    * 撤回：项目成员都能撤（记下是谁、显示出来；发布人本机的草稿还在，可以重新发布）。已被读过的照样撤回，
    * 回包里的 readCount 用来说明「已读过的无法收回」。
    */
-  retract(itemId: string, actorId: string): Promise<{ item: SharedItemDetailDto; changed: boolean; projectId: string }> {
+  retract(itemId: string, actorId: string): Promise<{ item: AnySharedItemDetailDto; changed: boolean; projectId: string }> {
     return this.repository.retractSharedItem(itemId, actorId);
   }
 
@@ -102,7 +110,11 @@ export class AiCollabService {
    * 上报协作记录。本机发生时间钳到服务器时间之后最多 5 分钟：本机时钟偏快时，带着未来时间的一条不会让之后的正常上报
    * 一直被当成「旧的」而忽略。
    */
-  record(actorId: string, requirementId: string, request: RecordAiActivityRequest): Promise<{ activity: AiActivityDto; projectId: string; changed: boolean }> {
+  record(
+    actorId: string,
+    target: CollabTarget,
+    request: RecordAiActivityRequest,
+  ): Promise<{ activity: AiActivityDto | ExternalAiActivityDto; projectId: string; changed: boolean }> {
     const branch = typeof request.branch === "string" && clean(request.branch).trim() !== "" ? clean(request.branch).trim() : null;
     const reported = request.occurredAt === undefined ? new Date() : new Date(request.occurredAt);
     if (Number.isNaN(reported.getTime())) throw new ApplicationError(400, "VALIDATION_ERROR", "Invalid occurredAt", { field: "occurredAt" });
@@ -111,7 +123,7 @@ export class AiCollabService {
     if (localRef === "") throw new ApplicationError(400, "VALIDATION_ERROR", "Invalid localRef", { field: "localRef" });
     return this.repository.recordActivity({
       actorId,
-      requirementId,
+      target,
       localRef,
       agentId: request.agentId,
       kind: request.kind,
@@ -123,6 +135,10 @@ export class AiCollabService {
 
   async activity(requirementId: string): Promise<ListAiActivityResponse> {
     return { items: await this.repository.listActivity(requirementId) };
+  }
+
+  async externalActivity(externalItemId: string): Promise<ListExternalAiActivityResponse> {
+    return { items: await this.repository.listExternalActivity(externalItemId) };
   }
 }
 

@@ -495,11 +495,19 @@ const ROOM_REQUIREMENT_TOOLS: ActiveSuDuoToolName[] = [
 ];
 
 /**
- * requirement = 需求会话；project = 项目会话；external = 从外部看板（Lark）的一行开的会话（X4）：需求只读工具（不带编号时
- * 指这一行）、笔记、会话读取、委派、请求评审与 Lark 工具，不挂发评论（交接包随 X5）；
- * room = 房间任务会话（项目默认房间）：只有房间工具；room_requirement = 需求房间的房间任务会话：房间工具 + 需求只读工具。
+ * 外部讨论（挂在 Lark 的一行上，X5）里的只读工具（需求 4.7、R11，ADR-0022 读的有限例外，技术设计 K12）：
+ * 读这一行（suduo_requirement_get 不给编号）与这一行链接字段里的 Lark 文档（suduo_lark_doc_read 只认这些链接）。
+ * 不挂 Lark 的写工具、找行与看字段（房间不借用所有者的第三方凭据，能力层 R7）；改动提案随 X6 加。
  */
-export type SessionToolScope = "requirement" | "project" | "external" | "room" | "room_requirement";
+const ROOM_EXTERNAL_TOOLS: string[] = ["suduo_requirement_get", "suduo_lark_doc_read"];
+
+/**
+ * requirement = 需求会话；project = 项目会话；external = 从外部看板（Lark）的一行开的会话（X4）：需求只读工具（不带编号时
+ * 指这一行）、笔记、会话读取、委派、请求评审、交接包（X5）与 Lark 工具，不挂发评论；
+ * room = 房间任务会话（项目默认房间）：只有房间工具；room_requirement = 需求房间的房间任务会话：房间工具 + 需求只读工具；
+ * room_external = 外部讨论的房间任务会话（X5）：房间工具 + 读这一行与它链接的 Lark 文档。
+ */
+export type SessionToolScope = "requirement" | "project" | "external" | "room" | "room_requirement" | "room_external";
 
 /**
  * 工具定义按会话的语言给出（建线程时下发，之后不变）。`lark`：项目接了 Lark 看板时在需求会话、项目会话上加 Lark 工具
@@ -540,11 +548,13 @@ export function sessionToolNames(scope: SessionToolScope): string[] {
     case "project":
       return [...READ_TOOLS, ...SESSION_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, "suduo_review_request"];
     case "external":
-      return [...READ_TOOLS, ...SESSION_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, "suduo_review_request", ...LARK_TOOL_NAMES];
+      return [...READ_TOOLS, ...SESSION_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, "suduo_review_request", ...HANDOFF_TOOL_NAMES, ...LARK_TOOL_NAMES];
     case "room":
       return [...ROOM_TOOL_NAMES];
     case "room_requirement":
       return [...ROOM_TOOL_NAMES, ...ROOM_REQUIREMENT_TOOLS];
+    case "room_external":
+      return [...ROOM_TOOL_NAMES, ...ROOM_EXTERNAL_TOOLS];
   }
 }
 

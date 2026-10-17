@@ -12,6 +12,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useT } from "../../../i18n/provider.js";
 import { useOptionalSessionLauncher } from "../../../app/shell/SessionLauncher.js";
 import { LocalSessions } from "../../requirements/sections/LocalSessions.js";
+import { LarkRoomButton } from "../../rooms/sections/LarkRooms.js";
 import { useLarkConnection } from "../connection.js";
 import { LarkGate } from "../LarkGate.js";
 import { AnchorFallback, LarkRecordContent } from "./LarkRecordContent.js";
@@ -22,7 +23,7 @@ import { larkRecordQuery } from "./queries.js";
 /**
  * Lark 行速览（需求 4.4，线框「Lark 行预览面板」）：看板 / 列表右侧 480px，窄于 1440px 时盖在看板上（与 SuDuo 需求速览同一做法）。
  * 头部：标题区的锚点短代号、分列值、上一条 / 下一条、打开完整页、关闭；底部「在 Lark 打开」。
- * 底部「开工」（X4，主要按钮；没登录 Lark 也能开，R27）｜「讨论」（X5 加）｜「在 Lark 打开」；内容下面是这一行的本机会话
+ * 底部「开工」（X4，主要按钮；没登录 Lark 也能开，R27）｜「讨论」（X5：与 SuDuo 需求速览的讨论按钮同一做法）｜「在 Lark 打开」；内容下面是这一行的本机会话
  * （读不到 Lark 时也照常显示，需求 4.4）。
  */
 export function LarkPeek({
@@ -151,7 +152,7 @@ export function LarkPeek({
             {t.larkBoard.session.start}
           </Button>
         )}
-        {/* X5：「讨论」放在这里。 */}
+        <LarkRoomButton key={recordId} row={{ projectId, recordId, title: startTitle, anchor: item }} />
         <div className="flex-1" />
         <OpenInLarkButton url={openUrl} variant="secondary" />
       </div>

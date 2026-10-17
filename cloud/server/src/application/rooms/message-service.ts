@@ -118,7 +118,8 @@ export class RoomMessageService {
         threadRootId,
       });
       await this.messages.linkFiles(client, messageId, fileIds);
-      const joined = room.kind === "requirement"
+      // 需求讨论、外部讨论里发言即加入（项目讨论的成员是隐式的全部用户）。
+      const joined = room.kind === "requirement" || room.kind === "external"
         ? (await this.rooms.addMembers(client, roomId, [actorId])).length > 0
         : false;
       await this.rooms.recordRead(client, room, actorId, seq);

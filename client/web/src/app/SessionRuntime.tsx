@@ -630,10 +630,16 @@ export function SessionRuntime(props: {
   const canDelegate =
     referencesSessions && session !== null && session.kind === "normal" && session.relation !== "delegate" && session.relation !== "review" && session.relation !== "trial";
   /**
-   * 共享到需求（多 Agent 协作 S11）：需求会话才能发布交接包、评审报告、会话快照（挂在需求上）；房间任务会话不给。
+   * 共享到需求（多 Agent 协作 S11）：需求会话才能发布交接包、评审报告、会话快照（挂在需求上）；从 Lark 行开的会话同样可以，
+   * 挂在这一行上（需求看板接入 Lark X5，需求 4.9）；房间任务会话不给。
    * 团队服务器还不支持时发布会报错说明（会话页不包 QueryClientProvider，不在这里查服务器能力）。
    */
-  const canShare = context.status === "ready" && context.value.kind === "requirement" && session !== null && session.kind === "normal" && session.state !== "deleted";
+  const canShare =
+    context.status === "ready" &&
+    (context.value.kind === "requirement" || context.value.kind === "external") &&
+    session !== null &&
+    session.kind === "normal" &&
+    session.state !== "deleted";
   /**
    * 让 Agent 起草交接包：只给有 handoff_submit 的主会话（子会话、评审、试做没有这个工具；旧版上下文的会话也没有）。
    * 在 S11 之前建的线程里也没有：消息里写明没有工具就直接在回复里写，另有「手写交接包」兜底（R13）。

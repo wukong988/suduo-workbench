@@ -1363,6 +1363,37 @@ function registerRequirementsV2Routes(
     },
   );
 
+  // 在 Lark 的一行下建讨论（需求看板接入 Lark X5，需求 4.7）：先建立或合并外部条目（第一次在这一行下建讨论时建锚点，R7），
+  // 再在云端建讨论。名字由前端按界面语言给（缺省「<标题> 讨论」）；初始成员 = 创建人 + memberIds。没登录 Lark 也能建。
+  server.post<{ Params: { projectId: string; recordId: string } }>(
+    "/api/v2/projects/:projectId/lark/records/:recordId/rooms",
+    async (request, reply) => {
+      const body = requireObject<Record<string, unknown>>(request.body === undefined || request.body === null ? {} : request.body);
+      const { baseToken, tableId, name, memberIds } = body;
+      if ((baseToken !== undefined && typeof baseToken !== "string") || (tableId !== undefined && typeof tableId !== "string")) {
+        throw validation((t) => t.lark.board.tableIdInvalid);
+      }
+      if (name !== undefined && typeof name !== "string") throw validation((t) => t.http.mustBeNonEmptyString("name"));
+      if (memberIds !== undefined && (!Array.isArray(memberIds) || memberIds.some((value) => typeof value !== "string"))) {
+        throw validation((t) => t.http.mustBeNonEmptyString("memberIds"));
+      }
+      return reply.code(201).send(
+        await service.createLarkRecordRoom(
+          request.params.projectId,
+          request.params.recordId,
+          {
+            ...(typeof name === "string" && name.trim() !== "" ? { name: name.trim() } : {}),
+            ...(Array.isArray(memberIds) && memberIds.length > 0 ? { memberIds: memberIds as string[] } : {}),
+          },
+          {
+            ...(typeof baseToken === "string" && baseToken !== "" ? { baseToken } : {}),
+            ...(typeof tableId === "string" && tableId !== "" ? { tableId } : {}),
+          },
+        ),
+      );
+    },
+  );
+
   server.post<{ Params: { projectId: string } }>(
     "/api/v2/projects/:projectId/sessions",
     async (request, reply) => {

@@ -200,6 +200,11 @@ export const lark = {
   reminder: {
     expired: "Lark 登录已过期",
     relogin: "重新登录",
+    /** 讨论里有人 @ 了你的 Agent、而你这台电脑读不到那一行（需求 11.2 提醒规则，X5）。 */
+    roomTaskSignedOut: "有人在讨论里 @ 了你的 Agent，但你的 Lark 未登录",
+    roomTaskNoAccess: "有人在讨论里 @ 了你的 Agent，但你在 Lark 里打不开那一行",
+    signIn: "用 Lark 登录",
+    openInLark: "在 Lark 打开",
   },
   /** 列表分隔符（权限名之间）。 */
   listSeparator: "、",

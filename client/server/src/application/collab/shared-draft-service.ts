@@ -1,7 +1,15 @@
 import { homedir } from "node:os";
 import { sep } from "node:path";
 import type { JsonValue, Locale, SecretHitDto, SessionRoundSummaryDto, SharedDraftDto, SharedDraftSummaryDto } from "@suduo/client-contracts";
-import type { HandoffContent, PublishSharedItemRequest, ReviewReportContent, SharedItemContent, SharedItemDetailDto, SnapshotContent } from "@suduo/cloud-contracts";
+import type {
+  ExternalSharedItemDetailDto,
+  HandoffContent,
+  PublishSharedItemRequest,
+  ReviewReportContent,
+  SharedItemContent,
+  SharedItemDetailDto,
+  SnapshotContent,
+} from "@suduo/cloud-contracts";
 import { SHARED_ITEM_FIELD_LIMITS, SHARED_ITEM_MAX_BYTES, SHARED_ITEM_TITLE_MAX } from "@suduo/cloud-contracts";
 import { messagesFor } from "../../i18n/messages/index.js";
 import type { ReviewRecord } from "../../infrastructure/db/repositories/review-repository.js";
@@ -29,11 +37,17 @@ export interface SharedDraftDependencies {
   sessions: { getById(sessionId: string): SessionRecord | null };
   /** 会话关联的需求（远程编号）；不是需求会话为 null。 */
   requirementOf(sessionId: string): string | null;
+  /** 从 Lark 行开的会话所在的外部条目（X5）；不是这种会话为 null。不传时只有需求会话能起草与发布。 */
+  externalItemOf?(sessionId: string): string | null;
   /** 会话干活的目录（快照里的文件路径换成相对它的）。 */
   sessionRoot(sessionId: string): string | null;
   reviews: { getById(reviewId: string): ReviewRecord | null };
   rounds(sessionId: string): ProjectedRound[];
-  remote: { publishSharedItem(requirementId: string, input: PublishSharedItemRequest): Promise<SharedItemDetailDto> };
+  remote: {
+    publishSharedItem(requirementId: string, input: PublishSharedItemRequest): Promise<SharedItemDetailDto>;
+    /** 发布到外部条目（X5）；不传时挂外部条目的草稿发布不了。 */
+    publishExternalSharedItem?(externalItemId: string, input: PublishSharedItemRequest): Promise<ExternalSharedItemDetailDto>;
+  };
   ledger: Pick<EventLedger, "append">;
   threads: Pick<SessionThreadRepository, "getPrimary">;
   /** 用户目录（换成 `~`）；测试可以替换。 */
@@ -43,8 +57,19 @@ export interface SharedDraftDependencies {
   now?: () => number;
 }
 
+/** 草稿挂在哪：SuDuo 需求，或外部条目（Lark 的一行，X5）。 */
+type DraftTarget = { remoteRequirementId: string; externalItemId: null } | { remoteRequirementId: null; externalItemId: string };
+
 export class SharedDraftService {
   constructor(private readonly deps: SharedDraftDependencies) {}
+
+  /** 会话挂在哪（需求会话优先，再看是不是从 Lark 行开的会话）；都不是为 null。 */
+  private targetOf(sessionId: string): DraftTarget | null {
+    const requirementId = this.deps.requirementOf(sessionId);
+    if (requirementId !== null) return { remoteRequirementId: requirementId, externalItemId: null };
+    const externalItemId = this.deps.externalItemOf?.(sessionId) ?? null;
+    return externalItemId === null ? null : { remoteRequirementId: null, externalItemId };
+  }
 
   /**
    * 交接包（`handoff_submit`）：当前会话已有没发布、用户也没改过的交接包草稿时覆盖它（Agent 可以改了再交）；
@@ -53,8 +78,8 @@ export class SharedDraftService {
   submitHandoff(sessionId: string, args: Record<string, unknown>, locale: Locale): { ok: true; draft: SharedDraftDto } | { ok: false; message: string } {
     const r = messagesFor(locale).sharedDraft;
     const session = this.deps.sessions.getById(sessionId);
-    const requirementId = this.deps.requirementOf(sessionId);
-    if (session === null || requirementId === null) return { ok: false, message: r.notRequirementSession };
+    const target = this.targetOf(sessionId);
+    if (session === null || target === null) return { ok: false, message: r.notRequirementSession };
     const parsed = parseHandoff(args);
     if (typeof parsed === "string") return { ok: false, message: r.handoffInvalid(parsed) };
     const content = this.scrubHandoff(parsed, sessionId);
@@ -64,7 +89,7 @@ export class SharedDraftService {
       .at(-1);
     const record =
       open === undefined
-        ? this.deps.drafts.create({ kind: "handoff", sessionId, remoteRequirementId: requirementId, agentId: session.agentId, title: clip(r.handoffTitle(session.title), SHARED_ITEM_TITLE_MAX), content, now: this.now() })
+        ? this.deps.drafts.create({ kind: "handoff", sessionId, ...target, agentId: session.agentId, title: clip(r.handoffTitle(session.title), SHARED_ITEM_TITLE_MAX), content, now: this.now() })
         : this.deps.drafts.update(open.id, { content }, this.now());
     this.emit(record);
     return { ok: true, draft: this.dto(record) };
@@ -75,12 +100,12 @@ export class SharedDraftService {
     const r = messagesFor(locale).sharedDraft;
     const session = this.deps.sessions.getById(sessionId);
     if (session === null) throw new ApiError(404, "NOT_FOUND", (t) => t.session.notFound);
-    const requirementId = this.deps.requirementOf(sessionId);
-    if (requirementId === null) throw new ApiError(400, "VALIDATION_ERROR", (t) => t.sharedDraft.notRequirementSession);
+    const target = this.targetOf(sessionId);
+    if (target === null) throw new ApiError(400, "VALIDATION_ERROR", (t) => t.sharedDraft.notRequirementSession);
     const record = this.deps.drafts.create({
       kind: "handoff",
       sessionId,
-      remoteRequirementId: requirementId,
+      ...target,
       agentId: null,
       title: clip(r.handoffTitle(session.title), SHARED_ITEM_TITLE_MAX),
       content: { summary: "", decisions: [], todo: [], risks: [], branch: null, files: [] },
@@ -97,8 +122,8 @@ export class SharedDraftService {
     const review = this.deps.reviews.getById(reviewId);
     if (review === null) throw new ApiError(404, "NOT_FOUND", (t) => t.sharedDraft.reviewNotFound);
     if (review.findings === null) throw new ApiError(400, "VALIDATION_ERROR", (t) => t.sharedDraft.reviewNotSubmitted);
-    const requirementId = this.deps.requirementOf(review.targetSessionId);
-    if (requirementId === null) throw new ApiError(400, "VALIDATION_ERROR", (t) => t.sharedDraft.notRequirementSession);
+    const attached = this.targetOf(review.targetSessionId);
+    if (attached === null) throw new ApiError(400, "VALIDATION_ERROR", (t) => t.sharedDraft.notRequirementSession);
     const open = this.deps.drafts.listByReview(reviewId).find((draft) => draft.status === "draft");
     if (open !== undefined) return this.dto(open);
     const target = this.deps.sessions.getById(review.targetSessionId);
@@ -119,7 +144,7 @@ export class SharedDraftService {
       kind: "review",
       sessionId: review.targetSessionId,
       reviewId,
-      remoteRequirementId: requirementId,
+      ...attached,
       agentId: review.agentId,
       title: clip(r.reviewTitle(target?.title ?? ""), SHARED_ITEM_TITLE_MAX),
       content,
@@ -134,8 +159,8 @@ export class SharedDraftService {
     const r = messagesFor(locale).sharedDraft;
     const session = this.deps.sessions.getById(sessionId);
     if (session === null) throw new ApiError(404, "NOT_FOUND", (t) => t.session.notFound);
-    const requirementId = this.deps.requirementOf(sessionId);
-    if (requirementId === null) throw new ApiError(400, "VALIDATION_ERROR", (t) => t.sharedDraft.notRequirementSession);
+    const target = this.targetOf(sessionId);
+    if (target === null) throw new ApiError(400, "VALIDATION_ERROR", (t) => t.sharedDraft.notRequirementSession);
     const wanted = new Set(roundIndexes);
     const rounds = this.deps.rounds(sessionId).filter((round) => wanted.has(round.index));
     if (rounds.length === 0) throw new ApiError(400, "VALIDATION_ERROR", (t) => t.sharedDraft.snapshotEmpty);
@@ -156,7 +181,7 @@ export class SharedDraftService {
     const record = this.deps.drafts.create({
       kind: "snapshot",
       sessionId,
-      remoteRequirementId: requirementId,
+      ...target,
       agentId: session.agentId,
       title: clip(r.snapshotTitle(session.title, rounds.map((round) => round.index)), SHARED_ITEM_TITLE_MAX),
       content,
@@ -238,21 +263,23 @@ export class SharedDraftService {
       throw new ApiError(400, "VALIDATION_ERROR", (t) => t.sharedDraft.handoffInvalid("summary"));
     }
     const requirementId = record.remoteRequirementId;
-    if (requirementId === null) {
-      // 挂外部条目的草稿（X5 接上发布到外部条目）：X4 不会建出这种草稿，万一有也不往需求接口发。
+    const externalItemId = record.externalItemId;
+    // 挂外部条目的草稿（X5）发到外部条目的接口；绝不把外部条目的 id 发到需求接口（技术设计 K9）。
+    const publishExternal = this.deps.remote.publishExternalSharedItem?.bind(this.deps.remote);
+    if (requirementId === null && (externalItemId === null || publishExternal === undefined)) {
       throw new ApiError(400, "VALIDATION_ERROR", (t) => t.sharedDraft.externalNotSupported);
     }
     const sizeBytes = Buffer.byteLength(JSON.stringify(record.content), "utf8");
     const limit = SHARED_ITEM_MAX_BYTES[record.kind];
     if (sizeBytes > limit) throw new ApiError(400, "VALIDATION_ERROR", (t) => t.sharedDraft.tooLarge(Math.ceil(sizeBytes / 1024), Math.floor(limit / 1024)));
-    const published = await this.deps.remote
-      .publishSharedItem(requirementId, {
-        kind: record.kind,
-        title: record.title,
-        content: record.content,
-        agentId: record.agentId,
-        sessionRef: record.sessionId,
-      })
+    const input: PublishSharedItemRequest = {
+      kind: record.kind,
+      title: record.title,
+      content: record.content,
+      agentId: record.agentId,
+      sessionRef: record.sessionId,
+    };
+    const published = await (requirementId !== null ? this.deps.remote.publishSharedItem(requirementId, input) : publishExternal!(externalItemId!, input))
       .catch((error: unknown) => {
         // 找不到：需求删了，或团队服务器还不支持共享对象（老版本没有这个接口）。说清两种可能，不只说「找不到」。
         if (error instanceof ApiError && error.statusCode === 404) throw new ApiError(404, "NOT_FOUND", (t) => t.sharedDraft.publishNotFound);
@@ -260,7 +287,14 @@ export class SharedDraftService {
       });
     const next = this.deps.drafts.update(id, { status: "published", publishedItemId: published.id }, this.now());
     if (record.kind === "handoff") {
-      this.deps.activity?.({ sessionId: record.sessionId, requirementId, localRef: published.id, kind: "handoff", status: "completed", agentId: record.agentId ?? this.deps.sessions.getById(record.sessionId ?? "")?.agentId ?? "codex" });
+      this.deps.activity?.({
+        sessionId: record.sessionId,
+        ...(requirementId !== null ? { requirementId } : { externalItemId }),
+        localRef: published.id,
+        kind: "handoff",
+        status: "completed",
+        agentId: record.agentId ?? this.deps.sessions.getById(record.sessionId ?? "")?.agentId ?? "codex",
+      });
     }
     this.emit(next);
     return this.dto(next);

@@ -1,11 +1,12 @@
 import type { LarkBoardRecordDto, LarkOptionValueDto } from "@suduo/client-contracts";
 import type { ExternalItemDto } from "@suduo/cloud-contracts";
+import { MessagesSquareIcon } from "lucide-react";
 import { useId, type ComponentProps, type ReactNode } from "react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { useT } from "../../../i18n/provider.js";
-import { anchorCode, larkOptionTone, priorityTone } from "./model.js";
+import { anchorCode, larkOptionTone, priorityTone, type LarkDiscussionMarker } from "./model.js";
 
 /** 卡片上最多显示几个标签，其余折成「+n」。 */
 const TAG_LIMIT = 3;
@@ -14,7 +15,7 @@ const TAG_LIMIT = 3;
  * Lark 看板的卡片（需求 4.3，线框「需求页 · Lark 看板」）：优先级（Lark 的选项名，按名字映射语义色调）、锚点短代号（已在 SuDuo 里用过时）、
  * 负责人（人员是名字首字头像，文本原样作提示）、标题（两行）、分段文字开头（一行）、模块 / 标签。
  * 只读：没有拖动、没有改状态的快捷键；整张卡是一个按钮，点击或 Enter 打开速览。
- * `markers`：SuDuo 侧的标记（会话进行中、讨论未读）由后续分片（X4 / X5）从这里加进来。
+ * `markers`：SuDuo 侧的标记（会话进行中 X4、讨论未读 X5）从这里加进来。
  */
 export function LarkCard({
   record,
@@ -113,6 +114,24 @@ export function SessionMarkerView({ marker }: { marker: { count: number; running
     <span className="inline-flex items-center gap-1 text-caption text-subtle-foreground" title={t.larkBoard.session.marker.sessions(marker.count)} data-testid="lark-card-running">
       <span className="size-1.5 rounded-full bg-success" aria-hidden="true" />
       {t.larkBoard.session.marker.running}
+    </span>
+  );
+}
+
+/** 卡片上的「讨论未读」标记（X5，线框里的「💬2」）：这一行的讨论里有未读时显示条数，有人 @ 我时带 @。 */
+export function DiscussionMarkerView({ marker }: { marker: LarkDiscussionMarker }) {
+  const t = useT();
+  if (marker.unread <= 0) return null;
+  return (
+    <span
+      className={cn("inline-flex items-center gap-1 text-caption font-medium", marker.mentioned ? "text-warning" : "text-primary-text")}
+      title={t.larkBoard.card.discussions(marker.unread, marker.mentioned)}
+      data-testid="lark-card-discussions"
+    >
+      <MessagesSquareIcon className="size-3.5" aria-hidden="true" />
+      {marker.mentioned ? "@" : null}
+      {marker.unread > 99 ? "99+" : marker.unread}
+      <span className="sr-only">{t.larkBoard.card.discussions(marker.unread, marker.mentioned)}</span>
     </span>
   );
 }

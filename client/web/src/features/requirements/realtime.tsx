@@ -7,6 +7,7 @@ import { parseRequirementsEvent } from "../../components/requirements-v2/require
 import { queryKeys } from "../../app/queries.js";
 import { ROOM_RESYNC_SSE_EVENT_NAME } from "@suduo/client-contracts";
 import { attachRoomListeners, resyncRooms } from "../rooms/realtime.js";
+import { roomKeys } from "../rooms/keys.js";
 import { larkBoardKeys } from "../lark/board/queries.js";
 import { markRemoteChange } from "./highlight.js";
 import { requirementKeys } from "./keys.js";
@@ -72,13 +73,18 @@ export function invalidateForEvent(queryClient: QueryClient, event: Requirements
     case "external_board.changed":
       void queryClient.invalidateQueries({ queryKey: larkBoardKeys.project(event.projectId) });
       return;
-    // 锚点有变化：锚点列表（卡片上的 LK-n、标题快照）；写入记录等 SuDuo 动态只重取那一个锚点的动态。
-    case "external_item.changed":
+    // 锚点有变化：锚点列表（卡片上的 LK-n、标题快照、讨论数）；其余只重取那一个锚点变了的那一块：
+    // SuDuo 动态（写入记录）、讨论（X5，新讨论本身另由房间推送写进列表）、共享对象、协作记录。
+    case "external_item.changed": {
       void queryClient.invalidateQueries({ queryKey: larkBoardKeys.items(event.projectId) });
-      if (event.externalItemId !== undefined && event.what === "activity") {
-        void queryClient.invalidateQueries({ queryKey: larkBoardKeys.activity(event.externalItemId) });
-      }
+      const id = event.externalItemId;
+      if (id === undefined) return;
+      if (event.what === "activity") void queryClient.invalidateQueries({ queryKey: larkBoardKeys.activity(id) });
+      if (event.what === "rooms") void queryClient.invalidateQueries({ queryKey: roomKeys.externalItemRooms(id) });
+      if (event.what === "shared_items") void queryClient.invalidateQueries({ queryKey: larkBoardKeys.sharedItems(id) });
+      if (event.what === "ai_activity") void queryClient.invalidateQueries({ queryKey: larkBoardKeys.aiActivity(id) });
       return;
+    }
   }
 }
 

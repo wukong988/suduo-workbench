@@ -47,7 +47,7 @@ export function registerExternalBoardRoutes(server: FastifyInstance, service: Ex
   server.get<{ Params: { projectId: string }; Querystring: ListExternalItemsQuery }>(
     "/v2/projects/:projectId/external-items",
     { schema: { params: idSchema("projectId"), querystring: REQUIREMENTS_V2_SCHEMAS.listExternalItems } },
-    async (request) => service.listItems(request.params.projectId, request.query),
+    async (request) => service.listItems(request.params.projectId, request.query, actorId(request)),
   );
 
   // 建立或合并：新建回 201，已有的回 200。

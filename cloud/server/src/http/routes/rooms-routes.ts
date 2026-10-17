@@ -2,7 +2,9 @@ import { Readable } from "node:stream";
 import {
   REQUIREMENTS_V2_ROOM_SCHEMAS,
   type AddRoomMembersRequest,
+  type CreateExternalItemRoomRequest,
   type CreateRequirementRoomRequest,
+  type ListProjectRoomsQuery,
   type ListRoomMessagesQuery,
   type MarkRoomReadRequest,
   type SearchRoomMessagesQuery,
@@ -12,6 +14,7 @@ import {
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { ApplicationError, errorResponse } from "../../application/errors.js";
 import { roomFileDisposition } from "../../application/rooms/file-types.js";
+import type { RequirementsEventHub } from "../../application/event-hub.js";
 import type { RoomsModule } from "../../application/rooms/module.js";
 import { parseRangeHeader } from "../../infrastructure/storage/blob-store.js";
 import { actorId, contentDisposition, emit, headerValue, idSchema } from "../http-helpers.js";
@@ -24,14 +27,40 @@ export async function defaultEmptyBody(request: FastifyRequest): Promise<void> {
   if (request.body === undefined || request.body === null) request.body = {};
 }
 
-/** 房间、成员、已读、消息、文件（模块「房间」「消息」「媒体」）。全部需登录。 */
-export function registerRoomRoutes(server: FastifyInstance, module: RoomsModule): void {
+/**
+ * 房间、成员、已读、消息、文件（模块「房间」「消息」「媒体」）。全部需登录。
+ * `events`：外部讨论建好后推 `external_item.changed {what: rooms}`（需求事件那条通道，X5），前端据此重取这一行的讨论与卡片上的计数。
+ */
+export function registerRoomRoutes(server: FastifyInstance, module: RoomsModule, events?: RequirementsEventHub): void {
   const { realtime } = module;
 
-  server.get<{ Params: { projectId: string } }>(
+  server.get<{ Params: { projectId: string }; Querystring: ListProjectRoomsQuery }>(
     "/v2/projects/:projectId/rooms",
-    { schema: { params: idSchema("projectId") } },
-    async (request) => module.rooms.listProjectRooms(actorId(request), request.params.projectId),
+    { schema: { params: idSchema("projectId"), querystring: SCHEMAS.listProjectRooms } },
+    async (request) => module.rooms.listProjectRooms(actorId(request), request.params.projectId, request.query.targets),
+  );
+
+  // 外部条目（Lark 的一行）上的讨论（需求看板接入 Lark X5，需求 4.7）。
+  server.get<{ Params: { externalItemId: string } }>(
+    "/v2/external-items/:externalItemId/rooms",
+    { schema: { params: idSchema("externalItemId") } },
+    async (request) => module.rooms.listExternalItemRooms(actorId(request), request.params.externalItemId),
+  );
+
+  server.post<{ Params: { externalItemId: string }; Body: CreateExternalItemRoomRequest }>(
+    "/v2/external-items/:externalItemId/rooms",
+    {
+      preValidation: defaultEmptyBody,
+      schema: { params: idSchema("externalItemId"), body: SCHEMAS.createExternalItemRoom },
+    },
+    async (request, reply) => {
+      const room = emit(
+        realtime,
+        await module.rooms.createExternalItemRoom(actorId(request), request.params.externalItemId, request.body),
+      );
+      events?.publish({ type: "external_item.changed", projectId: room.projectId, externalItemId: request.params.externalItemId, what: "rooms" });
+      return reply.code(201).send(room);
+    },
   );
 
   server.get<{ Params: { requirementId: string } }>(

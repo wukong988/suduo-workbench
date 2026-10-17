@@ -1,11 +1,22 @@
+import { plural } from "@suduo/client-contracts";
 import type { larkBoard as zh } from "../zh-CN/larkBoard.js";
 
 /** English for the Lark board (external board X3): the board switch, the read-only Lark board, row peek and detail, and Project settings › Lark board. */
+function keptLine(rooms: number | null, sessions: number | null): string {
+  if (rooms === null || sessions === null) return "Discussions and sessions on Lark rows are kept";
+  const roomText = plural("en", rooms, { one: "1 discussion", other: `${String(rooms)} discussions` });
+  const sessionText = plural("en", sessions, { one: "1 session", other: `${String(sessions)} sessions` });
+  return `The ${roomText} and ${sessionText} on Lark rows are kept`;
+}
+
 export const larkBoard: typeof zh = {
   source: {
     label: "Board source",
     suduo: "SuDuo board",
     lark: "Lark board",
+  },
+  scope: {
+    all: "All",
   },
   page: {
     sourceLine: (table: string) => `From Lark “${table}”`,
@@ -49,6 +60,8 @@ export const larkBoard: typeof zh = {
         .join(", "),
     anchored: (code: string) => `${code}: this row has been used in SuDuo`,
     moreTags: (count: number) => `+${String(count)}`,
+    discussions: (unread: number, mentioned: boolean) =>
+      `${plural("en", unread, { one: "1 unread message", other: `${String(unread)} unread messages` })} in this row's rooms${mentioned ? ", you were mentioned" : ""}`,
   },
   list: {
     region: "Lark board list",
@@ -190,12 +203,14 @@ export const larkBoard: typeof zh = {
     disconnect: "Disconnect",
     disconnectConfirm: {
       title: "Disconnect the Lark board?",
-      description: "The Requirements page will no longer show the Lark board. Discussions and sessions on Lark rows are kept, and you can reconnect at any time.",
+      description: (rooms: number | null, sessions: number | null) =>
+        `The Requirements page will no longer show the Lark board. ${keptLine(rooms, sessions)} and you can reconnect at any time.`,
       confirm: "Disconnect",
     },
     changeTableConfirm: {
       title: "Switch to another Lark table?",
-      description: "After the new table is connected, the Lark board shows it. Discussions and sessions on rows of the old table are kept and still open with the old table.",
+      description: (rooms: number | null, sessions: number | null) =>
+        `After the new table is connected, the Lark board shows it. ${keptLine(rooms, sessions)}; the ones on rows of the old table still open with the old table.`,
       confirm: "Change table",
     },
     disconnected: "Lark board disconnected",

@@ -246,9 +246,14 @@ export function createSuDuoApplication(
   // 协作记录上报（多 Agent 协作 S11，P2-D1）：只含元数据，默认开，可按会话关（接着做、委派、评审跟着发起的会话）。
   const aiActivity = new AiActivityReporter({
     requirementOf: (sessionId) => requirementSessionRefs.getBySessionId(sessionId)?.remoteRequirementId ?? null,
+    // 从 Lark 行开的会话（需求看板接入 Lark X5）：报到外部条目上。
+    externalItemOf: (sessionId) => externalSessionRefs.getBySessionId(sessionId)?.externalItemId ?? null,
     settings: new AiActivitySettingRepository(database),
     parentOf: (sessionId) => sessions.getById(sessionId)?.parentSessionId ?? null,
-    remote: { recordAiActivity: (requirementId, input) => requirementsRemote.recordAiActivity(requirementId, input) },
+    remote: {
+      recordAiActivity: (requirementId, input) => requirementsRemote.recordAiActivity(requirementId, input),
+      recordExternalAiActivity: (externalItemId, input) => requirementsRemote.recordExternalAiActivity(externalItemId, input),
+    },
     supportsActivity: async () => {
       const baseUrl = requirementsSettings.getBaseUrl();
       if (baseUrl === null) return null;
@@ -622,8 +627,7 @@ export function createSuDuoApplication(
     () => remoteConnectionChanged(),
     (sessionId) => {
       void workspace.captureBaselineInBackground(sessionId);
-      // 协作记录（S11，P2-D1）：需求会话开工。委派、评审、试做的会话由各自的记录报，不重复。
-      // 从 Lark 行开的会话不报（requirementOf 只认 SuDuo 需求；TODO(X5)：云端有外部条目的协作记录后再报）。
+      // 协作记录（S11，P2-D1）：需求会话开工（从 Lark 行开的会话报到外部条目上，X5）。委派、评审、试做的会话由各自的记录报，不重复。
       const created = sessions.getById(sessionId);
       if (created !== null && (created.relation === null || created.relation === undefined || created.relation === "continue")) {
         aiActivity.report({ sessionId, localRef: sessionId, kind: "session", status: "opened", agentId: created.agentId });
@@ -907,6 +911,7 @@ export function createSuDuoApplication(
     drafts: new SharedDraftRepository(database),
     sessions,
     requirementOf: (sessionId) => requirementSessionRefs.getBySessionId(sessionId)?.remoteRequirementId ?? null,
+    externalItemOf: (sessionId) => externalSessionRefs.getBySessionId(sessionId)?.externalItemId ?? null,
     sessionRoot: (sessionId) => {
       const session = sessions.getById(sessionId);
       return session === null ? null : (session.workspacePath ?? projects.getById(session.projectId)?.rootPath ?? null);
@@ -1034,11 +1039,18 @@ export function createSuDuoApplication(
     events,
     broker,
     context: sessionContext,
+    // 外部讨论（需求看板接入 Lark X5）：以所有者本人的 Lark 身份读这一行（ADR-0022 读的有限例外）；读不到时给所有者记提醒。
+    lark: {
+      record: (remoteProjectId, recordId, location) => larkBoard.record(remoteProjectId, recordId, location),
+      connection: () => larkAuth.connection(),
+      noteRoomTaskRead: (outcome) => larkAuth.noteRoomTaskRead(outcome),
+    },
     // 所有者的界面语言：替 Agent 写进房间的固定文字与原因里的报错原文按它写（前端最近一次用过的界面语言）。
     ownerLocale: () => settingsService.locale() ?? "zh-CN",
   });
   const runner = roomRunner;
   sessionContext.setRoomRebuilder((record) => runner.rebuildSetup(record));
+  sessionContext.setRoomExternalTargets((externalItemId) => runner.externalTarget(externalItemId));
   const tokenRefresher = new TokenRefresher({
     settings: requirementsSettings,
     credentials: requirementsCredentials,

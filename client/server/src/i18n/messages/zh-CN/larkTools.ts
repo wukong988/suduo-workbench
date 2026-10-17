@@ -75,6 +75,19 @@ export const larkTools = {
 
   /** 工具回包。 */
   reply: {
+    /**
+     * 讨论（房间任务，X5）里的说明：Agent 在所有者电脑上执行，读到多少由所有者的 Lark 状态决定（需求 11.2「讨论任务里 Agent 所有者的状态」）；
+     * 读文档只限这一行链接字段里的文档（K12）。
+     */
+    room: {
+      ownerSignedOut: "这台电脑（你的所有者）的 SuDuo 里 Lark 没有登录：读不到 Lark 内容。只依据讨论回答，不要猜这一行写了什么。",
+      ownerAppError: (reason: string) => `这台电脑（你的所有者）的 SuDuo 里 Lark 应用有问题（${reason}）：读不到 Lark 内容，只依据讨论回答。`,
+      targetUnknown: "这次读不到这个讨论所属的那一行（本机还没记下它在 Lark 的位置）：只依据讨论回答。",
+      docRowUnreadable: (reason: string) => `读不到这个讨论所属的那一行（${reason}），没法核对这个文档是不是它链接的：讨论里只能读这一行链接字段里的 Lark 文档。`,
+      docNoLinks: "这个讨论所属的那一行没有链接 Lark 文档：讨论里只能读这一行链接字段里的 Lark 文档。",
+      docNotLinked: (links: string) => `讨论里只能读这一行链接字段里的 Lark 文档，这个链接不在其中。这一行链接的文档：\n${links}`,
+      docLinkLine: (field: string, url: string) => `- ${field}：${url}`,
+    },
     /** 登录状态（K13、K22）：工具在，用不了时说明；写工具不弹确认卡。 */
     notConfigured: "需要先在 SuDuo 里设置 Lark（设置 › Lark：填应用后用自己的 Lark 账号登录）。请告诉用户这一步；设置好后接着用，不用重开会话。",
     notLoggedIn: "需要先在 SuDuo 里登录 Lark（会话顶部有「Lark 未登录 · 登录」）。请告诉用户登录；登录后接着用，不用重开会话。",

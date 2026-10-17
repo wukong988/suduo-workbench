@@ -116,6 +116,33 @@ export interface SharedItemDetailDto extends SharedItemDto {
   truncatedFields?: string[];
 }
 
+/**
+ * 挂在外部条目（锚点）上的共享对象（需求看板接入 Lark X5，需求 4.9）：与需求上的同一形状，只是 `externalItemId` 代替
+ * `requirementId`（现有 DTO 不改，`requirementId` 仍是必填字符串，技术设计七）。
+ * `GET|POST /v2/external-items/:id/shared-items` 返回它；按 id 读、撤回（`/v2/shared-items/:id…`）按挂在哪返回两种之一。
+ */
+export interface ExternalSharedItemDto extends Omit<SharedItemDto, "requirementId"> {
+  externalItemId: string;
+}
+
+export interface ExternalSharedItemDetailDto extends ExternalSharedItemDto {
+  content: SharedItemContent | null;
+  truncatedFields?: string[];
+}
+
+/** 按 id 读、撤回的回包：挂在需求上的是 `SharedItemDetailDto`，挂在外部条目上的是 `ExternalSharedItemDetailDto`。 */
+export type AnySharedItemDetailDto = SharedItemDetailDto | ExternalSharedItemDetailDto;
+
+/** 挂在外部条目上的共享对象（区分两种回包）。 */
+export function isExternalSharedItem(item: SharedItemDto | ExternalSharedItemDto): item is ExternalSharedItemDto {
+  return "externalItemId" in item && typeof item.externalItemId === "string";
+}
+
+/** GET /v2/external-items/:id/shared-items：新的在前，含已撤回的（不带内容）。 */
+export interface ListExternalSharedItemsResponse {
+  items: ExternalSharedItemDto[];
+}
+
 /** POST /v2/requirements/:id/shared-items：发布到需求（本人确认内容后）。 */
 export interface PublishSharedItemRequest {
   kind: SharedItemKind;
@@ -216,6 +243,15 @@ export interface AiActivityDto {
   occurredAt: string;
   createdAt: string;
   updatedAt: string;
+}
+
+/** 挂在外部条目上的协作记录（X5）：`GET|POST /v2/external-items/:id/ai-activity`，请求同 `RecordAiActivityRequest`。 */
+export interface ExternalAiActivityDto extends Omit<AiActivityDto, "requirementId"> {
+  externalItemId: string;
+}
+
+export interface ListExternalAiActivityResponse {
+  items: ExternalAiActivityDto[];
 }
 
 /** GET /v2/requirements/:id/ai-activity：最近更新的在前，最多 `AI_ACTIVITY_LIST_LIMIT` 条。 */

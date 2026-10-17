@@ -429,7 +429,16 @@ export class TrialService {
   /** 协作记录（S11，P2-D1）：有会话了就按会话的开关（会话开出来之前的「开始」没有会话可关）。 */
   private report(group: TrialGroupRecord, entry: TrialEntryRecord, status: string): void {
     const sessionId = this.deps.trials.getEntry(entry.id)?.sessionId ?? entry.sessionId;
-    this.deps.activity?.({ sessionId, requirementId: group.remoteRequirementId, localRef: entry.id, kind: "trial", status, agentId: entry.agentId, branch: entry.branch });
+    this.deps.activity?.({
+      sessionId,
+      requirementId: group.remoteRequirementId,
+      externalItemId: group.externalItemId ?? null,
+      localRef: entry.id,
+      kind: "trial",
+      status,
+      agentId: entry.agentId,
+      branch: entry.branch,
+    });
   }
 
   private async entryDto(group: TrialGroupRecord, entry: TrialEntryRecord, root: string | null): Promise<TrialEntryDto> {

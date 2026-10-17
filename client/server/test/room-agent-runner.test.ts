@@ -7,6 +7,7 @@ import {
   type ApproveResult,
   type InterruptInput,
   type JsonValue,
+  type LarkRecordDto,
   type Locale,
   type RuntimeEventDraft,
   type StartThreadInput,
@@ -33,7 +34,7 @@ import { EventLedger } from "../src/application/event-ledger.js";
 import { InterruptService } from "../src/application/interrupt-service.js";
 import { MessageService } from "../src/application/message-service.js";
 import type { RemoteEventsSignal } from "../src/application/remote-events-hub.js";
-import { RoomAgentRunner, type RoomRunnerRemote } from "../src/application/room-agent/runner.js";
+import { RoomAgentRunner, type RoomRunnerLark, type RoomRunnerRemote } from "../src/application/room-agent/runner.js";
 import { RuntimeSupervisor } from "../src/application/runtime-supervisor.js";
 import { SessionService } from "../src/application/session-service.js";
 import { SessionContextService } from "../src/application/session-tools/session-context.js";
@@ -281,6 +282,8 @@ function setup(
     extraAgents?: AgentDto[];
     /** 种类能不能在讨论里执行（配置表）；默认都能。 */
     agentProblem?: (kind: string) => string | null;
+    /** 外部讨论读 Lark（X5）。 */
+    lark?: RoomRunnerLark;
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "suduo-room-runner-"));
@@ -351,6 +354,7 @@ function setup(
     events,
     broker,
     context,
+    ...(options.lark === undefined ? {} : { lark: options.lark }),
     progressIntervalMs: options.progressIntervalMs ?? 10,
     eventsEveryTicks: options.eventsEveryTicks ?? 1_000,
     reportRetryMs: [],
@@ -360,6 +364,7 @@ function setup(
     log: (line) => logs.push(line),
   });
   runner.start();
+  context.setRoomExternalTargets((externalItemId) => runner.externalTarget(externalItemId));
   cleanups.push(() => {
     runner.stop();
     database.close();
@@ -412,6 +417,7 @@ function setup(
     sessionService,
     project,
     roomTasks,
+    context,
     runtime,
     extraRuntimes,
     remote,
@@ -637,6 +643,145 @@ describe("RoomAgentRunner", () => {
     const record = context.roomTasks.get("agent-1", "room-1", "m-4")!;
     context.completeTurn(record.sessionId, "turn-1", "好。");
     await until(() => context.remote.completed.length === 1, "completed");
+  });
+
+  describe("外部讨论（挂在 Lark 的一行上，X5）", () => {
+    const externalRoom = () =>
+      roomFixture({
+        kind: "external",
+        name: "注册流程简化 讨论",
+        requirement: null,
+        externalItem: {
+          id: "item-12",
+          number: 12,
+          title: "注册流程简化",
+          url: "https://acme.larksuite.com/base/bascn1?table=tbl1&record=recA",
+          source: "lark",
+          site: "lark",
+          baseToken: "bascn1",
+          tableId: "tbl1",
+          recordId: "recA",
+        },
+      });
+    const larkRecord = (): LarkRecordDto => ({
+      recordId: "recA",
+      site: "lark",
+      baseToken: "bascn1",
+      tableId: "tbl1",
+      fromCurrentTable: true,
+      title: "注册流程简化（新）",
+      sharedUrl: "https://acme.larksuite.com/record/recA",
+      column: { name: "开发中", color: 1 },
+      priority: { name: "P1", color: 2 },
+      assignee: ["产品-小李"],
+      tags: [{ name: "账号", color: 3 }],
+      sections: [{ fieldId: "fldTodo", name: "待决策", text: "注册是否强制验证手机号？" }],
+      links: [{ text: "需求文档", url: "https://acme.larksuite.com/docx/doxcnPrd", target: "lark_doc", fieldName: "需求文档" }],
+      fields: [],
+      externalItem: null,
+      fetchedAt: "2026-10-17T01:00:00.000Z",
+    });
+    const fakeLark = (read: () => Promise<LarkRecordDto>, kind: "signed_in" | "signed_out" = "signed_in") => {
+      const notes: unknown[] = [];
+      const reads: unknown[] = [];
+      const lark: RoomRunnerLark = {
+        record: async (...args) => {
+          reads.push(args);
+          return read();
+        },
+        connection: () => ({ kind }),
+        noteRoomTaskRead: (outcome) => notes.push(outcome),
+      };
+      return { lark, notes, reads };
+    };
+
+    it("所有者读得到：需求卡以所有者的 Lark 身份读这一行；工具 = 房间工具 + 读这一行与它链接的文档；任务卡注明来自谁的 Lark 权限；不调需求接口", async () => {
+      const { lark, notes, reads } = fakeLark(async () => larkRecord());
+      const context = setup({ lark });
+      context.remote.rooms.set("room-1", externalRoom());
+      context.remote.messages = [message(4, { body: "@陈思远的Codex 要不要强制验证手机号？" })];
+      context.emitRun(runFixture("run-x"));
+      await until(() => context.runtime.turns.length === 1, "turn");
+      expect(reads).toEqual([["proj-1", "recA", { baseToken: "bascn1", tableId: "tbl1" }]]);
+      const names = context.runtime.threads[0]!.dynamicTools?.map((tool) => tool.name) ?? [];
+      expect(names).toEqual(["suduo_room_history", "suduo_room_search", "suduo_room_file_view", "suduo_requirement_get", "suduo_lark_doc_read"]);
+      const instructions = context.runtime.threads[0]!.developerInstructions ?? "";
+      expect(instructions).toContain("## 这个讨论所属的 Lark 需求");
+      expect(instructions).toContain("LK-12「注册流程简化（新）」（开发中 · 优先级 P1 · 负责人 产品-小李）");
+      expect(instructions).toContain("以 陈思远 的 Lark 身份读到的（需求内容来自 陈思远 的 Lark 权限）");
+      expect(instructions).toContain("待决策：注册是否强制验证手机号？");
+      expect(instructions).toContain("- 需求文档：需求文档 https://acme.larksuite.com/docx/doxcnPrd");
+      expect(instructions).toContain("只能读这一行链接字段里的文档");
+      expect(instructions).toContain("你不能修改 Lark");
+      expect(instructions).not.toContain("suduo_lark_record_update");
+      expect(context.remote.callsOf("getRequirement")).toHaveLength(0);
+      const record = context.roomTasks.get("agent-1", "room-1", "m-4")!;
+      expect(record).toMatchObject({ requirementId: null, externalItemId: "item-12", requirementVersion: null });
+      // 工具上下文：这一行（只读档的房间工具清单）。
+      expect(context.context.toolContext(record.sessionId)).toMatchObject({
+        requirement: null,
+        external: { externalItemId: "item-12", number: 12, recordId: "recA", baseToken: "bascn1", tableId: "tbl1", title: "注册流程简化（新）" },
+        room: { allowedTools: names },
+      });
+      // 读取说明：一开始就回写一次进度，完成时也带上。
+      await until(() => context.remote.progress.some((entry) => entry.body.contextCode !== undefined), "context progress");
+      expect(context.remote.progress.find((entry) => entry.body.contextCode !== undefined)!.body).toMatchObject({
+        contextCode: "owner_lark_read",
+        contextParams: { owner: "陈思远" },
+      });
+      context.completeTurn(record.sessionId, "turn-1", "建议先不强制。");
+      await until(() => context.remote.completed.length === 1, "completed");
+      expect(context.remote.completed[0]!.body).toMatchObject({ contextCode: "owner_lark_read", contextParams: { owner: "陈思远" } });
+      expect(notes).toEqual([null]);
+    });
+
+    it("所有者没登录 Lark：需求卡只有标题与链接，告诉 Agent 只依据讨论回答；任务卡写「未登录」；所有者这边记提醒", async () => {
+      const { lark, notes } = fakeLark(async () => {
+        throw new ApiError(409, "LARK_NOT_LOGGED_IN", (t) => t.lark.board.notLoggedIn);
+      }, "signed_out");
+      const context = setup({ lark });
+      context.remote.rooms.set("room-1", externalRoom());
+      context.remote.messages = [message(4)];
+      context.emitRun(runFixture("run-y"));
+      await until(() => context.runtime.turns.length === 1, "turn");
+      const instructions = context.runtime.threads[0]!.developerInstructions ?? "";
+      expect(instructions).toContain("LK-12「注册流程简化」");
+      expect(instructions).toContain("读不到 Lark 内容（陈思远 这里：");
+      expect(instructions).toContain("只依据讨论回答");
+      expect(instructions).toContain("在 Lark 打开：https://acme.larksuite.com/base/bascn1?table=tbl1&record=recA");
+      const record = context.roomTasks.get("agent-1", "room-1", "m-4")!;
+      context.completeTurn(record.sessionId, "turn-1", "好。");
+      await until(() => context.remote.completed.length === 1, "completed");
+      expect(context.remote.completed[0]!.body).toMatchObject({ contextCode: "owner_lark_signed_out", contextParams: { owner: "陈思远" } });
+      expect(notes).toEqual([{ reason: "signed_out", roomName: "注册流程简化 讨论", url: "https://acme.larksuite.com/base/bascn1?table=tbl1&record=recA" }]);
+      expect(context.remote.callsOf("getRequirement")).toHaveLength(0);
+    });
+
+    it("所有者在 Lark 里打不开这一行：任务卡写「打不开这一行」，提醒的原因是 no_access；收尾失败时也带读取说明", async () => {
+      const { lark, notes } = fakeLark(async () => {
+        throw new ApiError(403, "LARK_PERMISSION", (t) => t.lark.board.permission);
+      });
+      const context = setup({ lark });
+      context.remote.rooms.set("room-1", externalRoom());
+      context.remote.messages = [message(4)];
+      context.runtime.failTurns = true;
+      context.emitRun(runFixture("run-z"));
+      await until(() => context.remote.finished.length === 1, "finished");
+      expect(context.remote.finished[0]!.body).toMatchObject({ status: "failed", contextCode: "owner_lark_no_access" });
+      expect(notes).toEqual([expect.objectContaining({ reason: "no_access" })]);
+    });
+
+    it("非外部讨论的任务不带读取说明（老云端不认识这两项）", async () => {
+      const context = setup();
+      context.remote.messages = [message(4)];
+      context.emitRun(runFixture("run-p"));
+      await until(() => context.runtime.turns.length === 1, "turn");
+      const record = context.roomTasks.get("agent-1", "room-1", "m-4")!;
+      context.completeTurn(record.sessionId, "turn-1", "好。");
+      await until(() => context.remote.completed.length === 1, "completed");
+      expect(context.remote.completed[0]!.body).not.toHaveProperty("contextCode");
+      expect(context.remote.progress.every((entry) => !("contextCode" in entry.body))).toBe(true);
+    });
   });
 
   it("远程不收回答（4xx）：改成 finish failed，任务不会一直停在执行中；超长回答先截断", async () => {

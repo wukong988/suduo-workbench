@@ -12,6 +12,8 @@ import { useT } from "../../../i18n/provider.js";
 import { useOptionalSessionLauncher } from "../../../app/shell/SessionLauncher.js";
 import { LocalDirectory } from "../../requirements/RequirementDetailPage.js";
 import { LocalSessions } from "../../requirements/sections/LocalSessions.js";
+import { AiCollabSection } from "../../requirements/sections/AiCollab.js";
+import { LarkRoomButton, LarkRooms, type LarkRowRef } from "../../rooms/sections/LarkRooms.js";
 import { OptionDot, PriorityBadge } from "./LarkCard.js";
 import { useLarkConnection } from "../connection.js";
 import { LarkGate } from "../LarkGate.js";
@@ -38,7 +40,7 @@ export function validateLarkDetailSearch(search: Record<string, unknown>): LarkD
 /**
  * Lark 一行的详情页（需求 4.4）：`/p/$projectId/requirements/lark/$recordId`。内容与速览相同，排版放宽；Esc 回到看板。
  * 头部「开工」（X4，主要按钮）与「在 Lark 打开」；右栏与 SuDuo 需求详情页的属性栏同一样子：属性（分列、优先级、负责人、标签、LK-n）、
- * 本机代码目录、本机会话（读不到 Lark 时也照常显示）。「讨论」「AI 协作」随 X5 加。
+ * 本机代码目录、本机会话、AI 协作（读不到 Lark 时也照常显示）。「讨论」（X5）：头部的讨论按钮与正文里的「讨论」区块，读不到 Lark 时也照常可用（需求 4.4）。
  */
 export function LarkDetailPage({ projectId, recordId, search }: { projectId: string; recordId: string; search: LarkDetailSearch }) {
   const t = useT();
@@ -64,6 +66,14 @@ export function LarkDetailPage({ projectId, recordId, search }: { projectId: str
 
   const launcher = useOptionalSessionLauncher();
   const startTitle = (record.data?.title ?? anchor?.titleSnapshot ?? "").trim();
+  const row: LarkRowRef = {
+    projectId,
+    recordId,
+    ...(search.base === undefined ? {} : { baseToken: search.base }),
+    ...(search.table === undefined ? {} : { tableId: search.table }),
+    title: startTitle,
+    anchor,
+  };
   const start = () =>
     launcher?.launch({
       kind: "external",
@@ -122,7 +132,7 @@ export function LarkDetailPage({ projectId, recordId, search }: { projectId: str
           )}
         </nav>
         <div className="flex-1" />
-        {/* X5：「讨论」放在这里。 */}
+        <LarkRoomButton key={recordId} row={row} place="detail" />
         {openUrl === null ? null : <OpenInLarkButton url={openUrl} variant="secondary" />}
         {launcher === null ? null : (
           <Button variant="primary" title={t.larkBoard.session.startHint} disabled={launcher.launching} onClick={start} data-testid="lark-detail-start">
@@ -148,6 +158,7 @@ export function LarkDetailPage({ projectId, recordId, search }: { projectId: str
                 </div>
               )}
             </LarkGate>
+            <LarkRooms row={row} />
           </div>
           <LarkPropertiesRail projectId={projectId} recordId={recordId} tableId={search.table} record={record.data ?? null} anchor={anchor} />
         </div>
@@ -230,6 +241,8 @@ function LarkPropertiesRail({
         <h2 className="m-0 text-small font-semibold">{text.sessions}</h2>
         <LocalSessions projectId={projectId} larkRow={{ recordId, tableId }} />
       </section>
+      {/* AI 协作（X5，需求 4.9）：这一行上的交接包、评审报告、会话快照与协作记录；还没有锚点时没有。 */}
+      {anchor === null ? null : <AiCollabSection target={{ kind: "external", externalItemId: anchor.id }} />}
     </aside>
   );
 }

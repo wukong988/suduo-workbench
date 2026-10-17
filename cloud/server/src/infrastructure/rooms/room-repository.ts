@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type {
   RoomDto,
+  RoomExternalItemRefDto,
   RoomFileKind,
   RoomKind,
   RoomLastMessageDto,
+  RoomListTarget,
   RoomMemberDto,
   RoomRequirementRefDto,
   UserSummaryDto,
@@ -19,8 +21,10 @@ export interface RoomRef {
   id: string;
   projectId: string;
   requirementId: string | null;
+  /** 外部讨论所属的外部条目（X5）；其余为 null。 */
+  externalItemId: string | null;
   kind: RoomKind;
-  /** 需求房间的名字；默认房间为 null（读时取项目名）。 */
+  /** 需求房间、外部讨论的名字；默认房间为 null（读时取项目名）。 */
   name: string | null;
   archivedAt: Date | null;
   lastSeq: number;
@@ -30,6 +34,7 @@ interface RoomRefRow {
   id: string;
   project_id: string;
   requirement_id: string | null;
+  external_item_id: string | null;
   kind: RoomKind;
   name: string | null;
   archived_at: Date | null;
@@ -45,6 +50,7 @@ interface RoomRow {
   archived_at: Date | null;
   created_at: Date;
   requirement_json: RoomRequirementRefDto | null;
+  external_item_json: RoomExternalItemRefDto | null;
   created_by_json: UserSummaryDto | null;
   member_count: number;
   viewer_joined: boolean;
@@ -81,6 +87,12 @@ function roomSelect(tail: string): string {
       CASE WHEN req.id IS NULL THEN NULL
         ELSE json_build_object('id', req.id, 'number', req.number, 'title', req.title)
       END AS requirement_json,
+      CASE WHEN ei.id IS NULL THEN NULL
+        ELSE json_build_object(
+          'id', ei.id, 'number', ei.number, 'title', ei.title_snapshot, 'url', ei.url, 'source', ei.source,
+          'site', ei.site, 'baseToken', ei.base_token, 'tableId', ei.table_id, 'recordId', ei.record_id
+        )
+      END AS external_item_json,
       ${userJson("r.created_by")} AS created_by_json,
       CASE WHEN r.kind = 'project_default' THEN (SELECT count(*)::integer FROM users)
         ELSE (SELECT count(*)::integer FROM room_members cm WHERE cm.room_id = r.id)
@@ -101,6 +113,7 @@ function roomSelect(tail: string): string {
     FROM rooms r
     JOIN projects p ON p.id = r.project_id
     LEFT JOIN requirements req ON req.id = r.requirement_id
+    LEFT JOIN external_items ei ON ei.id = r.external_item_id
     LEFT JOIN users viewer ON viewer.id = $1::uuid
     LEFT JOIN room_members me ON me.room_id = r.id AND me.user_id = viewer.id
     LEFT JOIN LATERAL (
@@ -182,15 +195,20 @@ export class RoomRepository {
     return true;
   }
 
-  async listProjectRooms(projectId: string, viewerId: string | null): Promise<RoomDto[]> {
+  /**
+   * 项目的房间。`targets`（X5）：requirement = 项目讨论 + 需求讨论（缺省，老客户端照旧看不到外部讨论）；
+   * external = 项目讨论 + 外部讨论；all = 全部。
+   */
+  async listProjectRooms(projectId: string, viewerId: string | null, targets: RoomListTarget = "requirement"): Promise<RoomDto[]> {
+    const kinds = targets === "all" ? ["project_default", "requirement", "external"] : ["project_default", targets];
     const result = await this.database.query<RoomRow>(
       roomSelect(`
-        WHERE r.project_id = $2
+        WHERE r.project_id = $2 AND r.kind = ANY($3::varchar[])
         ORDER BY (r.kind = 'project_default') DESC,
                  COALESCE(last_message.created_at, r.created_at) DESC,
                  r.id
       `),
-      [viewerId, projectId],
+      [viewerId, projectId, kinds],
     );
     return result.rows.map(mapRoom);
   }
@@ -199,6 +217,15 @@ export class RoomRepository {
     const result = await this.database.query<RoomRow>(
       roomSelect("WHERE r.requirement_id = $2 ORDER BY r.created_at, r.id"),
       [viewerId, requirementId],
+    );
+    return result.rows.map(mapRoom);
+  }
+
+  /** 外部条目上的讨论（X5），按建立时间。 */
+  async listExternalItemRooms(externalItemId: string, viewerId: string | null): Promise<RoomDto[]> {
+    const result = await this.database.query<RoomRow>(
+      roomSelect("WHERE r.external_item_id = $2 ORDER BY r.created_at, r.id"),
+      [viewerId, externalItemId],
     );
     return result.rows.map(mapRoom);
   }
@@ -212,7 +239,7 @@ export class RoomRepository {
 
   async findRef(roomId: string, executor: QueryExecutor = this.database): Promise<RoomRef | null> {
     const result = await executor.query<RoomRefRow>(
-      "SELECT id, project_id, requirement_id, kind, name, archived_at, last_seq FROM rooms WHERE id = $1",
+      "SELECT id, project_id, requirement_id, external_item_id, kind, name, archived_at, last_seq FROM rooms WHERE id = $1",
       [roomId],
     );
     return result.rows[0] === undefined ? null : mapRef(result.rows[0]);
@@ -228,7 +255,7 @@ export class RoomRepository {
   async lock(executor: QueryExecutor, roomId: string): Promise<RoomRef> {
     const result = await executor.query<RoomRefRow>(
       `
-        SELECT id, project_id, requirement_id, kind, name, archived_at, last_seq
+        SELECT id, project_id, requirement_id, external_item_id, kind, name, archived_at, last_seq
         FROM rooms WHERE id = $1
         FOR UPDATE
       `,
@@ -256,6 +283,19 @@ export class RoomRepository {
         VALUES ($1, $2, $3, 'requirement', $4, $5)
       `,
       [input.id, input.projectId, input.requirementId, input.name, input.createdBy],
+    );
+  }
+
+  async insertExternalItemRoom(
+    executor: QueryExecutor,
+    input: { id: string; projectId: string; externalItemId: string; name: string; createdBy: string },
+  ): Promise<void> {
+    await executor.query(
+      `
+        INSERT INTO rooms (id, project_id, external_item_id, kind, name, created_by)
+        VALUES ($1, $2, $3, 'external', $4, $5)
+      `,
+      [input.id, input.projectId, input.externalItemId, input.name, input.createdBy],
     );
   }
 
@@ -298,7 +338,7 @@ export class RoomRepository {
 
   /**
    * 已读位置只前进：取 max(已读, min(upTo, 房间当前序号))，回退请求不改。
-   * 默认房间的已读行惰性建立；需求房间只更新成员（不是成员不记，见服务层说明）。
+   * 默认房间的已读行惰性建立；需求房间、外部讨论只更新成员（不是成员不记，见服务层说明）。
    */
   async recordRead(executor: QueryExecutor, room: RoomRef, userId: string, upToSeq: number): Promise<void> {
     if (room.kind === "project_default") {
@@ -383,6 +423,7 @@ function mapRef(row: RoomRefRow): RoomRef {
     id: row.id,
     projectId: row.project_id,
     requirementId: row.requirement_id,
+    externalItemId: row.external_item_id,
     kind: row.kind,
     name: row.name,
     archivedAt: row.archived_at,
@@ -397,6 +438,7 @@ function mapRoom(row: RoomRow): RoomDto {
     kind: row.kind,
     name: row.name,
     requirement: row.requirement_json,
+    externalItem: row.external_item_json,
     lastSeq: Number(row.last_seq),
     archivedAt: row.archived_at?.toISOString() ?? null,
     createdBy: row.created_by_json,

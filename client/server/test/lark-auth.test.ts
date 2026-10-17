@@ -300,6 +300,26 @@ describe("设备授权码登录（K16）", () => {
   });
 });
 
+describe("讨论任务读不到 Lark 的提醒（X5，需求 11.2）", () => {
+  it("未登录时记下（since 不随再次出现改变）、登录后就没有；打不开这一行要等再读到才清；只在内存里", async () => {
+    const context = await setup();
+    await putApp(context);
+    expect(context.auth.connection()).toMatchObject({ kind: "signed_out", roomTaskNotice: null });
+    context.auth.noteRoomTaskRead({ reason: "signed_out", roomName: "注册流程简化 讨论", url: null });
+    const first = context.auth.connection().roomTaskNotice!;
+    expect(first).toMatchObject({ reason: "signed_out", roomName: "注册流程简化 讨论", url: null });
+    context.advance(60_000);
+    context.auth.noteRoomTaskRead({ reason: "signed_out", roomName: "另一个讨论", url: null });
+    expect(context.auth.connection().roomTaskNotice).toMatchObject({ since: first.since, roomName: "另一个讨论" });
+    await signIn(context);
+    expect(context.auth.connection()).toMatchObject({ kind: "signed_in", roomTaskNotice: null });
+    context.auth.noteRoomTaskRead({ reason: "no_access", roomName: "外部讨论", url: "https://acme.larksuite.com/record/recA" });
+    expect(context.auth.connection().roomTaskNotice).toMatchObject({ reason: "no_access", url: "https://acme.larksuite.com/record/recA" });
+    context.auth.noteRoomTaskRead(null);
+    expect(context.auth.connection().roomTaskNotice).toBeNull();
+  });
+});
+
 describe("令牌与续期（K17）", () => {
   it("续期单飞：并发调用只发一次续期；新 refresh token 先写盘再交出；旧的用一次即作废", async () => {
     const context = await setup();

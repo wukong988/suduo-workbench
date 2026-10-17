@@ -50,12 +50,14 @@ import {
   groupByColumn,
   hasFilters,
   LARK_PRIORITY_NONE,
+  discussionMarkers,
   sessionMarkers,
   tagOptions,
   updatedLabel,
   type LarkBoardSearch,
 } from "./model.js";
 import { externalItemsQuery, larkBoardQuery, useRefreshLarkBoard } from "./queries.js";
+import { projectRoomsQuery } from "../../rooms/queries.js";
 import { flattenSessions, sessionListQuery } from "../../sessions/session-list.js";
 
 type Search = RequirementsSearch & LarkBoardSearch;
@@ -130,6 +132,12 @@ export function LarkRequirementsPage({ projectId, config }: { projectId: string;
   // 卡片上的「会话进行中」（X4）：本机这个项目的会话里挂在这张表的行上、正在跑的。
   const localSessions = useInfiniteQuery(sessionListQuery("active", "normal", projectId));
   const markers = useMemo(() => sessionMarkers(flattenSessions(localSessions.data), config.tableId), [localSessions.data, config.tableId]);
+  // 卡片上的讨论未读（X5）：项目的讨论列表（侧栏同一份缓存，实时推送随时写进来）里挂在这张表的行上的。
+  const rooms = useQuery(projectRoomsQuery(projectId));
+  const discussions = useMemo(
+    () => discussionMarkers(rooms.data?.items, anchors, { baseToken: config.baseToken, tableId: config.tableId }),
+    [rooms.data, anchors, config.baseToken, config.tableId],
+  );
 
   // ---------- 搜索（本机筛选，输入防抖后写进地址；与 SuDuo 看板同一写法） ----------
   const [query, setQuery] = useState(search.q ?? "");
@@ -423,6 +431,7 @@ export function LarkRequirementsPage({ projectId, config }: { projectId: string;
                 groups={groups}
                 anchors={anchors}
                 markers={markers}
+                discussions={discussions}
                 selectedId={peekId ?? selectedId}
                 filtered={filtered}
                 onSelect={(record) => setSelectedId(record.recordId)}
@@ -434,6 +443,7 @@ export function LarkRequirementsPage({ projectId, config }: { projectId: string;
                 groups={groups}
                 anchors={anchors}
                 markers={markers}
+                discussions={discussions}
                 selectedId={peekId ?? selectedId}
                 filtered={filtered}
                 onSelect={(record) => setSelectedId(record.recordId)}

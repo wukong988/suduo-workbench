@@ -115,6 +115,23 @@ export interface LarkConnectionDto {
   proxyNote: "socks_unsupported" | null;
   /** 登录信息没能写进本机磁盘（如磁盘满）：先留在内存里继续用，SuDuo 在重试（K17）。 */
   saveFailed: boolean;
+  /**
+   * 讨论里有人 @ 了你的 Agent，但这台电脑读不到那一行（需求看板接入 Lark X5，需求 11.2「讨论任务里 Agent 所有者的状态」与提醒规则）。
+   * 侧栏「设置 › Lark」带提醒点，并在右下角提醒一次（按 since 区分，多个标签页、重启后都不重复）。之后再读到这一行，或登录后
+   * （未登录那一种）就没有了。只在本机内存里：本机服务重启后没有。老版本本机服务没有这一项。
+   */
+  roomTaskNotice?: LarkRoomTaskNoticeDto | null;
+}
+
+/** 讨论任务读不到 Lark 的提醒：signed_out = 没设置 / 没登录 / 需要重新登录；no_access = 在 Lark 里打不开那一行。 */
+export interface LarkRoomTaskNoticeDto {
+  reason: "signed_out" | "no_access";
+  /** 第一次出现这种情况的时刻（毫秒时间戳）；同一种情况再出现不变。 */
+  since: number;
+  /** 哪个讨论（显示用；没有为 null）。 */
+  roomName: string | null;
+  /** 那一行在 Lark 里的链接（no_access 时给「在 Lark 打开」去申请权限）。 */
+  url: string | null;
 }
 
 /** PUT /api/v1/lark/app：App Secret 留空表示不改；App ID 或站点变了先退出；都会取消进行中的登录（K18）。 */

@@ -24,6 +24,8 @@ export const rooms = {
   kind: {
     project: "项目讨论",
     requirement: "需求讨论",
+    /** 挂在 Lark 的一行上的讨论（需求看板接入 Lark X5）。 */
+    external: "Lark 需求讨论",
   },
   page: {
     regionLabel: "讨论区",
@@ -39,6 +41,8 @@ export const rooms = {
     archivedToggle: (count: number) => `已归档 ${String(count)}`,
     archivedLabel: "已归档的讨论",
     requirementHint: "需求下的讨论在需求详情里新建。",
+    /** 讨论列表跟着当前看板（R14）：分段选择的读屏名。 */
+    scopeLabel: "按看板筛选讨论",
   },
   header: {
     archivedToast: (name: string) => `已归档「${name}」`,
@@ -46,6 +50,12 @@ export const rooms = {
     undo: "撤销",
     projectScope: "项目讨论 · 所有人都在",
     requirementPrefix: "需求",
+    /** 外部讨论的「所属：[Lark] 标题 ›」。 */
+    externalPrefix: "所属",
+    externalLink: (title: string) => `打开 Lark 行「${title}」的详情`,
+    openInLark: "在 Lark 打开",
+    /** 这一行在 Lark 里读不到（R15：只提示，讨论照常）。 */
+    rowMissing: "Lark 里找不到这一行（可能已删除，或你没有权限）",
     join: "加入讨论",
     moreActions: "房间的更多操作",
     rename: "改名…",
@@ -218,6 +228,24 @@ export const rooms = {
     elapsed: (duration: string) => `用时 ${duration}`,
     viewDetail: "查看详情",
     /**
+     * 外部讨论的任务读到的需求内容来自哪里（需求 4.7 / 11.2「讨论任务里 Agent 所有者的状态」，R26），键是 code。
+     * owner 是 Agent 所有者的名字。
+     */
+    context: {
+      owner_lark_read: (owner: string) => `需求内容来自 ${owner} 的 Lark 权限`,
+      owner_lark_signed_out: (owner: string) => `${owner} 的 Lark 未登录，只读到标题`,
+      owner_lark_no_access: (owner: string) => `${owner} 在 Lark 里打不开这一行，只读到标题`,
+      owner_lark_unavailable: (owner: string) => `${owner} 这次没读到 Lark 内容，只读到标题`,
+    },
+    /** 发起人可以在话题里 @ 所有者提醒一下（普通消息）。 */
+    remind: (owner: string) => `提醒 ${owner} 登录`,
+    remindAccess: (owner: string) => `提醒 ${owner}`,
+    remindLabel: (owner: string) => `在话题里 @ ${owner} 提醒一下`,
+    remindSignedOutBody: (mention: string) => `${mention} 你的 SuDuo 里 Lark 还没登录（或登录已过期），讨论里的 Agent 只读到了这一行的标题。登录后可以再 @ 一次 Agent。`,
+    remindNoAccessBody: (mention: string) => `${mention} 你在 Lark 里打不开这一行，讨论里的 Agent 只读到了标题。可以在 Lark 里申请这一行的权限。`,
+    reminded: "已在话题里提醒",
+    remindFailed: "没能发出提醒",
+    /**
      * 任务失败 / 停止 / 离线的原因，键是原因 code（中英双语技术设计 §4.3）。云端与所有者本机只存 code + 参数，
      * 各人按自己的语言看；参数里的路径、报错原文是所有者本机写下的原文，原样嵌进来。
      */
@@ -382,6 +410,18 @@ export const rooms = {
     failed: (message: string) => `没能新建：${message}`,
     cancel: "取消",
     submit: "新建讨论",
+  },
+  /** Lark 一行的「讨论」（需求看板接入 Lark X5，需求 4.7）：详情页的区块与新建对话框。 */
+  larkRooms: {
+    title: "讨论",
+    create: "新建讨论",
+    loadFailed: (message: string) => `查不到这一行的讨论：${message}`,
+    empty: "还没有讨论：需要和同事即时商量、请人共享 Agent 一起看时开一个",
+    /** 缺省名字：存成房间名（用户数据），按创建者的语言生成；标题过长时截断。 */
+    defaultName: (title: string) => `${title} 讨论`,
+    /** code 是这一行的短代号（LK-12），还没有锚点时为 null。 */
+    description: (code: string | null, title: string) =>
+      `挂在 Lark 的一行${code === null ? "" : ` ${code}`}「${title}」下。房间对所有人可见、可加入；只有你会自动在里面（Lark 的负责人对不上 SuDuo 账号，不自动拉人）。`,
   },
   /** 需求预览面板底部的讨论按钮。 */
   roomButton: {

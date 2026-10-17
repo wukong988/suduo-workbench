@@ -143,7 +143,8 @@ export function upsertRoom(queryClient: QueryClient, room: RoomDto): void {
     }
     const belongs =
       keyEquals(key, roomKeys.projectRooms(room.projectId)) ||
-      (room.requirement !== null && keyEquals(key, roomKeys.requirementRooms(room.requirement.id)));
+      (room.requirement !== null && keyEquals(key, roomKeys.requirementRooms(room.requirement.id))) ||
+      (room.externalItem != null && keyEquals(key, roomKeys.externalItemRooms(room.externalItem.id)));
     if (belongs) queryClient.setQueryData<ListRoomsResponse>(key, { ...data, items: [...data.items, room] });
   }
   const detail = queryClient.getQueryData<RoomDto>(roomKeys.detail(room.id));

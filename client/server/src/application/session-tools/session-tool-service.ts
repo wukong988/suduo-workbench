@@ -954,6 +954,10 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
       }
     }
     const external = context.external ?? null;
+    if (context.room !== undefined && context.external === null && tool === "suduo_requirement_get" && !hasNumber(args)) {
+      // 外部讨论的任务会话，本机还没记下那一行在 Lark 的位置（本机服务重启后、这次任务开始前）：如实说读不到。
+      return Promise.resolve(failure(toolFormat(context.locale).t.larkTools.reply.room.targetUnknown));
+    }
     if (external !== null && !hasNumber(args)) {
       // 从 Lark 行开的会话（X4，技术设计 4.2）：不带编号的需求工具指这一行。读这一行从 Lark 实时读；评论与附件在 Lark 里看。
       if (tool === "suduo_requirement_get") {
@@ -1248,6 +1252,8 @@ function scopeTools(context: ToolSessionContext): string[] {
 /** 会话的工具范围（与建线程时 `sessionToolSpecs` 用的一致）。 */
 function scopeOf(context: ToolSessionContext): SessionToolScope {
   if (context.room !== undefined) {
+    // 外部讨论（X5）：toolContext 带了 external 这一项（那一行在本机内存里没有时为 null）。
+    if (context.external !== undefined) return "room_external";
     return context.requirement === null ? "room" : "room_requirement";
   }
   if (context.external !== undefined && context.external !== null) return "external";

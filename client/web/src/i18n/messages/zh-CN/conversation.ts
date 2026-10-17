@@ -17,6 +17,8 @@ export const conversation = {
     searchPlaceholder: "搜索标题、需求编号或内容",
     clearSearch: "清除搜索",
     filtersLabel: "筛选会话",
+    /** 会话列表跟着当前看板（R14，X5）：分段选择的读屏名。 */
+    scopeLabel: "按看板筛选会话",
     filters: {
       all: "全部",
       running: "运行中",

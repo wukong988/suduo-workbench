@@ -7,7 +7,7 @@ import { classifyFailure } from "../../feedback/classify.js";
 import { EmptyState, RegionError } from "../../feedback/components/index.js";
 import { useT } from "../../i18n/provider.js";
 import { RoomBody, RoomSkeleton } from "./components/RoomBody.js";
-import { RoomHeader } from "./components/RoomHeader.js";
+import { ExternalRoomNotice, RoomHeader } from "./components/RoomHeader.js";
 import { RoomList } from "./components/RoomList.js";
 import { panelFromSearch, searchFromPanel, type RoomPanelState } from "./panel.js";
 import { projectRoomsQuery, useRoom } from "./queries.js";
@@ -114,6 +114,7 @@ function RoomPage({ projectId, room, search }: { projectId: string; room: RoomDt
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="room-view" data-room-id={room.id}>
       <RoomHeader room={room} meId={meId} />
+      <ExternalRoomNotice room={room} className="mx-5 mt-2 shrink-0" />
       <RoomBody room={room} panel={panel} onPanelChange={onPanelChange} />
     </div>
   );

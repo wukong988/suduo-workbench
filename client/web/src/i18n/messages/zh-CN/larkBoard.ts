@@ -4,12 +4,22 @@ import type { LarkMappingSlot } from "@suduo/client-contracts";
  * Lark 看板（需求看板接入 Lark 多维表格 X3；需求 4.2–4.4、4.11、11.2–11.4）：需求页的看板切换、只读的 Lark 看板 / 列表 / 速览 / 详情、
  * 项目设置里的「Lark 看板」与接入向导。文案要点（11.4）：讲「以你的 Lark 身份」，不讲令牌等术语；SuDuo 不拦人，只说明原因与下一步。
  */
+/** 「已挂在 Lark 行上的 N 个讨论、M 个会话会保留。」数不出来时不写数字。 */
+function keptLine(rooms: number | null, sessions: number | null): string {
+  if (rooms === null || sessions === null) return "挂在 Lark 行上的讨论和会话都会保留，";
+  return `已挂在 Lark 行上的 ${String(rooms)} 个讨论、${String(sessions)} 个会话会保留，`;
+}
+
 export const larkBoard = {
   /** 需求页顶部的看板切换（R2：个人的视图选择，本机记住）。 */
   source: {
     label: "看板来源",
     suduo: "SuDuo 看板",
     lark: "Lark 看板",
+  },
+  /** 讨论、会话列表跟着当前看板（R14，X5）：「<当前看板> ｜ 全部」。 */
+  scope: {
+    all: "全部",
   },
   page: {
     /** 顶部「来自 Lark「表名」· x 分钟前更新」。 */
@@ -56,6 +66,8 @@ export const larkBoard = {
         .join("，"),
     anchored: (code: string) => `${code}：已在 SuDuo 里用过这一行`,
     moreTags: (count: number) => `+${String(count)}`,
+    /** 卡片上的讨论未读（X5）。 */
+    discussions: (unread: number, mentioned: boolean) => `这一行的讨论有 ${String(unread)} 条未读${mentioned ? "，有人 @ 你" : ""}`,
   },
   list: {
     region: "Lark 看板列表",
@@ -202,14 +214,17 @@ export const larkBoard = {
     editMapping: "改字段对应",
     changeTable: "换表",
     disconnect: "断开",
+    /** rooms / sessions：已挂在 Lark 行上的讨论数（团队服务器上）与本机会话数；数不出来时为 null（需求 4.11）。 */
     disconnectConfirm: {
       title: "断开 Lark 看板？",
-      description: "需求页不再显示 Lark 看板。挂在 Lark 行上的讨论和会话都会保留，随时可以重新接回。",
+      description: (rooms: number | null, sessions: number | null) =>
+        `需求页不再显示 Lark 看板。${keptLine(rooms, sessions)}随时可以重新接回。`,
       confirm: "断开",
     },
     changeTableConfirm: {
       title: "换一张 Lark 表？",
-      description: "接上新表后，Lark 看板显示新表。挂在旧表行上的讨论和会话都会保留，打开时仍按旧表显示。",
+      description: (rooms: number | null, sessions: number | null) =>
+        `接上新表后，Lark 看板显示新表。${keptLine(rooms, sessions)}挂在旧表行上的打开时仍按旧表显示。`,
       confirm: "换表",
     },
     disconnected: "已断开 Lark 看板",

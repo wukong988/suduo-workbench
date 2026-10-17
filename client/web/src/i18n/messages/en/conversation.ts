@@ -14,6 +14,7 @@ export const conversation = {
     searchPlaceholder: "Search titles, IDs, or content",
     clearSearch: "Clear search",
     filtersLabel: "Filter sessions",
+    scopeLabel: "Filter sessions by board",
     filters: {
       all: "All",
       running: "Running",

@@ -773,7 +773,7 @@ function PropertiesRail({
         </h2>
         <LocalSessions projectId={projectId} requirementId={requirement.id} />
       </section>
-      <AiCollabSection requirementId={requirement.id} />
+      <AiCollabSection target={{ kind: "requirement", requirementId: requirement.id }} />
     </aside>
   );
 }

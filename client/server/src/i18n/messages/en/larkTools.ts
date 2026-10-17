@@ -65,6 +65,15 @@ export const larkTools: typeof zh = {
     noTitle: "(untitled)",
   },
   reply: {
+    room: {
+      ownerSignedOut: "Lark isn't signed in in SuDuo on this computer (your owner's), so the Lark content can't be read. Answer from the discussion alone and don't guess what this row says.",
+      ownerAppError: (reason: string) => `The Lark app in SuDuo on this computer (your owner's) has a problem (${reason}), so the Lark content can't be read. Answer from the discussion alone.`,
+      targetUnknown: "Couldn't read the row this discussion belongs to this time (this computer hasn't recorded where it is in Lark yet). Answer from the discussion alone.",
+      docRowUnreadable: (reason: string) => `Couldn't read the row this discussion belongs to (${reason}), so there's no way to check whether it links this doc. In a discussion, only Lark docs in this row's link fields can be read.`,
+      docNoLinks: "The row this discussion belongs to doesn't link any Lark docs. In a discussion, only Lark docs in this row's link fields can be read.",
+      docNotLinked: (links: string) => `In a discussion, only Lark docs in this row's link fields can be read, and this link isn't one of them. Docs this row links:\n${links}`,
+      docLinkLine: (field: string, url: string) => `- ${field}: ${url}`,
+    },
     notConfigured: "Lark needs to be set up in SuDuo first (Settings › Lark: enter the app, then sign in with your own Lark account). Tell the user about this step; once it's set up, keep going—no need to start a new session.",
     notLoggedIn: "The user needs to sign in to Lark in SuDuo first (there's a Lark not signed in · Sign in banner at the top of the session). Tell the user; after signing in, keep going—no need to start a new session.",
     needsRelogin: "The Lark sign-in in SuDuo has expired: tell the user to sign in again in SuDuo (there's a link at the top of the session); after that, keep going—no need to start a new session.",

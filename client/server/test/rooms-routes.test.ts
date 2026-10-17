@@ -111,6 +111,12 @@ function setup() {
     if (path === "/v2/agent-runs/run-1/stop") {
       return json(200, { id: "run-1", status: "stopped" });
     }
+    if (path === "/v2/projects/proj-1/rooms" && method === "GET") {
+      return Response.json({ items: [] });
+    }
+    if (path === "/v2/external-items/item-1/rooms") {
+      return Response.json(method === "POST" ? { id: "room-x", kind: "external" } : { items: [] }, { status: method === "POST" ? 201 : 200 });
+    }
     if (path === "/v2/requirements/req-1/rooms" && method === "POST") {
       return json(201, { id: "room-new" });
     }
@@ -225,6 +231,22 @@ describe("房间端点一比一转发", () => {
       payload: { clientId: "retry", body: "你好" },
     });
     expect(merged.statusCode).toBe(200);
+  });
+
+  it("项目房间列表带上查询串（targets，X5）；外部条目的讨论列表与新建原样转发", async () => {
+    const { context, requests } = setup();
+    expect((await context.server.inject({ method: "GET", url: "/api/v2/projects/proj-1/rooms?targets=all" })).statusCode).toBe(200);
+    expect(requests[0]!.url.pathname).toBe("/v2/projects/proj-1/rooms");
+    expect(requests[0]!.url.search).toBe("?targets=all");
+    expect((await context.server.inject({ method: "GET", url: "/api/v2/external-items/item-1/rooms" })).statusCode).toBe(200);
+    const created = await context.server.inject({
+      method: "POST",
+      url: "/api/v2/external-items/item-1/rooms",
+      headers: WRITE_HEADERS,
+      payload: { name: "注册流程简化 讨论" },
+    });
+    expect(created.statusCode).toBe(201);
+    expect(JSON.parse(requests[2]!.body!)).toEqual({ name: "注册流程简化 讨论" });
   });
 
   it("错误码同一套映射：房间已归档 → 409「房间已归档，只能查看」", async () => {

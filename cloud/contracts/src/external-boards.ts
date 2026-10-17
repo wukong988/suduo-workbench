@@ -130,6 +130,13 @@ export interface ExternalItemDto {
   createdBy: UserSummaryDto;
   createdAt: string;
   updatedAt: string;
+  /**
+   * 只在列表（`GET /v2/projects/:id/external-items`）里有（X5 起；老云端没有）：挂在这一行上的讨论数（含已归档的），
+   * 与看的人在这些讨论里的未读数（只算没归档、已加入的，同房间列表的未读口径）。卡片上的讨论未读、换表 / 断开时的
+   * 「已挂在 Lark 行上的 N 个讨论」用它。
+   */
+  roomCount?: number;
+  unreadCount?: number;
 }
 
 /** GET /v2/projects/:id/external-items：可按表筛（换表后旧表的条目仍在，按 base / table 区分）。 */

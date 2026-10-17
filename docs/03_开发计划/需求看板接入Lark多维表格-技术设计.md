@@ -270,6 +270,7 @@ Agent 调 suduo_lark_record_update { record_id?（外部条目会话缺省当前
 | `requirement_shared_items` | `requirement_id` 改可空；加 `external_item_id`；CHECK `num_nonnulls(requirement_id, external_item_id) = 1`；索引 |
 | `requirement_ai_activity` | 同上；另建唯一索引（`external_item_id, member_id, kind, local_ref`）`WHERE external_item_id IS NOT NULL`，写入按目标走两条 `ON CONFLICT` |
 | `audit_logs` CHECK | `shared_item` 允许 `requirement_id` 为空（此时 `external_item_id` 非空） |
+| `agent_runs` 加列（X5 实现时补） | `context_code text NULL`、`context_params jsonb NULL`：外部讨论任务卡上的读取说明（K21「需求内容来自 X 的 Lark 权限」「X 的 Lark 未登录，只读到标题」），code + 参数，同 013 的进度与原因；重试时清掉 |
 
 **020_change_proposals.sql**（X6）
 
@@ -331,7 +332,9 @@ Agent 调 suduo_lark_record_update { record_id?（外部条目会话缺省当前
 | `/v2/rooms/:id/change-proposals` | GET | 讨论里的提案（含决定记录与推出的显示状态） |
 | `/v2/change-proposals/:id/decisions` | POST | 追加一条决定 |
 
-`RoomDto` 增加 `externalItem: { id, number, title, url, source } | null`；`kind` 为 `external` 时 `requirement` 为空。
+`RoomDto` 增加 `externalItem: { id, number, title, url, source, site, baseToken, tableId, recordId } | null`（X5 实现时补了这一行在外部的位置：前端据此链接到这一行的详情、读这一行；老云端没有这一项，类型上是可选）；`kind` 为 `external` 时 `requirement` 为空。外部讨论缺省名是英文兜底「<标题> room」（同需求讨论的「REQ-n room」，前端总会传按界面语言生成的「<标题> 讨论」）。
+
+`AgentRunSummaryDto` 增加 `contextCode` / `contextParams`（可选，取值见 `AGENT_RUN_CONTEXT_CODES`）；所有者本机在进度、完成、收尾时带上（`AgentRunContextFields`），只在外部讨论的任务上带。外部条目列表的每一条另带 `roomCount`、`unreadCount`（可选）。按 id 读、撤回共享对象回 `SharedItemDetailDto | ExternalSharedItemDetailDto`（挂在哪就回哪种）。
 
 **本机（`/api/v1`、`/api/v2`，只供本机前端）**
 
@@ -536,3 +539,4 @@ THIRD_PARTY_NOTICES.md  [MODIFY] 新增 undici
 | 2026-10-17 | 用户确认 K3 / K11 / K12，选定成员本人登录：新增 K15–K19、4.0 Lark 账号流程与连接状态、本机登录接口与存储；设备授权码实测（12.5）；分片改为 X1–X7（新增 X2 Lark 账号） |
 | 2026-10-17 | X3：补 12.6（多维表格接口字段与错误码按文档核对）；本机看板接口另加开发用的 `SUDUO_LARK_DEV_ENDPOINT`（只认 loopback，界面验证时指到假 Lark） |
 | 2026-10-17 | X4：补 12.7（写接口、文档接口按文档核对）；外部条目会话同时记所属项目（`v2_project_session_refs`），toolContext 先认外部条目；Lark 工具的看板配置在工具里按项目缓存 30 秒（没放进同步的 toolContext） |
+| 2026-10-17 | X5：019 另加 `agent_runs.context_code / context_params`（任务卡的读取说明，K21）；`RoomDto.externalItem` 带这一行在外部的位置；外部讨论任务会话的那一行（base / table / record）记在本机内存里（`room_task_sessions` 只记外部条目 id，toolContext 是同步的）；讨论里的 `suduo_lark_doc_read` 先以所有者身份读这一行、链接对得上才读（K12）；所有者那边的提醒放在 `LarkConnectionDto.roomTaskNotice`（只在内存） |

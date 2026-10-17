@@ -8,7 +8,7 @@ import type {
   LarkRecordCells,
   SessionListItemDto,
 } from "@suduo/client-contracts";
-import type { ExternalFieldMapping, ExternalItemDto } from "@suduo/cloud-contracts";
+import type { ExternalFieldMapping, ExternalItemDto, RoomDto } from "@suduo/cloud-contracts";
 import { formatExternalItemNumber } from "@suduo/cloud-contracts";
 import type { Messages } from "../../../i18n/messages/index.js";
 import { formatClock } from "../../../ui/format.js";
@@ -198,6 +198,41 @@ export function sessionMarkers(items: readonly SessionListItemDto[], tableId: st
     if (external === null || external === undefined || external.tableId !== tableId) continue;
     const current = markers.get(external.recordId) ?? { count: 0, running: false };
     markers.set(external.recordId, { count: current.count + 1, running: current.running || item.runStatus.running });
+  }
+  return markers;
+}
+
+/** 卡片上的讨论标记（X5）：这一行的讨论里我的未读、有没有人 @ 我。 */
+export interface LarkDiscussionMarker {
+  unread: number;
+  mentioned: boolean;
+}
+
+/**
+ * 讨论标记（按行 id）：项目的讨论列表（一律按全部取，实时推送随时写进同一份缓存）里挂在这张表的行上、没归档的那些；
+ * 讨论列表还没取到时退回锚点列表里云端算好的未读（X5 起有）。
+ */
+export function discussionMarkers(
+  rooms: readonly RoomDto[] | undefined,
+  anchors: ReadonlyMap<string, ExternalItemDto>,
+  location: { baseToken: string; tableId: string },
+): Map<string, LarkDiscussionMarker> {
+  const markers = new Map<string, LarkDiscussionMarker>();
+  if (rooms === undefined) {
+    for (const [recordId, anchor] of anchors) {
+      if ((anchor.unreadCount ?? 0) > 0) markers.set(recordId, { unread: anchor.unreadCount ?? 0, mentioned: false });
+    }
+    return markers;
+  }
+  for (const room of rooms) {
+    const item = room.externalItem ?? null;
+    if (room.kind !== "external" || item === null || room.archivedAt !== null) continue;
+    if (item.baseToken !== location.baseToken || item.tableId !== location.tableId) continue;
+    const current = markers.get(item.recordId) ?? { unread: 0, mentioned: false };
+    markers.set(item.recordId, {
+      unread: current.unread + Math.max(0, room.viewer.unreadCount),
+      mentioned: current.mentioned || room.viewer.mentionCount > 0,
+    });
   }
   return markers;
 }

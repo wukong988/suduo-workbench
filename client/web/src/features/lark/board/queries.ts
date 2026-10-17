@@ -18,6 +18,9 @@ export const larkBoardKeys = {
   record: (projectId: string, recordId: string, baseToken: string | undefined, tableId: string | undefined) =>
     ["lark", "project", projectId, "record", recordId, baseToken ?? null, tableId ?? null] as const,
   activity: (externalItemId: string) => ["lark", "item", externalItemId, "activity"] as const,
+  /** 这一行上的共享对象与协作记录（AI 协作区，X5）。 */
+  sharedItems: (externalItemId: string) => ["lark", "item", externalItemId, "shared-items"] as const,
+  aiActivity: (externalItemId: string) => ["lark", "item", externalItemId, "ai-activity"] as const,
   /** 全部锚点的 SuDuo 动态（断线重连后补拉）。 */
   itemActivities: ["lark", "item"] as const,
 };
@@ -115,7 +118,8 @@ export function invalidateLarkProject(queryClient: QueryClient, projectId: strin
  */
 export function useBoardSource(projectId: string, param: "lark" | "suduo" | undefined) {
   const feature = useCloudFeatureState("external_board_v1");
-  const config = useQuery({ ...externalBoardConfigQuery(projectId), enabled: feature.supported });
+  // 还没选项目（projectId 为空串）时不查（会话页在项目载入前也会调用，X5）。
+  const config = useQuery({ ...externalBoardConfigQuery(projectId), enabled: feature.supported && projectId !== "" });
   const remembered = useSyncExternalStore(subscribeBoardChoice, () => readBoardChoice(projectId), () => "suduo" as BoardSource);
   const board: ProjectExternalBoardDto | null = feature.supported ? (config.data?.board ?? null) : null;
   const wanted: BoardSource = param ?? remembered;

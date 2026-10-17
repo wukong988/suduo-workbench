@@ -156,12 +156,15 @@ import type {
   SendRoomMessageRequest,
   UpdateRoomRequest,
   ListAiActivityResponse,
+  ListExternalAiActivityResponse,
+  ListExternalSharedItemsResponse,
+  AnySharedItemDetailDto,
+  CreateExternalItemRoomRequest,
   ListProjectAiRulesVersionsResponse,
   ListSharedItemsResponse,
   ProjectAiRulesDto,
   ProjectAiRulesVersionDetailDto,
   SaveProjectAiRulesResponse,
-  SharedItemDetailDto,
   GetProjectExternalBoardResponse,
   PutProjectExternalBoardRequest,
   ProjectExternalBoardDto,
@@ -689,9 +692,15 @@ export const api = {
   createManualHandoff: (sessionId: string) => request<SharedDraftDto>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/handoff`, { method: "POST", body: {}, expectedStatus: 201 }),
   discardSharedDraft: (draftId: string) => request<SharedDraftDto>(`/api/v1/shared-drafts/${encodeURIComponent(draftId)}/discard`, { method: "POST", body: {} }),
   listSharedItems: (requirementId: string) => request<ListSharedItemsResponse>(`/api/v2/requirements/${encodeURIComponent(requirementId)}/shared-items`),
-  getSharedItem: (itemId: string) => request<SharedItemDetailDto>(`/api/v2/shared-items/${encodeURIComponent(itemId)}`),
-  retractSharedItem: (itemId: string) => request<SharedItemDetailDto>(`/api/v2/shared-items/${encodeURIComponent(itemId)}/retract`, { method: "POST", body: {} }),
+  /** 挂在需求上的回需求版，挂在外部条目（Lark 的一行）上的回外部条目版（需求看板接入 Lark X5）。 */
+  getSharedItem: (itemId: string) => request<AnySharedItemDetailDto>(`/api/v2/shared-items/${encodeURIComponent(itemId)}`),
+  retractSharedItem: (itemId: string) => request<AnySharedItemDetailDto>(`/api/v2/shared-items/${encodeURIComponent(itemId)}/retract`, { method: "POST", body: {} }),
   listAiActivity: (requirementId: string) => request<ListAiActivityResponse>(`/api/v2/requirements/${encodeURIComponent(requirementId)}/ai-activity`),
+  /** 外部条目（Lark 的一行）上的共享对象与协作记录（X5）。 */
+  listExternalSharedItems: (externalItemId: string) =>
+    request<ListExternalSharedItemsResponse>(`/api/v2/external-items/${encodeURIComponent(externalItemId)}/shared-items`),
+  listExternalAiActivity: (externalItemId: string) =>
+    request<ListExternalAiActivityResponse>(`/api/v2/external-items/${encodeURIComponent(externalItemId)}/ai-activity`),
   getProjectAiRules: (projectId: string) => request<ProjectAiRulesDto>(`/api/v2/projects/${encodeURIComponent(projectId)}/ai-rules`),
   listProjectAiRulesVersions: (projectId: string) => request<ListProjectAiRulesVersionsResponse>(`/api/v2/projects/${encodeURIComponent(projectId)}/ai-rules/versions`),
   getProjectAiRulesVersion: (projectId: string, version: number) =>
@@ -1096,11 +1105,29 @@ export const api = {
   // ── 项目聊天房间与共享 Agent（需求 suduo-v2-rooms-shared-agent-001）。
   // 浏览器只访问本机 /api/v2/*，本机服务一比一转发远程同名 /v2/* 端点；/agents/self 是本机专有。
 
+  /**
+   * 项目的全部讨论（`targets=all`：项目讨论、需求讨论与外部讨论，需求看板接入 Lark X5）：列表在前端按当前看板筛，
+   * 侧栏未读因此两个看板都算（R14）。老云端不认这个参数，照旧只回项目讨论与需求讨论。
+   */
   listProjectRooms: (projectId: string, options: { signal?: AbortSignal } = {}) =>
     request<ListRoomsResponse>(
-      `/api/v2/projects/${encodeURIComponent(projectId)}/rooms`,
+      `/api/v2/projects/${encodeURIComponent(projectId)}/rooms?targets=all`,
       options.signal === undefined ? {} : { signal: options.signal },
     ),
+
+  /** 外部条目（Lark 的一行）上的讨论（X5）。 */
+  listExternalItemRooms: (externalItemId: string, options: { signal?: AbortSignal } = {}) =>
+    request<ListRoomsResponse>(
+      `/api/v2/external-items/${encodeURIComponent(externalItemId)}/rooms`,
+      options.signal === undefined ? {} : { signal: options.signal },
+    ),
+
+  /** 在 Lark 的一行下建讨论（X5）：本机先建立或合并外部条目，再在云端建；换表后旧表的行带上它自己的 base / table。 */
+  createLarkRecordRoom: (projectId: string, recordId: string, body: CreateExternalItemRoomRequest & { baseToken?: string; tableId?: string }) =>
+    request<RoomDto>(`/api/v2/projects/${encodeURIComponent(projectId)}/lark/records/${encodeURIComponent(recordId)}/rooms`, {
+      method: "POST",
+      body,
+    }),
 
   listRequirementRooms: (requirementId: string, options: { signal?: AbortSignal } = {}) =>
     request<ListRoomsResponse>(

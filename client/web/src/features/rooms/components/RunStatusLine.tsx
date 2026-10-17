@@ -1,22 +1,29 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AgentRunStatus, AgentRunSummaryDto } from "@suduo/cloud-contracts";
-import { BotIcon, CheckIcon, ChevronRightIcon, ClockIcon, RotateCcwIcon, SquareIcon, WifiOffIcon, XIcon } from "lucide-react";
+import { AtSignIcon, BotIcon, CheckIcon, ChevronRightIcon, ClockIcon, RotateCcwIcon, SquareIcon, WifiOffIcon, XIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
+import { settingsQuery } from "../../../app/queries.js";
+import { reportFailure } from "../../../feedback/report.js";
 import { formatDuration } from "../../../ui/format.js";
+import { showMessage } from "../../../ui/message.js";
 import { useT } from "../../../i18n/provider.js";
 import {
   agentName,
   canRetryRun,
   canStopRun,
   isRunActive,
+  remindKind,
+  runContextText,
   runElapsedMs,
   runProgressText,
   runReasonText,
   runStatusLabel,
   runStatusText,
 } from "../model.js";
+import { newClientId, sendRoomMessage } from "../pending.js";
 import { useRunAction } from "../queries.js";
 
 /**
@@ -42,12 +49,62 @@ export function RunIcon({ status, className }: { status: AgentRunStatus; classNa
   }
 }
 
+/**
+ * 所有者读不到 Lark 的那一行时，别人可以在这个话题里 @ 所有者提醒一下（需求 11.2「发起人能做的」，X5）：发一条普通消息，
+ * 不另设机制；所有者那边另有侧栏提醒点与一次性提醒。
+ */
+function RemindOwner({ run, meId }: { run: AgentRunSummaryDto; meId: string | null }) {
+  const t = useT();
+  const queryClient = useQueryClient();
+  const user = useQuery(settingsQuery).data?.session?.user ?? null;
+  const [sending, setSending] = useState(false);
+  const kind = remindKind(run, meId);
+  if (kind === null) return null;
+  const owner = run.agent.owner;
+  const remind = async () => {
+    setSending(true);
+    const mention = `@${owner.displayName}`;
+    try {
+      await sendRoomMessage(queryClient, {
+        clientId: newClientId(),
+        roomId: run.roomId,
+        threadRootId: run.threadRootId,
+        body: kind === "signed_out" ? t.rooms.run.remindSignedOutBody(mention) : t.rooms.run.remindNoAccessBody(mention),
+        mentions: [{ kind: "user", id: owner.id }],
+        files: [],
+        author: user === null ? null : { id: user.id, displayName: user.displayName },
+        createdAt: new Date().toISOString(),
+      });
+      showMessage(t.rooms.run.reminded, "success");
+    } catch (cause) {
+      reportFailure(cause, { surface: "action", title: t.rooms.run.remindFailed });
+    } finally {
+      setSending(false);
+    }
+  };
+  return (
+    <Button
+      size="sm"
+      variant="ghost"
+      className="h-6 px-1.5"
+      loading={sending}
+      aria-label={t.rooms.run.remindLabel(owner.displayName)}
+      data-testid="run-remind-owner"
+      onClick={() => void remind()}
+    >
+      <AtSignIcon className="size-3" />
+      {kind === "signed_out" ? t.rooms.run.remind(owner.displayName) : t.rooms.run.remindAccess(owner.displayName)}
+    </Button>
+  );
+}
+
 function RunActions({ run, meId }: { run: AgentRunSummaryDto; meId: string | null }) {
   const t = useT();
   const action = useRunAction();
   const busy = action.isPending && action.variables?.run.id === run.id;
   return (
     <>
+      <RemindOwner run={run} meId={meId} />
       {canStopRun(run, meId) ? (
         <Button
           size="sm"
@@ -82,7 +139,10 @@ function RunActions({ run, meId }: { run: AgentRunSummaryDto; meId: string | nul
 
 export function RunStatusLine({ run, meId, onOpen }: { run: AgentRunSummaryDto; meId: string | null; onOpen(): void }) {
   const t = useT();
-  const text = runStatusText(run, t);
+  const status = runStatusText(run, t);
+  // 外部讨论（X5）：「需求内容来自 X 的 Lark 权限」等跟在状态后面（R26）。
+  const context = runContextText(run, t);
+  const text = context === null ? status : `${status} · ${context}`;
   const name = agentName(run.agent, t);
   return (
     <div className="mt-1 flex min-w-0 items-center gap-1 text-caption" data-testid="run-status" data-status={run.status} data-run-id={run.id}>
@@ -123,6 +183,7 @@ export function RunCard({ run, meId, onViewDetail }: { run: AgentRunSummaryDto; 
   const t = useT();
   const now = useTicker(run.status === "running");
   const elapsed = runElapsedMs(run, now);
+  const context = runContextText(run, t);
   const detail =
     run.status === "running"
       ? runProgressText(run, t)
@@ -160,6 +221,11 @@ export function RunCard({ run, meId, onViewDetail }: { run: AgentRunSummaryDto; 
       </div>
       {detail === null || detail === "" ? null : (
         <p className="m-0 text-caption break-words text-muted-foreground">{detail}</p>
+      )}
+      {context === null ? null : (
+        <p className="m-0 text-caption text-subtle-foreground" data-testid="run-context">
+          {context}
+        </p>
       )}
       <div className="-ml-1.5 flex items-center gap-1 empty:hidden">
         <RunActions run={run} meId={meId} />

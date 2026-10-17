@@ -74,7 +74,7 @@ export function LarkRecordContent({ record, variant }: { record: LarkRecordDto; 
       )}
       <section className="flex flex-col gap-2.5">
         <h3 className="m-0 text-small font-semibold">{text.activity}</h3>
-        {/* 「讨论」「AI 协作」区块随 X5 加在这里（与 SuDuo 需求的速览同一位置）；本机会话在速览底部与详情页右栏（X4）。 */}
+        {/* 「讨论」在速览底部的按钮与详情页的「讨论」区块，「AI 协作」在详情页右栏（X5，与 SuDuo 需求同一位置）；本机会话在速览底部与详情页右栏（X4）。 */}
         {record.externalItem === null ? (
           <p className="m-0 text-caption text-subtle-foreground" data-testid="lark-activity-empty">{text.activityEmpty}</p>
         ) : (

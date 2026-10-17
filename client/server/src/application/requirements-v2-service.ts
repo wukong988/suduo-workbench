@@ -25,6 +25,8 @@ import type {
   RequirementPriority,
   UpdateProjectRequest,
   UpdateRequirementRequest,
+  CreateExternalItemRoomRequest,
+  RoomDto,
 } from "@suduo/cloud-contracts";
 import { formatExternalItemNumber, REQUIREMENT_COMMENT_MAX_FILES, REQUIREMENT_PRIORITIES } from "@suduo/cloud-contracts";
 import type { Locale, RuntimeToolSpec } from "@suduo/client-contracts";
@@ -521,6 +523,20 @@ export class RequirementsV2Service {
   }
 
   /**
+   * 在 Lark 的一行下建讨论（需求看板接入 Lark X5，需求 4.7）：先建立或合并外部条目（R6、R7），再在云端建讨论。
+   * 读不到这一行（没登录 Lark 等）照样建，锚点标题保留已有的快照。讨论不需要本机代码目录。
+   */
+  async createLarkRecordRoom(
+    remoteProjectId: string,
+    recordId: string,
+    input: CreateExternalItemRoomRequest,
+    location: { baseToken?: string; tableId?: string } = {},
+  ): Promise<RoomDto> {
+    const resolved = await this.resolveLarkRecord(remoteProjectId, recordId, location);
+    return this.remote.createExternalItemRoom(resolved.target.externalItemId, input);
+  }
+
+  /**
    * Lark 的一行 → 外部条目（R6：按（项目、表、行）合并，没有就建）与读到的内容。看板配置、锚点在云端；读 Lark 以本人身份。
    * 读不到（Lark 那边的原因）不挡开工，记下原因；云端的错误照常报。
    */
@@ -626,7 +642,7 @@ export class RequirementsV2Service {
           ...(extra.workspacePath === undefined ? {} : { workspacePath: extra.workspacePath }),
         },
       );
-      // TODO(X5)：协作记录挂外部条目（云端 X5 加外部条目的 ai-activity 端点）；X4 不上报外部条目会话。
+      // 协作记录（X5）：onSessionCreated 里报「开工」，报到这一行的外部条目上（AiActivityReporter 按会话找到外部条目）。
       this.onSessionCreated?.(session.id);
       return session;
     });

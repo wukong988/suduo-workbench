@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { RoomDto } from "@suduo/cloud-contracts";
-import { ArchiveIcon, ArchiveRestoreIcon, MoreHorizontalIcon, PencilIcon, UserPlusIcon } from "lucide-react";
+import { ArchiveIcon, ArchiveRestoreIcon, ChevronRightIcon, ExternalLinkIcon, MoreHorizontalIcon, PencilIcon, UserPlusIcon } from "lucide-react";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
+import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import {
@@ -22,12 +23,16 @@ import { useT } from "../../../i18n/provider.js";
 import { showMessage } from "../../../ui/message.js";
 import { UserAvatar } from "../../requirements/components/UserAvatar.js";
 import { usersQuery } from "../../requirements/queries.js";
-import { roomRequirementCode, roomTitle } from "../model.js";
+import { useLarkConnection } from "../../lark/connection.js";
+import { larkRecordQuery } from "../../lark/board/queries.js";
+import { roomExternalCode, roomRequirementCode, roomTitle } from "../model.js";
 import { membersQuery, useJoinRoom, useUpdateRoom } from "../queries.js";
+import { LarkRoomMark } from "./RoomBadges.js";
 import { ShareAgentButton } from "./ShareAgentPanel.js";
 
 /**
- * 房间头部（需求十一）：房间名、所属（项目 / 需求链接）、成员头像叠放 + 在线点、「共享 Agent」、更多（改名、归档 / 取消归档）。
+ * 房间头部（需求十一）：房间名、所属（项目 / 需求链接；挂在 Lark 行上的讨论是「所属 [Lark] 标题 ›」与「在 Lark 打开」，X5）、
+ * 成员头像叠放 + 在线点、「共享 Agent」、更多（改名、归档 / 取消归档）。
  * 归档可逆：不弹确认，给「撤销」。项目默认房间名称跟随项目，不能改名。
  */
 export function RoomHeader({ room, meId }: { room: RoomDto; meId: string | null }) {
@@ -56,7 +61,9 @@ export function RoomHeader({ room, meId }: { room: RoomDto; meId: string | null 
         <h1 className="m-0 truncate text-body font-semibold text-foreground">{roomTitle(room)}</h1>
         {archived ? <Badge>{t.rooms.archived}</Badge> : null}
         <span className="hidden min-w-0 items-center gap-1 truncate text-caption text-subtle-foreground md:flex">
-          {room.requirement === null ? (
+          {room.kind === "external" && room.externalItem != null ? (
+            <ExternalScope room={room} />
+          ) : room.requirement === null ? (
             t.rooms.header.projectScope
           ) : (
             <>
@@ -73,7 +80,7 @@ export function RoomHeader({ room, meId }: { room: RoomDto; meId: string | null 
         </span>
       </div>
       <MembersButton room={room} />
-      {!room.viewer.joined && room.kind === "requirement" ? (
+      {!room.viewer.joined && room.kind !== "project_default" ? (
         <Button size="sm" variant="secondary" loading={join.isPending} onClick={() => join.mutate({ roomId: room.id })}>
           {t.rooms.header.join}
         </Button>
@@ -86,7 +93,7 @@ export function RoomHeader({ room, meId }: { room: RoomDto; meId: string | null 
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-44">
-          {room.kind === "requirement" ? (
+          {room.kind !== "project_default" ? (
             <DropdownMenuItem onSelect={() => setRenaming(true)}>
               <PencilIcon />
               {t.rooms.header.rename}
@@ -112,6 +119,66 @@ export function RoomHeader({ room, meId }: { room: RoomDto; meId: string | null 
         onSave={(name) => update.mutate({ room, patch: { name } })}
       />
     </header>
+  );
+}
+
+/**
+ * 外部讨论的「所属」（需求 4.7）：Lark 标记 + 这一行的标题（点开这一行在 SuDuo 里的详情）+「在 Lark 打开」。
+ * 换表后旧表的行带上它自己的 base / table（详情页按它读）。
+ */
+function ExternalScope({ room }: { room: RoomDto }) {
+  const t = useT();
+  const item = room.externalItem!;
+  const code = roomExternalCode(room);
+  const title = item.title.trim() === "" ? (code ?? "") : item.title;
+  return (
+    <>
+      {t.rooms.header.externalPrefix}
+      <LarkRoomMark code={code} />
+      <Link
+        to="/p/$projectId/requirements/lark/$recordId"
+        params={{ projectId: room.projectId, recordId: item.recordId }}
+        search={{ base: item.baseToken, table: item.tableId }}
+        aria-label={t.rooms.header.externalLink(title)}
+        className="inline-flex min-w-0 items-center gap-0.5 truncate text-primary-text no-underline hover:underline"
+        data-testid="room-header-lark-row"
+      >
+        <span className="truncate">{title}</span>
+        <ChevronRightIcon className="size-3 shrink-0" aria-hidden="true" />
+      </Link>
+      <a
+        href={item.url}
+        target="_blank"
+        rel="noreferrer noopener"
+        className="ml-1.5 inline-flex shrink-0 items-center gap-1 text-muted-foreground no-underline hover:text-foreground hover:underline"
+        data-testid="room-header-open-lark"
+      >
+        <ExternalLinkIcon className="size-3" aria-hidden="true" />
+        {t.rooms.header.openInLark}
+      </a>
+    </>
+  );
+}
+
+/**
+ * 外部讨论所属的那一行在 Lark 里读不到（找不到 / 没权限）时的提示（需求 4.7、R15）：只提示，讨论照常可用、可以归档，
+ * 不自动归档、不封讨论（ADR-0004）。以看的人自己的 Lark 身份读；没登录时不读、不提示。
+ */
+export function ExternalRoomNotice({ room, className }: { room: RoomDto; className?: string }) {
+  const t = useT();
+  const item = room.externalItem ?? null;
+  const ready = useLarkConnection().data?.kind === "signed_in";
+  const record = useQuery({
+    ...larkRecordQuery(room.projectId, item?.recordId ?? "", { baseToken: item?.baseToken, tableId: item?.tableId }),
+    enabled: ready && item !== null,
+  });
+  if (item === null || !record.isError) return null;
+  const code = classifyFailure(record.error).code;
+  if (code !== "LARK_NOT_FOUND" && code !== "LARK_PERMISSION") return null;
+  return (
+    <Banner tone="warning" className={className} data-testid="room-lark-missing">
+      {t.rooms.header.rowMissing}
+    </Banner>
   );
 }
 
@@ -222,7 +289,7 @@ export function MembersButton({ room }: { room: RoomDto }) {
               </li>
             ))}
           </ul>
-          {room.kind === "requirement" && room.archivedAt === null ? (
+          {room.kind !== "project_default" && room.archivedAt === null ? (
             <AddMembers roomId={room.id} memberIds={new Set(items.map((member) => member.user.id))} />
           ) : null}
         </div>

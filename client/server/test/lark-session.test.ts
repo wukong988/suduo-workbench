@@ -247,6 +247,7 @@ async function harness(options: { kind?: LarkConnectionKind; items?: ExternalIte
     recordExternalWrite: vi.fn<(id: string, input: unknown) => Promise<unknown>>(async () => ({})),
     listAttachments: vi.fn(async () => ({ items: [] })),
     listSharedItems: vi.fn(async () => ({ items: [] })),
+    createExternalItemRoom: vi.fn(async (externalItemId: string, input: { name?: string; memberIds?: string[] }) => ({ id: "room-x", kind: "external", externalItemId, ...input })),
   };
   const board = new LarkBoardService({ bitable, remote, appSite: () => "lark", larkUserKey: () => "ou_me" });
   const executor = new LarkChangeExecutor({ bitable, currentUser: () => connection().user, sleep: async () => undefined });
@@ -346,6 +347,7 @@ async function harness(options: { kind?: LarkConnectionKind; items?: ExternalIte
     approvalService,
     externalRefs,
     projectRefs,
+    roomTasks,
     context,
     requirementsV2,
     runtime,
@@ -471,7 +473,9 @@ describe("从 Lark 行开会话（需求 4.5、R27；技术设计 4.2）", () =>
     expect(tools).toEqual(sessionToolNames("external"));
     expect(tools).toContain("suduo_lark_record_delete");
     expect(tools).not.toContain("suduo_comment_submit");
-    expect(tools).not.toContain("suduo_handoff_submit");
+    // 交接包随 X5 挂上（挂在这一行的外部条目上）。
+    expect(tools).toContain("suduo_handoff_submit");
+    expect(tools).toContain("suduo_handoff_read");
     // toolContext：外部条目会话在项目会话之前认出来。
     expect(h.context.toolContext(session.id)).toMatchObject({ remoteProjectId: PROJECT, requirement: null, external: { externalItemId: "item-20", number: 20, recordId: "rec1" } });
     expect(h.context.describe(session.id)).toMatchObject({ kind: "external", externalItem: { number: 20, title: "注册流程简化", recordId: "rec1" } });
@@ -711,6 +715,70 @@ describe("会话里的 Lark 工具（需求 4.6、R10、R16、R17；技术设计
   });
 });
 
+describe("讨论（房间任务）里的 Lark（X5；需求 4.7、R11，ADR-0022 读的有限例外，技术设计 K12）", () => {
+  async function roomTask(h: Awaited<ReturnType<typeof harness>>) {
+    const session = h.sessions.create({ projectId: h.project.id, title: "讨论任务", kind: "room_task", state: "active", locale: "zh-CN" });
+    h.roomTasks.upsert({
+      agentId: "agent-1",
+      roomId: "room-1",
+      threadRootId: "m-1",
+      sessionId: session.id,
+      remoteProjectId: PROJECT,
+      roomName: "注册流程简化 讨论",
+      requirementId: null,
+      externalItemId: "item-1",
+      requirementVersion: null,
+      lastTriggerSeq: 0,
+      lastRunId: null,
+      createdAt: Date.now(),
+    });
+    h.grants.set(session.id, sessionToolNames("room_external"));
+    return session;
+  }
+
+  it("外部讨论的任务会话：不给编号读这一行；只能读这一行链接字段里的 Lark 文档；Lark 的写与找行不能调；不是需求的工具说明", async () => {
+    const h = await harness({ items: [itemOf({ id: "item-1", number: 12 })] });
+    h.fake.docs.set("doxcnPrd", { title: "注册流程 PRD", content: "第一节" });
+    h.fake.docs.set("doxcnOther", { title: "别的文档", content: "不该读到" });
+    const session = await roomTask(h);
+    h.context.setRoomExternalTargets((id) =>
+      id === "item-1" ? { externalItemId: "item-1", number: 12, title: "注册流程简化", site: "lark", baseToken: BASE, tableId: TABLE, recordId: "rec1" } : null,
+    );
+    expect(sessionToolNames("room_external")).toEqual(["suduo_room_history", "suduo_room_search", "suduo_room_file_view", "suduo_requirement_get", "suduo_lark_doc_read"]);
+    const got = h.text(await h.call(session.id, "requirement_get", {}));
+    expect(got).toContain("# LK-12「注册流程简化」");
+    expect(got).toContain("以 小苏 的 Lark 身份读到");
+    const doc = await h.call(session.id, "lark_doc_read", { url: "https://acme.larksuite.com/docx/doxcnPrd?from=x" });
+    expect(doc.isError).toBe(false);
+    expect(h.text(doc)).toContain("第一节");
+    const other = await h.call(session.id, "lark_doc_read", { url: "https://acme.larksuite.com/docx/doxcnOther" });
+    expect(other.isError).toBe(true);
+    expect(h.text(other)).toContain("讨论里只能读这一行链接字段里的 Lark 文档");
+    expect(h.text(other)).toContain("- 需求文档：https://acme.larksuite.com/docx/doxcnPrd");
+    expect(h.text(other)).not.toContain("不该读到");
+    for (const name of ["lark_record_update", "lark_record_search", "lark_record_get", "notes_save"]) {
+      const denied = await h.call(session.id, name, { record_id: "rec1", fields: { 进展: "x" } });
+      expect(denied.isError).toBe(true);
+    }
+    expect(h.table().records.find((record) => record.record_id === "rec1")!.fields["进展"]).not.toBe("x");
+  });
+
+  it("所有者没登录：读这一行与读文档都说「只依据讨论回答」，不让 Agent 叫人去登录；本机还没记下这一行的位置时如实说读不到", async () => {
+    const h = await harness({ items: [itemOf({ id: "item-1", number: 12 })], kind: "signed_out" });
+    const session = await roomTask(h);
+    h.context.setRoomExternalTargets((id) =>
+      id === "item-1" ? { externalItemId: "item-1", number: 12, title: "注册流程简化", site: "lark", baseToken: BASE, tableId: TABLE, recordId: "rec1" } : null,
+    );
+    const got = h.text(await h.call(session.id, "requirement_get", {}));
+    expect(got).toContain("只依据讨论回答");
+    expect(got).not.toContain("会话顶部");
+    expect(h.text(await h.call(session.id, "lark_doc_read", { url: "https://acme.larksuite.com/docx/doxcnPrd" }))).toContain("只依据讨论回答");
+    h.context.setRoomExternalTargets(() => null);
+    expect(h.context.toolContext(session.id)).toMatchObject({ external: null, room: { roomId: "room-1" } });
+    expect(h.text(await h.call(session.id, "requirement_get", {}))).toContain("这次读不到这个讨论所属的那一行");
+  });
+});
+
 describe("X4 独立复核的修正", () => {
   const REC1_PUT = `PUT /open-apis/bitable/v1/apps/${BASE}/tables/${TABLE}/records/rec1`;
   const CREATE_POST = `POST /open-apis/bitable/v1/apps/${BASE}/tables/${TABLE}/records`;
@@ -914,6 +982,42 @@ describe("列表、我的工作、试做标签用 LK-n", () => {
     // 试做从 Lark 行发起：本机项目 + 外部条目（标签 LK-n）。
     const local = await h.requirementsV2.localProjectFor({ remoteProjectId: PROJECT, larkRecordId: "rec1" });
     expect(local).toMatchObject({ remoteProjectId: PROJECT, requirement: null, external: { id: "item-20", number: 20, title: "注册流程简化" } });
+  });
+});
+
+describe("在 Lark 的一行下建讨论（X5，需求 4.7）", () => {
+  it("先建立或合并锚点（LK-n）再在云端建讨论；没登录 Lark 也能建（标题快照不被空标题覆盖）；外部条目 id 不发需求接口", async () => {
+    const h = await harness();
+    const room = await h.requirementsV2.createLarkRecordRoom(PROJECT, "rec1", { name: "注册流程简化 讨论", memberIds: ["user-2"] });
+    expect(room).toMatchObject({ id: "room-x" });
+    expect(h.remote.createExternalItemRoom).toHaveBeenCalledWith("item-20", { name: "注册流程简化 讨论", memberIds: ["user-2"] });
+    expect(h.items).toEqual([expect.objectContaining({ id: "item-20", recordId: "rec1", titleSnapshot: "注册流程简化" })]);
+    // 第二次在同一行下建：合并到同一个锚点。
+    h.setKind("signed_out");
+    await h.requirementsV2.createLarkRecordRoom(PROJECT, "rec1", {});
+    expect(h.remote.createExternalItemRoom).toHaveBeenLastCalledWith("item-20", {});
+    expect(h.items).toHaveLength(1);
+    expect(h.items[0]!.titleSnapshot).toBe("注册流程简化");
+  });
+
+  it("本机端点：名字、拉的人、旧表的 base / table 交给服务；类型不对报 400", async () => {
+    const createLarkRecordRoom = vi.fn(async () => ({ id: "room-new" }));
+    const context = createMinimalHttpContext(new FakeRuntime(), { requirementsV2: { createLarkRecordRoom } as unknown as RequirementsV2Service });
+    cleanups.push(() => context.close());
+    const post = (payload: Record<string, unknown>) =>
+      context.server.inject({
+        method: "POST",
+        url: `/api/v2/projects/${PROJECT}/lark/records/rec1/rooms`,
+        headers: { host: "127.0.0.1:8787", origin: "http://127.0.0.1:8787" },
+        payload,
+      });
+    expect((await post({ name: " 注册流程简化 讨论 ", memberIds: ["u-1"], baseToken: BASE, tableId: OLD_TABLE })).statusCode).toBe(201);
+    expect(createLarkRecordRoom).toHaveBeenCalledWith(PROJECT, "rec1", { name: "注册流程简化 讨论", memberIds: ["u-1"] }, { baseToken: BASE, tableId: OLD_TABLE });
+    expect((await post({})).statusCode).toBe(201);
+    expect(createLarkRecordRoom).toHaveBeenLastCalledWith(PROJECT, "rec1", {}, {});
+    expect((await post({ name: 1 })).statusCode).toBe(400);
+    expect((await post({ memberIds: [1] })).statusCode).toBe(400);
+    expect((await post({ tableId: 1 })).statusCode).toBe(400);
   });
 });
 

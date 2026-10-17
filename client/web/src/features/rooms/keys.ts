@@ -1,6 +1,7 @@
 /**
  * 房间模块的查询键（需求 suduo-v2-rooms-shared-agent-001）。按前缀组织：
- * - ["rooms", "project", projectId] / ["rooms", "requirement", requirementId]：房间列表（带当前用户未读）；
+ * - ["rooms", "list", "project", projectId] / ["rooms", "list", "requirement", requirementId] / ["rooms", "list", "external", externalItemId]：
+ *   房间列表（带当前用户未读）；项目的列表一律是全部讨论（targets=all），按当前看板在前端筛（X5）；
  * - ["rooms", "room", roomId, …]：单个房间的详情、成员、消息、话题、共享、申请；
  * - ["rooms", "agents", …]：Agent 列表与本机 Agent 状态；
  * - ["rooms", "run", runId]：运行详情（完整执行过程）。
@@ -12,6 +13,8 @@ export const roomKeys = {
   lists: ["rooms", "list"] as const,
   projectRooms: (projectId: string) => ["rooms", "list", "project", projectId] as const,
   requirementRooms: (requirementId: string) => ["rooms", "list", "requirement", requirementId] as const,
+  /** 外部条目（Lark 的一行）上的讨论（需求看板接入 Lark X5）。 */
+  externalItemRooms: (externalItemId: string) => ["rooms", "list", "external", externalItemId] as const,
   room: (roomId: string) => ["rooms", "room", roomId] as const,
   detail: (roomId: string) => ["rooms", "room", roomId, "detail"] as const,
   members: (roomId: string) => ["rooms", "room", roomId, "members"] as const,

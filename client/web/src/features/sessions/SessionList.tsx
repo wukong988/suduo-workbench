@@ -18,6 +18,8 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { SessionStatusDot } from "./SessionStatusDot.js";
+import type { BoardScope } from "../rooms/board-scope.js";
+import type { BoardSource } from "../lark/board/model.js";
 import {
   groupByDay,
   lastActivity,
@@ -56,8 +58,11 @@ export function SessionList({
   onDelete,
   countItems,
   onOpenRoom,
+  boardScope = null,
   projectName = (item) => item.project.name,
 }: {
+  /** 跟着当前看板（X5，R14）：「当前看板 ｜ 全部」；项目没接 Lark 看板、也没有挂在 Lark 行上的会话时为 null（不显示）。 */
+  boardScope?: { board: BoardSource; scope: BoardScope; onChange(scope: BoardScope): void } | null;
   items: SessionListItemDto[];
   /**
    * 没有最后一句时行里显示的项目名；缺省用本机项目名。一个目录可以关联多个项目，
@@ -157,6 +162,19 @@ export function SessionList({
             { value: "room-tasks", label: text.filters.roomTasks },
           ]}
         />
+        {boardScope === null ? null : (
+          <SegmentedControl<BoardScope>
+            size="sm"
+            aria-label={text.scopeLabel}
+            value={boardScope.scope}
+            onValueChange={boardScope.onChange}
+            options={[
+              { value: "board", label: t.larkBoard.source[boardScope.board] },
+              { value: "all", label: t.larkBoard.scope.all },
+            ]}
+            data-testid="session-list-scope"
+          />
+        )}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {loading ? (

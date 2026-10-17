@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { AlertTriangleIcon, TableIcon } from "lucide-react";
 import { useState } from "react";
@@ -12,7 +12,8 @@ import { useCloudFeature } from "../../requirements/cloud-features.js";
 import { useLarkConnection } from "../connection.js";
 import { ConnectLarkBoardDialog, type ConnectLarkBoardMode } from "./ConnectLarkBoardDialog.js";
 import { mappingSummary, writeBoardChoice } from "./model.js";
-import { externalBoardConfigQuery, invalidateLarkProject, larkBoardQuery } from "./queries.js";
+import { flattenSessions, sessionListQuery } from "../../sessions/session-list.js";
+import { externalBoardConfigQuery, externalItemsQuery, invalidateLarkProject, larkBoardQuery } from "./queries.js";
 
 /**
  * 项目设置 › Lark 看板（需求 4.2、4.11，线框「已接入时」那一行）：没接时「接入 Lark 看板」；接了显示表名、站点、字段对应与对不上的字段，
@@ -39,6 +40,14 @@ export function LarkBoardSetting({ projectId, onLeave }: { projectId: string; on
   const [dialog, setDialog] = useState<ConnectLarkBoardMode | null>(null);
   const [confirm, setConfirm] = useState<"disconnect" | "change" | null>(null);
   const [busy, setBusy] = useState(false);
+  // 换表、断开前告知会保留多少（需求 4.11）：讨论数来自团队服务器上的锚点列表（X5 起带讨论数），会话数是本机挂在 Lark 行上的会话。
+  // 只在要确认时取；数不出来（老服务器、取不到）就不写数字。
+  const items = useQuery({ ...externalItemsQuery(projectId), enabled: supported && board !== null && confirm !== null });
+  const sessions = useInfiniteQuery({ ...sessionListQuery("active", "normal", projectId), enabled: supported && board !== null && confirm !== null });
+  const roomCount = items.data === undefined || items.data.items.some((item) => item.roomCount === undefined) ? null : items.data.items.reduce((sum, item) => sum + (item.roomCount ?? 0), 0);
+  // 会话列表分页：没取完时数不准，就不写数字。
+  const sessionCount =
+    sessions.data === undefined || sessions.hasNextPage ? null : flattenSessions(sessions.data).filter((item) => item.externalItem != null).length;
 
   if (!supported) return null;
 
@@ -144,7 +153,7 @@ export function LarkBoardSetting({ projectId, onLeave }: { projectId: string; on
         open={confirm === "disconnect"}
         onOpenChange={(open) => !open && setConfirm(null)}
         title={text.disconnectConfirm.title}
-        description={text.disconnectConfirm.description}
+        description={text.disconnectConfirm.description(roomCount, sessionCount)}
         confirmLabel={text.disconnectConfirm.confirm}
         onConfirm={() => void disconnect()}
       />
@@ -152,7 +161,7 @@ export function LarkBoardSetting({ projectId, onLeave }: { projectId: string; on
         open={confirm === "change"}
         onOpenChange={(open) => !open && setConfirm(null)}
         title={text.changeTableConfirm.title}
-        description={text.changeTableConfirm.description}
+        description={text.changeTableConfirm.description(roomCount, sessionCount)}
         confirmLabel={text.changeTableConfirm.confirm}
         onConfirm={() => setDialog("change")}
       />

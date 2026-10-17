@@ -3,16 +3,19 @@ import { Link } from "@tanstack/react-router";
 import type { ListRoomsResponse, RoomDto } from "@suduo/cloud-contracts";
 import { ArchiveIcon, ChevronRightIcon, HashIcon, MessagesSquareIcon } from "lucide-react";
 import { useState } from "react";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { classifyFailure } from "../../../feedback/classify.js";
 import { RegionError } from "../../../feedback/components/index.js";
 import { useT } from "../../../i18n/provider.js";
-import { roomRequirementCode, roomTitle, sortRooms } from "../model.js";
+import { roomBoard, showScopeToggle, useBoardScope, type BoardScope } from "../board-scope.js";
+import { roomExternalCode, roomRequirementCode, roomTitle, sortRooms } from "../model.js";
+import { LarkRoomMark } from "./RoomBadges.js";
 
 /**
- * 房间列表（需求十一左栏）：项目默认房间在最上（「# 项目名」），需求房间带 REQ 编号；
- * 未读数与 @ 标记；归档的折叠在底部。
+ * 房间列表（需求十一左栏）：项目默认房间在最上（「# 项目名」），需求房间带 REQ 编号，挂在 Lark 行上的讨论带 Lark 标记与 LK-n（X5）；
+ * 未读数与 @ 标记；归档的折叠在底部。项目接了 Lark 看板时默认跟着当前看板（R14），可切「全部」；正在看的那个讨论总在列表里。
  */
 export function RoomList({
   projectId,
@@ -26,7 +29,10 @@ export function RoomList({
   const t = useT();
   const text = t.rooms.list;
   const [showArchived, setShowArchived] = useState(false);
-  const sorted = sortRooms(rooms.data?.items ?? []);
+  const scope = useBoardScope("rooms", projectId);
+  const all = rooms.data?.items ?? [];
+  const toggle = showScopeToggle(scope, all.map(roomBoard));
+  const sorted = sortRooms(all.filter((room) => room.id === activeRoomId || scope.matches(roomBoard(room))));
   const activeArchived = sorted.archived.some((room) => room.id === activeRoomId);
   const archivedOpen = showArchived || activeArchived;
   return (
@@ -38,6 +44,21 @@ export function RoomList({
       <div className="flex h-[52px] shrink-0 items-center px-4">
         <h2 className="m-0 text-body font-semibold text-foreground">{text.title}</h2>
       </div>
+      {toggle ? (
+        <div className="shrink-0 px-3 pb-2">
+          <SegmentedControl<BoardScope>
+            size="sm"
+            aria-label={text.scopeLabel}
+            value={scope.scope}
+            onValueChange={scope.setScope}
+            options={[
+              { value: "board", label: t.larkBoard.source[scope.board] },
+              { value: "all", label: t.larkBoard.scope.all },
+            ]}
+            data-testid="room-list-scope"
+          />
+        </div>
+      ) : null}
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {rooms.isPending ? (
           <div className="flex flex-col gap-2 p-2" aria-busy="true" aria-label={text.loading}>
@@ -95,8 +116,11 @@ function RoomListItem({ projectId, room, active }: { projectId: string; room: Ro
   const title = roomTitle(room);
   // 名字里已经带了编号（缺省名「REQ-1 讨论」）就不再单独显示编号。
   const code = rawCode !== null && title.startsWith(rawCode) ? null : rawCode;
+  // 挂在 Lark 行上的讨论（X5）：Lark 标记 + LK-n。
+  const external = room.kind === "external";
+  const externalCode = external ? roomExternalCode(room) : null;
   const label = [
-    code === null ? title : `${code} ${title}`,
+    external ? [externalCode, title, t.rooms.kind.external].filter((part) => part !== null).join(" ") : code === null ? title : `${code} ${title}`,
     room.archivedAt === null ? null : t.rooms.archivedState,
     unread > 0 ? t.rooms.unread(unread) : null,
     mentions > 0 ? t.rooms.mentioned : null,
@@ -121,6 +145,7 @@ function RoomListItem({ projectId, room, active }: { projectId: string; room: Ro
         )}
       >
         <Icon className="size-3.5 shrink-0 text-subtle-foreground" aria-hidden="true" />
+        {external ? <LarkRoomMark code={externalCode} /> : null}
         {code === null ? null : <span className="shrink-0 font-mono text-caption text-subtle-foreground">{code}</span>}
         <span className="min-w-0 flex-1 truncate">{room.kind === "project_default" ? room.name : title}</span>
         {mentions > 0 ? (

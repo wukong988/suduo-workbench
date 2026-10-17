@@ -70,8 +70,11 @@ export function registerRoomsRoutes(server: FastifyInstance, dependencies: Rooms
   };
   const id = (params: Record<string, string>, key: string) => encodeURIComponent(params[key] ?? "");
 
-  // 房间
-  route("GET", "/api/v2/projects/:projectId/rooms", (p) => `/v2/projects/${id(p, "projectId")}/rooms`);
+  // 房间。项目房间列表带上查询参数（`targets`，需求看板接入 Lark X5：前端一律传 all，按当前看板在前端筛）。
+  route("GET", "/api/v2/projects/:projectId/rooms", (p) => `/v2/projects/${id(p, "projectId")}/rooms`, { query: true });
+  // 外部条目（Lark 的一行）上的讨论：列表与新建（从 Lark 行直接建讨论走本机的 /lark/records/:recordId/rooms，先合并外部条目）。
+  route("GET", "/api/v2/external-items/:externalItemId/rooms", (p) => `/v2/external-items/${id(p, "externalItemId")}/rooms`);
+  route("POST", "/api/v2/external-items/:externalItemId/rooms", (p) => `/v2/external-items/${id(p, "externalItemId")}/rooms`);
   route("GET", "/api/v2/requirements/:requirementId/rooms", (p) => `/v2/requirements/${id(p, "requirementId")}/rooms`);
   route("POST", "/api/v2/requirements/:requirementId/rooms", (p) => `/v2/requirements/${id(p, "requirementId")}/rooms`);
   route("GET", "/api/v2/rooms/:roomId", (p) => `/v2/rooms/${id(p, "roomId")}`);

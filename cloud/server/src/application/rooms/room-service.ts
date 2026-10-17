@@ -1,14 +1,18 @@
 import { randomUUID } from "node:crypto";
 import {
+  formatExternalItemNumber,
   formatRequirementNumber,
   type AddRoomMembersRequest,
+  type CreateExternalItemRoomRequest,
   type CreateRequirementRoomRequest,
+  type ExternalSource,
   type ListRoomMembersResponse,
   type ListRoomsResponse,
   type MarkRoomReadRequest,
   type RoomDto,
   type RoomViewerStateDto,
   type RoomAuditAction,
+  type RoomListTarget,
   type UpdateRoomRequest,
 } from "@suduo/cloud-contracts";
 import { insertAuditLog } from "../../infrastructure/audit-log.js";
@@ -28,10 +32,19 @@ export class RoomService {
     private readonly rooms: RoomRepository,
   ) {}
 
-  /** 项目的房间：先惰性建默认房间（合并，不重复），再列出默认房间 + 需求房间。 */
-  async listProjectRooms(viewerId: string, projectId: string): Promise<ListRoomsResponse> {
+  /**
+   * 项目的房间：先惰性建默认房间（合并，不重复），再列出默认房间 + 需求房间（`targets` 缺省 requirement，老客户端照旧）；
+   * 新客户端传 all 一并拿到外部讨论（X5，R14）。
+   */
+  async listProjectRooms(viewerId: string, projectId: string, targets: RoomListTarget = "requirement"): Promise<ListRoomsResponse> {
     if (!(await this.rooms.ensureDefaultRoom(projectId))) throw notFound("Project");
-    return { items: await this.rooms.listProjectRooms(projectId, viewerId) };
+    return { items: await this.rooms.listProjectRooms(projectId, viewerId, targets) };
+  }
+
+  /** 外部条目上的讨论（X5）；外部条目不在为 404。 */
+  async listExternalItemRooms(viewerId: string, externalItemId: string): Promise<ListRoomsResponse> {
+    await this.requireExternalItem(this.database, externalItemId);
+    return { items: await this.rooms.listExternalItemRooms(externalItemId, viewerId) };
   }
 
   async listRequirementRooms(viewerId: string, requirementId: string): Promise<ListRoomsResponse> {
@@ -92,6 +105,53 @@ export class RoomService {
   }
 
   /**
+   * 在外部条目（锚点）上建讨论（需求看板接入 Lark X5，需求 4.7）：初始成员 = 创建人 + memberIds。外部的负责人对不上
+   * SuDuo 账号，不自动拉人。外部条目由本机先建立或合并好（第一次在这一行下建讨论时，R7）。项目归档不挡（ADR-0004）。
+   */
+  async createExternalItemRoom(
+    actorId: string,
+    externalItemId: string,
+    request: CreateExternalItemRoomRequest,
+  ): Promise<WithEvents<RoomDto>> {
+    const room = await this.database.transaction(async (client) => {
+      const item = await this.requireExternalItem(client, externalItemId);
+      const extraMembers = request.memberIds ?? [];
+      await this.assertUsersExist(client, extraMembers, "memberIds");
+      // 缺省名（英文兜底，与前端英文字典的 larkRooms.defaultName 一致）：前端总会传按界面语言生成的名字。
+      const name = request.name === undefined ? defaultExternalRoomName(item) : roomName(request.name);
+      const id = randomUUID();
+      await this.rooms.insertExternalItemRoom(client, {
+        id,
+        projectId: item.projectId,
+        externalItemId,
+        name,
+        createdBy: actorId,
+      });
+      const memberIds = [actorId, ...extraMembers];
+      await this.rooms.addMembers(client, id, memberIds);
+      await insertAuditLog(client, {
+        actorId,
+        projectId: item.projectId,
+        requirementId: null,
+        externalItemId,
+        resourceType: "room",
+        resourceId: id,
+        action: "room.created",
+        before: null,
+        after: {
+          kind: "external",
+          name,
+          externalItemId,
+          archived: false,
+          memberIds: [...new Set(memberIds)].sort(),
+        },
+      });
+      return this.rooms.getRoom(id, actorId, client);
+    });
+    return { value: room, events: [roomEvent.changed(room)] };
+  }
+
+  /**
    * 改名 / 归档：后写生效，不按版本拒绝（ADR-0004，人可自行改回）。
    * 默认房间名称跟随项目，改名是输入错误（400）。没有实际变化时不写审计、不推送。
    */
@@ -124,6 +184,7 @@ export class RoomService {
           actorId,
           projectId: before.projectId,
           requirementId: before.requirementId,
+          externalItemId: before.externalItemId,
           resourceType: "room",
           resourceId: roomId,
           action: entry.action,
@@ -197,6 +258,19 @@ export class RoomService {
     };
   }
 
+  private async requireExternalItem(
+    executor: QueryExecutor,
+    externalItemId: string,
+  ): Promise<{ projectId: string; number: number; title: string; source: ExternalSource }> {
+    const result = await executor.query<{ project_id: string; number: number; title_snapshot: string; source: ExternalSource }>(
+      "SELECT project_id, number, title_snapshot, source FROM external_items WHERE id = $1",
+      [externalItemId],
+    );
+    const row = result.rows[0];
+    if (row === undefined) throw notFound("External item");
+    return { projectId: row.project_id, number: row.number, title: row.title_snapshot, source: row.source };
+  }
+
   /** 引用的用户必须存在：输入校验（400），不是并发守卫。 */
   private async assertUsersExist(executor: QueryExecutor, userIds: readonly string[], field: string): Promise<void> {
     const existing = await this.rooms.existingUserIds(executor, userIds);
@@ -221,6 +295,17 @@ function roomAudit(room: RoomRef): Record<string, unknown> {
     kind: room.kind,
     name: room.name,
     requirementId: room.requirementId,
+    ...(room.externalItemId === null ? {} : { externalItemId: room.externalItemId }),
     archived: room.archivedAt !== null,
   };
+}
+
+/** 外部讨论的英文兜底名「<标题> room」：标题为空时用短代号；标题过长时截断，整名不超过 120 字。 */
+function defaultExternalRoomName(item: { number: number; title: string; source: ExternalSource }): string {
+  const suffix = " room";
+  const title = item.title.replace(/\s+/gu, " ").trim();
+  const base = title === "" ? formatExternalItemNumber(item.source, item.number) : title;
+  const characters = Array.from(base);
+  const max = 120 - suffix.length;
+  return (characters.length > max ? characters.slice(0, max - 1).join("") + "…" : base) + suffix;
 }

@@ -2,14 +2,16 @@ import type { FastifyInstance } from "fastify";
 import type { SharedDraftDto } from "@suduo/client-contracts";
 import type {
   AiActivityDto,
+  AnySharedItemDetailDto,
   ListAiActivityResponse,
+  ListExternalAiActivityResponse,
+  ListExternalSharedItemsResponse,
   ListProjectAiRulesVersionsResponse,
   ListSharedItemsResponse,
   ProjectAiRulesDto,
   ProjectAiRulesVersionDetailDto,
   RecordAiActivityRequest,
   SaveProjectAiRulesResponse,
-  SharedItemDetailDto,
 } from "@suduo/cloud-contracts";
 import type { SharedDraftService } from "../../../application/collab/shared-draft-service.js";
 import type { ProjectRulesService } from "../../../application/collab/project-rules-service.js";
@@ -29,8 +31,11 @@ export interface SharedDraftsRouteDependencies {
   /** 团队服务器上的共享对象、项目 AI 规范、协作记录（代理云端 ai_collab_v1）。 */
   aiCollabRemote?: {
     listSharedItems(requirementId: string): Promise<ListSharedItemsResponse>;
-    getSharedItem(itemId: string): Promise<SharedItemDetailDto>;
-    retractSharedItem(itemId: string): Promise<SharedItemDetailDto>;
+    /** 外部条目上的共享对象、协作记录（需求看板接入 Lark X5）；optional 保持旧测试工厂兼容。 */
+    listExternalSharedItems?(externalItemId: string): Promise<ListExternalSharedItemsResponse>;
+    listExternalAiActivity?(externalItemId: string): Promise<ListExternalAiActivityResponse>;
+    getSharedItem(itemId: string): Promise<AnySharedItemDetailDto>;
+    retractSharedItem(itemId: string): Promise<AnySharedItemDetailDto>;
     getProjectAiRules(projectId: string): Promise<ProjectAiRulesDto>;
     listProjectAiRulesVersions(projectId: string): Promise<ListProjectAiRulesVersionsResponse>;
     getProjectAiRulesVersion(projectId: string, version: number): Promise<ProjectAiRulesVersionDetailDto>;
@@ -120,6 +125,19 @@ export function registerSharedDraftsRoutes(server: FastifyInstance, dependencies
   server.get<{ Params: { requirementId: string } }>("/api/v2/requirements/:requirementId/ai-activity", async (request) =>
     remote.listAiActivity(request.params.requirementId),
   );
+  // 外部条目（Lark 的一行）上的共享对象与协作记录（X5）：发布只经本机草稿（shared-drafts/:id/publish），这里只读。
+  const listExternalSharedItems = remote.listExternalSharedItems?.bind(remote);
+  if (listExternalSharedItems !== undefined) {
+    server.get<{ Params: { externalItemId: string } }>("/api/v2/external-items/:externalItemId/shared-items", async (request) =>
+      listExternalSharedItems(request.params.externalItemId),
+    );
+  }
+  const listExternalAiActivity = remote.listExternalAiActivity?.bind(remote);
+  if (listExternalAiActivity !== undefined) {
+    server.get<{ Params: { externalItemId: string } }>("/api/v2/external-items/:externalItemId/ai-activity", async (request) =>
+      listExternalAiActivity(request.params.externalItemId),
+    );
+  }
   server.get<{ Params: { projectId: string } }>("/api/v2/projects/:projectId/ai-rules", async (request) => remote.getProjectAiRules(request.params.projectId));
   server.get<{ Params: { projectId: string } }>("/api/v2/projects/:projectId/ai-rules/versions", async (request) =>
     remote.listProjectAiRulesVersions(request.params.projectId),

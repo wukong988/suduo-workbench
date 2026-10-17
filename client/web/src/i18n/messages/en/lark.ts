@@ -191,6 +191,10 @@ export const lark: typeof zh = {
   reminder: {
     expired: "Your Lark sign-in has expired",
     relogin: "Sign in again",
+    roomTaskSignedOut: "Someone mentioned your agent in a room, but you aren't signed in to Lark",
+    roomTaskNoAccess: "Someone mentioned your agent in a room, but you can't open that row in Lark",
+    signIn: "Sign in with Lark",
+    openInLark: "Open in Lark",
   },
   listSeparator: ", ",
 };

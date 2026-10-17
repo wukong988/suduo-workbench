@@ -677,7 +677,7 @@ export async function buildHttpServer(
   }
 
   if (rooms !== undefined) {
-    registerRoomRoutes(server, rooms);
+    registerRoomRoutes(server, rooms, events);
     registerAgentRoutes(server, rooms);
     registerAgentRunRoutes(server, rooms);
   }

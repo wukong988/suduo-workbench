@@ -18,6 +18,7 @@ export const rooms = {
   kind: {
     project: "Project room",
     requirement: "Requirement room",
+    external: "Lark requirement room",
   },
   page: {
     regionLabel: "Room conversation",
@@ -34,6 +35,7 @@ export const rooms = {
     archivedToggle: (count: number) => `Archived · ${String(count)}`,
     archivedLabel: "Archived rooms",
     requirementHint: "Create requirement rooms from a requirement's details.",
+    scopeLabel: "Filter rooms by board",
   },
   header: {
     archivedToast: (name: string) => `Archived “${name}”`,
@@ -41,6 +43,10 @@ export const rooms = {
     undo: "Undo",
     projectScope: "Project room · Everyone's here",
     requirementPrefix: "Requirement",
+    externalPrefix: "Under",
+    externalLink: (title: string) => `Open the details of the Lark row “${title}”`,
+    openInLark: "Open in Lark",
+    rowMissing: "Can't find this row in Lark (it may have been deleted, or you don't have access)",
     join: "Join room",
     moreActions: "More room actions",
     rename: "Rename…",
@@ -198,6 +204,21 @@ export const rooms = {
     retry: "Retry",
     retryLabel: (agent: string) => `Retry the task for ${agent}`,
     elapsed: (duration: string) => `Took ${duration}`,
+    context: {
+      owner_lark_read: (owner: string) => `Requirement content from ${owner}'s Lark access`,
+      owner_lark_signed_out: (owner: string) => `${owner} isn't signed in to Lark; only the title was read`,
+      owner_lark_no_access: (owner: string) => `${owner} can't open this row in Lark; only the title was read`,
+      owner_lark_unavailable: (owner: string) => `${owner} couldn't read the Lark content this time; only the title was read`,
+    },
+    remind: (owner: string) => `Remind ${owner} to sign in`,
+    remindAccess: (owner: string) => `Remind ${owner}`,
+    remindLabel: (owner: string) => `Mention ${owner} in the thread as a reminder`,
+    remindSignedOutBody: (mention: string) =>
+      `${mention} Lark isn't signed in (or the sign-in expired) in your SuDuo, so the agent in this room only read the row's title. After you sign in, mention the agent again.`,
+    remindNoAccessBody: (mention: string) =>
+      `${mention} You can't open this row in Lark, so the agent in this room only read the title. You can request access to the row in Lark.`,
+    reminded: "Reminder posted in the thread",
+    remindFailed: "Couldn't post the reminder",
     viewDetail: "View details",
     // 与 cloud-contracts 的英文兜底（agentRunReasonFallback）逐字一致，测试 rooms-run-texts-en 守着。
     reason: {
@@ -363,6 +384,15 @@ export const rooms = {
     failed: (message: string) => `Couldn't create the room: ${message}`,
     cancel: "Cancel",
     submit: "Create room",
+  },
+  larkRooms: {
+    title: "Rooms",
+    create: "New room",
+    loadFailed: (message: string) => `Couldn't load rooms for this row: ${message}`,
+    empty: "No rooms yet. Start one when you need to talk it through with teammates, or want someone to share their agent and look into it together.",
+    defaultName: (title: string) => `${title} room`,
+    description: (code: string | null, title: string) =>
+      `Under the Lark row ${code === null ? "" : `${code} `}“${title}”. Everyone can see and join the room. Only you are added automatically (Lark assignees don't map to SuDuo accounts, so no one else is added).`,
   },
   roomButton: {
     loadFailed: (message: string) => `Couldn't load rooms for this requirement: ${message}. Click to retry.`,

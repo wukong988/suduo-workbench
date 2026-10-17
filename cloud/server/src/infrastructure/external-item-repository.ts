@@ -131,21 +131,44 @@ export class ExternalItemRepository {
     });
   }
 
-  /** 项目的外部条目，按短代号升序；可按 base / table 筛。项目不在为 404。 */
-  async list(projectId: string, filter: { baseToken?: string; tableId?: string }): Promise<ExternalItemDto[]> {
+  /**
+   * 项目的外部条目，按短代号升序；可按 base / table 筛。项目不在为 404。
+   * 每一条另带挂在上面的讨论数（含已归档的）与看的人在这些讨论里的未读数（X5；只算没归档、已加入的，
+   * 与房间列表同一口径：别人发的、序号大于已读位置的）。
+   */
+  async list(projectId: string, filter: { baseToken?: string; tableId?: string }, viewerId: string | null = null): Promise<ExternalItemDto[]> {
     const project = await this.database.query("SELECT 1 FROM projects WHERE id = $1", [projectId]);
     if (project.rowCount === 0) throw notFound("Project");
-    const result = await this.database.query<ItemRow>(
+    const result = await this.database.query<ItemRow & { room_count: number; unread_count: number }>(
       `
-        ${ITEM_SELECT}
-        WHERE i.project_id = $1
-          AND ($2::varchar IS NULL OR i.base_token = $2)
-          AND ($3::varchar IS NULL OR i.table_id = $3)
-        ORDER BY i.number ASC
+        SELECT listed.*, COALESCE(counts.room_count, 0) AS room_count, COALESCE(counts.unread_count, 0) AS unread_count
+        FROM (
+          ${ITEM_SELECT}
+          WHERE i.project_id = $1
+            AND ($2::varchar IS NULL OR i.base_token = $2)
+            AND ($3::varchar IS NULL OR i.table_id = $3)
+        ) listed
+        LEFT JOIN LATERAL (
+          SELECT
+            count(*)::integer AS room_count,
+            COALESCE(sum(unread.count) FILTER (WHERE r.archived_at IS NULL), 0)::integer AS unread_count
+          FROM rooms r
+          LEFT JOIN room_members me ON me.room_id = r.id AND me.user_id = $4::uuid
+          LEFT JOIN LATERAL (
+            SELECT count(*)::integer AS count
+            FROM room_messages um
+            WHERE me.user_id IS NOT NULL
+              AND um.room_id = r.id
+              AND um.seq > me.last_read_seq
+              AND NOT (um.author_kind = 'user' AND um.author_id = me.user_id)
+          ) unread ON true
+          WHERE r.external_item_id = listed.id
+        ) counts ON true
+        ORDER BY listed.number ASC
       `,
-      [projectId, filter.baseToken ?? null, filter.tableId ?? null],
+      [projectId, filter.baseToken ?? null, filter.tableId ?? null, viewerId],
     );
-    return result.rows.map(mapItem);
+    return result.rows.map((row) => ({ ...mapItem(row), roomCount: row.room_count, unreadCount: row.unread_count }));
   }
 
   get(id: string): Promise<ExternalItemDto> {

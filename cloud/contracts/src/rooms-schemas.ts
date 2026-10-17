@@ -2,6 +2,7 @@ import {
   AGENT_KIND_PATTERN,
   AGENT_RUN_STATUSES,
   AGENT_SHARE_DURATIONS,
+  ROOM_LIST_TARGETS,
 } from "./rooms.js";
 
 /**
@@ -40,6 +41,23 @@ export const REQUIREMENTS_V2_ROOM_SCHEMAS = {
     properties: {
       name: { type: "string", minLength: 1, maxLength: 120 },
       memberIds: { type: "array", maxItems: 200, items: uuid },
+    },
+  },
+  /** 外部条目上建讨论：与需求房间同一形状（需求看板接入 Lark X5）。 */
+  createExternalItemRoom: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      name: { type: "string", minLength: 1, maxLength: 120 },
+      memberIds: { type: "array", maxItems: 200, items: uuid },
+    },
+  },
+  /** 项目房间列表：缺省 requirement（与外部看板之前一致，老客户端不带这个参数）。 */
+  listProjectRooms: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      targets: { type: "string", enum: ROOM_LIST_TARGETS },
     },
   },
   updateRoom: {
@@ -180,6 +198,8 @@ export const REQUIREMENTS_V2_ROOM_SCHEMAS = {
       progress: { type: "string", maxLength: 2_000 },
       progressCode: runTextCode,
       progressParams: runTextParams,
+      contextCode: runTextCode,
+      contextParams: runTextParams,
       events: runEvents,
     },
   },
@@ -190,6 +210,8 @@ export const REQUIREMENTS_V2_ROOM_SCHEMAS = {
     properties: {
       replyBody: { type: "string", minLength: 1, maxLength: ROOM_MESSAGE_BODY_MAX_LENGTH },
       summary: { type: "string", maxLength: 2_000 },
+      contextCode: runTextCode,
+      contextParams: runTextParams,
       events: runEvents,
     },
   },
@@ -202,6 +224,8 @@ export const REQUIREMENTS_V2_ROOM_SCHEMAS = {
       reason: { type: "string", maxLength: 2_000 },
       reasonCode: runTextCode,
       reasonParams: runTextParams,
+      contextCode: runTextCode,
+      contextParams: runTextParams,
       events: runEvents,
     },
   },

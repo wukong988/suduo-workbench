@@ -1,4 +1,11 @@
 import type {
+  AnySharedItemDetailDto,
+  CreateExternalItemRoomRequest,
+  ExternalAiActivityDto,
+  ExternalSharedItemDetailDto,
+  ListExternalAiActivityResponse,
+  ListExternalSharedItemsResponse,
+  RoomListTarget,
   AgentDto,
   AgentHeartbeatRequest,
   AgentRunDetailDto,
@@ -545,8 +552,22 @@ export class RequirementsRemoteClient {
 
   // ───────────────────────────── 房间 ─────────────────────────────
 
-  listProjectRooms(projectId: string): Promise<ListRoomsResponse> {
-    return this.request<ListRoomsResponse>(`/v2/projects/${encodeURIComponent(projectId)}/rooms`, {
+  /** `targets` 缺省不带（云端缺省 requirement：项目讨论 + 需求讨论）。 */
+  listProjectRooms(projectId: string, targets?: RoomListTarget): Promise<ListRoomsResponse> {
+    return this.request<ListRoomsResponse>(withQuery(`/v2/projects/${encodeURIComponent(projectId)}/rooms`, { targets }), {
+      authenticated: true,
+    });
+  }
+
+  /** 外部条目（Lark 的一行）上的讨论（需求看板接入 Lark X5）。 */
+  listExternalItemRooms(externalItemId: string): Promise<ListRoomsResponse> {
+    return this.request<ListRoomsResponse>(`/v2/external-items/${encodeURIComponent(externalItemId)}/rooms`, { authenticated: true });
+  }
+
+  createExternalItemRoom(externalItemId: string, input: CreateExternalItemRoomRequest): Promise<RoomDto> {
+    return this.request<RoomDto>(`/v2/external-items/${encodeURIComponent(externalItemId)}/rooms`, {
+      method: "POST",
+      body: input,
       authenticated: true,
     });
   }
@@ -782,13 +803,26 @@ export class RequirementsRemoteClient {
     return this.request<ListSharedItemsResponse>(`/v2/requirements/${encodeURIComponent(requirementId)}/shared-items`, { authenticated: true });
   }
 
-  /** 读一个共享对象（带内容）；云端会记下「读过」。 */
-  getSharedItem(itemId: string): Promise<SharedItemDetailDto> {
-    return this.request<SharedItemDetailDto>(`/v2/shared-items/${encodeURIComponent(itemId)}`, { authenticated: true });
+  /** 发布到外部条目（X5）：回包是外部条目版的 DTO（带 externalItemId）。 */
+  publishExternalSharedItem(externalItemId: string, input: PublishSharedItemRequest): Promise<ExternalSharedItemDetailDto> {
+    return this.request<ExternalSharedItemDetailDto>(`/v2/external-items/${encodeURIComponent(externalItemId)}/shared-items`, {
+      method: "POST",
+      body: input,
+      authenticated: true,
+    });
   }
 
-  retractSharedItem(itemId: string): Promise<SharedItemDetailDto> {
-    return this.request<SharedItemDetailDto>(`/v2/shared-items/${encodeURIComponent(itemId)}/retract`, { method: "POST", authenticated: true });
+  listExternalSharedItems(externalItemId: string): Promise<ListExternalSharedItemsResponse> {
+    return this.request<ListExternalSharedItemsResponse>(`/v2/external-items/${encodeURIComponent(externalItemId)}/shared-items`, { authenticated: true });
+  }
+
+  /** 读一个共享对象（带内容）；云端会记下「读过」。挂在外部条目上的回外部条目版的 DTO（X5）。 */
+  getSharedItem(itemId: string): Promise<AnySharedItemDetailDto> {
+    return this.request<AnySharedItemDetailDto>(`/v2/shared-items/${encodeURIComponent(itemId)}`, { authenticated: true });
+  }
+
+  retractSharedItem(itemId: string): Promise<AnySharedItemDetailDto> {
+    return this.request<AnySharedItemDetailDto>(`/v2/shared-items/${encodeURIComponent(itemId)}/retract`, { method: "POST", authenticated: true });
   }
 
   getProjectAiRules(projectId: string): Promise<ProjectAiRulesDto> {
@@ -824,6 +858,19 @@ export class RequirementsRemoteClient {
     return this.request<ListAiActivityResponse>(`/v2/requirements/${encodeURIComponent(requirementId)}/ai-activity`, { authenticated: true });
   }
 
+  /** 外部条目上的协作记录（X5）。 */
+  recordExternalAiActivity(externalItemId: string, input: RecordAiActivityRequest): Promise<ExternalAiActivityDto> {
+    return this.request<ExternalAiActivityDto>(`/v2/external-items/${encodeURIComponent(externalItemId)}/ai-activity`, {
+      method: "POST",
+      body: input,
+      authenticated: true,
+    });
+  }
+
+  listExternalAiActivity(externalItemId: string): Promise<ListExternalAiActivityResponse> {
+    return this.request<ListExternalAiActivityResponse>(`/v2/external-items/${encodeURIComponent(externalItemId)}/ai-activity`, { authenticated: true });
+  }
+
   // ── 外部看板（需求看板接入 Lark X3）：本机读 Lark 表前取项目的看板配置；读到一行时更新锚点的标题快照。
 
   getExternalBoard(projectId: string): Promise<GetProjectExternalBoardResponse> {
@@ -853,6 +900,10 @@ export class RequirementsRemoteClient {
       body: input,
       authenticated: true,
     });
+  }
+
+  getExternalItem(externalItemId: string): Promise<ExternalItemDto> {
+    return this.request<ExternalItemDto>(`/v2/external-items/${encodeURIComponent(externalItemId)}`, { authenticated: true });
   }
 
   /** 更新标题快照（后写生效；内容没变时云端不推送）。 */

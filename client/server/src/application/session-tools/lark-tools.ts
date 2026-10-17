@@ -128,10 +128,18 @@ export class LarkTools {
 
   constructor(private readonly deps: LarkToolsDependencies) {}
 
-  /** Lark 现在能不能用（K22）：不能用时回给 Agent 的说明。 */
-  unavailable(f: ToolFormat): ToolResult | null {
+  /**
+   * Lark 现在能不能用（K22）：不能用时回给 Agent 的说明。讨论（房间任务，X5）里说的是所有者这台电脑的 Lark 状态，
+   * 并让 Agent 只依据讨论回答（会话里的「告诉用户去登录」在房间里没有意义）。
+   */
+  unavailable(f: ToolFormat, ctx?: Pick<ToolSessionContext, "room">): ToolResult | null {
     const connection = this.deps.connection();
     const text = f.t.larkTools.reply;
+    if (ctx?.room !== undefined && connection.kind !== "signed_in") {
+      if (connection.kind !== "app_error") return failure(text.room.ownerSignedOut);
+      const reason = connection.reason as keyof typeof f.t.lark.appError | null;
+      return failure(text.room.ownerAppError(reason !== null && reason in f.t.lark.appError ? f.t.lark.appError[reason] : f.t.lark.board.appError));
+    }
     switch (connection.kind) {
       case "signed_in":
         return null;
@@ -166,7 +174,7 @@ export class LarkTools {
     const external = ctx.external;
     if (external === null || external === undefined) return failure(f.t.larkTools.reply.recordRequired);
     return this.guard(f, async () => {
-      const unavailable = this.unavailable(f);
+      const unavailable = this.unavailable(f, ctx);
       if (unavailable !== null) {
         return failure(f.t.larkTools.reply.get.currentUnavailable(textOf(unavailable), external.title, null));
       }
@@ -233,7 +241,11 @@ export class LarkTools {
     });
   }
 
-  /** suduo_lark_doc_read：读 Lark 文档正文（docx，或指向文档的知识库页面）；长的存到 materials 再给路径。 */
+  /**
+   * suduo_lark_doc_read：读 Lark 文档正文（docx，或指向文档的知识库页面）；长的存到 materials 再给路径。
+   * 讨论（房间任务，X5）里只能读这一行链接字段里的 Lark 文档（技术设计 K12，ADR-0022 读的有限例外）：先以所有者的身份读这一行，
+   * 链接对得上才读；读不到这一行就核对不了，照实说明。
+   */
   async docRead(ctx: ToolSessionContext, args: Record<string, unknown>): Promise<ToolResult> {
     const f = toolFormat(ctx.locale);
     const doc = f.t.larkTools.reply.doc;
@@ -242,7 +254,8 @@ export class LarkTools {
       if (url === "") throw new ToolFailure(failure(doc.urlRequired));
       const link = parseLarkLink(url);
       if (link.site === null || link.kind === "unknown") throw new ToolFailure(failure(doc.notLark));
-      this.requireReady(f);
+      this.requireReady(f, ctx);
+      if (ctx.room !== undefined) await this.requireRowLink(ctx, link, f);
       const appSite = this.deps.connection().app?.site ?? null;
       if (appSite !== null && link.site !== appSite) throw new ToolFailure(failure(doc.siteMismatch));
       if (link.kind === "base") throw new ToolFailure(failure(doc.notDoc(f.t.larkTools.types.base)));
@@ -487,9 +500,30 @@ export class LarkTools {
     return { baseToken: config.baseToken, tableId: config.tableId, recordId: raw, current };
   }
 
-  private requireReady(f: ToolFormat): void {
-    const unavailable = this.unavailable(f);
+  private requireReady(f: ToolFormat, ctx?: Pick<ToolSessionContext, "room">): void {
+    const unavailable = this.unavailable(f, ctx);
     if (unavailable !== null) throw new ToolFailure(unavailable, "unavailable");
+  }
+
+  /**
+   * 讨论里读文档的范围（K12）：这个链接要在讨论所属那一行的链接字段里（按文档 / 知识库的 token 比，不看查询串）。
+   * 不是范围外的拒绝式守卫：这是房间凭据边界（ADR-0022）划定的读取范围，不在范围里就说明能读哪些。
+   */
+  private async requireRowLink(ctx: ToolSessionContext, link: { kind: string; token: string }, f: ToolFormat): Promise<void> {
+    const room = f.t.larkTools.reply.room;
+    const external = ctx.external;
+    if (external === null || external === undefined) throw new ToolFailure(failure(room.targetUnknown));
+    let record: LarkRecordDto;
+    try {
+      record = await this.deps.board.record(ctx.remoteProjectId, external.recordId, { baseToken: external.baseToken, tableId: external.tableId });
+    } catch (error) {
+      throw new ToolFailure(failure(room.docRowUnreadable(reasonText(error, f))));
+    }
+    const linked = record.links
+      .map((candidate) => ({ candidate, parsed: parseLarkLink(candidate.url) }))
+      .filter(({ parsed }) => parsed.kind === "docx" || parsed.kind === "wiki");
+    if (linked.some(({ parsed }) => parsed.kind === link.kind && parsed.token === link.token)) return;
+    throw new ToolFailure(failure(linked.length === 0 ? room.docNoLinks : room.docNotLinked(linked.map(({ candidate }) => room.docLinkLine(candidate.fieldName, candidate.url)).join("\n"))));
   }
 
   private async requireConfig(projectId: string, f: ToolFormat): Promise<ProjectExternalBoardDto> {

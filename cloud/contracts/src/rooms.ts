@@ -1,4 +1,5 @@
 import type { UserSummaryDto } from "./auth.js";
+import type { ExternalSite, ExternalSource } from "./external-boards.js";
 
 /**
  * 项目聊天房间与共享 Agent（需求 suduo-v2-rooms-shared-agent-001）的远程契约。
@@ -7,14 +8,47 @@ import type { UserSummaryDto } from "./auth.js";
 
 // ───────────────────────────── 房间 ─────────────────────────────
 
-/** project_default = 项目默认房间（随项目存在，名称跟随项目，不能删除）；requirement = 需求下手动建的房间。 */
-export const ROOM_KINDS = ["project_default", "requirement"] as const;
+/**
+ * project_default = 项目默认房间（随项目存在，名称跟随项目，不能删除）；requirement = 需求下手动建的房间；
+ * external = 外部看板（Lark）一行下建的房间，挂在外部条目（锚点）上（需求看板接入 Lark X5，需求 4.7）。
+ * 老客户端不认识 external：项目房间列表缺省不返回它（见 `ListProjectRoomsQuery.targets`）。
+ */
+export const ROOM_KINDS = ["project_default", "requirement", "external"] as const;
 export type RoomKind = (typeof ROOM_KINDS)[number];
 
 export interface RoomRequirementRefDto {
   id: string;
   number: number;
   title: string;
+}
+
+/**
+ * 外部讨论所属的外部条目（锚点）：短代号、标题快照、在外部打开的链接，以及这一行在外部的位置
+ * （前端据此链接到这一行的详情、读这一行；换表后旧表的行带它自己的 base / table）。
+ */
+export interface RoomExternalItemRefDto {
+  id: string;
+  /** 短代号的数字，展示用 `formatExternalItemNumber(source, number)`（LK-12）。 */
+  number: number;
+  /** 标题快照（可能比外部的旧；可能为空串）。 */
+  title: string;
+  url: string;
+  source: ExternalSource;
+  site: ExternalSite;
+  baseToken: string;
+  tableId: string;
+  recordId: string;
+}
+
+/**
+ * `GET /v2/projects/:id/rooms?targets=`：requirement = 项目讨论 + 需求讨论（缺省，与外部看板之前一致，老客户端照旧）；
+ * external = 项目讨论 + 外部讨论；all = 全部（新客户端一律传 all，在前端按当前看板筛，侧栏未读因此两个看板都算，R14）。
+ */
+export const ROOM_LIST_TARGETS = ["requirement", "external", "all"] as const;
+export type RoomListTarget = (typeof ROOM_LIST_TARGETS)[number];
+
+export interface ListProjectRoomsQuery {
+  targets?: RoomListTarget;
 }
 
 /** 当前用户在房间里的视角：未读、@ 我的未读。 */
@@ -52,9 +86,11 @@ export interface RoomDto {
   id: string;
   projectId: string;
   kind: RoomKind;
-  /** 项目默认房间 = 项目名；需求房间 = 自定的名字。 */
+  /** 项目默认房间 = 项目名；需求房间、外部讨论 = 自定的名字。 */
   name: string;
   requirement: RoomRequirementRefDto | null;
+  /** kind 为 external 时所属的外部条目（此时 requirement 为 null）；其余为 null。老云端没有这一项。 */
+  externalItem?: RoomExternalItemRefDto | null;
   /** 房间内消息的最大序号（每发一条 +1）。 */
   lastSeq: number;
   archivedAt: string | null;
@@ -73,6 +109,15 @@ export interface CreateRequirementRoomRequest {
   /** 缺省为英文兜底「REQ-n room」；前端总会传按界面语言生成的名字。 */
   name?: string;
   /** 额外拉进来的人；创建人、需求负责人、需求创建人总是在内。 */
+  memberIds?: string[];
+}
+
+/**
+ * `POST /v2/external-items/:id/rooms`：在外部条目上建讨论。初始成员 = 创建人 + memberIds（外部的负责人对不上 SuDuo 账号，
+ * 不自动拉人，需求 4.7）。缺省名为英文兜底「<标题> room」（标题为空时「LK-n room」）；前端总会传按界面语言生成的名字。
+ */
+export interface CreateExternalItemRoomRequest {
+  name?: string;
   memberIds?: string[];
 }
 
@@ -356,6 +401,13 @@ export interface AgentRunSummaryDto {
    */
   progressCode?: string | null;
   progressParams?: AgentRunTextParams | null;
+  /**
+   * 这次任务读到的需求内容来自哪里（外部讨论，需求 4.7 / 11.2「讨论任务里 Agent 所有者的状态」，技术设计 K21）：
+   * code + 参数，前端按自己的语言渲染（如「需求内容来自 X 的 Lark 权限」「X 的 Lark 未登录，只读到标题」），取值见
+   * `AGENT_RUN_CONTEXT_CODES`，类型放宽为 string。只有所有者本机报了才有；老云端没有这一项，其余任务为 null。
+   */
+  contextCode?: string | null;
+  contextParams?: AgentRunTextParams | null;
   /** 完成后的一句话摘要。 */
   summary: string | null;
   replyMessageId: string | null;
@@ -381,7 +433,16 @@ export interface StartAgentRunResponse {
   started: boolean;
 }
 
-export interface AgentRunProgressRequest {
+/**
+ * 读取说明（见 `AgentRunSummaryDto.contextCode`）：所有者本机在进度、完成、收尾时都可以带上；带了就整体替换，不带不改。
+ * 只在外部讨论的任务上带（老云端不认识这两项会拒收请求，本机只对外部讨论——只有新云端才有——才带）。
+ */
+export interface AgentRunContextFields {
+  contextCode?: string;
+  contextParams?: AgentRunTextParams;
+}
+
+export interface AgentRunProgressRequest extends AgentRunContextFields {
   /** 兜底文字（英文）。 */
   progress: string;
   progressCode?: string;
@@ -390,14 +451,14 @@ export interface AgentRunProgressRequest {
   events?: unknown[];
 }
 
-export interface CompleteAgentRunRequest {
+export interface CompleteAgentRunRequest extends AgentRunContextFields {
   /** 完整回答（Markdown），作为话题回复发出。 */
   replyBody: string;
   summary: string;
   events: unknown[];
 }
 
-export interface FinishAgentRunRequest {
+export interface FinishAgentRunRequest extends AgentRunContextFields {
   status: "failed" | "stopped";
   /** 兜底文字（英文）。 */
   reason: string;

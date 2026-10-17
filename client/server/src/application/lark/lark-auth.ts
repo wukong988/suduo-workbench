@@ -7,6 +7,7 @@ import {
   REQUIRED_LARK_SCOPES,
   type LarkAppErrorReason,
   type LarkConnectionDto,
+  type LarkRoomTaskNoticeDto,
   type LarkLoginError,
   type LarkLoginStatusDto,
   type LarkLogoutResponse,
@@ -168,8 +169,33 @@ export class LarkAuth {
 
   // ── 连接状态 ──────────────────────────────────────────────────────────────
 
+  /**
+   * 讨论任务读不到 Lark 的提醒（X5，需求 11.2）：房间任务在这台电脑上执行时，读外部讨论所属那一行的结果。
+   * 只在内存里；读到了就清掉，同一种情况再出现不改 since（前端按 since 只提醒一次）。
+   */
+  private roomTaskNotice: LarkRoomTaskNoticeDto | null = null;
+
+  noteRoomTaskRead(outcome: { reason: LarkRoomTaskNoticeDto["reason"]; roomName: string | null; url: string | null } | null): void {
+    if (outcome === null) {
+      this.roomTaskNotice = null;
+      return;
+    }
+    const current = this.roomTaskNotice;
+    this.roomTaskNotice =
+      current !== null && current.reason === outcome.reason
+        ? { ...current, roomName: outcome.roomName, url: outcome.url }
+        : { reason: outcome.reason, since: this.now(), roomName: outcome.roomName, url: outcome.url };
+  }
+
   /** 连接状态（技术设计 4.0 的状态表）；以登录会话文件为准推导（K20）。 */
   connection(): LarkConnectionDto {
+    const state = this.connectionState();
+    // 「未登录」那一种提醒在登录后就过时了（下次讨论任务会读到）；「打不开这一行」要等再读到才清。
+    const notice = this.roomTaskNotice;
+    return { ...state, roomTaskNotice: notice === null || (notice.reason === "signed_out" && state.kind === "signed_in") ? null : { ...notice } };
+  }
+
+  private connectionState(): LarkConnectionDto {
     const app = this.deps.settings.larkApp();
     const secretSet = this.deps.secrets.get(LARK_APP_SECRET_REF) !== null;
     const base: LarkConnectionDto = {

@@ -5,7 +5,7 @@ export const sharedDraft: typeof zh = {
   handoffTitle: (session: string) => `Handoff: ${session}`,
   reviewTitle: (session: string) => `Review report: ${session}`,
   snapshotTitle: (session: string, rounds: readonly number[]) => `Session snapshot: ${session} (round${rounds.length === 1 ? "" : "s"} ${rounds.join(", ")})`,
-  notRequirementSession: "Only requirement sessions can publish handoffs, review reports, and session snapshots (they're attached to the requirement).",
+  notRequirementSession: "Only requirement sessions (including sessions started from a Lark row) can publish handoffs, review reports, and session snapshots (they're attached to the requirement or that Lark row).",
   handoffInvalid: (field: string) =>
     `Handoff field ${field} is invalid: summary (where things stand) is required; decisions / todo / risks / files are lists of text; branch is a branch name. Fix it and submit again.`,
   reviewNotFound: "That review doesn't exist.",
@@ -17,7 +17,7 @@ export const sharedDraft: typeof zh = {
   notDraft: "This draft was discarded, so it can't be edited or published.",
   notDiscardable: "A published item can't be discarded here (the copy on the team server stays). To take it back, retract it under AI collaboration on the requirement.",
   changedSinceOpen: "The draft changed while you were editing (the agent submitted another version, or it was edited elsewhere). Load the latest, or overwrite it with your changes.",
-  externalNotSupported: "This draft is attached to a row on an external board; publishing to external items isn't available yet (coming in a later version).",
+  externalNotSupported: "This draft is attached to a Lark row, but it can't be published to that row right now (this local service isn't set up to publish to external items).",
   changedSincePreview: "The draft changed after you previewed it (the agent submitted another version, or it was edited elsewhere), so it wasn't published. Review the latest content, then publish.",
   publishNotFound: "Couldn't publish: the team server can't find this requirement, or it doesn't support sharing to requirements yet (it needs an upgrade).",
   snapshotTooLarge: (sizeKb: number, limitKb: number) => `The selected rounds add up to about ${String(sizeKb)} KB, over the ${String(limitKb)} KB limit for a session snapshot. Pick fewer rounds and try again.`,

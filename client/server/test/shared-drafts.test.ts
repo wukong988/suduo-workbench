@@ -35,7 +35,10 @@ function setup() {
   const project = projects.create({ name: "p", rootPath: "/work/shop", rootPathKey: "/work/shop" });
   const main = sessions.create({ projectId: project.id, title: "订单导出", state: "active", agentId: "claude-code" });
   const plain = sessions.create({ projectId: project.id, title: "随便聊聊", state: "active", agentId: "codex" });
+  // 从 Lark 行开的会话（X5）：挂在外部条目 item-7 上。
+  const lark = sessions.create({ projectId: project.id, title: "注册流程简化", state: "active", agentId: "codex" });
   const requirementOf = new Map<string, string>([[main.id, "req-1"]]);
+  const externalItemOf = new Map<string, string>([[lark.id, "item-7"]]);
   const rounds = new Map<string, ProjectedRound[]>();
   const ledger: Array<{ sessionId: string; type: string; payload: JsonValue }> = [];
   const remote = new FakeRequirementsRemote();
@@ -43,6 +46,7 @@ function setup() {
     drafts: new SharedDraftRepository(database),
     sessions,
     requirementOf: (sessionId) => requirementOf.get(sessionId) ?? null,
+    externalItemOf: (sessionId) => externalItemOf.get(sessionId) ?? null,
     sessionRoot: () => "/work/shop",
     reviews,
     rounds: (sessionId) => rounds.get(sessionId) ?? [],
@@ -63,9 +67,12 @@ function setup() {
     projectRoot: "/work/shop",
     remoteProjectId: "proj-1",
     requirement: requirementOf.has(sessionId) ? { remoteRequirementId: requirementOf.get(sessionId)!, startVersion: 1, startedAt: "2026-10-01T00:00:00.000Z" } : null,
+    ...(externalItemOf.has(sessionId)
+      ? { external: { externalItemId: externalItemOf.get(sessionId)!, number: 7, title: "注册流程简化", site: "lark" as const, baseToken: "bascn1", tableId: "tbl1", recordId: "recA" } }
+      : {}),
     ...patch,
   });
-  return { database, sessions, reviews, main, plain, rounds, ledger, remote, drafts, tools, ctx };
+  return { database, sessions, reviews, main, plain, lark, rounds, ledger, remote, drafts, tools, ctx };
 }
 
 const text = (result: { contentItems: Array<{ type: string; text?: string }> }) => result.contentItems.map((item) => item.text ?? "").join("\n");
@@ -221,12 +228,41 @@ describe("共享对象草稿", () => {
     expect(() => drafts.update(second.id, { title: "x" })).toThrow();
   });
 
-  it("挂外部条目的草稿（X5 才接发布）：发布报参数错 400（不是版本冲突），不往需求接口发", async () => {
-    const { database, main, tools, drafts, remote, ctx } = setup();
+  it("从 Lark 行开的会话（X5）：交接包挂外部条目，发布到外部条目的接口，绝不往需求接口发；报一条外部条目的协作记录", async () => {
+    const { lark, tools, drafts, remote, ctx } = setup();
+    const submitted = tools.submit(ctx(lark.id), { summary: "注册流程做完一半", decisions: ["先发验证码"] });
+    expect(submitted.success).toBe(true);
+    const draft = drafts.listBySession(lark.id)[0]!;
+    expect(draft).toMatchObject({ remoteRequirementId: null, externalItemId: "item-7", status: "draft" });
+    const published = await drafts.publish(draft.id);
+    expect(published).toMatchObject({ status: "published", publishedItemId: "external-item-1" });
+    expect(remote.callsOf("publishSharedItem")).toHaveLength(0);
+    expect(remote.callsOf("publishExternalSharedItem")).toEqual([["item-7", expect.objectContaining({ kind: "handoff", sessionRef: lark.id })]]);
+    // 会话快照、手写交接包同样挂这一行。
+    expect(drafts.createManualHandoff(lark.id, "zh-CN")).toMatchObject({ externalItemId: "item-7", remoteRequirementId: null });
+    // handoff_read 读这一行上的交接包（不读需求的）。
+    const list = (await tools.read(ctx(lark.id), {})).contentItems.map((item) => (item.type === "inputText" ? item.text : "")).join("");
+    expect(list).toContain("external-item-1");
+    expect(remote.callsOf("listSharedItems")).toHaveLength(0);
+  });
+
+  it("挂外部条目的草稿而本机没接上外部条目的发布：报参数错 400（不是版本冲突），不往需求接口发", async () => {
+    const { database, main, tools, remote, ctx } = setup();
+    const service = new SharedDraftService({
+      drafts: new SharedDraftRepository(database),
+      sessions: { getById: () => null },
+      requirementOf: () => null,
+      sessionRoot: () => null,
+      reviews: { getById: () => null },
+      rounds: () => [],
+      remote: { publishSharedItem: (requirementId, input) => remote.publishSharedItem(requirementId, input) },
+      ledger: { append: () => ({}) as never },
+      threads: { getPrimary: () => null },
+    });
     tools.submit(ctx(main.id), { summary: "做完了" });
-    const draft = drafts.listBySession(main.id)[0]!;
+    const draft = service.listBySession(main.id)[0]!;
     database.prepare("UPDATE shared_drafts SET remote_requirement_id = NULL, external_item_id = 'item-1' WHERE id = ?").run([draft.id]);
-    await expect(drafts.publish(draft.id)).rejects.toMatchObject({ statusCode: 400, code: "VALIDATION_ERROR" });
+    await expect(service.publish(draft.id)).rejects.toMatchObject({ statusCode: 400, code: "VALIDATION_ERROR" });
     expect(remote.callsOf("publishSharedItem")).toHaveLength(0);
   });
 });

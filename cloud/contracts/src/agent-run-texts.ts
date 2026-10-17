@@ -323,3 +323,31 @@ export function agentRunEventsTruncatedFallback(omitted: number): string {
   });
   return `The run details were too long, so ${leftOut} (the beginning and end are kept). The full details are in the room task session on the owner's computer.`;
 }
+
+// ───────────────────────────── 读取说明（外部讨论） ─────────────────────────────
+
+/**
+ * 外部讨论里的任务读到的需求内容来自哪里（需求看板接入 Lark 4.7 / 11.2「讨论任务里 Agent 所有者的状态」，技术设计 K21）。
+ * 参数都是 `owner`（所有者显示名）。所有者本机在进度、完成、收尾时回写；只有外部讨论的任务有。
+ */
+export const AGENT_RUN_CONTEXT_CODES = [
+  /** 所有者已登录、读到了这一行：「需求内容来自 X 的 Lark 权限」。 */
+  "owner_lark_read",
+  /** 所有者没设置应用、没登录或要重新登录：「X 的 Lark 未登录，只读到标题」。 */
+  "owner_lark_signed_out",
+  /** 所有者在 Lark 里打不开这一行（没有权限、行已删除、不在这个租户 / 站点）：「X 在 Lark 里打不开这一行，只读到标题」。 */
+  "owner_lark_no_access",
+  /** 其他原因没读到（连不上 Lark、限流、应用有问题）：「X 这次没读到 Lark 内容，只读到标题」。 */
+  "owner_lark_unavailable",
+] as const;
+export type AgentRunContextCode = (typeof AGENT_RUN_CONTEXT_CODES)[number];
+
+/** 读线上的读取说明：code 认不出或缺所有者名时返回 null（前端不显示）。 */
+export function readAgentRunContext(
+  code: string | null | undefined,
+  params: AgentRunTextParams | null | undefined,
+): { code: AgentRunContextCode; owner: string } | null {
+  if (code === null || code === undefined || !(AGENT_RUN_CONTEXT_CODES as readonly string[]).includes(code)) return null;
+  const owner = params?.["owner"];
+  return typeof owner === "string" && owner.trim() !== "" ? { code: code as AgentRunContextCode, owner } : null;
+}

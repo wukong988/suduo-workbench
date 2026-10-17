@@ -24,13 +24,14 @@ export function useLarkConnection() {
 }
 
 /**
- * 设置导航（与侧栏「设置」）上的提醒点（需求 11.2 提醒规则）：应用有问题为 danger；需要重新登录、缺少权限为 warning；
- * 「未设置应用」不提醒（没打算用 Lark 的人不该被打扰）。
+ * 设置导航（与侧栏「设置」）上的提醒点（需求 11.2 提醒规则）：应用有问题为 danger；需要重新登录、缺少权限、
+ * 讨论里有人 @ 了你的 Agent 而这台电脑读不到那一行（X5）为 warning；「未设置应用」本身不提醒（没打算用 Lark 的人不该被打扰）。
  */
 export function larkAlert(connection: LarkConnectionDto | undefined): "danger" | "warning" | null {
   if (connection === undefined) return null;
   if (connection.kind === "app_error") return "danger";
   if (connection.kind === "needs_relogin") return "warning";
+  if ((connection.roomTaskNotice ?? null) !== null) return "warning";
   if (connection.kind === "signed_in" && connection.missingScopes.length > 0) return "warning";
   return null;
 }

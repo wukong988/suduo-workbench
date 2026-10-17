@@ -19,10 +19,11 @@ import { useCurrentProject } from "../../../app/project-context.js";
 import { classifyFailure } from "../../../feedback/classify.js";
 import { useT } from "../../../i18n/provider.js";
 import { useMediaQuery } from "../../../ui/use-breakpoint.js";
-import { MentionBadge, RoomKindIcon, roomAccessibleLabel, UnreadBadge } from "../components/RoomBadges.js";
-import { hasUnreadMention, quickAccessRooms, totalUnread } from "../model.js";
+import { LarkRoomMark, MentionBadge, RoomKindIcon, roomAccessibleLabel, UnreadBadge } from "../components/RoomBadges.js";
+import { hasUnreadMention, quickAccessRooms, roomExternalCode, totalUnread } from "../model.js";
 import { findCachedRoom } from "../cache.js";
 import { projectRoomsQuery } from "../queries.js";
+import { roomBoard, useBoardScope } from "../board-scope.js";
 import {
   clamp,
   clampLauncher,
@@ -92,9 +93,12 @@ function Launcher({ projectId }: { projectId: string }) {
   const navigate = useNavigate();
   const roomWindow = useRoomWindow();
   const rooms = useQuery(projectRoomsQuery(projectId));
-  const ordered = useMemo(() => quickAccessRooms(rooms.data?.items ?? []), [rooms.data]);
-  const unread = totalUnread(rooms.data?.items);
-  const mentioned = hasUnreadMention(rooms.data?.items);
+  // 跟着当前看板（R14，X5）：与讨论列表同一个筛选；入口上的未读也只算列出来的（侧栏「讨论」的未读两个看板都算）。
+  const scope = useBoardScope("rooms", projectId);
+  const listed = useMemo(() => (rooms.data?.items ?? []).filter((room) => scope.matches(roomBoard(room))), [rooms.data, scope]);
+  const ordered = useMemo(() => quickAccessRooms(listed), [listed]);
+  const unread = totalUnread(listed);
+  const mentioned = hasUnreadMention(listed);
 
   const [position, setPosition] = useState<LauncherPosition>(() => readLauncherPosition() ?? DEFAULT_LAUNCHER_POSITION);
   const docked = clampLauncher(position, viewport);
@@ -473,6 +477,7 @@ function RoomStack({
           <span className={cn("min-w-0 flex-1 truncate", room !== null && room.viewer.unreadCount > 0 && "font-semibold")}>
             {room === null ? text.allRooms : room.name}
           </span>
+          {room !== null && room.kind === "external" ? <LarkRoomMark code={roomExternalCode(room)} /> : null}
           {room !== null && room.id === currentRoomId ? <span className="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true" /> : null}
           {room !== null && room.viewer.mentionCount > 0 ? <MentionBadge /> : null}
           {room === null ? null : <UnreadBadge count={room.viewer.unreadCount} />}
@@ -509,6 +514,7 @@ function RoomStack({
         >
           {room === null ? text.allRooms : room.name}
         </span>
+        {room !== null && room.kind === "external" ? <LarkRoomMark code={roomExternalCode(room)} className="shadow-overlay" /> : null}
       </div>
     );
   };

@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 729,
+  "total": 746,
   "files": {
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
@@ -228,6 +228,7 @@
     "web/src/features/lark/board/LarkCard.tsx": [
       "lark-card",
       "lark-card-code",
+      "lark-card-discussions",
       "lark-card-running",
       "lark-option-dot",
       "lark-priority"
@@ -396,6 +397,9 @@
       "room-message-stream",
       "room-new-messages"
     ],
+    "web/src/features/rooms/components/RoomBadges.tsx": [
+      "room-lark-mark"
+    ],
     "web/src/features/rooms/components/RoomBody.tsx": [
       "room-empty",
       "room-window-divider",
@@ -417,14 +421,20 @@
     ],
     "web/src/features/rooms/components/RoomHeader.tsx": [
       "room-header",
+      "room-header-lark-row",
+      "room-header-open-lark",
+      "room-lark-missing",
       "room-members-button"
     ],
     "web/src/features/rooms/components/RoomList.tsx": [
       "room-list",
-      "room-list-item"
+      "room-list-item",
+      "room-list-scope"
     ],
     "web/src/features/rooms/components/RunStatusLine.tsx": [
       "run-card",
+      "run-context",
+      "run-remind-owner",
       "run-retry",
       "run-status",
       "run-stop",
@@ -456,6 +466,16 @@
     "web/src/features/rooms/RoomsPage.tsx": [
       "room-view",
       "rooms-page"
+    ],
+    "web/src/features/rooms/sections/LarkRooms.tsx": [
+      "create-lark-room",
+      "create-lark-room-form",
+      "lark-new-room",
+      "lark-room-button",
+      "lark-room-item",
+      "lark-room-link",
+      "lark-rooms",
+      "new-lark-room"
     ],
     "web/src/features/rooms/sections/RequirementRoomButton.tsx": [
       "requirement-peek-new-room",
@@ -571,6 +591,7 @@
     ],
     "web/src/features/sessions/SessionList.tsx": [
       "new-session",
+      "session-list-scope",
       "session-room-task",
       "session-row",
       "session-row-agent",

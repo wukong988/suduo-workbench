@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
 import type {
   AiActivityDto,
+  AnySharedItemDetailDto,
+  ExternalAiActivityDto,
+  ExternalSharedItemDto,
   ProjectAiRulesDto,
   ProjectAiRulesVersionDetailDto,
   ProjectAiRulesVersionDto,
   SaveProjectAiRulesResponse,
   SharedItemContent,
-  SharedItemDetailDto,
   SharedItemDto,
   SharedItemKind,
   UserSummaryDto,
@@ -16,9 +18,15 @@ import { notFound } from "../application/errors.js";
 import { insertAuditLog } from "./audit-log.js";
 import type { Database, QueryExecutor } from "./database.js";
 
+/**
+ * 共享对象、协作记录挂在哪（X5）：SuDuo 需求，或外部条目（锚点）。两者走各自的列（技术设计 K1），恰好一个非空（迁移 019）。
+ */
+export type CollabTarget = { kind: "requirement"; id: string } | { kind: "external"; id: string };
+
 interface SharedItemRow {
   id: string;
-  requirement_id: string;
+  requirement_id: string | null;
+  external_item_id: string | null;
   project_id: string;
   kind: SharedItemKind;
   title: string;
@@ -43,7 +51,8 @@ interface RulesRow {
 
 interface ActivityRow {
   id: string;
-  requirement_id: string;
+  requirement_id: string | null;
+  external_item_id: string | null;
   member_user: UserSummaryDto;
   agent_id: string;
   kind: string;
@@ -56,7 +65,7 @@ interface ActivityRow {
 
 const SHARED_ITEM_SELECT = `
   SELECT
-    s.id, s.requirement_id, s.project_id, s.kind, s.title, s.size_bytes, s.agent_id, s.session_ref,
+    s.id, s.requirement_id, s.external_item_id, s.project_id, s.kind, s.title, s.size_bytes, s.agent_id, s.session_ref,
     json_build_object('id', publisher.id, 'displayName', publisher.display_name) AS published_by_user,
     s.published_at, s.retracted_at,
     CASE WHEN retractor.id IS NULL THEN NULL
@@ -76,7 +85,7 @@ const RULES_SELECT = `
 `;
 
 const ACTIVITY_SELECT = `
-  SELECT a.id, a.requirement_id, a.agent_id, a.kind, a.status, a.branch, a.occurred_at, a.created_at, a.updated_at,
+  SELECT a.id, a.requirement_id, a.external_item_id, a.agent_id, a.kind, a.status, a.branch, a.occurred_at, a.created_at, a.updated_at,
     json_build_object('id', member.id, 'displayName', member.display_name) AS member_user
   FROM requirement_ai_activity a
   JOIN users member ON member.id = a.member_id
@@ -96,6 +105,18 @@ export class AiCollabRepository {
     return row.project_id;
   }
 
+  /** 外部条目所属项目；外部条目不在为 404。 */
+  async externalItemProject(externalItemId: string, executor: QueryExecutor = this.database): Promise<string> {
+    const result = await executor.query<{ project_id: string }>("SELECT project_id FROM external_items WHERE id = $1", [externalItemId]);
+    const row = result.rows[0];
+    if (row === undefined) throw notFound("External item");
+    return row.project_id;
+  }
+
+  private targetProject(target: CollabTarget, executor: QueryExecutor): Promise<string> {
+    return target.kind === "requirement" ? this.requirementProject(target.id, executor) : this.externalItemProject(target.id, executor);
+  }
+
   async assertProject(projectId: string, executor: QueryExecutor = this.database): Promise<void> {
     const result = await executor.query("SELECT 1 FROM projects WHERE id = $1", [projectId]);
     if (result.rowCount === 0) throw notFound("Project");
@@ -105,29 +126,32 @@ export class AiCollabRepository {
 
   async publishSharedItem(input: {
     actorId: string;
-    requirementId: string;
+    target: CollabTarget;
     kind: SharedItemKind;
     title: string;
     content: SharedItemContent;
     sizeBytes: number;
     agentId: string | null;
     sessionRef: string | null;
-  }): Promise<{ item: SharedItemDetailDto; projectId: string }> {
+  }): Promise<{ item: AnySharedItemDetailDto; projectId: string }> {
     return this.database.transaction(async (client) => {
-      const projectId = await this.requirementProject(input.requirementId, client);
+      const projectId = await this.targetProject(input.target, client);
       const id = randomUUID();
+      const requirementId = input.target.kind === "requirement" ? input.target.id : null;
+      const externalItemId = input.target.kind === "external" ? input.target.id : null;
       await client.query(
         `
-          INSERT INTO requirement_shared_items (id, project_id, requirement_id, kind, title, content, size_bytes, agent_id, session_ref, published_by)
-          VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10)
+          INSERT INTO requirement_shared_items (id, project_id, requirement_id, external_item_id, kind, title, content, size_bytes, agent_id, session_ref, published_by)
+          VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11)
         `,
-        [id, projectId, input.requirementId, input.kind, input.title, JSON.stringify(input.content), input.sizeBytes, input.agentId, input.sessionRef, input.actorId],
+        [id, projectId, requirementId, externalItemId, input.kind, input.title, JSON.stringify(input.content), input.sizeBytes, input.agentId, input.sessionRef, input.actorId],
       );
       // 审计表只追加不删：不放标题（撤回后也收不回），只记种类、来源 Agent 与大小。
       await insertAuditLog(client, {
         actorId: input.actorId,
         projectId,
-        requirementId: input.requirementId,
+        requirementId,
+        externalItemId,
         resourceType: "shared_item",
         resourceId: id,
         action: "shared_item.published",
@@ -145,14 +169,24 @@ export class AiCollabRepository {
       `${SHARED_ITEM_SELECT} ${SHARED_ITEM_FROM} WHERE s.requirement_id = $1 ORDER BY s.published_at DESC, s.id DESC`,
       [requirementId],
     );
-    return result.rows.map(mapSharedItem);
+    return result.rows.map((row) => mapSharedItem(row) as SharedItemDto);
+  }
+
+  /** 外部条目上的共享对象（X5），新的在前（不带内容）。 */
+  async listExternalSharedItems(externalItemId: string): Promise<ExternalSharedItemDto[]> {
+    await this.externalItemProject(externalItemId);
+    const result = await this.database.query<SharedItemRow>(
+      `${SHARED_ITEM_SELECT} ${SHARED_ITEM_FROM} WHERE s.external_item_id = $1 ORDER BY s.published_at DESC, s.id DESC`,
+      [externalItemId],
+    );
+    return result.rows.map((row) => mapSharedItem(row) as ExternalSharedItemDto);
   }
 
   /**
    * 读一个共享对象（带内容）；读的人不是发布人时记一笔「读过」。共享锁住这一行：和撤回互斥，
    * 「读过」与拿到的内容、撤回时算的读过人数对得上。
    */
-  async readSharedItem(id: string, readerId: string): Promise<SharedItemDetailDto> {
+  async readSharedItem(id: string, readerId: string): Promise<AnySharedItemDetailDto> {
     return this.database.transaction(async (client) => {
       const locked = await client.query<{ published_by: string; retracted_at: Date | null }>(
         "SELECT published_by, retracted_at FROM requirement_shared_items WHERE id = $1 FOR SHARE",
@@ -171,10 +205,10 @@ export class AiCollabRepository {
   }
 
   /** 撤回：内容从服务器删掉，记下谁撤的；记录、标题与读过的人数留着。已撤回的再撤回原样返回。 */
-  async retractSharedItem(id: string, actorId: string): Promise<{ item: SharedItemDetailDto; changed: boolean; projectId: string }> {
+  async retractSharedItem(id: string, actorId: string): Promise<{ item: AnySharedItemDetailDto; changed: boolean; projectId: string }> {
     return this.database.transaction(async (client) => {
-      const locked = await client.query<{ project_id: string; requirement_id: string }>(
-        "SELECT project_id, requirement_id FROM requirement_shared_items WHERE id = $1 FOR UPDATE",
+      const locked = await client.query<{ project_id: string; requirement_id: string | null; external_item_id: string | null }>(
+        "SELECT project_id, requirement_id, external_item_id FROM requirement_shared_items WHERE id = $1 FOR UPDATE",
         [id],
       );
       const row = locked.rows[0];
@@ -189,6 +223,7 @@ export class AiCollabRepository {
           actorId,
           projectId: row.project_id,
           requirementId: row.requirement_id,
+          externalItemId: row.external_item_id,
           resourceType: "shared_item",
           resourceId: id,
           action: "shared_item.retracted",
@@ -200,7 +235,7 @@ export class AiCollabRepository {
     });
   }
 
-  private async getSharedItem(id: string, executor: QueryExecutor): Promise<SharedItemDetailDto> {
+  private async getSharedItem(id: string, executor: QueryExecutor): Promise<AnySharedItemDetailDto> {
     const result = await executor.query<SharedItemRow>(`${SHARED_ITEM_SELECT}, s.content ${SHARED_ITEM_FROM} WHERE s.id = $1`, [id]);
     const row = result.rows[0];
     if (row === undefined) throw notFound("Shared item");
@@ -288,29 +323,37 @@ export class AiCollabRepository {
    */
   async recordActivity(input: {
     actorId: string;
-    requirementId: string;
+    target: CollabTarget;
     localRef: string;
     agentId: string;
     kind: string;
     status: string;
     branch: string | null;
     occurredAt: Date;
-  }): Promise<{ activity: AiActivityDto; projectId: string; changed: boolean }> {
+  }): Promise<{ activity: AiActivityDto | ExternalAiActivityDto; projectId: string; changed: boolean }> {
     return this.database.transaction(async (client) => {
-      const projectId = await this.requirementProject(input.requirementId, client);
+      const projectId = await this.targetProject(input.target, client);
+      const requirementId = input.target.kind === "requirement" ? input.target.id : null;
+      const externalItemId = input.target.kind === "external" ? input.target.id : null;
+      // 两条合并路径各用自己的唯一键（迁移 017 的需求约束、019 的外部条目部分唯一索引），不会写错目标。
+      const conflict =
+        input.target.kind === "requirement"
+          ? "ON CONFLICT (requirement_id, member_id, kind, local_ref)"
+          : "ON CONFLICT (external_item_id, member_id, kind, local_ref) WHERE external_item_id IS NOT NULL";
       const upserted = await client.query(
         `
-          INSERT INTO requirement_ai_activity (id, project_id, requirement_id, member_id, local_ref, agent_id, kind, status, branch, occurred_at)
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-          ON CONFLICT (requirement_id, member_id, kind, local_ref) DO UPDATE
+          INSERT INTO requirement_ai_activity (id, project_id, requirement_id, external_item_id, member_id, local_ref, agent_id, kind, status, branch, occurred_at)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+          ${conflict} DO UPDATE
             SET agent_id = EXCLUDED.agent_id, status = EXCLUDED.status, branch = EXCLUDED.branch,
                 occurred_at = EXCLUDED.occurred_at, updated_at = clock_timestamp()
             WHERE requirement_ai_activity.occurred_at <= EXCLUDED.occurred_at
         `,
-        [randomUUID(), projectId, input.requirementId, input.actorId, input.localRef, input.agentId, input.kind, input.status, input.branch, input.occurredAt],
+        [randomUUID(), projectId, requirementId, externalItemId, input.actorId, input.localRef, input.agentId, input.kind, input.status, input.branch, input.occurredAt],
       );
-      const result = await client.query<ActivityRow>(`${ACTIVITY_SELECT} WHERE a.requirement_id = $1 AND a.member_id = $2 AND a.kind = $3 AND a.local_ref = $4`, [
-        input.requirementId,
+      const column = input.target.kind === "requirement" ? "a.requirement_id" : "a.external_item_id";
+      const result = await client.query<ActivityRow>(`${ACTIVITY_SELECT} WHERE ${column} = $1 AND a.member_id = $2 AND a.kind = $3 AND a.local_ref = $4`, [
+        input.target.id,
         input.actorId,
         input.kind,
         input.localRef,
@@ -325,14 +368,26 @@ export class AiCollabRepository {
       requirementId,
       AI_ACTIVITY_LIST_LIMIT,
     ]);
-    return result.rows.map(mapActivity);
+    return result.rows.map((row) => mapActivity(row) as AiActivityDto);
+  }
+
+  /** 外部条目上的协作记录（X5）：最近更新的在前。 */
+  async listExternalActivity(externalItemId: string): Promise<ExternalAiActivityDto[]> {
+    await this.externalItemProject(externalItemId);
+    const result = await this.database.query<ActivityRow>(
+      `${ACTIVITY_SELECT} WHERE a.external_item_id = $1 ORDER BY a.updated_at DESC, a.id DESC LIMIT $2`,
+      [externalItemId, AI_ACTIVITY_LIST_LIMIT],
+    );
+    return result.rows.map((row) => mapActivity(row) as ExternalAiActivityDto);
   }
 }
 
-function mapSharedItem(row: SharedItemRow): SharedItemDto {
+/** 挂在需求上的回 `SharedItemDto`（形状不变），挂在外部条目上的回 `ExternalSharedItemDto`。 */
+function mapSharedItem(row: SharedItemRow): SharedItemDto | ExternalSharedItemDto {
+  const target = row.external_item_id !== null ? { externalItemId: row.external_item_id } : { requirementId: row.requirement_id ?? "" };
   return {
     id: row.id,
-    requirementId: row.requirement_id,
+    ...target,
     kind: row.kind,
     title: row.title,
     source: { agentId: row.agent_id, sessionRef: row.session_ref },
@@ -349,10 +404,11 @@ function mapVersion(row: RulesRow): ProjectAiRulesVersionDto {
   return { version: row.version, updatedBy: row.updated_by_user, updatedAt: row.created_at.toISOString(), sizeBytes: Number(row.size_bytes) };
 }
 
-function mapActivity(row: ActivityRow): AiActivityDto {
+function mapActivity(row: ActivityRow): AiActivityDto | ExternalAiActivityDto {
+  const target = row.external_item_id !== null ? { externalItemId: row.external_item_id } : { requirementId: row.requirement_id ?? "" };
   return {
     id: row.id,
-    requirementId: row.requirement_id,
+    ...target,
     member: row.member_user,
     agentId: row.agent_id,
     kind: row.kind,

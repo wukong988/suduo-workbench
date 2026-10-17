@@ -6,8 +6,8 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { useT } from "../../../i18n/provider.js";
-import { LarkCard, OptionDot, PriorityBadge, SessionMarkerView } from "./LarkCard.js";
-import { anchorCode, columnLabel, type LarkSessionMarker } from "./model.js";
+import { DiscussionMarkerView, LarkCard, OptionDot, PriorityBadge, SessionMarkerView } from "./LarkCard.js";
+import { anchorCode, columnLabel, type LarkDiscussionMarker, type LarkSessionMarker } from "./model.js";
 
 interface ViewProps {
   columns: readonly LarkBoardColumnDto[];
@@ -15,6 +15,8 @@ interface ViewProps {
   anchors: ReadonlyMap<string, ExternalItemDto>;
   /** 本机会话的标记（X4：会话进行中），按行 id。 */
   markers?: ReadonlyMap<string, LarkSessionMarker>;
+  /** 讨论未读（X5），按行 id。 */
+  discussions?: ReadonlyMap<string, LarkDiscussionMarker>;
   selectedId: string | null;
   /** 有筛选时，没有卡片的列 / 组不显示（与 SuDuo 列表同一做法）。 */
   filtered: boolean;
@@ -26,7 +28,22 @@ interface ViewProps {
  * Lark 看板视图（需求 4.3）：按分列字段的选项分列（列顺序与 Lark 一致），每列 272px，与 SuDuo 看板同一套尺寸与样式。
  * 只读：不能拖动，也没有列头的「新建」；新建去 Lark（页面顶部「在 Lark 里新建」）。
  */
-export function LarkBoardView({ columns, groups, anchors, markers, selectedId, filtered, onSelect, onOpen }: ViewProps) {
+/** 卡片上的 SuDuo 标记：会话进行中、讨论未读（线框「● 会话 💬2」）；都没有时不给。 */
+function cardMarkers(session: LarkSessionMarker | undefined, discussion: LarkDiscussionMarker | undefined) {
+  const running = session?.running === true;
+  const unread = (discussion?.unread ?? 0) > 0;
+  if (!running && !unread) return {};
+  return {
+    markers: (
+      <>
+        {running ? <SessionMarkerView marker={session!} /> : null}
+        {unread ? <DiscussionMarkerView marker={discussion!} /> : null}
+      </>
+    ),
+  };
+}
+
+export function LarkBoardView({ columns, groups, anchors, markers, discussions, selectedId, filtered, onSelect, onOpen }: ViewProps) {
   const t = useT();
   return (
     <div
@@ -56,7 +73,7 @@ export function LarkBoardView({ columns, groups, anchors, markers, selectedId, f
                   record={record}
                   columnName={label}
                   anchor={anchors.get(record.recordId) ?? null}
-                  {...(markers?.get(record.recordId)?.running === true ? { markers: <SessionMarkerView marker={markers.get(record.recordId)!} /> } : {})}
+                  {...cardMarkers(markers?.get(record.recordId), discussions?.get(record.recordId))}
                   selected={record.recordId === selectedId}
                   onFocus={() => onSelect(record)}
                   onClick={() => onOpen(record)}
@@ -71,7 +88,7 @@ export function LarkBoardView({ columns, groups, anchors, markers, selectedId, f
 }
 
 /** Lark 列表视图：按分列分组（可折叠），与 SuDuo 列表同一套行高与列宽。 */
-export function LarkListView({ columns, groups, anchors, markers, selectedId, filtered, onSelect, onOpen }: ViewProps) {
+export function LarkListView({ columns, groups, anchors, markers, discussions, selectedId, filtered, onSelect, onOpen }: ViewProps) {
   const t = useT();
   const text = t.larkBoard.list;
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
@@ -122,6 +139,7 @@ export function LarkListView({ columns, groups, anchors, markers, selectedId, fi
                     columnName={label}
                     anchor={anchors.get(record.recordId) ?? null}
                     running={markers?.get(record.recordId)?.running === true}
+                    discussion={discussions?.get(record.recordId) ?? null}
                     selected={record.recordId === selectedId}
                     onFocus={() => onSelect(record)}
                     onClick={() => onOpen(record)}
@@ -140,6 +158,7 @@ function LarkRow({
   columnName,
   anchor,
   running,
+  discussion,
   selected,
   onFocus,
   onClick,
@@ -149,6 +168,8 @@ function LarkRow({
   anchor: ExternalItemDto | null;
   /** 有本机会话正在跑（X4）。 */
   running: boolean;
+  /** 这一行的讨论未读（X5）。 */
+  discussion: LarkDiscussionMarker | null;
   selected: boolean;
   onFocus(): void;
   onClick(): void;
@@ -185,6 +206,7 @@ function LarkRow({
           <span className="sr-only">{t.larkBoard.session.marker.running}</span>
         </span>
       ) : null}
+      {discussion === null ? null : <DiscussionMarkerView marker={discussion} />}
       <span className="flex w-24 shrink-0 items-center">{record.priority === null ? null : <PriorityBadge priority={record.priority} />}</span>
       <span className="flex w-32 shrink-0 items-center gap-1.5 text-small" title={assignees}>
         {record.assignee.length === 0 ? null : (

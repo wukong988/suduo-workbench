@@ -2,8 +2,10 @@ import {
   AGENT_KINDS,
   AGENT_RUN_ACTIVITY_KINDS,
   agentKindName,
+  formatExternalItemNumber,
   formatRequirementNumber,
   LOCALES,
+  readAgentRunContext,
   readAgentRunProgress,
   readAgentRunReason,
   type AgentDto,
@@ -321,6 +323,22 @@ export function roomRequirementCode(room: Pick<RoomDto, "requirement">): string 
   return room.requirement === null ? null : formatRequirementNumber(room.requirement.number);
 }
 
+/** 外部讨论（挂在 Lark 的一行上，X5）的短代号 LK-n；其余为 null。 */
+export function roomExternalCode(room: Pick<RoomDto, "externalItem">): string | null {
+  const item = room.externalItem ?? null;
+  return item === null ? null : formatExternalItemNumber(item.source, item.number);
+}
+
+/** 房间的类型说明（读屏、悬浮窗口标题）：项目讨论 / 需求讨论 / Lark 需求讨论。 */
+export function roomKindLabel(room: Pick<RoomDto, "kind">, t: Messages = messagesFor(currentLocale())): string {
+  return room.kind === "project_default" ? t.rooms.kind.project : room.kind === "external" ? t.rooms.kind.external : t.rooms.kind.requirement;
+}
+
+/** 房间列表、讨论按钮里的编号：需求讨论是 REQ-n，外部讨论是 LK-n。 */
+export function roomCode(room: Pick<RoomDto, "requirement" | "externalItem">): string | null {
+  return roomRequirementCode(room) ?? roomExternalCode(room);
+}
+
 // ───────────────────────────── Agent 与任务 ─────────────────────────────
 
 /** 「陈思远 的 Codex」「陈思远 的 Claude Code」：Agent 在消息、状态行里的名字（设备名只在需要区分时显示）。 */
@@ -411,6 +429,23 @@ export function runStatusText(run: AgentRunSummaryDto, t: Messages = messagesFor
       return reason !== null && reason !== "" ? `${label} · ${reason}` : label;
     }
   }
+}
+
+/**
+ * 外部讨论的任务读到的需求内容来自哪里（需求 4.7 / 11.2，X5）：「需求内容来自 X 的 Lark 权限」「X 的 Lark 未登录，只读到标题」……
+ * 老云端、非外部讨论的任务、认不出的 code 为 null（不显示）。
+ */
+export function runContextText(run: Pick<AgentRunSummaryDto, "contextCode" | "contextParams">, t: Messages = messagesFor(currentLocale())): string | null {
+  const context = readAgentRunContext(run.contextCode, run.contextParams);
+  return context === null ? null : t.rooms.run.context[context.code](context.owner);
+}
+
+/** 所有者读不到这一行时，别人可以在话题里 @ 所有者提醒一下（需求 11.2「发起人能做的」）：未登录、打不开这一行两种。 */
+export function remindKind(run: AgentRunSummaryDto, meId: string | null): "signed_out" | "no_access" | null {
+  if (meId === null || run.agent.owner.id === meId) return null;
+  const context = readAgentRunContext(run.contextCode, run.contextParams);
+  if (context === null) return null;
+  return context.code === "owner_lark_signed_out" ? "signed_out" : context.code === "owner_lark_no_access" ? "no_access" : null;
 }
 
 export function isRunActive(run: Pick<AgentRunSummaryDto, "status">): boolean {
