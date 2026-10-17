@@ -31,7 +31,7 @@ function appendText(context: GateCStepContext): string {
  *    模型偶尔没提全：在同一个话题里换一句更直接的话再 @ 它（最多共 3 次）。
  * 6. 看的人「确认写入」追加的那条：以看的人本人的 Lark 身份写进假 Lark，卡片变成已写入，话题里有系统消息「X 确认写入了 Lark · Progress」，
  *    这一行的 SuDuo 动态里有「确认写入了 Lark · Progress」。
- * 7. 删除提案点「确认写入」要先过二次确认（这里点取消，假 Lark 里那一行还在、没收到删除请求）。
+ * 7. 删除提案点「删除这一行」要先过二次确认（这里点取消，假 Lark 里那一行还在、没收到删除请求）。
  * 8. 在设置里退出 Lark 后再看这张删除提案卡：写入按钮换成「登录 Lark 后写入」。
  * 英文冒烟（`SUDUO_GATE_LOCALE=en`）走同一步，各页面做漏翻检查；假 Lark 里的中文演示数据登记在 `GATE_C_LARK_HUMAN_TEXTS`。
  * 放在最后：会让需求页记住 Lark 看板、在设置里留下 Lark 应用，之前的视觉基线与无障碍检查都不受影响。
