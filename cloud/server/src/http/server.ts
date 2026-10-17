@@ -54,8 +54,10 @@ import { registerAgentRoutes } from "./routes/agents-routes.js";
 import { registerRoomRoutes } from "./routes/rooms-routes.js";
 import { registerCommentFileRoutes } from "./routes/comment-files-routes.js";
 import { registerAiCollabRoutes } from "./routes/ai-collab-routes.js";
+import { registerExternalBoardRoutes } from "./routes/external-board-routes.js";
 import type { CommentFileService } from "../application/comment-file-service.js";
 import type { AiCollabService } from "../application/ai-collab-service.js";
+import type { ExternalBoardService } from "../application/external-board-service.js";
 
 interface AuthTokenClaims {
   sub: string;
@@ -85,6 +87,8 @@ export interface HttpServerDependencies {
   commentFiles?: CommentFileService;
   /** 多 Agent 协作的团队共享部分（需求共享对象、项目 AI 规范、协作记录）；不给时不注册，也不声明 ai_collab_v1。 */
   aiCollab?: AiCollabService;
+  /** 项目外部看板配置与外部条目（需求看板接入 Lark）；不给时不注册，也不声明 external_board_v1。 */
+  externalBoards?: ExternalBoardService;
 }
 
 const PUBLIC_ROUTES = new Set([
@@ -108,6 +112,7 @@ export async function buildHttpServer(
     rooms,
     commentFiles,
     aiCollab,
+    externalBoards,
   } = dependencies;
   const liveEventResponses = new Set<ServerResponse>();
   const server = Fastify({
@@ -198,9 +203,12 @@ export async function buildHttpServer(
         service: "suduo-requirements-service",
         status: "ok",
         version: config.version ?? "dev",
-        // 评论文件、AI 协作的路由只在注入了对应依赖时注册：没注册就不声明，客户端据此隐藏入口。
+        // 评论文件、AI 协作、外部看板的路由只在注入了对应依赖时注册：没注册就不声明，客户端据此隐藏入口。
         features: CLOUD_FEATURES.filter(
-          (feature) => (feature !== "comment_files" || commentFiles !== undefined) && (feature !== "ai_collab_v1" || aiCollab !== undefined),
+          (feature) =>
+            (feature !== "comment_files" || commentFiles !== undefined) &&
+            (feature !== "ai_collab_v1" || aiCollab !== undefined) &&
+            (feature !== "external_board_v1" || externalBoards !== undefined),
         ),
         database: { status: "ok", schemaVersion },
         uptimeMs: Math.round(process.uptime() * 1_000),
@@ -662,6 +670,10 @@ export async function buildHttpServer(
 
   if (aiCollab !== undefined) {
     registerAiCollabRoutes(server, aiCollab, events);
+  }
+
+  if (externalBoards !== undefined) {
+    registerExternalBoardRoutes(server, externalBoards, events);
   }
 
   if (rooms !== undefined) {

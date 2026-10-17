@@ -9,6 +9,10 @@ import {
   REQUIREMENT_COMMENT_MAX_FILES,
   AI_COLLAB_AUDIT_ACTIONS,
   CLOUD_FEATURES,
+  EXTERNAL_BOARD_AUDIT_ACTIONS,
+  EXTERNAL_ITEM_ACTIVITY_ACTIONS,
+  EXTERNAL_TOKEN_PATTERN,
+  formatExternalItemNumber,
   formatRequirementNumber,
   parseRequirementNumberQuery,
   parseRequirementPriorityFilter,
@@ -26,6 +30,8 @@ import type {
   UpdateProjectRequest,
   UpdateRequirementRequest,
   UserSummaryDto,
+  RequirementsEventDto,
+  ExternalItemChangedPart,
 } from "../src/index.js";
 
 describe("需求编号", () => {
@@ -133,7 +139,7 @@ describe("评论文件", () => {
     expect(schema.properties.body.minLength).toBe(0);
     expect(schema.properties.fileIds.maxItems).toBe(REQUIREMENT_COMMENT_MAX_FILES);
     expect(REQUIREMENT_COMMENT_MAX_FILES).toBe(10);
-    expect(CLOUD_FEATURES).toEqual(["requirement_priority", "comment_files", "agent_kinds_v2", "ai_collab_v1"]);
+    expect(CLOUD_FEATURES).toEqual(["requirement_priority", "comment_files", "agent_kinds_v2", "ai_collab_v1", "external_board_v1"]);
     expectTypeOf<{ fileIds: string[] }>().toMatchTypeOf<CreateCommentRequest>();
     expectTypeOf<CommentDto["files"]>().toEqualTypeOf<CommentFileDto[] | undefined>();
   });
@@ -147,7 +153,17 @@ describe("活动时间线", () => {
       "requirement.priority_changed",
       ...ROOM_AUDIT_ACTIONS,
       ...AI_COLLAB_AUDIT_ACTIONS,
+      ...EXTERNAL_BOARD_AUDIT_ACTIONS,
     ]);
+    // 外部看板的动作同样不进 /v2/audit 与需求活动时间线；外部条目的 SuDuo 动态只收外部条目自己的动作。
+    for (const action of EXTERNAL_BOARD_AUDIT_ACTIONS) {
+      expect(AUDIT_ACTIONS).not.toContain(action);
+      expect(REQUIREMENT_ACTIVITY_ACTIONS).not.toContain(action);
+    }
+    for (const action of EXTERNAL_ITEM_ACTIVITY_ACTIONS) {
+      expect(EXTERNAL_BOARD_AUDIT_ACTIONS).toContain(action);
+      expect(action.startsWith("external_item.")).toBe(true);
+    }
     // 多 Agent 协作的动作同房间，不进 /v2/audit 的契约动作表，也不进需求活动时间线（在「AI 协作」区看）。
     for (const action of AI_COLLAB_AUDIT_ACTIONS) {
       expect(AUDIT_ACTIONS).not.toContain(action);
@@ -166,5 +182,34 @@ describe("活动时间线", () => {
   it("条目不带审计原始前后值", () => {
     expectTypeOf<RequirementActivityEntryDto>().not.toHaveProperty("before");
     expectTypeOf<RequirementActivityEntryDto>().not.toHaveProperty("after");
+  });
+});
+
+describe("外部看板与外部条目", () => {
+  it("外部条目短代号按来源加前缀，不占 REQ 编号", () => {
+    expect(formatExternalItemNumber("lark", 12)).toBe("LK-12");
+    expect(formatRequirementNumber(12)).toBe("REQ-12");
+  });
+
+  it("外部标识只收字母、数字、下划线与连字符", () => {
+    const pattern = new RegExp(EXTERNAL_TOKEN_PATTERN, "u");
+    for (const value of ["bascnCMII2ORej2RItqpZZUNMIe", "tblAbc123", "rec_1-2", "fldXYZ"]) {
+      expect(pattern.test(value), value).toBe(true);
+    }
+    for (const value of ["", "a b", "tbl/1", "x".repeat(129)]) {
+      expect(pattern.test(value), value).toBe(false);
+    }
+  });
+
+  it("接入看板与建立外部条目的请求体都不收多余字段；写入记录至多 50 个字段", () => {
+    expect(REQUIREMENTS_V2_SCHEMAS.putProjectExternalBoard.additionalProperties).toBe(false);
+    expect(REQUIREMENTS_V2_SCHEMAS.putProjectExternalBoard.properties.fieldMapping.additionalProperties).toBe(false);
+    expect(REQUIREMENTS_V2_SCHEMAS.ensureExternalItem.required).toEqual(["source", "site", "baseToken", "tableId", "recordId", "url", "title"]);
+    expect(REQUIREMENTS_V2_SCHEMAS.recordExternalWrite.properties.fields.maxItems).toBe(50);
+  });
+
+  it("推送事件可带外部条目与变化的那一块（老客户端不认识的事件类型直接忽略）", () => {
+    expectTypeOf<RequirementsEventDto["externalItemId"]>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<RequirementsEventDto["what"]>().toEqualTypeOf<ExternalItemChangedPart | undefined>();
   });
 });

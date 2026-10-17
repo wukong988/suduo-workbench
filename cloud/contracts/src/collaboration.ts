@@ -1,4 +1,5 @@
 import type { UserSummaryDto } from "./auth.js";
+import type { ExternalItemChangedPart } from "./external-boards.js";
 import type { RoomFileKind } from "./rooms.js";
 import type {
   RequirementsCursorPage,
@@ -81,6 +82,12 @@ export const AUDIT_RESOURCE_TYPES = [
   "shared_item",
   /** 项目 AI 规范的保存：只属于项目。 */
   "ai_rules",
+  /** 项目外部看板的接入、修改、断开（需求看板接入 Lark）：只属于项目。 */
+  "external_board",
+  /** 外部条目（锚点）的建立与写入记录：属于外部条目（external_item_id），不属于需求。 */
+  "external_item",
+  /** 讨论里的改动提案（X6 起使用）：同样属于外部条目。 */
+  "change_proposal",
 ] as const;
 
 export type AuditResourceType = (typeof AUDIT_RESOURCE_TYPES)[number];
@@ -144,6 +151,21 @@ export const AI_COLLAB_AUDIT_ACTIONS = ["shared_item.published", "shared_item.re
 
 export type AiCollabAuditAction = (typeof AI_COLLAB_AUDIT_ACTIONS)[number];
 
+/**
+ * 外部看板的审计动作：接入 / 修改 / 断开属于项目；外部条目的建立与写入记录属于外部条目，出现在它的 SuDuo 动态
+ * （`/v2/external-items/:id/activity`）。同房间动作，暂不并入 `AUDIT_ACTIONS`，`/v2/audit` 过渡期内不返回。
+ * 改动提案的动作（`change_proposal.*`）随 X6 加入。
+ */
+export const EXTERNAL_BOARD_AUDIT_ACTIONS = [
+  "external_board.connected",
+  "external_board.updated",
+  "external_board.disconnected",
+  "external_item.created",
+  "external_item.written",
+] as const;
+
+export type ExternalBoardAuditAction = (typeof EXTERNAL_BOARD_AUDIT_ACTIONS)[number];
+
 /** 服务端实际写入审计表的全部动作。 */
 export const RECORDED_AUDIT_ACTIONS = [
   ...AUDIT_ACTIONS,
@@ -151,6 +173,7 @@ export const RECORDED_AUDIT_ACTIONS = [
   REQUIREMENT_PRIORITY_CHANGED_ACTION,
   ...ROOM_AUDIT_ACTIONS,
   ...AI_COLLAB_AUDIT_ACTIONS,
+  ...EXTERNAL_BOARD_AUDIT_ACTIONS,
 ] as const;
 
 export type RecordedAuditAction = (typeof RECORDED_AUDIT_ACTIONS)[number];
@@ -214,6 +237,10 @@ export const REQUIREMENTS_EVENT_TYPES = [
   "ai_activity.changed",
   /** 项目 AI 规范有新版本（只带 projectId）。 */
   "ai_rules.changed",
+  /** 项目的外部看板接入、修改或断开（只带 projectId）。较早的客户端不认识，直接忽略。 */
+  "external_board.changed",
+  /** 外部条目有变化（带 externalItemId 与 what）。较早的客户端不认识，直接忽略。 */
+  "external_item.changed",
 ] as const;
 
 export type RequirementsEventType =
@@ -229,6 +256,10 @@ export interface RequirementsEventDto {
    * 二者是元数据、不递增正文版本），消费方不得按版本去重。
    */
   requirementVersion?: number;
+  /** `external_item.changed` 带：哪个外部条目。 */
+  externalItemId?: string;
+  /** `external_item.changed` 带：这个外部条目哪一块变了，前端据此只重取那一块。 */
+  what?: ExternalItemChangedPart;
   occurredAt: string;
 }
 

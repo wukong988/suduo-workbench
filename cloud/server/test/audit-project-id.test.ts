@@ -17,11 +17,17 @@ import {
   type RequirementDto,
   type AgentDto,
   type AgentShareDto,
+  type ExternalItemActivityEntryDto,
+  type ExternalItemDto,
+  type ProjectExternalBoardDto,
   type RoomDto,
   type SharedItemDetailDto,
 } from "@suduo/cloud-contracts";
 import { AiCollabService } from "../src/application/ai-collab-service.js";
 import { AiCollabRepository } from "../src/infrastructure/ai-collab-repository.js";
+import { ExternalBoardService } from "../src/application/external-board-service.js";
+import { ExternalBoardRepository } from "../src/infrastructure/external-board-repository.js";
+import { ExternalItemRepository } from "../src/infrastructure/external-item-repository.js";
 import { AttachmentService } from "../src/application/attachment-service.js";
 import { ArtifactVersionService } from "../src/application/artifact-version-service.js";
 import type { AuthService } from "../src/application/auth-service.js";
@@ -93,6 +99,7 @@ beforeAll(async () => {
     events: new RequirementsEventHub(),
     rooms: createRoomsModule({ database, blobStore: roomBlobStore }),
     aiCollab: new AiCollabService(new AiCollabRepository(database)),
+    externalBoards: new ExternalBoardService(new ExternalBoardRepository(database), new ExternalItemRepository(database)),
   });
 });
 
@@ -139,6 +146,8 @@ describe("审计项目归属与写入完备性", () => {
     let room: RoomDto | undefined;
     let share: AgentShareDto | undefined;
     let sharedItem: SharedItemDetailDto | undefined;
+    let externalBoard: ProjectExternalBoardDto | undefined;
+    let externalItem: ExternalItemDto | undefined;
 
     const cases: Record<RecordedAuditAction, AuditCase> = {
       "project.created": {
@@ -530,6 +539,87 @@ describe("审计项目归属与写入完备性", () => {
           return [{
             action: "ai_rules.updated", projectId: currentProject.id, resourceType: "ai_rules", resourceId: currentProject.id,
             before: null, after: { version: 1, sizeBytes: Buffer.byteLength("# 规范\n- 先写测试", "utf8") },
+          }];
+        },
+      },
+      "external_board.connected": {
+        invoke: async () => {
+          const currentProject = required(project, "项目");
+          const response = await server.inject({
+            method: "PUT", url: `/v2/projects/${currentProject.id}/external-board`, headers: authorization(actorId),
+            payload: EXTERNAL_BOARD_PAYLOAD,
+          });
+          expect(response.statusCode).toBe(200);
+          externalBoard = response.json<ProjectExternalBoardDto>();
+          return [{
+            action: "external_board.connected", projectId: currentProject.id, resourceType: "external_board", resourceId: externalBoard.id,
+            before: null, after: externalBoardAudit(externalBoard),
+          }];
+        },
+      },
+      "external_board.updated": {
+        invoke: async () => {
+          const before = required(externalBoard, "外部看板");
+          const response = await server.inject({
+            method: "PUT", url: `/v2/projects/${before.projectId}/external-board`, headers: authorization(actorId),
+            payload: { ...EXTERNAL_BOARD_PAYLOAD, tableName: "Pipeline（改名）", viewId: null },
+          });
+          expect(response.statusCode).toBe(200);
+          externalBoard = response.json<ProjectExternalBoardDto>();
+          return [{
+            action: "external_board.updated", projectId: before.projectId, resourceType: "external_board", resourceId: before.id,
+            before: externalBoardAudit(before), after: externalBoardAudit(externalBoard),
+          }];
+        },
+      },
+      "external_board.disconnected": {
+        invoke: async () => {
+          const before = required(externalBoard, "外部看板");
+          const response = await server.inject({
+            method: "DELETE", url: `/v2/projects/${before.projectId}/external-board`, headers: authorization(actorId),
+          });
+          expect(response.statusCode).toBe(200);
+          expect(response.json()).toEqual({ disconnected: true });
+          return [{
+            action: "external_board.disconnected", projectId: before.projectId, resourceType: "external_board", resourceId: before.id,
+            before: externalBoardAudit(before), after: null,
+          }];
+        },
+      },
+      "external_item.created": {
+        invoke: async () => {
+          const currentProject = required(project, "项目");
+          const payload = {
+            source: "lark", site: "lark", baseToken: "bascnAudit", tableId: "tblAudit", recordId: "recAudit",
+            url: "https://example.larksuite.com/base/bascnAudit?table=tblAudit", title: "审计外部条目",
+          };
+          const response = await server.inject({
+            method: "POST", url: `/v2/projects/${currentProject.id}/external-items`, headers: authorization(actorId), payload,
+          });
+          expect(response.statusCode).toBe(201);
+          externalItem = response.json<ExternalItemDto>();
+          const { source, site, baseToken, tableId, recordId, url, title } = payload;
+          return [{
+            action: "external_item.created", projectId: currentProject.id, resourceType: "external_item", resourceId: externalItem.id,
+            before: null, after: { number: 1, source, site, baseToken, tableId, recordId, url, title },
+          }];
+        },
+      },
+      "external_item.written": {
+        invoke: async () => {
+          const currentItem = required(externalItem, "外部条目");
+          const payload = {
+            operation: "update", recordId: currentItem.recordId, fields: [{ name: "状态", value: "测试中" }],
+            larkUser: { openId: "ou_audit", name: "Audit Lark" }, origin: { kind: "session", ref: "local-session-1" },
+          };
+          const response = await server.inject({
+            method: "POST", url: `/v2/external-items/${currentItem.id}/writes`, headers: authorization(actorId), payload,
+          });
+          expect(response.statusCode).toBe(201);
+          expect(response.json<ExternalItemActivityEntryDto>().action).toBe("external_item.written");
+          return [{
+            action: "external_item.written", projectId: currentItem.projectId, resourceType: "external_item", resourceId: currentItem.id,
+            before: null, after: payload,
           }];
         },
       },
@@ -1058,6 +1148,22 @@ function multipartUpload(fileName: string, content: Buffer): { contentType: stri
 
 function authorization(actorId: string): { authorization: string } {
   return { authorization: `Bearer ${server.jwt.sign({ sub: actorId, loginName: "audit-user" })}` };
+}
+
+const EXTERNAL_BOARD_PAYLOAD = {
+  source: "lark",
+  site: "feishu",
+  baseToken: "bascnAuditBoard",
+  tableId: "tblAuditBoard",
+  viewId: "vewAuditBoard",
+  url: "https://example.feishu.cn/base/bascnAuditBoard?table=tblAuditBoard",
+  tableName: "Pipeline",
+  fieldMapping: { title: "fldTitle", column: "fldStage", priority: null, assignee: "fldOwner", tags: [], links: ["fldPrd"], sections: ["fldNote"] },
+};
+
+function externalBoardAudit(board: ProjectExternalBoardDto): Record<string, unknown> {
+  const { source, site, baseToken, tableId, viewId, url, tableName, fieldMapping } = board;
+  return { source, site, baseToken, tableId, viewId, url, tableName, fieldMapping };
 }
 
 function roomAudit(room: RoomDto, archived: boolean): Record<string, unknown> {

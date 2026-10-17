@@ -27,7 +27,8 @@ const VERSION_014 = "014_requirement_priority.sql";
 const VERSION_015 = "015_requirement_comment_files.sql";
 const VERSION_016 = "016_agent_kinds.sql";
 const VERSION_017 = "017_ai_collab.sql";
-const LATEST_VERSION = VERSION_017;
+const VERSION_018 = "018_external_boards.sql";
+const LATEST_VERSION = VERSION_018;
 const LEGACY_MIGRATIONS = [
   "001_initial.sql",
   "002_attachments.sql",
@@ -49,6 +50,7 @@ const ALL_MIGRATIONS = [
   VERSION_015,
   VERSION_016,
   VERSION_017,
+  VERSION_018,
 ];
 
 describe("迁移 005 审计项目归属", () => {
@@ -449,6 +451,68 @@ describe("迁移 012 系统评论存类型与参数", () => {
         for (const id of [userNote, wrongCount, plainComment]) {
           expect(byId.get(id)).toMatchObject({ system_kind: null, system_params: null });
         }
+      });
+    } finally {
+      await rm(legacyDirectory, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("迁移 018 外部看板与外部条目", () => {
+  it("既有项目的外部条目计数从 1 开始；既有审计不受新约束影响；外部条目按身份与短代号唯一", async () => {
+    const legacyDirectory = await legacyMigrationsDirectory(ALL_MIGRATIONS.slice(0, ALL_MIGRATIONS.indexOf(VERSION_018)));
+    try {
+      await withTemporaryDatabase(async (pool) => {
+        await expect(runMigrations(pool, legacyDirectory)).resolves.toBe(VERSION_017);
+        const actorId = randomUUID();
+        await pool.query(
+          "INSERT INTO users (id, login_name, display_name, password_hash) VALUES ($1, 'external-user', 'External User', 'hash')",
+          [actorId],
+        );
+        const projectId = await insertLegacyProject(pool, actorId, "既有项目");
+        const requirementId = randomUUID();
+        await pool.query(
+          "INSERT INTO requirements (id, project_id, number, title, summary, status, created_by, updated_by) VALUES ($1, $2, 1, 't', '', 'draft', $3, $3)",
+          [requirementId, projectId, actorId],
+        );
+        await pool.query("UPDATE projects SET next_requirement_number = 2 WHERE id = $1", [projectId]);
+        const insertAudit = (resourceType: string, requirement: string | null) =>
+          pool.query(
+            `INSERT INTO audit_logs (id, actor_id, project_id, requirement_id, resource_type, resource_id, action)
+             VALUES ($1, $2, $3, $4, $5, $6, 'x.y')`,
+            [randomUUID(), actorId, projectId, requirement, resourceType, randomUUID()],
+          );
+        await insertAudit("project", null);
+        await insertAudit("requirement", requirementId);
+        await insertAudit("room", null);
+        await insertAudit("ai_rules", null);
+
+        await expect(runMigrations(pool)).resolves.toBe(LATEST_VERSION);
+
+        await expect(pool.query("SELECT next_requirement_number, next_external_item_number FROM projects WHERE id = $1", [projectId]))
+          .resolves.toMatchObject({ rows: [{ next_requirement_number: 2, next_external_item_number: 1 }] });
+        await expect(pool.query("SELECT count(*)::int AS count FROM audit_logs WHERE external_item_id IS NULL"))
+          .resolves.toMatchObject({ rows: [{ count: 4 }] });
+        await expect(pool.query("UPDATE projects SET next_external_item_number = 0 WHERE id = $1", [projectId]))
+          .rejects.toMatchObject({ constraint: "projects_next_external_item_number_positive" });
+        const insertItem = (recordId: string, number: number) =>
+          pool.query(
+            `INSERT INTO external_items (id, project_id, source, site, base_token, table_id, record_id, url, title_snapshot, number, created_by)
+             VALUES ($1, $2, 'lark', 'lark', 'bascn1', 'tbl1', $3, 'https://example.larksuite.com/base/bascn1', '', $4, $5)`,
+            [randomUUID(), projectId, recordId, number, actorId],
+          );
+        await insertItem("rec1", 1);
+        await expect(insertItem("rec1", 2)).rejects.toMatchObject({ constraint: "external_items_identity_unique" });
+        await expect(insertItem("rec2", 1)).rejects.toMatchObject({ constraint: "external_items_project_number_unique" });
+        await expect(
+          pool.query(
+            `INSERT INTO external_items (id, project_id, source, site, base_token, table_id, record_id, url, title_snapshot, number, created_by)
+             VALUES ($1, $2, 'jira', 'lark', 'b', 't', 'r', 'https://x', '', 9, $3)`,
+            [randomUUID(), projectId, actorId],
+          ),
+        ).rejects.toMatchObject({ constraint: "external_items_source_known" });
+        await expect(pool.query("SELECT to_regclass('audit_logs_external_item_created_cursor_idx') AS index_name"))
+          .resolves.toMatchObject({ rows: [{ index_name: "audit_logs_external_item_created_cursor_idx" }] });
       });
     } finally {
       await rm(legacyDirectory, { recursive: true, force: true });

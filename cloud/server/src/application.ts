@@ -6,6 +6,7 @@ import { ArtifactVersionService } from "./application/artifact-version-service.j
 import { CollaborationService } from "./application/collaboration-service.js";
 import { CommentFileService } from "./application/comment-file-service.js";
 import { RequirementsEventHub } from "./application/event-hub.js";
+import { ExternalBoardService } from "./application/external-board-service.js";
 import { ROOM_FILE_ROOT_MARKER } from "./application/rooms/constants.js";
 import { createRoomsModule } from "./application/rooms/module.js";
 import { defaultRoomFileRoot, type RequirementsServiceConfig } from "./config.js";
@@ -16,6 +17,8 @@ import { AttachmentStorage } from "./infrastructure/attachment-storage.js";
 import { ArtifactVersionRepository } from "./infrastructure/artifact-version-repository.js";
 import { CommentFileRepository } from "./infrastructure/comment-file-repository.js";
 import type { Database } from "./infrastructure/database.js";
+import { ExternalBoardRepository } from "./infrastructure/external-board-repository.js";
+import { ExternalItemRepository } from "./infrastructure/external-item-repository.js";
 import { LocalDiskBlobStore } from "./infrastructure/storage/local-disk-blob-store.js";
 import { UserRepository } from "./infrastructure/user-repository.js";
 
@@ -82,6 +85,7 @@ export async function createApplication(
       rooms,
       commentFiles,
       aiCollab: new AiCollabService(new AiCollabRepository(database)),
+      externalBoards: new ExternalBoardService(new ExternalBoardRepository(database), new ExternalItemRepository(database)),
     });
     // 到期共享、掉线 Agent 的扫描：进程内定时，服务关闭时（onClose）停止。
     rooms.sweeper.start();

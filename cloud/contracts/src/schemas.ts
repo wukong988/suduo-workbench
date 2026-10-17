@@ -13,6 +13,19 @@ import {
   REQUIREMENT_SORTS,
 } from "./priority.js";
 import { AI_ACTIVITY_VALUE_PATTERN, PROJECT_AI_RULES_MAX_BYTES, SHARED_ITEM_KINDS, SHARED_ITEM_TITLE_MAX } from "./ai-collab.js";
+import {
+  EXTERNAL_FIELD_MAPPING_LIST_MAX,
+  EXTERNAL_ITEM_TITLE_INPUT_MAX,
+  EXTERNAL_SITES,
+  EXTERNAL_SOURCES,
+  EXTERNAL_TABLE_NAME_MAX,
+  EXTERNAL_TOKEN_PATTERN,
+  EXTERNAL_URL_MAX,
+  EXTERNAL_WRITE_FIELD_NAME_MAX,
+  EXTERNAL_WRITE_MAX_FIELDS,
+  EXTERNAL_WRITE_OPERATIONS,
+  EXTERNAL_WRITE_ORIGIN_KINDS,
+} from "./external-boards.js";
 import { AGENT_KIND_PATTERN } from "./rooms.js";
 import { PROJECT_STATS_WINDOWS } from "./stats.js";
 import { REQUIREMENT_STATUSES } from "./status.js";
@@ -38,6 +51,21 @@ const nullableUuid = {
 const nullablePriority = {
   type: ["string", "null"],
   enum: [...REQUIREMENT_PRIORITIES, null],
+} as const;
+
+/** 外部系统的标识（base token、table / view / record id、字段 id）。 */
+const externalToken = { type: "string", pattern: EXTERNAL_TOKEN_PATTERN } as const;
+
+/** 外部字段 id 或 null（不对应）。同 nullableUuid，用类型联合。 */
+const nullableExternalToken = { type: ["string", "null"], pattern: EXTERNAL_TOKEN_PATTERN } as const;
+
+/** 外部表 / 行的链接：只收 http(s)。链接域名与站点是否相符由本机解析链接时说明（技术设计 K14）。 */
+const externalUrl = { type: "string", minLength: 1, maxLength: EXTERNAL_URL_MAX, pattern: "^https?://" } as const;
+
+const externalFieldList = {
+  type: "array",
+  maxItems: EXTERNAL_FIELD_MAPPING_LIST_MAX,
+  items: externalToken,
 } as const;
 
 const PRIORITY_FILTER_VALUE = `(?:${[...REQUIREMENT_PRIORITIES, REQUIREMENT_PRIORITY_FILTER_NONE].join("|")})`;
@@ -267,6 +295,109 @@ export const REQUIREMENTS_V2_SCHEMAS = {
       status: { type: "string", pattern: AI_ACTIVITY_VALUE_PATTERN },
       branch: { type: ["string", "null"], maxLength: 255 },
       occurredAt: { type: "string", format: "date-time" },
+    },
+  },
+  /** 接入或修改项目的外部看板（按项目合并写）。 */
+  putProjectExternalBoard: {
+    type: "object",
+    additionalProperties: false,
+    required: ["source", "site", "baseToken", "tableId", "url", "tableName", "fieldMapping"],
+    properties: {
+      source: { type: "string", enum: EXTERNAL_SOURCES },
+      site: { type: "string", enum: EXTERNAL_SITES },
+      baseToken: externalToken,
+      tableId: externalToken,
+      viewId: nullableExternalToken,
+      url: externalUrl,
+      tableName: { type: "string", minLength: 1, maxLength: EXTERNAL_TABLE_NAME_MAX },
+      fieldMapping: {
+        type: "object",
+        additionalProperties: false,
+        required: ["title", "column", "priority", "assignee", "tags", "links", "sections"],
+        properties: {
+          title: externalToken,
+          column: externalToken,
+          priority: nullableExternalToken,
+          assignee: nullableExternalToken,
+          tags: externalFieldList,
+          links: externalFieldList,
+          sections: externalFieldList,
+        },
+      },
+    },
+  },
+  /** 外部条目列表：可按表筛。 */
+  listExternalItems: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      baseToken: externalToken,
+      tableId: externalToken,
+    },
+  },
+  /** 建立或合并外部条目：标题超长由服务端截断，这里只挡明显不对的。 */
+  ensureExternalItem: {
+    type: "object",
+    additionalProperties: false,
+    required: ["source", "site", "baseToken", "tableId", "recordId", "url", "title"],
+    properties: {
+      source: { type: "string", enum: EXTERNAL_SOURCES },
+      site: { type: "string", enum: EXTERNAL_SITES },
+      baseToken: externalToken,
+      tableId: externalToken,
+      recordId: externalToken,
+      url: externalUrl,
+      title: { type: "string", maxLength: EXTERNAL_ITEM_TITLE_INPUT_MAX },
+    },
+  },
+  /** 更新外部条目的标题快照。 */
+  updateExternalItem: {
+    type: "object",
+    additionalProperties: false,
+    required: ["title"],
+    properties: {
+      title: { type: "string", maxLength: EXTERNAL_ITEM_TITLE_INPUT_MAX },
+    },
+  },
+  /** 记一条写入记录：每个字段的新值由服务端截断（不拒绝），字段数超出上限报参数错。 */
+  recordExternalWrite: {
+    type: "object",
+    additionalProperties: false,
+    required: ["operation", "recordId", "fields", "larkUser", "origin"],
+    properties: {
+      operation: { type: "string", enum: EXTERNAL_WRITE_OPERATIONS },
+      recordId: externalToken,
+      fields: {
+        type: "array",
+        maxItems: EXTERNAL_WRITE_MAX_FIELDS,
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["name", "value"],
+          properties: {
+            name: { type: "string", minLength: 1, maxLength: EXTERNAL_WRITE_FIELD_NAME_MAX },
+            value: { type: "string" },
+          },
+        },
+      },
+      larkUser: {
+        type: "object",
+        additionalProperties: false,
+        required: ["openId", "name"],
+        properties: {
+          openId: { type: "string", minLength: 1, maxLength: 128 },
+          name: { type: "string", maxLength: 200 },
+        },
+      },
+      origin: {
+        type: "object",
+        additionalProperties: false,
+        required: ["kind"],
+        properties: {
+          kind: { type: "string", enum: EXTERNAL_WRITE_ORIGIN_KINDS },
+          ref: { type: "string", minLength: 1, maxLength: 128 },
+        },
+      },
     },
   },
 } as const;

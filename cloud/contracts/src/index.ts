@@ -4,6 +4,7 @@ export * from "./auth.js";
 export * from "./artifact-versions.js";
 export * from "./collaboration.js";
 export * from "./errors.js";
+export * from "./external-boards.js";
 export * from "./health.js";
 export * from "./limits.js";
 export * from "./pagination.js";

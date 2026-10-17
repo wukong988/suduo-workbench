@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { RequirementsEventDto, RequirementsEventType } from "@suduo/cloud-contracts";
+import type { ExternalItemChangedPart, RequirementsEventDto, RequirementsEventType } from "@suduo/cloud-contracts";
 
 type EventListener = (event: RequirementsEventDto) => void;
 
@@ -11,6 +11,8 @@ export class RequirementsEventHub {
     projectId: string;
     requirementId?: string;
     requirementVersion?: number;
+    externalItemId?: string;
+    what?: ExternalItemChangedPart;
   }): RequirementsEventDto {
     const event: RequirementsEventDto = {
       id: randomUUID(),
@@ -22,6 +24,8 @@ export class RequirementsEventHub {
       ...(input.requirementVersion === undefined
         ? {}
         : { requirementVersion: input.requirementVersion }),
+      ...(input.externalItemId === undefined ? {} : { externalItemId: input.externalItemId }),
+      ...(input.what === undefined ? {} : { what: input.what }),
       occurredAt: new Date().toISOString(),
     };
     for (const listener of this.listeners) {

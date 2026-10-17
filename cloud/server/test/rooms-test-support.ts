@@ -18,6 +18,7 @@ import { AiCollabService } from "../src/application/ai-collab-service.js";
 import { AuthService } from "../src/application/auth-service.js";
 import { CollaborationService } from "../src/application/collaboration-service.js";
 import { RequirementsEventHub } from "../src/application/event-hub.js";
+import { ExternalBoardService } from "../src/application/external-board-service.js";
 import { ROOM_FILE_ROOT_MARKER } from "../src/application/rooms/constants.js";
 import { createRoomsModule, type RoomsModule } from "../src/application/rooms/module.js";
 import type { RequirementsServiceConfig } from "../src/config.js";
@@ -26,6 +27,8 @@ import type { AttachmentStorage } from "../src/infrastructure/attachment-storage
 import { AiCollabRepository } from "../src/infrastructure/ai-collab-repository.js";
 import { CollaborationRepository } from "../src/infrastructure/collaboration-repository.js";
 import { Database } from "../src/infrastructure/database.js";
+import { ExternalBoardRepository } from "../src/infrastructure/external-board-repository.js";
+import { ExternalItemRepository } from "../src/infrastructure/external-item-repository.js";
 import { runMigrations } from "../src/infrastructure/migration-runner.js";
 import { LocalDiskBlobStore } from "../src/infrastructure/storage/local-disk-blob-store.js";
 import { UserRepository } from "../src/infrastructure/user-repository.js";
@@ -84,6 +87,7 @@ export async function setupRoomsTest(options: {
     events,
     rooms,
     aiCollab: new AiCollabService(new AiCollabRepository(database)),
+    externalBoards: new ExternalBoardService(new ExternalBoardRepository(database), new ExternalItemRepository(database)),
   });
   return {
     pool,
