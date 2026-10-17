@@ -258,6 +258,7 @@ Agent 调 suduo_lark_record_update { record_id?（外部条目会话缺省当前
 | `external_items` | `id`、`project_id`（FK）、`source`、`site`、`base_token`、`table_id`、`record_id`、`url`、`title_snapshot varchar(200)`、`number int`、`created_by`、`created_at`、`updated_at` | UNIQUE（`project_id, source, base_token, table_id, record_id`）合并用；UNIQUE（`project_id, number`） |
 | `audit_logs` 加列 | `external_item_id uuid NULL`（不是外键，与 `requirement_id` 同样做法）+ 部分索引 | 外部条目的 SuDuo 动态 |
 | `audit_logs` CHECK 重写 | `resource_type` 增加 `external_board`、`external_item`、`change_proposal`；`external_board` 要求 `requirement_id` 为空；`external_item`、`change_proposal` 要求 `external_item_id` 非空、`requirement_id` 为空，并从 017 里「其余类型要求 `requirement_id` 非空」那一支中排除 | 迁移内先 DROP 再 ADD |
+| `audit_logs` 新约束 | `audit_logs_single_target`：一条审计至多挂一个目标（需求或外部条目） |
 
 `field_mapping` 形状：`{ "title": "fld…", "column": "fld…", "priority": "fld…" | null, "assignee": "fld…" | null, "tags": ["fld…"], "links": ["fld…"], "sections": ["fld…"] }`。
 
@@ -318,11 +319,11 @@ Agent 调 suduo_lark_record_update { record_id?（外部条目会话缺省当前
 
 | 端点 | 方法 | 作用 |
 |------|------|------|
-| `/v2/projects/:id/external-board` | GET / PUT / DELETE | 读 / 接入或修改（合并写）/ 断开 |
-| `/v2/projects/:id/external-items` | GET / POST | 列出（含每条的讨论数与我的未读）/ 建立或合并 |
+| `/v2/projects/:id/external-board` | GET / PUT / DELETE | 读（`{ board: Dto \| null }`）/ 接入或修改（合并写，内容没变不写审计）/ 断开（`{ disconnected }`，没接过也成功） |
+| `/v2/projects/:id/external-items` | GET / POST | 列出（可按 `baseToken`、`tableId` 筛；X5 起含每条的讨论数与我的未读）/ 建立或合并（新建 201、已有 200；标题为空串不覆盖已有快照） |
 | `/v2/external-items/:id` | GET / PATCH | 读 / 更新标题快照 |
 | `/v2/external-items/:id/activity` | GET | SuDuo 动态（审计 `external_item_id`） |
-| `/v2/external-items/:id/writes` | POST | 记一条写入记录（会话里的写） |
+| `/v2/external-items/:id/writes` | POST | 记一条写入记录（每字段截 1000 字、至多 50 个字段；返回这条动态） |
 | `/v2/external-items/:id/rooms` | GET / POST | 外部条目的讨论 / 新建 |
 | `/v2/external-items/:id/shared-items`、`/ai-activity` | GET / POST | 共享对象、协作记录；返回新 DTO（`externalItemId`，不含 `requirementId`），现有 DTO 不改 |
 | `/v2/projects/:id/rooms?targets=requirement\|external\|all` | GET | 缺省 `requirement`（项目讨论 + 需求讨论，与现在一致）；新客户端一律传 `all`，在前端按当前看板筛（侧栏角标因此包含两个看板） |
