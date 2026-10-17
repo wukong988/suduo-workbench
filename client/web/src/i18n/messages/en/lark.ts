@@ -103,7 +103,8 @@ export const lark: typeof zh = {
     },
     app: {
       title: "App",
-      summary: (appId: string, site: string) => `App ID ${appId} · Region ${site}`,
+      appIdLabel: "App ID",
+      siteLabel: "Region",
       edit: "Change",
       remove: "Remove app settings",
       removeConfirm: {
@@ -155,6 +156,7 @@ export const lark: typeof zh = {
   gate: {
     setupTitle: {
       board: "Set up Lark to show this table",
+      detail: "Set up Lark to show this row",
       connect: "Set up Lark first",
       write: "Set up Lark to write",
       docs: "Set up Lark to read docs",
@@ -164,6 +166,7 @@ export const lark: typeof zh = {
     goSetup: "Go to settings",
     loginTitle: {
       board: "Sign in with Lark to show this table",
+      detail: "Sign in with Lark to show this row",
       connect: "Sign in with Lark to connect",
       write: "Sign in to Lark to write",
       docs: "Sign in to Lark to read docs",
@@ -173,6 +176,7 @@ export const lark: typeof zh = {
     signIn: "Sign in with Lark",
     reloginTitle: {
       board: "Your Lark sign-in has expired",
+      detail: "Your Lark sign-in has expired",
       connect: "Your Lark sign-in has expired",
       write: "Sign in again to write",
       docs: "Your Lark sign-in has expired",

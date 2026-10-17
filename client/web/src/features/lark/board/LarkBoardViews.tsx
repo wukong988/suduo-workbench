@@ -1,0 +1,186 @@
+import type { LarkBoardColumnDto, LarkBoardRecordDto } from "@suduo/client-contracts";
+import type { ExternalItemDto } from "@suduo/cloud-contracts";
+import { ChevronRightIcon } from "lucide-react";
+import { useState } from "react";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
+import { useT } from "../../../i18n/provider.js";
+import { LarkCard, PriorityBadge } from "./LarkCard.js";
+import { anchorCode, columnLabel } from "./model.js";
+
+interface ViewProps {
+  columns: readonly LarkBoardColumnDto[];
+  groups: ReadonlyMap<string, readonly LarkBoardRecordDto[]>;
+  anchors: ReadonlyMap<string, ExternalItemDto>;
+  selectedId: string | null;
+  /** 有筛选时，没有卡片的列 / 组不显示（与 SuDuo 列表同一做法）。 */
+  filtered: boolean;
+  onSelect(record: LarkBoardRecordDto): void;
+  onOpen(record: LarkBoardRecordDto): void;
+}
+
+/**
+ * Lark 看板视图（需求 4.3）：按分列字段的选项分列（列顺序与 Lark 一致），每列 272px，与 SuDuo 看板同一套尺寸与样式。
+ * 只读：不能拖动，也没有列头的「新建」；新建去 Lark（页面顶部「在 Lark 里新建」）。
+ */
+export function LarkBoardView({ columns, groups, anchors, selectedId, filtered, onSelect, onOpen }: ViewProps) {
+  const t = useT();
+  return (
+    <div
+      role="region"
+      aria-label={t.larkBoard.board.region}
+      className="flex min-h-0 min-w-0 flex-1 items-start gap-3 overflow-auto bg-background px-5 py-4"
+      data-testid="lark-board"
+    >
+      {columns.map((column) => {
+        const records = groups.get(column.key) ?? [];
+        if (filtered && records.length === 0) return null;
+        const label = columnLabel(column, t);
+        return (
+          <section key={column.key} aria-label={label} data-lark-column={column.key} className="flex w-[272px] shrink-0 flex-col gap-2">
+            <header className="flex h-8 items-center gap-2 px-1">
+              <h2 className={cn("m-0 truncate text-small font-semibold", column.name === null && "text-muted-foreground")}>{label}</h2>
+              <span className="text-caption text-subtle-foreground">{records.length}</span>
+            </header>
+            <div className="-m-1 flex min-h-16 flex-col gap-2 rounded-lg p-1">
+              {records.length === 0 ? (
+                <p className="m-0 rounded-md border border-dashed border-border px-3 py-2.5 text-caption text-subtle-foreground">{t.larkBoard.column.cards}</p>
+              ) : null}
+              {records.map((record) => (
+                <LarkCard
+                  key={record.recordId}
+                  record={record}
+                  columnName={label}
+                  anchor={anchors.get(record.recordId) ?? null}
+                  selected={record.recordId === selectedId}
+                  onFocus={() => onSelect(record)}
+                  onClick={() => onOpen(record)}
+                />
+              ))}
+            </div>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Lark 列表视图：按分列分组（可折叠），与 SuDuo 列表同一套行高与列宽。 */
+export function LarkListView({ columns, groups, anchors, selectedId, filtered, onSelect, onOpen }: ViewProps) {
+  const t = useT();
+  const text = t.larkBoard.list;
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const toggle = (key: string) =>
+    setCollapsed((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  return (
+    <div role="region" aria-label={text.region} className="min-h-0 min-w-0 flex-1 overflow-auto" data-testid="lark-list">
+      <div className="sticky top-0 z-10 flex h-8 items-center gap-3 border-b border-border bg-card px-5 text-caption text-subtle-foreground">
+        <span className="w-[72px] shrink-0" aria-hidden="true" />
+        <span className="min-w-0 flex-1">{text.header.title}</span>
+        <span className="w-24 shrink-0">{text.header.priority}</span>
+        <span className="w-32 shrink-0">{text.header.assignee}</span>
+        <span className="w-44 shrink-0">{text.header.tags}</span>
+      </div>
+      {columns.map((column) => {
+        const records = groups.get(column.key) ?? [];
+        if (filtered && records.length === 0) return null;
+        const label = columnLabel(column, t);
+        const open = !collapsed.has(column.key);
+        return (
+          <section key={column.key} aria-label={label} data-lark-column={column.key}>
+            <div className="flex h-[34px] items-center gap-2 border-b border-border bg-background px-5">
+              <button
+                type="button"
+                aria-expanded={open}
+                className="-ml-1.5 flex items-center gap-2 rounded-sm px-1.5 py-0.5 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={() => toggle(column.key)}
+              >
+                <ChevronRightIcon className={cn("size-3.5 text-subtle-foreground transition-transform", open && "rotate-90")} aria-hidden="true" />
+                <span className={cn("text-small font-semibold", column.name === null && "text-muted-foreground")}>{label}</span>
+                <span className="text-caption text-subtle-foreground">{records.length}</span>
+              </button>
+            </div>
+            {open && records.length === 0 ? (
+              <p className="m-0 border-b border-border px-5 py-2.5 text-caption text-subtle-foreground">{t.larkBoard.column.cards}</p>
+            ) : null}
+            {open
+              ? records.map((record) => (
+                  <LarkRow
+                    key={record.recordId}
+                    record={record}
+                    anchor={anchors.get(record.recordId) ?? null}
+                    selected={record.recordId === selectedId}
+                    onFocus={() => onSelect(record)}
+                    onClick={() => onOpen(record)}
+                  />
+                ))
+              : null}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+function LarkRow({
+  record,
+  anchor,
+  selected,
+  onFocus,
+  onClick,
+}: {
+  record: LarkBoardRecordDto;
+  anchor: ExternalItemDto | null;
+  selected: boolean;
+  onFocus(): void;
+  onClick(): void;
+}) {
+  const t = useT();
+  const title = record.title.trim() === "" ? t.larkBoard.card.untitled : record.title;
+  const code = anchor === null ? null : anchorCode(anchor);
+  const assignees = record.assignee.join(t.lark.listSeparator);
+  return (
+    <button
+      type="button"
+      data-lark-record-id={record.recordId}
+      data-testid="lark-row"
+      aria-label={code === null ? title : `${code} ${title}`}
+      aria-current={selected ? "true" : undefined}
+      className={cn(
+        "flex h-10 w-full items-center gap-3 border-b border-border bg-card px-5 text-left outline-none",
+        "hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+        selected && "bg-primary-soft hover:bg-primary-soft",
+      )}
+      onFocus={onFocus}
+      onClick={onClick}
+    >
+      <span className="w-[72px] shrink-0 font-mono text-caption text-subtle-foreground">{code ?? ""}</span>
+      <span className={cn("min-w-0 flex-1 truncate text-body font-medium", record.title.trim() === "" && "text-muted-foreground")}>{title}</span>
+      <span className="flex w-24 shrink-0 items-center">{record.priority === null ? null : <PriorityBadge priority={record.priority} />}</span>
+      <span className="flex w-32 shrink-0 items-center gap-1.5 text-small" title={assignees}>
+        {record.assignee.length === 0 ? null : (
+          <>
+            <Avatar size="md" aria-hidden="true">
+              <AvatarFallback name={record.assignee[0] ?? ""} />
+            </Avatar>
+            <span className="truncate">{assignees}</span>
+          </>
+        )}
+      </span>
+      <span className="flex w-44 shrink-0 items-center gap-1 overflow-hidden">
+        {record.tags.slice(0, 2).map((tag) => (
+          <Badge key={tag.name} variant="outline" className="max-w-[96px]">
+            <span className="truncate">{tag.name}</span>
+          </Badge>
+        ))}
+        {record.tags.length > 2 ? <span className="text-caption text-subtle-foreground">{t.larkBoard.card.moreTags(record.tags.length - 2)}</span> : null}
+      </span>
+    </button>
+  );
+}

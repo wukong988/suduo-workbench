@@ -20,5 +20,6 @@ import { agents } from "./agents.js";
 import { sessionLinks } from "./sessionLinks.js";
 import { collab } from "./collab.js";
 import { lark } from "./lark.js";
+import { larkBoard } from "./larkBoard.js";
 
-export const en = { common, sessions, setup, shell, timeline, feedback, settings, settingsConnection, settingsAgent, settingsCapabilities, requirements, requirementDetail, myWork, overview, rooms, conversation, workbench, agents, sessionLinks, collab, lark } satisfies Messages;
+export const en = { common, sessions, setup, shell, timeline, feedback, settings, settingsConnection, settingsAgent, settingsCapabilities, requirements, requirementDetail, myWork, overview, rooms, conversation, workbench, agents, sessionLinks, collab, lark, larkBoard } satisfies Messages;

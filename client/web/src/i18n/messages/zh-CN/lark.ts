@@ -110,7 +110,8 @@ export const lark = {
     },
     app: {
       title: "应用",
-      summary: (appId: string, site: string) => `App ID ${appId} · 站点 ${site}`,
+      appIdLabel: "App ID",
+      siteLabel: "站点",
       edit: "修改",
       remove: "删除应用设置",
       removeConfirm: {
@@ -163,6 +164,7 @@ export const lark = {
   gate: {
     setupTitle: {
       board: "设置 Lark 后显示这张表",
+      detail: "设置 Lark 后显示这一行",
       connect: "先设置 Lark",
       write: "设置 Lark 后写入",
       docs: "设置 Lark 后读取文档",
@@ -172,6 +174,7 @@ export const lark = {
     goSetup: "去设置",
     loginTitle: {
       board: "用 Lark 登录后显示这张表",
+      detail: "用 Lark 登录后显示这一行",
       connect: "用 Lark 登录后接入",
       write: "登录 Lark 后写入",
       docs: "登录 Lark 后读取文档",
@@ -181,6 +184,7 @@ export const lark = {
     signIn: "用 Lark 登录",
     reloginTitle: {
       board: "Lark 登录已过期",
+      detail: "Lark 登录已过期",
       connect: "Lark 登录已过期",
       write: "重新登录后写入",
       docs: "Lark 登录已过期",

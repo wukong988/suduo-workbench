@@ -1,0 +1,252 @@
+import type { LarkBoardColumnDto, LarkBoardRecordDto, LarkCellDto, LarkFieldDto, LarkMappingSlot, LarkOptionValueDto, LarkRecordCells } from "@suduo/client-contracts";
+import type { ExternalFieldMapping, ExternalItemDto } from "@suduo/cloud-contracts";
+import { formatExternalItemNumber } from "@suduo/cloud-contracts";
+import type { Messages } from "../../../i18n/messages/index.js";
+import { formatClock } from "../../../ui/format.js";
+
+/**
+ * Lark 看板的纯逻辑（需求看板接入 Lark X3）：地址参数、本机筛选、看板来源的记忆、优先级的语义色调、「x 分钟前更新」。
+ * 不碰网络与 React，方便单测。
+ */
+
+// ── 地址参数 ──────────────────────────────────────────────────────────────────
+
+/**
+ * Lark 看板在需求页地址上的参数（与 SuDuo 看板的 view、q 共用）：
+ * board=lark 表示在看 Lark 看板；col 分列筛选（列的 key）；pri 优先级筛选（选项名，`-` 是无优先级）；tag 模块 / 标签筛选；
+ * lview 按哪个 Lark 视图读（空串 = 不按视图，缺省 = 接入时的视图）；lark 是速览中的行 id。
+ */
+export interface LarkBoardSearch {
+  board?: "lark";
+  col?: string;
+  pri?: string[];
+  tag?: string[];
+  lview?: string;
+  lark?: string;
+}
+
+/** 优先级筛选里的「无优先级」。 */
+export const LARK_PRIORITY_NONE = "-";
+
+const LIST_MAX = 30;
+const VALUE_MAX = 200;
+const ID = /^[A-Za-z0-9_-]{1,128}$/u;
+
+function stringList(value: unknown): string[] | undefined {
+  const items = Array.isArray(value) ? value : typeof value === "string" ? [value] : [];
+  const cleaned = items.filter((item): item is string => typeof item === "string" && item !== "" && item.length <= VALUE_MAX).slice(0, LIST_MAX);
+  return cleaned.length === 0 ? undefined : [...new Set(cleaned)];
+}
+
+export function validateLarkBoardSearch(search: Record<string, unknown>): LarkBoardSearch {
+  const result: LarkBoardSearch = {};
+  if (search["board"] === "lark") result.board = "lark";
+  const column = search["col"];
+  if (typeof column === "string" && column !== "" && column.length <= VALUE_MAX) result.col = column;
+  const priorities = stringList(search["pri"]);
+  if (priorities !== undefined) result.pri = priorities;
+  const tags = stringList(search["tag"]);
+  if (tags !== undefined) result.tag = tags;
+  const view = search["lview"];
+  if (typeof view === "string" && (view === "" || ID.test(view))) result.lview = view;
+  const peek = search["lark"];
+  if (typeof peek === "string" && ID.test(peek)) result.lark = peek;
+  return result;
+}
+
+// ── 筛选（在本机做，需求 4.3） ────────────────────────────────────────────────
+
+export interface LarkBoardFilters {
+  query?: string | undefined;
+  column?: string | undefined;
+  priorities?: readonly string[] | undefined;
+  tags?: readonly string[] | undefined;
+}
+
+export function hasFilters(filters: LarkBoardFilters): boolean {
+  return (filters.query ?? "").trim() !== "" || filters.column !== undefined || (filters.priorities?.length ?? 0) > 0 || (filters.tags?.length ?? 0) > 0;
+}
+
+/** 搜索标题、标签、负责人（不分大小写）；分列、优先级、模块 / 标签按选中的值。 */
+export function filterRecords(records: readonly LarkBoardRecordDto[], filters: LarkBoardFilters): LarkBoardRecordDto[] {
+  const query = (filters.query ?? "").trim().toLowerCase();
+  const priorities = new Set(filters.priorities ?? []);
+  const tags = new Set(filters.tags ?? []);
+  return records.filter((record) => {
+    if (filters.column !== undefined && record.column !== filters.column) return false;
+    if (priorities.size > 0 && !priorities.has(record.priority?.name ?? LARK_PRIORITY_NONE)) return false;
+    if (tags.size > 0 && !record.tags.some((tag) => tags.has(tag.name))) return false;
+    if (query === "") return true;
+    const haystack = [record.title, ...record.tags.map((tag) => tag.name), ...record.assignee].join("\n").toLowerCase();
+    return haystack.includes(query);
+  });
+}
+
+/** 按列分组（列的顺序就是 Lark 里选项的顺序）。 */
+export function groupByColumn(columns: readonly LarkBoardColumnDto[], records: readonly LarkBoardRecordDto[]): Map<string, LarkBoardRecordDto[]> {
+  const groups = new Map<string, LarkBoardRecordDto[]>(columns.map((column) => [column.key, []]));
+  for (const record of records) groups.get(record.column)?.push(record);
+  return groups;
+}
+
+/** 看板上出现过的标签（按出现顺序去重），给筛选菜单。 */
+export function tagOptions(records: readonly LarkBoardRecordDto[]): LarkOptionValueDto[] {
+  const seen = new Map<string, LarkOptionValueDto>();
+  for (const record of records) for (const tag of record.tags) if (!seen.has(tag.name)) seen.set(tag.name, tag);
+  return [...seen.values()];
+}
+
+export function columnLabel(column: LarkBoardColumnDto | undefined, t: Messages): string {
+  return column === undefined || column.name === null ? t.larkBoard.column.empty : column.name;
+}
+
+// ── 优先级的语义色调 ──────────────────────────────────────────────────────────
+
+export type LarkPriorityTone = "danger" | "warning" | "neutral";
+
+// 按 Lark 表里的选项名认（团队的表多半是中文选项名），不是界面文字。
+const URGENT = /^(p0|紧急|最高|urgent|critical|blocker|highest)$/iu;
+const HIGH = /^(p1|高|high)$/iu;
+
+/**
+ * 优先级徽标的色调：不用 Lark 的选项颜色（界面只用语义令牌），按常见的选项名映射——P0 / 紧急为危险色，P1 / 高为警示色，其余中性。
+ */
+export function priorityTone(priority: LarkOptionValueDto | null): LarkPriorityTone {
+  if (priority === null) return "neutral";
+  const name = priority.name.trim();
+  if (URGENT.test(name)) return "danger";
+  if (HIGH.test(name)) return "warning";
+  return "neutral";
+}
+
+// ── 锚点与时间 ────────────────────────────────────────────────────────────────
+
+/** 行 → 锚点（同一张表的同一行）。 */
+export function anchorIndex(items: readonly ExternalItemDto[] | undefined, baseToken: string, tableId: string): Map<string, ExternalItemDto> {
+  const index = new Map<string, ExternalItemDto>();
+  for (const item of items ?? []) if (item.baseToken === baseToken && item.tableId === tableId) index.set(item.recordId, item);
+  return index;
+}
+
+export function anchorCode(item: ExternalItemDto): string {
+  return formatExternalItemNumber(item.source, item.number);
+}
+
+/** 「刚刚更新 / x 分钟前更新 / 14:32 更新」。 */
+export function updatedLabel(fetchedAt: string, now: number, t: Messages): string {
+  const at = Date.parse(fetchedAt);
+  if (!Number.isFinite(at)) return "";
+  const minutes = Math.floor((now - at) / 60_000);
+  if (minutes < 1) return t.larkBoard.page.updatedJustNow;
+  if (minutes < 60) return t.larkBoard.page.updatedMinutesAgo(minutes);
+  return t.larkBoard.page.updatedAt(formatClock(new Date(at)));
+}
+
+// ── 看板来源的记忆（R2：个人的视图选择，本机按项目记住） ──────────────────────
+
+export type BoardSource = "suduo" | "lark";
+
+const listeners = new Set<() => void>();
+
+export function boardChoiceKey(projectId: string): string {
+  return `suduo.requirements.board.${projectId}`;
+}
+
+export function readBoardChoice(projectId: string): BoardSource {
+  try {
+    return window.localStorage.getItem(boardChoiceKey(projectId)) === "lark" ? "lark" : "suduo";
+  } catch {
+    return "suduo";
+  }
+}
+
+export function writeBoardChoice(projectId: string, choice: BoardSource): void {
+  try {
+    window.localStorage.setItem(boardChoiceKey(projectId), choice);
+  } catch {
+    // 记不住只影响下次打开时默认看哪个看板。
+  }
+  for (const listener of listeners) listener();
+}
+
+export function subscribeBoardChoice(listener: () => void): () => void {
+  listeners.add(listener);
+  const onStorage = (event: StorageEvent) => {
+    if (event.key?.startsWith("suduo.requirements.board.") === true) listener();
+  };
+  window.addEventListener("storage", onStorage);
+  return () => {
+    listeners.delete(listener);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+// ── 接入向导：字段候选与预览（需求 4.2 ②） ─────────────────────────────────────
+
+/** Lark 字段类型（与本机服务的 lark-values.ts 一致）。 */
+const FIELD = { text: 1, number: 2, singleSelect: 3, multiSelect: 4, user: 11, phone: 13, url: 15, lookup: 19, formula: 20, createdUser: 1003, modifiedUser: 1004, autoNumber: 1005 } as const;
+
+const SLOT_TYPES: Readonly<Record<LarkMappingSlot, readonly number[]>> = {
+  title: [FIELD.text, FIELD.number, FIELD.phone, FIELD.formula, FIELD.lookup, FIELD.autoNumber],
+  column: [FIELD.singleSelect],
+  priority: [FIELD.singleSelect],
+  assignee: [FIELD.user, FIELD.text, FIELD.createdUser, FIELD.modifiedUser],
+  tags: [FIELD.singleSelect, FIELD.multiSelect, FIELD.text],
+  links: [FIELD.url],
+  sections: [FIELD.text, FIELD.formula, FIELD.lookup],
+};
+
+/** 每个位置能选哪些字段（标题另外总能选主字段）。 */
+export function fieldCandidates(fields: readonly LarkFieldDto[], slot: LarkMappingSlot): LarkFieldDto[] {
+  const types = SLOT_TYPES[slot];
+  return fields.filter((field) => types.includes(field.type) || (slot === "title" && field.isPrimary));
+}
+
+/** 标题和看板分列必须选（云端配置的必填项）。 */
+export function mappingComplete(mapping: ExternalFieldMapping | null): mapping is ExternalFieldMapping {
+  return mapping !== null && mapping.title !== "" && mapping.column !== "";
+}
+
+function cellOptionValues(cell: LarkCellDto | undefined): LarkOptionValueDto[] {
+  if (cell === undefined) return [];
+  if (cell.options !== undefined) return cell.options;
+  if (cell.names !== undefined) return cell.names.map((name) => ({ name, color: null }));
+  return cell.text === "" ? [] : [{ name: cell.text, color: null }];
+}
+
+/** 用当前的对应把预览的一行渲染成卡片（与看板的卡片同一形状）。 */
+export function previewRecord(row: { recordId: string; cells: LarkRecordCells }, mapping: ExternalFieldMapping): LarkBoardRecordDto & { columnName: string | null } {
+  const cell = (id: string | null) => (id === null || id === "" ? undefined : row.cells[id]);
+  const columnName = cell(mapping.column)?.options?.[0]?.name ?? null;
+  const summary = mapping.sections.map((id) => cell(id)?.text ?? "").find((text) => text.trim() !== "") ?? "";
+  return {
+    recordId: row.recordId,
+    title: cell(mapping.title)?.text ?? "",
+    column: columnName === null ? "empty" : `opt:${columnName}`,
+    columnName,
+    priority: cellOptionValues(cell(mapping.priority))[0] ?? null,
+    assignee: cellOptionValues(cell(mapping.assignee)).map((option) => option.name),
+    tags: mapping.tags.flatMap((id) => cellOptionValues(cell(id))),
+    summary: summary.replace(/\s+/gu, " ").trim().slice(0, 160),
+  };
+}
+
+/** 设置里的字段对应摘要：「标题 需求名 · 看板分列 状态 · …」；字段名取不到（没登录）时为 null。 */
+export function mappingSummary(mapping: ExternalFieldMapping, fields: readonly LarkFieldDto[] | null, t: Messages): string | null {
+  if (fields === null) return null;
+  const name = (id: string) => fields.find((field) => field.id === id)?.name ?? null;
+  const slots = t.larkBoard.connect.slots;
+  const parts: string[] = [];
+  const add = (slot: LarkMappingSlot, ids: readonly (string | null)[]) => {
+    const names = ids.filter((id): id is string => id !== null && id !== "").map(name).filter((value): value is string => value !== null);
+    if (names.length > 0) parts.push(`${slots[slot]} ${names.join(t.lark.listSeparator)}`);
+  };
+  add("title", [mapping.title]);
+  add("column", [mapping.column]);
+  add("priority", [mapping.priority]);
+  add("assignee", [mapping.assignee]);
+  add("tags", mapping.tags);
+  add("links", mapping.links);
+  add("sections", mapping.sections);
+  return parts.join(" · ");
+}

@@ -57,6 +57,10 @@ import type {
   CodexLoginStartDto,
   CodexLoginStatusDto,
   LarkConnectionDto,
+  LarkBoardDto,
+  LarkInspectDto,
+  LarkRecordDto,
+  InspectLarkLinkRequest,
   LarkLoginStatusDto,
   LarkLogoutResponse,
   PutLarkAppRequest,
@@ -157,6 +161,12 @@ import type {
   ProjectAiRulesVersionDetailDto,
   SaveProjectAiRulesResponse,
   SharedItemDetailDto,
+  GetProjectExternalBoardResponse,
+  PutProjectExternalBoardRequest,
+  ProjectExternalBoardDto,
+  DisconnectProjectExternalBoardResponse,
+  ListExternalItemsResponse,
+  ListExternalItemActivityResponse,
 } from "@suduo/cloud-contracts";
 import { ROOM_FILE_MAX_BYTES } from "@suduo/cloud-contracts";
 
@@ -243,6 +253,8 @@ export class ApiClientError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** 本机错误的补充信息（如 Lark 的站点、需要重新登录的原因）；没有为 undefined。 */
+    readonly details?: Record<string, unknown>,
   ) {
     super(message);
     this.name = "ApiClientError";
@@ -853,6 +865,40 @@ export const api = {
   cancelLarkLogin: (loginId: string) =>
     request<LarkLoginStatusDto>(`/api/v1/lark/login/${encodeURIComponent(loginId)}/cancel`, { method: "POST", body: {} }),
   larkLogout: () => request<LarkLogoutResponse>("/api/v1/lark/logout", { method: "POST", body: {} }),
+
+  // ── Lark 看板（需求看板接入 Lark X3）：本机以本人身份读 Lark 表；看板配置与锚点经本机一比一转发到云端。
+  /** 识别粘贴的链接（表名、表、字段、视图、猜的对应、前 3 行预览）。 */
+  larkInspect: (body: InspectLarkLinkRequest) => request<LarkInspectDto>("/api/v2/lark/inspect", { method: "POST", body }),
+  /** 看板；`refresh` 跳过本机 30 秒缓存；`view` 覆盖接入时的视图（空串 = 不按视图）。 */
+  larkBoard: (projectId: string, options: { refresh?: boolean; view?: string } = {}) => {
+    const query = new URLSearchParams();
+    if (options.refresh === true) query.set("refresh", "1");
+    if (options.view !== undefined) query.set("view", options.view);
+    const rendered = query.toString();
+    return request<LarkBoardDto>(`/api/v2/projects/${encodeURIComponent(projectId)}/lark/board${rendered === "" ? "" : `?${rendered}`}`);
+  },
+  /** 一行的详情；旧表的行带上它自己的 base / table。 */
+  larkRecord: (projectId: string, recordId: string, at: { baseToken?: string; tableId?: string } = {}) => {
+    const query = new URLSearchParams();
+    if (at.baseToken !== undefined) query.set("baseToken", at.baseToken);
+    if (at.tableId !== undefined) query.set("tableId", at.tableId);
+    const rendered = query.toString();
+    return request<LarkRecordDto>(
+      `/api/v2/projects/${encodeURIComponent(projectId)}/lark/records/${encodeURIComponent(recordId)}${rendered === "" ? "" : `?${rendered}`}`,
+    );
+  },
+  externalBoard: (projectId: string) =>
+    request<GetProjectExternalBoardResponse>(`/api/v2/projects/${encodeURIComponent(projectId)}/external-board`),
+  putExternalBoard: (projectId: string, body: PutProjectExternalBoardRequest) =>
+    request<ProjectExternalBoardDto>(`/api/v2/projects/${encodeURIComponent(projectId)}/external-board`, { method: "PUT", body }),
+  disconnectExternalBoard: (projectId: string) =>
+    request<DisconnectProjectExternalBoardResponse>(`/api/v2/projects/${encodeURIComponent(projectId)}/external-board`, { method: "DELETE" }),
+  externalItems: (projectId: string) =>
+    request<ListExternalItemsResponse>(`/api/v2/projects/${encodeURIComponent(projectId)}/external-items`),
+  externalItemActivity: (externalItemId: string, cursor?: string) =>
+    request<ListExternalItemActivityResponse>(
+      `/api/v2/external-items/${encodeURIComponent(externalItemId)}/activity${cursor === undefined ? "" : `?cursor=${encodeURIComponent(cursor)}`}`,
+    ),
 
   // ── 多 Agent（ADR-0014）：本机 Agent 的列表、检测、登录与设置；会话级模型选项按 Agent 取。
   /** 不等检测：没检测完的标 checking，轮询补上。 */
@@ -1468,12 +1514,13 @@ async function request<T = unknown>(
   const expected = options.expectedStatus;
   if (!response.ok && response.status !== expected) {
     const payload = await response.json().catch(() => null) as {
-      error?: { code?: string; message?: string };
+      error?: { code?: string; message?: string; details?: Record<string, unknown> };
     } | null;
     throw new ApiClientError(
       response.status,
       payload?.error?.code ?? "HTTP_ERROR",
       payload?.error?.message ?? `HTTP ${String(response.status)}`,
+      payload?.error?.details,
     );
   }
   if (response.status === 204) {

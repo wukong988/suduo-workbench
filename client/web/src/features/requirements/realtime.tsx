@@ -7,6 +7,7 @@ import { parseRequirementsEvent } from "../../components/requirements-v2/require
 import { queryKeys } from "../../app/queries.js";
 import { ROOM_RESYNC_SSE_EVENT_NAME } from "@suduo/client-contracts";
 import { attachRoomListeners, resyncRooms } from "../rooms/realtime.js";
+import { larkBoardKeys } from "../lark/board/queries.js";
 import { markRemoteChange } from "./highlight.js";
 import { requirementKeys } from "./keys.js";
 import { invalidateProjectLists, refreshCardCounts } from "./queries.js";
@@ -67,6 +68,17 @@ export function invalidateForEvent(queryClient: QueryClient, event: Requirements
     case "ai_rules.changed":
       void queryClient.invalidateQueries({ queryKey: requirementKeys.aiRules(event.projectId) });
       return;
+    // 外部看板（需求看板接入 Lark X3）：接入、改对应、换表、断开 → 这个项目的看板配置、看板数据、锚点、行详情整组重取。
+    case "external_board.changed":
+      void queryClient.invalidateQueries({ queryKey: larkBoardKeys.project(event.projectId) });
+      return;
+    // 锚点有变化：锚点列表（卡片上的 LK-n、标题快照）；写入记录等 SuDuo 动态只重取那一个锚点的动态。
+    case "external_item.changed":
+      void queryClient.invalidateQueries({ queryKey: larkBoardKeys.items(event.projectId) });
+      if (event.externalItemId !== undefined && event.what === "activity") {
+        void queryClient.invalidateQueries({ queryKey: larkBoardKeys.activity(event.externalItemId) });
+      }
+      return;
   }
 }
 
@@ -98,7 +110,10 @@ export function RequirementsRealtimeProvider({ enabled, children }: { enabled: b
       // 所以这里也要把需求数据整体刷新一次，补上断线期间的变化。
       if (typeof next.addEventListener === "function") {
         next.addEventListener(ROOM_RESYNC_SSE_EVENT_NAME, () => {
-          if (!stopped && source === next) void queryClient.invalidateQueries({ queryKey: requirementKeys.all });
+          if (!stopped && source === next) {
+            void queryClient.invalidateQueries({ queryKey: requirementKeys.all });
+            void queryClient.invalidateQueries({ queryKey: larkBoardKeys.projects });
+          }
         });
       }
       next.onopen = () => {
@@ -107,6 +122,7 @@ export function RequirementsRealtimeProvider({ enabled, children }: { enabled: b
         setState("live");
         if (openedOnce) {
           void queryClient.invalidateQueries({ queryKey: requirementKeys.all });
+          void queryClient.invalidateQueries({ queryKey: larkBoardKeys.projects });
           resyncRooms(queryClient);
         }
         openedOnce = true;

@@ -169,7 +169,11 @@ describe("设置 › Lark", () => {
     await open();
     const root = group();
     expect(root.textContent).toContain("还没登录");
-    expect(root.querySelector('[data-testid="lark-app"]')?.textContent).toContain("App ID cli_••••e5f6 · 站点 Lark 国际版");
+    // App ID（等宽）与站点（正常字体）是两项，各自不在词中间折行。
+    expect(root.querySelector('[data-testid="lark-app-id"]')?.textContent).toBe("App IDcli_••••e5f6");
+    expect(root.querySelector('[data-testid="lark-app-id"] code')?.className).toContain("font-mono");
+    expect(root.querySelector('[data-testid="lark-app-site"]')?.textContent).toBe("站点Lark 国际版");
+    expect(root.querySelector('[data-testid="lark-app-site"]')?.className).toContain("whitespace-nowrap");
     expect(root.querySelector('[data-testid="lark-scopes"]')).not.toBeNull();
     await click(root.querySelector('[data-testid="lark-sign-in"]'));
     expect(apiMocks.startLarkLogin).toHaveBeenCalledWith({});

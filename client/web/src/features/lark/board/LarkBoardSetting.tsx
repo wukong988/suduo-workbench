@@ -1,0 +1,137 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
+import { AlertTriangleIcon, TableIcon } from "lucide-react";
+import { useState } from "react";
+import { api } from "../../../api/client.js";
+import { ConfirmDialog } from "../../../feedback/components/index.js";
+import { reportFailure } from "../../../feedback/report.js";
+import { Button } from "@/components/ui/button";
+import { useT } from "../../../i18n/provider.js";
+import { showMessage } from "../../../ui/message.js";
+import { useCloudFeature } from "../../requirements/cloud-features.js";
+import { useLarkConnection } from "../connection.js";
+import { ConnectLarkBoardDialog, type ConnectLarkBoardMode } from "./ConnectLarkBoardDialog.js";
+import { mappingSummary, writeBoardChoice } from "./model.js";
+import { externalBoardConfigQuery, invalidateLarkProject, larkBoardQuery } from "./queries.js";
+
+/**
+ * 项目设置 › Lark 看板（需求 4.2、4.11，线框「已接入时」那一行）：没接时「接入 Lark 看板」；接了显示表名、站点、字段对应与对不上的字段，
+ * 可「改字段对应」「换表」「断开」。换表、断开都不因为已有挂载而被拒绝（ADR-0004），操作前说明挂在 Lark 行上的讨论和会话会保留。
+ * 云端不支持外部看板（较早的服务器）时整节不显示。
+ */
+export function LarkBoardSetting({ projectId, onLeave }: { projectId: string; onLeave(): void }) {
+  const t = useT();
+  const text = t.larkBoard.settings;
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const supported = useCloudFeature("external_board_v1");
+  const config = useQuery({ ...externalBoardConfigQuery(projectId), enabled: supported });
+  const connection = useLarkConnection();
+  const board = config.data?.board ?? null;
+  // 字段名与对不上的字段从看板数据里取（与需求页共用缓存）；没登录时只显示表名。
+  const data = useQuery({ ...larkBoardQuery(projectId, undefined), enabled: board !== null && connection.data?.kind === "signed_in" });
+  const [dialog, setDialog] = useState<ConnectLarkBoardMode | null>(null);
+  const [confirm, setConfirm] = useState<"disconnect" | "change" | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  if (!supported) return null;
+
+  const disconnect = async () => {
+    setBusy(true);
+    try {
+      await api.disconnectExternalBoard(projectId);
+      await invalidateLarkProject(queryClient, projectId);
+      showMessage(text.disconnected, "success");
+    } catch (cause) {
+      reportFailure(cause, { surface: "action", title: text.failures.disconnect });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onSaved = (mode: ConnectLarkBoardMode) => {
+    const look = () => {
+      writeBoardChoice(projectId, "lark");
+      onLeave();
+      void navigate({ to: "/p/$projectId/requirements", params: { projectId }, search: { board: "lark" } as never });
+    };
+    if (mode === "edit") showMessage(t.larkBoard.connect.saved, "success");
+    else showMessage(t.larkBoard.connect.connected, "success", { action: { label: t.larkBoard.connect.goLook, onClick: look } });
+  };
+
+  const summary = board === null ? null : mappingSummary(board.fieldMapping, data.data?.fields ?? null, t);
+  const issues = data.data?.mappingIssues ?? [];
+  const issueSlots = [...new Set(issues.map((issue) => t.larkBoard.connect.slots[issue.slot]))].join(t.lark.listSeparator);
+
+  return (
+    <section className="flex flex-col gap-2" data-testid="lark-board-setting">
+      <div className="flex items-start gap-3">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <h3 className="m-0 text-small font-semibold">{text.heading}</h3>
+          {board === null ? (
+            <p className="m-0 text-caption text-muted-foreground">{text.notConnected}</p>
+          ) : (
+            <>
+              <p className="m-0 flex items-center gap-1.5 text-caption text-foreground" data-testid="lark-board-setting-table">
+                <TableIcon className="size-3.5 shrink-0 text-subtle-foreground" aria-hidden="true" />
+                <span className="truncate">{text.connected(board.tableName, t.lark.sites[board.site])}</span>
+              </p>
+              <p className="m-0 text-caption text-muted-foreground" title={summary ?? undefined}>
+                {text.mappingLine(summary ?? text.mappingUnknown)}
+              </p>
+              {issues.length === 0 ? null : (
+                <p className="m-0 flex items-start gap-1.5 text-caption text-warning" role="status" data-testid="lark-board-setting-issues">
+                  <AlertTriangleIcon className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+                  <span>{text.issues(issueSlots)}</span>
+                </p>
+              )}
+            </>
+          )}
+        </div>
+        <div className="flex shrink-0 flex-wrap justify-end gap-1">
+          {board === null ? (
+            <Button size="sm" variant="secondary" disabled={config.isPending} onClick={() => setDialog("connect")} data-testid="lark-board-connect">
+              {text.connect}
+            </Button>
+          ) : (
+            <>
+              <Button size="sm" variant="secondary" onClick={() => setDialog("edit")} data-testid="lark-board-edit">
+                {text.editMapping}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setConfirm("change")} data-testid="lark-board-change">
+                {text.changeTable}
+              </Button>
+              <Button size="sm" variant="danger-ghost" loading={busy} onClick={() => setConfirm("disconnect")} data-testid="lark-board-disconnect">
+                {text.disconnect}
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+      <ConnectLarkBoardDialog
+        open={dialog !== null}
+        onOpenChange={(open) => !open && setDialog(null)}
+        projectId={projectId}
+        mode={dialog ?? "connect"}
+        current={board}
+        onSaved={onSaved}
+      />
+      <ConfirmDialog
+        open={confirm === "disconnect"}
+        onOpenChange={(open) => !open && setConfirm(null)}
+        title={text.disconnectConfirm.title}
+        description={text.disconnectConfirm.description}
+        confirmLabel={text.disconnectConfirm.confirm}
+        onConfirm={() => void disconnect()}
+      />
+      <ConfirmDialog
+        open={confirm === "change"}
+        onOpenChange={(open) => !open && setConfirm(null)}
+        title={text.changeTableConfirm.title}
+        description={text.changeTableConfirm.description}
+        confirmLabel={text.changeTableConfirm.confirm}
+        onConfirm={() => setDialog("change")}
+      />
+    </section>
+  );
+}

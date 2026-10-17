@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 645,
+  "total": 696,
   "files": {
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
@@ -188,6 +188,76 @@
     ],
     "web/src/features/collab/StallNote.tsx": [
       "stall-note"
+    ],
+    "web/src/features/lark/board/BoardSourceSwitch.tsx": [
+      "board-source-switch"
+    ],
+    "web/src/features/lark/board/ConnectLarkBoardDialog.tsx": [
+      "lark-connect-dialog",
+      "lark-connect-inspect",
+      "lark-connect-mapping",
+      "lark-connect-preview",
+      "lark-connect-recognized",
+      "lark-connect-save",
+      "lark-connect-table",
+      "lark-connect-url",
+      "lark-connect-view",
+      "lark-map-multi",
+      "lark-map-select"
+    ],
+    "web/src/features/lark/board/LarkBoardSetting.tsx": [
+      "lark-board-change",
+      "lark-board-connect",
+      "lark-board-disconnect",
+      "lark-board-edit",
+      "lark-board-setting",
+      "lark-board-setting-issues",
+      "lark-board-setting-table"
+    ],
+    "web/src/features/lark/board/LarkBoardViews.tsx": [
+      "lark-board",
+      "lark-list",
+      "lark-row"
+    ],
+    "web/src/features/lark/board/LarkCard.tsx": [
+      "lark-card",
+      "lark-card-code",
+      "lark-priority"
+    ],
+    "web/src/features/lark/board/LarkDetailPage.tsx": [
+      "lark-detail"
+    ],
+    "web/src/features/lark/board/LarkPeek.tsx": [
+      "lark-peek",
+      "lark-peek-column"
+    ],
+    "web/src/features/lark/board/LarkRecordContent.tsx": [
+      "lark-activity",
+      "lark-activity-empty",
+      "lark-links",
+      "lark-mapped-fields",
+      "lark-old-table",
+      "lark-raw-fields",
+      "lark-record-title",
+      "lark-section"
+    ],
+    "web/src/features/lark/board/LarkRequirementsPage.tsx": [
+      "lark-create",
+      "lark-filter-column",
+      "lark-filter-priority",
+      "lark-filter-tags",
+      "lark-mapping-issues",
+      "lark-open-table",
+      "lark-refresh",
+      "lark-requirements-page",
+      "lark-search",
+      "lark-source-line",
+      "lark-truncated",
+      "lark-view-menu",
+      "lark-view-switch"
+    ],
+    "web/src/features/lark/board/LarkStates.tsx": [
+      "lark-open"
     ],
     "web/src/features/lark/LarkGate.tsx": [
       "lark-gate",
@@ -751,6 +821,7 @@
       "lark-app-remove",
       "lark-app-save",
       "lark-app-secret",
+      "lark-app-site",
       "lark-copy-scopes",
       "lark-edit-app",
       "lark-edit-save",

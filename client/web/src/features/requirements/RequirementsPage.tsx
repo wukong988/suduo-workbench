@@ -49,6 +49,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusIcon } from "@/components/ui/status-icon";
 import { cn } from "@/lib/utils";
+import { BoardSourceSwitch } from "../lark/board/BoardSourceSwitch.js";
 import { useCloudFeature } from "./cloud-features.js";
 import { BoardView } from "./components/BoardView.js";
 import { CreateRequirementDialog } from "./components/CreateRequirementDialog.js";
@@ -387,6 +388,8 @@ export function RequirementsPage({ projectId }: { projectId: string }) {
     <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden" data-testid="requirements-page">
       <header className="flex h-[52px] shrink-0 items-center gap-3 border-b border-border pr-4 pl-5">
         <h1 className="m-0 text-section font-semibold">{t.requirements.page.title}</h1>
+        {/* 接了 Lark 看板的项目：「SuDuo 看板 ｜ Lark 看板」切换（需求看板接入 Lark X3），没接时不显示。 */}
+        <BoardSourceSwitch projectId={projectId} />
         {totalLabel === null ? null : <span className="text-caption text-subtle-foreground">{totalLabel}</span>}
         <SegmentedControl
           className="ml-2"

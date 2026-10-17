@@ -10,14 +10,15 @@ import { useT } from "../../i18n/provider.js";
 import { LarkLoginDialog, type LarkLoginMode } from "./LarkLoginDialog.js";
 
 /**
- * 用到 Lark 的地方按什么用途包 LarkGate（需求 11.2 的各列）：board 是 Lark 看板 / 详情，connect 是项目接入，
+ * 用到 Lark 的地方按什么用途包 LarkGate（需求 11.2 的各列）：board 是 Lark 看板，detail 是一行的速览 / 详情（X3），connect 是项目接入，
  * write 是提案卡与写入，docs 是读文档，generic 是其余。用途决定空态的标题与「缺哪些权限算相关」。
  */
-export type LarkGatePurpose = "board" | "connect" | "write" | "docs" | "generic";
+export type LarkGatePurpose = "board" | "detail" | "connect" | "write" | "docs" | "generic";
 
 /** 各用途相关的权限（缺了只告知、不阻止，R24）。最小细分集合实测后随 REQUIRED_LARK_SCOPES 一起改。 */
 const PURPOSE_SCOPES: Readonly<Record<LarkGatePurpose, readonly LarkScope[]>> = {
   board: ["bitable:app"],
+  detail: ["bitable:app"],
   connect: ["bitable:app"],
   write: ["bitable:app"],
   docs: ["docx:document:readonly", "wiki:wiki:readonly"],

@@ -8,6 +8,7 @@ import { ConfirmDialog, InlineError } from "../../feedback/components/index.js";
 import type { Failure } from "../../feedback/types.js";
 import { DirectoryPicker } from "../../features/requirements/components/DirectoryPicker.js";
 import { ProjectAiRulesSetting } from "../../features/collab/ProjectAiRules.js";
+import { LarkBoardSetting } from "../../features/lark/board/LarkBoardSetting.js";
 import { requirementKeys } from "../../features/requirements/keys.js";
 import { useT } from "../../i18n/provider.js";
 import { showMessage } from "../../ui/message.js";
@@ -19,7 +20,7 @@ import { Separator } from "@/components/ui/separator";
 import { queryKeys, settingsQuery } from "../queries.js";
 
 /**
- * 项目设置：改名、本机代码目录（更改 / 解除关联）、归档与恢复。
+ * 项目设置：改名、本机代码目录（更改 / 解除关联）、Lark 看板（接入 / 改对应 / 换表 / 断开）、项目 AI 规范、归档与恢复。
  * 名称后写生效：不带版本号直接保存；打开对话框后有别人改过名，照常保存，只在保存后说明覆盖了谁的修改（ADR-0004）。
  */
 export function ProjectSettingsDialog({
@@ -108,6 +109,8 @@ export function ProjectSettingsDialog({
           {failure === null ? null : <InlineError kind={failure.kind}>{failure.message}</InlineError>}
           <Separator />
           <LocalDirectorySetting projectId={project.id} />
+          {/* Lark 看板（需求看板接入 Lark X3）：接入、改字段对应、换表、断开；云端不支持时整节不显示。 */}
+          <LarkBoardSetting projectId={project.id} onLeave={() => onOpenChange(false)} />
           <ProjectAiRulesSetting projectId={project.id} />
           <Separator />
           <section className="flex items-start gap-3">

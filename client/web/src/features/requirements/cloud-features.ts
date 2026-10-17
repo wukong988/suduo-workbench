@@ -9,8 +9,16 @@ import { serviceHealthQuery } from "../settings/queries.js";
  * 避免在旧云端上点了才报错（需求附件评论文件与优先级 技术设计 §三）。
  */
 export function useCloudFeature(feature: CloudFeature): boolean {
+  return useCloudFeatureState(feature).supported;
+}
+
+/** 同上，另给出「还在测」：入口要等结果再决定显示哪个页面时用（如需求页按记住的看板来源）。 */
+export function useCloudFeatureState(feature: CloudFeature): { supported: boolean; pending: boolean } {
   const settings = useQuery(settingsQuery);
   const baseUrl = settings.data?.configured === true ? (settings.data.baseUrl ?? "") : "";
   const health = useQuery({ ...serviceHealthQuery(baseUrl), enabled: baseUrl !== "" });
-  return health.data?.features?.includes(feature) ?? false;
+  return {
+    supported: health.data?.features?.includes(feature) ?? false,
+    pending: settings.isPending || (baseUrl !== "" && health.isPending),
+  };
 }

@@ -427,7 +427,17 @@ function AppRow({ connection, onEdit, onChanged }: { connection: LarkConnectionD
   return (
     <SettingsRow anchor="lark-app" title={text.app.title}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2" data-testid="lark-app">
-        <span className="min-w-0 flex-1 font-mono text-small text-foreground">{text.app.summary(app.appIdMasked, t.lark.sites[app.site])}</span>
+        {/* App ID（等宽）与站点（正常字体）分成两项，各自不在词中间折行；窄时整项换到下一行。 */}
+        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 text-small text-foreground">
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap" data-testid="lark-app-id">
+            <span className="text-muted-foreground">{text.app.appIdLabel}</span>
+            <code className="font-mono">{app.appIdMasked}</code>
+          </span>
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap" data-testid="lark-app-site">
+            <span className="text-muted-foreground">{text.app.siteLabel}</span>
+            <span>{t.lark.sites[app.site]}</span>
+          </span>
+        </span>
         <Button size="sm" variant="secondary" type="button" onClick={onEdit} data-testid="lark-app-edit">
           <PencilIcon />
           {text.app.edit}
