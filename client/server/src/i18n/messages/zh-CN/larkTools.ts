@@ -111,6 +111,7 @@ export const larkTools = {
       created: (target: string, summary: string) =>
         `已提出改动提案：${target} · ${summary}。提案卡挂在你的回答下面，等讨论里的人确认后以他们自己的 Lark 身份写入。在回答里简单说明改了什么、为什么；同一处改动不要再提一次。`,
       unvalidated: "这台电脑（你的所有者）读不到这张表的字段：提案按字段名收下、标为「未校验」，确认的人预览时会以自己的身份再核对。",
+      otherRow: "改的不是这个讨论所属的那一行：这台电脑只核对了字段与取值，没有读那一行（讨论里只读这一行），提案标为「未校验」，确认的人预览时会以自己的身份核对那一行。",
       operations: { update: "改字段", create: "新建一行", delete: "删除一行" },
       fieldAppend: (name: string) => `${name}（追加）`,
       newRow: "新的一行",

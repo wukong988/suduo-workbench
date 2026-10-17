@@ -95,6 +95,7 @@ export const larkTools: typeof zh = {
       created: (target: string, summary: string) =>
         `Change proposed: ${target} · ${summary}. The proposal card shows under your answer and waits for a person in the discussion to confirm it; it's written as their own Lark identity. Briefly say in your answer what changes and why; don't propose the same change again.`,
       unvalidated: "This computer (your owner's) can't read this table's fields, so the proposal was taken by field name and marked Not checked; whoever confirms it checks it again with their own identity when previewing.",
+      otherRow: "This isn't the row this discussion belongs to: this computer only checked the fields and values without reading that row (a discussion only reads its own row), so the proposal is marked Not checked; whoever confirms it checks that row with their own identity when previewing.",
       operations: { update: "change fields", create: "add a row", delete: "delete a row" },
       fieldAppend: (name: string) => `${name} (append)`,
       newRow: "a new row",

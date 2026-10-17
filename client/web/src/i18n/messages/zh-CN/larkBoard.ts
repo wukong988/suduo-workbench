@@ -148,6 +148,8 @@ export const larkBoard = {
     proposalDismissed: (detail: string) => `不用这条改动提案${detail === "" ? "" : ` · ${detail}`}`,
     proposalFailed: (detail: string, reason: string) => `写入 Lark 失败${detail === "" ? "" : `（${detail}）`}：${reason}`,
     proposalUnvalidated: "未校验",
+    /** 提出提案的 Agent 不在记录里时的称呼。 */
+    agentUnknown: "Agent",
   },
   /** 会话（需求看板接入 Lark X4；需求 4.5、4.6、4.10、11.2「开工」「会话里的 Lark 工具」）。 */
   session: {

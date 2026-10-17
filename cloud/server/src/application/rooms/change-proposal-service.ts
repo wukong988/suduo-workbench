@@ -56,6 +56,8 @@ export class ChangeProposalService {
     if (operation !== "create" && (recordId === null || recordId === "")) invalid("recordId");
     const fields = operation === "delete" ? [] : raw.fields.map(cleanField);
     if (operation !== "delete" && fields.length === 0) invalid("fields");
+    // 同一个字段只能出现一次（本机按字段名拼要写的内容，重名会互相覆盖、卡片也分不清）。
+    if (new Set(fields.map((field) => field.name)).size !== fields.length) invalid("fields.name");
     const sizeBytes = Buffer.byteLength(JSON.stringify(fields), "utf8");
     if (sizeBytes > CHANGE_PROPOSAL_PAYLOAD_MAX_BYTES) {
       throw new ApplicationError(
@@ -67,48 +69,60 @@ export class ChangeProposalService {
     }
     const title = clip(clean(raw.title ?? "").replace(/\s+/gu, " ").trim(), NAME_MAX);
     const id = randomUUID();
-    const projectId = await this.database.transaction(async (client) => {
-      const context = await this.proposals.runContext(client, runId);
-      if (context === null || context.ownerId !== actorId) throw notFound("Agent run");
-      if (context.roomKind !== "external" || context.externalItemId === null) {
-        throw new ApplicationError(400, "VALIDATION_ERROR", "Change proposals are only for discussions on an external board row", { field: "runId" });
-      }
-      await this.proposals.insert(client, {
-        id,
-        roomId: context.roomId,
-        runId,
-        externalItemId: context.externalItemId,
-        agentId: context.agentId,
-        operation,
-        recordId,
-        title,
-        fields,
-        validated: raw.validated,
-      });
-      const created = requiredRow((await this.proposals.find(id, client)) ?? undefined).proposal;
-      await insertAuditLog(client, {
-        actorId,
-        projectId: context.projectId,
-        requirementId: null,
-        externalItemId: context.externalItemId,
-        resourceType: "change_proposal",
-        resourceId: id,
-        action: "change_proposal.created",
-        before: null,
-        after: {
-          proposalId: id,
+    let projectId: string;
+    try {
+      projectId = await this.database.transaction(async (client) => {
+        const context = await this.proposals.runContext(client, runId);
+        if (context === null || context.ownerId !== actorId) throw notFound("Agent run");
+        if (context.roomKind !== "external" || context.externalItemId === null) {
+          throw new ApplicationError(400, "VALIDATION_ERROR", "Change proposals are only for discussions on an external board row", { field: "runId" });
+        }
+        await this.proposals.insert(client, {
+          id,
           roomId: context.roomId,
           runId,
+          externalItemId: context.externalItemId,
+          agentId: context.agentId,
           operation,
           recordId,
           title,
-          fields: fields.map((field) => field.name),
+          fields,
           validated: raw.validated,
-          agent: { kind: created.agent.kind, ownerName: created.agent.owner.displayName, deviceName: created.agent.deviceName },
-        },
+        });
+        const created = requiredRow((await this.proposals.find(id, client)) ?? undefined).proposal;
+        await insertAuditLog(client, {
+          actorId,
+          projectId: context.projectId,
+          requirementId: null,
+          externalItemId: context.externalItemId,
+          resourceType: "change_proposal",
+          resourceId: id,
+          action: "change_proposal.created",
+          before: null,
+          after: {
+            proposalId: id,
+            roomId: context.roomId,
+            runId,
+            operation,
+            recordId,
+            title,
+            fields: fields.map((field) => field.name),
+            validated: raw.validated,
+            agent: { kind: created.agent.kind, ownerName: created.agent.owner.displayName, deviceName: created.agent.deviceName },
+          },
+        });
+        return context.projectId;
       });
-      return context.projectId;
-    });
+    } catch (error) {
+      // 库里的大小兜底（jsonb 会把数字等展开，序列化后没超 32KB 的也可能超）：同样按参数错说明，不报 500。
+      if (isConstraintViolation(error, "room_change_proposals_payload_size")) {
+        throw new ApplicationError(400, "VALIDATION_ERROR", `Change proposal is too large; the limit is ${String(CHANGE_PROPOSAL_PAYLOAD_MAX_BYTES)} bytes`, {
+          field: "fields",
+          limit: CHANGE_PROPOSAL_PAYLOAD_MAX_BYTES,
+        });
+      }
+      throw error;
+    }
     const proposal = await this.require(id);
     return { value: { proposal: proposal.proposal, projectId }, events: [roomEvent.changeProposal(projectId, proposal.proposal)] };
   }
@@ -260,6 +274,10 @@ function clip(value: string, max: number): string {
   const characters = Array.from(value);
   if (characters.length <= max) return value;
   return characters.slice(0, Math.max(0, max - 1)).join("") + "…";
+}
+
+function isConstraintViolation(error: unknown, constraint: string): boolean {
+  return error instanceof Error && (error as { code?: unknown }).code === "23514" && (error as { constraint?: unknown }).constraint === constraint;
 }
 
 function invalid(field: string): never {

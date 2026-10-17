@@ -910,7 +910,6 @@ export class RequirementsRemoteClient {
     });
   }
 
-  /** 只把排队中改成执行中；已不是排队中时返回当前状态与 started=false（调用方跳过）。 */
   /** 房间任务提出改动提案（需求看板接入 Lark X6）：所有者本机调用，只在外部讨论的任务上。 */
   createChangeProposal(runId: string, input: CreateChangeProposalRequest): Promise<ChangeProposalDto> {
     return this.request<ChangeProposalDto>(`/v2/agent-runs/${encodeURIComponent(runId)}/change-proposals`, {
@@ -933,6 +932,7 @@ export class RequirementsRemoteClient {
     });
   }
 
+  /** 只把排队中改成执行中；已不是排队中时返回当前状态与 started=false（调用方跳过）。 */
   startAgentRun(runId: string): Promise<StartAgentRunResponse> {
     return this.request<StartAgentRunResponse>(`/v2/agent-runs/${encodeURIComponent(runId)}/start`, {
       method: "POST",

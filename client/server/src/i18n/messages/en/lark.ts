@@ -48,7 +48,6 @@ export const lark: typeof zh = {
     recordIdInvalid: "The row ID isn't valid.",
   },
   proposal: {
-    notFound: "This change proposal can't be found anymore.",
     roomMissing: "Couldn't find the discussion or the row this proposal belongs to.",
     recordNotFound: "This row can't be found in Lark (it may have been deleted, or you don't have access to it).",
     unknownField: (name: string) => `The table has no field "${name}" (it may have been renamed or deleted, or the name is wrong).`,
@@ -61,5 +60,7 @@ export const lark: typeof zh = {
     unconfirmed: (reason: string) => `The result isn't confirmed (${reason}): check in Lark first, then decide whether to retry.`,
     rateLimited: "Lark is busy right now. Try again in a moment.",
     failed: (reason: string) => `Lark didn't write it: ${reason}`,
+    notWritten: (reason: string) => `Nothing was written: ${reason}`,
+    ambiguousField: (name: string, current: string) => `Field "${name}" doesn't match: the field recorded in the proposal is now called "${current}", and the table also has another field "${name}". Check it in Lark.`,
   },
 };

@@ -66,6 +66,11 @@ interface Loaded {
 interface Built {
   change: LarkChange;
   renamed: Array<{ from: string; to: string }>;
+  /**
+   * 对不上的字段：提案记下的字段 id 现在叫另一个名字，而表里另有一个叫提案时那个名字的字段——分不清要写哪个（改名后又建了同名字段，
+   * 或提案本身前后不一致）。说明，不猜（X6 复核 M1）。
+   */
+  conflicts: Array<{ name: string; current: string }>;
   board: ProjectExternalBoardDto | null;
   inScope: boolean;
 }
@@ -90,18 +95,20 @@ export class ChangeProposalService {
       }
       throw error;
     }
+    const title = knownTitle(loaded);
     if (!built.inScope) {
-      return { preview: this.deps.executor.placeholder(built.change, { code, title: loaded.proposal.title }), problems: [t.lark.proposal.outOfScope], renamed: built.renamed };
+      return { preview: this.deps.executor.placeholder(built.change, { code, title }), problems: [t.lark.proposal.outOfScope], renamed: built.renamed };
     }
+    const conflicts = built.conflicts.map((conflict) => t.lark.proposal.ambiguousField(conflict.name, conflict.current));
     const result = await this.deps.executor.preview(built.change, { code });
     if (!result.ok) {
       return {
-        preview: this.deps.executor.placeholder(built.change, { code, title: loaded.proposal.title }),
-        problems: [problemText(result.problem, locale)],
+        preview: this.deps.executor.placeholder(built.change, { code, title }),
+        problems: [...conflicts, problemText(result.problem, locale)],
         renamed: built.renamed,
       };
     }
-    return { preview: result.preview, problems: [], renamed: built.renamed };
+    return { preview: result.preview, problems: conflicts, renamed: built.renamed };
   }
 
   /**
@@ -115,14 +122,28 @@ export class ChangeProposalService {
     const identity = this.deps.connection().user;
     const larkUser = identity === null ? undefined : { openId: identity.openId, name: identity.name };
     let built: Built;
-    let result: LarkChangeResult;
     try {
       built = await this.build(loaded);
-      if (!built.inScope) return this.recordFailure(loaded, larkUser, { code: "out_of_scope", message: t.lark.proposal.outOfScope });
+    } catch (error) {
+      // 写之前就失败了（读看板配置、读字段清单）：还没有写任何东西。云端一时出错不记决定、交给界面说明；Lark 那边的原因记为失败，
+      // 连不上说「没有写入」而不是「结果未确认」（X6 复核 M3）。
+      if (!(error instanceof LarkApiError)) throw error;
+      if (needsSignIn(error)) throw toApiError(error);
+      const failure = failureOf(error, locale, { attempted: false });
+      this.log({ event: "suduo.change_proposal.apply_failed", proposalId: id, code: failure.code, stage: "prepare" });
+      return this.recordFailure(loaded, larkUser, failure);
+    }
+    if (!built.inScope) return this.recordFailure(loaded, larkUser, { code: "out_of_scope", message: t.lark.proposal.outOfScope });
+    const conflict = built.conflicts[0];
+    if (conflict !== undefined) {
+      return this.recordFailure(loaded, larkUser, { code: "field_changed", message: t.lark.proposal.ambiguousField(conflict.name, conflict.current), field: conflict.name });
+    }
+    let result: LarkChangeResult;
+    try {
       result = await this.deps.executor.apply(built.change, identity);
     } catch (error) {
       if (error instanceof LarkApiError && needsSignIn(error)) throw toApiError(error);
-      const failure = failureOf(error, locale);
+      const failure = failureOf(error, locale, { attempted: true });
       this.log({ event: "suduo.change_proposal.apply_failed", proposalId: id, code: failure.code });
       return this.recordFailure(loaded, larkUser, failure);
     }
@@ -148,7 +169,7 @@ export class ChangeProposalService {
     const room = await this.deps.remote.getRoom(proposal.roomId);
     const item = room.externalItem ?? null;
     if (item === null || item.id !== proposal.externalItemId) {
-      throw new ApiError(409, "VALIDATION_ERROR", (t) => t.lark.proposal.roomMissing);
+      throw new ApiError(404, "NOT_FOUND", (t) => t.lark.proposal.roomMissing);
     }
     return { proposal, room, item };
   }
@@ -184,16 +205,23 @@ export class ChangeProposalService {
       current = await this.deps.executor.fieldList(item.baseToken, item.tableId);
     }
     const byId = new Map(current.map((field) => [field.id, field]));
+    const byName = new Map(current.map((field) => [field.name, field]));
+    const conflicts: Built["conflicts"] = [];
     const fields: Record<string, unknown> = {};
     for (const field of proposal.fields) {
       const now = field.fieldId === null ? undefined : byId.get(field.fieldId);
       const name = now?.name ?? field.name;
-      if (now !== undefined && now.name !== field.name) renamed.push({ from: field.name, to: now.name });
+      if (now !== undefined && now.name !== field.name) {
+        const sameName = byName.get(field.name);
+        if (sameName !== undefined && sameName.id !== now.id) conflicts.push({ name: field.name, current: now.name });
+        else renamed.push({ from: field.name, to: now.name });
+      }
       fields[name] = field.mode === "append" ? { append: field.value } : field.value;
     }
     return {
       change: { operation: proposal.operation, baseToken: item.baseToken, tableId: item.tableId, recordId: proposal.recordId, fields },
       renamed,
+      conflicts,
       board,
       inScope,
     };
@@ -206,7 +234,7 @@ export class ChangeProposalService {
     for (const field of proposal.fields) fields[field.name] = field.mode === "append" ? { append: field.value } : field.value;
     return this.deps.executor.placeholder(
       { operation: proposal.operation, baseToken: item.baseToken, tableId: item.tableId, recordId: proposal.recordId, fields },
-      { code, title: proposal.title },
+      { code, title: knownTitle(loaded) },
     );
   }
 
@@ -272,13 +300,23 @@ function codeOf(loaded: Loaded): string | null {
   return proposal.recordId !== null && proposal.recordId === item.recordId ? formatExternalItemNumber(item.source, item.number) : null;
 }
 
+/**
+ * 读不到当前值时卡上写的标题：讨论所属的那一行用锚点的标题快照（云端按本机读到的更新）；别的行不写——提案里的标题是提的一方给的，
+ * 没核对过（X6 复核 H1）。
+ */
+function knownTitle(loaded: Loaded): string {
+  const { proposal, item } = loaded;
+  if (proposal.recordId !== null && proposal.recordId === item.recordId) return item.title !== "" ? item.title : proposal.title;
+  return proposal.operation === "create" ? proposal.title : "";
+}
+
 /** 这些错误要点按者自己登录 / 设置，不算这条提案写入失败。 */
 function needsSignIn(error: LarkApiError): boolean {
   return error.kind === "not_configured" || error.kind === "not_logged_in" || error.kind === "needs_relogin" || error.kind === "app_error";
 }
 
 /** 执行失败归类（需求 4.8「写失败」：没权限、行已删、字段已改名或类型变了、结果未确认……），说明按点按者的语言。 */
-function failureOf(error: unknown, locale: Locale): { code: ChangeProposalFailureCode; message: string; field?: string } {
+function failureOf(error: unknown, locale: Locale, stage: { attempted: boolean }): { code: ChangeProposalFailureCode; message: string; field?: string } {
   const t = messagesFor(locale);
   const text = t.lark.proposal;
   if (error instanceof LarkChangeInputError) {
@@ -306,13 +344,14 @@ function failureOf(error: unknown, locale: Locale): { code: ChangeProposalFailur
       case "rate_limited":
         return { code: "rate_limited", message: text.rateLimited };
       case "network":
-        // 连不上：写没写进去说不准（同会话里的 Lark 写工具），请人去 Lark 里核对。
-        return { code: "unconfirmed", message: text.unconfirmed(reason) };
+        // 连不上：写的时候连不上，写没写进去说不准（同会话里的 Lark 写工具），请人去 Lark 里核对；写之前就连不上，是没有写入。
+        return stage.attempted ? { code: "unconfirmed", message: text.unconfirmed(reason) } : { code: "other", message: text.notWritten(reason) };
       default:
         return { code: "other", message: text.failed(reason) };
     }
   }
-  return { code: "unconfirmed", message: text.unconfirmed(error instanceof ApiError ? error.render(t) : error instanceof Error ? error.message : String(error)) };
+  const detail = error instanceof ApiError ? error.render(t) : error instanceof Error ? error.message : String(error);
+  return stage.attempted ? { code: "unconfirmed", message: text.unconfirmed(detail) } : { code: "other", message: text.notWritten(detail) };
 }
 
 /** 对不上的说明（给人看，按看的人的语言）。 */

@@ -102,14 +102,17 @@ export class LarkChangeExecutor {
 
   constructor(private readonly deps: LarkChangeExecutorDependencies) {}
 
-  /** 输入校验：不对就抛 LarkChangeInputError；读 Lark 失败抛 LarkApiError。 */
-  async check(change: LarkChange, options: { reloadFields?: boolean } = {}): Promise<Checked> {
+  /**
+   * 输入校验：不对就抛 LarkChangeInputError；读 Lark 失败抛 LarkApiError。`skipRow`：只核对字段与取值、不读这一行
+   * （讨论里的改动提案改的不是讨论所属的那一行时：所有者的凭据只读「这一行」，X6 复核 M2）。
+   */
+  async check(change: LarkChange, options: { reloadFields?: boolean; skipRow?: boolean } = {}): Promise<Checked> {
     const names = Object.keys(change.fields);
     if (change.operation !== "delete" && names.length === 0) throw new LarkChangeInputError({ kind: "fields_required" });
     if (names.length > LARK_WRITE_MAX_FIELDS) throw new LarkChangeInputError({ kind: "too_many_fields", limit: LARK_WRITE_MAX_FIELDS });
     const [fields, row] = await Promise.all([
       this.fields(change.baseToken, change.tableId, options.reloadFields === true),
-      change.operation === "create" || change.recordId === null ? Promise.resolve(null) : this.row(change.baseToken, change.tableId, change.recordId),
+      change.operation === "create" || change.recordId === null || options.skipRow === true ? Promise.resolve(null) : this.row(change.baseToken, change.tableId, change.recordId),
     ]);
     const byName = new Map(fields.map((field) => [field.name, field]));
     const intents: Checked["intents"] = [];

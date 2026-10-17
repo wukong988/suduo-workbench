@@ -274,7 +274,7 @@ function ActivityEntry({ entry }: { entry: ExternalItemActivityEntryDto }) {
   let summary: string;
   let larkUser: string | null = entry.write?.larkUser.name ?? null;
   if (entry.action === "change_proposal.created" && proposal !== null) {
-    const agent = proposal.agent === null ? "Agent" : t.rooms.agent.name(proposal.agent.ownerName, agentKindName(proposal.agent.kind));
+    const agent = proposal.agent === null ? text.agentUnknown : t.rooms.agent.name(proposal.agent.ownerName, agentKindName(proposal.agent.kind));
     summary = text.proposalCreated(agent, detail);
     larkUser = null;
   } else if (entry.action === "change_proposal.applied" && proposal !== null) {

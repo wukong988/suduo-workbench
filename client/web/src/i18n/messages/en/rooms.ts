@@ -422,7 +422,7 @@ export const rooms = {
     },
     cardLabel: (status: string) => `Change proposal, ${status}`,
     unvalidated: "Not checked",
-    unvalidatedHint: "The owner couldn't read this table's fields, so the proposal was kept by field name. Expand the current Lark content before confirming; SuDuo checks it with your identity.",
+    unvalidatedHint: "The proposal couldn't be checked on the owner's side (the table's fields couldn't be read, or it changes another row). Expand the current Lark content before confirming; SuDuo checks it with your identity.",
     operation: {
       update: "Change fields",
       create: "New row",
@@ -436,6 +436,9 @@ export const rooms = {
     newRow: "A new row",
     cleared: "(Cleared)",
     deleteNote: "Delete this row: a row deleted in Lark may not be recoverable.",
+    otherRow: "This isn't the row this discussion belongs to. Check which row it is before confirming.",
+    otherRowNamed: (title: string) => `This isn't the row this discussion belongs to: in Lark this row is now “${title}”.`,
+    currentRecord: (title: string) => `In Lark this row is now “${title}”`,
     showCurrent: "See current Lark content",
     hideCurrent: "Hide current Lark content",
     previewLoading: "Reading as your Lark identity…",
@@ -481,6 +484,8 @@ export const rooms = {
     confirmDelete: {
       title: "Delete this row?",
       description: (record: string) => `“${record}” will be deleted as your Lark identity. A row deleted in Lark may not be recoverable.`,
+      reading: (record: string) => `“${record}” will be deleted as your Lark identity (reading this row's current title). A row deleted in Lark may not be recoverable.`,
+      unreadable: (record: string) => `“${record}” will be deleted as your Lark identity. Couldn't read this row's current title, so check it in Lark first; a row deleted in Lark may not be recoverable.`,
       confirm: "Delete this row",
     },
     appliedToast: "Written to Lark",

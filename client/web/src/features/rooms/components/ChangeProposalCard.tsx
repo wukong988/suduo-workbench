@@ -1,6 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { formatExternalItemNumber, type AgentRunSummaryDto, type ChangeProposalDecisionDto, type ChangeProposalDto, type RoomDto } from "@suduo/cloud-contracts";
+import {
+  formatExternalItemNumber,
+  type AgentRunSummaryDto,
+  type ChangeProposalDecisionDto,
+  type ChangeProposalDto,
+  type ChangeProposalFieldDto,
+  type RoomDto,
+} from "@suduo/cloud-contracts";
 import { CheckIcon, ChevronRightIcon, CopyIcon, ExternalLinkIcon, FilePenLineIcon, InfoIcon, LogInIcon, SettingsIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -14,7 +21,7 @@ import { useT } from "../../../i18n/provider.js";
 import { formatClock, formatDateTime } from "../../../ui/format.js";
 import { showMessage } from "../../../ui/message.js";
 import { useLarkConnection } from "../../lark/connection.js";
-import { larkGateState } from "../../lark/LarkGate.js";
+import { larkGateState, type LarkGateState } from "../../lark/LarkGate.js";
 import { LarkLoginDialog, type LarkLoginMode } from "../../lark/LarkLoginDialog.js";
 import { LarkChangeTable } from "../../sessions/ApprovalDock.js";
 import { proposalPreviewQuery, useApplyProposal, useDismissProposal, useReplyProposals, useRunProposals } from "../proposals.js";
@@ -42,7 +49,12 @@ export function ChangeProposalCard({ proposal, room }: { proposal: ChangeProposa
   const dismissing = dismiss.isPending && dismiss.variables?.id === proposal.id;
   const item = room.externalItem ?? null;
   const ownRow = item !== null && proposal.recordId !== null && proposal.recordId === item.recordId;
-  const target = recordLabel(proposal, room, text);
+  const otherRow = proposal.recordId !== null && !ownRow;
+  // 删除、改别的行：卡上要能认出是哪一行。提案里的标题是提的一方给的、没核对过，所以以你本人的身份读一次这一行的当前标题
+  // （同「看 Lark 当前内容」那一次读取），显示它；读不到就写明（X6 复核 H1）。
+  const live = useQuery({ ...proposalPreviewQuery(proposal.id), enabled: proposal.status !== "applied" && gate.kind === "ready" && (deleting || otherRow) });
+  const liveTitle = live.data === undefined || live.data.preview.previewError !== undefined ? null : live.data.preview.record.title;
+  const target = recordLabel(proposal, room, text, liveTitle);
   const appliedDecision = proposal.decisions.find((decision) => decision.decision === "applied") ?? null;
   const latest = proposal.decisions.at(-1) ?? null;
   const dismissedAfter =
@@ -127,9 +139,15 @@ export function ChangeProposalCard({ proposal, room }: { proposal: ChangeProposa
       </header>
       <div className="flex flex-col gap-2 border-t border-border px-3 py-2">
         <ProposalContent proposal={proposal} target={target} />
+        {otherRow ? (
+          <p className="m-0 flex items-start gap-1.5 text-caption text-warning" role="note" data-testid="proposal-other-row">
+            <InfoIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+            {liveTitle === null ? text.otherRow : text.otherRowNamed(liveTitle === "" ? text.untitled : liveTitle)}
+          </p>
+        ) : null}
         {proposal.validated ? null : <p className="m-0 text-caption text-subtle-foreground">{text.unvalidatedHint}</p>}
         {proposal.status === "applied" ? null : (
-          <ProposalPreview proposal={proposal} expanded={expanded} onToggle={() => setExpanded((open) => !open)} ready={gate.kind === "ready"} />
+          <ProposalPreview proposal={proposal} expanded={expanded} onToggle={() => setExpanded((open) => !open)} gate={gate.kind} />
         )}
         <ProposalOutcome proposal={proposal} applied={appliedDecision} latest={latest} dismissedAfter={dismissedAfter} />
         <div className="flex flex-wrap items-center justify-end gap-2" data-testid="proposal-actions">
@@ -147,7 +165,7 @@ export function ChangeProposalCard({ proposal, room }: { proposal: ChangeProposa
             ) : null
           ) : (
             <>
-              {proposal.status === "pending" ? (
+              {proposal.status === "pending" || proposal.status === "failed" ? (
                 <Button size="sm" variant="secondary" loading={dismissing} disabled={applying} data-testid="proposal-dismiss" onClick={() => dismiss.mutate(proposal)}>
                   {text.dismiss}
                 </Button>
@@ -167,7 +185,13 @@ export function ChangeProposalCard({ proposal, room }: { proposal: ChangeProposa
         open={confirmDelete}
         onOpenChange={setConfirmDelete}
         title={text.confirmDelete.title}
-        description={text.confirmDelete.description(target)}
+        description={
+          liveTitle !== null
+            ? text.confirmDelete.description(target)
+            : live.isFetching
+              ? text.confirmDelete.reading(target)
+              : text.confirmDelete.unreadable(target)
+        }
         confirmLabel={text.confirmDelete.confirm}
         onConfirm={() => apply.mutate(proposal)}
       />
@@ -204,15 +228,15 @@ function ProposalContent({ proposal, target }: { proposal: ChangeProposalDto; ta
           {text.deleteNote}
         </p>
       ) : single !== null ? (
-        <FieldValue mode={single.mode} value={single.text} />
+        <FieldValue mode={single.mode} value={proposalValueText(single)} />
       ) : (
         <ul className="m-0 flex list-none flex-col gap-1 p-0" data-testid="proposal-fields">
           {proposal.fields.map((field) => (
-            <li key={field.name} className="flex min-w-0 gap-2">
+            <li key={`${field.fieldId ?? ""}:${field.name}`} className="flex min-w-0 gap-2">
               <span className="w-1/4 shrink-0 truncate text-muted-foreground" title={field.name}>
                 {field.name}
               </span>
-              <FieldValue mode={field.mode} value={field.text} />
+              <FieldValue mode={field.mode} value={proposalValueText(field)} />
             </li>
           ))}
         </ul>
@@ -236,13 +260,15 @@ function FieldValue({ mode, value }: { mode: "set" | "append"; value: string }) 
 }
 
 /** 「看 Lark 当前内容」：展开时以你本人的身份读（未校验的提案这时核对），对不上的地方列出来，不挡确认。 */
-function ProposalPreview({ proposal, expanded, onToggle, ready }: { proposal: ChangeProposalDto; expanded: boolean; onToggle(): void; ready: boolean }) {
+function ProposalPreview({ proposal, expanded, onToggle, gate }: { proposal: ChangeProposalDto; expanded: boolean; onToggle(): void; gate: LarkGateState["kind"] }) {
   const t = useT();
   const text = t.rooms.proposal;
+  const ready = gate === "ready";
   const preview = useQuery({ ...proposalPreviewQuery(proposal.id), enabled: expanded && ready });
   let body: ReactNode = null;
   if (expanded) {
-    if (!ready) body = <p className="m-0 text-caption text-subtle-foreground">{text.previewSignIn}</p>;
+    if (gate === "loading") body = <p className="m-0 text-caption text-subtle-foreground">{t.lark.gate.loading}</p>;
+    else if (!ready) body = <p className="m-0 text-caption text-subtle-foreground">{text.previewSignIn}</p>;
     else if (preview.isPending)
       body = (
         <p className="m-0 flex items-center gap-1.5 text-caption text-subtle-foreground" role="status">
@@ -256,6 +282,11 @@ function ProposalPreview({ proposal, expanded, onToggle, ready }: { proposal: Ch
       body = (
         <div className="flex flex-col gap-1.5" data-testid="proposal-preview">
           {data.preview.identity === null ? null : <p className="m-0 text-caption text-subtle-foreground">{text.previewAs(data.preview.identity.name)}</p>}
+          {proposal.operation === "delete" && data.preview.previewError === undefined ? (
+            <p className="m-0 text-foreground" data-testid="proposal-preview-record">
+              {text.currentRecord(data.preview.record.title === "" ? text.untitled : data.preview.record.title)}
+            </p>
+          ) : null}
           {data.problems.length === 0 ? null : (
             <div className="flex flex-col gap-0.5 rounded-sm bg-warning-soft px-2 py-1.5 text-caption text-foreground" role="note" data-testid="proposal-problems">
               <span className="font-medium">{text.problems}</span>
@@ -330,7 +361,7 @@ function ProposalOutcome({
   if (proposal.status === "failed") {
     return (
       <div className="flex flex-col gap-0.5" data-testid="proposal-outcome">
-        <p className="m-0 flex items-start gap-1.5 text-danger" role="alert">
+        <p className="m-0 flex items-start gap-1.5 text-danger">
           <TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
           <span>{text.failed(failureReason(latest, text))}</span>
         </p>
@@ -354,21 +385,41 @@ function failureReason(decision: ChangeProposalDecisionDto, text: ProposalText):
   return field === undefined || field === "" ? known : text.failureField(known, field);
 }
 
-/** 卡上写的是哪一行：讨论所属的那一行带 LK-n；别的行带行 id；新建是新行的标题或「新的一行」。 */
-function recordLabel(proposal: ChangeProposalDto, room: RoomDto, text: ProposalText): string {
+/**
+ * 卡上写的是哪一行：讨论所属的那一行用锚点的标题快照与 LK-n；别的行用以你本人身份读到的当前标题（还没读到时只写行 id——
+ * 提案里的标题是提的一方给的，没核对过）；新建是新行的标题或「新的一行」。
+ */
+function recordLabel(proposal: ChangeProposalDto, room: RoomDto, text: ProposalText, liveTitle: string | null): string {
   const item = room.externalItem ?? null;
   if (proposal.recordId === null) return proposal.title === "" ? text.newRow : proposal.title;
   if (item !== null && proposal.recordId === item.recordId) {
-    const title = proposal.title !== "" ? proposal.title : item.title !== "" ? item.title : text.untitled;
+    const title = liveTitle !== null && liveTitle !== "" ? liveTitle : item.title !== "" ? item.title : proposal.title !== "" ? proposal.title : text.untitled;
     return text.record(title, formatExternalItemNumber(item.source, item.number));
   }
-  return proposal.title === "" ? text.recordId(proposal.recordId) : text.record(proposal.title, proposal.recordId);
+  return liveTitle === null || liveTitle === "" ? text.recordId(proposal.recordId) : text.record(liveTitle, proposal.recordId);
+}
+
+/**
+ * 要写的内容（给人看）：按真正会写进去的取值来显示（X6 复核 M1：不用提的一方另给的说明文字，免得卡上看到的与写进去的不一样）。
+ * 追加是那段文字；其余字符串原样、数字与布尔转文字、数组用逗号连、超链接显示链接、清空为空串。
+ */
+export function proposalValueText(field: Pick<ChangeProposalFieldDto, "mode" | "value">): string {
+  const value = field.value;
+  if (value === null || value === undefined) return "";
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) return value.map((item) => (typeof item === "string" ? item : JSON.stringify(item))).join(", ");
+  if (typeof value === "object") {
+    const link = (value as { link?: unknown }).link;
+    if (typeof link === "string") return link;
+  }
+  return JSON.stringify(value);
 }
 
 /** 「复制内容」：哪一行、做什么，加上每个字段（失败时人去 Lark 手动处理用）。 */
 function copyText(proposal: ChangeProposalDto, target: string, text: ProposalText): string {
   const lines = [`${target} · ${text.operation[proposal.operation]}`];
-  for (const field of proposal.fields) lines.push(text.copyField(field.name, text.mode[field.mode], field.text));
+  for (const field of proposal.fields) lines.push(text.copyField(field.name, text.mode[field.mode], proposalValueText(field)));
   return lines.join("\n");
 }
 

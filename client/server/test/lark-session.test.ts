@@ -1201,11 +1201,13 @@ describe("讨论里的改动提案（X6；需求 4.8、R11、R12、R16、R18、R
     expect(h.text(unknown)).toContain("表里没有字段「不存在」");
     const badOption = await h.call(session.id, "change_propose", { operation: "update", fields: { 状态: "上线了" } });
     expect(h.text(badOption)).toContain("没有选项「上线了」");
-    const missingRow = await h.call(session.id, "change_propose", { operation: "delete", record_id: "recNope" });
-    expect(h.text(missingRow)).toContain("不在本项目接入的 Lark 表里");
     expect(h.text(await h.call(session.id, "change_propose", { operation: "rename" }))).toContain("operation 要写");
     expect(h.text(await h.call(session.id, "change_propose", { operation: "update" }))).toContain("fields");
     expect(h.remote.createChangeProposal).toHaveBeenCalledTimes(1);
+    // 别的行不读（行在不在表里由点按者预览时核对）：照样收下、标未校验。
+    const otherRow = await h.call(session.id, "change_propose", { operation: "delete", record_id: "recNope" });
+    expect(h.text(otherRow)).toContain("没有读那一行");
+    expect(h.remote.createChangeProposal).toHaveBeenLastCalledWith("run-1", expect.objectContaining({ operation: "delete", recordId: "recNope", validated: false }));
 
     // 删除缺省是讨论所属的那一行；新建记下新行的标题。
     await h.call(session.id, "change_propose", { operation: "delete" });
@@ -1233,6 +1235,29 @@ describe("讨论里的改动提案（X6；需求 4.8、R11、R12、R16、R18、R
     expect(h.fake.requests.filter((request) => request.path.includes("/bitable/"))).toEqual([]);
     // 追加要是一段文字（不读 Lark 也能看出来）。
     expect(h.text(await h.call(session.id, "change_propose", { operation: "update", fields: { 进展: { append: 3 } } }))).toContain("append 要写一段文字");
+  });
+
+  it("改别的行：所有者的凭据只读「这一行」，别的行只核对字段与取值、不读那一行，提案标为未校验、不带标题（X6 复核 M2）", async () => {
+    const h = await harness({ items: [itemOf({ id: "item-1", number: 12 })] });
+    const session = await proposalTask(h);
+    const before = h.fake.requests.length;
+    const result = await h.call(session.id, "change_propose", { operation: "update", record_id: "rec2", fields: { 状态: "开发中" } });
+    expect(result.isError).toBe(false);
+    expect(h.text(result)).toContain("没有读那一行");
+    expect(h.text(result)).not.toContain("订单导出");
+    expect(h.remote.createChangeProposal).toHaveBeenLastCalledWith("run-1", {
+      operation: "update",
+      recordId: "rec2",
+      title: "",
+      validated: false,
+      fields: [{ fieldId: "fldStatus", name: "状态", mode: "set", value: "开发中", text: "开发中" }],
+    });
+    // 只读了字段清单，没有按行读（batch_get / search）。
+    expect(h.fake.requests.slice(before).filter((request) => request.path.endsWith("/batch_get") || request.path.endsWith("/search"))).toEqual([]);
+    // 字段不对照样交回说明。
+    expect(h.text(await h.call(session.id, "change_propose", { operation: "update", record_id: "rec2", fields: { 不存在: "x" } }))).toContain("表里没有字段「不存在」");
+    await h.call(session.id, "change_propose", { operation: "delete", record_id: "rec2" });
+    expect(h.remote.createChangeProposal).toHaveBeenLastCalledWith("run-1", expect.objectContaining({ operation: "delete", recordId: "rec2", title: "", validated: false }));
   });
 
   it("范围：讨论所属那一行来自之前接的表、或不在本项目接过的表里时不提；本机没记下这次任务时如实说明", async () => {
@@ -1351,6 +1376,50 @@ describe("讨论里的改动提案（X6；需求 4.8、R11、R12、R16、R18、R
     const outside = await proposed(switched);
     expect(await switched.changeProposals.apply(outside.id, "zh-CN")).toMatchObject({ outcome: "failed", message: expect.stringContaining("不在本项目现在接入的 Lark 表里") });
     expect(switched.fake.requests.filter((request) => request.method === "PUT")).toEqual([]);
+  });
+
+  it("对不上的提案：字段 id 现在叫别的名字、表里又另有一个提案时那个名字的字段——预览说明，执行记为失败、不写（X6 复核 M1）", async () => {
+    const h = await harness({ items: [itemOf({ id: "item-1", number: 12 })] });
+    // 提案说改「进展」，记下的字段 id 却是「状态」的。
+    const crafted = await proposed(h, { fields: [{ fieldId: "fldStatus", name: "进展", mode: "set", value: "测试中", text: "x" }] });
+    const preview = await h.changeProposals.preview(crafted.id, "zh-CN");
+    expect(preview.problems).toEqual([expect.stringContaining("字段「进展」对不上：提案记下的字段现在叫「状态」")]);
+    expect(preview.renamed).toEqual([]);
+    expect(await h.changeProposals.apply(crafted.id, "zh-CN")).toMatchObject({ outcome: "failed" });
+    expect(h.remote.decideChangeProposal).toHaveBeenLastCalledWith(crafted.id, expect.objectContaining({ decision: "failed", result: expect.objectContaining({ code: "field_changed", field: "进展" }) }));
+    expect(rec1(h).fields["状态"]).toBe("开发中");
+    expect(h.fake.requests.filter((request) => request.method === "PUT")).toEqual([]);
+  });
+
+  it("写之前就失败（读字段清单连不上）：记「没有写入」而不是「结果未确认」；讨论或那一行对不上时 404（X6 复核 M3、L1）", async () => {
+    const h = await harness({ items: [itemOf({ id: "item-1", number: 12 })] });
+    const proposal = await proposed(h);
+    h.fake.on(`GET /open-apis/bitable/v1/apps/${BASE}/tables/${TABLE}/fields`, () => ({ destroy: true }));
+    expect(await h.changeProposals.apply(proposal.id, "zh-CN")).toMatchObject({ outcome: "failed", message: expect.stringContaining("没有写入") });
+    expect(h.remote.decideChangeProposal).toHaveBeenLastCalledWith(proposal.id, expect.objectContaining({ result: expect.objectContaining({ code: "other" }) }));
+    expect(h.fake.requests.filter((request) => request.method === "PUT")).toEqual([]);
+    // 看板配置一时取不到（云端出错）：不记决定，交给界面说明。
+    const cloudDown = await harness({ items: [itemOf({ id: "item-1", number: 12 })] });
+    const other = await proposed(cloudDown);
+    cloudDown.remote.getExternalBoard.mockRejectedValue(new Error("cloud down"));
+    await expect(cloudDown.changeProposals.apply(other.id, "zh-CN")).rejects.toThrow("cloud down");
+    expect(cloudDown.remote.decideChangeProposal).not.toHaveBeenCalled();
+    // 讨论的那一行与提案对不上：找不到（404），不是冲突。
+    cloudDown.remote.getRoom.mockResolvedValueOnce({ id: "room-1", projectId: PROJECT, kind: "external", externalItem: null } as never);
+    await expect(cloudDown.changeProposals.preview(other.id, "zh-CN")).rejects.toMatchObject({ statusCode: 404, code: "NOT_FOUND" });
+  });
+
+  it("预览：这一行不在项目现在接入的表里时说明原因（不读）；别的行的标题以看的人本人读到的为准", async () => {
+    const h = await harness({ items: [itemOf({ id: "item-1", number: 12 })] });
+    h.remote.getExternalBoard.mockResolvedValue({ board: { ...boardConfig(), tableId: "tblNew" } } as never);
+    const outside = await proposed(h);
+    const preview = await h.changeProposals.preview(outside.id, "zh-CN");
+    expect(preview.problems).toEqual(["这一行不在本项目现在接入的 Lark 表里，SuDuo 不写它：请在 Lark 里处理。"]);
+    expect(h.fake.requests.filter((request) => request.path.includes("/bitable/"))).toEqual([]);
+    const other = await harness({ items: [itemOf({ id: "item-1", number: 12 })] });
+    const crafted = await proposed(other, { operation: "delete", recordId: "rec2", title: "随便写的标题", fields: [] });
+    const deletion = await other.changeProposals.preview(crafted.id, "zh-CN");
+    expect(deletion.preview.record).toMatchObject({ recordId: "rec2", title: "订单导出", code: null });
   });
 
   it("点按者没登录 / 要重新登录：报 Lark 的错误码（界面引导登录），不记决定、不代为执行（R12）；云端没记上决定时如实告诉界面", async () => {

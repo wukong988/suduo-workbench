@@ -20,8 +20,9 @@ import type { ToolSessionContext } from "./requirement-tools.js";
  * 外部讨论的房间任务（所有者本机、只读档）里，Agent 给出「改哪一行、哪些字段、改成什么」，本机把它存成云端的改动提案；
  * 讨论里的人点「确认写入」时，由点按者本机以点按者本人的 Lark 身份执行。这个工具本身不写 Lark。
  *
- * 校验（输入校验，不是守卫）：所有者读得到这张表时，以所有者的身份核对字段存在、类型支持、取值能转换（改、删时这一行在表里），
- * 不对就把说明交回 Agent；所有者读不到（没登录、没权限、连不上）时按字段名收下、标为「未校验」（K21），点按者预览时再核对。
+ * 校验（输入校验，不是守卫）：所有者读得到这张表时，以所有者的身份核对字段存在、类型支持、取值能转换（改、删讨论所属的那一行时
+ * 这一行在表里），不对就把说明交回 Agent；所有者读不到（没登录、没权限、连不上）时按字段名收下、标为「未校验」（K21），
+ * 点按者预览时再核对。改别的行时只核对字段与取值、不读那一行（所有者的凭据只读「这一行」），也标为「未校验」。
  * 范围（ADR-0022 读的有限例外与「写只作用于接入的那张表」）：只给本项目现在接入的那张表提；讨论所属的那一行来自之前接的表、
  * 或不在本项目接过的表里时说明，不提。
  */
@@ -70,15 +71,18 @@ export class ChangeProposalTools {
       if (board.baseToken !== external.baseToken || board.tableId !== external.tableId) return failure(text.oldTable);
 
       const change: LarkChange = { operation, baseToken: board.baseToken, tableId: board.tableId, recordId, fields: raw };
-      const checked = await this.validate(ctx, change, f);
+      // 所有者的凭据只读讨论所属的「这一行」（ADR-0022 读的有限例外）：改别的行时只核对字段与取值、不读那一行，提案标为未校验，
+      // 由点按者预览时以自己的身份核对那一行（X6 复核 M2）。
+      const otherRow = recordId !== null && recordId !== external.recordId;
+      const checked = await this.validate(ctx, change, f, otherRow);
       const fields = checked?.fields ?? Object.entries(raw).map(([name, value]) => unvalidatedField(name, value));
-      const title = checked?.title ?? (recordId !== null && recordId === external.recordId ? external.title : "");
+      const title = otherRow ? "" : (checked?.title ?? (recordId !== null ? external.title : ""));
       const sizeBytes = Buffer.byteLength(JSON.stringify(fields), "utf8");
       if (sizeBytes > CHANGE_PROPOSAL_PAYLOAD_MAX_BYTES) return failure(text.tooLarge(Math.round(CHANGE_PROPOSAL_PAYLOAD_MAX_BYTES / 1024)));
 
       let created: ChangeProposalDto;
       try {
-        created = await this.deps.remote.createChangeProposal(runId, { operation, recordId, title, fields, validated: checked !== null });
+        created = await this.deps.remote.createChangeProposal(runId, { operation, recordId, title, fields, validated: checked !== null && !otherRow });
       } catch (error) {
         this.log({ event: "suduo.change_proposal.save_failed", sessionId: ctx.sessionId, reason: error instanceof ApiError ? error.code : error instanceof Error ? error.name : "unknown" });
         return failure(text.saveFailed(f.reasonOf(error)));
@@ -86,7 +90,7 @@ export class ChangeProposalTools {
       this.log({ event: "suduo.change_proposal.created", sessionId: ctx.sessionId, proposalId: created.id, operation, validated: created.validated });
       const target = targetLabel(external, recordId, title, f);
       const summary = [text.operations[operation], ...fields.map((field) => (field.mode === "append" ? text.fieldAppend(field.name) : field.name))].join(" · ");
-      return textResult([text.created(target, summary), ...(created.validated ? [] : [text.unvalidated])].join("\n"));
+      return textResult([text.created(target, summary), ...(created.validated ? [] : [otherRow ? text.otherRow : text.unvalidated])].join("\n"));
     } catch (error) {
       if (error instanceof ProposalFailure) return error.result;
       return failure(text.saveFailed(f.reasonOf(error)));
@@ -101,11 +105,12 @@ export class ChangeProposalTools {
     ctx: ToolSessionContext,
     change: LarkChange,
     f: ToolFormat,
+    otherRow: boolean,
   ): Promise<{ fields: ChangeProposalFieldDto[]; title: string } | null> {
     if (this.deps.lark.unavailable(f, ctx) !== null) return null;
     let checked: Awaited<ReturnType<LarkChangeExecutor["check"]>>;
     try {
-      checked = await this.deps.executor.check(change);
+      checked = await this.deps.executor.check(change, { skipRow: otherRow });
     } catch (error) {
       if (error instanceof LarkChangeInputError) throw new ProposalFailure(failure(this.deps.lark.problemText(error.problem, f)));
       this.log({ event: "suduo.change_proposal.unvalidated", sessionId: ctx.sessionId, reason: error instanceof Error ? error.name : "unknown" });

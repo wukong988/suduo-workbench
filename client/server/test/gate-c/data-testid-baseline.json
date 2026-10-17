@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 770,
+  "total": 772,
   "files": {
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
@@ -395,8 +395,10 @@
       "proposal-fields",
       "proposal-gate",
       "proposal-open-in-lark",
+      "proposal-other-row",
       "proposal-outcome",
       "proposal-preview",
+      "proposal-preview-record",
       "proposal-preview-toggle",
       "proposal-problems",
       "proposal-status",

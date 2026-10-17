@@ -461,7 +461,7 @@ export const rooms = {
     } satisfies Record<ChangeProposalStatus, string>,
     cardLabel: (status: string) => `改动提案，${status}`,
     unvalidated: "未校验",
-    unvalidatedHint: "所有者读不到这张表的字段，提案按字段名记下。确认前可以展开看看 Lark 当前内容，SuDuo 会以你的身份核对。",
+    unvalidatedHint: "提案没能在所有者那边核对（读不到这张表的字段，或改的是别的行）。确认前可以展开看看 Lark 当前内容，SuDuo 会以你的身份核对。",
     operation: {
       update: "改字段",
       create: "新建行",
@@ -475,6 +475,10 @@ export const rooms = {
     newRow: "新的一行",
     cleared: "（清空）",
     deleteNote: "删除这一行：Lark 里删除后可能无法恢复。",
+    /** 改的不是讨论所属的那一行（X6 复核 H1）：没读到时只说是另一行，读到了带上它现在的标题。 */
+    otherRow: "改的不是这个讨论所属的那一行，确认前请核对是哪一行。",
+    otherRowNamed: (title: string) => `改的不是这个讨论所属的那一行：Lark 里这一行现在是「${title}」。`,
+    currentRecord: (title: string) => `Lark 里这一行现在是「${title}」`,
     showCurrent: "看 Lark 当前内容",
     hideCurrent: "收起 Lark 当前内容",
     previewLoading: "正在以你的 Lark 身份读取…",
@@ -521,6 +525,8 @@ export const rooms = {
     confirmDelete: {
       title: "删除这一行？",
       description: (record: string) => `将以你的 Lark 身份删除「${record}」。Lark 里删除后可能无法恢复。`,
+      reading: (record: string) => `将以你的 Lark 身份删除「${record}」（正在读取这一行现在的标题）。Lark 里删除后可能无法恢复。`,
+      unreadable: (record: string) => `将以你的 Lark 身份删除「${record}」。读不到这一行现在的标题，请先在 Lark 里核对；Lark 里删除后可能无法恢复。`,
       confirm: "删除这一行",
     },
     appliedToast: "已写入 Lark",

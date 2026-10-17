@@ -206,7 +206,30 @@ describe("提出改动提案", () => {
     const tooLarge = await inject(alice, "POST", `/v2/agent-runs/${setup.run.id}/change-proposals`, { ...appendProgress, fields });
     expect(tooLarge.statusCode).toBe(400);
     expect(tooLarge.json<{ error: { details: { limit: number; sizeBytes: number } } }>().error.details.limit).toBe(CHANGE_PROPOSAL_PAYLOAD_MAX_BYTES);
+    // jsonb 会把数字展开（1e308 存成 309 位）：序列化后没超 32KB、库里超了兜底，也按参数错说明（不报 500）。
+    const expanded = await inject(alice, "POST", `/v2/agent-runs/${setup.run.id}/change-proposals`, {
+      ...appendProgress,
+      fields: [{ fieldId: null, name: "工时", mode: "set", value: Array.from({ length: 300 }, () => 1e308), text: "x" }],
+    });
+    expect(expanded.statusCode, expanded.body).toBe(400);
+    expect(expanded.json<{ error: { details: { limit: number } } }>().error.details.limit).toBe(CHANGE_PROPOSAL_PAYLOAD_MAX_BYTES);
+    // 同一个字段出现两次：说明（本机按字段名拼要写的内容，重名会互相覆盖）。
+    expect(await bad({ ...appendProgress, fields: [appendProgress.fields[0], { ...appendProgress.fields[0], value: "再来一次", text: "再来一次" }] })).toBe(400);
     expect((await context.pool.query("SELECT 1 FROM room_change_proposals")).rowCount).toBe(0);
+  });
+
+  it("写库前去掉 NUL、换掉孤立的代理字符（字段名、文字、取值里的字符串与对象的键、标题、决定的说明与 Lark 账号）", async () => {
+    const setup = await externalRun();
+    const proposal = await propose(setup, {
+      operation: "update",
+      recordId: "recA",
+      title: "注册\u0000流程\uD800",
+      validated: false,
+      fields: [{ fieldId: null, name: "进\u0000展", mode: "set", value: { "k\u0000": ["v\u0000", "\uDC00x"] }, text: "a\uD800b" }],
+    });
+    expect(proposal).toMatchObject({ title: "注册流程\uFFFD", fields: [{ name: "进展", value: { k: ["v", "\uFFFDx"] }, text: "a\uFFFDb" }] });
+    const decided = await decide(bob, proposal, { decision: "failed", larkUser: { openId: "ou_\u0000bob", name: "Bob\uD800" }, result: { code: "other\u0000", message: "坏\u0000了", field: "进\u0000展" } });
+    expect(decided.decisions[0]).toMatchObject({ larkUser: { openId: "ou_bob", name: "Bob\uFFFD" }, result: { code: "other", message: "坏了", field: "进展" } });
   });
 });
 

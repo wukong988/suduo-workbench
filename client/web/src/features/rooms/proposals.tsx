@@ -48,7 +48,9 @@ export function upsertProposal(queryClient: QueryClient, proposal: ChangeProposa
   const data = queryClient.getQueryData<ListChangeProposalsResponse>(key);
   if (data === undefined) return;
   const index = data.items.findIndex((item) => item.id === proposal.id);
-  const items = index === -1 ? [...data.items, proposal] : data.items.map((item, at) => (at === index ? proposal : item));
+  // 决定只追加：本机执行的回包可能比推送晚到，决定条数更少的是旧样子，不拿它盖新的。
+  if (index !== -1 && data.items[index]!.decisions.length > proposal.decisions.length) return;
+  const items = index === -1 ? [...data.items, proposal] : data.items.map((item, at) => (at === index ? { ...proposal, replyMessageId: proposal.replyMessageId ?? item.replyMessageId } : item));
   queryClient.setQueryData<ListChangeProposalsResponse>(key, { ...data, items });
 }
 

@@ -142,6 +142,7 @@ export const larkBoard: typeof zh = {
     proposalDismissed: (detail: string) => `didn't use a proposed change${detail === "" ? "" : ` · ${detail}`}`,
     proposalFailed: (detail: string, reason: string) => `couldn't write to Lark${detail === "" ? "" : ` (${detail})`}: ${reason}`,
     proposalUnvalidated: "Not checked",
+    agentUnknown: "Agent",
   },
   session: {
     start: "Start",

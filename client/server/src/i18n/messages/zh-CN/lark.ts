@@ -53,7 +53,6 @@ export const lark = {
    * 讲原因与下一步，不拦人（需求 4.8、11.4）。
    */
   proposal: {
-    notFound: "这条改动提案已经找不到了。",
     roomMissing: "找不到这条提案所属的讨论或那一行。",
     recordNotFound: "这一行在 Lark 里找不到了（可能已删除，或你没有它的权限）。",
     unknownField: (name: string) => `表里没有字段「${name}」（可能改了名、删了，或名字写错了）。`,
@@ -66,5 +65,7 @@ export const lark = {
     unconfirmed: (reason: string) => `结果未确认（${reason}）：请先在 Lark 里核对，再决定要不要重试。`,
     rateLimited: "Lark 现在太忙了，稍后再试。",
     failed: (reason: string) => `Lark 没有写成功：${reason}`,
+    notWritten: (reason: string) => `没有写入：${reason}`,
+    ambiguousField: (name: string, current: string) => `字段「${name}」对不上：提案记下的字段现在叫「${current}」，表里又另有一个「${name}」。请在 Lark 里核对后处理。`,
   },
 };

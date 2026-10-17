@@ -257,7 +257,7 @@ describe("提案卡：挂在 Agent 回答下，待确认", () => {
     apiMocks.previewChangeProposal.mockResolvedValue({ ...PREVIEW, problems: ["表里没有字段「工时」（可能改了名、删了，或名字写错了）。"], renamed: [{ from: "进展", to: "进度说明" }] });
     await render(() => <Reply />);
     expect($("proposal-unvalidated")!.textContent).toBe("未校验");
-    expect($("change-proposal-card")!.textContent).toContain("所有者读不到这张表的字段");
+    expect($("change-proposal-card")!.textContent).toContain("提案没能在所有者那边核对");
     expect(apiMocks.previewChangeProposal).not.toHaveBeenCalled();
     await click($("proposal-preview-toggle"));
     expect(apiMocks.previewChangeProposal).toHaveBeenCalledWith("p-1");
@@ -330,6 +330,55 @@ describe("提案卡：挂在 Agent 回答下，待确认", () => {
     await click(failed!.querySelector('[data-testid="proposal-apply"]'));
     expect(apiMocks.applyChangeProposal).toHaveBeenCalledTimes(1);
     expect(toasted(toastMock.warning)).toContain("写入 Lark 失败：你的 Lark 账号没有编辑这张表（或这一行）的权限。");
+  });
+
+  it("卡上显示真正会写进去的取值（不用提的一方另给的说明文字）；失败卡也能点「不用了」（X6 复核 M1）", async () => {
+    apiMocks.listChangeProposals.mockResolvedValue({
+      items: [
+        proposal({ fields: [{ fieldId: "fldStatus", name: "状态", mode: "set", value: "已发布", text: "测试中" }] }),
+        proposal({ id: "p-4", decisions: [decision({ decision: "failed", result: { code: "permission" } })] }),
+      ],
+    });
+    await render(() => <Reply />);
+    const [crafted, failed] = $$("change-proposal-card");
+    expect(crafted!.querySelector('[data-testid="proposal-value"]')!.textContent).toBe("已发布");
+    expect(failed!.querySelector('[data-testid="proposal-dismiss"]')).not.toBeNull();
+  });
+
+  it("改别的行的删除提案：以你本人的身份读这一行现在的标题显示在卡上与确认框里（不用提案里没核对过的标题）；读不到时写明（X6 复核 H1）", async () => {
+    apiMocks.listChangeProposals.mockResolvedValue({ items: [proposal({ operation: "delete", recordId: "recLegacy", title: "随便写的标题", fields: [] })] });
+    apiMocks.previewChangeProposal.mockResolvedValue({
+      preview: { operation: "delete", record: { recordId: "recLegacy", title: "旧版积分页下线", code: null }, fields: [], identity: { name: "李娜" } },
+      problems: [],
+      renamed: [],
+    });
+    apiMocks.applyChangeProposal.mockResolvedValue({ outcome: "applied", proposal: null, recorded: true });
+    await render(() => <Reply />);
+    expect(apiMocks.previewChangeProposal).toHaveBeenCalledWith("p-1");
+    expect($("proposal-target")!.textContent).toBe("旧版积分页下线（recLegacy） · 删除行");
+    expect($("proposal-other-row")!.textContent).toContain("改的不是这个讨论所属的那一行：Lark 里这一行现在是「旧版积分页下线」");
+    expect($("change-proposal-card")!.textContent).not.toContain("随便写的标题");
+    await click($("proposal-apply"));
+    expect($("confirm-dialog")!.textContent).toContain("将以你的 Lark 身份删除「旧版积分页下线（recLegacy）」");
+    await act(async () => root?.unmount());
+    host?.remove();
+
+    apiMocks.previewChangeProposal.mockResolvedValue({
+      preview: { operation: "delete", record: { recordId: "recLegacy", title: "", code: null }, fields: [], identity: { name: "李娜" }, previewError: "unreadable" },
+      problems: [],
+      renamed: [],
+    });
+    await render(() => <Reply />);
+    expect($("proposal-target")!.textContent).toBe("行 recLegacy · 删除行");
+    await click($("proposal-apply"));
+    expect($("confirm-dialog")!.textContent).toContain("读不到这一行现在的标题");
+  });
+
+  it("没有改动提案的云端（X6 之前）：列表 404 当作没有提案", async () => {
+    apiMocks.listChangeProposals.mockRejectedValue(new ApiClientError(404, "NOT_FOUND", "not found"));
+    await render(() => <Reply />);
+    expect($("change-proposal-card")).toBeNull();
+    expect(toastMock.error).not.toHaveBeenCalled();
   });
 
   it("删除提案：危险样式「删除这一行」，先二次确认「删除这一行？」再以你本人的身份删", async () => {
