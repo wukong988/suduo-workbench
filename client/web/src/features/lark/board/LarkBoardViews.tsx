@@ -1,7 +1,7 @@
 import type { LarkBoardColumnDto, LarkBoardRecordDto } from "@suduo/client-contracts";
 import type { ExternalItemDto } from "@suduo/cloud-contracts";
 import { ChevronRightIcon } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
@@ -114,6 +114,7 @@ export function LarkListView({ columns, groups, anchors, selectedId, filtered, o
                   <LarkRow
                     key={record.recordId}
                     record={record}
+                    columnName={label}
                     anchor={anchors.get(record.recordId) ?? null}
                     selected={record.recordId === selectedId}
                     onFocus={() => onSelect(record)}
@@ -130,18 +131,21 @@ export function LarkListView({ columns, groups, anchors, selectedId, filtered, o
 
 function LarkRow({
   record,
+  columnName,
   anchor,
   selected,
   onFocus,
   onClick,
 }: {
   record: LarkBoardRecordDto;
+  columnName: string;
   anchor: ExternalItemDto | null;
   selected: boolean;
   onFocus(): void;
   onClick(): void;
 }) {
   const t = useT();
+  const descriptionId = useId();
   const title = record.title.trim() === "" ? t.larkBoard.card.untitled : record.title;
   const code = anchor === null ? null : anchorCode(anchor);
   const assignees = record.assignee.join(t.lark.listSeparator);
@@ -151,6 +155,7 @@ function LarkRow({
       data-lark-record-id={record.recordId}
       data-testid="lark-row"
       aria-label={code === null ? title : `${code} ${title}`}
+      aria-describedby={descriptionId}
       aria-current={selected ? "true" : undefined}
       className={cn(
         "flex h-10 w-full items-center gap-3 border-b border-border bg-card px-5 text-left outline-none",
@@ -160,6 +165,10 @@ function LarkRow({
       onFocus={onFocus}
       onClick={onClick}
     >
+      <span id={descriptionId} className="sr-only">
+        {t.larkBoard.card.description(columnName, record.priority?.name ?? null, assignees)}
+        {record.tags.length === 0 ? "" : ` · ${record.tags.map((tag) => tag.name).join(t.lark.listSeparator)}`}
+      </span>
       <span className="w-[72px] shrink-0 font-mono text-caption text-subtle-foreground">{code ?? ""}</span>
       <span className={cn("min-w-0 flex-1 truncate text-body font-medium", record.title.trim() === "" && "text-muted-foreground")}>{title}</span>
       <span className="flex w-24 shrink-0 items-center">{record.priority === null ? null : <PriorityBadge priority={record.priority} />}</span>
@@ -174,8 +183,8 @@ function LarkRow({
         )}
       </span>
       <span className="flex w-44 shrink-0 items-center gap-1 overflow-hidden">
-        {record.tags.slice(0, 2).map((tag) => (
-          <Badge key={tag.name} variant="outline" className="max-w-[96px]">
+        {record.tags.slice(0, 2).map((tag, index) => (
+          <Badge key={`${tag.name}-${String(index)}`} variant="outline" className="max-w-[96px]">
             <span className="truncate">{tag.name}</span>
           </Badge>
         ))}

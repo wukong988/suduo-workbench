@@ -140,6 +140,7 @@ function boardData(patch: Partial<LarkBoardDto> = {}): LarkBoardDto {
     truncated: false,
     fetchedAt: new Date().toISOString(),
     mappingIssues: [],
+    viewMissing: null,
     ...patch,
   };
 }
@@ -373,6 +374,20 @@ describe("看板切换", () => {
     // 别的项目不受影响。
     expect(localStorage.getItem(boardChoiceKey("proj-2"))).toBeNull();
   });
+
+  it("记住的是 Lark 看板时，带 SuDuo 看板专属参数的链接（概览的状态分布、旧地址的速览）仍开 SuDuo 看板；board=suduo 明确指定", async () => {
+    localStorage.setItem(boardChoiceKey("proj-1"), "lark");
+    await renderApp("/p/proj-1/requirements?status=draft");
+    expect($("suduo-page")).not.toBeNull();
+    await act(async () => root!.unmount());
+    root = null;
+    await renderApp("/p/proj-1/requirements?board=suduo");
+    expect($("suduo-page")).not.toBeNull();
+    await act(async () => root!.unmount());
+    root = null;
+    await renderApp("/p/proj-1/requirements");
+    expect($("lark-requirements-page")).not.toBeNull();
+  });
 });
 
 describe("Lark 看板", () => {
@@ -494,6 +509,29 @@ describe("Lark 看板", () => {
     expect($("lark-mapping-issues")?.textContent).toContain("去项目设置重选");
   });
 
+  it("视图在 Lark 里找不到了：显示全部行并说明；接入时选的给「去项目设置重选」，地址带的给「看全部行」", async () => {
+    apiMocks.larkBoard.mockResolvedValue(boardData({ viewMissing: "vewGone", source: { ...boardData().source, configuredViewId: "vewGone", viewId: null } }));
+    await renderApp("/p/proj-1/requirements?board=lark");
+    expect($("lark-view-missing")?.textContent).toContain("选的视图在 Lark 里找不到了");
+    expect($("lark-view-missing")?.textContent).toContain("去项目设置重选");
+    expect($$("lark-card")).toHaveLength(3);
+    await act(async () => root!.unmount());
+    root = null;
+    apiMocks.larkBoard.mockResolvedValue(boardData({ viewMissing: "vewOld" }));
+    await renderApp("/p/proj-1/requirements?board=lark&lview=vewOld");
+    await click(Array.from($("lark-view-missing")!.querySelectorAll("button")).find((button) => button.textContent === "看全部行"));
+    expect(location().search).toMatchObject({ lview: "" });
+  });
+
+  it("应用缺权限（没开通 / 没授予）与对这张表没有权限分开说：主要动作是打开开发者后台", async () => {
+    apiMocks.larkBoard.mockRejectedValue(new ApiClientError(403, "LARK_PERMISSION", "缺少 Lark 权限：请管理员开通", { reason: "scope", larkCode: 99991679 }));
+    await renderApp("/p/proj-1/requirements?board=lark");
+    const state = $("lark-state-scope")!;
+    expect(state.textContent).toContain("缺少 Lark 权限");
+    expect(state.querySelector("a")?.getAttribute("href")).toBe("https://open.larksuite.com/app/cli_x");
+    expect($("lark-state-permission")).toBeNull();
+  });
+
   it("按 Lark 的视图读（lview 进请求）；列表视图按列分组", async () => {
     apiMocks.larkBoard.mockResolvedValue(boardData({ source: { ...boardData().source, viewId: "vewDev" } }));
     await renderApp("/p/proj-1/requirements?board=lark&lview=vewDev&view=list");
@@ -570,8 +608,13 @@ describe("Lark 行详情", () => {
     await act(async () => root!.unmount());
     root = null;
     apiMocks.larkConnection.mockResolvedValue(connection({ kind: "signed_out", user: null }));
+    apiMocks.larkRecord.mockClear();
     await renderApp("/p/proj-1/requirements/lark/rec1");
     expect($("lark-gate")?.textContent).toContain("用 Lark 登录后显示这一行");
+    // 读不到时显示锚点的标题快照（锚点在云端，不用 Lark 登录）。
+    expect($("lark-anchor-fallback")?.textContent).toContain("注册流程简化");
+    expect($("lark-anchor-fallback")?.textContent).toContain("LK-12");
+    expect(apiMocks.larkRecord).not.toHaveBeenCalled();
   });
 });
 
@@ -583,6 +626,7 @@ describe("接入向导", () => {
     baseName: "迭代计划",
     linkBase: "https://acme.larksuite.com/base/bascnBase1",
     tables: [{ id: "tblReq", name: "需求" }],
+    missingTableId: null,
     table: { id: "tblReq", name: "需求" },
     viewId: "vewDev",
     views: [
@@ -665,6 +709,35 @@ describe("接入向导", () => {
     expect($("lark-connect-table")).not.toBeNull();
     expect(document.body.textContent).toContain("这个多维表格里有几张表，请选一张。");
     expect($("lark-connect-mapping")).toBeNull();
+  });
+
+  it("链接里的表找不到：说明并让人重新选表", async () => {
+    apiMocks.larkInspect.mockResolvedValue(
+      inspectResult({ table: null, missingTableId: "tblGone", tables: [{ id: "tblReq", name: "需求" }, { id: "tblBug", name: "缺陷" }], fields: [], guessedMapping: null, preview: [], viewId: null }),
+    );
+    await renderPlain(<ConnectLarkBoardDialog open onOpenChange={() => undefined} projectId="proj-1" mode="connect" current={null} onSaved={() => undefined} />);
+    await act(async () => typeInto($("lark-connect-url") as HTMLInputElement, "https://acme.larksuite.com/base/bascnBase1?table=tblGone"));
+    await click($("lark-connect-inspect"));
+    expect($("lark-connect-missing-table")?.textContent).toContain("链接里的表在这个多维表格里找不到了");
+    expect($("lark-connect-table")).not.toBeNull();
+  });
+
+  it("改字段对应：云端交回的字段对应键顺序不同、内容没变，不算有未保存的修改（Esc 直接关）", async () => {
+    apiMocks.larkInspect.mockResolvedValue(inspectResult());
+    const mapping = inspectResult().guessedMapping!;
+    // jsonb 交回的键顺序与本地不同。
+    const reordered = { tags: mapping.tags, links: mapping.links, title: mapping.title, column: mapping.column, assignee: mapping.assignee, priority: mapping.priority, sections: mapping.sections };
+    const onOpenChange = vi.fn();
+    await renderPlain(
+      <ConnectLarkBoardDialog open onOpenChange={onOpenChange} projectId="proj-1" mode="edit" current={config({ fieldMapping: reordered, viewId: "vewDev" })} onSaved={() => undefined} />,
+    );
+    expect($("lark-connect-mapping")).not.toBeNull();
+    await act(async () => {
+      document.querySelector('[data-testid="form-dialog"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    await flush();
+    expect($("form-dialog-discard")).toBeNull();
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
   it("识别失败按原因说明（站点不同）", async () => {

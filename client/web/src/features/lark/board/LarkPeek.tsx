@@ -12,7 +12,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useT } from "../../../i18n/provider.js";
 import { useLarkConnection } from "../connection.js";
 import { LarkGate } from "../LarkGate.js";
-import { LarkRecordContent } from "./LarkRecordContent.js";
+import { AnchorFallback, LarkRecordContent } from "./LarkRecordContent.js";
 import { LarkFailureState, OpenInLarkButton } from "./LarkStates.js";
 import { anchorCode } from "./model.js";
 import { larkRecordQuery } from "./queries.js";
@@ -115,6 +115,7 @@ export function LarkPeek({
       </div>
 
       <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-5">
+        {record.data === undefined && item !== null && (!ready || record.isError) ? <AnchorFallback item={item} variant="peek" /> : null}
         <LarkGate connection={connection.data} purpose="detail">
           {record.data !== undefined ? (
             <LarkRecordContent record={record.data} variant="peek" />

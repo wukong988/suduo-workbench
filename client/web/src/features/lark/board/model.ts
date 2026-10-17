@@ -17,7 +17,8 @@ import { formatClock } from "../../../ui/format.js";
  * lview 按哪个 Lark 视图读（空串 = 不按视图，缺省 = 接入时的视图）；lark 是速览中的行 id。
  */
 export interface LarkBoardSearch {
-  board?: "lark";
+  /** lark = 看 Lark 看板；suduo = 明确看 SuDuo 看板（不按本机记住的来）。 */
+  board?: "lark" | "suduo";
   col?: string;
   pri?: string[];
   tag?: string[];
@@ -40,7 +41,7 @@ function stringList(value: unknown): string[] | undefined {
 
 export function validateLarkBoardSearch(search: Record<string, unknown>): LarkBoardSearch {
   const result: LarkBoardSearch = {};
-  if (search["board"] === "lark") result.board = "lark";
+  if (search["board"] === "lark" || search["board"] === "suduo") result.board = search["board"];
   const column = search["col"];
   if (typeof column === "string" && column !== "" && column.length <= VALUE_MAX) result.col = column;
   const priorities = stringList(search["pri"]);
@@ -52,6 +53,16 @@ export function validateLarkBoardSearch(search: Record<string, unknown>): LarkBo
   const peek = search["lark"];
   if (typeof peek === "string" && ID.test(peek)) result.lark = peek;
   return result;
+}
+
+/**
+ * 地址决定的看板来源：`board=lark` / `board=suduo` 照办；带着 SuDuo 看板专属的参数（状态、负责人、优先级筛选、需求速览）
+ * 而没写 board 的，是指向 SuDuo 看板的链接（概览的状态分布、旧地址重定向），按 SuDuo 看板开；其余交给本机记住的选择。
+ */
+export function boardParamFromSearch(search: Record<string, unknown>): "lark" | "suduo" | undefined {
+  if (search["board"] === "lark" || search["board"] === "suduo") return search["board"];
+  for (const key of ["status", "assignee", "priority", "peek"]) if (search[key] !== undefined) return "suduo";
+  return undefined;
 }
 
 // ── 筛选（在本机做，需求 4.3） ────────────────────────────────────────────────
@@ -249,4 +260,18 @@ export function mappingSummary(mapping: ExternalFieldMapping, fields: readonly L
   add("links", mapping.links);
   add("sections", mapping.sections);
   return parts;
+}
+
+/** 两份字段对应是否相同（逐项比，不看键的顺序：云端 jsonb 交回的键顺序会变）。 */
+export function sameMapping(left: ExternalFieldMapping, right: ExternalFieldMapping): boolean {
+  const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((value, index) => value === b[index]);
+  return (
+    left.title === right.title &&
+    left.column === right.column &&
+    left.priority === right.priority &&
+    left.assignee === right.assignee &&
+    sameList(left.tags, right.tags) &&
+    sameList(left.links, right.links) &&
+    sameList(left.sections, right.sections)
+  );
 }

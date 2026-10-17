@@ -240,7 +240,10 @@ describe("识别链接（inspect）", () => {
     expect(await rejection(service.inspect({}))).toMatchObject({ code: "VALIDATION_ERROR" });
     expect(await rejection(service.inspect({ url: "https://example.com/x" }))).toMatchObject({ code: "LARK_LINK_INVALID", details: { kind: "unknown" } });
     expect(await rejection(service.inspect({ url: "https://acme.larksuite.com/docx/doxcn1" }))).toMatchObject({ code: "LARK_LINK_INVALID", details: { kind: "docx" } });
-    expect(await rejection(service.inspect({ url: `https://acme.larksuite.com/base/${BASE}?table=tblGone` }))).toMatchObject({ code: "LARK_NOT_FOUND" });
+    // 链接里的表找不到（已删或没有权限）：不报错，回表清单让人重新选。
+    const missing = await service.inspect({ url: `https://acme.larksuite.com/base/${BASE}?table=tblGone&view=vewDev` });
+    expect(missing).toMatchObject({ table: null, missingTableId: "tblGone", viewId: null, fields: [], guessedMapping: null });
+    expect(missing.tables.map((table) => table.id)).toEqual([TABLE, "tblBug"]);
   });
 
   it("链接站点与设置的应用不同；没设置应用；没登录 / 登录过期原样告知", async () => {
@@ -308,6 +311,7 @@ describe("看板（board）", () => {
     expect(board.fields.map((field) => field.id).sort()).toEqual(["fldDoc", "fldModule", "fldOwner", "fldPri", "fldProgress", "fldStatus", "fldTitle"]);
     expect(board.truncated).toBe(false);
     expect(board.mappingIssues).toEqual([]);
+    expect(board.viewMissing).toBeNull();
   });
 
   it("翻页取全（每页 500）；超过 5000 行只取前 5000 行并标 truncated", async () => {
@@ -322,10 +326,39 @@ describe("看板（board）", () => {
     expect(searches.every((request) => request.query.get("page_size") === "500")).toBe(true);
     expect(searches[1]!.query.get("page_token")).toBe("500");
     // 刚好 5000 行、没有更多：不算超出。
-    context.fake.bases.get(BASE)!.tables[0] = reqTable(many.slice(0, 1_000));
+    context.fake.bases.get(BASE)!.tables[0] = reqTable(many.slice(0, 5_000));
     const exact = await context.service.board("proj-1", { refresh: true });
     expect(exact).toMatchObject({ truncated: false });
-    expect(exact.records).toHaveLength(1_000);
+    expect(exact.records).toHaveLength(5_000);
+  });
+
+  it("Lark 一直说还有下一页、却不给行：翻到上限就停（标 truncated），不会一直翻", async () => {
+    const context = await setup();
+    let calls = 0;
+    context.fake.on(`POST /open-apis/bitable/v1/apps/${BASE}/tables/${TABLE}/records/search`, () => {
+      calls += 1;
+      return { json: { code: 0, msg: "success", data: { items: [], has_more: true, page_token: `p${String(calls)}`, total: 9 } } };
+    });
+    const board = await context.service.board("proj-1");
+    expect(board).toMatchObject({ records: [], truncated: true });
+    expect(calls).toBe(12);
+  });
+
+  it("手动刷新与先发起的读取同时进行：后完成的旧结果不覆盖刷新拿到的新结果", async () => {
+    const context = await setup();
+    let calls = 0;
+    context.fake.on(`POST /open-apis/bitable/v1/apps/${BASE}/tables/${TABLE}/records/search`, async () => {
+      calls += 1;
+      const title = calls === 1 ? "旧的读取" : "刷新读到的";
+      if (calls === 1) await new Promise((resolve) => setTimeout(resolve, 150));
+      return { json: { code: 0, msg: "success", data: { items: [{ record_id: "rec1", fields: { 需求名: title, 状态: "待办" } }], has_more: false, total: 1 } } };
+    });
+    const slow = context.service.board("proj-1");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const refreshed = await context.service.board("proj-1", { refresh: true });
+    expect(refreshed.records[0]!.title).toBe("刷新读到的");
+    expect((await slow).records[0]!.title).toBe("旧的读取");
+    expect((await context.service.board("proj-1")).records[0]!.title).toBe("刷新读到的");
   });
 
   it("缓存 30 秒（同一配置、视图、账号）；refresh 跳过缓存；过期重读；本机改了配置就丢掉", async () => {
@@ -357,6 +390,30 @@ describe("看板（board）", () => {
     expect(all.records).toHaveLength(3);
     expect(all.source.viewId).toBeNull();
     expect(await rejection(context.service.board("proj-1", { view: "bad view" }))).toMatchObject({ code: "VALIDATION_ERROR" });
+  });
+
+  it("视图在 Lark 里被删了（接入时选的或 ?view= 带的）：不按视图读、照样显示全部行，并标出 viewMissing", async () => {
+    const context = await setup({ board: boardConfig({ viewId: "vewGone" }) });
+    const board = await context.service.board("proj-1");
+    expect(board.records).toHaveLength(3);
+    expect(board).toMatchObject({ viewMissing: "vewGone", source: { configuredViewId: "vewGone", viewId: null } });
+    const search = context.fake.requests.find((request) => request.path.endsWith("/records/search"))!;
+    expect(JSON.parse(search.body)).toEqual({ automatic_fields: true });
+    const byParam = await context.service.board("proj-1", { view: "vewAlsoGone" });
+    expect(byParam.viewMissing).toBe("vewAlsoGone");
+    expect((await context.service.board("proj-1", { view: "vewDev" })).viewMissing).toBeNull();
+  });
+
+  it("读看板时顺手更新有锚点、标题变了的行的标题快照（尽力而为，不等它）", async () => {
+    const context = await setup({ items: [externalItem({ titleSnapshot: "旧标题" }), externalItem({ id: "item-2", recordId: "rec2", titleSnapshot: "订单导出", number: 13 })] });
+    await context.service.board("proj-1");
+    await context.service.anchorSync;
+    expect(context.remote.updateExternalItemTitle).toHaveBeenCalledTimes(1);
+    expect(context.remote.updateExternalItemTitle).toHaveBeenCalledWith("item-1", "注册流程简化");
+    context.remote.listExternalItems.mockRejectedValueOnce(new ApiError(503, "DEPENDENCY_UNAVAILABLE", "down"));
+    const board = await context.service.board("proj-1", { refresh: true });
+    await context.service.anchorSync;
+    expect(board.records).toHaveLength(3);
   });
 
   it("字段对应对不上：标出被删的字段与类型变了的分列，照样显示能显示的", async () => {
@@ -476,7 +533,10 @@ describe("错误归类与标题快照", () => {
   it("LarkApiError → 本机接口错误（登录类 409，不用 401）", () => {
     expect(toApiError(new LarkApiError("not_configured", "x"))).toMatchObject({ statusCode: 409, code: "LARK_NOT_CONFIGURED" });
     expect(toApiError(new LarkApiError("app_error", "x", { reason: "app_disabled" }))).toMatchObject({ statusCode: 409, code: "LARK_APP_ERROR", details: { reason: "app_disabled" } });
-    expect(toApiError(new LarkApiError("permission", "x", { code: 99991679 })).message).toContain("缺少 Lark 权限");
+    const scope = toApiError(new LarkApiError("permission", "x", { code: 99991679 }));
+    expect(scope.message).toContain("缺少 Lark 权限");
+    expect(scope.details).toMatchObject({ reason: "scope" });
+    expect(toApiError(new LarkApiError("permission", "x", { code: 1254302 })).details).toMatchObject({ reason: "resource" });
     expect(toApiError(new LarkApiError("rate_limited", "x"))).toMatchObject({ statusCode: 429, code: "LARK_RATE_LIMITED" });
     expect(toApiError(new LarkApiError("network", "ECONNREFUSED"))).toMatchObject({ statusCode: 502, code: "LARK_UNREACHABLE" });
     const other = toApiError(new LarkApiError("other", "something odd", { code: 1254002 }));

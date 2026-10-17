@@ -1,14 +1,15 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { requestProjectAction } from "../../../app/shell/shell-actions.js";
 import { Link } from "@tanstack/react-router";
 import type { LarkSite } from "@suduo/client-contracts";
-import { AlertTriangleIcon, ExternalLinkIcon, InboxIcon, LockKeyholeIcon, SearchXIcon, SettingsIcon } from "lucide-react";
+import { AlertTriangleIcon, ExternalLinkIcon, InboxIcon, KeyRoundIcon, LockKeyholeIcon, SearchXIcon, SettingsIcon } from "lucide-react";
 import { useEffect, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { classifyFailure } from "../../../feedback/classify.js";
 import { RegionError } from "../../../feedback/components/index.js";
 import { useT } from "../../../i18n/provider.js";
-import { larkKeys } from "../connection.js";
+import { larkKeys, useLarkConnection } from "../connection.js";
 
 /** 这些错误说明本机的 Lark 连接状态变了（没设置、没登录、登录过期、应用有问题）：重取连接状态，交给 LarkGate 显示。 */
 export const LARK_CONNECTION_CODES: ReadonlySet<string> = new Set(["LARK_NOT_CONFIGURED", "LARK_NOT_LOGGED_IN", "LARK_NEEDS_RELOGIN", "LARK_APP_ERROR"]);
@@ -28,7 +29,7 @@ export function LarkStateBlock({
   action?: ReactNode;
   className?: string;
   /** 哪一种说明（测试与端到端按它定位）。 */
-  state: "permission" | "not-found" | "site" | "no-board" | "empty";
+  state: "permission" | "scope" | "not-found" | "site" | "no-board" | "empty";
 }) {
   return (
     <section className={cn("flex flex-col items-center justify-center gap-3 px-6 py-12 text-center", className)} data-testid="lark-state" data-lark-state={state}>
@@ -76,12 +77,35 @@ export function LarkFailureState({
   const t = useT();
   const text = t.larkBoard;
   const queryClient = useQueryClient();
+  const connection = useLarkConnection();
   const failure = classifyFailure(error);
   const code = failure.code ?? "";
   useEffect(() => {
     if (LARK_CONNECTION_CODES.has(code)) void queryClient.invalidateQueries({ queryKey: larkKeys.connection });
   }, [code, queryClient]);
 
+  if (code === "LARK_PERMISSION" && failure.details?.["reason"] === "scope") {
+    // 应用没开通 / 你没授予所需权限：去开发者后台开通，管理员开通后重新登录（与「对这张表没有权限」分开说）。
+    const consoleUrl = connection.data?.app?.consoleUrl ?? null;
+    return (
+      <LarkStateBlock
+        state="scope"
+        icon={<KeyRoundIcon />}
+        title={text.states.scopeTitle}
+        description={failure.message}
+        action={
+          consoleUrl === null ? undefined : (
+            <Button asChild variant="primary">
+              <a href={consoleUrl} target="_blank" rel="noreferrer noopener">
+                <ExternalLinkIcon />
+                {t.lark.gate.openConsole}
+              </a>
+            </Button>
+          )
+        }
+      />
+    );
+  }
   if (code === "LARK_PERMISSION") {
     return (
       <LarkStateBlock
@@ -89,7 +113,8 @@ export function LarkFailureState({
         icon={<LockKeyholeIcon />}
         title={scope === "board" ? text.states.permissionTitle : text.peek.permissionTitle}
         description={text.states.permissionDescription}
-        action={openUrl === null ? undefined : <OpenInLarkButton url={openUrl} />}
+        // 速览 / 详情的底部已经有「在 Lark 打开」，这里只在看板上给。
+        action={openUrl === null || scope === "record" ? undefined : <OpenInLarkButton url={openUrl} />}
       />
     );
   }
@@ -100,6 +125,14 @@ export function LarkFailureState({
         icon={<SearchXIcon />}
         title={scope === "board" ? text.states.notFoundTitle : text.peek.notFoundTitle}
         description={scope === "board" ? text.states.notFoundDescription : text.peek.notFoundDescription}
+        action={
+          scope === "board" ? (
+            <Button variant="primary" onClick={() => requestProjectAction("manage")}>
+              <SettingsIcon />
+              {t.requirements.page.projectSettings}
+            </Button>
+          ) : undefined
+        }
       />
     );
   }

@@ -2,7 +2,7 @@ import { useSearch } from "@tanstack/react-router";
 import { RouteLoading } from "../../../app/pages/BootScreens.js";
 import { RequirementsPage, type RequirementsSearch } from "../../requirements/RequirementsPage.js";
 import { LarkRequirementsPage } from "./LarkRequirementsPage.js";
-import type { LarkBoardSearch } from "./model.js";
+import { boardParamFromSearch, type LarkBoardSearch } from "./model.js";
 import { useBoardSource } from "./queries.js";
 
 /**
@@ -11,7 +11,7 @@ import { useBoardSource } from "./queries.js";
  */
 export function RequirementsBoardRoute({ projectId }: { projectId: string }) {
   const search = useSearch({ strict: false }) as RequirementsSearch & LarkBoardSearch;
-  const source = useBoardSource(projectId, search.board);
+  const source = useBoardSource(projectId, boardParamFromSearch(search as Record<string, unknown>));
   if (source.pending) return <RouteLoading />;
   if (source.source === "lark" && source.board !== null) return <LarkRequirementsPage projectId={projectId} config={source.board} />;
   return <RequirementsPage projectId={projectId} />;

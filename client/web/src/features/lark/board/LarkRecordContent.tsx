@@ -1,6 +1,6 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import type { LarkCellDto, LarkRecordDto, LarkRecordLinkDto } from "@suduo/client-contracts";
-import type { ExternalItemActivityEntryDto } from "@suduo/cloud-contracts";
+import type { ExternalItemActivityEntryDto, ExternalItemDto } from "@suduo/cloud-contracts";
 import { ExternalLinkIcon, FileTextIcon, LinkIcon, TableIcon } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -15,6 +15,7 @@ import { useT } from "../../../i18n/provider.js";
 import { formatDateTime, formatRelativeTime } from "../../../ui/format.js";
 import { UserAvatar } from "../../requirements/components/UserAvatar.js";
 import { PriorityBadge } from "./LarkCard.js";
+import { anchorCode } from "./model.js";
 import { externalItemActivityQuery } from "./queries.js";
 
 /** 分段文字超过这么多字或行就先收起。 */
@@ -101,8 +102,8 @@ function MappedFields({ record }: { record: LarkRecordDto }) {
         <>
           <dt className="text-subtle-foreground">{text.assignee}</dt>
           <dd className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1">
-            {record.assignee.map((name) => (
-              <span key={name} className="inline-flex items-center gap-1.5">
+            {record.assignee.map((name, index) => (
+              <span key={`${name}-${String(index)}`} className="inline-flex items-center gap-1.5">
                 <Avatar size="md" aria-hidden="true">
                   <AvatarFallback name={name} />
                 </Avatar>
@@ -116,8 +117,8 @@ function MappedFields({ record }: { record: LarkRecordDto }) {
         <>
           <dt className="text-subtle-foreground">{text.tags}</dt>
           <dd className="m-0 flex flex-wrap gap-1">
-            {record.tags.map((tag) => (
-              <Badge key={tag.name} variant="outline">
+            {record.tags.map((tag, index) => (
+              <Badge key={`${tag.name}-${String(index)}`} variant="outline">
                 {tag.name}
               </Badge>
             ))}
@@ -180,8 +181,8 @@ export function LarkCellView({ cell, clamp = false }: { cell: LarkCellDto; clamp
     case "select":
       return (
         <span className="inline-flex flex-wrap gap-1">
-          {(cell.options ?? []).map((option) => (
-            <Badge key={option.name} variant="outline">
+          {(cell.options ?? []).map((option, index) => (
+            <Badge key={`${option.name}-${String(index)}`} variant="outline">
               {option.name}
             </Badge>
           ))}
@@ -194,8 +195,8 @@ export function LarkCellView({ cell, clamp = false }: { cell: LarkCellDto; clamp
     case "url":
       return (
         <span className="inline-flex flex-wrap gap-x-3 gap-y-1">
-          {(cell.links ?? []).map((link) => (
-            <a key={link.url} href={link.url} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 text-primary-text no-underline hover:underline">
+          {(cell.links ?? []).map((link, index) => (
+            <a key={`${link.url}-${String(index)}`} href={link.url} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 text-primary-text no-underline hover:underline">
               {link.text}
               <ExternalLinkIcon className="size-3" aria-hidden="true" />
             </a>
@@ -268,5 +269,24 @@ function ActivityEntry({ entry }: { entry: ExternalItemActivityEntryDto }) {
         </span>
       </div>
     </li>
+  );
+}
+
+/**
+ * 读不到这一行时（没登录、没权限、找不到）的锚点信息（需求 4.4「显示锚点的标题和链接」）：标题快照与短代号，
+ * 下面照常显示原因与动作。没有锚点（只浏览过）时不显示。
+ */
+export function AnchorFallback({ item, variant }: { item: ExternalItemDto; variant: "peek" | "page" }) {
+  const t = useT();
+  const title = item.titleSnapshot.trim() === "" ? t.larkBoard.card.untitled : item.titleSnapshot;
+  return (
+    <div className="flex flex-col gap-1" data-testid="lark-anchor-fallback">
+      {variant === "peek" ? (
+        <h2 className="m-0 text-page font-semibold break-words">{title}</h2>
+      ) : (
+        <h1 className="m-0 text-display font-semibold break-words">{title}</h1>
+      )}
+      <p className="m-0 text-caption text-subtle-foreground">{t.larkBoard.peek.anchorSnapshot(anchorCode(item))}</p>
+    </div>
   );
 }

@@ -29,7 +29,13 @@ export function LarkBoardSetting({ projectId, onLeave }: { projectId: string; on
   const connection = useLarkConnection();
   const board = config.data?.board ?? null;
   // 字段名与对不上的字段从看板数据里取（与需求页共用缓存）；没登录时只显示表名。
-  const data = useQuery({ ...larkBoardQuery(projectId, undefined), enabled: board !== null && connection.data?.kind === "signed_in" });
+  // 只为显示字段名：不轮询（需求页开着时自己每 60 秒刷新），有缓存就用缓存。
+  const data = useQuery({
+    ...larkBoardQuery(projectId, undefined),
+    enabled: board !== null && connection.data?.kind === "signed_in",
+    refetchInterval: false,
+    staleTime: 5 * 60_000,
+  });
   const [dialog, setDialog] = useState<ConnectLarkBoardMode | null>(null);
   const [confirm, setConfirm] = useState<"disconnect" | "change" | null>(null);
   const [busy, setBusy] = useState(false);
@@ -101,7 +107,14 @@ export function LarkBoardSetting({ projectId, onLeave }: { projectId: string; on
         </div>
         <div className="flex shrink-0 flex-wrap justify-end gap-1">
           {board === null ? (
-            <Button size="sm" variant="secondary" disabled={config.isPending} onClick={() => setDialog("connect")} data-testid="lark-board-connect">
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={config.isPending}
+              disabledReason={text.loadingConfig}
+              onClick={() => setDialog("connect")}
+              data-testid="lark-board-connect"
+            >
               {text.connect}
             </Button>
           ) : (

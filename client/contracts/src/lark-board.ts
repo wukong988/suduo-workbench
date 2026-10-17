@@ -89,6 +89,8 @@ export interface LarkInspectDto {
   /** 粘贴的链接去掉查询串（`https://x.larksuite.com/base/<token>`）；表链接用 `larkTableUrl` 拼。 */
   linkBase: string;
   tables: LarkTableDto[];
+  /** 链接里（或请求里选的）表在这个多维表格里找不到（可能已删除，或你没有权限）：此时 table 为 null，界面让人重新选。 */
+  missingTableId: string | null;
   /** 链接指明的（或请求里选的）表；没指明且不止一张表时为 null，界面让人选。只有一张表时就是它。 */
   table: LarkTableDto | null;
   /** 链接里带的视图（在 views 里才算）。 */
@@ -160,6 +162,8 @@ export interface LarkBoardDto {
   /** 从 Lark 读到的时刻（ISO）；本机缓存 30 秒。 */
   fetchedAt: string;
   mappingIssues: LarkMappingIssueDto[];
+  /** 要按的视图（接入时选的，或 `?view=`）在 Lark 里找不到了：这次没按视图读（全部行），界面说明并引导重选；正常为 null。 */
+  viewMissing: string | null;
 }
 
 /** 链接指向哪里：Lark 文档、知识库、多维表格、其他 Lark 页面，或普通网页。 */

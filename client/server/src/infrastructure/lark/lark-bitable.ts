@@ -117,7 +117,9 @@ export class LarkBitable {
     let pageToken: string | undefined;
     let total: number | null = null;
     const pageSize = Math.min(options.pageSize ?? SEARCH_PAGE_SIZE, SEARCH_PAGE_SIZE);
-    for (;;) {
+    // Lark 一直说还有下一页、却不给行时也会停下（最多比应有的多翻两页）。
+    const maxPages = Math.ceil(options.limit / pageSize) + 2;
+    for (let pageIndex = 0; ; pageIndex += 1) {
       const page = await this.client.request<Page<RawRecord> | null>({
         method: "POST",
         path: `/open-apis/bitable/v1/apps/${enc(baseToken)}/tables/${enc(tableId)}/records/search`,
@@ -131,7 +133,7 @@ export class LarkBitable {
       }
       const more = page?.has_more === true && typeof page.page_token === "string" && page.page_token !== "";
       if (!more) return { records, truncated: false, total };
-      if (records.length >= options.limit) return { records: records.slice(0, options.limit), truncated: true, total };
+      if (records.length >= options.limit || pageIndex + 1 >= maxPages) return { records: records.slice(0, options.limit), truncated: true, total };
       pageToken = page.page_token;
     }
   }

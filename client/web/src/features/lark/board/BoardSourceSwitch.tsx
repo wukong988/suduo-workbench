@@ -3,7 +3,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { cn } from "@/lib/utils";
 import { useT } from "../../../i18n/provider.js";
 import type { RequirementsSearch } from "../../requirements/RequirementsPage.js";
-import type { BoardSource, LarkBoardSearch } from "./model.js";
+import { boardParamFromSearch, type BoardSource, type LarkBoardSearch } from "./model.js";
 import { useBoardSource } from "./queries.js";
 
 /**
@@ -15,7 +15,7 @@ export function BoardSourceSwitch({ projectId, className }: { projectId: string;
   const t = useT();
   const navigate = useNavigate();
   const search = useSearch({ strict: false }) as RequirementsSearch & LarkBoardSearch;
-  const source = useBoardSource(projectId, search.board);
+  const source = useBoardSource(projectId, boardParamFromSearch(search as Record<string, unknown>));
   if (!source.available) return null;
   const change = (next: BoardSource) => {
     if (next === source.source) return;

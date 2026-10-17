@@ -113,6 +113,7 @@ export function RequirementsRealtimeProvider({ enabled, children }: { enabled: b
           if (!stopped && source === next) {
             void queryClient.invalidateQueries({ queryKey: requirementKeys.all });
             void queryClient.invalidateQueries({ queryKey: larkBoardKeys.projects });
+            void queryClient.invalidateQueries({ queryKey: larkBoardKeys.itemActivities });
           }
         });
       }
@@ -123,6 +124,7 @@ export function RequirementsRealtimeProvider({ enabled, children }: { enabled: b
         if (openedOnce) {
           void queryClient.invalidateQueries({ queryKey: requirementKeys.all });
           void queryClient.invalidateQueries({ queryKey: larkBoardKeys.projects });
+          void queryClient.invalidateQueries({ queryKey: larkBoardKeys.itemActivities });
           resyncRooms(queryClient);
         }
         openedOnce = true;

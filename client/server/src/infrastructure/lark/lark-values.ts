@@ -189,7 +189,8 @@ function urlCell(value: unknown): LarkCellDto | null {
   for (const item of items) {
     const entry = record(item);
     const link = entry === null ? str(item) : str(entry["link"]);
-    if (link === null || link.trim() === "") continue;
+    // 只认 http(s)：界面会把它做成可点的链接。
+    if (link === null || !/^https?:\/\//iu.test(link.trim())) continue;
     const text = entry === null ? link : (str(entry["text"]) ?? link);
     links.push({ text: text.trim() === "" ? link : text, url: link });
   }
@@ -240,13 +241,30 @@ function computedCell(value: unknown): LarkCellDto | null {
     const innerType = typeof wrapped["type"] === "number" ? wrapped["type"] : null;
     const inner = wrapped["value"];
     if (innerType !== null && innerType !== LARK_FIELD_TYPES.lookup && innerType !== LARK_FIELD_TYPES.formula) {
-      // 内层是同一类型值的数组：数字、日期等多半只有一个；文本是分段数组，整体交给文本转换。
-      const unwrapped = Array.isArray(inner) && inner.length === 1 && innerType !== LARK_FIELD_TYPES.text ? inner[0] : inner;
-      return larkCell(unwrapped, { type: innerType });
+      // 内层是同一类型值的数组；文本是分段数组，整体交给文本转换。数字、日期等有几个就逐个转换再连起来（不把 1、2、3 拼成 123）。
+      if (!Array.isArray(inner) || innerType === LARK_FIELD_TYPES.text) return larkCell(inner, { type: innerType });
+      if (inner.length === 1) return larkCell(inner[0], { type: innerType });
+      return joinCells(inner.map((value) => larkCell(value, { type: innerType })));
     }
     return guessCell(inner);
   }
   return guessCell(value);
+}
+
+/** 几个单元格并成一个（查找引用的多个值）：种类取第一个，文字用分隔符连起来，选项、链接、名字合在一起。 */
+function joinCells(cells: ReadonlyArray<LarkCellDto | null>): LarkCellDto | null {
+  const present = cells.filter((cell): cell is LarkCellDto => cell !== null);
+  if (present.length === 0) return null;
+  const options = present.flatMap((cell) => cell.options ?? []);
+  const links = present.flatMap((cell) => cell.links ?? []);
+  const names = present.flatMap((cell) => cell.names ?? []);
+  return {
+    kind: present[0]!.kind === "date" ? "text" : present[0]!.kind,
+    text: clip(present.map((cell) => cell.text).join(LIST_SEPARATOR)),
+    ...(options.length === 0 ? {} : { options }),
+    ...(links.length === 0 ? {} : { links }),
+    ...(names.length === 0 ? {} : { names }),
+  };
 }
 
 function locationCell(value: unknown): LarkCellDto | null {

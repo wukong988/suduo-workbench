@@ -124,6 +124,8 @@ describe("larkCell", () => {
       links: [{ text: "设计稿", url: "https://figma.com/x" }],
     });
     expect(larkCell({ link: "https://figma.com/x", text: "" }, { type: T.url })?.links).toEqual([{ text: "https://figma.com/x", url: "https://figma.com/x" }]);
+    // 只认 http(s) 的链接（界面会做成可点的）。
+    expect(larkCell({ link: "javascript:alert(1)", text: "x" }, { type: T.url })).toBeNull();
     const files = larkCell([{ file_token: "box1", name: "a.png", size: 1, type: "image/png", url: "u", tmp_url: "t" }], { type: T.attachment });
     expect(files).toEqual({ kind: "files", text: "a.png", names: ["a.png"] });
     expect(larkCell({ link_record_ids: ["rec1", "rec2"] }, { type: T.duplexLink })).toEqual({ kind: "other", text: "rec1, rec2" });
@@ -137,6 +139,9 @@ describe("larkCell", () => {
     expect(larkCell({ type: 1, value: [{ type: "text", text: "合计 3" }] }, { type: T.formula })).toEqual({ kind: "text", text: "合计 3" });
     expect(larkCell({ type: 2, value: [42] }, { type: T.formula })).toEqual({ kind: "number", text: "42" });
     expect(larkCell({ type: 5, value: [1_700_000_000_000] }, { type: T.lookup })?.kind).toBe("date");
+    // 查找引用的多个值逐个转换再连起来，不拼成一串。
+    expect(larkCell({ type: 2, value: [1, 2, 3] }, { type: T.lookup })).toEqual({ kind: "number", text: "1, 2, 3" });
+    expect(larkCell({ type: 3, value: ["P0", "P1"] }, { type: T.lookup })).toMatchObject({ kind: "select", text: "P0, P1", options: [{ name: "P0" }, { name: "P1" }] });
     expect(larkCell([{ type: "text", text: "旧接口" }], { type: T.lookup })).toEqual({ kind: "text", text: "旧接口" });
   });
 

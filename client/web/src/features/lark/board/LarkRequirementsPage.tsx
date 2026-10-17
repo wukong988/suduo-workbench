@@ -120,26 +120,46 @@ export function LarkRequirementsPage({ projectId, config }: { projectId: string;
   };
 
   const board = useQuery({ ...larkBoardQuery(projectId, search.lview), enabled: ready });
-  const items = useQuery({ ...externalItemsQuery(projectId), enabled: ready });
+  // 锚点在云端，不用 Lark 登录也能读（卡片的 LK-n、速览读不到 Lark 时的标题快照）。
+  const items = useQuery(externalItemsQuery(projectId));
   const { refresh, refreshing } = useRefreshLarkBoard(projectId, search.lview);
   const data = board.data;
   const anchors = useMemo(() => anchorIndex(items.data?.items, config.baseToken, config.tableId), [items.data, config.baseToken, config.tableId]);
 
-  // ---------- 搜索（本机筛选，输入后写进地址） ----------
+  // ---------- 搜索（本机筛选，输入防抖后写进地址；与 SuDuo 看板同一写法） ----------
   const [query, setQuery] = useState(search.q ?? "");
+  const [composing, setComposing] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
+  // 自己写进地址的值回流时不覆盖输入框；地址从别处变了（回退、点链接）才同步回输入框。
+  const written = useRef(search.q);
   useEffect(() => {
+    if (search.q === written.current) return;
+    written.current = search.q;
+    setQuery(search.q ?? "");
+  }, [search.q]);
+  useEffect(() => {
+    if (composing) return undefined; // 拼音输入的中间态不筛选。
     const trimmed = query.trim();
     if (trimmed === (search.q ?? "")) return undefined;
-    const timer = window.setTimeout(() => setSearch({ q: trimmed === "" ? undefined : trimmed }), 250);
+    const timer = window.setTimeout(() => {
+      const next = trimmed === "" ? undefined : trimmed;
+      written.current = next;
+      setSearch({ q: next });
+    }, 250);
     return () => window.clearTimeout(timer);
-  }, [query, search.q, setSearch]);
+  }, [query, composing, search.q, setSearch]);
   const clearAll = () => {
     setQuery("");
+    written.current = undefined;
     setSearch({ q: undefined, col: undefined, pri: undefined, tag: undefined });
   };
+  // 筛选用的是已经稳定的搜索词（拼音组字时不算）。
+  const activeQuery = composing ? (search.q ?? "") : query;
 
-  const filters = useMemo(() => ({ query, column: search.col, priorities: search.pri, tags: search.tag }), [query, search.col, search.pri, search.tag]);
+  const filters = useMemo(
+    () => ({ query: activeQuery, column: search.col, priorities: search.pri, tags: search.tag }),
+    [activeQuery, search.col, search.pri, search.tag],
+  );
   const filtered = hasFilters(filters);
   const visible = useMemo(() => (data === undefined ? [] : filterRecords(data.records, filters)), [data, filters]);
   const columns = useMemo(
@@ -312,117 +332,124 @@ export function LarkRequirementsPage({ projectId, config }: { projectId: string;
         </DropdownMenu>
       </header>
 
-      <LarkGate connection={connection.data} purpose="board" className="flex-1">
-        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border pr-4 pl-5">
-          <label className="relative flex w-62 items-center">
-            <span className="sr-only">{text.page.searchLabel}</span>
-            <SearchIcon className="pointer-events-none absolute left-2.5 size-3.5 text-subtle-foreground" aria-hidden="true" />
-            <Input
-              ref={searchRef}
-              className="h-7 pr-7 pl-8"
-              placeholder={text.page.searchPlaceholder}
-              value={query}
-              data-testid="lark-search"
-              onChange={(event) => setQuery(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-                  setQuery("");
-                  event.currentTarget.blur();
-                }
-              }}
-            />
-            {query === "" ? (
-              <Kbd className="pointer-events-none absolute right-2">/</Kbd>
-            ) : (
-              <button
-                type="button"
-                aria-label={t.requirements.page.clearSearch}
-                className="absolute right-1.5 inline-flex size-5 items-center justify-center rounded-xs text-subtle-foreground hover:bg-muted hover:text-foreground"
-                onClick={() => setQuery("")}
-              >
-                <XIcon className="size-3" />
-              </button>
-            )}
-          </label>
-          {data === undefined ? null : <BoardFilters board={data} search={search} setSearch={setSearch} />}
-          {filtered ? (
-            <Button size="sm" variant="ghost" onClick={clearAll}>
-              {t.requirements.page.clearFilters}
-            </Button>
+      {/* 没登录等空态在剩余区域里居中；可用时工具栏与看板照常铺满（缺权限的提示横幅不被拉高）。 */}
+      <div className="flex min-h-0 flex-1 flex-col justify-center">
+        <LarkGate connection={connection.data} purpose="board">
+          <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border pr-4 pl-5">
+            <label className="relative flex w-62 items-center">
+              <span className="sr-only">{text.page.searchLabel}</span>
+              <SearchIcon className="pointer-events-none absolute left-2.5 size-3.5 text-subtle-foreground" aria-hidden="true" />
+              <Input
+                ref={searchRef}
+                className="h-7 pr-7 pl-8"
+                placeholder={text.page.searchPlaceholder}
+                value={query}
+                data-testid="lark-search"
+                onChange={(event) => setQuery(event.target.value)}
+                onCompositionStart={() => setComposing(true)}
+                onCompositionEnd={() => setComposing(false)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+                    setQuery("");
+                    event.currentTarget.blur();
+                  }
+                }}
+              />
+              {query === "" ? (
+                <Kbd className="pointer-events-none absolute right-2">/</Kbd>
+              ) : (
+                <button
+                  type="button"
+                  aria-label={t.requirements.page.clearSearch}
+                  className="absolute right-1.5 inline-flex size-5 items-center justify-center rounded-xs text-subtle-foreground hover:bg-muted hover:text-foreground"
+                  onClick={() => setQuery("")}
+                >
+                  <XIcon className="size-3" />
+                </button>
+              )}
+            </label>
+            {data === undefined ? null : <BoardFilters board={data} search={search} setSearch={setSearch} />}
+            {filtered ? (
+              <Button size="sm" variant="ghost" onClick={clearAll}>
+                {t.requirements.page.clearFilters}
+              </Button>
+            ) : null}
+            {data === undefined ? null : <ViewMenu board={data} onChange={(lview) => setSearch({ lview, lark: undefined })} />}
+          </div>
+
+          {data !== undefined && board.isError ? (
+            <RefreshFailed error={board.error} busy={board.isFetching || refreshing} onRetry={() => void refresh()} />
           ) : null}
-          {data === undefined ? null : <ViewMenu board={data} onChange={(lview) => setSearch({ lview, lark: undefined })} />}
-        </div>
+          {data === undefined ? null : (
+            <BoardNotices board={data} onFixMapping={() => requestProjectAction("manage")} onAllRows={() => setSearch({ lview: "", lark: undefined })} />
+          )}
 
-        {data !== undefined && board.isError ? (
-          <RefreshFailed error={board.error} busy={board.isFetching || refreshing} onRetry={() => void refresh()} />
-        ) : null}
-        {data === undefined ? null : <BoardNotices board={data} onFixMapping={() => requestProjectAction("manage")} />}
-
-        <div ref={viewRef} className="relative flex min-h-0 flex-1">
-          {data === undefined ? (
-            board.isError ? (
-              <div className="flex flex-1 items-center justify-center">
-                <LarkFailureState error={board.error} scope="board" openUrl={tableUrl} busy={board.isFetching} onRetry={() => void board.refetch()} />
+          <div ref={viewRef} className="relative flex min-h-0 flex-1">
+            {data === undefined ? (
+              board.isError ? (
+                <div className="flex flex-1 items-center justify-center">
+                  <LarkFailureState error={board.error} scope="board" openUrl={tableUrl} busy={board.isFetching} onRetry={() => void board.refetch()} />
+                </div>
+              ) : (
+                <BoardSkeleton />
+              )
+            ) : data.records.length === 0 ? (
+              <div className="flex flex-1 items-center justify-center bg-background">
+                <LarkStateBlock
+                  state="empty"
+                  icon={<InboxIcon />}
+                  title={text.states.emptyTitle}
+                  description={text.states.emptyDescription}
+                  action={<OpenInLarkButton url={tableUrl} />}
+                />
               </div>
+            ) : filtered && visible.length === 0 ? (
+              <div className="flex flex-1 items-center justify-center bg-background">
+                <EmptyState
+                  size="page"
+                  title={search.q === undefined ? t.requirements.noResult.filteredTitle : t.requirements.noResult.searchTitle(search.q)}
+                  description={t.requirements.noResult.filteredDescription}
+                  action={{ label: t.requirements.page.clearFilters, onClick: clearAll }}
+                />
+              </div>
+            ) : view === "board" ? (
+              <LarkBoardView
+                columns={columns}
+                groups={groups}
+                anchors={anchors}
+                selectedId={peekId ?? selectedId}
+                filtered={filtered}
+                onSelect={(record) => setSelectedId(record.recordId)}
+                onOpen={openPeek}
+              />
             ) : (
-              <BoardSkeleton />
-            )
-          ) : data.records.length === 0 ? (
-            <div className="flex flex-1 items-center justify-center bg-background">
-              <LarkStateBlock
-                state="empty"
-                icon={<InboxIcon />}
-                title={text.states.emptyTitle}
-                description={text.states.emptyDescription}
-                action={<OpenInLarkButton url={tableUrl} />}
+              <LarkListView
+                columns={columns}
+                groups={groups}
+                anchors={anchors}
+                selectedId={peekId ?? selectedId}
+                filtered={filtered}
+                onSelect={(record) => setSelectedId(record.recordId)}
+                onOpen={openPeek}
               />
-            </div>
-          ) : filtered && visible.length === 0 ? (
-            <div className="flex flex-1 items-center justify-center bg-background">
-              <EmptyState
-                size="page"
-                title={search.q === undefined ? t.requirements.noResult.filteredTitle : t.requirements.noResult.searchTitle(search.q)}
-                description={t.requirements.noResult.filteredDescription}
-                action={{ label: t.requirements.page.clearFilters, onClick: clearAll }}
+            )}
+            {peekId === null ? null : (
+              <LarkPeek
+                key="lark-peek"
+                projectId={projectId}
+                recordId={peekId}
+                column={peekColumn}
+                anchor={anchors.get(peekId) ?? null}
+                tableUrl={tableUrl}
+                focusOnOpen={focusPeek}
+                onClose={closePeek}
+                onPrev={peekNeighbour(-1)}
+                onNext={peekNeighbour(1)}
               />
-            </div>
-          ) : view === "board" ? (
-            <LarkBoardView
-              columns={columns}
-              groups={groups}
-              anchors={anchors}
-              selectedId={peekId ?? selectedId}
-              filtered={filtered}
-              onSelect={(record) => setSelectedId(record.recordId)}
-              onOpen={openPeek}
-            />
-          ) : (
-            <LarkListView
-              columns={columns}
-              groups={groups}
-              anchors={anchors}
-              selectedId={peekId ?? selectedId}
-              filtered={filtered}
-              onSelect={(record) => setSelectedId(record.recordId)}
-              onOpen={openPeek}
-            />
-          )}
-          {peekId === null ? null : (
-            <LarkPeek
-              key="lark-peek"
-              projectId={projectId}
-              recordId={peekId}
-              column={peekColumn}
-              anchor={anchors.get(peekId) ?? null}
-              tableUrl={tableUrl}
-              focusOnOpen={focusPeek}
-              onClose={closePeek}
-              onPrev={peekNeighbour(-1)}
-              onNext={peekNeighbour(1)}
-            />
-          )}
-        </div>
-      </LarkGate>
+            )}
+          </div>
+        </LarkGate>
+      </div>
     </div>
   );
 }
@@ -457,11 +484,26 @@ function RefreshFailed({ error, busy, onRetry }: { error: unknown; busy: boolean
 }
 
 /** 截断、字段对不上时的横幅（需求 11.2：只说明，不挡）。 */
-function BoardNotices({ board, onFixMapping }: { board: LarkBoardDto; onFixMapping(): void }) {
+function BoardNotices({ board, onFixMapping, onAllRows }: { board: LarkBoardDto; onFixMapping(): void; onAllRows(): void }) {
   const text = useT().larkBoard.states;
-  if (!board.truncated && board.mappingIssues.length === 0) return null;
+  if (!board.truncated && board.mappingIssues.length === 0 && board.viewMissing === null) return null;
+  // 视图找不到：接入时选的 → 去项目设置重选；地址上带的 → 回到全部行。
+  const configuredMissing = board.viewMissing !== null && board.viewMissing === board.source.configuredViewId;
   return (
     <div className="flex flex-col gap-2 border-b border-border px-5 py-2">
+      {board.viewMissing === null ? null : (
+        <Banner
+          tone="warning"
+          data-testid="lark-view-missing"
+          actions={
+            <Button size="sm" variant="ghost" onClick={configuredMissing ? onFixMapping : onAllRows}>
+              {configuredMissing ? text.fixMapping : text.allRowsAction}
+            </Button>
+          }
+        >
+          {text.viewMissing}
+        </Banner>
+      )}
       {board.truncated ? (
         <Banner tone="info" data-testid="lark-truncated">
           {text.truncated}
@@ -615,7 +657,7 @@ function ViewMenu({ board, onChange }: { board: LarkBoardDto; onChange(value: st
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
-        <Button size="sm" variant="ghost" className="ml-auto" data-testid="lark-view-menu" aria-label={text.view}>
+        <Button size="sm" variant="ghost" className="ml-auto" data-testid="lark-view-menu" title={text.view}>
           <LayersIcon className="size-3.5" />
           {current === null ? currentName : text.viewValue(currentName)}
         </Button>

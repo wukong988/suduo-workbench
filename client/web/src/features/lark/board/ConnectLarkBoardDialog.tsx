@@ -20,7 +20,7 @@ import { larkKeys, useLarkConnection } from "../connection.js";
 import { LarkGate } from "../LarkGate.js";
 import { LarkCard } from "./LarkCard.js";
 import { LARK_CONNECTION_CODES } from "./LarkStates.js";
-import { fieldCandidates, mappingComplete, previewRecord } from "./model.js";
+import { fieldCandidates, mappingComplete, previewRecord, sameMapping } from "./model.js";
 import { larkBoardKeys } from "./queries.js";
 
 /** 接入（新接一张表）、改字段对应（同一张表）、换表（重新粘贴链接）。 */
@@ -140,7 +140,7 @@ export function ConnectLarkBoardDialog({
   const singleSelects = fieldCandidates(fields, "column");
   const complete = table !== null && mappingComplete(mapping);
   const dirty = editing
-    ? mapping !== null && (JSON.stringify(mapping) !== JSON.stringify(current.fieldMapping) || viewId !== current.viewId)
+    ? mapping !== null && (!sameMapping(mapping, current.fieldMapping) || viewId !== current.viewId)
     : url.trim() !== "" || result !== null;
 
   const save = async () => {
@@ -206,6 +206,11 @@ export function ConnectLarkBoardDialog({
           </form>
           <p className="m-0 text-caption text-subtle-foreground">{text.linkHint}</p>
           {inspectError === null ? null : <InlineError kind={inspectError.kind}>{text.inspectFailed(inspectError.message)}</InlineError>}
+          {result?.missingTableId == null ? null : (
+            <Banner tone="warning" data-testid="lark-connect-missing-table">
+              {text.missingTable}
+            </Banner>
+          )}
           {result === null ? null : (
             <p className="m-0 flex items-center gap-1.5 text-small" data-testid="lark-connect-recognized">
               <CheckCircle2Icon className="size-4 shrink-0 text-success" aria-hidden="true" />
@@ -269,7 +274,8 @@ export function ConnectLarkBoardDialog({
               {result.preview.length === 0 ? (
                 <p className="m-0 text-caption text-subtle-foreground">{text.previewEmpty}</p>
               ) : (
-                <div className="flex gap-3 overflow-x-auto pb-1" data-testid="lark-connect-preview">
+                // 预览只是看效果：卡片不可聚焦、不进读屏（字段对应的选择已经说清楚了）。
+                <div className="flex gap-3 overflow-x-auto pb-1" data-testid="lark-connect-preview" aria-hidden="true">
                   {result.preview.map((row) => {
                     const card = previewRecord(row, mapping);
                     const columnName = card.columnName ?? t.larkBoard.column.empty;
@@ -301,7 +307,7 @@ export function ConnectLarkBoardDialog({
         {/* 每个对话框只有一个主要按钮：没登录时是「用 Lark 登录」，识别前是「识别」，识别后是「接入」。 */}
         <Button
           type="button"
-          variant={table === null ? "secondary" : "primary"}
+          variant={ready && table !== null ? "primary" : "secondary"}
           loading={saving}
           disabled={!complete || !ready}
           disabledReason={!ready ? text.loginFirst : table === null ? text.inspectFirst : text.requiredHint}
@@ -364,6 +370,7 @@ function SlotMulti({
   const t = useT();
   const text = t.larkBoard.connect;
   const labelId = useId();
+  const valueId = useId();
   const hintId = useId();
   const candidates = fieldCandidates(fields, slot);
   const names = value.map((id) => fields.find((field) => field.id === id)?.name).filter((name): name is string => name !== undefined);
@@ -376,7 +383,7 @@ function SlotMulti({
         <DropdownMenuTrigger asChild>
           <button
             type="button"
-            aria-labelledby={labelId}
+            aria-labelledby={`${labelId} ${valueId}`}
             aria-describedby={hintId}
             data-testid="lark-map-multi"
             data-lark-slot={slot}
@@ -385,7 +392,7 @@ function SlotMulti({
               "hover:border-border-strong focus-visible:border-primary focus-visible:ring-3 focus-visible:ring-primary-soft",
             )}
           >
-            <span className={cn("truncate", names.length === 0 && "text-subtle-foreground")}>
+            <span id={valueId} className={cn("truncate", names.length === 0 && "text-subtle-foreground")}>
               {names.length === 0 ? text.pickSome : names.join(t.lark.listSeparator)}
             </span>
             <ChevronDownIcon className="size-4 shrink-0 text-subtle-foreground" aria-hidden="true" />

@@ -7,10 +7,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useT } from "../../../i18n/provider.js";
 import { useLarkConnection } from "../connection.js";
 import { LarkGate } from "../LarkGate.js";
-import { LarkRecordContent } from "./LarkRecordContent.js";
+import { AnchorFallback, LarkRecordContent } from "./LarkRecordContent.js";
 import { LarkFailureState, OpenInLarkButton } from "./LarkStates.js";
 import { anchorCode } from "./model.js";
-import { externalBoardConfigQuery, larkRecordQuery } from "./queries.js";
+import { externalBoardConfigQuery, externalItemsQuery, larkRecordQuery } from "./queries.js";
 
 /** 详情页地址上的参数：换表后旧表的行带上它自己的 base / table（从讨论、会话打开时用）。 */
 export interface LarkDetailSearch {
@@ -41,9 +41,17 @@ export function LarkDetailPage({ projectId, recordId, search }: { projectId: str
   const config = useQuery(externalBoardConfigQuery(projectId));
   const at = search.base !== undefined && search.table !== undefined ? { baseToken: search.base, tableId: search.table } : {};
   const record = useQuery({ ...larkRecordQuery(projectId, recordId, at), enabled: ready });
+  // 锚点在云端，没登录 Lark 也能读：读不到这一行时显示它的标题快照。
+  const items = useQuery(externalItemsQuery(projectId));
+  const baseToken = search.base ?? config.data?.board?.baseToken;
+  const tableId = search.table ?? config.data?.board?.tableId;
+  const anchor =
+    record.data?.externalItem ??
+    items.data?.items.find((item) => item.recordId === recordId && item.baseToken === baseToken && item.tableId === tableId) ??
+    null;
   const tableUrl = config.data?.board?.url ?? null;
-  const openUrl = record.data?.sharedUrl ?? tableUrl;
-  const code = record.data?.externalItem === null || record.data === undefined ? null : anchorCode(record.data.externalItem);
+  const openUrl = record.data?.sharedUrl ?? anchor?.url ?? tableUrl;
+  const code = anchor === null ? null : anchorCode(anchor);
 
   const back = () => {
     if (fromList) {
@@ -97,6 +105,7 @@ export function LarkDetailPage({ projectId, recordId, search }: { projectId: str
       </header>
       <div className="flex min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-[880px] flex-col gap-6 px-8 py-6">
+          {record.data === undefined && anchor !== null && (!ready || record.isError) ? <AnchorFallback item={anchor} variant="page" /> : null}
           <LarkGate connection={connection.data} purpose="detail">
             {record.data !== undefined ? (
               <LarkRecordContent record={record.data} variant="page" />

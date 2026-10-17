@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 699,
+  "total": 702,
   "files": {
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
@@ -196,6 +196,7 @@
       "lark-connect-dialog",
       "lark-connect-inspect",
       "lark-connect-mapping",
+      "lark-connect-missing-table",
       "lark-connect-preview",
       "lark-connect-recognized",
       "lark-connect-save",
@@ -235,6 +236,7 @@
     "web/src/features/lark/board/LarkRecordContent.tsx": [
       "lark-activity",
       "lark-activity-empty",
+      "lark-anchor-fallback",
       "lark-links",
       "lark-mapped-fields",
       "lark-old-table",
@@ -256,6 +258,7 @@
       "lark-source-line",
       "lark-truncated",
       "lark-view-menu",
+      "lark-view-missing",
       "lark-view-switch"
     ],
     "web/src/features/lark/board/LarkStates.tsx": [

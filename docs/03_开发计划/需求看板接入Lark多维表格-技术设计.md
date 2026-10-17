@@ -507,6 +507,13 @@ THIRD_PARTY_NOTICES.md  [MODIFY] 新增 undici
 - 飞书开放平台文档：令牌约 2 小时、refresh token 约 7 天（以返回值为准）、每次续期换新且旧的立即作废；需重新授权：20037（过期）、20064（撤销）、20073（已用过）；20074 应用未开启刷新；授权满 365 天须重新授权；授权码方式的回调地址须在安全设置逐个登记、不支持通配符（退路方案用）。`user_info` 的名字、头像、`open_id`、`union_id`、`tenant_key` 不需要额外权限。
 - 未核实：令牌端点 v3 续期请求的具体字段（参照 lark-cli，X2 实测）；Lark 业务接口里「令牌失效」「缺少权限」的具体错误码（X2 实测补齐）；Lark 删除记录能否恢复（X4 在测试表上实测）。
 
+### 12.6 2026-10-17 X3 多维表格接口与错误码核对（官方文档，未用真实的表实测）
+
+- 接口字段名按飞书开放平台文档核对：`apps/:app_token`（`data.app.name`）、`tables` / `fields` / `views`（`page_size` ≤ 100；字段 `field_id`、`field_name`、`type`、`ui_type`、`is_primary`、`property.options[]{id,name,color}`，颜色序号 0–54）、`records/search`（`page_size` ≤ 500；体 `view_id`、`automatic_fields`；有 `filter` / `sort` 时 `view_id` 被忽略）、`records/batch_get`（体 `record_ids` ≤ 100、`with_shared_url`、`automatic_fields`；回 `records[].shared_url`、`absent_record_ids`、`forbidden_record_ids`）、`wiki/v2/spaces/get_node`（`data.node.obj_type` / `obj_token`）。行的 `fields` 以字段名为键。
+- 取值格式：search 与 batch_get 的文本是分段数组 `[{type,text,link?}]`，人员 `[{id,name,…}]`，超链接 `{link,text}`，附件 `[{file_token,name,…}]`，关联 `{link_record_ids}`，公式 / 查找引用 `{type,value:[…]}`；旧版「列出记录」接口另有写法，读取侧两种都认（`lark-values.ts`）。
+- 错误码归类（`lark-errors.ts`）：令牌失效 99991668 / 99991677；没有权限 99991672 / 99991679 / 99991676、1254302 / 1254303 / 1254304、131006、1770032；不存在 1254003–1254006 / 1254009、1254040–1254045、131005、1770002 / 1770003；稍后再试 99991400、1254290、1254607、1254036。X2 暂列的 91403（不属于多维表格 / 文档 / 知识库）已去掉。
+- 未核实：真实接口的关联、公式字段返回是否与文档示例一致；各错误码的 HTTP 状态在不同文档里不一致（一律按错误码归类）。
+
 ---
 
 ## 变更记录
@@ -517,3 +524,4 @@ THIRD_PARTY_NOTICES.md  [MODIFY] 新增 undici
 | 2026-10-17 | 按独立复核修订：K7 决定只追加；新增 K9–K14；本机会话绑定改为新表；接口与文件清单补全；证据去敏 |
 | 2026-10-17 | 按第二次独立复核修订：代次号与退出等待续期（K18）、工具与登录状态解耦（K13、K22）、需要重新登录只认续期端点三个错误码（K17）、多进程共用数据目录、登录态与进行中分开、只改 Secret 不退出、登录会话单独成文件（K20）、讨论任务分开所有者与点按者（K21）、未登录可以仍然开工、退路方案的代价写清、日志脱敏、证据去敏 |
 | 2026-10-17 | 用户确认 K3 / K11 / K12，选定成员本人登录：新增 K15–K19、4.0 Lark 账号流程与连接状态、本机登录接口与存储；设备授权码实测（12.5）；分片改为 X1–X7（新增 X2 Lark 账号） |
+| 2026-10-17 | X3：补 12.6（多维表格接口字段与错误码按文档核对）；本机看板接口另加开发用的 `SUDUO_LARK_DEV_ENDPOINT`（只认 loopback，界面验证时指到假 Lark） |

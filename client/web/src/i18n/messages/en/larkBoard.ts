@@ -74,6 +74,9 @@ export const larkBoard: typeof zh = {
     emptyDescription: "The table is empty, or your Lark permissions don't let you see any rows (this happens when the table uses advanced permissions).",
     loadFailed: (message: string) => `Couldn't load the Lark board: ${message}`,
     refreshFailed: (message: string) => `Couldn't refresh from Lark, so this is what was read last time: ${message}`,
+    scopeTitle: "A Lark permission is missing",
+    viewMissing: "The chosen view can't be found in Lark (it may have been deleted), so all rows are shown.",
+    allRowsAction: "Show all rows",
     truncated: "This table has more than 5,000 rows; only the first 5,000 are shown. Open it in Lark to see everything, or pick a view when connecting.",
     mappingIssues: (count: number) =>
       count === 1
@@ -100,6 +103,7 @@ export const larkBoard: typeof zh = {
     },
     links: "Links",
     noLinks: "No links",
+    anchorSnapshot: (code: string) => `${code} · title last seen in SuDuo`,
     oldTable: "This row is from a table connected earlier",
     oldTableDescription: "The current field mapping doesn't apply to it, so its fields are listed below by their Lark names.",
     allFields: "Fields",
@@ -128,6 +132,7 @@ export const larkBoard: typeof zh = {
     mappingLabel: "Field mapping:",
     mappingUnknown: "Sign in to Lark to see field names",
     issues: (slots: string) => `Fields that no longer match: ${slots}. Click “Edit field mapping” to pick again.`,
+    loadingConfig: "Loading this project's board settings…",
     connect: "Connect a Lark board",
     editMapping: "Edit field mapping",
     changeTable: "Change table",
@@ -163,6 +168,7 @@ export const larkBoard: typeof zh = {
     loginFirst: "Sign in to Lark first",
     recognized: (base: string, table: string | null, view: string | null) =>
       [`Base “${base}”`, table === null ? null : `table “${table}”`, view === null ? null : `view “${view}”`].filter((part) => part !== null).join(" · "),
+    missingTable: "The table in the link can't be found in this Base (it may have been deleted, or you don't have access). Choose a table again.",
     tableLabel: "Table",
     tablePlaceholder: "Choose a table",
     pickTable: "This Base has several tables. Choose one.",

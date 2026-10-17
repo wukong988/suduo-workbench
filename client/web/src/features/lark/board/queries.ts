@@ -18,6 +18,8 @@ export const larkBoardKeys = {
   record: (projectId: string, recordId: string, baseToken: string | undefined, tableId: string | undefined) =>
     ["lark", "project", projectId, "record", recordId, baseToken ?? null, tableId ?? null] as const,
   activity: (externalItemId: string) => ["lark", "item", externalItemId, "activity"] as const,
+  /** 全部锚点的 SuDuo 动态（断线重连后补拉）。 */
+  itemActivities: ["lark", "item"] as const,
 };
 
 /** 项目的外部看板配置（云端）：没接为 `{ board: null }`。 */
@@ -108,15 +110,15 @@ export function invalidateLarkProject(queryClient: QueryClient, projectId: strin
 
 /**
  * 需求页现在看哪个看板（需求 D3、R2）：云端支持外部看板（`external_board_v1`）且项目接了 Lark 看板时才有得选；
- * 地址上 `board=lark` 优先，没有就用本机记住的选择；项目没接 Lark 看板时一律是 SuDuo 看板。
+ * 地址上的来源（`boardParamFromSearch`）优先，没有就用本机记住的选择；项目没接 Lark 看板时一律是 SuDuo 看板。
  * `pending`：想看 Lark 看板、但还不知道项目有没有接（避免先闪一下 SuDuo 看板再换）。
  */
-export function useBoardSource(projectId: string, param: "lark" | undefined) {
+export function useBoardSource(projectId: string, param: "lark" | "suduo" | undefined) {
   const feature = useCloudFeatureState("external_board_v1");
   const config = useQuery({ ...externalBoardConfigQuery(projectId), enabled: feature.supported });
   const remembered = useSyncExternalStore(subscribeBoardChoice, () => readBoardChoice(projectId), () => "suduo" as BoardSource);
   const board: ProjectExternalBoardDto | null = feature.supported ? (config.data?.board ?? null) : null;
-  const wanted: BoardSource = param === "lark" ? "lark" : remembered;
+  const wanted: BoardSource = param ?? remembered;
   const pending = wanted === "lark" && (feature.pending || (feature.supported && config.isPending));
   const remember = useCallback((choice: BoardSource) => writeBoardChoice(projectId, choice), [projectId]);
   return {

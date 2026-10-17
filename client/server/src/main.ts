@@ -127,8 +127,8 @@ async function startFromEnvironment(): Promise<void> {
     ...(process.env["SUDUO_REQUIREMENTS_SERVICE_URL"] === undefined
       ? {}
       : { requirementsServiceUrl: process.env["SUDUO_REQUIREMENTS_SERVICE_URL"] }),
-    // 仅供开发与界面验证：Lark 接口指到本机的假 Lark（只认 loopback 地址，其余忽略）。
-    ...(larkDevEndpoint(process.env["SUDUO_LARK_DEV_ENDPOINT"]) === undefined
+    // 仅供开发与界面验证：Lark 接口指到本机的假 Lark（只认 loopback 地址，桌面应用里不认）。
+    ...(runMode === "desktop" || larkDevEndpoint(process.env["SUDUO_LARK_DEV_ENDPOINT"]) === undefined
       ? {}
       : { larkDevEndpoint: larkDevEndpoint(process.env["SUDUO_LARK_DEV_ENDPOINT"])! }),
     v2DataDirectory:

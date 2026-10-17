@@ -37,6 +37,8 @@ import { cellNames, cellOptions, LARK_FIELD_TYPES, larkCell } from "../../infras
 const CACHE_TTL_MS = 30_000;
 /** 接入时预览几行（需求 4.2）。 */
 const PREVIEW_ROWS = 3;
+/** 读一次看板最多更新这么多条锚点的标题快照。 */
+const ANCHOR_SYNC_MAX = 50;
 /** 卡片摘要的长度。 */
 const SUMMARY_MAX = 160;
 /** 字段 id、表 id、视图 id、行 id、base token 的格式（与云端 EXTERNAL_TOKEN_PATTERN 一致）。 */
@@ -65,6 +67,8 @@ export interface LarkBoardServiceDependencies {
 interface CacheEntry<T> {
   at: number;
   value: T;
+  /** 第几次读 Lark 得到的（看板缓存用：旧结果不覆盖新结果）。 */
+  sequence?: number;
 }
 
 /**
@@ -78,6 +82,7 @@ export class LarkBoardService {
   private readonly boards = new Map<string, CacheEntry<LarkBoardDto>>();
   private readonly fieldLists = new Map<string, CacheEntry<LarkFieldDto[]>>();
   private readonly inflight = new Map<string, Promise<LarkBoardDto>>();
+  private sequence = 0;
 
   constructor(private readonly deps: LarkBoardServiceDependencies) {}
 
@@ -104,9 +109,11 @@ export class LarkBoardService {
       const [baseName, tables] = await Promise.all([this.deps.bitable.appName(baseToken), this.deps.bitable.tables(baseToken)]);
       const wanted = request.tableId ?? link.tableId;
       let table: LarkTableDto | null = null;
+      // 链接（或选的）表找不到（可能已删除，或没有权限）：不报错，回表清单让人重新选。
+      let missingTableId: string | null = null;
       if (wanted !== null) {
         table = tables.find((candidate) => candidate.id === wanted) ?? null;
-        if (table === null) throw new ApiError(404, "LARK_NOT_FOUND", (t) => t.lark.board.tableNotFound);
+        if (table === null) missingTableId = wanted;
       } else if (tables.length === 1) {
         table = tables[0]!;
       }
@@ -117,6 +124,7 @@ export class LarkBoardService {
         baseName,
         linkBase: link.linkBase,
         tables,
+        missingTableId,
       };
       if (table === null) return { ...base, table: null, viewId: null, views: [], fields: [], guessedMapping: null, preview: [] };
       const [fields, views] = await Promise.all([this.fields(baseToken, table.id, true), this.deps.bitable.views(baseToken, table.id)]);
@@ -156,13 +164,16 @@ export class LarkBoardService {
       const running = this.inflight.get(key);
       if (running !== undefined) return await running;
     }
+    // 每次读 Lark 编号：先发起、后完成的旧结果不覆盖刷新拿到的新结果。
+    this.sequence += 1;
+    const sequence = this.sequence;
     const loading = this.lark(async () => {
-      const [fields, views, rows] = await Promise.all([
-        this.fields(config.baseToken, config.tableId, true),
-        this.deps.bitable.views(config.baseToken, config.tableId),
-        this.deps.bitable.search(config.baseToken, config.tableId, { viewId, limit: LARK_BOARD_MAX_RECORDS }),
-      ]);
-      const board = buildBoard(config, viewId, fields, views, rows.records, rows.truncated, new Date(this.now()).toISOString());
+      const [fields, views] = await Promise.all([this.fields(config.baseToken, config.tableId, true), this.deps.bitable.views(config.baseToken, config.tableId)]);
+      // 视图在 Lark 里被删了（接入时选的，或地址上带的）：不按视图读，照样显示全部行，并告知（K5：检测并告知）。
+      const viewMissing = viewId !== null && !views.some((view) => view.id === viewId) ? viewId : null;
+      const readView = viewMissing === null ? viewId : null;
+      const rows = await this.deps.bitable.search(config.baseToken, config.tableId, { viewId: readView, limit: LARK_BOARD_MAX_RECORDS });
+      const board = buildBoard(config, readView, fields, views, rows.records, rows.truncated, new Date(this.now()).toISOString(), viewMissing);
       this.log({ event: "suduo.lark.board_loaded", rows: board.records.length, truncated: board.truncated, issues: board.mappingIssues.length });
       return board;
     });
@@ -170,12 +181,18 @@ export class LarkBoardService {
     try {
       const board = await loading;
       this.prune();
-      this.boards.set(key, { at: this.now(), value: board });
+      const existing = this.boards.get(key);
+      if (existing === undefined || (existing.sequence ?? 0) < sequence) this.boards.set(key, { at: this.now(), value: board, sequence });
+      // 读到行时顺手更新已有锚点的标题快照（需求 4.7「本机每次读到这一行时」）；不等它，失败不影响看板。
+      this.anchorSync = this.syncBoardAnchors(projectId, board).catch(() => undefined);
       return board;
     } finally {
       if (this.inflight.get(key) === loading) this.inflight.delete(key);
     }
   }
+
+  /** 最近一次看板读取后更新锚点标题快照的进行中任务（测试等它）。 */
+  anchorSync: Promise<void> = Promise.resolve();
 
   /** 本机改了这个项目的看板配置（接入、改对应、换表、断开）：丢掉它的看板缓存。 */
   dropCache(projectId: string): void {
@@ -246,6 +263,31 @@ export class LarkBoardService {
     const fields = await this.deps.bitable.fields(baseToken, tableId);
     this.fieldLists.set(key, { at: this.now(), value: fields });
     return fields;
+  }
+
+  /** 看板上有锚点、标题变了的行：逐个更新标题快照（后写生效、不写审计；一次最多这么多条，其余下次读到再更）。 */
+  private async syncBoardAnchors(projectId: string, board: LarkBoardDto): Promise<void> {
+    let items: ExternalItemDto[];
+    try {
+      items = (await this.deps.remote.listExternalItems(projectId, { baseToken: board.source.baseToken, tableId: board.source.tableId })).items;
+    } catch {
+      return;
+    }
+    const titles = new Map(board.records.map((record) => [record.recordId, record.title]));
+    let updated = 0;
+    for (const item of items) {
+      if (updated >= ANCHOR_SYNC_MAX) break;
+      const title = titles.get(item.recordId);
+      if (title === undefined) continue;
+      const snapshot = snapshotTitle(title);
+      if (snapshot === "" || snapshot === item.titleSnapshot) continue;
+      updated += 1;
+      try {
+        await this.deps.remote.updateExternalItemTitle(item.id, title);
+      } catch (error) {
+        this.log({ event: "suduo.lark.anchor_title_failed", reason: error instanceof ApiError ? error.code : "unknown" });
+      }
+    }
   }
 
   /**
@@ -426,6 +468,7 @@ export function buildBoard(
   rows: readonly LarkRecordRaw[],
   truncated: boolean,
   fetchedAt: string,
+  viewMissing: string | null = null,
 ): LarkBoardDto {
   const mapping = config.fieldMapping;
   const byId = new Map(fields.map((field) => [field.id, field]));
@@ -478,6 +521,7 @@ export function buildBoard(
     truncated,
     fetchedAt,
     mappingIssues: mappingIssues(mapping, byId),
+    viewMissing,
   };
 }
 
@@ -593,10 +637,14 @@ export function toApiError(error: LarkApiError): ApiError {
       const reason = error.reason as LarkAppErrorReason | null;
       return new ApiError(409, "LARK_APP_ERROR", (t) => (reason === null ? t.lark.board.appError : t.lark.appError[reason]), { reason });
     }
-    case "permission":
-      return new ApiError(403, "LARK_PERMISSION", (t) => (error.code !== null && SCOPE_CODES.has(error.code) ? t.lark.board.scopeMissing : t.lark.board.permission), {
+    case "permission": {
+      // 应用没开通 / 你没授予所需权限（去开发者后台开通、重新登录），与「你对这张表没有权限」（去 Lark 申请）分开说。
+      const scope = error.code !== null && SCOPE_CODES.has(error.code);
+      return new ApiError(403, "LARK_PERMISSION", (t) => (scope ? t.lark.board.scopeMissing : t.lark.board.permission), {
         larkCode: error.code,
+        reason: scope ? "scope" : "resource",
       });
+    }
     case "not_found":
       return new ApiError(404, "LARK_NOT_FOUND", (t) => t.lark.board.notFound, { larkCode: error.code });
     case "rate_limited":

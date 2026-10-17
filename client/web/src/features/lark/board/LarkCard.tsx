@@ -78,8 +78,8 @@ export function LarkCard({
       {record.summary === "" ? null : <span className="line-clamp-1 w-full text-caption text-muted-foreground">{record.summary}</span>}
       {shownTags.length === 0 && markers === undefined ? null : (
         <span className="mt-0.5 flex w-full flex-wrap items-center gap-1">
-          {shownTags.map((tag) => (
-            <Badge key={tag.name} variant="outline" className="max-w-[140px]">
+          {shownTags.map((tag, index) => (
+            <Badge key={`${tag.name}-${String(index)}`} variant="outline" className="max-w-[140px]">
               <span className="truncate">{tag.name}</span>
             </Badge>
           ))}
