@@ -172,7 +172,10 @@ try {
   // 同上：安装器只写固定白名单，假 Lark 的地址在这里追加（只认 loopback，桌面应用里不认）。
   appendFileSync(envPath, `SUDUO_LARK_DEV_ENDPOINT=${lark.origin}\n`);
   // 假 Lark 在本机：服务进程若继承了出网代理（如虚拟机里的系统代理），Lark 请求按 NO_PROXY 直连本机，不绕到代理上。
-  appendFileSync(envPath, "NO_PROXY=127.0.0.1,localhost,::1\n");
+  // 环境文件里的 NO_PROXY 会盖掉服务原本继承的值（本机服务先认 NO_PROXY、再认 no_proxy），所以把 gate-c 进程看到的已有条目一并带上。
+  const inheritedNoProxy = (process.env["NO_PROXY"] ?? process.env["no_proxy"] ?? "").split(",").map((entry) => entry.trim()).filter((entry) => entry !== "");
+  const noProxy = [...new Set(["127.0.0.1", "localhost", "::1", ...inheritedNoProxy])].join(",");
+  appendFileSync(envPath, `NO_PROXY=${noProxy}\n`);
   // pr9：设置页要验「部署侧锁定审批上限」的表达。安装器只写固定 SUDUO_* 白名单，
   // 所以在这里追加——gate-c 拥有自己的 install-home，不影响用户真实部署。
   appendFileSync(envPath, "SUDUO_MAX_APPROVAL_MODE=auto\n");

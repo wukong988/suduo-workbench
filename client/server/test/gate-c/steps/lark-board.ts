@@ -2,7 +2,9 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { Page } from "playwright";
 import type { AgentRunSummaryDto, ChangeProposalDto } from "@suduo/cloud-contracts";
+import { REQUIRED_LARK_SCOPES } from "@suduo/client-contracts";
 import { GATE_C_LARK } from "../lark-fixture.js";
+import { GATE_C_FIXTURE_ME_NAME } from "../requirements-service-fixture.js";
 import { auditUntranslatedText } from "../untranslated-audit.js";
 import { openKeyPage } from "../visual-baseline.js";
 import { capture, completeStartSessionDialog } from "./helpers.js";
@@ -85,9 +87,12 @@ async function signInToLark(context: GateCStepContext): Promise<void> {
   if (context.lark.fake.count("POST /oauth/v1/device_authorization") === 0) {
     throw new Error("界面显示已登录，但假 Lark 没收到设备授权请求（本机服务没有走 SUDUO_LARK_DEV_ENDPOINT？）");
   }
-  // 授予了 SuDuo 要的全部权限：权限清单里没有标「缺少」的。
+  // 授予了 SuDuo 要的全部权限：权限清单每一项都标「已授予」，没有标「缺少」的（不渲染状态时两者都数不到，不会空过）。
+  const granted = await page.locator('[data-testid="lark-scopes"] [data-missing="false"]').count();
   const missing = await page.locator('[data-testid="lark-scopes"] [data-missing="true"]').count();
-  if (missing > 0) throw new Error(`假 Lark 授予了全部权限，设置里却有 ${String(missing)} 项标为缺少`);
+  if (granted !== REQUIRED_LARK_SCOPES.length || missing > 0) {
+    throw new Error(`假 Lark 授予了全部权限，设置里却是 ${String(granted)} 项已授予、${String(missing)} 项缺少（应为 ${String(REQUIRED_LARK_SCOPES.length)} / 0）`);
+  }
   await capture(context, "lark-01-settings-signed-in.png");
   await auditUntranslatedText(context, "lark-settings", { mustCover: ["lark-account", "lark-scopes", "lark-app"] });
 }
@@ -354,8 +359,7 @@ async function confirmUpdate(context: GateCStepContext, threadUrl: string, updat
   await card.getByTestId("proposal-status").getByText(text.proposalStatus.applied, { exact: true }).waitFor();
   await card.getByTestId("proposal-outcome").getByText(GATE_C_LARK.userName, { exact: false }).waitFor();
   // 话题里的系统消息「Gate C 用户 确认写入了 Lark · Progress」（作者是点按的人，按看的人的语言渲染）。
-  const actor = context.requirementsFixture.collab.agents()[0]?.owner.displayName ?? "";
-  const system = text.systemApplied(actor, [GATE_C_LARK.fields.progress]);
+  const system = text.systemApplied(GATE_C_FIXTURE_ME_NAME, [GATE_C_LARK.fields.progress]);
   await page.getByTestId("thread-messages").locator('[data-testid="room-message"][data-kind="system"]').getByText(system, { exact: true }).waitFor({ timeout: 30_000 });
   // 假 Lark 里那一行的 Progress：原来的内容后面另起一行接上追加的那段。
   const progress = JSON.stringify(context.lark.recordFields(GATE_C_LARK.records.main)?.[GATE_C_LARK.fields.progress] ?? null);

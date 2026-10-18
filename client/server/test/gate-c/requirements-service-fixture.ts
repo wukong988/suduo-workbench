@@ -89,7 +89,9 @@ export const GATE_C_FIXTURE_NUMBERS = {
   reqHold1: 5,
 } as const;
 
-const me: UserSummaryDto = { id: GATE_C_FIXTURE_IDS.userMe, displayName: "Gate C 用户" };
+/** 假云端的当前用户（gate-c 里点按、确认写入的就是他）。 */
+export const GATE_C_FIXTURE_ME_NAME = "Gate C 用户";
+const me: UserSummaryDto = { id: GATE_C_FIXTURE_IDS.userMe, displayName: GATE_C_FIXTURE_ME_NAME };
 const teammate: UserSummaryDto = { id: GATE_C_FIXTURE_IDS.userTeammate, displayName: "Gate C 同事" };
 const users: readonly UserSummaryDto[] = [me, teammate];
 

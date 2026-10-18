@@ -117,7 +117,7 @@ A project can connect a table in Lark Base. The Requirements page then gets a **
 **What SuDuo does with it**
 
 - Shows the table as a board or a list, with search, filters, a row preview and a detail page. It refreshes every 60 seconds while the page is open, and you can refresh by hand.
-- **Start** a session from a row. The session is labeled **LK-n** (a short code SuDuo gives the row; it doesn't use a `REQ-n` number), and the agent gets the row's fields, text and links. In a project with a Lark board, sessions have seven Lark tools: read a row, search rows, list fields, read a Lark doc, and update, create or delete a row. They work only on the connected table. Every write shows a card with the current and new values before it runs, and deleting a row always asks.
+- **Start** a session from a row. The session is labeled **LK-n** (a short code SuDuo gives the row; it doesn't use a `REQ-n` number), and the agent gets the row's fields, text and links. Sessions started after the board is connected have seven (sessions opened earlier don't; parallel trial and review sessions don't get the write tools) Lark tools: read a row, search rows, list fields, read a Lark doc, and update, create or delete a row. They work only on the connected table. Every write shows a card with the current and new values before it runs, and deleting a row always asks.
 - Discussions on a row. An agent mentioned there reads the row and its linked docs as its owner, and proposes changes instead of writing them. Anyone in the discussion can **Write it**, as themselves in Lark.
 - Every write is recorded in the row's **SuDuo activity**.
 

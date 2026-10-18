@@ -64,7 +64,8 @@ import { fixtureUuid, json, notFound, queryInteger, requestObject, validationErr
 
 /**
  * gate-c 假云端的讨论与协作部分（需求看板接入 Lark X7 起从 requirements-service-fixture.ts 拆出来并扩充）：
- * - 讨论：项目默认房间（中文全量与英文冒烟一直在用，行为与拆分前一致）+ 挂在外部条目（Lark 的一行）上的讨论；
+ * - 讨论：项目默认房间（中文全量与英文冒烟一直在用）+ 挂在外部条目（Lark 的一行）上的讨论；拆分后新发消息会推 `room.message`
+ *   房间事件（项目默认房间也推，与远程一致；拆分前完全不推），其余行为与拆分前一致；
  * - Agent 与任务：本机 Agent 登记 / 心跳、共享到讨论、@ Agent 建任务、所有者本机回写（开始 / 进度 / 完成 / 收尾），
  *   推送 `room.run` 等房间事件，让本机服务里真实的房间任务接收器（RoomAgentRunner）在 gate-c 里跑起来；
  * - 外部看板：项目的 Lark 看板配置、外部条目（锚点，LK-n）、SuDuo 动态（写入记录）、讨论里的改动提案与决定记录、
@@ -73,6 +74,8 @@ import { fixtureUuid, json, notFound, queryInteger, requestObject, validationErr
  * 外部看板与 Agent 默认关着（健康检查不声明 `external_board_v1`，Agent 登记回 404，与拆分前一样），
  * 由 Lark 步骤调 `enableExternalBoard()` 打开：在它之前的步骤（视觉基线、无障碍、英文漏翻检查）看到的界面不变。
  * 规则照远程服务写（合并不拒绝、决定只追加、显示状态由决定推出，ADR-0004 / 技术设计 K7），只做 gate-c 用得到的那部分。
+ * 与远程已知的差别（对现有步骤无影响）：带 threadRootId 发消息只认话题根（远程会把回复解析回根）；外部讨论里发言即加入但不推
+ * `room.members`；`/v2/events` 不发 ready / epoch，也不按 Last-Event-ID 补发（漏掉的 `room.run` 靠房间任务接收器每分钟一次的对账补上）。
  */
 
 export interface CollabFixtureHost {
