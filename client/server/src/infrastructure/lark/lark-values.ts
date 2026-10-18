@@ -38,6 +38,8 @@ export interface LarkFieldMeta {
   type: number;
   uiType?: string | null;
   options?: readonly LarkOptionDto[];
+  /** 日期类字段在 Lark 里设的显示格式（LarkFieldDto.dateFormat），原样交给界面。 */
+  dateFormat?: string | undefined;
 }
 
 /** 一个单元格最多留这么多字（分段文字可能很长；再长的去 Lark 里看）。 */
@@ -62,7 +64,7 @@ export function larkCell(value: unknown, field: LarkFieldMeta | null): LarkCellD
     case LARK_FIELD_TYPES.dateTime:
     case LARK_FIELD_TYPES.createdTime:
     case LARK_FIELD_TYPES.modifiedTime:
-      return dateCell(value);
+      return dateCell(value, field?.dateFormat);
     case LARK_FIELD_TYPES.checkbox:
       return value === true ? { kind: "checkbox", text: "true", checked: true } : null;
     case LARK_FIELD_TYPES.user:
@@ -162,13 +164,13 @@ function selectCell(value: unknown, options: readonly LarkOptionDto[]): LarkCell
   return { kind: "select", text: names.join(LIST_SEPARATOR), options: picked };
 }
 
-function dateCell(value: unknown): LarkCellDto | null {
+function dateCell(value: unknown, format: string | undefined): LarkCellDto | null {
   const ms = typeof value === "number" ? value : typeof value === "string" && /^\d+$/u.test(value) ? Number(value) : Number.NaN;
   if (!Number.isFinite(ms)) return textCell(value);
   const date = new Date(ms);
   if (Number.isNaN(date.getTime())) return null;
   const iso = date.toISOString();
-  return { kind: "date", text: iso, iso };
+  return { kind: "date", text: iso, iso, ...(format === undefined || format === "" ? {} : { format }) };
 }
 
 function peopleCell(value: unknown): LarkCellDto | null {

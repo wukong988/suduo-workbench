@@ -312,6 +312,19 @@ describe("看板（board）", () => {
     expect(board.truncated).toBe(false);
     expect(board.mappingIssues).toEqual([]);
     expect(board.viewMissing).toBeNull();
+    // 负责人对应的是人员字段。
+    expect(board.assigneeKind).toBe("people");
+  });
+
+  it("负责人对应的是文本字段：看板与行详情都标为 text（界面原样显示文字、不画头像）", async () => {
+    const context = await setup();
+    const table = reqTable();
+    table.fields = table.fields.map((field) => (field.field_id === "fldOwner" ? { ...field, type: LARK_FIELD_TYPES.text, ui_type: "Text" } : field));
+    context.fake.bases.set(BASE, { name: "迭代计划", tables: [table] });
+    const board = await context.service.board("proj-1", { refresh: true });
+    expect(board.assigneeKind).toBe("text");
+    const record = await context.service.record("proj-1", "rec1");
+    expect(record.assigneeKind).toBe("text");
   });
 
   it("翻页取全（每页 500）；超过 5000 行只取前 5000 行并标 truncated", async () => {
@@ -531,7 +544,7 @@ describe("行详情（record）", () => {
           fields: [
             { field_id: "fA", field_name: "名称", type: LARK_FIELD_TYPES.text, ui_type: "Text", is_primary: true },
             { field_id: "fB", field_name: "设计稿", type: LARK_FIELD_TYPES.url, ui_type: "Url" },
-            { field_id: "fC", field_name: "截止", type: LARK_FIELD_TYPES.dateTime, ui_type: "DateTime" },
+            { field_id: "fC", field_name: "截止", type: LARK_FIELD_TYPES.dateTime, ui_type: "DateTime", property: { date_formatter: "yyyy/MM/dd" } },
           ],
           views: [],
           records: [{ record_id: "recOld", fields: { 名称: "旧的一行", 设计稿: { link: "https://www.figma.com/file/x", text: "设计稿" }, 截止: 1_700_000_000_000, 新加的: "x" } }],
@@ -554,6 +567,9 @@ describe("行详情（record）", () => {
       ["截止", "date"],
       ["新加的", "text"],
     ]);
+    // 日期带上 Lark 里设的显示格式；旧表的行不套用负责人对应。
+    expect(record.fields.find((field) => field.name === "截止")?.cell.format).toBe("yyyy/MM/dd");
+    expect(record.assigneeKind).toBe("text");
   });
 
   it("行不存在 / 没有这一行的权限 / 行 id 不对；没接看板也没指明表", async () => {

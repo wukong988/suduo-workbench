@@ -1,4 +1,5 @@
 import type {
+  LarkAssigneeKind,
   LarkBoardColumnDto,
   LarkBoardRecordDto,
   LarkCellDto,
@@ -14,7 +15,7 @@ import type { Messages } from "../../../i18n/messages/index.js";
 import { formatClock } from "../../../ui/format.js";
 
 /**
- * Lark 看板的纯逻辑（需求看板接入 Lark X3）：地址参数、本机筛选、看板来源的记忆、优先级的语义色调、「x 分钟前更新」。
+ * Lark 看板的纯逻辑（需求看板接入 Lark X3）：地址参数、本机筛选、看板来源的记忆、按 Lark 的格式显示日期、「x 分钟前更新」。
  * 不碰网络与 React，方便单测。
  */
 
@@ -120,23 +121,36 @@ export function columnLabel(column: LarkBoardColumnDto | undefined, t: Messages)
   return column === undefined || column.name === null ? t.larkBoard.column.empty : column.name;
 }
 
-// ── 优先级的语义色调 ──────────────────────────────────────────────────────────
+// ── 日期（按 Lark 字段的显示格式） ────────────────────────────────────────────
 
-export type LarkPriorityTone = "danger" | "warning" | "neutral";
-
-// 按 Lark 表里的选项名认（团队的表多半是中文选项名），不是界面文字。
-const URGENT = /^(p0|紧急|最高|urgent|critical|blocker|highest)$/iu;
-const HIGH = /^(p1|高|high)$/iu;
+const DATE_TOKENS = /yyyy|MM|dd|HH|mm|ss/gu;
+const DATE_FORMAT_CHARS = /^[yMdHms\s/\-:.,年月日]+$/u;
 
 /**
- * 优先级徽标的色调：不用 Lark 的选项颜色（界面只用语义令牌），按常见的选项名映射——P0 / 紧急为危险色，P1 / 高为警示色，其余中性。
+ * 按 Lark 字段设的显示格式（`yyyy/MM/dd`、`yyyy-MM-dd HH:mm`、`MM/dd/yyyy`…）显示日期，用本机时区（与在 Lark 里看到的一致）；
+ * 没给格式、格式里有认不出的写法时，交给 `fallback`（SuDuo 的日期时间格式）。
  */
-export function priorityTone(priority: LarkOptionValueDto | null): LarkPriorityTone {
-  if (priority === null) return "neutral";
-  const name = priority.name.trim();
-  if (URGENT.test(name)) return "danger";
-  if (HIGH.test(name)) return "warning";
-  return "neutral";
+export function formatLarkDate(iso: string, format: string | undefined, fallback: (iso: string) => string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  if (format === undefined || !DATE_FORMAT_CHARS.test(format) || !/yyyy|MM|dd/u.test(format)) return fallback(iso);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return format.replace(DATE_TOKENS, (token) => {
+    switch (token) {
+      case "yyyy":
+        return String(date.getFullYear());
+      case "MM":
+        return pad(date.getMonth() + 1);
+      case "dd":
+        return pad(date.getDate());
+      case "HH":
+        return pad(date.getHours());
+      case "mm":
+        return pad(date.getMinutes());
+      default:
+        return pad(date.getSeconds());
+    }
+  });
 }
 
 // ── 锚点与时间 ────────────────────────────────────────────────────────────────
@@ -155,30 +169,6 @@ export function anchorCode(item: ExternalItemDto): string {
 /** 会话挂的 Lark 行的短代号（LK-12）；没有编号为 null。 */
 export function externalCode(number: number | null): string | null {
   return number === null ? null : formatExternalItemNumber("lark", number);
-}
-
-// ── 选项颜色（看板列头的小圆点） ──────────────────────────────────────────────
-
-/**
- * Lark 选项的颜色序号（0–54，按色相循环）映射到现有的语义 / 状态令牌（不写色值，亮暗主题各自取值）。
- * 只取个大概的色相，让列头和 Lark 里看起来对得上；没有颜色时不显示圆点。
- */
-const OPTION_TONES = [
-  "bg-primary",
-  "bg-status-test",
-  "bg-status-done",
-  "bg-status-dev",
-  "bg-warning",
-  "bg-danger",
-  "bg-status-refine",
-  "bg-status-hold",
-  "bg-status-draft",
-  "bg-status-todo",
-] as const;
-
-export function larkOptionTone(color: number | null): string | null {
-  if (color === null || !Number.isInteger(color) || color < 0) return null;
-  return OPTION_TONES[color % OPTION_TONES.length]!;
 }
 
 // ── 卡片上的会话标记（X4） ────────────────────────────────────────────────────
@@ -291,6 +281,8 @@ export function subscribeBoardChoice(listener: () => void): () => void {
 /** Lark 字段类型（与本机服务的 lark-values.ts 一致）。 */
 const FIELD = { text: 1, number: 2, singleSelect: 3, multiSelect: 4, user: 11, phone: 13, url: 15, lookup: 19, formula: 20, createdUser: 1003, modifiedUser: 1004, autoNumber: 1005 } as const;
 
+const PEOPLE_TYPES: readonly number[] = [FIELD.user, FIELD.createdUser, FIELD.modifiedUser];
+
 const SLOT_TYPES: Readonly<Record<LarkMappingSlot, readonly number[]>> = {
   title: [FIELD.text, FIELD.number, FIELD.phone, FIELD.formula, FIELD.lookup, FIELD.autoNumber],
   column: [FIELD.singleSelect],
@@ -319,16 +311,27 @@ function cellOptionValues(cell: LarkCellDto | undefined): LarkOptionValueDto[] {
   return cell.text === "" ? [] : [{ name: cell.text, color: null }];
 }
 
+/** 负责人对应的字段是人员类（头像与名字）还是文本等其他字段（原样显示文字），与本机服务同一规则。 */
+export function assigneeKindOf(fields: readonly LarkFieldDto[], mapping: ExternalFieldMapping): LarkAssigneeKind {
+  const field = mapping.assignee === null ? undefined : fields.find((candidate) => candidate.id === mapping.assignee);
+  return field !== undefined && PEOPLE_TYPES.includes(field.type) ? "people" : "text";
+}
+
 /** 用当前的对应把预览的一行渲染成卡片（与看板的卡片同一形状）。 */
-export function previewRecord(row: { recordId: string; cells: LarkRecordCells }, mapping: ExternalFieldMapping): LarkBoardRecordDto & { columnName: string | null } {
+export function previewRecord(
+  row: { recordId: string; cells: LarkRecordCells },
+  mapping: ExternalFieldMapping,
+): LarkBoardRecordDto & { columnName: string | null; columnColor: number | null } {
   const cell = (id: string | null) => (id === null || id === "" ? undefined : row.cells[id]);
   const columnName = cell(mapping.column)?.options?.[0]?.name ?? null;
+  const columnColor = cell(mapping.column)?.options?.[0]?.color ?? null;
   const summary = mapping.sections.map((id) => cell(id)?.text ?? "").find((text) => text.trim() !== "") ?? "";
   return {
     recordId: row.recordId,
     title: cell(mapping.title)?.text ?? "",
     column: columnName === null ? "empty" : `opt:${columnName}`,
     columnName,
+    columnColor,
     priority: cellOptionValues(cell(mapping.priority))[0] ?? null,
     assignee: cellOptionValues(cell(mapping.assignee)).map((option) => option.name),
     tags: mapping.tags.flatMap((id) => cellOptionValues(cell(id))),

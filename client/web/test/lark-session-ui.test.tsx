@@ -58,7 +58,7 @@ const { RequirementMaterials } = await import("../src/components/RequirementMate
 const { LarkSessionBanner, larkUnavailableInEvents } = await import("../src/features/lark/LarkSessionBanner.js");
 const { LarkDetailPage, validateLarkDetailSearch } = await import("../src/features/lark/board/LarkDetailPage.js");
 const { LarkBoardView } = await import("../src/features/lark/board/LarkBoardViews.js");
-const { larkOptionTone, sessionMarkers } = await import("../src/features/lark/board/model.js");
+const { sessionMarkers } = await import("../src/features/lark/board/model.js");
 const { SessionList } = await import("../src/features/sessions/SessionList.js");
 const { matchesSearch } = await import("../src/features/sessions/session-list.js");
 const { TooltipProvider } = await import("../src/components/ui/tooltip.js");
@@ -627,14 +627,14 @@ describe("Lark 行详情与看板（X4）", () => {
     await flush(12);
   }
 
-  it("右栏：分列（带颜色点）、优先级、负责人、标签、短代号，本机会话；头部「开工」交给外壳（带旧表的 base / table）", async () => {
+  it("右栏：分列（Lark 颜色的徽标）、优先级、负责人、标签、短代号，本机会话；头部「开工」交给外壳（带旧表的 base / table）", async () => {
     apiMocks.listRequirementsSessions.mockResolvedValue({
       items: [{ session: sessionDto("s-1", "改注册流程"), requirement: null, externalItem: { externalItemId: "item-1", number: 12, title: "注册流程简化", recordId: "rec1", baseToken: "bascnBase1", tableId: "tblReq" } }],
     });
     await renderDetail("/p/proj-1/requirements/lark/rec1?base=bascnBase1&table=tblReq");
     const rail = $("lark-detail-rail")!;
     expect(rail.querySelector('[data-testid="lark-rail-column"]')?.textContent).toBe("开发中");
-    expect(rail.querySelector('[data-testid="lark-option-dot"]')).not.toBeNull();
+    expect(rail.querySelector('[data-testid="lark-rail-column"] [data-lark-color="5"]')).not.toBeNull();
     expect(rail.querySelector('[data-testid="lark-rail-code"]')?.textContent).toBe("LK-12");
     expect(rail.textContent).toContain("小李");
     expect(rail.textContent).toContain("账号");
@@ -689,9 +689,6 @@ describe("Lark 行详情与看板（X4）", () => {
     ] as unknown as SessionListItemDto[];
     const markers = sessionMarkers(items, "tblReq");
     expect([...markers.entries()]).toEqual([["rec1", { count: 2, running: true }]]);
-    expect(larkOptionTone(5)).toBe("bg-danger");
-    expect(larkOptionTone(15)).toBe("bg-danger");
-    expect(larkOptionTone(null)).toBeNull();
     await render(
       <LarkBoardView
         columns={columns}
@@ -704,9 +701,9 @@ describe("Lark 行详情与看板（X4）", () => {
         onOpen={() => undefined}
       />,
     );
-    const dots = document.querySelectorAll('[data-testid="lark-option-dot"]');
-    expect(dots).toHaveLength(1);
-    expect(dots[0]?.className).toContain("bg-danger");
+    const chips = document.querySelectorAll('[data-testid="lark-column-chip"]');
+    expect(chips).toHaveLength(1);
+    expect(chips[0]?.getAttribute("data-lark-color")).toBe("5");
     expect($("lark-card-running")?.textContent).toBe("会话进行中");
     expect($("lark-card-running")?.title).toBe("本机有 2 个会话");
   });

@@ -18,9 +18,9 @@ import { cn } from "@/lib/utils";
 import { useT } from "../../../i18n/provider.js";
 import { invalidateLarkData, larkKeys, useLarkConnection } from "../connection.js";
 import { LarkGate } from "../LarkGate.js";
-import { LarkCard } from "./LarkCard.js";
+import { LarkCard, LarkOptionChip } from "./LarkCard.js";
 import { LARK_CONNECTION_CODES } from "./LarkStates.js";
-import { fieldCandidates, mappingComplete, previewRecord, sameMapping } from "./model.js";
+import { assigneeKindOf, fieldCandidates, mappingComplete, previewRecord, sameMapping } from "./model.js";
 
 /** 接入（新接一张表）、改字段对应（同一张表）、换表（重新粘贴链接）。 */
 export type ConnectLarkBoardMode = "connect" | "edit" | "change";
@@ -281,8 +281,21 @@ export function ConnectLarkBoardDialog({
                     const columnName = card.columnName ?? t.larkBoard.column.empty;
                     return (
                       <div key={row.recordId} className="flex w-[208px] shrink-0 flex-col gap-1.5">
-                        <span className="truncate px-1 text-caption font-semibold text-muted-foreground">{columnName}</span>
-                        <LarkCard record={card} columnName={columnName} anchor={null} tabIndex={-1} className="pointer-events-none" />
+                        <span className="flex min-w-0 px-1 text-caption font-semibold text-muted-foreground">
+                          {card.columnName === null ? (
+                            <span className="truncate">{columnName}</span>
+                          ) : (
+                            <LarkOptionChip option={{ name: card.columnName, color: card.columnColor }} className="max-w-full" />
+                          )}
+                        </span>
+                        <LarkCard
+                          record={card}
+                          columnName={columnName}
+                          anchor={null}
+                          assigneeKind={assigneeKindOf(fields, mapping)}
+                          tabIndex={-1}
+                          className="pointer-events-none"
+                        />
                       </div>
                     );
                   })}

@@ -103,6 +103,13 @@ describe("larkCell", () => {
   it("日期、创建时间（毫秒）→ ISO；复选框只认勾选", () => {
     expect(larkCell(1_700_000_000_000, { type: T.dateTime })).toEqual({ kind: "date", text: "2023-11-14T22:13:20.000Z", iso: "2023-11-14T22:13:20.000Z" });
     expect(larkCell(1_700_000_000_000, { type: T.createdTime })?.iso).toBe("2023-11-14T22:13:20.000Z");
+    // 字段在 Lark 里设了显示格式：原样带给界面；text 仍是 ISO（搜索、Agent 用）。
+    expect(larkCell(1_700_000_000_000, { type: T.modifiedTime, dateFormat: "yyyy/MM/dd" })).toEqual({
+      kind: "date",
+      text: "2023-11-14T22:13:20.000Z",
+      iso: "2023-11-14T22:13:20.000Z",
+      format: "yyyy/MM/dd",
+    });
     expect(larkCell(true, { type: T.checkbox })).toEqual({ kind: "checkbox", text: "true", checked: true });
     expect(larkCell(false, { type: T.checkbox })).toBeNull();
   });

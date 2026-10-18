@@ -17,7 +17,7 @@ export type LarkLinkKind = "base" | "wiki" | "docx" | "unknown";
 /** 看板最多读这么多行（技术设计 4.4「读取上限」）；超出时界面提示「只显示前 5000 行」。 */
 export const LARK_BOARD_MAX_RECORDS = 5000;
 
-/** 单选 / 多选字段的一个选项。`color` 是 Lark 的颜色序号（界面不直接用色值，只按序号映射到语义色调）。 */
+/** 单选 / 多选字段的一个选项。`color` 是 Lark 的颜色序号 0–54（界面按序号映射到与 Lark 一致的颜色令牌）。 */
 export interface LarkOptionDto {
   id: string;
   name: string;
@@ -33,6 +33,8 @@ export interface LarkFieldDto {
   isPrimary: boolean;
   /** 单选、多选的选项，按 Lark 里的顺序；其他类型为空数组。 */
   options: LarkOptionDto[];
+  /** 日期类字段在 Lark 里设的显示格式（`property.date_formatter`，如 `yyyy/MM/dd`、`yyyy-MM-dd HH:mm`）；没设或不是日期字段时不给。 */
+  dateFormat?: string;
 }
 
 export interface LarkViewDto {
@@ -62,7 +64,7 @@ export interface LarkLinkValueDto {
 
 /**
  * 一个单元格转成的可读内容（读取侧的取值转换，技术设计 4.4「取值展示（读）」）：`text` 总是给出（搜索、原样显示用），
- * 其余按种类补充：单选 / 多选给 options，超链接给 links，人员与附件给 names，日期给 iso，复选框给 checked。
+ * 其余按种类补充：单选 / 多选给 options，超链接给 links，人员与附件给 names，日期给 iso（Lark 里设了显示格式时另给 format），复选框给 checked。
  */
 export interface LarkCellDto {
   kind: LarkCellKind;
@@ -71,6 +73,8 @@ export interface LarkCellDto {
   links?: LarkLinkValueDto[];
   names?: string[];
   iso?: string;
+  /** 日期在 Lark 里的显示格式（LarkFieldDto.dateFormat）。 */
+  format?: string;
   checked?: boolean;
 }
 
@@ -129,6 +133,9 @@ export interface LarkBoardRecordDto {
 
 export type LarkMappingSlot = keyof ExternalFieldMapping;
 
+/** 负责人字段是人员字段（人员、创建人、修改人：显示头像与名字）还是文本等其他字段（原样显示文字）。 */
+export type LarkAssigneeKind = "people" | "text";
+
 /** 字段对应对不上（技术设计 K5：读取时检测，在设置里标出来让人重选）：字段被删了，或类型变了（分列不再是单选）。 */
 export interface LarkMappingIssueDto {
   slot: LarkMappingSlot;
@@ -153,6 +160,8 @@ export interface LarkBoardSourceDto {
 export interface LarkBoardDto {
   source: LarkBoardSourceDto;
   mapping: ExternalFieldMapping;
+  /** 负责人对应的字段是哪一类；缺省按人员。 */
+  assigneeKind?: LarkAssigneeKind;
   /** 分列字段的选项（Lark 里的顺序），有没有分列值的行时末尾多一列。 */
   columns: LarkBoardColumnDto[];
   /** 字段对应用到的字段（筛选菜单、卡片用）。 */
@@ -207,6 +216,8 @@ export interface LarkRecordDto {
   column: LarkOptionValueDto | null;
   priority: LarkOptionValueDto | null;
   assignee: string[];
+  /** 负责人对应的字段是哪一类；缺省按人员。 */
+  assigneeKind?: LarkAssigneeKind;
   tags: LarkOptionValueDto[];
   sections: LarkRecordSectionDto[];
   links: LarkRecordLinkDto[];

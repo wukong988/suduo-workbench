@@ -5,7 +5,6 @@ import type { ExternalItemDto } from "@suduo/cloud-contracts";
 import { ChevronRightIcon, PlayIcon } from "lucide-react";
 import { useEffect } from "react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { classifyFailure } from "../../../feedback/classify.js";
@@ -15,7 +14,7 @@ import { LocalDirectory } from "../../requirements/RequirementDetailPage.js";
 import { LocalSessions } from "../../requirements/sections/LocalSessions.js";
 import { AiCollabSection } from "../../requirements/sections/AiCollab.js";
 import { LarkRoomButton, LarkRooms, type LarkRowRef } from "../../rooms/sections/LarkRooms.js";
-import { OptionDot, PriorityBadge } from "./LarkCard.js";
+import { LarkOptionChip, PriorityBadge } from "./LarkCard.js";
 import { useLarkConnection } from "../connection.js";
 import { LarkGate } from "../LarkGate.js";
 import { AnchorFallback, LarkBoardDisconnectedNotice, LarkRecordContent } from "./LarkRecordContent.js";
@@ -128,11 +127,7 @@ export function LarkDetailPage({ projectId, recordId, search }: { projectId: str
           <span className="truncate text-caption text-foreground" aria-current="page">
             {code ?? t.larkBoard.source.lark}
           </span>
-          {record.data?.column == null ? null : (
-            <Badge variant="neutral" className="ml-1 max-w-[180px]">
-              <span className="truncate">{record.data.column.name}</span>
-            </Badge>
-          )}
+          {record.data?.column == null ? null : <LarkOptionChip option={record.data.column} className="ml-1 max-w-[180px]" />}
         </nav>
         <div className="flex-1" />
         <LarkRoomButton key={recordId} row={row} place="detail" />
@@ -205,10 +200,7 @@ function LarkPropertiesRail({
               {record.column === null ? (
                 none
               ) : (
-                <>
-                  <OptionDot color={record.column.color} />
-                  <span className="truncate">{record.column.name}</span>
-                </>
+                <LarkOptionChip option={record.column} className="max-w-full" />
               )}
             </dd>
             <dt className="text-subtle-foreground">{text.priority}</dt>
@@ -219,9 +211,11 @@ function LarkPropertiesRail({
                 none
               ) : (
                 <>
-                  <Avatar size="md" aria-hidden="true">
-                    <AvatarFallback name={record.assignee[0] ?? ""} />
-                  </Avatar>
+                  {record.assigneeKind === "text" ? null : (
+                    <Avatar size="md" aria-hidden="true">
+                      <AvatarFallback name={record.assignee[0] ?? ""} />
+                    </Avatar>
+                  )}
                   <span className="truncate">{assignees}</span>
                 </>
               )}
@@ -231,9 +225,7 @@ function LarkPropertiesRail({
               {record.tags.length === 0
                 ? none
                 : record.tags.map((tag, index) => (
-                    <Badge key={`${tag.name}-${String(index)}`} variant="outline" className="max-w-[160px]">
-                      <span className="truncate">{tag.name}</span>
-                    </Badge>
+                    <LarkOptionChip key={`${tag.name}-${String(index)}`} option={tag} className="max-w-[160px]" />
                   ))}
             </dd>
           </>

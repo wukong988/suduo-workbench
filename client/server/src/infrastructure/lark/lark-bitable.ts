@@ -62,7 +62,7 @@ interface RawField {
   type?: number;
   ui_type?: string;
   is_primary?: boolean;
-  property?: { options?: Array<{ id?: string; name?: string; color?: number }> | null } | null;
+  property?: { options?: Array<{ id?: string; name?: string; color?: number }> | null; date_formatter?: string } | null;
 }
 
 interface RawRecord {
@@ -101,6 +101,7 @@ export class LarkBitable {
                   ? [{ id: option.id ?? option.name, name: option.name, color: typeof option.color === "number" ? option.color : null }]
                   : [],
               ),
+              ...(typeof item.property?.date_formatter === "string" && item.property.date_formatter !== "" ? { dateFormat: item.property.date_formatter } : {}),
             },
           ]
         : [],

@@ -4,7 +4,6 @@ import type { LarkBoardColumnDto } from "@suduo/client-contracts";
 import type { ExternalItemDto } from "@suduo/cloud-contracts";
 import { ChevronDownIcon, ChevronUpIcon, Maximize2Icon, PlayIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -17,6 +16,7 @@ import { useLarkConnection } from "../connection.js";
 import { LarkGate } from "../LarkGate.js";
 import { AnchorFallback, LarkRecordContent } from "./LarkRecordContent.js";
 import { LarkFailureState, OpenInLarkButton } from "./LarkStates.js";
+import { LarkOptionChip } from "./LarkCard.js";
 import { anchorCode } from "./model.js";
 import { larkRecordQuery } from "./queries.js";
 
@@ -65,7 +65,7 @@ export function LarkPeek({
 
   const item = record.data?.externalItem ?? anchor;
   const code = item === null ? null : anchorCode(item);
-  const columnName = record.data?.column?.name ?? column?.name ?? null;
+  const columnOption = record.data?.column ?? (column?.name == null ? null : { name: column.name, color: column.color });
   const openUrl = record.data?.sharedUrl ?? tableUrl;
   const title = record.data?.title ?? null;
   const launcher = useOptionalSessionLauncher();
@@ -89,11 +89,7 @@ export function LarkPeek({
     >
       <div className="flex h-[52px] shrink-0 items-center gap-2 border-b border-border pr-3 pl-5">
         {code === null ? null : <span className="font-mono text-caption text-subtle-foreground">{code}</span>}
-        {columnName === null ? null : (
-          <Badge variant="neutral" className="max-w-[180px]" data-testid="lark-peek-column">
-            <span className="truncate">{columnName}</span>
-          </Badge>
-        )}
+        {columnOption === null ? null : <LarkOptionChip option={columnOption} className="max-w-[180px]" data-testid="lark-peek-column" />}
         <div className="flex-1" />
         <NavButton label={t.requirements.peek.prev} shortcut="K" onClick={onPrev}>
           <ChevronUpIcon />

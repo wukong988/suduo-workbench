@@ -4,7 +4,6 @@ import { agentKindName, type ChangeProposalActivityDto, type ExternalItemActivit
 import { ExternalLinkIcon, FileTextIcon, LinkIcon, TableIcon } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -15,8 +14,8 @@ import type { Messages } from "../../../i18n/messages/index.js";
 import { useT } from "../../../i18n/provider.js";
 import { formatDateTime, formatRelativeTime } from "../../../ui/format.js";
 import { UserAvatar } from "../../requirements/components/UserAvatar.js";
-import { PriorityBadge } from "./LarkCard.js";
-import { anchorCode } from "./model.js";
+import { LarkOptionChip, PriorityBadge } from "./LarkCard.js";
+import { anchorCode, formatLarkDate } from "./model.js";
 import { externalItemActivityQuery } from "./queries.js";
 
 /** 分段文字超过这么多字或行就先收起。 */
@@ -119,9 +118,11 @@ function MappedFields({ record, className }: { record: LarkRecordDto; className?
           <dd className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1">
             {record.assignee.map((name, index) => (
               <span key={`${name}-${String(index)}`} className="inline-flex items-center gap-1.5">
-                <Avatar size="md" aria-hidden="true">
-                  <AvatarFallback name={name} />
-                </Avatar>
+                {record.assigneeKind === "text" ? null : (
+                  <Avatar size="md" aria-hidden="true">
+                    <AvatarFallback name={name} />
+                  </Avatar>
+                )}
                 {name}
               </span>
             ))}
@@ -133,9 +134,7 @@ function MappedFields({ record, className }: { record: LarkRecordDto; className?
           <dt className="text-subtle-foreground">{text.tags}</dt>
           <dd className="m-0 flex flex-wrap gap-1">
             {record.tags.map((tag, index) => (
-              <Badge key={`${tag.name}-${String(index)}`} variant="outline">
-                {tag.name}
-              </Badge>
+              <LarkOptionChip key={`${tag.name}-${String(index)}`} option={tag} />
             ))}
           </dd>
         </>
@@ -197,14 +196,12 @@ export function LarkCellView({ cell, clamp = false }: { cell: LarkCellDto; clamp
       return (
         <span className="inline-flex flex-wrap gap-1">
           {(cell.options ?? []).map((option, index) => (
-            <Badge key={`${option.name}-${String(index)}`} variant="outline">
-              {option.name}
-            </Badge>
+            <LarkOptionChip key={`${option.name}-${String(index)}`} option={option} />
           ))}
         </span>
       );
     case "date":
-      return <time dateTime={cell.iso}>{cell.iso === undefined ? cell.text : formatDateTime(cell.iso)}</time>;
+      return <time dateTime={cell.iso}>{cell.iso === undefined ? cell.text : formatLarkDate(cell.iso, cell.format, (iso) => formatDateTime(iso))}</time>;
     case "checkbox":
       return <span>{t.larkBoard.peek.checked}</span>;
     case "url":

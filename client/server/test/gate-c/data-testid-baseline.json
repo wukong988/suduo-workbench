@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 778,
+  "total": 779,
   "files": {
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
@@ -222,16 +222,17 @@
     ],
     "web/src/features/lark/board/LarkBoardViews.tsx": [
       "lark-board",
+      "lark-column-chip",
       "lark-list",
       "lark-row",
       "lark-row-running"
     ],
     "web/src/features/lark/board/LarkCard.tsx": [
       "lark-card",
+      "lark-card-assignee",
       "lark-card-code",
       "lark-card-discussions",
       "lark-card-running",
-      "lark-option-dot",
       "lark-priority"
     ],
     "web/src/features/lark/board/LarkDetailPage.tsx": [

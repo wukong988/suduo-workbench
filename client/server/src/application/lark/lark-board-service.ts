@@ -2,6 +2,7 @@ import {
   LARK_BOARD_MAX_RECORDS,
   type LarkBoardColumnDto,
   type LarkBoardDto,
+  type LarkAssigneeKind,
   type LarkBoardRecordDto,
   type LarkCellDto,
   type LarkFieldDto,
@@ -443,6 +444,7 @@ interface MappedRow {
   column: LarkOptionValueDto | null;
   priority: LarkOptionValueDto | null;
   assignee: string[];
+  assigneeKind: LarkAssigneeKind;
   tags: LarkOptionValueDto[];
   sections: LarkRecordSectionDto[];
   links: LarkRecordLinkDto[];
@@ -471,10 +473,19 @@ function mapRow(row: LarkRecordRaw, mapping: ExternalFieldMapping, byId: Readonl
     column,
     priority: cellOptions(cell(mapping.priority))[0] ?? null,
     assignee: cellNames(cell(mapping.assignee)),
+    assigneeKind: assigneeKindOf(mapping, byId),
     tags: mapping.tags.flatMap((id) => cellOptions(cell(id))),
     sections,
     links,
   };
+}
+
+const PEOPLE_TYPES: readonly number[] = [LARK_FIELD_TYPES.user, LARK_FIELD_TYPES.createdUser, LARK_FIELD_TYPES.modifiedUser];
+
+/** 负责人对应的字段是人员类（显示头像与名字）还是文本等其他字段（原样显示文字）。 */
+function assigneeKindOf(mapping: ExternalFieldMapping, byId: ReadonlyMap<string, LarkFieldDto>): LarkAssigneeKind {
+  const field = mapping.assignee === null ? undefined : byId.get(mapping.assignee);
+  return field !== undefined && PEOPLE_TYPES.includes(field.type) ? "people" : "text";
 }
 
 export function buildBoard(
@@ -531,6 +542,7 @@ export function buildBoard(
       viewId,
     },
     mapping,
+    assigneeKind: assigneeKindOf(mapping, byId),
     columns,
     fields: fields.filter((field) => usedIds.has(field.id)),
     views: [...views],
@@ -594,7 +606,7 @@ export function buildRecord(input: {
     if (entry.cell.kind !== "url") continue;
     for (const link of entry.cell.links ?? []) links.push({ ...link, target: larkLinkTarget(link.url), fieldName: entry.name });
   }
-  return { ...base, fromCurrentTable: false, title, column: null, priority: null, assignee: [], tags: [], sections: [], links };
+  return { ...base, fromCurrentTable: false, title, column: null, priority: null, assignee: [], assigneeKind: "text", tags: [], sections: [], links };
 }
 
 /** 与云端的标题快照同一规则：去 NUL 与孤立代理字符，空白并成一个空格，截到 200 字符（末尾「…」）。 */

@@ -1,18 +1,19 @@
-import type { LarkBoardColumnDto, LarkBoardRecordDto } from "@suduo/client-contracts";
+import type { LarkAssigneeKind, LarkBoardColumnDto, LarkBoardRecordDto } from "@suduo/client-contracts";
 import type { ExternalItemDto } from "@suduo/cloud-contracts";
 import { ChevronRightIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { useT } from "../../../i18n/provider.js";
-import { DiscussionMarkerView, LarkCard, OptionDot, PriorityBadge, SessionMarkerView } from "./LarkCard.js";
+import { DiscussionMarkerView, LarkCard, LarkOptionChip, PriorityBadge, SessionMarkerView } from "./LarkCard.js";
 import { anchorCode, columnLabel, type LarkDiscussionMarker, type LarkSessionMarker } from "./model.js";
 
 interface ViewProps {
   columns: readonly LarkBoardColumnDto[];
   groups: ReadonlyMap<string, readonly LarkBoardRecordDto[]>;
   anchors: ReadonlyMap<string, ExternalItemDto>;
+  /** 负责人字段是人员还是文本（LarkBoardDto.assigneeKind）。 */
+  assigneeKind?: LarkAssigneeKind | undefined;
   /** 本机会话的标记（X4：会话进行中），按行 id。 */
   markers?: ReadonlyMap<string, LarkSessionMarker>;
   /** 讨论未读（X5），按行 id。 */
@@ -43,7 +44,7 @@ function cardMarkers(session: LarkSessionMarker | undefined, discussion: LarkDis
   };
 }
 
-export function LarkBoardView({ columns, groups, anchors, markers, discussions, selectedId, filtered, onSelect, onOpen }: ViewProps) {
+export function LarkBoardView({ columns, groups, anchors, assigneeKind, markers, discussions, selectedId, filtered, onSelect, onOpen }: ViewProps) {
   const t = useT();
   return (
     <div
@@ -59,8 +60,9 @@ export function LarkBoardView({ columns, groups, anchors, markers, discussions, 
         return (
           <section key={column.key} aria-label={label} data-lark-column={column.key} className="flex w-[272px] shrink-0 flex-col gap-2">
             <header className="flex h-8 items-center gap-2 px-1">
-              <OptionDot color={column.color} />
-              <h2 className={cn("m-0 truncate text-small font-semibold", column.name === null && "text-muted-foreground")}>{label}</h2>
+              <h2 className={cn("m-0 flex min-w-0 text-small font-semibold", column.name === null && "text-muted-foreground")}>
+                <ColumnName column={column} label={label} />
+              </h2>
               <span className="text-caption text-subtle-foreground">{records.length}</span>
             </header>
             <div className="-m-1 flex min-h-16 flex-col gap-2 rounded-lg p-1">
@@ -73,6 +75,7 @@ export function LarkBoardView({ columns, groups, anchors, markers, discussions, 
                   record={record}
                   columnName={label}
                   anchor={anchors.get(record.recordId) ?? null}
+                  assigneeKind={assigneeKind}
                   {...cardMarkers(markers?.get(record.recordId), discussions?.get(record.recordId))}
                   selected={record.recordId === selectedId}
                   onFocus={() => onSelect(record)}
@@ -88,7 +91,7 @@ export function LarkBoardView({ columns, groups, anchors, markers, discussions, 
 }
 
 /** Lark 列表视图：按分列分组（可折叠），与 SuDuo 列表同一套行高与列宽。 */
-export function LarkListView({ columns, groups, anchors, markers, discussions, selectedId, filtered, onSelect, onOpen }: ViewProps) {
+export function LarkListView({ columns, groups, anchors, assigneeKind, markers, discussions, selectedId, filtered, onSelect, onOpen }: ViewProps) {
   const t = useT();
   const text = t.larkBoard.list;
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
@@ -123,8 +126,9 @@ export function LarkListView({ columns, groups, anchors, markers, discussions, s
                 onClick={() => toggle(column.key)}
               >
                 <ChevronRightIcon className={cn("size-3.5 text-subtle-foreground transition-transform", open && "rotate-90")} aria-hidden="true" />
-                <OptionDot color={column.color} />
-                <span className={cn("text-small font-semibold", column.name === null && "text-muted-foreground")}>{label}</span>
+                <span className={cn("flex min-w-0 text-small font-semibold", column.name === null && "text-muted-foreground")}>
+                  <ColumnName column={column} label={label} />
+                </span>
                 <span className="text-caption text-subtle-foreground">{records.length}</span>
               </button>
             </div>
@@ -138,6 +142,7 @@ export function LarkListView({ columns, groups, anchors, markers, discussions, s
                     record={record}
                     columnName={label}
                     anchor={anchors.get(record.recordId) ?? null}
+                    assigneeKind={assigneeKind ?? "people"}
                     running={markers?.get(record.recordId)?.running === true}
                     discussion={discussions?.get(record.recordId) ?? null}
                     selected={record.recordId === selectedId}
@@ -153,10 +158,17 @@ export function LarkListView({ columns, groups, anchors, markers, discussions, s
   );
 }
 
+/** 列名：Lark 选项的徽标（与 Lark 里的颜色一致）；「没有分列值」那一列是普通文字。 */
+function ColumnName({ column, label }: { column: LarkBoardColumnDto; label: string }) {
+  if (column.name === null) return <span className="truncate">{label}</span>;
+  return <LarkOptionChip option={{ name: column.name, color: column.color }} className="max-w-[220px]" data-testid="lark-column-chip" />;
+}
+
 function LarkRow({
   record,
   columnName,
   anchor,
+  assigneeKind,
   running,
   discussion,
   selected,
@@ -166,6 +178,7 @@ function LarkRow({
   record: LarkBoardRecordDto;
   columnName: string;
   anchor: ExternalItemDto | null;
+  assigneeKind: LarkAssigneeKind;
   /** 有本机会话正在跑（X4）。 */
   running: boolean;
   /** 这一行的讨论未读（X5）。 */
@@ -211,18 +224,18 @@ function LarkRow({
       <span className="flex w-32 shrink-0 items-center gap-1.5 text-small" title={assignees}>
         {record.assignee.length === 0 ? null : (
           <>
-            <Avatar size="md" aria-hidden="true">
-              <AvatarFallback name={record.assignee[0] ?? ""} />
-            </Avatar>
+            {assigneeKind === "people" ? (
+              <Avatar size="md" aria-hidden="true">
+                <AvatarFallback name={record.assignee[0] ?? ""} />
+              </Avatar>
+            ) : null}
             <span className="truncate">{assignees}</span>
           </>
         )}
       </span>
       <span className="flex w-44 shrink-0 items-center gap-1 overflow-hidden">
         {record.tags.slice(0, 2).map((tag, index) => (
-          <Badge key={`${tag.name}-${String(index)}`} variant="outline" className="max-w-[96px]">
-            <span className="truncate">{tag.name}</span>
-          </Badge>
+          <LarkOptionChip key={`${tag.name}-${String(index)}`} option={tag} className="max-w-[96px]" />
         ))}
         {record.tags.length > 2 ? <span className="text-caption text-subtle-foreground">{t.larkBoard.card.moreTags(record.tags.length - 2)}</span> : null}
       </span>

@@ -41,6 +41,7 @@ import { larkKeys, useLarkConnection } from "../connection.js";
 import { LarkGate } from "../LarkGate.js";
 import { BoardSourceSwitch } from "./BoardSourceSwitch.js";
 import { LarkBoardView, LarkListView } from "./LarkBoardViews.js";
+import { LarkOptionChip } from "./LarkCard.js";
 import { LarkPeek } from "./LarkPeek.js";
 import { LARK_CONNECTION_CODES, LarkFailureState, LarkStateBlock, OpenInLarkButton } from "./LarkStates.js";
 import {
@@ -430,6 +431,7 @@ export function LarkRequirementsPage({ projectId, config }: { projectId: string;
                 columns={columns}
                 groups={groups}
                 anchors={anchors}
+                assigneeKind={data?.assigneeKind}
                 markers={markers}
                 discussions={discussions}
                 selectedId={peekId ?? selectedId}
@@ -442,6 +444,7 @@ export function LarkRequirementsPage({ projectId, config }: { projectId: string;
                 columns={columns}
                 groups={groups}
                 anchors={anchors}
+                assigneeKind={data?.assigneeKind}
                 markers={markers}
                 discussions={discussions}
                 selectedId={peekId ?? selectedId}
@@ -547,7 +550,7 @@ function BoardFilters({ board, search, setSearch }: { board: LarkBoardDto; searc
   const t = useT();
   const text = t.larkBoard.filter;
   const priorityField = board.fields.find((field) => field.id === board.mapping.priority);
-  const priorityNames = [...(priorityField?.options.map((option) => option.name) ?? []), LARK_PRIORITY_NONE];
+  const priorityOptions = [...(priorityField?.options ?? []), { name: LARK_PRIORITY_NONE, color: null }];
   const tags = tagOptions(board.records);
   const selectedPriorities = search.pri ?? [];
   const selectedTags = search.tag ?? [];
@@ -572,7 +575,9 @@ function BoardFilters({ board, search, setSearch }: { board: LarkBoardDto; searc
         <DropdownMenuContent align="start" className="max-h-80 w-52 overflow-y-auto">
           {board.columns.map((column) => (
             <DropdownMenuItem key={column.key} onSelect={() => setSearch({ col: search.col === column.key ? undefined : column.key })}>
-              <span className="flex-1 truncate">{columnLabel(column, t)}</span>
+              <span className="flex min-w-0 flex-1">
+                {column.name === null ? <span className="truncate">{columnLabel(column, t)}</span> : <LarkOptionChip option={{ name: column.name, color: column.color }} />}
+              </span>
               {search.col === column.key ? <CheckIcon className="size-4 text-primary-text!" /> : null}
             </DropdownMenuItem>
           ))}
@@ -600,7 +605,7 @@ function BoardFilters({ board, search, setSearch }: { board: LarkBoardDto; searc
             </FilterChip>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="max-h-80 w-48 overflow-y-auto">
-            {priorityNames.map((name) => (
+            {priorityOptions.map(({ name, color }) => (
               <DropdownMenuItem
                 key={name}
                 onSelect={(event) => {
@@ -609,7 +614,9 @@ function BoardFilters({ board, search, setSearch }: { board: LarkBoardDto; searc
                   setSearch({ pri: next.length === 0 ? undefined : next });
                 }}
               >
-                <span className="flex-1 truncate">{priorityLabel(name)}</span>
+                <span className="flex min-w-0 flex-1">
+                  {name === LARK_PRIORITY_NONE ? <span className="truncate">{priorityLabel(name)}</span> : <LarkOptionChip option={{ name, color }} />}
+                </span>
                 {selectedPriorities.includes(name) ? <CheckIcon className="size-4 text-primary-text!" /> : null}
               </DropdownMenuItem>
             ))}
@@ -647,7 +654,9 @@ function BoardFilters({ board, search, setSearch }: { board: LarkBoardDto; searc
                   setSearch({ tag: next.length === 0 ? undefined : next });
                 }}
               >
-                <span className="flex-1 truncate">{tag.name}</span>
+                <span className="flex min-w-0 flex-1">
+                  <LarkOptionChip option={tag} />
+                </span>
                 {selectedTags.includes(tag.name) ? <CheckIcon className="size-4 text-primary-text!" /> : null}
               </DropdownMenuItem>
             ))}

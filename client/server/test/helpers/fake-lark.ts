@@ -26,7 +26,7 @@ export interface FakeField {
   type: number;
   ui_type?: string;
   is_primary?: boolean;
-  property?: { options?: Array<{ id: string; name: string; color: number }> } | null;
+  property?: { options?: Array<{ id: string; name: string; color: number }>; date_formatter?: string } | null;
 }
 
 /** 假多维表格里的行：fields 以字段名为键（与 search / batch_get 同形）。 */

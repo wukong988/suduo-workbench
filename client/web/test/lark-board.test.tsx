@@ -62,7 +62,8 @@ import { parseRequirementsEvent } from "../src/components/requirements-v2/requir
 import { ConnectLarkBoardDialog } from "../src/features/lark/board/ConnectLarkBoardDialog.js";
 import { LarkBoardSetting } from "../src/features/lark/board/LarkBoardSetting.js";
 import { LarkDetailPage, validateLarkDetailSearch } from "../src/features/lark/board/LarkDetailPage.js";
-import { boardChoiceKey, filterRecords, LARK_PRIORITY_NONE, previewRecord, priorityTone, updatedLabel, validateLarkBoardSearch } from "../src/features/lark/board/model.js";
+import { larkChipClass, larkColor } from "../src/features/lark/board/lark-colors.js";
+import { assigneeKindOf, boardChoiceKey, filterRecords, formatLarkDate, LARK_PRIORITY_NONE, previewRecord, updatedLabel, validateLarkBoardSearch } from "../src/features/lark/board/model.js";
 import { larkBoardKeys } from "../src/features/lark/board/queries.js";
 import { RequirementsBoardRoute } from "../src/features/lark/board/RequirementsBoardRoute.js";
 import { BOARD_REFRESH_DELAY_MS, invalidateForEvent } from "../src/features/requirements/realtime.js";
@@ -128,16 +129,16 @@ function boardData(patch: Partial<LarkBoardDto> = {}): LarkBoardDto {
       { key: "empty", name: null, color: null },
     ],
     fields: [
-      { id: "fldPri", name: "优先级", type: 3, uiType: "SingleSelect", isPrimary: false, options: [{ id: "p0", name: "P0", color: 1 }, { id: "p1", name: "P1", color: 2 }] },
+      { id: "fldPri", name: "优先级", type: 3, uiType: "SingleSelect", isPrimary: false, options: [{ id: "p0", name: "P0", color: 11 }, { id: "p1", name: "P1", color: 12 }] },
     ],
     views: [
       { id: "vewAll", name: "全部", type: "grid" },
       { id: "vewDev", name: "开发中", type: "kanban" },
     ],
     records: [
-      { recordId: "rec1", title: "注册流程简化", column: "opt:开发中", priority: { name: "P0", color: 1 }, assignee: ["小李"], tags: [{ name: "账号", color: 4 }], summary: "完成手机号登录改造" },
+      { recordId: "rec1", title: "注册流程简化", column: "opt:开发中", priority: { name: "P0", color: 11 }, assignee: ["小李"], tags: [{ name: "账号", color: 4 }], summary: "完成手机号登录改造" },
       { recordId: "rec2", title: "订单导出", column: "opt:待办", priority: null, assignee: [], tags: [], summary: "" },
-      { recordId: "rec3", title: "", column: "empty", priority: { name: "P1", color: 2 }, assignee: ["产品-小王"], tags: [{ name: "订单", color: null }], summary: "" },
+      { recordId: "rec3", title: "", column: "empty", priority: { name: "P1", color: 12 }, assignee: ["产品-小王"], tags: [{ name: "订单", color: null }], summary: "" },
     ],
     truncated: false,
     fetchedAt: new Date().toISOString(),
@@ -176,7 +177,7 @@ function record(patch: Partial<LarkRecordDto> = {}): LarkRecordDto {
     title: "注册流程简化",
     sharedUrl: "https://acme.larksuite.com/record/rec1",
     column: { name: "开发中", color: 5 },
-    priority: { name: "P0", color: 1 },
+    priority: { name: "P0", color: 11 },
     assignee: ["小李"],
     tags: [{ name: "账号", color: 4 }],
     sections: [{ fieldId: "fldProgress", name: "进展", text: "10/16 完成手机号登录改造\n下一步接验证码" }],
@@ -459,7 +460,7 @@ describe("看板切换", () => {
 });
 
 describe("Lark 看板", () => {
-  it("按列显示卡片（列顺序与 Lark 一致、没分列值的在末尾）：优先级徽标按名字的色调、标签、负责人、锚点短代号；来源行与刷新", async () => {
+  it("按列显示卡片（列顺序与 Lark 一致、没分列值的在末尾）：列名、优先级、标签按 Lark 的颜色，负责人、锚点短代号；来源行与刷新", async () => {
     await renderApp("/p/proj-1/requirements?board=lark");
     const page = $("lark-requirements-page")!;
     const columns = Array.from(page.querySelectorAll("[data-lark-column]")).map((column) => column.getAttribute("aria-label"));
@@ -468,8 +469,19 @@ describe("Lark 看板", () => {
     expect(cards.map((card) => card.getAttribute("aria-label"))).toEqual(["订单导出", "LK-12 注册流程简化", "（无标题）"]);
     const first = cards[1]!;
     expect(first.querySelector('[data-testid="lark-priority"]')?.textContent).toBe("P0");
-    expect(first.querySelector('[data-testid="lark-priority"]')?.className).toContain("bg-danger-soft");
-    expect(cards[2]!.querySelector('[data-testid="lark-priority"]')?.className).toContain("bg-warning-soft");
+    expect(first.querySelector('[data-testid="lark-priority"]')?.classList.contains("bg-lark-red")).toBe(true);
+    expect(cards[2]!.querySelector('[data-testid="lark-priority"]')?.classList.contains("bg-lark-orange")).toBe(true);
+    // 列名是 Lark 选项的徽标（颜色序号 0 = 最浅的蓝）；「未分列」是普通文字。
+    const columnChips = Array.from(page.querySelectorAll<HTMLElement>('[data-testid="lark-column-chip"]'));
+    expect(columnChips.map((chip) => chip.textContent)).toEqual(["待办", "开发中"]);
+    expect(columnChips[0]?.classList.contains("bg-lark-blue-soft")).toBe(true);
+    // 单选标签带 Lark 的颜色，文本标签（没有颜色）用描边徽标。
+    expect(first.querySelector('[data-lark-color="4"]')?.textContent).toBe("账号");
+    const textTag = Array.from(cards[2]!.querySelectorAll<HTMLElement>('[data-slot="badge"]')).find((badge) => badge.textContent === "订单");
+    expect(textTag?.className).toContain("border-border");
+    // 负责人是人员字段：首字头像。
+    expect(first.querySelector('[data-slot="avatar"]')).not.toBeNull();
+    expect(first.querySelector('[data-testid="lark-card-assignee"]')).toBeNull();
     expect(first.querySelector('[data-testid="lark-card-code"]')?.textContent).toBe("LK-12");
     expect(first.textContent).toContain("账号");
     expect(first.textContent).toContain("完成手机号登录改造");
@@ -482,6 +494,15 @@ describe("Lark 看板", () => {
     expect(apiMocks.larkBoard).toHaveBeenCalledWith("proj-1", {});
     await click($("lark-refresh"));
     expect(apiMocks.larkBoard).toHaveBeenLastCalledWith("proj-1", { refresh: true });
+  });
+
+  it("负责人对应的是文本字段：卡片右上角与列表行直接显示原文，不画首字头像", async () => {
+    apiMocks.larkBoard.mockResolvedValue(boardData({ assigneeKind: "text" }));
+    await renderApp("/p/proj-1/requirements?board=lark");
+    const card = $$("lark-card")[1]!;
+    expect(card.querySelector('[data-testid="lark-card-assignee"]')?.textContent).toBe("小李");
+    expect(card.querySelector('[data-slot="avatar"]')).toBeNull();
+    expect(document.getElementById(card.getAttribute("aria-describedby")!)?.textContent).toBe("分列：开发中，优先级：P0，负责人：小李");
   });
 
   it("本机筛选（地址上的分列、优先级、标签）与搜索；点卡片打开速览（?lark=），Esc 关闭", async () => {
@@ -707,7 +728,7 @@ describe("接入向导", () => {
     fields: [
       { id: "fldTitle", name: "需求名", type: 1, uiType: "Text", isPrimary: true, options: [] },
       { id: "fldStatus", name: "状态", type: 3, uiType: "SingleSelect", isPrimary: false, options: [{ id: "o1", name: "开发中", color: 5 }] },
-      { id: "fldPri", name: "优先级", type: 3, uiType: "SingleSelect", isPrimary: false, options: [{ id: "p0", name: "P0", color: 1 }] },
+      { id: "fldPri", name: "优先级", type: 3, uiType: "SingleSelect", isPrimary: false, options: [{ id: "p0", name: "P0", color: 11 }] },
       { id: "fldProgress", name: "进展", type: 1, uiType: "Text", isPrimary: false, options: [] },
     ],
     guessedMapping: { title: "fldTitle", column: "fldStatus", priority: "fldPri", assignee: null, tags: [], links: [], sections: ["fldProgress"] },
@@ -717,7 +738,7 @@ describe("接入向导", () => {
         cells: {
           fldTitle: { kind: "text", text: "注册流程简化" },
           fldStatus: { kind: "select", text: "开发中", options: [{ name: "开发中", color: 5 }] },
-          fldPri: { kind: "select", text: "P0", options: [{ name: "P0", color: 1 }] },
+          fldPri: { kind: "select", text: "P0", options: [{ name: "P0", color: 11 }] },
           fldProgress: { kind: "text", text: "完成手机号登录改造" },
         },
       },
@@ -833,15 +854,55 @@ describe("接入向导", () => {
 });
 
 describe("纯逻辑", () => {
-  it("筛选、优先级色调、更新时间、地址参数、预览卡片", () => {
+  it("Lark 选项颜色：序号到色相与深浅（对过的序号）、超出范围与没有颜色", () => {
+    expect(larkColor(0)).toEqual({ hue: "blue", shade: "soft" });
+    expect(larkColor(10)).toEqual({ hue: "neutral", shade: "soft" });
+    expect(larkColor(11)).toEqual({ hue: "red", shade: "base" });
+    expect(larkColor(12)).toEqual({ hue: "orange", shade: "base" });
+    expect(larkColor(13)).toEqual({ hue: "yellow", shade: "base" });
+    expect(larkColor(15)).toEqual({ hue: "green", shade: "base" });
+    expect(larkColor(17)).toEqual({ hue: "wathet", shade: "base" });
+    expect(larkColor(18)).toEqual({ hue: "blue", shade: "base" });
+    expect(larkColor(20)).toEqual({ hue: "purple", shade: "base" });
+    expect(larkColor(32)).toEqual({ hue: "neutral", shade: "strong" });
+    expect(larkColor(54)).toEqual({ hue: "neutral", shade: "strong" });
+    expect(larkColor(55)).toBeNull();
+    expect(larkColor(-1)).toBeNull();
+    expect(larkColor(1.5)).toBeNull();
+    expect(larkChipClass(11)).toBe("bg-lark-red text-foreground");
+    expect(larkChipClass(32)).toBe("bg-lark-neutral-strong text-white");
+    expect(larkChipClass(null)).toBeNull();
+  });
+
+  it("日期按 Lark 字段的显示格式（本机时区）；没给格式或认不出时用 SuDuo 的格式", () => {
+    const iso = "2026-10-16T12:34:56.000Z";
+    const local = new Date(iso);
+    const pad = (value: number) => String(value).padStart(2, "0");
+    const ymd = [String(local.getFullYear()), pad(local.getMonth() + 1), pad(local.getDate())];
+    const fallback = (value: string) => `fallback:${value}`;
+    expect(formatLarkDate(iso, "yyyy/MM/dd", fallback)).toBe(ymd.join("/"));
+    expect(formatLarkDate(iso, "yyyy-MM-dd HH:mm", fallback)).toBe(`${ymd.join("-")} ${pad(local.getHours())}:${pad(local.getMinutes())}`);
+    expect(formatLarkDate(iso, "MM/dd/yyyy", fallback)).toBe(`${ymd[1]!}/${ymd[2]!}/${ymd[0]!}`);
+    expect(formatLarkDate(iso, undefined, fallback)).toBe(`fallback:${iso}`);
+    expect(formatLarkDate(iso, "EEE, yyyy", fallback)).toBe(`fallback:${iso}`);
+    expect(formatLarkDate("not-a-date", "yyyy/MM/dd", fallback)).toBe("not-a-date");
+  });
+
+  it("负责人字段的类别：人员类显示头像，文本等其他字段原样显示", () => {
+    const mapping = config().fieldMapping;
+    const field = (type: number) => [{ id: mapping.assignee!, name: "负责人", type, uiType: null, isPrimary: false, options: [] }];
+    expect(assigneeKindOf(field(11), mapping)).toBe("people");
+    expect(assigneeKindOf(field(1003), mapping)).toBe("people");
+    expect(assigneeKindOf(field(1), mapping)).toBe("text");
+    expect(assigneeKindOf([], mapping)).toBe("text");
+  });
+
+  it("筛选、更新时间、地址参数、预览卡片", () => {
     const records = boardData().records;
     expect(filterRecords(records, { query: "小王" }).map((item) => item.recordId)).toEqual(["rec3"]);
     expect(filterRecords(records, { query: "账号" }).map((item) => item.recordId)).toEqual(["rec1"]);
     expect(filterRecords(records, { tags: ["订单"] }).map((item) => item.recordId)).toEqual(["rec3"]);
     expect(filterRecords(records, { column: "opt:待办" }).map((item) => item.recordId)).toEqual(["rec2"]);
-    expect(priorityTone({ name: "紧急", color: null })).toBe("danger");
-    expect(priorityTone({ name: "High", color: null })).toBe("warning");
-    expect(priorityTone({ name: "P2", color: null })).toBe("neutral");
     const t = messagesFor("zh-CN");
     const now = Date.parse("2026-10-17T10:30:00.000Z");
     expect(updatedLabel("2026-10-17T10:30:00.000Z", now, t)).toBe("刚刚更新");
@@ -915,7 +976,7 @@ describe("英文界面", () => {
         source: { ...boardData().source, tableName: "Requirements" },
         columns: [{ key: "opt:Todo", name: "Todo", color: 0 }, { key: "empty", name: null, color: null }],
         records: [
-          { recordId: "rec1", title: "Sign-up", column: "opt:Todo", priority: { name: "P0", color: 1 }, assignee: ["Li"], tags: [{ name: "Account", color: null }], summary: "" },
+          { recordId: "rec1", title: "Sign-up", column: "opt:Todo", priority: { name: "P0", color: 11 }, assignee: ["Li"], tags: [{ name: "Account", color: null }], summary: "" },
           { recordId: "rec2", title: "", column: "empty", priority: null, assignee: [], tags: [], summary: "" },
         ],
         truncated: true,

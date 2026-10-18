@@ -1,4 +1,4 @@
-import type { LarkBoardRecordDto, LarkOptionValueDto } from "@suduo/client-contracts";
+import type { LarkAssigneeKind, LarkBoardRecordDto, LarkOptionValueDto } from "@suduo/client-contracts";
 import type { ExternalItemDto } from "@suduo/cloud-contracts";
 import { MessagesSquareIcon } from "lucide-react";
 import { useId, type ComponentProps, type ReactNode } from "react";
@@ -7,14 +7,15 @@ import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { useT } from "../../../i18n/provider.js";
 import { MentionBadge, UnreadBadge } from "../../rooms/components/RoomBadges.js";
-import { anchorCode, larkOptionTone, priorityTone, type LarkDiscussionMarker } from "./model.js";
+import { larkChipClass } from "./lark-colors.js";
+import { anchorCode, type LarkDiscussionMarker } from "./model.js";
 
 /** 卡片上最多显示几个标签，其余折成「+n」。 */
 const TAG_LIMIT = 3;
 
 /**
- * Lark 看板的卡片（需求 4.3，线框「需求页 · Lark 看板」）：优先级（Lark 的选项名，按名字映射语义色调）、锚点短代号（已在 SuDuo 里用过时）、
- * 负责人（人员是名字首字头像，文本原样作提示）、标题（两行）、分段文字开头（一行）、模块 / 标签。
+ * Lark 看板的卡片（需求 4.3，线框「需求页 · Lark 看板」）：优先级（Lark 的选项名与颜色）、锚点短代号（已在 SuDuo 里用过时）、
+ * 负责人（人员字段是名字首字头像，文本字段直接显示原文）、标题（两行）、分段文字开头（一行）、模块 / 标签（Lark 的颜色）。
  * 只读：没有拖动、没有改状态的快捷键；整张卡是一个按钮，点击或 Enter 打开速览。
  * `markers`：SuDuo 侧的标记（会话进行中 X4、讨论未读 X5）从这里加进来。
  */
@@ -22,6 +23,7 @@ export function LarkCard({
   record,
   columnName,
   anchor,
+  assigneeKind = "people",
   selected = false,
   markers,
   className,
@@ -30,6 +32,8 @@ export function LarkCard({
   record: LarkBoardRecordDto;
   columnName: string;
   anchor: ExternalItemDto | null;
+  /** 负责人字段是人员还是文本（LarkBoardDto.assigneeKind）。 */
+  assigneeKind?: LarkAssigneeKind | undefined;
   selected?: boolean;
   markers?: ReactNode;
 } & ComponentProps<"button">) {
@@ -67,7 +71,11 @@ export function LarkCard({
               {code}
             </span>
           )}
-          {record.assignee.length === 0 ? null : (
+          {record.assignee.length === 0 ? null : assigneeKind === "text" ? (
+            <span className="ml-auto min-w-0 max-w-[55%] truncate text-caption text-muted-foreground" title={assignees} aria-hidden="true" data-testid="lark-card-assignee">
+              {assignees}
+            </span>
+          ) : (
             <span className="ml-auto inline-flex" title={assignees}>
               <Avatar size="md" aria-hidden="true">
                 <AvatarFallback name={record.assignee[0] ?? ""} />
@@ -81,9 +89,7 @@ export function LarkCard({
       {shownTags.length === 0 && markers === undefined ? null : (
         <span className="mt-0.5 flex w-full flex-wrap items-center gap-1">
           {shownTags.map((tag, index) => (
-            <Badge key={`${tag.name}-${String(index)}`} variant="outline" className="max-w-[140px]">
-              <span className="truncate">{tag.name}</span>
-            </Badge>
+            <LarkOptionChip key={`${tag.name}-${String(index)}`} option={tag} className="max-w-[140px]" />
           ))}
           {record.tags.length > TAG_LIMIT ? (
             <span className="text-caption text-subtle-foreground" title={record.tags.slice(TAG_LIMIT).map((tag) => tag.name).join(t.lark.listSeparator)}>
@@ -97,12 +103,20 @@ export function LarkCard({
   );
 }
 
-/** 优先级徽标：Lark 的选项名，色调按名字（P0 / 紧急 危险色，P1 / 高 警示色，其余中性），不用 Lark 的色值。 */
+/** 优先级徽标：Lark 的选项名与颜色。 */
 export function PriorityBadge({ priority, className }: { priority: LarkOptionValueDto; className?: string }) {
-  const tone = priorityTone(priority);
+  return <LarkOptionChip option={priority} className={cn("max-w-[120px]", className)} data-testid="lark-priority" />;
+}
+
+/**
+ * Lark 选项徽标（列、优先级、模块 / 标签、筛选菜单）：颜色与 Lark 里一致（lark-colors.ts），形状与 SuDuo 的徽标相同；
+ * 没有颜色的（文本字段当标签）用描边徽标。
+ */
+export function LarkOptionChip({ option, className, ...props }: { option: LarkOptionValueDto } & ComponentProps<"span">) {
+  const tone = larkChipClass(option.color);
   return (
-    <Badge variant={tone === "neutral" ? "neutral" : tone} className={cn("max-w-[120px]", className)} data-testid="lark-priority">
-      <span className="truncate">{priority.name}</span>
+    <Badge variant={tone === null ? "outline" : "neutral"} className={cn(tone, className)} title={option.name} data-lark-color={option.color ?? undefined} {...props}>
+      <span className="truncate">{option.name}</span>
     </Badge>
   );
 }
@@ -132,11 +146,4 @@ export function DiscussionMarkerView({ marker }: { marker: LarkDiscussionMarker 
       <span className="sr-only">{t.larkBoard.card.discussions(marker.unread, marker.mentioned)}</span>
     </span>
   );
-}
-
-/** 看板列头前的小圆点：Lark 选项的颜色（映射到语义令牌）。 */
-export function OptionDot({ color }: { color: number | null }) {
-  const tone = larkOptionTone(color);
-  if (tone === null) return null;
-  return <span className={cn("size-2 shrink-0 rounded-full", tone)} aria-hidden="true" data-testid="lark-option-dot" />;
 }
