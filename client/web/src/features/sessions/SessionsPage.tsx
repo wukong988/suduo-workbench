@@ -18,7 +18,7 @@ import { showMessage } from "../../ui/message.js";
 import type { SessionLiveRunState } from "../../ui/session-status.js";
 import { SessionList } from "./SessionList.js";
 import { sessionBoard, showScopeToggle, useBoardScope } from "../rooms/board-scope.js";
-import { flattenSessions, sessionKeys, sessionListQuery, type SessionFilter, type SessionListData } from "./session-list.js";
+import { flattenSessions, patchSessionListData, sessionKeys, sessionListQuery, type SessionFilter, type SessionListData } from "./session-list.js";
 
 /**
  * 会话页（需求 §4.5）：会话列表（默认 280px）｜会话（对话 + 检查面板），列表可拖宽、⌘B 收起。
@@ -160,11 +160,9 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
   const patchListItem = (id: string, patch: Partial<SessionListItemDto>) => {
     const before = queryClient.getQueriesData<SessionListData>({ queryKey: sessionKeys.all });
     for (const [key, data] of before) {
-      if (data === undefined) continue;
-      queryClient.setQueryData<SessionListData>(key, {
-        ...data,
-        pages: data.pages.map((page) => ({ ...page, items: page.items.map((entry) => (entry.id === id ? { ...entry, ...patch } : entry)) })),
-      });
+      // ["sessions"] 前缀下还有会话上下文等不分页的缓存，只改会话列表（patchSessionListData 对其他缓存返回 undefined）。
+      const next = patchSessionListData(data, id, patch);
+      if (next !== undefined) queryClient.setQueryData<SessionListData>(key, next);
     }
     return before;
   };

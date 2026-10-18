@@ -93,6 +93,19 @@ export function allSessionsQuery(state: "active" | "archived", remoteProjectId: 
   });
 }
 
+/**
+ * 在一份会话列表缓存里原地改一条；不是会话列表的缓存（["sessions"] 前缀下还有会话上下文等不分页的，
+ * 如 ["sessions","context",id]）原样返回 undefined，调用方跳过。
+ */
+export function patchSessionListData(data: unknown, id: string, patch: Partial<SessionListItemDto>): SessionListData | undefined {
+  if (data === undefined || data === null || !Array.isArray((data as Partial<SessionListData>).pages)) return undefined;
+  const list = data as SessionListData;
+  return {
+    ...list,
+    pages: list.pages.map((page) => ({ ...page, items: page.items.map((entry) => (entry.id === id ? { ...entry, ...patch } : entry)) })),
+  };
+}
+
 export function flattenSessions(data: SessionListData | undefined): SessionListItemDto[] {
   if (data === undefined) return [];
   const seen = new Set<string>();
