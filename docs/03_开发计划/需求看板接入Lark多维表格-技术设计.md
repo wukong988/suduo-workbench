@@ -212,7 +212,7 @@ Agent 调 suduo_lark_record_update { record_id?（外部条目会话缺省当前
   → 展开时 GET /api/v2/change-proposals/:id/preview（点按者本机读当前值）
   → POST /api/v2/change-proposals/:id/apply（点按者本机）
        → LarkChangeExecutor.apply（点按者自己的凭据）
-       → POST /v2/change-proposals/:id/decisions { decision: applied | failed, error? }
+       → POST /v2/change-proposals/:id/decisions { decision: applied | failed, larkUser?, result? }
        → 云端：追加决定、发系统消息「X 确认写入了 Lark · 字段」、审计、推送
 点「不用了」→ POST …/decisions { decision: dismissed }
 ```
@@ -543,6 +543,22 @@ THIRD_PARTY_NOTICES.md  [MODIFY] 新增 undici
   - 英文冒烟全组（9 步）一次跑通；中文全量除 supervisor-recovery（要 systemd）外分四段跑通。跑全量时发现 X2 加「设置 › Lark」后 `settings-shell`、`capabilities-page` 两步里写死的设置导航顺序没跟上（缺 `lark`），一并改了。
 - 没做：官方 gate-c（Lima 虚拟机、systemd 安装的服务）由主线程跑；真实 Lark 上的端到端仍按「五、测试策略」最后一项人工实测。
 
+
+### 12.9 2026-10-18 整体复核后以代码为准的修正
+
+整体复核（main..feat/lark-board）列出的文档与实现差异，按代码修正如下（需求文档相应条目已同步）：
+
+- **K18 退出与换账号的实际做法**：退出时先等进行中的续期结束，删除本机登录会话后再撤销最新的 refresh token（撤销失败告知「已在本机退出」）；换账号只有换成**不同**账号时才撤销旧授权，同一账号重新登录不撤销（避免 Lark 按账号 + 应用把新授权一并作废）。
+- **K19「只请求已开通的权限重试」未实现**：要先在真实 Lark 上确认「请求了未开通的权限」会不会让整个登录失败；X2 计划的实测（最小权限集合、续期后 refresh token 有效期是否重新计算）尚未做，需求 4.1「至少每 7 天用一次就一直有效」待证实。
+- **K13 补充**：工具在开会话时定下，看板接入之前开的会话不带 Lark 工具；并行试做与评审会话不带三个写工具。
+- **需求 11.2 站点 / 租户**：站点不一致给「去设置」；租户不一致不单独检测，按「没有这张表的权限」处理；「换个账号」只在设置 › Lark。
+- **提醒点**：讨论里有人 @ 了你的 Agent 而你打不开那一行时也亮。
+- **会话的入口**：会话头部「LK-n 标题 · Lark」打开右栏「需求」页签；会话列表、我的工作里点它进入会话（不直接跳行详情）。
+- **DTO 补记**：`SessionListItemDto.externalItem` 另带 `baseToken`、`tableId`；`WorkbenchSessionDto.externalItem`（我的工作，用本机快照）；改动提案的决定请求体为 `{ decision, larkUser?, result? }`，创建与决定都推房间事件 `room.change_proposal`。
+- **讨论任务的「提醒 X 登录」**：24 小时内的任务卡上，所有者以外的任何成员都能点。
+- **概览**：没有新增统计，需求 4.10 改为「不变」。
+- **线框**：「已挂 N 个讨论、M 个会话」只在换表 / 断开的确认框里；提案卡「已写入 · 在 Lark 打开」只在讨论所属的那一行上显示。
+
 ---
 
 ## 变更记录
@@ -552,6 +568,7 @@ THIRD_PARTY_NOTICES.md  [MODIFY] 新增 undici
 | 2026-10-17 | 初稿：K1 锚点另建表；K3 推荐 SuDuo 自带 Lark 工具（待用户确认）；X1–X6 分片 |
 | 2026-10-17 | 按独立复核修订：K7 决定只追加；新增 K9–K14；本机会话绑定改为新表；接口与文件清单补全；证据去敏 |
 | 2026-10-17 | 按第二次独立复核修订：代次号与退出等待续期（K18）、工具与登录状态解耦（K13、K22）、需要重新登录只认续期端点三个错误码（K17）、多进程共用数据目录、登录态与进行中分开、只改 Secret 不退出、登录会话单独成文件（K20）、讨论任务分开所有者与点按者（K21）、未登录可以仍然开工、退路方案的代价写清、日志脱敏、证据去敏 |
+| 2026-10-18 | 整体复核：按代码修正文档差异（12.9） |
 | 2026-10-17 | 用户确认 K3 / K11 / K12，选定成员本人登录：新增 K15–K19、4.0 Lark 账号流程与连接状态、本机登录接口与存储；设备授权码实测（12.5）；分片改为 X1–X7（新增 X2 Lark 账号） |
 | 2026-10-17 | X3：补 12.6（多维表格接口字段与错误码按文档核对）；本机看板接口另加开发用的 `SUDUO_LARK_DEV_ENDPOINT`（只认 loopback，界面验证时指到假 Lark） |
 | 2026-10-17 | X4：补 12.7（写接口、文档接口按文档核对）；外部条目会话同时记所属项目（`v2_project_session_refs`），toolContext 先认外部条目；Lark 工具的看板配置在工具里按项目缓存 30 秒（没放进同步的 toolContext） |
