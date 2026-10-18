@@ -242,7 +242,7 @@ Agent 调 suduo_lark_record_update { record_id?（外部条目会话缺省当前
 - [x] 集成（云端）：外部看板配置合并写与审计；外部条目合并与编号；房间 `targets` 参数（缺省不含外部讨论）；共享对象、协作记录挂外部条目（含唯一键与两条 ON CONFLICT）；提案决定记录与显示状态推导（已写入后「不用了」不改显示）；系统消息与推送；迁移冻结测试补 018–020。覆盖：`server/test/external-boards.test.ts`、`external-targets.test.ts`、`change-proposals.test.ts`、`migration-files-frozen.test.ts`（X1、X5、X6）。
 - [x] 前端：设置 › Lark 各状态与登录弹窗（授权码、倒计时、重新打开、取消、拒绝、超时）；就地登录后继续原操作；看板切换与记忆；Lark 看板只读（无拖拽、无改状态快捷键）；提案卡各状态；讨论 / 会话列表跟随当前看板与「全部」；侧栏讨论未读角标包含两个看板；设置 › Lark（同步改 `test/settings-logic.test.ts`）；英文界面渲染测试；`pnpm typecheck` 保证中英字典一致。覆盖：`web/test/lark-settings.test.tsx`、`lark-login.test.tsx`、`lark-board.test.tsx`、`lark-session-ui.test.tsx`、`lark-rooms-ui.test.tsx`、`change-proposals-ui.test.tsx`、`settings-logic.test.ts`。
 - [x] 兼容（部分）：新客户端连老云端（没有 `external_board_v1` 时不显示任何 Lark 入口，前端测试按功能开关）；云端项目房间列表缺省（老客户端的请求）不含外部讨论（`external-targets.test.ts`）。**没有直接测**：老的所有者客户端收到外部讨论的任务时按项目讨论执行——老客户端的代码不在仓库里，按代码推断（老版本把 `requirement` 为空的房间当项目讨论）能执行、不报错。
-- [ ] 端到端：gate-c 不接真实 Lark，加一步用假 Lark 服务跑「接入 → 开会话 → 提案确认」。X7 已加步骤 `lark-board`（含登录，中文全量与英文冒烟共用，见 12.8）；本机快速驱动中英各跑通；**官方 gate-c（虚拟机）待跑**。
+- [x] 端到端：gate-c 不接真实 Lark，加一步用假 Lark 服务跑「接入 → 开会话 → 提案确认」。X7 已加步骤 `lark-board`（含登录，中文全量与英文冒烟共用，见 12.8）；2026-10-18 官方 gate-c 在虚拟机（Lima suduo-gate-c，Ubuntu 24.04 + systemd，总分支 24a0d8d）通过：中文全量 23 步（含 supervisor-recovery、lark-board）、英文冒烟 9 步（含 lark-board，无漏翻）。
 - [ ] 实测（主线程，人工）：用用户的应用走一遍真实登录（授权页、授权码、续期、退出与撤销），并确定最小权限集合；**只读**部分用用户提供的真实 Lark 表验证（看板、详情、需求卡、读文档）；**写入**只在用户另建的测试表上验证，不碰团队正在用的表（写入团队的表属于对外改动，需用户另行同意）；顺带实测 Lark 删除记录后能否恢复（K11）。仍未核实的见 12.5–12.7 与 CHANGELOG「已知限制」：富文本追加的写回格式、删除后能否恢复。
 
 ---
@@ -541,7 +541,7 @@ THIRD_PARTY_NOTICES.md  [MODIFY] 新增 undici
 - 本机快速驱动（macOS，不经 systemd，直接起 `client/server/dist/main.js`，Codex 走中转站）：
   - `GATE_C_STEPS=lark-board` 中文与英文冒烟（`SUDUO_GATE_LOCALE=en`）各跑通；Codex 每次都在第一次 @ 后就提全了两条提案（35–45 秒）。英文冒烟这一步的 11 个页面漏翻检查都没有发现；第一轮发现演示数据里负责人的头像取名字的第一个字（「产」）被算作漏翻，负责人改成以拉丁字母开头。
   - 英文冒烟全组（9 步）一次跑通；中文全量除 supervisor-recovery（要 systemd）外分四段跑通。跑全量时发现 X2 加「设置 › Lark」后 `settings-shell`、`capabilities-page` 两步里写死的设置导航顺序没跟上（缺 `lark`），一并改了。
-- 没做：官方 gate-c（Lima 虚拟机、systemd 安装的服务）由主线程跑；真实 Lark 上的端到端仍按「五、测试策略」最后一项人工实测。
+- 官方 gate-c（Lima 虚拟机、systemd 安装的服务）2026-10-18 主线程在总分支 24a0d8d 上跑通：中文全量 23 步、英文冒烟 9 步；lark-board 里真实 Codex 第一次 @ 后约 35 秒提出两条提案。真实 Lark 上的端到端仍按「五、测试策略」最后一项人工实测。
 
 
 ### 12.9 2026-10-18 整体复核后以代码为准的修正
@@ -568,7 +568,7 @@ THIRD_PARTY_NOTICES.md  [MODIFY] 新增 undici
 | 2026-10-17 | 初稿：K1 锚点另建表；K3 推荐 SuDuo 自带 Lark 工具（待用户确认）；X1–X6 分片 |
 | 2026-10-17 | 按独立复核修订：K7 决定只追加；新增 K9–K14；本机会话绑定改为新表；接口与文件清单补全；证据去敏 |
 | 2026-10-17 | 按第二次独立复核修订：代次号与退出等待续期（K18）、工具与登录状态解耦（K13、K22）、需要重新登录只认续期端点三个错误码（K17）、多进程共用数据目录、登录态与进行中分开、只改 Secret 不退出、登录会话单独成文件（K20）、讨论任务分开所有者与点按者（K21）、未登录可以仍然开工、退路方案的代价写清、日志脱敏、证据去敏 |
-| 2026-10-18 | 整体复核：按代码修正文档差异（12.9） |
+| 2026-10-18 | 整体复核：按代码修正文档差异（12.9）；官方 gate-c 虚拟机中文全量 23 步、英文冒烟 9 步通过 |
 | 2026-10-17 | 用户确认 K3 / K11 / K12，选定成员本人登录：新增 K15–K19、4.0 Lark 账号流程与连接状态、本机登录接口与存储；设备授权码实测（12.5）；分片改为 X1–X7（新增 X2 Lark 账号） |
 | 2026-10-17 | X3：补 12.6（多维表格接口字段与错误码按文档核对）；本机看板接口另加开发用的 `SUDUO_LARK_DEV_ENDPOINT`（只认 loopback，界面验证时指到假 Lark） |
 | 2026-10-17 | X4：补 12.7（写接口、文档接口按文档核对）；外部条目会话同时记所属项目（`v2_project_session_refs`），toolContext 先认外部条目；Lark 工具的看板配置在工具里按项目缓存 30 秒（没放进同步的 toolContext） |
