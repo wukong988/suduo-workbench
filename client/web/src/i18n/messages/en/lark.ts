@@ -16,7 +16,7 @@ export const lark: typeof zh = {
     expired: "it wasn't used for a while (more than 7 days), or the authorization is a year old and Lark asks for it again",
     revoked: "the authorization was revoked (removed in Lark, or the app's permissions changed)",
     reused: "the sign-in was picked up elsewhere (for example, by another SuDuo running on this computer), so you need to sign in again to confirm",
-    no_offline_access: "this sign-in didn't get the “Stay signed in” permission, so it expires after about 2 hours (ask your admin to turn it on in the developer console, then sign in again)",
+    no_offline_access: "this sign-in didn't get the “Stay signed in” permission, so it stopped working after about 2 hours (ask your admin to turn it on in the developer console, then sign in again)",
   },
   appErrors: {
     invalid_secret: { title: "The App ID or App Secret is wrong", fix: "Check them with your admin, then choose Change to enter them again." },

@@ -133,9 +133,9 @@ export function useApplyProposal() {
       if (response.proposal !== null) upsertProposal(queryClient, response.proposal);
       else void queryClient.invalidateQueries({ queryKey: roomKeys.proposals(proposal.roomId) });
       void queryClient.invalidateQueries({ queryKey: roomKeys.proposalPreview(proposal.id) });
+      // 写进了 Lark（或写过、结果说不准）：这一行的详情、看板、其他提案的预览都可能变了，整组重读（X7 复核 M3）。
+      void invalidateLarkData(queryClient);
       if (response.outcome === "applied") {
-        // 写进了 Lark：这一行的详情、看板、其他提案的预览都可能变了，整组重读（X7 复核 M3）。
-        void invalidateLarkData(queryClient);
         if (response.recorded) showMessage(text.appliedToast, "success");
         else showMessage(text.notRecorded, "warning");
       } else {

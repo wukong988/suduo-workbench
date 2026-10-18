@@ -639,10 +639,6 @@ function cacheKey(projectId: string, parts: readonly string[]): string {
 }
 
 /**
- * 访问 Lark 失败 → 本机接口的错误（需求 11.2 的各状态）：界面按错误码决定说明与下一步。
- * 登录类状态用 409（不用 401：401 在前端表示 SuDuo 自己的登录过期）。
- */
-/**
  * 云端推来的一帧（需求事件是无名事件，data 是 RequirementsEventDto）要不要丢本机的 Lark 缓存（X7 复核 M3）：
  * config = 项目的看板配置变了（接入、改对应、换表、断开；可能是别人在别的电脑上改的）；
  * data = 这一行有了写入记录（会话里写的，或确认写入提案时记的；可能是别人写了 Lark），看板数据要重读。
@@ -665,6 +661,10 @@ export function larkCacheSignal(frame: { event: string; data: string }): { proje
   return null;
 }
 
+/**
+ * 访问 Lark 失败 → 本机接口的错误（需求 11.2 的各状态）：界面按错误码决定说明与下一步。
+ * 登录类状态用 409（不用 401：401 在前端表示 SuDuo 自己的登录过期）。
+ */
 export function toApiError(error: LarkApiError): ApiError {
   switch (error.kind) {
     case "not_configured":

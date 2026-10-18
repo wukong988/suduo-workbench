@@ -665,6 +665,16 @@ describe("Lark 行详情与看板（X4）", () => {
     expect($("lark-anchor-fallback")?.textContent).toContain("注册流程简化");
   });
 
+  it("已断开、又没带这一行所在的表时读不到（LARK_BOARD_NOT_CONFIGURED）：只说明「不再接 Lark 看板」，不再另说一遍没接", async () => {
+    apiMocks.externalBoard.mockResolvedValue({ board: null });
+    const { ApiClientError } = await import("../src/api/client.js");
+    apiMocks.larkRecord.mockRejectedValue(new ApiClientError(409, "LARK_BOARD_NOT_CONFIGURED", "这个项目没有接 Lark 看板"));
+    await renderDetail("/p/proj-1/requirements/lark/rec1");
+    expect($("lark-board-disconnected")?.textContent).toContain("这个项目已不再接 Lark 看板");
+    expect(document.querySelector('[data-testid="lark-state"]')).toBeNull();
+    expect(document.querySelector('[data-testid="region-error"]')).toBeNull();
+  });
+
   it("看板列头前有 Lark 选项颜色的点（映射到语义令牌，没颜色不显示）；有会话在跑的卡片带标记", async () => {
     const columns: LarkBoardColumnDto[] = [
       { key: "opt:开发中", name: "开发中", color: 5 },

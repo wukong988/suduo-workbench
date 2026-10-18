@@ -1077,6 +1077,29 @@ describe("X7 复核：缓存、挂工具与会话横幅的信号", () => {
     expect(h.afterWrite).toHaveBeenCalledWith(PROJECT);
   });
 
+  it("丢缓存之前发起、之后才回来的整表读取不写回缓存（写入前读到的旧值不盖回去，X7 复核）；别处写了只丢数据、不丢看板配置", async () => {
+    const h = await harness({ items: [itemOf({ id: "item-1", number: 12 })] });
+    const session = await h.requirementsV2.createLarkRecordSession(PROJECT, "rec1", "zh-CN", {});
+    const search = `POST /open-apis/bitable/v1/apps/${BASE}/tables/${TABLE}/records/search`;
+    let calls = 0;
+    h.fake.on(search, async () => {
+      calls += 1;
+      const title = calls === 1 ? "写入前" : "写入后";
+      if (calls === 1) await new Promise((resolve) => setTimeout(resolve, 150));
+      return { json: { code: 0, msg: "success", data: { items: [{ record_id: "rec1", fields: { 需求名: title, 状态: "待办" } }], has_more: false, total: 1 } } };
+    });
+    const before = h.call(session.id, "lark_record_search", { query: "写入" });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    // 云端推来这一行有了写入记录（别处写的）。
+    const configsBefore = h.remote.getExternalBoard.mock.calls.length;
+    h.larkTools.dropData(PROJECT);
+    expect(h.text(await before)).toContain("写入前");
+    expect(h.text(await h.call(session.id, "lark_record_search", { query: "写入" }))).toContain("写入后");
+    expect(calls).toBe(2);
+    // 看板配置还在缓存里（没有为它再去云端）。
+    expect(h.remote.getExternalBoard.mock.calls.length).toBe(configsBefore);
+  });
+
   it("Lark 工具没做成、而本机的 Lark 用不了：入账时在条目上记 larkUnavailable（会话页据此才提示登录，M6）；能用、或别的工具都不记", async () => {
     const h = await harness({ kind: "signed_out" });
     const completed = (tool: string, success: boolean): RuntimeEventDraft =>
@@ -1416,6 +1439,8 @@ describe("讨论里的改动提案（X6；需求 4.8、R11、R12、R16、R18、R
     });
     expect(h.fake.count(put)).toBe(1);
     expect(h.remote.recordExternalWrite).not.toHaveBeenCalled();
+    // 真的去写过（结果是失败）：照样丢看板缓存（X7 复核）。
+    expect(h.afterWrite).toHaveBeenCalledWith(PROJECT);
 
     h.fake.off(put);
     expect((await h.changeProposals.apply(proposal.id, "zh-CN")).outcome).toBe("applied");

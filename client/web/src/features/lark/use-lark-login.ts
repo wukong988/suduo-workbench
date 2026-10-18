@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiClientError } from "../../api/client.js";
 import { classifyFailure } from "../../feedback/classify.js";
 import type { Failure } from "../../feedback/types.js";
-import { invalidateLarkData, larkKeys } from "./connection.js";
+import { larkKeys } from "./connection.js";
 
 /** 登录进行中时每隔这么久问一次结果（同 ChatGPT 登录，技术设计第九节）。 */
 export const LARK_LOGIN_POLL_MS = 2_000;
@@ -78,11 +78,7 @@ export function useLarkLogin(options: { onSucceeded?(user: LarkUserDto | null): 
           if (status.status === "succeeded") {
             setPhase({ kind: "succeeded", user: status.user });
             onSucceeded.current?.(status.user);
-            // 可能换了账号：以 Lark 身份读到的一切整组重读（X7 复核 M3），不只是连接状态。
-            void invalidateLarkData(queryClient);
-            return;
-          }
-          if (status.status === "failed") {
+          } else if (status.status === "failed") {
             setPhase({ kind: "failed", error: status.error ?? "unknown", appErrorReason: status.appErrorReason, detail: status.detail });
           } else {
             setPhase({ kind: "cancelled" });
@@ -105,7 +101,7 @@ export function useLarkLogin(options: { onSucceeded?(user: LarkUserDto | null): 
       stopped = true;
       window.clearInterval(timer);
     };
-  }, [loginId, refresh, queryClient]);
+  }, [loginId, refresh]);
 
   const cancel = useCallback(async () => {
     const mine = ++epoch.current;

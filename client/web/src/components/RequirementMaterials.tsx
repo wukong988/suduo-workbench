@@ -188,7 +188,7 @@ function ExternalItemSummary({ remoteProjectId, item, onNavigate }: { remoteProj
   const text = t.larkBoard.session.materials;
   const key = `${item.baseToken}/${item.tableId}/${item.recordId}`;
   const [record, retry] = useRemote<LarkRecordDto>(key, () => api.larkRecord(remoteProjectId, item.recordId, { baseToken: item.baseToken, tableId: item.tableId }));
-  const [config] = useRemote(remoteProjectId, () => api.externalBoard(remoteProjectId));
+  const [config, retryConfig] = useRemote(remoteProjectId, () => api.externalBoard(remoteProjectId));
   const current = record.status === "ready" ? record.value : null;
   const board = config.status === "ready" ? config.value.board : undefined;
   const disconnected = board === null;
@@ -217,7 +217,17 @@ function ExternalItemSummary({ remoteProjectId, item, onNavigate }: { remoteProj
           </p>
         ) : null}
         {record.status === "loading" ? <p className="m-0 text-caption text-subtle-foreground">{text.loading}</p> : null}
-        {record.status === "error" ? <Unavailable message={text.unreadable(record.message)} onRetry={retry} part="lark-record" /> : null}
+        {record.status === "error" ? (
+          <Unavailable
+            message={text.unreadable(record.message)}
+            onRetry={() => {
+              retry();
+              // 看板配置也重查一次（这期间可能有人断开或接回了看板）。
+              retryConfig();
+            }}
+            part="lark-record"
+          />
+        ) : null}
         <div className="flex flex-wrap items-center gap-3">
           <a
             href={href}

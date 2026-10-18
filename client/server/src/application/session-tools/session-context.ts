@@ -211,7 +211,8 @@ export class SessionContextService {
   /**
    * 项目有没有接 Lark 看板（建会话时据此挂 Lark 工具，K13）。云端一时出错、不知道接没接时按「挂」（X7 复核 M3）：工具每次调用时
    * 还会再看配置与登录状态（K13、K22），没接就说明没接；不挂的话这个会话一直用不了 Lark，只能重开。
-   * 云端明确答复的（没接、老服务器没有这个接口 404、没登录 SuDuo 401 等）按它办。
+   * 代价（取舍）：没接 Lark 的项目在云端抖动时开的会话也带上 Lark 规则与工具；本机没设置 Lark 时 Agent 一调用就会在会话页
+   * 出现「去设置 Lark」横幅（只在真调用之后）。云端明确答复的（没接、老服务器没有这个接口 404、没登录 SuDuo 401 等）按它办。
    */
   async larkMounted(remoteProjectId: string): Promise<boolean> {
     if (this.lark === null) return false;

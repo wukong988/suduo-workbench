@@ -1044,7 +1044,8 @@ export function createSuDuoApplication(
     const lark = larkCacheSignal(signal.event);
     if (lark === null) return;
     larkBoard.dropCache(lark.projectId);
-    larkTools.dropProject(lark.projectId);
+    if (lark.scope === "config") larkTools.dropProject(lark.projectId);
+    else larkTools.dropData(lark.projectId);
   });
   let roomRunner: RoomAgentRunner | null = null;
   agentPresence = new AgentPresence({

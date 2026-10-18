@@ -65,7 +65,7 @@ import { LarkDetailPage, validateLarkDetailSearch } from "../src/features/lark/b
 import { boardChoiceKey, filterRecords, LARK_PRIORITY_NONE, previewRecord, priorityTone, updatedLabel, validateLarkBoardSearch } from "../src/features/lark/board/model.js";
 import { larkBoardKeys } from "../src/features/lark/board/queries.js";
 import { RequirementsBoardRoute } from "../src/features/lark/board/RequirementsBoardRoute.js";
-import { invalidateForEvent } from "../src/features/requirements/realtime.js";
+import { BOARD_REFRESH_DELAY_MS, invalidateForEvent } from "../src/features/requirements/realtime.js";
 import { applyLocalePreference } from "../src/i18n/locale.js";
 import { TooltipProvider } from "../src/components/ui/tooltip.js";
 import { messagesFor } from "../src/i18n/messages/index.js";
@@ -333,6 +333,7 @@ afterEach(async () => {
   node = null;
   router = null;
   queryClient = null;
+  vi.useRealTimers();
   vi.clearAllMocks();
   vi.unstubAllGlobals();
   applyLocalePreference("system");
@@ -423,6 +424,29 @@ describe("看板切换", () => {
     await renderApp("/p/proj-1/requirements?status=draft");
     expect($("suduo-page")).not.toBeNull();
     expect(localStorage.getItem(boardChoiceKey("proj-1"))).toBe("suduo");
+    await act(async () => root!.unmount());
+    root = null;
+    // 地址带 board=lark 时点「SuDuo 看板」：切过去并记下 SuDuo，不被地址上还没变的 lark 写回去（X7 复核 H1）。
+    localStorage.setItem(boardChoiceKey("proj-1"), "lark");
+    await renderApp("/p/proj-1/requirements?board=lark");
+    const option = (label: string) => Array.from($("board-source-switch")!.querySelectorAll("button")).find((button) => button.textContent === label);
+    await press(option("SuDuo 看板"));
+    expect(location().search).not.toHaveProperty("board");
+    expect(localStorage.getItem(boardChoiceKey("proj-1"))).toBe("suduo");
+    expect($("suduo-page")).not.toBeNull();
+    await act(async () => root!.unmount());
+    root = null;
+    // 别的标签页改了记住的选择：这里照地址显示，但不写回去（两个标签页不会互相改写）。
+    localStorage.setItem(boardChoiceKey("proj-1"), "lark");
+    await renderApp("/p/proj-1/requirements?board=lark");
+    expect($("lark-requirements-page")).not.toBeNull();
+    localStorage.setItem(boardChoiceKey("proj-1"), "suduo");
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent("storage", { key: boardChoiceKey("proj-1") }));
+    });
+    await flush();
+    expect(localStorage.getItem(boardChoiceKey("proj-1"))).toBe("suduo");
+    expect($("lark-requirements-page")).not.toBeNull();
     await act(async () => root!.unmount());
     root = null;
     // 项目没接 Lark 看板：地址上的 board=lark 不算数，也不记。
@@ -847,14 +871,33 @@ describe("纯逻辑", () => {
     invalidateForEvent(client, { ...base, type: "external_board.changed" } as RequirementsEventDto);
     expect(invalidate).toHaveBeenCalledWith({ queryKey: larkBoardKeys.project("proj-1") });
     invalidate.mockClear();
-    // 写入记录：有人写了 Lark，这个项目的看板、行详情、锚点整组重读（X7 复核 M3），这一行的动态也重读。
+    // 写入记录：有人写了 Lark，这个项目的行详情、锚点马上重读，看板先标过期、合并一会儿后重读（X7 复核 M3），这一行的动态也重读。
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const refetch = vi.spyOn(client, "refetchQueries");
     invalidateForEvent(client, { ...base, type: "external_item.changed", externalItemId: "item-1", what: "activity" } as RequirementsEventDto);
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: larkBoardKeys.project("proj-1") });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: larkBoardKeys.records("proj-1") });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: larkBoardKeys.items("proj-1") });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: larkBoardKeys.boards("proj-1"), refetchType: "none" });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: larkBoardKeys.activity("item-1") });
+    // 连续写入：看板只重读一次。
+    vi.advanceTimersByTime(1_000);
+    invalidateForEvent(client, { ...base, type: "external_item.changed", externalItemId: "item-2", what: "activity" } as RequirementsEventDto);
+    // 失效本身也会经 refetchQueries 重取（行详情、锚点）；合并后的看板重读是带 predicate 的那一次。
+    const boardRefetches = () => refetch.mock.calls.filter(([filters]) => (filters as { predicate?: unknown } | undefined)?.predicate !== undefined);
+    try {
+      vi.advanceTimersByTime(BOARD_REFRESH_DELAY_MS - 1);
+      expect(boardRefetches()).toHaveLength(0);
+      vi.advanceTimersByTime(1);
+      expect(boardRefetches()).toHaveLength(1);
+      expect(boardRefetches()[0]![0]).toMatchObject({ queryKey: larkBoardKeys.boards("proj-1"), type: "active" });
+    } finally {
+      vi.useRealTimers();
+    }
     invalidate.mockClear();
     // 提案的新建 / 不用了不改 Lark：只重取锚点与这一行的动态，不重读整张表。
     invalidateForEvent(client, { ...base, type: "external_item.changed", externalItemId: "item-1", what: "proposals" } as RequirementsEventDto);
-    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: larkBoardKeys.project("proj-1") });
+    expect(invalidate).not.toHaveBeenCalledWith(expect.objectContaining({ queryKey: larkBoardKeys.boards("proj-1") }));
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: larkBoardKeys.records("proj-1") });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: larkBoardKeys.activity("item-1") });
     invalidate.mockClear();
     // 只是锚点本身变了（标题快照）：只重取锚点列表。

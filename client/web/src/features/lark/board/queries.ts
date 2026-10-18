@@ -14,6 +14,10 @@ export const larkBoardKeys = {
   project: (projectId: string) => ["lark", "project", projectId] as const,
   config: (projectId: string) => ["lark", "project", projectId, "config"] as const,
   board: (projectId: string, view: string | undefined) => ["lark", "project", projectId, "board", view ?? null] as const,
+  /** 这个项目各视图的看板数据。 */
+  boards: (projectId: string) => ["lark", "project", projectId, "board"] as const,
+  /** 这个项目各行（含旧表的行）的详情。 */
+  records: (projectId: string) => ["lark", "project", projectId, "record"] as const,
   items: (projectId: string) => ["lark", "project", projectId, "items"] as const,
   record: (projectId: string, recordId: string, baseToken: string | undefined, tableId: string | undefined) =>
     ["lark", "project", projectId, "record", recordId, baseToken ?? null, tableId ?? null] as const,

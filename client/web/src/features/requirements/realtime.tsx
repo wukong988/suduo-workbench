@@ -32,6 +32,36 @@ export function useRequirementsRealtimeState(): RealtimeState {
 
 // ---------- 事件 → 查询失效 ----------
 
+/** 推送触发的看板整表重读，按项目合并在这么久里（X7 复核：连续写入时每个看看板的人只重读一次，不放大 Lark 请求）。 */
+export const BOARD_REFRESH_DELAY_MS = 3_000;
+const boardRefreshes = new WeakMap<QueryClient, Map<string, { timer: ReturnType<typeof setTimeout>; since: number }>>();
+
+/**
+ * 有人写了这个项目的 Lark：看板先标成过期（不立即重读），合并一会儿后只重读正在显示、且这之后还没重读过的看板
+ * （点「确认写入」的人自己已整组重读过的，或正在读的，不再读一遍）。
+ */
+function scheduleBoardRefresh(queryClient: QueryClient, projectId: string): void {
+  void queryClient.invalidateQueries({ queryKey: larkBoardKeys.boards(projectId), refetchType: "none" });
+  let timers = boardRefreshes.get(queryClient);
+  if (timers === undefined) {
+    timers = new Map();
+    boardRefreshes.set(queryClient, timers);
+  }
+  const existing = timers.get(projectId);
+  const since = existing?.since ?? Date.now();
+  if (existing !== undefined) clearTimeout(existing.timer);
+  const map = timers;
+  const timer = setTimeout(() => {
+    map.delete(projectId);
+    void queryClient.refetchQueries({
+      queryKey: larkBoardKeys.boards(projectId),
+      type: "active",
+      predicate: (query) => query.state.fetchStatus !== "fetching" && query.state.dataUpdatedAt < since,
+    });
+  }, BOARD_REFRESH_DELAY_MS);
+  map.set(projectId, { timer, since });
+}
+
 export function invalidateForEvent(queryClient: QueryClient, event: RequirementsEventDto): void {
   const item = event.requirementId === undefined ? null : requirementKeys.item(event.requirementId);
   switch (event.type) {
@@ -76,11 +106,15 @@ export function invalidateForEvent(queryClient: QueryClient, event: Requirements
     // 锚点有变化：锚点列表（卡片上的 LK-n、标题快照、讨论数）；其余只重取那一个锚点变了的那一块：
     // SuDuo 动态（写入记录）、讨论（X5，新讨论本身另由房间推送写进列表）、共享对象、协作记录。
     case "external_item.changed": {
-      // 写入记录：有人（会话里的写工具，或确认写入提案——它同样记一条写入记录）写了 Lark，这个项目的看板与行详情也重读，
+      // 写入记录：有人（会话里的写工具，或确认写入提案——它同样记一条写入记录）写了 Lark，这个项目的行详情马上重读、看板合并后重读，
       // 免得 SuDuo 动态里已经有这次写入、字段还是旧值（X7 复核 M3；本机服务收到同一帧时已丢掉自己的看板缓存）。
-      // 提案的新建 / 不用了不改 Lark，不为它重读整张表。
+      // 提案的新建 / 不用了不改 Lark，不为它重读。
       const written = event.what === "activity";
-      void queryClient.invalidateQueries({ queryKey: written ? larkBoardKeys.project(event.projectId) : larkBoardKeys.items(event.projectId) });
+      void queryClient.invalidateQueries({ queryKey: larkBoardKeys.items(event.projectId) });
+      if (written) {
+        void queryClient.invalidateQueries({ queryKey: larkBoardKeys.records(event.projectId) });
+        scheduleBoardRefresh(queryClient, event.projectId);
+      }
       const id = event.externalItemId;
       if (id === undefined) return;
       // SuDuo 动态：写入记录；讨论里的改动提案新建或有了新决定（X6）也会多一条动态。

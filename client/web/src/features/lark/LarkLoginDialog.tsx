@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import type { LarkUserDto } from "@suduo/client-contracts";
 import { CheckCircle2Icon, ExternalLinkIcon, LogInIcon, ShieldAlertIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -6,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import { useT } from "../../i18n/provider.js";
+import { invalidateLarkData } from "./connection.js";
 import { useLarkLogin, type LarkLoginPhase } from "./use-lark-login.js";
 
 /** 成功后停这么久再自动关闭（让人看到「已登录为 X」）。 */
@@ -35,6 +37,7 @@ export function LarkLoginDialog({
   const t = useT();
   const text = t.lark.login;
   const { phase, start, cancel, reset } = useLarkLogin();
+  const queryClient = useQueryClient();
   const signedIn = useRef(onSignedIn);
   signedIn.current = onSignedIn;
   const openChange = useRef(onOpenChange);
@@ -47,7 +50,20 @@ export function LarkLoginDialog({
     completed.current = done;
     openChange.current(false);
     signedIn.current?.(done.user);
+    // 可能换了账号、拿到了新权限：以 Lark 身份读到的一切整组重读（X7 复核 M3）。放在弹窗关上之后：先重读的话，
+    // 读不到时的说明块（里面挂着这个弹窗）会在「已登录为 X」还没看清时就换成内容、把弹窗一起卸掉。
+    void invalidateLarkData(queryClient);
   };
+  // 登录成功、还没来得及关上就被卸掉（触发登录的那块先换走了）：照样整组重读。
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
+  useEffect(
+    () => () => {
+      const last = phaseRef.current;
+      if (last.kind === "succeeded" && completed.current !== last) void invalidateLarkData(queryClient);
+    },
+    [queryClient],
+  );
 
   // 打开就开始；关上就回到初始（下次打开重新开始，或接上进行中的那一次）。
   useEffect(() => {

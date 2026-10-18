@@ -22,7 +22,7 @@ export const lark = {
     expired: "太久没用（超过 7 天），或授权满一年、Lark 要求重新授权一次",
     revoked: "授权已被撤销（在 Lark 里移除了授权，或应用的权限变了）",
     reused: "登录在别处被接着用了（比如这台电脑上同时开着另一个 SuDuo），需要重新登录确认一次",
-    no_offline_access: "这次登录没有拿到「保持登录」权限，大约 2 小时就会过期（请管理员在开发者后台开通后重新登录）",
+    no_offline_access: "这次登录没有拿到「保持登录」权限，所以约 2 小时后就失效了（请管理员在开发者后台开通后重新登录）",
   } satisfies Record<LarkReloginReason, string>,
   /** 应用有问题：是什么、怎么办。 */
   appErrors: {

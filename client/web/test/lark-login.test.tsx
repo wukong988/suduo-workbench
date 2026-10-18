@@ -251,6 +251,10 @@ describe("登录弹窗", () => {
     expect(boardFn).toHaveBeenCalledTimes(1);
     apiMocks.larkLoginStatus.mockResolvedValue(status({ status: "succeeded", user: { name: "Other", avatarUrl: null, openId: "ou_2", tenantKey: null } }));
     await advance(2_000);
+    // 「已登录为 X」显示着时先不重读（免得触发登录的那块先换成内容、把弹窗卸掉）；关上之后整组重读。
+    expect(button("lark-login-result")?.textContent).toBe("已登录为 Other");
+    expect(boardFn).toHaveBeenCalledTimes(1);
+    await advance(1_300);
     expect(boardFn).toHaveBeenCalledTimes(2);
     expect(previewFn).toHaveBeenCalledTimes(2);
     expect(otherFn).toHaveBeenCalledTimes(1);
@@ -337,7 +341,7 @@ describe("LarkGate", () => {
 
   it("没授予「保持登录」、登录过期：原因照实说（约 2 小时就过期），不说「太久没用」（X7 复核 L2）", async () => {
     await render(<LarkGate connection={connection({ kind: "needs_relogin", reason: "no_offline_access" })} purpose="board"><p>board</p></LarkGate>, true);
-    expect(button("lark-gate")?.textContent).toContain("没有拿到「保持登录」权限，大约 2 小时就会过期");
+    expect(button("lark-gate")?.textContent).toContain("没有拿到「保持登录」权限，所以约 2 小时后就失效了");
     expect(button("lark-gate")?.textContent).not.toContain("太久没用");
   });
 });
