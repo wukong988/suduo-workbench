@@ -368,6 +368,9 @@ export const rooms = {
       subscriptionNote:
         "个人订阅（如 Claude Pro / Max、ChatGPT Plus / Pro）按个人日常使用设计，团队长期共用建议改用厂商的团队或企业订阅（如 Claude Team / Enterprise、ChatGPT Business）或 API Key。",
       switchLabel: (agent: string) => `把 ${agent} 共享到这个房间`,
+      /** 共享开关的悬停提示（2026-10-18 用户定：讨论里 Agent 的本机边界先提示、不限制）。 */
+      switchRiskTip:
+        "共享后，讨论里的人 @ 它时，它在你这台电脑上运行：能读到你电脑上的文件（包括 SuDuo 保存的 Agent Key 和 Lark 登录信息），也能访问本机的 SuDuo 服务。只在信任的讨论里共享，用完记得关掉。",
       durationLabel: "共享多久",
       notShared: (duration: string) =>
         `没有共享到这个房间。打开后按「${duration}」共享，房间里的人可以 @ 它提问，它在你的电脑上只读地分析。`,

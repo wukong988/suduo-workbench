@@ -44,6 +44,7 @@ The Requirements page can now connect a **Lark Base table**. In one project the 
 - Lark requests support only HTTP or HTTPS proxies (from **Settings → Network proxy**, or from the environment when that's empty). With only a SOCKS proxy, SuDuo connects to Lark directly.
 - No app identity: every Lark request uses the member's own sign-in.
 - An agent in a discussion reads the docs linked from the row as its owner: anyone who can edit the table can put a doc link in the row, and the agent reads it if the owner has access. The read-only sandbox of discussion tasks can also read the owner's Lark sign-in file on that computer.
+- An agent shared in a discussion runs on its owner's computer: even in read-only mode it can read files on that computer (including the agent keys and Lark sign-in SuDuo stores) and reach the local SuDuo service (which only checks request headers, so it can't tell a local program from the browser). In theory, someone in the discussion could use it to read that information or call local endpoints without going through the interface. For now SuDuo only shows a hover tip on the share switch and doesn't restrict it: share agents only in discussions you trust, and turn sharing off when you're done.
 - The other known limitations of 0.13.0 still apply.
 
 ## 0.13.0 — 2026-10-13

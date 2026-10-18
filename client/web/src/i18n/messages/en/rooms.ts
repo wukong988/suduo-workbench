@@ -341,6 +341,8 @@ export const rooms = {
       subscriptionNote:
         "Personal subscriptions (like Claude Pro / Max or ChatGPT Plus / Pro) are designed for individual use. For long-term team use, consider the vendor's team or enterprise plans (like Claude Team / Enterprise or ChatGPT Business) or an API key.",
       switchLabel: (agent: string) => `Share ${agent} in this room`,
+      switchRiskTip:
+        "Once shared, anyone in this room can @ it and it runs on your computer: it can read files on your computer (including the agent keys and Lark sign-in SuDuo stores) and reach your local SuDuo service. Share it only in rooms you trust, and turn it off when you're done.",
       durationLabel: "How long to share",
       notShared: (duration: string) =>
         `Not shared in this room. Turn it on to share it with the “${duration}” option. People in the room can @ it with questions, and it analyzes your code read-only on your computer.`,
