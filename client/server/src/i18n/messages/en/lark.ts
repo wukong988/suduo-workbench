@@ -62,5 +62,6 @@ export const lark: typeof zh = {
     failed: (reason: string) => `Lark didn't write it: ${reason}`,
     notWritten: (reason: string) => `Nothing was written: ${reason}`,
     ambiguousField: (name: string, current: string) => `Field "${name}" doesn't match: the field recorded in the proposal is now called "${current}", and the table also has another field "${name}". Check it in Lark.`,
+    decisionLocalOnly: "Only “Not needed” can be recorded here. To write the change, use the button on the card: SuDuo writes it as you in Lark and records the result.",
   },
 };

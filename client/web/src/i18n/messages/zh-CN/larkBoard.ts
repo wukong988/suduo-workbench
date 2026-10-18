@@ -123,6 +123,9 @@ export const larkBoard = {
     anchorSnapshot: (code: string) => `${code} · 上次在 SuDuo 里看到的标题`,
     oldTable: "这一行来自之前接的表",
     oldTableDescription: "现在的字段对应不适用于它，下面按 Lark 里的原字段名逐个显示。",
+    /** 项目已断开 Lark 看板（需求 4.11）。 */
+    boardDisconnected: "这个项目已不再接 Lark 看板",
+    boardDisconnectedDescription: "挂在这一行上的讨论、会话都还在，照常可用。",
     allFields: "字段",
     showMore: "展开",
     showLess: "收起",
@@ -188,6 +191,8 @@ export const larkBoard = {
       openInLark: "在 Lark 打开",
       loading: "正在从 Lark 读取这一行…",
       unreadable: (message: string) => `读不到 Lark 这一行：${message}`,
+      boardDisconnected: "这个项目已不再接 Lark 看板",
+      oldTable: "这一行来自之前接的表",
       snapshot: "SuDuo 记下的标题",
       retry: "重试",
     },

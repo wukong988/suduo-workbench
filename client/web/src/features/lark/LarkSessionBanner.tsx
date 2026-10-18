@@ -1,47 +1,67 @@
 import { QueryClientContext, useQuery } from "@tanstack/react-query";
-import type { LarkConnectionKind } from "@suduo/client-contracts";
+import type { EventEnvelope, JsonValue, LarkConnectionKind } from "@suduo/client-contracts";
 import { LogInIcon, SettingsIcon } from "lucide-react";
 import { useContext, useState } from "react";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { useT } from "../../i18n/provider.js";
-import { externalBoardConfigQuery } from "./board/queries.js";
 import { larkConnectionQuery } from "./connection.js";
 import { LarkLoginDialog } from "./LarkLoginDialog.js";
 
+/** 横幅显示着时，多久重取一次连接状态（在别处登录了，这里很快跟上）。 */
+const VISIBLE_REFRESH_MS = 15_000;
+
+/**
+ * 这个会话里有没有 Lark 工具因为本机的 Lark 用不了而没做成（本机服务入账时在工具条目上记 `larkUnavailable`，X7 复核 M6）。
+ * 纯函数，方便测试。
+ */
+export function larkUnavailableInEvents(events: readonly EventEnvelope<string, JsonValue>[]): boolean {
+  return events.some((event) => {
+    if (event.type !== "item.completed") return false;
+    const payload = event.payload;
+    if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return false;
+    const item = payload["item"];
+    if (item === null || item === undefined || typeof item !== "object" || Array.isArray(item)) return false;
+    return item["type"] === "dynamicToolCall" && typeof item["larkUnavailable"] === "string";
+  });
+}
+
 /**
  * 会话顶部的「Lark 未登录 · 登录」横幅（需求看板接入 Lark X4；需求 4.6、11.2「会话里的 Lark 工具」列；技术设计 K13）：
- * 会话挂着 Lark 工具（建会话时定下：从 Lark 行开的会话，或当时项目接了 Lark 看板）而本机 Lark 现在用不了时显示，只有一个主要动作——
- * 没登录 → 登录、登录过期 → 重新登录（就地弹登录窗口，登录后接着用，不用重开会话）、没设置或应用有问题 → 去设置。
+ * 只在这个会话真用到 Lark、而本机 Lark 现在用不了时显示（X7 复核 M6，主线程定）——会话里的 Lark 工具调用时返回了「需要设置 /
+ * 登录 / 重新登录」，或会话是从 Lark 的一行开的；没打算用 Lark 的人不被打扰。只有一个主要动作：没登录 → 登录、登录过期 → 重新登录
+ * （就地弹登录窗口，登录后接着用，不用重开会话）、没设置或应用有问题 → 去设置。
+ * 显示着时连接状态回到窗口就重取、并每 15 秒重取（在别的标签页里登录了，这里很快消失）。
  * 会话页的部分外壳与测试不包 QueryClientProvider：没有就不显示。
  */
 export function LarkSessionBanner({
-  remoteProjectId,
-  larkTools,
+  external,
+  toolUnavailable,
   onNavigate,
 }: {
-  remoteProjectId: string;
-  /**
-   * 这个会话挂没挂 Lark 工具（建会话时定下，会话上下文里给）：true / false 照办；不知道（旧会话）时看项目现在有没有接 Lark 看板。
-   */
-  larkTools: boolean | undefined;
+  /** 会话是从 Lark 的一行开的（需求卡来自 Lark）。 */
+  external: boolean;
+  /** 这个会话里有 Lark 工具因为 Lark 用不了而没做成（见 larkUnavailableInEvents）。 */
+  toolUnavailable: boolean;
   onNavigate(path: string): void;
 }) {
   const client = useContext(QueryClientContext);
-  if (client === undefined || larkTools === false) return null;
-  return <LarkSessionBannerBody remoteProjectId={remoteProjectId} known={larkTools === true} onNavigate={onNavigate} />;
+  if (client === undefined || (!external && !toolUnavailable)) return null;
+  return <LarkSessionBannerBody onNavigate={onNavigate} />;
 }
 
-function LarkSessionBannerBody({ remoteProjectId, known, onNavigate }: { remoteProjectId: string; known: boolean; onNavigate(path: string): void }) {
+function LarkSessionBannerBody({ onNavigate }: { onNavigate(path: string): void }) {
   const t = useT();
   const text = t.larkBoard.session.banner;
-  const connection = useQuery(larkConnectionQuery);
-  const board = useQuery({ ...externalBoardConfigQuery(remoteProjectId), enabled: !known });
+  const connection = useQuery({
+    ...larkConnectionQuery,
+    refetchOnWindowFocus: "always",
+    refetchInterval: (query) => (query.state.data === undefined || query.state.data.kind === "signed_in" ? false : VISIBLE_REFRESH_MS),
+  });
   const [loginOpen, setLoginOpen] = useState(false);
   const kind: LarkConnectionKind | undefined = connection.data?.kind;
   const [mode, setMode] = useState<"login" | "relogin">("login");
-  const mounted = known || board.data?.board != null;
-  const show = kind !== undefined && kind !== "signed_in" && mounted;
+  const show = kind !== undefined && kind !== "signed_in";
   const canLogIn = kind === "signed_out" || kind === "needs_relogin";
   const message = kind === "signed_out" ? text.signedOut : kind === "needs_relogin" ? text.relogin : kind === "no_app" ? text.setup : text.appError;
   return (

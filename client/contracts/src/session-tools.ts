@@ -339,6 +339,11 @@ export interface SuDuoToolItemExtras {
   source?: ToolCallSourceDto;
   /** full = 这次写调用是按本会话的「完全同意」放行的（没再问）。 */
   consent?: "full";
+  /**
+   * Lark 工具这次因为本机的 Lark 用不了而没做成（没设置 / 没登录 / 要重新登录 / 应用有问题；需求看板接入 Lark X7 复核 M6）：
+   * 会话页据此在顶部提示「Lark 未登录 · 登录」——只在这个会话真用到 Lark 时才提示，没打算用 Lark 的人不被打扰。
+   */
+  larkUnavailable?: "no_app" | "signed_out" | "needs_relogin" | "app_error";
 }
 
 /** 会话挂在外部看板的哪一行（需求看板接入 Lark X4；开会话时记下的快照）。 */

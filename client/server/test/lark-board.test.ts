@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentRuntime, ApproveResult, LarkSite, RuntimeEventDraft, StartThreadResult, StartTurnResult } from "@suduo/client-contracts";
 import type { ExternalItemDto, ProjectExternalBoardDto } from "@suduo/cloud-contracts";
 import { ApiError } from "../src/application/api-error.js";
-import { guessMapping, LarkBoardService, snapshotTitle, toApiError } from "../src/application/lark/lark-board-service.js";
+import { guessMapping, larkCacheSignal, LarkBoardService, snapshotTitle, toApiError } from "../src/application/lark/lark-board-service.js";
 import { LarkBitable } from "../src/infrastructure/lark/lark-bitable.js";
 import { LarkClient, type LarkTokenSource } from "../src/infrastructure/lark/lark-client.js";
 import { LarkApiError } from "../src/infrastructure/lark/lark-errors.js";
@@ -381,6 +381,44 @@ describe("看板（board）", () => {
     expect(searches()).toBe(5);
   });
 
+  it("丢缓存时进行中的读取（写入前发起的）：不再被复用，结果也不写回缓存（X7 复核 M3）", async () => {
+    const context = await setup();
+    let calls = 0;
+    context.fake.on(`POST /open-apis/bitable/v1/apps/${BASE}/tables/${TABLE}/records/search`, async () => {
+      calls += 1;
+      const title = calls === 1 ? "写入前" : "写入后";
+      if (calls === 1) await new Promise((resolve) => setTimeout(resolve, 150));
+      return { json: { code: 0, msg: "success", data: { items: [{ record_id: "rec1", fields: { 需求名: title, 状态: "待办" } }], has_more: false, total: 1 } } };
+    });
+    const before = context.service.board("proj-1");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // 本机写了 Lark（或云端推来别人写了这一行）：丢掉这个项目的看板缓存。
+    context.service.dropCache("proj-1");
+    const after = await context.service.board("proj-1");
+    expect(after.records[0]!.title).toBe("写入后");
+    expect((await before).records[0]!.title).toBe("写入前");
+    // 写入前那次读取晚回来，也不盖掉缓存里的新值。
+    expect((await context.service.board("proj-1")).records[0]!.title).toBe("写入后");
+    expect(calls).toBe(2);
+    // 登录换了人：全部丢掉。
+    context.service.dropAll();
+    await context.service.board("proj-1");
+    expect(calls).toBe(3);
+  });
+
+  it("云端推来的哪些事件要丢本机的 Lark 缓存：看板配置变了、这一行有了写入记录（X7 复核 M3）", () => {
+    const frame = (data: Record<string, unknown>, event = "message") => ({ event, data: JSON.stringify({ id: "e1", projectId: "proj-1", occurredAt: "2026-10-17T00:00:00.000Z", ...data }) });
+    expect(larkCacheSignal(frame({ type: "external_board.changed" }))).toEqual({ projectId: "proj-1", scope: "config" });
+    expect(larkCacheSignal(frame({ type: "external_item.changed", externalItemId: "item-1", what: "activity" }))).toEqual({ projectId: "proj-1", scope: "data" });
+    // 提案的新建 / 不用了不改 Lark（确认写入另有写入记录）。
+    expect(larkCacheSignal(frame({ type: "external_item.changed", externalItemId: "item-1", what: "proposals" }))).toBeNull();
+    expect(larkCacheSignal(frame({ type: "external_item.changed", externalItemId: "item-1", what: "rooms" }))).toBeNull();
+    expect(larkCacheSignal(frame({ type: "requirement.changed" }))).toBeNull();
+    // 房间事件（具名）、坏数据都不算。
+    expect(larkCacheSignal(frame({ type: "external_board.changed" }, "room"))).toBeNull();
+    expect(larkCacheSignal({ event: "message", data: "not json" })).toBeNull();
+  });
+
   it("按视图读：?view 覆盖接入时的视图，空串表示不按视图；接入时选了视图就默认按它", async () => {
     const context = await setup({ board: boardConfig({ viewId: "vewDev" }) });
     const byConfig = await context.service.board("proj-1");
@@ -605,9 +643,10 @@ describe("本机端点", () => {
       return json(404, { error: { code: "NOT_FOUND", message: "nope", requestId: "r" } });
     });
     const dropCache = vi.spyOn(context.service, "dropCache");
-    const http = createMinimalHttpContext(new IdleRuntime(), { larkBoard: { service: context.service, remote } });
+    const onBoardChanged = vi.fn();
+    const http = createMinimalHttpContext(new IdleRuntime(), { larkBoard: { service: context.service, remote, onBoardChanged } });
     cleanups.push(() => http.close());
-    return { ...context, http, forwarded, dropCache };
+    return { ...context, http, forwarded, dropCache, onBoardChanged };
   }
 
   it("看板、行详情、识别链接走本机服务；错误按本机错误格式回", async () => {
@@ -633,7 +672,7 @@ describe("本机端点", () => {
   });
 
   it("云端外部看板与外部条目一比一转发（方法、查询串、正文、状态码）；本机改了配置丢掉看板缓存", async () => {
-    const { http, forwarded, dropCache } = await routes();
+    const { http, forwarded, dropCache, onBoardChanged } = await routes();
     const get = await http.server.inject({ method: "GET", url: "/api/v2/projects/proj-1/external-board" });
     expect(get.json()).toMatchObject({ board: { tableName: "需求" } });
     const put = await http.server.inject({
@@ -650,6 +689,8 @@ describe("本机端点", () => {
     expect(del.json()).toEqual({ disconnected: true });
     expect(forwarded.at(-1)).toMatchObject({ method: "DELETE", body: null });
     expect(dropCache).toHaveBeenCalledTimes(2);
+    // 会话里的 Lark 工具按项目缓存的配置也一起丢（新会话按新配置决定挂不挂工具，X7 复核 M3）。
+    expect(onBoardChanged.mock.calls).toEqual([["proj-1"], ["proj-1"]]);
 
     const list = await http.server.inject({ method: "GET", url: "/api/v2/projects/proj-1/external-items?baseToken=b&tableId=t" });
     expect(list.statusCode).toBe(200);

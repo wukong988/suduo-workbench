@@ -21,7 +21,8 @@ export const lark = {
   reloginReasons: {
     expired: "太久没用（超过 7 天），或授权满一年、Lark 要求重新授权一次",
     revoked: "授权已被撤销（在 Lark 里移除了授权，或应用的权限变了）",
-    reused: "这次登录的续期凭据在别处已经用过，需要重新确认一次",
+    reused: "登录在别处被接着用了（比如这台电脑上同时开着另一个 SuDuo），需要重新登录确认一次",
+    no_offline_access: "这次登录没有拿到「保持登录」权限，所以约 2 小时后就失效了（请管理员在开发者后台开通后重新登录）",
   } satisfies Record<LarkReloginReason, string>,
   /** 应用有问题：是什么、怎么办。 */
   appErrors: {
@@ -106,6 +107,7 @@ export const lark = {
       missing: "缺少",
       adminHint: "管理员开通后，重新登录以获得新权限。",
       openConsole: "打开开发者后台",
+      relogin: "重新登录",
       listLabel: "SuDuo 需要的权限",
     },
     app: {
@@ -144,7 +146,7 @@ export const lark = {
     expiresIn: (time: string) => `${time} 后失效`,
     retrying: "暂时连不上 Lark，正在重试…",
     phishing: "只授权你自己刚在 SuDuo 里发起的登录；别人发来的授权链接或授权码不要授权。",
-    switchHint: "要换账号：先在浏览器里切换到另一个 Lark 账号，再打开授权页。在新账号登录成功之前，现在的登录照常可用。",
+    switchHint: "要换成另一个账号：先在浏览器里切到那个 Lark 账号，再打开授权页；用同一个账号重新登录（如管理员开通了新权限）直接打开授权页即可。在新的登录完成之前，现在的登录照常可用。",
     codeLabel: "授权码",
     cancel: "取消",
     close: "关闭",
@@ -153,6 +155,7 @@ export const lark = {
     denied: "你在 Lark 里拒绝了授权。",
     expired: "授权码已失效。",
     interrupted: "登录中断，请重新登录。",
+    cancelledElsewhere: "这次登录已经取消了（可能是在另一个标签页里取消的）。",
     appError: (title: string, fix: string) => `应用有问题：${title}。${fix}`,
     unknown: (detail: string) => `登录没有完成：${detail}`,
     unknownDetail: "Lark 没有说明原因",
@@ -192,8 +195,9 @@ export const lark = {
     },
     reloginAction: "重新登录",
     appErrorTitle: "Lark 应用有问题",
-    missing: (labels: string) => `缺少权限：${labels}`,
+    missing: (labels: string) => `缺少权限：${labels}。管理员开通后，重新登录即可拿到。`,
     openConsole: "打开开发者后台",
+    reloginForScopes: "重新登录",
     loading: "正在读取 Lark 连接状态…",
   },
   /** 登录从可用变成需要重新登录时，右下角提醒一次（11.2 提醒规则）。 */

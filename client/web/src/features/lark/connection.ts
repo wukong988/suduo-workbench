@@ -1,15 +1,30 @@
-import { queryOptions, useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery, type QueryClient } from "@tanstack/react-query";
 import type { LarkConnectionDto, LarkScope, LarkSite } from "@suduo/client-contracts";
 import { api } from "../../api/client.js";
 import type { Messages } from "../../i18n/messages/index.js";
+import { roomKeys } from "../rooms/keys.js";
 
 /**
  * Lark 连接状态（需求看板接入 Lark X2；需求 11.2）：设置 › Lark、各处就地登录（LarkGate）、侧栏提醒点与一次性提醒共用一份查询。
  * 从浏览器授权回来聚焦窗口时重取（本机请求，很轻）；每 5 分钟兜底刷新一次，续期失败转「需要重新登录」时各处跟上。
  */
 export const larkKeys = {
+  /** 本机以 Lark 身份读到的一切（连接状态、看板、行详情、锚点、SuDuo 动态……）都在这个前缀下。 */
+  all: ["lark"] as const,
   connection: ["lark", "connection"] as const,
 };
+
+/**
+ * 以谁的 Lark 身份读到的、或 Lark 里的内容可能整体变了（换了账号、退出、改了应用、写了 Lark、接入 / 断开看板；X7 复核 M3）：
+ * `["lark", …]` 整组与提案预览（也是以你本人的身份读的）一起重读，免得看板、横幅、提案预览还停在上一个账号或写入前。
+ * 只重取正在显示的查询，其余下次用到时再读。
+ */
+export function invalidateLarkData(queryClient: QueryClient): Promise<void> {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: larkKeys.all }),
+    queryClient.invalidateQueries({ queryKey: roomKeys.proposalPreviews }),
+  ]).then(() => undefined);
+}
 
 export const larkConnectionQuery = queryOptions({
   queryKey: larkKeys.connection,

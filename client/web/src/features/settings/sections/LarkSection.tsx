@@ -16,7 +16,7 @@ import type { Failure } from "../../../feedback/types.js";
 import { useT } from "../../../i18n/provider.js";
 import { formatDate } from "../../../ui/format.js";
 import { showMessage } from "../../../ui/message.js";
-import { larkConsoleHome, larkKeys, scopeChecklist, useLarkConnection } from "../../lark/connection.js";
+import { invalidateLarkData, larkConsoleHome, larkKeys, scopeChecklist, useLarkConnection } from "../../lark/connection.js";
 import { LarkLoginDialog, type LarkLoginMode } from "../../lark/LarkLoginDialog.js";
 import { SecretInput } from "../components/SecretInput.js";
 import { SectionSkeleton, SettingsBlock, SettingsRow, SettingsSection, StatusPill } from "../components/kit.js";
@@ -36,7 +36,12 @@ export function LarkSection() {
   const [editing, setEditing] = useState(false);
   const data = connection.data;
 
-  const refresh = () => void queryClient.invalidateQueries({ queryKey: larkKeys.connection });
+  // 退出、删除或改了应用：以 Lark 身份读到的一切整组重读（X7 复核 M3），不只是连接状态。
+  const refresh = () => void invalidateLarkData(queryClient);
+  const saved = (next: LarkConnectionDto) => {
+    queryClient.setQueryData(larkKeys.connection, next);
+    void invalidateLarkData(queryClient);
+  };
 
   let content: ReactNode;
   if (connection.isPending) {
@@ -49,7 +54,7 @@ export function LarkSection() {
       <SetupGuide
         connection={data}
         onSaved={(next) => {
-          queryClient.setQueryData(larkKeys.connection, next);
+          saved(next);
           // 三步引导的第 ③ 步：保存后直接用 Lark 登录（F1）。
           if (next.kind === "signed_out") setLoginMode("login");
         }}
@@ -59,7 +64,7 @@ export function LarkSection() {
     content = (
       <>
         <AccountRow connection={data} onLogin={setLoginMode} onEdit={() => setEditing(true)} onChanged={refresh} />
-        <PermissionsRow connection={data} />
+        <PermissionsRow connection={data} onLogin={setLoginMode} />
         <AppRow connection={data} onEdit={() => setEditing(true)} onChanged={refresh} />
       </>
     );
@@ -105,7 +110,7 @@ export function LarkSection() {
           open={editing}
           onOpenChange={setEditing}
           connection={data}
-          onSaved={(next) => queryClient.setQueryData(larkKeys.connection, next)}
+          onSaved={saved}
         />
       ) : null}
     </SettingsSection>
@@ -377,7 +382,7 @@ function Identity({ connection, site }: { connection: LarkConnectionDto; site: s
   );
 }
 
-function PermissionsRow({ connection }: { connection: LarkConnectionDto }) {
+function PermissionsRow({ connection, onLogin }: { connection: LarkConnectionDto; onLogin(mode: LarkLoginMode): void }) {
   const t = useT();
   const text = t.lark.settings.permissions;
   const signedIn = connection.kind === "signed_in";
@@ -396,6 +401,13 @@ function PermissionsRow({ connection }: { connection: LarkConnectionDto }) {
                   {text.openConsole}
                   <ExternalLinkIcon />
                 </a>
+              </Button>
+            )}
+            {/* 管理员开通后，用同一个账号重新登录一次就拿到新权限（需求 4.1；X7 复核 M4）。旧登录在新登录成功前照常可用。 */}
+            {missing.length === 0 ? null : (
+              <Button size="sm" variant="secondary" type="button" onClick={() => onLogin("relogin")} data-testid="lark-relogin-scopes">
+                <LogInIcon />
+                {text.relogin}
               </Button>
             )}
           </div>

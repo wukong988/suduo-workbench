@@ -332,6 +332,25 @@ describe("提案卡：挂在 Agent 回答下，待确认", () => {
     expect(toasted(toastMock.warning)).toContain("写入 Lark 失败：你的 Lark 账号没有编辑这张表（或这一行）的权限。");
   });
 
+  it("失败原因是「其他」时显示点按者记下的说明（Lark 给的原因），不换成笼统的「Lark 没有写成功」（X7 复核 L5）", async () => {
+    apiMocks.listChangeProposals.mockResolvedValue({
+      items: [proposal({ decisions: [decision({ decision: "failed", result: { code: "other", message: "Lark 没有写成功：单元格超出长度限制" } })] })],
+    });
+    await render(() => <Reply />);
+    expect($("proposal-outcome")!.textContent).toContain("写入失败：Lark 没有写成功：单元格超出长度限制");
+  });
+
+  it("确认写入写成了：以 Lark 身份读到的一切（看板、行详情、别的提案预览）整组重读（X7 复核 M3）", async () => {
+    const applied = proposal({ decisions: [decision({ result: { recordId: "rec1" } })] });
+    apiMocks.applyChangeProposal.mockResolvedValue({ outcome: "applied", proposal: applied, recorded: true } satisfies ApplyChangeProposalResponse);
+    await render(() => <Reply />);
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    await click($("proposal-apply"));
+    const keys = invalidate.mock.calls.map(([filters]) => JSON.stringify((filters as { queryKey: unknown }).queryKey));
+    expect(keys).toContain(JSON.stringify(["lark"]));
+    expect(keys).toContain(JSON.stringify(["rooms", "proposal"]));
+  });
+
   it("卡上显示真正会写进去的取值（不用提的一方另给的说明文字）；失败卡也能点「不用了」（X6 复核 M1）", async () => {
     apiMocks.listChangeProposals.mockResolvedValue({
       items: [
@@ -518,24 +537,27 @@ describe("SuDuo 动态里的改动提案", () => {
       entry({ id: "a-4", action: "change_proposal.dismissed", actor: WANG }),
       entry({ id: "a-3", action: "change_proposal.applied", proposal: { ...entry({}).proposal!, larkUser: { openId: "ou_1", name: "李娜" } } }),
       entry({ id: "a-2", action: "change_proposal.failed", proposal: { ...entry({}).proposal!, code: "permission", larkUser: { openId: "ou_1", name: "李娜" } } }),
+      entry({ id: "a-2b", action: "change_proposal.failed", proposal: { ...entry({}).proposal!, code: "other", message: "Lark 没有写成功：单元格超出长度限制", larkUser: { openId: "ou_1", name: "李娜" } } }),
       entry({ id: "a-1", action: "change_proposal.created", actor: WANG, proposal: { ...entry({}).proposal!, agent: { kind: "codex", ownerName: "小王", deviceName: "Mac" }, validated: false } }),
       entry({ id: "a-1b", action: "change_proposal.created", actor: WANG, proposal: { ...entry({}).proposal!, operation: "delete", title: "旧版积分页下线", fields: [], agent: { kind: "codex", ownerName: "小王", deviceName: "Mac" } } }),
       entry({ id: "a-0", action: "external_item.written", resourceType: "external_item", resourceId: "item-1", proposal: null, write: { operation: "update", recordId: "rec1", fields: [{ name: "状态", value: "测试中" }], larkUser: { openId: "ou_1", name: "李娜" }, origin: { kind: "session", ref: "s-1" } } }),
     ];
-    expect(activityEntries(entries).map((item) => item.id)).toEqual(["a-4", "a-3", "a-2", "a-1", "a-1b", "a-0"]);
+    expect(activityEntries(entries).map((item) => item.id)).toEqual(["a-4", "a-3", "a-2", "a-2b", "a-1", "a-1b", "a-0"]);
     const activity = vi.fn(async () => ({ items: entries, nextCursor: null }));
     (apiMocks as Record<string, unknown>)["externalItemActivity"] = activity;
     await render(() => <LarkActivityFeed externalItemId="item-1" />);
     const rows = $$("lark-activity-entry").map((row) => row.textContent ?? "");
-    expect(rows).toHaveLength(6);
+    expect(rows).toHaveLength(7);
     expect(rows[0]).toContain("小王 不用这条改动提案 · 待决策");
     expect(rows[1]).toContain("李娜 确认写入了 Lark · 待决策");
     expect(rows[1]).toContain("以 李娜 的 Lark 身份");
     expect(rows[2]).toContain("写入 Lark 失败（待决策）：没有编辑这张表（或这一行）的权限");
-    expect(rows[3]).toContain("小王 通过 小王 的 Codex 提出了改动提案 · 待决策");
-    expect(rows[3]).toContain("未校验");
-    expect(rows[4]).toContain("小王 通过 小王 的 Codex 提出了改动提案 · 删除行 · 旧版积分页下线");
-    expect(rows[5]).toContain("写入了 Lark · 状态");
+    // 「其他」时用记下的原话（X7 复核 L5）。
+    expect(rows[3]).toContain("写入 Lark 失败（待决策）：Lark 没有写成功：单元格超出长度限制");
+    expect(rows[4]).toContain("小王 通过 小王 的 Codex 提出了改动提案 · 待决策");
+    expect(rows[4]).toContain("未校验");
+    expect(rows[5]).toContain("小王 通过 小王 的 Codex 提出了改动提案 · 删除行 · 旧版积分页下线");
+    expect(rows[6]).toContain("写入了 Lark · 状态");
   });
 });
 

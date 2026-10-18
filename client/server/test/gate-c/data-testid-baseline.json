@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 772,
+  "total": 777,
   "files": {
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
@@ -113,6 +113,7 @@
       "open-menu"
     ],
     "web/src/components/RequirementMaterials.tsx": [
+      "lark-material-board-note",
       "lark-material-code",
       "lark-material-mark",
       "lark-material-open-in-lark",
@@ -250,6 +251,7 @@
       "lark-activity-empty",
       "lark-activity-entry",
       "lark-anchor-fallback",
+      "lark-board-disconnected",
       "lark-links",
       "lark-mapped-fields",
       "lark-old-table",
@@ -281,7 +283,8 @@
     "web/src/features/lark/LarkGate.tsx": [
       "lark-gate",
       "lark-gate-action",
-      "lark-gate-missing"
+      "lark-gate-missing",
+      "lark-relogin-scopes"
     ],
     "web/src/features/lark/LarkLoginDialog.tsx": [
       "lark-login-cancel",
@@ -292,7 +295,8 @@
       "lark-login-phishing",
       "lark-login-result",
       "lark-login-retry",
-      "lark-login-retrying"
+      "lark-login-retrying",
+      "lark-relogin-scopes"
     ],
     "web/src/features/lark/LarkSessionBanner.tsx": [
       "lark-session-banner",
@@ -916,6 +920,7 @@
       "lark-proxy-note",
       "lark-relogin",
       "lark-relogin-banner",
+      "lark-relogin-scopes",
       "lark-save-failed",
       "lark-scopes",
       "lark-secret-missing",

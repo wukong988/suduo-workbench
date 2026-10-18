@@ -1,7 +1,7 @@
 import { RulesNotice } from "../features/collab/RulesNotice.js";
 import { ShareContext } from "../features/collab/share-context.js";
 import { formatExternalItemNumber } from "@suduo/cloud-contracts";
-import { LarkSessionBanner } from "../features/lark/LarkSessionBanner.js";
+import { LarkSessionBanner, larkUnavailableInEvents } from "../features/lark/LarkSessionBanner.js";
 import { SharedDraftDialog } from "../features/collab/SharedDraftDialog.js";
 import { SnapshotDialog } from "../features/collab/SnapshotDialog.js";
 import {
@@ -381,6 +381,8 @@ export function SessionRuntime(props: {
   }, [setPersistentError]);
 
   const projection = useMemo(() => projectEvents(events), [events]);
+  /** 这个会话里有 Lark 工具因为本机 Lark 用不了而没做成（X7 复核 M6：只有这时、或从 Lark 行开的会话才提示登录）。 */
+  const larkToolUnavailable = useMemo(() => larkUnavailableInEvents(events), [events]);
   /** 输入框底栏的模型菜单开没开（时间线的「换一个模型」从外面打开它，A4）。 */
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   /** 这个会话发起、还没做完的委派（停止时询问是否一并停止）。 */
@@ -1370,11 +1372,7 @@ export function SessionRuntime(props: {
                   <LegacySessionBanner context={context.value} onNavigate={navigateInApp} />
                 ) : null}
                 {context.status === "ready" && context.value.remoteProjectId !== null && context.value.kind !== "none" && !roomTaskSession ? (
-                  <LarkSessionBanner
-                    remoteProjectId={context.value.remoteProjectId}
-                    larkTools={context.value.kind === "external" ? true : context.value.larkTools}
-                    onNavigate={navigateInApp}
-                  />
+                  <LarkSessionBanner external={context.value.kind === "external"} toolUnavailable={larkToolUnavailable} onNavigate={navigateInApp} />
                 ) : null}
                 {error && (
                   <div className="mx-auto mb-2 flex w-full max-w-[760px] items-start gap-2">

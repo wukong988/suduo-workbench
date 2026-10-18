@@ -122,14 +122,21 @@ function GateBody({
           className={cn(variant === "block" && "mb-3", className)}
           data-testid="lark-gate-missing"
           actions={
-            connection?.app == null ? undefined : (
-              <Button size="sm" variant="ghost" asChild>
-                <a href={connection.app.consoleUrl} target="_blank" rel="noreferrer noopener">
-                  {text.openConsole}
-                  <ExternalLinkIcon />
-                </a>
+            <>
+              {connection?.app == null ? null : (
+                <Button size="sm" variant="ghost" asChild>
+                  <a href={connection.app.consoleUrl} target="_blank" rel="noreferrer noopener">
+                    {text.openConsole}
+                    <ExternalLinkIcon />
+                  </a>
+                </Button>
+              )}
+              {/* 管理员开通后，用同一个账号重新登录一次就拿到新权限（需求 4.1、11.2「缺少权限」；X7 复核 M4）。 */}
+              <Button size="sm" variant="ghost" type="button" onClick={() => onLogin("relogin")} data-testid="lark-relogin-scopes">
+                <LogInIcon />
+                {text.reloginForScopes}
               </Button>
-            )
+            </>
           }
         >
           {text.missing(labels)}

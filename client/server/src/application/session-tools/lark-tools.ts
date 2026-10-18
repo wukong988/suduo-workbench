@@ -87,6 +87,8 @@ export interface LarkToolsDependencies {
   /** 本机的 Lark 连接状态（LarkAuth.connection）。 */
   connection(): LarkConnectionDto;
   remote: LarkToolsRemote;
+  /** 写成之后（X7 复核 M3）：本机按项目缓存的看板数据据此丢掉，看板与详情下次读到的是写入后的值。 */
+  afterWrite?: (remoteProjectId: string) => void;
   now?: () => number;
   /** 只记事件与结论，不记表的内容。 */
   log?: (line: Record<string, unknown>) => void;
@@ -125,8 +127,44 @@ export class LarkTools {
   private readonly configs = new Map<string, { at: number; board: ProjectExternalBoardDto | null; knownTables: Array<{ baseToken: string; tableId: string }> }>();
   private readonly rows = new Map<string, { at: number; fields: LarkFieldDto[]; records: LarkRecordRaw[]; truncated: boolean }>();
   private readonly items = new Map<string, { at: number; items: ExternalItemDto[] }>();
+  /** 每次丢缓存加 1：丢之前发起、之后才回来的读取不写回缓存（写入前读到的旧值不盖回去，X7 复核）。 */
+  private dropped = 0;
 
   constructor(private readonly deps: LarkToolsDependencies) {}
+
+  /**
+   * 这个项目的看板配置变了（接入、改对应、换表、断开；本机改的，或别人改了、云端推来，X7 复核 M3）：丢掉它的配置与锚点清单缓存，
+   * 建会话时按新配置决定挂不挂 Lark 工具，工具也按新表读写。整表缓存按表记，一并清掉。
+   */
+  dropProject(remoteProjectId: string): void {
+    this.dropped += 1;
+    this.configs.delete(remoteProjectId);
+    const prefix = `${remoteProjectId}|`;
+    for (const key of [...this.items.keys()]) if (key.startsWith(prefix)) this.items.delete(key);
+    this.rows.clear();
+  }
+
+  /** 这个项目的表里有人写了（别处写的，云端推来写入记录）：丢掉锚点清单与整表缓存，看板配置不变、留着。 */
+  dropData(remoteProjectId: string): void {
+    this.dropped += 1;
+    const prefix = `${remoteProjectId}|`;
+    for (const key of [...this.items.keys()]) if (key.startsWith(prefix)) this.items.delete(key);
+    this.rows.clear();
+  }
+
+  /** 登录换了人或没了：丢掉全部缓存（下一次调用重读）。 */
+  dropAll(): void {
+    this.dropped += 1;
+    this.configs.clear();
+    this.items.clear();
+    this.rows.clear();
+  }
+
+  /** 本机的 Lark 现在用不了时是哪一种（没设置、没登录、要重新登录、应用有问题）；能用为 null。会话页的横幅据此判断（X7 复核 M6）。 */
+  unusableKind(): "no_app" | "signed_out" | "needs_relogin" | "app_error" | null {
+    const kind = this.deps.connection().kind;
+    return kind === "signed_in" ? null : kind;
+  }
 
   /**
    * Lark 现在能不能用（K22）：不能用时回给 Agent 的说明。讨论（房间任务，X5）里说的是所有者这台电脑的 Lark 状态，
@@ -425,6 +463,8 @@ export class LarkTools {
       result = await this.deps.executor.apply(prepared.change);
     } catch (error) {
       if (error instanceof LarkChangeInputError) return failure(this.problemText(error.problem, f));
+      // 下面几种都是真的去写过、写没写进去说不准：照样丢缓存，看板与详情下次重读（X7 复核）。
+      this.afterWrite(prepared.remoteProjectId);
       // 新建遇到「重复提交」：前一次可能已经建了，请人去 Lark 里核对，不要直接重试。
       if (error instanceof LarkWriteUnconfirmedError) return failure(reply.write.unconfirmed(f.t.larkTools.reply.write.duplicateSubmit));
       if (error instanceof LarkApiError) {
@@ -434,7 +474,7 @@ export class LarkTools {
       }
       return failure(reply.write.unconfirmed(f.reasonOf(error)));
     }
-    this.rows.clear();
+    this.afterWrite(prepared.remoteProjectId);
     void this.recordWrite(ctx, prepared, result);
     const who = result.identity?.name ?? this.who();
     const label = this.labelOf(prepared.code, result.title, result.recordId, f);
@@ -452,6 +492,13 @@ export class LarkTools {
   }
 
   // ── 内部 ──────────────────────────────────────────────────────────────────
+
+  /** 写过（成了或说不准）：丢掉整表缓存，并通知丢掉这个项目的看板缓存。 */
+  private afterWrite(remoteProjectId: string): void {
+    this.dropped += 1;
+    this.rows.clear();
+    this.deps.afterWrite?.(remoteProjectId);
+  }
 
   private async readRecord(ctx: ToolSessionContext, target: { baseToken: string; tableId: string; recordId: string; current: boolean }, f: ToolFormat, asRequirement: boolean): Promise<ToolResult> {
     const reply = f.t.larkTools.reply;
@@ -556,9 +603,10 @@ export class LarkTools {
   private async boardInfo(projectId: string): Promise<{ board: ProjectExternalBoardDto | null; knownTables: Array<{ baseToken: string; tableId: string }> }> {
     const cached = this.configs.get(projectId);
     if (cached !== undefined && this.now() - cached.at < CONFIG_TTL_MS) return cached;
+    const dropped = this.dropped;
     const response = await this.deps.remote.getExternalBoard(projectId);
     const entry = { at: this.now(), board: response.board, knownTables: response.knownTables ?? [] };
-    this.configs.set(projectId, entry);
+    if (dropped === this.dropped) this.configs.set(projectId, entry);
     return entry;
   }
 
@@ -574,12 +622,13 @@ export class LarkTools {
     const key = `${this.deps.connection().user?.openId ?? ""}|${config.baseToken}|${config.tableId}`;
     const cached = this.rows.get(key);
     if (cached !== undefined && this.now() - cached.at < ROWS_TTL_MS) return cached;
+    const dropped = this.dropped;
     const [fields, search] = await Promise.all([
       this.deps.bitable.fields(config.baseToken, config.tableId),
       this.deps.bitable.search(config.baseToken, config.tableId, { viewId: null, limit: ROWS_LIMIT }),
     ]);
     const value = { at: this.now(), fields, records: search.records, truncated: search.truncated };
-    this.rows.set(key, value);
+    if (dropped === this.dropped) this.rows.set(key, value);
     return value;
   }
 
@@ -598,8 +647,9 @@ export class LarkTools {
     const cached = this.items.get(key);
     let items = cached !== undefined && this.now() - cached.at < ITEMS_TTL_MS ? cached.items : null;
     if (items === null) {
+      const dropped = this.dropped;
       items = (await this.deps.remote.listExternalItems(ctx.remoteProjectId, { baseToken: config.baseToken, tableId: config.tableId }).catch(() => null))?.items ?? null;
-      if (items !== null) this.items.set(key, { at: this.now(), items });
+      if (items !== null && dropped === this.dropped) this.items.set(key, { at: this.now(), items });
     }
     const item = items?.find((candidate) => candidate.recordId === recordId) ?? null;
     return item === null ? null : formatExternalItemNumber(item.source, item.number);

@@ -53,6 +53,8 @@ export interface ChangeProposalServiceDependencies {
   executor: Pick<LarkChangeExecutor, "fieldList" | "preview" | "apply" | "placeholder">;
   /** 本机（看的人 / 点按者）的 Lark 连接状态。 */
   connection(): LarkConnectionDto;
+  /** 写成之后（X7 复核 M3）：本机按项目缓存的看板数据据此丢掉，看板与详情下次读到的是写入后的值。 */
+  afterWrite?: (projectId: string) => void;
   log?: (line: Record<string, unknown>) => void;
 }
 
@@ -143,11 +145,14 @@ export class ChangeProposalService {
       result = await this.deps.executor.apply(built.change, identity);
     } catch (error) {
       if (error instanceof LarkApiError && needsSignIn(error)) throw toApiError(error);
+      // 真的去写过、写没写进去说不准（连不上、重复提交等）：照样丢看板缓存，看板与详情下次重读（X7 复核）。
+      if (!(error instanceof LarkChangeInputError)) this.deps.afterWrite?.(loaded.room.projectId);
       const failure = failureOf(error, locale, { attempted: true });
       this.log({ event: "suduo.change_proposal.apply_failed", proposalId: id, code: failure.code });
       return this.recordFailure(loaded, larkUser, failure);
     }
     this.log({ event: "suduo.change_proposal.applied", proposalId: id, operation: result.operation });
+    this.deps.afterWrite?.(loaded.room.projectId);
     let proposal: ChangeProposalDto | null = null;
     try {
       proposal = await this.deps.remote.decideChangeProposal(id, {

@@ -104,13 +104,14 @@ export function useLarkLogin(options: { onSucceeded?(user: LarkUserDto | null): 
   }, [loginId, refresh]);
 
   const cancel = useCallback(async () => {
-    epoch.current += 1;
+    const mine = ++epoch.current;
     if (loginId !== null) {
       // 取消没回包也照样收起：授权码 10 分钟后自己失效。
       await api.cancelLarkLogin(loginId).catch(() => undefined);
       refresh();
     }
-    setPhase({ kind: "cancelled" });
+    // 等回包期间弹窗已经关上（重置过）就不再改：下次打开时不显示「已取消」。
+    if (epoch.current === mine) setPhase({ kind: "cancelled" });
   }, [loginId, refresh]);
 
   const reset = useCallback(() => {

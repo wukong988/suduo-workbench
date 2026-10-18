@@ -10,6 +10,7 @@ import { classifyFailure } from "../../../feedback/classify.js";
 import { RegionError } from "../../../feedback/components/index.js";
 import { useT } from "../../../i18n/provider.js";
 import { larkKeys, useLarkConnection } from "../connection.js";
+import { LarkReloginButton } from "../LarkLoginDialog.js";
 
 /** 这些错误说明本机的 Lark 连接状态变了（没设置、没登录、登录过期、应用有问题）：重取连接状态，交给 LarkGate 显示。 */
 export const LARK_CONNECTION_CODES: ReadonlySet<string> = new Set(["LARK_NOT_CONFIGURED", "LARK_NOT_LOGGED_IN", "LARK_NEEDS_RELOGIN", "LARK_APP_ERROR"]);
@@ -94,14 +95,18 @@ export function LarkFailureState({
         title={text.states.scopeTitle}
         description={failure.message}
         action={
-          consoleUrl === null ? undefined : (
-            <Button asChild variant="primary">
-              <a href={consoleUrl} target="_blank" rel="noreferrer noopener">
-                <ExternalLinkIcon />
-                {t.lark.gate.openConsole}
-              </a>
-            </Button>
-          )
+          // 主要动作是去开发者后台开通；开通后用同一个账号「重新登录」就拿到新权限（X7 复核 M4）。
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {consoleUrl === null ? null : (
+              <Button asChild variant="primary">
+                <a href={consoleUrl} target="_blank" rel="noreferrer noopener">
+                  <ExternalLinkIcon />
+                  {t.lark.gate.openConsole}
+                </a>
+              </Button>
+            )}
+            <LarkReloginButton variant={consoleUrl === null ? "primary" : "secondary"} />
+          </div>
         }
       />
     );

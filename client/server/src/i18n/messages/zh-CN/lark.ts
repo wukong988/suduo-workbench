@@ -67,5 +67,6 @@ export const lark = {
     failed: (reason: string) => `Lark 没有写成功：${reason}`,
     notWritten: (reason: string) => `没有写入：${reason}`,
     ambiguousField: (name: string, current: string) => `字段「${name}」对不上：提案记下的字段现在叫「${current}」，表里又另有一个「${name}」。请在 Lark 里核对后处理。`,
+    decisionLocalOnly: "这里只能记「不用了」；「确认写入」请点卡片上的按钮，由 SuDuo 以你的 Lark 身份写入后记下结果。",
   },
 };

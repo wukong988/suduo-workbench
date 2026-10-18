@@ -80,7 +80,7 @@ import { AgentAccessChecker } from "./application/agents/agent-access-check.js";
 import { LaunchAccess, OPENAI_DEFAULT_BASE_URL } from "./application/agents/launch-access.js";
 import { agentKeyRef, LocalSecretStore } from "./application/secrets/local-secret-store.js";
 import { LarkAuth } from "./application/lark/lark-auth.js";
-import { LarkBoardService } from "./application/lark/lark-board-service.js";
+import { larkCacheSignal, LarkBoardService } from "./application/lark/lark-board-service.js";
 import { LarkChangeExecutor } from "./application/lark/lark-change-executor.js";
 import { LarkTools } from "./application/session-tools/lark-tools.js";
 import { ChangeProposalTools } from "./application/session-tools/change-proposal-tools.js";
@@ -465,12 +465,15 @@ export function createSuDuoApplication(
   // Lark 账号（需求看板接入 Lark X2，ADR-0023）：成员本人登录，令牌存本机密钥目录的 lark-session.json；
   // Lark 请求按「网络代理」设置走 undici 的 ProxyAgent（本机服务自己的其他请求仍不走代理）。
   const larkDispatchers = new LarkDispatchers(() => settingsService.proxySettings());
+  // 登录换了人或没了：按 Lark 身份缓存的看板与工具缓存丢掉（下方组装后绑定，X7 复核 M3）。
+  let larkSessionChanged: () => void = () => undefined;
   const larkAuth = new LarkAuth({
     settings: settingsService,
     secrets,
     sessionFile: resolve(secretsDir, "lark-session.json"),
     fetch: larkDispatchers.fetch,
     socksUnsupported: (url) => larkDispatchers.socksUnsupported(url),
+    onSessionChanged: () => larkSessionChanged(),
     ...(options.larkDevEndpoint === undefined
       ? {}
       : { endpoints: () => ({ open: options.larkDevEndpoint!, accounts: options.larkDevEndpoint! }) }),
@@ -534,8 +537,14 @@ export function createSuDuoApplication(
     executor: larkChanges,
     connection: () => larkAuth.connection(),
     remote: requirementsRemote,
+    // 写成之后丢掉这个项目的看板缓存：看板与详情下次读到写入后的值（X7 复核 M3）。
+    afterWrite: (remoteProjectId) => larkBoard.dropCache(remoteProjectId),
     log: (line) => console.info(JSON.stringify(line)),
   });
+  larkSessionChanged = () => {
+    larkBoard.dropAll();
+    larkTools.dropAll();
+  };
   // 讨论里的改动提案（X6）：所有者本机的提案工具（只存 SuDuo 自己的提案）与点按者本机的预览 / 执行（同一个按表串行的执行器）。
   const proposalTools = new ChangeProposalTools({
     lark: larkTools,
@@ -548,6 +557,7 @@ export function createSuDuoApplication(
     board: (remoteProjectId) => larkTools.config(remoteProjectId),
     executor: larkChanges,
     connection: () => larkAuth.connection(),
+    afterWrite: (projectId) => larkBoard.dropCache(projectId),
     log: (line) => console.info(JSON.stringify(line)),
   });
   sessionContext.setLark({
@@ -1027,6 +1037,16 @@ export function createSuDuoApplication(
     heartbeatMs: options.sseHeartbeatMs ?? SUDUO_DEFAULTS.sseHeartbeatMs,
     onBrowserPresenceChanged: () => agentPresence?.nudge(),
   });
+  // 云端推来别人（或别的电脑上的自己）改了看板配置、写了某一行：丢掉本机对应的 Lark 缓存，页面随推送重取时读到的是新的（X7 复核 M3）。
+  // 与转给浏览器的是同一帧、同步处理：浏览器据此发出的重取一定在缓存丢掉之后才到。
+  remoteEvents.subscribe((signal) => {
+    if (signal.type !== "event") return;
+    const lark = larkCacheSignal(signal.event);
+    if (lark === null) return;
+    larkBoard.dropCache(lark.projectId);
+    if (lark.scope === "config") larkTools.dropProject(lark.projectId);
+    else larkTools.dropData(lark.projectId);
+  });
   let roomRunner: RoomAgentRunner | null = null;
   agentPresence = new AgentPresence({
     dataDirectory: v2DataDirectory,
@@ -1165,7 +1185,7 @@ export function createSuDuoApplication(
     sharedDrafts: sharedDraftService,
     codexAccount,
     lark: larkAuth,
-    larkBoard: { service: larkBoard, remote: requirementsRemote },
+    larkBoard: { service: larkBoard, remote: requirementsRemote, onBoardChanged: (projectId) => larkTools.dropProject(projectId) },
     changeProposals: { service: changeProposals, remote: requirementsRemote },
     capabilities: { store: capabilityStore, pool: upstreamMcp, skills: skillInstaller },
     sessionAiRules: projectRulesService,

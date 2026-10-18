@@ -208,10 +208,19 @@ export class SessionContextService {
     this.lark = lark;
   }
 
-  /** 项目有没有接 Lark 看板（建会话时据此挂 Lark 工具，K13）；查不到按没有（不挂，开工照常）。 */
+  /**
+   * 项目有没有接 Lark 看板（建会话时据此挂 Lark 工具，K13）。云端一时出错、不知道接没接时按「挂」（X7 复核 M3）：工具每次调用时
+   * 还会再看配置与登录状态（K13、K22），没接就说明没接；不挂的话这个会话一直用不了 Lark，只能重开。
+   * 代价（取舍）：没接 Lark 的项目在云端抖动时开的会话也带上 Lark 规则与工具；本机没设置 Lark 时 Agent 一调用就会在会话页
+   * 出现「去设置 Lark」横幅（只在真调用之后）。云端明确答复的（没接、老服务器没有这个接口 404、没登录 SuDuo 401 等）按它办。
+   */
   async larkMounted(remoteProjectId: string): Promise<boolean> {
     if (this.lark === null) return false;
-    return (await this.lark.boardOf(remoteProjectId).catch(() => null)) !== null;
+    try {
+      return (await this.lark.boardOf(remoteProjectId)) !== null;
+    } catch (error) {
+      return transientRemoteError(error);
+    }
   }
 
   /** 房间任务会话的线程重建时重新生成开场（需要查远程房间，由房间模块注入）。 */
@@ -1047,4 +1056,10 @@ async function findAgentsFiles(projectRoot: string): Promise<string[]> {
   };
   await walk(projectRoot, 0);
   return found.sort();
+}
+
+/** 云端一时出错（连不上、超时、5xx、限流）：重试可能就好了。明确的答复（4xx）不算。 */
+function transientRemoteError(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return true;
+  return error.statusCode >= 500 || error.statusCode === 429 || error.code === "DEPENDENCY_UNAVAILABLE";
 }

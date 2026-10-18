@@ -83,6 +83,9 @@ export class LarkBoardService {
   private readonly fieldLists = new Map<string, CacheEntry<LarkFieldDto[]>>();
   private readonly inflight = new Map<string, Promise<LarkBoardDto>>();
   private sequence = 0;
+  /** 每个项目最近一次丢缓存时的读取编号：在那之前发起的读取，结果不再写回缓存（写入前读到的旧值不盖回去）。 */
+  private readonly droppedAt = new Map<string, number>();
+  private droppedAllAt = 0;
 
   constructor(private readonly deps: LarkBoardServiceDependencies) {}
 
@@ -182,7 +185,8 @@ export class LarkBoardService {
       const board = await loading;
       this.prune();
       const existing = this.boards.get(key);
-      if (existing === undefined || (existing.sequence ?? 0) < sequence) this.boards.set(key, { at: this.now(), value: board, sequence });
+      const stale = sequence <= Math.max(this.droppedAt.get(projectId) ?? 0, this.droppedAllAt);
+      if (!stale && (existing === undefined || (existing.sequence ?? 0) < sequence)) this.boards.set(key, { at: this.now(), value: board, sequence });
       // 读到行时顺手更新已有锚点的标题快照（需求 4.7「本机每次读到这一行时」）；不等它，失败不影响看板。
       this.anchorSync = this.syncBoardAnchors(projectId, board).catch(() => undefined);
       return board;
@@ -194,10 +198,23 @@ export class LarkBoardService {
   /** 最近一次看板读取后更新锚点标题快照的进行中任务（测试等它）。 */
   anchorSync: Promise<void> = Promise.resolve();
 
-  /** 本机改了这个项目的看板配置（接入、改对应、换表、断开）：丢掉它的看板缓存。 */
+  /**
+   * 丢掉这个项目的看板缓存：本机改了看板配置（接入、改对应、换表、断开），本机写了 Lark（会话里的写工具、确认写入提案），
+   * 或云端推来别人改了配置 / 写了这一行（X7 复核 M3）。进行中的读取不再被复用，它们的结果也不写回缓存。
+   */
   dropCache(projectId: string): void {
     const prefix = `${projectId}\u0000`;
     for (const key of [...this.boards.keys()]) if (key.startsWith(prefix)) this.boards.delete(key);
+    for (const key of [...this.inflight.keys()]) if (key.startsWith(prefix)) this.inflight.delete(key);
+    this.droppedAt.set(projectId, this.sequence);
+  }
+
+  /** 登录换了人或没了：全部看板与字段缓存丢掉（缓存虽按 Lark 账号分开，账号信息没取到时分不清）。 */
+  dropAll(): void {
+    this.boards.clear();
+    this.fieldLists.clear();
+    this.inflight.clear();
+    this.droppedAllAt = this.sequence;
   }
 
   // ── 行详情 ────────────────────────────────────────────────────────────────
@@ -619,6 +636,29 @@ function boardNotConfigured(): ApiError {
 
 function cacheKey(projectId: string, parts: readonly string[]): string {
   return `${projectId}\u0000${parts.join("\u0001")}`;
+}
+
+/**
+ * 云端推来的一帧（需求事件是无名事件，data 是 RequirementsEventDto）要不要丢本机的 Lark 缓存（X7 复核 M3）：
+ * config = 项目的看板配置变了（接入、改对应、换表、断开；可能是别人在别的电脑上改的）；
+ * data = 这一行有了写入记录（会话里写的，或确认写入提案时记的；可能是别人写了 Lark），看板数据要重读。
+ * 提案的新建、不用了不改 Lark，不算。其余为 null。
+ */
+export function larkCacheSignal(frame: { event: string; data: string }): { projectId: string; scope: "config" | "data" } | null {
+  if (frame.event !== "message") return null;
+  let event: unknown;
+  try {
+    event = JSON.parse(frame.data) as unknown;
+  } catch {
+    return null;
+  }
+  if (event === null || typeof event !== "object") return null;
+  const record = event as Record<string, unknown>;
+  const projectId = record["projectId"];
+  if (typeof projectId !== "string" || projectId === "") return null;
+  if (record["type"] === "external_board.changed") return { projectId, scope: "config" };
+  if (record["type"] === "external_item.changed" && record["what"] === "activity") return { projectId, scope: "data" };
+  return null;
 }
 
 /**
