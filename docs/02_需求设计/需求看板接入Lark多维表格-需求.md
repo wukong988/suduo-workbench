@@ -2,7 +2,7 @@
 id: suduo-requirement-source-lark-001
 title: 需求看板接入 Lark 多维表格
 doc_type: requirement
-status: delivering
+status: delivered
 created: 2026-10-17
 ---
 

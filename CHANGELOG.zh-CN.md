@@ -4,7 +4,7 @@
 
 > 本页为中文版。若与英文版 [CHANGELOG.md](CHANGELOG.md) 有出入，以英文版为准。
 
-## 未发布
+## 0.14.0 — 2026-10-18
 
 这一版的需求页可以接一张 **Lark 多维表格**：同一个项目里 SuDuo 看板和 Lark 看板并存，各人自己切换，两边数据不互通。你用自己的 Lark 账号登录，SuDuo 以你的身份实时读这张表；可以从 Lark 的一行开会话、建讨论。会话里的 Agent 改 Lark 之前先问你；讨论里的 Agent 只提「改动提案」，由讨论里的人用自己的 Lark 身份确认写入。客户端和服务端都要升级。
 
@@ -32,10 +32,16 @@
   - 没登录 Lark 的人看到的是 **登录 Lark 后写入**，就地登录后接着写。
   - 决定只追加、不加锁：两个人都点了确认写入，就写两次，在 Lark 里自己改回来即可。
 
+### 修复
+
+- 在会话页给会话改名，打开着某个会话时不再失败。
+
 ### 升级
 
 - 先升级服务端：`sudo ./scripts/suduo-cloud.sh upgrade` 会先备份，再执行新的迁移 `018_external_boards`、`019_external_item_targets`、`020_change_proposals`。它们只加表、加列、放宽约束，不删数据。
 - 再升级客户端。本机数据库有一个新迁移（`028_external_targets`），启动时自动执行。服务端是这一版时，客户端才显示 Lark 看板的入口；较早的客户端连新服务端看不到挂在 Lark 行上的讨论，也不会出错。
+  - 桌面应用：0.11.x 到 0.13.0 会提示有新版本。Windows 在应用里直接安装；macOS 从 Releases 页面下载，在菜单栏退出 SuDuo，再替换「应用程序」里的 SuDuo。数据都会保留。
+  - 从源码运行的客户端：`git fetch --tags && git checkout v0.14.0`，`pnpm install`，然后 `pnpm start`。
 - 要用 Lark 看板，请 Lark 管理员在开发者后台为团队的自建应用开通这些 **用户身份** 权限，并 **发布一个版本**（可能需要审批）：`offline_access`、`bitable:app`、`docx:document:readonly`、`wiki:wiki:readonly`。不用登记回调地址，也不用把应用加为表的协作者：SuDuo 以每个人自己的权限访问。
 
 ### 已知限制

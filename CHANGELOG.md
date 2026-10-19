@@ -2,7 +2,7 @@
 
 [中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
+## 0.14.0 — 2026-10-18
 
 The Requirements page can now connect a **Lark Base table**. In one project the SuDuo board and the Lark board sit side by side: each person switches between them, and their data stays separate. You sign in with your own Lark account, and SuDuo reads the table live as you. You can start sessions and discussions from a Lark row. Agents in sessions ask you before they change Lark; agents in discussions only make **change proposals**, which people in the discussion confirm with their own Lark identity. Both the client and the server need upgrading.
 
@@ -30,10 +30,16 @@ The Requirements page can now connect a **Lark Base table**. In one project the 
   - People who aren't signed in to Lark see **Sign in to Lark to write** and can sign in on the spot.
   - Decisions are only ever added, never locked: if two people both click **Write it**, it's written twice, and you can fix it in Lark.
 
+### Fixed
+
+- Renaming a session from the Sessions page no longer fails while a session is open.
+
 ### Upgrading
 
 - Upgrade the server first: `sudo ./scripts/suduo-cloud.sh upgrade` backs up, then runs the new migrations `018_external_boards`, `019_external_item_targets` and `020_change_proposals`. They only add tables and columns and relax constraints; no data is removed.
 - Then upgrade the client. The local database gets one new migration (`028_external_targets`), which runs automatically on start. The client shows the Lark board only when the server is this version; older clients on the new server don't see discussions on Lark rows and keep working.
+  - Desktop app: 0.11.x to 0.13.0 tell you about this version. On Windows, install it in the app. On macOS, download it from the Releases page, quit SuDuo from the menu bar, then replace SuDuo in Applications. Your data is kept.
+  - Client run from source: `git fetch --tags && git checkout v0.14.0`, `pnpm install`, then `pnpm start`.
 - To use the Lark board, ask your Lark admin to turn on these **user-identity** permissions for your team's custom app in the developer console and **publish a version** (this may need approval): `offline_access`, `bitable:app`, `docx:document:readonly`, `wiki:wiki:readonly`. No redirect URL is needed, and the app doesn't need to be added to the table as a collaborator: SuDuo uses each person's own access.
 
 ### Known limitations
