@@ -56,6 +56,18 @@ import type {
   CodexAccountDto,
   CodexLoginStartDto,
   CodexLoginStatusDto,
+  LarkConnectionDto,
+  LarkBoardDto,
+  ApplyChangeProposalResponse,
+  ChangeProposalPreviewDto,
+  LarkInspectDto,
+  LarkRecordDto,
+  InspectLarkLinkRequest,
+  LarkLoginStatusDto,
+  LarkLogoutResponse,
+  PutLarkAppRequest,
+  StartLarkLoginRequest,
+  StartLarkLoginResponse,
   CodexLegacyProviderDto,
   RestoreCodexLegacyProviderRequest,
   RestoreCodexLegacyProviderResult,
@@ -76,6 +88,7 @@ import type {
   SendMessageRequest,
   SessionContextDto,
   SessionDto,
+  SessionListExternalItemDto,
   SessionKind,
   JsonValue,
   UpdateSessionRequest,
@@ -145,12 +158,24 @@ import type {
   SendRoomMessageRequest,
   UpdateRoomRequest,
   ListAiActivityResponse,
+  ListExternalAiActivityResponse,
+  ListExternalSharedItemsResponse,
+  AnySharedItemDetailDto,
+  CreateExternalItemRoomRequest,
   ListProjectAiRulesVersionsResponse,
   ListSharedItemsResponse,
   ProjectAiRulesDto,
   ProjectAiRulesVersionDetailDto,
   SaveProjectAiRulesResponse,
-  SharedItemDetailDto,
+  GetProjectExternalBoardResponse,
+  PutProjectExternalBoardRequest,
+  ProjectExternalBoardDto,
+  DisconnectProjectExternalBoardResponse,
+  ListExternalItemsResponse,
+  ListExternalItemActivityResponse,
+  ListChangeProposalsResponse,
+  ChangeProposalDto,
+  DecideChangeProposalRequest,
 } from "@suduo/cloud-contracts";
 import { ROOM_FILE_MAX_BYTES } from "@suduo/cloud-contracts";
 
@@ -189,6 +214,8 @@ export interface WorkspaceMappingVerification {
 
 export interface RequirementsSessionReferenceDto {
   session: SessionDto;
+  /** 从 Lark 的一行开的会话（X4）；其余为 null（较早的本机服务没有这个字段）。 */
+  externalItem?: SessionListExternalItemDto | null;
   requirement: {
     remoteRequirementId: string;
     requirementVersion: number;
@@ -237,6 +264,8 @@ export class ApiClientError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** 本机错误的补充信息（如 Lark 的站点、需要重新登录的原因）；没有为 undefined。 */
+    readonly details?: Record<string, unknown>,
   ) {
     super(message);
     this.name = "ApiClientError";
@@ -538,6 +567,13 @@ export const api = {
       { method: "POST", body: { ...start } },
     ),
 
+  /** 从 Lark 的一行开会话（需求看板接入 Lark X4）：旧表的行带上它自己的 base / table；没登录 Lark 也能开（R27）。 */
+  createLarkRecordSession: (projectId: string, recordId: string, start: SessionStartOptions = {}, at: { baseToken?: string; tableId?: string } = {}) =>
+    request<SessionDto>(
+      `/api/v2/projects/${encodeURIComponent(projectId)}/lark/records/${encodeURIComponent(recordId)}/sessions`,
+      { method: "POST", body: { ...start, ...(at.baseToken === undefined ? {} : { baseToken: at.baseToken }), ...(at.tableId === undefined ? {} : { tableId: at.tableId }) } },
+    ),
+
   listRequirementsSessions: (projectId: string) =>
     request<{ items: RequirementsSessionReferenceDto[] }>(
       `/api/v2/projects/${encodeURIComponent(projectId)}/sessions`,
@@ -625,6 +661,7 @@ export const api = {
     request<{ items: DelegationDto[] }>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/delegations/cancel-all`, { method: "POST", body: {} }),
 
   /** 并行试做（多 Agent 协作 S10）。 */
+  /** 发起前检查只看本机项目：从 Lark 的一行发起时也只按所属项目查（不在检查时建锚点、读 Lark，与本机服务一致）。 */
   trialPrecheck: (target: TrialTarget) =>
     request<TrialPrecheckDto>(
       `/api/v1/trials/precheck?${"remoteRequirementId" in target ? `remoteRequirementId=${encodeURIComponent(target.remoteRequirementId)}` : `remoteProjectId=${encodeURIComponent(target.remoteProjectId)}`}`,
@@ -660,9 +697,15 @@ export const api = {
   createManualHandoff: (sessionId: string) => request<SharedDraftDto>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/handoff`, { method: "POST", body: {}, expectedStatus: 201 }),
   discardSharedDraft: (draftId: string) => request<SharedDraftDto>(`/api/v1/shared-drafts/${encodeURIComponent(draftId)}/discard`, { method: "POST", body: {} }),
   listSharedItems: (requirementId: string) => request<ListSharedItemsResponse>(`/api/v2/requirements/${encodeURIComponent(requirementId)}/shared-items`),
-  getSharedItem: (itemId: string) => request<SharedItemDetailDto>(`/api/v2/shared-items/${encodeURIComponent(itemId)}`),
-  retractSharedItem: (itemId: string) => request<SharedItemDetailDto>(`/api/v2/shared-items/${encodeURIComponent(itemId)}/retract`, { method: "POST", body: {} }),
+  /** 挂在需求上的回需求版，挂在外部条目（Lark 的一行）上的回外部条目版（需求看板接入 Lark X5）。 */
+  getSharedItem: (itemId: string) => request<AnySharedItemDetailDto>(`/api/v2/shared-items/${encodeURIComponent(itemId)}`),
+  retractSharedItem: (itemId: string) => request<AnySharedItemDetailDto>(`/api/v2/shared-items/${encodeURIComponent(itemId)}/retract`, { method: "POST", body: {} }),
   listAiActivity: (requirementId: string) => request<ListAiActivityResponse>(`/api/v2/requirements/${encodeURIComponent(requirementId)}/ai-activity`),
+  /** 外部条目（Lark 的一行）上的共享对象与协作记录（X5）。 */
+  listExternalSharedItems: (externalItemId: string) =>
+    request<ListExternalSharedItemsResponse>(`/api/v2/external-items/${encodeURIComponent(externalItemId)}/shared-items`),
+  listExternalAiActivity: (externalItemId: string) =>
+    request<ListExternalAiActivityResponse>(`/api/v2/external-items/${encodeURIComponent(externalItemId)}/ai-activity`),
   getProjectAiRules: (projectId: string) => request<ProjectAiRulesDto>(`/api/v2/projects/${encodeURIComponent(projectId)}/ai-rules`),
   listProjectAiRulesVersions: (projectId: string) => request<ListProjectAiRulesVersionsResponse>(`/api/v2/projects/${encodeURIComponent(projectId)}/ai-rules/versions`),
   getProjectAiRulesVersion: (projectId: string, version: number) =>
@@ -834,6 +877,66 @@ export const api = {
   cancelCodexLogin: (loginId: string) =>
     request<CodexLoginStatusDto>(`/api/v1/codex/account/login/${encodeURIComponent(loginId)}/cancel`, { method: "POST", body: {} }),
   codexLogout: () => request<CodexAccountDto>("/api/v1/codex/account/logout", { method: "POST", body: {} }),
+
+  // ── Lark 账号（需求看板接入 Lark X2，ADR-0023）：成员本人用设备授权码登录，令牌只在本机。
+  larkConnection: () => request<LarkConnectionDto>("/api/v1/lark/connection"),
+  /** 保存应用；App Secret 留空表示不改。App ID 或站点变了会先退出（K18）。 */
+  putLarkApp: (body: PutLarkAppRequest) => request<LarkConnectionDto>("/api/v1/lark/app", { method: "PUT", body }),
+  /** 删除应用设置（一并退出）。 */
+  deleteLarkApp: () => request<LarkLogoutResponse>("/api/v1/lark/app", { method: "DELETE" }),
+  /** 开始登录；已有进行中的登录就返回它（`restart: true` 才重开）。 */
+  startLarkLogin: (body: StartLarkLoginRequest = {}) => request<StartLarkLoginResponse>("/api/v1/lark/login", { method: "POST", body }),
+  larkLoginStatus: (loginId: string) => request<LarkLoginStatusDto>(`/api/v1/lark/login/${encodeURIComponent(loginId)}`),
+  cancelLarkLogin: (loginId: string) =>
+    request<LarkLoginStatusDto>(`/api/v1/lark/login/${encodeURIComponent(loginId)}/cancel`, { method: "POST", body: {} }),
+  larkLogout: () => request<LarkLogoutResponse>("/api/v1/lark/logout", { method: "POST", body: {} }),
+
+  // ── Lark 看板（需求看板接入 Lark X3）：本机以本人身份读 Lark 表；看板配置与锚点经本机一比一转发到云端。
+  /** 识别粘贴的链接（表名、表、字段、视图、猜的对应、前 3 行预览）。 */
+  larkInspect: (body: InspectLarkLinkRequest) => request<LarkInspectDto>("/api/v2/lark/inspect", { method: "POST", body }),
+  /** 看板；`refresh` 跳过本机 30 秒缓存；`view` 覆盖接入时的视图（空串 = 不按视图）。 */
+  larkBoard: (projectId: string, options: { refresh?: boolean; view?: string } = {}) => {
+    const query = new URLSearchParams();
+    if (options.refresh === true) query.set("refresh", "1");
+    if (options.view !== undefined) query.set("view", options.view);
+    const rendered = query.toString();
+    return request<LarkBoardDto>(`/api/v2/projects/${encodeURIComponent(projectId)}/lark/board${rendered === "" ? "" : `?${rendered}`}`);
+  },
+  /** 一行的详情；旧表的行带上它自己的 base / table。 */
+  larkRecord: (projectId: string, recordId: string, at: { baseToken?: string; tableId?: string } = {}) => {
+    const query = new URLSearchParams();
+    if (at.baseToken !== undefined) query.set("baseToken", at.baseToken);
+    if (at.tableId !== undefined) query.set("tableId", at.tableId);
+    const rendered = query.toString();
+    return request<LarkRecordDto>(
+      `/api/v2/projects/${encodeURIComponent(projectId)}/lark/records/${encodeURIComponent(recordId)}${rendered === "" ? "" : `?${rendered}`}`,
+    );
+  },
+  externalBoard: (projectId: string) =>
+    request<GetProjectExternalBoardResponse>(`/api/v2/projects/${encodeURIComponent(projectId)}/external-board`),
+  putExternalBoard: (projectId: string, body: PutProjectExternalBoardRequest) =>
+    request<ProjectExternalBoardDto>(`/api/v2/projects/${encodeURIComponent(projectId)}/external-board`, { method: "PUT", body }),
+  disconnectExternalBoard: (projectId: string) =>
+    request<DisconnectProjectExternalBoardResponse>(`/api/v2/projects/${encodeURIComponent(projectId)}/external-board`, { method: "DELETE" }),
+  /** 带讨论数与我的未读（X5：卡片上的讨论未读、换表 / 断开时的讨论数）。 */
+  externalItems: (projectId: string) =>
+    request<ListExternalItemsResponse>(`/api/v2/projects/${encodeURIComponent(projectId)}/external-items?counts=1`),
+  externalItemActivity: (externalItemId: string, cursor?: string) =>
+    request<ListExternalItemActivityResponse>(
+      `/api/v2/external-items/${encodeURIComponent(externalItemId)}/activity${cursor === undefined ? "" : `?cursor=${encodeURIComponent(cursor)}`}`,
+    ),
+
+  // ── 讨论里的改动提案（需求看板接入 Lark X6）：列表与「不用了」转发到云端；预览、确认写入在本机以你本人的 Lark 身份执行。
+  listChangeProposals: (roomId: string, options: { signal?: AbortSignal } = {}) =>
+    request<ListChangeProposalsResponse>(`/api/v2/rooms/${encodeURIComponent(roomId)}/change-proposals`, options.signal === undefined ? {} : { signal: options.signal }),
+  /** 以你本人的 Lark 身份读这一行的当前内容（未校验的提案这时核对字段）。 */
+  previewChangeProposal: (proposalId: string) => request<ChangeProposalPreviewDto>(`/api/v2/change-proposals/${encodeURIComponent(proposalId)}/preview`),
+  /** 以你本人的 Lark 身份写入；Lark 用不了时报 LARK_NOT_LOGGED_IN 等（不记决定）。 */
+  applyChangeProposal: (proposalId: string) =>
+    request<ApplyChangeProposalResponse>(`/api/v2/change-proposals/${encodeURIComponent(proposalId)}/apply`, { method: "POST", body: {} }),
+  /** 追加一条决定（界面只用来记「不用了」）。 */
+  decideChangeProposal: (proposalId: string, body: DecideChangeProposalRequest) =>
+    request<ChangeProposalDto>(`/api/v2/change-proposals/${encodeURIComponent(proposalId)}/decisions`, { method: "POST", body }),
 
   // ── 多 Agent（ADR-0014）：本机 Agent 的列表、检测、登录与设置；会话级模型选项按 Agent 取。
   /** 不等检测：没检测完的标 checking，轮询补上。 */
@@ -1020,11 +1123,29 @@ export const api = {
   // ── 项目聊天房间与共享 Agent（需求 suduo-v2-rooms-shared-agent-001）。
   // 浏览器只访问本机 /api/v2/*，本机服务一比一转发远程同名 /v2/* 端点；/agents/self 是本机专有。
 
+  /**
+   * 项目的全部讨论（`targets=all`：项目讨论、需求讨论与外部讨论，需求看板接入 Lark X5）：列表在前端按当前看板筛，
+   * 侧栏未读因此两个看板都算（R14）。老云端不认这个参数，照旧只回项目讨论与需求讨论。
+   */
   listProjectRooms: (projectId: string, options: { signal?: AbortSignal } = {}) =>
     request<ListRoomsResponse>(
-      `/api/v2/projects/${encodeURIComponent(projectId)}/rooms`,
+      `/api/v2/projects/${encodeURIComponent(projectId)}/rooms?targets=all`,
       options.signal === undefined ? {} : { signal: options.signal },
     ),
+
+  /** 外部条目（Lark 的一行）上的讨论（X5）。 */
+  listExternalItemRooms: (externalItemId: string, options: { signal?: AbortSignal } = {}) =>
+    request<ListRoomsResponse>(
+      `/api/v2/external-items/${encodeURIComponent(externalItemId)}/rooms`,
+      options.signal === undefined ? {} : { signal: options.signal },
+    ),
+
+  /** 在 Lark 的一行下建讨论（X5）：本机先建立或合并外部条目，再在云端建；换表后旧表的行带上它自己的 base / table。 */
+  createLarkRecordRoom: (projectId: string, recordId: string, body: CreateExternalItemRoomRequest & { baseToken?: string; tableId?: string }) =>
+    request<RoomDto>(`/api/v2/projects/${encodeURIComponent(projectId)}/lark/records/${encodeURIComponent(recordId)}/rooms`, {
+      method: "POST",
+      body,
+    }),
 
   listRequirementRooms: (requirementId: string, options: { signal?: AbortSignal } = {}) =>
     request<ListRoomsResponse>(
@@ -1449,12 +1570,13 @@ async function request<T = unknown>(
   const expected = options.expectedStatus;
   if (!response.ok && response.status !== expected) {
     const payload = await response.json().catch(() => null) as {
-      error?: { code?: string; message?: string };
+      error?: { code?: string; message?: string; details?: Record<string, unknown> };
     } | null;
     throw new ApiClientError(
       response.status,
       payload?.error?.code ?? "HTTP_ERROR",
       payload?.error?.message ?? `HTTP ${String(response.status)}`,
+      payload?.error?.details,
     );
   }
   if (response.status === 204) {

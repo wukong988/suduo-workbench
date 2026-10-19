@@ -227,6 +227,22 @@ describe("ACP 运行时（假 Agent 进程）", () => {
     expect(context.calls().filter((call) => call["method"] === "session/prompt")[1]!["prompt"]).toEqual([{ type: "text", text: "again" }]);
   });
 
+  it("会话自动命名：Agent 发来的 session_info_update 标题记下、不进时间线；没发过为 null", async () => {
+    const context = setup();
+    const threadRef = await create(context);
+    const ask = () => context.runtime.sessionTitle({ sessionId: "s-1", threadRef, cwd: context.dir, firstMessage: "x", model: null });
+    expect(await ask()).toBeNull();
+    // 像默认名的临时名不算。
+    await context.runtime.startTurn(turn(threadRef, "title-temp"));
+    await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(1));
+    expect(await ask()).toBeNull();
+    await context.runtime.startTurn(turn(threadRef, "title-me"));
+    await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(2));
+    expect(await ask()).toBe("Fake 会话名");
+    expect(context.events.some((event) => event.type === "runtime.unknown" || JSON.stringify(event.payload).includes("Fake 会话名"))).toBe(false);
+    expect(await context.runtime.sessionTitle({ sessionId: "s-1", threadRef: { ...threadRef, threadId: "other" }, cwd: context.dir, firstMessage: "x", model: null })).toBeNull();
+  });
+
   it("没登录：建线程报错并回调需要登录", async () => {
     const context = setup({ env: { FAKE_ACP_AUTH_REQUIRED: "1" } });
     await expect(create(context)).rejects.toThrow(/Authentication required/i);
@@ -471,6 +487,29 @@ describe("SuDuo 工具调用前确认（能力层一期 C1-2）", () => {
     // 一律只回「允许一次」（不回「总是允许」：Qwen 会写进用户仓库）
     expect(answers(context)).toEqual(["allow-once", "allow-once", "reject-once", "allow-once"]);
     expect(consent.takeTicket("s-1", "shop_db__create_item")).toBe(true);
+  });
+
+  it("备卡期间回合被取消：不出卡，权限请求答成取消（X4 复核）", async () => {
+    const consent = testToolConsent();
+    let release: () => void = () => undefined;
+    const gate: SuDuoToolGate = {
+      describe: consent.describe.bind(consent),
+      preCall: consent.preCall.bind(consent),
+      cardExtras: () =>
+        new Promise((resolve) => {
+          release = () => resolve({ options: [{ id: "accept", decision: "accept" }, { id: "decline", decision: "decline" }] });
+        }),
+    };
+    const context = setup({ toolGate: gate });
+    const threadRef = await create(context);
+    const { turnRef } = await context.runtime.startTurn(turn(threadRef, "tool-permission other|mcp__suduo__shop_db__create_item"));
+    await vi.waitFor(() => expect(release).not.toBe(undefined));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await context.runtime.interrupt({ sessionId: "s-1", threadRef, turnId: turnRef.turnId });
+    await vi.waitFor(() => expect(context.ofType("turn.interrupted")).toHaveLength(1));
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(cards(context)).toHaveLength(0);
   });
 
   it("只读档：SuDuo 写工具直接拒绝、只读工具放行；完全访问档：SuDuo 写工具照样来问", async () => {

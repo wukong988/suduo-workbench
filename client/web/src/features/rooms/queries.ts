@@ -40,6 +40,15 @@ export function requirementRoomsQuery(requirementId: string) {
   });
 }
 
+/** 外部条目（Lark 的一行）上的讨论（X5）；还没有锚点的行没有讨论，不用查。 */
+export function externalItemRoomsQuery(externalItemId: string) {
+  return queryOptions({
+    queryKey: roomKeys.externalItemRooms(externalItemId),
+    queryFn: async ({ signal, client }) => noteServerRooms(client, await api.listExternalItemRooms(externalItemId, { signal })),
+    staleTime: 30_000,
+  });
+}
+
 /** 房间详情：列表里已有时先用列表里的（不闪骨架），后台再取一次。 */
 export function useRoom(roomId: string | null) {
   const queryClient = useQueryClient();

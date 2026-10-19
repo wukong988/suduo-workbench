@@ -47,6 +47,7 @@ import { ReviewService } from "./application/collab/review-service.js";
 import { ReviewTools } from "./application/collab/review-tools.js";
 import { ReviewRepository } from "./infrastructure/db/repositories/review-repository.js";
 import { formatRequirementNumber } from "@suduo/cloud-contracts";
+import { formatTargetCode } from "./application/session-tools/format.js";
 import { DelegationRepository } from "./infrastructure/db/repositories/delegation-repository.js";
 import { TurnScheduler } from "./application/scheduler/turn-scheduler.js";
 import { applyProxySettings } from "./application/proxy-settings.js";
@@ -55,8 +56,9 @@ import type { SkillRootsProvider } from "./application/skill-roots.js";
 import { ProjectService } from "./application/project-service.js";
 import { consumeRuntimeUntilAborted } from "./application/runtime-consumer.js";
 import { RuntimeEventIngestor } from "./application/runtime-event-ingestor.js";
-import { RuntimeSupervisor } from "./application/runtime-supervisor.js";
+import { RuntimeSupervisor, toolServerTools } from "./application/runtime-supervisor.js";
 import { SessionService, type SessionThreadSetup } from "./application/session-service.js";
+import { SessionTitleService } from "./application/session-title-service.js";
 import { SessionRunStatusService } from "./application/session-run-status-service.js";
 import { SessionListService } from "./application/session-list-service.js";
 import { SessionListRepository } from "./infrastructure/db/repositories/session-list-repository.js";
@@ -78,6 +80,16 @@ import { AgentSettingsStore, agentSettingsPathFor } from "./application/agents/a
 import { AgentAccessChecker } from "./application/agents/agent-access-check.js";
 import { LaunchAccess, OPENAI_DEFAULT_BASE_URL } from "./application/agents/launch-access.js";
 import { agentKeyRef, LocalSecretStore } from "./application/secrets/local-secret-store.js";
+import { LarkAuth } from "./application/lark/lark-auth.js";
+import { larkCacheSignal, LarkBoardService } from "./application/lark/lark-board-service.js";
+import { LarkChangeExecutor } from "./application/lark/lark-change-executor.js";
+import { LarkTools } from "./application/session-tools/lark-tools.js";
+import { ChangeProposalTools } from "./application/session-tools/change-proposal-tools.js";
+import { ChangeProposalService } from "./application/lark/change-proposal-service.js";
+import { ExternalSessionRefRepository } from "./infrastructure/db/repositories/external-session-ref-repository.js";
+import { LarkBitable } from "./infrastructure/lark/lark-bitable.js";
+import { LarkClient } from "./infrastructure/lark/lark-client.js";
+import { LarkDispatchers } from "./infrastructure/lark/proxy-dispatcher.js";
 import { AgentModelCache, agentModelsPathFor } from "./application/agents/agent-model-cache.js";
 import { acpModelOptions, claudeModelOptions, turnModelResolver } from "./application/agents/agent-models.js";
 import { terminalOpener } from "./application/agents/terminal-login.js";
@@ -93,6 +105,7 @@ import { WorkspaceWatcher } from "./infrastructure/workspace/workspace-watcher.j
 import { runDoctor } from "./infrastructure/doctor/doctor-service.js";
 import { adjustThreadSetup, RequirementsV2Service } from "./application/requirements-v2-service.js";
 import { retireLegacySessionContext } from "./application/session-tools/legacy-cleanup.js";
+import { RequirementBoardTools } from "./application/session-tools/requirement-board-tools.js";
 import { RequirementTools } from "./application/session-tools/requirement-tools.js";
 import { SessionContextService } from "./application/session-tools/session-context.js";
 import { SessionToolService } from "./application/session-tools/session-tool-service.js";
@@ -120,7 +133,7 @@ import { CapabilityStore } from "./application/capabilities/capability-store.js"
 import { SkillInstaller } from "./application/capabilities/skill-installer.js";
 import { UpstreamMcpPool } from "./application/capabilities/upstream-mcp-pool.js";
 import { CapabilityToolRegistry } from "./application/capabilities/capability-tools.js";
-import { ToolConsentService } from "./application/session-tools/tool-consent.js";
+import { suDuoToolGateOf, ToolConsentService } from "./application/session-tools/tool-consent.js";
 import type { SuDuoToolGate } from "./infrastructure/mcp/tool-gate.js";
 import { ClaudeSkillPlugins } from "./application/capabilities/claude-skill-plugins.js";
 import { SkillMountService } from "./application/capabilities/skill-mount.js";
@@ -145,6 +158,11 @@ export interface SuDuoApplicationOptions {
   capabilitiesDir?: string;
   /** 远程需求服务初始地址（用户可在 V2 设置中覆盖）。 */
   requirementsServiceUrl?: string;
+  /**
+   * 仅供开发与界面验证：把 Lark 的开放接口与登录接口都指到本机的假 Lark（`SUDUO_LARK_DEV_ENDPOINT`，只接受 127.0.0.1 / localhost）。
+   * 不设时按站点用真实地址（lark-endpoints.ts）。
+   */
+  larkDevEndpoint?: string;
   /** V2 专属本机数据目录：token / config。 */
   v2DataDirectory?: string;
   sseHeartbeatMs?: number;
@@ -191,6 +209,8 @@ export function createSuDuoApplication(
   const workspaceMappings = new WorkspaceMappingRepository(database);
   const requirementSessionRefs = new RequirementSessionRefRepository(database);
   const projectSessionRefs = new ProjectSessionRefRepository(database);
+  // 从外部看板（Lark）的一行开的会话（迁移 028，需求看板接入 Lark X4）。
+  const externalSessionRefs = new ExternalSessionRefRepository(database);
   const roomTasks = new RoomTaskSessionRepository(database);
   const v2DataDirectory =
     options.v2DataDirectory ?? resolve(dirname(options.databasePath), "requirements-v2");
@@ -230,9 +250,14 @@ export function createSuDuoApplication(
   // 协作记录上报（多 Agent 协作 S11，P2-D1）：只含元数据，默认开，可按会话关（接着做、委派、评审跟着发起的会话）。
   const aiActivity = new AiActivityReporter({
     requirementOf: (sessionId) => requirementSessionRefs.getBySessionId(sessionId)?.remoteRequirementId ?? null,
+    // 从 Lark 行开的会话（需求看板接入 Lark X5）：报到外部条目上。
+    externalItemOf: (sessionId) => externalSessionRefs.getBySessionId(sessionId)?.externalItemId ?? null,
     settings: new AiActivitySettingRepository(database),
     parentOf: (sessionId) => sessions.getById(sessionId)?.parentSessionId ?? null,
-    remote: { recordAiActivity: (requirementId, input) => requirementsRemote.recordAiActivity(requirementId, input) },
+    remote: {
+      recordAiActivity: (requirementId, input) => requirementsRemote.recordAiActivity(requirementId, input),
+      recordExternalAiActivity: (externalItemId, input) => requirementsRemote.recordExternalAiActivity(externalItemId, input),
+    },
     supportsActivity: async () => {
       const baseUrl = requirementsSettings.getBaseUrl();
       if (baseUrl === null) return null;
@@ -290,10 +315,11 @@ export function createSuDuoApplication(
   );
   // 工具调用前确认的闸门（能力层一期 C1-2，ADR-0020）：会话状态（令牌、能力库工具表、完全同意）在下方组装，
   // 运行时只在 Agent 来问时用到它，那时已就绪。
-  const toolGate: SuDuoToolGate = {
-    describe: (sessionId, mcpName) => toolConsent.describe(sessionId, mcpName),
-    preCall: (sessionId, mcpName) => toolConsent.preCall(sessionId, mcpName),
-  };
+  // 出卡前的补充（需求看板接入 Lark X4，K10、K11、K22）：选项与 Lark 写入的预览，由会话工具服务给出。
+  const toolGate: SuDuoToolGate = suDuoToolGateOf(
+    () => toolConsent,
+    (sessionId, mcpName, args) => sessionTools.cardExtras(sessionId, mcpName, args),
+  );
   const runtime = new CodexRuntime({
     toolGate,
     transport: options.runtimeTransport ?? new StdioCodexTransport(),
@@ -438,6 +464,34 @@ export function createSuDuoApplication(
     codexBin: options.codexBin,
     codexHome,
   });
+  // Lark 账号（需求看板接入 Lark X2，ADR-0023）：成员本人登录，令牌存本机密钥目录的 lark-session.json；
+  // Lark 请求按「网络代理」设置走 undici 的 ProxyAgent（本机服务自己的其他请求仍不走代理）。
+  const larkDispatchers = new LarkDispatchers(() => settingsService.proxySettings());
+  // 登录换了人或没了：按 Lark 身份缓存的看板与工具缓存丢掉（下方组装后绑定，X7 复核 M3）。
+  let larkSessionChanged: () => void = () => undefined;
+  const larkAuth = new LarkAuth({
+    settings: settingsService,
+    secrets,
+    sessionFile: resolve(secretsDir, "lark-session.json"),
+    fetch: larkDispatchers.fetch,
+    socksUnsupported: (url) => larkDispatchers.socksUnsupported(url),
+    onSessionChanged: () => larkSessionChanged(),
+    ...(options.larkDevEndpoint === undefined
+      ? {}
+      : { endpoints: () => ({ open: options.larkDevEndpoint!, accounts: options.larkDevEndpoint! }) }),
+  });
+  // Lark 看板（需求看板接入 Lark X3）：以本人身份读表，整理成看板与行详情；看板配置与锚点在云端。
+  const larkBitable = new LarkBitable(new LarkClient({ tokens: larkAuth, fetch: larkDispatchers.fetch }));
+  const larkBoard = new LarkBoardService({
+    bitable: larkBitable,
+    remote: requirementsRemote,
+    appSite: () => settingsService.larkApp()?.site ?? null,
+    larkUserKey: () => larkAuth.currentUser()?.openId ?? "",
+  });
+  // 会话里写 Lark（X4）：按表串行、写冲突重试；X6 的改动提案复用同一个执行器（同一张表的写一起排队）。
+  const larkChanges = new LarkChangeExecutor({ bitable: larkBitable, currentUser: () => larkAuth.currentUser() });
+  // 主动续期：启动时、每 6 小时、电脑唤醒后（没登录时什么都不做）。
+  larkAuth.start();
   // 网络检查试连的地址：Codex 用 SuDuo 保管的 Key 时是它的地址（没填为 OpenAI 官方），否则是 Codex 自己配置里的服务商。
   const proxyConnectivity = new ProxyConnectivityService(settingsService, {
     modelGatewayBaseUrl: async () => {
@@ -472,6 +526,50 @@ export function createSuDuoApplication(
     refs: requirementSessionRefs,
     remote: requirementsRemote,
     roomTasks,
+    externalRefs: externalSessionRefs,
+    toolNamesOf: (sessionId) => {
+      const binding = threads.getPrimary(sessionId);
+      return binding === null || binding === undefined ? null : toolServerTools(binding.metadata);
+    },
+  });
+  // 会话里的 Lark（X4）：有 Lark 看板的项目里所有会话都挂 Lark 工具（K13）；从 Lark 行开的会话的需求卡以本人身份读。
+  const larkTools = new LarkTools({
+    bitable: larkBitable,
+    board: larkBoard,
+    executor: larkChanges,
+    connection: () => larkAuth.connection(),
+    remote: requirementsRemote,
+    // 写成之后丢掉这个项目的看板缓存：看板与详情下次读到写入后的值（X7 复核 M3）。
+    afterWrite: (remoteProjectId) => larkBoard.dropCache(remoteProjectId),
+    log: (line) => console.info(JSON.stringify(line)),
+  });
+  larkSessionChanged = () => {
+    larkBoard.dropAll();
+    larkTools.dropAll();
+  };
+  // 讨论里的改动提案（X6）：所有者本机的提案工具（只存 SuDuo 自己的提案）与点按者本机的预览 / 执行（同一个按表串行的执行器）。
+  const proposalTools = new ChangeProposalTools({
+    lark: larkTools,
+    executor: larkChanges,
+    remote: requirementsRemote,
+    log: (line) => console.info(JSON.stringify(line)),
+  });
+  const changeProposals = new ChangeProposalService({
+    remote: requirementsRemote,
+    board: (remoteProjectId) => larkTools.config(remoteProjectId),
+    executor: larkChanges,
+    connection: () => larkAuth.connection(),
+    afterWrite: (projectId) => larkBoard.dropCache(projectId),
+    log: (line) => console.info(JSON.stringify(line)),
+  });
+  sessionContext.setLark({
+    boardOf: (remoteProjectId) => larkTools.config(remoteProjectId),
+    record: (remoteProjectId, recordId, location) => larkBoard.record(remoteProjectId, recordId, location),
+    who: () => larkAuth.currentUser()?.name ?? null,
+    anchorUrl: (remoteProjectId, target) =>
+      requirementsRemote
+        .listExternalItems(remoteProjectId, { baseToken: target.baseToken, tableId: target.tableId })
+        .then((response) => response.items.find((item) => item.id === target.externalItemId)?.url ?? null),
   });
   // 本机调度在下方组装；会话状态变化的回调运行时它已就绪。
   let cancelQueuedTurns: ((sessionId: string, reason?: string) => void) | null = null;
@@ -500,6 +598,7 @@ export function createSuDuoApplication(
       },
     },
     projectSessionRefs,
+    externalSessionRefs,
   );
   // 会话详情带「本会话挂了哪些能力」（需求 4.4 的数据部分）：Skills（C1-3）与我的 MCP（C1-5a：本会话当前令牌授予的，
   // 没签过令牌时按本项目启用算；工具数取这次列过的或上次测试的统计）。
@@ -510,6 +609,7 @@ export function createSuDuoApplication(
     events,
     references: new SessionReferenceRepository(database),
     requirementRefs: requirementSessionRefs,
+    externalRefs: externalSessionRefs,
     workspace: {
       hasBaseline: (sessionId) => workspace.hasBaseline(sessionId),
       listChanges: (sessionId) => workspace.listChanges(sessionId),
@@ -533,11 +633,14 @@ export function createSuDuoApplication(
     ledger,
     context: sessionContext,
     tools: new RequirementTools(requirementsRemote),
+    boardTools: new RequirementBoardTools(requirementsRemote),
     roomTools: new RoomTools(requirementsRemote),
     sessionReader,
     sessions,
     capabilityTools,
     consent: toolConsent,
+    larkTools,
+    proposalTools,
   });
   // 登录 / 退出 / 改服务地址后：上游推送重连、本机 Agent 重新登记、续期重新排期（下方组装后绑定）。
   let remoteConnectionChanged: () => void = () => undefined;
@@ -554,15 +657,21 @@ export function createSuDuoApplication(
     () => remoteConnectionChanged(),
     (sessionId) => {
       void workspace.captureBaselineInBackground(sessionId);
-      // 协作记录（S11，P2-D1）：需求会话开工。委派、评审、试做的会话由各自的记录报，不重复。
+      // 协作记录（S11，P2-D1）：需求会话开工（从 Lark 行开的会话报到外部条目上，X5）。委派、评审、试做的会话由各自的记录报，不重复。
       const created = sessions.getById(sessionId);
       if (created !== null && (created.relation === null || created.relation === undefined || created.relation === "continue")) {
         aiActivity.report({ sessionId, localRef: sessionId, kind: "session", status: "opened", agentId: created.agentId });
       }
     },
   );
+  requirementsV2.setLark({
+    record: (remoteProjectId, recordId, location) => larkBoard.record(remoteProjectId, recordId, location),
+    appSite: () => settingsService.larkApp()?.site ?? null,
+    externalRefs: externalSessionRefs,
+  });
   const myWorkbench = new MyWorkbenchService({
     refs: requirementSessionRefs,
+    externalRefs: externalSessionRefs,
     approvals,
     sessions,
     events,
@@ -659,6 +768,12 @@ export function createSuDuoApplication(
       turnScheduler.turnEnded(event.sessionId, event.turnRef.turnId);
       if (codexRestartPending) restartCodexWhenIdle();
     }
+  });
+  // 会话自动命名（需求「会话自动命名」）：第一条消息占位，回合结束后换成 Agent 起的名字；启动时给还叫「新会话」的补名。
+  const sessionTitles = new SessionTitleService({ sessions, events, projects, threads, runtimes: registry, ledger, workspaces });
+  const releaseSessionTitles = broker.subscribeAll((event) => sessionTitles.onEvent(event));
+  void sessionTitles.backfill().catch((error: unknown) => {
+    console.warn(JSON.stringify({ event: "session_title.backfill_failed", message: error instanceof Error ? error.message : String(error) }));
   });
   const schedulerReconcile = setInterval(() => {
     try {
@@ -764,7 +879,12 @@ export function createSuDuoApplication(
     agentName: agentDisplayName,
     requirementOf: (sessionId) => {
       const ref = requirementSessionRefs.getBySessionId(sessionId);
-      if (ref === null) return null;
+      if (ref === null) {
+        // 从 Lark 行开的会话（X4）：「LK-n 标题」。
+        const external = externalSessionRefs.getBySessionId(sessionId);
+        if (external === null) return null;
+        return [external.externalItemNumber === null ? null : formatTargetCode({ kind: "external", source: "lark", number: external.externalItemNumber }), external.titleSnapshot].filter((part) => part !== null && part !== "").join(" ") || null;
+      }
       return [ref.requirementNumber === null ? null : formatRequirementNumber(ref.requirementNumber), ref.requirementTitle].filter((part) => part !== null && part !== "").join(" ") || null;
     },
   });
@@ -791,6 +911,17 @@ export function createSuDuoApplication(
       const graph = { parentSessionId: null, rootSessionId: null, relation: "trial" as const };
       const adjustSetup = (setup: SessionThreadSetup) => adjustThreadSetup(setup, { role, dropTools: trialDropsTool });
       const options = { agentId, ...start } as SessionStartOptions;
+      if ("larkRecordId" in target) {
+        // 从 Lark 的一行发起的试做（X4）：各版挂同一行，不挂 Lark 的写工具（R17，trialDropsTool）。
+        return requirementsV2.createLarkRecordSession(
+          target.remoteProjectId,
+          target.larkRecordId,
+          locale,
+          options,
+          { ...(target.baseToken === undefined ? {} : { baseToken: target.baseToken }), ...(target.tableId === undefined ? {} : { tableId: target.tableId }) },
+          { title, graph, adjustSetup, workspacePath },
+        );
+      }
       return "remoteRequirementId" in target
         ? requirementsV2.createRequirementSession(target.remoteRequirementId, locale, options, graph, adjustSetup, title, workspacePath)
         : requirementsV2.createProjectSession(target.remoteProjectId, locale, options, { title, graph, adjustSetup, workspacePath });
@@ -816,6 +947,7 @@ export function createSuDuoApplication(
     drafts: new SharedDraftRepository(database),
     sessions,
     requirementOf: (sessionId) => requirementSessionRefs.getBySessionId(sessionId)?.remoteRequirementId ?? null,
+    externalItemOf: (sessionId) => externalSessionRefs.getBySessionId(sessionId)?.externalItemId ?? null,
     sessionRoot: (sessionId) => {
       const session = sessions.getById(sessionId);
       return session === null ? null : (session.workspacePath ?? projects.getById(session.projectId)?.rootPath ?? null);
@@ -914,6 +1046,16 @@ export function createSuDuoApplication(
     heartbeatMs: options.sseHeartbeatMs ?? SUDUO_DEFAULTS.sseHeartbeatMs,
     onBrowserPresenceChanged: () => agentPresence?.nudge(),
   });
+  // 云端推来别人（或别的电脑上的自己）改了看板配置、写了某一行：丢掉本机对应的 Lark 缓存，页面随推送重取时读到的是新的（X7 复核 M3）。
+  // 与转给浏览器的是同一帧、同步处理：浏览器据此发出的重取一定在缓存丢掉之后才到。
+  remoteEvents.subscribe((signal) => {
+    if (signal.type !== "event") return;
+    const lark = larkCacheSignal(signal.event);
+    if (lark === null) return;
+    larkBoard.dropCache(lark.projectId);
+    if (lark.scope === "config") larkTools.dropProject(lark.projectId);
+    else larkTools.dropData(lark.projectId);
+  });
   let roomRunner: RoomAgentRunner | null = null;
   agentPresence = new AgentPresence({
     dataDirectory: v2DataDirectory,
@@ -943,11 +1085,20 @@ export function createSuDuoApplication(
     events,
     broker,
     context: sessionContext,
+    // 外部讨论（需求看板接入 Lark X5）：以所有者本人的 Lark 身份读这一行（ADR-0022 读的有限例外）；读不到时给所有者记提醒。
+    lark: {
+      record: (remoteProjectId, recordId, location) => larkBoard.record(remoteProjectId, recordId, location),
+      inScope: (remoteProjectId, location) => larkTools.inRoomScope(remoteProjectId, location.baseToken, location.tableId),
+      connection: () => larkAuth.connection(),
+      noteRoomTaskRead: (outcome) => larkAuth.noteRoomTaskRead(outcome),
+    },
     // 所有者的界面语言：替 Agent 写进房间的固定文字与原因里的报错原文按它写（前端最近一次用过的界面语言）。
     ownerLocale: () => settingsService.locale() ?? "zh-CN",
   });
   const runner = roomRunner;
   sessionContext.setRoomRebuilder((record) => runner.rebuildSetup(record));
+  sessionContext.setRoomExternalTargets((externalItemId) => runner.externalTarget(externalItemId));
+  sessionContext.setRoomActiveRun((sessionId) => runner.activeRunId(sessionId));
   const tokenRefresher = new TokenRefresher({
     settings: requirementsSettings,
     credentials: requirementsCredentials,
@@ -1042,6 +1193,9 @@ export function createSuDuoApplication(
     trials: trialService,
     sharedDrafts: sharedDraftService,
     codexAccount,
+    lark: larkAuth,
+    larkBoard: { service: larkBoard, remote: requirementsRemote, onBoardChanged: (projectId) => larkTools.dropProject(projectId) },
+    changeProposals: { service: changeProposals, remote: requirementsRemote },
     capabilities: { store: capabilityStore, pool: upstreamMcp, skills: skillInstaller },
     sessionAiRules: projectRulesService,
     aiActivity,
@@ -1132,7 +1286,11 @@ export function createSuDuoApplication(
       clearInterval(schedulerReconcile);
       clearInterval(stallCheck);
       await codexAccount.dispose();
+      await larkAuth.dispose();
+      await larkDispatchers.close();
       releaseOnTurnEnd();
+      releaseSessionTitles();
+      sessionTitles.close();
       claudeRuntime.close();
       for (const acpRuntime of acpRuntimes) acpRuntime.close();
       await Promise.allSettled([

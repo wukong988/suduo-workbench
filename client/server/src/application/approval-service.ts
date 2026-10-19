@@ -41,9 +41,10 @@ export interface ToolConfirmationHandler {
  * 点「完全同意」时记下本会话不再询问。实现见 `session-tools/tool-consent.ts`。
  */
 export interface ToolCallConsentSink {
-  admit(sessionId: string, mcpName: string, how: "user" | "full-consent"): void;
+  /** args：卡上的调用参数（每次都要问的工具按参数记票，X4）。 */
+  admit(sessionId: string, mcpName: string, how: "user" | "full-consent", args?: unknown): void;
   /** 交给 Agent 失败时撤回刚记的票。 */
-  revoke(sessionId: string, mcpName: string): void;
+  revoke(sessionId: string, mcpName: string, args?: unknown): void;
   grantFullConsent(sessionId: string): void;
 }
 
@@ -157,7 +158,7 @@ export class ApprovalService {
     } catch (error) {
       // 没交到 Agent：刚记的通行票撤回（Agent 不会来调用了）。
       const card = toolCallConfirmationOf(deciding.requestPayload);
-      if (card !== null) this.toolConsent?.revoke(deciding.sessionId, card.tool);
+      if (card !== null) this.toolConsent?.revoke(deciding.sessionId, card.tool, card.arguments);
       this.ledger.failApprovalDelivery({
         approval: deciding,
         error: asJsonError(error),
@@ -214,7 +215,7 @@ export class ApprovalService {
     const card = toolCallConfirmationOf(approval.requestPayload);
     if (card === null || (decision !== "accept" && decision !== "acceptForSession")) return;
     if (decision === "acceptForSession") consent.grantFullConsent(approval.sessionId);
-    if (!fallbackCard) consent.admit(approval.sessionId, card.tool, "user");
+    if (!fallbackCard) consent.admit(approval.sessionId, card.tool, "user", card.arguments);
   }
 
   /**

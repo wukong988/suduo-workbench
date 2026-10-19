@@ -5,6 +5,9 @@ import type {
   EventEnvelope,
   InterruptRequest,
   JsonValue,
+  LarkConnectionDto,
+  LarkRecordDto,
+  LarkRoomTaskNoticeDto,
   Locale,
   SendMessageAccepted,
   SendMessageRequest,
@@ -15,6 +18,8 @@ import {
   agentRunProgressFallback,
   agentRunReasonFallback,
   type AgentDto,
+  type AgentRunContextCode,
+  type AgentRunContextFields,
   type AgentRunProgressRequest,
   type AgentRunReason,
   type AgentRunSummaryDto,
@@ -37,7 +42,9 @@ import { messagesFor, type ServerMessages } from "../../i18n/messages/index.js";
 import { errorTextOf, renderText, type ErrorText } from "../api-error.js";
 import type { RemoteEventsSignal } from "../remote-events-hub.js";
 import { toolFormat } from "../session-tools/format.js";
-import type { RoomSetupInput, ThreadSetup } from "../session-tools/session-context.js";
+import type { ExternalToolTarget } from "../session-tools/lark-tools.js";
+import type { RoomExternalSetup, RoomSetupInput, ThreadSetup } from "../session-tools/session-context.js";
+import { ApiError } from "../api-error.js";
 import { buildRoomTurnInput, rebuiltTopicSection, roomTaskTitle } from "./context.js";
 import {
   RunProgressTracker,
@@ -115,7 +122,16 @@ export interface RoomAgentRunnerDependencies {
   cancelQueued?: (sessionId: string) => void;
   events: Pick<EventRepository, "maxSeq" | "listAfter" | "hasTurnTerminal">;
   broker: { subscribe(sessionId: string, listener: (event: EventEnvelope<string, JsonValue>) => void): () => void };
-  context: { roomSetup(input: RoomSetupInput): Promise<ThreadSetup> };
+  context: {
+    roomSetup(input: RoomSetupInput): Promise<ThreadSetup>;
+    /** 外部讨论续接时这一次重新读到的需求卡（X5 复核 M1：任务卡上的读取说明与 Agent 这次看到的一致）。 */
+    roomExternalRefresh?(input: RoomExternalSetup, ownerName: string, locale: Locale): string;
+  };
+  /**
+   * 外部讨论（挂在 Lark 的一行上，X5）：以所有者本人的 Lark 身份读这一行（ADR-0022 读的有限例外）、连接状态、所有者那边的提醒。
+   * 不传时外部讨论按「读不到」执行（需求卡只有标题与链接）。
+   */
+  lark?: RoomRunnerLark;
   /** 所有者的界面语言（本机记下的界面语言，没记下过时用中文）；每次写文字时现取。 */
   ownerLocale(): Locale;
   /** 进度回写间隔，默认 3 秒。 */
@@ -136,6 +152,24 @@ export interface RoomAgentRunnerDependencies {
   log?(line: Record<string, unknown>): void;
 }
 
+/** 房间任务读 Lark 要用到的（本机服务组装时接上）。 */
+export interface RoomRunnerLark {
+  record(remoteProjectId: string, recordId: string, location: { baseToken: string; tableId: string }): Promise<LarkRecordDto>;
+  /**
+   * 这一行在不在读取范围里（ADR-0022：只读本项目接着的或接过的表里的行；锚点谁都能建，不能拿它当范围，X5 复核 H1）。
+   * 不在范围里时不读，按读不到处理。
+   */
+  inScope(remoteProjectId: string, location: { baseToken: string; tableId: string }): Promise<boolean>;
+  connection(): Pick<LarkConnectionDto, "kind">;
+  /** 所有者这边的提醒（需求 11.2）：读不到时记下原因，读到了传 null 清掉。 */
+  noteRoomTaskRead(outcome: { reason: LarkRoomTaskNoticeDto["reason"]; roomName: string | null; url: string | null } | null): void;
+}
+
+/** 外部讨论这一次读到的（需求卡与任务卡上的读取说明共用）。 */
+interface ExternalRead extends RoomExternalSetup {
+  context: AgentRunContextFields;
+}
+
 type ReportResult = "delivered" | "rejected" | "unavailable";
 
 type Outcome =
@@ -147,6 +181,8 @@ type Outcome =
 
 interface ActiveRun {
   run: AgentRunSummaryDto;
+  /** 外部讨论的读取说明（任务卡上的「需求内容来自 X 的 Lark 权限」），进度、完成、收尾时一并回写；其余房间为空。 */
+  context: AgentRunContextFields;
   sessionId: string | null;
   turnId: string | null;
   stopRequested: boolean;
@@ -178,7 +214,12 @@ export class RoomAgentRunner {
   /** 本进程已经回写收尾的任务：同步拿到的「执行中」列表是旧快照，不能再给它们补一次失败。 */
   private readonly settled = new Set<string>();
   /** 结果没回写成功的任务（不带执行过程），下次同步再发。 */
-  private readonly unreported = new Map<string, Exclude<Outcome, { kind: "abandoned" }>>();
+  private readonly unreported = new Map<string, { outcome: Exclude<Outcome, { kind: "abandoned" }>; context: AgentRunContextFields }>();
+  /**
+   * 外部讨论所属的那一行在 Lark 的位置（外部条目 id → 目标）：执行时从云端的房间取来记下，任务会话的工具上下文按它找
+   * （本机库只记了外部条目 id，toolContext 是同步的）。
+   */
+  private readonly externalTargets = new Map<string, ExternalToolTarget>();
   private unsubscribe: (() => void) | null = null;
   private syncTimer: NodeJS.Timeout | null = null;
   private retryTimer: NodeJS.Timeout | null = null;
@@ -225,6 +266,17 @@ export class RoomAgentRunner {
     this.active?.abandon?.();
   }
 
+  /** 外部讨论所属那一行在 Lark 的位置（任务会话的工具上下文用，X5）；还没执行过这个讨论的任务时为 null。 */
+  externalTarget(externalItemId: string): ExternalToolTarget | null {
+    return this.externalTargets.get(externalItemId) ?? null;
+  }
+
+  /** 这个任务会话正在执行的那次任务（改动提案挂在它上面，X6）；不在执行时为 null。 */
+  activeRunId(sessionId: string): string | null {
+    const active = this.active;
+    return active !== null && active.sessionId === sessionId ? active.run.id : null;
+  }
+
   /** 所有者视角（`GET /api/v2/agents/self`）：正在执行的任务与排队数。 */
   status(): { activeRun: AgentRunSummaryDto | null; queuedRuns: number } {
     return { activeRun: this.active?.run ?? null, queuedRuns: this.queue.size };
@@ -258,7 +310,7 @@ export class RoomAgentRunner {
       // 被远程判离线收尾的也会改成本机的真实结果）。
       for (const [runId, pending] of [...this.unreported]) {
         if (this.stopped) return;
-        const result = await this.deliver(runId, pending, { retry: false });
+        const result = await this.deliver(runId, pending.outcome, { retry: false }, pending.context);
         if (result !== "unavailable") {
           this.unreported.delete(runId);
           this.settled.add(runId);
@@ -431,6 +483,7 @@ export class RoomAgentRunner {
     const startedAt = this.now();
     const active: ActiveRun = {
       run: started.run,
+      context: {},
       sessionId: null,
       turnId: null,
       stopRequested: started.run.stopRequested,
@@ -452,7 +505,7 @@ export class RoomAgentRunner {
       return;
     }
     try {
-      await this.report(active.run.id, outcome);
+      await this.report(active.run.id, outcome, active.context);
     } finally {
       this.active = null;
     }
@@ -492,7 +545,16 @@ export class RoomAgentRunner {
       return { kind: "failed", reason: { code: "trigger_message_missing", params: {} } };
     }
 
-    const record = await this.ensureSession(room, run, agent, project, thread, trigger);
+    // 外部讨论（X5）：每次任务都以所有者的 Lark 身份读一次这一行（新话题的需求卡用它；续接的话题也据此在任务卡上注明读到多少），
+    // 并马上回写读取说明，房间里的人在执行中就看得到「需求内容来自 X 的 Lark 权限」。
+    const external = room.kind === "external" && room.externalItem != null ? await this.readExternal(room, agent) : null;
+    if (external !== null) {
+      active.context = external.context;
+      void this.deps.remote
+        .progressAgentRun(run.id, { ...progressFields(new RunProgressTracker()), ...external.context })
+        .catch((error: unknown) => this.log({ event: "suduo.room_run.progress_failed", runId: run.id, message: logMessageOf(error) }));
+    }
+    const record = await this.ensureSession(room, run, agent, project, thread, trigger, external);
     active.sessionId = record.sessionId;
     if (active.stopRequested) {
       return { kind: "stopped", reason: { code: "stopped_before_start", params: {} } };
@@ -520,7 +582,12 @@ export class RoomAgentRunner {
       lastTriggerSeq: record.lastTriggerSeq,
       selfAgentId: agent.id,
     });
-    return this.executeTurn(active, record.sessionId, input.text, trigger.seq, room.name);
+    // 外部讨论续接（开场里的需求卡是建会话时读的）：把这一次重新读到的放在回合输入前面，以它为准（X5 复核 M1）。
+    const refresh =
+      external !== null && mode === "continue"
+        ? (this.deps.context.roomExternalRefresh?.(external, agent.owner.displayName, locale) ?? null)
+        : null;
+    return this.executeTurn(active, record.sessionId, refresh === null ? input.text : `${refresh}\n\n${input.text}`, trigger.seq, room.name);
   }
 
   /** 找这个话题的房间任务会话；没有（或已删除 / 归档）就新建一个隐藏会话。 */
@@ -531,14 +598,17 @@ export class RoomAgentRunner {
     project: { id: string; name: string; rootPath: string },
     thread: readonly RoomMessageDto[],
     trigger: RoomMessageDto,
+    external: ExternalRead | null,
   ): Promise<RoomTaskSessionRecord> {
     const existing = this.deps.roomTasks.get(agent.id, room.id, run.threadRootId);
-    if (existing !== null && this.deps.sessionRecords.getById(existing.sessionId)?.state === "active") {
+    // 外部讨论：老版本建的任务会话没记外部条目（工具与开场都是项目讨论的）——新建一个，免得读取说明与实际不符（X5 复核）。
+    const sameTarget = room.kind !== "external" || (existing?.externalItemId ?? null) === (room.externalItem?.id ?? null);
+    if (existing !== null && sameTarget && this.deps.sessionRecords.getById(existing.sessionId)?.state === "active") {
       return existing;
     }
     // 任务会话的语言 = 所有者此刻的界面语言：固定层与工具说明按它写，记进会话，重建线程时沿用。
     const locale = this.deps.ownerLocale();
-    const { setup, requirementVersion } = await this.buildSetup(room, agent, agent.kind, project, locale);
+    const { setup, requirementVersion } = await this.buildSetup(room, agent, agent.kind, project, locale, external);
     const root = thread.find((message) => message.id === run.threadRootId) ?? trigger;
     // 用被 @ 的那家 Agent 开房间任务会话（云端的种类就是本机配置表的 Agent id，多 Agent S6）。
     const session = await this.deps.sessions.create(
@@ -556,6 +626,7 @@ export class RoomAgentRunner {
       remoteProjectId: room.projectId,
       roomName: room.name,
       requirementId: room.requirement?.id ?? null,
+      externalItemId: room.kind === "external" ? (room.externalItem?.id ?? null) : null,
       requirementVersion,
       lastTriggerSeq: 0,
       lastRunId: null,
@@ -563,17 +634,21 @@ export class RoomAgentRunner {
     });
   }
 
-  /** 固定层（developerInstructions）与工具清单；需求房间取需求卡（查不到给最小的说明，工具照挂）。 */
+  /**
+   * 固定层（developerInstructions）与工具清单；需求房间取需求卡（查不到给最小的说明，工具照挂）；外部讨论用所有者以自己的
+   * Lark 身份读到的这一行（X5；读不到只有标题与链接）。外部讨论绝不调 `/v2/requirements/*`（技术设计 K9）。
+   */
   private async buildSetup(
     room: RoomDto,
     agent: Pick<AgentDto, "owner" | "deviceName"> | null,
     agentKind: string,
     project: { name: string; rootPath: string },
     locale: Locale,
+    external: ExternalRead | null = null,
   ): Promise<{ setup: ThreadSetup; requirementVersion: number | null }> {
     let requirement: RoomSetupInput["requirement"] = null;
     let requirementVersion: number | null = null;
-    if (room.requirement !== null) {
+    if (room.kind !== "external" && room.requirement !== null) {
       try {
         const detail = await this.deps.remote.getRequirement(room.requirement.id);
         requirement = { detail };
@@ -595,8 +670,58 @@ export class RoomAgentRunner {
       projectName,
       roomName: room.name,
       requirement,
+      ...(external === null ? {} : { external: { target: external.target, record: external.record, readError: external.readError, url: external.url } }),
     });
     return { setup, requirementVersion };
+  }
+
+  /**
+   * 以所有者的 Lark 身份读外部讨论所属的那一行（ADR-0022 读的有限例外）：读到了是「需求内容来自 X 的 Lark 权限」；
+   * 没设置 / 没登录 / 要重新登录是「X 的 Lark 未登录，只读到标题」；没权限、行没了是「X 在 Lark 里打不开这一行」；
+   * 其他原因（连不上、限流、应用有问题）是「X 这次没读到 Lark 内容」。前两种在所有者这边记一个提醒（需求 11.2）。
+   * 读不到不挡执行（需求卡只有标题与链接）。
+   */
+  private async readExternal(room: RoomDto, agent: Pick<AgentDto, "owner"> | null): Promise<ExternalRead> {
+    const ref = room.externalItem!;
+    const target: ExternalToolTarget = {
+      externalItemId: ref.id,
+      number: ref.number,
+      title: ref.title,
+      site: ref.site,
+      baseToken: ref.baseToken,
+      tableId: ref.tableId,
+      recordId: ref.recordId,
+    };
+    const owner = agent?.owner.displayName ?? "";
+    let record: LarkRecordDto | null = null;
+    let readError: unknown = null;
+    const lark = this.deps.lark;
+    try {
+      if (lark === undefined) throw new ApiError(409, "LARK_NOT_CONFIGURED", (t) => t.lark.notConfigured);
+      if (!(await lark.inScope(room.projectId, { baseToken: ref.baseToken, tableId: ref.tableId }))) {
+        throw new ApiError(403, "LARK_PERMISSION", (t) => t.larkTools.reply.room.outOfScope, { reason: OUT_OF_SCOPE });
+      }
+      record = await lark.record(room.projectId, ref.recordId, { baseToken: ref.baseToken, tableId: ref.tableId });
+      if (record.title.trim() !== "") target.title = record.title;
+    } catch (error) {
+      readError = error;
+    }
+    this.externalTargets.set(ref.id, target);
+    const code = record !== null ? "owner_lark_read" : externalReadCode(readError, lark?.connection().kind ?? "no_app");
+    const url = record?.sharedUrl ?? ref.url;
+    // 所有者这边的提醒：读到了清掉；未登录、打不开这一行记下；其他一时的原因（连不上、限流）不动它。
+    if (code === "owner_lark_read") lark?.noteRoomTaskRead(null);
+    else if (code === "owner_lark_signed_out" || code === "owner_lark_no_access") {
+      lark?.noteRoomTaskRead({ reason: code === "owner_lark_signed_out" ? "signed_out" : "no_access", roomName: room.name, url });
+    }
+    this.log({ event: "suduo.room_run.external_read", roomId: room.id, outcome: code });
+    return {
+      target,
+      record,
+      readError,
+      url,
+      context: owner === "" ? {} : { contextCode: code, contextParams: { owner: clipText(withoutNul(owner), 200) } },
+    };
   }
 
   /**
@@ -614,13 +739,10 @@ export class RoomAgentRunner {
       return null;
     }
     const locale = session?.locale ?? this.deps.ownerLocale();
-    const { setup } = await this.buildSetup(
-      room,
-      this.deps.presence.agentById(record.agentId),
-      session?.agentId ?? "codex",
-      project,
-      locale,
-    );
+    const agent = this.deps.presence.agentById(record.agentId);
+    // 外部讨论（X5）：重建时再以所有者的身份读一次这一行。
+    const external = room.kind === "external" && room.externalItem != null ? await this.readExternal(room, agent) : null;
+    const { setup } = await this.buildSetup(room, agent, session?.agentId ?? "codex", project, locale, external);
     if (record.lastTriggerSeq <= 0) {
       return setup;
     }
@@ -761,7 +883,7 @@ export class RoomAgentRunner {
         lastProgress = progress.progress;
         if (events !== null) lastEventsCount = events.length;
         void this.deps.remote
-          .progressAgentRun(runId, { ...progress, ...(eventsChanged && events !== null ? { events } : {}) })
+          .progressAgentRun(runId, { ...progress, ...active.context, ...(eventsChanged && events !== null ? { events } : {}) })
           .then((run) => {
             if (this.active === active && (run.stopRequested || run.status === "stopped")) {
               this.requestStop(active);
@@ -891,14 +1013,14 @@ export class RoomAgentRunner {
    * 回写结果。带执行过程发不出去时退一步不带执行过程再发一次（完整过程本机会话里有）；
    * 仍因远程暂不可用失败就记下来，下次同步再发——任务不会一直停在执行中。
    */
-  private async report(runId: string, outcome: Exclude<Outcome, { kind: "abandoned" }>): Promise<void> {
-    let result = await this.deliver(runId, outcome, { retry: true });
+  private async report(runId: string, outcome: Exclude<Outcome, { kind: "abandoned" }>, context: AgentRunContextFields = {}): Promise<void> {
+    let result = await this.deliver(runId, outcome, { retry: true }, context);
     const bare = withoutEvents(outcome);
     if (result !== "delivered" && bare !== outcome) {
-      result = await this.deliver(runId, bare, { retry: false });
+      result = await this.deliver(runId, bare, { retry: false }, context);
     }
     if (result === "unavailable") {
-      this.unreported.set(runId, bare);
+      this.unreported.set(runId, { outcome: bare, context });
       this.scheduleRetrySync();
     } else {
       this.settled.add(runId);
@@ -914,6 +1036,8 @@ export class RoomAgentRunner {
     runId: string,
     outcome: Exclude<Outcome, { kind: "abandoned" }>,
     options: { retry: boolean },
+    /** 外部讨论的读取说明（只有外部讨论有：老云端不认识这两项，其余房间不带）。 */
+    context: AgentRunContextFields = {},
   ): Promise<ReportResult> {
     const attempt = () =>
       outcome.kind === "completed"
@@ -921,11 +1045,13 @@ export class RoomAgentRunner {
             replyBody: clipReply(withoutNul(outcome.reply), this.ownerMessages()),
             summary: withoutNul(summaryOf(outcome.reply)),
             events: outcome.events,
+            ...context,
           })
         : this.deps.remote.finishAgentRun(runId, {
             status: outcome.kind,
             ...reasonFields(outcome.reason),
             ...(outcome.events === undefined ? {} : { events: outcome.events }),
+            ...context,
           });
     const waits = options.retry ? this.reportRetryMs : [];
     for (let index = 0; ; index += 1) {
@@ -950,6 +1076,7 @@ export class RoomAgentRunner {
                 events: outcome.events,
               },
               options,
+              context,
             );
           }
           return "rejected";
@@ -1014,6 +1141,19 @@ function reasonFields(reason: AgentRunReason): Pick<FinishAgentRunRequest, "reas
     reasonCode: reason.code,
     ...(Object.keys(params).length === 0 ? {} : { reasonParams: params }),
   };
+}
+
+/** 读取范围外（不是本项目接着的或接过的表）的标记：任务卡上单独说明，不算「打不开这一行」。 */
+const OUT_OF_SCOPE = "out_of_scope";
+
+/** 读不到外部讨论所属那一行时，任务卡上怎么说（需求 11.2「讨论任务里 Agent 所有者的状态」）。 */
+function externalReadCode(error: unknown, connection: LarkConnectionDto["kind"]): AgentRunContextCode {
+  if (error instanceof ApiError && error.details?.["reason"] === OUT_OF_SCOPE) return "owner_lark_not_in_board";
+  const code = error instanceof ApiError ? error.code : null;
+  if (code === "LARK_NOT_CONFIGURED" || code === "LARK_NOT_LOGGED_IN" || code === "LARK_NEEDS_RELOGIN") return "owner_lark_signed_out";
+  if (code === "LARK_PERMISSION" || code === "LARK_NOT_FOUND" || code === "LARK_SITE_MISMATCH") return "owner_lark_no_access";
+  if (code === null && (connection === "no_app" || connection === "signed_out" || connection === "needs_relogin")) return "owner_lark_signed_out";
+  return "owner_lark_unavailable";
 }
 
 function compareQueued(a: AgentRunSummaryDto, b: AgentRunSummaryDto): number {

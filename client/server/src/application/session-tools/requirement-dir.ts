@@ -11,6 +11,7 @@ import {
 /**
  * 需求在项目目录里的本机文件夹：`.suduo/requirements/REQ-1-标题/`，下面放
  * `materials/`（看附件、拉确认版保存的文件）和 `notes.md`（结论笔记）。
+ * 外部看板（Lark）的一行用它的短代号：`.suduo/requirements/LK-12-标题/`（需求看板接入 Lark X4，需求 4.5），按前缀找法相同。
  */
 export interface RequirementDir {
   /** 项目目录（落盘前据此确认目录没有经符号链接跑到项目外）。 */
@@ -43,13 +44,23 @@ export function replaceUnsafePathCharacters(value: string, replacement: string):
   return result;
 }
 
-/** `REQ-1-商家端-订单详情优化`：去掉路径不安全字符，标题截 40 字。 */
-export function requirementDirName(number: number, title: string): string {
+/**
+ * 需求文件夹的目标：SuDuo 需求（编号 + 标题）或外部条目（`code` 给出短代号，如 LK-12）。
+ * `code` 缺省时按 SuDuo 需求编号格式化（REQ-n）。
+ */
+export interface RequirementDirTarget {
+  number: number;
+  title: string;
+  code?: string;
+}
+
+/** `REQ-1-商家端-订单详情优化`（或 `LK-12-注册流程简化`）：去掉路径不安全字符，标题截 40 字。 */
+export function requirementDirName(number: number, title: string, code?: string): string {
   const safeTitle = replaceUnsafePathCharacters(title, "-")
     .replace(/\s+/gu, "-")
     .replace(/-{2,}/gu, "-")
     .replace(/^[-.]+|[-.]+$/gu, "");
-  const prefix = formatRequirementNumber(number);
+  const prefix = code ?? formatRequirementNumber(number);
   // 截断后可能重新露出结尾的「-」「.」（Windows 会悄悄去掉目录名结尾的点，路径就对不上了），再去一次。
   const clipped = Array.from(safeTitle).slice(0, TITLE_LIMIT).join("").replace(/[-.]+$/gu, "");
   return clipped === "" ? prefix : `${prefix}-${clipped}`;
@@ -61,17 +72,17 @@ export function requirementDirName(number: number, title: string): string {
  */
 export async function resolveRequirementDir(
   projectRoot: string,
-  requirement: { number: number; title: string },
+  requirement: RequirementDirTarget,
   options: { create: boolean } = { create: true },
 ): Promise<RequirementDir> {
   const parent = join(projectRoot, SUDUO_DIR, REQUIREMENTS_DIR);
-  const prefix = formatRequirementNumber(requirement.number);
+  const prefix = requirement.code ?? formatRequirementNumber(requirement.number);
   const existing = await readdir(parent, { withFileTypes: true }).catch(() => []);
   const match = existing.find(
     (entry) =>
       entry.isDirectory() && (entry.name === prefix || entry.name.startsWith(prefix + "-")),
   );
-  const name = match?.name ?? requirementDirName(requirement.number, requirement.title);
+  const name = match?.name ?? requirementDirName(requirement.number, requirement.title, prefix);
   const absolutePath = join(parent, name);
   if (options.create) {
     await ensureSuDuoDir(projectRoot);
@@ -87,7 +98,7 @@ export async function resolveRequirementDir(
  */
 export async function resolveNotesDir(
   roots: { projectRoot: string; notesRoot?: string | undefined },
-  requirement: { number: number; title: string },
+  requirement: RequirementDirTarget,
   options: { create: boolean } = { create: true },
 ): Promise<RequirementDir> {
   const root = roots.notesRoot ?? roots.projectRoot;

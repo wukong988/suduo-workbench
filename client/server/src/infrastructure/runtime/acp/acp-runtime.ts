@@ -6,7 +6,6 @@ import { Readable, Writable } from "node:stream";
 import type * as acp from "@agentclientprotocol/sdk";
 import {
   SUDUO_MCP_SERVER_NAME,
-  TOOL_CALL_CONFIRM_OPTIONS,
   toolCallArguments,
   type AgentRuntime,
   type ApprovalDecision,
@@ -21,6 +20,7 @@ import {
   type RuntimeNoticePayload,
   type RuntimeSubscribeOptions,
   type RuntimeToolServer,
+  type SessionTitleInput,
   type StartThreadInput,
   type StartThreadResult,
   type StartTurnInput,
@@ -28,7 +28,7 @@ import {
   type ThreadRef,
 } from "@suduo/client-contracts";
 import { withLoopbackNoProxy } from "../../mcp/loopback-no-proxy.js";
-import { toolGateLabel, toolVerdictAsync, type SuDuoToolGate, type ToolGateEntry } from "../../mcp/tool-gate.js";
+import { toolCardExtras, toolCardPreviews, toolGateLabel, toolVerdictAsync, type SuDuoToolGate, type ToolCardExtras, type ToolGateEntry } from "../../mcp/tool-gate.js";
 import { AgentNotReadyError } from "../agent-not-ready.js";
 import { EventChannel } from "../event-channel.js";
 import { acpProfile, pickMode, type AcpProfile } from "./acp-profiles.js";
@@ -127,6 +127,8 @@ interface AcpSession {
   activeTurnId: string | null;
   queued: QueuedTurn[];
   approvals: Map<string, PendingPermission>;
+  /** 正在备卡（出卡前的补充还没回来）的权限请求：取消回合时叫醒它们，答成取消（X4 复核）。 */
+  preparing: Set<() => void>;
   modes: { kind: "modes" | "config"; configId: string | null; available: string[] } | null;
   appliedMode: string | null;
   /** 模型与思考档位的配置项（Agent 支持时，A4）；当前值随 Agent 的回报更新。 */
@@ -135,7 +137,12 @@ interface AcpSession {
   loading: Promise<AgentProcess> | null;
   restartBeforeNextTurn: boolean;
   idleTimer: NodeJS.Timeout | null;
+  /** Agent 经 session_info_update 发来的会话名（会话自动命名）；没发过为 null。只在内存里。 */
+  title: string | null;
 }
+
+/** Agent 发来的像默认名的会话名（各家的「新会话」「New session - 时间」「Untitled」）：不当作起好的名字。 */
+const PLACEHOLDER_TITLE = /^(?:new (?:session|chat|conversation)|untitled|新会话|新对话)(?:\s*[-–—:：(（]\s*.*|\s*\d.*)?$/iu;
 
 /** ACP 的审批选项 → SuDuo 的决策。 */
 const DECISION_BY_KIND: Record<acp.PermissionOptionKind, ApprovalDecision> = {
@@ -432,6 +439,13 @@ export class AcpRuntime implements AgentRuntime {
           this.updateModelConfig(session, notification.update.configOptions);
           return;
         }
+        if (notification.update.sessionUpdate === "session_info_update") {
+          // Agent 给会话起的名（会话自动命名）：记下，回合结束后 SuDuo 来取；null 是清掉。不进时间线。
+          const title = notification.update.title;
+          if (typeof title === "string") session.title = title.trim() === "" ? null : title;
+          else if (title === null) session.title = null;
+          return;
+        }
         this.emit(session, session.translator.translate(notification.update as unknown as JsonValue));
       },
       requestPermission: (request) => this.requestPermission(connectionId, request),
@@ -525,7 +539,20 @@ export class AcpRuntime implements AgentRuntime {
       session.translator.markDeclined(request.toolCall.toolCallId);
       return select(option("reject_once"));
     }
-    return this.suDuoToolCard(session, connectionId, request, verdict.entry);
+    // 出卡前的补充（K10、K11、K22，见 tool-gate.ts）：不出卡时回「允许一次」，由工具调用本身说明。
+    const turnId = session.activeTurnId;
+    let wake: () => void = () => undefined;
+    const cancelled = new Promise<"cancelled">((resolve) => {
+      wake = () => resolve("cancelled");
+      session.preparing.add(wake);
+    });
+    const extras = await Promise.race([toolCardExtras(this.options.toolGate, session.sessionId, verdict.entry.tool, request.toolCall.rawInput ?? null), cancelled]);
+    session.preparing.delete(wake);
+    // 备卡期间回合已取消或结束（X4 复核）：不出卡，答成取消（取消时等着的权限请求都要答 cancelled）。
+    // 备卡前就不在回合里（turnId 为 null）时不据此取消，照常出卡（独立复核：不新加拒绝条件）。
+    if (extras === "cancelled" || (turnId !== null && session.activeTurnId !== turnId)) return { outcome: { outcome: "cancelled" } };
+    if (extras.skip === true) return select(option("allow_once"));
+    return this.suDuoToolCard(session, connectionId, request, verdict.entry, extras);
   }
 
   /** SuDuo 写工具的调用前确认卡（C1-2）：与 Codex、Claude 同一种卡；决定后在 approve 里回「允许一次」/「拒绝一次」。 */
@@ -534,6 +561,7 @@ export class AcpRuntime implements AgentRuntime {
     connectionId: string,
     request: acp.RequestPermissionRequest,
     entry: ToolGateEntry,
+    extras: Exclude<ToolCardExtras, { skip: true }>,
   ): Promise<acp.RequestPermissionResponse> {
     const approvalRef = randomUUID();
     const args = toolCallArguments(request.toolCall.rawInput ?? null);
@@ -550,7 +578,7 @@ export class AcpRuntime implements AgentRuntime {
             nativeMethod: "session/request_permission",
             request: { itemId: request.toolCall.toolCallId, tool: entry.tool, arguments: args },
             subject: "tool",
-            options: TOOL_CALL_CONFIRM_OPTIONS as unknown as JsonValue,
+            options: extras.options as unknown as JsonValue,
             display: { toolName: toolGateLabel(entry, entry.tool) },
             toolCall: {
               tool: entry.tool,
@@ -562,6 +590,7 @@ export class AcpRuntime implements AgentRuntime {
               agentName: this.options.agentName,
               channel: "agent",
               expiresAt: null,
+              ...toolCardPreviews(extras),
             },
           },
         },
@@ -571,6 +600,8 @@ export class AcpRuntime implements AgentRuntime {
 
   /** 取消当前回合：ACP 要求先把还在等的权限请求都答成 cancelled。 */
   private async cancel(session: AcpSession): Promise<void> {
+    for (const wake of [...session.preparing]) wake();
+    session.preparing.clear();
     for (const [approvalRef, pending] of session.approvals) {
       session.approvals.delete(approvalRef);
       pending.resolve({ outcome: { outcome: "cancelled" } });
@@ -754,13 +785,24 @@ export class AcpRuntime implements AgentRuntime {
       activeTurnId: null,
       queued: [],
       approvals: new Map(),
+      preparing: new Set(),
       modes: null,
       appliedMode: null,
       modelConfig: { model: null, effort: null },
       loading: null,
       restartBeforeNextTurn: false,
       idleTimer: null,
+      title: null,
     };
+  }
+
+  /**
+   * 会话名（会话自动命名）：只用 Agent 自己发来的（session_info_update），不另调模型。像默认名的（有的 Agent 先发
+   * 「New session - 时间」之类的临时名、之后才换成起好的名）不算，等下次回合结束再取（独立复核建议）。
+   */
+  sessionTitle(input: SessionTitleInput): Promise<string | null> {
+    const title = this.sessions.get(input.threadRef.threadId)?.title ?? null;
+    return Promise.resolve(title === null || PLACEHOLDER_TITLE.test(title.trim()) ? null : title);
   }
 
   private threadResult(session: AcpSession): StartThreadResult {

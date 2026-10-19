@@ -8,8 +8,10 @@ export interface RoomTaskSessionRecord {
   sessionId: string;
   remoteProjectId: string;
   roomName: string;
-  /** 需求房间的需求；项目默认房间为 null。 */
+  /** 需求房间的需求；项目默认房间、外部讨论为 null。 */
   requirementId: string | null;
+  /** 外部讨论（挂在 Lark 的一行上，迁移 028，X5）所属的外部条目；其余为 null（缺省同 null）。 */
+  externalItemId?: string | null;
   /** 建会话时的需求版本（需求只读工具的「开工版本」）。 */
   requirementVersion: number | null;
   /** 上次触发消息的房间序号；0 = 还没发过回合。 */
@@ -26,6 +28,7 @@ interface RoomTaskSessionRow {
   remote_project_id: string;
   room_name: string;
   requirement_id: string | null;
+  external_item_id: string | null;
   requirement_version: number | null;
   last_trigger_seq: number;
   last_run_id: string | null;
@@ -61,17 +64,17 @@ export class RoomTaskSessionRepository {
         [
           "INSERT INTO room_task_sessions",
           "(agent_id, room_id, thread_root_id, session_id, remote_project_id, room_name,",
-          " requirement_id, requirement_version, last_trigger_seq, last_run_id, created_at)",
+          " requirement_id, external_item_id, requirement_version, last_trigger_seq, last_run_id, created_at)",
           "VALUES (@agentId, @roomId, @threadRootId, @sessionId, @remoteProjectId, @roomName,",
-          " @requirementId, @requirementVersion, @lastTriggerSeq, @lastRunId, @createdAt)",
+          " @requirementId, @externalItemId, @requirementVersion, @lastTriggerSeq, @lastRunId, @createdAt)",
           "ON CONFLICT (agent_id, room_id, thread_root_id) DO UPDATE SET",
           "session_id = excluded.session_id, remote_project_id = excluded.remote_project_id,",
-          "room_name = excluded.room_name, requirement_id = excluded.requirement_id,",
+          "room_name = excluded.room_name, requirement_id = excluded.requirement_id, external_item_id = excluded.external_item_id,",
           "requirement_version = excluded.requirement_version, last_trigger_seq = excluded.last_trigger_seq,",
           "last_run_id = excluded.last_run_id, created_at = excluded.created_at",
         ].join(" "),
       )
-      .run({ ...record });
+      .run({ ...record, externalItemId: record.externalItemId ?? null });
     const saved = this.get(record.agentId, record.roomId, record.threadRootId);
     if (!saved) {
       throw new Error("room task session was not persisted");
@@ -103,6 +106,7 @@ function mapRow(row: RoomTaskSessionRow): RoomTaskSessionRecord {
     remoteProjectId: row.remote_project_id,
     roomName: row.room_name,
     requirementId: row.requirement_id,
+    externalItemId: row.external_item_id ?? null,
     requirementVersion: row.requirement_version,
     lastTriggerSeq: row.last_trigger_seq,
     lastRunId: row.last_run_id,

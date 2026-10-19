@@ -1,6 +1,6 @@
 import type { SessionKind, SessionListItemDto } from "@suduo/client-contracts";
-import { formatRequirementNumber } from "@suduo/cloud-contracts";
-import { infiniteQueryOptions, type InfiniteData } from "@tanstack/react-query";
+import { formatExternalItemNumber, formatRequirementNumber } from "@suduo/cloud-contracts";
+import { infiniteQueryOptions, queryOptions, type InfiniteData } from "@tanstack/react-query";
 import { isToday, isYesterday } from "date-fns";
 import { api } from "../../api/client.js";
 import { currentLocale } from "../../i18n/locale.js";
@@ -61,6 +61,51 @@ export function sessionListQuery(
 
 export type SessionListData = InfiniteData<Awaited<ReturnType<typeof api.listAllSessions>>, unknown>;
 
+/** 一次取全时每页的条数（本机服务允许的上限）与最多取几页。 */
+const ALL_PAGE_SIZE = 200;
+const ALL_MAX_PAGES = 50;
+
+/**
+ * 这个项目在本机的全部会话（逐页取完；X7 复核 L4）：要数全的地方用它——卡片上的「会话进行中」、换表 / 断开前告知「会保留 M 个会话」。
+ * 只看第一页会漏掉排在后面的。数据与分页查询同形（只有一页），列表缓存的原地修改、整组失效照样适用。
+ */
+export function allSessionsQuery(state: "active" | "archived", remoteProjectId: string) {
+  return queryOptions({
+    queryKey: [...sessionKeys.list(state, "normal", remoteProjectId), "all-pages"] as readonly string[],
+    queryFn: async ({ signal }): Promise<SessionListData> => {
+      const items: SessionListItemDto[] = [];
+      let cursor: string | undefined;
+      for (let page = 0; page < ALL_MAX_PAGES; page += 1) {
+        const response = await api.listAllSessions(
+          { state, remoteProjectId, limit: ALL_PAGE_SIZE, ...(cursor === undefined ? {} : { cursor }) },
+          { signal },
+        );
+        items.push(...response.items);
+        cursor = response.nextCursor ?? undefined;
+        if (cursor === undefined) break;
+      }
+      // 超过上限没取完时留着下一页的位置（nextCursor 不为空），数数的地方据此不写数字。
+      return { pages: [{ items, nextCursor: cursor ?? null }], pageParams: [undefined] };
+    },
+    refetchInterval: 10_000,
+    refetchIntervalInBackground: false,
+    staleTime: 5_000,
+  });
+}
+
+/**
+ * 在一份会话列表缓存里原地改一条；不是会话列表的缓存（["sessions"] 前缀下还有会话上下文等不分页的，
+ * 如 ["sessions","context",id]）原样返回 undefined，调用方跳过。
+ */
+export function patchSessionListData(data: unknown, id: string, patch: Partial<SessionListItemDto>): SessionListData | undefined {
+  if (data === undefined || data === null || !Array.isArray((data as Partial<SessionListData>).pages)) return undefined;
+  const list = data as SessionListData;
+  return {
+    ...list,
+    pages: list.pages.map((page) => ({ ...page, items: page.items.map((entry) => (entry.id === id ? { ...entry, ...patch } : entry)) })),
+  };
+}
+
 export function flattenSessions(data: SessionListData | undefined): SessionListItemDto[] {
   if (data === undefined) return [];
   const seen = new Set<string>();
@@ -97,11 +142,14 @@ export function matchesSearch(item: SessionListItemDto, keyword: string): boolea
   const query = keyword.trim().toLowerCase();
   if (query === "") return true;
   const number = item.requirement?.number ?? null;
+  // 从 Lark 行开的会话（X4）：也按短代号（LK-12）与这一行的标题找。
+  const external = item.externalItem ?? null;
   const haystack = [
     item.title,
     item.roomTask?.roomName ?? "",
     item.requirement?.title ?? "",
     number === null ? "" : `${formatRequirementNumber(number)} ${number}`,
+    external === null ? "" : `${external.number === null ? "" : formatExternalItemNumber("lark", external.number)} ${external.title ?? ""}`,
     item.project.name,
     item.preview?.text ?? "",
   ]

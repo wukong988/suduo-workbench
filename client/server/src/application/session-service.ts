@@ -27,6 +27,7 @@ import type {
 } from "../infrastructure/db/repositories/session-repository.js";
 import type { SessionThreadRepository } from "../infrastructure/db/repositories/session-thread-repository.js";
 import type { ProjectSessionRefRepository } from "../infrastructure/db/repositories/project-session-ref-repository.js";
+import type { ExternalSessionRefInput, ExternalSessionRefRepository } from "../infrastructure/db/repositories/external-session-ref-repository.js";
 import type {
   RequirementAuditAnchor,
   RequirementSessionRefRepository,
@@ -82,6 +83,8 @@ export class SessionService {
     private readonly stateObserver: SessionStateObserver | null = null,
     /** 项目会话的所属项目（迁移 018）；不传时不能建带 remoteProjectId 的会话。 */
     private readonly projectSessionRefs: ProjectSessionRefRepository | null = null,
+    /** 从外部看板（Lark）的一行开的会话（迁移 028）；不传时不能建这类会话。 */
+    private readonly externalSessionRefs: ExternalSessionRefRepository | null = null,
   ) {}
 
   async create(
@@ -101,11 +104,19 @@ export class SessionService {
       graph?: SessionGraphInput;
       /** 会话实际干活的目录（并行试做的 worktree，S10）。 */
       workspacePath?: string;
+      /**
+       * 从外部看板（Lark）的一行开的会话（需求看板接入 Lark X4，技术设计 K9）：与所属项目同一事务写入 v2_external_session_refs。
+       * 需要同时给 remoteProjectId（项目会话的那些路径照常认得它）。
+       */
+      externalItem?: Omit<ExternalSessionRefInput, "sessionId" | "remoteProjectId">;
     },
   ): Promise<SessionDto> {
     const project = this.projects.getById(projectId);
     if (!project || project.state !== "active") {
       throw new ApiError(404, "NOT_FOUND", (t) => t.session.activeProjectNotFound);
+    }
+    if (options.externalItem !== undefined && (options.remoteProjectId === undefined || this.externalSessionRefs === null)) {
+      throw new Error("external session refs need remoteProjectId and the external ref store");
     }
     if (input.title !== undefined && typeof input.title !== "string") {
       throw new ApiError(400, "VALIDATION_ERROR", (t) => t.session.titleNotString);
@@ -137,6 +148,8 @@ export class SessionService {
       const created = this.sessions.create({
         projectId,
         title: normalizeTitle(input.title ?? messagesFor(options.locale).session.defaultTitle),
+        // 没给标题：记为默认名，第一条消息与 Agent 起的名字会把它换掉（需求「会话自动命名」）。
+        titleSource: input.title === undefined ? "default" : "given",
         purpose,
         ...start,
         ...(options.kind === undefined ? {} : { kind: options.kind }),
@@ -147,6 +160,9 @@ export class SessionService {
       });
       if (remoteProjectId !== undefined) {
         projectSessionRefs?.create({ sessionId: created.id, remoteProjectId });
+        if (options.externalItem !== undefined) {
+          this.externalSessionRefs?.create({ ...options.externalItem, sessionId: created.id, remoteProjectId });
+        }
       }
       // 开场说明里注入了哪一版项目 AI 规范（S11）：界面据此提示有新版本。
       if (setup.rulesVersion !== undefined) this.sessions.setRulesVersion(created.id, setup.rulesVersion);

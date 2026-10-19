@@ -245,6 +245,20 @@ export class EventRepository {
     return payload !== null && typeof payload === "object" && !Array.isArray(payload) ? (payload["content"] ?? null) : null;
   }
 
+  /**
+   * 会话里最早几条用户消息的内容（message.submitted 的 content），按先后；会话自动命名取第一条带文字的用。
+   * 只看前几条：第一条可能只有图片。
+   */
+  firstSubmittedContents(sessionId: string, limit = 3): JsonValue[] {
+    return this.database
+      .prepare("SELECT payload_json FROM events WHERE session_id = @sessionId AND type = 'message.submitted' ORDER BY seq ASC LIMIT @limit")
+      .all<{ payload_json: string }>({ sessionId, limit })
+      .map((row) => {
+        const payload = parseJson(row.payload_json);
+        return payload !== null && typeof payload === "object" && !Array.isArray(payload) ? (payload["content"] ?? null) : null;
+      });
+  }
+
   /** 当前最大的事件序号（没有事件时为 0）。本机服务启动时记下，之后据此只看本次启动以来的事件。 */
   lastSeq(): number {
     const row = this.database.prepare("SELECT COALESCE(MAX(seq), 0) AS seq FROM events").get<{ seq: number }>();

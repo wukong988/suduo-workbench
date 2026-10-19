@@ -1,12 +1,25 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type {
+  AgentDto,
+  AgentRunSummaryDto,
+  AgentShareDto,
+  ChangeProposalDto,
+  ExternalItemDto,
+  GetProjectExternalBoardResponse,
+  ListAgentRunsResponse,
   ListAgentsResponse,
+  ListChangeProposalsResponse,
+  ListExternalItemActivityResponse,
+  ListExternalItemsResponse,
   ListRoomMembersResponse,
   ListRoomMessagesResponse,
   ListRoomsResponse,
+  ProjectExternalBoardDto,
+  RequirementsHealthDto,
   RoomDto,
   RoomMessageDto,
   RoomViewerStateDto,
+  StartAgentRunResponse,
 } from "@suduo/cloud-contracts";
 import {
   GATE_C_FIXTURE_HUMAN_TEXTS,
@@ -122,3 +135,183 @@ describe("gate-c 夹具：人写内容与报错", () => {
     expect(containsCjk(missing.body.error.message)).toBe(false);
   });
 });
+
+describe("gate-c 夹具：外部看板、Agent 与改动提案（lark-board 步骤用）", () => {
+  const project = `/v2/projects/${GATE_C_FIXTURE_IDS.project}`;
+  const board = {
+    source: "lark",
+    site: "lark",
+    baseToken: "bascnTest",
+    tableId: "tblTest",
+    viewId: null,
+    url: "https://x.larksuite.com/base/bascnTest?table=tblTest",
+    tableName: "Table",
+    fieldMapping: { title: "fldTitle", column: "fldStage", priority: null, assignee: null, tags: [], links: [], sections: ["fldProgress"] },
+  };
+  const item = { source: "lark", site: "lark", baseToken: "bascnTest", tableId: "tblTest", recordId: "recA", url: "https://x.larksuite.com/record/recA", title: "Row A" };
+
+  it("打开之前：健康检查不声明 external_board_v1，外部看板与 Agent 登记都是 404（与改动前一样）", async () => {
+    const health = await call<RequirementsHealthDto>("GET", "/v2/health");
+    expect(health.body.features).not.toContain("external_board_v1");
+    expect((await call("GET", `${project}/external-board`)).status).toBe(404);
+    expect((await call("POST", "/v2/agents", { deviceKey: "d", deviceName: "Mac" })).status).toBe(404);
+  });
+
+  it("接入看板、合并外部条目（LK 编号）、建外部讨论；项目房间列表缺省不含外部讨论", async () => {
+    fixture.enableExternalBoard();
+    expect((await call<RequirementsHealthDto>("GET", "/v2/health")).body.features).toContain("external_board_v1");
+    expect((await call<GetProjectExternalBoardResponse>("GET", `${project}/external-board`)).body).toEqual({ board: null, knownTables: [] });
+    const saved = await call<ProjectExternalBoardDto>("PUT", `${project}/external-board`, board);
+    expect(saved.status).toBe(200);
+    expect(saved.body).toMatchObject({ projectId: GATE_C_FIXTURE_IDS.project, tableId: "tblTest", fieldMapping: board.fieldMapping });
+    expect((await call<GetProjectExternalBoardResponse>("GET", `${project}/external-board`)).body.knownTables).toEqual([{ baseToken: "bascnTest", tableId: "tblTest" }]);
+    expect((await call("PUT", `${project}/external-board`, { ...board, fieldMapping: {} })).status).toBe(400);
+
+    const created = await call<ExternalItemDto>("POST", `${project}/external-items`, item);
+    expect(created.status).toBe(201);
+    expect(created.body).toMatchObject({ number: 1, recordId: "recA", titleSnapshot: "Row A" });
+    const again = await call<ExternalItemDto>("POST", `${project}/external-items`, { ...item, title: "" });
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({ id: created.body.id, number: 1, titleSnapshot: "Row A" });
+
+    const room = await call<RoomDto>("POST", `/v2/external-items/${created.body.id}/rooms`, { name: "Row A room" });
+    expect(room.status).toBe(201);
+    expect(room.body).toMatchObject({ kind: "external", name: "Row A room", requirement: null, memberCount: 1 });
+    expect(room.body.externalItem).toMatchObject({ id: created.body.id, number: 1, recordId: "recA", baseToken: "bascnTest" });
+    expect((await call<ListRoomsResponse>("GET", `${project}/rooms`)).body.items.map((item) => item.kind)).toEqual(["project_default"]);
+    expect((await call<ListRoomsResponse>("GET", `${project}/rooms?targets=all`)).body.items.map((item) => item.kind)).toEqual(["project_default", "external"]);
+    const counted = await call<ListExternalItemsResponse>("GET", `${project}/external-items?counts=1`);
+    expect(counted.body.items[0]).toMatchObject({ roomCount: 1, unreadCount: 0 });
+  });
+
+  it("Agent 登记、共享、@ 建任务并推送房间事件；所有者回写、提出提案；确认写入发系统消息并记进 SuDuo 动态", async () => {
+    const items = await call<ListExternalItemsResponse>("GET", `${project}/external-items`);
+    const itemId = items.body.items[0]!.id;
+    const roomId = (await call<ListRoomsResponse>("GET", `/v2/external-items/${itemId}/rooms`)).body.items[0]!.id;
+    const agent = await call<AgentDto>("POST", "/v2/agents", { deviceKey: "device-1", deviceName: "Mac", kind: "codex" });
+    expect(agent.status).toBe(201);
+    expect((await call<AgentDto>("POST", "/v2/agents", { deviceKey: "device-1", deviceName: "Mac", kind: "codex" })).body.id).toBe(agent.body.id);
+    expect((await call<ListAgentsResponse>("GET", "/v2/agents")).body.items).toHaveLength(1);
+
+    // 没共享时 @ 它：离线（not_shared），不派到本机。
+    const unshared = await call<RoomMessageDto>("POST", `/v2/rooms/${roomId}/messages`, {
+      clientId: "lark-1",
+      body: "hi",
+      mentions: [{ kind: "agent", id: agent.body.id }],
+    });
+    expect(unshared.body.runs[0]).toMatchObject({ status: "offline", reasonCode: "not_shared" });
+
+    const share = await call<AgentShareDto>("POST", `/v2/rooms/${roomId}/shares`, { agentId: agent.body.id, duration: "until_closed" });
+    expect(share.status).toBe(201);
+    expect(share.body.agent.activeShareCount).toBe(1);
+
+    const events = await openEvents();
+    try {
+      const trigger = await call<RoomMessageDto>("POST", `/v2/rooms/${roomId}/messages`, {
+        clientId: "lark-2",
+        body: "propose please",
+        mentions: [{ kind: "agent", id: agent.body.id }],
+      });
+      const run = trigger.body.runs[0]!;
+      expect(run).toMatchObject({ status: "queued", threadRootId: trigger.body.id });
+      await events.waitFor((frame) => frame.startsWith("event: room") && frame.includes('"type":"room.run"') && frame.includes(run.id));
+
+      const queued = await call<ListAgentRunsResponse>("GET", `/v2/agent-runs?agentId=${agent.body.id}&status=queued`);
+      expect(queued.body.items.map((item) => item.id)).toEqual([run.id]);
+      const started = await call<StartAgentRunResponse>("POST", `/v2/agent-runs/${run.id}/start`);
+      expect(started.body).toMatchObject({ started: true, run: { status: "running" } });
+      expect((await call<StartAgentRunResponse>("POST", `/v2/agent-runs/${run.id}/start`)).body.started).toBe(false);
+
+      const proposal = await call<ChangeProposalDto>("POST", `/v2/agent-runs/${run.id}/change-proposals`, {
+        operation: "update",
+        recordId: "recA",
+        title: "Row A",
+        fields: [{ fieldId: "fldProgress", name: "Progress", mode: "append", value: "done", text: "done" }],
+        validated: true,
+      });
+      expect(proposal.status).toBe(201);
+      expect(proposal.body).toMatchObject({ status: "pending", externalItemId: itemId, replyMessageId: null, decisions: [] });
+      expect((await call("POST", `/v2/agent-runs/${run.id}/change-proposals`, { operation: "update", recordId: "recA", fields: [], validated: true })).status).toBe(400);
+
+      const completed = await call<AgentRunSummaryDto>("POST", `/v2/agent-runs/${run.id}/complete`, { replyBody: "Proposed.", summary: "Proposed.", events: [] });
+      expect(completed.body).toMatchObject({ status: "completed", summary: "Proposed." });
+      const listed = await call<ListChangeProposalsResponse>("GET", `/v2/rooms/${roomId}/change-proposals`);
+      expect(listed.body.items[0]!.replyMessageId).toBe(completed.body.replyMessageId);
+
+      const dismissed = await call<ChangeProposalDto>("POST", `/v2/change-proposals/${proposal.body.id}/decisions`, { decision: "dismissed" });
+      expect(dismissed.body.status).toBe("dismissed");
+      // 不按状态拒绝（K7）：不用了之后照样可以确认写入；有一次已写入就是已写入。
+      const applied = await call<ChangeProposalDto>("POST", `/v2/change-proposals/${proposal.body.id}/decisions`, {
+        decision: "applied",
+        larkUser: { openId: "ou_1", name: "Lark User" },
+        result: { recordId: "recA" },
+      });
+      expect(applied.body).toMatchObject({ status: "applied", decisions: [{ decision: "dismissed" }, { decision: "applied", larkUser: { name: "Lark User" } }] });
+      await events.waitFor((frame) => frame.includes('"type":"room.change_proposal"') && frame.includes('"status":"applied"'));
+      await events.waitFor((frame) => frame.startsWith("data:") && frame.includes('"type":"external_item.changed"') && frame.includes('"what":"proposals"'));
+
+      const thread = await call<ListRoomMessagesResponse>("GET", `/v2/rooms/${roomId}/messages?threadRootId=${trigger.body.id}`);
+      expect(thread.body.items.map((message) => message.authorKind)).toEqual(["user", "agent", "system"]);
+      expect(thread.body.items[2]).toMatchObject({ system: { kind: "change_proposal_applied", params: { operation: "update", fields: ["Progress"] } } });
+      // 系统消息不计未读（夹具只有一个账号：自己的 Agent 的回答也不算）。
+      expect((await call<RoomDto>("GET", `/v2/rooms/${roomId}`)).body.viewer.unreadCount).toBe(0);
+
+      const write = await call("POST", `/v2/external-items/${itemId}/writes`, {
+        operation: "update",
+        recordId: "recA",
+        fields: [{ name: "Progress", value: "done" }],
+        larkUser: { openId: "ou_1", name: "Lark User" },
+        origin: { kind: "proposal", ref: proposal.body.id },
+      });
+      expect(write.status).toBe(201);
+      const activity = await call<ListExternalItemActivityResponse>("GET", `/v2/external-items/${itemId}/activity`);
+      expect(activity.body.items.map((entry) => entry.action)).toEqual([
+        "external_item.written",
+        "change_proposal.applied",
+        "change_proposal.dismissed",
+        "change_proposal.created",
+        "external_item.created",
+      ]);
+      expect(activity.body.items[1]!.proposal).toMatchObject({ fields: ["Progress"], larkUser: { name: "Lark User" } });
+    } finally {
+      events.close();
+    }
+  });
+});
+
+/** 订阅假云端的 /v2/events，按帧等待（帧之间以空行分隔）。 */
+async function openEvents(): Promise<{ waitFor(match: (frame: string) => boolean): Promise<void>; close(): void }> {
+  const abort = new AbortController();
+  const response = await fetch(fixture.origin + "/v2/events", { signal: abort.signal });
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  const frames: string[] = [];
+  let buffer = "";
+  const pump = (async () => {
+    for (;;) {
+      const { value, done } = await reader.read().catch(() => ({ value: undefined, done: true }));
+      if (done) return;
+      buffer += decoder.decode(value, { stream: true });
+      let index = buffer.indexOf("\n\n");
+      while (index !== -1) {
+        frames.push(buffer.slice(0, index));
+        buffer = buffer.slice(index + 2);
+        index = buffer.indexOf("\n\n");
+      }
+    }
+  })();
+  return {
+    async waitFor(match) {
+      const deadline = Date.now() + 5_000;
+      while (Date.now() < deadline) {
+        if (frames.some(match)) return;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      throw new Error(`没等到推送：${frames.join(" | ").slice(0, 2000)}`);
+    },
+    close() {
+      abort.abort();
+      void pump;
+    },
+  };
+}

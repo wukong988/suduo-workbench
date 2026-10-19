@@ -24,6 +24,8 @@ import {
   upsertShareRequest,
 } from "./cache.js";
 import { roomKeys } from "./keys.js";
+import { larkKeys } from "../lark/connection.js";
+import { applyRunToProposals, upsertProposal } from "./proposals.js";
 import { endOfLocalDay } from "./model.js";
 
 /**
@@ -61,7 +63,16 @@ export function applyRoomEvent(queryClient: QueryClient, event: RoomEventDto): v
       if (event.message !== undefined) applyIncomingMessage(queryClient, event.message);
       return;
     case "room.run":
-      if (event.run !== undefined) applyRun(queryClient, event.run);
+      if (event.run !== undefined) {
+        applyRun(queryClient, event.run);
+        // 任务完成：这次任务的改动提案改挂到回答下面（X6）。
+        applyRunToProposals(queryClient, event.run);
+        // 我的 Agent 在外部讨论里读不到 Lark（X5）：本机连接状态里多了提醒，马上重取（侧栏提醒点与一次性提醒不用等 5 分钟）。
+        const code = event.run.contextCode ?? null;
+        if (event.run.agent.owner.id === meIdOf(queryClient) && (code === "owner_lark_signed_out" || code === "owner_lark_no_access")) {
+          void queryClient.invalidateQueries({ queryKey: larkKeys.connection });
+        }
+      }
       return;
     case "room.members":
       if (event.roomId !== null) void queryClient.invalidateQueries({ queryKey: roomKeys.members(event.roomId) });
@@ -80,6 +91,11 @@ export function applyRoomEvent(queryClient: QueryClient, event: RoomEventDto): v
       } else if (event.roomId !== null) {
         void queryClient.invalidateQueries({ queryKey: roomKeys.shareRequests(event.roomId) });
       }
+      return;
+    // 改动提案新建或有了新决定（X6）：带提案的最新样子，直接写缓存。
+    case "room.change_proposal":
+      if (event.proposal !== undefined) upsertProposal(queryClient, event.proposal);
+      else if (event.roomId !== null) void queryClient.invalidateQueries({ queryKey: roomKeys.proposals(event.roomId) });
       return;
     case "agent.presence":
       if (event.agent !== undefined) patchAgent(queryClient, event.agent);

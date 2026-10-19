@@ -62,6 +62,7 @@
 - 评论可以带文件，文件跟着评论走；属于需求本身的，可以存为附件
 - 概览：状态分布、流转趋势、停滞的需求
 - 我的工作：等你处理的事、你负责的需求、你的会话和最近动态
+- Lark 看板：项目可以接一张 Lark 多维表格，需求页在 SuDuo 看板和 Lark 看板之间切换；用你自己的 Lark 账号登录，从 Lark 的一行开会话、建讨论；Agent 写 Lark 前先问你，讨论里提出的改动由确认的人以自己的身份写入。见[客户端说明](client/README.zh-CN.md#lark-看板)
 
 **讨论房间**
 
@@ -73,7 +74,7 @@
 **本机 AI 工作台**
 
 - Agent：Codex 随 SuDuo 自带；Claude Code（经 Anthropic 的 Claude Agent SDK）和走 Agent Client Protocol 的 Agent（OpenCode、Gemini CLI、Qwen Code、GitHub Copilot CLI、Cursor CLI、Kimi Code）用你自己的安装和登录。Codex、Claude Code、OpenCode 做过完整的端到端测试；其余几家按官方说明配置：Gemini CLI、Qwen Code、GitHub Copilot CLI 测到登录这一步，Cursor CLI、Kimi Code 还没实测
-- 会话和需求关联，Agent 可以用工具读取需求、记录结论
+- 会话和需求关联，Agent 可以用工具读取需求、记录结论，还能查需求、建需求（每条新需求都先由你确认）；会话在第一条消息后自动起名
 - 我的能力：MCP 和 Skills 交给 SuDuo 装一次，每家 Agent 开会话时都自动挂上，不改各家 Agent 自己的配置；MCP 工具要写东西之前先问你：同意、完全同意（本会话之后的写操作不再问）或拒绝
 - 多 Agent 协作：引用别的会话、把事情委派给另一个 Agent、请另一个 Agent 只读交叉评审、在 git worktree 里并行试做；本机调度按每家 Agent 的并发上限排队
 - 共享到需求：交接包、评审报告、会话快照，发布前先预览全文并检查疑似密钥；项目 AI 规范对所有 Agent 生效，不改仓库里的文件
@@ -151,7 +152,7 @@ AI Agent 接入细节、更新、数据位置和常见问题见[客户端指南]
 
 ## 当前状态
 
-速舵处于早期版本，最新版本是 0.13.0：新增「我的能力」，MCP 和 Skills 交给 SuDuo 装一次，每家 AI Agent 开会话时都自动挂上；MCP 工具写东西之前先问你。0.12.0 起设置以 AI Agent 为中心，也可以用你交给 SuDuo 在本机保管的 Key。macOS 与 Windows 桌面应用（0.9.0 起）为试用版。
+速舵处于早期版本，最新版本是 0.14.0：项目可以接一张 Lark 多维表格，SuDuo 看板和 Lark 看板并存；你用自己的 Lark 账号登录，从 Lark 的一行开会话、建讨论；Agent 改 Lark 之前先问你，讨论里提出的改动由确认的人写入。0.13.0 起有「我的能力」：MCP 和 Skills 每家 AI Agent 都能用。macOS 与 Windows 桌面应用（0.9.0 起）为试用版。
 
 - 桌面应用还没有签名。0.11.0 起会提示新版本：Windows 上可以在应用里安装更新；macOS 需要到 Releases 页面下载。从源码运行照常可用。
 - 服务器暂时没有管理员和邀请机制：能访问到它的人都能注册。请只在内网或 VPN 内开放，或放在带访问控制的反向代理后面。
@@ -183,7 +184,7 @@ AI Agent 接入细节、更新、数据位置和常见问题见[客户端指南]
 <summary><b>需要另外安装 Codex 吗？</b></summary>
 <br>
 
-不需要。桌面应用自带这个 SuDuo 版本测试过的 Codex CLI（SuDuo 0.13.0 对应 0.159.2），从源码运行时 `pnpm install` 也会装同一个版本。两种方式都和你可能已经装好的 Codex CLI 共用 `~/.codex`，SuDuo 不改它。其他 Agent 可选，需要你自己安装；用 Claude Code 时，使用受 Anthropic 条款约束。
+不需要。桌面应用自带这个 SuDuo 版本测试过的 Codex CLI（SuDuo 0.14.0 对应 0.159.2），从源码运行时 `pnpm install` 也会装同一个版本。两种方式都和你可能已经装好的 Codex CLI 共用 `~/.codex`，SuDuo 不改它。其他 Agent 可选，需要你自己安装；用 Claude Code 时，使用受 Anthropic 条款约束。
 
 </details>
 

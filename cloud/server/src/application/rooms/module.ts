@@ -1,6 +1,7 @@
 import { ROOM_FILE_MAX_BYTES } from "@suduo/cloud-contracts";
 import type { Database } from "../../infrastructure/database.js";
 import { AgentRepository } from "../../infrastructure/rooms/agent-repository.js";
+import { ChangeProposalRepository } from "../../infrastructure/rooms/change-proposal-repository.js";
 import { RoomFileRepository } from "../../infrastructure/rooms/file-repository.js";
 import { MessageRepository } from "../../infrastructure/rooms/message-repository.js";
 import { RoomRepository } from "../../infrastructure/rooms/room-repository.js";
@@ -8,6 +9,7 @@ import { AgentRunRepository } from "../../infrastructure/rooms/run-repository.js
 import { AgentShareRepository } from "../../infrastructure/rooms/share-repository.js";
 import type { BlobStore } from "../../infrastructure/storage/blob-store.js";
 import { AgentService } from "./agent-service.js";
+import { ChangeProposalService } from "./change-proposal-service.js";
 import { DEFAULT_ROOM_FILE_EXTENSIONS } from "./file-types.js";
 import { RoomFileService } from "./file-service.js";
 import { RoomMessageService } from "./message-service.js";
@@ -26,6 +28,8 @@ export interface RoomsModule {
   agents: AgentService;
   shares: AgentShareService;
   runs: AgentRunService;
+  /** 外部讨论里的改动提案（需求看板接入 Lark X6）。 */
+  proposals: ChangeProposalService;
   realtime: RealtimeHub;
   sweeper: RoomSweeper;
 }
@@ -79,6 +83,7 @@ export function createRoomsModule(options: CreateRoomsModuleOptions): RoomsModul
     agents: new AgentService(agentRepository, presence),
     shares,
     runs,
+    proposals: new ChangeProposalService(database, roomRepository, messageRepository, new ChangeProposalRepository(database)),
     realtime,
     sweeper: new RoomSweeper(shares, runs, agentRepository, presence, realtime, options.logger ?? null),
   };

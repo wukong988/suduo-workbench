@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type {
+  AgentRunContextFields,
   AgentRunDetailDto,
   AgentRunProgressRequest,
   AgentRunSummaryDto,
@@ -82,12 +83,14 @@ export class AgentRunService {
     const request = stripNulDeep(raw);
     const changed = await this.database.transaction(async (client) => {
       await this.lockOwned(client, actorId, runId);
-      return this.runs.progress(client, runId, {
+      const updated = await this.runs.progress(client, runId, {
         text: request.progress,
         code: request.progressCode ?? null,
         params: request.progressCode === undefined ? null : (request.progressParams ?? null),
         events: request.events,
       });
+      if (updated) await this.recordContext(client, runId, request);
+      return updated;
     });
     return this.outcome(runId, changed);
   }
@@ -122,6 +125,7 @@ export class AgentRunService {
         replyMessageId: messageId,
         events: request.events,
       });
+      await this.recordContext(client, runId, request);
       return messageId;
     });
     const run = await this.summary(runId);
@@ -151,9 +155,19 @@ export class AgentRunService {
         },
         events: request.events,
       });
+      await this.recordContext(client, runId, request);
       return true;
     });
     return this.outcome(runId, changed);
+  }
+
+  /**
+   * 读取说明（外部讨论，技术设计 K21）：所有者本机带了就整体替换（code 与参数一起），没带不改。照收不校验取值，
+   * 老前端不认识就不显示。
+   */
+  private async recordContext(client: QueryExecutor, runId: string, request: AgentRunContextFields): Promise<void> {
+    if (request.contextCode === undefined) return;
+    await this.runs.setContext(client, runId, { code: request.contextCode, params: request.contextParams ?? null });
   }
 
   /** 停止（触发人或所有者）：排队中 → 已停止；执行中 → stop_requested，本机中断后回写。 */

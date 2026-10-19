@@ -1,4 +1,20 @@
-import { REVIEW_FOCUSES, REVIEW_SEVERITIES, SUDUO_WRITE_TOOL_NAMES, type ActiveSuDuoToolName, type Locale, type RuntimeToolSpec } from "@suduo/client-contracts";
+import {
+  REQUIREMENT_PRIORITIES,
+  REQUIREMENT_PRIORITY_FILTER_NONE,
+  REQUIREMENT_STATUSES,
+} from "@suduo/cloud-contracts";
+import {
+  REVIEW_FOCUSES,
+  REVIEW_SEVERITIES,
+  SUDUO_LARK_TOOL_NAMES,
+  SUDUO_WRITE_TOOL_NAMES,
+  isSuDuoLarkToolName,
+  isSuDuoLarkWriteToolName,
+  type ActiveSuDuoToolName,
+  type Locale,
+  type RuntimeToolSpec,
+  type SuDuoLarkToolName,
+} from "@suduo/client-contracts";
 import { messagesFor, type ServerMessages } from "../../i18n/messages/index.js";
 
 /**
@@ -26,6 +42,38 @@ function requirementSpecs(d: ServerMessages["toolSpec"]): Record<ActiveSuDuoTool
       inputSchema: {
         type: "object",
         properties: { number: numberParam },
+        additionalProperties: false,
+      },
+    },
+    suduo_requirement_list: {
+      name: "suduo_requirement_list",
+      description: textReturn(d.requirementList.description, "suduo_requirement_list"),
+      inputSchema: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: d.requirementList.query },
+          status: { type: "string", enum: [...REQUIREMENT_STATUSES], description: d.requirementList.status },
+          priority: { type: "string", enum: [...REQUIREMENT_PRIORITIES, REQUIREMENT_PRIORITY_FILTER_NONE], description: d.requirementList.priority },
+          assignee: { type: "string", description: d.requirementList.assignee },
+          limit: { type: "integer", minimum: 1, maximum: 50, description: d.requirementList.limit },
+          cursor: { type: "string", description: d.requirementList.cursor },
+        },
+        additionalProperties: false,
+      },
+    },
+    suduo_requirement_create: {
+      name: "suduo_requirement_create",
+      description: textReturn(d.requirementCreate.description, "suduo_requirement_create"),
+      inputSchema: {
+        type: "object",
+        properties: {
+          title: { type: "string", description: d.requirementCreate.title },
+          summary: { type: "string", description: d.requirementCreate.summary },
+          status: { type: "string", enum: [...REQUIREMENT_STATUSES], description: d.requirementCreate.status },
+          priority: { type: "string", enum: [...REQUIREMENT_PRIORITIES], description: d.requirementCreate.priority },
+          assignee: { type: "string", description: d.requirementCreate.assignee },
+        },
+        required: ["title"],
         additionalProperties: false,
       },
     },
@@ -98,6 +146,110 @@ function requirementSpecs(d: ServerMessages["toolSpec"]): Record<ActiveSuDuoTool
       },
     },
   };
+}
+
+/**
+ * 会话里的 Lark 工具（需求看板接入 Lark X4；技术设计 K3、K13、七）：有 Lark 看板的项目里的需求会话、项目会话、
+ * 从 Lark 行开的会话都挂（建会话时定下）；只作用于接入的那张表。写工具调用前确认（ADR-0020），删除每次都问（K11）。
+ */
+function larkSpecs(locale: Locale): Record<SuDuoLarkToolName, RuntimeToolSpec> {
+  const d = messagesFor(locale).toolSpec;
+  const spec = messagesFor(locale).larkTools.spec;
+  const recordId = (description: string) => ({ type: "string", description });
+  const fieldMap = (description: string) => ({ type: "object", description, additionalProperties: true });
+  return {
+    suduo_lark_record_get: {
+      name: "suduo_lark_record_get",
+      description: spec.recordGet.description + d.textReturn("suduo_lark_record_get"),
+      inputSchema: { type: "object", properties: { record_id: recordId(spec.recordGet.recordId) }, additionalProperties: false },
+    },
+    suduo_lark_record_search: {
+      name: "suduo_lark_record_search",
+      description: spec.recordSearch.description + d.textReturn("suduo_lark_record_search"),
+      inputSchema: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: spec.recordSearch.query },
+          field_equals: { type: "object", description: spec.recordSearch.fieldEquals, additionalProperties: { type: "string" } },
+          limit: { type: "integer", minimum: 1, maximum: 50, description: spec.recordSearch.limit },
+        },
+        additionalProperties: false,
+      },
+    },
+    suduo_lark_fields: {
+      name: "suduo_lark_fields",
+      description: spec.fields.description + d.textReturn("suduo_lark_fields"),
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    },
+    suduo_lark_doc_read: {
+      name: "suduo_lark_doc_read",
+      description: spec.docRead.description + d.textReturn("suduo_lark_doc_read"),
+      inputSchema: { type: "object", properties: { url: { type: "string", description: spec.docRead.url } }, required: ["url"], additionalProperties: false },
+    },
+    suduo_lark_record_update: {
+      name: "suduo_lark_record_update",
+      description: spec.recordUpdate.description + d.textReturn("suduo_lark_record_update"),
+      inputSchema: {
+        type: "object",
+        properties: { record_id: recordId(spec.recordUpdate.recordId), fields: fieldMap(spec.recordUpdate.fields) },
+        required: ["fields"],
+        additionalProperties: false,
+      },
+    },
+    suduo_lark_record_create: {
+      name: "suduo_lark_record_create",
+      description: spec.recordCreate.description + d.textReturn("suduo_lark_record_create"),
+      inputSchema: { type: "object", properties: { fields: fieldMap(spec.recordCreate.fields) }, required: ["fields"], additionalProperties: false },
+    },
+    suduo_lark_record_delete: {
+      name: "suduo_lark_record_delete",
+      description: spec.recordDelete.description + d.textReturn("suduo_lark_record_delete"),
+      inputSchema: { type: "object", properties: { record_id: recordId(spec.recordDelete.recordId) }, required: ["record_id"], additionalProperties: false },
+    },
+  };
+}
+
+/** 建需求（「会话里查需求与建需求」4.2）。 */
+export const REQUIREMENT_CREATE_TOOL_NAME = "suduo_requirement_create";
+
+export function isRequirementCreateTool(name: string): name is typeof REQUIREMENT_CREATE_TOOL_NAME {
+  return name === REQUIREMENT_CREATE_TOOL_NAME;
+}
+
+/**
+ * 讨论里的改动提案（需求看板接入 Lark X6；需求 4.8、R11，ADR-0022，技术设计七「SuDuo 工具」）：只在外部讨论的房间任务上挂。
+ * 判为只读——它只写 SuDuo 自己的提案（云端），不写 Lark；房间任务固定只读档，标成写会被拒（先例 suduo_handoff_submit / suduo_review_submit）。
+ * 名字不在契约的 SuDuoToolName 里（与房间工具一样）。
+ */
+export const CHANGE_PROPOSE_TOOL_NAME = "suduo_change_propose";
+
+export function isChangeProposeToolName(name: string): name is typeof CHANGE_PROPOSE_TOOL_NAME {
+  return name === CHANGE_PROPOSE_TOOL_NAME;
+}
+
+function changeProposeSpec(locale: Locale): RuntimeToolSpec {
+  const d = messagesFor(locale).toolSpec;
+  const spec = messagesFor(locale).larkTools.spec.changePropose;
+  return {
+    name: CHANGE_PROPOSE_TOOL_NAME,
+    description: spec.description + d.textReturn(CHANGE_PROPOSE_TOOL_NAME),
+    inputSchema: {
+      type: "object",
+      properties: {
+        operation: { type: "string", enum: ["update", "create", "delete"], description: spec.operation },
+        record_id: { type: "string", description: spec.recordId },
+        fields: { type: "object", description: spec.fields, additionalProperties: true },
+      },
+      required: ["operation"],
+      additionalProperties: false,
+    },
+  };
+}
+
+export const LARK_TOOL_NAMES: readonly SuDuoLarkToolName[] = SUDUO_LARK_TOOL_NAMES;
+
+export function isLarkToolName(name: string): name is SuDuoLarkToolName {
+  return isSuDuoLarkToolName(name);
 }
 
 /** 房间工具（房间任务会话专用，需求「项目聊天房间与共享 Agent」4.8 按需层）。名字不在契约的 SuDuoToolName 里。 */
@@ -367,11 +519,18 @@ function handoffSpecs(locale: Locale, d: ServerMessages["toolSpec"]): Record<Han
 }
 
 /**
- * 委派出来的子会话不挂的工具（技术设计 2.9）：委派与请求评审（深度 1，R2）、对外写工具（评论由发起会话去发）、
- * 提交交接包（交接由主线做）。建子会话与线程重建时都用它。
+ * 委派出来的子会话不挂的工具（技术设计 2.9）：委派与请求评审（深度 1，R2）、发评论（评论由发起会话去发）、建需求（同发评论，
+ * 「会话里查需求与建需求」R3）、提交交接包（交接由主线做）。Lark 写工具保留（技术设计 K13：权限不高于发起会话，写照样确认）。
+ * 建子会话与线程重建时都用它。
  */
 export function delegateChildDropsTool(name: string): boolean {
-  return isDelegationToolName(name) || isReviewToolName(name) || isWriteTool(name) || name === "suduo_handoff_submit";
+  return (
+    isDelegationToolName(name) ||
+    isReviewToolName(name) ||
+    name === "suduo_comment_submit" ||
+    name === REQUIREMENT_CREATE_TOOL_NAME ||
+    name === "suduo_handoff_submit"
+  );
 }
 
 /** 评审会话不挂的工具（技术设计 2.9）：结论笔记、对外写、委派与请求评审、提交交接包；另加 `review_submit`。 */
@@ -380,8 +539,8 @@ export function reviewerDropsTool(name: string): boolean {
 }
 
 /**
- * 并行试做的一版不挂的工具（技术设计 2.9；S10）：委派与请求评审（R2）、对外写工具、提交交接包；结论笔记也不给
- * （它在自己的 worktree 里，删了就没了；结论记在主线上）。
+ * 并行试做的一版不挂的工具（技术设计 2.9；S10）：委派与请求评审（R2）、对外写工具（含 Lark 的写与删：多版并行不应同时写同一行，
+ * R17）、提交交接包；结论笔记也不给（它在自己的 worktree 里，删了就没了；结论记在主线上）。
  */
 export function trialDropsTool(name: string): boolean {
   return isDelegationToolName(name) || isReviewToolName(name) || isWriteTool(name) || name === "suduo_notes_save" || name === "suduo_handoff_submit";
@@ -395,6 +554,7 @@ export function reviewSubmitSpec(locale: Locale): RuntimeToolSpec {
 /** 只读与本机笔记工具：需求会话和项目会话都有。 */
 const READ_TOOLS: ActiveSuDuoToolName[] = [
   "suduo_requirement_get",
+  "suduo_requirement_list",
   "suduo_requirement_comments",
   "suduo_requirement_attachments",
   "suduo_attachment_view",
@@ -402,8 +562,11 @@ const READ_TOOLS: ActiveSuDuoToolName[] = [
   "suduo_notes_save",
 ];
 
-/** 对外写工具：只挂在需求会话上，目标需求只从会话派生。 */
-const WRITE_TOOLS: ActiveSuDuoToolName[] = [...SUDUO_WRITE_TOOL_NAMES];
+/**
+ * 对外写工具：发评论（只挂在需求会话上，目标需求只从会话派生）、建需求（需求会话、项目会话、从 Lark 行开的会话；
+ * 建在会话所属项目）与 Lark 的写工具（按项目有没有 Lark 看板挂）。
+ */
+const WRITE_TOOLS: readonly string[] = [...SUDUO_WRITE_TOOL_NAMES];
 
 /**
  * 需求房间里的需求只读工具（ADR-0009）：不含结论笔记（所有者私有）与对外写工具
@@ -417,22 +580,41 @@ const ROOM_REQUIREMENT_TOOLS: ActiveSuDuoToolName[] = [
 ];
 
 /**
- * requirement = 需求会话；project = 项目会话；room = 房间任务会话（项目默认房间）：只有房间工具；
- * room_requirement = 需求房间的房间任务会话：房间工具 + 需求只读工具。
+ * 外部讨论（挂在 Lark 的一行上，X5）里的只读工具（需求 4.7、R11，ADR-0022 读的有限例外，技术设计 K12）：
+ * 读这一行（suduo_requirement_get 不给编号）与这一行链接字段里的 Lark 文档（suduo_lark_doc_read 只认这些链接），
+ * 以及提出改动提案（suduo_change_propose，X6：只存 SuDuo 自己的提案，由讨论里的人确认后以他们自己的 Lark 身份写入）。
+ * 不挂 Lark 的写工具、找行与看字段（房间不借用所有者的第三方凭据，能力层 R7）。
  */
-export type SessionToolScope = "requirement" | "project" | "room" | "room_requirement";
+const ROOM_EXTERNAL_TOOLS: string[] = ["suduo_requirement_get", "suduo_lark_doc_read", CHANGE_PROPOSE_TOOL_NAME];
 
-/** 工具定义按会话的语言给出（建线程时下发，之后不变）。 */
-export function sessionToolSpecs(scope: SessionToolScope, locale: Locale): RuntimeToolSpec[] {
+/**
+ * requirement = 需求会话；project = 项目会话；external = 从外部看板（Lark）的一行开的会话（X4）：需求只读工具（不带编号时
+ * 指这一行）、笔记、会话读取、委派、请求评审、交接包（X5）与 Lark 工具，不挂发评论；三者都有查需求与建需求（建在 SuDuo 看板）；
+ * room = 房间任务会话（项目默认房间）：只有房间工具；room_requirement = 需求房间的房间任务会话：房间工具 + 需求只读工具；
+ * room_external = 外部讨论的房间任务会话（X5 / X6）：房间工具 + 读这一行与它链接的 Lark 文档 + 提出改动提案。
+ */
+export type SessionToolScope = "requirement" | "project" | "external" | "room" | "room_requirement" | "room_external";
+
+/**
+ * 工具定义按会话的语言给出（建线程时下发，之后不变）。`lark`：项目接了 Lark 看板时在需求会话、项目会话上加 Lark 工具
+ * （K13；从 Lark 行开的会话本来就有）。
+ */
+export function sessionToolSpecs(scope: SessionToolScope, locale: Locale, options: { lark?: boolean } = {}): RuntimeToolSpec[] {
   const d = messagesFor(locale).toolSpec;
+  const larks = larkSpecs(locale);
   const specs = requirementSpecs(d);
   const rooms = roomSpecs(d);
   const sessions = sessionSpecs(locale, d);
   const delegations = delegationSpecs(locale, d);
   const reviews = reviewSpecs(locale, d);
   const handoffs = handoffSpecs(locale, d);
-  return sessionToolNames(scope).map((name) =>
-    isRoomToolName(name)
+  const names = options.lark === true && (scope === "requirement" || scope === "project") ? [...sessionToolNames(scope), ...LARK_TOOL_NAMES] : sessionToolNames(scope);
+  return names.map((name) =>
+    isChangeProposeToolName(name)
+      ? changeProposeSpec(locale)
+      : isLarkToolName(name)
+      ? larks[name]
+      : isRoomToolName(name)
       ? rooms[name]
       : isSessionToolName(name)
         ? sessions[name]
@@ -450,13 +632,17 @@ export function sessionToolSpecs(scope: SessionToolScope, locale: Locale): Runti
 export function sessionToolNames(scope: SessionToolScope): string[] {
   switch (scope) {
     case "requirement":
-      return [...READ_TOOLS, ...WRITE_TOOLS, ...SESSION_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, "suduo_review_request", ...HANDOFF_TOOL_NAMES];
+      return [...READ_TOOLS, "suduo_comment_submit", REQUIREMENT_CREATE_TOOL_NAME, ...SESSION_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, "suduo_review_request", ...HANDOFF_TOOL_NAMES];
     case "project":
-      return [...READ_TOOLS, ...SESSION_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, "suduo_review_request"];
+      return [...READ_TOOLS, REQUIREMENT_CREATE_TOOL_NAME, ...SESSION_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, "suduo_review_request"];
+    case "external":
+      return [...READ_TOOLS, REQUIREMENT_CREATE_TOOL_NAME, ...SESSION_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, "suduo_review_request", ...HANDOFF_TOOL_NAMES, ...LARK_TOOL_NAMES];
     case "room":
       return [...ROOM_TOOL_NAMES];
     case "room_requirement":
       return [...ROOM_TOOL_NAMES, ...ROOM_REQUIREMENT_TOOLS];
+    case "room_external":
+      return [...ROOM_TOOL_NAMES, ...ROOM_EXTERNAL_TOOLS];
   }
 }
 
@@ -464,14 +650,25 @@ export function isRoomToolName(name: string): name is RoomToolName {
   return (ROOM_TOOL_NAMES as readonly string[]).includes(name);
 }
 
-export function isWriteTool(name: string): name is "suduo_comment_submit" {
-  return (WRITE_TOOLS as string[]).includes(name);
+/** 对外写工具（发评论与 Lark 的写工具）：调用前确认（ADR-0020）。 */
+export function isWriteTool(name: string): boolean {
+  return WRITE_TOOLS.includes(name);
+}
+
+/** 发评论（只有它走需求的发评论卡与草稿语义）。 */
+export function isCommentTool(name: string): name is "suduo_comment_submit" {
+  return name === "suduo_comment_submit";
+}
+
+/** Lark 的写工具（改字段、新建、删除）。 */
+export function isLarkWriteTool(name: string): boolean {
+  return isSuDuoLarkWriteToolName(name);
 }
 
 /**
- * SuDuo 自带工具的只读 / 写（能力层一期 C1-2，D-T11「SuDuo 自带工具按固定清单」）：对外写工具（发评论）是写，
- * 其余（读需求、本机笔记、会话读取、委派、评审、交接包草稿等）按只读——它们要么只读，要么只动本机 / 有自己的确认流程，
- * 与 C1-2 之前一样直接执行。下发清单时据此标 `readOnlyHint`。
+ * SuDuo 自带工具的只读 / 写（能力层一期 C1-2，D-T11「SuDuo 自带工具按固定清单」）：对外写工具（发评论、Lark 的写与删）是写，
+ * 其余（读需求、本机笔记、会话读取、委派、评审、交接包草稿、讨论里的改动提案等）按只读——它们要么只读，要么只动本机 / SuDuo
+ * 自己的数据、有自己的确认流程（改动提案由讨论里的人确认后才写 Lark），与 C1-2 之前一样直接执行。下发清单时据此标 `readOnlyHint`。
  */
 export function suDuoToolRisk(internal: string): "read" | "write" {
   return isWriteTool(internal) ? "write" : "read";
@@ -490,7 +687,17 @@ export function internalToolName(mcpName: string): string {
   return MCP_TOOL_PREFIX + mcpName;
 }
 
-const KNOWN_TOOL_NAMES = new Set<string>([...READ_TOOLS, ...WRITE_TOOLS, ...ROOM_TOOL_NAMES, ...SESSION_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, ...REVIEW_TOOL_NAMES, ...HANDOFF_TOOL_NAMES]);
+const KNOWN_TOOL_NAMES = new Set<string>([
+  ...READ_TOOLS,
+  ...WRITE_TOOLS,
+  ...ROOM_TOOL_NAMES,
+  ...SESSION_TOOL_NAMES,
+  ...DELEGATION_TOOL_NAMES,
+  ...REVIEW_TOOL_NAMES,
+  ...HANDOFF_TOOL_NAMES,
+  ...LARK_TOOL_NAMES,
+  CHANGE_PROPOSE_TOOL_NAME,
+]);
 
 /** 说明与回复文字里提到的 SuDuo 工具名换成 MCP 名（只换认识的工具名，其余原样）。 */
 export function mcpToolText(text: string): string {
@@ -510,8 +717,13 @@ export function mcpToolSpecsFor(toolNames: readonly string[], locale: Locale): R
   const delegations = delegationSpecs(locale, d);
   const reviews = reviewSpecs(locale, d);
   const handoffs = handoffSpecs(locale, d);
+  const larks = larkSpecs(locale);
   return toolNames.flatMap((name): RuntimeToolSpec[] => {
-    const spec = isRoomToolName(name)
+    const spec = isChangeProposeToolName(name)
+      ? changeProposeSpec(locale)
+      : isLarkToolName(name)
+      ? larks[name]
+      : isRoomToolName(name)
       ? rooms[name]
       : isSessionToolName(name)
         ? sessions[name]

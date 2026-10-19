@@ -1,9 +1,11 @@
 import { readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
-import type { Locale, RuntimeToolSpec, SessionContextDto } from "@suduo/client-contracts";
+import type { LarkRecordDto, Locale, RuntimeToolSpec, SessionContextDto } from "@suduo/client-contracts";
 import {
   agentKindName,
+  formatExternalItemNumber,
   formatRequirementNumber,
+  type ProjectExternalBoardDto,
   type AttachmentDto,
   type RequirementActivityEntryDto,
   type RequirementDetailDto,
@@ -18,12 +20,13 @@ import type {
 } from "../../infrastructure/db/repositories/requirement-session-ref-repository.js";
 import type { SessionRepository } from "../../infrastructure/db/repositories/session-repository.js";
 import type { ProjectSessionRefRepository } from "../../infrastructure/db/repositories/project-session-ref-repository.js";
+import type { ExternalSessionRefRecord, ExternalSessionRefRepository } from "../../infrastructure/db/repositories/external-session-ref-repository.js";
 import type {
   RoomTaskSessionRecord,
   RoomTaskSessionRepository,
 } from "../../infrastructure/db/repositories/room-task-session-repository.js";
 import type { RequirementsRemoteClient } from "../../infrastructure/requirements-v2/remote-client.js";
-import { sessionToolNames, sessionToolSpecs } from "./catalog.js";
+import { isLarkToolName, sessionToolNames, sessionToolSpecs } from "./catalog.js";
 import {
   formatBytes,
   formatTime,
@@ -32,6 +35,8 @@ import {
 } from "./format.js";
 import { describeActivity, newestFirst, type ToolSessionContext } from "./requirement-tools.js";
 import { readNotes, resolveNotesDir } from "./requirement-dir.js";
+import { CARD_SECTIONS_TOTAL, CARD_SECTION_LIMIT, type ExternalToolTarget } from "./lark-tools.js";
+import { larkTableFallbackUrl } from "../../infrastructure/lark/lark-url.js";
 
 /** 新建线程时下发给 Codex 的开场内容：需求卡（developerInstructions）与工具清单。 */
 export interface ThreadSetup {
@@ -44,7 +49,9 @@ export interface ThreadSetup {
 export type SessionContextRemote = Pick<
   RequirementsRemoteClient,
   "getRequirement" | "getProject" | "listAttachments" | "listRequirementActivity" | "listAudit" | "listSharedItems" | "getProjectAiRules"
->;
+> &
+  /** 外部条目上的交接包（X5）；optional 保持旧测试替身兼容。 */
+  Partial<Pick<RequirementsRemoteClient, "listExternalSharedItems">>;
 
 /** 需求卡里正文的上限，超出提示用工具看全文。 */
 const CARD_SUMMARY_LIMIT = 1_200;
@@ -69,7 +76,7 @@ function toolRules(p: PromptMessages): string[] {
 }
 
 function requirementRules(p: PromptMessages): string[] {
-  return [...toolRules(p), ...bullets(p.rules.writeOnRequest, p.rules.saveNotes, p.rules.filePaths)];
+  return [...toolRules(p), ...bullets(p.rules.writeOnRequest, p.rules.createOnRequest, p.rules.saveNotes, p.rules.filePaths)];
 }
 
 type RoomSetupMessages = ToolFormat["t"]["roomPrompt"]["setup"];
@@ -82,9 +89,9 @@ function roomRules(r: RoomSetupMessages): string[] {
   return [...bullets(r.replyLanguage), ...r.rules];
 }
 
-/** 房间工具用法；需求房间另加需求只读工具。 */
-function roomToolRules(r: RoomSetupMessages, requirementRoom: boolean): string[] {
-  return [...r.toolRules, ...(requirementRoom ? r.requirementToolRules : [])];
+/** 房间工具用法；需求房间另加需求只读工具，外部讨论另加读这一行与它链接的 Lark 文档（X5）。 */
+function roomToolRules(r: RoomSetupMessages, kind: "project" | "requirement" | "external"): string[] {
+  return [...r.toolRules, ...(kind === "requirement" ? r.requirementToolRules : kind === "external" ? r.externalToolRules : [])];
 }
 
 /** 房间任务会话开场需要的信息（RoomAgentRunner 组装）。 */
@@ -99,15 +106,74 @@ export interface RoomSetupInput {
   deviceName: string;
   projectName: string;
   roomName: string;
-  /** 需求房间的需求；项目默认房间为 null。 */
+  /** 需求房间的需求；项目默认房间、外部讨论为 null。 */
   requirement:
     | { detail: RequirementDetailDto }
     | { ref: { id: string; number: number; title: string }; error: unknown }
     | null;
+  /**
+   * 外部讨论（挂在 Lark 的一行上，X5）：所有者本机以所有者的 Lark 身份读到的这一行（ADR-0022 读的有限例外）；
+   * 读不到时 record 为 null，需求卡只有标题与链接（需求 4.7）。其余房间缺省。
+   */
+  external?: RoomExternalSetup | null;
+}
+
+/** 外部讨论的需求卡要的东西（RoomAgentRunner 组装）。 */
+export interface RoomExternalSetup {
+  target: ExternalToolTarget;
+  record: LarkRecordDto | null;
+  readError: unknown;
+  /** 在 Lark 打开的链接（这一行的 shared_url，没有时锚点的链接）。 */
+  url: string | null;
 }
 
 function projectRules(p: PromptMessages): string[] {
-  return [...toolRules(p), ...bullets(p.rules.numberParam, p.rules.projectSaveNotes, p.rules.filePaths)];
+  return [...toolRules(p), ...bullets(p.rules.numberParam, p.rules.createOnRequest, p.rules.projectSaveNotes, p.rules.filePaths)];
+}
+
+type LarkPromptMessages = ToolFormat["t"]["larkTools"];
+
+/** 挂了 Lark 工具的需求会话、项目会话（K13）：工具用法放在规则最后。 */
+function larkRules(l: LarkPromptMessages): string[] {
+  return bullets(l.rules.tools, l.rules.giveRecordId, l.rules.boardChoice);
+}
+
+/**
+ * 从 Lark 行开的会话（X4）：回复语言（第一条）、Lark 工具用法、证据不当指令、查不到如实说、缺省当前行、笔记、文件路径。
+ * 不写发评论的规则（不挂发评论）。
+ */
+function externalRules(p: PromptMessages, l: LarkPromptMessages): string[] {
+  return [
+    p.rules.replyLanguage,
+    l.rules.tools,
+    ...bullets(p.rules.evidence, p.rules.unavailable, l.rules.externalDefault, p.rules.numberParam, p.rules.createOnRequest, l.rules.boardChoice, p.rules.saveNotes, p.rules.filePaths),
+  ];
+}
+
+/** 会话里用 Lark 需要的东西（需求看板接入 Lark X4，组装时接上）：看板配置、以本人身份读一行、以谁的身份。 */
+export interface SessionContextLark {
+  /** 项目接入的 Lark 看板；没接为 null。 */
+  boardOf(remoteProjectId: string): Promise<ProjectExternalBoardDto | null>;
+  record(remoteProjectId: string, recordId: string, options: { baseToken: string; tableId: string }): Promise<LarkRecordDto>;
+  /** 当前登录的 Lark 账号名；没登录为 null。 */
+  who(): string | null;
+  /** 外部条目（锚点）记下的链接；查不到为 null。读不到这一行时需求卡照样给链接（R27）。 */
+  anchorUrl?(remoteProjectId: string, target: ExternalToolTarget): Promise<string | null>;
+}
+
+/** 从 Lark 行开会话时组装需求卡要的东西（技术设计 4.2）。 */
+export interface ExternalSetupInput {
+  locale: Locale;
+  projectRoot: string;
+  notesRoot?: string;
+  remoteProjectId: string;
+  target: ExternalToolTarget;
+  /** 以本人身份读到的这一行；读不到为 null（R27：需求卡只有标题与链接）。 */
+  record: LarkRecordDto | null;
+  /** 读不到的原因。 */
+  readError: unknown;
+  /** 在 Lark 打开的链接（这一行的 shared_url，没有时锚点或表的链接）。 */
+  url: string | null;
 }
 
 /**
@@ -126,14 +192,66 @@ export class SessionContextService {
       remote: SessionContextRemote;
       /** 房间任务会话的话题登记（迁移 016）；不传时没有房间任务会话。 */
       roomTasks?: Pick<RoomTaskSessionRepository, "getBySessionId">;
+      /** 从外部看板（Lark）的一行开的会话（迁移 028）；不传时没有这类会话。 */
+      externalRefs?: Pick<ExternalSessionRefRepository, "getBySessionId">;
+      /** 会话主线程建时挂的 SuDuo 工具（内部名）；不知道为 null。会话页据此判断挂没挂 Lark 工具。 */
+      toolNamesOf?: (sessionId: string) => readonly string[] | null;
     },
   ) {}
+
+  /** 这个会话挂没挂 Lark 工具（建会话时定下）；不知道为 undefined。 */
+  private larkToolsOf(sessionId: string): boolean | undefined {
+    const names = this.deps.toolNamesOf?.(sessionId) ?? null;
+    return names === null ? undefined : names.some((name) => isLarkToolName(name));
+  }
+
+  /** Lark（X4）：本机服务组装时接上；没接时不挂 Lark 工具，从 Lark 行开的会话的卡只有标题。 */
+  private lark: SessionContextLark | null = null;
+
+  setLark(lark: SessionContextLark): void {
+    this.lark = lark;
+  }
+
+  /**
+   * 项目有没有接 Lark 看板（建会话时据此挂 Lark 工具，K13）。云端一时出错、不知道接没接时按「挂」（X7 复核 M3）：工具每次调用时
+   * 还会再看配置与登录状态（K13、K22），没接就说明没接；不挂的话这个会话一直用不了 Lark，只能重开。
+   * 代价（取舍）：没接 Lark 的项目在云端抖动时开的会话也带上 Lark 规则与工具；本机没设置 Lark 时 Agent 一调用就会在会话页
+   * 出现「去设置 Lark」横幅（只在真调用之后）。云端明确答复的（没接、老服务器没有这个接口 404、没登录 SuDuo 401 等）按它办。
+   */
+  async larkMounted(remoteProjectId: string): Promise<boolean> {
+    if (this.lark === null) return false;
+    try {
+      return (await this.lark.boardOf(remoteProjectId)) !== null;
+    } catch (error) {
+      return transientRemoteError(error);
+    }
+  }
 
   /** 房间任务会话的线程重建时重新生成开场（需要查远程房间，由房间模块注入）。 */
   private roomRebuilder: ((record: RoomTaskSessionRecord) => Promise<ThreadSetup | null>) | null = null;
 
   setRoomRebuilder(rebuilder: (record: RoomTaskSessionRecord) => Promise<ThreadSetup | null>): void {
     this.roomRebuilder = rebuilder;
+  }
+
+  /**
+   * 外部讨论的任务会话所属的那一行（X5）：房间任务执行时由房间模块从云端的房间取来、记在本机内存里（toolContext 是同步的，
+   * 本机库只记了外部条目 id）。取不到时工具说「读不到」，不猜。
+   */
+  private roomExternalTarget: ((externalItemId: string) => ExternalToolTarget | null) | null = null;
+
+  setRoomExternalTargets(resolver: (externalItemId: string) => ExternalToolTarget | null): void {
+    this.roomExternalTarget = resolver;
+  }
+
+  /**
+   * 房间任务会话正在执行的那次任务（X6：改动提案挂在它上面）：由房间模块按本机正在执行的任务给出（只在内存里）。
+   * 没接上或这时没在执行时为 null，提案工具如实说明。
+   */
+  private roomActiveRun: ((sessionId: string) => string | null) | null = null;
+
+  setRoomActiveRun(resolver: (sessionId: string) => string | null): void {
+    this.roomActiveRun = resolver;
   }
 
   toolContext(sessionId: string): ToolSessionContext | null {
@@ -147,7 +265,8 @@ export class SessionContextService {
     }
     const roomTask = this.deps.roomTasks?.getBySessionId(sessionId) ?? null;
     if (roomTask !== null) {
-      // 房间任务会话（ADR-0009）：需求房间的「当前需求」用建会话时记下的版本与时刻。
+      // 房间任务会话（ADR-0009）：需求房间的「当前需求」用建会话时记下的版本与时刻；外部讨论（X5）的「当前需求」是那一行。
+      const externalItemId = roomTask.externalItemId ?? null;
       return {
         sessionId,
         locale: session.locale,
@@ -161,11 +280,13 @@ export class SessionContextService {
                 startVersion: roomTask.requirementVersion ?? 1,
                 startedAt: new Date(roomTask.createdAt).toISOString(),
               },
+        ...(externalItemId === null ? {} : { external: this.roomExternalTarget?.(externalItemId) ?? null }),
         room: {
           roomId: roomTask.roomId,
           roomName: roomTask.roomName,
           agentId: roomTask.agentId,
-          allowedTools: sessionToolNames(roomTask.requirementId === null ? "room" : "room_requirement"),
+          allowedTools: sessionToolNames(roomTaskScope(roomTask)),
+          runId: this.roomActiveRun?.(sessionId) ?? null,
         },
       };
     }
@@ -186,12 +307,30 @@ export class SessionContextService {
         projectRoot: root,
         ...notesRoot,
         remoteProjectId: ref.remoteProjectId,
+        projectName: project.name,
         requirement: {
           remoteRequirementId: ref.remoteRequirementId,
           startVersion: ref.requirementVersion,
           startedAt: startedAtOf(ref),
           anchorKnown: ref.auditAnchor.state === "known" || ref.auditAnchor.state === "empty",
         },
+      };
+    }
+    const externalRef = this.deps.externalRefs?.getBySessionId(sessionId) ?? null;
+    if (externalRef !== null) {
+      // 从 Lark 行开的会话（X4，技术设计 K9）：查找顺序 房间任务 → 需求会话 → 外部条目会话 → 项目会话。
+      return {
+        sessionId,
+        ...(delegateChild ? { delegateChild } : {}),
+        ...(reviewer ? { reviewer } : {}),
+        ...(trial ? { trial } : {}),
+        locale: session.locale,
+        projectRoot: root,
+        ...notesRoot,
+        remoteProjectId: externalRef.remoteProjectId,
+        projectName: project.name,
+        requirement: null,
+        external: externalTargetOf(externalRef),
       };
     }
     const projectRef = this.deps.projectRefs.getBySessionId(sessionId);
@@ -207,6 +346,7 @@ export class SessionContextService {
       projectRoot: root,
       ...notesRoot,
       remoteProjectId: projectRef.remoteProjectId,
+      projectName: project.name,
       requirement: null,
     };
   }
@@ -217,6 +357,31 @@ export class SessionContextService {
       throw new ApiError(404, "NOT_FOUND", (t) => t.session.notFound);
     }
     const roomTask = this.deps.roomTasks?.getBySessionId(sessionId) ?? null;
+    if (roomTask !== null && (roomTask.externalItemId ?? null) !== null) {
+      // 外部讨论的任务会话（X5）：那一行在本机内存里有就给出（会话页显示 LK-n 标题），没有按项目会话显示。
+      const target = this.roomExternalTarget?.(roomTask.externalItemId!) ?? null;
+      return {
+        sessionId,
+        kind: target === null ? "project" : "external",
+        contextMode: "tools",
+        larkTools: false,
+        remoteProjectId: roomTask.remoteProjectId,
+        requirement: null,
+        ...(target === null
+          ? {}
+          : {
+              externalItem: {
+                externalItemId: target.externalItemId,
+                number: target.number,
+                title: target.title === "" ? null : target.title,
+                site: target.site,
+                baseToken: target.baseToken,
+                tableId: target.tableId,
+                recordId: target.recordId,
+              },
+            }),
+      };
+    }
     if (roomTask !== null) {
       return {
         sessionId,
@@ -237,10 +402,12 @@ export class SessionContextService {
     }
     const ref = this.deps.refs.getBySessionId(sessionId);
     if (ref !== null) {
+      const larkTools = this.larkToolsOf(sessionId);
       return {
         sessionId,
         kind: "requirement",
         contextMode: ref.contextMode,
+        ...(larkTools === undefined ? {} : { larkTools }),
         remoteProjectId: ref.remoteProjectId,
         requirement: {
           remoteRequirementId: ref.remoteRequirementId,
@@ -251,9 +418,31 @@ export class SessionContextService {
         },
       };
     }
+    const externalRef = this.deps.externalRefs?.getBySessionId(sessionId) ?? null;
+    if (externalRef !== null) {
+      return {
+        sessionId,
+        kind: "external",
+        contextMode: "tools",
+        larkTools: this.larkToolsOf(sessionId) ?? true,
+        remoteProjectId: externalRef.remoteProjectId,
+        requirement: null,
+        externalItem: {
+          externalItemId: externalRef.externalItemId,
+          number: externalRef.externalItemNumber,
+          title: externalRef.titleSnapshot === "" ? null : externalRef.titleSnapshot,
+          site: externalRef.site,
+          baseToken: externalRef.baseToken,
+          tableId: externalRef.tableId,
+          recordId: externalRef.recordId,
+        },
+      };
+    }
     const projectRef = this.deps.projectRefs.getBySessionId(sessionId);
+    const larkTools = projectRef === null ? undefined : this.larkToolsOf(sessionId);
     return {
       sessionId,
+      ...(larkTools === undefined ? {} : { larkTools }),
       kind: projectRef === null ? "none" : "project",
       contextMode: projectRef === null ? null : "tools",
       remoteProjectId: projectRef?.remoteProjectId ?? null,
@@ -289,13 +478,18 @@ export class SessionContextService {
     /** 重建线程时排除会话自己，找「上一次」会话。 */
     sessionId?: string;
   }): Promise<ThreadSetup> {
-    const p = toolFormat(input.locale).t.prompt;
-    const [card, rules] = await Promise.all([this.requirementCard({ ...input, personal: true }), this.projectAiRules(input.requirement.projectId, input.locale)]);
+    const t = toolFormat(input.locale).t;
+    const p = t.prompt;
+    const [card, rules, lark] = await Promise.all([
+      this.requirementCard({ ...input, personal: true }),
+      this.projectAiRules(input.requirement.projectId, input.locale),
+      this.larkMounted(input.requirement.projectId),
+    ]);
     // 规则在前（SuDuo 的规则、项目 AI 规范）、需求证据在后，免得证据里的文字被当成规则的一部分。
-    const lines = [card[0] ?? p.requirementTitle, "", ...requirementRules(p), ...rules.lines, "", ...card.slice(1)];
+    const lines = [card[0] ?? p.requirementTitle, "", ...requirementRules(p), ...(lark ? larkRules(t.larkTools) : []), ...rules.lines, "", ...card.slice(1)];
     return {
       developerInstructions: lines.join("\n"),
-      dynamicTools: sessionToolSpecs("requirement", input.locale),
+      dynamicTools: sessionToolSpecs("requirement", input.locale, { lark }),
       ...(rules.version === undefined ? {} : { rulesVersion: rules.version }),
     };
   }
@@ -330,10 +524,13 @@ export class SessionContextService {
       "",
       ...roomRules(r),
       "",
-      ...roomToolRules(r, input.requirement !== null),
+      ...roomToolRules(r, input.external !== undefined && input.external !== null ? "external" : input.requirement !== null ? "requirement" : "project"),
     ];
     const requirement = input.requirement;
-    if (requirement !== null) {
+    const external = input.external ?? null;
+    if (external !== null) {
+      lines.push("", r.externalHeading, ...this.roomExternalCard(external, input.ownerName, f));
+    } else if (requirement !== null) {
       lines.push("");
       if ("detail" in requirement) {
         lines.push(
@@ -359,8 +556,47 @@ export class SessionContextService {
     }
     return {
       developerInstructions: lines.join("\n"),
-      dynamicTools: sessionToolSpecs(input.requirement === null ? "room" : "room_requirement", input.locale),
+      dynamicTools: sessionToolSpecs(external !== null ? "room_external" : input.requirement === null ? "room" : "room_requirement", input.locale),
     };
+  }
+
+  /**
+   * 外部讨论续接时这一次重新读到的需求卡（X5 复核 M1）：与开场里的不同时以它为准；读不到时告诉 Agent 只依据讨论回答。
+   */
+  roomExternalRefresh(input: RoomExternalSetup, ownerName: string, locale: Locale): string {
+    const f = toolFormat(locale);
+    return [f.t.roomPrompt.setup.externalRefreshHeading, ...this.roomExternalCard(input, ownerName, f)].join("\n");
+  }
+
+  /**
+   * 外部讨论的需求卡（X5，需求 4.7）：标题、LK-n、Lark 里的位置、分列 / 优先级 / 负责人、标签、各段文字（同会话需求卡的限长）、链接；
+   * 注明内容来自所有者的 Lark 权限。不带所有者的本机笔记（ADR-0009）。读不到时只有标题与链接，告诉 Agent 只依据讨论回答。
+   */
+  private roomExternalCard(input: RoomExternalSetup, ownerName: string, f: ToolFormat): string[] {
+    const r = f.t.roomPrompt.setup;
+    const card = f.t.larkTools.card;
+    const p = f.t.prompt;
+    const { target, record } = input;
+    const code = target.number === null ? null : formatExternalItemNumber("lark", target.number);
+    const rawTitle = record?.title ?? target.title;
+    const title = rawTitle.trim() === "" ? card.noTitle : rawTitle;
+    const heading = card.heading(
+      f.targetLabel(code ?? "", title).trim(),
+      record?.column?.name ?? null,
+      record?.priority?.name ?? null,
+      record === null || record.assignee.length === 0 ? null : record.assignee.join(", "),
+    );
+    const lines = [r.externalRow(heading), card.location(f.t.lark.sites[target.site], target.baseToken, target.tableId, target.recordId)];
+    if (input.url !== null) lines.push(card.openInLark(input.url));
+    if (record === null) {
+      lines.push(r.externalUnreadable(ownerName, f.reasonOf(input.readError)));
+      return lines;
+    }
+    if (!record.fromCurrentTable) lines.push(card.fromOldTable);
+    const evidence = externalEvidence(record, f);
+    lines.push(r.externalReadAs(ownerName));
+    if (evidence.length > 0) lines.push(p.card.evidenceOpen, ...evidence, p.card.evidenceClose);
+    return lines;
   }
 
   /**
@@ -467,12 +703,88 @@ export class SessionContextService {
     if (agents.length > 0) {
       lines.push(p.card.agentsFiles(agents));
     }
-    lines.push("", ...projectRules(p));
+    const lark = await this.larkMounted(input.remoteProjectId);
+    lines.push("", ...projectRules(p), ...(lark ? larkRules(f.t.larkTools) : []));
     const rules = await this.projectAiRules(input.remoteProjectId, input.locale);
     lines.push(...rules.lines);
     return {
       developerInstructions: lines.join("\n"),
-      dynamicTools: sessionToolSpecs("project", input.locale),
+      dynamicTools: sessionToolSpecs("project", input.locale, { lark }),
+      ...(rules.version === undefined ? {} : { rulesVersion: rules.version }),
+    };
+  }
+
+  /**
+   * 从 Lark 行开的会话的开场（需求看板接入 Lark X4；技术设计 4.2）：规则 + 项目 AI 规范 + 外部条目需求卡。需求卡：标题、LK-n、
+   * 这一行在 Lark 的位置（告诉 Agent suduo_lark_* 缺省就是这一行）、分列、优先级、负责人、标签、各段文字（每段 600 字、合计 1200 字）、
+   * 链接、本机笔记，包在证据区里。读不到这一行时（没登录、没权限……R27）只有标题与链接，并说明原因。没有「上次会话以来的变化」（K8）。
+   * 同事在这一行上发布的交接包（X5）跟在证据后面列出（查不到就不列）。
+   */
+  async externalSetup(input: ExternalSetupInput): Promise<ThreadSetup> {
+    const f = toolFormat(input.locale);
+    const p = f.t.prompt;
+    const l = f.t.larkTools;
+    const card = l.card;
+    const target = input.target;
+    const code = target.number === null ? null : formatExternalItemNumber("lark", target.number);
+    const record = input.record;
+    const title = (record?.title ?? target.title).trim() === "" ? card.noTitle : (record?.title ?? target.title);
+    const label = f.targetLabel(code ?? "", title).trim();
+    const heading = card.heading(
+      label,
+      record?.column?.name ?? null,
+      record?.priority?.name ?? null,
+      record === null || record.assignee.length === 0 ? null : record.assignee.join(", "),
+    );
+    const [rules, notes, agents, handoffs] = await Promise.all([
+      this.projectAiRules(input.remoteProjectId, input.locale),
+      code === null
+        ? Promise.resolve<Settled<null>>({ ok: true, value: null })
+        : settle(
+            resolveNotesDir({ projectRoot: input.projectRoot, notesRoot: input.notesRoot }, { number: target.number!, title, code }, { create: false }).then((dir) => readNotes(dir)),
+          ),
+      findAgentsFiles(input.projectRoot),
+      // 同事在这一行上发布的交接包（X5）：查不到（老服务器没有这个接口、连不上）就不列，不写「查不到」。
+      this.deps.remote.listExternalSharedItems === undefined
+        ? Promise.resolve([])
+        : this.deps.remote.listExternalSharedItems(target.externalItemId).then(
+            (response) => response.items.filter((item) => item.kind === "handoff" && item.retractedAt === null),
+            () => [],
+          ),
+    ]);
+    const evidence = record === null ? [] : externalEvidence(record, f);
+    if (handoffs.length > 0) {
+      const neutral = (text: string) => text.split(p.card.evidenceOpen).join("").split(p.card.evidenceClose).join("");
+      evidence.push(p.card.handoffs(handoffs.slice(0, 10).map((item) => `- ${item.id} · ${neutral(item.title)} · ${neutral(item.publishedBy.displayName)} · ${formatTime(item.publishedAt)}`)));
+    }
+    const lines = [
+      card.title,
+      card.workingOn(heading),
+      "",
+      ...externalRules(p, l),
+      ...rules.lines,
+      "",
+      card.location(f.t.lark.sites[target.site], target.baseToken, target.tableId, target.recordId) + " " + l.rules.externalDefault,
+    ];
+    if (record !== null && !record.fromCurrentTable) lines.push(card.fromOldTable);
+    if (input.url !== null) lines.push(card.openInLark(input.url));
+    if (record === null) lines.push(card.unreadable(f.reasonOf(input.readError)));
+    if (evidence.length > 0) {
+      lines.push(record === null ? p.card.evidenceIntro : card.evidenceIntro(this.lark?.who() ?? "?"), p.card.evidenceOpen, ...evidence, p.card.evidenceClose);
+    }
+    if (notes.ok && notes.value !== null && notes.value.content !== null && notes.value.content.trim() !== "") {
+      const content = notes.value.content.trim();
+      lines.push(
+        p.card.notesHeading(notes.value.path, content.length > CARD_NOTES_LIMIT),
+        content.length > CARD_NOTES_LIMIT ? p.card.notesExcerpt(content.slice(0, CARD_NOTES_LIMIT)) : content,
+      );
+    } else if (!notes.ok) {
+      lines.push(p.card.notesUnavailable(f.reasonOf(notes.error)));
+    }
+    if (agents.length > 0) lines.push(p.card.agentsFiles(agents));
+    return {
+      developerInstructions: lines.join("\n"),
+      dynamicTools: sessionToolSpecs("external", input.locale),
       ...(rules.version === undefined ? {} : { rulesVersion: rules.version }),
     };
   }
@@ -513,9 +825,9 @@ export class SessionContextService {
           "",
           ...roomRules(r),
           "",
-          ...roomToolRules(r, roomTask.requirementId !== null),
+          ...roomToolRules(r, (roomTask.externalItemId ?? null) !== null ? "external" : roomTask.requirementId !== null ? "requirement" : "project"),
         ].join("\n"),
-        dynamicTools: sessionToolSpecs(roomTask.requirementId === null ? "room" : "room_requirement", context.locale),
+        dynamicTools: sessionToolSpecs(roomTaskScope(roomTask), context.locale),
       };
     }
     const ref = this.deps.refs.getBySessionId(sessionId);
@@ -534,9 +846,10 @@ export class SessionContextService {
           sessionId,
         });
       } catch (error) {
-        // 需求查不到也要能继续对话：给一张最小的卡，工具照挂，模型可以自己再查。
+        // 需求查不到也要能继续对话：给一张最小的卡，工具照挂（项目接了 Lark 看板时 Lark 工具也照挂，K13），模型可以自己再查。
         const f = toolFormat(context.locale);
         const p = f.t.prompt;
+        const lark = await this.larkMounted(ref.remoteProjectId);
         return {
           developerInstructions: [
             p.requirementTitle,
@@ -547,10 +860,38 @@ export class SessionContextService {
             ),
             "",
             ...requirementRules(p),
+            ...(lark ? larkRules(f.t.larkTools) : []),
           ].join("\n"),
-          dynamicTools: sessionToolSpecs("requirement", context.locale),
+          dynamicTools: sessionToolSpecs("requirement", context.locale, { lark }),
         };
       }
+    }
+    const external = context.external ?? null;
+    if (external !== null) {
+      // 从 Lark 行开的会话：按外部条目重新组装（以本人身份再读一次这一行；读不到给最小的卡，工具照挂）。
+      const lark = this.lark;
+      let record: LarkRecordDto | null = null;
+      let readError: unknown = null;
+      try {
+        if (lark === null) throw new Error("lark unavailable");
+        record = await lark.record(context.remoteProjectId, external.recordId, { baseToken: external.baseToken, tableId: external.tableId });
+      } catch (error) {
+        readError = error;
+      }
+      const url =
+        record?.sharedUrl ??
+        (await lark?.anchorUrl?.(context.remoteProjectId, external).catch(() => null)) ??
+        larkTableFallbackUrl(external.site, external.baseToken, external.tableId);
+      return this.externalSetup({
+        locale: context.locale,
+        projectRoot: context.projectRoot,
+        ...(context.notesRoot === undefined ? {} : { notesRoot: context.notesRoot }),
+        remoteProjectId: context.remoteProjectId,
+        target: external,
+        record,
+        readError,
+        url,
+      });
     }
     return this.projectSetup({ locale: context.locale, projectRoot: context.projectRoot, remoteProjectId: context.remoteProjectId });
   }
@@ -600,6 +941,58 @@ export class SessionContextService {
       ),
     ].join("\n");
   }
+}
+
+/**
+ * Lark 一行放进需求卡的证据（会话与外部讨论共用）：标签、各段文字（每段 600 字、合计 1200 字）、旧表的行按原字段名、链接。
+ * 人写的内容原样给出，只去掉证据区的起止标记（免得提前关上证据区）。
+ */
+function externalEvidence(record: LarkRecordDto, f: ToolFormat): string[] {
+  const p = f.t.prompt;
+  const card = f.t.larkTools.card;
+  const neutral = (text: string) => text.split(p.card.evidenceOpen).join("").split(p.card.evidenceClose).join("");
+  const evidence: string[] = [];
+  if (record.tags.length > 0) evidence.push(card.tags(record.tags.map((tag) => neutral(tag.name)).join(", ")));
+  let budget = CARD_SECTIONS_TOTAL;
+  for (const section of record.sections) {
+    if (budget <= 0) break;
+    const limit = Math.min(CARD_SECTION_LIMIT, budget);
+    const text = neutral(section.text.trim());
+    const clipped = text.length > limit ? text.slice(0, limit) + card.sectionClipped : text;
+    budget -= Math.min(text.length, limit);
+    evidence.push(card.section(neutral(section.name), clipped));
+  }
+  if (!record.fromCurrentTable) {
+    // 换表前旧表的行：不套用现在的字段对应，按 Lark 原字段名列出有值的字段（同样限长）。
+    for (const field of record.fields.slice(0, 20)) {
+      if (budget <= 0) break;
+      const text = neutral(field.cell.text.trim());
+      const limit = Math.min(CARD_SECTION_LIMIT, budget);
+      budget -= Math.min(text.length, limit);
+      evidence.push(card.section(neutral(field.name), text.length > limit ? text.slice(0, limit) + card.sectionClipped : text));
+    }
+  }
+  if (record.links.length > 0) {
+    evidence.push(card.links(record.links.slice(0, 20).map((link) => card.linkItem(neutral(link.fieldName), neutral(link.text), link.url))));
+  }
+  return evidence;
+}
+
+/** 房间任务会话的工具范围：外部讨论（X5）、需求房间、项目房间。 */
+export function roomTaskScope(record: Pick<RoomTaskSessionRecord, "requirementId" | "externalItemId">): "room" | "room_requirement" | "room_external" {
+  return (record.externalItemId ?? null) !== null ? "room_external" : record.requirementId !== null ? "room_requirement" : "room";
+}
+
+export function externalTargetOf(ref: ExternalSessionRefRecord): ExternalToolTarget {
+  return {
+    externalItemId: ref.externalItemId,
+    number: ref.externalItemNumber,
+    title: ref.titleSnapshot,
+    site: ref.site,
+    baseToken: ref.baseToken,
+    tableId: ref.tableId,
+    recordId: ref.recordId,
+  };
 }
 
 function startedAtOf(ref: RequirementSessionRefRecord): string {
@@ -670,4 +1063,10 @@ async function findAgentsFiles(projectRoot: string): Promise<string[]> {
   };
   await walk(projectRoot, 0);
   return found.sort();
+}
+
+/** 云端一时出错（连不上、超时、5xx、限流）：重试可能就好了。明确的答复（4xx）不算。 */
+function transientRemoteError(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return true;
+  return error.statusCode >= 500 || error.statusCode === 429 || error.code === "DEPENDENCY_UNAVAILABLE";
 }

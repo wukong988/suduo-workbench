@@ -17,7 +17,7 @@ export function registerTrialsRoutes(server: FastifyInstance, dependencies: Tria
   if (!trials) {
     return;
   }
-  server.get<{ Querystring: { remoteRequirementId?: string; remoteProjectId?: string } }>(
+  server.get<{ Querystring: { remoteRequirementId?: string; remoteProjectId?: string; larkRecordId?: string; baseToken?: string; tableId?: string } }>(
     "/api/v1/trials/precheck",
     async (request): Promise<TrialPrecheckDto> => trials.precheck(targetOf(request.query)),
   );
@@ -56,6 +56,15 @@ export function registerTrialsRoutes(server: FastifyInstance, dependencies: Tria
 
 function targetOf(value: Record<string, unknown> | undefined): TrialTarget {
   if (typeof value?.["remoteRequirementId"] === "string" && value["remoteRequirementId"] !== "") return { remoteRequirementId: value["remoteRequirementId"] };
+  // 从 Lark 的一行发起（X4）：项目 + 行 id，换表后旧表的行另带 base / table。
+  if (typeof value?.["remoteProjectId"] === "string" && value["remoteProjectId"] !== "" && typeof value["larkRecordId"] === "string" && value["larkRecordId"] !== "") {
+    return {
+      remoteProjectId: value["remoteProjectId"],
+      larkRecordId: value["larkRecordId"],
+      ...(typeof value["baseToken"] === "string" && value["baseToken"] !== "" ? { baseToken: value["baseToken"] } : {}),
+      ...(typeof value["tableId"] === "string" && value["tableId"] !== "" ? { tableId: value["tableId"] } : {}),
+    };
+  }
   if (typeof value?.["remoteProjectId"] === "string" && value["remoteProjectId"] !== "") return { remoteProjectId: value["remoteProjectId"] };
   throw new ApiError(400, "VALIDATION_ERROR", (t) => t.http.trialTargetMissing);
 }

@@ -64,6 +64,7 @@ SuDuo (速舵) is where a development team keeps its requirements and discussion
 - Files in comments, kept with the comment; save one as an attachment when it belongs to the requirement
 - Overview of status distribution, flow over time and requirements that have stalled
 - My work: what needs your answer, your requirements, your sessions and recent activity
+- Lark board: connect a Lark Base table to a project and switch between the SuDuo board and the Lark board. Sign in with your own Lark account; start sessions and discussions from Lark rows. Agents ask before they write to Lark, and changes proposed in discussions are written by the person who confirms them. See the [client guide](client/README.md#lark-board)
 
 **Discussion rooms**
 
@@ -75,7 +76,7 @@ SuDuo (速舵) is where a development team keeps its requirements and discussion
 **Local AI workbench**
 
 - Agents: Codex is included. Claude Code (through Anthropic's Claude Agent SDK) and agents that speak the Agent Client Protocol (OpenCode, Gemini CLI, Qwen Code, GitHub Copilot CLI, Cursor CLI, Kimi Code) run with your own installation and sign-in. Codex, Claude Code and OpenCode have been tested end to end. The others are set up from their official documentation: Gemini CLI, Qwen Code and GitHub Copilot CLI have been tested up to sign-in; Cursor CLI and Kimi Code have not been tested yet
-- Sessions linked to requirements, with tools to read the requirement and record conclusions
+- Sessions linked to requirements, with tools to read the requirement, record conclusions, and list or create requirements (each new one confirmed by you first). Sessions name themselves after the first message
 - My capabilities: give SuDuo your MCP servers and Skills once, and every agent gets them in each session, without SuDuo changing the agents' own configuration. Before an MCP tool writes anything, SuDuo asks you to approve it once, approve all writes for the rest of the session, or decline it
 - Working together: reference another session, delegate a task to another agent, ask for a read-only cross review, and run parallel trials in git worktrees. A local scheduler queues turns by per-agent limits
 - Share to the requirement: handoffs, review reports and session snapshots, previewed before publishing with a check for likely secrets. Project AI rules apply to every agent without changing files in your repository
@@ -153,7 +154,7 @@ SuDuo's interface is available in English and Simplified Chinese. It follows you
 
 ## Status
 
-SuDuo is in early access. The latest release is 0.13.0, which adds My capabilities: give SuDuo your MCP servers and Skills once, and every AI agent gets them in each session. Before an MCP tool writes anything, SuDuo asks you first. 0.12.0 organized settings around your AI agents, with your own key kept on your computer if you want one. The desktop app for macOS and Windows (from 0.9.0) is a trial.
+SuDuo is in early access. The latest release is 0.14.0, which lets a project connect a Lark Base table: the SuDuo board and the Lark board sit side by side, you sign in with your own Lark account, and you start sessions and discussions from Lark rows. Agents ask before they write to Lark, and changes proposed in discussions are written by the person who confirms them. 0.13.0 added My capabilities: your MCP servers and Skills for every AI agent. The desktop app for macOS and Windows (from 0.9.0) is a trial.
 
 - The desktop app isn't signed yet. From 0.11.0 it tells you when a new version is out: on Windows it installs the update in the app; on macOS you download it from the releases page. Running from source still works.
 - The server has no administrator or invitation system yet: anyone who can reach it can register. Keep it on a private network or VPN, or behind a reverse proxy with access control.
@@ -185,7 +186,7 @@ No. Codex keeps its own configuration in `~/.codex` and talks to your model prov
 <summary><b>Do I need to install Codex separately?</b></summary>
 <br>
 
-No. The desktop app includes the Codex CLI version that this SuDuo release is tested with (0.159.2 for SuDuo 0.13.0), and `pnpm install` installs the same version when you run from source. Either way it uses the same `~/.codex` as a Codex CLI you may already have, and SuDuo doesn't change it. Other agents are optional and you install them yourself; when you use Claude Code, its use is subject to Anthropic's terms.
+No. The desktop app includes the Codex CLI version that this SuDuo release is tested with (0.159.2 for SuDuo 0.14.0), and `pnpm install` installs the same version when you run from source. Either way it uses the same `~/.codex` as a Codex CLI you may already have, and SuDuo doesn't change it. Other agents are optional and you install them yourself; when you use Claude Code, its use is subject to Anthropic's terms.
 
 </details>
 

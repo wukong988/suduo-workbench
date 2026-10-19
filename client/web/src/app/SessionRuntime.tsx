@@ -1,5 +1,7 @@
 import { RulesNotice } from "../features/collab/RulesNotice.js";
 import { ShareContext } from "../features/collab/share-context.js";
+import { formatExternalItemNumber } from "@suduo/cloud-contracts";
+import { LarkSessionBanner, larkUnavailableInEvents } from "../features/lark/LarkSessionBanner.js";
 import { SharedDraftDialog } from "../features/collab/SharedDraftDialog.js";
 import { SnapshotDialog } from "../features/collab/SnapshotDialog.js";
 import {
@@ -154,6 +156,8 @@ const EVENT_TYPES = [
   "review.updated",
   // 多 Agent 协作 S11：共享对象草稿卡。
   "shared_draft.updated",
+  // 会话自动命名：第一条消息占位、Agent 起的名字。
+  "session.title-updated",
   ...BACKFILL_OMITTED_EVENT_TYPES,
 ] as const;
 
@@ -233,6 +237,9 @@ export function SessionRuntime(props: {
   /** 读回快照时的会话：只有同一个会话才沿用快照，不在挂载时清掉（见下面加载会话的 effect）。 */
   const carriedSessionId = useRef(carried === undefined ? null : props.sessionId);
   const [session, setSession] = useState<SessionDto | null>(carried?.session ?? null);
+  /** 会话自动改了名时通知列表（事件回调在只随会话 ID 重建的 effect 里，取最新的回调）。 */
+  const onSessionChangedRef = useRef(props.onSessionChanged);
+  onSessionChangedRef.current = props.onSessionChanged;
   /** 交给另一个 Agent 接着做的对话框（多 Agent 协作 S7）。 */
   const [continueOpen, setContinueOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -379,6 +386,8 @@ export function SessionRuntime(props: {
   }, [setPersistentError]);
 
   const projection = useMemo(() => projectEvents(events), [events]);
+  /** 这个会话里有 Lark 工具因为本机 Lark 用不了而没做成（X7 复核 M6：只有这时、或从 Lark 行开的会话才提示登录）。 */
+  const larkToolUnavailable = useMemo(() => larkUnavailableInEvents(events), [events]);
   /** 输入框底栏的模型菜单开没开（时间线的「换一个模型」从外面打开它，A4）。 */
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   /** 这个会话发起、还没做完的委派（停止时询问是否一并停止）。 */
@@ -401,6 +410,14 @@ export function SessionRuntime(props: {
     (contextRequirement === null
       ? null
       : { id: contextRequirement.remoteRequirementId, number: contextRequirement.number, title: contextRequirement.title });
+  // 从 Lark 行开的会话（X4）：会话头写「LK-12 标题 · Lark」，点开右栏「需求」标签（那里有这一行与去详情的入口）。
+  const contextExternal = context.status === "ready" && context.value.kind === "external" ? (context.value.externalItem ?? null) : null;
+  const headerRequirement =
+    contextExternal !== null
+      ? { title: t.larkBoard.session.chip(contextExternal.number === null ? null : formatExternalItemNumber("lark", contextExternal.number), contextExternal.title ?? t.larkBoard.session.untitled) }
+      : linkedRequirement === null
+        ? null
+        : { title: linkedRequirement.title };
   const [sideTab, setSideTab] = useState<SidePanelTab>(carried?.sideTab ?? "changes");
   useCarrySource(
     carryKey,
@@ -620,10 +637,16 @@ export function SessionRuntime(props: {
   const canDelegate =
     referencesSessions && session !== null && session.kind === "normal" && session.relation !== "delegate" && session.relation !== "review" && session.relation !== "trial";
   /**
-   * 共享到需求（多 Agent 协作 S11）：需求会话才能发布交接包、评审报告、会话快照（挂在需求上）；房间任务会话不给。
+   * 共享到需求（多 Agent 协作 S11）：需求会话才能发布交接包、评审报告、会话快照（挂在需求上）；从 Lark 行开的会话同样可以，
+   * 挂在这一行上（需求看板接入 Lark X5，需求 4.9）；房间任务会话不给。
    * 团队服务器还不支持时发布会报错说明（会话页不包 QueryClientProvider，不在这里查服务器能力）。
    */
-  const canShare = context.status === "ready" && context.value.kind === "requirement" && session !== null && session.kind === "normal" && session.state !== "deleted";
+  const canShare =
+    context.status === "ready" &&
+    (context.value.kind === "requirement" || context.value.kind === "external") &&
+    session !== null &&
+    session.kind === "normal" &&
+    session.state !== "deleted";
   /**
    * 让 Agent 起草交接包：只给有 handoff_submit 的主会话（子会话、评审、试做没有这个工具；旧版上下文的会话也没有）。
    * 在 S11 之前建的线程里也没有：消息里写明没有工具就直接在回复里写，另有「手写交接包」兜底（R13）。
@@ -839,6 +862,17 @@ export function SessionRuntime(props: {
         event.type === "workspace.changed"
       ) {
         void refreshChanges(props.sessionId, setChanges, setChangeStats);
+      }
+      // 会话自动改了名（需求「会话自动命名」）：以会话接口为准重取（回放到旧的改名事件也不会盖掉之后人改的名），会话头与列表跟着变。
+      if (event.type === "session.title-updated") {
+        void api
+          .getSession(props.sessionId)
+          .then((fresh) => {
+            if (cancelled) return;
+            setSession(fresh);
+            onSessionChangedRef.current?.(fresh);
+          })
+          .catch(() => undefined);
       }
     };
 
@@ -1218,7 +1252,7 @@ export function SessionRuntime(props: {
           <SessionHeader
             session={session}
             status={headStatus}
-            requirement={linkedRequirement === null ? null : { title: linkedRequirement.title }}
+            requirement={headerRequirement}
             projectRoot={session.workspacePath ?? projectRoot}
             notices={infoNotices}
             inspectorOpen={inspectorVisible}
@@ -1352,6 +1386,9 @@ export function SessionRuntime(props: {
                 )}
                 {context.status === "ready" && context.value.contextMode === "legacy" ? (
                   <LegacySessionBanner context={context.value} onNavigate={navigateInApp} />
+                ) : null}
+                {context.status === "ready" && context.value.remoteProjectId !== null && context.value.kind !== "none" && !roomTaskSession ? (
+                  <LarkSessionBanner external={context.value.kind === "external"} toolUnavailable={larkToolUnavailable} onNavigate={navigateInApp} />
                 ) : null}
                 {error && (
                   <div className="mx-auto mb-2 flex w-full max-w-[760px] items-start gap-2">

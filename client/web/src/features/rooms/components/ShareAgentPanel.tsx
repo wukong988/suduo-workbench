@@ -8,6 +8,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { requestProjectAction } from "../../../app/shell/shell-actions.js";
 import { classifyFailure } from "../../../feedback/classify.js";
@@ -324,13 +325,20 @@ function MyAgentSection({ room, meId }: { room: RoomDto; meId: string | null }) 
                     <XIcon />
                   </Button>
                 ) : null}
-                <Switch
-                  checked={shareOf(agent) !== undefined}
-                  disabled={busy || archived || meId === null}
-                  aria-label={text.switchLabel(agentLabel(agent, t))}
-                  data-testid="my-agent-switch"
-                  onCheckedChange={(next) => toggle(agent, next)}
-                />
+                {/* 悬停提示共享的本机边界（2026-10-18 用户定：先提示、不限制）；读屏经 aria-describedby 读到同一段话。 */}
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Switch
+                      checked={shareOf(agent) !== undefined}
+                      disabled={busy || archived || meId === null}
+                      aria-label={text.switchLabel(agentLabel(agent, t))}
+                      aria-describedby={`share-risk-${room.id}`}
+                      data-testid="my-agent-switch"
+                      onCheckedChange={(next) => toggle(agent, next)}
+                    />
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-[320px]" data-testid="my-agent-switch-tip">{text.switchRiskTip}</TooltipContent>
+                </Tooltip>
               </li>
             ))}
           </ul>
@@ -353,6 +361,7 @@ function MyAgentSection({ room, meId }: { room: RoomDto; meId: string | null }) 
               : text.shared(expiresLabel(firstShare.expiresAt, undefined, t))}
           </p>
           <p className="m-0 text-caption text-subtle-foreground" data-testid="my-agent-subscription-note">{text.subscriptionNote}</p>
+          <span id={`share-risk-${room.id}`} className="sr-only">{text.switchRiskTip}</span>
           {mapped ? null : (
             <div className="flex flex-col gap-1.5 rounded-md bg-warning-soft px-3 py-2 text-caption text-foreground" data-testid="my-agent-no-mapping">
               <span>{text.noMapping}</span>

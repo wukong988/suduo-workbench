@@ -2,6 +2,64 @@
 
 [中文](CHANGELOG.zh-CN.md)
 
+## 0.14.0 — 2026-10-18
+
+The Requirements page can now connect a **Lark Base table**. In one project the SuDuo board and the Lark board sit side by side: each person switches between them, and their data stays separate. You sign in with your own Lark account, and SuDuo reads the table live as you. You can start sessions and discussions from a Lark row. Agents in sessions ask you before they change Lark; agents in discussions only make **change proposals**, which people in the discussion confirm with their own Lark identity. Agents in sessions can also list and create requirements on the SuDuo board, and sessions now name themselves. Both the client and the server need upgrading.
+
+### Added
+
+- **Lark board** (read-only):
+  - **Project settings → Lark board**: paste a link to a Base table (a Base inside a wiki works too) and click **Recognize**. SuDuo guesses the field mapping (title, board column, priority, owner, module / tags, links, text sections; you can change any of them), previews the first 3 rows, and you click **Connect**. One project connects one table. You can later edit the field mapping, change tables or disconnect; discussions and sessions on Lark rows are kept.
+  - The Requirements page gets a **SuDuo board | Lark board** switch. The choice is remembered per project on your computer, so teammates each see the board they picked.
+  - The Lark board has board and list views, search and filters (column, priority, module / tags, Lark view), a row preview and a detail page. Its content is read live as you, refreshed every 60 seconds while the page is open, and you can refresh by hand.
+  - Column names, priorities and module / tags use the option colors from Lark. A people field shows as avatars and names; a text field used for the assignee shows its text as is. Dates follow the format set on the field in Lark.
+  - SuDuo doesn't edit Lark content: to edit, drag or add rows, click **Open in Lark** and do it there.
+- **Sign in with your own Lark account** (**Settings → Capabilities → Lark**):
+  - Enter your team's custom Lark app (region: Lark international or Feishu, App ID and App Secret), and save — sign-in starts right away: open Lark's authorization page in your browser, check the code, authorize, and come back: you're signed in (device code sign-in). You don't need to register a redirect URL in the developer console.
+  - The sign-in renews automatically. You can switch accounts, and signing out revokes the authorization. Missing permissions are listed but don't block you.
+  - The App Secret and your sign-in stay in `secrets/` in SuDuo's data folder on your computer and never go to the team server.
+- **Start a session from a Lark row**: click **Start** in the row preview or on its detail page. The session header shows **LK-n Title · Lark**. LK-n is a short code SuDuo gives the row the first time it's used in SuDuo; it doesn't use up a `REQ-n` number. The agent's requirement card comes from the row: its mapped fields, text sections and links. You can start without signing in to Lark; the card then has only the title and link, and once you sign in during the session the Lark tools work without starting over. The session list and My work show LK-n for these sessions too.
+- **Seven Lark tools in sessions**: read a row, search rows, list fields, read a Lark doc (docx or wiki link), and update a row (text fields can be appended to), create a row, delete a row.
+  - They work only on the table connected to the project. Sessions started after the board is connected get them (sessions opened earlier don't); parallel trial and review sessions don't get the three write tools.
+  - Before a write, a confirmation card shows each field's **current → new** value and which Lark account it writes as. **Deleting a row always asks**, even after **Approve all**.
+  - Each write is recorded in the row's **SuDuo activity**: who, which Lark account and which fields; where the write came from (a session or a change proposal) is kept on the team server.
+- **Discussions on Lark rows**: create one from the row preview or detail page. An agent mentioned there runs read-only on its owner's computer and reads the row, and the Lark docs the row links to, as its owner in Lark; the run card says "Requirement content from X's Lark access". What it reads shows up in the discussion, so members without Lark access can see it too. The room and session lists follow the current board, with an **All** option; the unread count in the sidebar includes both boards.
+- **Change proposals**: agents in discussions don't write to Lark. They call `suduo_change_propose` to propose which row, which field and what value, and the proposal card appears under their answer.
+  - Anyone in the discussion can **See current Lark content**, then **Write it** as their own Lark identity, or choose **Not needed**. Deleting a row asks for a second confirmation.
+  - After a write, the discussion gets a system message "X wrote to Lark · fields", and the row's SuDuo activity records it.
+  - People who aren't signed in to Lark see **Sign in to Lark to write** and can sign in on the spot.
+  - Decisions are only ever added, never locked: if two people both click **Write it**, it's written twice, and you can fix it in Lark.
+- **List and create requirements from a session**: agents in requirement sessions, project sessions and sessions started from a Lark row get two new tools.
+  - **List requirements** (read-only): the project's requirements on the SuDuo board, filtered by keyword (or `REQ-n`), status, priority and owner. Delegated, review and trial sessions get it too.
+  - **Create a requirement**: title, description, status, priority and owner, in the session's project and as you. Before it runs, SuDuo shows a confirmation card with what will be created and any requirement in the project with the same title (for your information only). **Approve all** covers it; in read-only mode it never runs. Agents create requirements only when you ask, and check for existing ones first.
+  - Sessions opened before upgrading don't get the new tools; start a new session.
+
+### Fixed
+
+- **Sessions name themselves**: a session started without a title (for example with **New** on the Sessions page) no longer stays "New session". As soon as you send the first message, its first 30 characters become the name; when the first turn finishes, it's replaced by a short name from the agent. Claude Code's own session name is read (no extra cost); for Codex, SuDuo makes one small extra call with your Codex setup (read-only, without SuDuo's tools or your MCP servers); other agents' names are used when they send one. A name you set yourself is never changed, and the automatic name is set only once. Existing "New session" sessions get their first message as a name after upgrading, and Claude Code sessions get the name Claude Code already gave them. Continuing a session copies its name unless it's still "New session".
+- Renaming a session from the Sessions page no longer fails while a session is open.
+
+### Upgrading
+
+- Upgrade the server first: `sudo ./scripts/suduo-cloud.sh upgrade` backs up, then runs the new migrations `018_external_boards`, `019_external_item_targets` and `020_change_proposals`. They only add tables and columns and relax constraints; no data is removed.
+- Then upgrade the client. The local database gets two new migrations (`028_external_targets` and `029_session_title_source`), which run automatically on start. The client shows the Lark board only when the server is this version; older clients on the new server don't see discussions on Lark rows and keep working.
+  - Desktop app: 0.11.x to 0.13.0 tell you about this version. On Windows, install it in the app. On macOS, download it from the Releases page, quit SuDuo from the menu bar, then replace SuDuo in Applications. Your data is kept.
+  - Client run from source: `git fetch --tags && git checkout v0.14.0`, `pnpm install`, then `pnpm start`.
+- To use the Lark board, ask your Lark admin to turn on these **user-identity** permissions for your team's custom app in the developer console and **publish a version** (this may need approval): `offline_access`, `bitable:app`, `docx:document:readonly`, `wiki:wiki:readonly`. No redirect URL is needed, and the app doesn't need to be added to the table as a collaborator: SuDuo uses each person's own access.
+
+### Known limitations
+
+- No Lark events: changes made in Lark show up with the 60-second refresh while the page is open, or when you refresh.
+- A project can connect only one table.
+- Whether a row deleted in Lark can be restored hasn't been verified. SuDuo treats deleting as permanent, which is why it always asks.
+- Appending to text fields that contain links or mentions has been checked only against Lark's documentation, not on a real table.
+- Lark requests support only HTTP or HTTPS proxies (from **Settings → Network proxy**, or from the environment when that's empty). With only a SOCKS proxy, SuDuo connects to Lark directly.
+- No app identity: every Lark request uses the member's own sign-in.
+- An agent in a discussion reads the docs linked from the row as its owner: anyone who can edit the table can put a doc link in the row, and the agent reads it if the owner has access. The read-only sandbox of discussion tasks can also read the owner's Lark sign-in file on that computer.
+- An agent shared in a discussion runs on its owner's computer: even in read-only mode it can read files on that computer (including the agent keys and Lark sign-in SuDuo stores) and reach the local SuDuo service (which only checks request headers, so it can't tell a local program from the browser). In theory, someone in the discussion could use it to read that information or call local endpoints without going through the interface. For now SuDuo only shows a hover tip on the share switch and doesn't restrict it: share agents only in discussions you trust, and turn sharing off when you're done.
+- When SuDuo asks Codex for a session name, Codex's own command and web search tools can't be turned off in this Codex version. The call runs read-only, without approvals, and is told to reply with the name only; Codex's global `AGENTS.md` still applies.
+- The other known limitations of 0.13.0 still apply.
+
 ## 0.13.0 — 2026-10-13
 
 This release adds **My capabilities**: give your MCP servers and Skills to SuDuo once, and every AI agent gets them in every session, without SuDuo writing to any agent's own configuration. Before an agent calls an MCP tool that writes, SuDuo asks you first: **Approve**, **Approve all** (no more questions for the rest of this session), or **Decline**. Only the client changed.

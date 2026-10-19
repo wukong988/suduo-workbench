@@ -13,7 +13,10 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client.js";
 import { RequirementDetailPage } from "../features/requirements/RequirementDetailPage.js";
-import { RequirementsPage, validateRequirementsSearch } from "../features/requirements/RequirementsPage.js";
+import { validateRequirementsSearch } from "../features/requirements/RequirementsPage.js";
+import { LarkDetailPage, validateLarkDetailSearch, type LarkDetailSearch } from "../features/lark/board/LarkDetailPage.js";
+import { validateLarkBoardSearch } from "../features/lark/board/model.js";
+import { RequirementsBoardRoute } from "../features/lark/board/RequirementsBoardRoute.js";
 import { resetUploadQueues } from "../features/requirements/upload-queue.js";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { MessageHost, showMessage } from "../ui/message.js";
@@ -209,14 +212,29 @@ const projectIndexRoute = createRoute({ getParentRoute: () => projectRoute, path
 
 function RequirementsRoute() {
   const { projectId } = useParams({ strict: false }) as { projectId: string };
-  return <RequirementsPage key={projectId} projectId={projectId} />;
+  // 接了 Lark 看板的项目按看板来源选 SuDuo 看板或 Lark 看板（需求看板接入 Lark X3）。
+  return <RequirementsBoardRoute key={projectId} projectId={projectId} />;
 }
 
 const requirementsRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: "/requirements",
-  validateSearch: validateRequirementsSearch,
+  validateSearch: (search: Record<string, unknown>) => ({ ...validateRequirementsSearch(search), ...validateLarkBoardSearch(search) }),
   component: RequirementsRoute,
+});
+
+function LarkRecordRoute() {
+  const { projectId, recordId } = useParams({ strict: false }) as { projectId: string; recordId: string };
+  const search = useSearch({ strict: false }) as LarkDetailSearch;
+  return <LarkDetailPage key={`${projectId}/${recordId}`} projectId={projectId} recordId={recordId} search={search} />;
+}
+
+/** Lark 看板一行的详情（需求看板接入 Lark X3）：`$recordId` 是 Lark 的行 id。 */
+const larkRecordRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "/requirements/lark/$recordId",
+  validateSearch: validateLarkDetailSearch,
+  component: LarkRecordRoute,
 });
 
 function RequirementDetailRoute() {
@@ -459,7 +477,7 @@ const routeTree = rootRoute.addChildren([
   shellRoute.addChildren([
     indexRoute,
     myRoute,
-    projectRoute.addChildren([projectIndexRoute, requirementsRoute, requirementDetailRoute, overviewRoute, roomsRoute, roomRoute]),
+    projectRoute.addChildren([projectIndexRoute, requirementsRoute, requirementDetailRoute, larkRecordRoute, overviewRoute, roomsRoute, roomRoute]),
     legacyRequirementsRoute,
     legacyRequirementDetailRoute,
     legacyOverviewRoute,

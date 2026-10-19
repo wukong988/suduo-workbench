@@ -277,7 +277,7 @@ describe("需求的 AI 协作区", () => {
       items: [{ id: "a1", requirementId: "req-1", member: { id: "u1", displayName: "李娜" }, agentId: "claude-code", kind: "trial", status: "adopted", branch: "suduo/REQ-1-codex", occurredAt: "2026-10-09T01:00:00.000Z", createdAt: "x", updatedAt: "x" }],
     });
     apiMocks.retractSharedItem.mockResolvedValue({ readCount: 3 });
-    await render(<AiCollabSection requirementId="req-1" />);
+    await render(<AiCollabSection target={{ kind: "requirement", requirementId: "req-1" }} />);
     const rows = all("shared-item");
     expect(rows[0]!.textContent).toContain("李娜 发布 · Codex");
     expect(rows[0]!.textContent).toContain("2 人读过");

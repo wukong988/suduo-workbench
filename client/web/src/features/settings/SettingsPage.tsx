@@ -17,6 +17,7 @@ import { settingsQuery } from "../../app/queries.js";
 import { useCarried, useCarrySource, useLossCheck, useT } from "../../i18n/provider.js";
 import { SettingsFrameContext, type SettingsFrameValue } from "./components/frame.js";
 import { useNotifyState } from "./notify-preference.js";
+import { larkAlert, larkConnectionQuery } from "../lark/connection.js";
 import { mcpServersQuery, workspaceMappingsQuery } from "./queries.js";
 import {
   rememberSection,
@@ -37,6 +38,7 @@ import { AppearanceSection } from "./sections/AppearanceSection.js";
 import { CapabilitiesSection } from "./sections/capabilities/CapabilitiesSection.js";
 import { DiagnosticsSection, useCodexAccessAlert } from "./sections/DiagnosticsSection.js";
 import { ExecutionSection } from "./sections/ExecutionSection.js";
+import { LarkSection } from "./sections/LarkSection.js";
 import { McpSection, troubledMcpServers } from "./sections/McpSection.js";
 import { NotificationsSection } from "./sections/NotificationsSection.js";
 import { ProxySection } from "./sections/ProxySection.js";
@@ -168,6 +170,8 @@ function SectionView({ section, agentId }: { section: SettingsSectionId; agentId
       return <ExecutionSection />;
     case "capabilities":
       return <CapabilitiesSection />;
+    case "lark":
+      return <LarkSection />;
     case "skills":
       return <SkillsSection />;
     case "mcp":
@@ -219,7 +223,7 @@ type Alert = "danger" | "warning";
 
 /**
  * 分组导航上的异常红点：和各分组共用同一份查询缓存（进分组零等待）。
- * 打开设置页任意分组都会读这几项（模型配置与清单、代码目录复验、MCP 列表）；都是只读请求，缓存期内不重复发。
+ * 打开设置页任意分组都会读这几项（模型配置与清单、代码目录复验、MCP 列表、Lark 连接状态）；都是只读请求，缓存期内不重复发。
  */
 function useSectionAlerts(): Partial<Record<SettingsSectionId, Alert>> {
   const settings = useQuery(settingsQuery).data;
@@ -227,6 +231,7 @@ function useSectionAlerts(): Partial<Record<SettingsSectionId, Alert>> {
   const codexAccess = useCodexAccessAlert();
   const mcp = useQuery(mcpServersQuery);
   const notify = useNotifyState();
+  const lark = useQuery(larkConnectionQuery);
 
   const alerts: Partial<Record<SettingsSectionId, Alert>> = {};
   if (settings !== undefined && !settings.configured) alerts.service = "danger";
@@ -240,6 +245,9 @@ function useSectionAlerts(): Partial<Record<SettingsSectionId, Alert>> {
     alerts.mcp = troubled.some((item) => item.status.startupState === "failed") ? "danger" : "warning";
   }
   if (notify.enabled && notify.permission === "denied") alerts.notifications = "warning";
+  // Lark：需要重新登录、缺少权限、应用有问题时提醒；未设置应用不提醒（需求 11.2 提醒规则）。
+  const larkTone = larkAlert(lark.data);
+  if (larkTone !== null) alerts.lark = larkTone;
   return alerts;
 }
 

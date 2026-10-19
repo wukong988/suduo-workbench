@@ -2,10 +2,13 @@ import { constants, existsSync } from "node:fs";
 import { access, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, win32 } from "node:path";
 import type {
+  LarkRecordDto,
+  LarkSite,
   ListRequirementItemsResponse,
   RequirementDetailItemDto,
   RequirementListItemDto,
   RequirementLocalFields,
+  SessionListExternalItemDto,
   SessionStartOptions,
 } from "@suduo/client-contracts";
 import type {
@@ -22,8 +25,10 @@ import type {
   RequirementPriority,
   UpdateProjectRequest,
   UpdateRequirementRequest,
+  CreateExternalItemRoomRequest,
+  RoomDto,
 } from "@suduo/cloud-contracts";
-import { REQUIREMENT_COMMENT_MAX_FILES, REQUIREMENT_PRIORITIES } from "@suduo/cloud-contracts";
+import { formatExternalItemNumber, REQUIREMENT_COMMENT_MAX_FILES, REQUIREMENT_PRIORITIES } from "@suduo/cloud-contracts";
 import type { Locale, RuntimeToolSpec } from "@suduo/client-contracts";
 import { ApiError } from "./api-error.js";
 import { pathKey } from "./project-service.js";
@@ -37,11 +42,14 @@ import type { WorkspaceMappingRecord, WorkspaceMappingRepository } from "../infr
 import type { RequirementsCredentialStore } from "../infrastructure/requirements-v2/credential-store.js";
 import type { RequirementsRemoteClient } from "../infrastructure/requirements-v2/remote-client.js";
 import type { SessionContextService } from "./session-tools/session-context.js";
+import type { ExternalToolTarget } from "./session-tools/lark-tools.js";
+import type { ExternalSessionRefRepository } from "../infrastructure/db/repositories/external-session-ref-repository.js";
 import {
   normalizeRequirementsServiceUrl,
   type RequirementsSettingsStore,
 } from "../infrastructure/requirements-v2/settings-store.js";
 import { verifyWorkspaceMappingPath } from "./workspace-mapping-verifier.js";
+import { larkTableFallbackUrl } from "../infrastructure/lark/lark-url.js";
 
 export interface RequirementsSettingsView {
   configured: boolean;
@@ -53,7 +61,34 @@ export interface RequirementsSettingsView {
 
 
 
+/** 从 Lark 行开会话要用到的（需求看板接入 Lark X4，本机服务组装时接上）。 */
+export interface RequirementsV2Lark {
+  /** 以本人身份读一行（按字段对应整理；换表后旧表的行按它自己的 base / table）。 */
+  record(projectId: string, recordId: string, options: { baseToken: string; tableId: string }): Promise<LarkRecordDto>;
+  /** 设置里应用的站点；没设置应用为 null。 */
+  appSite(): LarkSite | null;
+  externalRefs: Pick<ExternalSessionRefRepository, "getBySessionId">;
+}
+
+/** 从 Lark 行开会话（或接着做 / 委派 / 评审 / 试做）时的目标与读到的这一行。 */
+export interface ResolvedExternalTarget {
+  remoteProjectId: string;
+  target: ExternalToolTarget;
+  record: LarkRecordDto | null;
+  readError: unknown;
+  url: string | null;
+}
+
+const LARK_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/u;
+
 export class RequirementsV2Service {
+  /** Lark（X4）；没接时不能从 Lark 行开会话。 */
+  private lark: RequirementsV2Lark | null = null;
+
+  setLark(lark: RequirementsV2Lark): void {
+    this.lark = lark;
+  }
+
   /**
    * 同一远程项目的映射写入和会话创建必须线性化：会话一旦开始使用某个
    * 本机目录，就不能在快照或 runtime 创建期间被解除或切换到另一个目录。
@@ -471,10 +506,187 @@ export class RequirementsV2Service {
   }
 
   /**
+   * 从 Lark 的一行开会话（需求看板接入 Lark X4；需求 4.5、R27；技术设计 4.2）：先建立或合并外部条目（LK-n），以本人身份读这一行
+   * 组装需求卡；没登录、没权限等读不到时照样开工，需求卡只有标题与链接（R27）。目录与关联检查同需求会话。
+   */
+  async createLarkRecordSession(
+    remoteProjectId: string,
+    recordId: string,
+    locale: Locale,
+    start: SessionStartOptions = {},
+    location: { baseToken?: string; tableId?: string } = {},
+    extra: { title?: string; graph?: SessionGraphInput; adjustSetup?: (setup: SessionThreadSetup) => SessionThreadSetup; workspacePath?: string } = {},
+  ) {
+    this.sessions.checkStartOptions(start);
+    const resolved = await this.resolveLarkRecord(remoteProjectId, recordId, location);
+    return this.createExternalSession(resolved, locale, start, extra);
+  }
+
+  /**
+   * 在 Lark 的一行下建讨论（需求看板接入 Lark X5，需求 4.7）：先建立或合并外部条目（R6、R7），再在云端建讨论。
+   * 读不到这一行（没登录 Lark 等）照样建，锚点标题保留已有的快照。讨论不需要本机代码目录。
+   */
+  async createLarkRecordRoom(
+    remoteProjectId: string,
+    recordId: string,
+    input: CreateExternalItemRoomRequest,
+    location: { baseToken?: string; tableId?: string } = {},
+  ): Promise<RoomDto> {
+    const resolved = await this.resolveLarkRecord(remoteProjectId, recordId, location);
+    return this.remote.createExternalItemRoom(resolved.target.externalItemId, input);
+  }
+
+  /**
+   * Lark 的一行 → 外部条目（R6：按（项目、表、行）合并，没有就建）与读到的内容。看板配置、锚点在云端；读 Lark 以本人身份。
+   * 读不到（Lark 那边的原因）不挡开工，记下原因；云端的错误照常报。
+   */
+  async resolveLarkRecord(remoteProjectId: string, recordId: string, location: { baseToken?: string; tableId?: string } = {}): Promise<ResolvedExternalTarget> {
+    const lark = this.lark;
+    if (lark === null) throw new ApiError(503, "DEPENDENCY_UNAVAILABLE", (t) => t.remote.requirementSessionUnavailable);
+    if (!LARK_ID_PATTERN.test(recordId)) throw new ApiError(400, "VALIDATION_ERROR", (t) => t.lark.board.recordIdInvalid);
+    for (const value of [location.baseToken, location.tableId]) {
+      if (value !== undefined && !LARK_ID_PATTERN.test(value)) throw new ApiError(400, "VALIDATION_ERROR", (t) => t.lark.board.tableIdInvalid);
+    }
+    await this.remote.getProject(remoteProjectId);
+    const config = (await this.remote.getExternalBoard(remoteProjectId)).board;
+    const baseToken = location.baseToken ?? config?.baseToken;
+    const tableId = location.tableId ?? config?.tableId;
+    if (baseToken === undefined || tableId === undefined) throw new ApiError(409, "LARK_BOARD_NOT_CONFIGURED", (t) => t.lark.board.notConfigured);
+    const fromCurrentTable = config !== null && config.baseToken === baseToken && config.tableId === tableId;
+    const existing = await this.remote
+      .listExternalItems(remoteProjectId, { baseToken, tableId })
+      .then((response) => response.items.find((item) => item.recordId === recordId) ?? null)
+      .catch(() => null);
+    let record: LarkRecordDto | null = null;
+    let readError: unknown = null;
+    try {
+      record = await lark.record(remoteProjectId, recordId, { baseToken, tableId });
+    } catch (error) {
+      // 读不到 Lark（没设置、没登录、需要重新登录、没权限、找不到、连不上……）：照样开工（R27）。
+      if (!(error instanceof ApiError) || !error.code.startsWith("LARK_")) throw error;
+      readError = error;
+    }
+    const site: LarkSite = (fromCurrentTable ? config.site : existing?.site) ?? config?.site ?? lark.appSite() ?? "lark";
+    const url = record?.sharedUrl ?? existing?.url ?? (fromCurrentTable ? config.url : null) ?? larkTableFallbackUrl(site, baseToken, tableId);
+    const item = await this.remote.ensureExternalItem(remoteProjectId, {
+      source: "lark",
+      site,
+      baseToken,
+      tableId,
+      recordId,
+      url,
+      title: record?.title ?? "",
+    });
+    return {
+      remoteProjectId,
+      target: {
+        externalItemId: item.id,
+        number: item.number,
+        title: record?.title.trim() ? record.title : item.titleSnapshot,
+        site,
+        baseToken,
+        tableId,
+        recordId,
+      },
+      record,
+      readError,
+      url,
+    };
+  }
+
+  /** 在外部条目上开会话：需求卡 + Lark 工具；会话同时记所属项目与外部条目（K9）。 */
+  async createExternalSession(
+    resolved: ResolvedExternalTarget,
+    locale: Locale,
+    start: SessionStartOptions = {},
+    extra: { title?: string; graph?: SessionGraphInput; adjustSetup?: (setup: SessionThreadSetup) => SessionThreadSetup; workspacePath?: string } = {},
+  ) {
+    this.sessions.checkStartOptions(start);
+    const sessionContext = this.sessionContext;
+    if (!sessionContext) {
+      throw new ApiError(503, "DEPENDENCY_UNAVAILABLE", (t) => t.remote.requirementSessionUnavailable);
+    }
+    const { remoteProjectId, target } = resolved;
+    return this.withMappingOperation(remoteProjectId, async () => {
+      const localProject = await this.requireValidatedLocalProject(remoteProjectId);
+      const baseSetup = await sessionContext.externalSetup({
+        locale,
+        projectRoot: extra.workspacePath ?? localProject.rootPath,
+        notesRoot: localProject.rootPath,
+        remoteProjectId,
+        target,
+        record: resolved.record,
+        readError: resolved.readError,
+        url: resolved.url,
+      });
+      const setup = extra.adjustSetup === undefined ? baseSetup : extra.adjustSetup(baseSetup);
+      // 标题读不到（没登录 Lark、还没有标题快照）时用短代号，免得会话列表里只有「新会话」。
+      const title = extra.title ?? (target.title.trim() !== "" ? target.title : target.number === null ? undefined : formatExternalItemNumber("lark", target.number));
+      const session = await this.sessions.create(
+        localProject.id,
+        { purpose: "general", ...(title === undefined ? {} : { title: title.slice(0, 300) }), ...start },
+        setup,
+        {
+          locale,
+          remoteProjectId,
+          externalItem: {
+            externalItemId: target.externalItemId,
+            externalItemNumber: target.number,
+            titleSnapshot: target.title,
+            site: target.site,
+            baseToken: target.baseToken,
+            tableId: target.tableId,
+            recordId: target.recordId,
+          },
+          ...(extra.graph === undefined ? {} : { graph: extra.graph }),
+          ...(extra.workspacePath === undefined ? {} : { workspacePath: extra.workspacePath }),
+        },
+      );
+      // 协作记录（X5）：onSessionCreated 里报「开工」，报到这一行的外部条目上（AiActivityReporter 按会话找到外部条目）。
+      this.onSessionCreated?.(session.id);
+      return session;
+    });
+  }
+
+  /** 已有外部条目（接着做、委派、评审）：以本人身份重读这一行组装需求卡，读不到照样开（不再建外部条目）。 */
+  private async rereadExternal(remoteProjectId: string, target: ExternalToolTarget): Promise<ResolvedExternalTarget> {
+    let record: LarkRecordDto | null = null;
+    let readError: unknown = null;
+    try {
+      if (this.lark === null) throw new ApiError(503, "DEPENDENCY_UNAVAILABLE", (t) => t.remote.requirementSessionUnavailable);
+      record = await this.lark.record(remoteProjectId, target.recordId, { baseToken: target.baseToken, tableId: target.tableId });
+    } catch (error) {
+      readError = error;
+    }
+    // 读不到这一行时照样给链接（R27）：锚点的链接，再不行用表的链接。
+    const anchorUrl =
+      record?.sharedUrl ??
+      (await this.remote
+        .listExternalItems(remoteProjectId, { baseToken: target.baseToken, tableId: target.tableId })
+        .then((response) => response.items.find((item) => item.id === target.externalItemId)?.url ?? null)
+        .catch(() => null));
+    return { remoteProjectId, target, record, readError, url: anchorUrl ?? larkTableFallbackUrl(target.site, target.baseToken, target.tableId) };
+  }
+
+  /**
    * 远程需求 / 项目对应的本机项目（并行试做在它的目录上建 worktree，S10）。需求的给出编号与标题。
    * 没关联目录等问题与开会话时报的一样。
    */
-  async localProjectFor(target: { remoteRequirementId: string } | { remoteProjectId: string }) {
+  async localProjectFor(target: { remoteRequirementId: string } | { remoteProjectId: string } | { remoteProjectId: string; larkRecordId: string; baseToken?: string; tableId?: string }) {
+    if ("larkRecordId" in target) {
+      // 从 Lark 的一行发起的并行试做（X4）：标签用短代号「LK-n 标题」。
+      const resolved = await this.resolveLarkRecord(target.remoteProjectId, target.larkRecordId, {
+        ...(target.baseToken === undefined ? {} : { baseToken: target.baseToken }),
+        ...(target.tableId === undefined ? {} : { tableId: target.tableId }),
+      });
+      const localProject = await this.requireValidatedLocalProject(target.remoteProjectId);
+      return {
+        localProject,
+        remoteProjectId: target.remoteProjectId,
+        requirement: null,
+        external: { id: resolved.target.externalItemId, number: resolved.target.number, title: resolved.target.title },
+      };
+    }
     if ("remoteRequirementId" in target) {
       const requirement = await this.remote.getRequirement(target.remoteRequirementId);
       const localProject = await this.requireValidatedLocalProject(requirement.projectId);
@@ -544,7 +756,9 @@ export class RequirementsV2Service {
   ) {
     const graph: SessionGraphInput = { parentSessionId: source.id, rootSessionId: source.rootSessionId ?? source.id, relation };
     const adjustSetup = (setup: SessionThreadSetup): SessionThreadSetup => adjustThreadSetup(setup, options);
-    const title = options.title ?? source.title;
+    // 接着做沿用原会话的名字；原会话还是默认名或第一条消息的占位名时不抄（抄了就定死、跟不上原会话之后起好的名），
+    // 新会话按自己的第一条消息起名（需求「会话自动命名」4.1）。
+    const title = options.title ?? (source.titleSource === "default" || source.titleSource === "first_message" ? undefined : source.title);
     const workspacePath = source.workspacePath ?? undefined;
     // 工作目录删了（并行试做清理过）：新会话没有目录可用，开线程会失败，先说清楚。
     if (workspacePath !== undefined && !existsSync(workspacePath)) throw new ApiError(400, "VALIDATION_ERROR", (t) => t.session.workspaceGone);
@@ -552,14 +766,19 @@ export class RequirementsV2Service {
     if (context?.requirement) {
       return this.createRequirementSession(context.requirement.remoteRequirementId, locale, start, graph, adjustSetup, options.title, workspacePath);
     }
+    if (context?.external) {
+      // 从 Lark 行开的会话接着做 / 委派 / 评审：仍挂这一行（X4）。
+      const resolved = await this.rereadExternal(context.remoteProjectId, context.external);
+      return this.createExternalSession(resolved, locale, start, { ...(title === undefined ? {} : { title }), graph, adjustSetup, ...(workspacePath === undefined ? {} : { workspacePath }) });
+    }
     if (context !== null) {
-      return this.createProjectSession(context.remoteProjectId, locale, start, { title, graph, adjustSetup, ...(workspacePath === undefined ? {} : { workspacePath }) });
+      return this.createProjectSession(context.remoteProjectId, locale, start, { ...(title === undefined ? {} : { title }), graph, adjustSetup, ...(workspacePath === undefined ? {} : { workspacePath }) });
     }
     // 没关联 SuDuo 项目的本机会话：同一本机项目下开（没有 SuDuo 工具，只带角色说明）。
     this.sessions.checkStartOptions(start);
     const session = await this.sessions.create(
       source.projectId,
-      { title, purpose: source.purpose, ...start },
+      { ...(title === undefined ? {} : { title }), purpose: source.purpose, ...start },
       adjustSetup({}),
       { locale, graph, ...(workspacePath === undefined ? {} : { workspacePath }) },
     );
@@ -577,12 +796,26 @@ export class RequirementsV2Service {
           .map((reference) => [reference.sessionId, reference]),
       );
       // 按会话记下的所属项目列，不按当前关联的目录：项目换过目录时，以前目录里的会话也在。
+      const externalRefs = this.lark?.externalRefs ?? null;
       return this.sessions
         .listForRemoteProject(remoteProjectId, { state: "active", limit: 100 })
         .items.map((session) => {
           const reference = references.get(session.id);
+          const external = externalRefs?.getBySessionId(session.id) ?? null;
           return {
             session,
+            // 从 Lark 行开的会话（X4）：开工对话框据此找「这一行已有的会话」。
+            externalItem:
+              external === null
+                ? null
+                : ({
+                    externalItemId: external.externalItemId,
+                    number: external.externalItemNumber,
+                    title: external.titleSnapshot === "" ? null : external.titleSnapshot,
+                    recordId: external.recordId,
+                    baseToken: external.baseToken,
+                    tableId: external.tableId,
+                  } satisfies SessionListExternalItemDto),
             requirement:
               reference === undefined
                 ? null

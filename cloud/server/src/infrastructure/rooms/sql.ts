@@ -134,7 +134,7 @@ export function mapFile(row: FileRow): RoomFileDto {
 export const RUN_COLUMNS = `
   ar.id, ar.room_id, ar.agent_id, ar.trigger_message_id, ar.thread_root_id, ar.triggered_by, ar.status,
   ar.progress, ar.summary, ar.reply_message_id, ar.reason, ar.stop_requested,
-  ar.progress_code, ar.progress_params, ar.reason_code, ar.reason_params,
+  ar.progress_code, ar.progress_params, ar.reason_code, ar.reason_params, ar.context_code, ar.context_params,
   ar.created_at, ar.started_at, ar.finished_at,
   run_room.project_id AS project_id,
   run_agent.owner_id AS agent_owner_id,
@@ -172,6 +172,8 @@ export interface RunRow {
   progress_params: AgentRunTextParams | null;
   reason_code: string | null;
   reason_params: AgentRunTextParams | null;
+  context_code: string | null;
+  context_params: AgentRunTextParams | null;
   created_at: Date;
   started_at: Date | null;
   finished_at: Date | null;
@@ -205,6 +207,8 @@ export function mapRun(row: RunRow): RunRecord {
       progress: row.progress,
       progressCode: row.progress_code,
       progressParams: row.progress_params,
+      contextCode: row.context_code,
+      contextParams: row.context_params,
       summary: row.summary,
       replyMessageId: row.reply_message_id,
       reason: row.reason,

@@ -57,16 +57,21 @@ function setup(options: { gitRepo?: boolean; subdir?: string; worktrees?: Worktr
   const reports: AiActivityEvent[] = [];
   const flags = { projectGone: false, failSend: false };
   const trials = new TrialRepository(database);
+  const resolved: unknown[] = [];
   const service = new TrialService({
     trials,
     worktrees: options.worktrees ?? new WorktreeManager({ shell: "/bin/sh" }),
     worktreeRoot,
     localProject: (projectId) => (flags.projectGone ? null : projects.getById(projectId)),
-    resolveTarget: async (target) => ({
+    resolveTarget: async (target) => {
+      resolved.push(target);
+      return {
       localProject: project,
       remoteProjectId: "proj-1",
       requirement: "remoteRequirementId" in target ? { id: target.remoteRequirementId, number: 7, title: "订单导出" } : null,
-    }),
+      external: "larkRecordId" in target ? { id: "item-3", number: 3, title: "注册流程简化" } : null,
+      };
+    },
     createSession: async ({ agentId, workspacePath, title, role }) => {
       created.push({ agentId, workspacePath, title, role });
       const session = sessions.create({ projectId: project.id, title, state: "active", agentId, graph: { parentSessionId: null, rootSessionId: null, relation: "trial" }, workspacePath });
@@ -96,7 +101,7 @@ function setup(options: { gitRepo?: boolean; subdir?: string; worktrees?: Worktr
     await vi.waitFor(async () => expect(predicate(await service.get(id))).toBe(true), { timeout: 15_000, interval: 50 });
     return service.get(id);
   };
-  return { root, repoRoot, git, worktreeRoot, project, sessions, trials, service, created, sent, rounds, activity, archived, flags, settle, reports };
+  return { root, repoRoot, git, worktreeRoot, project, sessions, trials, service, created, sent, rounds, activity, archived, flags, settle, reports, resolved };
 }
 
 describe("并行试做", () => {
@@ -104,6 +109,9 @@ describe("并行试做", () => {
     const context = setup();
     const precheck = await context.service.precheck({ remoteRequirementId: "req-7" });
     expect(precheck).toMatchObject({ isGitRepo: true, dirty: false, branch: "main", setupCommand: null });
+    // 从 Lark 的一行发起：发起前检查只按所属项目找本机目录（不建锚点、不读 Lark，X4 复核）。
+    expect(await context.service.precheck({ remoteProjectId: "proj-1", larkRecordId: "rec1" })).toMatchObject({ isGitRepo: true, localProjectId: context.project.id });
+    expect(context.resolved.at(-1)).toEqual({ remoteProjectId: "proj-1" });
     const started = await context.service.start(
       { target: { remoteRequirementId: "req-7" }, agents: [{ agentId: "codex" }, { agentId: "claude-code", approvalMode: "auto" }], task: "给导出加分页", setupCommand: "echo installed > .setup-done" },
       "zh-CN",
@@ -125,6 +133,18 @@ describe("并行试做", () => {
     expect((await context.service.precheck({ remoteRequirementId: "req-7" })).setupCommand).toBe("echo installed > .setup-done");
     // 准备命令记在本机库里，不写进仓库（别的会话改仓库里的文件换不掉它）。
     expect(existsSync(join(context.root, ".suduo", "trial.json"))).toBe(false);
+  });
+
+  it("从 Lark 的一行发起（需求看板接入 Lark X4）：分支与标签用短代号 LK-n，记下外部条目", async () => {
+    const context = setup();
+    const started = await context.service.start(
+      { target: { remoteProjectId: "proj-1", larkRecordId: "rec1" }, agents: [{ agentId: "codex" }, { agentId: "claude-code" }], task: "改注册流程", setupCommand: "" },
+      "zh-CN",
+    );
+    expect(started.entries.map((entry) => entry.branch)).toEqual(["suduo/LK-3-codex", "suduo/LK-3-claude-code"]);
+    expect(started).toMatchObject({ remoteRequirementId: null, externalItemId: "item-3", requirementLabel: "LK-3 注册流程简化" });
+    expect(context.trials.getGroup(started.id)?.label).toBe("LK-3");
+    await context.settle(started.id, (trial) => trial.entries.every((entry) => entry.sessionId !== null));
   });
 
   it("项目是仓库里的子目录：试做会话与准备命令在 worktree 的同一子目录里", async () => {

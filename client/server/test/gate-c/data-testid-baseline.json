@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 604,
+  "total": 786,
   "files": {
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
@@ -49,7 +49,8 @@
       "rooms-unread",
       "run-panel-button",
       "run-panel-count",
-      "sessions-attention"
+      "sessions-attention",
+      "settings-lark-alert"
     ],
     "web/src/app/shell/UpdateBanner.tsx": [
       "update-banner",
@@ -112,6 +113,10 @@
       "open-menu"
     ],
     "web/src/components/RequirementMaterials.tsx": [
+      "lark-material-board-note",
+      "lark-material-code",
+      "lark-material-mark",
+      "lark-material-open-in-lark",
       "requirement-material-attachment",
       "requirement-material-error",
       "requirement-material-open",
@@ -188,6 +193,117 @@
     "web/src/features/collab/StallNote.tsx": [
       "stall-note"
     ],
+    "web/src/features/lark/board/BoardSourceSwitch.tsx": [
+      "board-source-switch"
+    ],
+    "web/src/features/lark/board/ConnectLarkBoardDialog.tsx": [
+      "lark-connect-dialog",
+      "lark-connect-inspect",
+      "lark-connect-mapping",
+      "lark-connect-missing-table",
+      "lark-connect-preview",
+      "lark-connect-recognized",
+      "lark-connect-save",
+      "lark-connect-table",
+      "lark-connect-url",
+      "lark-connect-view",
+      "lark-map-multi",
+      "lark-map-select"
+    ],
+    "web/src/features/lark/board/LarkBoardSetting.tsx": [
+      "lark-board-change",
+      "lark-board-connect",
+      "lark-board-disconnect",
+      "lark-board-edit",
+      "lark-board-setting",
+      "lark-board-setting-issues",
+      "lark-board-setting-mapping",
+      "lark-board-setting-table"
+    ],
+    "web/src/features/lark/board/LarkBoardViews.tsx": [
+      "lark-board",
+      "lark-column-chip",
+      "lark-list",
+      "lark-row",
+      "lark-row-running"
+    ],
+    "web/src/features/lark/board/LarkCard.tsx": [
+      "lark-card",
+      "lark-card-assignee",
+      "lark-card-code",
+      "lark-card-discussions",
+      "lark-card-running",
+      "lark-priority"
+    ],
+    "web/src/features/lark/board/LarkDetailPage.tsx": [
+      "lark-detail",
+      "lark-detail-rail",
+      "lark-detail-start",
+      "lark-rail-code",
+      "lark-rail-column"
+    ],
+    "web/src/features/lark/board/LarkPeek.tsx": [
+      "lark-peek",
+      "lark-peek-column",
+      "lark-peek-start"
+    ],
+    "web/src/features/lark/board/LarkRecordContent.tsx": [
+      "lark-activity",
+      "lark-activity-empty",
+      "lark-activity-entry",
+      "lark-anchor-fallback",
+      "lark-board-disconnected",
+      "lark-links",
+      "lark-mapped-fields",
+      "lark-old-table",
+      "lark-raw-fields",
+      "lark-record-title",
+      "lark-section"
+    ],
+    "web/src/features/lark/board/LarkRequirementsPage.tsx": [
+      "lark-create",
+      "lark-filter-column",
+      "lark-filter-priority",
+      "lark-filter-tags",
+      "lark-mapping-issues",
+      "lark-open-table",
+      "lark-refresh",
+      "lark-refresh-failed",
+      "lark-requirements-page",
+      "lark-search",
+      "lark-source-line",
+      "lark-truncated",
+      "lark-view-menu",
+      "lark-view-missing",
+      "lark-view-switch"
+    ],
+    "web/src/features/lark/board/LarkStates.tsx": [
+      "lark-open",
+      "lark-state"
+    ],
+    "web/src/features/lark/LarkGate.tsx": [
+      "lark-gate",
+      "lark-gate-action",
+      "lark-gate-missing",
+      "lark-relogin-scopes"
+    ],
+    "web/src/features/lark/LarkLoginDialog.tsx": [
+      "lark-login-cancel",
+      "lark-login-code",
+      "lark-login-countdown",
+      "lark-login-dialog",
+      "lark-login-open",
+      "lark-login-phishing",
+      "lark-login-result",
+      "lark-login-retry",
+      "lark-login-retrying",
+      "lark-relogin-scopes"
+    ],
+    "web/src/features/lark/LarkSessionBanner.tsx": [
+      "lark-session-banner",
+      "lark-session-banner-login",
+      "lark-session-banner-setup"
+    ],
     "web/src/features/my-work/MyWorkPage.tsx": [
       "session-activity",
       "setup-checklist",
@@ -228,6 +344,10 @@
       "requirement-peek"
     ],
     "web/src/features/requirements/components/StartSessionDialog.tsx": [
+      "start-lark-anyway",
+      "start-lark-gate",
+      "start-lark-login",
+      "start-lark-setup",
       "start-options-confirm",
       "start-session-dialog",
       "start-trial"
@@ -269,6 +389,31 @@
     "web/src/features/rooms/components/AgentRunDetail.tsx": [
       "run-detail"
     ],
+    "web/src/features/rooms/components/ChangeProposalCard.tsx": [
+      "change-proposal-card",
+      "proposal-actions",
+      "proposal-apply",
+      "proposal-copy",
+      "proposal-delete-note",
+      "proposal-dismiss",
+      "proposal-dismissed-after",
+      "proposal-fields",
+      "proposal-gate",
+      "proposal-open-in-lark",
+      "proposal-other-row",
+      "proposal-outcome",
+      "proposal-preview",
+      "proposal-preview-record",
+      "proposal-preview-toggle",
+      "proposal-problems",
+      "proposal-status",
+      "proposal-target",
+      "proposal-unvalidated",
+      "proposal-value",
+      "reply-proposals",
+      "run-proposals",
+      "run-proposals-chip"
+    ],
     "web/src/features/rooms/components/MentionPicker.tsx": [
       "mention-option",
       "mention-picker"
@@ -282,6 +427,9 @@
       "room-load-older",
       "room-message-stream",
       "room-new-messages"
+    ],
+    "web/src/features/rooms/components/RoomBadges.tsx": [
+      "room-lark-mark"
     ],
     "web/src/features/rooms/components/RoomBody.tsx": [
       "room-empty",
@@ -304,14 +452,22 @@
     ],
     "web/src/features/rooms/components/RoomHeader.tsx": [
       "room-header",
+      "room-header-lark-row",
+      "room-header-open-lark",
+      "room-lark-board-disconnected",
+      "room-lark-missing",
+      "room-lark-old-table",
       "room-members-button"
     ],
     "web/src/features/rooms/components/RoomList.tsx": [
       "room-list",
-      "room-list-item"
+      "room-list-item",
+      "room-list-scope"
     ],
     "web/src/features/rooms/components/RunStatusLine.tsx": [
       "run-card",
+      "run-context",
+      "run-remind-owner",
       "run-retry",
       "run-status",
       "run-stop",
@@ -327,6 +483,7 @@
       "my-agent-share-state",
       "my-agent-subscription-note",
       "my-agent-switch",
+      "my-agent-switch-tip",
       "my-agent-unavailable",
       "requestable-agent-row",
       "share-agent-button",
@@ -343,6 +500,16 @@
     "web/src/features/rooms/RoomsPage.tsx": [
       "room-view",
       "rooms-page"
+    ],
+    "web/src/features/rooms/sections/LarkRooms.tsx": [
+      "create-lark-room",
+      "create-lark-room-form",
+      "lark-new-room",
+      "lark-room-button",
+      "lark-room-item",
+      "lark-room-link",
+      "lark-rooms",
+      "new-lark-room"
     ],
     "web/src/features/rooms/sections/RequirementRoomButton.tsx": [
       "requirement-peek-new-room",
@@ -387,6 +554,21 @@
       "approval-decline",
       "approval-more",
       "approval-origin",
+      "lark-change-appended",
+      "lark-change-clipped",
+      "lark-change-delete-warning",
+      "lark-change-preview-error",
+      "lark-change-raw-toggle",
+      "lark-change-row",
+      "lark-change-table",
+      "lark-change-target",
+      "requirement-create-clipped",
+      "requirement-create-preview-note",
+      "requirement-create-raw-toggle",
+      "requirement-create-row",
+      "requirement-create-same-title",
+      "requirement-create-table",
+      "requirement-create-target",
       "tool-call-duplicate",
       "tool-call-fallback",
       "tool-call-meta",
@@ -450,10 +632,12 @@
     ],
     "web/src/features/sessions/SessionList.tsx": [
       "new-session",
+      "session-list-scope",
       "session-room-task",
       "session-row",
       "session-row-agent",
       "session-row-continued-from",
+      "session-row-lark",
       "session-search",
       "sessions-empty",
       "sessions-rail"
@@ -724,6 +908,38 @@
     "web/src/features/settings/sections/ExecutionSection.tsx": [
       "settings-full-allowed",
       "settings-git-checkpoint"
+    ],
+    "web/src/features/settings/sections/LarkSection.tsx": [
+      "lark-account",
+      "lark-app",
+      "lark-app-edit",
+      "lark-app-error",
+      "lark-app-id",
+      "lark-app-remove",
+      "lark-app-save",
+      "lark-app-secret",
+      "lark-app-site",
+      "lark-copy-scopes",
+      "lark-edit-app",
+      "lark-edit-save",
+      "lark-fix",
+      "lark-identity",
+      "lark-open-console",
+      "lark-pending-login",
+      "lark-proxy-note",
+      "lark-relogin",
+      "lark-relogin-banner",
+      "lark-relogin-scopes",
+      "lark-save-failed",
+      "lark-scopes",
+      "lark-secret-missing",
+      "lark-setup",
+      "lark-sign-in",
+      "lark-sign-out",
+      "lark-site",
+      "lark-site-feishu",
+      "lark-site-lark",
+      "lark-switch"
     ],
     "web/src/features/settings/sections/McpSection.tsx": [
       "mcp-add",

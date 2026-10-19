@@ -1380,11 +1380,27 @@ describe("Gate B HTTP", () => {
       const third = (await post(`/api/v2/sessions/${next.id}/continue`)).json<{ parentSessionId: string; rootSessionId: string }>();
       expect(third).toMatchObject({ parentSessionId: next.id, rootSessionId: source.id });
 
-      // 项目会话：沿用原会话的标题，所属项目不变。
+      // 项目会话：所属项目不变；原会话还是默认名时不抄（新会话也是默认名，按自己的第一条消息起名），有了名字就照抄（会话自动命名 4.1）。
       const project = (await post(`/api/v2/projects/${SESSION_PROJECT_ID}/sessions`)).json<{ id: string; title: string }>();
+      expect(context.sessions.getById(project.id)?.titleSource).toBe("default");
       const projectNext = (await post(`/api/v2/sessions/${project.id}/continue`)).json<{ id: string; title: string }>();
       expect(projectNext.title).toBe(project.title);
+      expect(context.sessions.getById(projectNext.id)?.titleSource).toBe("default");
       expect(context.projectSessionRefs.getBySessionId(projectNext.id)?.remoteProjectId).toBe(SESSION_PROJECT_ID);
+      // 原会话还是第一条消息的占位名：也不抄。
+      expect(context.sessions.setAutoTitle(project.id, "订单分页慢查询怎么回事", "first_message", ["default"])).toBe(true);
+      const placeholderNext = (await post(`/api/v2/sessions/${project.id}/continue`)).json<{ id: string; title: string }>();
+      expect(context.sessions.getById(placeholderNext.id)).toMatchObject({ title: "新会话", titleSource: "default" });
+      expect(context.sessions.setAutoTitle(project.id, "订单分页慢查询", "agent", ["first_message"])).toBe(true);
+      const namedNext = (await post(`/api/v2/sessions/${project.id}/continue`)).json<{ id: string; title: string }>();
+      expect(namedNext.title).toBe("订单分页慢查询");
+      expect(context.sessions.getById(namedNext.id)?.titleSource).toBe("given");
+      // 需求会话：标题是给定的需求标题。
+      expect(context.sessions.getById(source.id)?.titleSource).toBe("given");
+      // 人改名：记为人改的名，之后自动命名不再碰。
+      const renamed = await context.server.inject({ method: "PATCH", url: `/api/v1/sessions/${projectNext.id}`, headers: { ...headers, "idempotency-key": "rename-continued" }, payload: { title: "人起的名" } });
+      expect(renamed.statusCode).toBe(200);
+      expect(context.sessions.getById(projectNext.id)).toMatchObject({ title: "人起的名", titleSource: "user" });
 
       // 在独立工作目录（并行试做的 worktree，S10）里干活的会话：接着做的新会话也在那里，不回到项目目录。
       const worktreePath = join(context.projectRoot, "trial-worktree");

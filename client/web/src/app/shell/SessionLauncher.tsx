@@ -5,6 +5,7 @@ import type { SessionDto } from "@suduo/client-contracts";
 import { StartSessionDialog, type LaunchRequest } from "../../features/requirements/components/StartSessionDialog.js";
 import { requirementKeys } from "../../features/requirements/keys.js";
 import { invalidateProjectLists } from "../../features/requirements/queries.js";
+import { larkBoardKeys } from "../../features/lark/board/queries.js";
 import { useT } from "../../i18n/provider.js";
 import { showMessage } from "../../ui/message.js";
 import { useProjects } from "../project-context.js";
@@ -23,6 +24,11 @@ interface SessionLauncherValue {
 }
 
 const SessionLauncherContext = createContext<SessionLauncherValue | null>(null);
+
+/** 没有外壳（如只渲染某一块的测试）时为 null：调用方据此不显示开工入口。 */
+export function useOptionalSessionLauncher(): SessionLauncherValue | null {
+  return useContext(SessionLauncherContext);
+}
 
 export function useSessionLauncher(): SessionLauncherValue {
   const value = useContext(SessionLauncherContext);
@@ -79,6 +85,11 @@ export function SessionLauncherProvider({ children }: { children: ReactNode }) {
       if (request.kind === "requirement") {
         void queryClient.invalidateQueries({ queryKey: requirementKeys.detail(request.requirementId) });
       }
+      if (request.kind === "external") {
+        // 开工时建立了锚点（LK-n）：Lark 看板的卡片、行详情与锚点跟着刷新。
+        void queryClient.invalidateQueries({ queryKey: larkBoardKeys.items(request.remoteProjectId) });
+        void queryClient.invalidateQueries({ queryKey: ["lark", "project", request.remoteProjectId, "record", request.recordId] });
+      }
       const enter = () => void navigate({ to: "/sessions/$sessionId", params: { sessionId: session.id } });
       if (detached) {
         showMessage(t.shell.sessionLauncher.ready(session.title || t.shell.sessionLauncher.untitled), "success", {
@@ -119,5 +130,7 @@ export function SessionLauncherProvider({ children }: { children: ReactNode }) {
 }
 
 function backgroundKey(request: LaunchRequest): string {
-  return request.kind === "requirement" ? `requirement:${request.requirementId}` : `project:${request.remoteProjectId}`;
+  if (request.kind === "requirement") return `requirement:${request.requirementId}`;
+  if (request.kind === "external") return `external:${request.remoteProjectId}:${request.tableId ?? ""}:${request.recordId}`;
+  return `project:${request.remoteProjectId}`;
 }

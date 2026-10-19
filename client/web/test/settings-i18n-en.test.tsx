@@ -106,6 +106,7 @@ describe("设置页：英文界面", () => {
       "Execution and safety",
       "Network proxy",
       "My capabilities",
+      "Lark",
       "Skills (Codex only)",
       "MCP (Codex only)",
       "Diagnostics",

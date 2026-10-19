@@ -1,7 +1,10 @@
 import { capture, openSection } from "./helpers.js";
 import type { GateCStep } from "./types.js";
 
-/** 设置导航里分组链接的顺序（gate-c 在浏览器里跑，没有「桌面应用」）。Agent 接入整合 A1 的信息架构；能力组 C1-4 起是三项。 */
+/**
+ * 设置导航里分组链接的顺序（gate-c 在浏览器里跑，没有「桌面应用」）。Agent 接入整合 A1 的信息架构；能力组 C1-4 起是三项，
+ * 需求看板接入 Lark X2 起在「我的能力」之后多了 Lark（本机设置，不看云端是否支持外部看板）。
+ */
 const NAV_ORDER = [
   "appearance",
   "notifications",
@@ -12,6 +15,7 @@ const NAV_ORDER = [
   "execution",
   "proxy",
   "capabilities",
+  "lark",
   "skills",
   "mcp",
   "diagnostics",
@@ -25,7 +29,7 @@ const NAV_ORDER = [
  * 1. 分组深链接刷新后仍停在原组；旧版 `/settings#组` 重定向到对应分组；原「模型服务」的旧地址跳到 AI Agent › Codex。
  * 2. 分组导航：通用 · 能力 · 其他三段，没有「Codex」段与「模型服务」；可达各组（按可访问名定位，异常红点不影响名称前缀），
  *    AI Agent 总览点一行进这家的详情页、导航仍落在「AI Agent」。
- *    能力组三项（C1-4）：我的能力、Skills（Codex 自带）、MCP（Codex 自带）；两个旧页面的页头写明只对 Codex 生效，并能跳到我的能力。
+ *    能力组（C1-4 起三项，X2 起加 Lark）：我的能力、Lark、Skills（Codex 自带）、MCP（Codex 自带）；两个旧页面的页头写明只对 Codex 生效，并能跳到我的能力。
  * 3. `SUDUO_MAX_APPROVAL_MODE` 生效时「执行与安全」显示锁定态：「完全访问」不可选，
  *    说明写清是管理员限制、该找谁（界面主文案不出现环境变量名）。
  * 4. 多字段表单有未保存的更改时，离开分组先提醒：继续编辑留在原处，放弃后才离开。

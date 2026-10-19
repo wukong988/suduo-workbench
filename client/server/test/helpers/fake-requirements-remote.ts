@@ -1,4 +1,7 @@
 import type {
+  AnySharedItemDetailDto,
+  ExternalSharedItemDetailDto,
+  ListExternalSharedItemsResponse,
   ListSharedItemsResponse,
   ProjectAiRulesDto,
   ProjectAiRulesVersionDetailDto,
@@ -30,7 +33,13 @@ import type { SessionContextRemote } from "../../src/application/session-tools/s
  * - `fail[方法名]` 设了错误时该方法直接抛出（模拟远程失败）；
  * - `calls` 记录每次调用，便于断言「远程有没有被调用」。
  */
-type RemoteMethod = keyof RequirementToolsRemote | keyof SessionContextRemote | "getSharedItem" | "publishSharedItem" | "getProjectAiRulesVersion";
+type RemoteMethod =
+  | keyof RequirementToolsRemote
+  | keyof SessionContextRemote
+  | "getSharedItem"
+  | "publishSharedItem"
+  | "publishExternalSharedItem"
+  | "getProjectAiRulesVersion";
 
 export const PM: UserSummaryDto = { id: "user-pm", displayName: "李娜" };
 export const DEV: UserSummaryDto = { id: "user-dev", displayName: "陈思远" };
@@ -112,6 +121,8 @@ export class FakeRequirementsRemote implements RequirementToolsRemote, SessionCo
   readonly activity = new Map<string, RequirementActivityEntryDto[]>();
   /** 需求共享对象（多 Agent 协作 S11），新的在前。 */
   readonly sharedItems: SharedItemDetailDto[] = [];
+  /** 外部条目（Lark 的一行）上的共享对象（X5），新的在前。 */
+  readonly externalSharedItems: ExternalSharedItemDetailDto[] = [];
   /** 项目 AI 规范（S11）；null = 从没写过。 */
   aiRules: { version: number; content: string } | null = null;
   /** 历史版本的内容（按版本取）；没有的取 aiRules 里同版本的。 */
@@ -203,10 +214,39 @@ export class FakeRequirementsRemote implements RequirementToolsRemote, SessionCo
     };
   }
 
-  async getSharedItem(itemId: string): Promise<SharedItemDetailDto> {
+  async listExternalSharedItems(externalItemId: string): Promise<ListExternalSharedItemsResponse> {
+    this.enter("listExternalSharedItems", [externalItemId]);
+    return {
+      items: this.externalSharedItems
+        .filter((item) => item.externalItemId === externalItemId)
+        .map((item) => Object.fromEntries(Object.entries(item).filter(([key]) => key !== "content")) as Omit<ExternalSharedItemDetailDto, "content">),
+    };
+  }
+
+  async getSharedItem(itemId: string): Promise<AnySharedItemDetailDto> {
     this.enter("getSharedItem", [itemId]);
-    const item = this.sharedItems.find((entry) => entry.id === itemId);
+    const item = this.sharedItems.find((entry) => entry.id === itemId) ?? this.externalSharedItems.find((entry) => entry.id === itemId);
     if (item === undefined) throw new ApiError(404, "NOT_FOUND", "Shared item not found");
+    return item;
+  }
+
+  async publishExternalSharedItem(externalItemId: string, input: PublishSharedItemRequest): Promise<ExternalSharedItemDetailDto> {
+    this.enter("publishExternalSharedItem", [externalItemId, input]);
+    const item: ExternalSharedItemDetailDto = {
+      id: `external-item-${String(this.externalSharedItems.length + 1)}`,
+      externalItemId,
+      kind: input.kind,
+      title: input.title,
+      source: { agentId: input.agentId ?? null, sessionRef: input.sessionRef ?? null },
+      publishedBy: DEV,
+      publishedAt: "2026-10-17T02:00:00.000Z",
+      sizeBytes: JSON.stringify(input.content).length,
+      retractedAt: null,
+      retractedBy: null,
+      readCount: 0,
+      content: input.content,
+    };
+    this.externalSharedItems.unshift(item);
     return item;
   }
 

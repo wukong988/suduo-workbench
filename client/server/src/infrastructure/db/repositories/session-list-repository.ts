@@ -29,6 +29,15 @@ export interface SessionListEntry {
     number: number | null;
     title: string | null;
   } | null;
+  /** 从外部看板（Lark）的一行开的会话（迁移 028）；其余为 null。 */
+  externalItem: {
+    externalItemId: string;
+    number: number | null;
+    title: string | null;
+    recordId: string;
+    baseToken: string;
+    tableId: string;
+  } | null;
   lastMessage: { role: "user" | "assistant"; text: string } | null;
   /** 房间任务会话对应的房间话题；普通会话为 null。 */
   roomTask: {
@@ -52,6 +61,12 @@ interface SessionListRow extends SessionRow {
   ref_requirement_number: number | null;
   ref_requirement_title: string | null;
   project_ref_remote_project_id: string | null;
+  ext_external_item_id: string | null;
+  ext_number: number | null;
+  ext_title: string | null;
+  ext_record_id: string | null;
+  ext_base_token: string | null;
+  ext_table_id: string | null;
   room_remote_project_id: string | null;
   room_id: string | null;
   room_name: string | null;
@@ -112,6 +127,17 @@ export class SessionListRepository {
               number: row.ref_requirement_number,
               title: row.ref_requirement_title,
             },
+      externalItem:
+        row.ext_external_item_id === null
+          ? null
+          : {
+              externalItemId: row.ext_external_item_id,
+              number: row.ext_number,
+              title: row.ext_title === null || row.ext_title === "" ? null : row.ext_title,
+              recordId: row.ext_record_id ?? "",
+              baseToken: row.ext_base_token ?? "",
+              tableId: row.ext_table_id ?? "",
+            },
       lastMessage:
         row.last_message_role === null || row.last_message_text === null
           ? null
@@ -145,12 +171,15 @@ export function sessionListSql(withCursor: boolean, withRemoteProject = false): 
     "r.requirement_number AS ref_requirement_number,",
     "r.requirement_title AS ref_requirement_title,",
     "ps.remote_project_id AS project_ref_remote_project_id,",
+    "ex.external_item_id AS ext_external_item_id, ex.external_item_number AS ext_number, ex.title_snapshot AS ext_title,",
+    "ex.record_id AS ext_record_id, ex.base_token AS ext_base_token, ex.table_id AS ext_table_id,",
     "rt.remote_project_id AS room_remote_project_id, rt.room_id AS room_id, rt.room_name AS room_name,",
     "rt.thread_root_id AS room_thread_root_id, rt.last_run_id AS room_last_run_id",
     "FROM sessions s",
     "JOIN projects p ON p.id = s.project_id",
     "LEFT JOIN v2_requirement_session_refs r ON r.session_id = s.id",
     "LEFT JOIN v2_project_session_refs ps ON ps.session_id = s.id",
+    "LEFT JOIN v2_external_session_refs ex ON ex.session_id = s.id",
     "LEFT JOIN room_task_sessions rt ON rt.session_id = s.id",
     "WHERE s.state IN (SELECT value FROM json_each(@states))",
     "AND s.kind = @kind",

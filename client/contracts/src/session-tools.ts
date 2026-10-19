@@ -1,3 +1,4 @@
+import type { RequirementPriority, RequirementStatus } from "@suduo/cloud-contracts";
 import type { JsonValue } from "./events.js";
 
 /**
@@ -7,6 +8,7 @@ import type { JsonValue } from "./events.js";
 
 export const SUDUO_TOOL_NAMES = [
   "suduo_requirement_get",
+  "suduo_requirement_list",
   "suduo_requirement_comments",
   "suduo_requirement_attachments",
   "suduo_attachment_view",
@@ -16,6 +18,7 @@ export const SUDUO_TOOL_NAMES = [
   "suduo_notes_save",
   "suduo_comment_submit",
   "suduo_artifact_publish",
+  "suduo_requirement_create",
 ] as const;
 
 export type SuDuoToolName = (typeof SUDUO_TOOL_NAMES)[number];
@@ -41,10 +44,43 @@ export type RetiredSuDuoToolName = (typeof RETIRED_SUDUO_TOOL_NAMES)[number];
 export type ActiveSuDuoToolName = Exclude<SuDuoToolName, RetiredSuDuoToolName>;
 
 /**
- * SuDuo 自带工具里的对外写工具（能力层一期 C1-2，D-T11「固定清单」）：调用前要确认，其余按只读。
- * 运行时没接调用前确认的闸门时也据此判断。
+ * 会话里的 Lark 工具（需求看板接入 Lark X4；需求 4.6、R17；技术设计 K3、K13、七）：SuDuo 自带，只作用于项目接入的那张表。
+ * 有 Lark 看板的项目里所有会话都挂（建会话时定下），与登录状态无关；调用时没设置 / 没登录就说明，不弹确认卡（K22）。
+ * 名字不在 SuDuoToolName 里（与房间工具一样）。
  */
-export const SUDUO_WRITE_TOOL_NAMES = ["suduo_comment_submit"] as const satisfies readonly ActiveSuDuoToolName[];
+export const SUDUO_LARK_READ_TOOL_NAMES = ["suduo_lark_record_get", "suduo_lark_record_search", "suduo_lark_fields", "suduo_lark_doc_read"] as const;
+
+/** Lark 的写工具：改字段、新建行、删除行（调用前确认，ADR-0020；R10）。并行试做的会话不挂（R17）。 */
+export const SUDUO_LARK_WRITE_TOOL_NAMES = ["suduo_lark_record_update", "suduo_lark_record_create", "suduo_lark_record_delete"] as const;
+
+export const SUDUO_LARK_TOOL_NAMES = [...SUDUO_LARK_READ_TOOL_NAMES, ...SUDUO_LARK_WRITE_TOOL_NAMES] as const;
+
+export type SuDuoLarkToolName = (typeof SUDUO_LARK_TOOL_NAMES)[number];
+export type SuDuoLarkWriteToolName = (typeof SUDUO_LARK_WRITE_TOOL_NAMES)[number];
+
+export function isSuDuoLarkToolName(value: string): value is SuDuoLarkToolName {
+  return (SUDUO_LARK_TOOL_NAMES as readonly string[]).includes(value);
+}
+
+export function isSuDuoLarkWriteToolName(value: string): value is SuDuoLarkWriteToolName {
+  return (SUDUO_LARK_WRITE_TOOL_NAMES as readonly string[]).includes(value);
+}
+
+/**
+ * SuDuo 自带工具里的对外写工具（能力层一期 C1-2，D-T11「固定清单」）：调用前要确认，其余按只读。
+ * 运行时没接调用前确认的闸门时也据此判断。X4 起含 Lark 的三个写工具；建需求（会话里查需求与建需求 R1）也是写。
+ */
+export const SUDUO_WRITE_TOOL_NAMES = ["suduo_comment_submit", "suduo_requirement_create", ...SUDUO_LARK_WRITE_TOOL_NAMES] as const;
+
+/**
+ * 每次都要确认、不受「完全同意」覆盖的写工具（技术设计 K11，用户 2026-10-17 确认）：删除 Lark 的行能否恢复未确认，
+ * 按不可逆对外副作用处理（ADR-0004 红线）。确认卡只给「同意 / 拒绝」。
+ */
+export const SUDUO_ALWAYS_ASK_TOOL_NAMES = ["suduo_lark_record_delete"] as const;
+
+export function isAlwaysAskToolName(value: string): boolean {
+  return (SUDUO_ALWAYS_ASK_TOOL_NAMES as readonly string[]).includes(value);
+}
 
 export function isRetiredSuDuoToolName(value: string): value is RetiredSuDuoToolName {
   return (RETIRED_SUDUO_TOOL_NAMES as readonly string[]).includes(value);
@@ -139,6 +175,57 @@ export interface ToolCallConfirmationDto {
     requirement: { number: number | null; title: string | null } | null;
     duplicateOf: { at: number; pending?: boolean } | null;
   };
+  /**
+   * Lark 写工具的卡另带「字段 / 当前 / 写入后」与以谁的身份写（技术设计 K10；需求 11.3「会话确认卡」）：本机服务在出卡前
+   * 以本人身份读当前值（5 秒为限，读不到就写明），不按版本拒绝（ADR-0004）。其他工具没有。
+   */
+  larkChange?: LarkChangePreviewDto;
+  /**
+   * 建需求的卡另带「要建的需求」与项目里标题相同的需求（会话里查需求与建需求 4.3、R7）：本机服务在出卡前补上，
+   * 同名只告知、不拒绝（ADR-0004）。其他工具没有。
+   */
+  requirementCreate?: RequirementCreatePreviewDto;
+}
+
+/** 建需求的确认卡上描述最多显示这么多字；再长的截断并标 summaryClipped（建的时候照完整内容）。 */
+export const REQUIREMENT_CREATE_PREVIEW_SUMMARY_MAX = 2_000;
+
+/** 建需求的预览（确认卡用）。 */
+export interface RequirementCreatePreviewDto {
+  /** 建在哪个项目（本机记的项目名）；取不到为 null。 */
+  project: { name: string } | null;
+  title: string;
+  /** 描述（Markdown，可空）；太长时只有前面一部分，summaryClipped 为 true。 */
+  summary: string;
+  summaryClipped?: true;
+  status: RequirementStatus;
+  priority: RequirementPriority | null;
+  assignee: { name: string } | null;
+  /** 以谁的身份建（当前登录的成员）；取不到为 null。 */
+  creator: { name: string } | null;
+  /** 项目里标题相同的需求（去首尾空格、不分大小写）；只告知，不拒绝（R7）。 */
+  sameTitle: Array<{ number: number; title: string }>;
+  /** 同名需求没查成或没查全（搜到的太多，只翻了前几页）：卡上写明，照样可以决定。 */
+  sameTitleUnchecked?: true;
+}
+
+/** Lark 写入的预览（确认卡与改动提案共用，技术设计 K10 / 4.3）。 */
+/** Lark 确认卡上当前值、写入后的值最多显示这么多字；再长的截断并标 clipped，卡上写明「只显示前 N 字」（写入照完整内容）。 */
+export const LARK_CHANGE_PREVIEW_TEXT_MAX = 2_000;
+
+export interface LarkChangePreviewDto {
+  operation: "update" | "create" | "delete";
+  /** 写哪一行：新建时 recordId 为 null；title 是这一行现在的标题（读不到为空串）；code 是锚点短代号（LK-12），还没有锚点为 null。 */
+  record: { recordId: string | null; title: string; code: string | null };
+  /**
+   * 改哪些字段：current 是现在的值（新建、读不到为 null），next 是写入后的值；文字追加时 appended 是追加的那段；
+   * clipped：当前值或写入后的值太长，只显示了前面一部分（界面写明）。删除时为空。
+   */
+  fields: Array<{ name: string; current: string | null; next: string; appended?: string; clipped?: true }>;
+  /** 以谁的 Lark 身份写（R26）；没登录为 null。 */
+  identity: { name: string } | null;
+  /** 读不到当前值的原因（timeout = 5 秒内没读到；unreadable = 读取失败）：卡上写明，照样可以决定。 */
+  previewError?: "timeout" | "unreadable";
 }
 
 /** 工具来源：SuDuo 自带，或成员在 SuDuo 里添加的「我的 MCP」（显示「我的 MCP <名>」）。 */
@@ -159,6 +246,17 @@ export const TOOL_CALL_CONFIRM_OPTIONS = [
   { id: "acceptForSession", decision: "acceptForSession" },
   { id: "decline", decision: "decline" },
 ] as const;
+
+/** 每次都要确认的工具（删除 Lark 的行，K11）的卡：没有「完全同意」。 */
+export const TOOL_CALL_ALWAYS_ASK_OPTIONS = [
+  { id: "accept", decision: "accept" },
+  { id: "decline", decision: "decline" },
+] as const;
+
+/** 这个工具（交给 Agent 的名字，不带 suduo 前缀）的确认卡用哪组选项。 */
+export function toolCallConfirmOptions(mcpTool: string): typeof TOOL_CALL_CONFIRM_OPTIONS | typeof TOOL_CALL_ALWAYS_ASK_OPTIONS {
+  return isAlwaysAskToolName("suduo_" + mcpTool) ? TOOL_CALL_ALWAYS_ASK_OPTIONS : TOOL_CALL_CONFIRM_OPTIONS;
+}
 
 /** 调用参数存进确认卡的上限（JSON 字符数）；超过就存截断后的 JSON 文本。 */
 const TOOL_CALL_ARGUMENTS_LIMIT = 16_000;
@@ -193,6 +291,75 @@ export function toolCallConfirmationOf(payload: unknown): ToolCallConfirmationDt
     channel: card["channel"] === "fallback" ? "fallback" : "agent",
     expiresAt: typeof card["expiresAt"] === "number" ? card["expiresAt"] : null,
     ...commentOf(card["comment"]),
+    ...larkChangeOf(card["larkChange"]),
+    ...requirementCreateOf(card["requirementCreate"]),
+  };
+}
+
+function requirementCreateOf(value: unknown): Pick<ToolCallConfirmationDto, "requirementCreate"> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return {};
+  const preview = value as Record<string, unknown>;
+  if (typeof preview["title"] !== "string" || typeof preview["status"] !== "string") return {};
+  const named = (entry: unknown): { name: string } | null => {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return null;
+    const name = (entry as Record<string, unknown>)["name"];
+    return typeof name === "string" ? { name } : null;
+  };
+  const sameTitle = Array.isArray(preview["sameTitle"]) ? preview["sameTitle"] : [];
+  return {
+    requirementCreate: {
+      project: named(preview["project"]),
+      title: preview["title"],
+      summary: typeof preview["summary"] === "string" ? preview["summary"] : "",
+      ...(preview["summaryClipped"] === true ? { summaryClipped: true as const } : {}),
+      status: preview["status"] as RequirementStatus,
+      priority: typeof preview["priority"] === "string" ? (preview["priority"] as RequirementPriority) : null,
+      assignee: named(preview["assignee"]),
+      creator: named(preview["creator"]),
+      sameTitle: sameTitle.flatMap((entry): RequirementCreatePreviewDto["sameTitle"] => {
+        if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return [];
+        const item = entry as Record<string, unknown>;
+        return typeof item["number"] === "number" && typeof item["title"] === "string" ? [{ number: item["number"], title: item["title"] }] : [];
+      }),
+      ...(preview["sameTitleUnchecked"] === true ? { sameTitleUnchecked: true as const } : {}),
+    },
+  };
+}
+
+function larkChangeOf(value: unknown): Pick<ToolCallConfirmationDto, "larkChange"> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return {};
+  const change = value as Record<string, unknown>;
+  const operation = change["operation"];
+  if (operation !== "update" && operation !== "create" && operation !== "delete") return {};
+  const record = (change["record"] ?? {}) as Record<string, unknown>;
+  const identity = change["identity"] as Record<string, unknown> | null | undefined;
+  const fields = Array.isArray(change["fields"]) ? change["fields"] : [];
+  const previewError = change["previewError"];
+  return {
+    larkChange: {
+      operation,
+      record: {
+        recordId: typeof record["recordId"] === "string" ? record["recordId"] : null,
+        title: typeof record["title"] === "string" ? record["title"] : "",
+        code: typeof record["code"] === "string" ? record["code"] : null,
+      },
+      fields: fields.flatMap((entry): LarkChangePreviewDto["fields"] => {
+        if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return [];
+        const field = entry as Record<string, unknown>;
+        if (typeof field["name"] !== "string" || typeof field["next"] !== "string") return [];
+        return [
+          {
+            name: field["name"],
+            current: typeof field["current"] === "string" ? field["current"] : null,
+            next: field["next"],
+            ...(typeof field["appended"] === "string" ? { appended: field["appended"] } : {}),
+            ...(field["clipped"] === true ? { clipped: true as const } : {}),
+          },
+        ];
+      }),
+      identity: identity !== null && typeof identity === "object" && typeof identity["name"] === "string" ? { name: identity["name"] } : null,
+      ...(previewError === "timeout" || previewError === "unreadable" ? { previewError } : {}),
+    },
   };
 }
 
@@ -233,13 +400,37 @@ export interface SuDuoToolItemExtras {
   source?: ToolCallSourceDto;
   /** full = 这次写调用是按本会话的「完全同意」放行的（没再问）。 */
   consent?: "full";
+  /**
+   * Lark 工具这次因为本机的 Lark 用不了而没做成（没设置 / 没登录 / 要重新登录 / 应用有问题；需求看板接入 Lark X7 复核 M6）：
+   * 会话页据此在顶部提示「Lark 未登录 · 登录」——只在这个会话真用到 Lark 时才提示，没打算用 Lark 的人不被打扰。
+   */
+  larkUnavailable?: "no_app" | "signed_out" | "needs_relogin" | "app_error";
+}
+
+/** 会话挂在外部看板的哪一行（需求看板接入 Lark X4；开会话时记下的快照）。 */
+export interface SessionExternalItemDto {
+  externalItemId: string;
+  /** 短代号的数字（LK-12 的 12）。 */
+  number: number | null;
+  /** 开会话时的标题快照（可能比 Lark 的旧）。 */
+  title: string | null;
+  site: "lark" | "feishu";
+  baseToken: string;
+  tableId: string;
+  recordId: string;
 }
 
 /** `GET /api/v1/sessions/:id/context`：会话关联的 SuDuo 上下文。 */
 export interface SessionContextDto {
   sessionId: string;
-  /** requirement = 从需求创建；project = 项目会话（建时记下了所属项目）；none = 不属于任何项目。 */
-  kind: "requirement" | "project" | "none";
+  /** requirement = 从需求创建；external = 从外部看板（Lark）的一行创建；project = 项目会话（建时记下了所属项目）；none = 不属于任何项目。 */
+  kind: "requirement" | "external" | "project" | "none";
+  /** kind 为 external 时是那一行；其余缺省或为 null。 */
+  externalItem?: SessionExternalItemDto | null;
+  /**
+   * 这个会话挂没挂 Lark 工具（建会话时定下，K13）；会话页据此决定要不要提示「Lark 未登录」。不知道（旧会话、没走工具服务的线程）时缺省。
+   */
+  larkTools?: boolean;
   /** tools = 新版（挂 suduo_* 工具）；legacy = 旧版（快照与现状文件，已不再刷新）；none 时为 null。 */
   contextMode: "tools" | "legacy" | null;
   remoteProjectId: string | null;

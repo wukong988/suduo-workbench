@@ -227,6 +227,15 @@ export class AgentRunRepository {
     );
   }
 
+  /** 读取说明（外部讨论，X5）：code 与参数整体替换。 */
+  async setContext(executor: QueryExecutor, runId: string, context: { code: string; params: AgentRunTextParams | null }): Promise<void> {
+    await executor.query("UPDATE agent_runs SET context_code = $2, context_params = $3::jsonb WHERE id = $1", [
+      runId,
+      context.code,
+      context.params === null ? null : JSON.stringify(context.params),
+    ]);
+  }
+
   /** 停止：排队中直接停；执行中只标记 stop_requested，由所有者本机中断后回写。返回是否有变化。 */
   async requestStop(executor: QueryExecutor, run: RunLockRow, reason: AgentRunCloudReasonCode): Promise<boolean> {
     const values = reasonValues(cloudReason(reason));
@@ -263,6 +272,7 @@ export class AgentRunRepository {
         UPDATE agent_runs
         SET status = $2::varchar, reason = $3, reason_code = $4, reason_params = $5::jsonb, queued_at = clock_timestamp(),
             progress = NULL, progress_code = NULL, progress_params = NULL, summary = NULL, stop_requested = false,
+            context_code = NULL, context_params = NULL,
             events = '[]'::jsonb, reply_message_id = NULL, started_at = NULL,
             finished_at = CASE WHEN $2::varchar = 'offline' THEN now() END
         WHERE id = $1

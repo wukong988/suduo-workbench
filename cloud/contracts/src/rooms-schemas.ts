@@ -1,7 +1,15 @@
 import {
+  CHANGE_PROPOSAL_DECISIONS,
+  CHANGE_PROPOSAL_MAX_FIELDS,
+  CHANGE_PROPOSAL_OPERATIONS,
+  CHANGE_PROPOSAL_TEXT_MAX,
+} from "./change-proposals.js";
+import { EXTERNAL_TOKEN_PATTERN } from "./external-boards.js";
+import {
   AGENT_KIND_PATTERN,
   AGENT_RUN_STATUSES,
   AGENT_SHARE_DURATIONS,
+  ROOM_LIST_TARGETS,
 } from "./rooms.js";
 
 /**
@@ -33,6 +41,26 @@ export const ROOM_MESSAGE_SEARCH_MAX_LIMIT = 50;
 /** 单条消息正文上限（与数据库约束一致）。 */
 export const ROOM_MESSAGE_BODY_MAX_LENGTH = 100_000;
 
+/** 外部系统的标识（行 id、字段 id）。 */
+const externalId = { type: "string", pattern: EXTERNAL_TOKEN_PATTERN } as const;
+
+/**
+ * 改动提案的一个字段（X6）。`value` 不写类型：Agent 给的取值原样存（字符串、数字、布尔、数组、对象都行），写入时再按字段类型转换；
+ * 不写类型也避开了 ajv 的类型强转。整条提案的大小（32KB）由服务端按序列化后的字节数判断。
+ */
+const changeProposalField = {
+  type: "object",
+  additionalProperties: false,
+  required: ["fieldId", "name", "mode", "value", "text"],
+  properties: {
+    fieldId: { type: ["string", "null"], pattern: EXTERNAL_TOKEN_PATTERN },
+    name: { type: "string", minLength: 1, maxLength: 200 },
+    mode: { type: "string", enum: ["set", "append"] },
+    value: {},
+    text: { type: "string", maxLength: CHANGE_PROPOSAL_TEXT_MAX },
+  },
+} as const;
+
 export const REQUIREMENTS_V2_ROOM_SCHEMAS = {
   createRequirementRoom: {
     type: "object",
@@ -40,6 +68,23 @@ export const REQUIREMENTS_V2_ROOM_SCHEMAS = {
     properties: {
       name: { type: "string", minLength: 1, maxLength: 120 },
       memberIds: { type: "array", maxItems: 200, items: uuid },
+    },
+  },
+  /** 外部条目上建讨论：与需求房间同一形状（需求看板接入 Lark X5）。 */
+  createExternalItemRoom: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      name: { type: "string", minLength: 1, maxLength: 120 },
+      memberIds: { type: "array", maxItems: 200, items: uuid },
+    },
+  },
+  /** 项目房间列表：缺省 requirement（与外部看板之前一致，老客户端不带这个参数）。 */
+  listProjectRooms: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      targets: { type: "string", enum: ROOM_LIST_TARGETS },
     },
   },
   updateRoom: {
@@ -180,6 +225,8 @@ export const REQUIREMENTS_V2_ROOM_SCHEMAS = {
       progress: { type: "string", maxLength: 2_000 },
       progressCode: runTextCode,
       progressParams: runTextParams,
+      contextCode: runTextCode,
+      contextParams: runTextParams,
       events: runEvents,
     },
   },
@@ -190,7 +237,51 @@ export const REQUIREMENTS_V2_ROOM_SCHEMAS = {
     properties: {
       replyBody: { type: "string", minLength: 1, maxLength: ROOM_MESSAGE_BODY_MAX_LENGTH },
       summary: { type: "string", maxLength: 2_000 },
+      contextCode: runTextCode,
+      contextParams: runTextParams,
       events: runEvents,
+    },
+  },
+  /** 房间任务提出改动提案（X6）。 */
+  createChangeProposal: {
+    type: "object",
+    additionalProperties: false,
+    required: ["operation", "fields", "validated"],
+    properties: {
+      operation: { type: "string", enum: CHANGE_PROPOSAL_OPERATIONS },
+      // 用类型联合而不是 anyOf：ajv 类型强转会先把 null 转成空串。
+      recordId: { type: ["string", "null"], pattern: EXTERNAL_TOKEN_PATTERN },
+      title: { type: "string", maxLength: 10_000 },
+      fields: { type: "array", maxItems: CHANGE_PROPOSAL_MAX_FIELDS, items: changeProposalField },
+      validated: { type: "boolean" },
+    },
+  },
+  /** 追加一条决定（X6）。 */
+  decideChangeProposal: {
+    type: "object",
+    additionalProperties: false,
+    required: ["decision"],
+    properties: {
+      decision: { type: "string", enum: CHANGE_PROPOSAL_DECISIONS },
+      larkUser: {
+        type: "object",
+        additionalProperties: false,
+        required: ["openId", "name"],
+        properties: {
+          openId: { type: "string", minLength: 1, maxLength: 128 },
+          name: { type: "string", maxLength: 200 },
+        },
+      },
+      result: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          code: { type: "string", minLength: 1, maxLength: 64 },
+          message: { type: "string", maxLength: 2_000 },
+          field: { type: "string", maxLength: 200 },
+          recordId: externalId,
+        },
+      },
     },
   },
   finishAgentRun: {
@@ -202,6 +293,8 @@ export const REQUIREMENTS_V2_ROOM_SCHEMAS = {
       reason: { type: "string", maxLength: 2_000 },
       reasonCode: runTextCode,
       reasonParams: runTextParams,
+      contextCode: runTextCode,
+      contextParams: runTextParams,
       events: runEvents,
     },
   },

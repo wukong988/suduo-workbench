@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { mkdir, rename, unlink, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { formatRequirementNumber } from "@suduo/cloud-contracts";
+import { formatTargetCode } from "../session-tools/format.js";
+import type { ExternalSessionRefRepository } from "../../infrastructure/db/repositories/external-session-ref-repository.js";
 import { messagesFor, type ServerMessages } from "../../i18n/messages/index.js";
 import type { EventRepository } from "../../infrastructure/db/repositories/event-repository.js";
 import type { RequirementSessionRefRepository } from "../../infrastructure/db/repositories/requirement-session-ref-repository.js";
@@ -29,6 +31,8 @@ export interface SessionReaderDependencies {
   events: Pick<EventRepository, "listBackfill" | "maxSeq">;
   references: Pick<SessionReferenceRepository, "record" | "lastRead">;
   requirementRefs: Pick<RequirementSessionRefRepository, "getBySessionId">;
+  /** 从外部看板（Lark）的一行开的会话（X4）：标签用短代号 LK-n。 */
+  externalRefs?: Pick<ExternalSessionRefRepository, "getBySessionId">;
   /** 会话的工作区改动（相对会话基线）；没有时「改动」退回 Agent 报告的文件改动。 */
   workspace?: {
     hasBaseline(sessionId: string): Promise<boolean>;
@@ -159,6 +163,9 @@ export class SessionReaderService {
     const requirement = this.deps.requirementRefs.getBySessionId(session.id);
     if (requirement !== null && requirement.requirementNumber !== null) {
       parts.push(formatRequirementNumber(requirement.requirementNumber));
+    } else {
+      const external = this.deps.externalRefs?.getBySessionId(session.id) ?? null;
+      if (external !== null && external.externalItemNumber !== null) parts.push(formatTargetCode({ kind: "external", source: "lark", number: external.externalItemNumber }));
     }
     parts.push(r.sessionState[session.state] ?? session.state);
     if (options.rounds !== null) parts.push(r.rounds(options.rounds));

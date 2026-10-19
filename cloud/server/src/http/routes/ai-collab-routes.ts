@@ -1,5 +1,7 @@
 import {
   REQUIREMENTS_V2_SCHEMAS,
+  isExternalSharedItem,
+  type AnySharedItemDetailDto,
   type PublishSharedItemRequest,
   type RecordAiActivityRequest,
   type SaveProjectAiRulesRequest,
@@ -18,14 +20,37 @@ const PUBLISH_BODY_LIMIT = 3 * 1024 * 1024;
  * 变化在事务提交后推 SSE（不带正文）。
  */
 export function registerAiCollabRoutes(server: FastifyInstance, service: AiCollabService, events: RequirementsEventHub): void {
+  /** 共享对象有变化：挂在需求上的推 `shared_item.changed`（不变），挂在外部条目上的推 `external_item.changed {what: shared_items}`（X5）。 */
+  const sharedItemChanged = (projectId: string, item: AnySharedItemDetailDto) => {
+    if (isExternalSharedItem(item)) events.publish({ type: "external_item.changed", projectId, externalItemId: item.externalItemId, what: "shared_items" });
+    else events.publish({ type: "shared_item.changed", projectId, requirementId: item.requirementId });
+  };
+
   server.post<{ Params: { requirementId: string }; Body: PublishSharedItemRequest }>(
     "/v2/requirements/:requirementId/shared-items",
     { bodyLimit: PUBLISH_BODY_LIMIT, schema: { params: idSchema("requirementId"), body: REQUIREMENTS_V2_SCHEMAS.publishSharedItem } },
     async (request, reply) => {
-      const { item, projectId } = await service.publish(actorId(request), request.params.requirementId, request.body);
-      events.publish({ type: "shared_item.changed", projectId, requirementId: item.requirementId });
+      const { item, projectId } = await service.publish(actorId(request), { kind: "requirement", id: request.params.requirementId }, request.body);
+      sharedItemChanged(projectId, item);
       return reply.code(201).send(item);
     },
+  );
+
+  // 外部条目（Lark 的一行）上的共享对象（需求看板接入 Lark X5，需求 4.9）：新 DTO，带 externalItemId、不带 requirementId。
+  server.post<{ Params: { externalItemId: string }; Body: PublishSharedItemRequest }>(
+    "/v2/external-items/:externalItemId/shared-items",
+    { bodyLimit: PUBLISH_BODY_LIMIT, schema: { params: idSchema("externalItemId"), body: REQUIREMENTS_V2_SCHEMAS.publishSharedItem } },
+    async (request, reply) => {
+      const { item, projectId } = await service.publish(actorId(request), { kind: "external", id: request.params.externalItemId }, request.body);
+      sharedItemChanged(projectId, item);
+      return reply.code(201).send(item);
+    },
+  );
+
+  server.get<{ Params: { externalItemId: string } }>(
+    "/v2/external-items/:externalItemId/shared-items",
+    { schema: { params: idSchema("externalItemId") } },
+    async (request) => service.listExternal(request.params.externalItemId),
   );
 
   server.get<{ Params: { requirementId: string } }>(
@@ -46,7 +71,7 @@ export function registerAiCollabRoutes(server: FastifyInstance, service: AiColla
     { schema: { params: idSchema("itemId") } },
     async (request) => {
       const { item, changed, projectId } = await service.retract(request.params.itemId, actorId(request));
-      if (changed) events.publish({ type: "shared_item.changed", projectId, requirementId: item.requirementId });
+      if (changed) sharedItemChanged(projectId, item);
       return item;
     },
   );
@@ -92,11 +117,28 @@ export function registerAiCollabRoutes(server: FastifyInstance, service: AiColla
     "/v2/requirements/:requirementId/ai-activity",
     { schema: { params: idSchema("requirementId"), body: REQUIREMENTS_V2_SCHEMAS.recordAiActivity } },
     async (request) => {
-      const { activity, projectId, changed } = await service.record(actorId(request), request.params.requirementId, request.body);
+      const { activity, projectId, changed } = await service.record(actorId(request), { kind: "requirement", id: request.params.requirementId }, request.body);
       // 补发的旧状态没改动任何东西：不推。
-      if (changed) events.publish({ type: "ai_activity.changed", projectId, requirementId: activity.requirementId });
+      if (changed) events.publish({ type: "ai_activity.changed", projectId, requirementId: request.params.requirementId });
       return activity;
     },
+  );
+
+  // 外部条目上的协作记录（X5）：同一成员、类型、本机编号再报时按外部条目那条唯一键更新。
+  server.post<{ Params: { externalItemId: string }; Body: RecordAiActivityRequest }>(
+    "/v2/external-items/:externalItemId/ai-activity",
+    { schema: { params: idSchema("externalItemId"), body: REQUIREMENTS_V2_SCHEMAS.recordAiActivity } },
+    async (request) => {
+      const { activity, projectId, changed } = await service.record(actorId(request), { kind: "external", id: request.params.externalItemId }, request.body);
+      if (changed) events.publish({ type: "external_item.changed", projectId, externalItemId: request.params.externalItemId, what: "ai_activity" });
+      return activity;
+    },
+  );
+
+  server.get<{ Params: { externalItemId: string } }>(
+    "/v2/external-items/:externalItemId/ai-activity",
+    { schema: { params: idSchema("externalItemId") } },
+    async (request) => service.externalActivity(request.params.externalItemId),
   );
 
   server.get<{ Params: { requirementId: string } }>(

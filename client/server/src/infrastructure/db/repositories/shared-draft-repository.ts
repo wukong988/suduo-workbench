@@ -10,7 +10,11 @@ export interface SharedDraftRecord {
   kind: SharedItemKind;
   sessionId: string | null;
   reviewId: string | null;
-  remoteRequirementId: string;
+  /**
+   * 挂在哪条 SuDuo 需求上。迁移 028 起改为可空：挂外部条目（Lark 的一行，X5）的草稿这里为 null、`externalItemId` 非空，两者恰好一个。
+   */
+  remoteRequirementId: string | null;
+  externalItemId: string | null;
   agentId: string | null;
   title: string;
   content: SharedItemContent;
@@ -27,7 +31,8 @@ interface Row {
   kind: SharedItemKind;
   session_id: string | null;
   review_id: string | null;
-  remote_requirement_id: string;
+  remote_requirement_id: string | null;
+  external_item_id: string | null;
   agent_id: string | null;
   title: string;
   content_json: string;
@@ -45,7 +50,10 @@ export class SharedDraftRepository {
     kind: SharedItemKind;
     sessionId: string | null;
     reviewId?: string | null;
-    remoteRequirementId: string;
+    /** 挂在 SuDuo 需求上（与 externalItemId 恰好给一个）。 */
+    remoteRequirementId: string | null;
+    /** 挂在外部条目上（X5）。 */
+    externalItemId?: string | null;
     agentId: string | null;
     title: string;
     content: SharedItemContent;
@@ -57,8 +65,8 @@ export class SharedDraftRepository {
     this.database
       .prepare(
         [
-          "INSERT INTO shared_drafts (id, kind, session_id, review_id, remote_requirement_id, agent_id, title, content_json, status, user_edited, created_at, updated_at)",
-          "VALUES (@id, @kind, @sessionId, @reviewId, @remoteRequirementId, @agentId, @title, @content, 'draft', @userEdited, @now, @now)",
+          "INSERT INTO shared_drafts (id, kind, session_id, review_id, remote_requirement_id, external_item_id, agent_id, title, content_json, status, user_edited, created_at, updated_at)",
+          "VALUES (@id, @kind, @sessionId, @reviewId, @remoteRequirementId, @externalItemId, @agentId, @title, @content, 'draft', @userEdited, @now, @now)",
         ].join(" "),
       )
       .run({
@@ -67,6 +75,7 @@ export class SharedDraftRepository {
         sessionId: input.sessionId,
         reviewId: input.reviewId ?? null,
         remoteRequirementId: input.remoteRequirementId,
+        externalItemId: input.externalItemId ?? null,
         agentId: input.agentId,
         title: input.title,
         content: serializeJson(input.content as never),
@@ -116,6 +125,7 @@ function map(row: Row): SharedDraftRecord {
     sessionId: row.session_id,
     reviewId: row.review_id,
     remoteRequirementId: row.remote_requirement_id,
+    externalItemId: row.external_item_id,
     agentId: row.agent_id,
     title: row.title,
     content: parseJson(row.content_json) as unknown as SharedItemContent,

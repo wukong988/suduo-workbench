@@ -127,8 +127,9 @@ export function toolCallSubject(card: ToolCallConfirmationDto, t: Messages = mes
 
 /** 任一 SuDuo 工具（需求、房间、会话工具）的动作名；不认识的返回 null。 */
 function suDuoToolTitle(tool: string, t: Messages): string | null {
-  const { labels, roomLabels, sessionLabels } = t.timeline.suDuoTool;
+  const { labels, roomLabels, sessionLabels, larkLabels } = t.timeline.suDuoTool;
   if (Object.hasOwn(labels, tool)) return labels[tool as keyof typeof labels];
+  if (Object.hasOwn(larkLabels, tool)) return larkLabels[tool as keyof typeof larkLabels];
   if (Object.hasOwn(roomLabels, tool)) return roomLabels[tool as keyof typeof roomLabels];
   if (Object.hasOwn(sessionLabels, tool)) return sessionLabels[tool as keyof typeof sessionLabels];
   return null;

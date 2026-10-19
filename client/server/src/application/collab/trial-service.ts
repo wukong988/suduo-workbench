@@ -1,3 +1,4 @@
+import { formatTargetCode } from "../session-tools/format.js";
 import { existsSync } from "node:fs";
 import { realpath, rmdir } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -50,6 +51,8 @@ export interface TrialDependencies {
     localProject: ProjectRecord;
     remoteProjectId: string;
     requirement: { id: string; number: number | null; title: string } | null;
+    /** 从外部看板（Lark）的一行发起（X4）：外部条目与短代号。 */
+    external?: { id: string; number: number | null; title: string } | null;
   }>;
   /** 本机项目（采用、清理、准备都在发起时的那个本机项目里做，不随目录关联改变）。 */
   localProject(projectId: string): ProjectRecord | null;
@@ -121,7 +124,8 @@ export class TrialService {
 
   /** 发起前 / 采用前看一眼：是不是 git 仓库、当前分支、有没有未提交的改动、这个项目上次用的准备命令。 */
   async precheck(target: TrialTarget): Promise<TrialPrecheckDto> {
-    const { localProject } = await this.deps.resolveTarget(target);
+    // 只看本机项目（X4 复核）：从 Lark 的一行发起时不在发起前就建锚点、读 Lark，按所属项目找本机目录。
+    const { localProject } = await this.deps.resolveTarget("larkRecordId" in target ? { remoteProjectId: target.remoteProjectId } : target);
     const state = await this.deps.worktrees.inspect(localProject.rootPath);
     return {
       isGitRepo: state !== null,
@@ -152,13 +156,22 @@ export class TrialService {
     // 准备命令记在本机库里（按项目取上次的）：不放仓库，免得别的会话改了仓库里的文件就换掉要跑的命令。
     const setupCommand =
       typeof input.setupCommand === "string" ? (input.setupCommand.trim() === "" ? null : input.setupCommand.trim()) : this.deps.trials.lastSetupCommand(project.id);
-    const label = resolved.requirement === null || resolved.requirement.number === null ? null : `REQ-${String(resolved.requirement.number)}`;
-    const requirementLabel = resolved.requirement === null ? null : [label, resolved.requirement.title].filter((part) => part !== null && part !== "").join(" ");
+    // 分支名与标签用目标的短代号（技术设计 K4）：SuDuo 需求「REQ-n」，Lark 的一行「LK-n」。
+    const external = resolved.external ?? null;
+    const label =
+      resolved.requirement !== null && resolved.requirement.number !== null
+        ? formatTargetCode({ kind: "requirement", number: resolved.requirement.number })
+        : external !== null && external.number !== null
+          ? formatTargetCode({ kind: "external", source: "lark", number: external.number })
+          : null;
+    const titled = resolved.requirement ?? external;
+    const requirementLabel = titled === null ? null : [label, titled.title].filter((part) => part !== null && part !== "").join(" ");
     const projectSubdir = await subdirOf(repo.gitRoot, project.rootPath);
     const { group, entries } = await this.serial(project.id, async () => {
       const group = this.deps.trials.createGroup({
         projectId: project.id,
         remoteRequirementId: resolved.requirement?.id ?? null,
+        externalItemId: external?.id ?? null,
         requirementLabel,
         remoteProjectId: resolved.remoteProjectId,
         label,
@@ -219,6 +232,7 @@ export class TrialService {
       projectId: group.projectId,
       remoteProjectId: group.remoteProjectId,
       remoteRequirementId: group.remoteRequirementId,
+      externalItemId: group.externalItemId ?? null,
       requirementLabel: group.requirementLabel,
       task: group.task,
       baseCommit: group.baseCommit,
@@ -415,7 +429,16 @@ export class TrialService {
   /** 协作记录（S11，P2-D1）：有会话了就按会话的开关（会话开出来之前的「开始」没有会话可关）。 */
   private report(group: TrialGroupRecord, entry: TrialEntryRecord, status: string): void {
     const sessionId = this.deps.trials.getEntry(entry.id)?.sessionId ?? entry.sessionId;
-    this.deps.activity?.({ sessionId, requirementId: group.remoteRequirementId, localRef: entry.id, kind: "trial", status, agentId: entry.agentId, branch: entry.branch });
+    this.deps.activity?.({
+      sessionId,
+      requirementId: group.remoteRequirementId,
+      externalItemId: group.externalItemId ?? null,
+      localRef: entry.id,
+      kind: "trial",
+      status,
+      agentId: entry.agentId,
+      branch: entry.branch,
+    });
   }
 
   private async entryDto(group: TrialGroupRecord, entry: TrialEntryRecord, root: string | null): Promise<TrialEntryDto> {

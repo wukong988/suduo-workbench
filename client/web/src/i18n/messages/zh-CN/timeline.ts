@@ -171,6 +171,8 @@ export const timeline = {
     /** 需求工具的动作名，键是工具名（标识符不译）。 */
     labels: {
       suduo_requirement_get: "查看需求",
+      suduo_requirement_list: "查需求列表",
+      suduo_requirement_create: "新建需求",
       suduo_requirement_comments: "查看评论",
       suduo_requirement_attachments: "查看附件清单",
       suduo_attachment_view: "查看附件",
@@ -187,6 +189,16 @@ export const timeline = {
       suduo_session_read: "读取会话",
     },
     /** 房间共享 Agent 的房间工具（只读）的动作名。 */
+    /** 会话里的 Lark 工具（需求看板接入 Lark X4）的动作名。 */
+    larkLabels: {
+      suduo_lark_record_get: "读取 Lark 的一行",
+      suduo_lark_record_search: "在 Lark 表里找行",
+      suduo_lark_fields: "查看 Lark 表的字段",
+      suduo_lark_doc_read: "读取 Lark 文档",
+      suduo_lark_record_update: "改 Lark 的一行",
+      suduo_lark_record_create: "在 Lark 里新建一行",
+      suduo_lark_record_delete: "删除 Lark 的一行",
+    },
     roomLabels: {
       suduo_room_history: "翻看房间消息",
       suduo_room_search: "搜索房间消息",

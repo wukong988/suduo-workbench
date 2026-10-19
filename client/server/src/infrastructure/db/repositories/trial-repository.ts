@@ -12,9 +12,11 @@ export interface TrialGroupRecord {
   id: string;
   projectId: string;
   remoteRequirementId: string | null;
+  /** 从外部看板（Lark）的一行发起时的外部条目（迁移 028）；其余为 null。 */
+  externalItemId?: string | null;
   requirementLabel: string | null;
   remoteProjectId: string | null;
-  /** 需求编号（REQ-12）；没有编号为 null。 */
+  /** 需求编号（REQ-12）或外部条目短代号（LK-3）；没有编号为 null。 */
   label: string | null;
   locale: Locale;
   /** 项目目录在 git 仓库里的相对位置（仓库根为空串）。 */
@@ -56,6 +58,7 @@ interface GroupRow {
   id: string;
   project_id: string;
   remote_requirement_id: string | null;
+  external_item_id: string | null;
   requirement_label: string | null;
   remote_project_id: string | null;
   label: string | null;
@@ -100,14 +103,15 @@ export class TrialRepository {
     this.database
       .prepare(
         [
-          "INSERT INTO trial_groups (id, project_id, remote_requirement_id, requirement_label, remote_project_id, label, locale, project_subdir, task, base_commit, base_branch, setup_command, status, created_at, updated_at)",
-          "VALUES (@id, @projectId, @remoteRequirementId, @requirementLabel, @remoteProjectId, @label, @locale, @projectSubdir, @task, @baseCommit, @baseBranch, @setupCommand, 'active', @now, @now)",
+          "INSERT INTO trial_groups (id, project_id, remote_requirement_id, external_item_id, requirement_label, remote_project_id, label, locale, project_subdir, task, base_commit, base_branch, setup_command, status, created_at, updated_at)",
+          "VALUES (@id, @projectId, @remoteRequirementId, @externalItemId, @requirementLabel, @remoteProjectId, @label, @locale, @projectSubdir, @task, @baseCommit, @baseBranch, @setupCommand, 'active', @now, @now)",
         ].join(" "),
       )
       .run({
         id,
         projectId: input.projectId,
         remoteRequirementId: input.remoteRequirementId,
+        externalItemId: input.externalItemId ?? null,
         requirementLabel: input.requirementLabel,
         remoteProjectId: input.remoteProjectId,
         label: input.label,
@@ -239,6 +243,7 @@ function mapGroup(row: GroupRow): TrialGroupRecord {
     id: row.id,
     projectId: row.project_id,
     remoteRequirementId: row.remote_requirement_id,
+    externalItemId: row.external_item_id,
     requirementLabel: row.requirement_label,
     remoteProjectId: row.remote_project_id,
     label: row.label,

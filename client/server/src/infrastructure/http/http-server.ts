@@ -102,6 +102,9 @@ import { registerReviewsRoutes, type ReviewsRouteDependencies } from "./routes/r
 import { registerTrialsRoutes, type TrialsRouteDependencies } from "./routes/trials-routes.js";
 import { registerSharedDraftsRoutes, type SharedDraftsRouteDependencies } from "./routes/shared-drafts-routes.js";
 import { registerCodexAccountRoutes, type CodexAccountRouteDependencies } from "./routes/codex-account-routes.js";
+import { registerLarkRoutes, type LarkRouteDependencies } from "./routes/lark-routes.js";
+import { registerLarkBoardRoutes, type LarkBoardRouteDependencies } from "./routes/lark-board-routes.js";
+import { registerChangeProposalRoutes, type ChangeProposalRouteDependencies } from "./routes/change-proposals-routes.js";
 import { registerCapabilitiesRoutes, SKILL_BODY_LIMIT, type CapabilitiesRouteDependencies } from "./routes/capabilities-routes.js";
 import { MCP_ENDPOINT_PATH, registerMcpEndpoint, type McpToolHost } from "../mcp/mcp-endpoint.js";
 import type { ToolTokenRegistry } from "../mcp/tool-tokens.js";
@@ -138,6 +141,9 @@ export interface HttpServerDependencies
     TrialsRouteDependencies,
     SharedDraftsRouteDependencies,
     CodexAccountRouteDependencies,
+    LarkRouteDependencies,
+    LarkBoardRouteDependencies,
+    ChangeProposalRouteDependencies,
     CapabilitiesRouteDependencies,
     McpRouteDependencies,
     LocalDirectoryRouteDependencies,
@@ -296,6 +302,9 @@ export function buildHttpServer(
   registerTrialsRoutes(server, dependencies);
   registerSharedDraftsRoutes(server, dependencies);
   registerCodexAccountRoutes(server, dependencies);
+  registerLarkRoutes(server, dependencies);
+  registerLarkBoardRoutes(server, dependencies);
+  registerChangeProposalRoutes(server, dependencies);
   registerCapabilitiesRoutes(server, dependencies);
   if (dependencies.mcp) {
     registerMcpRoutes(server, { mcp: dependencies.mcp });
@@ -1336,6 +1345,56 @@ function registerRequirementsV2Routes(
     async (request) => ({
       items: await service.listProjectSessions(request.params.projectId),
     }),
+  );
+
+  // 从 Lark 的一行开会话（需求看板接入 Lark X4，需求 4.5）：开工选项同需求会话；换表后旧表的行另带 baseToken / tableId。
+  // 没登录 Lark 也能开（R27）。
+  server.post<{ Params: { projectId: string; recordId: string } }>(
+    "/api/v2/projects/:projectId/lark/records/:recordId/sessions",
+    async (request, reply) => {
+      const body = requireObject<Record<string, unknown>>(request.body === undefined || request.body === null ? {} : request.body);
+      const { baseToken, tableId, ...start } = body;
+      if ((baseToken !== undefined && typeof baseToken !== "string") || (tableId !== undefined && typeof tableId !== "string")) {
+        throw validation((t) => t.lark.board.tableIdInvalid);
+      }
+      return reply.code(201).send(
+        await service.createLarkRecordSession(request.params.projectId, request.params.recordId, request.locale, sessionStartOptions(start), {
+          ...(typeof baseToken === "string" && baseToken !== "" ? { baseToken } : {}),
+          ...(typeof tableId === "string" && tableId !== "" ? { tableId } : {}),
+        }),
+      );
+    },
+  );
+
+  // 在 Lark 的一行下建讨论（需求看板接入 Lark X5，需求 4.7）：先建立或合并外部条目（第一次在这一行下建讨论时建锚点，R7），
+  // 再在云端建讨论。名字由前端按界面语言给（缺省「<标题> 讨论」）；初始成员 = 创建人 + memberIds。没登录 Lark 也能建。
+  server.post<{ Params: { projectId: string; recordId: string } }>(
+    "/api/v2/projects/:projectId/lark/records/:recordId/rooms",
+    async (request, reply) => {
+      const body = requireObject<Record<string, unknown>>(request.body === undefined || request.body === null ? {} : request.body);
+      const { baseToken, tableId, name, memberIds } = body;
+      if ((baseToken !== undefined && typeof baseToken !== "string") || (tableId !== undefined && typeof tableId !== "string")) {
+        throw validation((t) => t.lark.board.tableIdInvalid);
+      }
+      if (name !== undefined && typeof name !== "string") throw validation((t) => t.http.mustBeNonEmptyString("name"));
+      if (memberIds !== undefined && (!Array.isArray(memberIds) || memberIds.some((value) => typeof value !== "string"))) {
+        throw validation((t) => t.http.mustBeNonEmptyString("memberIds"));
+      }
+      return reply.code(201).send(
+        await service.createLarkRecordRoom(
+          request.params.projectId,
+          request.params.recordId,
+          {
+            ...(typeof name === "string" && name.trim() !== "" ? { name: name.trim() } : {}),
+            ...(Array.isArray(memberIds) && memberIds.length > 0 ? { memberIds: memberIds as string[] } : {}),
+          },
+          {
+            ...(typeof baseToken === "string" && baseToken !== "" ? { baseToken } : {}),
+            ...(typeof tableId === "string" && tableId !== "" ? { tableId } : {}),
+          },
+        ),
+      );
+    },
   );
 
   server.post<{ Params: { projectId: string } }>(

@@ -19,6 +19,7 @@ import { settingsShellStep } from "./settings-shell.js";
 import { visualCloseoutStep } from "./visual-closeout.js";
 import { finalInterruptStep } from "./final-interrupt.js";
 import { interruptAndReopenStep } from "./interrupt-and-reopen.js";
+import { larkBoardStep } from "./lark-board.js";
 import { supervisorRecoveryStep } from "./supervisor-recovery.js";
 import {
   englishLocaleSwitchStep,
@@ -58,8 +59,11 @@ export const gateCSteps = defineGateCSteps(
   visualCloseoutStep,
   a11yAuditStep,
   extensionSeamStep,
-  // 多 Agent「模拟示例」（S12）：会把项目目录变成 git 仓库，放最后。
+  // 多 Agent「模拟示例」（S12）：会把项目目录变成 git 仓库，放在会话类步骤之后。
   multiAgentWalkthroughStep,
+  // 需求看板接入 Lark（X7）：假 Lark + 假云端打开外部看板，接入 → 看板 → 开工 → 讨论里的改动提案（真实 Codex）。
+  // 放最后：之后需求页记住 Lark 看板、设置里留着 Lark 应用，不能影响视觉基线与无障碍检查。
+  larkBoardStep,
 );
 
 /**
@@ -102,12 +106,14 @@ export const gateCStepPrerequisites: Readonly<Record<string, readonly string[]>>
     "a11y-audit": ["v2-user-path"],
     "extension-seam": [],
     "multi-agent-walkthrough": ["v2-user-path"],
+    "lark-board": ["v2-user-path"],
   });
 
 /**
  * 英文冒烟（中英双语技术设计 §五，`SUDUO_GATE_LOCALE=en`）：登录与第一次开工复用 `v2-user-path`，
  * 其后是我的工作、需求（看板 / 列表 / 速览 / 详情 / 从需求开工 / 概览）、会话一轮、房间、
- * 在真实浏览器里中英来回切换（草稿不丢、不多发消息）、设置，最后采英文视觉基线。不设 `GATE_C_STEPS` 时跑这一整组；中文全量不受影响。
+ * 在真实浏览器里中英来回切换（草稿不丢、不多发消息）、设置，采英文视觉基线，最后是 Lark 看板（与中文全量同一步）。
+ * 不设 `GATE_C_STEPS` 时跑这一整组；中文全量不受影响。
  */
 export const gateCEnglishSteps = defineGateCSteps(
   v2UserPathStep,
@@ -118,9 +124,11 @@ export const gateCEnglishSteps = defineGateCSteps(
   englishLocaleSwitchStep,
   englishSettingsStep,
   englishVisualStep,
+  // 需求看板接入 Lark（X7）：与中文全量同一步，文字取英文字典，各页做漏翻检查；放最后，同中文全量。
+  larkBoardStep,
 );
 
-/** 英文冒烟的前置：都只依赖 `v2-user-path` 建立的登录、项目、目录关联与会话（各步自己导航）。 */
+/** 英文冒烟的前置：都只依赖 `v2-user-path` 建立的登录、项目、目录关联与会话（各步自己导航）；Lark 步骤两组共用一个 id。 */
 export const gateCEnglishStepPrerequisites: Readonly<Record<string, readonly string[]>> =
   Object.freeze({
     "v2-user-path": [],
@@ -131,6 +139,7 @@ export const gateCEnglishStepPrerequisites: Readonly<Record<string, readonly str
     "en-locale-switch": ["v2-user-path"],
     "en-settings": ["v2-user-path"],
     "en-visual": ["v2-user-path"],
+    "lark-board": ["v2-user-path"],
   });
 
 /** 按验收语言选步骤组：中文是全量（改动前的 19 步），其他语言是冒烟。 */

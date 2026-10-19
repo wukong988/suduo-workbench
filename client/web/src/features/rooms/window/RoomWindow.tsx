@@ -18,11 +18,12 @@ import { classifyFailure } from "../../../feedback/classify.js";
 import { RegionError } from "../../../feedback/components/index.js";
 import { useT } from "../../../i18n/provider.js";
 import { useMediaQuery } from "../../../ui/use-breakpoint.js";
-import { MentionBadge, RoomKindIcon, roomAccessibleLabel, UnreadBadge } from "../components/RoomBadges.js";
+import { LarkRoomMark, MentionBadge, RoomKindIcon, roomAccessibleLabel, UnreadBadge } from "../components/RoomBadges.js";
 import { RoomBody } from "../components/RoomBody.js";
-import { MembersButton } from "../components/RoomHeader.js";
+import { ExternalRoomNotice, MembersButton } from "../components/RoomHeader.js";
 import { ShareAgentButton } from "../components/ShareAgentPanel.js";
-import { quickAccessRooms, roomRequirementCode } from "../model.js";
+import { roomBoard, useBoardScope } from "../board-scope.js";
+import { quickAccessRooms, roomExternalCode, roomKindLabel, roomRequirementCode } from "../model.js";
 import type { RoomPanelState } from "../panel.js";
 import { projectRoomsQuery, useJoinRoom, useRoom } from "../queries.js";
 import { clampRect, defaultRect, moveRect, RESIZE_EDGES, resizeRect, type Rect, type ResizeEdge } from "./geometry.js";
@@ -279,24 +280,28 @@ const RoomWindowHeader = memo(function RoomWindowHeader({
   const rawCode = room === undefined ? null : roomRequirementCode(room);
   // 名字里已经带了编号（缺省名「REQ-1 讨论」）就不再单独显示。
   const code = rawCode !== null && room !== undefined && !room.name.startsWith(rawCode) ? rawCode : null;
-  const kindLabel = room === undefined ? "" : room.kind === "project_default" ? t.rooms.kind.project : t.rooms.kind.requirement;
+  const kindLabel = room === undefined ? "" : roomKindLabel(room, t);
+  // 挂在 Lark 行上的讨论（X5）：标题后带 Lark 标记与 LK-n，提示里带这一行的标题。
+  const external = room?.kind === "external" ? (room.externalItem ?? null) : null;
+  const scopeTitle = room === undefined ? "" : (room.requirement?.title ?? external?.title ?? "");
   return (
     <header className="flex h-11 items-center gap-1 border-b border-border pr-1.5 pl-3" data-testid="room-window-header">
       {room === undefined ? null : <RoomKindIcon room={room} />}
       <h2
         id={titleId}
         className="m-0 ml-1 min-w-0 truncate text-small font-semibold text-foreground"
-        title={room === undefined ? undefined : `${room.name} · ${kindLabel}${room.requirement === null ? "" : ` · ${room.requirement.title}`}`}
+        title={room === undefined ? undefined : `${room.name} · ${kindLabel}${scopeTitle === "" ? "" : ` · ${scopeTitle}`}`}
       >
         {room === undefined ? <Skeleton className="h-4 w-28" /> : room.name}
         {room === undefined ? null : <span className="sr-only">{text.kindSuffix(kindLabel)}</span>}
       </h2>
       {code === null ? null : <span className="shrink-0 font-mono text-caption text-subtle-foreground">{code}</span>}
+      {room !== undefined && external !== null ? <LarkRoomMark code={roomExternalCode(room)} /> : null}
       {room !== undefined && room.archivedAt !== null ? <Badge>{t.rooms.archived}</Badge> : null}
       <RoomSwitcher projectId={projectId} currentRoomId={roomId} onPick={(id) => roomWindow.open(projectId, id)} />
       <div className="min-w-1 flex-1" />
       {room === undefined ? null : <MembersButton room={room} />}
-      {room !== undefined && !room.viewer.joined && room.kind === "requirement" ? (
+      {room !== undefined && !room.viewer.joined && room.kind !== "project_default" ? (
         <Button size="sm" variant="secondary" loading={join.isPending} onClick={() => join.mutate({ roomId: room.id })}>
           {text.join}
         </Button>
@@ -335,7 +340,12 @@ function RoomSwitcher({ projectId, currentRoomId, onPick }: { projectId: string;
   const t = useT();
   const text = t.rooms.window;
   const rooms = useQuery(projectRoomsQuery(projectId));
-  const items = useMemo(() => quickAccessRooms(rooms.data?.items ?? []), [rooms.data]);
+  // 与讨论列表同一个看板筛选（R14）：当前看板的讨论 + 项目讨论；正在看的这个总在里面。
+  const scope = useBoardScope("rooms", projectId);
+  const items = useMemo(
+    () => quickAccessRooms((rooms.data?.items ?? []).filter((room) => room.id === currentRoomId || scope.matches(roomBoard(room)))),
+    [rooms.data, scope, currentRoomId],
+  );
   return (
     <DropdownMenu modal={false}>
       <Tooltip>
@@ -370,6 +380,7 @@ function RoomSwitcher({ projectId, currentRoomId, onPick }: { projectId: string;
           >
             <RoomKindIcon room={room} />
             <span className={cn("min-w-0 flex-1 truncate", room.id === currentRoomId && "font-semibold")}>{room.name}</span>
+            {room.kind === "external" ? <LarkRoomMark code={roomExternalCode(room)} /> : null}
             {room.viewer.mentionCount > 0 ? <MentionBadge /> : null}
             <UnreadBadge count={room.viewer.unreadCount} />
             {room.id === currentRoomId ? <CheckIcon className="text-primary-text!" /> : null}
@@ -414,5 +425,10 @@ const RoomWindowBody = memo(function RoomWindowBody({
       </div>
     );
   }
-  return <RoomBody room={room.data} panel={panel} onPanelChange={setRoomWindowPanel} layout="window" active={active} />;
+  return (
+    <>
+      <ExternalRoomNotice room={room.data} className="mx-3 mt-2 shrink-0" />
+      <RoomBody room={room.data} panel={panel} onPanelChange={setRoomWindowPanel} layout="window" active={active} />
+    </>
+  );
 });

@@ -1,5 +1,6 @@
 import type { BrowserContext, Page } from "playwright";
 import type { Locale } from "@suduo/client-contracts";
+import type { GateCLark } from "../lark-fixture.js";
 import type { RequirementsServiceFixture } from "../requirements-service-fixture.js";
 import type { GateUiText } from "../ui-text.js";
 import type { UntranslatedFinding } from "../untranslated-audit.js";
@@ -27,6 +28,8 @@ export interface GateCStepContext {
   codexBin: string;
   runtimePidAfterCrash: number | null;
   requirementsFixture: RequirementsServiceFixture;
+  /** 假 Lark（本机服务经 `SUDUO_LARK_DEV_ENDPOINT` 指到它；lark-board 步骤用）。 */
+  lark: GateCLark;
   runCapture(
     command: string,
     args: string[],

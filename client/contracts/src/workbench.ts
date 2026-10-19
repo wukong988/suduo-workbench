@@ -100,6 +100,14 @@ export interface WorkbenchSessionDto {
     title: string | null;
     snapshotStatus: WorkbenchSnapshotStatus;
   } | null;
+  /** 从外部看板（Lark）的一行开的会话：本机快照（不向云端按需求查）；其余为 null。 */
+  externalItem: {
+    remoteProjectId: string;
+    externalItemId: string;
+    number: number | null;
+    title: string | null;
+    recordId: string;
+  } | null;
 }
 
 export interface MyWorkbenchResponse {

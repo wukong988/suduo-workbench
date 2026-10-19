@@ -161,6 +161,17 @@ describe("共享 Agent 面板", () => {
     expect(q(node, "my-agent-switch")).toBeNull();
   });
 
+  it("共享开关带本机边界的提示：读屏经 aria-describedby 读到，说清能读本机文件、能访问本机服务", async () => {
+    const node = await render();
+    const switchControl = q(node, "my-agent-switch");
+    const describedBy = switchControl?.getAttribute("aria-describedby") ?? "";
+    expect(describedBy).not.toBe("");
+    const tip = document.getElementById(describedBy)?.textContent ?? "";
+    expect(tip).toContain("能读到你电脑上的文件");
+    expect(tip).toContain("Lark 登录信息");
+    expect(tip).toContain("本机的 SuDuo 服务");
+  });
+
   it("打开开关按选的时长共享；「今天」带浏览器本地当天结束时刻", async () => {
     const node = await render();
     const switchControl = q(node, "my-agent-switch");

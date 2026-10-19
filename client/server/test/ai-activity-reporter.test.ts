@@ -146,6 +146,42 @@ describe("协作记录上报", () => {
     expect(record.mock.calls.map((call) => (call[1] as { status: string }).status)).toEqual(["completed", "cancelled"]);
   });
 
+  it("从 Lark 行开的会话（X5）：报到外部条目的接口，不报到需求接口；试做组直接给外部条目；本机没接外部条目的接口时不报", async () => {
+    const { local, record } = setup();
+    const external = vi.fn<(externalItemId: string, input: unknown) => Promise<never>>(async () => ({}) as never);
+    const database = openBetterSqlite3Database(":memory:");
+    runMigrations(database);
+    closers.push(() => database.close());
+    const reporter = new AiActivityReporter({
+      requirementOf: () => null,
+      externalItemOf: (sessionId) => (sessionId === local.id ? "item-12" : null),
+      settings: new AiActivitySettingRepository(database),
+      parentOf: () => null,
+      remote: { recordAiActivity: record, recordExternalAiActivity: external },
+      log: () => undefined,
+      now: () => Date.parse("2026-10-17T08:00:00.000Z"),
+    });
+    reporter.report({ sessionId: local.id, localRef: local.id, kind: "session", status: "opened", agentId: "codex" });
+    reporter.report({ sessionId: null, externalItemId: "item-12", localRef: "e1", kind: "trial", status: "started", agentId: "codex", branch: "suduo/LK-12-codex" });
+    await flush();
+    expect(record).not.toHaveBeenCalled();
+    expect(external.mock.calls).toEqual([
+      ["item-12", { localRef: local.id, agentId: "codex", kind: "session", status: "opened", occurredAt: "2026-10-17T08:00:00.000Z" }],
+      ["item-12", { localRef: "e1", agentId: "codex", kind: "trial", status: "started", branch: "suduo/LK-12-codex", occurredAt: "2026-10-17T08:00:00.000Z" }],
+    ]);
+    const legacy = new AiActivityReporter({
+      requirementOf: () => null,
+      externalItemOf: () => "item-12",
+      settings: new AiActivitySettingRepository(database),
+      parentOf: () => null,
+      remote: { recordAiActivity: record },
+      log: () => undefined,
+    });
+    legacy.report({ sessionId: local.id, localRef: "x", kind: "session", status: "opened", agentId: "codex" });
+    await flush();
+    expect(record).not.toHaveBeenCalled();
+  });
+
   it("委派、评审的状态换成协作记录的状态", () => {
     expect(["queued", "running", "completed", "submitted", "unstructured", "cancelled", "failed", "interrupted"].map(activityStatusOf)).toEqual([
       "started",

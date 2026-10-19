@@ -2,8 +2,10 @@ import {
   AGENT_KINDS,
   AGENT_RUN_ACTIVITY_KINDS,
   agentKindName,
+  formatExternalItemNumber,
   formatRequirementNumber,
   LOCALES,
+  readAgentRunContext,
   readAgentRunProgress,
   readAgentRunReason,
   type AgentDto,
@@ -165,6 +167,13 @@ export function rootMessages(items: readonly RoomMessageDto[]): RoomMessageDto[]
 
 // ───────────────────────────── 房间列表与未读 ─────────────────────────────
 
+/** 系统消息的文字：认得的类型（X6：改动提案写入）按看的人的语言写，否则用正文（英文兜底）。 */
+export function systemMessageText(message: Pick<RoomMessageDto, "body" | "system">, t: Messages = messagesFor(currentLocale())): string {
+  const system = message.system;
+  if (system?.kind === "change_proposal_applied") return t.rooms.message.proposalApplied(system.params.actorName, system.params.operation, system.params.fields);
+  return message.body;
+}
+
 export function messageAuthorName(
   message: Pick<RoomMessageDto, "agent" | "author" | "authorKind">,
   t: Messages = messagesFor(currentLocale()),
@@ -181,8 +190,8 @@ function filesPreview(first: Pick<RoomFileDto, "fileName" | "kind">, count: numb
   return count > 1 ? t.rooms.preview.more(head, count) : head;
 }
 
-export function messagePreview(message: Pick<RoomMessageDto, "body" | "files">, t: Messages = messagesFor(currentLocale())): string {
-  const text = summaryPreview(message.body, 80);
+export function messagePreview(message: Pick<RoomMessageDto, "body" | "files" | "system">, t: Messages = messagesFor(currentLocale())): string {
+  const text = summaryPreview(systemMessageText(message, t), 80);
   if (text !== "") return text;
   const file = message.files[0];
   return file === undefined ? "" : filesPreview(file, message.files.length, t);
@@ -207,6 +216,7 @@ export function lastMessageOf(message: RoomMessageDto, t: Messages = messagesFor
     text: summaryPreview(message.body, 80),
     firstFile: first === undefined ? null : { fileName: first.fileName, kind: first.kind },
     fileCount: message.files.length,
+    ...(message.system === undefined ? {} : { system: message.system }),
   };
 }
 
@@ -222,6 +232,9 @@ export function lastMessageAuthor(last: RoomLastMessageDto, t: Messages = messag
 
 /** 「最后一条」的预览：有正文给正文，只有附件时按第一个附件与附件数用当前语言渲染；老云端没有结构化字段时显示兜底文字。 */
 export function lastMessagePreview(last: RoomLastMessageDto, t: Messages = messagesFor(currentLocale())): string {
+  // 系统消息认得类型时按看的人的语言写（X6：改动提案写入）。
+  const system = last.system ?? null;
+  if (system?.kind === "change_proposal_applied") return summaryPreview(t.rooms.message.proposalApplied(system.params.actorName, system.params.operation, system.params.fields), 80);
   if (last.text === undefined) return last.preview;
   if (last.text !== "") return last.text;
   return last.firstFile == null ? last.preview : filesPreview(last.firstFile, last.fileCount ?? 1, t);
@@ -321,6 +334,22 @@ export function roomRequirementCode(room: Pick<RoomDto, "requirement">): string 
   return room.requirement === null ? null : formatRequirementNumber(room.requirement.number);
 }
 
+/** 外部讨论（挂在 Lark 的一行上，X5）的短代号 LK-n；其余为 null。 */
+export function roomExternalCode(room: Pick<RoomDto, "externalItem">): string | null {
+  const item = room.externalItem ?? null;
+  return item === null ? null : formatExternalItemNumber(item.source, item.number);
+}
+
+/** 房间的类型说明（读屏、悬浮窗口标题）：项目讨论 / 需求讨论 / Lark 需求讨论。 */
+export function roomKindLabel(room: Pick<RoomDto, "kind">, t: Messages = messagesFor(currentLocale())): string {
+  return room.kind === "project_default" ? t.rooms.kind.project : room.kind === "external" ? t.rooms.kind.external : t.rooms.kind.requirement;
+}
+
+/** 房间列表、讨论按钮里的编号：需求讨论是 REQ-n，外部讨论是 LK-n。 */
+export function roomCode(room: Pick<RoomDto, "requirement" | "externalItem">): string | null {
+  return roomRequirementCode(room) ?? roomExternalCode(room);
+}
+
 // ───────────────────────────── Agent 与任务 ─────────────────────────────
 
 /** 「陈思远 的 Codex」「陈思远 的 Claude Code」：Agent 在消息、状态行里的名字（设备名只在需要区分时显示）。 */
@@ -411,6 +440,28 @@ export function runStatusText(run: AgentRunSummaryDto, t: Messages = messagesFor
       return reason !== null && reason !== "" ? `${label} · ${reason}` : label;
     }
   }
+}
+
+/**
+ * 外部讨论的任务读到的需求内容来自哪里（需求 4.7 / 11.2，X5）：「需求内容来自 X 的 Lark 权限」「X 的 Lark 未登录，只读到标题」……
+ * 老云端、非外部讨论的任务、认不出的 code 为 null（不显示）。
+ */
+export function runContextText(run: Pick<AgentRunSummaryDto, "contextCode" | "contextParams">, t: Messages = messagesFor(currentLocale())): string | null {
+  const context = readAgentRunContext(run.contextCode, run.contextParams);
+  return context === null ? null : t.rooms.run.context[context.code](context.owner);
+}
+
+/** 「提醒 X」只在这么久之内的任务卡上给（早先的卡上不再给，免得翻历史时反复提醒，X5 复核）。 */
+export const REMIND_WINDOW_MS = 24 * 60 * 60_000;
+
+/** 所有者读不到这一行时，别人可以在话题里 @ 所有者提醒一下（需求 11.2「发起人能做的」）：未登录、打不开这一行两种。 */
+export function remindKind(run: AgentRunSummaryDto, meId: string | null, now: number = Date.now()): "signed_out" | "no_access" | null {
+  if (meId === null || run.agent.owner.id === meId) return null;
+  const at = Date.parse(run.finishedAt ?? run.createdAt);
+  if (Number.isFinite(at) && now - at > REMIND_WINDOW_MS) return null;
+  const context = readAgentRunContext(run.contextCode, run.contextParams);
+  if (context === null) return null;
+  return context.code === "owner_lark_signed_out" ? "signed_out" : context.code === "owner_lark_no_access" ? "no_access" : null;
 }
 
 export function isRunActive(run: Pick<AgentRunSummaryDto, "status">): boolean {

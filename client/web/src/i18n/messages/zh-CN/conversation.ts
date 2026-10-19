@@ -17,6 +17,8 @@ export const conversation = {
     searchPlaceholder: "搜索标题、需求编号或内容",
     clearSearch: "清除搜索",
     filtersLabel: "筛选会话",
+    /** 会话列表跟着当前看板（R14，X5）：分段选择的读屏名。 */
+    scopeLabel: "按看板筛选会话",
     filters: {
       all: "全部",
       running: "运行中",
@@ -184,6 +186,55 @@ export const conversation = {
       dontSend: "不发",
     },
     /** 工具调用前确认卡（能力层一期，ADR-0020）：SuDuo 工具服务里的写工具调用之前问你。 */
+    /** Lark 写工具的确认卡（需求看板接入 Lark X4；需求 11.3「会话确认卡」）。 */
+    lark: {
+      titleWrite: (agent: string | null) => `${agent ?? "Agent"} 想写入 Lark`,
+      titleCreate: (agent: string | null) => `${agent ?? "Agent"} 想在 Lark 里新建一行`,
+      titleDelete: (agent: string | null) => `${agent ?? "Agent"} 想删除 Lark 里的一行`,
+      /** 「注册流程简化（LK-12） · 以 小苏 的 Lark 身份写入」；没有锚点代号时括号里是行 id，读不到标题时只写行 id。 */
+      recordLabel: (title: string, id: string | null) => (id === null ? title : `${title}（${id}）`),
+      recordIdOnly: (id: string) => `行 ${id}`,
+      untitledRecord: "（无标题）",
+      newRecord: "新的一行",
+      asWrite: (name: string) => `以 ${name} 的 Lark 身份写入`,
+      asDelete: (name: string) => `以 ${name} 的 Lark 身份删除`,
+      noIdentity: "还没登录 Lark",
+      tableLabel: "要写入的字段",
+      field: "字段",
+      current: "当前",
+      next: "写入后",
+      empty: "（空）",
+      previewTimeout: "5 秒内没读到当前值，下面只列出要写入的内容。",
+      previewUnreadable: "读不到这一行现在的值，下面只列出要写入的内容。",
+      rawParams: "原始参数",
+      deleteWarning: "Lark 里删除后可能无法恢复。删除每次都要确认。",
+      deleteAction: "删除这一行",
+      /** 当前值或写入后的值太长，卡上只显示了前面一段。 */
+      clipped: (max: number) => `内容较长，只显示前 ${max} 字；写入照完整内容。`,
+      /** 出卡前没拿到这一行的预览（补充失败）：卡按原始参数列出要写的内容。 */
+      previewMissing: "没拿到这一行的预览，下面按原始参数列出要写入的内容。",
+    },
+    /** 建需求的确认卡（会话里查需求与建需求 4.3）。 */
+    requirementCreate: {
+      title: (agent: string | null) => `${agent ?? "Agent"} 想在 SuDuo 需求看板新建需求`,
+      /** 副行「电商后台 · 以 小苏 的身份创建」的两段。 */
+      project: (name: string) => `项目 ${name}`,
+      asCreator: (name: string) => `以 ${name} 的身份创建`,
+      tableLabel: "要新建的需求",
+      field: { title: "标题", status: "状态", priority: "优先级", assignee: "负责人", summary: "描述" },
+      unassigned: "未指派",
+      empty: "（空）",
+      summaryClipped: (max: number) => `描述较长，只显示前 ${max} 字；新建时照完整内容。`,
+      /** 同名只告知，不拒绝（R7）。items 是「REQ-31「标题」」用顿号连起来。 */
+      sameTitle: (items: string) => `项目里已有标题相同的需求：${items}`,
+      sameTitleItem: (code: string, title: string) => `${code}「${title}」`,
+      sameTitleJoin: "、",
+      sameTitleUnchecked: "没能查全项目里有没有同名需求，请留意是否重复。",
+      /** 卡上没带预览、参数里负责人是 me 时。 */
+      assigneeMe: "你自己",
+      previewMissing: "没拿到预览，下面按原始参数列出要新建的内容。",
+      warning: "新建后全组可见；需求不能删除，建错了可以改标题或改成暂缓",
+    },
     toolCall: {
       /** 「Claude Code 想调用 我的 MCP jira · create_issue」。 */
       title: (agent: string | null, what: string) => `${agent ?? "Agent"} 想调用 ${what}`,

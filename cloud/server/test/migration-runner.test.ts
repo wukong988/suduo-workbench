@@ -27,7 +27,10 @@ const VERSION_014 = "014_requirement_priority.sql";
 const VERSION_015 = "015_requirement_comment_files.sql";
 const VERSION_016 = "016_agent_kinds.sql";
 const VERSION_017 = "017_ai_collab.sql";
-const LATEST_VERSION = VERSION_017;
+const VERSION_018 = "018_external_boards.sql";
+const VERSION_019 = "019_external_item_targets.sql";
+const VERSION_020 = "020_change_proposals.sql";
+const LATEST_VERSION = VERSION_020;
 const LEGACY_MIGRATIONS = [
   "001_initial.sql",
   "002_attachments.sql",
@@ -49,6 +52,9 @@ const ALL_MIGRATIONS = [
   VERSION_015,
   VERSION_016,
   VERSION_017,
+  VERSION_018,
+  VERSION_019,
+  VERSION_020,
 ];
 
 describe("迁移 005 审计项目归属", () => {
@@ -449,6 +455,228 @@ describe("迁移 012 系统评论存类型与参数", () => {
         for (const id of [userNote, wrongCount, plainComment]) {
           expect(byId.get(id)).toMatchObject({ system_kind: null, system_params: null });
         }
+      });
+    } finally {
+      await rm(legacyDirectory, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("迁移 018 外部看板与外部条目", () => {
+  it("既有项目的外部条目计数从 1 开始；既有审计不受新约束影响；外部条目按身份与短代号唯一", async () => {
+    const legacyDirectory = await legacyMigrationsDirectory(ALL_MIGRATIONS.slice(0, ALL_MIGRATIONS.indexOf(VERSION_018)));
+    try {
+      await withTemporaryDatabase(async (pool) => {
+        await expect(runMigrations(pool, legacyDirectory)).resolves.toBe(VERSION_017);
+        const actorId = randomUUID();
+        await pool.query(
+          "INSERT INTO users (id, login_name, display_name, password_hash) VALUES ($1, 'external-user', 'External User', 'hash')",
+          [actorId],
+        );
+        const projectId = await insertLegacyProject(pool, actorId, "既有项目");
+        const requirementId = randomUUID();
+        await pool.query(
+          "INSERT INTO requirements (id, project_id, number, title, summary, status, created_by, updated_by) VALUES ($1, $2, 1, 't', '', 'draft', $3, $3)",
+          [requirementId, projectId, actorId],
+        );
+        await pool.query("UPDATE projects SET next_requirement_number = 2 WHERE id = $1", [projectId]);
+        const insertAudit = (resourceType: string, requirement: string | null) =>
+          pool.query(
+            `INSERT INTO audit_logs (id, actor_id, project_id, requirement_id, resource_type, resource_id, action)
+             VALUES ($1, $2, $3, $4, $5, $6, 'x.y')`,
+            [randomUUID(), actorId, projectId, requirement, resourceType, randomUUID()],
+          );
+        await insertAudit("project", null);
+        await insertAudit("requirement", requirementId);
+        await insertAudit("room", null);
+        await insertAudit("ai_rules", null);
+
+        await expect(runMigrations(pool)).resolves.toBe(LATEST_VERSION);
+
+        await expect(pool.query("SELECT next_requirement_number, next_external_item_number FROM projects WHERE id = $1", [projectId]))
+          .resolves.toMatchObject({ rows: [{ next_requirement_number: 2, next_external_item_number: 1 }] });
+        await expect(pool.query("SELECT count(*)::int AS count FROM audit_logs WHERE external_item_id IS NULL"))
+          .resolves.toMatchObject({ rows: [{ count: 4 }] });
+        await expect(pool.query("UPDATE projects SET next_external_item_number = 0 WHERE id = $1", [projectId]))
+          .rejects.toMatchObject({ constraint: "projects_next_external_item_number_positive" });
+        const insertItem = (recordId: string, number: number) =>
+          pool.query(
+            `INSERT INTO external_items (id, project_id, source, site, base_token, table_id, record_id, url, title_snapshot, number, created_by)
+             VALUES ($1, $2, 'lark', 'lark', 'bascn1', 'tbl1', $3, 'https://example.larksuite.com/base/bascn1', '', $4, $5)`,
+            [randomUUID(), projectId, recordId, number, actorId],
+          );
+        await insertItem("rec1", 1);
+        await expect(insertItem("rec1", 2)).rejects.toMatchObject({ constraint: "external_items_identity_unique" });
+        await expect(insertItem("rec2", 1)).rejects.toMatchObject({ constraint: "external_items_project_number_unique" });
+        await expect(
+          pool.query(
+            `INSERT INTO external_items (id, project_id, source, site, base_token, table_id, record_id, url, title_snapshot, number, created_by)
+             VALUES ($1, $2, 'jira', 'lark', 'b', 't', 'r', 'https://x', '', 9, $3)`,
+            [randomUUID(), projectId, actorId],
+          ),
+        ).rejects.toMatchObject({ constraint: "external_items_source_known" });
+        await expect(pool.query("SELECT to_regclass('audit_logs_external_item_created_cursor_idx') AS index_name"))
+          .resolves.toMatchObject({ rows: [{ index_name: "audit_logs_external_item_created_cursor_idx" }] });
+      });
+    } finally {
+      await rm(legacyDirectory, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("迁移 019 讨论、共享对象、协作记录挂外部条目", () => {
+  it("既有房间、共享对象、协作记录、审计照常有效；新列为空；外部讨论与两种目标的形状约束、外部条目的合并唯一索引生效", async () => {
+    const legacyDirectory = await legacyMigrationsDirectory(ALL_MIGRATIONS.slice(0, ALL_MIGRATIONS.indexOf(VERSION_019)));
+    try {
+      await withTemporaryDatabase(async (pool) => {
+        await expect(runMigrations(pool, legacyDirectory)).resolves.toBe(VERSION_018);
+        const actorId = randomUUID();
+        await pool.query("INSERT INTO users (id, login_name, display_name, password_hash) VALUES ($1, 'targets-user', 'Targets User', 'hash')", [actorId]);
+        const projectId = await insertLegacyProject(pool, actorId, "既有项目");
+        const requirementId = randomUUID();
+        await pool.query(
+          "INSERT INTO requirements (id, project_id, number, title, summary, status, created_by, updated_by) VALUES ($1, $2, 1, 't', '', 'draft', $3, $3)",
+          [requirementId, projectId, actorId],
+        );
+        const roomId = randomUUID();
+        await pool.query("INSERT INTO rooms (id, project_id, requirement_id, kind, name, created_by) VALUES ($1, $2, $3, 'requirement', 'REQ-1 讨论', $4)", [
+          roomId,
+          projectId,
+          requirementId,
+          actorId,
+        ]);
+        await pool.query(
+          `INSERT INTO requirement_shared_items (id, project_id, requirement_id, kind, title, content, size_bytes, published_by)
+           VALUES ($1, $2, $3, 'handoff', 't', '{}'::jsonb, 2, $4)`,
+          [randomUUID(), projectId, requirementId, actorId],
+        );
+        await pool.query(
+          `INSERT INTO requirement_ai_activity (id, project_id, requirement_id, member_id, local_ref, agent_id, kind, status, occurred_at)
+           VALUES ($1, $2, $3, $4, 's1', 'codex', 'session', 'opened', now())`,
+          [randomUUID(), projectId, requirementId, actorId],
+        );
+        await pool.query(
+          `INSERT INTO audit_logs (id, actor_id, project_id, requirement_id, resource_type, resource_id, action)
+           VALUES ($1, $2, $3, $4, 'shared_item', $5, 'shared_item.published')`,
+          [randomUUID(), actorId, projectId, requirementId, randomUUID()],
+        );
+
+        await expect(runMigrations(pool)).resolves.toBe(LATEST_VERSION);
+
+        await expect(pool.query("SELECT kind, external_item_id FROM rooms WHERE id = $1", [roomId])).resolves.toMatchObject({
+          rows: [{ kind: "requirement", external_item_id: null }],
+        });
+        await expect(pool.query("SELECT count(*)::int AS count FROM requirement_shared_items WHERE external_item_id IS NULL AND requirement_id IS NOT NULL")).resolves.toMatchObject({
+          rows: [{ count: 1 }],
+        });
+        await expect(pool.query("SELECT context_code, context_params FROM agent_runs LIMIT 0")).resolves.toBeDefined();
+        const itemId = randomUUID();
+        await pool.query(
+          `INSERT INTO external_items (id, project_id, source, site, base_token, table_id, record_id, url, title_snapshot, number, created_by)
+           VALUES ($1, $2, 'lark', 'lark', 'bascn1', 'tbl1', 'rec1', 'https://example.larksuite.com/base/bascn1', '行', 1, $3)`,
+          [itemId, projectId, actorId],
+        );
+        await pool.query("INSERT INTO rooms (id, project_id, external_item_id, kind, name, created_by) VALUES ($1, $2, $3, 'external', '行 讨论', $4)", [
+          randomUUID(),
+          projectId,
+          itemId,
+          actorId,
+        ]);
+        await expect(
+          pool.query("INSERT INTO rooms (id, project_id, external_item_id, kind, name) VALUES ($1, $2, $3, 'external', NULL)", [randomUUID(), projectId, itemId]),
+        ).rejects.toMatchObject({ constraint: "rooms_kind_shape" });
+        const activity = (localRef: string, requirement: string | null, external: string | null) =>
+          pool.query(
+            `INSERT INTO requirement_ai_activity (id, project_id, requirement_id, external_item_id, member_id, local_ref, agent_id, kind, status, occurred_at)
+             VALUES ($1, $2, $3, $4, $5, $6, 'codex', 'session', 'opened', now())`,
+            [randomUUID(), projectId, requirement, external, actorId, localRef],
+          );
+        await activity("s1", null, itemId);
+        await expect(activity("s1", null, itemId)).rejects.toMatchObject({ constraint: "requirement_ai_activity_external_local_ref_idx" });
+        await expect(activity("s2", requirementId, itemId)).rejects.toMatchObject({ constraint: "requirement_ai_activity_single_target" });
+        const sharedAudit = (requirement: string | null, external: string | null) =>
+          pool.query(
+            `INSERT INTO audit_logs (id, actor_id, project_id, requirement_id, external_item_id, resource_type, resource_id, action)
+             VALUES ($1, $2, $3, $4, $5, 'shared_item', $6, 'shared_item.published')`,
+            [randomUUID(), actorId, projectId, requirement, external, randomUUID()],
+          );
+        await sharedAudit(null, itemId);
+        await expect(sharedAudit(null, null)).rejects.toMatchObject({ constraint: "audit_logs_requirement_scope" });
+        await expect(
+          pool.query(
+            `INSERT INTO audit_logs (id, actor_id, project_id, requirement_id, external_item_id, resource_type, resource_id, action)
+             VALUES ($1, $2, $3, NULL, $4, 'comment', $5, 'comment.created')`,
+            [randomUUID(), actorId, projectId, itemId, randomUUID()],
+          ),
+        ).rejects.toMatchObject({ constraint: "audit_logs_requirement_scope" });
+      });
+    } finally {
+      await rm(legacyDirectory, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("迁移 020 讨论里的改动提案", () => {
+  it("既有消息照常、系统字段为空；提案与决定的形状约束生效；改动提案的审计挂外部条目", async () => {
+    const legacyDirectory = await legacyMigrationsDirectory(ALL_MIGRATIONS.slice(0, ALL_MIGRATIONS.indexOf(VERSION_020)));
+    try {
+      await withTemporaryDatabase(async (pool) => {
+        await expect(runMigrations(pool, legacyDirectory)).resolves.toBe(VERSION_019);
+        const actorId = randomUUID();
+        await pool.query("INSERT INTO users (id, login_name, display_name, password_hash) VALUES ($1, 'proposal-user', 'Proposal User', 'hash')", [actorId]);
+        const projectId = await insertLegacyProject(pool, actorId, "既有项目");
+        const itemId = randomUUID();
+        await pool.query(
+          `INSERT INTO external_items (id, project_id, source, site, base_token, table_id, record_id, url, title_snapshot, number, created_by)
+           VALUES ($1, $2, 'lark', 'lark', 'bascn1', 'tbl1', 'rec1', 'https://example.larksuite.com/base/bascn1', '行', 1, $3)`,
+          [itemId, projectId, actorId],
+        );
+        const roomId = randomUUID();
+        await pool.query("INSERT INTO rooms (id, project_id, external_item_id, kind, name, last_seq, created_by) VALUES ($1, $2, $3, 'external', '行 讨论', 1, $4)", [
+          roomId,
+          projectId,
+          itemId,
+          actorId,
+        ]);
+        const messageId = randomUUID();
+        await pool.query("INSERT INTO room_messages (id, room_id, seq, author_kind, author_id, body) VALUES ($1, $2, 1, 'user', $3, '既有消息')", [messageId, roomId, actorId]);
+
+        await expect(runMigrations(pool)).resolves.toBe(LATEST_VERSION);
+
+        await expect(pool.query("SELECT system_kind, system_params FROM room_messages WHERE id = $1", [messageId])).resolves.toMatchObject({
+          rows: [{ system_kind: null, system_params: null }],
+        });
+        const agentId = randomUUID();
+        await pool.query("INSERT INTO agents (id, owner_id, kind, device_key, device_name) VALUES ($1, $2, 'codex', 'd1', 'Mac')", [agentId, actorId]);
+        const runId = randomUUID();
+        await pool.query(
+          "INSERT INTO agent_runs (id, room_id, agent_id, trigger_message_id, thread_root_id, triggered_by, status) VALUES ($1, $2, $3, $4, $4, $5, 'running')",
+          [runId, roomId, agentId, messageId, actorId],
+        );
+        const proposal = (operation: string, recordId: string | null) =>
+          pool.query(
+            `INSERT INTO room_change_proposals (id, room_id, run_id, external_item_id, proposed_by_agent_id, operation, record_id, payload, validated)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, '[]'::jsonb, false) RETURNING id`,
+            [randomUUID(), roomId, runId, itemId, agentId, operation, recordId],
+          );
+        const created = await proposal("create", null);
+        await proposal("delete", "rec1");
+        await expect(proposal("create", "rec1")).rejects.toMatchObject({ constraint: "room_change_proposals_record_shape" });
+        await expect(proposal("update", null)).rejects.toMatchObject({ constraint: "room_change_proposals_record_shape" });
+        const proposalId = created.rows[0]!.id as string;
+        await pool.query("INSERT INTO room_change_proposal_decisions (id, proposal_id, decision, decided_by) VALUES ($1, $2, 'applied', $3)", [randomUUID(), proposalId, actorId]);
+        await pool.query("INSERT INTO room_change_proposal_decisions (id, proposal_id, decision, decided_by) VALUES ($1, $2, 'dismissed', $3)", [randomUUID(), proposalId, actorId]);
+        await expect(
+          pool.query("INSERT INTO room_change_proposal_decisions (id, proposal_id, decision, decided_by) VALUES ($1, $2, 'undone', $3)", [randomUUID(), proposalId, actorId]),
+        ).rejects.toMatchObject({ constraint: "room_change_proposal_decisions_decision_fixed" });
+        const proposalAudit = (external: string | null) =>
+          pool.query(
+            `INSERT INTO audit_logs (id, actor_id, project_id, requirement_id, external_item_id, resource_type, resource_id, action)
+             VALUES ($1, $2, $3, NULL, $4, 'change_proposal', $5, 'change_proposal.created')`,
+            [randomUUID(), actorId, projectId, external, proposalId],
+          );
+        await proposalAudit(itemId);
+        await expect(proposalAudit(null)).rejects.toMatchObject({ constraint: "audit_logs_requirement_scope" });
       });
     } finally {
       await rm(legacyDirectory, { recursive: true, force: true });

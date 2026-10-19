@@ -12,6 +12,7 @@ import {
   groupByDay,
   matchesFilter,
   matchesSearch,
+  patchSessionListData,
   rowStatus,
 } from "../src/features/sessions/session-list.js";
 
@@ -172,5 +173,13 @@ describe("会话列表 · 界面", () => {
     const remove = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((entry) => entry.textContent?.includes("删除"));
     await act(async () => remove?.click());
     expect(onDelete).toHaveBeenCalledWith(expect.objectContaining({ id: "a" }));
+  });
+
+  it("改列表里的一条：只改会话列表缓存，会话上下文等不分页的缓存跳过、不报错", () => {
+    const list = { pages: [{ items: [item("a"), item("b")], nextCursor: null }], pageParams: [null] };
+    const patched = patchSessionListData(list, "a", { title: "新名字" });
+    expect(patched?.pages[0]?.items.map((entry) => entry.title)).toEqual(["新名字", item("b").title]);
+    expect(patchSessionListData({ kind: "requirement", requirement: null }, "a", { title: "x" })).toBeUndefined();
+    expect(patchSessionListData(undefined, "a", { title: "x" })).toBeUndefined();
   });
 });

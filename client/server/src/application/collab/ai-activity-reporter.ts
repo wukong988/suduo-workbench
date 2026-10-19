@@ -1,11 +1,13 @@
-import type { AiActivityDto, CloudFeature, RecordAiActivityRequest } from "@suduo/cloud-contracts";
+import type { AiActivityDto, CloudFeature, ExternalAiActivityDto, RecordAiActivityRequest } from "@suduo/cloud-contracts";
 import { ApiError } from "../api-error.js";
 
 /** 一条要上报的协作记录（只含元数据：谁用哪个 Agent 在需求上做了什么类型的协作、状态与分支名，不含对话与代码）。 */
 export interface AiActivityEvent {
-  /** 发生在哪个会话（用来找需求、看这个会话关没关上报）；试做组这类没有会话的给 requirementId。 */
+  /** 发生在哪个会话（用来找需求、看这个会话关没关上报）；试做组这类没有会话的给 requirementId / externalItemId。 */
   sessionId: string | null;
   requirementId?: string | null;
+  /** 挂在外部条目（Lark 的一行）上（需求看板接入 Lark X5）。 */
+  externalItemId?: string | null;
   /** 本机的不透明编号（会话、委派、评审、试做的一版、交接包草稿的编号）。 */
   localRef: string;
   kind: string;
@@ -13,6 +15,9 @@ export interface AiActivityEvent {
   agentId: string;
   branch?: string | null;
 }
+
+/** 协作记录挂在哪：SuDuo 需求，或外部条目（X5）。 */
+type ActivityTarget = { kind: "requirement" | "external"; id: string };
 
 /** 团队服务器声明支持协作记录（与共享对象、项目 AI 规范同一项）的功能名。 */
 export const AI_COLLAB_FEATURE: CloudFeature = "ai_collab_v1";
@@ -43,10 +48,16 @@ export class AiActivityReporter {
   constructor(
     private readonly deps: {
       requirementOf(sessionId: string): string | null;
+      /** 从 Lark 行开的会话所在的外部条目（X5）；不传时这类会话不报。 */
+      externalItemOf?(sessionId: string): string | null;
       settings: { get(sessionId: string): boolean | null; set(sessionId: string, reporting: boolean): void };
       /** 发起这个会话的会话（接着做、委派、评审）；没有为 null。 */
       parentOf(sessionId: string): string | null;
-      remote: { recordAiActivity(requirementId: string, input: RecordAiActivityRequest): Promise<AiActivityDto> };
+      remote: {
+        recordAiActivity(requirementId: string, input: RecordAiActivityRequest): Promise<AiActivityDto>;
+        /** 外部条目上的协作记录（X5）；不传时外部条目的不报。 */
+        recordExternalAiActivity?(externalItemId: string, input: RecordAiActivityRequest): Promise<ExternalAiActivityDto>;
+      };
       /** 团队服务器支不支持协作记录（健康检查声明的功能）；查不到为 null。 */
       supportsActivity?: () => Promise<boolean | null>;
       schedule?: (run: () => void, ms: number) => void;
@@ -56,12 +67,12 @@ export class AiActivityReporter {
   ) {}
 
   report(event: AiActivityEvent): void {
-    const requirementId = event.requirementId ?? (event.sessionId === null ? null : this.deps.requirementOf(event.sessionId));
-    if (requirementId === null || requirementId === undefined) return;
+    const target = this.targetOf(event);
+    if (target === null) return;
     if (event.sessionId !== null && !this.isReporting(event.sessionId)) return;
     const now = this.now();
     if (now < this.unsupportedUntil) return;
-    const key = `${requirementId}:${event.kind}:${event.localRef}`;
+    const key = `${target.kind}:${target.id}:${event.kind}:${event.localRef}`;
     if (this.sent.get(key) === event.status) return;
     if (this.sent.size >= SENT_LIMIT) this.sent.clear();
     this.sent.set(key, event.status);
@@ -74,7 +85,21 @@ export class AiActivityReporter {
       // 本机发生的时间：重试晚到的旧状态不会盖过服务端已有的新状态。
       occurredAt: new Date(now).toISOString(),
     };
-    this.send(requirementId, input, key, 0);
+    this.send(target, input, key, 0);
+  }
+
+  /** 挂在哪：事件给了就用它；否则按会话找（需求会话优先，再看是不是从 Lark 行开的会话）。外部条目的 id 只发外部条目的接口（K9）。 */
+  private targetOf(event: AiActivityEvent): ActivityTarget | null {
+    if (event.requirementId !== undefined && event.requirementId !== null) return { kind: "requirement", id: event.requirementId };
+    if (event.externalItemId !== undefined && event.externalItemId !== null) {
+      return this.deps.remote.recordExternalAiActivity === undefined ? null : { kind: "external", id: event.externalItemId };
+    }
+    if (event.sessionId === null) return null;
+    const requirementId = this.deps.requirementOf(event.sessionId);
+    if (requirementId !== null) return { kind: "requirement", id: requirementId };
+    const externalItemId = this.deps.externalItemOf?.(event.sessionId) ?? null;
+    if (externalItemId === null || this.deps.remote.recordExternalAiActivity === undefined) return null;
+    return { kind: "external", id: externalItemId };
   }
 
   /** 这个会话报不报：自己设过的为准，没设过跟着发起它的会话，一路都没设过就报。 */
@@ -92,8 +117,10 @@ export class AiActivityReporter {
     this.deps.settings.set(sessionId, enabled);
   }
 
-  private send(requirementId: string, input: RecordAiActivityRequest, key: string, attempt: number): void {
-    void this.deps.remote.recordAiActivity(requirementId, input).catch((error: unknown) => {
+  private send(target: ActivityTarget, input: RecordAiActivityRequest, key: string, attempt: number): void {
+    const sent: Promise<unknown> =
+      target.kind === "requirement" ? this.deps.remote.recordAiActivity(target.id, input) : this.deps.remote.recordExternalAiActivity!(target.id, input);
+    void sent.catch((error: unknown) => {
       this.log({ event: "suduo.ai_activity.report_failed", kind: input.kind, status: input.status, attempt, message: error instanceof Error ? error.message : String(error) });
       if (error instanceof ApiError && error.statusCode === 404) {
         // 需求删了 / 看不到了，或服务器还没有这个功能：问一下健康检查再决定要不要整体暂停。
@@ -107,7 +134,7 @@ export class AiActivityReporter {
         this.schedule(() => {
           // 期间这一条又报了别的状态：不再补旧的。
           if (this.sent.get(key) !== input.status) return;
-          this.send(requirementId, input, key, attempt + 1);
+          this.send(target, input, key, attempt + 1);
         }, delay);
         return;
       }

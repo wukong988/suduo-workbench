@@ -1,5 +1,5 @@
 import type { SessionListItemDto } from "@suduo/client-contracts";
-import { formatRequirementNumber } from "@suduo/cloud-contracts";
+import { formatExternalItemNumber, formatRequirementNumber } from "@suduo/cloud-contracts";
 import { ArchiveIcon, HashIcon, MessageCircleIcon, MessagesSquareIcon, MoreHorizontalIcon, PencilIcon, PlusIcon, SearchIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useLossCheck, useT } from "../../i18n/provider.js";
@@ -18,6 +18,8 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { SessionStatusDot } from "./SessionStatusDot.js";
+import type { BoardScope } from "../rooms/board-scope.js";
+import type { BoardSource } from "../lark/board/model.js";
 import {
   groupByDay,
   lastActivity,
@@ -56,8 +58,11 @@ export function SessionList({
   onDelete,
   countItems,
   onOpenRoom,
+  boardScope = null,
   projectName = (item) => item.project.name,
 }: {
+  /** 跟着当前看板（X5，R14）：「当前看板 ｜ 全部」；项目没接 Lark 看板、也没有挂在 Lark 行上的会话时为 null（不显示）。 */
+  boardScope?: { board: BoardSource; scope: BoardScope; onChange(scope: BoardScope): void } | null;
   items: SessionListItemDto[];
   /**
    * 没有最后一句时行里显示的项目名；缺省用本机项目名。一个目录可以关联多个项目，
@@ -157,6 +162,19 @@ export function SessionList({
             { value: "room-tasks", label: text.filters.roomTasks },
           ]}
         />
+        {boardScope === null ? null : (
+          <SegmentedControl<BoardScope>
+            size="sm"
+            aria-label={text.scopeLabel}
+            value={boardScope.scope}
+            onValueChange={boardScope.onChange}
+            options={[
+              { value: "board", label: t.larkBoard.source[boardScope.board] },
+              { value: "all", label: t.larkBoard.scope.all },
+            ]}
+            data-testid="session-list-scope"
+          />
+        )}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {loading ? (
@@ -324,6 +342,13 @@ function SessionRow({
               )}
               {number === null || roomTask !== null ? null : (
                 <span className="shrink-0 rounded-xs bg-muted px-1 font-mono text-muted-foreground">{formatRequirementNumber(number)}</span>
+              )}
+              {item.externalItem == null || roomTask !== null ? null : (
+                // 从 Lark 行开的会话（X4）：短代号 LK-n + 小小的 Lark 标记。
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-xs bg-muted px-1 text-muted-foreground" title={item.externalItem.title ?? undefined} data-testid="session-row-lark">
+                  {item.externalItem.number === null ? null : <span className="font-mono">{formatExternalItemNumber("lark", item.externalItem.number)}</span>}
+                  <span>{t.larkBoard.session.mark}</span>
+                </span>
               )}
               {item.agentId === "codex" ? null : (
                 <span className="shrink-0 rounded-xs bg-muted px-1 text-muted-foreground" title={t.agents.badge(item.agent?.displayName ?? item.agentId)} data-testid="session-row-agent">

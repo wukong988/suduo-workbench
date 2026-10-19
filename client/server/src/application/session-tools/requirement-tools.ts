@@ -7,6 +7,7 @@ import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeWebReadableStream } from "node:stream/web";
 import type { Locale, SuDuoToolConfirmationDto } from "@suduo/client-contracts";
 import {
+  formatExternalItemNumber,
   formatRequirementNumber,
   parseRequirementNumberQuery,
   type AttachmentDto,
@@ -15,6 +16,7 @@ import {
   type RequirementDetailDto,
 } from "@suduo/cloud-contracts";
 import { ApiError } from "../api-error.js";
+import type { ExternalToolTarget } from "./lark-tools.js";
 import type { RequirementsRemoteClient } from "../../infrastructure/requirements-v2/remote-client.js";
 import {
   TOOL_TEXT_LIMIT,
@@ -64,6 +66,8 @@ export interface ToolSessionContext {
    */
   notesRoot?: string;
   remoteProjectId: string;
+  /** 本机记的项目名（建需求的确认卡写「建在哪个项目」）；缺省时卡上不写。 */
+  projectName?: string;
   /** 需求会话的需求；项目会话为 null。 */
   requirement: {
     remoteRequirementId: string;
@@ -82,7 +86,16 @@ export interface ToolSessionContext {
     roomName: string;
     agentId: string;
     allowedTools: readonly string[];
+    /**
+     * 这个任务会话正在执行的那次 Agent 任务（X6：改动提案挂在它上面）；本机这时没有在执行它（任务之外的调用、本机服务刚重启）为 null。
+     */
+    runId?: string | null;
   };
+  /**
+   * 从外部看板（Lark）的一行开的会话（需求看板接入 Lark X4）：这一行在 Lark 的位置与锚点；其他会话缺省或为 null。
+   * 需求工具不带编号时指这一行，suduo_lark_* 工具缺省也是这一行。
+   */
+  external?: ExternalToolTarget | null;
   /** 委派出来的子会话（多 Agent 协作 S8）：不能再委派（深度 1，R2）。 */
   delegateChild?: boolean;
   /** 只读评审会话（多 Agent 协作 S9）：只有它能提交评审意见，不能再请别人评审。 */
@@ -314,18 +327,18 @@ export class RequirementTools {
     const f = toolFormat(ctx.locale);
     const text = f.t.toolReply;
     return this.guard(f, async () => {
-      const requirement = await this.target(ctx, args["number"]);
-      const dir = await resolveNotesDir(ctx, requirement, { create: false });
+      const target = await this.notesTarget(ctx, args["number"]);
+      const dir = await resolveNotesDir(ctx, target, { create: false });
       const notes = await readNotes(dir);
-      remember(requirement.id, notes.sha256);
+      remember(target.id, notes.sha256);
       if (notes.content === null || notes.content.trim() === "") {
-        return textResult(text.notes.none(f.requirementLabel(requirement), notes.path));
+        return textResult(text.notes.none(target.label, notes.path));
       }
       if (notes.content.length > NOTES_INLINE_LIMIT) {
         // 内联会被截断，模型再「整篇写回」就会静默丢掉尾部：太长时只给路径，让模型读文件全文。
-        return textResult(text.notes.tooLong(f.requirementLabel(requirement), notes.content.length, notes.path));
+        return textResult(text.notes.tooLong(target.label, notes.content.length, notes.path));
       }
-      return textResult(`${text.notes.content(f.requirementLabel(requirement), notes.path)}\n\n${notes.content}`);
+      return textResult(`${text.notes.content(target.label, notes.path)}\n\n${notes.content}`);
     });
   }
 
@@ -339,11 +352,11 @@ export class RequirementTools {
     const text = f.t.toolReply;
     return this.guard(f, async () => {
       const content = requireString(f, args["content"], "content");
-      const requirement = await this.target(ctx, args["number"]);
-      const dir = await resolveNotesDir(ctx, requirement);
-      const result = await saveNotes(dir, content, lastRead(requirement.id));
-      remember(requirement.id, result.sha256);
-      const lines = [text.notes.saved(f.requirementLabel(requirement), result.path)];
+      const target = await this.notesTarget(ctx, args["number"]);
+      const dir = await resolveNotesDir(ctx, target);
+      const result = await saveNotes(dir, content, lastRead(target.id));
+      remember(target.id, result.sha256);
+      const lines = [text.notes.saved(target.label, result.path)];
       if (result.backupPath) {
         lines.push(text.notes.backup(result.backupPath));
       }
@@ -457,6 +470,21 @@ export class RequirementTools {
     return this.remote.getRequirement(ctx.requirement.remoteRequirementId).catch((error: unknown) => {
       throw new ToolFailure(f.unavailable(text.what.currentRequirement, error));
     });
+  }
+
+  /**
+   * 结论笔记的目标：给了编号是那条 SuDuo 需求；没给时是会话自己的需求，或从 Lark 行开的会话的那一行
+   * （文件夹 `.suduo/requirements/LK-n-标题/`，需求 4.5）。
+   */
+  private async notesTarget(ctx: ToolSessionContext, numberArg: unknown): Promise<{ id: string; number: number; title: string; code?: string; label: string }> {
+    const external = ctx.external;
+    const noNumber = numberArg === undefined || numberArg === null || (typeof numberArg === "string" && numberArg.trim() === "");
+    if (noNumber && external !== null && external !== undefined && external.number !== null) {
+      const code = formatExternalItemNumber("lark", external.number);
+      return { id: `external:${external.externalItemId}`, number: external.number, title: external.title, code, label: toolFormat(ctx.locale).targetLabel(code, external.title) };
+    }
+    const requirement = await this.target(ctx, numberArg);
+    return { id: requirement.id, number: requirement.number, title: requirement.title, label: toolFormat(ctx.locale).requirementLabel(requirement) };
   }
 
   /** 写工具的目标只能是会话自己的需求，不接受模型给的编号（沿用旧规则）。 */

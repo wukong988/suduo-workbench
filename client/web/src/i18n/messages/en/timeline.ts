@@ -163,6 +163,8 @@ export const timeline = {
   suDuoTool: {
     labels: {
       suduo_requirement_get: "View requirement",
+      suduo_requirement_list: "List requirements",
+      suduo_requirement_create: "Create requirement",
       suduo_requirement_comments: "View comments",
       suduo_requirement_attachments: "View attachment list",
       suduo_attachment_view: "View attachment",
@@ -176,6 +178,15 @@ export const timeline = {
     sessionLabels: {
       suduo_session_list: "List readable sessions",
       suduo_session_read: "Read a session",
+    },
+    larkLabels: {
+      suduo_lark_record_get: "Read a Lark row",
+      suduo_lark_record_search: "Search the Lark table",
+      suduo_lark_fields: "View Lark table fields",
+      suduo_lark_doc_read: "Read a Lark doc",
+      suduo_lark_record_update: "Change a Lark row",
+      suduo_lark_record_create: "Create a Lark row",
+      suduo_lark_record_delete: "Delete a Lark row",
     },
     roomLabels: {
       suduo_room_history: "Browse room messages",

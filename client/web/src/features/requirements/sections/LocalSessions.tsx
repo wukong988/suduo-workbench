@@ -6,14 +6,22 @@ import { useT } from "../../../i18n/provider.js";
 import { localSessionsQuery } from "../queries.js";
 import { formatDateTime, formatRelativeTime } from "../../../ui/format.js";
 
-/** 这条需求在本机的会话（速览与详情共用）。点击进入会话。 */
+/** Lark 的一行（需求看板接入 Lark X4）：按行 id 认，换表后旧表的行另按表认。 */
+export interface LocalSessionsLarkRow {
+  recordId: string;
+  tableId?: string | undefined;
+}
+
+/** 这条需求（或 Lark 的一行）在本机的会话（速览与详情共用）。点击进入会话。 */
 export function LocalSessions({
   projectId,
   requirementId,
+  larkRow,
   limit,
 }: {
   projectId: string;
-  requirementId: string;
+  requirementId?: string;
+  larkRow?: LocalSessionsLarkRow;
   limit?: number;
 }) {
   const text = useT().requirementDetail.localSessions;
@@ -25,7 +33,11 @@ export function LocalSessions({
     return <p className="m-0 text-caption text-subtle-foreground">{text.loadFailed}</p>;
   }
   const items = sessions.data
-    .filter((item) => item.requirement?.remoteRequirementId === requirementId)
+    .filter((item) =>
+      larkRow !== undefined
+        ? item.externalItem != null && item.externalItem.recordId === larkRow.recordId && (larkRow.tableId === undefined || item.externalItem.tableId === larkRow.tableId)
+        : item.requirement?.remoteRequirementId === requirementId,
+    )
     .sort((a, b) => activity(b.session) - activity(a.session));
   if (items.length === 0) {
     return <p className="m-0 text-caption text-subtle-foreground">{text.empty}</p>;

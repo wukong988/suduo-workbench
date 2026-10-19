@@ -63,6 +63,7 @@ export class SessionListService {
         ...sessionDto(entry.session, this.dependencies.threads.listBySession(entry.session.id)),
         project: entry.project,
         requirement: entry.requirement,
+        externalItem: entry.externalItem,
         kind: entry.session.kind,
         roomTask: entry.roomTask,
         preview:
