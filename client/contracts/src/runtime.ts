@@ -237,6 +237,24 @@ export interface RuntimeSkill {
   enabled: boolean;
 }
 
+/**
+ * 向 Agent 要会话名（需求「会话自动命名」4.2）：Agent 自己起好的（Claude Code 的会话记录、ACP 的 session_info_update），
+ * 或运行时另调一次模型起的（Codex 临时线程）。
+ */
+export interface SessionTitleInput {
+  sessionId: string;
+  threadRef: ThreadRef;
+  /** 会话干活的目录（Claude Code 按它找会话记录）。 */
+  cwd: string;
+  /** 第一条用户消息的文字（只当数据交给模型，已截到起名够用的长度）。 */
+  firstMessage: string;
+  /** 会话的模型；null = 跟随默认。 */
+  model: string | null;
+  /** false：只取 Agent 已经起好的名字，不另调模型、不等（启动时给老会话补名，4.4）。不传为 true。 */
+  mayGenerate?: boolean;
+  signal?: AbortSignal;
+}
+
 export interface AgentRuntime {
   readonly runtimeId: string;
   readonly runtimeKind: string;
@@ -280,4 +298,9 @@ export interface AgentRuntime {
    * Claude 下个回合重启查询。返回被标为待重载、要续接（或重建）的线程。
    */
   refreshSkills?(mountFor: (sessionId: string) => RuntimeSkillMount | undefined): string[];
+  /**
+   * 会话名（需求「会话自动命名」）：拿得到返回名字（未清洗），拿不到（没起、超时、出错）返回 null，不抛错。
+   * 不实现视为这家 Agent 不起名（会话停在第一条消息的占位名）。
+   */
+  sessionTitle?(input: SessionTitleInput): Promise<string | null>;
 }

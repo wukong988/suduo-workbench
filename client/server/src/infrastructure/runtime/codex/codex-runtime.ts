@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
 import type {
   RuntimeToolServer,
   AgentRuntime,
@@ -20,6 +21,7 @@ import type {
   RuntimeSkill,
   RuntimeSkillMount,
   RuntimeSubscribeOptions,
+  SessionTitleInput,
   StartThreadInput,
   StartThreadResult,
   StartTurnInput,
@@ -51,6 +53,7 @@ import { initializeCodexConnection } from "../../transport/stdio-codex-transport
 import { StdioRpcConnection } from "../../transport/rpc-connection.js";
 import { messagesFor } from "../../../i18n/messages/index.js";
 import { isManagedSkillPath, skillMountKey, skillRootForms, skillsConfigOverride } from "./codex-skills.js";
+import { CODEX_TITLE_INSTRUCTIONS, codexTitlePrompt, runCodexTitleTurn } from "./codex-session-title.js";
 
 /**
  * Windows 下 PowerShell 5.1 的 Get-Content/Out-File 默认按系统 ANSI 代码页读写，
@@ -1119,6 +1122,47 @@ export class CodexRuntime implements AgentRuntime {
       mcp_servers: off(Object.keys(servers)),
       apps: off(["_default", ...Object.keys(apps).filter((name) => name !== "_default")]),
     };
+  }
+
+  /**
+   * 会话名（需求「会话自动命名」）：app-server 模式下 Codex 不自己起名，SuDuo 另开一个 app-server、建不落盘的临时线程调一次模型
+   * ——只读、不审批、不挂工具，所有者的 MCP 与连接器关掉，Codex 的长系统提示换成起名说明，工作目录用系统临时目录（不读项目的
+   * AGENTS.md）；接入（中转站、SuDuo 保管的 Key）与会话的模型照常用。不用主连接：主连接把认不出会话的线程通知挂到正在建的会话
+   * 或唯一的会话上，临时线程的通知会混进别人的时间线。只取已有名字时（启动补名）不调用。失败返回 null，不抛错。
+   */
+  async sessionTitle(input: SessionTitleInput): Promise<string | null> {
+    if (input.mayGenerate === false || input.firstMessage.trim() === "") return null;
+    const signal = input.signal ?? AbortSignal.timeout(120_000);
+    let connection: RpcConnection | null = null;
+    try {
+      connection = await this.transport.connect({ codexBin: this.codexBin, env: withLoopbackNoProxy(this.env), signal });
+      await initializeCodexConnection(connection, { clientName: "suduo", clientTitle: "SuDuo", clientVersion: "0.1.0", signal });
+      const access = this.access();
+      const cwd = tmpdir();
+      // 读不到配置就不起名：确认不了所有者的 MCP 已关掉，而这个线程不审批（独立复核 M2，同 externalToolsOff 的红线）。
+      const off = await this.externalToolsOff(connection, cwd);
+      const model = input.model ?? access?.model ?? null;
+      return await runCodexTitleTurn(connection, {
+        thread: {
+          cwd,
+          ephemeral: true,
+          approvalPolicy: "never",
+          sandbox: "read-only",
+          baseInstructions: CODEX_TITLE_INSTRUCTIONS,
+          ...(access === null ? {} : { modelProvider: access.modelProvider }),
+          ...(model === null ? {} : { model }),
+          ...threadConfig(off, null, access?.config ?? null),
+        },
+        prompt: codexTitlePrompt(input.firstMessage),
+        effort: "low",
+        signal,
+      });
+    } catch (error) {
+      console.warn(JSON.stringify({ event: "codex.session_title_failed", sessionId: input.sessionId, message: error instanceof Error ? error.message : String(error) }));
+      return null;
+    } finally {
+      await connection?.close("session title done").catch(() => undefined);
+    }
   }
 
   /** 官方 config/read 面；调用方可保留配置层与字段来源，而不是解析 config.toml。 */

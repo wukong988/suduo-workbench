@@ -756,7 +756,9 @@ export class RequirementsV2Service {
   ) {
     const graph: SessionGraphInput = { parentSessionId: source.id, rootSessionId: source.rootSessionId ?? source.id, relation };
     const adjustSetup = (setup: SessionThreadSetup): SessionThreadSetup => adjustThreadSetup(setup, options);
-    const title = options.title ?? source.title;
+    // 接着做沿用原会话的名字；原会话还是默认名或第一条消息的占位名时不抄（抄了就定死、跟不上原会话之后起好的名），
+    // 新会话按自己的第一条消息起名（需求「会话自动命名」4.1）。
+    const title = options.title ?? (source.titleSource === "default" || source.titleSource === "first_message" ? undefined : source.title);
     const workspacePath = source.workspacePath ?? undefined;
     // 工作目录删了（并行试做清理过）：新会话没有目录可用，开线程会失败，先说清楚。
     if (workspacePath !== undefined && !existsSync(workspacePath)) throw new ApiError(400, "VALIDATION_ERROR", (t) => t.session.workspaceGone);
@@ -767,16 +769,16 @@ export class RequirementsV2Service {
     if (context?.external) {
       // 从 Lark 行开的会话接着做 / 委派 / 评审：仍挂这一行（X4）。
       const resolved = await this.rereadExternal(context.remoteProjectId, context.external);
-      return this.createExternalSession(resolved, locale, start, { title, graph, adjustSetup, ...(workspacePath === undefined ? {} : { workspacePath }) });
+      return this.createExternalSession(resolved, locale, start, { ...(title === undefined ? {} : { title }), graph, adjustSetup, ...(workspacePath === undefined ? {} : { workspacePath }) });
     }
     if (context !== null) {
-      return this.createProjectSession(context.remoteProjectId, locale, start, { title, graph, adjustSetup, ...(workspacePath === undefined ? {} : { workspacePath }) });
+      return this.createProjectSession(context.remoteProjectId, locale, start, { ...(title === undefined ? {} : { title }), graph, adjustSetup, ...(workspacePath === undefined ? {} : { workspacePath }) });
     }
     // 没关联 SuDuo 项目的本机会话：同一本机项目下开（没有 SuDuo 工具，只带角色说明）。
     this.sessions.checkStartOptions(start);
     const session = await this.sessions.create(
       source.projectId,
-      { title, purpose: source.purpose, ...start },
+      { ...(title === undefined ? {} : { title }), purpose: source.purpose, ...start },
       adjustSetup({}),
       { locale, graph, ...(workspacePath === undefined ? {} : { workspacePath }) },
     );

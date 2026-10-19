@@ -88,6 +88,18 @@ class FakeAgent {
     if (text.includes("crash")) {
       process.exit(3);
     }
+    if (text.includes("title-temp")) {
+      // 有的 Agent 先发临时的默认名（之后才换成起好的名）。
+      await this.update(sessionId, { sessionUpdate: "session_info_update", title: "New session - 2026-10-19T10:00:00.000Z" });
+      await this.update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } });
+      return { stopReason: "end_turn" };
+    }
+    if (text.includes("title-me")) {
+      // 会话自动命名：Agent 经 session_info_update 发会话名（不进时间线）。
+      await this.update(sessionId, { sessionUpdate: "session_info_update", title: "Fake 会话名" });
+      await this.update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } });
+      return { stopReason: "end_turn" };
+    }
     if (text.includes("hello")) {
       await this.update(sessionId, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "thinking" } });
       await this.update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Hi" } });

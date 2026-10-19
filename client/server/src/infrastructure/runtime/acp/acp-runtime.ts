@@ -20,6 +20,7 @@ import {
   type RuntimeNoticePayload,
   type RuntimeSubscribeOptions,
   type RuntimeToolServer,
+  type SessionTitleInput,
   type StartThreadInput,
   type StartThreadResult,
   type StartTurnInput,
@@ -136,7 +137,12 @@ interface AcpSession {
   loading: Promise<AgentProcess> | null;
   restartBeforeNextTurn: boolean;
   idleTimer: NodeJS.Timeout | null;
+  /** Agent 经 session_info_update 发来的会话名（会话自动命名）；没发过为 null。只在内存里。 */
+  title: string | null;
 }
+
+/** Agent 发来的像默认名的会话名（各家的「新会话」「New session - 时间」「Untitled」）：不当作起好的名字。 */
+const PLACEHOLDER_TITLE = /^(?:new (?:session|chat|conversation)|untitled|新会话|新对话)(?:\s*[-–—:：(（]\s*.*|\s*\d.*)?$/iu;
 
 /** ACP 的审批选项 → SuDuo 的决策。 */
 const DECISION_BY_KIND: Record<acp.PermissionOptionKind, ApprovalDecision> = {
@@ -431,6 +437,13 @@ export class AcpRuntime implements AgentRuntime {
         if (notification.update.sessionUpdate === "config_option_update") {
           // Agent 自己改了配置（例如换模型后思考档位跟着变）：更新当前值。
           this.updateModelConfig(session, notification.update.configOptions);
+          return;
+        }
+        if (notification.update.sessionUpdate === "session_info_update") {
+          // Agent 给会话起的名（会话自动命名）：记下，回合结束后 SuDuo 来取；null 是清掉。不进时间线。
+          const title = notification.update.title;
+          if (typeof title === "string") session.title = title.trim() === "" ? null : title;
+          else if (title === null) session.title = null;
           return;
         }
         this.emit(session, session.translator.translate(notification.update as unknown as JsonValue));
@@ -779,7 +792,17 @@ export class AcpRuntime implements AgentRuntime {
       loading: null,
       restartBeforeNextTurn: false,
       idleTimer: null,
+      title: null,
     };
+  }
+
+  /**
+   * 会话名（会话自动命名）：只用 Agent 自己发来的（session_info_update），不另调模型。像默认名的（有的 Agent 先发
+   * 「New session - 时间」之类的临时名、之后才换成起好的名）不算，等下次回合结束再取（独立复核建议）。
+   */
+  sessionTitle(input: SessionTitleInput): Promise<string | null> {
+    const title = this.sessions.get(input.threadRef.threadId)?.title ?? null;
+    return Promise.resolve(title === null || PLACEHOLDER_TITLE.test(title.trim()) ? null : title);
   }
 
   private threadResult(session: AcpSession): StartThreadResult {

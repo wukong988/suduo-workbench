@@ -227,6 +227,22 @@ describe("ACP 运行时（假 Agent 进程）", () => {
     expect(context.calls().filter((call) => call["method"] === "session/prompt")[1]!["prompt"]).toEqual([{ type: "text", text: "again" }]);
   });
 
+  it("会话自动命名：Agent 发来的 session_info_update 标题记下、不进时间线；没发过为 null", async () => {
+    const context = setup();
+    const threadRef = await create(context);
+    const ask = () => context.runtime.sessionTitle({ sessionId: "s-1", threadRef, cwd: context.dir, firstMessage: "x", model: null });
+    expect(await ask()).toBeNull();
+    // 像默认名的临时名不算。
+    await context.runtime.startTurn(turn(threadRef, "title-temp"));
+    await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(1));
+    expect(await ask()).toBeNull();
+    await context.runtime.startTurn(turn(threadRef, "title-me"));
+    await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(2));
+    expect(await ask()).toBe("Fake 会话名");
+    expect(context.events.some((event) => event.type === "runtime.unknown" || JSON.stringify(event.payload).includes("Fake 会话名"))).toBe(false);
+    expect(await context.runtime.sessionTitle({ sessionId: "s-1", threadRef: { ...threadRef, threadId: "other" }, cwd: context.dir, firstMessage: "x", model: null })).toBeNull();
+  });
+
   it("没登录：建线程报错并回调需要登录", async () => {
     const context = setup({ env: { FAKE_ACP_AUTH_REQUIRED: "1" } });
     await expect(create(context)).rejects.toThrow(/Authentication required/i);

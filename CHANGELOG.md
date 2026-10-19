@@ -2,6 +2,12 @@
 
 [中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+
+### Fixed
+
+- **Sessions name themselves**: a session started without a title (for example with **New** on the Sessions page) no longer stays "New session". As soon as you send the first message, its first 30 characters become the name; when the first turn finishes, it's replaced by a short name from the agent. Claude Code's own session name is read (no extra cost); for Codex, SuDuo makes one small extra call with your Codex setup (read-only, no tools); other agents' names are used when they send one. A name you set yourself is never changed, and the automatic name is set only once. Existing "New session" sessions get their first message as a name after upgrading, and Claude Code sessions get the name Claude Code already gave them. Continuing a session copies its name unless it's still "New session".
+
 ## 0.14.0 — 2026-10-18
 
 The Requirements page can now connect a **Lark Base table**. In one project the SuDuo board and the Lark board sit side by side: each person switches between them, and their data stays separate. You sign in with your own Lark account, and SuDuo reads the table live as you. You can start sessions and discussions from a Lark row. Agents in sessions ask you before they change Lark; agents in discussions only make **change proposals**, which people in the discussion confirm with their own Lark identity. Both the client and the server need upgrading.

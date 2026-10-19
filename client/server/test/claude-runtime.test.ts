@@ -7,7 +7,7 @@ import type { JsonValue, RuntimeEventDraft, ThreadRef } from "@suduo/client-cont
 import { OMITTED_IMAGE_URL } from "../src/infrastructure/runtime/suduo-tool-item.js";
 import { snippetDiff } from "../src/infrastructure/runtime/snippet-diff.js";
 import { claudePermissionOptions, sameQueryShape, suDuoHookDecision } from "../src/infrastructure/runtime/claude/claude-permissions.js";
-import { ClaudeRuntime, claudeEffort, describePermission, sessionRules, suDuoMcpToolName, type ClaudeSdk } from "../src/infrastructure/runtime/claude/claude-runtime.js";
+import { ClaudeRuntime, claudeEffort, describePermission, sessionRules, suDuoMcpToolName, type ClaudeSdk, type ClaudeSessionTitleInfo } from "../src/infrastructure/runtime/claude/claude-runtime.js";
 import { ClaudeTurnTranslator, type TranslatedEvent } from "../src/infrastructure/runtime/claude/claude-translator.js";
 import type { SuDuoToolGate } from "../src/infrastructure/mcp/tool-gate.js";
 import { testToolConsent } from "./helpers/tool-consent.js";
@@ -747,5 +747,46 @@ describe("SuDuo 工具调用前确认 · 复核第二轮（C1-2）", () => {
     expect(result).toMatchObject({ behavior: "deny" });
     expect(context.ofType("approval.requested")).toHaveLength(0);
     expect(consent.takeTicket("s-1", "shop_db__create_item")).toBe(false);
+  });
+});
+
+describe("会话自动命名", () => {
+  it("读 Claude 自己起好的名字：回合刚结束还没起好就隔一会儿再读（最多 4 次）；只取已有的读 1 次；读不到返回 null", async () => {
+    const reads: Array<{ sessionId: string; cwd: string }> = [];
+    const answers: Array<ClaudeSessionTitleInfo | undefined | Error> = [];
+    const sdk: ClaudeSdk = {
+      query: () => {
+        throw new Error("no query in this test");
+      },
+      sessionExists: async () => false,
+      sessionInfo: async (sessionId, cwd) => {
+        reads.push({ sessionId, cwd });
+        const next = answers.shift();
+        if (next instanceof Error) throw next;
+        return next;
+      },
+    };
+    const logs: Array<Record<string, unknown>> = [];
+    const runtime = new ClaudeRuntime({ resolveExecutable: () => "/usr/local/bin/claude", env: () => ({}), sdk, titlePollMs: 1, log: (line) => logs.push(line) });
+    const threadRef = { runtimeId: "claude-code", runtimeKind: "claude", threadId: "claude-thread" };
+    const ask = (mayGenerate?: boolean) =>
+      runtime.sessionTitle({ sessionId: "s-1", threadRef, cwd: "/repo", firstMessage: "梳理一下当前情况", model: null, ...(mayGenerate === undefined ? {} : { mayGenerate }) });
+
+    answers.push(undefined, new Error("disk"), { customTitle: "" }, { customTitle: "当前情况梳理" });
+    expect(await ask()).toBe("当前情况梳理");
+    expect(reads).toHaveLength(4);
+    expect(reads[0]).toEqual({ sessionId: "claude-thread", cwd: "/repo" });
+    expect(logs.map((line) => line["event"])).toEqual(["claude.session_info_failed"]);
+
+    answers.push(undefined, { customTitle: "迟到的名字" });
+    expect(await ask(false)).toBeNull();
+    expect(reads).toHaveLength(5);
+
+    answers.length = 0;
+    expect(await ask()).toBeNull();
+    expect(reads).toHaveLength(9);
+
+    const withoutInfo = new ClaudeRuntime({ resolveExecutable: () => "/usr/local/bin/claude", env: () => ({}), sdk: { query: sdk.query, sessionExists: sdk.sessionExists } });
+    expect(await withoutInfo.sessionTitle({ sessionId: "s-1", threadRef, cwd: "/repo", firstMessage: "x", model: null })).toBeNull();
   });
 });

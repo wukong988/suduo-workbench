@@ -42,6 +42,8 @@ export type KnownEventType =
   | "review.updated"
   /** 共享对象草稿有了变化（载荷是 SharedDraftDto，多 Agent 协作 S11）。 */
   | "shared_draft.updated"
+  /** 会话自动改了名（第一条消息占位或 Agent 起的名，需求「会话自动命名」）：载荷 { title, source }，界面重取会话。 */
+  | "session.title-updated"
   | "approval.requested"
   | "approval.resolved"
   | "approval.orphaned"
