@@ -232,6 +232,31 @@ describe("SessionRuntime 右栏「需求」标签", () => {
   });
 });
 
+describe("SessionRuntime 会话自动命名", () => {
+  it("收到 session.title-updated：按会话接口重取，会话头换成新名字并通知列表", async () => {
+    apiMocks.backfillSessionEvents.mockReset();
+    apiMocks.backfillSessionEvents.mockResolvedValue([]);
+    cacheMocks.loadEventCacheStart.mockReturnValue(null);
+    const changed: SessionDto[] = [];
+    const node = await render(<SessionRuntime projectId="p1" sessionId="s1" onSessionChanged={(saved) => changed.push(saved)} />);
+    await settle();
+    expect(q(node, "session-title")?.textContent).toBe("会话一");
+    // 事件里带的名字只是提示：以会话接口为准（人之后改过名时不会被旧事件盖掉）。
+    apiMocks.getSession.mockResolvedValue({ ...session(), title: "OrderService 分页查询超时" });
+    await act(async () =>
+      MockEventSource.instances.at(-1)?.emit("session.title-updated", {
+        ...envelope(9, "session.title-updated", "x", { title: "事件里的旧名字", source: "agent" }),
+        source: "suduo:title",
+        turnRef: null,
+      }),
+    );
+    await settle();
+    expect(q(node, "session-title")?.textContent).toBe("OrderService 分页查询超时");
+    expect(changed.map((item) => item.title)).toEqual(["OrderService 分页查询超时"]);
+    expect(apiMocks.getSession).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("SessionRuntime 房间任务会话", () => {
   it("输入区换成只读说明（不在服务端拒绝）；知道房间话题时「在讨论里查看」站内跳到房间并展开话题", async () => {
     apiMocks.getSession.mockResolvedValue({ ...session(), kind: "room_task" });

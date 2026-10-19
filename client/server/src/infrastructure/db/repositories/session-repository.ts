@@ -16,6 +16,11 @@ export type SessionApprovalMode = RuntimeApprovalMode;
 type StoredApprovalMode = "ask" | "auto" | "full";
 /** normal = 普通会话；room_task = 房间共享 Agent 的隐藏任务会话（迁移 016）。 */
 export type SessionKind = "normal" | "room_task";
+/**
+ * 会话标题的来源（迁移 029，需求「会话自动命名」R1）：default 没给标题、first_message 第一条消息占位、
+ * agent Agent 起的名、user 人改的名、given 创建时给定。只有 default 与 first_message 会被自动改。
+ */
+export type SessionTitleSource = "default" | "first_message" | "agent" | "user" | "given";
 export type SessionPurpose =
   | "general"
   | "pm_requirement"
@@ -62,6 +67,10 @@ export interface SessionRecord {
   rulesVersion?: number | null;
   /** 最后一句话的事件序号；会话里还没有过消息为 null（续接时据此判断 Agent 的会话记录应不应该还在）。 */
   lastMessageSeq?: number | null;
+  /** 标题来源（迁移 029）；可选只为兼容测试里手写的记录，从库里读出的一定有。 */
+  titleSource?: SessionTitleSource;
+  /** 向 Agent 要名字的次数（迁移 029，R3）。 */
+  titleAttempts?: number;
 }
 
 /** 与父会话的关系：委派、接着做、评审、试做（迁移 019 的 CHECK）。 */
@@ -86,6 +95,8 @@ export interface CreateSessionInput {
   graph?: SessionGraphInput;
   /** 会话实际干活的目录（并行试做的 worktree，S10）；不传 = 项目目录。 */
   workspacePath?: string;
+  /** 标题来源；不传为 given（创建时给定）。没给标题、用了默认名时传 default（等自动命名）。 */
+  titleSource?: "default" | "given";
 }
 
 export interface SessionGraphInput {
@@ -117,6 +128,9 @@ export interface SessionRow {
   workspace_path?: string | null;
   rules_version?: number | null;
   last_message_seq?: number | null;
+  /** 迁移 029 之前的库没有这两列。 */
+  title_source?: string;
+  title_attempts?: number;
   model: string | null;
   reasoning_effort: string | null;
   created_at: number;
@@ -146,12 +160,14 @@ export class SessionRepository {
     const chosen = input.model !== undefined || input.reasoningEffort !== undefined;
     const graph = input.graph;
     const workspacePath = input.workspacePath;
+    // 默认名才写 title_source 列（列默认 given）：迁移 029 之前的库（升级测试）仍能建给了标题的会话。
+    const defaultTitle = input.titleSource === "default";
     this.database
       .prepare(
         [
           "INSERT INTO sessions",
-          `(id, project_id, title, state, purpose, approval_mode, created_at, updated_at, last_activity_at, version${roomTask ? ", kind" : ""}${english ? ", locale" : ""}${agentId === null ? "" : ", agent_id"}${readOnly ? ", read_only" : ""}${chosen ? ", model, reasoning_effort" : ""}${graph === undefined ? "" : ", parent_session_id, root_session_id, relation"}${workspacePath === undefined ? "" : ", workspace_path"})`,
-          `VALUES (@id, @projectId, @title, @state, @purpose, @approvalMode, @now, @now, @now, 1${roomTask ? ", 'room_task'" : ""}${english ? ", 'en'" : ""}${agentId === null ? "" : ", @agentId"}${readOnly ? ", 1" : ""}${chosen ? ", @model, @reasoningEffort" : ""}${graph === undefined ? "" : ", @parentSessionId, @rootSessionId, @relation"}${workspacePath === undefined ? "" : ", @workspacePath"})`,
+          `(id, project_id, title, state, purpose, approval_mode, created_at, updated_at, last_activity_at, version${roomTask ? ", kind" : ""}${english ? ", locale" : ""}${agentId === null ? "" : ", agent_id"}${readOnly ? ", read_only" : ""}${chosen ? ", model, reasoning_effort" : ""}${graph === undefined ? "" : ", parent_session_id, root_session_id, relation"}${workspacePath === undefined ? "" : ", workspace_path"}${defaultTitle ? ", title_source" : ""})`,
+          `VALUES (@id, @projectId, @title, @state, @purpose, @approvalMode, @now, @now, @now, 1${roomTask ? ", 'room_task'" : ""}${english ? ", 'en'" : ""}${agentId === null ? "" : ", @agentId"}${readOnly ? ", 1" : ""}${chosen ? ", @model, @reasoningEffort" : ""}${graph === undefined ? "" : ", @parentSessionId, @rootSessionId, @relation"}${workspacePath === undefined ? "" : ", @workspacePath"}${defaultTitle ? ", 'default'" : ""})`,
         ].join(" "),
       )
       .run({
@@ -332,7 +348,8 @@ export class SessionRepository {
         .prepare(
           [
             "UPDATE sessions SET",
-            `title = @title, state = @state, purpose = @purpose,${approvalMode === null ? "" : " approval_mode = @approvalMode,"}${readOnly === null ? "" : " read_only = @readOnly,"}`,
+            // 改名只来自人（会话头、列表里改名）：记为人改的名，之后自动命名不再碰（R2）。
+            `title = @title,${input.title === undefined ? "" : " title_source = 'user',"} state = @state, purpose = @purpose,${approvalMode === null ? "" : " approval_mode = @approvalMode,"}${readOnly === null ? "" : " read_only = @readOnly,"}`,
             "model = @model, reasoning_effort = @reasoningEffort, updated_at = @now,",
             "last_activity_at = @now, archived_at = @archivedAt,",
             "deleted_at = NULL, error_json = @errorJson, version = version + 1",
@@ -355,6 +372,40 @@ export class SessionRepository {
           errorJson: error === null ? null : serializeJson(error),
         }).changes === 1
     );
+  }
+
+  /**
+   * 自动命名（需求「会话自动命名」）：标题来源还在 from 里时才写（人改过名、已有 Agent 起的名就不写，R2、R3）。
+   * 派生数据：不改版本号、更新时间与最后活动时间（R5）。返回是否写入。
+   */
+  setAutoTitle(id: string, title: string, source: "first_message" | "agent", from: readonly SessionTitleSource[]): boolean {
+    if (from.length === 0) return false;
+    const allowed = from.map((_, index) => `@from${String(index)}`).join(", ");
+    return (
+      this.database
+        .prepare(`UPDATE sessions SET title = @title, title_source = @source WHERE id = @id AND state <> 'deleted' AND title_source IN (${allowed})`)
+        .run({ id, title, source, ...Object.fromEntries(from.map((value, index) => [`from${String(index)}`, value])) }).changes === 1
+    );
+  }
+
+  /** 记一次向 Agent 要名字（R3）。派生数据：不改版本号与时间。 */
+  countTitleAttempt(id: string): void {
+    this.database.prepare("UPDATE sessions SET title_attempts = title_attempts + 1 WHERE id = @id").run({ id });
+  }
+
+  /** 还等着自动命名的普通会话（标题来源 default / first_message，不含已删除），最近活动的在前；启动补名用。 */
+  listAwaitingTitle(limit: number): SessionRecord[] {
+    return this.database
+      .prepare(
+        [
+          "SELECT * FROM sessions",
+          "WHERE kind = 'normal' AND state <> 'deleted' AND title_source IN ('default', 'first_message')",
+          "ORDER BY last_activity_at DESC, updated_at DESC, id ASC",
+          "LIMIT @limit",
+        ].join(" "),
+      )
+      .all<SessionRow>({ limit })
+      .map(mapSession);
   }
 
   /** 记下开场说明里注入的项目 AI 规范版本（建线程、重建线程、用户应用新版本时）。不改会话版本号与活动时间。 */
@@ -472,7 +523,13 @@ export function mapSession(row: SessionRow): SessionRecord {
     workspacePath: row.workspace_path ?? null,
     rulesVersion: row.rules_version ?? null,
     lastMessageSeq: row.last_message_seq ?? null,
+    titleSource: isTitleSource(row.title_source) ? row.title_source : "given",
+    titleAttempts: row.title_attempts ?? 0,
   };
+}
+
+function isTitleSource(value: string | undefined): value is SessionTitleSource {
+  return value === "default" || value === "first_message" || value === "agent" || value === "user" || value === "given";
 }
 
 function isRelation(value: string | null | undefined): value is SessionRelation {

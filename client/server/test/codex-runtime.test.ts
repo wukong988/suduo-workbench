@@ -9,7 +9,9 @@ import {
   type RuntimeEventDraft,
   toolCallConfirmOptions,
 } from "@suduo/client-contracts";
+import { tmpdir } from "node:os";
 import { CodexRuntime, LateEvents, withLateEvents } from "../src/infrastructure/runtime/codex/codex-runtime.js";
+import { CODEX_TITLE_INSTRUCTIONS } from "../src/infrastructure/runtime/codex/codex-session-title.js";
 import type { SuDuoToolGate } from "../src/infrastructure/mcp/tool-gate.js";
 import { testToolConsent } from "./helpers/tool-consent.js";
 import { ToolConsentService } from "../src/application/session-tools/tool-consent.js";
@@ -820,5 +822,86 @@ describe("withLateEvents：Codex 消息与异步备好的确认卡合成一条�
     late.push(event("card"));
     await run;
     expect(seen).toEqual(["message:first", "event:card", "message:second"]);
+  });
+});
+
+describe("会话自动命名（Codex 临时线程）", () => {
+  const input = {
+    sessionId: "s-1",
+    threadRef: { runtimeId: "codex-local", runtimeKind: "codex", threadId: "main-thread" },
+    cwd: "/repo",
+    firstMessage: "订单列表接口超时",
+    model: null,
+  };
+
+  it("另开一条连接建临时线程：只读、不审批、关掉所有者的 MCP、换成起名说明、用系统临时目录；接入与模型照常；用完关掉", async () => {
+    let closed = 0;
+    const connection = new FakeRpcConnection();
+    connection.close = async () => {
+      closed += 1;
+    };
+    connection.config = { model_provider: "fixture", mcp_servers: { github: { command: "gh" } } };
+    connection.inbound = [
+      { kind: "notification", method: "item/completed", params: { threadId: "thread-1", turnId: "turn-1", item: { type: "agentMessage", id: "m", text: '{"title":"OrderService 分页查询超时"}' } } },
+      { kind: "notification", method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "completed" } } },
+    ];
+    let connects = 0;
+    const runtime = new CodexRuntime({
+      transport: {
+        kind: "stdio",
+        connect: async () => {
+          connects += 1;
+          return connection;
+        },
+      },
+      codexBin: "fake-codex",
+      access: () => ({ modelProvider: "suduo_key", config: { "model_providers.suduo_key.base_url": "https://relay.test" }, model: "gpt-6-sol" }),
+    });
+    expect(await runtime.sessionTitle(input)).toBe('{"title":"OrderService 分页查询超时"}');
+    expect(connection.requests.map((request) => request.method)).toEqual(["initialize", "config/read", "thread/start", "turn/start"]);
+    const thread = asObject(connection.requests[2]!.params);
+    expect(thread).toMatchObject({
+      cwd: tmpdir(),
+      ephemeral: true,
+      approvalPolicy: "never",
+      sandbox: "read-only",
+      baseInstructions: CODEX_TITLE_INSTRUCTIONS,
+      modelProvider: "suduo_key",
+      model: "gpt-6-sol",
+      config: { mcp_servers: { github: { enabled: false } }, "model_providers.suduo_key.base_url": "https://relay.test" },
+    });
+    expect(thread).not.toHaveProperty("dynamicTools");
+    expect(asObject(connection.requests[3]!.params)).toMatchObject({ threadId: "thread-1", effort: "low" });
+    expect(closed).toBe(1);
+
+    // 会话选了模型就用会话的。
+    await runtime.sessionTitle({ ...input, model: "gpt-5.6-sol" });
+    expect(asObject(connection.requests.filter((request) => request.method === "thread/start").at(-1)!.params)["model"]).toBe("gpt-5.6-sol");
+    // 只取已有名字（启动补名）、没有文字时不调用。
+    expect(await runtime.sessionTitle({ ...input, mayGenerate: false })).toBeNull();
+    expect(await runtime.sessionTitle({ ...input, firstMessage: "  " })).toBeNull();
+    expect(connects).toBe(2);
+    expect(closed).toBe(2);
+  });
+
+  it("读不到配置（确认不了所有者的 MCP 已关掉）：不建线程、不起名", async () => {
+    const connection = new FakeRpcConnection();
+    connection.failConfigRead = true;
+    const runtime = new CodexRuntime({ transport: { kind: "stdio", connect: async () => connection }, codexBin: "fake-codex" });
+    expect(await runtime.sessionTitle(input)).toBeNull();
+    expect(connection.requests.map((request) => request.method)).toEqual(["initialize", "config/read"]);
+  });
+
+  it("连不上、出错都返回 null，不抛错", async () => {
+    const runtime = new CodexRuntime({
+      transport: {
+        kind: "stdio",
+        connect: async () => {
+          throw new Error("spawn failed");
+        },
+      },
+      codexBin: "fake-codex",
+    });
+    expect(await runtime.sessionTitle(input)).toBeNull();
   });
 });

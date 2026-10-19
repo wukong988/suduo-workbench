@@ -148,6 +148,8 @@ export class SessionService {
       const created = this.sessions.create({
         projectId,
         title: normalizeTitle(input.title ?? messagesFor(options.locale).session.defaultTitle),
+        // 没给标题：记为默认名，第一条消息与 Agent 起的名字会把它换掉（需求「会话自动命名」）。
+        titleSource: input.title === undefined ? "default" : "given",
         purpose,
         ...start,
         ...(options.kind === undefined ? {} : { kind: options.kind }),

@@ -156,6 +156,8 @@ const EVENT_TYPES = [
   "review.updated",
   // 多 Agent 协作 S11：共享对象草稿卡。
   "shared_draft.updated",
+  // 会话自动命名：第一条消息占位、Agent 起的名字。
+  "session.title-updated",
   ...BACKFILL_OMITTED_EVENT_TYPES,
 ] as const;
 
@@ -235,6 +237,9 @@ export function SessionRuntime(props: {
   /** 读回快照时的会话：只有同一个会话才沿用快照，不在挂载时清掉（见下面加载会话的 effect）。 */
   const carriedSessionId = useRef(carried === undefined ? null : props.sessionId);
   const [session, setSession] = useState<SessionDto | null>(carried?.session ?? null);
+  /** 会话自动改了名时通知列表（事件回调在只随会话 ID 重建的 effect 里，取最新的回调）。 */
+  const onSessionChangedRef = useRef(props.onSessionChanged);
+  onSessionChangedRef.current = props.onSessionChanged;
   /** 交给另一个 Agent 接着做的对话框（多 Agent 协作 S7）。 */
   const [continueOpen, setContinueOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -857,6 +862,17 @@ export function SessionRuntime(props: {
         event.type === "workspace.changed"
       ) {
         void refreshChanges(props.sessionId, setChanges, setChangeStats);
+      }
+      // 会话自动改了名（需求「会话自动命名」）：以会话接口为准重取（回放到旧的改名事件也不会盖掉之后人改的名），会话头与列表跟着变。
+      if (event.type === "session.title-updated") {
+        void api
+          .getSession(props.sessionId)
+          .then((fresh) => {
+            if (cancelled) return;
+            setSession(fresh);
+            onSessionChangedRef.current?.(fresh);
+          })
+          .catch(() => undefined);
       }
     };
 

@@ -58,6 +58,7 @@ import { consumeRuntimeUntilAborted } from "./application/runtime-consumer.js";
 import { RuntimeEventIngestor } from "./application/runtime-event-ingestor.js";
 import { RuntimeSupervisor, toolServerTools } from "./application/runtime-supervisor.js";
 import { SessionService, type SessionThreadSetup } from "./application/session-service.js";
+import { SessionTitleService } from "./application/session-title-service.js";
 import { SessionRunStatusService } from "./application/session-run-status-service.js";
 import { SessionListService } from "./application/session-list-service.js";
 import { SessionListRepository } from "./infrastructure/db/repositories/session-list-repository.js";
@@ -766,6 +767,12 @@ export function createSuDuoApplication(
       if (codexRestartPending) restartCodexWhenIdle();
     }
   });
+  // 会话自动命名（需求「会话自动命名」）：第一条消息占位，回合结束后换成 Agent 起的名字；启动时给还叫「新会话」的补名。
+  const sessionTitles = new SessionTitleService({ sessions, events, projects, threads, runtimes: registry, ledger, workspaces });
+  const releaseSessionTitles = broker.subscribeAll((event) => sessionTitles.onEvent(event));
+  void sessionTitles.backfill().catch((error: unknown) => {
+    console.warn(JSON.stringify({ event: "session_title.backfill_failed", message: error instanceof Error ? error.message : String(error) }));
+  });
   const schedulerReconcile = setInterval(() => {
     try {
       turnScheduler.reconcile((sessionId) => events.listRunningTurnRefs(sessionId).map((ref) => ref.turnId), 60_000);
@@ -1280,6 +1287,8 @@ export function createSuDuoApplication(
       await larkAuth.dispose();
       await larkDispatchers.close();
       releaseOnTurnEnd();
+      releaseSessionTitles();
+      sessionTitles.close();
       claudeRuntime.close();
       for (const acpRuntime of acpRuntimes) acpRuntime.close();
       await Promise.allSettled([

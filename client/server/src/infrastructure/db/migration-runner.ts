@@ -115,7 +115,12 @@ const CAPABILITIES_URL = new URL(
   import.meta.url,
 );
 
-const V2_MIGRATION_VERSIONS = new Set([1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]);
+const SESSION_TITLE_SOURCE_URL = new URL(
+  "./migrations/029_session_title_source.sql",
+  import.meta.url,
+);
+
+const V2_MIGRATION_VERSIONS = new Set([1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]);
 
 export function loadM1Migrations(): Migration[] {
   return [
@@ -223,6 +228,11 @@ export function loadM1Migrations(): Migration[] {
       version: 28,
       name: "external_targets",
       sql: readFileSync(EXTERNAL_TARGETS_URL, "utf8"),
+    },
+    {
+      version: 29,
+      name: "session_title_source",
+      sql: readFileSync(SESSION_TITLE_SOURCE_URL, "utf8"),
     },
   ];
 }

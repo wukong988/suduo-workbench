@@ -31,6 +31,7 @@ import {
   type RuntimeSkillMount,
   type RuntimeSubscribeOptions,
   type RuntimeToolServer,
+  type SessionTitleInput,
   type StartThreadInput,
   type StartThreadResult,
   type StartTurnInput,
@@ -57,6 +58,13 @@ export interface ClaudeSdk {
   query(params: { prompt: AsyncIterable<SDKUserMessage>; options: Options }): Query;
   /** 这个 Claude 会话的记录是否已存在（决定续接还是用指定 ID 新开）。 */
   sessionExists(sessionId: string, cwd: string): Promise<boolean>;
+  /** 会话记录里的标题信息（SDK getSessionInfo，会话自动命名用）；没有记录为 undefined。 */
+  sessionInfo?(sessionId: string, cwd: string): Promise<ClaudeSessionTitleInfo | undefined>;
+}
+
+/** SDK getSessionInfo 里与标题有关的字段：customTitle = 人在 Claude 里改的名，否则 Claude 起的名（ai-title）。 */
+export interface ClaudeSessionTitleInfo {
+  customTitle?: string;
 }
 
 export interface ClaudeRuntimeOptions {
@@ -78,6 +86,8 @@ export interface ClaudeRuntimeOptions {
   onSupportedModels?(models: ModelInfo[]): void;
   /** 没有回合在跑多久后关掉查询（下个回合续接）；默认 10 分钟。 */
   idleMs?: number;
+  /** 回合刚结束时 Claude 可能还没把起好的名字写进会话记录：隔多久再读一次（默认 2.5 秒，最多读 4 次）。 */
+  titlePollMs?: number;
   /**
    * 工具调用前确认的闸门（能力层一期 C1-2，ADR-0020）：SuDuo 工具的只读 / 写、来源与本会话是否已完全同意。
    * 不传时按令牌授予的 SuDuo 工具当只读放行。
@@ -770,6 +780,28 @@ export class ClaudeRuntime implements AgentRuntime {
     session.skillReadRoots = [];
   }
 
+  /**
+   * 会话名（需求「会话自动命名」）：Claude Code 第一条消息时自己另调小模型起名、写进会话记录（SDK 模式也起），
+   * 这里只读，不多花钱。起名与主回合并行，回合刚结束时可能还没写完：隔一会儿再读，最多读 4 次（只读已有的时读 1 次）。
+   */
+  async sessionTitle(input: SessionTitleInput): Promise<string | null> {
+    const sdk = await this.sdk();
+    const readInfo = sdk.sessionInfo;
+    if (readInfo === undefined) return null;
+    const cwd = this.sessions.get(input.threadRef.threadId)?.cwd ?? input.cwd;
+    const reads = input.mayGenerate === false ? 1 : 4;
+    for (let read = 0; read < reads; read += 1) {
+      if (read > 0 && !(await pause(this.options.titlePollMs ?? 2_500, input.signal))) return null;
+      const info = await readInfo(input.threadRef.threadId, cwd).catch((error: unknown) => {
+        this.log({ event: "claude.session_info_failed", sessionId: input.sessionId, message: messageOf(error) });
+        return undefined;
+      });
+      const title = claudeSessionTitle(info);
+      if (title !== null) return title;
+    }
+    return null;
+  }
+
   /** 能力库或项目启用变了（C1-3 复核）：换上现在该挂的，下个回合开始时集合变了就重启查询（不打断进行中的回合）。 */
   refreshSkills(mountFor: (sessionId: string) => RuntimeSkillMount | undefined): string[] {
     for (const session of this.sessions.values()) {
@@ -824,6 +856,7 @@ export class ClaudeRuntime implements AgentRuntime {
     this.sdkPromise ??= import("@anthropic-ai/claude-agent-sdk").then((module) => ({
       query: (params) => module.query(params),
       sessionExists: async (sessionId, cwd) => (await module.getSessionInfo(sessionId, { dir: cwd })) !== undefined,
+      sessionInfo: (sessionId, cwd) => module.getSessionInfo(sessionId, { dir: cwd }),
     }));
     return this.sdkPromise;
   }
@@ -1041,4 +1074,29 @@ class InputQueue implements AsyncIterable<SDKUserMessage> {
       this.wake = null;
     }
   }
+}
+
+/**
+ * Claude 起好的名字：SDK 的 customTitle（人在 Claude 里改的名，否则 Claude 自己起的 ai-title）。不看 summary——
+ * 没起名时它退回最后一条消息（lastPrompt），会把原话误当成名字（独立复核 M1，已在 SDK 0.3.293 里核实）。
+ */
+export function claudeSessionTitle(info: ClaudeSessionTitleInfo | undefined): string | null {
+  const custom = info?.customTitle?.trim() ?? "";
+  return custom === "" ? null : custom;
+}
+
+/** 等 ms 毫秒；被取消时返回 false。 */
+function pause(ms: number, signal: AbortSignal | undefined): Promise<boolean> {
+  if (signal?.aborted === true) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", stop);
+      resolve(true);
+    }, ms);
+    const stop = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    signal?.addEventListener("abort", stop, { once: true });
+  });
 }
