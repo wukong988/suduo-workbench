@@ -17,6 +17,9 @@ export const toolReply = {
     attachmentList: (label: string) => `the attachment list of ${label}`,
     attachmentContent: (fileName: string) => `the content of attachment “${fileName}”`,
     file: (fileName: string) => `the file “${fileName}”`,
+    requirementList: "the requirement list",
+    currentUser: "the signed-in member",
+    members: "the member list",
   },
   args: {
     missing: (name: string) => `Missing parameter ${name}.`,
@@ -127,6 +130,40 @@ export const toolReply = {
     notSent: (_kind: "comment", reason: string) => `Couldn't post the comment: ${reason}.`,
     unconfirmed: (_kind: "comment", reason: string) =>
       `The result of posting the comment is unconfirmed: ${reason}. Ask the user to check on the requirement page whether it was posted. Don't post it again before they check.`,
+  },
+  board: {
+    argText: (name: string) => `The ${name} parameter should be text.`,
+    statusInvalid: (value: string, allowed: string) => `The status “${value}” isn't valid. It should be one of ${allowed}.`,
+    priorityInvalid: (value: string, allowed: string) => `The priority “${value}” isn't valid. It should be one of ${allowed}.`,
+    limitInvalid: "The limit parameter should be a whole number from 1 to 50.",
+    queryTooLong: (limit: number, length: number) =>
+      `A keyword can be at most ${characters(limit)}; this one is ${characters(length)}. Use a shorter keyword.`,
+    titleEmpty: "The title can't be empty.",
+    titleTooLong: (limit: number, length: number) =>
+      `A title can be at most ${characters(limit)}; this one is ${characters(length)}. Shorten it.`,
+    summaryTooLong: (limit: number, length: number) =>
+      `A description can be at most ${characters(limit)}; this one is ${characters(length)}. Shorten it (longer material can be uploaded by the user as an attachment after the requirement is created).`,
+    assigneeNotFound: (name: string, candidates: string) =>
+      `No member is named “${name}”. ${candidates}Check the assignee with the user, or leave out assignee to create it unassigned.`,
+    assigneeAmbiguous: (name: string, count: number) =>
+      `${String(count)} members are named “${name}”, so it's unclear which one you mean. Check with the user, or leave out assignee and let the user assign it on the requirement page afterward.`,
+    members: (names: readonly string[], more: boolean) => `Members: ${names.join(", ")}${more ? ", …" : ""}. `,
+    listEmpty: "This project's SuDuo requirement board has no requirements yet.",
+    listNoMatch: "No requirements match.",
+    listHeader: (count: number, nav: string) =>
+      `Requirements on the current project's SuDuo board (${plural("en", count, { one: "1 on this page", other: `${String(count)} on this page` })}, most recently updated first; ${nav}):`,
+    listItem: (label: string, status: string, priority: string, assignee: string, updatedAt: string) =>
+      `- ${label} · ${status} · priority ${priority} · assignee ${assignee} · updated ${updatedAt}`,
+    navigation,
+    created: (label: string, status: string, priority: string, assignee: string, creator: string) =>
+      `Created ${label} on the SuDuo requirement board (${status} · priority ${priority} · assignee ${assignee}), created by ${creator}.`,
+    declined: "The user didn't approve creating this requirement, so it wasn't created. Don't try another way to create it; ask the user how to proceed.",
+    timedOut: "Waiting for the user's confirmation took too long, so it was treated as not approved and nothing was created. If needed, ask the user to come back and confirm, then call it again.",
+    interrupted: "This call ended before it was confirmed (the turn was interrupted or the agent disconnected), so it was treated as not approved and nothing was created.",
+    noThread: "The session's thread couldn't be found, so the user couldn't be asked and nothing was created.",
+    notCreated: (reason: string) => `Not created: ${reason}.`,
+    unconfirmed: (reason: string) =>
+      `The result of creating the requirement is unconfirmed: ${reason}. It may have been created: check by title with suduo_requirement_list first, and don't create it again directly.`,
   },
   dispatch: {
     failed: (reason: string) => `SuDuo ran into an error while running the tool: ${reason}`,

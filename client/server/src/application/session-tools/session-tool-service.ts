@@ -46,6 +46,7 @@ import {
   isChangeProposeToolName,
   isLarkToolName,
   isLarkWriteTool,
+  isRequirementCreateTool,
   isReviewToolName,
   isWriteTool,
   LARK_TOOL_NAMES,
@@ -57,6 +58,7 @@ import {
   type SessionToolScope,
 } from "./catalog.js";
 import { failure, limitToolResult, textResult, toolFormat, type ToolResult } from "./format.js";
+import type { RequirementBoardTools } from "./requirement-board-tools.js";
 import type { RequirementTools, ToolSessionContext } from "./requirement-tools.js";
 import type { ChangeProposalTools } from "./change-proposal-tools.js";
 import type { LarkTools } from "./lark-tools.js";
@@ -114,6 +116,8 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
       ledger: EventLedger;
       context: SessionContextService;
       tools: RequirementTools;
+      /** 查需求与建需求（「会话里查需求与建需求」）；不传时这两个工具回「不可用」。 */
+      boardTools?: Pick<RequirementBoardTools, "list" | "prepareCreate" | "preview" | "cardPreview" | "executeCreate">;
       /** 房间工具（房间任务会话用）；不传时房间工具一律回「不可用」。 */
       roomTools?: RoomTools;
       /** 跨会话读取（多 Agent 协作 S7）；不传时会话工具一律回「不可用」。 */
@@ -179,6 +183,7 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
   async cardExtras(sessionId: string, mcpName: string, args: unknown): Promise<ToolCardExtras> {
     const options = toolCallConfirmOptions(mcpName);
     const internal = internalToolName(mcpName);
+    if (isRequirementCreateTool(internal)) return this.requirementCardExtras(sessionId, args, options);
     if (!isLarkWriteTool(internal)) return { options };
     try {
       const context = this.deps.context.toolContext(sessionId);
@@ -186,6 +191,20 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
       if (context === null || lark === undefined) return { options };
       const preview = await lark.cardPreview(context, internal, isRecord(args) ? args : {});
       return preview.skip ? { skip: true } : { options, larkChange: preview.larkChange };
+    } catch (error) {
+      this.log({ event: "suduo.tool.card_extras_failed", sessionId, message: logReason(error) });
+      return { options };
+    }
+  }
+
+  /** 建需求的卡（「会话里查需求与建需求」4.3）：参数不对不出卡（同 K22），对就带「要建的需求」与同名提示。出错时只给选项。 */
+  private async requirementCardExtras(sessionId: string, args: unknown, options: ReadonlyArray<{ id: string; decision: string }>): Promise<ToolCardExtras> {
+    try {
+      const context = this.deps.context.toolContext(sessionId);
+      const board = this.deps.boardTools;
+      if (context === null || board === undefined) return { options };
+      const preview = await board.cardPreview(context, isRecord(args) ? args : {});
+      return preview.skip ? { skip: true } : { options, requirementCreate: preview.preview };
     } catch (error) {
       this.log({ event: "suduo.tool.card_extras_failed", sessionId, message: logReason(error) });
       return { options };
@@ -252,6 +271,8 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
     const draftAt = startedAt + (this.deps.mcpDraftAfterMs ?? (grant.toolTimeoutSec - MCP_DRAFT_MARGIN_SEC) * 1000);
     const result = await (isLarkWriteTool(internal)
       ? this.larkWrite(context, internal, args, call, draftAt, ticket)
+      : isRequirementCreateTool(internal)
+        ? this.requirementCreateWrite(context, args, call, draftAt, ticket)
       : isWriteTool(internal)
         ? this.mcpWrite(context, internal, args, call, draftAt, ticket)
         : this.runReadTool(context, internal, args, { signal: call.signal, toolTimeoutSec: grant.toolTimeoutSec })
@@ -364,6 +385,55 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
       return failure(outcome === "decline" ? write.declined : outcome === "timeout" ? write.timedOut : outcome === "no-thread" ? write.noThread : write.interrupted);
     }
     return lark.executeWrite(context, prepared.prepared);
+  }
+
+  /**
+   * 建需求（「会话里查需求与建需求」R1、R6）：同 Lark 写工具——
+   * 1. 参数与负责人（不对直接说明，不出卡）；
+   * 2. Agent 调用前已问过（通行票）或本会话已完全同意 → 直接建；
+   * 3. 否则兜底挂起：带「要建的需求」与同名提示出卡，超时、回合中断按「未同意」返回，不转草稿（同能力层 R10）。
+   */
+  private async requirementCreateWrite(
+    context: ToolSessionContext,
+    args: Record<string, unknown>,
+    call: { requestKey: string; signal: AbortSignal },
+    expiresAt: number,
+    ticket: boolean,
+  ): Promise<ToolResult> {
+    const f = toolFormat(context.locale);
+    const board = this.deps.boardTools;
+    const tool = "suduo_requirement_create";
+    if (board === undefined) return failure(f.t.toolReply.dispatch.unknownTool(tool));
+    const prepared = await board.prepareCreate(context, args);
+    if (!prepared.ok) return prepared.result;
+    const text = f.t.toolReply.board;
+    if (call.signal.aborted) return failure(text.interrupted);
+    const mcpName = mcpToolName(tool);
+    const approved = this.preApproved(context.sessionId, mcpName, ticket);
+    if (approved !== null) {
+      this.log({ event: "suduo.tool.pre_approved", sessionId: context.sessionId, tool, how: approved });
+      return board.executeCreate(context, prepared.prepared);
+    }
+    const preview = await board.preview(context, prepared.prepared);
+    const agentId = this.safeAgentOf(context.sessionId);
+    const card: ToolCallConfirmationDto = {
+      tool: mcpName,
+      upstreamTool: null,
+      source: { kind: "suduo" },
+      risk: "write",
+      arguments: toolCallArguments(args),
+      agentId,
+      agentName: agentId === null ? null : (AGENT_CATALOG.find((agent) => agent.id === agentId)?.displayName ?? agentId),
+      channel: "fallback",
+      expiresAt,
+      requirementCreate: preview,
+    };
+    const outcome = await this.askConfirmation(context.sessionId, card, mcpName, toolCallConfirmOptions(mcpName), call, expiresAt);
+    if (outcome !== "accept") {
+      this.log({ event: "suduo.tool.requirement_create_not_approved", sessionId: context.sessionId, outcome });
+      return failure(outcome === "decline" ? text.declined : outcome === "timeout" ? text.timedOut : outcome === "no-thread" ? text.noThread : text.interrupted);
+    }
+    return board.executeCreate(context, prepared.prepared);
   }
 
   /**
@@ -831,20 +901,25 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
       this.log({ event: "suduo.tool.room_denied", sessionId: context.sessionId, tool: request.tool });
       return;
     }
-    if (isLarkWriteTool(request.tool)) {
-      // 旧的 dynamicTools 通道（工具服务地址还没有时）：同 MCP 通道兜底挂起来问；Codex 撤回调用时中止。
+    if (isLarkWriteTool(request.tool) || isRequirementCreateTool(request.tool)) {
+      // 旧的 dynamicTools 通道（工具服务地址还没有时）：Lark 写工具与建需求同 MCP 通道兜底挂起来问；Codex 撤回调用时中止。
       if (!binding) {
         await this.respond(event, request.callRef, failure(text.dispatch.threadMissing));
         return;
       }
       if (this.readonlySession(context.sessionId)) {
-        await this.respond(event, request.callRef, failure(toolFormat(context.locale).t.larkTools.reply.write.readonlySession));
+        const readonly = isRequirementCreateTool(request.tool) ? text.capability.readonlySession : toolFormat(context.locale).t.larkTools.reply.write.readonlySession;
+        await this.respond(event, request.callRef, failure(readonly));
         return;
       }
       const controller = new AbortController();
       this.dynamicCalls.set(request.callRef, controller);
       try {
-        const result = await this.larkWrite(context, request.tool, args, { requestKey: request.callRef, signal: controller.signal }, Date.now() + DYNAMIC_CONFIRM_MS, false);
+        const call = { requestKey: request.callRef, signal: controller.signal };
+        const expiresAt = Date.now() + DYNAMIC_CONFIRM_MS;
+        const result = await (isRequirementCreateTool(request.tool)
+          ? this.requirementCreateWrite(context, args, call, expiresAt, false)
+          : this.larkWrite(context, request.tool, args, call, expiresAt, false));
         await this.respond(event, request.callRef, result);
       } finally {
         this.dynamicCalls.delete(request.callRef);
@@ -998,6 +1073,10 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
     switch (tool) {
       case "suduo_requirement_get":
         return tools.requirementGet(context, args);
+      case "suduo_requirement_list": {
+        const board = this.deps.boardTools;
+        return board === undefined ? Promise.resolve(failure(text.dispatch.unknownTool(tool))) : board.list(context, args);
+      }
       case "suduo_requirement_comments":
         return tools.requirementComments(context, args);
       case "suduo_requirement_attachments":

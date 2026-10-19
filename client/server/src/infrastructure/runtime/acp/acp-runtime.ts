@@ -27,7 +27,7 @@ import {
   type ThreadRef,
 } from "@suduo/client-contracts";
 import { withLoopbackNoProxy } from "../../mcp/loopback-no-proxy.js";
-import { toolCardExtras, toolGateLabel, toolVerdictAsync, type SuDuoToolGate, type ToolCardExtras, type ToolGateEntry } from "../../mcp/tool-gate.js";
+import { toolCardExtras, toolCardPreviews, toolGateLabel, toolVerdictAsync, type SuDuoToolGate, type ToolCardExtras, type ToolGateEntry } from "../../mcp/tool-gate.js";
 import { AgentNotReadyError } from "../agent-not-ready.js";
 import { EventChannel } from "../event-channel.js";
 import { acpProfile, pickMode, type AcpProfile } from "./acp-profiles.js";
@@ -577,7 +577,7 @@ export class AcpRuntime implements AgentRuntime {
               agentName: this.options.agentName,
               channel: "agent",
               expiresAt: null,
-              ...(extras.larkChange === undefined ? {} : { larkChange: extras.larkChange as unknown as JsonValue }),
+              ...toolCardPreviews(extras),
             },
           },
         },

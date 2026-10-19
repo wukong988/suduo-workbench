@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 779,
+  "total": 786,
   "files": {
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
@@ -562,6 +562,13 @@
       "lark-change-row",
       "lark-change-table",
       "lark-change-target",
+      "requirement-create-clipped",
+      "requirement-create-preview-note",
+      "requirement-create-raw-toggle",
+      "requirement-create-row",
+      "requirement-create-same-title",
+      "requirement-create-table",
+      "requirement-create-target",
       "tool-call-duplicate",
       "tool-call-fallback",
       "tool-call-meta",

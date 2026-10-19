@@ -76,7 +76,7 @@ function toolRules(p: PromptMessages): string[] {
 }
 
 function requirementRules(p: PromptMessages): string[] {
-  return [...toolRules(p), ...bullets(p.rules.writeOnRequest, p.rules.saveNotes, p.rules.filePaths)];
+  return [...toolRules(p), ...bullets(p.rules.writeOnRequest, p.rules.createOnRequest, p.rules.saveNotes, p.rules.filePaths)];
 }
 
 type RoomSetupMessages = ToolFormat["t"]["roomPrompt"]["setup"];
@@ -128,14 +128,14 @@ export interface RoomExternalSetup {
 }
 
 function projectRules(p: PromptMessages): string[] {
-  return [...toolRules(p), ...bullets(p.rules.numberParam, p.rules.projectSaveNotes, p.rules.filePaths)];
+  return [...toolRules(p), ...bullets(p.rules.numberParam, p.rules.createOnRequest, p.rules.projectSaveNotes, p.rules.filePaths)];
 }
 
 type LarkPromptMessages = ToolFormat["t"]["larkTools"];
 
 /** 挂了 Lark 工具的需求会话、项目会话（K13）：工具用法放在规则最后。 */
 function larkRules(l: LarkPromptMessages): string[] {
-  return bullets(l.rules.tools, l.rules.giveRecordId);
+  return bullets(l.rules.tools, l.rules.giveRecordId, l.rules.boardChoice);
 }
 
 /**
@@ -143,7 +143,11 @@ function larkRules(l: LarkPromptMessages): string[] {
  * 不写发评论的规则（不挂发评论）。
  */
 function externalRules(p: PromptMessages, l: LarkPromptMessages): string[] {
-  return [p.rules.replyLanguage, l.rules.tools, ...bullets(p.rules.evidence, p.rules.unavailable, l.rules.externalDefault, p.rules.numberParam, p.rules.saveNotes, p.rules.filePaths)];
+  return [
+    p.rules.replyLanguage,
+    l.rules.tools,
+    ...bullets(p.rules.evidence, p.rules.unavailable, l.rules.externalDefault, p.rules.numberParam, p.rules.createOnRequest, l.rules.boardChoice, p.rules.saveNotes, p.rules.filePaths),
+  ];
 }
 
 /** 会话里用 Lark 需要的东西（需求看板接入 Lark X4，组装时接上）：看板配置、以本人身份读一行、以谁的身份。 */
@@ -303,6 +307,7 @@ export class SessionContextService {
         projectRoot: root,
         ...notesRoot,
         remoteProjectId: ref.remoteProjectId,
+        projectName: project.name,
         requirement: {
           remoteRequirementId: ref.remoteRequirementId,
           startVersion: ref.requirementVersion,
@@ -323,6 +328,7 @@ export class SessionContextService {
         projectRoot: root,
         ...notesRoot,
         remoteProjectId: externalRef.remoteProjectId,
+        projectName: project.name,
         requirement: null,
         external: externalTargetOf(externalRef),
       };
@@ -340,6 +346,7 @@ export class SessionContextService {
       projectRoot: root,
       ...notesRoot,
       remoteProjectId: projectRef.remoteProjectId,
+      projectName: project.name,
       requirement: null,
     };
   }

@@ -51,6 +51,7 @@ export const larkTools: typeof zh = {
     tools: "This project has a Lark board connected: the suduo_lark_* tools read and write that table as the signed-in member's Lark identity; SuDuo asks the user to confirm before changing fields, creating or deleting rows. Only write to Lark when the user asks.",
     externalDefault: "Without record_id, the suduo_lark_* tools act on the current row.",
     giveRecordId: "Give record_id when you read or write a row with the suduo_lark_* tools (find row ids with suduo_lark_record_search).",
+    boardChoice: "This project has both a SuDuo requirement board and a Lark board: when the user asks to create a requirement or put something on the board without saying which one, ask first.",
   },
   card: {
     title: "# SuDuo requirement session (Lark)",

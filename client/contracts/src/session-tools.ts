@@ -1,3 +1,4 @@
+import type { RequirementPriority, RequirementStatus } from "@suduo/cloud-contracts";
 import type { JsonValue } from "./events.js";
 
 /**
@@ -7,6 +8,7 @@ import type { JsonValue } from "./events.js";
 
 export const SUDUO_TOOL_NAMES = [
   "suduo_requirement_get",
+  "suduo_requirement_list",
   "suduo_requirement_comments",
   "suduo_requirement_attachments",
   "suduo_attachment_view",
@@ -16,6 +18,7 @@ export const SUDUO_TOOL_NAMES = [
   "suduo_notes_save",
   "suduo_comment_submit",
   "suduo_artifact_publish",
+  "suduo_requirement_create",
 ] as const;
 
 export type SuDuoToolName = (typeof SUDUO_TOOL_NAMES)[number];
@@ -65,9 +68,9 @@ export function isSuDuoLarkWriteToolName(value: string): value is SuDuoLarkWrite
 
 /**
  * SuDuo 自带工具里的对外写工具（能力层一期 C1-2，D-T11「固定清单」）：调用前要确认，其余按只读。
- * 运行时没接调用前确认的闸门时也据此判断。X4 起含 Lark 的三个写工具。
+ * 运行时没接调用前确认的闸门时也据此判断。X4 起含 Lark 的三个写工具；建需求（会话里查需求与建需求 R1）也是写。
  */
-export const SUDUO_WRITE_TOOL_NAMES = ["suduo_comment_submit", ...SUDUO_LARK_WRITE_TOOL_NAMES] as const;
+export const SUDUO_WRITE_TOOL_NAMES = ["suduo_comment_submit", "suduo_requirement_create", ...SUDUO_LARK_WRITE_TOOL_NAMES] as const;
 
 /**
  * 每次都要确认、不受「完全同意」覆盖的写工具（技术设计 K11，用户 2026-10-17 确认）：删除 Lark 的行能否恢复未确认，
@@ -177,6 +180,33 @@ export interface ToolCallConfirmationDto {
    * 以本人身份读当前值（5 秒为限，读不到就写明），不按版本拒绝（ADR-0004）。其他工具没有。
    */
   larkChange?: LarkChangePreviewDto;
+  /**
+   * 建需求的卡另带「要建的需求」与项目里标题相同的需求（会话里查需求与建需求 4.3、R7）：本机服务在出卡前补上，
+   * 同名只告知、不拒绝（ADR-0004）。其他工具没有。
+   */
+  requirementCreate?: RequirementCreatePreviewDto;
+}
+
+/** 建需求的确认卡上描述最多显示这么多字；再长的截断并标 summaryClipped（建的时候照完整内容）。 */
+export const REQUIREMENT_CREATE_PREVIEW_SUMMARY_MAX = 2_000;
+
+/** 建需求的预览（确认卡用）。 */
+export interface RequirementCreatePreviewDto {
+  /** 建在哪个项目（本机记的项目名）；取不到为 null。 */
+  project: { name: string } | null;
+  title: string;
+  /** 描述（Markdown，可空）；太长时只有前面一部分，summaryClipped 为 true。 */
+  summary: string;
+  summaryClipped?: true;
+  status: RequirementStatus;
+  priority: RequirementPriority | null;
+  assignee: { name: string } | null;
+  /** 以谁的身份建（当前登录的成员）；取不到为 null。 */
+  creator: { name: string } | null;
+  /** 项目里标题相同的需求（去首尾空格、不分大小写）；只告知，不拒绝（R7）。 */
+  sameTitle: Array<{ number: number; title: string }>;
+  /** 同名需求没查成或没查全（搜到的太多，只翻了前几页）：卡上写明，照样可以决定。 */
+  sameTitleUnchecked?: true;
 }
 
 /** Lark 写入的预览（确认卡与改动提案共用，技术设计 K10 / 4.3）。 */
@@ -262,6 +292,37 @@ export function toolCallConfirmationOf(payload: unknown): ToolCallConfirmationDt
     expiresAt: typeof card["expiresAt"] === "number" ? card["expiresAt"] : null,
     ...commentOf(card["comment"]),
     ...larkChangeOf(card["larkChange"]),
+    ...requirementCreateOf(card["requirementCreate"]),
+  };
+}
+
+function requirementCreateOf(value: unknown): Pick<ToolCallConfirmationDto, "requirementCreate"> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return {};
+  const preview = value as Record<string, unknown>;
+  if (typeof preview["title"] !== "string" || typeof preview["status"] !== "string") return {};
+  const named = (entry: unknown): { name: string } | null => {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return null;
+    const name = (entry as Record<string, unknown>)["name"];
+    return typeof name === "string" ? { name } : null;
+  };
+  const sameTitle = Array.isArray(preview["sameTitle"]) ? preview["sameTitle"] : [];
+  return {
+    requirementCreate: {
+      project: named(preview["project"]),
+      title: preview["title"],
+      summary: typeof preview["summary"] === "string" ? preview["summary"] : "",
+      ...(preview["summaryClipped"] === true ? { summaryClipped: true as const } : {}),
+      status: preview["status"] as RequirementStatus,
+      priority: typeof preview["priority"] === "string" ? (preview["priority"] as RequirementPriority) : null,
+      assignee: named(preview["assignee"]),
+      creator: named(preview["creator"]),
+      sameTitle: sameTitle.flatMap((entry): RequirementCreatePreviewDto["sameTitle"] => {
+        if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return [];
+        const item = entry as Record<string, unknown>;
+        return typeof item["number"] === "number" && typeof item["title"] === "string" ? [{ number: item["number"], title: item["title"] }] : [];
+      }),
+      ...(preview["sameTitleUnchecked"] === true ? { sameTitleUnchecked: true as const } : {}),
+    },
   };
 }
 

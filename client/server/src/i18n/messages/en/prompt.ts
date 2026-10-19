@@ -21,6 +21,8 @@ export const prompt = {
     unavailable: "When a tool can't look something up, state the reason truthfully. Don't say there isn't any.",
     writeOnRequest:
       "Call suduo_comment_submit only when the user explicitly asks. Don't suggest posting a comment on your own.",
+    createOnRequest:
+      "Create requirements with suduo_requirement_create only when the user explicitly asks to put something on the SuDuo requirement board, one per call; before creating, check for duplicates with suduo_requirement_list.",
     saveNotes:
       "When the user says “note this down” or “capture this”, use suduo_notes_save to update this requirement's conclusion notes (entry files, confirmed conclusions, open questions, key decisions).",
     numberParam: "When looking up a requirement, give its number in the number parameter (e.g. REQ-12).",

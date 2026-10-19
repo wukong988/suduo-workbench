@@ -214,6 +214,27 @@ export const conversation = {
       /** 出卡前没拿到这一行的预览（补充失败）：卡按原始参数列出要写的内容。 */
       previewMissing: "没拿到这一行的预览，下面按原始参数列出要写入的内容。",
     },
+    /** 建需求的确认卡（会话里查需求与建需求 4.3）。 */
+    requirementCreate: {
+      title: (agent: string | null) => `${agent ?? "Agent"} 想在 SuDuo 需求看板新建需求`,
+      /** 副行「电商后台 · 以 小苏 的身份创建」的两段。 */
+      project: (name: string) => `项目 ${name}`,
+      asCreator: (name: string) => `以 ${name} 的身份创建`,
+      tableLabel: "要新建的需求",
+      field: { title: "标题", status: "状态", priority: "优先级", assignee: "负责人", summary: "描述" },
+      unassigned: "未指派",
+      empty: "（空）",
+      summaryClipped: (max: number) => `描述较长，只显示前 ${max} 字；新建时照完整内容。`,
+      /** 同名只告知，不拒绝（R7）。items 是「REQ-31「标题」」用顿号连起来。 */
+      sameTitle: (items: string) => `项目里已有标题相同的需求：${items}`,
+      sameTitleItem: (code: string, title: string) => `${code}「${title}」`,
+      sameTitleJoin: "、",
+      sameTitleUnchecked: "没能查全项目里有没有同名需求，请留意是否重复。",
+      /** 卡上没带预览、参数里负责人是 me 时。 */
+      assigneeMe: "你自己",
+      previewMissing: "没拿到预览，下面按原始参数列出要新建的内容。",
+      warning: "新建后全组可见；需求不能删除，建错了可以改标题或改成暂缓",
+    },
     toolCall: {
       /** 「Claude Code 想调用 我的 MCP jira · create_issue」。 */
       title: (agent: string | null, what: string) => `${agent ?? "Agent"} 想调用 ${what}`,

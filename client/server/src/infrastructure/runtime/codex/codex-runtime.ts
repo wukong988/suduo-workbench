@@ -27,7 +27,7 @@ import type {
   ThreadRef,
 } from "@suduo/client-contracts";
 import { RUNTIME_APPROVAL_MODE_POLICIES, SUDUO_MCP_SERVER_NAME, toolCallArguments } from "@suduo/client-contracts";
-import { toolCardExtras, toolGateLabel, toolVerdict, type SuDuoToolGate } from "../../mcp/tool-gate.js";
+import { toolCardExtras, toolCardPreviews, toolGateLabel, toolVerdict, type SuDuoToolGate } from "../../mcp/tool-gate.js";
 import {
   isApprovalServerRequest,
   mapApprovalDecision,
@@ -944,7 +944,7 @@ export class CodexRuntime implements AgentRuntime {
           agentName: "Codex",
           channel: "agent",
           expiresAt: null,
-          ...(extras.larkChange === undefined ? {} : { larkChange: extras.larkChange as unknown as JsonValue }),
+          ...toolCardPreviews(extras),
         },
         extensions: { codex: { nativeType: ELICITATION_METHOD } },
       },

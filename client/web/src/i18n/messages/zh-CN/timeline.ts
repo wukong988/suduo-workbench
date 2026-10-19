@@ -171,6 +171,8 @@ export const timeline = {
     /** 需求工具的动作名，键是工具名（标识符不译）。 */
     labels: {
       suduo_requirement_get: "查看需求",
+      suduo_requirement_list: "查需求列表",
+      suduo_requirement_create: "新建需求",
       suduo_requirement_comments: "查看评论",
       suduo_requirement_attachments: "查看附件清单",
       suduo_attachment_view: "查看附件",

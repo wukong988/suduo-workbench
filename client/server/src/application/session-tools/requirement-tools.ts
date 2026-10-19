@@ -66,6 +66,8 @@ export interface ToolSessionContext {
    */
   notesRoot?: string;
   remoteProjectId: string;
+  /** 本机记的项目名（建需求的确认卡写「建在哪个项目」）；缺省时卡上不写。 */
+  projectName?: string;
   /** 需求会话的需求；项目会话为 null。 */
   requirement: {
     remoteRequirementId: string;

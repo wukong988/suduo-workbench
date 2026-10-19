@@ -163,6 +163,8 @@ export const timeline = {
   suDuoTool: {
     labels: {
       suduo_requirement_get: "View requirement",
+      suduo_requirement_list: "List requirements",
+      suduo_requirement_create: "Create requirement",
       suduo_requirement_comments: "View comments",
       suduo_requirement_attachments: "View attachment list",
       suduo_attachment_view: "View attachment",

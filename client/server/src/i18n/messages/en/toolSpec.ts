@@ -8,6 +8,28 @@ export const toolSpec = {
 
   requirementGet:
     "Look up a SuDuo requirement: number, title, status, priority, assignee, version, and full description. For the current requirement, it also gives the version when work started and the changes since then (who, when, and what changed).",
+  requirementList: {
+    description:
+      "List the requirements on the current project's SuDuo requirement board (number, title, status, priority, assignee, last updated), most recently updated first, up to 50 per call; if there are more, the end of the result gives the cursor for the next page. " +
+      "Before creating a requirement, use it to check for duplicates.",
+    query: "Keyword: matches the title and description; 12 or REQ-12 also matches by number.",
+    status: "Only this status.",
+    priority: "Only this priority; none means no priority set.",
+    assignee: "Only this assignee: me is the account you're signed in to SuDuo with, none is unassigned, anything else matches a member's display name.",
+    limit: "Number of requirements. Default 20, max 50.",
+    cursor: "The cursor given at the end of the previous page; omit it for the first page.",
+  },
+  requirementCreate: {
+    description:
+      "Create a requirement on the current project's SuDuo requirement board (visible to the whole team; not the Lark board). Call it only when the user explicitly asks; before creating, use suduo_requirement_list to check for duplicates. " +
+      "Create one requirement per call; for several, call it once for each. SuDuo asks the user to confirm before the call runs, which can take from tens of seconds to a few minutes; don't output progress messages while waiting. " +
+      "Returns: created (with its number), declined by the user, or not created, with the reason.",
+    title: "Title (required, up to 200 characters).",
+    summary: "Description (Markdown, up to 4000 characters; optional).",
+    status: "Status. Defaults to draft.",
+    priority: "Priority: urgent, high, medium, or low; omit it for none.",
+    assignee: "Assignee: me is the account you're signed in to SuDuo with; anything else matches a member's display name. Omit it to leave the requirement unassigned.",
+  },
   requirementComments: {
     description:
       "View the requirement's comments (author, time, body; publish notes for confirmed versions are marked), up to 20 per call. The cursor for the next page is given at both the start and the end of the result.",
