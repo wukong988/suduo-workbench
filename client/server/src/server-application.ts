@@ -104,6 +104,7 @@ import { WorkspaceWatcher } from "./infrastructure/workspace/workspace-watcher.j
 import { runDoctor } from "./infrastructure/doctor/doctor-service.js";
 import { adjustThreadSetup, RequirementsV2Service } from "./application/requirements-v2-service.js";
 import { retireLegacySessionContext } from "./application/session-tools/legacy-cleanup.js";
+import { RequirementBoardTools } from "./application/session-tools/requirement-board-tools.js";
 import { RequirementTools } from "./application/session-tools/requirement-tools.js";
 import { SessionContextService } from "./application/session-tools/session-context.js";
 import { SessionToolService } from "./application/session-tools/session-tool-service.js";
@@ -631,6 +632,7 @@ export function createSuDuoApplication(
     ledger,
     context: sessionContext,
     tools: new RequirementTools(requirementsRemote),
+    boardTools: new RequirementBoardTools(requirementsRemote),
     roomTools: new RoomTools(requirementsRemote),
     sessionReader,
     sessions,

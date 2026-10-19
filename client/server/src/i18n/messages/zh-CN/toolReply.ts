@@ -17,6 +17,9 @@ export const toolReply = {
     attachmentList: (label: string) => `${label} 的附件清单`,
     attachmentContent: (fileName: string) => `附件 ${fileName} 的内容`,
     file: (fileName: string) => `文件 ${fileName}`,
+    requirementList: "需求列表",
+    currentUser: "当前登录的成员",
+    members: "成员列表",
   },
   args: {
     missing: (name: string) => `缺少参数 ${name}。`,
@@ -130,6 +133,41 @@ export const toolReply = {
     /** 其他失败：可能已经送达，提醒核对、不要重发。 */
     unconfirmed: (_kind: "comment", reason: string) =>
       `评论的发送结果未确认：${reason}。请让用户到需求页核对是否已经发出，不要直接重发。`,
+  },
+  /** 查需求与建需求（会话里查需求与建需求，`session-tools/requirement-board-tools.ts`）。 */
+  board: {
+    /** 参数不是文字（标题、描述、状态等）。 */
+    argText: (name: string) => `参数 ${name} 应为文字。`,
+    statusInvalid: (value: string, allowed: string) => `状态「${value}」不对，应为 ${allowed} 之一。`,
+    priorityInvalid: (value: string, allowed: string) => `优先级「${value}」不对，应为 ${allowed} 之一。`,
+    limitInvalid: "参数 limit 应为 1 到 50 的整数。",
+    queryTooLong: (limit: number, length: number) => `关键字最多 ${String(limit)} 字，现在是 ${String(length)} 字，请换短一点的关键字。`,
+    titleEmpty: "标题不能为空。",
+    titleTooLong: (limit: number, length: number) => `标题最多 ${String(limit)} 字，现在是 ${String(length)} 字，请精简。`,
+    summaryTooLong: (limit: number, length: number) => `描述最多 ${String(limit)} 字，现在是 ${String(length)} 字，请精简（详细内容可以建好后让用户作为附件上传）。`,
+    /** 负责人对不上：candidates 是成员清单（可能为空串）。 */
+    assigneeNotFound: (name: string, candidates: string) =>
+      `成员里没有叫「${name}」的人。${candidates}请向用户确认负责人，或省略 assignee 先不指派。`,
+    assigneeAmbiguous: (name: string, count: number) =>
+      `有 ${String(count)} 个成员都叫「${name}」，没法确定是哪一个：请向用户确认，或省略 assignee 先不指派，建好后让用户在需求页指派。`,
+    members: (names: readonly string[], more: boolean) => `成员有：${names.join("、")}${more ? "等" : ""}。`,
+    listEmpty: "这个项目的 SuDuo 需求看板上还没有需求。",
+    listNoMatch: "没有符合条件的需求。",
+    listHeader: (count: number, nav: string) => `当前项目 SuDuo 需求看板上的需求（本页 ${String(count)} 条，最近更新的在前；${nav}）：`,
+    listItem: (label: string, status: string, priority: string, assignee: string, updatedAt: string) =>
+      `- ${label} · ${status} · 优先级 ${priority} · 负责人 ${assignee} · 更新于 ${updatedAt}`,
+    navigation,
+    created: (label: string, status: string, priority: string, assignee: string, creator: string) =>
+      `已在 SuDuo 需求看板新建 ${label}（${status} · 优先级 ${priority} · 负责人 ${assignee}），创建人 ${creator}。`,
+    declined: "用户没有同意建这条需求，没有建。请不要换别的办法再建，先问用户怎么处理。",
+    timedOut: "等用户确认等太久了，按没有同意处理，没有建。需要时请用户回来确认后再调用。",
+    interrupted: "这次调用在确认之前就结束了（回合中断或 Agent 断开），按没有同意处理，没有建。",
+    noThread: "找不到会话的线程，没能请用户确认，没有建。",
+    /** 需求服务明确没接受（4xx）。 */
+    notCreated: (reason: string) => `没建成：${reason}。`,
+    /** 其他失败：可能已经建成。 */
+    unconfirmed: (reason: string) =>
+      `建需求的结果未确认：${reason}。可能已经建成：先用 suduo_requirement_list 按标题核对，不要直接重建。`,
   },
   /** 工具调度（`session-tool-service.ts`）。 */
   dispatch: {

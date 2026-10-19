@@ -57,6 +57,8 @@ export const larkTools = {
     tools: "这个项目接了 Lark 看板：suduo_lark_* 工具读写接入的那张表，以登录者本人的 Lark 身份；改字段、新建、删除前 SuDuo 会请用户确认。只在用户要求时写 Lark。",
     externalDefault: "suduo_lark_* 工具不给 record_id 时就是当前这一行。",
     giveRecordId: "用 suduo_lark_* 工具读写某一行时给出 record_id（行 id 可用 suduo_lark_record_search 查）。",
+    /** 同一项目两个看板共存（会话里查需求与建需求 R10）。 */
+    boardChoice: "这个项目同时有 SuDuo 需求看板和 Lark 看板：用户要求建需求或登记到看板、但没说是哪一个时，先问清楚。",
   },
 
   /** 从 Lark 行开的会话的需求卡（技术设计 4.2）。 */

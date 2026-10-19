@@ -1,4 +1,9 @@
 import {
+  REQUIREMENT_PRIORITIES,
+  REQUIREMENT_PRIORITY_FILTER_NONE,
+  REQUIREMENT_STATUSES,
+} from "@suduo/cloud-contracts";
+import {
   REVIEW_FOCUSES,
   REVIEW_SEVERITIES,
   SUDUO_LARK_TOOL_NAMES,
@@ -37,6 +42,38 @@ function requirementSpecs(d: ServerMessages["toolSpec"]): Record<ActiveSuDuoTool
       inputSchema: {
         type: "object",
         properties: { number: numberParam },
+        additionalProperties: false,
+      },
+    },
+    suduo_requirement_list: {
+      name: "suduo_requirement_list",
+      description: textReturn(d.requirementList.description, "suduo_requirement_list"),
+      inputSchema: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: d.requirementList.query },
+          status: { type: "string", enum: [...REQUIREMENT_STATUSES], description: d.requirementList.status },
+          priority: { type: "string", enum: [...REQUIREMENT_PRIORITIES, REQUIREMENT_PRIORITY_FILTER_NONE], description: d.requirementList.priority },
+          assignee: { type: "string", description: d.requirementList.assignee },
+          limit: { type: "integer", minimum: 1, maximum: 50, description: d.requirementList.limit },
+          cursor: { type: "string", description: d.requirementList.cursor },
+        },
+        additionalProperties: false,
+      },
+    },
+    suduo_requirement_create: {
+      name: "suduo_requirement_create",
+      description: textReturn(d.requirementCreate.description, "suduo_requirement_create"),
+      inputSchema: {
+        type: "object",
+        properties: {
+          title: { type: "string", description: d.requirementCreate.title },
+          summary: { type: "string", description: d.requirementCreate.summary },
+          status: { type: "string", enum: [...REQUIREMENT_STATUSES], description: d.requirementCreate.status },
+          priority: { type: "string", enum: [...REQUIREMENT_PRIORITIES], description: d.requirementCreate.priority },
+          assignee: { type: "string", description: d.requirementCreate.assignee },
+        },
+        required: ["title"],
         additionalProperties: false,
       },
     },
@@ -170,6 +207,13 @@ function larkSpecs(locale: Locale): Record<SuDuoLarkToolName, RuntimeToolSpec> {
       inputSchema: { type: "object", properties: { record_id: recordId(spec.recordDelete.recordId) }, required: ["record_id"], additionalProperties: false },
     },
   };
+}
+
+/** 建需求（「会话里查需求与建需求」4.2）。 */
+export const REQUIREMENT_CREATE_TOOL_NAME = "suduo_requirement_create";
+
+export function isRequirementCreateTool(name: string): name is typeof REQUIREMENT_CREATE_TOOL_NAME {
+  return name === REQUIREMENT_CREATE_TOOL_NAME;
 }
 
 /**
@@ -475,11 +519,18 @@ function handoffSpecs(locale: Locale, d: ServerMessages["toolSpec"]): Record<Han
 }
 
 /**
- * 委派出来的子会话不挂的工具（技术设计 2.9）：委派与请求评审（深度 1，R2）、发评论（评论由发起会话去发）、
- * 提交交接包（交接由主线做）。Lark 写工具保留（技术设计 K13：权限不高于发起会话，写照样确认）。建子会话与线程重建时都用它。
+ * 委派出来的子会话不挂的工具（技术设计 2.9）：委派与请求评审（深度 1，R2）、发评论（评论由发起会话去发）、建需求（同发评论，
+ * 「会话里查需求与建需求」R3）、提交交接包（交接由主线做）。Lark 写工具保留（技术设计 K13：权限不高于发起会话，写照样确认）。
+ * 建子会话与线程重建时都用它。
  */
 export function delegateChildDropsTool(name: string): boolean {
-  return isDelegationToolName(name) || isReviewToolName(name) || name === "suduo_comment_submit" || name === "suduo_handoff_submit";
+  return (
+    isDelegationToolName(name) ||
+    isReviewToolName(name) ||
+    name === "suduo_comment_submit" ||
+    name === REQUIREMENT_CREATE_TOOL_NAME ||
+    name === "suduo_handoff_submit"
+  );
 }
 
 /** 评审会话不挂的工具（技术设计 2.9）：结论笔记、对外写、委派与请求评审、提交交接包；另加 `review_submit`。 */
@@ -503,6 +554,7 @@ export function reviewSubmitSpec(locale: Locale): RuntimeToolSpec {
 /** 只读与本机笔记工具：需求会话和项目会话都有。 */
 const READ_TOOLS: ActiveSuDuoToolName[] = [
   "suduo_requirement_get",
+  "suduo_requirement_list",
   "suduo_requirement_comments",
   "suduo_requirement_attachments",
   "suduo_attachment_view",
@@ -510,7 +562,10 @@ const READ_TOOLS: ActiveSuDuoToolName[] = [
   "suduo_notes_save",
 ];
 
-/** 对外写工具：发评论（只挂在需求会话上，目标需求只从会话派生）与 Lark 的写工具（按项目有没有 Lark 看板挂）。 */
+/**
+ * 对外写工具：发评论（只挂在需求会话上，目标需求只从会话派生）、建需求（需求会话、项目会话、从 Lark 行开的会话；
+ * 建在会话所属项目）与 Lark 的写工具（按项目有没有 Lark 看板挂）。
+ */
 const WRITE_TOOLS: readonly string[] = [...SUDUO_WRITE_TOOL_NAMES];
 
 /**
@@ -534,7 +589,7 @@ const ROOM_EXTERNAL_TOOLS: string[] = ["suduo_requirement_get", "suduo_lark_doc_
 
 /**
  * requirement = 需求会话；project = 项目会话；external = 从外部看板（Lark）的一行开的会话（X4）：需求只读工具（不带编号时
- * 指这一行）、笔记、会话读取、委派、请求评审、交接包（X5）与 Lark 工具，不挂发评论；
+ * 指这一行）、笔记、会话读取、委派、请求评审、交接包（X5）与 Lark 工具，不挂发评论；三者都有查需求与建需求（建在 SuDuo 看板）；
  * room = 房间任务会话（项目默认房间）：只有房间工具；room_requirement = 需求房间的房间任务会话：房间工具 + 需求只读工具；
  * room_external = 外部讨论的房间任务会话（X5 / X6）：房间工具 + 读这一行与它链接的 Lark 文档 + 提出改动提案。
  */
@@ -577,11 +632,11 @@ export function sessionToolSpecs(scope: SessionToolScope, locale: Locale, option
 export function sessionToolNames(scope: SessionToolScope): string[] {
   switch (scope) {
     case "requirement":
-      return [...READ_TOOLS, "suduo_comment_submit", ...SESSION_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, "suduo_review_request", ...HANDOFF_TOOL_NAMES];
+      return [...READ_TOOLS, "suduo_comment_submit", REQUIREMENT_CREATE_TOOL_NAME, ...SESSION_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, "suduo_review_request", ...HANDOFF_TOOL_NAMES];
     case "project":
-      return [...READ_TOOLS, ...SESSION_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, "suduo_review_request"];
+      return [...READ_TOOLS, REQUIREMENT_CREATE_TOOL_NAME, ...SESSION_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, "suduo_review_request"];
     case "external":
-      return [...READ_TOOLS, ...SESSION_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, "suduo_review_request", ...HANDOFF_TOOL_NAMES, ...LARK_TOOL_NAMES];
+      return [...READ_TOOLS, REQUIREMENT_CREATE_TOOL_NAME, ...SESSION_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, "suduo_review_request", ...HANDOFF_TOOL_NAMES, ...LARK_TOOL_NAMES];
     case "room":
       return [...ROOM_TOOL_NAMES];
     case "room_requirement":

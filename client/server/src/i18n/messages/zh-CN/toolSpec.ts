@@ -9,6 +9,29 @@ export const toolSpec = {
 
   requirementGet:
     "查询 SuDuo 需求：编号、标题、状态、优先级、负责人、版本和完整正文；当前需求还会给出开工时的版本和开工以后的变化（谁、何时、改了什么）。",
+  /** 查需求与建需求（会话里查需求与建需求 4.1、4.2）。 */
+  requirementList: {
+    description:
+      "列出当前项目 SuDuo 需求看板上的需求（编号、标题、状态、优先级、负责人、更新时间），最近更新的在前，每次最多 50 条；还有更多时结果末尾给出下一页的 cursor。" +
+      "建需求之前先用它查有没有重复。",
+    query: "关键字：匹配标题与描述；写成 12 或 REQ-12 时同时按编号找。",
+    status: "只看这个状态。",
+    priority: "只看这个优先级；none 表示没设优先级。",
+    assignee: "只看这个负责人：me 是你在 SuDuo 登录的账号，none 是未指派，其余按成员显示名。",
+    limit: "条数，默认 20，最多 50。",
+    cursor: "上一页结果末尾给出的 cursor；第一页省略。",
+  },
+  requirementCreate: {
+    description:
+      "在当前项目的 SuDuo 需求看板上新建一条需求（全组可见；不是 Lark 看板）。只在用户明确要求时调用；建之前先用 suduo_requirement_list 查有没有重复。" +
+      "一次建一条，要建多条就逐条调用。调用前 SuDuo 会请用户确认，可能要等几十秒到几分钟，等待期间不要输出进度消息。" +
+      "返回：已建成（含编号）、用户没有同意，或没建成及原因。",
+    title: "标题（必填，最多 200 字）。",
+    summary: "描述（Markdown，最多 4000 字，可省略）。",
+    status: "状态，省略为 draft（草稿）。",
+    priority: "优先级：urgent 紧急、high 高、medium 中、low 低；省略即不设。",
+    assignee: "负责人：me 是你在 SuDuo 登录的账号，其余按成员显示名；省略即不指派。",
+  },
   requirementComments: {
     description:
       "查看需求的评论（作者、时间、正文；确认版发布说明会标出），每次最多 20 条，结果开头和末尾都给出下一页的 cursor。",

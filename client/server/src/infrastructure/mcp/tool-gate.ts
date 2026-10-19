@@ -1,7 +1,9 @@
 import {
   SUDUO_WRITE_TOOL_NAMES,
   toolCallConfirmOptions,
+  type JsonValue,
   type LarkChangePreviewDto,
+  type RequirementCreatePreviewDto,
   type RuntimeToolServer,
   type ToolCallSourceDto,
 } from "@suduo/client-contracts";
@@ -34,11 +36,26 @@ export type ToolGateVerdict =
 /**
  * 确认卡的补充（需求看板接入 Lark X4，技术设计 K10、K11、K22）：卡上的选项（删除 Lark 的行没有「完全同意」）与
  * Lark 写工具的「字段 / 当前 / 写入后」预览。skip = 不出卡：Lark 不能用或输入不对，放行这一次调用（不发通行票），
- * 由工具调用本身回说明（工具服务那边没有通行票，万一情况变了照样兜底再问）。
+ * 由工具调用本身回说明（工具服务那边没有通行票，万一情况变了照样兜底再问）。建需求的卡另带「要建的需求」预览
+ * （「会话里查需求与建需求」4.3），参数不对时同样 skip。
  */
 export type ToolCardExtras =
   | { skip: true }
-  | { skip?: false; options: ReadonlyArray<{ id: string; decision: string }>; larkChange?: LarkChangePreviewDto };
+  | {
+      skip?: false;
+      options: ReadonlyArray<{ id: string; decision: string }>;
+      larkChange?: LarkChangePreviewDto;
+      requirementCreate?: RequirementCreatePreviewDto;
+    };
+
+/** 补充里要放进确认卡（`toolCall`）的预览：Lark 改动、要建的需求。三家运行时出卡时展开进卡里。 */
+export function toolCardPreviews(extras: ToolCardExtras): Record<string, JsonValue> {
+  if (extras.skip === true) return {};
+  return {
+    ...(extras.larkChange === undefined ? {} : { larkChange: extras.larkChange as unknown as JsonValue }),
+    ...(extras.requirementCreate === undefined ? {} : { requirementCreate: extras.requirementCreate as unknown as JsonValue }),
+  };
+}
 
 export interface SuDuoToolGate {
   /** 出卡前取补充（异步：Lark 写工具要读当前值，5 秒为限）；不接时按工具名给选项。 */
