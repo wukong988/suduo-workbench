@@ -74,7 +74,7 @@
 **本机 AI 工作台**
 
 - Agent：Codex 随 SuDuo 自带；Claude Code（经 Anthropic 的 Claude Agent SDK）和走 Agent Client Protocol 的 Agent（OpenCode、Gemini CLI、Qwen Code、GitHub Copilot CLI、Cursor CLI、Kimi Code）用你自己的安装和登录。Codex、Claude Code、OpenCode 做过完整的端到端测试；其余几家按官方说明配置：Gemini CLI、Qwen Code、GitHub Copilot CLI 测到登录这一步，Cursor CLI、Kimi Code 还没实测
-- 会话和需求关联，Agent 可以用工具读取需求、记录结论
+- 会话和需求关联，Agent 可以用工具读取需求、记录结论，还能查需求、建需求（每条新需求都先由你确认）；会话在第一条消息后自动起名
 - 我的能力：MCP 和 Skills 交给 SuDuo 装一次，每家 Agent 开会话时都自动挂上，不改各家 Agent 自己的配置；MCP 工具要写东西之前先问你：同意、完全同意（本会话之后的写操作不再问）或拒绝
 - 多 Agent 协作：引用别的会话、把事情委派给另一个 Agent、请另一个 Agent 只读交叉评审、在 git worktree 里并行试做；本机调度按每家 Agent 的并发上限排队
 - 共享到需求：交接包、评审报告、会话快照，发布前先预览全文并检查疑似密钥；项目 AI 规范对所有 Agent 生效，不改仓库里的文件

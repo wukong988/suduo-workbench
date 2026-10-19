@@ -2,15 +2,9 @@
 
 [中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
-
-### Fixed
-
-- **Sessions name themselves**: a session started without a title (for example with **New** on the Sessions page) no longer stays "New session". As soon as you send the first message, its first 30 characters become the name; when the first turn finishes, it's replaced by a short name from the agent. Claude Code's own session name is read (no extra cost); for Codex, SuDuo makes one small extra call with your Codex setup (read-only, no tools); other agents' names are used when they send one. A name you set yourself is never changed, and the automatic name is set only once. Existing "New session" sessions get their first message as a name after upgrading, and Claude Code sessions get the name Claude Code already gave them. Continuing a session copies its name unless it's still "New session".
-
 ## 0.14.0 — 2026-10-18
 
-The Requirements page can now connect a **Lark Base table**. In one project the SuDuo board and the Lark board sit side by side: each person switches between them, and their data stays separate. You sign in with your own Lark account, and SuDuo reads the table live as you. You can start sessions and discussions from a Lark row. Agents in sessions ask you before they change Lark; agents in discussions only make **change proposals**, which people in the discussion confirm with their own Lark identity. Both the client and the server need upgrading.
+The Requirements page can now connect a **Lark Base table**. In one project the SuDuo board and the Lark board sit side by side: each person switches between them, and their data stays separate. You sign in with your own Lark account, and SuDuo reads the table live as you. You can start sessions and discussions from a Lark row. Agents in sessions ask you before they change Lark; agents in discussions only make **change proposals**, which people in the discussion confirm with their own Lark identity. Agents in sessions can also list and create requirements on the SuDuo board, and sessions now name themselves. Both the client and the server need upgrading.
 
 ### Added
 
@@ -35,15 +29,20 @@ The Requirements page can now connect a **Lark Base table**. In one project the 
   - After a write, the discussion gets a system message "X wrote to Lark · fields", and the row's SuDuo activity records it.
   - People who aren't signed in to Lark see **Sign in to Lark to write** and can sign in on the spot.
   - Decisions are only ever added, never locked: if two people both click **Write it**, it's written twice, and you can fix it in Lark.
+- **List and create requirements from a session**: agents in requirement sessions, project sessions and sessions started from a Lark row get two new tools.
+  - **List requirements** (read-only): the project's requirements on the SuDuo board, filtered by keyword (or `REQ-n`), status, priority and owner. Delegated, review and trial sessions get it too.
+  - **Create a requirement**: title, description, status, priority and owner, in the session's project and as you. Before it runs, SuDuo shows a confirmation card with what will be created and any requirement in the project with the same title (for your information only). **Approve all** covers it; in read-only mode it never runs. Agents create requirements only when you ask, and check for existing ones first.
+  - Sessions opened before upgrading don't get the new tools; start a new session.
 
 ### Fixed
 
+- **Sessions name themselves**: a session started without a title (for example with **New** on the Sessions page) no longer stays "New session". As soon as you send the first message, its first 30 characters become the name; when the first turn finishes, it's replaced by a short name from the agent. Claude Code's own session name is read (no extra cost); for Codex, SuDuo makes one small extra call with your Codex setup (read-only, without SuDuo's tools or your MCP servers); other agents' names are used when they send one. A name you set yourself is never changed, and the automatic name is set only once. Existing "New session" sessions get their first message as a name after upgrading, and Claude Code sessions get the name Claude Code already gave them. Continuing a session copies its name unless it's still "New session".
 - Renaming a session from the Sessions page no longer fails while a session is open.
 
 ### Upgrading
 
 - Upgrade the server first: `sudo ./scripts/suduo-cloud.sh upgrade` backs up, then runs the new migrations `018_external_boards`, `019_external_item_targets` and `020_change_proposals`. They only add tables and columns and relax constraints; no data is removed.
-- Then upgrade the client. The local database gets one new migration (`028_external_targets`), which runs automatically on start. The client shows the Lark board only when the server is this version; older clients on the new server don't see discussions on Lark rows and keep working.
+- Then upgrade the client. The local database gets two new migrations (`028_external_targets` and `029_session_title_source`), which run automatically on start. The client shows the Lark board only when the server is this version; older clients on the new server don't see discussions on Lark rows and keep working.
   - Desktop app: 0.11.x to 0.13.0 tell you about this version. On Windows, install it in the app. On macOS, download it from the Releases page, quit SuDuo from the menu bar, then replace SuDuo in Applications. Your data is kept.
   - Client run from source: `git fetch --tags && git checkout v0.14.0`, `pnpm install`, then `pnpm start`.
 - To use the Lark board, ask your Lark admin to turn on these **user-identity** permissions for your team's custom app in the developer console and **publish a version** (this may need approval): `offline_access`, `bitable:app`, `docx:document:readonly`, `wiki:wiki:readonly`. No redirect URL is needed, and the app doesn't need to be added to the table as a collaborator: SuDuo uses each person's own access.
@@ -58,6 +57,7 @@ The Requirements page can now connect a **Lark Base table**. In one project the 
 - No app identity: every Lark request uses the member's own sign-in.
 - An agent in a discussion reads the docs linked from the row as its owner: anyone who can edit the table can put a doc link in the row, and the agent reads it if the owner has access. The read-only sandbox of discussion tasks can also read the owner's Lark sign-in file on that computer.
 - An agent shared in a discussion runs on its owner's computer: even in read-only mode it can read files on that computer (including the agent keys and Lark sign-in SuDuo stores) and reach the local SuDuo service (which only checks request headers, so it can't tell a local program from the browser). In theory, someone in the discussion could use it to read that information or call local endpoints without going through the interface. For now SuDuo only shows a hover tip on the share switch and doesn't restrict it: share agents only in discussions you trust, and turn sharing off when you're done.
+- When SuDuo asks Codex for a session name, Codex's own command and web search tools can't be turned off in this Codex version. The call runs read-only, without approvals, and is told to reply with the name only; Codex's global `AGENTS.md` still applies.
 - The other known limitations of 0.13.0 still apply.
 
 ## 0.13.0 — 2026-10-13

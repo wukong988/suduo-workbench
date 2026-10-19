@@ -76,7 +76,7 @@ SuDuo (速舵) is where a development team keeps its requirements and discussion
 **Local AI workbench**
 
 - Agents: Codex is included. Claude Code (through Anthropic's Claude Agent SDK) and agents that speak the Agent Client Protocol (OpenCode, Gemini CLI, Qwen Code, GitHub Copilot CLI, Cursor CLI, Kimi Code) run with your own installation and sign-in. Codex, Claude Code and OpenCode have been tested end to end. The others are set up from their official documentation: Gemini CLI, Qwen Code and GitHub Copilot CLI have been tested up to sign-in; Cursor CLI and Kimi Code have not been tested yet
-- Sessions linked to requirements, with tools to read the requirement and record conclusions
+- Sessions linked to requirements, with tools to read the requirement, record conclusions, and list or create requirements (each new one confirmed by you first). Sessions name themselves after the first message
 - My capabilities: give SuDuo your MCP servers and Skills once, and every agent gets them in each session, without SuDuo changing the agents' own configuration. Before an MCP tool writes anything, SuDuo asks you to approve it once, approve all writes for the rest of the session, or decline it
 - Working together: reference another session, delegate a task to another agent, ask for a read-only cross review, and run parallel trials in git worktrees. A local scheduler queues turns by per-agent limits
 - Share to the requirement: handoffs, review reports and session snapshots, previewed before publishing with a check for likely secrets. Project AI rules apply to every agent without changing files in your repository
