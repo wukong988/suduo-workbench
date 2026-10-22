@@ -322,6 +322,30 @@ export interface SessionListItemDto extends SessionDto {
  */
 export type ListAllSessionsResponse = CursorPage<SessionListItemDto>;
 
+/**
+ * 会话列表的置顶（会话列表按来源分组与置顶，本机迁移 030）：普通会话按会话置顶（session）；
+ * 需求会话置顶的是整条需求——requirement = SuDuo 需求（远程需求 id），external_item = Lark 行（外部条目 id）。
+ * 个人偏好，只存本机；会话归档、删除时本机服务清掉它的置顶，需求下的会话都归档或删除了也清掉这条需求的置顶。
+ */
+export type SessionPinKind = "session" | "requirement" | "external_item";
+
+export const SESSION_PIN_KINDS: readonly SessionPinKind[] = ["session", "requirement", "external_item"];
+
+export interface SessionPinDto {
+  kind: SessionPinKind;
+  targetId: string;
+  pinnedAt: number;
+}
+
+/**
+ * GET /api/v1/session-pins：全部置顶（不分项目，前端按列表里有的会话与需求对上）；按置顶时间倒序。
+ * PUT /api/v1/session-pins/:kind/:targetId：置顶（已置顶的保持原来的时间，不跳动），返回这一条。
+ * DELETE /api/v1/session-pins/:kind/:targetId：取消置顶（本来就没置顶也算成功），204。
+ */
+export interface ListSessionPinsResponse {
+  items: SessionPinDto[];
+}
+
 export type MessageContent =
   | { type: "text"; text: string }
   | {

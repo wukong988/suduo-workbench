@@ -159,15 +159,32 @@ const approval = (kind: ApprovalDto["kind"], request: Record<string, unknown>, i
 
 describe("会话区英文界面", () => {
   it("会话列表：标题、筛选、分组、最后一句与操作", async () => {
-    const node = await render(
-      sessionList({
-        items: [
-          listItem("a", { runStatus: { running: true, pendingApprovals: 0, lastTurnOutcome: null }, preview: { role: "user", text: "Add tests" } }),
-          listItem("b", { title: "", lastActivityAt: Date.now() - DAY }),
-          listItem("c", { lastActivityAt: Date.now() - 5 * DAY }),
-        ],
+    const items = [
+      listItem("a", { runStatus: { running: true, pendingApprovals: 0, lastTurnOutcome: null }, preview: { role: "user", text: "Add tests" } }),
+      listItem("b", { title: "", lastActivityAt: Date.now() - DAY }),
+      listItem("c", { lastActivityAt: Date.now() - 5 * DAY }),
+      listItem("d", {
+        lastActivityAt: Date.now() - 2 * DAY,
+        requirement: { remoteRequirementId: "r1", number: 12, title: "Export orders" },
+        runStatus: { running: false, pendingApprovals: 2, lastTurnOutcome: null },
       }),
-    );
+    ];
+    // 「全部」：普通会话一组、需求一组，按组内最近活动排；等你确认的行写明数量（会话列表按来源分组与置顶）。
+    const grouped = await render(sessionList({ items, source: "all", onSourceChange: vi.fn() }));
+    expect([...grouped.querySelectorAll('[data-testid="session-list-source"] > *')].map((option) => option.textContent)).toEqual([
+      "All",
+      "General",
+      "SuDuo board",
+    ]);
+    expect([...grouped.querySelectorAll('[data-testid="session-group-toggle"]')].map((toggle) => toggle.textContent)).toEqual([
+      "General33 sessions",
+      "REQ-12Export orders11 session",
+    ]);
+    expect(q(grouped, "session-row-approval")?.textContent).toBe("Needs your confirmation (2)");
+    await act(async () => root?.unmount());
+
+    // 「普通会话」：平铺，按今天 / 昨天 / 更早分。
+    const node = await render(sessionList({ items: items.slice(0, 3), source: "general", onSourceChange: vi.fn() }));
     expect(node.querySelector("h2")?.textContent).toBe("Sessions");
     expect(q(node, "new-session")?.textContent).toBe("New");
     expect(q(node, "session-search")?.getAttribute("placeholder")).toBe("Search titles, IDs, or content");

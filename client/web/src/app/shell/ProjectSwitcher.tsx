@@ -15,6 +15,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useT } from "../../i18n/provider.js";
+import { sessionSourceParam } from "../../features/sessions/session-list.js";
 import { rememberProjectId, useCurrentProject } from "../project-context.js";
 import { requestProjectAction } from "./shell-actions.js";
 
@@ -45,9 +46,17 @@ export function projectSectionOf(pathname: string): "requirements" | "overview" 
   return match === null ? null : (match[1] as "requirements" | "overview" | "rooms");
 }
 
-function sessionsFilterOnly(search: { filter?: string }): { filter?: "running" | "needs-me" | "room-tasks" } {
+/** 换项目时会话列表留下状态筛选与来源（会话列表按来源分组与置顶 R1），其余参数（打开的会话等）不带。 */
+function sessionsFilterOnly(search: { filter?: string; source?: string }): {
+  filter?: "running" | "needs-me" | "room-tasks";
+  source?: "general" | "lark" | "suduo";
+} {
   const filter = search.filter;
-  return filter === "running" || filter === "needs-me" || filter === "room-tasks" ? { filter } : {};
+  const source = sessionSourceParam(search.source);
+  return {
+    ...(filter === "running" || filter === "needs-me" || filter === "room-tasks" ? { filter } : {}),
+    ...(source === undefined ? {} : { source }),
+  };
 }
 
 export function ProjectSwitcher({ collapsed }: { collapsed: boolean }) {
@@ -73,7 +82,7 @@ export function ProjectSwitcher({ collapsed }: { collapsed: boolean }) {
       void navigate({ to: "/p/$projectId/rooms", params: { projectId: next.id } });
     } else if (pathname.startsWith("/sessions/")) {
       // 会话列表只列当前项目：换了项目就收起打开着的（上一个项目的）会话，筛选保留。
-      void navigate({ to: "/sessions", search: (previous: { filter?: string }) => sessionsFilterOnly(previous) });
+      void navigate({ to: "/sessions", search: (previous: { filter?: string; source?: string }) => sessionsFilterOnly(previous) });
     }
   };
 

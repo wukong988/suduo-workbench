@@ -89,6 +89,8 @@ export const session = {
   listStateInvalid: "state must be active, archived, or all",
   listKindInvalid: "kind must be normal or room_task",
   remoteProjectIdEmpty: "remoteProjectId can't be empty",
+  pinKindInvalid: "Pin kind must be session, requirement, or external_item",
+  pinTargetInvalid: "The pinned item's id can't be empty or start or end with spaces",
 
   workbench: {
     localUnavailable: "Local data for My work is unavailable",

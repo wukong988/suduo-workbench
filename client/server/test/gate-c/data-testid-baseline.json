@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 786,
+  "total": 793,
   "files": {
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
@@ -632,12 +632,19 @@
     ],
     "web/src/features/sessions/SessionList.tsx": [
       "new-session",
-      "session-list-scope",
+      "session-group",
+      "session-group-attention",
+      "session-group-more",
+      "session-group-new",
+      "session-group-number",
+      "session-group-toggle",
+      "session-list-source",
+      "session-pinned",
       "session-room-task",
       "session-row",
       "session-row-agent",
+      "session-row-approval",
       "session-row-continued-from",
-      "session-row-lark",
       "session-search",
       "sessions-empty",
       "sessions-rail"

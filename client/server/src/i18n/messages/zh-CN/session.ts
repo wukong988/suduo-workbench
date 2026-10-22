@@ -99,6 +99,8 @@ export const session = {
   listStateInvalid: "state 仅允许 active / archived / all",
   listKindInvalid: "kind 仅允许 normal / room_task",
   remoteProjectIdEmpty: "remoteProjectId 不能为空",
+  pinKindInvalid: "置顶类型仅允许 session / requirement / external_item",
+  pinTargetInvalid: "置顶对象的 id 不能为空，前后不能有空白",
 
   /** 「我的工作」（GET /api/v2/my/workbench）：某一块拿不到数据时的说明，前端接在「…暂不可用：」后面。 */
   workbench: {

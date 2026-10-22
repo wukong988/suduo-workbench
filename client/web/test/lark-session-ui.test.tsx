@@ -540,7 +540,7 @@ describe("会话里的 Lark（需求 4.5、4.6、11.2）", () => {
     expect($("lark-session-banner")).toBeNull();
   });
 
-  it("会话列表：Lark 行的会话显示 LK-n 与 Lark 标记，也能按 LK-n 搜到", async () => {
+  it("会话列表：Lark 行的会话归到这一行的组，组头写 LK-n 与行标题，也能按 LK-n 搜到", async () => {
     const item = {
       id: "s-lark",
       projectId: "local-1",
@@ -588,7 +588,11 @@ describe("会话里的 Lark（需求 4.5、4.6、11.2）", () => {
         onDelete={noop}
       />,
     );
-    expect($("session-row-lark")?.textContent).toBe("LK-12Lark");
+    // 来源交给组头（会话列表按来源分组与置顶 4.3、4.4）：行上不再有 LK-n 标签。
+    expect($("session-group")?.getAttribute("data-group-key")).toBe("external_item:item-1");
+    expect($("session-group-number")?.textContent).toBe("LK-12");
+    expect($("session-group-toggle")?.textContent).toContain("注册流程简化");
+    expect($("session-row-lark")).toBeNull();
     expect(matchesSearch(item, "lk-12")).toBe(true);
     expect(matchesSearch(item, "REQ-12")).toBe(false);
   });

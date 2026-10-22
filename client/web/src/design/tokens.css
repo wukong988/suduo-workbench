@@ -372,6 +372,9 @@
   --animate-breathe: suduo-breathe 1.6s ease-in-out infinite;
   --animate-flash: suduo-flash 2s ease-out;
   --animate-progress: suduo-progress 1.2s ease-in-out infinite;
+  /* 会话状态点（会话列表按来源分组与置顶 4.6）：等你确认明暗闪烁；运行中慢而轻地呼吸，让等你确认最显眼。 */
+  --animate-blink: suduo-blink 1.2s ease-in-out infinite;
+  --animate-breathe-soft: suduo-breathe-soft 2.4s ease-in-out infinite;
 }
 
 @keyframes suduo-shimmer {
@@ -382,6 +385,16 @@
 @keyframes suduo-breathe {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.35; }
+}
+
+@keyframes suduo-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.2; }
+}
+
+@keyframes suduo-breathe-soft {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
 }
 
 /* 不写终点帧：从强调底色渐回元素自身的背景（卡片、行各不相同）。 */

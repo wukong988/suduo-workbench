@@ -14,7 +14,29 @@ export const conversation = {
     searchPlaceholder: "Search titles, IDs, or content",
     clearSearch: "Clear search",
     filtersLabel: "Filter sessions",
-    scopeLabel: "Filter sessions by board",
+    sourceLabel: "Filter sessions by source",
+    sources: {
+      all: "All",
+      general: "General",
+    },
+    pinned: "Pinned",
+    group: {
+      general: "General",
+      untitled: "Untitled requirement",
+      count: (count: number) => (count === 1 ? "1 session" : `${String(count)} sessions`),
+      showMore: (count: number) => `${String(count)} more`,
+      showLess: "Show less",
+      newSession: (name: string) => `Start a session for “${name}”`,
+      moreActions: (name: string) => `More actions for “${name}”`,
+      openRequirement: "Open requirement",
+      pin: "Pin",
+      unpin: "Unpin",
+      attention: {
+        approval: "A session here needs your confirmation",
+        error: "A session here failed its last turn",
+        running: "A session here is running",
+      },
+    },
     filters: {
       all: "All",
       running: "Running",
@@ -35,6 +57,18 @@ export const conversation = {
         description:
           "Start a session from a requirement on the Requirements page, or create a project session. To see another project's sessions, switch projects in the top left.",
       },
+      general: {
+        title: "No general sessions yet",
+        description: "Click “New” in the top right to start a project session.",
+      },
+      lark: {
+        title: "No sessions from Lark rows yet",
+        description: "On the Requirements page, open a row on the Lark board and click “Start session”.",
+      },
+      suduo: {
+        title: "No requirement sessions yet",
+        description: "On the Requirements page, open a requirement and click “Start session”.",
+      },
       noMatch: (keyword: string) => `No results for “${keyword}”`,
       noMatchHint: "Try another keyword, or search by requirement ID, e.g. REQ-12.",
       noRunning: "No running sessions",
@@ -51,6 +85,12 @@ export const conversation = {
       openInRoom: "View in room",
       archive: "Archive",
       delete: "Delete…",
+      pin: "Pin",
+      unpin: "Unpin",
+      pinRequirement: "Pin this requirement",
+      unpinRequirement: "Unpin this requirement",
+      awaitingApproval: (count: number) =>
+        count > 1 ? `Needs your confirmation (${String(count)})` : "Needs your confirmation",
     },
   },
   page: {
@@ -62,6 +102,8 @@ export const conversation = {
     archiveFailed: "Couldn't archive",
     deleted: (title: string) => `Deleted “${title}”`,
     deleteFailed: "Couldn't delete",
+    pinFailed: "Couldn't pin",
+    unpinFailed: "Couldn't unpin",
     listFailed: (message: string) => `Couldn't load sessions: ${message}`,
     createDisabled: {
       noProject: "No project yet. Create one in the top left first.",

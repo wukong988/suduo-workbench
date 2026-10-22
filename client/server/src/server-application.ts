@@ -62,6 +62,7 @@ import { SessionTitleService } from "./application/session-title-service.js";
 import { SessionRunStatusService } from "./application/session-run-status-service.js";
 import { SessionListService } from "./application/session-list-service.js";
 import { SessionListRepository } from "./infrastructure/db/repositories/session-list-repository.js";
+import { SessionPinRepository } from "./infrastructure/db/repositories/session-pin-repository.js";
 import { WorkspaceContextResolver } from "./application/workspace-context.js";
 import { WorkspaceService } from "./application/workspace-service.js";
 import { openBetterSqlite3Database } from "./infrastructure/db/better-sqlite3-database.js";
@@ -519,6 +520,7 @@ export function createSuDuoApplication(
     events,
     approvals,
   });
+  const sessionPins = new SessionPinRepository(database);
   const sessionContext = new SessionContextService({
     sessions,
     projects,
@@ -593,6 +595,9 @@ export function createSuDuoApplication(
         }
         // 删除或归档的会话不再开回合：撤掉它在本机队列里排着的（多 Agent 协作 S8）。
         if (session.state === "deleted" || session.state === "archived") {
+          // 归档、删除的会话自动取消置顶；需求下的会话都归档或删除了，这条需求的置顶也取消（会话列表按来源分组与置顶 R10）。
+          // 放在撤队列之前：后者出错（外层只记日志）也不会把这一步跳过。
+          sessionPins.unpinAfterSessionRemoved(session.id);
           cancelQueuedTurns?.(session.id, session.state);
         }
       },
@@ -1174,6 +1179,7 @@ export function createSuDuoApplication(
     sessions: sessionService,
     runStatus: runStatusService,
     sessionList: sessionListService,
+    sessionPins,
     sessionContext,
     messages: messageService,
     approvals: approvalService,

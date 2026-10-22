@@ -1,4 +1,4 @@
-import type { SessionKind, SessionListItemDto } from "@suduo/client-contracts";
+import type { SessionKind, SessionListExternalItemDto, SessionListItemDto, SessionPinDto } from "@suduo/client-contracts";
 import { formatExternalItemNumber, formatRequirementNumber } from "@suduo/cloud-contracts";
 import { infiniteQueryOptions, queryOptions, type InfiniteData } from "@tanstack/react-query";
 import { isToday, isYesterday } from "date-fns";
@@ -10,7 +10,9 @@ import { sessionUiStatus, type SessionLiveRunState, type SessionUiStatus } from 
 /**
  * 会话列表（需求 §4.5）：会话页与侧栏只看当前项目（用户 2026-10-01 改口径），我的工作仍跨本机所有项目；
  * 按最后活动时间倒序。
- * 筛选：全部 / 运行中 / 需要我（等你确认或上一轮失败）/ 房间任务；按今天 / 昨天 / 更早分组。
+ * 筛选：全部 / 运行中 / 需要我（等你确认或上一轮失败）/ 房间任务。
+ * 来源（会话列表按来源分组与置顶）：全部 / 普通会话 / Lark 看板 / SuDuo 看板；普通会话一组、每条需求一组，置顶在最上面。
+ * 「普通会话」切换项与房间任务按今天 / 昨天 / 更早分组。
  * 房间任务（共享到讨论里的 Codex 在本机执行的隐藏会话）由服务端按 kind 单独列出，普通筛选里没有它们。
  */
 export type SessionFilter = "all" | "running" | "needs-me" | "room-tasks";
@@ -218,4 +220,237 @@ export function nestByParent(items: readonly SessionListItemDto[]): Array<{ item
 /** 侧栏「会话」旁的数字：需要你处理的会话数（等你确认或上一轮失败）。 */
 export function attentionCount(items: readonly SessionListItemDto[], live: SessionLiveRunState | null): number {
   return items.filter((item) => matchesFilter(rowStatus(item, live), "needs-me")).length;
+}
+
+/** 等你确认的数量（行上「等你确认（n 项）」）：选中会话用实时通道的值。 */
+export function pendingApprovalCount(item: SessionListItemDto, live: SessionLiveRunState | null): number {
+  if (live !== null && live.sessionId === item.id) return live.pendingApprovals;
+  return item.runStatus.pendingApprovals;
+}
+
+// ── 按来源分组与置顶（会话列表按来源分组与置顶） ─────────────────────────────
+
+/**
+ * 来源切换（R1）：全部 / 普通会话 / Lark 看板 / SuDuo 看板。写在地址的 source 参数里，「全部」不写；
+ * 不再跟着需求页的看板（改写 Lark 看板需求 R14 的会话列表部分）。
+ */
+export type SessionSource = "all" | "general" | "lark" | "suduo";
+
+/** 地址里 source 参数认的值（「全部」不写）。 */
+export function sessionSourceParam(value: unknown): Exclude<SessionSource, "all"> | undefined {
+  return value === "general" || value === "lark" || value === "suduo" ? value : undefined;
+}
+
+/** 会话归哪一组（R2）：挂 Lark 行 → 这一行；挂 SuDuo 需求 → 这条需求；都没有 → 普通会话。 */
+export type SourceGroupKind = "general" | "requirement" | "external_item";
+
+export function sourceGroupOf(item: Pick<SessionListItemDto, "requirement" | "externalItem">): { kind: SourceGroupKind; targetId: string | null } {
+  if (item.externalItem != null) return { kind: "external_item", targetId: item.externalItem.externalItemId };
+  if (item.requirement != null) return { kind: "requirement", targetId: item.requirement.remoteRequirementId };
+  return { kind: "general", targetId: null };
+}
+
+/** 组的键：折叠记忆按它记；需求组与置顶的键一致（`requirement:<id>` / `external_item:<id>`）。 */
+export function sourceGroupKey(kind: SourceGroupKind, targetId: string | null): string {
+  return kind === "general" || targetId === null ? "general" : `${kind}:${targetId}`;
+}
+
+export function pinKey(pin: Pick<SessionPinDto, "kind" | "targetId">): string {
+  return `${pin.kind}:${pin.targetId}`;
+}
+
+/** 这一行置顶的是什么（R8）：普通会话是它自己，需求会话是整条需求（SuDuo 需求 / Lark 行）。 */
+export function pinTargetOf(item: Pick<SessionListItemDto, "id" | "requirement" | "externalItem">): Pick<SessionPinDto, "kind" | "targetId"> {
+  const group = sourceGroupOf(item);
+  return group.kind === "general" || group.targetId === null ? { kind: "session", targetId: item.id } : { kind: group.kind, targetId: group.targetId };
+}
+
+export interface SourceGroup {
+  key: string;
+  kind: SourceGroupKind;
+  /** 需求或 Lark 行的 id；普通会话为 null。 */
+  targetId: string | null;
+  /** 组里最近一个记了编号 / 标题的会话的快照（R2，需求 4.3）；都没有为 null。 */
+  number: number | null;
+  title: string | null;
+  /** Lark 行（开会话、打开行详情要带上它所在的表）；SuDuo 需求与普通会话为 null。 */
+  externalItem: SessionListExternalItemDto | null;
+  /** 这一组里要显示的会话，按最近活动倒序。 */
+  items: SessionListItemDto[];
+  /** 组内最近活动（组排序用，R4）。 */
+  lastActivity: number;
+}
+
+export type PinnedEntry =
+  | { type: "session"; key: string; item: SessionListItemDto; pinnedAt: number }
+  | { type: "group"; key: string; group: SourceGroup; pinnedAt: number };
+
+export interface SourceListModel {
+  /** 置顶区：普通会话（单个）与需求组，后置顶的在前（R4、R8）。 */
+  pinned: PinnedEntry[];
+  /** 其余的组，按组内最近活动倒序。 */
+  groups: SourceGroup[];
+}
+
+/** 组属于哪个来源切换项。 */
+export function sourceOfGroup(kind: SourceGroupKind): Exclude<SessionSource, "all"> {
+  return kind === "external_item" ? "lark" : kind === "requirement" ? "suduo" : "general";
+}
+
+/** 组头显示的编号（REQ-12 / LK-3）；没有编号为 null。 */
+export function sourceGroupNumber(group: Pick<SourceGroup, "kind" | "number">): string | null {
+  if (group.number === null) return null;
+  if (group.kind === "requirement") return formatRequirementNumber(group.number);
+  if (group.kind === "external_item") return formatExternalItemNumber("lark", group.number);
+  return null;
+}
+
+function groupMatchesSearch(group: SourceGroup, keyword: string): boolean {
+  const query = keyword.trim().toLowerCase();
+  if (query === "" || group.kind === "general") return false;
+  const number = group.number === null ? "" : `${sourceGroupNumber(group) ?? ""} ${String(group.number)}`;
+  return `${number}\n${group.title ?? ""}`.toLowerCase().includes(query);
+}
+
+/**
+ * 列表按来源分组（R2–R5、R8）。items 按最近活动倒序（服务端的顺序）。
+ * - 来源切换只留对应来源的组；普通会话只在「全部」「普通会话」里（R3）。
+ * - 会话按状态筛选与搜索过滤；搜到组的编号或标题时整组显示（只受状态筛选）。没有可显示会话的组不出现。
+ * - 置顶的普通会话移出「普通会话」组、置顶的需求整组进置顶区；置顶区后置顶的在前，其余组按组内最近活动倒序。
+ */
+export function buildSourceList(
+  items: readonly SessionListItemDto[],
+  options: {
+    source: SessionSource;
+    pins: readonly SessionPinDto[];
+    /** 状态筛选（运行中 / 需要我）。 */
+    statusMatches(item: SessionListItemDto): boolean;
+    keyword: string;
+    /** 老会话没记编号或标题时按需求 id 补来的（需求 4.9）；组名、搜索都用它。 */
+    fallbacks?: ReadonlyMap<string, { number: number | null; title: string | null }>;
+  },
+): SourceListModel {
+  const groups = new Map<string, SourceGroup>();
+  for (const item of items) {
+    const { kind, targetId } = sourceGroupOf(item);
+    if (options.source !== "all" && sourceOfGroup(kind) !== options.source) continue;
+    const key = sourceGroupKey(kind, targetId);
+    let group = groups.get(key);
+    if (group === undefined) {
+      group = { key, kind, targetId, number: null, title: null, externalItem: null, items: [], lastActivity: 0 };
+      groups.set(key, group);
+    }
+    group.items.push(item);
+    // 编号、标题取组里最近一个记了的会话（老会话可能没有快照）。
+    const snapshot = item.externalItem ?? item.requirement;
+    if (group.number === null && snapshot?.number != null) group.number = snapshot.number;
+    if (group.title === null && snapshot?.title != null && snapshot.title !== "") group.title = snapshot.title;
+    if (group.externalItem === null && item.externalItem != null) group.externalItem = item.externalItem;
+  }
+
+  for (const group of groups.values()) {
+    const fallback = group.targetId === null ? undefined : options.fallbacks?.get(group.targetId);
+    if (fallback === undefined) continue;
+    if (group.number === null) group.number = fallback.number;
+    if (group.title === null && fallback.title !== null && fallback.title !== "") group.title = fallback.title;
+  }
+
+  const pinnedAt = new Map(options.pins.map((pin) => [pinKey(pin), pin.pinnedAt]));
+  const pinned: PinnedEntry[] = [];
+  const result: SourceGroup[] = [];
+  for (const group of groups.values()) {
+    const wholeGroup = groupMatchesSearch(group, options.keyword);
+    const visible = group.items.filter(
+      (item) => options.statusMatches(item) && (wholeGroup || matchesSearch(item, options.keyword)),
+    );
+    if (group.kind === "general") {
+      const rest: SessionListItemDto[] = [];
+      for (const item of visible) {
+        const at = pinnedAt.get(`session:${item.id}`);
+        if (at === undefined) rest.push(item);
+        else pinned.push({ type: "session", key: `session:${item.id}`, item, pinnedAt: at });
+      }
+      if (rest.length > 0) result.push({ ...group, items: rest, lastActivity: Math.max(...rest.map(lastActivity)) });
+      continue;
+    }
+    if (visible.length === 0) continue;
+    const shown: SourceGroup = { ...group, items: visible, lastActivity: Math.max(...visible.map(lastActivity)) };
+    const at = pinnedAt.get(group.key);
+    if (at === undefined) result.push(shown);
+    else pinned.push({ type: "group", key: group.key, group: shown, pinnedAt: at });
+  }
+  pinned.sort((a, b) => b.pinnedAt - a.pinnedAt || a.key.localeCompare(b.key));
+  result.sort((a, b) => b.lastActivity - a.lastActivity || a.key.localeCompare(b.key));
+  return { pinned, groups: result };
+}
+
+/** 所有会话都没记编号或标题的 SuDuo 需求（本机迁移 014 之前开的老会话，需求 4.9）：页面替它们查一次需求详情补名。 */
+export function requirementsMissingSnapshot(items: readonly SessionListItemDto[]): string[] {
+  const seen = new Map<string, { number: boolean; title: boolean }>();
+  for (const item of items) {
+    const requirement = item.requirement;
+    if (requirement == null || item.externalItem != null) continue;
+    const known = seen.get(requirement.remoteRequirementId) ?? { number: false, title: false };
+    seen.set(requirement.remoteRequirementId, {
+      number: known.number || requirement.number !== null,
+      title: known.title || (requirement.title ?? "") !== "",
+    });
+  }
+  return [...seen].filter(([, known]) => !known.number || !known.title).map(([id]) => id);
+}
+
+/** 折叠时组头的汇总状态（R7）：等你确认 > 失败 > 运行中；都没有为 null。 */
+export function groupAttention(statuses: readonly SessionUiStatus[]): Extract<SessionUiStatus, "approval" | "error" | "running"> | null {
+  if (statuses.includes("approval")) return "approval";
+  if (statuses.includes("error")) return "error";
+  if (statuses.includes("running")) return "running";
+  return null;
+}
+
+/** 组展开时先显示几条（R5）。 */
+export const GROUP_PREVIEW_LIMIT = 5;
+
+export const sessionPinKeys = {
+  /**
+   * 不放在 ["sessions"] 前缀下：会话页改名失败时按前缀回滚列表缓存，不该连置顶一起回滚。
+   * 置顶只在置顶 / 取消、会话归档 / 删除（本机服务顺带取消）时变，这些地方自己刷新它。
+   */
+  list: ["session-pins"] as const,
+};
+
+export function sessionPinsQuery() {
+  return queryOptions({
+    queryKey: sessionPinKeys.list,
+    queryFn: ({ signal }) => api.listSessionPins({ signal }),
+    staleTime: 30_000,
+  });
+}
+
+// ── 组的折叠（R6）：按项目与组记在浏览器里，丢了无害 ──────────────────────────
+
+/** 每个项目最多记多少个折叠的组（组没了的键不清理，靠上限兜住）。 */
+const COLLAPSED_MAX = 500;
+
+function collapsedStorageKey(projectId: string): string {
+  return `suduo.sessions.collapsed.${projectId}`;
+}
+
+export function readCollapsedGroups(projectId: string): string[] {
+  try {
+    const raw = window.localStorage.getItem(collapsedStorageKey(projectId));
+    const parsed: unknown = raw === null ? [] : JSON.parse(raw);
+    // 最近折叠的在最后：超出上限时留最近的。
+    return Array.isArray(parsed) ? parsed.filter((entry): entry is string => typeof entry === "string").slice(-COLLAPSED_MAX) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function writeCollapsedGroups(projectId: string, keys: readonly string[]): void {
+  try {
+    if (keys.length === 0) window.localStorage.removeItem(collapsedStorageKey(projectId));
+    else window.localStorage.setItem(collapsedStorageKey(projectId), JSON.stringify(keys.slice(-COLLAPSED_MAX)));
+  } catch {
+    // 记不住折叠不影响使用。
+  }
 }

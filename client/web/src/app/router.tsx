@@ -24,6 +24,7 @@ import { MyWorkPage, validateMyWorkSearch } from "../features/my-work/MyWorkPage
 import { OverviewPage, validateOverviewSearch } from "../features/overview/OverviewPage.js";
 import { RoomsPage, validateRoomsSearch, type RoomsSearch } from "../features/rooms/RoomsPage.js";
 import { SessionsPage } from "../features/sessions/SessionsPage.js";
+import { sessionSourceParam } from "../features/sessions/session-list.js";
 import { TrialPage } from "../features/trials/TrialPage.js";
 import { SettingsPage } from "../features/settings/SettingsPage.js";
 import {
@@ -335,12 +336,21 @@ const legacyOverviewRoute = createRoute({
 
 // ---------- 会话 ----------
 
-type SessionsSearch = { sessionId?: string; remoteProjectId?: string; filter?: "running" | "needs-me" | "room-tasks" };
+type SessionsSearch = {
+  sessionId?: string;
+  remoteProjectId?: string;
+  filter?: "running" | "needs-me" | "room-tasks";
+  source?: "general" | "lark" | "suduo";
+};
 
-/** 会话列表筛选写在 URL 里（技术设计 §9.1），可分享、可回退；「全部」不写。 */
-function sessionFilterSearch(search: Record<string, unknown>): Pick<SessionsSearch, "filter"> {
+/** 会话列表筛选与来源写在 URL 里（技术设计 §9.1；会话列表按来源分组与置顶 R1），可分享、可回退；「全部」不写。 */
+function sessionFilterSearch(search: Record<string, unknown>): Pick<SessionsSearch, "filter" | "source"> {
   const filter = search["filter"];
-  return filter === "running" || filter === "needs-me" || filter === "room-tasks" ? { filter } : {};
+  const source = sessionSourceParam(search["source"]);
+  return {
+    ...(filter === "running" || filter === "needs-me" || filter === "room-tasks" ? { filter } : {}),
+    ...(source === undefined ? {} : { source }),
+  };
 }
 
 function SessionsRoute() {
@@ -399,7 +409,7 @@ const sessionsRoute = createRoute({
 const sessionDetailRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/sessions/$sessionId",
-  validateSearch: (search: Record<string, unknown>): Pick<SessionsSearch, "filter"> => sessionFilterSearch(search),
+  validateSearch: (search: Record<string, unknown>): Pick<SessionsSearch, "filter" | "source"> => sessionFilterSearch(search),
   component: SessionsRoute,
 });
 

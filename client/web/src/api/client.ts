@@ -81,6 +81,9 @@ import type {
   ListProjectsResponse,
   ListSessionsResponse,
   ListAllSessionsResponse,
+  ListSessionPinsResponse,
+  SessionPinDto,
+  SessionPinKind,
   ListSkillsResponse,
   SessionRunStatusResponse,
   ProjectDto,
@@ -633,6 +636,16 @@ export const api = {
       })}`,
       options.signal === undefined ? {} : { signal: options.signal },
     ),
+
+  /** 会话列表的置顶（会话列表按来源分组与置顶）：普通会话按会话、需求会话按整条需求；只存本机。 */
+  listSessionPins: (options: { signal?: AbortSignal } = {}) =>
+    request<ListSessionPinsResponse>("/api/v1/session-pins", options.signal === undefined ? {} : { signal: options.signal }),
+
+  pinSessionListItem: (kind: SessionPinKind, targetId: string) =>
+    request<SessionPinDto>(`/api/v1/session-pins/${encodeURIComponent(kind)}/${encodeURIComponent(targetId)}`, { method: "PUT" }),
+
+  unpinSessionListItem: (kind: SessionPinKind, targetId: string) =>
+    request(`/api/v1/session-pins/${encodeURIComponent(kind)}/${encodeURIComponent(targetId)}`, { method: "DELETE", expectedStatus: 204 }),
 
   listRunStatus: (projectId: string) =>
     request<SessionRunStatusResponse>(

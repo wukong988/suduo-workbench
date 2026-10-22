@@ -117,6 +117,7 @@ import {
   type LocalDirectoryRouteDependencies,
 } from "./routes/local-directory-routes.js";
 import { registerSessionListRoutes } from "./routes/session-list-routes.js";
+import type { SessionPinRepository } from "../db/repositories/session-pin-repository.js";
 import {
   registerSystemActivityRoutes,
   type SystemActivityRouteDependencies,
@@ -169,6 +170,8 @@ export interface HttpServerDependencies
   myWorkbench?: MyWorkbenchService;
   /** 跨项目会话列表 GET /api/v1/sessions；optional 保持旧 HTTP 测试工厂兼容。 */
   sessionList?: SessionListService;
+  /** 会话列表的置顶 /api/v1/session-pins（迁移 030）；optional 保持旧 HTTP 测试工厂兼容。 */
+  sessionPins?: SessionPinRepository;
   /** 项目聊天房间与共享 Agent 的本机端点（一比一转发 + agents/self）；optional 保持旧测试兼容。 */
   rooms?: RoomsRouteDependencies;
   /**
@@ -310,7 +313,10 @@ export function buildHttpServer(
     registerMcpRoutes(server, { mcp: dependencies.mcp });
   }
   if (dependencies.sessionList) {
-    registerSessionListRoutes(server, { sessionList: dependencies.sessionList });
+    registerSessionListRoutes(server, {
+      sessionList: dependencies.sessionList,
+      ...(dependencies.sessionPins === undefined ? {} : { pins: dependencies.sessionPins }),
+    });
   }
   if (dependencies.rooms) {
     registerRoomsRoutes(server, dependencies.rooms);

@@ -1,5 +1,5 @@
-import type { SessionDto, SessionListItemDto } from "@suduo/client-contracts";
-import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { ListSessionPinsResponse, SessionDto, SessionListItemDto, SessionPinDto, SessionPinKind } from "@suduo/client-contracts";
+import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { MessagesSquareIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -16,9 +16,29 @@ import { reportFailure } from "../../feedback/report.js";
 import { useCarried, useCarrySource, useT } from "../../i18n/provider.js";
 import { showMessage } from "../../ui/message.js";
 import type { SessionLiveRunState } from "../../ui/session-status.js";
-import { SessionList } from "./SessionList.js";
-import { sessionBoard, showScopeToggle, useBoardScope } from "../rooms/board-scope.js";
-import { flattenSessions, patchSessionListData, sessionKeys, sessionListQuery, type SessionFilter, type SessionListData } from "./session-list.js";
+import { SessionList, type GroupFallback } from "./SessionList.js";
+import { useBoardSource } from "../lark/board/queries.js";
+import { requirementQuery } from "../requirements/queries.js";
+import {
+  allSessionsQuery,
+  flattenSessions,
+  patchSessionListData,
+  pinTargetOf,
+  requirementsMissingSnapshot,
+  sessionKeys,
+  sessionListQuery,
+  sessionPinKeys,
+  sessionPinsQuery,
+  sessionSourceParam,
+  sourceGroupNumber,
+  type SessionFilter,
+  type SessionListData,
+  type SessionSource,
+  type SourceGroup,
+} from "./session-list.js";
+
+/** 老会话缺需求编号或标题时最多替几条需求查详情（需求 4.9）。 */
+const FALLBACK_LOOKUP_MAX = 20;
 
 /**
  * 会话页（需求 §4.5）：会话列表（默认 280px）｜会话（对话 + 检查面板），列表可拖宽、⌘B 收起。
@@ -34,30 +54,110 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
   const { project, isLoading: projectLoading } = useCurrentProject();
   const remoteProjectName = useRemoteProjectName();
   const projectId = project?.id;
-  // 筛选写在 URL 的 filter 参数里（技术设计 §9.1）：可分享、可回退，打开会话时保留。
-  const search = useSearch({ strict: false }) as { filter?: "running" | "needs-me" | "room-tasks" };
+  // 状态筛选与来源写在 URL 的 filter / source 参数里（技术设计 §9.1；会话列表按来源分组与置顶 R1）：可分享、可回退，打开会话时保留。
+  const search = useSearch({ strict: false }) as { filter?: "running" | "needs-me" | "room-tasks"; source?: string };
   const filter: SessionFilter = search.filter ?? "all";
+  const source: SessionSource = sessionSourceParam(search.source) ?? "all";
   // 普通会话与房间任务是服务端按 kind 分开的两份列表：普通筛选里没有房间任务。
+  // 普通会话一次取全（按来源分组要看到整份列表，需求 七）；房间任务照旧分页。
   // 打开的是房间任务会话时也取一份房间任务列表：只读说明里「在讨论里查看」要用它对应的房间话题。
-  const normalList = useInfiniteQuery({ ...sessionListQuery("active", "normal", projectId), enabled: projectId !== undefined });
+  const normalList = useQuery({ ...allSessionsQuery("active", projectId ?? ""), enabled: projectId !== undefined });
   const roomTaskList = useInfiniteQuery({
     ...sessionListQuery("active", "room_task", projectId),
     enabled: projectId !== undefined && (filter === "room-tasks" || session?.kind === "room_task"),
   });
   const list = filter === "room-tasks" ? roomTaskList : normalList;
-  const allItems = flattenSessions(list.data);
-  const allNormalItems = flattenSessions(normalList.data);
-  // 会话列表跟着当前看板（需求看板接入 Lark X5，R14）：SuDuo 看板下是需求会话与项目会话，Lark 看板下是 Lark 行会话与项目会话；
-  // 可切「全部」。房间任务不分看板。正在看的会话总在列表里。
-  const boardScope = useBoardScope("sessions", projectId ?? "");
-  const inScope = (item: SessionListItemDto) => item.id === session?.id || boardScope.matches(sessionBoard(item));
-  const items = filter === "room-tasks" ? allItems : allItems.filter(inScope);
-  const normalItems = allNormalItems.filter(inScope);
-  const scopeToggle = filter !== "room-tasks" && showScopeToggle(boardScope, allNormalItems.map(sessionBoard));
-  const setFilter = (next: SessionFilter) => {
-    const nextSearch = next === "all" ? {} : { filter: next };
+  const normalItems = flattenSessions(normalList.data);
+  const items = filter === "room-tasks" ? flattenSessions(roomTaskList.data) : normalItems;
+  // 「Lark 看板」切换项：项目接了 Lark 看板，或列表里有挂在 Lark 行上的会话（断开后它们还在，Lark 看板需求 4.11）；地址指定了也显示。
+  const boardSource = useBoardSource(projectId ?? "", undefined);
+  const larkAvailable = boardSource.available || source === "lark" || normalItems.some((item) => item.externalItem != null);
+  const listSearch = (next: { filter: SessionFilter; source: SessionSource }) => ({
+    ...(next.filter === "all" ? {} : { filter: next.filter }),
+    ...(next.source === "all" ? {} : { source: next.source }),
+  });
+  const replaceSearch = (next: { filter: SessionFilter; source: SessionSource }) => {
+    const nextSearch = listSearch(next);
     if (activeId === null) void navigate({ to: "/sessions", search: nextSearch, replace: true });
     else void navigate({ to: "/sessions/$sessionId", params: { sessionId: activeId }, search: nextSearch, replace: true });
+  };
+  const setFilter = (next: SessionFilter) => replaceSearch({ filter: next, source });
+  const setSource = (next: SessionSource) => replaceSearch({ filter, source: next });
+
+  // 置顶（R8）：普通会话按会话、需求会话按整条需求；先改界面，失败回滚并提示。
+  const pins = useQuery(sessionPinsQuery()).data?.items ?? [];
+  const setPinned = async (kind: SessionPinKind, targetId: string, pin: boolean) => {
+    // 先停掉路上的置顶查询，免得它回来盖掉乐观数据；失败时只撤这一条，不整份换回（别的置顶操作照旧）。
+    await queryClient.cancelQueries({ queryKey: sessionPinKeys.list });
+    const previous = queryClient.getQueryData<ListSessionPinsResponse>(sessionPinKeys.list)?.items.find(
+      (entry) => entry.kind === kind && entry.targetId === targetId,
+    );
+    const withEntry = (entry: SessionPinDto | undefined) =>
+      queryClient.setQueryData<ListSessionPinsResponse>(sessionPinKeys.list, (current) => {
+        const rest = (current?.items ?? []).filter((item) => item.kind !== kind || item.targetId !== targetId);
+        return { items: entry === undefined ? rest : [entry, ...rest].sort((a, b) => b.pinnedAt - a.pinnedAt) };
+      });
+    withEntry(pin ? (previous ?? { kind, targetId, pinnedAt: Date.now() }) : undefined);
+    try {
+      if (pin) await api.pinSessionListItem(kind, targetId);
+      else await api.unpinSessionListItem(kind, targetId);
+    } catch (cause) {
+      withEntry(previous);
+      reportFailure(cause, { surface: "action", title: pin ? text.pinFailed : text.unpinFailed });
+    } finally {
+      void queryClient.invalidateQueries({ queryKey: sessionPinKeys.list });
+    }
+  };
+
+  // 老会话没记需求编号或标题（本机迁移 014 之前开的）：只替缺的需求按 id 查一次详情，与需求页共用缓存（需求 4.9）。
+  // 查不到（需求删了）的不随窗口聚焦反复重查。
+  const missingRequirementIds = requirementsMissingSnapshot(normalItems).slice(0, FALLBACK_LOOKUP_MAX);
+  const fallbackResults = useQueries({
+    queries: missingRequirementIds.map((id) => ({ ...requirementQuery(id), retry: false, staleTime: 5 * 60_000, refetchOnWindowFocus: false })),
+  });
+  const groupFallbacks = new Map<string, GroupFallback>();
+  missingRequirementIds.forEach((id, index) => {
+    const found = fallbackResults[index]?.data;
+    if (found !== undefined) groupFallbacks.set(id, { number: found.number, title: found.title });
+  });
+
+  // 组头 [+]：组里的编号、标题已经按补来的填好（buildSourceList）；主题的写法同需求详情、Lark 行详情的「开工」。
+  const startInGroup = (group: SourceGroup) => {
+    if (project === null || group.targetId === null) return;
+    const code = sourceGroupNumber(group);
+    const title = group.title ?? "";
+    if (group.kind === "requirement") {
+      const subject = [code, title === "" ? null : title].filter((part): part is string => part !== null).join(" ");
+      launcher.launch({ kind: "requirement", remoteProjectId: project.id, requirementId: group.targetId, subject });
+      return;
+    }
+    const row = group.externalItem;
+    if (group.kind !== "external_item" || row === null) return;
+    launcher.launch({
+      kind: "external",
+      remoteProjectId: project.id,
+      recordId: row.recordId,
+      baseToken: row.baseToken,
+      tableId: row.tableId,
+      title,
+      subject: [code, title === "" ? t.larkBoard.session.untitled : title].filter((part): part is string => part !== null).join(" "),
+    });
+  };
+  // 组头「打开需求」：SuDuo 需求详情页 / Lark 行详情页（带上它所在的表）。
+  const openGroup = (group: SourceGroup) => {
+    if (project === null || group.targetId === null) return;
+    if (group.kind === "requirement") {
+      const ref = group.number ?? group.targetId;
+      void navigate({ to: "/p/$projectId/requirements/$number", params: { projectId: project.id, number: String(ref) } });
+      return;
+    }
+    const row = group.externalItem;
+    if (group.kind !== "external_item" || row === null) return;
+    void navigate({
+      to: "/p/$projectId/requirements/lark/$recordId",
+      params: { projectId: project.id, recordId: row.recordId },
+      search: { base: row.baseToken, table: row.tableId },
+    });
   };
   // 会话列表的搜索词带过语言切换的重建（i18n/carry.ts）。
   const carriedKeyword = useCarried<string>("session-list-keyword");
@@ -154,7 +254,11 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [listPanel]);
 
-  const refresh = () => void queryClient.invalidateQueries({ queryKey: sessionKeys.all });
+  // 归档、删除时本机服务顺带取消普通会话的置顶（R10）：置顶一起刷新。
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: sessionKeys.all });
+    void queryClient.invalidateQueries({ queryKey: sessionPinKeys.list });
+  };
 
   /** 在列表缓存里原地改一条（乐观更新 / 会话头改名后的同步）；返回改之前的缓存，失败时用来回滚。 */
   const patchListItem = (id: string, patch: Partial<SessionListItemDto>) => {
@@ -179,20 +283,34 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
     }
   };
 
-  // 归档可逆：不弹确认，给「撤销」（技术设计 §6）。
+  // 归档可逆：不弹确认，给「撤销」（技术设计 §6）。归档时本机服务可能取消了置顶（普通会话自己的；需求下最后一个会话时是整条需求的），
+  // 撤销时再置顶：还在的保持原位，被取消的排到置顶区最上面。
   const archive = async (item: SessionListItemDto) => {
+    const target = pinTargetOf(item);
+    const wasPinned = pins.some((pin) => pin.kind === target.kind && pin.targetId === target.targetId);
     try {
       await api.updateSession(item.id, { state: "archived" });
-      if (item.id === activeId) void navigate({ to: "/sessions" });
+      if (item.id === activeId) void navigate({ to: "/sessions", search: listSearch({ filter, source }) });
       refresh();
       showMessage(text.archived(item.title || t.conversation.untitled), "success", {
         action: {
           label: text.undo,
           onClick: () =>
-            void api
-              .updateSession(item.id, { state: "active" })
-              .then(refresh)
-              .catch((cause: unknown) => reportFailure(cause, { surface: "action", title: text.undoArchiveFailed })),
+            void (async () => {
+              try {
+                await api.updateSession(item.id, { state: "active" });
+              } catch (cause) {
+                reportFailure(cause, { surface: "action", title: text.undoArchiveFailed });
+                return;
+              }
+              try {
+                if (wasPinned) await api.pinSessionListItem(target.kind, target.targetId);
+              } catch (cause) {
+                reportFailure(cause, { surface: "action", title: text.pinFailed });
+              } finally {
+                refresh();
+              }
+            })(),
         },
       });
     } catch (cause) {
@@ -207,7 +325,7 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
     if (target === null) return;
     try {
       await api.deleteSession(target.id, { withChildren: descendantCount > 0 && deleteChildren });
-      if (target.id === activeId) void navigate({ to: "/sessions" });
+      if (target.id === activeId) void navigate({ to: "/sessions", search: listSearch({ filter, source }) });
       refresh();
       showMessage(text.deleted(target.title || t.conversation.untitled), "success");
     } catch (cause) {
@@ -234,12 +352,21 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
           <div className="h-full min-w-0 overflow-hidden border-r border-border bg-background">
             <SessionList
               items={items}
-              boardScope={scopeToggle ? { board: boardScope.board, scope: boardScope.scope, onChange: boardScope.setScope } : null}
+              source={source}
+              onSourceChange={setSource}
+              larkAvailable={larkAvailable}
+              pins={pins}
+              onPin={(kind, targetId) => void setPinned(kind, targetId, true)}
+              onUnpin={(kind, targetId) => void setPinned(kind, targetId, false)}
+              collapseScope={projectId ?? ""}
+              onNewSessionInGroup={startInGroup}
+              onOpenGroup={openGroup}
+              groupFallbacks={groupFallbacks}
               projectName={(item) => remoteProjectName(item.project.remoteProjectId, item.project.name) ?? item.project.name}
               loading={projectLoading || (projectId !== undefined && list.isPending)}
               error={listError}
-              hasMore={list.hasNextPage}
-              loadingMore={list.isFetchingNextPage}
+              hasMore={filter === "room-tasks" && roomTaskList.hasNextPage}
+              loadingMore={filter === "room-tasks" && roomTaskList.isFetchingNextPage}
               activeSessionId={activeId}
               live={live}
               filter={filter}
@@ -248,9 +375,9 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
               createDisabledReason={project === null ? text.createDisabled.noProject : text.createDisabled.archivedProject}
               onFilterChange={setFilter}
               onKeywordChange={setKeyword}
-              onLoadMore={() => void list.fetchNextPage()}
+              onLoadMore={() => void roomTaskList.fetchNextPage()}
               onOpen={(item) =>
-                void navigate({ to: "/sessions/$sessionId", params: { sessionId: item.id }, search: filter === "all" ? {} : { filter } })
+                void navigate({ to: "/sessions/$sessionId", params: { sessionId: item.id }, search: listSearch({ filter, source }) })
               }
               onCreate={() => {
                 if (project !== null) launcher.launch({ kind: "project", remoteProjectId: project.id });

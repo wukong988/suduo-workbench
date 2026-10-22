@@ -2,6 +2,20 @@
 
 [中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+
+### Changed
+
+- **Sessions are grouped by source**: general sessions in one group, and one group for each Lark row and each SuDuo requirement. Groups collapse (remembered per project in your browser). A group header shows `REQ-n` / `LK-n` and the requirement title; on hover you can start a session for that requirement or open it. A group shows its 5 latest sessions first; click **N more** for the rest. When a group is collapsed, its header shows if a session in it needs your confirmation, failed its last turn or is running.
+- The switch under the status filters is now **All | General | Lark board | SuDuo board**. It defaults to **All**, lives in the URL, and no longer follows the board in use on the Requirements page (the room list is unchanged).
+- **Pinning**: pin a general session on its own; pinning a requirement's session pins the whole requirement. Pinned items sit at the top of the list, most recently pinned first. Archiving or deleting a session unpins it, and once every session under a requirement is archived or deleted, the requirement is unpinned too (undoing the archive pins it back). Pins are stored on your computer only.
+- Each row now shows just the title, time, agent name (Codex included now) and the last message; the requirement ID moved to the group header.
+- The status dot for **Needs your confirmation** now blinks, and the second line says how many items wait for you; the running dot breathes more slowly and softly. Nothing moves when your system asks to reduce motion.
+
+### Upgrading
+
+- The local database gets a new migration, `030_session_list_pins` (pins in the session list), which runs automatically on start and only adds a table. After upgrading, the data folder can't be used by earlier versions.
+
 ## 0.14.0 — 2026-10-18
 
 The Requirements page can now connect a **Lark Base table**. In one project the SuDuo board and the Lark board sit side by side: each person switches between them, and their data stays separate. You sign in with your own Lark account, and SuDuo reads the table live as you. You can start sessions and discussions from a Lark row. Agents in sessions ask you before they change Lark; agents in discussions only make **change proposals**, which people in the discussion confirm with their own Lark identity. Agents in sessions can also list and create requirements on the SuDuo board, and sessions now name themselves. Both the client and the server need upgrading.

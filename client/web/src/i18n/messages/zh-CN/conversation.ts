@@ -17,8 +17,33 @@ export const conversation = {
     searchPlaceholder: "搜索标题、需求编号或内容",
     clearSearch: "清除搜索",
     filtersLabel: "筛选会话",
-    /** 会话列表跟着当前看板（R14，X5）：分段选择的读屏名。 */
-    scopeLabel: "按看板筛选会话",
+    /** 来源切换（会话列表按来源分组与置顶 R1）：分段选择的读屏名；Lark 看板 / SuDuo 看板用 larkBoard.source。 */
+    sourceLabel: "按来源筛选会话",
+    sources: {
+      all: "全部",
+      general: "普通会话",
+    },
+    /** 置顶区的标题。 */
+    pinned: "置顶",
+    group: {
+      general: "普通会话",
+      /** 老会话没有记需求编号与标题、也查不到时。 */
+      untitled: "未命名需求",
+      count: (count: number) => `${String(count)} 个会话`,
+      showMore: (count: number) => `还有 ${String(count)} 个`,
+      showLess: "收起",
+      newSession: (name: string) => `在「${name}」下开始会话`,
+      moreActions: (name: string) => `「${name}」的更多操作`,
+      openRequirement: "打开需求",
+      pin: "置顶",
+      unpin: "取消置顶",
+      /** 折叠时组头的汇总状态（读屏与悬停）。 */
+      attention: {
+        approval: "组里有会话等你确认",
+        error: "组里有会话上一轮失败",
+        running: "组里有会话在运行",
+      },
+    },
     filters: {
       all: "全部",
       running: "运行中",
@@ -36,6 +61,19 @@ export const conversation = {
       sessions: {
         title: "这个项目还没有会话",
         description: "在需求页从某个需求开始会话，或者新建一个项目会话。别的项目的会话在左上角切换项目后查看。",
+      },
+      /** 来源切换下这一类还没有会话。 */
+      general: {
+        title: "还没有普通会话",
+        description: "点右上角「新建」开一个项目会话。",
+      },
+      lark: {
+        title: "还没有从 Lark 行开的会话",
+        description: "在需求页的 Lark 看板里打开一行，点「开始会话」。",
+      },
+      suduo: {
+        title: "还没有需求会话",
+        description: "在需求页打开一条需求，点「开始会话」。",
       },
       noMatch: (keyword: string) => `没有找到「${keyword}」`,
       noMatchHint: "换个关键词，或按需求编号搜索，例如 REQ-12。",
@@ -55,6 +93,12 @@ export const conversation = {
       openInRoom: "在讨论里查看",
       archive: "归档",
       delete: "删除…",
+      /** 普通会话置顶单个会话；需求会话置顶整条需求（R8）。 */
+      pin: "置顶",
+      unpin: "取消置顶",
+      pinRequirement: "置顶这条需求",
+      unpinRequirement: "取消置顶这条需求",
+      awaitingApproval: (count: number) => (count > 0 ? `等你确认（${String(count)} 项）` : "等你确认"),
     },
   },
   /** 会话页：列表上的操作反馈、没选会话时的占位、删除确认。 */
@@ -67,6 +111,8 @@ export const conversation = {
     archiveFailed: "没能归档",
     deleted: (title: string) => `已删除「${title}」`,
     deleteFailed: "没能删除",
+    pinFailed: "没能置顶",
+    unpinFailed: "没能取消置顶",
     listFailed: (message: string) => `没能读取会话列表：${message}`,
     createDisabled: {
       noProject: "还没有项目：先在左上角新建一个项目",

@@ -1,27 +1,22 @@
-import type { SessionListItemDto } from "@suduo/client-contracts";
 import type { RoomDto } from "@suduo/cloud-contracts";
 import { useCallback, useSyncExternalStore } from "react";
 import type { BoardSource } from "../lark/board/model.js";
 import { useBoardSource } from "../lark/board/queries.js";
 
 /**
- * 讨论、会话列表跟着当前看板（需求看板接入 Lark X5，需求 D3 / 4.10、R14）：SuDuo 看板下显示项目讨论与挂在 SuDuo 需求上的，
- * Lark 看板下显示项目讨论与挂在 Lark 行上的；没挂需求的会话、项目讨论两边都显示；可以切「全部」。
- * 「全部」是这个标签页里的个人选择（按项目、按列表各记各的），不写进地址；当前看板跟需求页的切换走（本机记住的那个）。
+ * 讨论列表跟着当前看板（需求看板接入 Lark X5，需求 D3 / 4.10、R14）：SuDuo 看板下显示项目讨论与挂在 SuDuo 需求上的，
+ * Lark 看板下显示项目讨论与挂在 Lark 行上的；项目讨论两边都显示；可以切「全部」。
+ * 「全部」是这个标签页里的个人选择（按项目记），不写进地址；当前看板跟需求页的切换走（本机记住的那个）。
  * 侧栏的讨论未读不受影响：讨论一律按全部取（targets=all），两个看板都算。
+ * 会话列表不再用它：改为按来源分组、「全部 / 普通会话 / Lark 看板 / SuDuo 看板」切换（会话列表按来源分组与置顶，见 sessions/session-list.ts）。
  */
 export type BoardScope = "board" | "all";
 
-/** 讨论 / 会话属于哪个看板：both = 两边都显示（项目讨论、没挂需求的会话）。 */
+/** 讨论属于哪个看板：both = 两边都显示（项目讨论）。 */
 export type BoardMembership = BoardSource | "both";
 
 export function roomBoard(room: Pick<RoomDto, "kind">): BoardMembership {
   return room.kind === "external" ? "lark" : room.kind === "requirement" ? "suduo" : "both";
-}
-
-export function sessionBoard(item: Pick<SessionListItemDto, "requirement" | "externalItem">): BoardMembership {
-  if (item.externalItem != null) return "lark";
-  return item.requirement != null ? "suduo" : "both";
 }
 
 export function inBoard(membership: BoardMembership, board: BoardSource): boolean {
@@ -31,7 +26,7 @@ export function inBoard(membership: BoardMembership, board: BoardSource): boolea
 const scopes = new Map<string, BoardScope>();
 const listeners = new Set<() => void>();
 
-function scopeKey(list: "rooms" | "sessions", projectId: string): string {
+function scopeKey(list: "rooms", projectId: string): string {
   return `${list}:${projectId}`;
 }
 
@@ -60,8 +55,8 @@ export interface BoardScopeState {
   larkAvailable: boolean;
 }
 
-/** 讨论或会话列表的看板筛选。projectId 为空串时（还没选项目）当作 SuDuo 看板、不筛。 */
-export function useBoardScope(list: "rooms" | "sessions", projectId: string): BoardScopeState {
+/** 讨论列表的看板筛选。projectId 为空串时（还没选项目）当作 SuDuo 看板、不筛。 */
+export function useBoardScope(list: "rooms", projectId: string): BoardScopeState {
   const source = useBoardSource(projectId, undefined);
   const key = scopeKey(list, projectId);
   const scope = useSyncExternalStore(subscribe, () => scopes.get(key) ?? "board", () => "board" as BoardScope);

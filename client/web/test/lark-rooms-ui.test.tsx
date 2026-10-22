@@ -5,7 +5,7 @@ import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { LarkConnectionDto, LarkRecordDto, SessionListItemDto } from "@suduo/client-contracts";
+import type { LarkConnectionDto, LarkRecordDto } from "@suduo/client-contracts";
 import type { ExternalItemDto, RequirementsEventDto, RoomDto } from "@suduo/cloud-contracts";
 import { agent, ME, room, run, WANG } from "./fixtures/rooms.js";
 
@@ -64,7 +64,7 @@ const { RoomList } = await import("../src/features/rooms/components/RoomList.js"
 const { RoomHeader, ExternalRoomNotice } = await import("../src/features/rooms/components/RoomHeader.js");
 const { RunCard, RunStatusLine } = await import("../src/features/rooms/components/RunStatusLine.js");
 const { remindKind, runContextText, roomExternalCode } = await import("../src/features/rooms/model.js");
-const { inBoard, resetBoardScopes, roomBoard, sessionBoard, showScopeToggle } = await import("../src/features/rooms/board-scope.js");
+const { inBoard, resetBoardScopes, roomBoard, showScopeToggle } = await import("../src/features/rooms/board-scope.js");
 const { upsertRoom } = await import("../src/features/rooms/cache.js");
 const { roomKeys } = await import("../src/features/rooms/keys.js");
 const { invalidateForEvent } = await import("../src/features/requirements/realtime.js");
@@ -483,14 +483,10 @@ describe("看板卡片、列表口径、推送与提醒（纯逻辑）", () => {
     expect($("lark-card-discussions")?.textContent).toContain("@3");
   });
 
-  it("列表口径：项目讨论、没挂需求的会话两边都在；断开后有 Lark 行的讨论 / 会话时仍给「全部」", () => {
+  it("讨论列表口径：项目讨论两边都在；断开后有 Lark 行的讨论时仍给「全部」", () => {
     expect(roomBoard(room())).toBe("both");
     expect(roomBoard(externalRoom())).toBe("lark");
     expect(roomBoard(room({ kind: "requirement" }))).toBe("suduo");
-    const session = (patch: Partial<SessionListItemDto>) => ({ requirement: null, externalItem: null, ...patch }) as SessionListItemDto;
-    expect(sessionBoard(session({}))).toBe("both");
-    expect(sessionBoard(session({ externalItem: { externalItemId: "item-1", number: 12, title: null, recordId: "rec1" } as never }))).toBe("lark");
-    expect(sessionBoard(session({ requirement: { remoteRequirementId: "req-1" } as never }))).toBe("suduo");
     expect(inBoard("both", "lark")).toBe(true);
     expect(inBoard("suduo", "lark")).toBe(false);
     expect(showScopeToggle({ larkAvailable: false }, ["both", "suduo"])).toBe(false);
