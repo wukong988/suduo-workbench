@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 821,
+  "total": 822,
   "files": {
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
@@ -731,6 +731,7 @@
       "tool-card",
       "tool-consent-note",
       "turn",
+      "turn-agent-triggered",
       "turn-card",
       "turn-error",
       "turn-error-open-access",

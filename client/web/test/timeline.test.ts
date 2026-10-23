@@ -255,6 +255,41 @@ describe("会话时间线 · 用户消息的位置", () => {
     ]);
     expect(projection.timeline.map((entry) => entry.kind)).toEqual(["turn", "user", "turn"]);
   });
+
+  it("没有回合归属、进程被关掉后没收尾的过程：后面已有别的消息或回合时不再转圈，也不说「不在本机缓存里」；还是最后一段时照旧", () => {
+    const thinking = (id: string) => item("started", { id, type: "reasoning", summary: [], content: [] }, null);
+    const stale = projectEvents([thinking("r-1"), submitted("c-1", "进度如何"), started("turn-2"), completed("turn-2")]);
+    const [orphan] = stale.timeline;
+    expect(orphan?.kind === "turn" ? [orphan.turn.status, orphan.turn.truncatedHead, orphan.turn.blocks[0]?.kind === "steps" ? orphan.turn.blocks[0].steps[0]?.status : null] : null).toEqual(["partial", false, "aborted"]);
+    const live = projectEvents([completed("turn-0"), thinking("r-1")]);
+    const last = live.timeline.at(-1);
+    expect(last?.kind === "turn" ? last.turn.status : null).toBe("running");
+  });
+
+  it("每次都是新发生的事的提示（后台任务被结束、重启时那一轮没收尾）同一会话里出现两次照样显示；别的提示照旧按文字去重", () => {
+    const warning = (code: string, params: JsonValue = {}) => ({ ...ev("runtime.warning", { code, message: code, params }, null), source: "suduo:recovery" });
+    const projection = projectEvents([
+      warning("turn-ended-by-restart"),
+      started(),
+      completed(),
+      warning("turn-ended-by-restart"),
+      warning("agent-background-tasks-ended", { agent: "Claude Code", count: 1 }),
+      warning("agent-background-tasks-ended", { agent: "Claude Code", count: 1 }),
+      warning("model-switch-failed", { agent: "Claude Code", value: "opus" }),
+      warning("model-switch-failed", { agent: "Claude Code", value: "opus" }),
+    ]);
+    expect(projection.timeline.filter((entry) => entry.kind === "notice")).toHaveLength(5);
+  });
+
+  it("Agent 自己接着做的回合（trigger = agent）带上标记", () => {
+    const projection = projectEvents([
+      ev("turn.started", { turn: { id: "turn-a", status: "inProgress", trigger: "agent" } }, "turn-a"),
+      delta("msg-a", "后台任务跑完了", "turn-a"),
+      completed("turn-a"),
+    ]);
+    expect(onlyTurn(projection.timeline).trigger).toBe("agent");
+    expect(onlyTurn(projectEvents([started(), completed()]).timeline).trigger).toBeUndefined();
+  });
 });
 
 describe("会话时间线 · 审批", () => {

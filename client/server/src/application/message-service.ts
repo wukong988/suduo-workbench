@@ -12,6 +12,7 @@ import {
   type SendMessageAccepted,
   type SendMessageRequest,
   type StartThreadResult,
+  type ThreadRef,
 } from "@suduo/client-contracts";
 import type { EventLedger } from "./event-ledger.js";
 import type { EventRecord, EventRepository } from "../infrastructure/db/repositories/event-repository.js";
@@ -621,4 +622,54 @@ export function closeQueuedAfterRestart(
     closed.push(message);
   }
   return closed;
+}
+
+/**
+ * 本机服务启动时给重启前没收尾的回合补终态（记为已停止，reason restart）：各家 Agent 都是本机服务的子进程，跟着一起结束了，
+ * 不补的话这些回合在左栏、时间线上一直显示在跑、一直计时（只能手动点停止）。终态记在这个回合最后一条事件的时间
+ * （用时、日期按它算，不记成今天）。这个回合是会话里最后一轮时再记一条提示说明原因；之后又开过别的回合的只补终态。
+ * 只看 throughSeq（启动时记下的序号）及以前的，不碰本次启动以来的回合。
+ */
+export function closeRunningTurnsAfterRestart(
+  events: Pick<EventRepository, "listRunningTurnsThrough">,
+  ledger: Pick<EventLedger, "append">,
+  throughSeq: number,
+): number {
+  const turns = events.listRunningTurnsThrough(throughSeq);
+  const perSession = new Map<string, { sessionThreadId: string | null; threadRef: ThreadRef; ts: number }>();
+  for (const turn of turns) {
+    ledger.append({
+      sessionId: turn.sessionId,
+      sessionThreadId: turn.sessionThreadId,
+      event: {
+        source: "suduo:recovery",
+        type: "turn.interrupted",
+        payload: { threadId: turn.threadRef.threadId, turnId: turn.turnId, turn: { id: turn.turnId, status: "interrupted", error: null }, reason: "restart" },
+        threadRef: turn.threadRef,
+        turnRef: { threadId: turn.threadRef.threadId, turnId: turn.turnId },
+        ts: turn.lastTs,
+        dedupeKey: "turn-restart:" + turn.threadRef.threadId + ":" + turn.turnId,
+      },
+    });
+    if (!turn.laterTurn) perSession.set(turn.sessionId, { sessionThreadId: turn.sessionThreadId, threadRef: turn.threadRef, ts: turn.lastTs });
+  }
+  for (const [sessionId, entry] of perSession) {
+    ledger.append({
+      sessionId,
+      sessionThreadId: entry.sessionThreadId,
+      event: {
+        source: "suduo:recovery",
+        type: "runtime.warning",
+        payload: {
+          code: "turn-ended-by-restart",
+          message: "The last turn hadn't finished when SuDuo last quit; the agent (and any background tasks it started) stopped with it, so the turn was marked as stopped.",
+        } satisfies RuntimeNoticePayload,
+        threadRef: entry.threadRef,
+        turnRef: null,
+        ts: entry.ts,
+        dedupeKey: "turn-restart-notice:" + sessionId + ":" + String(throughSeq),
+      },
+    });
+  }
+  return turns.length;
 }

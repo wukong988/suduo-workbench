@@ -86,6 +86,11 @@ export const timeline = {
     /** 共享 Agent 任务的执行过程太长、中间省略了一段（code room-run-events-truncated）。 */
     runEventsTruncated: (omitted: number) =>
       `执行过程太长，中间省略了 ${String(omitted)} 条记录（保留了开头和结尾）。完整过程在所有者本机的房间任务会话里。`,
+    /** SuDuo 上次退出时还在跑、没收尾的回合，启动时记为已停止（code turn-ended-by-restart）。 */
+    turnEndedByRestart: "上一轮在 SuDuo 上次退出时还没结束，Agent（连同它起的后台任务）随之停了，这一轮记为已停止。需要的话发消息让它接着做。",
+    /** Agent 的进程重启或退出、它跑着的后台任务一起结束了（code agent-background-tasks-ended）。 */
+    backgroundTasksEnded: (agent: string, count: number) =>
+      `${agent} 的进程重启或退出了，它正在跑的 ${String(count)} 个后台任务一起结束了。需要的话让它重新启动这些任务。`,
     /** Agent 自己的会话记录找不到了，只能新开（code agent-history-missing）。 */
     historyMissing: (agent: string) =>
       `${agent} 找不到这个会话之前的记录（可能被清理了，或项目目录变了），这一轮从头开始，之前的上下文它看不到。`,

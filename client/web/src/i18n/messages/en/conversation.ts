@@ -303,6 +303,7 @@ export const conversation = {
   },
   turn: {
     truncatedHead: "Earlier steps aren't in the local cache, so only the second half of this turn is shown.",
+    agentTriggered: "The agent started this turn on its own (for example, a background task it started reported back), not in reply to a message.",
     thinking: "Thinking…",
     waiting: "Waiting for you",
     exitCode: (code: number) => `Exit code ${String(code)}`,

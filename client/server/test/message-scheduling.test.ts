@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { JsonValue, RuntimeRegistry, StartThreadResult } from "@suduo/client-contracts";
 import type { EventLedger } from "../src/application/event-ledger.js";
-import { closeQueuedAfterRestart, MessageService } from "../src/application/message-service.js";
+import { closeQueuedAfterRestart, closeRunningTurnsAfterRestart, MessageService } from "../src/application/message-service.js";
 import type { RuntimeSupervisor } from "../src/application/runtime-supervisor.js";
 import { TurnScheduler } from "../src/application/scheduler/turn-scheduler.js";
 import { WorkspaceContextResolver } from "../src/application/workspace-context.js";
@@ -299,6 +299,55 @@ describe("重启后给排队中的消息收尾", () => {
     append("c2", "补充");
     expect(events.submittedContent(session.id, "c2")).toEqual([{ type: "text", text: "补充" }]);
     expect(events.submittedContent(session.id, "nope")).toBeNull();
+  });
+});
+
+describe("重启后给没收尾的回合补终态", () => {
+  it("启动前最后一条回合事件还是 turn.started 的记为已停止（reason restart），记在它最后一条事件的时间；会话里最后一轮才另发提示；启动以后的不碰；再跑一次不重复", () => {
+    const database = openBetterSqlite3Database(":memory:");
+    runMigrations(database);
+    closers.push(() => database.close());
+    const project = new ProjectRepository(database).create({ name: "p", rootPath: "/tmp/suduo-restart", rootPathKey: "/tmp/suduo-restart" });
+    const sessions = new SessionRepository(database);
+    const a = sessions.create({ projectId: project.id, title: "a", state: "active" });
+    const b = sessions.create({ projectId: project.id, title: "b", state: "active" });
+    const events = new EventRepository(database);
+    const threadRef = (threadId: string) => ({ runtimeId: "claude-local", runtimeKind: "claude-sdk", threadId });
+    const record = (sessionId: string, threadId: string, turnId: string, type: string, ts: number) =>
+      events.append({ sessionId, source: "test", type, payload: { turn: { id: turnId } }, threadRef: threadRef(threadId), turnRef: { threadId, turnId }, ts });
+    record(a.id, "th-a", "t1", "turn.started", 100);
+    record(a.id, "th-a", "t1", "turn.completed", 110);
+    // t2 卡住了（早就没动静），之后这个会话又开过 t3、t3 也没收尾。
+    record(a.id, "th-a", "t2", "turn.started", 200);
+    record(a.id, "th-a", "t2", "item.completed", 260);
+    record(a.id, "th-a", "t3", "turn.started", 900);
+    record(a.id, "th-a", "t3", "item.started", 950);
+    record(b.id, "th-b", "t4", "turn.started", 300);
+    record(b.id, "th-b", "t4", "turn.interrupted", 310);
+    // c：卡住的 t6 之后这个会话又正常跑完过 t7，只补终态、不另发提示。
+    const c = sessions.create({ projectId: project.id, title: "c", state: "active" });
+    record(c.id, "th-c", "t6", "turn.started", 400);
+    record(c.id, "th-c", "t7", "turn.started", 500);
+    record(c.id, "th-c", "t7", "turn.completed", 520);
+    const startupSeq = events.lastSeq();
+    record(b.id, "th-b", "t5", "turn.started", 5_000);
+    const ledger = { append: (input: { sessionId: string; sessionThreadId: string | null; event: Parameters<EventRepository["append"]>[0] }) => events.append({ ...input.event, sessionId: input.sessionId }).event };
+    expect(closeRunningTurnsAfterRestart(events, ledger as never, startupSeq)).toBe(3);
+    expect(events.listAfter(c.id, startupSeq, 50).map((event) => [event.type, event.turnRef?.turnId ?? null, event.ts])).toEqual([["turn.interrupted", "t6", 400]]);
+    expect(events.listRunningTurnRefs(a.id)).toEqual([]);
+    expect(events.listRunningTurnRefs(b.id)).toEqual([{ threadId: "th-b", turnId: "t5" }]);
+    const added = events.listAfter(a.id, startupSeq, 50);
+    expect(added.map((event) => [event.type, event.turnRef?.turnId ?? null, event.ts])).toEqual([
+      ["turn.interrupted", "t2", 260],
+      ["turn.interrupted", "t3", 950],
+      ["runtime.warning", null, 950],
+    ]);
+    expect(added[0]!.payload).toMatchObject({ reason: "restart", turn: { id: "t2", status: "interrupted" } });
+    expect(added[2]!.payload).toMatchObject({ code: "turn-ended-by-restart" });
+    expect(events.listAfter(b.id, startupSeq, 50).map((event) => event.type)).toEqual(["turn.started"]);
+    // 下次启动：补过的不再补（t5 是本次启动开的，那时还在跑，才轮到它）。
+    expect(closeRunningTurnsAfterRestart(events, ledger as never, events.lastSeq())).toBe(1);
+    expect(closeRunningTurnsAfterRestart(events, ledger as never, events.lastSeq())).toBe(0);
   });
 });
 

@@ -117,6 +117,8 @@ export interface TurnTimeline {
   endedTs: number | null;
   /** 回放从回合中段开始（缓存截断），过程可能不完整。 */
   truncatedHead: boolean;
+  /** agent = 不是你发的消息开的，是 Agent 自己接着做的（Claude 收到它起的后台任务结束的通知后）。 */
+  trigger?: "agent";
   blocks: TurnBlock[];
   plan: TurnPlan | null;
   error: TurnError | null;
@@ -343,7 +345,7 @@ export function buildTimeline(
 
     const notice = noticeOf(event, t);
     if (notice !== undefined) {
-      if (notice !== null && !noticeTexts.has(notice.text)) {
+      if (notice !== null && (notice.repeatable === true || !noticeTexts.has(notice.text))) {
         noticeTexts.add(notice.text);
         entries.push({ kind: "notice", id: `notice:${event.eventId}`, seq: event.seq, notice });
       }
@@ -415,6 +417,7 @@ export function buildTimeline(
       const turn = turnFor(turnId, event);
       turn.sawStart = true;
       turn.timeline.startedTs = Math.min(turn.timeline.startedTs, event.ts);
+      if (objectValue(payload["turn"])["trigger"] === "agent") turn.timeline.trigger = "agent";
       continue;
     }
 
@@ -621,7 +624,11 @@ export function buildTimeline(
   }
 
   // 回合终态、耗时与摘要：终态以 reducer 的回合元数据为准（与队列、动作卡同一口径）。
-  for (const entry of entries) {
+  let lastActivity = -1;
+  entries.forEach((entry, index) => {
+    if (entry.kind === "turn" || entry.kind === "user") lastActivity = index;
+  });
+  for (const [index, entry] of entries.entries()) {
     if (entry.kind !== "turn") continue;
     const draft = entry.turn.turnId === null ? null : turns.get(entry.turn.turnId);
     const timeline = entry.turn;
@@ -630,9 +637,17 @@ export function buildTimeline(
       timeline.status = meta.status;
       timeline.truncatedHead = !meta.sawStart;
     } else {
+      // 没有回合归属的过程（老版本里 Claude 在回合外自己接着做的那段，进程被关掉后没有收尾）：后面已经有别的回合或消息了，
+      // 它就不可能还在跑——还在跑的步骤记为未完成，不再一直转圈计时。这种过程不是缓存截断，不说「不在本机缓存里」。
+      if (timeline.turnId === null && index < lastActivity) {
+        for (const block of timeline.blocks) {
+          if (block.kind === "steps") for (const step of block.steps) if (step.status === "running" || step.status === "waiting") step.status = "aborted";
+          if (block.kind === "file-change" && block.status === "running") block.status = "aborted";
+        }
+      }
       const running = timeline.blocks.some((block) => block.kind === "steps" && block.steps.some((step) => step.status === "running"));
       timeline.status = running ? "running" : "partial";
-      timeline.truncatedHead = draft?.sawStart !== true;
+      timeline.truncatedHead = timeline.turnId !== null && draft?.sawStart !== true;
     }
     timeline.currentStep = currentStep(timeline);
     timeline.awaitingApproval =

@@ -71,11 +71,20 @@ export class ClaudeTurnTranslator {
     return this.turnId;
   }
 
-  beginTurn(turnId: string): TranslatedEvent[] {
+  /**
+   * trigger = "agent"：Claude 没等用户发消息、自己接着做的一段（后台任务结束后它收到通知自动继续）。运行时补一个回合给它，
+   * 界面据此显示运行中、可以停止，时间线上注明是 Agent 自己继续的。
+   */
+  beginTurn(turnId: string, trigger?: "agent"): TranslatedEvent[] {
     this.turnId = turnId;
     this.interruptRequested = false;
     this.authFailed = false;
-    return [{ type: "turn.started", payload: { threadId: this.context.threadId, turn: { id: turnId, status: "inProgress" } } }];
+    return [
+      {
+        type: "turn.started",
+        payload: { threadId: this.context.threadId, turn: { id: turnId, status: "inProgress", ...(trigger === undefined ? {} : { trigger }) } },
+      },
+    ];
   }
 
   markInterruptRequested(): void {
@@ -110,9 +119,19 @@ export class ClaudeTurnTranslator {
    */
   abortTurn(message: string): TranslatedEvent[] {
     if (this.turnId === null) return [];
-    const events = this.closeBlocks();
-    this.tools.clear();
+    const events = [...this.closeBlocks(), ...this.closeTools()];
     events.push(this.turnCompleted(this.interruptRequested ? "interrupted" : "failed", this.interruptRequested ? null : message));
+    return events;
+  }
+
+  /**
+   * Claude 说它闲下来了（session_state_changed idle），却没给这个回合 result（它自己接着干的那段可能这样）：照常记完成
+   * （发过中断时记中断）；未完成的文字补完、没回结果的工具记失败。
+   */
+  endTurn(): TranslatedEvent[] {
+    if (this.turnId === null) return [];
+    const events = [...this.closeBlocks(), ...this.closeTools()];
+    events.push(this.turnCompleted(this.interruptRequested ? "interrupted" : "completed", null));
     return events;
   }
 
@@ -228,33 +247,16 @@ export class ClaudeTurnTranslator {
     return events;
   }
 
+  /** 不是当前回合的 result（Claude 自己那段的）：只记用量，回合不收口。 */
+  foreignResult(message: unknown): TranslatedEvent[] {
+    if (this.turnId === null) return [];
+    return [this.usage(asObject(message as JsonValue))];
+  }
+
   private result(m: Record<string, JsonValue>): TranslatedEvent[] {
     if (this.turnId === null) return [];
-    const events = this.closeBlocks();
-    this.tools.clear();
-    const usage = asObject(m["usage"]);
-    const input = numberOr(usage["input_tokens"], 0);
-    const cached = numberOr(usage["cache_read_input_tokens"], 0) + numberOr(usage["cache_creation_input_tokens"], 0);
-    const output = numberOr(usage["output_tokens"], 0);
-    this.totals.input += input;
-    this.totals.cached += cached;
-    this.totals.output += output;
-    for (const raw of Object.values(asObject(m["modelUsage"]))) {
-      const window = asObject(raw)["contextWindow"];
-      if (typeof window === "number" && window > 0) this.contextWindow = window;
-    }
-    events.push({
-      type: "usage.updated",
-      payload: {
-        threadId: this.context.threadId,
-        turnId: this.turnId,
-        tokenUsage: {
-          total: tokenBreakdown(this.totals),
-          last: tokenBreakdown(this.lastCallTokens),
-          modelContextWindow: this.contextWindow,
-        },
-      },
-    });
+    const events = [...this.closeBlocks(), ...this.closeTools()];
+    events.push(this.usage(m));
     const subtype = m["subtype"];
     if (subtype === "success" && m["is_error"] !== true) {
       events.push(this.turnCompleted("completed", null));
@@ -267,6 +269,30 @@ export class ClaudeTurnTranslator {
       events.push(this.turnCompleted("failed", message));
     }
     return events;
+  }
+
+  /** result 带的本回合用量累加进会话总量，报一次 usage.updated。 */
+  private usage(m: Record<string, JsonValue>): TranslatedEvent {
+    const usage = asObject(m["usage"]);
+    this.totals.input += numberOr(usage["input_tokens"], 0);
+    this.totals.cached += numberOr(usage["cache_read_input_tokens"], 0) + numberOr(usage["cache_creation_input_tokens"], 0);
+    this.totals.output += numberOr(usage["output_tokens"], 0);
+    for (const raw of Object.values(asObject(m["modelUsage"]))) {
+      const window = asObject(raw)["contextWindow"];
+      if (typeof window === "number" && window > 0) this.contextWindow = window;
+    }
+    return {
+      type: "usage.updated",
+      payload: {
+        threadId: this.context.threadId,
+        turnId: this.turnId,
+        tokenUsage: {
+          total: tokenBreakdown(this.totals),
+          last: tokenBreakdown(this.lastCallTokens),
+          modelContextWindow: this.contextWindow,
+        },
+      },
+    };
   }
 
   private system(m: Record<string, JsonValue>): TranslatedEvent[] {
@@ -423,6 +449,15 @@ export class ClaudeTurnTranslator {
   private relative(filePath: string): string {
     const relative = path.relative(this.context.cwd, filePath);
     return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative) ? relative : filePath;
+  }
+
+  /**
+   * 回合结束时还没拿到结果的工具调用：只清掉记录，不另发完成事件（编不出退出码）——时间线在回合终态时把还在跑的步骤
+   * 按结局收口（完成 / 已中止）。
+   */
+  private closeTools(): TranslatedEvent[] {
+    this.tools.clear();
+    return [];
   }
 
   private closeBlocks(): TranslatedEvent[] {

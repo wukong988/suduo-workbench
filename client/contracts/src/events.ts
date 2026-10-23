@@ -176,7 +176,11 @@ export type RuntimeNoticeCode =
   /** 接入（A2）改了，但还有这家 Agent 的回合在跑，这一回合仍用之前的接入；都结束后下一条消息起用新的。params.agent 为 Agent 名。 */
   | "access-change-pending"
   /** 回合开始前没能把 Agent 切到所选的模型 / 推理强度（它没列出这个值或切换失败），这一回合用它当前的。params.agent、params.value。 */
-  | "model-switch-failed";
+  | "model-switch-failed"
+  /** Agent 的进程重启或退出了（换权限档、换 Skill、改接入、后台任务等太久，或它自己退出），它正在跑的后台任务一起结束了。params.agent、params.count。 */
+  | "agent-background-tasks-ended"
+  /** SuDuo 上次退出时会话里最后一轮还没结束：Agent（连同它的后台任务）随之停了，启动时把那一轮记为已停止。无 params。 */
+  | "turn-ended-by-restart";
 
 /**
  * 带 code 的会话提示 payload：`message` 是英文兜底，给认不出 code 的旧客户端看。

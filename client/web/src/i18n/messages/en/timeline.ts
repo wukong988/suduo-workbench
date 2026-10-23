@@ -79,6 +79,9 @@ export const timeline = {
         one: "1 record in the middle was",
         other: `${String(omitted)} records in the middle were`,
       })} left out (the beginning and end are kept). The full details are in the room task session on the owner's computer.`,
+    turnEndedByRestart: "The last turn hadn't finished when SuDuo last quit. The agent (and any background tasks it started) stopped with it, so the turn was marked as stopped. Send a message to have it pick up again.",
+    backgroundTasksEnded: (agent: string, count: number) =>
+      `${agent}'s process restarted or exited, so ${plural("en", count, { one: "the background task", other: `the ${String(count)} background tasks` })} it was running stopped too. Ask it to start them again if needed.`,
     historyMissing: (agent: string) =>
       `${agent} couldn't find its earlier record of this session (it may have been cleaned up, or the project folder moved). This turn starts fresh, so the agent can't see the earlier context.`,
     accessChangePending: (agent: string) =>

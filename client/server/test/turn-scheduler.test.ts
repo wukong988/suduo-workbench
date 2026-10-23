@@ -101,6 +101,11 @@ describe("回合调度", () => {
     // 刚放行、还在开的那一项：开始事件先到就直接记上回合 ID，不另登记。
     scheduler.turnStarted({ sessionId: "s1", agentId: "claude", turnId: "t4", label: "s1" });
     expect(scheduler.snapshot().running.filter((item) => item.sessionId === "s1")).toHaveLength(1);
+    // Agent 自己接着开的回合（trigger agent）不认领还在开的那一项，单独登记。
+    const opening = request("s6", "claude");
+    expect(await settled(opening.admitted)).toBe("admitted");
+    scheduler.turnStarted({ sessionId: "s6", agentId: "claude", turnId: "ta", label: "s6", trigger: "agent" });
+    expect(scheduler.snapshot().running.filter((item) => item.sessionId === "s6").map((item) => item.turnId)).toEqual([null, "ta"]);
     // 终态先于 started() 到达。
     const late = request("s5", "codex");
     scheduler.turnEnded("s5", "t5");

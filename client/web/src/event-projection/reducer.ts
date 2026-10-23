@@ -100,6 +100,8 @@ export interface StreamNotice {
   text: string;
   /** important=工作台自己的重要提示（如线程重建）；info=runtime 自带的提示，弱化展示。 */
   level: "important" | "info";
+  /** 每次都是一件新发生的事（后台任务被结束、重启时那一轮没收尾）：时间线上不按文字去重。 */
+  repeatable?: true;
 }
 
 /**

@@ -26,7 +26,7 @@ import { SessionEventStream } from "./application/event-stream.js";
 import { IdempotencyService } from "./application/idempotency-service.js";
 import { InterruptService } from "./application/interrupt-service.js";
 import { GitService } from "./application/git-service.js";
-import { closeQueuedAfterRestart, MessageService, stableClientTurnId } from "./application/message-service.js";
+import { closeQueuedAfterRestart, closeRunningTurnsAfterRestart, MessageService, stableClientTurnId } from "./application/message-service.js";
 import { SettingsService } from "./application/settings-service.js";
 import { ModelProviderService } from "./application/model-provider-service.js";
 import { CodexAccountService } from "./application/codex-account-service.js";
@@ -780,7 +780,8 @@ export function createSuDuoApplication(
     if (event.type === "turn.started") {
       // 运行时自己接着开的回合（Claude、ACP 会话内排队）也登记（运行面板列出、同一会话后面的等它）。
       const session = sessions.getById(event.sessionId);
-      turnScheduler.turnStarted({ sessionId: event.sessionId, agentId: session?.agentId ?? "codex", turnId: event.turnRef.turnId, label: session?.title ?? "" });
+      const trigger = (event.payload as { turn?: { trigger?: unknown } } | null)?.turn?.trigger === "agent" ? ("agent" as const) : undefined;
+      turnScheduler.turnStarted({ sessionId: event.sessionId, agentId: session?.agentId ?? "codex", turnId: event.turnRef.turnId, label: session?.title ?? "", ...(trigger === undefined ? {} : { trigger }) });
     }
     if (event.type === "turn.completed" || event.type === "turn.interrupted") {
       turnScheduler.turnEnded(event.sessionId, event.turnRef.turnId);
@@ -866,6 +867,9 @@ export function createSuDuoApplication(
     agentProblem: (agentId) => agentCatalog.delegationProblem(agentId),
     agentName: agentDisplayName,
   });
+  // 重启前没收尾的回合：Agent 进程随本机服务一起结束了，记为已停止（不然一直显示在跑、一直计时）。
+  const closedTurns = closeRunningTurnsAfterRestart(events, ledger, startupSeq);
+  if (closedTurns > 0) console.info(JSON.stringify({ event: "suduo.turns_closed_after_restart", count: closedTurns }));
   // 重启前还在排队的消息：队列只在内存里，记为「重启没发出」；排队中的委派的那几条随后重新排队（开始监听之后再发）。
   delegationService.recoverAfterRestart(
     closeQueuedAfterRestart(events, ledger, (message) => message.source === "delegate" && delegationService.willRequeue(message.sessionId)),
@@ -1232,7 +1236,8 @@ export function createSuDuoApplication(
       removeAgentKind: (kind) => presence.removeKind(kind),
     },
     remoteEvents,
-    systemActivity: { runningSessions: () => events.countRunningSessionsAfter(startupSeq) },
+    // 只有后台任务在跑（回合已结束）的 Claude 会话也算：退出、更新会把这些任务一起结束。
+    systemActivity: { runningSessions: () => events.countRunningSessionsAfter(startupSeq) + claudeRuntime.backgroundOnlySessions() },
     ...(options.runMode === undefined ? {} : { runMode: options.runMode }),
     ...(options.instanceId === undefined ? {} : { instanceId: options.instanceId }),
     localDirectories: new LocalDirectoryService({

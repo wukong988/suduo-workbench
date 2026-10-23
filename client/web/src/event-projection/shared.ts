@@ -27,6 +27,7 @@ export function noticeOf(
       ts: event.ts,
       text,
       level: rebuilt ? "info" : event.source.startsWith("suduo") ? "important" : "info",
+      ...(typeof payload["code"] === "string" && EVENT_NOTICE_CODES.has(payload["code"]) ? { repeatable: true as const } : {}),
     };
   }
   if (event.type === "thread.attached" && payload["reason"] === "resume-failed-rebuilt") {
@@ -37,6 +38,9 @@ export function noticeOf(
 }
 
 type NoticeTexts = Messages["timeline"]["notice"];
+
+/** 每次都是一件新发生的事的提示：时间线上不按文字去重（同一会话里第二次出现照样显示）。 */
+const EVENT_NOTICE_CODES: ReadonlySet<string> = new Set<RuntimeNoticeCode>(["agent-background-tasks-ended", "turn-ended-by-restart"]);
 
 /** 每种 code 的说法；参数不全（如旧版写的事件）返回 null，退回原文。契约新增 code 而这里漏写是类型错误。 */
 const RUNTIME_NOTICE_TEXT: {
@@ -61,6 +65,9 @@ const RUNTIME_NOTICE_TEXT: {
     typeof agent === "string" ? notice.accessChangePending(agent) : null,
   "model-switch-failed": (notice, { agent, value }) =>
     typeof agent === "string" && typeof value === "string" ? notice.modelSwitchFailed(agent, value) : null,
+  "agent-background-tasks-ended": (notice, { agent, count }) =>
+    typeof agent === "string" && typeof count === "number" ? notice.backgroundTasksEnded(agent, count) : null,
+  "turn-ended-by-restart": (notice) => notice.turnEndedByRestart,
 };
 
 /**

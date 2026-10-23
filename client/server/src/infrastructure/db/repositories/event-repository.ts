@@ -259,6 +259,40 @@ export class EventRepository {
       });
   }
 
+  /**
+   * 序号不大于 throughSeq 的事件里，开始了、还没有终态的回合（所有会话，按开始先后）。本机服务启动时据此给重启前没收尾的回合补终态：
+   * 各家 Agent 都是本机服务的子进程，重启后这些回合不可能还在跑。
+   */
+  listRunningTurnsThrough(
+    throughSeq: number,
+  ): Array<{ sessionId: string; sessionThreadId: string | null; threadRef: ThreadRef; turnId: string; lastTs: number; laterTurn: boolean }> {
+    return this.database
+      .prepare(
+        [
+          "SELECT r.session_id, r.session_thread_id, r.thread_ref_json, r.turn_ref, r.ts,",
+          // 这个回合最后一条事件的时间（补的终态记在这时，不记成今天）；之后同一会话有没有开过别的回合（有就不另发提示）。
+          "(SELECT MAX(e.ts) FROM events e WHERE e.session_id = r.session_id AND e.turn_ref = r.turn_ref AND e.seq <= @throughSeq) AS last_ts,",
+          "EXISTS (SELECT 1 FROM events l WHERE l.session_id = r.session_id AND l.type = 'turn.started' AND l.seq > r.seq AND l.seq <= @throughSeq) AS later_turn",
+          "FROM (",
+          "SELECT session_id, session_thread_id, thread_ref_json, turn_ref, type, seq, ts, ROW_NUMBER() OVER (",
+          "PARTITION BY session_id, json_extract(thread_ref_json, '$.threadId'), turn_ref ORDER BY seq DESC",
+          ") AS rn FROM events",
+          "WHERE seq <= @throughSeq AND turn_ref IS NOT NULL AND thread_ref_json IS NOT NULL",
+          "AND type IN ('turn.started', 'turn.completed', 'turn.interrupted', 'turn.start-failed')",
+          ") r WHERE r.rn = 1 AND r.type = 'turn.started' ORDER BY r.seq ASC",
+        ].join(" "),
+      )
+      .all<Pick<EventRow, "session_id" | "session_thread_id" | "thread_ref_json" | "turn_ref" | "ts"> & { last_ts: number | null; later_turn: number }>({ throughSeq })
+      .map((row) => ({
+        sessionId: row.session_id,
+        sessionThreadId: row.session_thread_id,
+        threadRef: parseJson(row.thread_ref_json!) as unknown as ThreadRef,
+        turnId: row.turn_ref!,
+        lastTs: row.last_ts ?? row.ts,
+        laterTurn: row.later_turn === 1,
+      }));
+  }
+
   /** 当前最大的事件序号（没有事件时为 0）。本机服务启动时记下，之后据此只看本次启动以来的事件。 */
   lastSeq(): number {
     const row = this.database.prepare("SELECT COALESCE(MAX(seq), 0) AS seq FROM events").get<{ seq: number }>();

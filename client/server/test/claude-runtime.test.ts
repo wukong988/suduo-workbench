@@ -149,6 +149,19 @@ describe("Claude 消息翻译成 SuDuo 的条目", () => {
     expect(settings(t.translate({ ...assistant("f", []), message: { id: "f", model: "claude-haiku-9", content: [] }, parent_tool_use_id: "tu-task" }))).toEqual([]);
   });
 
+  it("收口时没回结果的工具不编结果（时间线按回合结局收口）、下一回合不再认它；闲下来收口记完成；Agent 自己继续的回合带 trigger", () => {
+    const t = translator();
+    t.translate(assistant("m", [{ type: "tool_use", id: "tu-1", name: "Bash", input: { command: "sleep 9" } }]));
+    const aborted = t.abortTurn("Claude Code exited");
+    expect(items(aborted, "item.completed")).toEqual([]);
+    expect(aborted.at(-1)).toMatchObject({ type: "turn.completed", payload: { turn: { status: "failed" } } });
+    expect(t.endTurn()).toEqual([]);
+    expect(t.beginTurn("turn-2", "agent")[0]).toMatchObject({ type: "turn.started", payload: { turn: { id: "turn-2", status: "inProgress", trigger: "agent" } } });
+    expect(t.translate(toolResult("tu-1", "迟到的结果"))).toEqual([]);
+    const ended = t.endTurn();
+    expect(ended.at(-1)).toMatchObject({ type: "turn.completed", payload: { turn: { id: "turn-2", status: "completed", error: null } } });
+  });
+
   it("进程断开时收口：未完成的文字补完，回合失败", () => {
     const t = translator();
     t.translate(stream({ type: "message_start", message: { id: "m" } }));
@@ -283,7 +296,7 @@ class FakeQuery {
   }
 }
 
-function setup(options: { exists?: boolean; executable?: string | null; startDelayMs?: number; idleMs?: number; models?: ModelInfo[]; toolGate?: SuDuoToolGate } = {}) {
+function setup(options: { exists?: boolean; executable?: string | null; startDelayMs?: number; idleMs?: number; backgroundIdleMaxMs?: number; agentReserveMs?: number; models?: ModelInfo[]; toolGate?: SuDuoToolGate } = {}) {
   const queries: FakeQuery[] = [];
   const reportedModels: ModelInfo[][] = [];
   const sdk: ClaudeSdk = {
@@ -305,6 +318,8 @@ function setup(options: { exists?: boolean; executable?: string | null; startDel
     onAuthRequired: () => (authRequired += 1),
     onSupportedModels: (models) => reportedModels.push(models),
     ...(options.idleMs === undefined ? {} : { idleMs: options.idleMs }),
+    ...(options.backgroundIdleMaxMs === undefined ? {} : { backgroundIdleMaxMs: options.backgroundIdleMaxMs }),
+    ...(options.agentReserveMs === undefined ? {} : { agentReserveMs: options.agentReserveMs }),
     ...(options.toolGate === undefined ? {} : { toolGate: options.toolGate }),
   });
   const abort = new AbortController();
@@ -354,7 +369,7 @@ describe("Claude 运行时", () => {
       mcpServers: { suduo: { type: "http", url: toolServer.url, headers: { Authorization: "Bearer tok-1" }, timeout: 600_000 } },
     });
     expect(options).not.toHaveProperty("resume");
-    expect(options.env).toMatchObject({ NO_PROXY: "127.0.0.1,localhost,::1", HTTPS_PROXY: "http://proxy.test:8080", CLAUDE_AGENT_SDK_CLIENT_APP: "suduo" });
+    expect(options.env).toMatchObject({ NO_PROXY: "127.0.0.1,localhost,::1", HTTPS_PROXY: "http://proxy.test:8080", CLAUDE_AGENT_SDK_CLIENT_APP: "suduo", CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1" });
     expect(options.env).not.toHaveProperty("ENABLE_CLAUDEAI_MCP_SERVERS");
     await vi.waitFor(() => expect(context.queries[0]!.received).toHaveLength(1));
     expect(context.queries[0]!.received[0]!.message.content).toEqual([{ type: "text", text: "你好" }]);
@@ -788,5 +803,236 @@ describe("会话自动命名", () => {
 
     const withoutInfo = new ClaudeRuntime({ resolveExecutable: () => "/usr/local/bin/claude", env: () => ({}), sdk: { query: sdk.query, sessionExists: sdk.sessionExists } });
     expect(await withoutInfo.sessionTitle({ sessionId: "s-1", threadRef, cwd: "/repo", firstMessage: "x", model: null })).toBeNull();
+  });
+});
+
+describe("后台任务与 Agent 自己继续（会话莫名中断、一直显示在跑）", () => {
+  const taskNotification = (taskId: string) => ({
+    type: "user",
+    message: { role: "user", content: `<task-notification>\n<task-id>${taskId}</task-id>\n<status>completed</status>\n</task-notification>` },
+    parent_tool_use_id: null,
+  });
+  const tasksChanged = (ids: string[]) => ({ type: "system", subtype: "background_tasks_changed", tasks: ids.map((id) => ({ task_id: id, type: "local_bash" })) });
+  const turnIdOf = (event: RuntimeEventDraft) => ((event.payload as Record<string, JsonValue>)["turn"] as Record<string, JsonValue>)["id"];
+
+  async function firstTurnDone(context: ReturnType<typeof setup>, messages: unknown[] = []) {
+    const threadRef = await started(context);
+    await context.runtime.startTurn(turnInput(threadRef, "跑个后台脚本"));
+    await vi.waitFor(() => expect(context.queries).toHaveLength(1));
+    const query = context.queries[0]!;
+    for (const message of messages) query.emit(message);
+    query.emit(success);
+    await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(1));
+    return { threadRef, query };
+  }
+
+  it("回合结束后 Claude 收到后台任务的通知自己接着干：补一个 trigger = agent 的回合，条目归到它下面，result 到了照常收口", async () => {
+    const context = setup();
+    const { query } = await firstTurnDone(context);
+    query.emit(taskNotification("b1"));
+    query.emit(stream({ type: "message_start", message: { id: "m-agent" } }));
+    query.emit(assistant("m-agent", [{ type: "text", text: "后台脚本跑完了" }]));
+    query.emit(success);
+    await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(2));
+    const agentStarted = context.ofType("turn.started").at(-1)!;
+    expect(agentStarted.payload).toMatchObject({ turn: { status: "inProgress", trigger: "agent" } });
+    const agentTurnId = turnIdOf(agentStarted);
+    expect(turnIdOf(context.ofType("turn.completed").at(-1)!)).toBe(agentTurnId);
+    const message = context.ofType("item.completed").find((event) => ((event.payload as Record<string, JsonValue>)["item"] as Record<string, JsonValue>)["type"] === "agentMessage");
+    expect(message?.turnRef).toEqual({ threadId: agentStarted.threadRef!.threadId, turnId: agentTurnId });
+  });
+
+  it("Claude 自己接着干的那段没给 result 就说闲下来了（session_state_changed idle）：照常记完成；只有状态变化、没调模型的不补回合", async () => {
+    const context = setup();
+    const { query } = await firstTurnDone(context);
+    query.emit({ type: "system", subtype: "session_state_changed", state: "idle" });
+    query.emit({ type: "system", subtype: "session_state_changed", state: "running" });
+    query.emit({ ...success, result: "", origin: { kind: "task-notification" } });
+    query.emit(taskNotification("b1"));
+    query.emit(assistant("m-agent", [{ type: "text", text: "好了" }]));
+    query.emit({ type: "system", subtype: "session_state_changed", state: "idle" });
+    await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(2));
+    expect(context.ofType("turn.completed").at(-1)!.payload).toMatchObject({ turn: { status: "completed" } });
+    expect(context.ofType("turn.started")).toHaveLength(2);
+  });
+
+  it("发出的消息带回合 ID；不是这个回合的 result（Claude 自己那段的、带的是别的 ID）不收口，带它 ID 的才收口（2026-10-23 实测）", async () => {
+    const context = setup();
+    const threadRef = await started(context);
+    const { turnRef } = await context.runtime.startTurn(turnInput(threadRef, "进度如何"));
+    await vi.waitFor(() => expect(context.queries[0]?.received).toHaveLength(1));
+    const query = context.queries[0]!;
+    expect(query.received[0]!.uuid).toBe(turnRef.turnId);
+    // 续接时 Claude 先为被杀掉的后台任务补报一个空 result（来源 task-notification、不带 ID）。
+    query.emit({ type: "system", subtype: "task_notification", task_id: "a1", status: "stopped" });
+    query.emit({ ...success, result: "", origin: { kind: "task-notification" } });
+    query.emit({ ...success, user_message_uuids: ["别的消息"] });
+    query.emit(stream({ type: "message_start", message: { id: "m-reply" } }));
+    query.emit({ ...assistant("m-reply", [{ type: "text", text: "8 个任务被中断了" }]), user_message_uuid: turnRef.turnId, user_message_uuids: [turnRef.turnId] });
+    await vi.waitFor(() => expect(context.ofType("item.completed")).toHaveLength(1));
+    expect(context.ofType("turn.completed")).toHaveLength(0);
+    expect(context.ofType("turn.started")).toHaveLength(1);
+    expect(context.ofType("usage.updated").length).toBeGreaterThanOrEqual(2);
+    expect(context.ofType("item.completed")[0]!.turnRef).toEqual({ threadId: threadRef.threadId, turnId: turnRef.turnId });
+    query.emit({ ...success, user_message_uuid: turnRef.turnId, user_message_uuids: [turnRef.turnId] });
+    await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(1));
+    expect(turnIdOf(context.ofType("turn.completed")[0]!)).toBe(turnRef.turnId);
+  });
+
+  it("回过这个回合的消息却没给 result 就说闲下来了：以闲下来收口；还没回过（消息可能还在排队）时不按它收口", async () => {
+    const context = setup();
+    const threadRef = await started(context);
+    const { turnRef } = await context.runtime.startTurn(turnInput(threadRef, "一"));
+    await vi.waitFor(() => expect(context.queries[0]?.received).toHaveLength(1));
+    const query = context.queries[0]!;
+    query.emit({ type: "system", subtype: "session_state_changed", state: "idle" });
+    query.emit(stream({ type: "message_start", message: { id: "m" } }, null));
+    query.emit({ ...stream({ type: "message_start", message: { id: "m" } }), user_message_uuid: turnRef.turnId });
+    query.emit({ type: "system", subtype: "session_state_changed", state: "idle" });
+    await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(1));
+    expect(turnIdOf(context.ofType("turn.completed")[0]!)).toBe(turnRef.turnId);
+    expect(context.ofType("turn.started")).toHaveLength(1);
+  });
+
+  it("Claude 说开始干活（running）就占住回合：这时发的消息排在它后面，它的过程不算到这条消息上；它做完了才发出去", async () => {
+    const context = setup();
+    const { threadRef, query } = await firstTurnDone(context);
+    query.emit({ type: "system", subtype: "session_state_changed", state: "running" });
+    query.emit({ type: "system", subtype: "init", model: "claude-x" });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const { turnRef } = await context.runtime.startTurn(turnInput(threadRef, "进度如何"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(query.received).toHaveLength(1);
+    expect(context.ofType("turn.started")).toHaveLength(1);
+    query.emit(stream({ type: "message_start", message: { id: "m-agent" } }));
+    query.emit(assistant("m-agent", [{ type: "text", text: "后台任务跑完了" }]));
+    query.emit({ ...success, origin: { kind: "task-notification" } });
+    await vi.waitFor(() => expect(query.received).toHaveLength(2));
+    expect(query.received[1]!.uuid).toBe(turnRef.turnId);
+    const starts = context.ofType("turn.started");
+    expect(starts.map((event) => ((event.payload as Record<string, JsonValue>)["turn"] as Record<string, JsonValue>)["trigger"] ?? null)).toEqual([null, "agent", null]);
+    const agentTurnId = turnIdOf(starts[1]!);
+    const reply = context.ofType("item.completed").find((event) => ((event.payload as Record<string, JsonValue>)["item"] as Record<string, JsonValue>)["text"] === "后台任务跑完了");
+    expect(reply?.turnRef?.turnId).toBe(agentTurnId);
+    expect(turnIdOf(starts[2]!)).toBe(turnRef.turnId);
+    // 占住期间 init 报的事件不挂在还没报出去的回合上。
+    expect(context.events.filter((event) => event.turnRef?.turnId === agentTurnId).at(0)?.type).toBe("turn.started");
+  });
+
+  it("占住了却没真干活（空 result、闲下来）：不报回合，静默收口后才把排着的消息发出去", async () => {
+    const context = setup({ agentReserveMs: 10_000 });
+    const { threadRef, query } = await firstTurnDone(context);
+    const running = { type: "system", subtype: "session_state_changed", state: "running" };
+    const pause = () => new Promise((resolve) => setTimeout(resolve, 30));
+    query.emit(running);
+    await pause();
+    expect(context.runtime.backgroundOnlySessions()).toBe(1);
+    await context.runtime.startTurn(turnInput(threadRef, "二"));
+    await pause();
+    expect(query.received).toHaveLength(1);
+    query.emit({ ...success, result: "", origin: { kind: "task-notification" } });
+    await vi.waitFor(() => expect(query.received).toHaveLength(2));
+    query.emit(success);
+    await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(2));
+    query.emit(running);
+    await pause();
+    await context.runtime.startTurn(turnInput(threadRef, "三"));
+    await pause();
+    expect(query.received).toHaveLength(2);
+    query.emit({ type: "system", subtype: "session_state_changed", state: "idle" });
+    await vi.waitFor(() => expect(query.received).toHaveLength(3));
+    expect(context.ofType("turn.started").every((event) => ((event.payload as Record<string, JsonValue>)["turn"] as Record<string, JsonValue>)["trigger"] === undefined)).toBe(true);
+  });
+
+  it("占住后迟迟不回话：Claude 还在动（请求模型、重试）就顺延，没动静到点放开；开始压缩上下文算真干活", async () => {
+    const context = setup({ agentReserveMs: 300 });
+    const { threadRef, query } = await firstTurnDone(context);
+    query.emit({ type: "system", subtype: "session_state_changed", state: "running" });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await context.runtime.startTurn(turnInput(threadRef, "二"));
+    for (let i = 0; i < 10; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      query.emit({ type: "system", subtype: "status", status: "requesting" });
+    }
+    expect(query.received).toHaveLength(1);
+    await vi.waitFor(() => expect(query.received).toHaveLength(2), { timeout: 2_000 });
+    query.emit(success);
+    await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(2));
+    // 自己接着干、先压缩上下文：报出回合，压缩提示归在它下面。
+    query.emit({ type: "system", subtype: "session_state_changed", state: "running" });
+    query.emit({ type: "system", subtype: "status", status: "compacting" });
+    await vi.waitFor(() => expect(context.ofType("turn.started")).toHaveLength(3));
+    expect(context.ofType("turn.started").at(-1)!.payload).toMatchObject({ turn: { trigger: "agent" } });
+  });
+
+  it("关进程时还占着没报出的那段：一起放掉，不再拉起进程", async () => {
+    const context = setup({ agentReserveMs: 40 });
+    const { threadRef, query } = await firstTurnDone(context);
+    query.emit({ type: "system", subtype: "session_state_changed", state: "running" });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await context.runtime.startTurn(turnInput(threadRef, "二"));
+    context.runtime.close();
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(context.queries).toHaveLength(1);
+    expect(context.runtime.backgroundOnlySessions()).toBe(0);
+  });
+
+  it("有后台任务在跑时不按闲置关进程；任务都结束后照常计闲置", async () => {
+    const context = setup({ idleMs: 30, backgroundIdleMaxMs: 60_000 });
+    const { query } = await firstTurnDone(context, [tasksChanged(["b1"])]);
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(query.calls).not.toContain("close");
+    query.emit(tasksChanged([]));
+    await vi.waitFor(() => expect(query.calls).toContain("close"));
+    expect(context.ofType("runtime.warning").filter((event) => (event.payload as Record<string, JsonValue>)["code"] === "agent-background-tasks-ended")).toHaveLength(0);
+  });
+
+  it("后台任务等太久到了上限：关掉时在时间线上说一声结束了几个后台任务；没有任务列表的 CLI 按 task_started / task_notification 记；读到的文件里有那句话不算", async () => {
+    const context = setup({ idleMs: 30, backgroundIdleMaxMs: 60 });
+    const { query } = await firstTurnDone(context, [
+      { type: "system", subtype: "task_started", task_id: "bash_1" },
+      { type: "system", subtype: "task_started", task_id: "bash_2" },
+      { type: "system", subtype: "task_started", task_id: "watch_1", ambient: true },
+      assistant("m", [{ type: "tool_use", id: "tu-3", name: "Read", input: { file_path: "/repo/claude-runtime.test.ts" } }]),
+      toolResult("tu-3", "Command running in background with ID: bash_9.\n<task-notification><task-id>bash_2</task-id></task-notification>"),
+    ]);
+    query.emit({ type: "system", subtype: "task_notification", task_id: "bash_1", status: "completed" });
+    query.emit(assistant("m-agent", [{ type: "text", text: "bash_1 跑完了" }]));
+    query.emit({ ...success, origin: { kind: "task-notification" } });
+    await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(2));
+    await vi.waitFor(() => expect(query.calls).toContain("close"));
+    const warnings = context.ofType("runtime.warning").filter((event) => (event.payload as Record<string, JsonValue>)["code"] === "agent-background-tasks-ended");
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]!.payload).toMatchObject({ params: { agent: "Claude Code", count: 1 } });
+  });
+
+  it("换权限档要重启进程、进程自己退出时：后台任务还在就说一声；闲着只剩后台任务的会话算作在运行", async () => {
+    const context = setup();
+    const { threadRef, query } = await firstTurnDone(context, [tasksChanged(["b1", "b2"])]);
+    expect(context.runtime.backgroundOnlySessions()).toBe(1);
+    // 跨只读档：重启进程（续接），两个后台任务随之结束。
+    await context.runtime.startTurn(turnInput(threadRef, "只读看看", "readonly"));
+    await vi.waitFor(() => expect(query.calls).toContain("close"));
+    await vi.waitFor(() => expect(context.queries).toHaveLength(2));
+    const ended = () => context.ofType("runtime.warning").filter((event) => (event.payload as Record<string, JsonValue>)["code"] === "agent-background-tasks-ended");
+    expect(ended().map((event) => (event.payload as Record<string, JsonValue>)["params"])).toEqual([{ agent: "Claude Code", count: 2 }]);
+    expect(context.runtime.backgroundOnlySessions()).toBe(0);
+    const second = context.queries[1]!;
+    second.emit(tasksChanged(["b3"]));
+    second.emit(success);
+    await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(2));
+    second.closed = true;
+    second.fail(new Error("claude exited"));
+    await vi.waitFor(() => expect(ended()).toHaveLength(2));
+  });
+
+  it("查询启动期间点了停止：启动完成后照样按闲置关进程", async () => {
+    const context = setup({ idleMs: 30, startDelayMs: 50 });
+    const threadRef = await started(context);
+    const { turnRef } = await context.runtime.startTurn(turnInput(threadRef, "一"));
+    await context.runtime.interrupt({ sessionId: "s-1", threadRef, turnId: turnRef.turnId });
+    await vi.waitFor(() => expect(context.queries).toHaveLength(1));
+    await vi.waitFor(() => expect(context.queries[0]!.calls).toContain("close"));
+    expect(context.queries[0]!.received).toHaveLength(0);
   });
 });

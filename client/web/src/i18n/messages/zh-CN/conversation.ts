@@ -348,6 +348,8 @@ export const conversation = {
   /** 一个回合：过程卡、改动卡、计划、错误卡与结束摘要旁的操作。 */
   turn: {
     truncatedHead: "更早的过程记录不在本机缓存里，这一轮只显示后半段。",
+    /** Agent 没等你发消息、自己接着做的一轮（它起的后台任务有了结果，运行时报 trigger = agent）。 */
+    agentTriggered: "这一轮是 Agent 自己接着做的（比如它起的后台任务有了结果），不是回你的消息。",
     thinking: "思考中…",
     waiting: "等你确认",
     exitCode: (code: number) => `退出码 ${String(code)}`,

@@ -84,8 +84,15 @@ export interface ClaudeRuntimeOptions {
   onAuthRequired?(): void;
   /** 查询起来后 Claude 报的可用模型（supportedModels，A4）：记成「这家 Agent 上一次的列表」。 */
   onSupportedModels?(models: ModelInfo[]): void;
-  /** 没有回合在跑多久后关掉查询（下个回合续接）；默认 10 分钟。 */
+  /**
+   * 真正闲着多久后关掉查询（下个回合续接）；默认 10 分钟。「闲着」= 没有回合在跑、没有排队、没有后台任务在跑，期间每来一条消息重新计时
+   * （关掉进程会把 Claude 起的后台任务一起结束，2026-10-23 用户反馈的「莫名其妙中断」）。
+   */
   idleMs?: number;
+  /** 还有后台任务在跑时最多等多久再关（防止漏了任务结束的通知、进程一直不退）；默认 6 小时。 */
+  backgroundIdleMaxMs?: number;
+  /** Claude 说开始干活后等模型回话多久，过了就不再占住回合（默认 20 秒；测试缩短）。 */
+  agentReserveMs?: number;
   /** 回合刚结束时 Claude 可能还没把起好的名字写进会话记录：隔多久再读一次（默认 2.5 秒，最多读 4 次）。 */
   titlePollMs?: number;
   /**
@@ -173,6 +180,24 @@ interface ClaudeSession {
   /** 最近一次 claude 的错误输出（启动失败时给出原因）。 */
   stderr: string[];
   idleTimer: NodeJS.Timeout | null;
+  /** 正在跑的回合是 Claude 自己接着做的（后台任务结束后自动继续，不是 SuDuo 发的消息）。 */
+  agentTurn: boolean;
+  /**
+   * 它自己接着做的这一轮已经报出去了（turn.started）。Claude 说开始干活（session_state_changed running）时先占住，
+   * 模型真开始回话才报；占住期间发来的消息排在它后面，免得它的过程算到你的消息上。没真干活就结束的不报。
+   */
+  agentAnnounced: boolean;
+  /** 占住后迟迟没有模型回话：到点放开，排着的消息照常发（不让消息一直等）。 */
+  reserveTimer: NodeJS.Timeout | null;
+  /** Claude 已经回过这个回合的消息（收到过带它 ID 的帧）：这之后它说闲下来了、这个回合却没有 result，就以闲下来收口。 */
+  turnSeen: boolean;
+  /**
+   * 这个进程里还活着的后台任务（后台 Bash、后台子 Agent 等，不含 ambient 的）：有它们时不关进程。
+   * 优先用 Claude 报的 background_tasks_changed（整份替换）；没收到过时按 task_started / task_notification
+   * （CLI 对每个登记的任务成对发）自己记。进程（重）启动时清空。
+   */
+  liveTasks: Set<string>;
+  tasksLevelSeen: boolean;
   /**
    * Claude 自己的会话记录应当已经存在：续接来的线程，或本进程里跑完过回合。这时还找不到记录
    * （被清理、项目目录变了），只能用同一 ID 新开，要告诉用户之前的上下文 Agent 看不到了。
@@ -240,6 +265,12 @@ export class ClaudeRuntime implements AgentRuntime {
       approvals: new Map(),
       stderr: [],
       idleTimer: null,
+      agentTurn: false,
+      agentAnnounced: false,
+      reserveTimer: null,
+      turnSeen: false,
+      liveTasks: new Set(),
+      tasksLevelSeen: false,
       historyExpected: input.mode === "resume" && input.hasHistory === true,
     };
     if (existing !== undefined) {
@@ -268,9 +299,11 @@ export class ClaudeRuntime implements AgentRuntime {
 
   async startTurn(input: StartTurnInput): Promise<StartTurnResult> {
     const session = this.sessionOf(input.threadRef);
+    const turnId = randomUUID();
     const turn: QueuedTurn = {
-      turnId: randomUUID(),
-      message: { type: "user", message: { role: "user", content: await contentBlocks(input.input) }, parent_tool_use_id: null },
+      turnId,
+      // 消息带上回合 ID：Claude 回这条消息的帧和 result 会带回它（user_message_uuid），据此认 result 是不是这个回合的。
+      message: { type: "user", message: { role: "user", content: await contentBlocks(input.input) }, parent_tool_use_id: null, uuid: turnId },
       approvalMode: input.approvalMode,
       model: input.model,
       effort: input.reasoningEffort,
@@ -360,6 +393,7 @@ export class ClaudeRuntime implements AgentRuntime {
     }
     const turnId = turn.turnId;
     session.activeTurnId = turnId;
+    session.turnSeen = false;
     this.emit(session, session.translator.beginTurn(turnId));
     void (async () => {
       await this.applyTurnSettings(session, turn);
@@ -405,10 +439,15 @@ export class ClaudeRuntime implements AgentRuntime {
   /** 回合收口：发出事件，接着跑排队的下一个；都跑完了开始计闲置。 */
   private finishTurn(session: ClaudeSession, events: TranslatedEvent[]): void {
     this.emit(session, events);
-    if (session.translator.authFailed) {
+    // 占住却没报出的那段不算一个回合：登录失效的记号是上一回合留下的，不再回调。
+    if (session.translator.authFailed && !(session.agentTurn && !session.agentAnnounced)) {
       this.options.onAuthRequired?.();
     }
     session.activeTurnId = null;
+    session.agentTurn = false;
+    session.agentAnnounced = false;
+    if (session.reserveTimer !== null) clearTimeout(session.reserveTimer);
+    session.reserveTimer = null;
     const next = session.queued.shift();
     if (next !== undefined) {
       this.dispatch(session, next);
@@ -417,14 +456,90 @@ export class ClaudeRuntime implements AgentRuntime {
     }
   }
 
+  /**
+   * 闲着就开始倒计时，到点关掉查询（claude 进程常驻占内存；下个回合续接）。还有后台任务在跑时不按闲置算，只按上限
+   * （backgroundIdleMaxMs，从后台任务最近一次增减算起）兜底；后台任务有变化时重新计时。
+   */
   private scheduleIdle(session: ClaudeSession): void {
     if (session.idleTimer !== null) clearTimeout(session.idleTimer);
-    session.idleTimer = setTimeout(() => {
-      session.idleTimer = null;
-      // 闲置太久关掉查询（claude 进程常驻占内存）；下个回合续接。
-      if (session.activeTurnId === null && session.queued.length === 0 && session.starting === null) this.closeQuery(session);
-    }, this.options.idleMs ?? 10 * 60_000);
+    session.idleTimer = null;
+    // 查询还在启动（启动期间点了停止）也计时：启动完成后没有消息再来重新计时。
+    if (session.query === null && session.starting === null) return;
+    const background = session.liveTasks.size > 0;
+    session.idleTimer = setTimeout(
+      () => {
+        session.idleTimer = null;
+        if (session.activeTurnId !== null || session.queued.length > 0) return;
+        if (session.starting !== null) {
+          this.scheduleIdle(session);
+          return;
+        }
+        if (session.liveTasks.size > 0) this.log({ event: "claude.idle_close_with_background", sessionId: session.sessionId, tasks: session.liveTasks.size });
+        this.closeQuery(session);
+      },
+      background ? (this.options.backgroundIdleMaxMs ?? 6 * 60 * 60_000) : (this.options.idleMs ?? 10 * 60_000),
+    );
     session.idleTimer.unref?.();
+  }
+
+  /**
+   * 没有回合在跑时 Claude 又开始干活了（后台任务结束后收到通知自动继续）：先占住一个回合（trigger = agent），
+   * 模型真开始回话时报出去（announceAgentTurn）；运行中、停止、等你确认、收尾都和普通回合一样，它的 result 到了照常收口。
+   */
+  private reserveAgentTurn(session: ClaudeSession): void {
+    if (session.idleTimer !== null) clearTimeout(session.idleTimer);
+    session.idleTimer = null;
+    const turnId = randomUUID();
+    session.activeTurnId = turnId;
+    session.agentTurn = true;
+    session.agentAnnounced = false;
+    session.turnSeen = true;
+    this.log({ event: "claude.agent_turn_reserved", sessionId: session.sessionId, turnId });
+    session.reserveTimer = setTimeout(() => {
+      session.reserveTimer = null;
+      if (session.activeTurnId !== turnId || session.agentAnnounced) return;
+      // 说了开始却一直没回话：放开，排着的消息照常发；之后真回话了照旧补回合（或算在那条消息上）。
+      this.log({ event: "claude.agent_reserve_released", sessionId: session.sessionId, turnId });
+      this.finishTurn(session, []);
+    }, this.options.agentReserveMs ?? 20_000);
+    session.reserveTimer.unref?.();
+  }
+
+  private extendReserve(session: ClaudeSession): void {
+    if (session.reserveTimer === null) return;
+    session.reserveTimer.refresh();
+  }
+
+  private announceAgentTurn(session: ClaudeSession): void {
+    if (session.activeTurnId === null) return;
+    if (session.reserveTimer !== null) clearTimeout(session.reserveTimer);
+    session.reserveTimer = null;
+    session.agentAnnounced = true;
+    this.log({ event: "claude.agent_turn_started", sessionId: session.sessionId, turnId: session.activeTurnId });
+    this.emit(session, session.translator.beginTurn(session.activeTurnId, "agent"));
+  }
+
+  /** 记后台任务的增减（见 ClaudeSession.liveTasks）；有变化返回 true。 */
+  private trackBackground(session: ClaudeSession, message: unknown): boolean {
+    const m = message !== null && typeof message === "object" ? (message as Record<string, unknown>) : {};
+    const before = session.liveTasks.size;
+    if (m["type"] === "system") {
+      const subtype = m["subtype"];
+      if (subtype === "background_tasks_changed" && Array.isArray(m["tasks"])) {
+        session.tasksLevelSeen = true;
+        const next = new Set(
+          (m["tasks"] as Array<Record<string, unknown>>).filter((task) => task["ambient"] !== true && typeof task["task_id"] === "string").map((task) => task["task_id"] as string),
+        );
+        const changed = next.size !== before || [...next].some((id) => !session.liveTasks.has(id));
+        session.liveTasks = next;
+        return changed;
+      }
+      if (session.tasksLevelSeen) return false;
+      if (subtype === "task_started" && typeof m["task_id"] === "string" && m["ambient"] !== true) session.liveTasks.add(m["task_id"]);
+      if (subtype === "task_notification" && typeof m["task_id"] === "string") session.liveTasks.delete(m["task_id"]);
+      return session.liveTasks.size !== before;
+    }
+    return false;
   }
 
   /** 同一会话只启动一条查询：并发的回合（启动中被中断后紧接着的下一条）等同一个。 */
@@ -471,7 +586,13 @@ export class ClaudeRuntime implements AgentRuntime {
       cwd: session.cwd,
       pathToClaudeCodeExecutable: executable,
       // 如实标识调用方（ADR-0016 第 5 条）；只读档的额外开关见 claudePermissionOptions。
-      env: withLoopbackNoProxy({ ...this.options.env(), CLAUDE_AGENT_SDK_CLIENT_APP: "suduo", ...permissions.env }),
+      // EMIT_SESSION_STATE_EVENTS：把 session_state_changed 也给我们（默认只给 SDK 自己用），它自己接着干的那段据此收口。
+      env: withLoopbackNoProxy({
+        ...this.options.env(),
+        CLAUDE_AGENT_SDK_CLIENT_APP: "suduo",
+        CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1",
+        ...permissions.env,
+      }),
       // 已有记录就续接；还没有（新会话，或建好后还没跑过回合）就用这个 ID 新开，线程 ID 前后一致。
       ...(resume ? { resume: session.threadId } : { sessionId: session.threadId }),
       permissionMode: permissions.permissionMode,
@@ -500,6 +621,9 @@ export class ClaudeRuntime implements AgentRuntime {
       },
     };
     const query = sdk.query({ prompt: input, options });
+    // 新进程：上一个进程的后台任务已经随它结束（level 信号按进程算，从空开始）。
+    session.liveTasks = new Set();
+    session.tasksLevelSeen = false;
     session.query = query;
     session.input = input;
     session.connectionId = connectionId;
@@ -531,13 +655,38 @@ export class ClaudeRuntime implements AgentRuntime {
     try {
       for await (const message of query) {
         if (session.connectionId !== connectionId) break;
+        const tasksChanged = this.trackBackground(session, message);
+        // 没有回合在跑、Claude 却说开始干活了（后台任务结束后自动继续）：先占住一个回合，模型真开始回话时报出去，
+        // 这一段的条目归到它下面；老版本 CLI 不报状态，直接按模型回话补。
+        if (session.activeTurnId === null && session.queued.length === 0 && (isSessionRunning(message) || startsAgentWork(message))) this.reserveAgentTurn(session);
+        if (session.agentTurn && !session.agentAnnounced) {
+          // 占住期间 Claude 还在动（请求模型、压缩上下文、重试）：顺延放开的时间；真开始回话（或压缩）就报出去。
+          if (startsAgentWork(message)) this.announceAgentTurn(session);
+          else if (isMainThread(message)) this.extendReserve(session);
+        }
+        if (session.activeTurnId !== null && replyStamps(message).includes(session.activeTurnId)) session.turnSeen = true;
+        const isResult = (message as { type?: unknown }).type === "result";
+        if (isResult && session.activeTurnId !== null && !session.agentTurn && !answersTurn(message, session.activeTurnId)) {
+          // 不是这个回合的 result（Claude 自己那段的：后台任务的通知，或续接时补报的已结束任务）：这个回合不收口，用量照记。
+          session.historyExpected = true;
+          this.log({ event: "claude.foreign_result", sessionId: session.sessionId, turnId: session.activeTurnId, origin: originKind(message) ?? null });
+          this.emit(session, session.translator.foreignResult(message));
+          continue;
+        }
         const events = session.translator.translate(message);
-        if ((message as { type?: unknown }).type === "result") {
+        if (isResult) {
           // Claude 真跑完了一个回合：它自己的会话记录已经写下（启动失败、开跑前中断走 abortTurn，不算）。
           session.historyExpected = true;
           this.finishTurn(session, events);
+        } else if (session.activeTurnId !== null && session.turnSeen && isSessionIdle(message)) {
+          // 回过这个回合（或它自己接着干的那段）却没给 result 就闲下来了：以「闲下来」收口，免得一直显示在跑。
+          this.emit(session, events);
+          session.historyExpected = true;
+          this.finishTurn(session, session.translator.endTurn());
         } else {
           this.emit(session, events);
+          // 闲着时后台任务有增减：重新计时（有任务按上限，没了按闲置）。
+          if (session.activeTurnId === null && tasksChanged) this.scheduleIdle(session);
         }
       }
     } catch (error) {
@@ -554,6 +703,7 @@ export class ClaudeRuntime implements AgentRuntime {
       if (pending.connectionId === connectionId) session.approvals.delete(approvalRef);
     }
     this.emitRaw(session, { type: "runtime.connection-closed", payload: { connectionId } });
+    this.backgroundEnded(session);
     if (session.activeTurnId !== null) {
       this.finishTurn(session, session.translator.abortTurn(this.startFailure(session, failure ?? new Error("Claude Code exited"))));
     }
@@ -745,6 +895,17 @@ export class ClaudeRuntime implements AgentRuntime {
 
   private closeQuery(session: ClaudeSession): void {
     const query = session.query;
+    if (session.idleTimer !== null) clearTimeout(session.idleTimer);
+    session.idleTimer = null;
+    // 占住还没报出的那段随进程一起没了：放掉（这条查询的 pump 不再收口它）。
+    if (session.reserveTimer !== null) clearTimeout(session.reserveTimer);
+    session.reserveTimer = null;
+    if (session.agentTurn && !session.agentAnnounced) {
+      session.activeTurnId = null;
+      session.agentTurn = false;
+    }
+    // 关掉进程会把 Claude 起的后台任务一起结束（换权限档、换 Skill、改接入要重启，或后台任务等太久）：在时间线上说一声。
+    if (query !== null) this.backgroundEnded(session);
     session.connectionId = "";
     session.queryMode = null;
     session.query = null;
@@ -752,6 +913,36 @@ export class ClaudeRuntime implements AgentRuntime {
     session.input = null;
     query?.close();
     this.releaseSkillPlugin(session);
+  }
+
+  /** 进程没了（我们关的或它自己退出）而它起的后台任务还在记着：它们一起结束了，在时间线上说一声；清空记录。 */
+  private backgroundEnded(session: ClaudeSession): void {
+    const count = session.liveTasks.size;
+    session.liveTasks = new Set();
+    session.tasksLevelSeen = false;
+    if (count === 0) return;
+    this.log({ event: "claude.background_tasks_ended", sessionId: session.sessionId, tasks: count });
+    this.emitRaw(session, {
+      type: "runtime.warning",
+      payload: {
+        code: "agent-background-tasks-ended",
+        message: `Claude Code's process ended (restarted or exited), so the ${String(count)} background task(s) it was running were stopped.`,
+        params: { agent: "Claude Code", count },
+      } satisfies RuntimeNoticePayload,
+    });
+  }
+
+  /**
+   * 账本里看不出在跑、其实 Claude 在干活的会话数：闲着只剩后台任务在跑的，和 Claude 刚说开始自己干、还没报出回合的
+   * （桌面应用退出、更新前的确认把它们也算作在运行）。
+   */
+  backgroundOnlySessions(): number {
+    let count = 0;
+    for (const session of this.sessions.values()) {
+      if (session.query === null) continue;
+      if ((session.activeTurnId === null && session.liveTasks.size > 0) || (session.agentTurn && !session.agentAnnounced)) count += 1;
+    }
+    return count;
   }
 
   /**
@@ -837,7 +1028,8 @@ export class ClaudeRuntime implements AgentRuntime {
 
   private emitRaw(session: ClaudeSession, event: TranslatedEvent): void {
     this.ordinal += 1;
-    const turnId = turnIdOf(event.payload) ?? session.activeTurnId;
+    // 占住还没报出去的回合不当归属（账本里没有它的开始）。
+    const turnId = turnIdOf(event.payload) ?? (session.agentTurn && !session.agentAnnounced ? null : session.activeTurnId);
     this.channel.push({
       source: "runtime:" + this.runtimeId,
       type: event.type,
@@ -1099,4 +1291,68 @@ function pause(ms: number, signal: AbortSignal | undefined): Promise<boolean> {
     };
     signal?.addEventListener("abort", stop, { once: true });
   });
+}
+
+/** Claude 在帧上带回的「这是在回哪条消息」（我们发消息时带的 uuid，即回合 ID）；老版本不带。 */
+function replyStamps(message: unknown): string[] {
+  if (message === null || typeof message !== "object") return [];
+  const m = message as Record<string, unknown>;
+  if (m["parent_tool_use_id"] !== undefined && m["parent_tool_use_id"] !== null) return [];
+  if (Array.isArray(m["user_message_uuids"])) return m["user_message_uuids"].filter((id): id is string => typeof id === "string");
+  return typeof m["user_message_uuid"] === "string" ? [m["user_message_uuid"]] : [];
+}
+
+function originKind(message: unknown): string | undefined {
+  const origin = message !== null && typeof message === "object" ? (message as Record<string, unknown>)["origin"] : undefined;
+  const kind = origin !== null && typeof origin === "object" ? (origin as Record<string, unknown>)["kind"] : undefined;
+  return typeof kind === "string" ? kind : undefined;
+}
+
+/**
+ * 这个 result 是不是在回 turnId 那条消息：带了回的是哪条就按它；没带时看来源，Claude 自己发起的（后台任务的通知等）不是；
+ * 都没有（老版本 CLI）按是——和以前一样。2026-10-23 实测：续接时 Claude 先为被杀掉的后台任务补报一个空 result（origin
+ * task-notification，不带 uuid），之前被当成刚发的消息的回合收口，真正的回复成了没有回合的条目。
+ */
+function answersTurn(message: unknown, turnId: string): boolean {
+  const stamps = replyStamps(message);
+  if (stamps.length > 0) return stamps.includes(turnId);
+  const kind = originKind(message);
+  return kind === undefined || kind === "human";
+}
+
+/** SDK 的 session_state_changed running：Claude 开始了一段工作（我们发的消息，或它自己接着做）。 */
+function isSessionRunning(message: unknown): boolean {
+  if (message === null || typeof message !== "object") return false;
+  const m = message as Record<string, unknown>;
+  return m["type"] === "system" && m["subtype"] === "session_state_changed" && m["state"] === "running";
+}
+
+/** SDK 的 session_state_changed idle：Claude 这一段（含后台 Agent 跑完后的接续）真的结束了。 */
+function isSessionIdle(message: unknown): boolean {
+  if (message === null || typeof message !== "object") return false;
+  const m = message as Record<string, unknown>;
+  return m["type"] === "system" && m["subtype"] === "session_state_changed" && m["state"] === "idle";
+}
+
+/** 主线程上的消息（不是子 Agent 的帧）。 */
+function isMainThread(message: unknown): boolean {
+  if (message === null || typeof message !== "object") return false;
+  const parent = (message as Record<string, unknown>)["parent_tool_use_id"];
+  return parent === undefined || parent === null;
+}
+
+/**
+ * 这条消息是不是 Claude 开始干活（主线程上模型开始回话，或开始压缩上下文）：没有回合在跑时收到它，说明 Claude 自己接着做了。
+ * 其余系统消息（初始化、后台任务的增减、状态）、子 Agent 的帧不算。
+ */
+function startsAgentWork(message: unknown): boolean {
+  if (message === null || typeof message !== "object") return false;
+  const m = message as Record<string, unknown>;
+  if (m["parent_tool_use_id"] !== undefined && m["parent_tool_use_id"] !== null) return false;
+  // 以模型开始回话为准（2026-10-23 实测：自己接着干的那段先 session_state running、init，再 message_start）；
+  // 压缩上下文也是真在干活（长会话里可能先压缩几十秒）。只有状态变化、没真正调模型的（如续接时补报已结束任务的空 result）不补回合。
+  if (m["type"] === "assistant") return true;
+  if (m["type"] === "stream_event") return (m["event"] as Record<string, unknown> | undefined)?.["type"] === "message_start";
+  if (m["type"] === "system") return m["subtype"] === "compact_boundary" || (m["subtype"] === "status" && m["status"] === "compacting");
+  return false;
 }

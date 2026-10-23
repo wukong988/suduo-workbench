@@ -165,10 +165,11 @@ export class TurnScheduler {
    * 账本里某个回合开始了。没登记过的（运行时自己接着开的会话内排队回合、对账收回后才开起来的）补登记为运行中，
    * 照样登记；刚放行、还在开的那一项直接记上回合 ID。
    */
-  turnStarted(input: { sessionId: string; agentId: string; turnId: string; label: string }): void {
+  turnStarted(input: { sessionId: string; agentId: string; turnId: string; label: string; trigger?: "agent" }): void {
     const mine = [...this.running.values()].filter((entry) => entry.sessionId === input.sessionId);
     if (mine.some((entry) => entry.turnId === input.turnId)) return;
-    const opening = mine.find((entry) => entry.turnId === null);
+    // Agent 自己接着开的回合（trigger agent）不是哪条消息开的：总是单独登记，不认领刚放行、还在开的那一项。
+    const opening = input.trigger === "agent" ? undefined : mine.find((entry) => entry.turnId === null);
     if (opening !== undefined) {
       this.markStarted(opening, input.turnId);
       this.changed();

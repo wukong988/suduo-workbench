@@ -74,6 +74,9 @@ export function TurnView({
   const thinking = turn.status === "running" && visible.length === 0 && turn.plan === null;
   return (
     <article className="flex flex-col gap-3" data-turn-id={turn.turnId ?? undefined} data-testid="turn" data-status={turn.status}>
+      {turn.trigger === "agent" ? (
+        <p className="m-0 text-caption text-subtle-foreground" data-testid="turn-agent-triggered">{t.conversation.turn.agentTriggered}</p>
+      ) : null}
       {turn.truncatedHead ? (
         <p className="m-0 text-caption text-subtle-foreground">{t.conversation.turn.truncatedHead}</p>
       ) : null}
