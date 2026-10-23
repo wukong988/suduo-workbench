@@ -11,10 +11,12 @@
 - **Pinning**: pin a general session on its own; pinning a requirement's session pins the whole requirement. Pinned items sit at the top of the list, most recently pinned first. Archiving or deleting a session unpins it, and once every session under a requirement is archived or deleted, the requirement is unpinned too (undoing the archive pins it back). Pins are stored on your computer only.
 - Each row now shows just the title, time, agent name (Codex included now) and the last message; the requirement ID moved to the group header.
 - The status dot for **Needs your confirmation** now blinks, and the second line says how many items wait for you; the running dot breathes more slowly and softly. Nothing moves when your system asks to reduce motion.
+- **Reorder the session list by dragging**: groups, pinned items and the sessions in a group can each be dragged within their own section (continued and delegated sessions move with their parent); dropping anywhere else puts the item back. Once you've reordered a section it keeps your order instead of jumping with activity, and anything new shows up at the top; the **General** view stops splitting by Today / Yesterday / Earlier once you've reordered it. Without a mouse, use **Move** (Move to top / Move up / Move down) in the … menu of a row or group header. **Restore default order in this group** is in a group's ⋯ menu, and **Restore default order everywhere** is under the **Sort** button at the top of the list. You can't drag while a status filter or search is on. The order is stored per project on your computer only.
 
 ### Upgrading
 
 - The local database gets a new migration, `030_session_list_pins` (pins in the session list), which runs automatically on start and only adds a table. After upgrading, the data folder can't be used by earlier versions.
+- It also gets `031_session_list_order` (the order in the session list), which likewise only adds a table; anything you haven't reordered looks the same as before.
 
 ## 0.14.0 — 2026-10-18
 

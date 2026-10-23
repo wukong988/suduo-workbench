@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 793,
+  "total": 801,
   "files": {
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
@@ -637,8 +637,16 @@
       "session-group-more",
       "session-group-new",
       "session-group-number",
+      "session-group-reset-order",
       "session-group-toggle",
       "session-list-source",
+      "session-move",
+      "session-move-down",
+      "session-move-top",
+      "session-move-up",
+      "session-order-menu",
+      "session-order-reset-all",
+      "session-order-reset-general",
       "session-pinned",
       "session-room-task",
       "session-row",

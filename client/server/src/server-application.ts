@@ -63,6 +63,7 @@ import { SessionRunStatusService } from "./application/session-run-status-servic
 import { SessionListService } from "./application/session-list-service.js";
 import { SessionListRepository } from "./infrastructure/db/repositories/session-list-repository.js";
 import { SessionPinRepository } from "./infrastructure/db/repositories/session-pin-repository.js";
+import { SessionListOrderRepository } from "./infrastructure/db/repositories/session-list-order-repository.js";
 import { WorkspaceContextResolver } from "./application/workspace-context.js";
 import { WorkspaceService } from "./application/workspace-service.js";
 import { openBetterSqlite3Database } from "./infrastructure/db/better-sqlite3-database.js";
@@ -521,6 +522,7 @@ export function createSuDuoApplication(
     approvals,
   });
   const sessionPins = new SessionPinRepository(database);
+  const sessionListOrder = new SessionListOrderRepository(database);
   const sessionContext = new SessionContextService({
     sessions,
     projects,
@@ -1180,6 +1182,7 @@ export function createSuDuoApplication(
     runStatus: runStatusService,
     sessionList: sessionListService,
     sessionPins,
+    sessionListOrder,
     sessionContext,
     messages: messageService,
     approvals: approvalService,

@@ -346,6 +346,38 @@ export interface ListSessionPinsResponse {
   items: SessionPinDto[];
 }
 
+/**
+ * 会话列表的拖动排序（会话列表拖动排序，本机迁移 031）：按项目记每一「处」里人排的顺序。
+ * container（处）：`pinned` 置顶区；`groups` 组这一层（需求组 + 普通会话组，不含置顶的组）；
+ * `group:<组键>` 这个组里的会话（组键 `general` / `requirement:<id>` / `external_item:<id>`）。
+ * items（项，从上到下）：置顶区里是 `session:<id>` / `requirement:<id>` / `external_item:<id>`；组这一层是组键；
+ * 组里是 `session:<id>`（只记顶层行，缩进的子会话跟着父会话）。
+ * 没记过的处按默认顺序；记过的处里不在 items 里的项（之后新出现的）排最上面。个人偏好，以最后一次写为准（ADR-0004）。
+ */
+export interface SessionListOrderDto {
+  container: string;
+  items: string[];
+}
+
+/** 一处最多记多少项、处与项的键最长多少字、项目 id 最长多少字（超出回 400）。 */
+export const SESSION_LIST_ORDER_LIMITS = { items: 5000, keyLength: 300, projectIdLength: 200 } as const;
+
+/**
+ * GET /api/v1/session-list-order?projectId=：这个项目记下的所有处（没记过的处不出现）。
+ * PUT /api/v1/session-list-order：body `{ projectId, container, items }`，整处重写（一个事务里先删再按顺序插），返回写后的这一处；
+ * items 为空等于清掉这一处。不比对版本、不加锁，以最后一次写为准（ADR-0004：个人偏好，人随时可再拖）。
+ * DELETE /api/v1/session-list-order?projectId=[&container=]：清掉这一处；不带 container 清掉整个项目，204。
+ */
+export interface ListSessionListOrderResponse {
+  items: SessionListOrderDto[];
+}
+
+export interface PutSessionListOrderRequest {
+  projectId: string;
+  container: string;
+  items: string[];
+}
+
 export type MessageContent =
   | { type: "text"; text: string }
   | {

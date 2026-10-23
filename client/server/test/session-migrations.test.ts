@@ -73,7 +73,7 @@ describe("018 目录关联按服务器区分、会话记住所属项目", () => 
         )
         .run();
 
-      expect(runMigrations(database, undefined, () => 2).appliedVersions).toEqual([18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]);
+      expect(runMigrations(database, undefined, () => 2).appliedVersions).toEqual([18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]);
 
       const refs = new ProjectSessionRefRepository(database);
       expect(refs.getBySessionId("plain-mapped")).toEqual({ sessionId: "plain-mapped", remoteProjectId: "proj-a", createdAt: 5 });
@@ -114,7 +114,7 @@ describe("017 会话语言迁移", () => {
   it("v16 本机库升级后存量会话的语言为 zh-CN（它们都是中文说明建的）", () => {
     const { database } = upgradeFrom(16);
     try {
-      expect(runMigrations(database, undefined, () => 2).appliedVersions).toEqual([17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]);
+      expect(runMigrations(database, undefined, () => 2).appliedVersions).toEqual([17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]);
       expect(new SessionRepository(database).getById("legacy-session")?.locale).toBe("zh-CN");
     } finally {
       database.close();
@@ -238,7 +238,7 @@ describe("014 会话列表元数据迁移", () => {
           sha: "a".repeat(64),
         });
 
-      expect(runMigrations(database, undefined, () => 2).appliedVersions).toEqual([14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]);
+      expect(runMigrations(database, undefined, () => 2).appliedVersions).toEqual([14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]);
 
       const row = (id: string) =>
         database
@@ -311,7 +311,7 @@ describe("028 外部条目（需求看板接入 Lark X4）", () => {
           ].join(" "),
         )
         .run();
-      expect(runMigrations(database, undefined, () => 2).appliedVersions).toEqual([28, 29, 30]);
+      expect(runMigrations(database, undefined, () => 2).appliedVersions).toEqual([28, 29, 30, 31]);
       const draft = database.prepare("SELECT * FROM shared_drafts WHERE id = 'draft-1'").get<Record<string, unknown>>();
       expect(draft).toMatchObject({
         id: "draft-1",

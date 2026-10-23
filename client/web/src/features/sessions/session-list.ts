@@ -6,13 +6,22 @@ import { api } from "../../api/client.js";
 import { currentLocale } from "../../i18n/locale.js";
 import { messagesFor, type Messages } from "../../i18n/messages/index.js";
 import { sessionUiStatus, type SessionLiveRunState, type SessionUiStatus } from "../../ui/session-status.js";
+import {
+  applyStoredOrder,
+  GROUPS_CONTAINER,
+  groupContainer,
+  PINNED_CONTAINER,
+  sessionItemKey,
+  type ListOrder,
+} from "./session-order.js";
 
 /**
  * 会话列表（需求 §4.5）：会话页与侧栏只看当前项目（用户 2026-10-01 改口径），我的工作仍跨本机所有项目；
  * 按最后活动时间倒序。
  * 筛选：全部 / 运行中 / 需要我（等你确认或上一轮失败）/ 房间任务。
  * 来源（会话列表按来源分组与置顶）：全部 / 普通会话 / Lark 看板 / SuDuo 看板；普通会话一组、每条需求一组，置顶在最上面。
- * 「普通会话」切换项与房间任务按今天 / 昨天 / 更早分组。
+ * 「普通会话」切换项与房间任务按今天 / 昨天 / 更早分组（「普通会话」拖过之后不分段，会话列表拖动排序 R6）。
+ * 顺序（会话列表拖动排序）：置顶区、组这一层、每个组里各自独立，没拖过按默认顺序，拖过按人排的顺序（session-order.ts）。
  * 房间任务（共享到讨论里的 Codex 在本机执行的隐藏会话）由服务端按 kind 单独列出，普通筛选里没有它们。
  */
 export type SessionFilter = "all" | "running" | "needs-me" | "room-tasks";
@@ -275,9 +284,9 @@ export interface SourceGroup {
   title: string | null;
   /** Lark 行（开会话、打开行详情要带上它所在的表）；SuDuo 需求与普通会话为 null。 */
   externalItem: SessionListExternalItemDto | null;
-  /** 这一组里要显示的会话，按最近活动倒序。 */
+  /** 这一组里要显示的会话：没拖过按最近活动倒序，拖过按人排的顺序（会话列表拖动排序 R3）。 */
   items: SessionListItemDto[];
-  /** 组内最近活动（组排序用，R4）。 */
+  /** 组内最近活动（组这一层的默认顺序，R4）。 */
   lastActivity: number;
 }
 
@@ -286,9 +295,9 @@ export type PinnedEntry =
   | { type: "group"; key: string; group: SourceGroup; pinnedAt: number };
 
 export interface SourceListModel {
-  /** 置顶区：普通会话（单个）与需求组，后置顶的在前（R4、R8）。 */
+  /** 置顶区：普通会话（单个）与需求组；默认后置顶的在前（R4、R8），拖过按人排的顺序。 */
   pinned: PinnedEntry[];
-  /** 其余的组，按组内最近活动倒序。 */
+  /** 其余的组；默认按组内最近活动倒序，拖过按人排的顺序。 */
   groups: SourceGroup[];
 }
 
@@ -316,7 +325,9 @@ function groupMatchesSearch(group: SourceGroup, keyword: string): boolean {
  * 列表按来源分组（R2–R5、R8）。items 按最近活动倒序（服务端的顺序）。
  * - 来源切换只留对应来源的组；普通会话只在「全部」「普通会话」里（R3）。
  * - 会话按状态筛选与搜索过滤；搜到组的编号或标题时整组显示（只受状态筛选）。没有可显示会话的组不出现。
- * - 置顶的普通会话移出「普通会话」组、置顶的需求整组进置顶区；置顶区后置顶的在前，其余组按组内最近活动倒序。
+ * - 置顶的普通会话移出「普通会话」组、置顶的需求整组进置顶区；置顶区默认后置顶的在前，其余组默认按组内最近活动倒序。
+ * - order（会话列表拖动排序）：置顶区、组这一层、每个组里各自套用记下的顺序，新出现的排最上面；
+ *   组里先套顺序、显示时再把子会话挂到父会话下面（nestByParent），子会话跟着父会话走。
  */
 export function buildSourceList(
   items: readonly SessionListItemDto[],
@@ -328,6 +339,8 @@ export function buildSourceList(
     keyword: string;
     /** 老会话没记编号或标题时按需求 id 补来的（需求 4.9）；组名、搜索都用它。 */
     fallbacks?: ReadonlyMap<string, { number: number | null; title: string | null }>;
+    /** 记下的顺序（会话列表拖动排序）；缺省都按默认顺序。 */
+    order?: ListOrder;
   },
 ): SourceListModel {
   const groups = new Map<string, SourceGroup>();
@@ -349,6 +362,7 @@ export function buildSourceList(
   }
 
   for (const group of groups.values()) {
+    group.items = orderGroupSessions(group.items, options.order?.get(groupContainer(group.key)));
     const fallback = group.targetId === null ? undefined : options.fallbacks?.get(group.targetId);
     if (fallback === undefined) continue;
     if (group.number === null) group.number = fallback.number;
@@ -379,9 +393,61 @@ export function buildSourceList(
     if (at === undefined) result.push(shown);
     else pinned.push({ type: "group", key: group.key, group: shown, pinnedAt: at });
   }
+  // 先排出默认顺序（没拖过时就是它；拖过之后新出现的几项之间也按它），再套用记下的顺序。
   pinned.sort((a, b) => b.pinnedAt - a.pinnedAt || a.key.localeCompare(b.key));
   result.sort((a, b) => b.lastActivity - a.lastActivity || a.key.localeCompare(b.key));
-  return { pinned, groups: result };
+  return {
+    pinned: applyStoredOrder(pinned, (entry) => entry.key, options.order?.get(PINNED_CONTAINER)),
+    groups: applyStoredOrder(result, (group) => group.key, options.order?.get(GROUPS_CONTAINER)),
+  };
+}
+
+/**
+ * 组里人排的顺序（会话列表拖动排序 R3、R4）：只记顶层行；没记的子会话排在它记过的上级会话的位置
+ * （显示时挂在父会话下面；筛选时父会话没命中、只剩它，也落在父会话原来的位置，不跳到最上面）；
+ * 上级都没记的才算新出现的、排最上面。
+ */
+export function orderGroupSessions(items: readonly SessionListItemDto[], stored: readonly string[] | undefined): SessionListItemDto[] {
+  if (stored === undefined || stored.length === 0) return [...items];
+  const recorded = new Set(stored);
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const anchorOf = (item: SessionListItemDto): string => {
+    let current = item;
+    const seen = new Set([item.id]);
+    for (;;) {
+      const key = sessionItemKey(current.id);
+      if (recorded.has(key)) return key;
+      const parent = current.parentSessionId == null ? undefined : byId.get(current.parentSessionId);
+      if (parent === undefined || seen.has(parent.id)) return key;
+      seen.add(parent.id);
+      current = parent;
+    }
+  };
+  return applyStoredOrder(items, anchorOf, stored);
+}
+
+/** 组里能单独挪的行（顶层行）的键，按显示顺序；缩进的子会话跟着父会话，不在里面。 */
+export function topLevelSessionKeys(items: readonly SessionListItemDto[]): string[] {
+  return nestByParent(items)
+    .filter((entry) => !entry.nested)
+    .map((entry) => sessionItemKey(entry.item.id));
+}
+
+/** 模型里的所有组（置顶的组在前）。 */
+export function allGroupsOf(model: SourceListModel): SourceGroup[] {
+  return [...model.pinned.flatMap((entry) => (entry.type === "group" ? [entry.group] : [])), ...model.groups];
+}
+
+/**
+ * 一处在这个模型里的项（按显示顺序）：置顶区是置顶的键，组这一层是组键，组里是顶层行。
+ * 写入时要的是这一处的完整顺序（含筛掉、折叠、5 条之后、别的来源的项）：传不带筛选的模型
+ * （来源「全部」、不按状态筛、没有关键字）；菜单里的「上移 / 下移」传正在显示的模型，取看得见的相邻项。
+ */
+export function containerKeys(model: SourceListModel, container: string): string[] {
+  if (container === PINNED_CONTAINER) return model.pinned.map((entry) => entry.key);
+  if (container === GROUPS_CONTAINER) return model.groups.map((group) => group.key);
+  const group = allGroupsOf(model).find((entry) => groupContainer(entry.key) === container);
+  return group === undefined ? [] : topLevelSessionKeys(group.items);
 }
 
 /** 所有会话都没记编号或标题的 SuDuo 需求（本机迁移 014 之前开的老会话，需求 4.9）：页面替它们查一次需求详情补名。 */

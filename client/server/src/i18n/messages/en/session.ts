@@ -91,6 +91,9 @@ export const session = {
   remoteProjectIdEmpty: "remoteProjectId can't be empty",
   pinKindInvalid: "Pin kind must be session, requirement, or external_item",
   pinTargetInvalid: "The pinned item's id can't be empty or start or end with spaces",
+  orderProjectIdInvalid: "projectId can't be empty, longer than 200 characters, or start or end with spaces",
+  orderContainerInvalid: "container must be pinned, groups, or group:<group key>, up to 300 characters",
+  orderItemsInvalid: "items must be an array of unique strings (up to 5000), each up to 300 characters and in the format this container expects",
 
   workbench: {
     localUnavailable: "Local data for My work is unavailable",

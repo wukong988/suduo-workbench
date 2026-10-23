@@ -101,6 +101,10 @@ export const session = {
   remoteProjectIdEmpty: "remoteProjectId 不能为空",
   pinKindInvalid: "置顶类型仅允许 session / requirement / external_item",
   pinTargetInvalid: "置顶对象的 id 不能为空，前后不能有空白",
+  /** 会话列表的拖动排序（/api/v1/session-list-order）。 */
+  orderProjectIdInvalid: "projectId 不能为空、不超过 200 字，前后不能有空白",
+  orderContainerInvalid: "container 仅允许 pinned / groups / group:<组键>，不超过 300 字",
+  orderItemsInvalid: "items 须是不重复的字符串数组，最多 5000 项，每项不超过 300 字且符合这一处的格式",
 
   /** 「我的工作」（GET /api/v2/my/workbench）：某一块拿不到数据时的说明，前端接在「…暂不可用：」后面。 */
   workbench: {

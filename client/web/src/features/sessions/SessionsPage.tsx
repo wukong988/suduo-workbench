@@ -36,6 +36,7 @@ import {
   type SessionSource,
   type SourceGroup,
 } from "./session-list.js";
+import { PINNED_CONTAINER, useSessionListOrder } from "./session-order.js";
 
 /** 老会话缺需求编号或标题时最多替几条需求查详情（需求 4.9）。 */
 const FALLBACK_LOOKUP_MAX = 20;
@@ -84,6 +85,9 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
   const setFilter = (next: SessionFilter) => replaceSearch({ filter: next, source });
   const setSource = (next: SessionSource) => replaceSearch({ filter, source: next });
 
+  // 顺序（会话列表拖动排序）：按项目记在本机服务；拖动、移动、恢复都先改界面，失败提示「顺序没保存上」并按本机服务重读。
+  const { order, write: writeOrder, ready: orderReady } = useSessionListOrder(projectId, text.orderSaveFailed);
+
   // 置顶（R8）：普通会话按会话、需求会话按整条需求；先改界面，失败回滚并提示。
   const pins = useQuery(sessionPinsQuery()).data?.items ?? [];
   const setPinned = async (kind: SessionPinKind, targetId: string, pin: boolean) => {
@@ -98,6 +102,10 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
         return { items: entry === undefined ? rest : [entry, ...rest].sort((a, b) => b.pinnedAt - a.pinnedAt) };
       });
     withEntry(pin ? (previous ?? { kind, targetId, pinnedAt: Date.now() }) : undefined);
+    // 置顶区拖过时，取消置顶后再置顶的应排最上面（会话列表拖动排序 4.2「新置顶的排最上面」，复核 L1）：从置顶区记下的顺序里拿掉它。
+    const pinnedOrder = order.get(PINNED_CONTAINER);
+    const key = `${kind}:${targetId}`;
+    if (pin && previous === undefined && pinnedOrder?.includes(key) === true) void writeOrder(PINNED_CONTAINER, pinnedOrder.filter((entry) => entry !== key));
     try {
       if (pin) await api.pinSessionListItem(kind, targetId);
       else await api.unpinSessionListItem(kind, targetId);
@@ -108,6 +116,7 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
       void queryClient.invalidateQueries({ queryKey: sessionPinKeys.list });
     }
   };
+
 
   // 老会话没记需求编号或标题（本机迁移 014 之前开的）：只替缺的需求按 id 查一次详情，与需求页共用缓存（需求 4.9）。
   // 查不到（需求删了）的不随窗口聚焦反复重查。
@@ -362,6 +371,11 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
               onNewSessionInGroup={startInGroup}
               onOpenGroup={openGroup}
               groupFallbacks={groupFallbacks}
+              order={order}
+              // 顺序读到了才能拖、才有恢复（复核 L2：没读到时按默认顺序整处重写会盖掉记下的）。
+              {...(orderReady
+                ? { onReorder: (container: string, keys: string[]) => void writeOrder(container, keys), onResetOrder: (container?: string) => void writeOrder(container, []) }
+                : {})}
               projectName={(item) => remoteProjectName(item.project.remoteProjectId, item.project.name) ?? item.project.name}
               loading={projectLoading || (projectId !== undefined && list.isPending)}
               error={listError}

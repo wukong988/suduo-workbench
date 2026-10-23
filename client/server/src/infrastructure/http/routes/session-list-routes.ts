@@ -1,14 +1,28 @@
-import { SESSION_PIN_KINDS, type ListAllSessionsQuery, type ListSessionPinsResponse, type SessionPinKind } from "@suduo/client-contracts";
+import {
+  SESSION_LIST_ORDER_LIMITS,
+  SESSION_PIN_KINDS,
+  type ListAllSessionsQuery,
+  type ListSessionListOrderResponse,
+  type ListSessionPinsResponse,
+  type SessionListOrderDto,
+  type SessionPinKind,
+} from "@suduo/client-contracts";
 import type { FastifyInstance } from "fastify";
 import { ApiError } from "../../../application/api-error.js";
 import type { SessionListService } from "../../../application/session-list-service.js";
+import type { SessionListOrderRepository } from "../../db/repositories/session-list-order-repository.js";
 import type { SessionPinRepository } from "../../db/repositories/session-pin-repository.js";
 
 export interface SessionListRouteDependencies {
   sessionList: SessionListService;
   /** 会话列表的置顶（迁移 030）；旧的测试装配不传时不注册置顶接口。 */
   pins?: Pick<SessionPinRepository, "list" | "pin" | "unpin">;
+  /** 会话列表的拖动排序（迁移 031）；旧的测试装配不传时不注册排序接口。 */
+  order?: Pick<SessionListOrderRepository, "list" | "replace" | "clear">;
 }
+
+/** 一处最多 5000 项、每项 300 字：请求体可能超过 Fastify 默认的 1 MiB，单独放宽到 4 MiB。 */
+const ORDER_BODY_LIMIT = 4 * 1024 * 1024;
 
 /** 跨项目会话列表（P3b）：与按项目的 /api/v1/projects/:projectId/sessions 并存，互不影响。 */
 export function registerSessionListRoutes(
@@ -18,6 +32,8 @@ export function registerSessionListRoutes(
   server.get("/api/v1/sessions", async (request) =>
     dependencies.sessionList.list(parseQuery(request.query), request.locale),
   );
+  const order = dependencies.order;
+  if (order !== undefined) registerOrderRoutes(server, order);
   const pins = dependencies.pins;
   if (pins === undefined) return;
   // 置顶是个人偏好：以最后一次操作为准，不比对版本、不拒绝（ADR-0004）；不核对对象在不在，列表里对不上的置顶前端不显示。
@@ -31,6 +47,80 @@ export function registerSessionListRoutes(
     pins.unpin(kind, targetId);
     return reply.code(204).send();
   });
+}
+
+/**
+ * 会话列表的拖动排序（会话列表拖动排序 R9）：按项目记每一处的顺序。个人偏好：整处重写、以最后一次写为准，
+ * 不比对版本、不加锁（ADR-0004：最坏是顺序被另一个窗口覆盖，人再拖一次就回来）；不核对项在不在，对不上的前端显示时忽略。
+ */
+function registerOrderRoutes(server: FastifyInstance, order: Pick<SessionListOrderRepository, "list" | "replace" | "clear">): void {
+  server.get("/api/v1/session-list-order", async (request): Promise<ListSessionListOrderResponse> => {
+    const query = queryObject(request.query);
+    return { items: order.list(parseOrderProjectId(query["projectId"])) };
+  });
+  server.put("/api/v1/session-list-order", { bodyLimit: ORDER_BODY_LIMIT }, async (request): Promise<SessionListOrderDto> => {
+    const body = request.body;
+    if (body === null || typeof body !== "object" || Array.isArray(body)) {
+      throw new ApiError(400, "VALIDATION_ERROR", (t) => t.http.bodyMustBeObject);
+    }
+    const fields = body as Record<string, unknown>;
+    const projectId = parseOrderProjectId(fields["projectId"]);
+    const container = parseOrderContainer(fields["container"]);
+    return order.replace(projectId, container.value, parseOrderItems(fields["items"], container.kind));
+  });
+  server.delete("/api/v1/session-list-order", async (request, reply) => {
+    const query = queryObject(request.query);
+    const projectId = parseOrderProjectId(query["projectId"]);
+    const container = query["container"];
+    order.clear(projectId, container === undefined ? undefined : parseOrderContainer(container).value);
+    return reply.code(204).send();
+  });
+}
+
+type OrderContainerKind = "pinned" | "groups" | "group";
+
+function parseOrderProjectId(value: unknown): string {
+  if (typeof value !== "string" || value === "" || value.length > SESSION_LIST_ORDER_LIMITS.projectIdLength || value.trim() !== value) {
+    throw new ApiError(400, "VALIDATION_ERROR", (t) => t.session.orderProjectIdInvalid);
+  }
+  return value;
+}
+
+/** 处：pinned（置顶区）/ groups（组这一层）/ group:<组键>（组里的会话）。 */
+function parseOrderContainer(value: unknown): { value: string; kind: OrderContainerKind } {
+  if (typeof value === "string" && value.length <= SESSION_LIST_ORDER_LIMITS.keyLength) {
+    if (value === "pinned" || value === "groups") return { value, kind: value };
+    if (value.startsWith("group:") && isGroupKey(value.slice("group:".length))) return { value, kind: "group" };
+  }
+  throw new ApiError(400, "VALIDATION_ERROR", (t) => t.session.orderContainerInvalid);
+}
+
+/** 项：置顶区 session:/requirement:/external_item:<id>；组这一层是组键；组里是 session:<id>。不重复。 */
+function parseOrderItems(value: unknown, kind: OrderContainerKind): string[] {
+  const valid = (key: unknown): key is string =>
+    typeof key === "string" &&
+    key.length <= SESSION_LIST_ORDER_LIMITS.keyLength &&
+    (kind === "pinned"
+      ? hasId(key, "session:") || hasId(key, "requirement:") || hasId(key, "external_item:")
+      : kind === "groups"
+        ? isGroupKey(key)
+        : hasId(key, "session:"));
+  if (!Array.isArray(value) || value.length > SESSION_LIST_ORDER_LIMITS.items || !value.every(valid) || new Set(value).size !== value.length) {
+    throw new ApiError(400, "VALIDATION_ERROR", (t) => t.session.orderItemsInvalid);
+  }
+  return value;
+}
+
+/** 组键：general / requirement:<id> / external_item:<id>。 */
+function isGroupKey(key: string): boolean {
+  return key === "general" || hasId(key, "requirement:") || hasId(key, "external_item:");
+}
+
+/** `<prefix><id>`：id 不为空、前后没有空白。 */
+function hasId(key: string, prefix: string): boolean {
+  if (!key.startsWith(prefix)) return false;
+  const id = key.slice(prefix.length);
+  return id !== "" && id.trim() === id;
 }
 
 function parsePinParams(params: { kind: string; targetId: string }): { kind: SessionPinKind; targetId: string } {

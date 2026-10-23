@@ -84,6 +84,9 @@ import type {
   ListSessionPinsResponse,
   SessionPinDto,
   SessionPinKind,
+  ListSessionListOrderResponse,
+  SessionListOrderDto,
+  PutSessionListOrderRequest,
   ListSkillsResponse,
   SessionRunStatusResponse,
   ProjectDto,
@@ -646,6 +649,24 @@ export const api = {
 
   unpinSessionListItem: (kind: SessionPinKind, targetId: string) =>
     request(`/api/v1/session-pins/${encodeURIComponent(kind)}/${encodeURIComponent(targetId)}`, { method: "DELETE", expectedStatus: 204 }),
+
+  /** 会话列表的拖动排序（会话列表拖动排序）：按项目记每一处人排的顺序；只存本机，以最后一次写为准。 */
+  listSessionListOrder: (projectId: string, options: { signal?: AbortSignal } = {}) =>
+    request<ListSessionListOrderResponse>(
+      `/api/v1/session-list-order?projectId=${encodeURIComponent(projectId)}`,
+      options.signal === undefined ? {} : { signal: options.signal },
+    ),
+
+  /** 整处重写这一处的顺序。 */
+  putSessionListOrder: (body: PutSessionListOrderRequest) =>
+    request<SessionListOrderDto>("/api/v1/session-list-order", { method: "PUT", body }),
+
+  /** 恢复默认顺序：清掉这一处；不给 container 清掉整个项目。 */
+  clearSessionListOrder: (projectId: string, container?: string) =>
+    request(
+      `/api/v1/session-list-order?projectId=${encodeURIComponent(projectId)}${container === undefined ? "" : `&container=${encodeURIComponent(container)}`}`,
+      { method: "DELETE", expectedStatus: 204 },
+    ),
 
   listRunStatus: (projectId: string) =>
     request<SessionRunStatusResponse>(

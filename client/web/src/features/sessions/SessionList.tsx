@@ -1,22 +1,41 @@
+import {
+  DndContext,
+  DragOverlay,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type Announcements,
+  type DragEndEvent,
+  type DragStartEvent,
+  type UniqueIdentifier,
+} from "@dnd-kit/core";
+import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import type { SessionListItemDto, SessionPinDto, SessionPinKind } from "@suduo/client-contracts";
 import {
   ArchiveIcon,
+  ArrowDownIcon,
+  ArrowUpDownIcon,
+  ArrowUpIcon,
+  ArrowUpToLineIcon,
   ChevronRightIcon,
   ExternalLinkIcon,
   HashIcon,
   MessageCircleIcon,
   MessagesSquareIcon,
   MoreHorizontalIcon,
+  MoveVerticalIcon,
   PencilIcon,
   PinIcon,
   PinOffIcon,
   PlusIcon,
+  RotateCcwIcon,
   SearchIcon,
   Trash2Icon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useLossCheck, useT } from "../../i18n/provider.js";
+import type { Messages } from "../../i18n/messages/index.js";
 import { formatRelativeTime } from "../../ui/format.js";
 import type { SessionLiveRunState, SessionUiStatus } from "../../ui/session-status.js";
 import { Button } from "@/components/ui/button";
@@ -25,6 +44,9 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -33,7 +55,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { SessionStatusDot } from "./SessionStatusDot.js";
 import {
+  allGroupsOf,
   buildSourceList,
+  containerKeys,
   GROUP_PREVIEW_LIMIT,
   groupAttention,
   groupByDay,
@@ -41,18 +65,55 @@ import {
   matchesFilter,
   matchesSearch,
   nestByParent,
+  orderGroupSessions,
   pendingApprovalCount,
   pinKey,
   pinTargetOf,
   readCollapsedGroups,
   rowStatus,
+  sourceGroupKey,
   sourceGroupNumber,
+  sourceGroupOf,
   writeCollapsedGroups,
   type SessionFilter,
   type SessionSource,
   type SourceGroup,
   type SourceListModel,
 } from "./session-list.js";
+import {
+  generalSplitsByDay,
+  groupContainer,
+  GROUPS_CONTAINER,
+  keepHidden,
+  moveKey,
+  parseSortableId,
+  PINNED_CONTAINER,
+  sameContainerCollision,
+  sessionItemKey,
+  sortableId,
+  withContainerOrder,
+  type ListOrder,
+} from "./session-order.js";
+
+/** 按住移动 5 像素才算拖（只是点一下照常打开会话 / 折叠组）；放在模块里，免得每次渲染都重建传感器的监听（复核 L7）。 */
+const POINTER_SENSOR_OPTIONS = { activationConstraint: { distance: 5 } };
+
+/**
+ * 这一项还在这一处所属的范围里吗（会话没删）：组这一层认组键，组里认会话；置顶区一律不放回（复核 M1、L1）。
+ */
+function stillInContainer(items: readonly SessionListItemDto[], container: string): (key: string) => boolean {
+  if (container === PINNED_CONTAINER) return () => false;
+  const groupKeyOf = (item: SessionListItemDto) => {
+    const group = sourceGroupOf(item);
+    return sourceGroupKey(group.kind, group.targetId);
+  };
+  if (container === GROUPS_CONTAINER) {
+    const keys = new Set(items.map(groupKeyOf));
+    return (key) => keys.has(key);
+  }
+  const keys = new Set(items.filter((item) => groupContainer(groupKeyOf(item)) === container).map((item) => sessionItemKey(item.id)));
+  return (key) => keys.has(key);
+}
 
 /** 老会话没记需求编号与标题时，页面按需求 id 查到的补充（需求 4.9）。 */
 export interface GroupFallback {
@@ -64,9 +125,11 @@ export interface GroupFallback {
  * 会话列表栏（需求 §4.5，只列当前项目）：新建、搜索、状态筛选（全部 / 运行中 / 需要我 / 房间任务）、
  * 来源切换（全部 / 普通会话 / Lark 看板 / SuDuo 看板，会话列表按来源分组与置顶 R1）。
  * 普通会话一组、每条 Lark 行与 SuDuo 需求各一组，组可折叠（R2–R7）；最上面是置顶区（普通会话单个、需求整组，R8）。
- * 「普通会话」切换项与房间任务平铺、按今天 / 昨天 / 更早分。
- * 每行：状态、标题、最后活动时间；第二行 Agent 名（一律显示，R11）、等你确认、最后一句；「…」里置顶、重命名（原地）、归档、删除。
+ * 「普通会话」切换项与房间任务平铺、按今天 / 昨天 / 更早分（「普通会话」拖过之后不分段）。
+ * 每行：状态、标题、最后活动时间；第二行 Agent 名（一律显示，R11）、等你确认、最后一句；「…」里置顶、移动、重命名（原地）、归档、删除。
  * 房间任务行（共享 Agent 在本机执行的会话）：标题是话题，标签是房间名；「…」里可回到讨论里的那个话题。
+ * 拖动排序（会话列表拖动排序）：置顶区的项、组这一层、组里的会话（缩进的跟着父会话）在同一处里拖动调先后；
+ * 键盘用「…」里的「移动」；状态筛选是「全部」、没有搜索词时才能拖（R5）。
  * 搜索词、筛选与折叠是列表栏自己的状态：切换会话时不丢。
  */
 export function SessionList({
@@ -101,6 +164,9 @@ export function SessionList({
   onNewSessionInGroup,
   onOpenGroup,
   groupFallbacks,
+  order,
+  onReorder,
+  onResetOrder,
   projectName = (item) => item.project.name,
 }: {
   items: SessionListItemDto[];
@@ -130,6 +196,12 @@ export function SessionList({
   onOpenGroup?(group: SourceGroup): void;
   /** 按需求 id（SuDuo 需求 / Lark 行）补的编号与标题。 */
   groupFallbacks?: ReadonlyMap<string, GroupFallback>;
+  /** 记下的顺序（会话列表拖动排序，处 → 项）；缺省都按默认顺序。 */
+  order?: ListOrder;
+  /** 拖动或「移动」之后这一处的完整新顺序（含看不见的项）；不传时不能拖、没有「移动」。 */
+  onReorder?(container: string, keys: string[]): void;
+  /** 恢复默认顺序：一处（组内）或不给 container（全部）；不传时没有恢复入口。 */
+  onResetOrder?(container?: string): void;
   loading: boolean;
   error: ReactNode | null;
   hasMore: boolean;
@@ -162,8 +234,14 @@ export function SessionList({
   const runningCount = counted.filter((item) => matchesFilter(countStatus(item), "running")).length;
   const needsMeCount = counted.filter((item) => matchesFilter(countStatus(item), "needs-me")).length;
 
+  // 拖完、移动完先按新顺序显示，不等页面把缓存改好（不然松手那一下会先弹回原位再跳过去）；
+  // 页面给的顺序一变（保存成功、失败回滚、别处改了）就以页面的为准。
+  const [pendingOrder, setPendingOrder] = useState<{ base: ListOrder | undefined; container: string; keys: readonly string[] } | null>(null);
+  const effectiveOrder = pendingOrder !== null && pendingOrder.base === order ? withContainerOrder(order, pendingOrder.container, pendingOrder.keys) : order;
+
   const roomTasks = filter === "room-tasks";
   const roomVisible = roomTasks ? items.filter((item) => matchesFilter(statusOf(item), filter) && matchesSearch(item, keyword)) : [];
+  const fallbackOption = groupFallbacks === undefined ? {} : { fallbacks: groupFallbacks };
   const model: SourceListModel | null = roomTasks
     ? null
     : buildSourceList(items, {
@@ -171,11 +249,14 @@ export function SessionList({
         pins,
         statusMatches: (item) => matchesFilter(statusOf(item), filter),
         keyword,
-        ...(groupFallbacks === undefined ? {} : { fallbacks: groupFallbacks }),
+        ...fallbackOption,
+        ...(effectiveOrder === undefined ? {} : { order: effectiveOrder }),
       });
   // 筛选或搜索时命中的组临时全部展开、不受 5 条限制（不改记住的折叠，R6）。
   const forceExpand = filter !== "all" || keyword.trim() !== "";
   const pinned = new Set(pins.map(pinKey));
+  // 能拖、有「移动」：状态筛选是「全部」、没有搜索词（只看到一部分时说不清落在完整列表的哪里，会话列表拖动排序 R5）。
+  const canReorder = onReorder !== undefined && model !== null && !forceExpand;
 
   const [collapsed, setGroupCollapsed] = useCollapsedGroups(collapseScope);
   // 筛选或搜索期间点组头只在这一轮里折叠，不写进记住的（换了筛选或搜索词就重新全部展开）。
@@ -214,27 +295,106 @@ export function SessionList({
     // 只看选中会话所在的组；折叠状态的变化不该重新触发。
   }, [activeSessionId, activeGroupKey]);
 
-  // 置顶 / 取消后行或组会挪到别处重新挂载，原来的「…」按钮没了：等置顶列表变了，把焦点放到挪过去之后的「…」上
+  // 置顶 / 取消、「移动」后行或组会挪到别处，原来的「…」按钮没了或挪了位置：等置顶列表或顺序变了，把焦点放到挪过去之后的「…」上
   // （否则菜单关闭时焦点落回页面开头，用键盘的人要从头 Tab）。
   const navRef = useRef<HTMLElement>(null);
-  const focusAfterPin = useRef<{ selector: string; at: number } | null>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const focusAfterChange = useRef<{ selector: string; at: number } | null>(null);
   const pinsKey = pins.map(pinKey).join("\n");
+  const orderKey = effectiveOrder === undefined ? "" : [...effectiveOrder].map(([container, keys]) => `${container}=${keys.join(",")}`).join("\n");
   useEffect(() => {
-    const pending = focusAfterPin.current;
+    const pending = focusAfterChange.current;
     if (pending === null) return;
-    focusAfterPin.current = null;
-    // 置顶列表过了好一阵才变（不是这次操作带来的）就不抢焦点。
+    focusAfterChange.current = null;
+    // 过了好一阵才变（不是这次操作带来的）就不抢焦点。
     if (Date.now() - pending.at > 3_000) return;
-    navRef.current?.querySelector<HTMLElement>(pending.selector)?.focus();
-  }, [pinsKey]);
+    // 原来的按钮没了（恢复默认后「排序」与普通会话组的「⋯」会消失，复核 L6）：放到列表标题上，不落回页面开头。
+    (navRef.current?.querySelector<HTMLElement>(pending.selector) ?? titleRef.current)?.focus();
+  }, [pinsKey, orderKey]);
   const togglePin = (kind: SessionPinKind, targetId: string, isPinned: boolean, focusSelector: string) => {
     if (onPin === undefined || onUnpin === undefined) return;
-    focusAfterPin.current = { selector: focusSelector, at: Date.now() };
+    focusAfterChange.current = { selector: focusSelector, at: Date.now() };
     if (isPinned) onUnpin(kind, targetId);
     else onPin(kind, targetId);
   };
   const menuTrigger = (scope: string) => `${scope} button[aria-haspopup="menu"]`;
   const attr = (value: string) => value.replace(/["\\]/gu, (char) => `\\${char}`);
+  const rowScope = (id: string) => `[data-testid="session-row"][data-session-id="${attr(id)}"]`;
+  const groupScope = (key: string) => `[data-testid="session-group"][data-group-key="${attr(key)}"] > div`;
+
+  // ── 顺序 ──
+  /** 一处正在显示的项（菜单里的「上移 / 下移」取看得见的相邻项、读屏报第几位）；每次渲染算一次。 */
+  const visibleKeyCache = new Map<string, { list: string[]; set: ReadonlySet<string> }>();
+  const visibleOf = (container: string) => {
+    let entry = visibleKeyCache.get(container);
+    if (entry === undefined) {
+      const list = model === null ? [] : containerKeys(model, container);
+      entry = { list, set: new Set(list) };
+      visibleKeyCache.set(container, entry);
+    }
+    return entry;
+  };
+  const visibleKeysOf = (container: string): string[] => visibleOf(container).list;
+  /**
+   * 一处的完整顺序（写入用）：不带筛选的模型——来源「全部」、不按状态筛、没有关键字（R3）；
+   * 再把记下顺序里这会儿置顶着（不在这一处）的项按原位置放回去（复核 M1），取消置顶后回到原位。置顶区本身不放回：取消置顶的再置顶排最上面。
+   */
+  const fullKeysOf = (container: string): string[] =>
+    keepHidden(
+      containerKeys(
+        buildSourceList(items, {
+          source: "all",
+          pins,
+          statusMatches: () => true,
+          keyword: "",
+          ...fallbackOption,
+          ...(effectiveOrder === undefined ? {} : { order: effectiveOrder }),
+        }),
+        container,
+      ),
+      effectiveOrder?.get(container),
+      stillInContainer(items, container),
+    );
+  const reorder = (container: string, activeKey: string, overKey: string): string[] | null => {
+    if (onReorder === undefined) return null;
+    const next = moveKey(fullKeysOf(container), activeKey, overKey);
+    if (next === null) return null;
+    setPendingOrder({ base: order, container, keys: next });
+    onReorder(container, next);
+    return next;
+  };
+  const hasStoredOrder = (container: string) => (effectiveOrder?.get(container)?.length ?? 0) > 0;
+  const resetOrder = (container?: string) => {
+    if (onResetOrder === undefined) return;
+    setPendingOrder(null);
+    // 恢复后焦点回到原来的「⋯」/「排序」；它们可能跟着消失，那就放到列表标题上（复核 L6）。
+    const group = container?.startsWith("group:") === true ? container.slice("group:".length) : null;
+    focusAfterChange.current = {
+      selector: group === null || source === "general" ? '[data-testid="session-order-menu"]' : menuTrigger(groupScope(group)),
+      at: Date.now(),
+    };
+    onResetOrder(container);
+  };
+  /** 「移动」子菜单（R7）：只在能拖的地方、且这一项在这一处里看得见（顶层项）。 */
+  const moveAction = (container: string, key: string, focusSelector: string, onMoved?: (next: readonly string[]) => void): MoveAction | undefined => {
+    if (!canReorder) return undefined;
+    const visible = visibleKeysOf(container);
+    const index = visible.indexOf(key);
+    if (index < 0) return undefined;
+    const run = (overKey: string | undefined) => {
+      if (overKey === undefined) return;
+      focusAfterChange.current = { selector: focusSelector, at: Date.now() };
+      const next = reorder(container, key, overKey);
+      if (next !== null) onMoved?.(next);
+    };
+    return {
+      canUp: index > 0,
+      canDown: index < visible.length - 1,
+      toTop: () => run(fullKeysOf(container)[0]),
+      up: () => run(visible[index - 1]),
+      down: () => run(visible[index + 1]),
+    };
+  };
 
   const pinAction = (item: SessionListItemDto): RowPinAction | undefined => {
     if (onPin === undefined || onUnpin === undefined || item.roomTask != null) return undefined;
@@ -245,12 +405,13 @@ export function SessionList({
     return {
       pinned: isPinned,
       label,
-      onSelect: () => togglePin(kind, targetId, isPinned, menuTrigger(`[data-testid="session-row"][data-session-id="${attr(item.id)}"]`)),
+      onSelect: () => togglePin(kind, targetId, isPinned, menuTrigger(rowScope(item.id))),
     };
   };
 
-  const renderRow = (item: SessionListItemDto, nested: boolean) => {
+  const renderRow = (item: SessionListItemDto, nested: boolean, place?: RowPlace) => {
     const pin = pinAction(item);
+    const move = place === undefined || nested ? undefined : moveAction(place.container, sessionItemKey(item.id), menuTrigger(rowScope(item.id)), place.onMoved);
     return (
       <SessionRow
         key={item.id}
@@ -272,20 +433,56 @@ export function SessionList({
         onArchive={() => onArchive(item)}
         onDelete={() => onDelete(item)}
         {...(pin === undefined ? {} : { pin })}
+        {...(move === undefined ? {} : { move })}
+        {...(place === undefined || nested ? {} : { drag: place.drag })}
         {...(onOpenRoom === undefined || item.roomTask == null ? {} : { onOpenRoom: () => onOpenRoom(item) })}
       />
     );
   };
 
-  const renderDays = (list: readonly SessionListItemDto[]) =>
-    groupByDay(list, t).map((group) => (
-      <section key={group.label} className="mt-2 flex flex-col gap-0.5" aria-label={group.label}>
-        <h3 className="m-0 px-2 pb-1 text-caption font-medium text-subtle-foreground">{group.label}</h3>
-        <ul className="m-0 flex list-none flex-col gap-0.5 p-0">{nestByParent(group.items).map(({ item, nested }) => renderRow(item, nested))}</ul>
-      </section>
-    ));
+  /**
+   * 一处里的会话行：每个顶层行连同缩进在它下面的子会话是一块，整块跟着拖（R1）。
+   * 能拖的只有这一处里看得见的顶层行；按天分段时父会话在别的段里的行不算（它在整组里是子会话）。
+   */
+  const renderBlocks = (entries: Array<{ item: SessionListItemDto; nested: boolean }>, container: string, onMoved?: (id: string, next: readonly string[]) => void) =>
+    toBlocks(entries).map((block) => {
+      const key = sessionItemKey(block.head.id);
+      const movable = canReorder && renaming !== block.head.id && visibleOf(container).set.has(key);
+      return (
+        <SortableItem key={block.head.id} id={sortableId(container, key)} disabled={!movable}>
+          {(drag) => (
+            <li ref={drag.nodeRef} style={drag.style} className="list-none">
+              <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+                {block.rows.map(({ item, nested }) =>
+                  renderRow(item, nested, {
+                    container,
+                    drag,
+                    ...(onMoved === undefined ? {} : { onMoved: (next: readonly string[]) => onMoved(item.id, next) }),
+                  }),
+                )}
+              </ul>
+            </li>
+          )}
+        </SortableItem>
+      );
+    });
+  const blockIds = (entries: Array<{ item: SessionListItemDto; nested: boolean }>, container: string) =>
+    toBlocks(entries).map((block) => sortableId(container, sessionItemKey(block.head.id)));
 
-  const renderGroup = (group: SourceGroup) => {
+  const renderDays = (list: readonly SessionListItemDto[], container?: string) =>
+    groupByDay(list, t).map((group) => {
+      const entries = nestByParent(group.items);
+      return (
+        <section key={group.label} className="mt-2 flex flex-col gap-0.5" aria-label={group.label}>
+          <h3 className="m-0 px-2 pb-1 text-caption font-medium text-subtle-foreground">{group.label}</h3>
+          <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+            {container === undefined ? entries.map(({ item, nested }) => renderRow(item, nested)) : renderBlocks(entries, container)}
+          </ul>
+        </section>
+      );
+    });
+
+  const renderGroup = (group: SourceGroup, container: string) => {
     const isCollapsed = isGroupCollapsed(group.key);
     const entries = nestByParent(group.items);
     const expandedAll = forceExpand || showAll.has(group.key);
@@ -293,148 +490,272 @@ export function SessionList({
     const activeIndex = activeSpot !== null && activeSpot.key === group.key ? activeSpot.index : -1;
     const shown = expandedAll ? entries : entries.slice(0, Math.max(GROUP_PREVIEW_LIMIT, activeIndex + 1));
     const hidden = entries.length - shown.length;
-    const number = sourceGroupNumber(group);
-    const title = group.kind === "general" ? text.group.general : (group.title ?? (number === null ? text.group.untitled : null));
-    const name = [number, title].filter((part): part is string => part !== null).join(" ");
+    const { number, title, name } = groupLabel(group, text);
     const attention = isCollapsed ? groupAttention(group.items.map(statusOf)) : null;
     const isPinned = pinned.has(group.key);
     const requirementGroup = group.kind !== "general" && group.targetId !== null;
     const pinKind = group.kind === "general" ? null : group.kind;
-    const hasMenu = requirementGroup && (onOpenGroup !== undefined || (onPin !== undefined && onUnpin !== undefined));
-    const hasActions = requirementGroup && (onNewSessionInGroup !== undefined || hasMenu);
+    const canPin = requirementGroup && onPin !== undefined && onUnpin !== undefined;
+    const move = moveAction(container, group.key, menuTrigger(groupScope(group.key)));
+    const rowContainer = groupContainer(group.key);
+    const canResetGroup = onResetOrder !== undefined && hasStoredOrder(rowContainer);
+    // 「普通会话」组原来没有「⋯」：有「移动」或拖过（能恢复）时才有（会话列表拖动排序 D6）。
+    const hasMenu = (requirementGroup && (onOpenGroup !== undefined || canPin)) || move !== undefined || canResetGroup;
+    const hasActions = (requirementGroup && onNewSessionInGroup !== undefined) || hasMenu;
+    // 「移动」把行挪到 5 条之后：展开这一组，挪过去的行看得见、焦点也落得下。
+    const revealMoved = (id: string, next: readonly string[]) => {
+      if (expandedAll) return;
+      const index = nestByParent(orderGroupSessions(group.items, next)).findIndex((entry) => entry.item.id === id);
+      if (index >= shown.length) toggleShowAll(group.key, true);
+    };
     return (
-      <section
-        key={group.key}
-        className="mt-1 flex flex-col gap-0.5"
-        aria-label={name}
-        data-testid="session-group"
-        data-group-key={group.key}
-        data-collapsed={isCollapsed ? "true" : "false"}
-      >
-        <div className="group/header relative flex items-center rounded-md hover:bg-muted">
-          <button
-            type="button"
-            className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            aria-expanded={!isCollapsed}
-            onClick={() => toggleGroup(group.key)}
-            data-testid="session-group-toggle"
+      <SortableItem key={group.key} id={sortableId(container, group.key)} disabled={!canReorder}>
+        {(drag) => (
+          <section
+            ref={drag.nodeRef}
+            style={drag.style}
+            className="mt-1 flex flex-col gap-0.5"
+            aria-label={name}
+            data-testid="session-group"
+            data-group-key={group.key}
+            data-collapsed={isCollapsed ? "true" : "false"}
           >
-            <ChevronRightIcon
-              className={cn("size-3.5 shrink-0 text-subtle-foreground transition-transform duration-(--dur-fast)", !isCollapsed && "rotate-90")}
-              aria-hidden="true"
-            />
-            {attention === null ? null : (
-              <span className="inline-flex shrink-0" title={text.group.attention[attention]} data-testid="session-group-attention" data-status={attention}>
-                <SessionStatusDot status={attention} />
-              </span>
-            )}
-            {number === null ? null : (
-              <span className="shrink-0 rounded-xs bg-muted px-1 font-mono text-caption text-muted-foreground group-hover/header:bg-background" data-testid="session-group-number">
-                {number}
-              </span>
-            )}
-            {title === null ? null : (
-              <span className="min-w-0 flex-1 truncate text-caption font-semibold text-foreground" title={title}>
-                {title}
-              </span>
-            )}
-            <span
-              className={cn(
-                "ml-auto shrink-0 pl-1 text-caption text-subtle-foreground",
-                hasActions && "group-focus-within/header:invisible group-hover/header:invisible",
-              )}
-              aria-hidden="true"
-            >
-              {group.items.length}
-            </span>
-            <span className="sr-only">{text.group.count(group.items.length)}</span>
-          </button>
-          {hasActions ? (
-            <div className="absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-0.5 opacity-0 group-focus-within/header:opacity-100 group-hover/header:opacity-100 has-[[data-state=open]]:opacity-100">
-              {onNewSessionInGroup === undefined ? null : (
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label={text.group.newSession(name)}
-                  title={text.group.newSession(name)}
-                  disabled={!canCreate}
-                  disabledReason={canCreate ? undefined : createDisabledReason}
-                  onClick={() => onNewSessionInGroup(group)}
-                  data-testid="session-group-new"
+            <div className="group/header relative flex items-center rounded-md hover:bg-muted">
+              <button
+                ref={drag.activatorRef}
+                type="button"
+                className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                aria-expanded={!isCollapsed}
+                onClick={() => toggleGroup(group.key)}
+                data-testid="session-group-toggle"
+                {...drag.activatorProps}
+              >
+                <GroupHeaderLabel collapsed={isCollapsed} attention={attention} number={number} title={title} />
+                <span
+                  className={cn(
+                    "ml-auto shrink-0 pl-1 text-caption text-subtle-foreground",
+                    // 菜单开着时（鼠标移进了子菜单）「⋯」还显示着，数量也要让开。
+                    hasActions && "group-focus-within/header:invisible group-hover/header:invisible group-has-[[data-state=open]]/header:invisible",
+                  )}
+                  aria-hidden="true"
                 >
-                  <PlusIcon />
-                </Button>
-              )}
-              {hasMenu ? (
-                <DropdownMenu modal={false}>
-                  <DropdownMenuTrigger asChild>
-                    <button
-                      type="button"
-                      className="inline-flex size-6 items-center justify-center rounded-sm text-subtle-foreground outline-none hover:bg-background hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                      aria-label={text.group.moreActions(name)}
+                  {group.items.length}
+                </span>
+                <span className="sr-only">{text.group.count(group.items.length)}</span>
+              </button>
+              {hasActions ? (
+                <div className="absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-0.5 opacity-0 group-focus-within/header:opacity-100 group-hover/header:opacity-100 has-[[data-state=open]]:opacity-100">
+                  {!requirementGroup || onNewSessionInGroup === undefined ? null : (
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label={text.group.newSession(name)}
+                      title={text.group.newSession(name)}
+                      disabled={!canCreate}
+                      disabledReason={canCreate ? undefined : createDisabledReason}
+                      onClick={() => onNewSessionInGroup(group)}
+                      data-testid="session-group-new"
                     >
-                      <MoreHorizontalIcon className="size-4" />
-                    </button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-44">
-                    {onPin === undefined || onUnpin === undefined || pinKind === null || group.targetId === null ? null : (
-                      <DropdownMenuItem
-                        onSelect={() => {
-                          const targetId = group.targetId;
-                          if (targetId === null) return;
-                          togglePin(pinKind, targetId, isPinned, menuTrigger(`[data-testid="session-group"][data-group-key="${attr(group.key)}"] > div`));
-                        }}
-                      >
-                        {isPinned ? <PinOffIcon /> : <PinIcon />}
-                        {isPinned ? text.group.unpin : text.group.pin}
-                      </DropdownMenuItem>
-                    )}
-                    {onOpenGroup === undefined ? null : (
-                      <DropdownMenuItem onSelect={() => onOpenGroup(group)}>
-                        <ExternalLinkIcon />
-                        {text.group.openRequirement}
-                      </DropdownMenuItem>
-                    )}
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                      <PlusIcon />
+                    </Button>
+                  )}
+                  {hasMenu ? (
+                    <DropdownMenu modal={false}>
+                      <DropdownMenuTrigger asChild>
+                        <button
+                          type="button"
+                          className="inline-flex size-6 items-center justify-center rounded-sm text-subtle-foreground outline-none hover:bg-background hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                          aria-label={text.group.moreActions(name)}
+                        >
+                          <MoreHorizontalIcon className="size-4" />
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="w-48">
+                        {!canPin || pinKind === null || group.targetId === null ? null : (
+                          <DropdownMenuItem
+                            onSelect={() => {
+                              const targetId = group.targetId;
+                              if (targetId === null) return;
+                              togglePin(pinKind, targetId, isPinned, menuTrigger(groupScope(group.key)));
+                            }}
+                          >
+                            {isPinned ? <PinOffIcon /> : <PinIcon />}
+                            {isPinned ? text.group.unpin : text.group.pin}
+                          </DropdownMenuItem>
+                        )}
+                        {move === undefined ? null : <MoveSubmenu move={move} />}
+                        {!requirementGroup || onOpenGroup === undefined ? null : (
+                          <DropdownMenuItem onSelect={() => onOpenGroup(group)}>
+                            <ExternalLinkIcon />
+                            {text.group.openRequirement}
+                          </DropdownMenuItem>
+                        )}
+                        {canResetGroup ? (
+                          <DropdownMenuItem onSelect={() => resetOrder(rowContainer)} data-testid="session-group-reset-order">
+                            <RotateCcwIcon />
+                            {text.order.resetGroup}
+                          </DropdownMenuItem>
+                        ) : null}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  ) : null}
+                </div>
               ) : null}
             </div>
-          ) : null}
-        </div>
-        {isCollapsed ? null : (
-          <>
-            <ul className="m-0 flex list-none flex-col gap-0.5 p-0 pl-3">{shown.map(({ item, nested }) => renderRow(item, nested))}</ul>
-            {hidden > 0 ? (
-              <button
-                type="button"
-                className="ml-5 self-start rounded-sm px-2 py-1 text-caption text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                onClick={() => toggleShowAll(group.key, true)}
-                data-testid="session-group-more"
-              >
-                {text.group.showMore(hidden)}
-              </button>
-            ) : !forceExpand && showAll.has(group.key) && entries.length > GROUP_PREVIEW_LIMIT ? (
-              <button
-                type="button"
-                className="ml-5 self-start rounded-sm px-2 py-1 text-caption text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                onClick={() => toggleShowAll(group.key, false)}
-              >
-                {text.group.showLess}
-              </button>
-            ) : null}
-          </>
+            {isCollapsed ? null : (
+              <>
+                <SortableContext id={rowContainer} items={blockIds(shown, rowContainer)} strategy={verticalListSortingStrategy}>
+                  <ul className="m-0 flex list-none flex-col gap-0.5 p-0 pl-3">{renderBlocks(shown, rowContainer, revealMoved)}</ul>
+                </SortableContext>
+                {hidden > 0 ? (
+                  <button
+                    type="button"
+                    className="ml-5 self-start rounded-sm px-2 py-1 text-caption text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                    onClick={() => toggleShowAll(group.key, true)}
+                    data-testid="session-group-more"
+                  >
+                    {text.group.showMore(hidden)}
+                  </button>
+                ) : !forceExpand && showAll.has(group.key) && entries.length > GROUP_PREVIEW_LIMIT ? (
+                  <button
+                    type="button"
+                    className="ml-5 self-start rounded-sm px-2 py-1 text-caption text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                    onClick={() => toggleShowAll(group.key, false)}
+                  >
+                    {text.group.showLess}
+                  </button>
+                ) : null}
+              </>
+            )}
+          </section>
         )}
-      </section>
+      </SortableItem>
+    );
+  };
+
+  // ── 拖动（@dnd-kit）：一个 DndContext 包住列表，每一处一个 SortableContext；只认同一处的落点 ──
+  // 不用键盘拖动：整行是「打开会话」按钮，空格 / 回车已被占用，键盘用「移动」菜单（D7）。
+  // 拖完那次 click 不用自己吞：PointerSensor 拖起来之后会在 document 捕获阶段拦掉随后的 click（松手不会打开会话 / 折叠组）。
+  const sensors = useSensors(useSensor(PointerSensor, POINTER_SENSOR_OPTIONS));
+  const [dragging, setDragging] = useState<{ container: string; key: string } | null>(null);
+  const groupsByKey = new Map(model === null ? [] : allGroupsOf(model).map((group) => [group.key, group]));
+  const describeKey = (key: string): string => {
+    if (key.startsWith("session:")) {
+      const title = titles.get(key.slice("session:".length));
+      return title === undefined ? text.order.drag.fallbackItem : title || t.conversation.untitled;
+    }
+    const group = groupsByKey.get(key);
+    return group === undefined ? text.order.drag.fallbackItem : groupLabel(group, text).name;
+  };
+  const describeId = (id: UniqueIdentifier) => {
+    const parsed = parseSortableId(id);
+    return parsed === null ? text.order.drag.fallbackItem : describeKey(parsed.key);
+  };
+  /** 落点在同一处里时，它在这一处看得见的项里排第几（从 1 数）与一共几项。 */
+  const placeOf = (activeId: UniqueIdentifier, overId: UniqueIdentifier | undefined) => {
+    const active = parseSortableId(activeId);
+    const over = overId === undefined ? null : parseSortableId(overId);
+    if (active === null || over === null || over.container !== active.container) return null;
+    const visible = visibleKeysOf(over.container);
+    const index = visible.indexOf(over.key);
+    return index < 0 ? null : { position: index + 1, total: visible.length, same: over.key === active.key };
+  };
+  const drag = text.order.drag;
+  const announcements: Announcements = {
+    onDragStart: ({ active }) => drag.pickedUp(describeId(active.id)),
+    onDragOver: ({ active, over }) => {
+      const place = placeOf(active.id, over?.id);
+      return place === null ? drag.overNone(describeId(active.id)) : drag.over(describeId(active.id), place.position, place.total);
+    },
+    onDragEnd: ({ active, over }) => {
+      const place = placeOf(active.id, over?.id);
+      if (place === null) return drag.cancelled(describeId(active.id));
+      return place.same ? drag.droppedUnchanged(describeId(active.id)) : drag.dropped(describeId(active.id), place.position, place.total);
+    },
+    onDragCancel: ({ active }) => drag.cancelled(describeId(active.id)),
+  };
+  const onDragStart = (event: DragStartEvent) => setDragging(parseSortableId(event.active.id));
+  const onDragEnd = (event: DragEndEvent) => {
+    setDragging(null);
+    const active = parseSortableId(event.active.id);
+    const over = event.over === null ? null : parseSortableId(event.over.id);
+    // 落在别处（没有落点）或别的处：放回原位，不保存（R2）。
+    if (active === null || over === null || over.container !== active.container || over.key === active.key) return;
+    reorder(active.container, active.key, over.key);
+  };
+  const renderDragPreview = () => {
+    if (dragging === null) return null;
+    // 行显示行本身；组只显示组头（长组整块跟着走太占地方）。
+    if (dragging.key.startsWith("session:")) {
+      const item = items.find((entry) => sessionItemKey(entry.id) === dragging.key);
+      if (item === undefined) return null;
+      return (
+        <ul className="m-0 list-none rounded-md bg-card p-0 shadow-lg ring-1 ring-border">
+          <SessionRow
+            item={item}
+            nested={false}
+            parentTitle={null}
+            status={statusOf(item)}
+            pending={pendingApprovalCount(item, live)}
+            active={item.id === activeSessionId}
+            projectName={projectName(item)}
+            renaming={false}
+            preview
+            onOpen={noop}
+            onStartRename={noop}
+            onRename={noop}
+            onCancelRename={noop}
+            onArchive={noop}
+            onDelete={noop}
+          />
+        </ul>
+      );
+    }
+    const group = groupsByKey.get(dragging.key);
+    if (group === undefined) return null;
+    const { number, title } = groupLabel(group, text);
+    return (
+      <div className="flex items-center gap-1.5 rounded-md bg-card px-2 py-1.5 shadow-lg ring-1 ring-border">
+        <GroupHeaderLabel collapsed={isGroupCollapsed(group.key)} attention={null} number={number} title={title} />
+        <span className="ml-auto shrink-0 pl-1 text-caption text-subtle-foreground">{group.items.length}</span>
+      </div>
     );
   };
 
   const modelEmpty = model !== null && model.pinned.length === 0 && model.groups.length === 0;
   const sourceEmpty = source === "all" ? null : text.empty[source];
+  const generalFlat = source === "general" ? (model?.groups.flatMap((group) => group.items) ?? []) : [];
+  const generalContainer = groupContainer("general");
+  const generalByDay = generalSplitsByDay(effectiveOrder);
 
   return (
     <nav ref={navRef} className="flex h-full min-h-0 flex-col" aria-label={text.label} data-testid="sessions-rail">
       <div className="flex h-[52px] shrink-0 items-center gap-2 border-b border-border pr-2 pl-4">
-        <h2 className="m-0 flex-1 text-body font-semibold text-foreground">{text.title}</h2>
+        <h2 ref={titleRef} tabIndex={-1} className="m-0 flex-1 text-body font-semibold text-foreground outline-none">
+          {text.title}
+        </h2>
+        {onResetOrder === undefined || (effectiveOrder?.size ?? 0) === 0 ? null : (
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <Button size="icon-sm" variant="ghost" type="button" aria-label={text.order.menu} title={text.order.menu} data-testid="session-order-menu">
+                <ArrowUpDownIcon />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-52">
+              {/* 「普通会话」切换项平铺、没有组头：这里给它的组内恢复（复核 L5）。 */}
+              {source === "general" && hasStoredOrder(generalContainer) ? (
+                <DropdownMenuItem onSelect={() => resetOrder(generalContainer)} data-testid="session-order-reset-general">
+                  <RotateCcwIcon />
+                  {text.order.resetGeneral}
+                </DropdownMenuItem>
+              ) : null}
+              <DropdownMenuItem onSelect={() => resetOrder()} data-testid="session-order-reset-all">
+                <RotateCcwIcon />
+                {text.order.resetAll}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
         <Button
           size="sm"
           variant="primary"
@@ -533,27 +854,76 @@ export function SessionList({
         ) : null}
         {roomTasks ? renderDays(roomVisible) : null}
         {model === null ? null : (
-          <>
+          <DndContext
+            sensors={sensors}
+            collisionDetection={sameContainerCollision}
+            accessibility={{ announcements, screenReaderInstructions: { draggable: text.order.dragInstructions } }}
+            onDragStart={onDragStart}
+            onDragEnd={onDragEnd}
+            onDragCancel={() => setDragging(null)}
+          >
             {model.pinned.length === 0 ? null : (
               <section className="mt-2 flex flex-col gap-0.5" aria-label={text.pinned} data-testid="session-pinned">
                 <h3 className="m-0 flex items-center gap-1 px-2 pb-1 text-caption font-medium text-subtle-foreground">
                   <PinIcon className="size-3" aria-hidden="true" />
                   {text.pinned}
                 </h3>
-                {model.pinned.map((entry) =>
-                  entry.type === "session" ? (
-                    <ul key={entry.key} className="m-0 flex list-none flex-col p-0">
-                      {renderRow(entry.item, false)}
-                    </ul>
-                  ) : (
-                    renderGroup(entry.group)
-                  ),
-                )}
+                <SortableContext
+                  id={PINNED_CONTAINER}
+                  items={model.pinned.map((entry) => sortableId(PINNED_CONTAINER, entry.key))}
+                  strategy={verticalListSortingStrategy}
+                >
+                  {model.pinned.map((entry) =>
+                    entry.type === "session" ? (
+                      <SortableItem
+                        key={entry.key}
+                        id={sortableId(PINNED_CONTAINER, entry.key)}
+                        disabled={!canReorder || renaming === entry.item.id}
+                      >
+                        {(handle) => (
+                          <ul ref={handle.nodeRef} style={handle.style} className="m-0 flex list-none flex-col p-0">
+                            {renderRow(entry.item, false, { container: PINNED_CONTAINER, drag: handle })}
+                          </ul>
+                        )}
+                      </SortableItem>
+                    ) : (
+                      renderGroup(entry.group, PINNED_CONTAINER)
+                    ),
+                  )}
+                </SortableContext>
               </section>
             )}
             {model.pinned.length > 0 && model.groups.length > 0 ? <div className="mx-2 my-2 border-t border-border" role="separator" /> : null}
-            {source === "general" ? renderDays(model.groups.flatMap((group) => group.items)) : model.groups.map(renderGroup)}
-          </>
+            {source === "general" ? (
+              // 「普通会话」切换项（R6）：没拖过按今天 / 昨天 / 更早分段，拖过之后按人排的顺序平铺。
+              <SortableContext
+                id={generalContainer}
+                items={
+                  generalByDay
+                    ? groupByDay(generalFlat, t).flatMap((day) => blockIds(nestByParent(day.items), generalContainer))
+                    : blockIds(nestByParent(generalFlat), generalContainer)
+                }
+                strategy={verticalListSortingStrategy}
+              >
+                {generalByDay ? (
+                  renderDays(generalFlat, generalContainer)
+                ) : (
+                  <ul className="m-0 mt-2 flex list-none flex-col gap-0.5 p-0">{renderBlocks(nestByParent(generalFlat), generalContainer)}</ul>
+                )}
+              </SortableContext>
+            ) : (
+              <SortableContext
+                id={GROUPS_CONTAINER}
+                items={model.groups.map((group) => sortableId(GROUPS_CONTAINER, group.key))}
+                strategy={verticalListSortingStrategy}
+              >
+                {model.groups.map((group) => renderGroup(group, GROUPS_CONTAINER))}
+              </SortableContext>
+            )}
+            <DragOverlay dropAnimation={null}>
+              <div aria-hidden="true">{renderDragPreview()}</div>
+            </DragOverlay>
+          </DndContext>
         )}
         {hasMore ? (
           <Button size="sm" variant="ghost" className="mt-2 w-full" loading={loadingMore} onClick={onLoadMore}>
@@ -565,10 +935,141 @@ export function SessionList({
   );
 }
 
+const noop = () => undefined;
+
+/** 组头显示的编号、标题与读屏名。 */
+function groupLabel(group: SourceGroup, text: Messages["conversation"]["list"]): { number: string | null; title: string | null; name: string } {
+  const number = sourceGroupNumber(group);
+  const title = group.kind === "general" ? text.group.general : (group.title ?? (number === null ? text.group.untitled : null));
+  const name = [number, title].filter((part): part is string => part !== null).join(" ");
+  return { number, title, name };
+}
+
+/** 组头左边：折叠箭头、折叠时的汇总状态、编号、标题（组头与拖动时跟着鼠标的组头共用）。 */
+function GroupHeaderLabel({
+  collapsed,
+  attention,
+  number,
+  title,
+}: {
+  collapsed: boolean;
+  attention: Extract<SessionUiStatus, "approval" | "error" | "running"> | null;
+  number: string | null;
+  title: string | null;
+}) {
+  const text = useT().conversation.list;
+  return (
+    <>
+      <ChevronRightIcon
+        className={cn("size-3.5 shrink-0 text-subtle-foreground transition-transform duration-(--dur-fast)", !collapsed && "rotate-90")}
+        aria-hidden="true"
+      />
+      {attention === null ? null : (
+        <span className="inline-flex shrink-0" title={text.group.attention[attention]} data-testid="session-group-attention" data-status={attention}>
+          <SessionStatusDot status={attention} />
+        </span>
+      )}
+      {number === null ? null : (
+        <span className="shrink-0 rounded-xs bg-muted px-1 font-mono text-caption text-muted-foreground group-hover/header:bg-background" data-testid="session-group-number">
+          {number}
+        </span>
+      )}
+      {title === null ? null : (
+        <span className="min-w-0 flex-1 truncate text-caption font-semibold text-foreground" title={title}>
+          {title}
+        </span>
+      )}
+    </>
+  );
+}
+
+/** 一处里的块：顶层行 + 缩进在它下面的子会话（nestByParent 把子会话排在父会话后面）。 */
+function toBlocks(entries: ReadonlyArray<{ item: SessionListItemDto; nested: boolean }>) {
+  const blocks: Array<{ head: SessionListItemDto; rows: Array<{ item: SessionListItemDto; nested: boolean }> }> = [];
+  for (const entry of entries) {
+    const last = blocks.at(-1);
+    if (entry.nested && last !== undefined) last.rows.push(entry);
+    else blocks.push({ head: entry.item, rows: [entry] });
+  }
+  return blocks;
+}
+
+/** 行在哪一处：一处里的行都带上，能不能拖、有没有「移动」由这一处与行本身决定。 */
+interface RowPlace {
+  container: string;
+  drag: DragHandle;
+  /** 「移动」之后：挪到 5 条之后时展开这一组。 */
+  onMoved?(next: readonly string[]): void;
+}
+
+/** 拖动用的把手：整块（行连同子会话 / 整个组）跟着挪，按住行的打开按钮或组头的折叠按钮拖。 */
+interface DragHandle {
+  nodeRef(node: HTMLElement | null): void;
+  style: CSSProperties | undefined;
+  activatorRef(node: HTMLElement | null): void;
+  /** 指针按下的监听与读屏说明；不能拖时为空。 */
+  activatorProps: Record<string, unknown>;
+}
+
+/** 可拖的一项（disabled 时照样占位，只是拖不动、不当落点）；渲染交给 children，DOM 结构不因能不能拖而变。 */
+function SortableItem({ id, disabled, children }: { id: string; disabled: boolean; children(handle: DragHandle): ReactNode }) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id, disabled });
+  const style: CSSProperties | undefined =
+    transform === null && !isDragging
+      ? undefined
+      : {
+          ...(transform === null ? {} : { transform: `translate3d(0, ${String(transform.y)}px, 0)` }),
+          ...(transition === undefined ? {} : { transition }),
+          // 原位置淡出，留一个占位（会话列表拖动排序 4.1）。
+          ...(isDragging ? { opacity: 0.4 } : {}),
+        };
+  return children({
+    nodeRef: setNodeRef,
+    style,
+    activatorRef: setActivatorNodeRef,
+    // 只要指针监听与读屏说明：把手本来就是按钮，不要 dnd-kit 的 role / tabIndex / 「sortable」角色描述。
+    activatorProps: disabled ? {} : { ...listeners, "aria-describedby": attributes["aria-describedby"] },
+  });
+}
+
+/** 「移动」子菜单（R7）：移到最上 / 上移 / 下移，到头置灰。 */
+interface MoveAction {
+  canUp: boolean;
+  canDown: boolean;
+  toTop(): void;
+  up(): void;
+  down(): void;
+}
+
+function MoveSubmenu({ move }: { move: MoveAction }) {
+  const text = useT().conversation.list.order;
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger data-testid="session-move">
+        <MoveVerticalIcon />
+        {text.move}
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent className="w-36">
+        <DropdownMenuItem disabled={!move.canUp} onSelect={move.toTop} data-testid="session-move-top">
+          <ArrowUpToLineIcon />
+          {text.moveToTop}
+        </DropdownMenuItem>
+        <DropdownMenuItem disabled={!move.canUp} onSelect={move.up} data-testid="session-move-up">
+          <ArrowUpIcon />
+          {text.moveUp}
+        </DropdownMenuItem>
+        <DropdownMenuItem disabled={!move.canDown} onSelect={move.down} data-testid="session-move-down">
+          <ArrowDownIcon />
+          {text.moveDown}
+        </DropdownMenuItem>
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
+  );
+}
+
 /** 会话在分组列表里的位置（组的键 + 组内按显示顺序的序号）；在置顶区单独显示或没找到为 null。 */
 function locateSession(model: SourceListModel, sessionId: string): { key: string; index: number } | null {
-  const groups = [...model.pinned.flatMap((entry) => (entry.type === "group" ? [entry.group] : [])), ...model.groups];
-  for (const group of groups) {
+  for (const group of allGroupsOf(model)) {
     const index = nestByParent(group.items).findIndex((entry) => entry.item.id === sessionId);
     if (index >= 0) return { key: group.key, index };
   }
@@ -625,6 +1126,9 @@ function SessionRow({
   onDelete,
   onOpenRoom,
   pin,
+  move,
+  drag,
+  preview = false,
 }: {
   item: SessionListItemDto;
   /** 接着做 / 委派出来、排在父会话后面的会话：缩进一级（多 Agent 协作 S7）。 */
@@ -646,13 +1150,19 @@ function SessionRow({
   onOpenRoom?(): void;
   /** 普通会话置顶自己、需求会话置顶整条需求（R8）；房间任务没有。 */
   pin?: RowPinAction;
+  /** 「移动」子菜单（能拖的顶层行才有）。 */
+  move?: MoveAction;
+  /** 按住打开按钮拖动这一块（能拖的顶层行才有）。 */
+  drag?: DragHandle;
+  /** 拖动时跟着鼠标的那一份：只有行本身，没有菜单。 */
+  preview?: boolean;
 }) {
   const t = useT();
   const text = t.conversation.list.row;
   const [draft, setDraft] = useState(item.title);
   const roomTask = item.roomTask ?? null;
   const agentName = item.agent?.displayName ?? item.agentId ?? "";
-  const preview = item.preview === null ? null : `${item.preview.role === "user" ? text.previewFromYou : ""}${item.preview.text}`;
+  const previewText = item.preview === null ? null : `${item.preview.role === "user" ? text.previewFromYou : ""}${item.preview.text}`;
   return (
     <li
       className={cn(
@@ -661,7 +1171,7 @@ function SessionRow({
         nested && "ml-4",
       )}
       data-testid="session-row"
-      data-session-id={item.id}
+      data-session-id={preview ? undefined : item.id}
       data-active={active ? "true" : "false"}
     >
       {renaming ? (
@@ -693,10 +1203,13 @@ function SessionRow({
       ) : (
         <>
           <button
+            ref={drag?.activatorRef}
             type="button"
             className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-md px-2 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
             aria-current={active ? "page" : undefined}
             onClick={onOpen}
+            {...(preview ? { tabIndex: -1 } : {})}
+            {...drag?.activatorProps}
           >
             <span className="flex w-full items-center gap-2">
               <SessionStatusDot status={status} />
@@ -730,52 +1243,55 @@ function SessionRow({
                   {t.sessionLinks.list.continuedFrom(parentTitle)}
                 </span>
               )}
-              <span className="min-w-0 truncate">{preview ?? projectName}</span>
+              <span className="min-w-0 truncate">{previewText ?? projectName}</span>
             </span>
           </button>
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                className="absolute top-1.5 right-1.5 inline-flex size-6 items-center justify-center rounded-sm text-subtle-foreground opacity-0 outline-none group-hover/row:opacity-100 hover:bg-background hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:opacity-100"
-                aria-label={text.moreActions(item.title)}
-              >
-                <MoreHorizontalIcon className="size-4" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-44">
-              {pin === undefined ? null : (
-                <DropdownMenuItem onSelect={pin.onSelect}>
-                  {pin.pinned ? <PinOffIcon /> : <PinIcon />}
-                  {pin.label}
+          {preview ? null : (
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  className="absolute top-1.5 right-1.5 inline-flex size-6 items-center justify-center rounded-sm text-subtle-foreground opacity-0 outline-none group-hover/row:opacity-100 hover:bg-background hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:opacity-100"
+                  aria-label={text.moreActions(item.title)}
+                >
+                  <MoreHorizontalIcon className="size-4" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-44">
+                {pin === undefined ? null : (
+                  <DropdownMenuItem onSelect={pin.onSelect}>
+                    {pin.pinned ? <PinOffIcon /> : <PinIcon />}
+                    {pin.label}
+                  </DropdownMenuItem>
+                )}
+                {move === undefined ? null : <MoveSubmenu move={move} />}
+                <DropdownMenuItem
+                  onSelect={() => {
+                    setDraft(item.title);
+                    onStartRename();
+                  }}
+                >
+                  <PencilIcon />
+                  {text.rename}
                 </DropdownMenuItem>
-              )}
-              <DropdownMenuItem
-                onSelect={() => {
-                  setDraft(item.title);
-                  onStartRename();
-                }}
-              >
-                <PencilIcon />
-                {text.rename}
-              </DropdownMenuItem>
-              {onOpenRoom === undefined ? null : (
-                <DropdownMenuItem onSelect={onOpenRoom}>
-                  <MessageCircleIcon />
-                  {text.openInRoom}
+                {onOpenRoom === undefined ? null : (
+                  <DropdownMenuItem onSelect={onOpenRoom}>
+                    <MessageCircleIcon />
+                    {text.openInRoom}
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem onSelect={onArchive}>
+                  <ArchiveIcon />
+                  {text.archive}
                 </DropdownMenuItem>
-              )}
-              <DropdownMenuItem onSelect={onArchive}>
-                <ArchiveIcon />
-                {text.archive}
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem variant="danger" onSelect={onDelete}>
-                <Trash2Icon />
-                {text.delete}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="danger" onSelect={onDelete}>
+                  <Trash2Icon />
+                  {text.delete}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
         </>
       )}
     </li>

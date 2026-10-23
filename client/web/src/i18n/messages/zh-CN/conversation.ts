@@ -25,6 +25,31 @@ export const conversation = {
     },
     /** 置顶区的标题。 */
     pinned: "置顶",
+    /** 拖动排序（会话列表拖动排序）：「移动」菜单、恢复默认顺序、读屏播报。 */
+    order: {
+      /** 列表头部的「排序」按钮（这个项目里拖过任何一处才出现）。 */
+      menu: "排序",
+      resetAll: "全部恢复默认顺序",
+      /** 「普通会话」切换项（平铺、没有组头）里的组内恢复。 */
+      resetGeneral: "普通会话恢复默认顺序",
+      resetGroup: "组内恢复默认顺序",
+      move: "移动",
+      moveToTop: "移到最上",
+      moveUp: "上移",
+      moveDown: "下移",
+      /** 读屏：能拖的行与组头的说明。 */
+      dragInstructions: "按住鼠标拖动可以调整先后，只能在同一处里调；用键盘请打开「…」菜单里的「移动」。",
+      drag: {
+        /** 拿不到名字时的泛称。 */
+        fallbackItem: "这一项",
+        pickedUp: (item: string) => `已拿起 ${item}`,
+        over: (item: string, position: number, total: number) => `${item} 移到第 ${String(position)} 位，共 ${String(total)} 位`,
+        overNone: (item: string) => `${item} 不在能放下的位置，松手会放回原位`,
+        dropped: (item: string, position: number, total: number) => `已把 ${item} 放在第 ${String(position)} 位，共 ${String(total)} 位`,
+        droppedUnchanged: (item: string) => `已放下 ${item}，位置没变`,
+        cancelled: (item: string) => `已取消拖动，${item} 放回原位`,
+      },
+    },
     group: {
       general: "普通会话",
       /** 老会话没有记需求编号与标题、也查不到时。 */
@@ -113,6 +138,8 @@ export const conversation = {
     deleteFailed: "没能删除",
     pinFailed: "没能置顶",
     unpinFailed: "没能取消置顶",
+    /** 拖动、移动、恢复默认顺序没写进本机服务：顺序退回之前。 */
+    orderSaveFailed: "顺序没保存上",
     listFailed: (message: string) => `没能读取会话列表：${message}`,
     createDisabled: {
       noProject: "还没有项目：先在左上角新建一个项目",

@@ -125,7 +125,12 @@ const SESSION_LIST_PINS_URL = new URL(
   import.meta.url,
 );
 
-const V2_MIGRATION_VERSIONS = new Set([1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]);
+const SESSION_LIST_ORDER_URL = new URL(
+  "./migrations/031_session_list_order.sql",
+  import.meta.url,
+);
+
+const V2_MIGRATION_VERSIONS = new Set([1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]);
 
 export function loadM1Migrations(): Migration[] {
   return [
@@ -243,6 +248,11 @@ export function loadM1Migrations(): Migration[] {
       version: 30,
       name: "session_list_pins",
       sql: readFileSync(SESSION_LIST_PINS_URL, "utf8"),
+    },
+    {
+      version: 31,
+      name: "session_list_order",
+      sql: readFileSync(SESSION_LIST_ORDER_URL, "utf8"),
     },
   ];
 }
