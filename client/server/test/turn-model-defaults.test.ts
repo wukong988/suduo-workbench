@@ -148,7 +148,7 @@ function setup() {
     delegations: new DelegationRepository(database),
     approvals: { countPendingBySession: () => 0 },
     mergesIntoRunningTurn: () => false,
-    scheduler: { sessionRunning: () => false, cancel: () => true, queuePosition: () => null, lend: () => () => undefined },
+    scheduler: { sessionRunning: () => false, cancel: () => true, queuePosition: () => null },
     createChild: async ({ parent, agentId, task }) => {
       const child = sessions.create({ projectId: parent.projectId, title: task, state: "active", agentId, graph: { parentSessionId: parent.id, rootSessionId: parent.id, relation: "delegate" } });
       attach(child.id);

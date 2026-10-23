@@ -75,7 +75,7 @@ export class MessageService {
     /**
      * locale：回合前自动存档的提交标题用的语言（发消息的请求的语言）；房间任务不传，用记下的界面语言。
      * source / label：在本机队列与运行面板里的来源与说明（多 Agent 协作 S8）。
-     * waitForTurn：名额满了时等到轮到再返回（房间任务、委派等内部调用方）；不传时先返回「排队中」，轮到了再开回合。
+     * waitForTurn：要排队（这个会话上一轮还没开起来或还排着）时等到轮到再返回（房间任务、委派等内部调用方）；不传时先返回「排队中」，轮到了再开回合。
      */
     options: { locale?: Locale; source?: SchedulerSource; label?: string; waitForTurn?: boolean } = {},
   ): Promise<SendMessageAccepted> {
@@ -216,8 +216,8 @@ export class MessageService {
       };
     };
 
-    // 本机调度（多 Agent 协作 S8，需求 4.11）：会话里已有回合在跑、又没有排队项时，这条由运行时并入或排在会话内，
-    // 不另占名额（运行时自己接着开的回合开始时由调度器补登记）；有排队项时排在它后面，保持先后。
+    // 本机调度（多 Agent 协作 S8，需求 4.11；不限同时运行的数量）：会话里已有回合在跑、又没有排队项时，这条由运行时并入或排在会话内，
+    // 不另登记（运行时自己接着开的回合开始时由调度器补登记）；有排队项时排在它后面，保持先后。
     const scheduler = this.scheduler;
     if (scheduler === null || (scheduler.sessionRunning(sessionId) && !scheduler.sessionPending(sessionId))) {
       return startNow(null);

@@ -197,7 +197,7 @@ describe("英文界面：首启向导（A3：连接团队服务 → 选择 Agent
       defaultAgentId: "codex",
       agents: [agentDto("codex", "Codex", "ready"), agentDto("claude-code", "Claude Code", "auth_required"), agentDto("gemini", "Gemini CLI", "not_installed")],
     });
-    apiMocks.updateAgentSettings.mockResolvedValue({ defaultAgentId: "claude-code", agents: [], globalConcurrency: 4 });
+    apiMocks.updateAgentSettings.mockResolvedValue({ defaultAgentId: "claude-code", agents: [] });
     const node = await renderPage("/setup?step=2");
     expect(node.textContent).toContain("Step 2 of 5");
     expect(node.querySelector("h2")?.textContent).toBe("Choose your AI agents");

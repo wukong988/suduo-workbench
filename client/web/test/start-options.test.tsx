@@ -69,8 +69,7 @@ beforeEach(() => {
 function settingsWith(defaults: Record<string, { model: string | null; effort: string | null }>) {
   return {
     defaultAgentId: "codex",
-    globalConcurrency: 4,
-    agents: ["codex", "claude-code", "gemini"].map((id) => ({ id, enabled: true, binOverride: null, concurrency: 2, defaults: defaults[id] ?? { model: null, effort: null } })),
+    agents: ["codex", "claude-code", "gemini"].map((id) => ({ id, enabled: true, binOverride: null, defaults: defaults[id] ?? { model: null, effort: null } })),
   };
 }
 

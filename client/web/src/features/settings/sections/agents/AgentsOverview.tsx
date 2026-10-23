@@ -1,23 +1,21 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { CONCURRENCY_MAX, CONCURRENCY_MIN, type AgentDto } from "@suduo/client-contracts";
+import type { AgentDto } from "@suduo/client-contracts";
 import { ChevronRightIcon, RotateCwIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { api } from "../../../../api/client.js";
 import { RegionError } from "../../../../feedback/components/index.js";
 import { useT } from "../../../../i18n/provider.js";
 import { isUsable } from "../../../agents/queries.js";
-import { ItemList, ItemRow, rowLabelId, SaveStatus, SectionSkeleton, SettingsRow, SettingsSection, StatusPill, useSaveIndicator } from "../../components/kit.js";
-import { agentSettingsQuery, useToggleAgentEnabled } from "../../queries.js";
+import { ItemList, ItemRow, rowLabelId, SaveStatus, SectionSkeleton, SettingsRow, SettingsSection, StatusPill } from "../../components/kit.js";
+import { useToggleAgentEnabled } from "../../queries.js";
 import { MODEL_SERVICE_TARGET } from "../../sections.js";
 import { useQueryFailure } from "../../use-query-failure.js";
 import { agentStatusDetail, STATUS_TONE, useAgentControls } from "../AgentsSection.js";
 import { useCodexAccessAlert } from "../DiagnosticsSection.js";
 
 /**
- * 设置 › AI Agent 总览（需求 4.2，Agent 接入整合 A1）：顶部是新会话默认用哪家、同时运行上限；
+ * 设置 › AI Agent 总览（需求 4.2，Agent 接入整合 A1）：顶部是新会话默认用哪家（同时运行上限 2026-10-23 去掉了）；
  * 「本机的 Agent」每家一行——名称、版本、状态与原因、启用开关、默认标记，点一行进入这家的详情页。
  */
 export function AgentsOverview() {
@@ -42,7 +40,6 @@ export function AgentsOverview() {
   }
 
   const list = agents.data.agents;
-  const usable = list.filter(isUsable);
   return (
     <SettingsSection
       id="agents"
@@ -78,7 +75,6 @@ export function AgentsOverview() {
         <p className="m-0 text-caption text-subtle-foreground">{text.termsNote}</p>
       </SettingsRow>
 
-      <ConcurrencyRow agents={usable} />
     </SettingsSection>
   );
 }
@@ -152,54 +148,3 @@ function CodexAccessAlertPill() {
   );
 }
 
-const CONCURRENCY_CHOICES = Array.from({ length: CONCURRENCY_MAX - CONCURRENCY_MIN + 1 }, (_, index) => CONCURRENCY_MIN + index);
-
-/** 同时运行的回合上限（多 Agent 协作 S8，需求 4.11）：每家一个、全部合计一个；超出的排队，不拒绝。 */
-function ConcurrencyRow({ agents }: { agents: readonly AgentDto[] }) {
-  const t = useT();
-  const text = t.collab.settings;
-  const queryClient = useQueryClient();
-  const settings = useQuery(agentSettingsQuery);
-  const [saved, track] = useSaveIndicator();
-  if (settings.data === undefined) return null;
-  const data = settings.data;
-  const save = (body: Parameters<typeof api.updateAgentSettings>[0]) =>
-    track(api.updateAgentSettings(body).then((next) => queryClient.setQueryData(agentSettingsQuery.queryKey, next)));
-  const concurrencyOf = (agentId: string) => data.agents.find((agent) => agent.id === agentId)?.concurrency ?? 2;
-  return (
-    <SettingsRow anchor="agents-concurrency" title={text.title} description={text.description} status={<SaveStatus state={saved} />} stacked>
-      <div className="flex flex-col gap-2" data-testid="agents-concurrency">
-        <NumberChoice label={text.global} value={data.globalConcurrency} onChange={(value) => save({ globalConcurrency: value })} testId="agents-concurrency-global" />
-        {agents.map((agent) => (
-          <NumberChoice
-            key={agent.id}
-            label={text.perAgent(agent.displayName)}
-            value={concurrencyOf(agent.id)}
-            onChange={(value) => save({ agents: [{ id: agent.id, concurrency: value }] })}
-            testId={`agents-concurrency-${agent.id}`}
-          />
-        ))}
-      </div>
-    </SettingsRow>
-  );
-}
-
-function NumberChoice({ label, value, onChange, testId }: { label: string; value: number; onChange(value: number): void; testId: string }) {
-  return (
-    <label className="flex items-center justify-between gap-3 text-small">
-      <span className="text-foreground">{label}</span>
-      <Select value={String(value)} onValueChange={(next) => onChange(Number(next))}>
-        <SelectTrigger className="w-20" data-testid={testId} aria-label={label}>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {CONCURRENCY_CHOICES.map((choice) => (
-            <SelectItem key={choice} value={String(choice)}>
-              {choice}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </label>
-  );
-}

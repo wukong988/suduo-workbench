@@ -22,7 +22,9 @@ export interface LocalAgentStateDto {
   agents?: AgentDto[];
   /** 不是 ready 时给用户看的原因。 */
   message: string | null;
-  /** 本机正在为房间执行的任务（所有者视角）。 */
+  /** 本机正在为房间执行的任务（所有者视角）：最早开始的那个（旧界面只看它）。 */
   activeRun: AgentRunSummaryDto | null;
+  /** 本机正在为房间执行的全部任务（2026-10-23 起不同话题同时执行）；旧本机服务不返回。 */
+  activeRuns?: AgentRunSummaryDto[];
   queuedRuns: number;
 }

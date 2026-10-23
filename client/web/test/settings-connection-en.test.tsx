@@ -87,9 +87,8 @@ beforeEach(() => {
   // Codex 用 SuDuo 保管的 Key（A2）。
   apiMocks.agentSettings.mockResolvedValue({
     defaultAgentId: "codex",
-    globalConcurrency: 4,
     agents: [
-      { id: "codex", enabled: true, binOverride: null, concurrency: 2, access: "suduo_key", baseUrl: "https://llm.example.com/v1", keyMasked: "••••3f9a", model: null, contextWindow: null },
+      { id: "codex", enabled: true, binOverride: null, access: "suduo_key", baseUrl: "https://llm.example.com/v1", keyMasked: "••••3f9a", model: null, contextWindow: null },
     ],
   });
   apiMocks.codexAccount.mockResolvedValue({ mode: "none", email: null, plan: null, requiresOpenaiAuth: true });

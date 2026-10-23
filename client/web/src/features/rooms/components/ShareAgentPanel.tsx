@@ -285,6 +285,7 @@ function MyAgentSection({ room, meId }: { room: RoomDto; meId: string | null }) 
   };
 
   const activeRun = self.data?.activeRun ?? null;
+  const activeCount = self.data?.activeRuns?.length ?? (activeRun === null ? 0 : 1);
   const activeRoom = activeRun === null ? undefined : activeRun.roomId === room.id ? room : findCachedRoom(queryClient, activeRun.roomId);
 
   return (
@@ -373,7 +374,8 @@ function MyAgentSection({ room, meId }: { room: RoomDto; meId: string | null }) 
           )}
           {activeRun === null ? null : (
             <p className="m-0 text-caption text-muted-foreground" data-testid="my-agent-active-run">
-              {text.activeRun(activeRoom?.name ?? null, self.data?.queuedRuns ?? 0)}
+              {/* 不同话题同时执行（2026-10-23）：好几个在跑时写个数。 */}
+              {activeCount > 1 ? text.activeRuns(activeCount, self.data?.queuedRuns ?? 0) : text.activeRun(activeRoom?.name ?? null, self.data?.queuedRuns ?? 0)}
             </p>
           )}
           {activeRun === null && (self.data?.queuedRuns ?? 0) > 0 ? (

@@ -62,7 +62,7 @@ beforeEach(() => {
   apiMocks.listRequirementsProjects.mockResolvedValue({ items: [], nextCursor: null });
   apiMocks.modelProvider.mockResolvedValue(modelProviderSettings());
   // Codex 用自己的 ChatGPT 登录：「Codex 接入」没问题，导航上没有提示点（A2）。
-  apiMocks.agentSettings.mockResolvedValue({ defaultAgentId: "codex", globalConcurrency: 4, agents: [] });
+  apiMocks.agentSettings.mockResolvedValue({ defaultAgentId: "codex", agents: [] });
   apiMocks.codexAccount.mockResolvedValue({ mode: "chatgpt", email: null, plan: null, requiresOpenaiAuth: true });
   apiMocks.requirementsSettings.mockResolvedValue(requirementsSettings());
   apiMocks.runDoctor.mockResolvedValue({

@@ -27,7 +27,8 @@ import { StallWatch } from "./stall-watch.js";
  * 委派（多 Agent 协作 S8，技术设计 2.10 / 4.4、需求 4.3 / 4.11）：主会话把子任务交给本机另一个 Agent。
  *
  * - 深度 1（R2）：只有主会话（不是委派出来的会话）能委派；子会话拿不到委派工具。
- * - 子会话：同一需求 / 项目、同一代码目录，权限不高于发起会话（R3），首条消息是任务说明；回合经本机调度排队（R4）。
+ * - 子会话：同一需求 / 项目、同一代码目录，权限不高于发起会话（R3），首条消息是任务说明；回合经本机调度（不限同时运行的数量，
+ *   用户 2026-10-23；同一会话一次一个回合）。
  * - 进度与结果：跟着子会话的回合走；结果 = 最终回答 + 改动文件与增删行数 + 子会话句柄。
  * - 交回：发起 Agent 正在等（delegate_wait）就直接给它；发起回合已结束时，勾了「自动交回」就给发起会话开新一轮，
  *   否则卡片上显示「让原 Agent 继续」由用户决定。
@@ -60,8 +61,6 @@ export interface DelegationDependencies {
     /** 撤掉本机队列里的一项（委派自己排着的消息）。 */
     cancel(itemId: string): boolean;
     queuePosition(sessionId: string): number | null;
-    /** 发起回合等委派结果时让出名额（子会话要的可能正是同一家的名额）；返回收回的函数。 */
-    lend(sessionId: string): () => void;
   };
   /** 子会话的回合（读结果与进度）。 */
   rounds(sessionId: string): ProjectedRound[];
@@ -359,10 +358,8 @@ export class DelegationService {
       await new Promise<void>((resolve) => {
         const waiters = this.waiters.get(id) ?? new Set<() => void>();
         this.waiters.set(id, waiters);
-        // 发起 Agent 挂在这里等、自己不干活：让出名额（子会话要的可能正是同一家的名额，不然两边互等）。
-        const giveBack = this.deps.scheduler.lend(parentSessionId);
         // 发起回合停了（「只停这一轮」、出错）：Agent 已经不在等了，别把结果交给一个没人收的请求。
-        // 本机调度在全局监听里还名额，排在会话监听之后，所以等这一轮事件分发完再看。
+        // 本机调度在全局监听里注销回合，排在会话监听之后，所以等这一轮事件分发完再看。
         const unsubscribe = this.deps.broker.subscribe(parentSessionId, (event) => {
           if (event.type !== "turn.completed" && event.type !== "turn.interrupted") return;
           queueMicrotask(() => {
@@ -372,7 +369,6 @@ export class DelegationService {
         const done = () => {
           clearTimeout(timer);
           unsubscribe();
-          giveBack();
           signal?.removeEventListener("abort", done);
           waiters.delete(done);
           resolve();

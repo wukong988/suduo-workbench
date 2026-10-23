@@ -765,15 +765,12 @@ export function createSuDuoApplication(
     ledger,
     workspaces,
   );
-  // 本机回合调度（多 Agent 协作 S8，需求 4.11）：每家与合计的上限取 AI Agent 设置；回合终态还名额，另有定时对账。
-  const turnScheduler = new TurnScheduler({
-    limits: () => ({ global: agentCatalog.globalConcurrency(), perAgent: (agentId) => agentCatalog.concurrency(agentId) }),
-  });
+  // 本机回合调度（多 Agent 协作 S8，需求 4.11）：不限同时运行的数量（用户 2026-10-23），同一会话一次一个回合；回合终态注销，另有定时对账。
+  const turnScheduler = new TurnScheduler({});
   messageService.setScheduler(turnScheduler);
   // 「跟随默认」的回合用 SuDuo 里给这家 Agent 设的默认模型 / 推理强度（A4，各家含 Codex）。
   messageService.setTurnModelResolver(turnModelResolver({ defaults: (agentId) => agentCatalog.modelDefaults(agentId), cache: agentModels }));
   cancelQueuedTurns = (sessionId, reason) => turnScheduler.cancelSession(sessionId, reason);
-  agentCatalog.onSettingsChanged(() => turnScheduler.refresh());
   // 接入或 Key 变了：Claude 的启动设置文件跟着换内容或删掉（不留旧 Key）。
   agentCatalog.onSettingsChanged(() => launchAccess.syncClaudeLaunchFiles());
   launchAccess.syncClaudeLaunchFiles();
@@ -781,7 +778,7 @@ export function createSuDuoApplication(
   const releaseOnTurnEnd = broker.subscribeAll((event) => {
     if (event.turnRef === null) return;
     if (event.type === "turn.started") {
-      // 运行时自己接着开的回合（Claude、ACP 会话内排队）也占名额。
+      // 运行时自己接着开的回合（Claude、ACP 会话内排队）也登记（运行面板列出、同一会话后面的等它）。
       const session = sessions.getById(event.sessionId);
       turnScheduler.turnStarted({ sessionId: event.sessionId, agentId: session?.agentId ?? "codex", turnId: event.turnRef.turnId, label: session?.title ?? "" });
     }
@@ -808,7 +805,6 @@ export function createSuDuoApplication(
     scheduler: turnScheduler,
     sessions,
     agentName: (agentId) => AGENT_CATALOG.find((agent) => agent.id === agentId)?.displayName ?? agentId,
-    agentIds: () => AGENT_CATALOG.filter((agent) => agent.runtimeAvailable).map((agent) => agent.id),
     interrupt: (sessionId, turnId) => interruptService.interrupt(sessionId, { turnId }),
   });
   // 委派（多 Agent 协作 S8，需求 4.3）：子会话与发起会话同一需求 / 项目、同一目录，带子任务的角色说明、不挂委派工具。
@@ -859,7 +855,6 @@ export function createSuDuoApplication(
       sessionRunning: (sessionId) => turnScheduler.sessionRunning(sessionId),
       cancel: (itemId) => turnScheduler.cancel(itemId),
       queuePosition: (sessionId) => turnScheduler.sessionPosition(sessionId),
-      lend: (sessionId) => turnScheduler.lend(sessionId),
     },
     rounds: (sessionId) => sessionReader.rounds(sessionId),
     createChild: ({ parent, agentId, approvalMode, locale, task }) =>
@@ -997,7 +992,6 @@ export function createSuDuoApplication(
         return {
           running: snapshot.running.filter((item) => item.agentId === agentId).length,
           queued: snapshot.queued.filter((item) => item.agentId === agentId).length,
-          limit: agentCatalog.concurrency(agentId),
         };
       },
     }),
@@ -1084,7 +1078,7 @@ export function createSuDuoApplication(
     currentUserId: () => remoteSession()?.session?.user.id ?? null,
     browserActive: () => remoteEvents.browserClientCount() > 0,
     activity: idleMonitor,
-    runs: () => roomRunner?.status() ?? { activeRun: null, queuedRuns: 0 },
+    runs: () => roomRunner?.status() ?? { activeRun: null, activeRuns: [], queuedRuns: 0 },
     onRegistered: () => void roomRunner?.sync(),
     serverKey: () => currentServerOrigin(),
     kindProblem: (kind) => agentCatalog.roomAgentProblem(kind),

@@ -33,8 +33,7 @@ import { messagesFor } from "../src/i18n/messages/index.js";
 function codexSettings(access: "agent" | "suduo_key", keyMasked: string | null): AgentSettingsDto {
   return {
     defaultAgentId: "codex",
-    globalConcurrency: 4,
-    agents: [{ id: "codex", enabled: true, binOverride: null, concurrency: 2, access, baseUrl: null, keyMasked, model: null, contextWindow: null }],
+    agents: [{ id: "codex", enabled: true, binOverride: null, access, baseUrl: null, keyMasked, model: null, contextWindow: null }],
   };
 }
 /** Codex 用 SuDuo 保管的 Key（且 Key 在）。 */
@@ -126,7 +125,7 @@ describe("设置分组与搜索", () => {
     expect(searchSettings("   ")).toEqual([]);
     // AI Agent 与桌面应用也搜得到；桌面应用只在安装版里出现
     expect(searchSettings("Claude").map((item) => item.anchor)).toContain("agents-list");
-    expect(searchSettings("并发").map((item) => item.anchor)).toEqual(["agents-concurrency"]);
+    expect(searchSettings("并发")).toEqual([]);
     expect(searchSettings("开机", undefined, false)).toEqual([]);
     expect(searchSettings("开机", undefined, true).map((item) => item.anchor)).toEqual(["desktop-open-at-login"]);
     // 索引里（位置, 锚点）不重复，搜索结果跳转才不会落错行。

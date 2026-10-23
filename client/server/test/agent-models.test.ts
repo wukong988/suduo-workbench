@@ -192,6 +192,22 @@ describe("模型列表的来源", () => {
 const HOST = "127.0.0.1:8790";
 const writeHeaders = () => ({ host: HOST, origin: `http://${HOST}`, "idempotency-key": randomUUID(), "content-type": "application/json" });
 
+describe("旧版本存的同时运行上限（2026-10-23 起不限）", () => {
+  it("读进来照常用、设置里不再给出；改别的设置时原样留在文件里（回到旧版本照旧可用）", () => {
+    const dir = tempDir();
+    const file = join(dir, "agent-settings.json");
+    writeFileSync(file, JSON.stringify({ schemaVersion: 1, defaultAgentId: "codex", agents: { "claude-code": { concurrency: 3 } }, globalConcurrency: 6 }));
+    const agents = new AgentCatalogService({ store: new AgentSettingsStore(file), codexBin: "/bundled/codex", catalog: AGENT_CATALOG });
+    const settings = agents.settings();
+    expect(settings).not.toHaveProperty("globalConcurrency");
+    expect(settings.agents.find((agent) => agent.id === "claude-code")).not.toHaveProperty("concurrency");
+    agents.updateSettings({ agents: [{ id: "claude-code", enabled: false }] });
+    const stored = JSON.parse(readFileSync(file, "utf8")) as { agents: Record<string, unknown>; globalConcurrency?: number };
+    expect(stored.agents["claude-code"]).toEqual({ concurrency: 3, enabled: false });
+    expect(stored.globalConcurrency).toBe(6);
+  });
+});
+
 describe("每家 Agent 的默认模型与推理强度（agent-settings.json 的 defaults）", () => {
   it("经 PUT /api/v1/settings/agents 读写：只改带了的字段、null 清掉；存进文件，重启后还在；不合规的 400", async () => {
     const dir = tempDir();

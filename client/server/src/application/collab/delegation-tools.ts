@@ -21,7 +21,7 @@ export class DelegationTools {
       /** 本机 Agent 与状态（配置表 + 检测缓存，不等检测）。 */
       agents(): AgentDto[];
       /** 这家 Agent 在本机运行中 / 排队中的回合数与上限。 */
-      usage(agentId: string): { running: number; queued: number; limit: number };
+      usage(agentId: string): { running: number; queued: number };
     },
   ) {}
 
@@ -34,7 +34,7 @@ export class DelegationTools {
     const lines = [r.agentsHeader];
     for (const agent of usable) {
       const usage = this.deps.usage(agent.id);
-      lines.push(r.agentLine(agent.id, agent.displayName, r.agentStatus[agent.status] ?? r.agentStatus["unknown"]!, usage.running, usage.queued, usage.limit));
+      lines.push(r.agentLine(agent.id, agent.displayName, r.agentStatus[agent.status] ?? r.agentStatus["unknown"]!, usage.running, usage.queued));
     }
     return textResult(lines.join("\n"));
   }

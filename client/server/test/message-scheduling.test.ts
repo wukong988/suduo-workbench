@@ -12,14 +12,14 @@ import { ProjectRepository } from "../src/infrastructure/db/repositories/project
 import { SessionRepository } from "../src/infrastructure/db/repositories/session-repository.js";
 import { SessionThreadRepository } from "../src/infrastructure/db/repositories/session-thread-repository.js";
 
-/** 发消息经本机调度（多 Agent 协作 S8，需求 4.11「排队不拒绝」）。 */
+/** 发消息经本机调度（多 Agent 协作 S8，需求 4.11；2026-10-23 起不限同时运行的数量，同一会话一次一个回合）。 */
 
 const closers: Array<() => void> = [];
 afterEach(() => {
   for (const close of closers.splice(0)) close();
 });
 
-function setup(global = 1, rebuild: () => Promise<StartThreadResult | null> = async () => null) {
+function setup(rebuild: () => Promise<StartThreadResult | null> = async () => null) {
   const database = openBetterSqlite3Database(":memory:");
   runMigrations(database);
   closers.push(() => database.close());
@@ -67,14 +67,16 @@ function setup(global = 1, rebuild: () => Promise<StartThreadResult | null> = as
     } as unknown as EventLedger,
     null,
   );
-  const scheduler = new TurnScheduler({ limits: () => ({ global, perAgent: () => 2 }) });
+  const scheduler = new TurnScheduler({});
   service.setScheduler(scheduler);
   const send = (sessionId: string, text: string, options: Parameters<MessageService["send"]>[3] = {}) =>
     service.send(sessionId, { content: [{ type: "text", text }] }, "k-" + text, options);
   const flush = async () => {
     for (let index = 0; index < 5; index += 1) await Promise.resolve();
   };
-  return { newSession, send, started, modes, events, scheduler, flush, sessions };
+  /** 让这个会话的上一轮停在「放行了、还在开」：这时再发的消息要排在后面（不限同时运行的数量后，只有这种情况会排队）。 */
+  const hold = (sessionId: string) => scheduler.request({ sessionId, agentId: "codex", source: "user", label: "上一轮" });
+  return { newSession, send, started, modes, events, scheduler, flush, sessions, hold };
 }
 
 describe("续接失败重建线程后的提示", () => {
@@ -85,7 +87,7 @@ describe("续接失败重建线程后的提示", () => {
   };
 
   it("会话发过消息：时间线说「之前的上下文无法恢复」；从没发过消息：不说（没有可丢的）", async () => {
-    const context = setup(2, async () => rebuilt());
+    const context = setup(async () => rebuilt());
     const fresh = context.newSession("新会话");
     await context.send(fresh.id, "第一条");
     expect(context.events.filter((event) => event.sessionId === fresh.id).map((event) => event.type)).not.toContain("runtime.warning");
@@ -99,25 +101,32 @@ describe("续接失败重建线程后的提示", () => {
 });
 
 describe("发消息经本机调度", () => {
-  it("有名额就开；满了先登记消息、返回排队中（不拒绝），记 turn.queued；前一个回合结束后自动开", async () => {
-    const context = setup(1);
-    const a = context.newSession("A");
-    const b = context.newSession("B", "claude-code");
-    const first = await context.send(a.id, "one");
-    expect(first.turnRef?.turnId).toBe("turn-1");
-    const second = await context.send(b.id, "two");
-    expect(second).toMatchObject({ turnRef: null, queued: { position: 1 } });
-    expect(context.started).toEqual([a.id]);
-    expect(context.events.filter((event) => event.sessionId === b.id).map((event) => event.type)).toEqual(["message.submitted", "turn.queued"]);
-    expect(context.events.at(-1)?.payload).toMatchObject({ queueItemId: second.queued?.itemId, position: 1, agentId: "claude-code" });
-
-    context.scheduler.turnEnded(a.id, "turn-1");
-    await context.flush();
-    expect(context.started).toEqual([a.id, b.id]);
+  it("不限同时运行的数量：不同会话（同一家、不同家）的消息都直接开，不排队", async () => {
+    const context = setup();
+    const sessions = [context.newSession("A"), context.newSession("B"), context.newSession("C", "claude-code"), context.newSession("D", "claude-code")];
+    for (const session of sessions) expect((await context.send(session.id, "hi " + session.title)).queued).toBeUndefined();
+    expect(context.started).toEqual(sessions.map((session) => session.id));
+    expect(context.scheduler.snapshot().running).toHaveLength(4);
   });
 
-  it("同一会话已有回合在跑：这条由运行时并入，不另占名额、不排队", async () => {
-    const context = setup(1);
+  it("同一会话的上一轮还在开：先登记消息、返回排队中（不拒绝），记 turn.queued；上一轮结束后自动开", async () => {
+    const context = setup();
+    const b = context.newSession("B", "claude-code");
+    const previous = context.hold(b.id);
+    const queued = await context.send(b.id, "two");
+    expect(queued).toMatchObject({ turnRef: null, queued: { position: 1 } });
+    expect(context.started).toEqual([]);
+    expect(context.events.filter((event) => event.sessionId === b.id).map((event) => event.type)).toEqual(["message.submitted", "turn.queued"]);
+    expect(context.events.at(-1)?.payload).toMatchObject({ queueItemId: queued.queued?.itemId, position: 1, agentId: "claude-code" });
+
+    previous.started("turn-0");
+    context.scheduler.turnEnded(b.id, "turn-0");
+    await context.flush();
+    expect(context.started).toEqual([b.id]);
+  });
+
+  it("同一会话已有回合在跑：这条由运行时并入，不另登记、不排队", async () => {
+    const context = setup();
     const a = context.newSession("A");
     await context.send(a.id, "one");
     const merged = await context.send(a.id, "two");
@@ -127,22 +136,20 @@ describe("发消息经本机调度", () => {
   });
 
   it("排队中被取消：不开回合，记 turn.dequeued", async () => {
-    const context = setup(1);
-    const a = context.newSession("A");
+    const context = setup();
     const b = context.newSession("B");
-    await context.send(a.id, "one");
+    context.hold(b.id);
     const queued = await context.send(b.id, "two");
     expect(context.scheduler.cancel(queued.queued!.itemId)).toBe(true);
     await context.flush();
-    expect(context.started).toEqual([a.id]);
+    expect(context.started).toEqual([]);
     expect(context.events.at(-1)).toMatchObject({ sessionId: b.id, type: "turn.dequeued", payload: { reason: "cancelled" } });
   });
 
   it("内部调用方（房间任务、委派）可以等到轮到再返回，拿到回合", async () => {
-    const context = setup(1);
-    const a = context.newSession("A");
+    const context = setup();
     const b = context.newSession("B");
-    await context.send(a.id, "one");
+    const previous = context.hold(b.id);
     let resolved = false;
     const waiting = context.send(b.id, "two", { source: "delegate", label: "补测试", waitForTurn: true }).then((accepted) => {
       resolved = true;
@@ -151,48 +158,48 @@ describe("发消息经本机调度", () => {
     await context.flush();
     expect(resolved).toBe(false);
     expect(context.scheduler.snapshot().queued[0]).toMatchObject({ source: "delegate", label: "补测试" });
-    context.scheduler.turnEnded(a.id, "turn-1");
-    expect((await waiting).turnRef?.turnId).toBe("turn-2");
+    previous.release();
+    expect((await waiting).turnRef?.turnId).toBe("turn-1");
   });
 
   it("轮到时按会话现在的样子开：排队期间改了权限用新的；被删除或归档就不开，记 turn.dequeued；开起来记 reason=started", async () => {
-    const context = setup(1);
-    const a = context.newSession("A");
+    const context = setup();
     const b = context.newSession("B");
     const c = context.newSession("C");
-    await context.send(a.id, "one");
+    const holdB = context.hold(b.id);
+    const holdC = context.hold(c.id);
     const queuedB = await context.send(b.id, "two");
     await context.send(c.id, "three");
     const current = context.sessions.getById(b.id)!;
     context.sessions.update(b.id, current.version, { approvalMode: "ask" });
     const cs = context.sessions.getById(c.id)!;
     context.sessions.updateState(c.id, cs.version, "archived");
-    context.scheduler.turnEnded(a.id, "turn-1");
+    holdB.release();
     await context.flush();
-    expect(context.started).toEqual([a.id, b.id]);
+    expect(context.started).toEqual([b.id]);
     expect(context.modes.at(-1)).toBe("ask");
     expect(context.events.find((event) => event.sessionId === b.id && event.type === "turn.dequeued")?.payload).toMatchObject({
       clientTurnId: queuedB.clientTurnId,
       reason: "started",
-      turnId: "turn-2",
+      turnId: "turn-1",
     });
-    context.scheduler.turnEnded(b.id, "turn-2");
+    holdC.release();
     await context.flush();
-    expect(context.started).toEqual([a.id, b.id]);
+    expect(context.started).toEqual([b.id]);
     expect(context.events.find((event) => event.sessionId === c.id && event.type === "turn.dequeued")?.payload).toMatchObject({ reason: "archived" });
   });
 
   it("会话里有排队项时再发的消息排在它后面（不插到前面并入当前回合）；等待中被取消也记 turn.dequeued", async () => {
-    const context = setup(1);
-    const a = context.newSession("A");
+    const context = setup();
     const b = context.newSession("B");
-    await context.send(a.id, "one");
+    context.hold(b.id);
     await context.send(b.id, "two");
     const third = await context.send(b.id, "three");
     expect(third.queued).toBeDefined();
     expect(context.scheduler.snapshot().queued.map((item) => item.sessionId)).toEqual([b.id, b.id]);
 
     const room = context.newSession("Room");
+    context.hold(room.id);
     const waiting = context.send(room.id, "four", { waitForTurn: true, source: "room" }).catch((error: unknown) => error);
     await context.flush();
     context.scheduler.cancelSession(room.id);

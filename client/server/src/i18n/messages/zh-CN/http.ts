@@ -32,7 +32,6 @@ export const http = {
   trialTargetMissing: "缺少试做的需求或项目（remoteRequirementId 或 remoteProjectId）",
   reviewFindingsRequired: "请至少选一条评审意见",
   reviewAgentMissing: "缺少要请来评审的 Agent（agentId）",
-  concurrencyRange: (field: string, min: number, max: number) => `${field} 必须是 ${min} 到 ${max} 的整数`,
   mustBeNonEmptyString: (field: string) => `${field} 必须是非空字符串`,
   /** 多 Agent（ADR-0014）。 */
   agentNotFound: (id: string) => `没有叫 ${id} 的 Agent`,

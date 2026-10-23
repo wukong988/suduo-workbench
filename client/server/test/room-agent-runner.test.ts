@@ -536,7 +536,7 @@ describe("RoomAgentRunner", () => {
     await until(() => context.remote.completed.length === 2, "second completed");
   });
 
-  it("串行：一次只跑一个、按排队顺序；start 返回 started=false 的跳过", async () => {
+  it("不同话题同时执行、按排队顺序开始；start 返回 started=false 的跳过（2026-10-23 起不再一次只跑一个）", async () => {
     const context = setup();
     context.remote.messages = [message(4), message(5), message(6)];
     context.remote.runs.set("run-a", runFixture("run-a", { queuePosition: 2, triggerMessageId: "m-4", threadRootId: "m-4" }));
@@ -544,19 +544,80 @@ describe("RoomAgentRunner", () => {
     context.remote.runs.set("run-c", runFixture("run-c", { queuePosition: 1, triggerMessageId: "m-6", threadRootId: "m-6" }));
     context.remote.notStartable.add("run-c");
     await context.runner.sync();
-    await until(() => context.runtime.turns.length === 1, "first turn");
-    expect(context.remote.started).toEqual(["run-b"]);
-    expect(context.runner.status()).toMatchObject({ activeRun: { id: "run-b" }, queuedRuns: 2 });
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(context.remote.started).toEqual(["run-b"]);
-
-    const first = context.roomTasks.get("agent-1", "room-1", "m-5")!;
-    context.completeTurn(first.sessionId, "turn-1", "好的。");
-    await until(() => context.runtime.turns.length === 2, "second turn");
-    // run-c 开始不了（已不是排队中）就跳过，不建会话。
+    await until(() => context.runtime.turns.length === 2, "both turns");
+    // 按排队顺序开始，不等前一个做完；run-c 开始不了（已不是排队中）就跳过，不建会话。
     expect(context.remote.started).toEqual(["run-b", "run-c", "run-a"]);
     expect(context.roomTasks.get("agent-1", "room-1", "m-6")).toBeNull();
     expect(context.logs.some((line) => line["event"] === "suduo.room_run.skipped" && line["runId"] === "run-c")).toBe(true);
+    const status = context.runner.status();
+    expect(status).toMatchObject({ activeRun: { id: "run-b" }, queuedRuns: 0 });
+    expect(status.activeRuns.map((run) => run.id).sort()).toEqual(["run-a", "run-b"]);
+
+    const b = context.roomTasks.get("agent-1", "room-1", "m-5")!;
+    const a = context.roomTasks.get("agent-1", "room-1", "m-4")!;
+    expect(b.sessionId).not.toBe(a.sessionId);
+    context.completeTurn(b.sessionId, "turn-1", "好的。");
+    context.completeTurn(a.sessionId, "turn-2", "也好了。");
+    await until(() => context.remote.completed.length === 2, "both completed");
+    expect(context.runner.status().activeRuns).toEqual([]);
+  });
+
+  it("同一话题一次一个：前一个结束才开下一个（同一个任务会话，不重复建会话）", async () => {
+    const context = setup();
+    context.remote.messages = [message(4), message(5, { threadRootId: "m-4", body: "@陈思远的Codex 再看一下" })];
+    context.remote.runs.set("run-1", runFixture("run-1", { queuePosition: 0, triggerMessageId: "m-4", threadRootId: "m-4" }));
+    context.remote.runs.set("run-2", runFixture("run-2", { queuePosition: 1, triggerMessageId: "m-5", threadRootId: "m-4" }));
+    await context.runner.sync();
+    await until(() => context.runtime.turns.length === 1, "first turn");
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(context.remote.started).toEqual(["run-1"]);
+    expect(context.runner.status()).toMatchObject({ activeRun: { id: "run-1" }, queuedRuns: 1 });
+
+    const record = context.roomTasks.get("agent-1", "room-1", "m-4")!;
+    context.completeTurn(record.sessionId, "turn-1", "看过了。");
+    await until(() => context.runtime.turns.length === 2, "second turn");
+    expect(context.remote.started).toEqual(["run-1", "run-2"]);
+    expect(context.runtime.threads).toHaveLength(1);
+    expect(context.roomTasks.get("agent-1", "room-1", "m-4")?.sessionId).toBe(record.sessionId);
+  });
+
+  it("好几个在执行时：同步不把别的正在执行的任务当成重启前中断；停止请求只中断对应的那个", async () => {
+    const context = setup();
+    context.remote.messages = [message(4), message(5)];
+    context.remote.runs.set("run-a", runFixture("run-a", { queuePosition: 0, triggerMessageId: "m-4", threadRootId: "m-4" }));
+    context.remote.runs.set("run-b", runFixture("run-b", { queuePosition: 1, triggerMessageId: "m-5", threadRootId: "m-5" }));
+    await context.runner.sync();
+    await until(() => context.runtime.turns.length === 2, "both turns");
+    // 远程两条都是执行中：再同步一次，哪条都不该被标失败。
+    await context.runner.sync();
+    expect(context.remote.finished).toEqual([]);
+    expect(context.runner.status().activeRuns.map((run) => run.id).sort()).toEqual(["run-a", "run-b"]);
+
+    const a = context.roomTasks.get("agent-1", "room-1", "m-4")!;
+    const b = context.roomTasks.get("agent-1", "room-1", "m-5")!;
+    context.emitRun({ ...context.remote.runs.get("run-b")!, stopRequested: true });
+    await until(() => context.runtime.interrupts.length === 1, "interrupt");
+    expect(context.runtime.interrupts.map((entry) => entry.sessionId)).toEqual([b.sessionId]);
+    const turnOf = (sessionId: string) => context.runtime.turns.findIndex((turn) => turn.sessionId === sessionId) + 1;
+    context.append(b.sessionId, `turn-${String(turnOf(b.sessionId))}`, "turn.interrupted", { turn: { id: `turn-${String(turnOf(b.sessionId))}`, status: "interrupted" } });
+    await until(() => context.remote.finished.length === 1, "b finished");
+    expect(context.remote.finished[0]).toMatchObject({ runId: "run-b", body: { status: "stopped" } });
+    // run-a 照常跑完。
+    context.completeTurn(a.sessionId, `turn-${String(turnOf(a.sessionId))}`, "a 好了。");
+    await until(() => context.remote.completed.length === 1, "a completed");
+    expect(context.remote.completed[0]?.runId).toBe("run-a");
+  });
+
+  it("同一话题前一个开始不了（已不是排队中）：话题放开，后一个照常开", async () => {
+    const context = setup();
+    context.remote.messages = [message(4), message(5, { threadRootId: "m-4", body: "@陈思远的Codex 再问一次" })];
+    context.remote.runs.set("run-1", runFixture("run-1", { queuePosition: 0, triggerMessageId: "m-4", threadRootId: "m-4" }));
+    context.remote.runs.set("run-2", runFixture("run-2", { queuePosition: 1, triggerMessageId: "m-5", threadRootId: "m-4" }));
+    context.remote.notStartable.add("run-1");
+    await context.runner.sync();
+    await until(() => context.runtime.turns.length === 1, "second run turn");
+    expect(context.remote.started).toEqual(["run-1", "run-2"]);
+    expect(context.runner.status().activeRun?.id).toBe("run-2");
   });
 
   it("房间所属项目在本机没有映射：finish failed no_local_folder（code + 英文兜底）", async () => {
@@ -997,22 +1058,19 @@ describe("RoomAgentRunner", () => {
     context.completeTurn(record.sessionId, "turn-1", "Claude 的回答");
     await until(() => context.remote.completed.length === 1, "claude run completed");
 
-    // 断线期间漏掉的两家任务：重连后按各家分别补拉（一次只跑一个，跑完一个再开下一个）。
+    // 断线期间漏掉的两家任务：重连后按各家分别补拉，同时执行（两家各是各的话题、各一个任务会话）。
     context.remote.runs.set("run-codex", runFixture("run-codex"));
     context.remote.runs.set("run-claude-2", runFixture("run-claude-2", { agent: claude }));
     context.emitConnected();
-    const finishActive = async () => {
-      const active = context.runner.status().activeRun!;
+    await until(() => context.remote.started.length === 3 && context.runner.status().activeRuns.length === 2, "missed runs started");
+    expect(context.remote.started.slice(1).sort()).toEqual(["run-claude-2", "run-codex"]);
+    for (const active of context.runner.status().activeRuns) {
       const runtime = active.agent.kind === "codex" ? context.runtime : claudeRuntime;
-      const turnSent = () => context.roomTasks.get(active.agent.id, "room-1", "m-4")?.lastRunId === active.id;
-      await until(turnSent, "turn sent");
+      await until(() => context.roomTasks.get(active.agent.id, "room-1", "m-4")?.lastRunId === active.id, "turn sent");
       const record = context.roomTasks.get(active.agent.id, "room-1", "m-4")!;
       context.completeTurn(record.sessionId, "turn-" + String(runtime.turns.length), "回答");
-    };
-    await until(() => context.remote.started.length === 2 && context.runner.status().activeRun !== null, "first missed run started");
-    await finishActive();
-    await until(() => context.remote.started.length === 3, "second missed run started");
-    expect(context.remote.started.slice(1).sort()).toEqual(["run-claude-2", "run-codex"]);
+    }
+    await until(() => context.remote.completed.length === 3, "missed runs completed");
   });
 
   it("执行前再查一次只读红线：这一种已不能在讨论里执行（配置表 / 设置改了）就不建会话，以「没能在本机开始执行」收尾", async () => {

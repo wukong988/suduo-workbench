@@ -33,7 +33,7 @@ export type KnownEventType =
   | "turn.completed"
   | "turn.interrupted"
   | "turn.start-failed"
-  /** 本机名额满了，这条消息的回合在排队（多 Agent 协作 S8）。 */
+  /** 这条消息的回合在排队（这个会话上一轮还没开起来或还排着，多 Agent 协作 S8）。 */
   | "turn.queued"
   /** 排队中的回合被取消（没有开始）。 */
   | "turn.dequeued"

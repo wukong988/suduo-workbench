@@ -107,8 +107,6 @@ export interface AgentSettingDto {
   enabled: boolean;
   /** 可执行文件路径覆盖；null 表示自动查找。 */
   binOverride: string | null;
-  /** 这家 Agent 同时运行中的回合上限（多 Agent 协作 S8；没设时为配置表的默认值）。 */
-  concurrency: number;
   /** 接入方式（A2，ADR-0018）；没设为 agent。 */
   access: AgentAccess;
   /** 自定义 API 地址（LLM 网关，可选）；null = 用官方地址。 */
@@ -126,8 +124,6 @@ export interface AgentSettingDto {
 export interface AgentSettingsDto {
   defaultAgentId: string;
   agents: AgentSettingDto[];
-  /** 全部 Agent 合计同时运行中的回合上限（默认 4）。 */
-  globalConcurrency: number;
 }
 
 export interface UpdateAgentSettingsRequest {
@@ -137,14 +133,12 @@ export interface UpdateAgentSettingsRequest {
     id: string;
     enabled?: boolean;
     binOverride?: string | null;
-    concurrency?: number;
     access?: AgentAccess;
     baseUrl?: string | null;
     model?: string | null;
     contextWindow?: number | null;
     defaults?: UpdateAgentModelDefaults;
   }>;
-  globalConcurrency?: number;
 }
 
 /**
@@ -204,11 +198,6 @@ export interface UpdateAgentModelDefaults {
   model?: string | null;
   effort?: string | null;
 }
-
-/** 并发上限的取值范围（每家与合计都是）。 */
-export const CONCURRENCY_MIN = 1;
-export const CONCURRENCY_MAX = 8;
-export const DEFAULT_GLOBAL_CONCURRENCY = 4;
 
 /**
  * GET /api/v1/agents/:id/folder-trust?path=<绝对路径>（A3）：这个目录有没有被这家 Agent 信任。目前只有 Gemini CLI 查——

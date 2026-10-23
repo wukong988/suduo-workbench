@@ -34,7 +34,7 @@ export interface AgentPresenceDependencies {
   browserActive(): boolean;
   activity?: { retainStream(): () => void };
   /** 正在执行与排队的任务（RoomAgentRunner）。 */
-  runs?(): { activeRun: AgentRunSummaryDto | null; queuedRuns: number };
+  runs?(): { activeRun: AgentRunSummaryDto | null; activeRuns: AgentRunSummaryDto[]; queuedRuns: number };
   /** 登记成功（接收器据此补拉排队任务、清理重启前中断的任务）；Codex 以外的一家晚些才登记上时也调。 */
   onRegistered?(agent: AgentDto): void;
   /**
@@ -207,13 +207,14 @@ export class AgentPresence {
   }
 
   state(): LocalAgentState {
-    const runs = this.deps.runs?.() ?? { activeRun: null, queuedRuns: 0 };
+    const runs = this.deps.runs?.() ?? { activeRun: null, activeRuns: [], queuedRuns: 0 };
     return {
       status: this.status,
       agent: this.agent,
       agents: this.currentAgents(),
       message: this.status === "ready" ? null : this.message,
       activeRun: runs.activeRun,
+      activeRuns: runs.activeRuns,
       queuedRuns: runs.queuedRuns,
     };
   }

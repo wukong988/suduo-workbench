@@ -4,7 +4,7 @@ import type { ServerMessages } from "../zh-CN/index.js";
 export const delegation = {
   spec: {
     agentList:
-      "Read-only: list the agents on this computer you can delegate to (id, name, status, running / queued turns, and the concurrency limit). Check it before delegating.",
+      "Read-only: list the agents on this computer you can delegate to (id, name, status, running / queued turns). Check it before delegating.",
     start: {
       description:
         "Hand a subtask to another agent on this computer (in a new child session). Returns a delegation ID right away without waiting for it to finish. " +
@@ -36,8 +36,8 @@ export const delegation = {
 
   reply: {
     agentsHeader: "Agents you can delegate to:",
-    agentLine: (id: string, name: string, status: string, running: number, queued: number, limit: number) =>
-      `- ${id} (${name}) · ${status} · running ${running}/${limit}${queued > 0 ? ` · queued ${queued}` : ""}`,
+    agentLine: (id: string, name: string, status: string, running: number, queued: number) =>
+      `- ${id} (${name}) · ${status} · running ${running}${queued > 0 ? ` · queued ${queued}` : ""}`,
     noAgents: "There are no agents to delegate to on this computer (they may not be installed, signed in, or may be turned off in settings).",
     agentStatus: { ready: "ready", installed: "installed", unknown: "unconfirmed" } as Record<string, string>,
     started: (id: string, agent: string, status: string) =>

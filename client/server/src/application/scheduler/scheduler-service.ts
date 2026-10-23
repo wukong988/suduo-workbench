@@ -5,7 +5,7 @@ import type { SchedulerItem, TurnScheduler } from "./turn-scheduler.js";
 
 /**
  * 运行面板（多 Agent 协作 S8，需求 4.11）：本机运行中与排队中的回合，可「先跑这个」、取消排队、停止运行中的。
- * 停止运行中的回合走中断（与会话页的停止一样），回合结束后名额自然还回去。
+ * 停止运行中的回合走中断（与会话页的停止一样），回合结束后自然从面板上消失。不限同时运行的数量（用户 2026-10-23）。
  */
 export class SchedulerService {
   constructor(
@@ -13,18 +13,15 @@ export class SchedulerService {
       scheduler: TurnScheduler;
       sessions: Pick<SessionRepository, "getById">;
       agentName(agentId: string): string;
-      /** 本机所有 Agent（面板上没有回合的也列出上限）。 */
-      agentIds(): string[];
       interrupt(sessionId: string, turnId: string): Promise<unknown>;
     },
   ) {}
 
   snapshot(): SchedulerSnapshotDto {
-    const snapshot = this.deps.scheduler.snapshot(this.deps.agentIds());
+    const snapshot = this.deps.scheduler.snapshot();
     return {
       running: snapshot.running.map((item) => this.item(item)),
       queued: snapshot.queued.map((item) => this.item(item)),
-      limits: snapshot.limits,
     };
   }
 
@@ -39,7 +36,7 @@ export class SchedulerService {
     const running = this.deps.scheduler.snapshot().running.find((item) => item.id === itemId);
     if (running === undefined) throw new ApiError(404, "NOT_FOUND", (t) => t.http.schedulerItemNotFound);
     if (running.turnId !== null) await this.deps.interrupt(running.sessionId, running.turnId);
-    // 拿到名额、回合还在开：开起来就中断它（不然点了停止却没停）。
+    // 放行了、回合还在开：开起来就中断它（不然点了停止却没停）。
     else this.deps.scheduler.whenStarted(itemId, (turnId) => void this.deps.interrupt(running.sessionId, turnId).catch(() => undefined));
     return this.snapshot();
   }

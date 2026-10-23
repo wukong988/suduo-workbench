@@ -274,6 +274,13 @@ describe("共享 Agent 面板", () => {
     expect(q(node, "my-agent-no-mapping")?.textContent).toContain("关联代码目录");
     expect(node.textContent).toContain("还有 2 个在排队");
   });
+
+  it("不同话题的讨论任务同时在跑：写出正在执行几个（2026-10-23 起不再一次只跑一个）", async () => {
+    const run = (id: string, roomId: string) => ({ id, roomId }) as never;
+    apiMocks.getSelfAgent.mockResolvedValue(ready({ activeRun: run("r1", "room-a"), activeRuns: [run("r1", "room-a"), run("r2", "room-b"), run("r3", "room-a")], queuedRuns: 1 }));
+    const node = await render();
+    expect(q(node, "my-agent-active-run")?.textContent).toBe("正在为讨论执行 3 个任务，还有 1 个在排队");
+  });
 });
 
 describe("共享 Agent 面板：多 Agent（S6）", () => {

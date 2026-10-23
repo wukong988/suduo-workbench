@@ -76,7 +76,7 @@ beforeEach(() => {
   apiMocks.testProxySettings.mockResolvedValue({ reachable: true, targetOrigin: "https://llm.example.com", usingProxy: false, message: "ok" });
   apiMocks.testRequirementsSettings.mockResolvedValue({ baseUrl: "x", reachable: true, message: "可连接" });
   // Codex 用自己的 ChatGPT 登录（A2）：「Codex 接入」算接入了。
-  apiMocks.agentSettings.mockResolvedValue({ defaultAgentId: "codex", globalConcurrency: 4, agents: [] });
+  apiMocks.agentSettings.mockResolvedValue({ defaultAgentId: "codex", agents: [] });
   apiMocks.codexAccount.mockResolvedValue({ mode: "chatgpt", email: null, plan: null, requiresOpenaiAuth: true });
   apiMocks.updateRequirementsSettings.mockResolvedValue(requirementsSettings(false));
   apiMocks.updateSettings.mockImplementation(async (patch: Record<string, unknown>) => localSettings(patch));

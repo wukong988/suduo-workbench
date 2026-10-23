@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 822,
+  "total": 821,
   "files": {
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
@@ -831,7 +831,6 @@
       "agent-enabled-switch",
       "agent-overview-link",
       "agent-overview-row",
-      "agents-concurrency",
       "agents-default",
       "agents-list",
       "agents-recheck-all"

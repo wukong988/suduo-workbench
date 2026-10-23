@@ -11,7 +11,7 @@ import type {
   CodexAccountDto,
   UpdateAgentSettingsRequest,
 } from "@suduo/client-contracts";
-import { CONCURRENCY_MAX, CONCURRENCY_MIN, DEFAULT_GLOBAL_CONCURRENCY, isReasoningEffort, SUDUO_KEY_AGENT_IDS } from "@suduo/client-contracts";
+import { isReasoningEffort, SUDUO_KEY_AGENT_IDS } from "@suduo/client-contracts";
 import { ApiError, type ErrorText } from "../api-error.js";
 import type { ServerMessages } from "../../i18n/messages/index.js";
 import { agentKeyRef, maskSecret } from "../secrets/local-secret-store.js";
@@ -217,7 +217,6 @@ export class AgentCatalogService {
           id: agent.id,
           enabled: entry.enabled,
           binOverride: entry.binOverride,
-          concurrency: this.concurrency(agent.id),
           access: entry.access,
           baseUrl: entry.baseUrl,
           // 读回只给掩码（ADR-0018 第 2 条）。
@@ -227,7 +226,6 @@ export class AgentCatalogService {
           defaults: this.options.store.defaults(agent.id),
         };
       }),
-      globalConcurrency: this.globalConcurrency(),
     };
   }
 
@@ -293,31 +291,12 @@ export class AgentCatalogService {
     return this.options.store.defaults(agentId);
   }
 
-  /** 这家 Agent 同时运行中的回合上限（多 Agent 协作 S8）：用户设的，没设用配置表的默认值；不认识的 Agent 为 1。 */
-  concurrency(agentId: string): number {
-    const descriptor = this.catalog.find((agent) => agent.id === agentId);
-    return this.options.store.entry(agentId).concurrency ?? descriptor?.defaultConcurrency ?? 1;
-  }
-
-  /** 全部 Agent 合计的上限。 */
-  globalConcurrency(): number {
-    return this.options.store.globalConcurrency() ?? DEFAULT_GLOBAL_CONCURRENCY;
-  }
-
   updateSettings(input: UpdateAgentSettingsRequest): AgentSettingsDto {
     if (input.defaultAgentId !== undefined) {
       this.descriptor(input.defaultAgentId);
     }
-    const validConcurrency = (value: unknown) =>
-      typeof value === "number" && Number.isSafeInteger(value) && value >= CONCURRENCY_MIN && value <= CONCURRENCY_MAX;
-    if (input.globalConcurrency !== undefined && !validConcurrency(input.globalConcurrency)) {
-      throw new ApiError(400, "VALIDATION_ERROR", (t) => t.http.concurrencyRange("globalConcurrency", CONCURRENCY_MIN, CONCURRENCY_MAX));
-    }
     for (const change of input.agents ?? []) {
       this.descriptor(change.id);
-      if (change.concurrency !== undefined && !validConcurrency(change.concurrency)) {
-        throw new ApiError(400, "VALIDATION_ERROR", (t) => t.http.concurrencyRange("concurrency", CONCURRENCY_MIN, CONCURRENCY_MAX));
-      }
       if (change.enabled !== undefined && typeof change.enabled !== "boolean") {
         throw new ApiError(400, "VALIDATION_ERROR", (t) => t.http.mustBeBoolean("enabled"));
       }
@@ -336,7 +315,7 @@ export class AgentCatalogService {
     return this.settings();
   }
 
-  /** 设置改了（如并发上限，本机调度据此立即按新上限放行）。 */
+  /** 设置改了（启用、接入方式、默认模型等）。 */
   onSettingsChanged(listener: () => void): () => void {
     this.settingsListeners.add(listener);
     return () => this.settingsListeners.delete(listener);

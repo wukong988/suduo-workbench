@@ -399,7 +399,7 @@ export interface SendMessageAccepted {
   threadRef: ThreadRef;
   /**
    * 运行中发送时这里可能是一个永不出现在事件流里的幽灵 id，仅供诊断，不参与任何归属判定。
-   * 本机名额满了、消息在排队（多 Agent 协作 S8）时为 null，回合轮到时才开。
+   * 消息在排队（这个会话上一轮还没开起来或还排着，多 Agent 协作 S8）时为 null，回合轮到时才开。
    */
   turnRef: TurnRef | null;
   acceptedAt: number;

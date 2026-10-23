@@ -204,7 +204,6 @@ describe("运行面板", () => {
       { id: "q1", sessionId: "s2", sessionTitle: "主会话", agentId: "claude-code", agentName: "Claude Code", source: "delegate", label: "补测试", state: "queued", position: 1, enqueuedAt: 2, startedAt: null },
       { id: "q2", sessionId: "s3", sessionTitle: "试做", agentId: "claude-code", agentName: "Claude Code", source: "trial", label: "试做", state: "queued", position: 2, enqueuedAt: 3, startedAt: null },
     ],
-    limits: { global: 4, perAgent: { "claude-code": 1, codex: 2 } },
   };
 
   it("按 Agent 分组，运行中可停止、排队中可先跑与取消", async () => {
@@ -212,9 +211,12 @@ describe("运行面板", () => {
     apiMocks.promoteSchedulerItem.mockResolvedValue(snapshot);
     apiMocks.cancelSchedulerItem.mockResolvedValue(snapshot);
     await render(<RunPanel onNavigate={() => undefined} />);
-    expect(q("run-panel")?.textContent).toContain("运行中 1/4");
+    // 不限同时运行的数量（2026-10-23）：只写运行中几个，没有「/上限」，也没有「调整并发上限」。
+    expect(q("run-panel")?.textContent).toContain("运行中 1");
+    expect(q("run-panel")?.textContent).not.toContain("/");
+    expect(q("run-panel")?.textContent).not.toContain("并发上限");
     const group = document.querySelector('[data-testid="run-panel-agent"][data-agent-id="claude-code"]');
-    expect(group?.textContent).toContain("Claude Code1/1");
+    expect(group?.textContent).toContain("Claude Code运行中 1");
     const items = [...document.querySelectorAll<HTMLElement>('[data-testid="run-panel-item"]')];
     expect(items.map((item) => item.getAttribute("data-state"))).toEqual(["running", "queued", "queued"]);
     expect(items[1]!.textContent).toContain("委派 · 主会话");

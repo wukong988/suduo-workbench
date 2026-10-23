@@ -35,7 +35,7 @@ afterEach(async () => {
 });
 
 function setup() {
-  const scheduler = new TurnScheduler({ limits: () => ({ global: 1, perAgent: () => 1 }) });
+  const scheduler = new TurnScheduler({});
   const interrupted: Array<[string, string]> = [];
   const started: Array<Record<string, unknown>> = [];
   const deletedHooks: Array<[string, string[]]> = [];
@@ -63,7 +63,6 @@ function setup() {
       scheduler,
       sessions: { getById: () => null },
       agentName: (agentId) => (agentId === "codex" ? "Codex" : agentId),
-      agentIds: () => ["codex", "claude-code"],
       interrupt: async (sessionId, turnId) => {
         interrupted.push([sessionId, turnId]);
       },
@@ -76,17 +75,17 @@ function setup() {
 }
 
 describe("运行面板接口", () => {
-  it("快照列出运行中、排队中与各家上限；先跑这个、取消排队、停止运行中的（中断它的回合）", async () => {
+  it("快照列出运行中与排队中（同一会话上一轮还在跑时排着的）；先跑这个、取消排队、停止运行中的（中断它的回合）", async () => {
     const { context, scheduler, interrupted, headers } = setup();
     const running = scheduler.request({ sessionId: "s1", agentId: "codex", source: "user", label: "导出接口" });
     running.started("turn-1");
-    const queued = scheduler.request({ sessionId: "s2", agentId: "codex", source: "delegate", label: "补测试" });
+    const queued = scheduler.request({ sessionId: "s1", agentId: "codex", source: "delegate", label: "补测试" });
     const snapshot = (await context.server.inject({ method: "GET", url: "/api/v1/scheduler", headers: { host: "127.0.0.1:8787" } })).json();
     expect(snapshot).toMatchObject({
       running: [{ id: running.id, agentName: "Codex", label: "导出接口", state: "running", sessionTitle: "导出接口" }],
       queued: [{ id: queued.id, source: "delegate", position: 1 }],
-      limits: { global: 1, perAgent: { codex: 1, "claude-code": 1 } },
     });
+    expect(snapshot).not.toHaveProperty("limits");
     expect((await context.server.inject({ method: "POST", url: `/api/v1/scheduler/${queued.id}/promote`, headers, payload: {} })).statusCode).toBe(200);
     expect((await context.server.inject({ method: "POST", url: `/api/v1/scheduler/${running.id}/cancel`, headers, payload: {} })).statusCode).toBe(200);
     expect(interrupted).toEqual([["s1", "turn-1"]]);

@@ -29,7 +29,6 @@ export const http = {
   trialTargetMissing: "Missing the requirement or project for the trial (remoteRequirementId or remoteProjectId)",
   reviewFindingsRequired: "Pick at least one review finding",
   reviewAgentMissing: "Missing the agent to review with (agentId)",
-  concurrencyRange: (field: string, min: number, max: number) => `${field} must be an integer from ${min} to ${max}`,
   mustBeNonEmptyString: (field: string) => `${field} must be a non-empty string`,
   /** Multiple agents (ADR-0014). */
   agentNotFound: (id: string) => `There's no agent called ${id}`,

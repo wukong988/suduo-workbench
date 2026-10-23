@@ -43,19 +43,16 @@ export interface AgentDescriptor {
   capabilities: AgentCapability[];
   /** 能做到只读；做不到或尚未实测的为 false（不能共享进讨论，ADR-0014 第 9 条）。 */
   readOnlyCapable: boolean;
-  /** 本机同时运行中的回合上限默认值（ADR-0017 调度）。 */
-  defaultConcurrency: number;
   /** 目录信任检查（A3）：gemini = 没被 Gemini CLI 信任的目录里它不连 SuDuo 的工具，开工处提示（SuDuo 不替用户信任）。 */
   trustCheck?: "gemini";
 }
 
-const COMMON_ACP: Pick<AgentDescriptor, "channel" | "bundled" | "runtimeAvailable" | "versionArgs" | "auth" | "defaultConcurrency"> = {
+const COMMON_ACP: Pick<AgentDescriptor, "channel" | "bundled" | "runtimeAvailable" | "versionArgs" | "auth"> = {
   channel: "acp",
   bundled: false,
   runtimeAvailable: true,
   versionArgs: ["--version"],
   auth: "acp-session-probe",
-  defaultConcurrency: 2,
 };
 
 /**
@@ -86,7 +83,6 @@ export const AGENT_CATALOG: readonly AgentDescriptor[] = [
     termsUrl: "https://code.claude.com/docs/en/legal-and-compliance",
     capabilities: ["image_input", "plan", "token_usage", "skills", "model_switch", "reasoning_effort", "session_resume", "mcp_http"],
     readOnlyCapable: true,
-    defaultConcurrency: 2,
   },
   {
     id: "codex",
@@ -107,7 +103,6 @@ export const AGENT_CATALOG: readonly AgentDescriptor[] = [
     termsUrl: "https://openai.com/policies/",
     capabilities: ["image_input", "plan", "reasoning_summary", "token_usage", "skills", "model_switch", "reasoning_effort", "session_resume", "mcp_http"],
     readOnlyCapable: true,
-    defaultConcurrency: 2,
   },
   {
     ...COMMON_ACP,
@@ -230,9 +225,6 @@ export function validateAgentCatalog(catalog: readonly AgentDescriptor[]): void 
     }
     if (agent.channel === "acp" && agent.launchArgs.length === 0) {
       throw new Error(`agent catalog: ACP agent ${agent.id} has no launch args`);
-    }
-    if (agent.defaultConcurrency < 1) {
-      throw new Error(`agent catalog: ${agent.id} concurrency must be >= 1`);
     }
   }
 }

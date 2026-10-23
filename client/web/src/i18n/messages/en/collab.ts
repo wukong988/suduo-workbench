@@ -42,7 +42,7 @@ export const collab = {
   },
   queue: {
     queued:
-      "This message is in the local queue (this computer is running as many turns as it's allowed to, or earlier messages in this session haven't started yet). It starts automatically when it's its turn. Check its position under Runs in the sidebar.",
+      "The previous turn in this session hasn't started or finished yet, so this message waits behind it and starts automatically when it's its turn. You can check it under Runs in the sidebar.",
     dequeued: "The queued message was cancelled and wasn't sent to the agent.",
     dequeuedRestart: "The local service restarted, so this queued message wasn't sent. Send it again if you still need it.",
     dequeuedInactive: "The session was archived or deleted, so this queued message wasn't sent.",
@@ -308,8 +308,8 @@ export const collab = {
     button: "Runs",
     buttonLabel: (running: number, queued: number) => `${running} running and ${queued} queued on this computer`,
     title: "Running on this computer",
-    summary: (running: number, global: number) => `Running ${running}/${global}`,
-    agentUsage: (running: number, limit: number) => `${running}/${limit}`,
+    summary: (running: number) => `Running ${running}`,
+    agentUsage: (running: number) => `${running} running`,
     queuedTitle: "Queued",
     empty: "Nothing is running right now.",
     position: (position: number) => `#${position}`,
@@ -319,17 +319,9 @@ export const collab = {
     open: "Open session",
     source: { user: "Session", delegate: "Delegation", room: "Room task", review: "Review", trial: "Trial" },
     loadFailed: (message: string) => `Couldn't load what's running: ${message}`,
-    settings: "Adjust limits",
   },
   palette: {
     agents: "Delegate to an agent",
     agentHint: (agent: string) => `Hand this message to ${agent} as a task`,
-  },
-  settings: {
-    title: "Running at the same time",
-    description:
-      "How many turns can run at once on this computer. Anything beyond the limit is queued, never refused. Lower it if a personal subscription has usage limits.",
-    global: "All agents combined",
-    perAgent: (agent: string) => `${agent} at most`,
   },
 } satisfies Messages["collab"];

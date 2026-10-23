@@ -241,7 +241,6 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   { section: "proxy", anchor: "proxy-test", key: "proxyTest" },
   { section: "agents", anchor: "agents-default", key: "agentsDefault" },
   { section: "agents", anchor: "agents-list", key: "agentsList" },
-  { section: "agents", anchor: "agents-concurrency", key: "agentsConcurrency" },
   { section: "desktop", anchor: "desktop-open-at-login", key: "desktopOpenAtLogin" },
   { section: "desktop", anchor: "desktop-updates", key: "desktopUpdates" },
   { section: "diagnostics", anchor: "health", key: "health" },

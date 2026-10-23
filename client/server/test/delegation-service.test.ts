@@ -51,7 +51,6 @@ function setup(options: { parentMode?: RuntimeApprovalMode; queued?: boolean } =
   const children: Array<{ agentId: string; approvalMode: RuntimeApprovalMode; task: string }> = [];
   const rounds = new Map<string, ProjectedRound[]>();
   const running = new Set<string>();
-  const lent: string[] = [];
   /** 发给各会话的消息的 clientTurnId（按发送先后）。 */
   const keys: Array<{ sessionId: string; clientTurnId: string }> = [];
   const cancelled: string[] = [];
@@ -91,10 +90,6 @@ function setup(options: { parentMode?: RuntimeApprovalMode; queued?: boolean } =
         return true;
       },
       queuePosition: () => 1,
-      lend: (sessionId) => {
-        lent.push(sessionId);
-        return () => lent.splice(lent.indexOf(sessionId), 1);
-      },
     },
     rounds: (sessionId) => rounds.get(sessionId) ?? [],
     createChild: async ({ parent: source, agentId, approvalMode, task }) => {
@@ -121,7 +116,7 @@ function setup(options: { parentMode?: RuntimeApprovalMode; queued?: boolean } =
     for (let index = 0; index < 5; index += 1) await new Promise((resolve) => setTimeout(resolve, 0));
   };
   const clientOf = (sessionId: string, index = -1) => keys.filter((entry) => entry.sessionId === sessionId).at(index)!.clientTurnId;
-  return { service, sessions, delegations, parent, broker, ledger, sent, children, rounds, running, lent, cancelled, interrupted, keys, clientOf, childEvent, cards, flush };
+  return { service, sessions, delegations, parent, broker, ledger, sent, children, rounds, running, cancelled, interrupted, keys, clientOf, childEvent, cards, flush };
 }
 
 describe("委派", () => {
@@ -211,12 +206,12 @@ describe("委派", () => {
     const tools = new DelegationTools({
       service: context.service,
       agents: () => [{ id: "claude-code", displayName: "Claude Code", runtimeAvailable: true, enabled: true, status: "ready" }] as never,
-      usage: () => ({ running: 1, queued: 0, limit: 2 }),
+      usage: () => ({ running: 1, queued: 0 }),
     });
     const ctx = { sessionId: context.parent.id, locale: "zh-CN" as const, projectRoot: "/tmp", remoteProjectId: "p", requirement: null };
     const text = (result: { contentItems: ReadonlyArray<{ type: string; text?: string }> }) =>
       result.contentItems.map((item) => (item.type === "inputText" ? (item.text ?? "") : "")).join("\n");
-    expect(text(tools.agentList(ctx))).toBe("可以委派的 Agent：\n- claude-code（Claude Code）· 就绪 · 运行中 1/2");
+    expect(text(tools.agentList(ctx))).toBe("可以委派的 Agent：\n- claude-code（Claude Code）· 就绪 · 运行中 1");
     const started = text(await tools.start(ctx, { agentId: "claude-code", task: "补测试" }));
     const id = /委派 ID：(\S+)（/u.exec(started)?.[1];
     expect(started).toContain("已委派给 Claude Code");
@@ -428,15 +423,13 @@ describe("委派", () => {
     expect(context.service.get(delegation.id)).toMatchObject({ status: "completed", result: { finalMessage: "两件都好了" } });
   });
 
-  it("排着的委派轮到了、回合还在开时被叫停：开起来就停掉；发起 Agent 等结果时让出名额", async () => {
+  it("排着的委派轮到了、回合还在开时被叫停：开起来就停掉", async () => {
     const context = setup({ queued: true });
     const delegation = await context.service.start({ parentSessionId: context.parent.id, agentId: "codex", task: "排着", origin: "agent" });
     context.running.add(context.parent.id);
     const waiting = context.service.wait(delegation.id, 60_000);
-    expect(context.lent).toEqual([context.parent.id]);
     await context.service.cancel(delegation.id);
     expect((await waiting).delegation.status).toBe("cancelled");
-    expect(context.lent).toEqual([]);
     // 只撤委派自己排着的那一项。
     expect(context.cancelled).toEqual(["q1"]);
     // 取消时它其实已经轮到、正在开（撤不掉），随后开起来：开起来就停。

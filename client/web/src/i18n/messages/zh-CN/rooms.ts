@@ -380,6 +380,7 @@ export const rooms = {
       /** room 为 null：在执行的任务属于一个本地没缓存的房间。 */
       activeRun: (room: string | null, queued: number) =>
         `正在为${room === null ? "另一个讨论" : `「${room}」`}执行${queued > 0 ? `，还有 ${String(queued)} 个在排队` : ""}`,
+      activeRuns: (count: number, queued: number) => `正在为讨论执行 ${String(count)} 个任务${queued > 0 ? `，还有 ${String(queued)} 个在排队` : ""}`,
       queued: (count: number) => `还有 ${String(count)} 个在排队`,
     },
   },

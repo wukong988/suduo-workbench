@@ -9,6 +9,7 @@ import { DEFAULT_AGENT_ID, type AgentAccess, type UpdateAgentSettingsRequest } f
 interface StoredAgentSetting {
   enabled?: boolean;
   binOverride?: string | null;
+  /** 旧版本存的同时运行上限（2026-10-23 起不限、不再读写；留在文件里，回到旧版本时照旧可用）。 */
   concurrency?: number;
   access?: AgentAccess;
   baseUrl?: string | null;
@@ -21,7 +22,7 @@ interface AgentSettingsFile {
   schemaVersion: 1;
   defaultAgentId: string;
   agents: Record<string, StoredAgentSetting>;
-  /** 合计并发上限（多 Agent 协作 S8）；没设为默认。 */
+  /** 旧版本存的合计同时运行上限（同上：不再读写，原样保留）。 */
   globalConcurrency?: number;
 }
 
@@ -41,8 +42,6 @@ export function agentSettingsPathFor(settingsFilePath: string): string {
 export interface AgentSettingEntry {
   enabled: boolean;
   binOverride: string | null;
-  /** 用户设的并发上限；没设为 null（用配置表的默认值）。 */
-  concurrency: number | null;
   /** 接入方式；没设为 agent（用这家 Agent 自己的登录或配置）。 */
   access: AgentAccess;
   /** 自定义 API 地址；没设为 null。 */
@@ -71,7 +70,6 @@ export class AgentSettingsStore {
     return {
       enabled: raw.enabled ?? true,
       binOverride: typeof raw.binOverride === "string" && raw.binOverride.trim() !== "" ? raw.binOverride : null,
-      concurrency: typeof raw.concurrency === "number" && Number.isSafeInteger(raw.concurrency) ? raw.concurrency : null,
       access: raw.access === "suduo_key" ? "suduo_key" : "agent",
       baseUrl: nonEmpty(raw.baseUrl),
       model: nonEmpty(raw.model),
@@ -86,12 +84,6 @@ export class AgentSettingsStore {
     return { model: text(raw?.model), effort: text(raw?.effort) };
   }
 
-  /** 用户设的合计并发上限；没设为 null。 */
-  globalConcurrency(): number | null {
-    const value = this.state.globalConcurrency;
-    return typeof value === "number" && Number.isSafeInteger(value) ? value : null;
-  }
-
   update(input: UpdateAgentSettingsRequest): void {
     const next: AgentSettingsFile = {
       ...this.state,
@@ -100,16 +92,12 @@ export class AgentSettingsStore {
     if (input.defaultAgentId !== undefined) {
       next.defaultAgentId = input.defaultAgentId;
     }
-    if (input.globalConcurrency !== undefined) {
-      next.globalConcurrency = input.globalConcurrency;
-    }
     for (const change of input.agents ?? []) {
       const current = next.agents[change.id] ?? {};
       next.agents[change.id] = {
         ...current,
         ...(change.enabled === undefined ? {} : { enabled: change.enabled }),
         ...(change.binOverride === undefined ? {} : { binOverride: change.binOverride }),
-        ...(change.concurrency === undefined ? {} : { concurrency: change.concurrency }),
         ...(change.access === undefined ? {} : { access: change.access }),
         ...(change.baseUrl === undefined ? {} : { baseUrl: change.baseUrl }),
         ...(change.model === undefined ? {} : { model: change.model }),

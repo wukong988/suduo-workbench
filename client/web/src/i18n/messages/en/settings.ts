@@ -86,7 +86,6 @@ export const settings = {
     configFile: { title: "Edit the Codex config file directly", keywords: "Codex config file toml advanced" },
     agentsDefault: { title: "Default for new sessions", keywords: "default agent AI agents Codex Claude Code OpenCode Gemini Copilot Cursor Qwen Kimi start" },
     agentsList: { title: "Agents on this computer", keywords: "AI agents install sign in login status version enable disable turn off executable path Claude Code Codex OpenCode Gemini Copilot Cursor Qwen Kimi" },
-    agentsConcurrency: { title: "Running at the same time", keywords: "concurrency parallel queue limit" },
     agentDetail: {
       keywords: "AI agents details status install command sign in login version enable disable turn off executable path permissions diagnostics",
     },

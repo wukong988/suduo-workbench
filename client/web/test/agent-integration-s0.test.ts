@@ -40,7 +40,6 @@ describe("「Codex 接入」几处共用的判定（A2 起：SuDuo 保管的 Key
     id: "codex",
     enabled: true,
     binOverride: null,
-    concurrency: 1,
     access: "agent",
     baseUrl: null,
     keyMasked: null,

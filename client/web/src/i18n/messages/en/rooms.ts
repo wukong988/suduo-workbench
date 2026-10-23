@@ -351,6 +351,7 @@ export const rooms = {
       linkFolder: "Link local folder",
       activeRun: (room: string | null, queued: number) =>
         `Running a task in ${room === null ? "another room" : `“${room}”`}${queued > 0 ? `, ${String(queued)} more queued` : ""}`,
+      activeRuns: (count: number, queued: number) => `Running ${String(count)} room tasks${queued > 0 ? `, ${String(queued)} more queued` : ""}`,
       queued: (count: number) => plural("en", count, { one: "1 task queued", other: `${String(count)} tasks queued` }),
     },
   },

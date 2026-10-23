@@ -55,10 +55,11 @@ import {
 } from "./progress.js";
 
 /**
- * 房间任务接收器（技术设计 4.2）：在所有者本机串行执行派给本机 Agent 的 @ 任务。
+ * 房间任务接收器（技术设计 4.2）：在所有者本机执行派给本机 Agent 的 @ 任务。
  *
  * 任务来源：上游推送的 `room.run`（agent = 本机 Agent）+ 登记 / 重连 / 每分钟定时拉 `GET /v2/agent-runs`；
- * 按远程的排队顺序一次只跑一个。
+ * 按远程的排队顺序取。不同话题的任务同时执行（用户 2026-10-23：不限同时运行的数量）；同一话题（同一家 Agent、
+ * 同一讨论、同一串回复，对应同一个任务会话）一次一个，前一个结束再开下一个——同时开会重复建会话、回合输入也接不上。
  *
  * 执行：start（started=false 跳过）→ 找 / 建房间任务会话（一个话题一个 Codex 线程，只读 + 联网 + 不审批）→
  * 发回合输入 → 每 3 秒回写进度 → 回合结束回写回答与执行过程。收到 stopRequested 就中断本回合。
@@ -201,8 +202,10 @@ const EVENTS_MAX = 20_000;
 
 export class RoomAgentRunner {
   private readonly queue = new Map<string, AgentRunSummaryDto>();
-  private active: ActiveRun | null = null;
-  private pumping = false;
+  /** 正在执行的任务（任务 id → 执行状态）；不同话题可以同时有好几个。 */
+  private readonly actives = new Map<string, ActiveRun>();
+  /** 已经取出、正在开始或执行的任务的话题（见 topicKey）：同一话题一次一个。 */
+  private readonly busyTopics = new Set<string>();
   private syncing: Promise<void> | null = null;
   private syncAgain = false;
   /** 本进程开始过的任务：远程仍是执行中却不在本机跑的，按此区分「没回写成功」与「重启前中断」。 */
@@ -210,7 +213,7 @@ export class RoomAgentRunner {
   /** 本进程发过 start 的任务（含响应丢了、不知道远程是否已开始的）。 */
   private readonly startAttempted = new Set<string>();
   /** 正在 start 的任务：start 已在远程生效、响应还没回来时，同步不能把它当成重启前中断的。 */
-  private starting: string | null = null;
+  private readonly starting = new Set<string>();
   /** 本进程已经回写收尾的任务：同步拿到的「执行中」列表是旧快照，不能再给它们补一次失败。 */
   private readonly settled = new Set<string>();
   /** 结果没回写成功的任务（不带执行过程），下次同步再发。 */
@@ -263,7 +266,7 @@ export class RoomAgentRunner {
     if (this.retryTimer !== null) clearTimeout(this.retryTimer);
     this.retryTimer = null;
     this.queue.clear();
-    this.active?.abandon?.();
+    for (const active of this.actives.values()) active.abandon?.();
   }
 
   /** 外部讨论所属那一行在 Lark 的位置（任务会话的工具上下文用，X5）；还没执行过这个讨论的任务时为 null。 */
@@ -273,13 +276,14 @@ export class RoomAgentRunner {
 
   /** 这个任务会话正在执行的那次任务（改动提案挂在它上面，X6）；不在执行时为 null。 */
   activeRunId(sessionId: string): string | null {
-    const active = this.active;
-    return active !== null && active.sessionId === sessionId ? active.run.id : null;
+    for (const active of this.actives.values()) if (active.sessionId === sessionId) return active.run.id;
+    return null;
   }
 
-  /** 所有者视角（`GET /api/v2/agents/self`）：正在执行的任务与排队数。 */
-  status(): { activeRun: AgentRunSummaryDto | null; queuedRuns: number } {
-    return { activeRun: this.active?.run ?? null, queuedRuns: this.queue.size };
+  /** 所有者视角（`GET /api/v2/agents/self`）：正在执行的任务（activeRun 是最早开始的那个，给旧界面）与排队数。 */
+  status(): { activeRun: AgentRunSummaryDto | null; activeRuns: AgentRunSummaryDto[]; queuedRuns: number } {
+    const runs = [...this.actives.values()].map((active) => active.run);
+    return { activeRun: runs[0] ?? null, activeRuns: runs, queuedRuns: this.queue.size };
   }
 
   /** 本机 Agent 登记成功 / 上游重连后 / 定时：对账执行中的任务，拉排队任务。 */
@@ -339,13 +343,13 @@ export class RoomAgentRunner {
       if (this.stopped) return;
       if (
         run.agent.id !== agent.id ||
-        run.id === this.starting ||
+        this.starting.has(run.id) ||
         this.unreported.has(run.id) ||
         this.settled.has(run.id)
       ) {
         continue;
       }
-      if (run.id === this.active?.run.id) {
+      if (this.actives.has(run.id)) {
         // 推送丢了也能拿到停止请求。
         this.accept(run, agent.id);
         continue;
@@ -399,8 +403,8 @@ export class RoomAgentRunner {
     if (run.agent.id !== agentId) {
       return;
     }
-    const active = this.active;
-    if (active !== null && active.run.id === run.id) {
+    const active = this.actives.get(run.id);
+    if (active !== undefined) {
       active.run = run;
       if (run.stopRequested || run.status === "stopped") {
         this.requestStop(active);
@@ -414,35 +418,35 @@ export class RoomAgentRunner {
     }
   }
 
+  /**
+   * 按远程的排队顺序取出能开的都开起来（不等前一个做完）：同一话题已有任务在开始或执行的先留在队里，等它结束再取。
+   */
   private pump(): void {
-    if (this.pumping || this.stopped) {
+    if (this.stopped) {
       return;
     }
-    this.pumping = true;
-    void (async () => {
-      try {
-        for (;;) {
-          if (this.stopped) break;
-          const next = this.nextQueued();
-          if (next === null) break;
-          this.queue.delete(next.id);
-          await this.execute(next).catch((error: unknown) => {
-            this.log({ event: "suduo.room_run.unexpected", runId: next.id, message: logMessageOf(error) });
-          });
-        }
-      } finally {
-        this.pumping = false;
-        if (!this.stopped && this.queue.size > 0) {
-          this.pump();
-        }
-      }
-    })();
+    for (;;) {
+      const next = this.nextQueued();
+      if (next === null) break;
+      this.queue.delete(next.id);
+      const topic = topicKey(next);
+      this.busyTopics.add(topic);
+      void this.execute(next)
+        .catch((error: unknown) => {
+          this.log({ event: "suduo.room_run.unexpected", runId: next.id, message: logMessageOf(error) });
+        })
+        .finally(() => {
+          this.busyTopics.delete(topic);
+          if (!this.stopped && this.queue.size > 0) this.pump();
+        });
+    }
   }
 
-  /** 按远程的排队顺序（前面还有几个）取下一个；同位置按创建时间。 */
+  /** 按远程的排队顺序（前面还有几个）取下一个能开的（话题没被占着）；同位置按创建时间。 */
   private nextQueued(): AgentRunSummaryDto | null {
     let best: AgentRunSummaryDto | null = null;
     for (const run of this.queue.values()) {
+      if (this.busyTopics.has(topicKey(run))) continue;
       if (best === null || compareQueued(run, best) < 0) {
         best = run;
       }
@@ -456,7 +460,7 @@ export class RoomAgentRunner {
       return;
     }
     let started;
-    this.starting = queued.id;
+    this.starting.add(queued.id);
     this.startAttempted.add(queued.id);
     try {
       started = await this.deps.remote.startAgentRun(queued.id);
@@ -466,7 +470,7 @@ export class RoomAgentRunner {
       this.scheduleRetrySync();
       return;
     } finally {
-      this.starting = null;
+      this.starting.delete(queued.id);
     }
     this.startFailures = 0;
     if (started.started) {
@@ -491,8 +495,8 @@ export class RoomAgentRunner {
       onStop: null,
       abandon: null,
     };
-    this.active = active;
-    this.log({ event: "suduo.room_run.started", runId: queued.id, roomId: queued.roomId });
+    this.actives.set(active.run.id, active);
+    this.log({ event: "suduo.room_run.started", runId: queued.id, roomId: queued.roomId, running: this.actives.size });
     let outcome: Outcome;
     try {
       outcome = await this.runTurn(active, agent);
@@ -500,14 +504,14 @@ export class RoomAgentRunner {
       outcome = { kind: "failed", reason: { code: "run_error", params: { detail: this.errorDetail(error) } } };
     }
     if (outcome.kind === "abandoned" || this.stopped) {
-      this.active = null;
+      this.actives.delete(active.run.id);
       this.log({ event: "suduo.room_run.abandoned", runId: active.run.id });
       return;
     }
     try {
       await this.report(active.run.id, outcome, active.context);
     } finally {
-      this.active = null;
+      this.actives.delete(active.run.id);
     }
     this.log({
       event: `suduo.room_run.${outcome.kind}`,
@@ -815,7 +819,7 @@ export class RoomAgentRunner {
     try {
       let accepted: SendMessageAccepted;
       try {
-        // 房间任务也计入本机名额（需求 4.11）：名额满了就在这里等到轮到（各家一次只跑一个房间任务由本执行器保证）。
+        // 房间任务也经本机调度（需求 4.11）：这个任务会话上一轮还在跑时在这里等它结束（同一话题一次一个由本执行器保证）。
         accepted = await this.deps.messages.send(
           sessionId,
           { content: [{ type: "text", text }] },
@@ -885,7 +889,7 @@ export class RoomAgentRunner {
         void this.deps.remote
           .progressAgentRun(runId, { ...progress, ...active.context, ...(eventsChanged && events !== null ? { events } : {}) })
           .then((run) => {
-            if (this.active === active && (run.stopRequested || run.status === "stopped")) {
+            if (this.actives.get(active.run.id) === active && (run.stopRequested || run.status === "stopped")) {
               this.requestStop(active);
             }
           })
@@ -938,7 +942,7 @@ export class RoomAgentRunner {
   private requestStop(active: ActiveRun): void {
     active.stopRequested = true;
     if (active.sessionId !== null && active.turnId === null) {
-      // 还在本机队列里等名额：撤掉，不用等轮到再开、再中断。
+      // 还在本机队列里等（这个会话上一轮没结束）：撤掉，不用等轮到再开、再中断。
       this.deps.cancelQueued?.(active.sessionId);
       return;
     }
@@ -1154,6 +1158,11 @@ function externalReadCode(error: unknown, connection: LarkConnectionDto["kind"])
   if (code === "LARK_PERMISSION" || code === "LARK_NOT_FOUND" || code === "LARK_SITE_MISMATCH") return "owner_lark_no_access";
   if (code === null && (connection === "no_app" || connection === "signed_out" || connection === "needs_relogin")) return "owner_lark_signed_out";
   return "owner_lark_unavailable";
+}
+
+/** 话题：同一家 Agent、同一讨论、同一串回复（对应同一个房间任务会话）。 */
+function topicKey(run: Pick<AgentRunSummaryDto, "agent" | "roomId" | "threadRootId">): string {
+  return `${run.agent.id}\u0000${run.roomId}\u0000${run.threadRootId}`;
 }
 
 function compareQueued(a: AgentRunSummaryDto, b: AgentRunSummaryDto): number {

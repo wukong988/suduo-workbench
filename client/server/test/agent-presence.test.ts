@@ -90,7 +90,7 @@ function createContext() {
         };
       },
     },
-    runs: () => ({ activeRun: null, queuedRuns: 2 }),
+    runs: () => ({ activeRun: null, activeRuns: [], queuedRuns: 2 }),
     onRegistered: (agent) => registered.push(agent),
     hostname: () => "MacBook-Pro.local",
     serverKey: () => server,

@@ -56,7 +56,8 @@ test("the repository's dynamic data-testid attributes do not create baseline dri
   // 仍为 15（Agent 接入整合 A1）：AI Agent 设置改成总览 + 详情页后，agent-row-${id}、agent-set-default-${id}
   // 只剩首启向导「连接 Agent」在用；总览每行用静态的 agent-overview-row，按行上的 data-agent-id 区分；
   // agents-concurrency-${agent.id} 留在总览。
-  expect(scan.dynamicEntries).toHaveLength(15);
+  // 15 -> 14：2026-10-23 不限同时运行的数量，AI Agent 设置里每家的并发上限选择（agents-concurrency-${agent.id}）随之去掉。
+  expect(scan.dynamicEntries).toHaveLength(14);
   expect(comparison.missingFromSource).toEqual([]);
   expect(comparison.missingFromBaseline).toEqual([]);
 });

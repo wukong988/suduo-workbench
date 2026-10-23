@@ -74,7 +74,7 @@ export function RunPanel({ onNavigate }: { onNavigate(): void }) {
     <div className="flex max-h-[min(560px,80vh)] flex-col" data-testid="run-panel">
       <header className="flex items-center justify-between border-b border-border px-4 py-2.5">
         <h2 className="m-0 text-small font-semibold">{text.title}</h2>
-        <span className="text-caption text-muted-foreground">{text.summary(snapshot.running.length, snapshot.limits.global)}</span>
+        <span className="text-caption text-muted-foreground">{text.summary(snapshot.running.length)}</span>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
         {cascade === null ? null : (
@@ -112,7 +112,7 @@ export function RunPanel({ onNavigate }: { onNavigate(): void }) {
           <section key={group.agentId} className="mb-2" data-testid="run-panel-agent" data-agent-id={group.agentId}>
             <h3 className="m-0 flex items-center justify-between px-2 py-1 text-caption font-medium text-muted-foreground">
               <span>{group.agentName}</span>
-              <span>{text.agentUsage(group.running.length, snapshot.limits.perAgent[group.agentId] ?? 1)}</span>
+              <span>{text.agentUsage(group.running.length)}</span>
             </h3>
             <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
               {[...group.running, ...group.queued].map((item) => (
@@ -128,11 +128,6 @@ export function RunPanel({ onNavigate }: { onNavigate(): void }) {
           </section>
         ))}
       </div>
-      <footer className="border-t border-border px-4 py-2">
-        <Link to="/settings/$section" params={{ section: "agents" }} onClick={onNavigate} className="text-caption text-primary-text hover:underline">
-          {text.settings}
-        </Link>
-      </footer>
     </div>
   );
 }

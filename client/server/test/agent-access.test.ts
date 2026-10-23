@@ -118,7 +118,7 @@ describe("接入设置（agent-settings.json 加字段，不升版本）", () =>
     const file = join(dir, "agent-settings.json");
     writeFileSync(file, JSON.stringify({ schemaVersion: 1, defaultAgentId: "claude-code", agents: { codex: { enabled: false, concurrency: 3 } } }));
     const store = new AgentSettingsStore(file);
-    expect(store.entry("codex")).toEqual({ enabled: false, binOverride: null, concurrency: 3, access: "agent", baseUrl: null, model: null, contextWindow: null });
+    expect(store.entry("codex")).toEqual({ enabled: false, binOverride: null, access: "agent", baseUrl: null, model: null, contextWindow: null });
     store.update({ agents: [{ id: "codex", access: "suduo_key", baseUrl: "https://llm.example.com/v1", model: "gpt-x", contextWindow: 200_000 }] });
     const saved = JSON.parse(readFileSync(file, "utf8")) as { schemaVersion: number; defaultAgentId: string; agents: Record<string, Record<string, unknown>> };
     expect(saved.schemaVersion).toBe(1);

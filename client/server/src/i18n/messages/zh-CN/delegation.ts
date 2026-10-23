@@ -4,7 +4,7 @@
  */
 export const delegation = {
   spec: {
-    agentList: "只读：列出这台电脑上可以委派的 Agent（id、名字、状态、正在运行 / 排队的回合数与并发上限）。委派前先看一下。",
+    agentList: "只读：列出这台电脑上可以委派的 Agent（id、名字、状态、正在运行 / 排队的回合数）。委派前先看一下。",
     start: {
       description:
         "把一个子任务交给本机另一个 Agent（开一个子会话）去做，立即返回委派 ID，不等它完成。" +
@@ -35,8 +35,8 @@ export const delegation = {
 
   reply: {
     agentsHeader: "可以委派的 Agent：",
-    agentLine: (id: string, name: string, status: string, running: number, queued: number, limit: number) =>
-      `- ${id}（${name}）· ${status} · 运行中 ${running}/${limit}${queued > 0 ? ` · 排队 ${queued}` : ""}`,
+    agentLine: (id: string, name: string, status: string, running: number, queued: number) =>
+      `- ${id}（${name}）· ${status} · 运行中 ${running}${queued > 0 ? ` · 排队 ${queued}` : ""}`,
     noAgents: "这台电脑上没有可以委派的 Agent（可能都没装、没登录或在设置里停用了）。",
     agentStatus: { ready: "就绪", installed: "已安装", unknown: "未确认" } as Record<string, string>,
     started: (id: string, agent: string, status: string) => `已委派给 ${agent}，委派 ID：${id}（${status}）。用 suduo_delegate_wait 等结果。`,

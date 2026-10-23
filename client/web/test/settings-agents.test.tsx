@@ -118,12 +118,10 @@ function agentSettings(
 ): AgentSettingsDto {
   return {
     defaultAgentId: "codex",
-    globalConcurrency: 4,
     agents: ["codex", "claude-code", "opencode", "gemini"].map((id) => ({
       id,
       enabled: id !== "opencode",
       binOverride: binOverrides[id] ?? null,
-      concurrency: 2,
       access: "agent" as const,
       baseUrl: null,
       keyMasked: null,
@@ -255,9 +253,9 @@ describe("AI Agent 总览", () => {
     const switches = rows.map((row) => q(row, "agent-enabled-switch"));
     expect(switches.map((item) => item?.getAttribute("aria-checked"))).toEqual(["true", "true", "false", "true"]);
     expect(switches[1]?.getAttribute("aria-label")).toBe("启用 Claude Code");
-    // 默认与同时运行照旧在顶部。
+    // 默认照旧在顶部；「同时运行」上限已去掉（2026-10-23）。
     expect(q(h.node, "agents-default")).not.toBeNull();
-    expect(q(h.node, "agents-concurrency")).not.toBeNull();
+    expect(q(h.node, "agents-concurrency")).toBeNull();
 
     const link = q(claude!, "agent-overview-link");
     expect(link?.getAttribute("aria-label")).toBe("Claude Code 的详情");

@@ -27,7 +27,6 @@ export interface SchedulerItemDto {
 export interface SchedulerSnapshotDto {
   running: SchedulerItemDto[];
   queued: SchedulerItemDto[];
-  limits: { global: number; perAgent: Record<string, number> };
 }
 
 /** 委派的状态（需求 4.3：排队中 / 运行中 / 已完成 / 失败 / 已取消；本机服务重启打断的为已中断）。 */

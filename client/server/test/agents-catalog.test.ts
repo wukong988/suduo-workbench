@@ -279,7 +279,6 @@ describe("Agent 状态检测", () => {
       id: "gemini",
       enabled: false,
       binOverride: "/opt/gemini",
-      concurrency: 2,
       // 接入（A2）：没设时用这家 Agent 自己的登录或配置。
       access: "agent",
       baseUrl: null,
@@ -288,14 +287,10 @@ describe("Agent 状态检测", () => {
       contextWindow: null,
       defaults: { model: null, effort: null },
     });
-    // 并发上限（多 Agent 协作 S8）：每家与合计都可改，范围 1–8。
-    const limited = agents.updateSettings({ agents: [{ id: "claude-code", concurrency: 3 }], globalConcurrency: 6 });
-    expect(limited.globalConcurrency).toBe(6);
-    expect(limited.agents.find((agent) => agent.id === "claude-code")?.concurrency).toBe(3);
-    expect(agents.concurrency("claude-code")).toBe(3);
-    expect(agents.globalConcurrency()).toBe(6);
-    expect(() => agents.updateSettings({ globalConcurrency: 0 })).toThrow();
-    expect(() => agents.updateSettings({ agents: [{ id: "codex", concurrency: 9 }] })).toThrow();
+    // 不限同时运行的数量（2026-10-23）：设置里没有上限了。
+    const listed = agents.settings();
+    expect(listed).not.toHaveProperty("globalConcurrency");
+    expect(listed.agents.every((agent) => !("concurrency" in agent))).toBe(true);
     expect(() => agents.updateSettings({ defaultAgentId: "nope" })).toThrow();
     expect(() => agents.loginCommand("codex")).toThrow();
     expect(agents.loginCommand("copilot")).toBe("copilot login");

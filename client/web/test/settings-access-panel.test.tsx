@@ -92,12 +92,10 @@ const CLAUDE = agent({
 function settingsWith(patch: Record<string, Partial<AgentSettingDto>> = {}): AgentSettingsDto {
   return {
     defaultAgentId: "codex",
-    globalConcurrency: 4,
     agents: ["codex", "claude-code"].map((id) => ({
       id,
       enabled: true,
       binOverride: null,
-      concurrency: 2,
       access: "agent" as const,
       baseUrl: null,
       keyMasked: null,

@@ -1,5 +1,5 @@
 /**
- * 多 Agent 协作（S8）：委派卡片、运行面板、排队提示、审批来源、停止级联、输入框 @ Agent 委派、并发设置。
+ * 多 Agent 协作（S8）：委派卡片、运行面板、排队提示、审批来源、停止级联、输入框 @ Agent 委派。
  */
 export const collab = {
   /** 委派、评审的卡住提醒（S12）：只提醒。 */
@@ -42,8 +42,8 @@ export const collab = {
     oneAgent: "一次只能委派给一个 Agent。",
   },
   queue: {
-    /** 名额满了，这条消息在排队（位置看侧栏「运行」，会随队列变化）。 */
-    queued: "这条消息在本机队列里排队（同时运行的回合到了上限，或这个会话前面还有没开始的），轮到了会自动开始。排在第几位可以在侧栏「运行」里看。",
+    /** 这个会话上一轮还没开始或还没结束，这条消息排在它后面（位置看侧栏「运行」）。 */
+    queued: "这个会话上一轮还没开始或还没结束，这条消息排在它后面，轮到了会自动开始。可以在侧栏「运行」里看。",
     dequeued: "排队中的消息已取消，没有发给 Agent。",
     dequeuedRestart: "本机服务重启了，这条排队的消息没有发出，需要的话请重发。",
     dequeuedInactive: "会话已归档或删除，这条排队的消息没有发出。",
@@ -303,8 +303,8 @@ export const collab = {
     button: "运行",
     buttonLabel: (running: number, queued: number) => `本机运行中 ${running} 个、排队 ${queued} 个`,
     title: "本机运行",
-    summary: (running: number, global: number) => `运行中 ${running}/${global}`,
-    agentUsage: (running: number, limit: number) => `${running}/${limit}`,
+    summary: (running: number) => `运行中 ${running}`,
+    agentUsage: (running: number) => `运行中 ${running}`,
     queuedTitle: "排队中",
     empty: "现在没有运行中的回合。",
     position: (position: number) => `第 ${position} 位`,
@@ -314,16 +314,9 @@ export const collab = {
     open: "打开会话",
     source: { user: "会话", delegate: "委派", room: "房间任务", review: "评审", trial: "试做" },
     loadFailed: (message: string) => `查不到本机运行情况：${message}`,
-    settings: "调整并发上限",
   },
   palette: {
     agents: "委派给 Agent",
     agentHint: (agent: string) => `把这条消息作为任务交给 ${agent}`,
-  },
-  settings: {
-    title: "同时运行",
-    description: "本机同时运行中的回合上限：超出的排队，不会拒绝。个人订阅有用量限制时可以调低。",
-    global: "全部 Agent 合计",
-    perAgent: (agent: string) => `${agent} 最多同时`,
   },
 };
