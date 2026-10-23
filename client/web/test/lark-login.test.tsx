@@ -129,6 +129,14 @@ afterEach(async () => {
 });
 
 describe("登录弹窗", () => {
+  it("授权页说应用没开通某些权限：「只申请基础权限登录」重开一次，只申请必需的权限（Lark 行评论 D5）", async () => {
+    await render(<LarkLoginDialog open onOpenChange={() => undefined} />);
+    expect(apiMocks.startLarkLogin).toHaveBeenLastCalledWith({});
+    expect(dialog()?.textContent).toContain("授权页说应用没开通某些权限？");
+    await act(async () => button("lark-login-basic-only")!.click());
+    expect(apiMocks.startLarkLogin).toHaveBeenLastCalledWith({ restart: true, basicOnly: true });
+  });
+
   it("打开就申请授权码：编号步骤、主要按钮「打开 Lark 授权页」点按时原样打开链接、大号授权码、倒计时、防钓鱼提示", async () => {
     const open = vi.fn();
     vi.stubGlobal("open", open);

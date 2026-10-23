@@ -17,6 +17,7 @@ import {
 import { formatDateTime, formatRelativeTime } from "../ui/format.js";
 import { requirementStatusLabel } from "../ui/requirement-status.js";
 import { useT } from "../i18n/provider.js";
+import { LarkComments } from "../features/lark/board/LarkComments.js";
 
 /** 外壳（会话列表）知道的关联需求。 */
 export interface LinkedRequirement {
@@ -264,6 +265,18 @@ function ExternalItemSummary({ remoteProjectId, item, onNavigate }: { remoteProj
             </div>
           ))}
         </section>
+      )}
+      {/* 这一行的 Lark 评论（Lark 行评论需求 4.3）：最近 3 条未解决的，「查看全部」去行详情页。读到这一行之后才显示（没登录时上面已说明）。 */}
+      {current === null ? null : (
+        <LarkComments
+          projectId={remoteProjectId}
+          recordId={item.recordId}
+          baseToken={item.baseToken}
+          tableId={item.tableId}
+          openUrl={current.sharedUrl}
+          limit={3}
+          onShowAll={() => onNavigate(href)}
+        />
       )}
     </div>
   );

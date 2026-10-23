@@ -38,11 +38,12 @@ export function useLarkLogin(options: { onSucceeded?(user: LarkUserDto | null): 
   }, [queryClient]);
 
   const start = useCallback(
-    async (restart = false) => {
+    /** basicOnly：只申请必需的权限（授权页说应用没开通可选的评论权限时，Lark 行评论 D5）。 */
+    async (restart = false, basicOnly = false) => {
       const mine = ++epoch.current;
       setPhase({ kind: "starting" });
       try {
-        const login = await api.startLarkLogin(restart ? { restart: true } : {});
+        const login = await api.startLarkLogin({ ...(restart ? { restart: true } : {}), ...(basicOnly ? { basicOnly: true } : {}) });
         if (epoch.current !== mine) return;
         setPhase({ kind: "pending", login, retrying: false });
         refresh();

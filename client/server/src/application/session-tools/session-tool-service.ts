@@ -45,6 +45,7 @@ import {
   isHandoffToolName,
   isChangeProposeToolName,
   isLarkToolName,
+  isLarkCommentCreateTool,
   isLarkWriteTool,
   isRequirementCreateTool,
   isReviewToolName,
@@ -184,6 +185,7 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
     const options = toolCallConfirmOptions(mcpName);
     const internal = internalToolName(mcpName);
     if (isRequirementCreateTool(internal)) return this.requirementCardExtras(sessionId, args, options);
+    if (isLarkCommentCreateTool(internal)) return this.larkCommentCardExtras(sessionId, args, options);
     if (!isLarkWriteTool(internal)) return { options };
     try {
       const context = this.deps.context.toolContext(sessionId);
@@ -191,6 +193,20 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
       if (context === null || lark === undefined) return { options };
       const preview = await lark.cardPreview(context, internal, isRecord(args) ? args : {});
       return preview.skip ? { skip: true } : { options, larkChange: preview.larkChange };
+    } catch (error) {
+      this.log({ event: "suduo.tool.card_extras_failed", sessionId, message: logReason(error) });
+      return { options };
+    }
+  }
+
+  /** Lark 发评论的卡（Lark 行评论需求 4.2）：Lark 用不了、参数不对不出卡（同 K22），对就带哪一行、回复哪条、正文。出错时只给选项。 */
+  private async larkCommentCardExtras(sessionId: string, args: unknown, options: ReadonlyArray<{ id: string; decision: string }>): Promise<ToolCardExtras> {
+    try {
+      const context = this.deps.context.toolContext(sessionId);
+      const lark = this.deps.larkTools;
+      if (context === null || lark === undefined) return { options };
+      const preview = await lark.commentCardPreview(context, isRecord(args) ? args : {});
+      return preview.skip ? { skip: true } : { options, larkComment: preview.larkComment };
     } catch (error) {
       this.log({ event: "suduo.tool.card_extras_failed", sessionId, message: logReason(error) });
       return { options };
@@ -351,6 +367,7 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
     expiresAt: number,
     ticket: boolean,
   ): Promise<ToolResult> {
+    if (isLarkCommentCreateTool(tool)) return this.larkCommentWrite(context, args, call, expiresAt, ticket);
     const f = toolFormat(context.locale);
     const lark = this.deps.larkTools;
     if (lark === undefined) return failure(f.t.toolReply.dispatch.unknownTool(tool));
@@ -385,6 +402,57 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
       return failure(outcome === "decline" ? write.declined : outcome === "timeout" ? write.timedOut : outcome === "no-thread" ? write.noThread : write.interrupted);
     }
     return lark.executeWrite(context, prepared.prepared);
+  }
+
+  /**
+   * Lark 发评论 / 回复评论（Lark 行评论需求 4.1、4.2、R3）：同 Lark 写工具——
+   * 1. 登录状态与参数（不能用、正文不对时直接说明，不出卡，K22）；
+   * 2. Agent 调用前已问过（通行票）或本会话已完全同意 → 直接发；
+   * 3. 否则兜底挂起：回复的评论找不到、已解决、不在这一行就说明（不出卡），再弹带「哪一行 / 回复谁 / 正文」的确认卡；
+   *    超时、回合中断按「未同意」返回，不转草稿。
+   */
+  private async larkCommentWrite(
+    context: ToolSessionContext,
+    args: Record<string, unknown>,
+    call: { requestKey: string; signal: AbortSignal },
+    expiresAt: number,
+    ticket: boolean,
+  ): Promise<ToolResult> {
+    const f = toolFormat(context.locale);
+    const tool = "suduo_lark_comment_create";
+    const lark = this.deps.larkTools;
+    if (lark === undefined) return failure(f.t.toolReply.dispatch.unknownTool(tool));
+    const prepared = await lark.prepareComment(context, args);
+    if (!prepared.ok) return prepared.result;
+    if (call.signal.aborted) return failure(f.t.larkTools.reply.write.interrupted);
+    const mcpName = mcpToolName(tool);
+    const approved = this.preApproved(context.sessionId, mcpName, ticket);
+    if (approved !== null) {
+      this.log({ event: "suduo.tool.pre_approved", sessionId: context.sessionId, tool, how: approved });
+      return lark.executeComment(context, prepared.prepared);
+    }
+    const preview = await lark.previewCommentWithin(context, prepared.prepared);
+    if (!preview.ok) return preview.result;
+    const agentId = this.safeAgentOf(context.sessionId);
+    const card: ToolCallConfirmationDto = {
+      tool: mcpName,
+      upstreamTool: null,
+      source: { kind: "suduo" },
+      risk: "write",
+      arguments: toolCallArguments(args),
+      agentId,
+      agentName: agentId === null ? null : (AGENT_CATALOG.find((agent) => agent.id === agentId)?.displayName ?? agentId),
+      channel: "fallback",
+      expiresAt,
+      larkComment: preview.preview,
+    };
+    const outcome = await this.askConfirmation(context.sessionId, card, mcpName, toolCallConfirmOptions(mcpName), call, expiresAt);
+    if (outcome !== "accept") {
+      this.log({ event: "suduo.tool.lark_not_approved", sessionId: context.sessionId, tool, outcome });
+      const write = f.t.larkTools.reply.write;
+      return failure(outcome === "decline" ? f.t.larkTools.reply.commentWrite.declined : outcome === "timeout" ? write.timedOut : outcome === "no-thread" ? write.noThread : write.interrupted);
+    }
+    return lark.executeComment(context, prepared.prepared);
   }
 
   /**
@@ -1045,6 +1113,8 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
           return lark.fields(context);
         case "suduo_lark_doc_read":
           return lark.docRead(context, args);
+        case "suduo_lark_comment_list":
+          return lark.commentList(context, args);
         default:
           return Promise.resolve(failure(text.dispatch.unknownTool(tool)));
       }
@@ -1060,6 +1130,8 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
         const lark = this.deps.larkTools;
         return lark === undefined ? Promise.resolve(failure(toolFormat(context.locale).t.larkTools.reply.notConfigured)) : lark.currentRecord(context);
       }
+      // 评论在 Lark 这一行上（Lark 行评论需求 4.1）：直接读这一行的评论；附件仍在 Lark 里看。
+      if (tool === "suduo_requirement_comments" && this.deps.larkTools !== undefined) return this.deps.larkTools.commentList(context, {});
       if (tool === "suduo_requirement_comments" || tool === "suduo_requirement_attachments" || tool === "suduo_attachment_view") {
         return Promise.resolve(textResult(toolFormat(context.locale).t.larkTools.reply.elsewhere));
       }

@@ -1,5 +1,5 @@
 import { queryOptions, useQuery, type QueryClient } from "@tanstack/react-query";
-import type { LarkConnectionDto, LarkScope, LarkSite } from "@suduo/client-contracts";
+import { REQUIRED_LARK_SCOPES, type LarkConnectionDto, type LarkScope, type LarkSite } from "@suduo/client-contracts";
 import { api } from "../../api/client.js";
 import type { Messages } from "../../i18n/messages/index.js";
 import { roomKeys } from "../rooms/keys.js";
@@ -47,8 +47,16 @@ export function larkAlert(connection: LarkConnectionDto | undefined): "danger" |
   if (connection.kind === "app_error") return "danger";
   if (connection.kind === "needs_relogin") return "warning";
   if ((connection.roomTaskNotice ?? null) !== null) return "warning";
-  if (connection.kind === "signed_in" && connection.missingScopes.length > 0) return "warning";
+  if (connection.kind === "signed_in" && missingRequiredScopes(connection).length > 0) return "warning";
   return null;
+}
+
+/**
+ * 缺的必需权限（不含可选的评论权限，Lark 行评论需求 D5）：设置导航的提醒点与「已登录」的颜色只看它——
+ * 不用评论的团队不该一直看到提醒；可选的缺了在设置的权限清单里逐项列出。
+ */
+export function missingRequiredScopes(connection: Pick<LarkConnectionDto, "missingScopes">): LarkScope[] {
+  return connection.missingScopes.filter((scope) => (REQUIRED_LARK_SCOPES as readonly string[]).includes(scope));
 }
 
 /** 权限名清单（复制给管理员用）。 */

@@ -84,6 +84,7 @@ import { LaunchAccess, OPENAI_DEFAULT_BASE_URL } from "./application/agents/laun
 import { agentKeyRef, LocalSecretStore } from "./application/secrets/local-secret-store.js";
 import { LarkAuth } from "./application/lark/lark-auth.js";
 import { larkCacheSignal, LarkBoardService } from "./application/lark/lark-board-service.js";
+import { LarkCommentService } from "./application/lark/lark-comment-service.js";
 import { LarkChangeExecutor } from "./application/lark/lark-change-executor.js";
 import { LarkTools } from "./application/session-tools/lark-tools.js";
 import { ChangeProposalTools } from "./application/session-tools/change-proposal-tools.js";
@@ -91,6 +92,7 @@ import { ChangeProposalService } from "./application/lark/change-proposal-servic
 import { ExternalSessionRefRepository } from "./infrastructure/db/repositories/external-session-ref-repository.js";
 import { LarkBitable } from "./infrastructure/lark/lark-bitable.js";
 import { LarkClient } from "./infrastructure/lark/lark-client.js";
+import { LarkComments } from "./infrastructure/lark/lark-comments.js";
 import { LarkDispatchers } from "./infrastructure/lark/proxy-dispatcher.js";
 import { AgentModelCache, agentModelsPathFor } from "./application/agents/agent-model-cache.js";
 import { acpModelOptions, claudeModelOptions, turnModelResolver } from "./application/agents/agent-models.js";
@@ -483,12 +485,22 @@ export function createSuDuoApplication(
       : { endpoints: () => ({ open: options.larkDevEndpoint!, accounts: options.larkDevEndpoint! }) }),
   });
   // Lark 看板（需求看板接入 Lark X3）：以本人身份读表，整理成看板与行详情；看板配置与锚点在云端。
-  const larkBitable = new LarkBitable(new LarkClient({ tokens: larkAuth, fetch: larkDispatchers.fetch }));
+  const larkClient = new LarkClient({ tokens: larkAuth, fetch: larkDispatchers.fetch });
+  const larkBitable = new LarkBitable(larkClient);
   const larkBoard = new LarkBoardService({
     bitable: larkBitable,
     remote: requirementsRemote,
     appSite: () => settingsService.larkApp()?.site ?? null,
     larkUserKey: () => larkAuth.currentUser()?.openId ?? "",
+  });
+  // Lark 行评论：以本人身份读写一行的评论（列评论一次给整个多维表格，本机按行筛、缓存 30 秒）。
+  const larkComments = new LarkCommentService({
+    comments: new LarkComments(larkClient),
+    views: (baseToken, tableId) => larkBitable.views(baseToken, tableId),
+    remote: requirementsRemote,
+    appSite: () => settingsService.larkApp()?.site ?? null,
+    currentUser: () => larkAuth.currentUser(),
+    log: (line) => console.info(JSON.stringify(line)),
   });
   // 会话里写 Lark（X4）：按表串行、写冲突重试；X6 的改动提案复用同一个执行器（同一张表的写一起排队）。
   const larkChanges = new LarkChangeExecutor({ bitable: larkBitable, currentUser: () => larkAuth.currentUser() });
@@ -541,6 +553,7 @@ export function createSuDuoApplication(
     bitable: larkBitable,
     board: larkBoard,
     executor: larkChanges,
+    comments: larkComments,
     connection: () => larkAuth.connection(),
     remote: requirementsRemote,
     // 写成之后丢掉这个项目的看板缓存：看板与详情下次读到写入后的值（X7 复核 M3）。
@@ -550,6 +563,7 @@ export function createSuDuoApplication(
   larkSessionChanged = () => {
     larkBoard.dropAll();
     larkTools.dropAll();
+    larkComments.dropAll();
   };
   // 讨论里的改动提案（X6）：所有者本机的提案工具（只存 SuDuo 自己的提案）与点按者本机的预览 / 执行（同一个按表串行的执行器）。
   const proposalTools = new ChangeProposalTools({
@@ -1203,7 +1217,7 @@ export function createSuDuoApplication(
     sharedDrafts: sharedDraftService,
     codexAccount,
     lark: larkAuth,
-    larkBoard: { service: larkBoard, remote: requirementsRemote, onBoardChanged: (projectId) => larkTools.dropProject(projectId) },
+    larkBoard: { service: larkBoard, remote: requirementsRemote, onBoardChanged: (projectId) => larkTools.dropProject(projectId), comments: larkComments },
     changeProposals: { service: changeProposals, remote: requirementsRemote },
     capabilities: { store: capabilityStore, pool: upstreamMcp, skills: skillInstaller },
     sessionAiRules: projectRulesService,

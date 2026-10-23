@@ -137,8 +137,13 @@ describe("设置 › Lark", () => {
       "bitable:app",
       "docx:document:readonly",
       "wiki:wiki:readonly",
+      // 可选的评论权限（Lark 行评论需求 D5）也列出来，便于管理员一起开通。
+      "docs:document.comment:read",
+      "docs:document.comment:create",
+      "contact:user.basic_profile:readonly",
     ]);
     expect(setup.textContent).toContain("保持登录");
+    expect(setup.textContent).toContain("查看评论（可选）");
     expect(setup.textContent).toContain("不需要在开发者后台登记回调地址。");
     expect(setup.querySelector<HTMLAnchorElement>('a[href="https://open.larksuite.com/app"]')).not.toBeNull();
     await click(setup.querySelector('[data-testid="lark-copy-scopes"]'));
@@ -194,6 +199,9 @@ describe("设置 › Lark", () => {
       ["bitable:app", "false"],
       ["docx:document:readonly", "false"],
       ["wiki:wiki:readonly", "true"],
+      ["docs:document.comment:read", "false"],
+      ["docs:document.comment:create", "false"],
+      ["contact:user.basic_profile:readonly", "false"],
     ]);
     expect(root.textContent).toContain("缺「知识库读取」：知识库里的文档读不了");
     expect(root.textContent).toContain("管理员开通后，重新登录以获得新权限。");
@@ -208,6 +216,21 @@ describe("设置 › Lark", () => {
 
     await click(root.querySelector('[data-testid="lark-switch"]'));
     expect(document.querySelector('[data-testid="lark-login-dialog"]')?.textContent).toContain("换个 Lark 账号");
+  });
+
+  it("只缺可选的评论权限：清单里标出并说明影响，但「已登录」不变黄、设置导航不带提醒点（Lark 行评论需求 D5）", async () => {
+    apiMocks.larkConnection.mockResolvedValue({
+      ...SIGNED_IN,
+      grantedScopes: ["offline_access", "bitable:app", "docx:document:readonly", "wiki:wiki:readonly"],
+      missingScopes: ["docs:document.comment:read", "docs:document.comment:create", "contact:user.basic_profile:readonly"],
+    });
+    await open();
+    const root = group();
+    const missing = [...root.querySelectorAll<HTMLElement>('[data-scope][data-missing="true"]')].map((item) => item.dataset["scope"]);
+    expect(missing).toEqual(["docs:document.comment:read", "docs:document.comment:create", "contact:user.basic_profile:readonly"]);
+    expect(root.textContent).toContain("缺「查看评论」：看不到 Lark 行的评论");
+    expect(root.querySelector('[data-testid="lark-relogin-scopes"]')).not.toBeNull();
+    expect(navDot()).toBeNull();
   });
 
   it("退出登录后，以 Lark 身份读到的一切（看板、行详情、提案预览……）整组重读，不只是连接状态（X7 复核 M3）", async () => {

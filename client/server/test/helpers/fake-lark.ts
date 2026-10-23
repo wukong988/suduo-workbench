@@ -52,6 +52,25 @@ export interface FakeBase {
   tables: FakeTable[];
 }
 
+/** 假评论（与列评论接口的 items 同形；`base_record_id` 是这条评论挂在哪一行，见 recordIdOfComment）。 */
+export interface FakeComment {
+  comment_id: string;
+  user_id: string;
+  create_time: number;
+  is_solved: boolean;
+  is_whole: boolean;
+  base_record_id?: string;
+  reply_list: { replies: FakeCommentReply[] };
+}
+
+export interface FakeCommentReply {
+  reply_id: string;
+  user_id: string;
+  create_time: number;
+  content: { elements: Array<Record<string, unknown>> };
+  extra?: { image_list?: string[] };
+}
+
 export interface FakeReply {
   status?: number;
   json?: unknown;
@@ -98,6 +117,16 @@ export class FakeLark {
   readonly docs = new Map<string, { title: string; content: string }>();
   /** 接下来几次写请求回写冲突（1254291，HTTP 200，同真实接口）。 */
   writeConflicts = 0;
+  /** 评论（base token → 整个多维表格的评论；Lark 行评论）。 */
+  readonly comments = new Map<string, FakeComment[]>();
+  /** 通讯录名字（open_id → 名字，basic_batch 用）。 */
+  readonly userNames = new Map<string, string>();
+  /** 评论接口回「用户没授予这项权限」（99991679）。 */
+  commentScopeDenied = false;
+  /** 名字查询回「没有权限」（99991679）。 */
+  namesDenied = false;
+  /** 列评论时每条评论在列表里最多带几条回复（多的要用 replies 接口取，has_more = true）。 */
+  listReplyLimit = 100;
   /** 写请求处理前等多久（测按表串行）。 */
   writeDelayMs = 0;
   /** 同时在处理的写请求的最大数。 */
@@ -245,7 +274,15 @@ export class FakeLark {
         if (node === undefined) return { status: 400, json: { code: 131005, msg: "node not found" } };
         return { json: { code: 0, msg: "success", data: { node: { ...node, node_token: request.query.get("token"), space_id: "space-1", obj_edit_time: "1700000000" } } } };
       }
+      case "POST /open-apis/contact/v3/users/basic_batch": {
+        if (!this.authorized(request)) return { status: 401, json: { code: 99991668, msg: "Invalid access token for authorization" } };
+        if (this.namesDenied) return { status: 400, json: { code: 99991679, msg: "Unauthorized. You do not have permission" } };
+        const ids = Array.isArray(parseJson(request.body)["user_ids"]) ? (parseJson(request.body)["user_ids"] as string[]) : [];
+        return ok({ users: ids.flatMap((id) => (this.userNames.has(id) ? [{ user_id: id, name: this.userNames.get(id) }] : [])) });
+      }
       default: {
+        const comment = this.commentReply(request);
+        if (comment !== null) return comment;
         const docx = this.docxReply(request);
         if (docx !== null) return docx;
         const write = await this.writeReply(request);
@@ -255,6 +292,64 @@ export class FakeLark {
         return { status: 404, json: { code: 404, msg: "not found" } };
       }
     }
+  }
+
+  /**
+   * 评论（Lark 行评论）：`GET /open-apis/drive/v1/files/:token/comments`、`GET …/comments/:id/replies`、
+   * `POST …/new_comments`（挂在行上）、`POST …/comments/:id/replies`。file_type 必须是 bitable。
+   */
+  private commentReply(request: FakeRequest): FakeReply | null {
+    const match = /^\/open-apis\/drive\/v1\/files\/([^/]+)\/(comments|new_comments)(?:\/([^/]+)\/replies)?$/u.exec(request.path);
+    if (match === null) return null;
+    if (!this.authorized(request)) return { status: 401, json: { code: 99991668, msg: "Invalid access token for authorization" } };
+    if (this.commentScopeDenied) return { status: 400, json: { code: 99991679, msg: "Unauthorized. You do not have permission" } };
+    const [, rawToken, kind, commentId] = match;
+    const token = decodeURIComponent(rawToken!);
+    const body = parseJson(request.body);
+    const fileType = request.method === "GET" || kind === "comments" ? request.query.get("file_type") : body["file_type"];
+    if (fileType !== "bitable") return { status: 400, json: { code: 1069302, msg: "param error: file_type" } };
+    const list = this.comments.get(token) ?? [];
+    this.comments.set(token, list);
+    this.counter += 1;
+    const now = 1_760_000_000 + this.counter;
+    if (kind === "new_comments" && request.method === "POST") {
+      const anchor = (body["anchor"] ?? {}) as Record<string, unknown>;
+      if (typeof anchor["base_record_id"] !== "string" || typeof anchor["base_view_id"] !== "string") return { status: 400, json: { code: 1069302, msg: "param error: anchor" } };
+      const elements = Array.isArray(body["reply_elements"]) ? (body["reply_elements"] as Array<Record<string, unknown>>) : [];
+      const created: FakeComment = {
+        comment_id: `c${String(now)}`,
+        user_id: this.openId,
+        create_time: now,
+        is_solved: false,
+        is_whole: false,
+        base_record_id: anchor["base_record_id"],
+        reply_list: {
+          replies: [{ reply_id: `r${String(now)}`, user_id: this.openId, create_time: now, content: { elements: elements.map((element) => ({ type: "text_run", text_run: { text: element["text"] } })) } }],
+        },
+      };
+      list.push(created);
+      return ok({ comment_id: created.comment_id, reply_id: created.reply_list.replies[0]!.reply_id, created_at: new Date(now * 1000).toISOString() });
+    }
+    if (commentId !== undefined) {
+      const target = list.find((item) => item.comment_id === decodeURIComponent(commentId));
+      if (target === undefined) return { status: 400, json: { code: 1069307, msg: "comment not exist" } };
+      if (request.method === "POST") {
+        if (target.is_solved) return { status: 400, json: { code: 1069302, msg: "param error: comment is solved" } };
+        const content = (body["content"] ?? {}) as { elements?: Array<Record<string, unknown>> };
+        const reply: FakeCommentReply = { reply_id: `r${String(now)}`, user_id: this.openId, create_time: now, content: { elements: content.elements ?? [] } };
+        target.reply_list.replies.push(reply);
+        return ok({ reply_id: reply.reply_id, user_id: this.openId, create_time: now });
+      }
+      return ok(page(target.reply_list.replies, request.query));
+    }
+    if (request.method !== "GET") return { status: 404, json: { code: 404, msg: "not found" } };
+    const listed = page(list, request.query).items.map((item) => {
+      const replies = item.reply_list.replies;
+      const more = replies.length > this.listReplyLimit;
+      return { ...item, reply_list: { replies: replies.slice(0, this.listReplyLimit) }, has_more: more, ...(more ? { page_token: String(this.listReplyLimit) } : {}) };
+    });
+    const paged = page(list, request.query);
+    return ok({ ...paged, items: listed });
   }
 
   /** 文档：`GET /open-apis/docx/v1/documents/:id`（标题）与 `…/raw_content`（纯文本）。 */

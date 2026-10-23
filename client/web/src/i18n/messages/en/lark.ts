@@ -11,6 +11,9 @@ export const lark: typeof zh = {
     "bitable:app": { label: "Read and write Base", impact: "Without “Read and write Base”, the Lark board can't load and agent writes to Lark will fail" },
     "docx:document:readonly": { label: "Read docs", impact: "Without “Read docs”, agents can't read the Lark docs linked from a row" },
     "wiki:wiki:readonly": { label: "Read wiki", impact: "Without “Read wiki”, docs in the wiki can't be read" },
+    "docs:document.comment:read": { label: "View comments (optional)", impact: "Without “View comments”, a Lark row's comments don't show, and the agent can't read them" },
+    "docs:document.comment:create": { label: "Add comments (optional)", impact: "Without “Add comments”, the agent can't post comments in Lark" },
+    "contact:user.basic_profile:readonly": { label: "Basic user info (optional)", impact: "Without “Basic user info”, commenters show as “Lark user”" },
   },
   reloginReasons: {
     expired: "it wasn't used for a while (more than 7 days), or the authorization is a year old and Lark asks for it again",
@@ -138,6 +141,8 @@ export const lark: typeof zh = {
     waiting: "Waiting for authorization…",
     expiresIn: (time: string) => `Expires in ${time}`,
     retrying: "Can't reach Lark right now. Retrying…",
+    basicOnlyHint: "Authorization page says the app lacks some permissions?",
+    basicOnly: "Sign in with basic permissions only",
     phishing: "Only authorize a sign-in you just started in SuDuo yourself. Don't authorize links or codes someone sent you.",
     switchHint: "To use another account, switch to it in your browser first, then open the authorization page; to sign in again with the same account (for example, after your admin turned on new permissions), just open the page. Your current sign-in keeps working until the new one succeeds.",
     codeLabel: "Sign-in code",

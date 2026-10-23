@@ -3,6 +3,7 @@ import {
   toolCallConfirmOptions,
   type JsonValue,
   type LarkChangePreviewDto,
+  type LarkCommentPreviewDto,
   type RequirementCreatePreviewDto,
   type RuntimeToolServer,
   type ToolCallSourceDto,
@@ -46,6 +47,8 @@ export type ToolCardExtras =
       options: ReadonlyArray<{ id: string; decision: string }>;
       larkChange?: LarkChangePreviewDto;
       requirementCreate?: RequirementCreatePreviewDto;
+      /** Lark 发评论的卡（Lark 行评论需求 4.2）。 */
+      larkComment?: LarkCommentPreviewDto;
     };
 
 /** 补充里要放进确认卡（`toolCall`）的预览：Lark 改动、要建的需求。三家运行时出卡时展开进卡里。 */
@@ -54,6 +57,7 @@ export function toolCardPreviews(extras: ToolCardExtras): Record<string, JsonVal
   return {
     ...(extras.larkChange === undefined ? {} : { larkChange: extras.larkChange as unknown as JsonValue }),
     ...(extras.requirementCreate === undefined ? {} : { requirementCreate: extras.requirementCreate as unknown as JsonValue }),
+    ...(extras.larkComment === undefined ? {} : { larkComment: extras.larkComment as unknown as JsonValue }),
   };
 }
 

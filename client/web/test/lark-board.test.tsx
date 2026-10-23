@@ -16,6 +16,7 @@ const apiMocks = vi.hoisted(() => ({
   larkBoard: vi.fn(),
   externalItems: vi.fn(),
   larkRecord: vi.fn(),
+  larkRecordComments: vi.fn(),
   externalItemActivity: vi.fn(),
   larkInspect: vi.fn(),
   putExternalBoard: vi.fn(),
@@ -318,6 +319,7 @@ beforeEach(() => {
   apiMocks.testRequirementsSettings.mockResolvedValue({ ok: true, features: ["external_board_v1"] });
   apiMocks.externalBoard.mockResolvedValue({ board: config() });
   apiMocks.larkConnection.mockResolvedValue(connection());
+  apiMocks.larkRecordComments.mockResolvedValue({ recordId: "rec1", comments: [], truncated: false, namesAvailable: true, unattributed: 0, fetchedAt: new Date().toISOString() });
   apiMocks.larkBoard.mockResolvedValue(boardData());
   apiMocks.externalItems.mockResolvedValue({ items: [anchor()] });
   apiMocks.larkRecord.mockResolvedValue(record());
@@ -630,6 +632,128 @@ describe("Lark 看板", () => {
     expect(apiMocks.larkBoard).toHaveBeenCalledWith("proj-1", { view: "vewDev" });
     expect($("lark-view-menu")?.textContent).toBe("视图「开发中」");
     expect($$("lark-row").map((row) => row.getAttribute("aria-label"))).toEqual(["订单导出", "LK-12 注册流程简化", "（无标题）"]);
+  });
+});
+
+/** 评论（Lark 行评论需求 4.3）：第一条回复是正文。 */
+function larkComment(id: string, minutesAgo: number, author: { openId: string; name: string | null; isMe?: boolean }, body: string, extra: { solved?: boolean; replies?: Array<{ author: { openId: string; name: string | null; isMe?: boolean }; text: string }> } = {}) {
+  const at = new Date(Date.now() - minutesAgo * 60_000).toISOString();
+  const reply = (who: { openId: string; name: string | null; isMe?: boolean }, text: string, index: number) => ({
+    id: `${id}-r${String(index)}`,
+    author: { openId: who.openId, name: who.name, isMe: who.isMe ?? false },
+    createdAt: at,
+    segments: [{ type: "text" as const, text }],
+    hasImages: false,
+  });
+  return {
+    id,
+    author: { openId: author.openId, name: author.name, isMe: author.isMe ?? false },
+    solved: extra.solved ?? false,
+    createdAt: at,
+    replies: [reply(author, body, 0), ...(extra.replies ?? []).map((item, index) => reply(item.author, item.text, index + 1))],
+  };
+}
+
+describe("Lark 行评论（Lark 行评论需求 4.3）", () => {
+  it("详情页：未解决的按时间先后、回复缩进、自己写的标「你」、@ 的人显示名字；已解决的折叠，点开看；「在 Lark 里评论」打开这一行", async () => {
+    apiMocks.larkRecord.mockResolvedValue(record({ externalItem: anchor() }));
+    apiMocks.externalItemActivity.mockResolvedValue({ items: [], nextCursor: null });
+    apiMocks.larkRecordComments.mockResolvedValue({
+      recordId: "rec1",
+      comments: [
+        larkComment("c1", 120, { openId: "ou_pm", name: "产品" }, "旧接口保留到 0.15"),
+        {
+          ...larkComment("c2", 60, { openId: "ou_qa", name: "测试" }, "", { replies: [{ author: { openId: "ou_me", name: "小苏", isMe: true }, text: "在改" }] }),
+          replies: [
+            {
+              id: "c2-r0",
+              author: { openId: "ou_qa", name: "测试", isMe: false },
+              createdAt: new Date().toISOString(),
+              segments: [{ type: "text" as const, text: "导出超时，" }, { type: "mention" as const, openId: "ou_pm", name: "产品" }],
+              hasImages: true,
+            },
+            { id: "c2-r1", author: { openId: "ou_me", name: "小苏", isMe: true }, createdAt: new Date().toISOString(), segments: [{ type: "text" as const, text: "在改" }], hasImages: false },
+          ],
+        },
+        larkComment("c0", 600, { openId: "ou_pm", name: "产品" }, "早先的问题", { solved: true }),
+      ],
+      truncated: false,
+      namesAvailable: true,
+      unattributed: 0,
+      fetchedAt: new Date().toISOString(),
+    });
+    await renderApp("/p/proj-1/requirements/lark/rec1");
+    expect(apiMocks.larkRecordComments).toHaveBeenCalledWith("proj-1", "rec1", { baseToken: "bascnBase1", tableId: "tblReq" });
+    const section = $("lark-comments")!;
+    expect(section.querySelector("h3")?.textContent).toBe("Lark 评论3 条");
+    expect($$("lark-comment").map((item) => item.dataset["commentId"])).toEqual(["c1", "c2"]);
+    expect($$("lark-comment")[1]!.textContent).toContain("导出超时，@产品");
+    expect($$("lark-comment")[1]!.textContent).toContain("[图片]");
+    expect($$("lark-comment")[1]!.textContent).toContain("小苏（你）");
+    expect($("lark-comments-open")?.getAttribute("href")).toBe("https://acme.larksuite.com/record/rec1");
+    expect($("lark-comment-solved-list")).toBeNull();
+    await click($("lark-comments-solved-toggle"));
+    expect($("lark-comment-solved-list")?.textContent).toContain("早先的问题");
+    // 评论区只看：没有发评论的输入框。
+    expect(section.querySelector("textarea, input")).toBeNull();
+  });
+
+  it("速览：只显示最近 3 条未解决的，「查看全部 N 条」进详情页", async () => {
+    apiMocks.larkRecordComments.mockResolvedValue({
+      recordId: "rec1",
+      comments: [1, 2, 3, 4].map((index) => larkComment(`c${String(index)}`, 100 - index, { openId: "ou_pm", name: "产品" }, `第 ${String(index)} 条`)),
+      truncated: false,
+      namesAvailable: true,
+      unattributed: 0,
+      fetchedAt: new Date().toISOString(),
+    });
+    await renderApp("/p/proj-1/requirements?board=lark&lark=rec1");
+    const peek = $("lark-peek")!;
+    expect([...peek.querySelectorAll<HTMLElement>('[data-testid="lark-comment"]')].map((item) => item.dataset["commentId"])).toEqual(["c2", "c3", "c4"]);
+    await click(peek.querySelector('[data-testid="lark-comments-show-all"]'));
+    expect(location().pathname).toBe("/p/proj-1/requirements/lark/rec1");
+  });
+
+  it("没评论；缺「查看评论」权限：说明怎么开通 + 重新登录；缺名字权限时说明", async () => {
+    apiMocks.larkRecord.mockResolvedValue(record());
+    await renderApp("/p/proj-1/requirements/lark/rec1");
+    expect($("lark-comments-empty")?.textContent).toBe("这一行还没有评论");
+    await act(async () => root!.unmount());
+    root = null;
+    apiMocks.larkRecordComments.mockRejectedValue(new ApiClientError(403, "LARK_PERMISSION", "缺少 Lark 权限", { reason: "scope" }));
+    await renderApp("/p/proj-1/requirements/lark/rec1");
+    expect($("lark-comments-scope")?.textContent).toContain("读评论需要 Lark 的「查看评论」权限");
+    expect($("lark-comments-scope")?.querySelector('[data-testid="lark-relogin-scopes"]')).not.toBeNull();
+    // 这一行的其他内容照常显示。
+    expect($("lark-record-title")?.textContent).toBe("注册流程简化");
+    await act(async () => root!.unmount());
+    root = null;
+    apiMocks.larkRecordComments.mockResolvedValue({
+      recordId: "rec1",
+      comments: [larkComment("c1", 5, { openId: "ou_pm", name: null }, "没名字")],
+      truncated: true,
+      namesAvailable: false,
+      unattributed: 2,
+      fetchedAt: new Date().toISOString(),
+    });
+    await renderApp("/p/proj-1/requirements/lark/rec1");
+    expect($("lark-comment")?.textContent).toContain("Lark 用户");
+    expect($("lark-comments")?.textContent).toContain("缺「获取用户基本信息」权限");
+    expect($("lark-comments")?.textContent).toContain("只读了最近的一部分");
+    expect($("lark-comments-unattributed")?.textContent).toBe("这张表另有 2 条评论认不出属于哪一行，没有列出");
+  });
+
+  it("这一行的评论全都认不出属于哪一行：不说「还没有评论」，说明去 Lark 里看；读不到后不再定时重读", async () => {
+    apiMocks.larkRecord.mockResolvedValue(record());
+    apiMocks.larkRecordComments.mockResolvedValue({ recordId: "rec1", comments: [], truncated: false, namesAvailable: true, unattributed: 3, fetchedAt: new Date().toISOString() });
+    await renderApp("/p/proj-1/requirements/lark/rec1");
+    expect($("lark-comments-empty")).toBeNull();
+    expect($("lark-comments-unattributed")?.textContent).toContain("3 条评论各挂在哪一行");
+    const query = queryClient!.getQueryCache().find({ queryKey: larkBoardKeys.comments("proj-1", "rec1", "bascnBase1", "tblReq") })!;
+    const interval = query.options.refetchInterval as (q: typeof query) => number | false;
+    expect(interval(query)).toBe(60_000);
+    query.setState({ status: "error" });
+    expect(interval(query)).toBe(false);
   });
 });
 

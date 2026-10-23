@@ -20,6 +20,8 @@ import { ApprovalService } from "../src/application/approval-service.js";
 import { EventLedger } from "../src/application/event-ledger.js";
 import { LarkBoardService } from "../src/application/lark/lark-board-service.js";
 import { LarkChangeExecutor, LarkWriteUnconfirmedError } from "../src/application/lark/lark-change-executor.js";
+import { LarkCommentService } from "../src/application/lark/lark-comment-service.js";
+import { LarkComments } from "../src/infrastructure/lark/lark-comments.js";
 import { ChangeProposalService } from "../src/application/lark/change-proposal-service.js";
 import { RequirementsV2Service } from "../src/application/requirements-v2-service.js";
 import { messagesFor } from "../src/i18n/messages/index.js";
@@ -303,7 +305,14 @@ async function harness(options: { kind?: LarkConnectionKind; items?: ExternalIte
   const executor = new LarkChangeExecutor({ bitable, currentUser: () => connection().user, sleep: async () => undefined });
   // 写成之后（X7 复核 M3）：与 server-application 一致，丢掉这个项目的看板缓存；这里另记一笔供断言。
   const afterWrite = vi.fn((projectId: string) => board.dropCache(projectId));
-  const larkTools = new LarkTools({ bitable, board, executor, connection, remote, afterWrite });
+  const comments = new LarkCommentService({
+    comments: new LarkComments(new LarkClient({ tokens, fetch, sleep: async () => undefined })),
+    views: (baseToken, tableId) => bitable.views(baseToken, tableId),
+    remote,
+    appSite: () => "lark",
+    currentUser: () => connection().user,
+  });
+  const larkTools = new LarkTools({ bitable, board, executor, connection, remote, afterWrite, comments });
 
   const root = realpathSync(mkdtempSync(join(tmpdir(), "suduo-lark-session-")));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
@@ -595,8 +604,16 @@ describe("从 Lark 行开会话（需求 4.5、R27；技术设计 4.2）", () =>
     const names = sessionToolSpecs("project", "zh-CN", { lark: true }).map((tool) => tool.name);
     const kept = (drop: (name: string) => boolean) => names.filter((name) => !drop(name));
     expect(kept(trialDropsTool)).not.toEqual(expect.arrayContaining(["suduo_lark_record_update"]));
-    expect(kept(trialDropsTool).filter((name) => name.startsWith("suduo_lark_"))).toEqual(["suduo_lark_record_get", "suduo_lark_record_search", "suduo_lark_fields", "suduo_lark_doc_read"]);
-    expect(kept(delegateChildDropsTool)).toEqual(expect.arrayContaining(["suduo_lark_record_update", "suduo_lark_record_create", "suduo_lark_record_delete"]));
+    expect(kept(trialDropsTool).filter((name) => name.startsWith("suduo_lark_"))).toEqual([
+      "suduo_lark_record_get",
+      "suduo_lark_record_search",
+      "suduo_lark_fields",
+      "suduo_lark_doc_read",
+      "suduo_lark_comment_list",
+    ]);
+    expect(kept(delegateChildDropsTool)).toEqual(
+      expect.arrayContaining(["suduo_lark_record_update", "suduo_lark_record_create", "suduo_lark_record_delete", "suduo_lark_comment_create"]),
+    );
     expect(kept(reviewerDropsTool).some((name) => name === "suduo_lark_record_delete")).toBe(false);
   });
 });
@@ -757,8 +774,9 @@ describe("会话里的 Lark 工具（需求 4.6、R10、R16、R17；技术设计
     const session = await h.requirementsV2.createLarkRecordSession(PROJECT, "rec1", "zh-CN", {});
     const got = h.text(await h.call(session.id, "requirement_get", {}));
     expect(got).toContain("# LK-12「注册流程简化」");
-    expect(got).toContain("评论与附件请在 Lark 里看");
-    expect(h.text(await h.call(session.id, "requirement_comments", {}))).toContain("这条需求在 Lark");
+    expect(got).toContain("这条需求在 Lark：评论用");
+    // 评论在 Lark 这一行上（Lark 行评论需求 4.1）：不带编号读评论就是读这一行的 Lark 评论。
+    expect(h.text(await h.call(session.id, "requirement_comments", {}))).toContain("这一行还没有评论");
     expect(h.text(await h.call(session.id, "requirement_attachments", {}))).toContain("这条需求在 Lark");
     const saved = h.text(await h.call(session.id, "notes_save", { content: "结论：先做手机号" }));
     expect(saved).toContain(join(".suduo", "requirements", "LK-12-注册流程简化", "notes.md"));
@@ -768,6 +786,12 @@ describe("会话里的 Lark 工具（需求 4.6、R10、R16、R17；技术设计
     h.setKind("signed_in");
     const extras = await h.tools.cardExtras(session.id, "lark_record_update", { fields: { 状态: "测试中" } });
     expect(extras).toMatchObject({ options: [{ id: "accept" }, { id: "acceptForSession" }, { id: "decline" }], larkChange: { record: { code: "LK-12" }, fields: [{ name: "状态", current: "开发中", next: "测试中" }] } });
+    // 发评论的卡（Lark 行评论需求 4.2）：哪一行、正文、以谁的身份；可以「完全同意」。
+    const comment = await h.tools.cardExtras(session.id, "lark_comment_create", { text: "改好了，请复测" });
+    expect(comment).toMatchObject({
+      options: [{ id: "accept" }, { id: "acceptForSession" }, { id: "decline" }],
+      larkComment: { record: { recordId: "rec1", code: "LK-12", title: "注册流程简化" }, replyTo: null, text: "改好了，请复测", identity: { name: "小苏" } },
+    });
     expect(await h.tools.cardExtras(session.id, "lark_record_update", { fields: { 不存在: 1 } })).toEqual({ skip: true });
     expect(await h.tools.cardExtras(session.id, "comment_submit", { body: "x" })).toMatchObject({ options: [{ id: "accept" }, { id: "acceptForSession" }, { id: "decline" }] });
   });
@@ -808,6 +832,7 @@ describe("讨论（房间任务）里的 Lark（X5；需求 4.7、R11，ADR-0022
       "suduo_room_file_view",
       "suduo_requirement_get",
       "suduo_lark_doc_read",
+      "suduo_lark_comment_list",
       "suduo_change_propose",
     ]);
     const got = h.text(await h.call(session.id, "requirement_get", {}));

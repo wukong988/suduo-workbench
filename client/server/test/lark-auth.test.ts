@@ -143,8 +143,52 @@ describe("设备授权码登录（K16）", () => {
     expect(request.headers.authorization).toBe(`Basic ${Buffer.from(`${FAKE_APP_ID}:${FAKE_APP_SECRET}`).toString("base64")}`);
     expect(request.headers["content-type"]).toContain("application/x-www-form-urlencoded");
     expect(request.fields["client_id"]).toBe(FAKE_APP_ID);
-    expect(request.fields["scope"]!.split(" ").sort()).toEqual(["bitable:app", "docx:document:readonly", "offline_access", "wiki:wiki:readonly"]);
+    // 必需的四项 + 可选的评论权限（Lark 行评论需求 D5）。
+    expect(request.fields["scope"]!.split(" ").sort()).toEqual([
+      "bitable:app",
+      "contact:user.basic_profile:readonly",
+      "docs:document.comment:create",
+      "docs:document.comment:read",
+      "docx:document:readonly",
+      "offline_access",
+      "wiki:wiki:readonly",
+    ]);
     expect(context.auth.connection().pendingLogin).toEqual(started);
+  });
+
+  it("Lark 不认这次申请（如可选的评论权限在开发者后台没开通）：只申请必需的再试一次；缺的权限登录后列出", async () => {
+    const context = await setup();
+    await putApp(context);
+    let calls = 0;
+    context.fake.on("POST /oauth/v1/device_authorization", (request) => {
+      calls += 1;
+      if ((request.fields["scope"] ?? "").includes("docs:document.comment:read")) return { status: 400, json: { code: 20027, error: "invalid_scope", error_description: "scope not enabled" } };
+      return {
+        json: { device_code: "dev-code-retry", user_code: FAKE_USER_CODE, verification_uri_complete: FAKE_VERIFICATION_URI, expires_in: 600, interval: 5 },
+      };
+    });
+    const started = await context.auth.startLogin({});
+    expect(started.userCode).toBe(FAKE_USER_CODE);
+    expect(calls).toBe(2);
+    const retried = context.fake.requests.filter((item) => item.path === "/oauth/v1/device_authorization")[1]!;
+    expect(retried.fields["scope"]!.split(" ").sort()).toEqual(["bitable:app", "docx:document:readonly", "offline_access", "wiki:wiki:readonly"]);
+  });
+
+  it("登录弹窗「只申请基础权限」：basicOnly 时只申请必需的四项；参数类型不对 400", async () => {
+    const context = await setup();
+    await putApp(context);
+    await context.auth.startLogin({ basicOnly: true });
+    const request = context.fake.requests.find((item) => item.path === "/oauth/v1/device_authorization")!;
+    expect(request.fields["scope"]!.split(" ").sort()).toEqual(["bitable:app", "docx:document:readonly", "offline_access", "wiki:wiki:readonly"]);
+    await expect(context.auth.startLogin({ restart: true, basicOnly: "yes" })).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+  });
+
+  it("应用本身有问题（app_error）：不换权限重试", async () => {
+    const context = await setup();
+    await putApp(context);
+    context.fake.on("POST /oauth/v1/device_authorization", () => ({ status: 400, json: { code: 20002, error: "invalid_client", error_description: "invalid secret" } }));
+    await expect(context.auth.startLogin({})).rejects.toMatchObject({ code: "LARK_APP_ERROR" });
+    expect(context.fake.count("POST /oauth/v1/device_authorization")).toBe(1);
   });
 
   it("轮询：pending 继续，拿到令牌后取账号信息（头像存成 data: 地址）、整体写入 lark-session.json（600）、状态 signed_in", async () => {
@@ -159,8 +203,8 @@ describe("设备授权码登录（K16）", () => {
 
     const connection = context.auth.connection();
     expect(connection).toMatchObject({ kind: "signed_in", user: { name: "Sue" }, pendingLogin: null, reason: null, saveFailed: false });
-    // 令牌给的是 offline_access bitable:app docx:document:readonly：缺知识库读取
-    expect(connection.missingScopes).toEqual(["wiki:wiki:readonly"]);
+    // 令牌给的是 offline_access bitable:app docx:document:readonly：缺知识库读取，以及可选的评论权限（Lark 行评论）
+    expect(connection.missingScopes).toEqual(["wiki:wiki:readonly", "docs:document.comment:read", "docs:document.comment:create", "contact:user.basic_profile:readonly"]);
     expect(connection.grantedScopes).toContain("bitable:app");
     expect(connection.refreshExpiresAt).toBeGreaterThan(connection.accessExpiresAt!);
     if (process.platform !== "win32") expect(statSync(context.sessionFile).mode & 0o777).toBe(0o600);
@@ -585,7 +629,7 @@ describe("代次号、退出、换账号与改应用（K18）", () => {
     const context = await setup();
     await signIn(context);
     const old = session(context);
-    context.fake.scope = "offline_access bitable:app docx:document:readonly wiki:wiki:readonly";
+    context.fake.scope = "offline_access bitable:app docx:document:readonly wiki:wiki:readonly docs:document.comment:read docs:document.comment:create contact:user.basic_profile:readonly";
     expect(await signIn(context)).toMatchObject({ status: "succeeded", user: { openId: "ou_0123456789" } });
     expect(session(context)["refreshToken"]).not.toBe(old["refreshToken"]);
     expect(context.auth.connection().missingScopes).toEqual([]);

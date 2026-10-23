@@ -61,6 +61,7 @@ import type {
   ApplyChangeProposalResponse,
   ChangeProposalPreviewDto,
   LarkInspectDto,
+  LarkRecordCommentsDto,
   LarkRecordDto,
   InspectLarkLinkRequest,
   LarkLoginStatusDto,
@@ -944,6 +945,17 @@ export const api = {
     const rendered = query.toString();
     return request<LarkRecordDto>(
       `/api/v2/projects/${encodeURIComponent(projectId)}/lark/records/${encodeURIComponent(recordId)}${rendered === "" ? "" : `?${rendered}`}`,
+    );
+  },
+  /** 一行的 Lark 评论（Lark 行评论需求 4.3）；旧表的行带上它自己的 base / table；`refresh` 跳过本机 30 秒缓存。 */
+  larkRecordComments: (projectId: string, recordId: string, at: { baseToken?: string; tableId?: string; refresh?: boolean } = {}) => {
+    const query = new URLSearchParams();
+    if (at.baseToken !== undefined) query.set("baseToken", at.baseToken);
+    if (at.tableId !== undefined) query.set("tableId", at.tableId);
+    if (at.refresh === true) query.set("refresh", "1");
+    const rendered = query.toString();
+    return request<LarkRecordCommentsDto>(
+      `/api/v2/projects/${encodeURIComponent(projectId)}/lark/records/${encodeURIComponent(recordId)}/comments${rendered === "" ? "" : `?${rendered}`}`,
     );
   },
   externalBoard: (projectId: string) =>

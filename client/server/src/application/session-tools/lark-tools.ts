@@ -1,7 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
-import type { LarkChangePreviewDto, LarkConnectionDto, LarkFieldDto, LarkRecordDto, LarkSite } from "@suduo/client-contracts";
+import {
+  LARK_COMMENT_PREVIEW_TEXT_MAX,
+  type LarkChangePreviewDto,
+  type LarkCommentAuthorDto,
+  type LarkCommentDto,
+  type LarkCommentPreviewDto,
+  type LarkCommentReplyDto,
+  type LarkConnectionDto,
+  type LarkFieldDto,
+  type LarkRecordDto,
+  type LarkSite,
+} from "@suduo/client-contracts";
 import {
   formatExternalItemNumber,
   type EnsureExternalItemRequest,
@@ -15,6 +26,7 @@ import {
 } from "@suduo/cloud-contracts";
 import { ApiError } from "../api-error.js";
 import { toApiError } from "../lark/lark-board-service.js";
+import { commentPlainText, LARK_COMMENT_TEXT_MAX, type LarkCommentService } from "../lark/lark-comment-service.js";
 import {
   LarkChangeInputError,
   LarkWriteUnconfirmedError,
@@ -29,7 +41,7 @@ import type { LarkBitable, LarkRecordRaw } from "../../infrastructure/lark/lark-
 import { parseLarkLink } from "../../infrastructure/lark/lark-url.js";
 import { LARK_FIELD_TYPES, larkCell, larkWritable, type LarkWriteProblem } from "../../infrastructure/lark/lark-values.js";
 import { SUDUO_DIR, assertWritableInsideProject, ensureSuDuoDir } from "../../infrastructure/workspace/suduo-dir.js";
-import { failure, textResult, toolFormat, type ToolFormat, type ToolResult } from "./format.js";
+import { failure, formatTime, textResult, toolFormat, type ToolFormat, type ToolResult } from "./format.js";
 import { materialsDir, resolveRequirementDir } from "./requirement-dir.js";
 import type { ToolSessionContext } from "./requirement-tools.js";
 
@@ -58,6 +70,15 @@ const FIELD_TEXT_LIMIT = 2_000;
 const DOC_INLINE_LIMIT = 8_000;
 const DOC_PREVIEW = 1_500;
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/u;
+/** 读评论默认 / 最多列几条（Lark 行评论需求 4.1）。 */
+const COMMENT_LIST_DEFAULT = 20;
+const COMMENT_LIST_MAX = 50;
+/** 确认卡上被回复评论的开头一段。 */
+const COMMENT_EXCERPT_MAX = 200;
+/** 用户在 Lark 授权页没给的权限 / 应用没开通的权限（评论权限缺了时说清楚怎么办）。 */
+const SCOPE_ERROR_CODES = new Set<number | string>([99991672, 99991679]);
+/** Lark 评论接口的「评论不存在」。 */
+const COMMENT_NOT_FOUND_CODE = 1069307;
 /** Lark 文档在本机的落盘位置（不是从 Lark 行开的会话）：`.suduo/lark-docs/`。 */
 const LARK_DOCS_DIR = "lark-docs";
 
@@ -84,6 +105,8 @@ export interface LarkToolsDependencies {
   /** 读一行（按字段对应整理，顺手更新锚点的标题快照）。 */
   board: { record(projectId: string, recordId: string, options?: { baseToken?: string; tableId?: string }): Promise<LarkRecordDto> };
   executor: Pick<LarkChangeExecutor, "preview" | "apply" | "placeholder">;
+  /** 行的评论（Lark 行评论需求 4.1）；不传时评论工具回「不可用」。 */
+  comments?: Pick<LarkCommentService, "forRecord" | "find" | "viewFor" | "create">;
   /** 本机的 Lark 连接状态（LarkAuth.connection）。 */
   connection(): LarkConnectionDto;
   remote: LarkToolsRemote;
@@ -101,6 +124,22 @@ export interface PreparedLarkWrite {
   /** 这一行的锚点短代号（LK-12）；还没有或新建时为 null。 */
   code: string | null;
   config: ProjectExternalBoardDto;
+}
+
+/** 发评论调用前准备好的内容（确认卡与执行共用，Lark 行评论需求 4.1、4.2）。 */
+export interface PreparedLarkComment {
+  remoteProjectId: string;
+  baseToken: string;
+  tableId: string;
+  recordId: string;
+  /** 项目接入时选的视图（这一行在现在接入的表里时）；发的时候没有就取表的第一个视图。 */
+  viewId: string | null;
+  text: string;
+  replyTo: string | null;
+  /** 锚点短代号与标题（会话自己的行才有标题；别的行预览时再读）。 */
+  code: string | null;
+  title: string;
+  current: boolean;
 }
 
 /**
@@ -491,6 +530,372 @@ export class LarkTools {
     }
   }
 
+  // ── 评论（Lark 行评论需求 4.1、4.2） ─────────────────────────────────────────
+
+  /**
+   * suduo_lark_comment_list：读一行的评论（未解决的在前、各按时间先后；超过条数只列最近的）。
+   * 讨论（房间任务）里只读讨论所属这一行（需求 D4，ADR-0022 读的例外）。
+   */
+  async commentList(ctx: ToolSessionContext, args: Record<string, unknown>): Promise<ToolResult> {
+    const f = toolFormat(ctx.locale);
+    const text = f.t.larkTools.reply.comments;
+    return this.guard(f, async () => {
+      const service = this.requireComments(f);
+      const target = await this.commentTarget(ctx, args["record_id"], f);
+      const includeSolved = args["include_solved"] !== false;
+      const rawLimit = typeof args["limit"] === "number" ? Math.floor(args["limit"]) : COMMENT_LIST_DEFAULT;
+      const limit = Math.min(Math.max(rawLimit, 1), COMMENT_LIST_MAX);
+      const result = await this.commentsLark(f, () => service.forRecord(target.baseToken, target.recordId));
+      const lines = [text.evidence, "", text.heading(this.commentLabel(ctx, target, f), this.who())];
+      const open = result.comments.filter((comment) => !comment.solved);
+      const listed = includeSolved ? result.comments : open;
+      // 认不出属于哪一行的评论（Lark 没告诉 SuDuo 挂在哪一行）：不能说成「没有评论」（独立复核中-2）。
+      if (result.comments.length === 0 && result.unattributed > 0) lines.push(text.unattributedOnly(result.unattributed));
+      else if (result.comments.length === 0) lines.push(text.none);
+      else if (listed.length === 0) lines.push(text.noneOpen(result.comments.length - open.length));
+      else {
+        // 超出条数时只列最近的（按评论时间），列出的仍按未解决在前、时间先后。
+        const recent = new Set([...listed].sort((a, b) => timeOf(b.createdAt) - timeOf(a.createdAt)).slice(0, limit).map((comment) => comment.id));
+        const shown = listed.filter((comment) => recent.has(comment.id));
+        lines.push(text.summary(result.comments.length, open.length, shown.length));
+        for (const comment of shown) {
+          const [first, ...replies] = comment.replies;
+          lines.push(text.comment(comment.id, this.authorText(comment.author, f), this.timeText(comment.createdAt ?? first?.createdAt ?? null, f), comment.solved));
+          if (first !== undefined) lines.push(text.body(this.plain(first, f)));
+          for (const reply of replies) lines.push(text.reply(this.authorText(reply.author, f), this.timeText(reply.createdAt, f), this.plain(reply, f)));
+        }
+      }
+      if (result.comments.length > 0 && result.unattributed > 0) lines.push(text.unattributed(result.unattributed));
+      if (!result.namesAvailable) lines.push(text.namesUnavailable);
+      if (result.truncated) lines.push(text.truncatedBase);
+      return textResult(lines.join("\n"));
+    });
+  }
+
+  /**
+   * 发评论之前的准备（确认卡与执行共用）：登录状态（不能用时不出卡，K22）、正文、回复哪条、目标行。
+   * 目标行不给就是会话自己的行（可能在换表前的旧表里，评论不依赖字段对应，照样能发）；给了就是现在接入的表里的那一行。
+   */
+  async prepareComment(
+    ctx: ToolSessionContext,
+    args: Record<string, unknown>,
+  ): Promise<{ ok: true; prepared: PreparedLarkComment } | { ok: false; result: ToolResult; kind: FailureKind }> {
+    const f = toolFormat(ctx.locale);
+    const reply = f.t.larkTools.reply;
+    try {
+      this.requireReady(f);
+      this.requireComments(f);
+      const body = typeof args["text"] === "string" ? args["text"].trim() : "";
+      if (body === "") throw new ToolFailure(failure(reply.commentWrite.textRequired));
+      if ([...body].length > LARK_COMMENT_TEXT_MAX) throw new ToolFailure(failure(reply.commentWrite.textTooLong(LARK_COMMENT_TEXT_MAX)));
+      const rawReply = args["reply_to"];
+      let replyTo: string | null = null;
+      if (rawReply !== undefined && rawReply !== null && rawReply !== "") {
+        if (typeof rawReply !== "string" || !ID_PATTERN.test(rawReply)) throw new ToolFailure(failure(reply.commentWrite.replyToInvalid(String(rawReply))));
+        replyTo = rawReply;
+      }
+      const raw = args["record_id"];
+      const external = ctx.external ?? null;
+      let target: { baseToken: string; tableId: string; recordId: string; current: boolean };
+      let viewId: string | null = null;
+      if (raw === undefined || raw === null || raw === "") {
+        if (external === null) throw new ToolFailure(failure(reply.recordRequired));
+        target = { baseToken: external.baseToken, tableId: external.tableId, recordId: external.recordId, current: true };
+        const config = await this.config(ctx.remoteProjectId).catch(() => null);
+        if (config !== null && config.baseToken === target.baseToken && config.tableId === target.tableId) viewId = config.viewId;
+      } else {
+        if (typeof raw !== "string" || !ID_PATTERN.test(raw)) throw new ToolFailure(failure(reply.recordIdInvalid(raw === null ? "" : String(raw))));
+        const config = await this.requireConfig(ctx.remoteProjectId, f);
+        const current = external !== null && external.recordId === raw && external.baseToken === config.baseToken && external.tableId === config.tableId;
+        target = { baseToken: config.baseToken, tableId: config.tableId, recordId: raw, current };
+        viewId = config.viewId;
+      }
+      const code = target.current && external !== null && external.number !== null ? formatExternalItemNumber("lark", external.number) : await this.codeForRecord(ctx, target);
+      return {
+        ok: true,
+        prepared: {
+          remoteProjectId: ctx.remoteProjectId,
+          ...target,
+          viewId,
+          text: body,
+          replyTo,
+          code,
+          title: target.current && external !== null ? external.title : "",
+        },
+      };
+    } catch (error) {
+      if (error instanceof ToolFailure) return { ok: false, result: error.result, kind: error.kind };
+      return { ok: false, result: failure(reply.boardUnavailable(f.reasonOf(error))), kind: "transient" };
+    }
+  }
+
+  /**
+   * 发评论的确认卡内容（需求 4.2）：哪一行（别的行读一下标题）、回复哪条（作者、时间、开头一段）、正文、以谁的身份。
+   * 回复的评论找不到、已解决、不在这一行：输入不对，不出卡（ok: false，说明交回 Agent）。读不到那条评论（网络等）照样出卡、写明。
+   */
+  async previewComment(ctx: ToolSessionContext, prepared: PreparedLarkComment): Promise<{ ok: true; preview: LarkCommentPreviewDto } | { ok: false; result: ToolResult }> {
+    const f = toolFormat(ctx.locale);
+    const problem = await this.replyProblem(prepared, f);
+    if (problem.kind === "invalid") return { ok: false, result: problem.result };
+    let title = prepared.title;
+    if (title === "") {
+      // 别的行：读一下标题，也核对这一行在表里（独立复核低-9；同改行的写工具）。读不到别的原因照样出卡。
+      try {
+        title = (await this.deps.board.record(ctx.remoteProjectId, prepared.recordId, { baseToken: prepared.baseToken, tableId: prepared.tableId })).title;
+      } catch (error) {
+        if (error instanceof ApiError && error.code === "LARK_NOT_FOUND") return { ok: false, result: failure(f.t.larkTools.reply.recordNotInTable(prepared.recordId)) };
+        title = "";
+      }
+    }
+    return { ok: true, preview: this.commentPreview(prepared, title, problem.kind === "ok" ? problem : null, f) };
+  }
+
+  /** 兜底卡出卡前的预览，同样限 5 秒（独立复核低-4）：超时照样出卡，写明读不到被回复的评论、不写别的行的标题。 */
+  async previewCommentWithin(
+    ctx: ToolSessionContext,
+    prepared: PreparedLarkComment,
+    timeoutMs = LARK_CARD_PREVIEW_TIMEOUT_MS,
+  ): Promise<{ ok: true; preview: LarkCommentPreviewDto } | { ok: false; result: ToolResult }> {
+    let timer: NodeJS.Timeout | null = null;
+    const timeout = new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => resolve("timeout"), timeoutMs);
+      timer.unref?.();
+    });
+    const work = this.previewComment(ctx, prepared);
+    try {
+      const outcome = await Promise.race([work, timeout]);
+      if (outcome !== "timeout") return outcome;
+      void work.catch(() => undefined);
+      return { ok: true, preview: this.commentPreview(prepared, prepared.title, null, toolFormat(ctx.locale)) };
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Agent 来问时的确认卡补充（同 cardPreview，整体 5 秒）：Lark 用不了、参数不对时不出卡；云端或网络一时出错、超时照样出卡，
+   * 只是少了标题或被回复评论的内容。
+   */
+  async commentCardPreview(
+    ctx: ToolSessionContext,
+    args: Record<string, unknown>,
+    timeoutMs = LARK_CARD_PREVIEW_TIMEOUT_MS,
+  ): Promise<{ skip: true } | { skip: false; larkComment: LarkCommentPreviewDto }> {
+    let timer: NodeJS.Timeout | null = null;
+    const timeout = new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => resolve("timeout"), timeoutMs);
+      timer.unref?.();
+    });
+    const f = toolFormat(ctx.locale);
+    const work = (async (): Promise<{ skip: true } | { skip: false; larkComment: LarkCommentPreviewDto }> => {
+      const prepared = await this.prepareComment(ctx, args);
+      if (!prepared.ok) return prepared.kind === "transient" ? { skip: false, larkComment: this.placeholderComment(ctx, args, f) } : { skip: true };
+      const preview = await this.previewComment(ctx, prepared.prepared);
+      return preview.ok ? { skip: false, larkComment: preview.preview } : { skip: true };
+    })();
+    try {
+      const outcome = await Promise.race([work, timeout]);
+      if (outcome !== "timeout") return outcome;
+      void work.catch(() => undefined);
+      return { skip: false, larkComment: this.placeholderComment(ctx, args, f) };
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+    }
+  }
+
+  /**
+   * 发评论（人确认之后，或本会话已完全同意 / Agent 问过）：以登录者本人的身份。没有视图时取表的第一个视图（Lark 发评论要带）。
+   * 不另记写入记录：评论在 Lark 里本来就带作者与时间（需求 D3）。
+   */
+  async executeComment(ctx: ToolSessionContext, prepared: PreparedLarkComment): Promise<ToolResult> {
+    const f = toolFormat(ctx.locale);
+    const reply = f.t.larkTools.reply;
+    const unavailable = this.unavailable(f);
+    if (unavailable !== null) return unavailable;
+    const service = this.deps.comments;
+    if (service === undefined) return failure(reply.notConfigured);
+    const problem = await this.replyProblem(prepared, f);
+    if (problem.kind === "invalid") return problem.result;
+    let viewId: string | null;
+    try {
+      viewId = await service.viewFor(prepared.baseToken, prepared.tableId, prepared.viewId);
+    } catch (error) {
+      return failure(reply.write.failed(this.commentErrorText(error, f)));
+    }
+    if (viewId === null) return failure(reply.commentWrite.noView);
+    try {
+      const created = await service.create({ baseToken: prepared.baseToken, tableId: prepared.tableId, recordId: prepared.recordId, viewId, text: prepared.text, replyTo: prepared.replyTo });
+      const label = this.labelOf(prepared.code, prepared.title, prepared.recordId, f);
+      this.log({ event: "suduo.lark.comment_posted", sessionId: ctx.sessionId, reply: prepared.replyTo !== null });
+      if (prepared.replyTo !== null) {
+        const author = problem.kind === "ok" ? this.authorText(problem.target.author, f) : reply.comments.someone;
+        return textResult(reply.commentWrite.replied(label, author, this.who()));
+      }
+      return textResult(reply.commentWrite.created(label, this.who(), created.commentId));
+    } catch (error) {
+      const reason = this.commentErrorText(error, f);
+      // 连不上：发没发出去说不准，提醒去 Lark 核对、不要直接重发。
+      return failure(error instanceof LarkApiError && error.kind === "network" ? reply.write.unconfirmed(reason) : reply.write.failed(reason));
+    }
+  }
+
+  /** 读不到当前内容时卡上显示的：哪一行（会话自己的行带标题与短代号）、正文、以谁的身份；回复的评论写「读不到」。 */
+  placeholderComment(ctx: ToolSessionContext, args: Record<string, unknown>, f: ToolFormat): LarkCommentPreviewDto {
+    const external = ctx.external ?? null;
+    const raw = args["record_id"];
+    const recordId = typeof raw === "string" && raw !== "" ? raw : (external?.recordId ?? "");
+    const own = external !== null && external.recordId === recordId;
+    const replyTo = typeof args["reply_to"] === "string" && args["reply_to"] !== "" ? args["reply_to"] : null;
+    const prepared: PreparedLarkComment = {
+      remoteProjectId: ctx.remoteProjectId,
+      baseToken: external?.baseToken ?? "",
+      tableId: external?.tableId ?? "",
+      recordId,
+      viewId: null,
+      text: typeof args["text"] === "string" ? args["text"].trim() : "",
+      replyTo,
+      code: own && external.number !== null ? formatExternalItemNumber("lark", external.number) : null,
+      title: own ? external.title : "",
+      current: own,
+    };
+    return this.commentPreview(prepared, prepared.title, null, f);
+  }
+
+  /** 读评论、发评论的目标行：讨论里只认讨论所属这一行；会话里同读一行（不给就是会话自己的行）。 */
+  private async commentTarget(ctx: ToolSessionContext, raw: unknown, f: ToolFormat): Promise<{ baseToken: string; tableId: string; recordId: string; current: boolean }> {
+    if (ctx.room === undefined) {
+      this.requireReady(f);
+      return await this.readTarget(ctx, raw, f);
+    }
+    this.requireReady(f, ctx);
+    const room = f.t.larkTools.reply.room;
+    const external = ctx.external;
+    if (external === null || external === undefined) throw new ToolFailure(failure(room.targetUnknown));
+    if (raw !== undefined && raw !== null && raw !== "" && raw !== external.recordId) throw new ToolFailure(failure(room.commentsThisRowOnly));
+    await this.requireRoomScope(ctx, external, f);
+    return { baseToken: external.baseToken, tableId: external.tableId, recordId: external.recordId, current: true };
+  }
+
+  /**
+   * 回复的那条评论有没有问题：找不到、已解决算输入不对（Lark 不能回复已解决的）；读不到（网络、评论太多只读了一部分）不挡。
+   * 不在这一行上、认不出在哪一行：只在卡上告知，照样可以回复（独立复核低-2，ADR-0004）。
+   */
+  private async replyProblem(
+    prepared: PreparedLarkComment,
+    f: ToolFormat,
+  ): Promise<
+    | { kind: "none" }
+    | { kind: "unreadable" }
+    | { kind: "ok"; target: LarkCommentDto; location: "this" | "other" | "unknown"; otherRecordId: string | null }
+    | { kind: "invalid"; result: ToolResult }
+  > {
+    if (prepared.replyTo === null) return { kind: "none" };
+    const text = f.t.larkTools.reply.commentWrite;
+    const service = this.deps.comments;
+    if (service === undefined) return { kind: "unreadable" };
+    let lookup: Awaited<ReturnType<LarkCommentService["find"]>>;
+    try {
+      lookup = await service.find(prepared.baseToken, prepared.replyTo);
+    } catch {
+      return { kind: "unreadable" };
+    }
+    const found = lookup.found;
+    if (found === null) return lookup.truncated ? { kind: "unreadable" } : { kind: "invalid", result: failure(text.replyToMissing(prepared.replyTo)) };
+    if (found.comment.solved) return { kind: "invalid", result: failure(text.replyToSolved) };
+    const location = found.recordId === null ? "unknown" : found.recordId === prepared.recordId ? "this" : "other";
+    return { kind: "ok", target: found.comment, location, otherRecordId: location === "other" ? found.recordId : null };
+  }
+
+  private commentPreview(
+    prepared: PreparedLarkComment,
+    title: string,
+    reply: { target: LarkCommentDto; location: "this" | "other" | "unknown"; otherRecordId: string | null } | null,
+    f: ToolFormat,
+  ): LarkCommentPreviewDto {
+    const target = reply?.target ?? null;
+    const first = target?.replies[0];
+    const chars = [...prepared.text];
+    const connection = this.deps.connection();
+    return {
+      record: { recordId: prepared.recordId, title, code: prepared.code },
+      replyTo:
+        prepared.replyTo === null
+          ? null
+          : target === null || reply === null
+            ? { commentId: prepared.replyTo, author: null, createdAt: null, excerpt: "", unreadable: true }
+            : {
+                commentId: prepared.replyTo,
+                author: target.author.name,
+                createdAt: target.createdAt ?? first?.createdAt ?? null,
+                excerpt: first === undefined ? "" : f.truncate(this.plain(first, f), COMMENT_EXCERPT_MAX),
+                ...(reply.location === "this" ? {} : { location: reply.location }),
+                ...(reply.otherRecordId === null ? {} : { otherRecordId: reply.otherRecordId }),
+              },
+      text: chars.length > LARK_COMMENT_PREVIEW_TEXT_MAX ? chars.slice(0, LARK_COMMENT_PREVIEW_TEXT_MAX).join("") : prepared.text,
+      ...(chars.length > LARK_COMMENT_PREVIEW_TEXT_MAX ? { textClipped: true as const } : {}),
+      // 登录时没授予「添加评论」：同意后多半会失败，卡上提醒（只告知，独立复核低-8）。
+      ...(connection.kind === "signed_in" && connection.missingScopes.includes("docs:document.comment:create") ? { scopeMissing: true as const } : {}),
+      identity: connection.user === null ? null : { name: this.who() },
+    };
+  }
+
+  private requireComments(f: ToolFormat): Pick<LarkCommentService, "forRecord" | "find" | "viewFor" | "create"> {
+    const service = this.deps.comments;
+    if (service === undefined) throw new ToolFailure(failure(f.t.larkTools.reply.notConfigured), "unavailable");
+    return service;
+  }
+
+  /** 读评论失败的说明：缺评论权限时讲清怎么办（需求 D5）。 */
+  private async commentsLark<T>(f: ToolFormat, work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      if (error instanceof LarkApiError) throw new ToolFailure(failure(this.commentErrorText(error, f)));
+      throw error;
+    }
+  }
+
+  private commentErrorText(error: unknown, f: ToolFormat): string {
+    if (error instanceof LarkApiError) {
+      if (error.kind === "permission" && error.code !== null && SCOPE_ERROR_CODES.has(error.code)) return f.t.larkTools.reply.comments.scopeMissing;
+      // 评论不存在（回复的评论刚被删了）：不用看板「表 / 行不存在」的说法（独立复核低-10）。
+      if (error.code === COMMENT_NOT_FOUND_CODE) return f.t.larkTools.reply.commentWrite.commentGone;
+      return toApiError(error).render(f.t);
+    }
+    return f.reasonOf(error);
+  }
+
+  private commentLabel(ctx: ToolSessionContext, target: { recordId: string; current: boolean }, f: ToolFormat): string {
+    const external = ctx.external ?? null;
+    if (target.current && external !== null) {
+      const code = external.number === null ? "" : formatExternalItemNumber("lark", external.number);
+      return f.targetLabel(code, external.title.trim() === "" ? f.t.larkTools.card.noTitle : external.title).trim();
+    }
+    return target.recordId;
+  }
+
+  private authorText(author: LarkCommentAuthorDto | null, f: ToolFormat): string {
+    const text = f.t.larkTools.reply.comments;
+    const name = author?.name ?? text.someone;
+    return author?.isMe === true ? text.me(name) : name;
+  }
+
+  private timeText(iso: string | null, f: ToolFormat): string {
+    return iso === null ? f.t.larkTools.reply.comments.noTime : formatTime(iso);
+  }
+
+  private plain(reply: Pick<LarkCommentReplyDto, "segments" | "hasImages">, f: ToolFormat): string {
+    const text = f.t.larkTools.reply.comments;
+    return commentPlainText(reply, { someone: text.someone, image: text.image }).replace(/\s*\n\s*/gu, " ");
+  }
+
+  /** 别的行的锚点短代号（查不到就没有）。 */
+  private async codeForRecord(ctx: ToolSessionContext, target: { baseToken: string; tableId: string; recordId: string }): Promise<string | null> {
+    const config = await this.config(ctx.remoteProjectId).catch(() => null);
+    if (config === null || config.baseToken !== target.baseToken || config.tableId !== target.tableId) return null;
+    return await this.codeFor(ctx, config, target.recordId);
+  }
+
   // ── 内部 ──────────────────────────────────────────────────────────────────
 
   /** 写过（成了或说不准）：丢掉整表缓存，并通知丢掉这个项目的看板缓存。 */
@@ -851,6 +1256,10 @@ function valueProblemText(name: string, field: LarkFieldDto, problem: LarkWriteP
       return reply.invalidValue(name, text);
     }
   }
+}
+
+function timeOf(iso: string | null): number {
+  return iso === null ? 0 : Date.parse(iso);
 }
 
 function textOf(result: ToolResult): string {

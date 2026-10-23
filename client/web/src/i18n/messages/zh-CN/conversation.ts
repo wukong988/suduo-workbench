@@ -287,6 +287,22 @@ export const conversation = {
       /** 出卡前没拿到这一行的预览（补充失败）：卡按原始参数列出要写的内容。 */
       previewMissing: "没拿到这一行的预览，下面按原始参数列出要写入的内容。",
     },
+    /** Lark 发评论的确认卡（Lark 行评论需求 4.2）。 */
+    larkComment: {
+      titleCreate: (agent: string | null) => `${agent ?? "Agent"} 想在 Lark 里发评论`,
+      titleReply: (agent: string | null) => `${agent ?? "Agent"} 想在 Lark 里回复评论`,
+      newComment: "发一条新评论",
+      replyTo: (author: string, time: string | null) => `回复 ${author}${time === null ? "" : ` · ${time}`}`,
+      someone: "Lark 用户",
+      replyUnreadable: "读不到被回复的这条评论的内容",
+      replyOtherRow: (recordId: string) => `这条评论不在这一行上（在 ${recordId} 上），回复会出现在那一行的评论下面`,
+      replyUnknownRow: "没法确认这条评论在哪一行，回复会出现在它所在的那一行",
+      scopeMissing: "你登录 Lark 时没有授予「添加评论」，同意后多半会失败（管理员开通后重新登录即可）",
+      textLabel: "评论正文",
+      asIdentity: (name: string) => `以 ${name} 的 Lark 身份发出`,
+      clipped: (max: number) => `正文较长，只显示前 ${max} 字；发出照完整内容。`,
+      warning: "发出后其他人在 Lark 里能看到，SuDuo 不提供撤回。",
+    },
     /** 建需求的确认卡（会话里查需求与建需求 4.3）。 */
     requirementCreate: {
       title: (agent: string | null) => `${agent ?? "Agent"} 想在 SuDuo 需求看板新建需求`,

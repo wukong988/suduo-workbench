@@ -187,6 +187,8 @@ export const timeline = {
       suduo_lark_record_update: "Change a Lark row",
       suduo_lark_record_create: "Create a Lark row",
       suduo_lark_record_delete: "Delete a Lark row",
+      suduo_lark_comment_list: "Read a Lark row's comments",
+      suduo_lark_comment_create: "Comment in Lark",
     },
     roomLabels: {
       suduo_room_history: "Browse room messages",

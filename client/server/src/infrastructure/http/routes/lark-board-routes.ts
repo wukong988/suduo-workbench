@@ -1,7 +1,8 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import type { LarkBoardDto, LarkInspectDto, LarkRecordDto } from "@suduo/client-contracts";
+import type { LarkBoardDto, LarkInspectDto, LarkRecordCommentsDto, LarkRecordDto } from "@suduo/client-contracts";
 import { ApiError } from "../../../application/api-error.js";
 import type { LarkBoardService } from "../../../application/lark/lark-board-service.js";
+import type { LarkCommentService } from "../../../application/lark/lark-comment-service.js";
 import type { RequirementsRemoteClient } from "../../requirements-v2/remote-client.js";
 
 export interface LarkBoardRouteDependencies {
@@ -14,6 +15,8 @@ export interface LarkBoardRouteDependencies {
      * 新会话挂不挂工具、读写哪张表（X7 复核 M3）。
      */
     onBoardChanged?: (projectId: string) => void;
+    /** 一行的评论（Lark 行评论需求 4.3）；不传时不注册评论端点。 */
+    comments?: Pick<LarkCommentService, "recordComments">;
   };
 }
 
@@ -22,7 +25,7 @@ type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 /**
  * Lark 看板的本机端点（技术设计第七节）：
  * - 以本人身份读 Lark：`POST /api/v2/lark/inspect`、`GET /api/v2/projects/:projectId/lark/board`、
- *   `GET /api/v2/projects/:projectId/lark/records/:recordId`；
+ *   `GET /api/v2/projects/:projectId/lark/records/:recordId`、`GET …/lark/records/:recordId/comments`（Lark 行评论）；
  * - 云端外部看板配置与外部条目一比一转发（同 rooms-routes 的写法，状态码与正文原样交回）：本机改了看板配置后丢掉这个项目的看板缓存。
  * 不做幂等表、不加锁（ADR-0004：配置按项目后写生效，重复提交结果相同）。
  */
@@ -57,6 +60,23 @@ export function registerLarkBoardRoutes(server: FastifyInstance, dependencies: L
       });
     },
   );
+
+  const comments = lark.comments;
+  if (comments !== undefined) {
+    server.get<{ Params: { projectId: string; recordId: string }; Querystring: Record<string, unknown> }>(
+      "/api/v2/projects/:projectId/lark/records/:recordId/comments",
+      async (request, reply): Promise<LarkRecordCommentsDto> => {
+        void reply.header("Cache-Control", "no-store");
+        const baseToken = stringParam(request.query["baseToken"]);
+        const tableId = stringParam(request.query["tableId"]);
+        return comments.recordComments(request.params.projectId, request.params.recordId, {
+          ...(baseToken === undefined ? {} : { baseToken }),
+          ...(tableId === undefined ? {} : { tableId }),
+          refresh: request.query["refresh"] === "1" || request.query["refresh"] === "true",
+        });
+      },
+    );
+  }
 
   const route = (
     method: Method,

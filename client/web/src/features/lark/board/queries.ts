@@ -21,6 +21,9 @@ export const larkBoardKeys = {
   items: (projectId: string) => ["lark", "project", projectId, "items"] as const,
   record: (projectId: string, recordId: string, baseToken: string | undefined, tableId: string | undefined) =>
     ["lark", "project", projectId, "record", recordId, baseToken ?? null, tableId ?? null] as const,
+  /** 一行的 Lark 评论（Lark 行评论需求 4.3）。 */
+  comments: (projectId: string, recordId: string, baseToken: string | undefined, tableId: string | undefined) =>
+    ["lark", "project", projectId, "comments", recordId, baseToken ?? null, tableId ?? null] as const,
   activity: (externalItemId: string) => ["lark", "item", externalItemId, "activity"] as const,
   /** 这一行上的共享对象与协作记录（AI 协作区，X5）。 */
   sharedItems: (externalItemId: string) => ["lark", "item", externalItemId, "shared-items"] as const,
@@ -73,6 +76,26 @@ export function larkRecordQuery(projectId: string, recordId: string, at: { baseT
         ...(at.tableId === undefined ? {} : { tableId: at.tableId }),
       }),
     staleTime: 30_000,
+    retry: false,
+  });
+}
+
+/**
+ * 一行的 Lark 评论（Lark 行评论需求 4.3）：打开时读；30 秒内不重读；页面开着且可见时每 60 秒刷新（同看板）。
+ * 读不到不自动重试（没权限、没登录重试也没用），由评论区说明。
+ */
+export function larkRecordCommentsQuery(projectId: string, recordId: string, at: { baseToken?: string | undefined; tableId?: string | undefined } = {}) {
+  return queryOptions({
+    queryKey: larkBoardKeys.comments(projectId, recordId, at.baseToken, at.tableId),
+    queryFn: () =>
+      api.larkRecordComments(projectId, recordId, {
+        ...(at.baseToken === undefined ? {} : { baseToken: at.baseToken }),
+        ...(at.tableId === undefined ? {} : { tableId: at.tableId }),
+      }),
+    staleTime: 30_000,
+    // 读不到（缺权限、没登录……）时不再定时去碰 Lark，等人刷新或重新登录（独立复核低-11）。
+    refetchInterval: (query) => (query.state.status === "error" ? false : 60_000),
+    refetchIntervalInBackground: false,
     retry: false,
   });
 }

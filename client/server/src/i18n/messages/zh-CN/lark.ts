@@ -10,6 +10,7 @@ export const lark = {
   appSecretRequired: "请填写 App Secret。",
   appSecretInvalid: "App Secret 不能有空格，长度不超过 256 个字符。",
   restartInvalid: "restart 只能是 true 或 false。",
+  basicOnlyInvalid: "basicOnly 只能是 true 或 false。",
   loginNotFound: "这次登录已经结束，或 SuDuo 重启过，请重新登录。",
   unreachable: (detail: string) => `连不上 Lark（${detail}），请检查网络或「网络代理」设置后再试。`,
   unexpected: (detail: string) => `Lark 没有给出可用的结果：${detail}`,

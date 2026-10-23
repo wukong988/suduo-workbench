@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { REQUIRED_LARK_SCOPES, type LarkConnectionDto, type LarkScope, type LarkSite, type PutLarkAppRequest } from "@suduo/client-contracts";
+import { LARK_SCOPES, type LarkConnectionDto, type LarkScope, type LarkSite, type PutLarkAppRequest } from "@suduo/client-contracts";
 import { CheckIcon, CircleAlertIcon, CopyIcon, ExternalLinkIcon, LogInIcon, LogOutIcon, PencilIcon, RefreshCwIcon, Trash2Icon, UserRoundIcon } from "lucide-react";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -16,7 +16,7 @@ import type { Failure } from "../../../feedback/types.js";
 import { useT } from "../../../i18n/provider.js";
 import { formatDate } from "../../../ui/format.js";
 import { showMessage } from "../../../ui/message.js";
-import { invalidateLarkData, larkConsoleHome, larkKeys, scopeChecklist, useLarkConnection } from "../../lark/connection.js";
+import { invalidateLarkData, larkConsoleHome, larkKeys, missingRequiredScopes, scopeChecklist, useLarkConnection } from "../../lark/connection.js";
 import { LarkLoginDialog, type LarkLoginMode } from "../../lark/LarkLoginDialog.js";
 import { SecretInput } from "../components/SecretInput.js";
 import { SectionSkeleton, SettingsBlock, SettingsRow, SettingsSection, StatusPill } from "../components/kit.js";
@@ -124,7 +124,7 @@ function StatusBadge({ connection }: { connection: LarkConnectionDto }) {
     case "signed_out":
       return <StatusPill tone="neutral">{text[connection.kind]}</StatusPill>;
     case "signed_in":
-      return <StatusPill tone={connection.missingScopes.length > 0 ? "warning" : "success"}>{text.signed_in}</StatusPill>;
+      return <StatusPill tone={missingRequiredScopes(connection).length > 0 ? "warning" : "success"}>{text.signed_in}</StatusPill>;
     case "needs_relogin":
       return <StatusPill tone="warning">{text.needs_relogin}</StatusPill>;
     case "app_error":
@@ -180,7 +180,7 @@ function ScopeList({ connection }: { connection?: LarkConnectionDto }) {
   const showStatus = connection !== undefined && connection.kind === "signed_in";
   return (
     <ul aria-label={text.listLabel} className="m-0 flex list-none flex-col gap-1.5 p-0" data-testid="lark-scopes">
-      {REQUIRED_LARK_SCOPES.map((scope) => {
+      {LARK_SCOPES.map((scope) => {
         const missing = showStatus && connection.missingScopes.includes(scope);
         return (
           <li key={scope} className="flex flex-col gap-0.5" data-scope={scope} data-missing={showStatus ? String(missing) : undefined}>
@@ -203,7 +203,7 @@ function ScopeList({ connection }: { connection?: LarkConnectionDto }) {
   );
 }
 
-function CopyScopesButton({ scopes = REQUIRED_LARK_SCOPES }: { scopes?: readonly LarkScope[] }) {
+function CopyScopesButton({ scopes = LARK_SCOPES }: { scopes?: readonly LarkScope[] }) {
   const t = useT();
   const text = t.lark.settings.setup;
   return (

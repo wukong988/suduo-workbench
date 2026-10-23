@@ -15,6 +15,7 @@ import { useT } from "../../../i18n/provider.js";
 import { formatDateTime, formatRelativeTime } from "../../../ui/format.js";
 import { UserAvatar } from "../../requirements/components/UserAvatar.js";
 import { LarkOptionChip, PriorityBadge } from "./LarkCard.js";
+import { LarkComments } from "./LarkComments.js";
 import { anchorCode, formatLarkDate } from "./model.js";
 import { externalItemActivityQuery } from "./queries.js";
 
@@ -25,10 +26,23 @@ const SECTION_COLLAPSE_LINES = 8;
 /**
  * Lark 一行的内容（需求 4.4，速览与详情页共用）：对应上的字段（优先级、负责人、模块 / 标签）、分段文字（纯文本，过长可展开）、
  * 链接（Lark 文档用文档图标，其余用链接图标，新标签页打开）；旧表的行按 Lark 原字段名逐个显示并注明；最后是「SuDuo 动态」。
- * SuDuo 的评论、附件、状态 / 负责人 / 优先级菜单不显示（Lark 有自己的，SuDuo 里只看不改）。
+ * 然后是这一行的 Lark 评论（Lark 行评论需求 4.3，只看）。SuDuo 的评论、附件、状态 / 负责人 / 优先级菜单不显示（SuDuo 里只看不改）。
  * `disconnected`：项目已断开 Lark 看板（需求 4.11）——注明「这个项目已不再接 Lark 看板」，而不是「来自之前接的表」（X7 复核 M5）。
  */
-export function LarkRecordContent({ record, variant, disconnected = false }: { record: LarkRecordDto; variant: "peek" | "page"; disconnected?: boolean }) {
+export function LarkRecordContent({
+  projectId,
+  record,
+  variant,
+  disconnected = false,
+  onShowAllComments,
+}: {
+  projectId: string;
+  record: LarkRecordDto;
+  variant: "peek" | "page";
+  disconnected?: boolean;
+  /** 速览里评论只显示最近 3 条，「查看全部」去详情页。 */
+  onShowAllComments?: () => void;
+}) {
   const t = useT();
   const text = t.larkBoard.peek;
   const title = record.title.trim() === "" ? t.larkBoard.card.untitled : record.title;
@@ -75,6 +89,16 @@ export function LarkRecordContent({ record, variant, disconnected = false }: { r
           </dl>
         </section>
       )}
+      {/* 这一行的 Lark 评论（Lark 行评论需求 4.3）：只看，评论去 Lark 里写。 */}
+      <LarkComments
+        projectId={projectId}
+        recordId={record.recordId}
+        baseToken={record.baseToken}
+        tableId={record.tableId}
+        openUrl={record.sharedUrl}
+        {...(variant === "peek" ? { limit: 3 } : {})}
+        {...(onShowAllComments === undefined ? {} : { onShowAll: onShowAllComments })}
+      />
       <section className="flex flex-col gap-2.5">
         <h3 className="m-0 text-small font-semibold">{text.activity}</h3>
         {/* 「讨论」在速览底部的按钮与详情页的「讨论」区块，「AI 协作」在详情页右栏（X5，与 SuDuo 需求同一位置）；本机会话在速览底部与详情页右栏（X4）。 */}

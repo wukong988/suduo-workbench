@@ -98,9 +98,9 @@ export function LarkLoginDialog({
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{text.description}</DialogDescription>
         </DialogHeader>
-        <LoginBody phase={phase} mode={mode} />
+        <LoginBody phase={phase} mode={mode} onBasicOnly={() => void start(true, true)} />
         <DialogFooter>
-          <LoginFooter phase={phase} onClose={close} onRetry={() => void start(false)} />
+          <LoginFooter phase={phase} onClose={close} onRetry={() => void start(false)} onBasicOnly={() => void start(true, true)} />
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -125,7 +125,7 @@ export function LarkReloginButton({ variant = "secondary", size = "md" }: { vari
   );
 }
 
-function LoginBody({ phase, mode }: { phase: LarkLoginPhase; mode: LarkLoginMode }) {
+function LoginBody({ phase, mode, onBasicOnly }: { phase: LarkLoginPhase; mode: LarkLoginMode; onBasicOnly(): void }) {
   const t = useT();
   const text = t.lark.login;
   switch (phase.kind) {
@@ -138,7 +138,7 @@ function LoginBody({ phase, mode }: { phase: LarkLoginPhase; mode: LarkLoginMode
         </p>
       );
     case "pending":
-      return <PendingBody login={phase.login} retrying={phase.retrying} mode={mode} />;
+      return <PendingBody login={phase.login} retrying={phase.retrying} mode={mode} onBasicOnly={onBasicOnly} />;
     case "succeeded":
       return (
         <p role="status" className="m-0 flex items-center gap-2 text-body font-medium text-success" data-testid="lark-login-result" data-result="succeeded">
@@ -155,7 +155,17 @@ function LoginBody({ phase, mode }: { phase: LarkLoginPhase; mode: LarkLoginMode
   }
 }
 
-function PendingBody({ login, retrying, mode }: { login: { userCode: string; verificationUri: string; expiresAt: number }; retrying: boolean; mode: LarkLoginMode }) {
+function PendingBody({
+  login,
+  retrying,
+  mode,
+  onBasicOnly,
+}: {
+  login: { userCode: string; verificationUri: string; expiresAt: number };
+  retrying: boolean;
+  mode: LarkLoginMode;
+  onBasicOnly(): void;
+}) {
   const t = useT();
   const text = t.lark.login;
   const remaining = useRemaining(login.expiresAt);
@@ -203,6 +213,18 @@ function PendingBody({ login, retrying, mode }: { login: { userCode: string; ver
           <ShieldAlertIcon aria-hidden="true" className="mt-px size-3.5 shrink-0" />
           <span>{text.phishing}</span>
         </p>
+        {/* 授权页说应用没开通（可选的评论）权限时的退路：只申请基础权限重新登录（Lark 行评论 D5，独立复核高-1）。 */}
+        <p className="m-0 text-caption text-muted-foreground">
+          {text.basicOnlyHint}{" "}
+          <button
+            type="button"
+            className="rounded-xs text-primary-text underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={onBasicOnly}
+            data-testid="lark-login-basic-only"
+          >
+            {text.basicOnly}
+          </button>
+        </p>
       </div>
     </div>
   );
@@ -219,7 +241,7 @@ function Step({ number, children }: { number: number; children: ReactNode }) {
   );
 }
 
-function LoginFooter({ phase, onClose, onRetry }: { phase: LarkLoginPhase; onClose(): void; onRetry(): void }) {
+function LoginFooter({ phase, onClose, onRetry, onBasicOnly }: { phase: LarkLoginPhase; onClose(): void; onRetry(): void; onBasicOnly(): void }) {
   const text = useT().lark.login;
   switch (phase.kind) {
     case "idle":
@@ -238,11 +260,18 @@ function LoginFooter({ phase, onClose, onRetry }: { phase: LarkLoginPhase; onClo
       );
     default: {
       const again = phase.kind === "interrupted" || phase.kind === "cancelled" || (phase.kind === "failed" && phase.error === "expired");
+      // Lark 那边报了别的错（可能是应用没开通申请的权限）或授权码过期了：也可以只申请基础权限再登录一次。
+      const offerBasic = (phase.kind === "failed" && (phase.error === "unknown" || phase.error === "expired")) || phase.kind === "start_failed";
       return (
         <>
           <Button type="button" variant="ghost" onClick={onClose}>
             {text.close}
           </Button>
+          {offerBasic ? (
+            <Button type="button" variant="secondary" onClick={onBasicOnly} data-testid="lark-login-basic-only-retry">
+              {text.basicOnly}
+            </Button>
+          ) : null}
           <Button type="button" variant="primary" onClick={onRetry} data-testid="lark-login-retry">
             {again ? text.loginAgain : text.retry}
           </Button>

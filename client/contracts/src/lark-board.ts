@@ -271,3 +271,58 @@ export interface ApplyChangeProposalResponse {
   /** 失败的说明（按请求语言）。 */
   message?: string;
 }
+
+// ── Lark 行评论（Lark 行评论需求 4.1、4.3） ───────────────────────────────────
+
+/** 评论正文的一段：文字、Lark 文档链接、@ 的人（名字取不到为 null）。 */
+export type LarkCommentSegmentDto =
+  | { type: "text"; text: string }
+  | { type: "link"; url: string }
+  | { type: "mention"; openId: string; name: string | null };
+
+/** 评论人：名字取不到为 null（缺「获取用户基本信息」权限时，界面写「Lark 用户」）；isMe = 当前登录的 Lark 账号。 */
+export interface LarkCommentAuthorDto {
+  openId: string | null;
+  name: string | null;
+  isMe: boolean;
+}
+
+/** 一条回复；评论的第一条回复就是评论正文。 */
+export interface LarkCommentReplyDto {
+  id: string;
+  author: LarkCommentAuthorDto;
+  /** ISO 时间；Lark 没给为 null。 */
+  createdAt: string | null;
+  segments: LarkCommentSegmentDto[];
+  /** 带图片（Lark 不提供下载，界面写「[图片]」）。 */
+  hasImages: boolean;
+}
+
+/** 一条评论（Lark 里的一张评论卡片）。 */
+export interface LarkCommentDto {
+  id: string;
+  /** 发评论的人（Lark 给的评论作者；没给时取第一条回复的作者）。 */
+  author: LarkCommentAuthorDto;
+  solved: boolean;
+  createdAt: string | null;
+  /** 第一条是评论正文，其余是回复，按时间先后。 */
+  replies: LarkCommentReplyDto[];
+}
+
+/**
+ * GET /api/v2/projects/:projectId/lark/records/:recordId/comments：这一行的评论，以登录者本人身份读（需求 4.3）。
+ * 未解决的在前、各按时间先后；已解决的在后。`truncated` = 整个多维表格的评论太多，只读了最近的一部分。
+ */
+export interface LarkRecordCommentsDto {
+  recordId: string;
+  comments: LarkCommentDto[];
+  truncated: boolean;
+  /** 评论人的名字取到了吗（缺「获取用户基本信息」权限时为 false）。 */
+  namesAvailable: boolean;
+  /**
+   * 这个多维表格里认不出属于哪一行的评论有几条（Lark 没告诉 SuDuo 评论挂在哪一行时）：它们没列在任何一行下面，
+   * 界面与工具要说明，不能说成「没有评论」（独立复核中-2）。
+   */
+  unattributed: number;
+  fetchedAt: string;
+}

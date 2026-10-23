@@ -706,7 +706,15 @@ describe("RoomAgentRunner", () => {
       await until(() => context.runtime.turns.length === 1, "turn");
       expect(reads).toEqual([["proj-1", "recA", { baseToken: "bascn1", tableId: "tbl1" }]]);
       const names = context.runtime.threads[0]!.dynamicTools?.map((tool) => tool.name) ?? [];
-      expect(names).toEqual(["suduo_room_history", "suduo_room_search", "suduo_room_file_view", "suduo_requirement_get", "suduo_lark_doc_read", "suduo_change_propose"]);
+      expect(names).toEqual([
+        "suduo_room_history",
+        "suduo_room_search",
+        "suduo_room_file_view",
+        "suduo_requirement_get",
+        "suduo_lark_doc_read",
+        "suduo_lark_comment_list",
+        "suduo_change_propose",
+      ]);
       const instructions = context.runtime.threads[0]!.developerInstructions ?? "";
       expect(instructions).toContain("## 这个讨论所属的 Lark 需求");
       expect(instructions).toContain("LK-12「注册流程简化（新）」（开发中 · 优先级 P1 · 负责人 产品-小李）");

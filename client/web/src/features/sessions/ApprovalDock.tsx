@@ -1,7 +1,8 @@
 import {
   isAlwaysAskToolName,
-  isSuDuoLarkWriteToolName,
+  isSuDuoLarkRecordWriteToolName,
   LARK_CHANGE_PREVIEW_TEXT_MAX,
+  LARK_COMMENT_PREVIEW_TEXT_MAX,
   REQUIREMENT_CREATE_PREVIEW_SUMMARY_MAX,
   toolCallConfirmationOf,
   type ApprovalDecision,
@@ -9,12 +10,13 @@ import {
   type ApprovalKind,
   type JsonValue,
   type LarkChangePreviewDto,
+  type LarkCommentPreviewDto,
   type RequirementCreatePreviewDto,
   type SuDuoToolConfirmationDto,
   type ToolCallConfirmationDto,
 } from "@suduo/client-contracts";
 import { formatRequirementNumber } from "@suduo/cloud-contracts";
-import { ChevronDownIcon, ChevronRightIcon, FileDiffIcon, HandIcon, InfoIcon, SendIcon, Trash2Icon, WrenchIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, FileDiffIcon, HandIcon, InfoIcon, MessageSquareIcon, SendIcon, Trash2Icon, WrenchIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { FileChangeEntry } from "../../event-projection/timeline.js";
 import { Button } from "@/components/ui/button";
@@ -36,6 +38,7 @@ import {
 import { useT } from "../../i18n/provider.js";
 import { currentLocale } from "../../i18n/locale.js";
 import { messagesFor, type Messages } from "../../i18n/messages/index.js";
+import { formatRelativeTime } from "../../ui/format.js";
 
 /**
  * 审批坞（需求 §4.5）：固定在输入框上方，一次处理一个，多个时显示 1/3。
@@ -199,6 +202,7 @@ export function ApprovalDock({
   if (toolCall !== null) {
     const larkChange = larkChangeOf(toolCall);
     const requirementCreate = requirementCreateOf(toolCall);
+    const larkComment = larkCommentOf(toolCall);
     // 危险样式与删除提示按工具名定（不看有没有预览）：出卡前的补充失败时删除卡照样是删除卡。
     const deleting = toolCall.source.kind === "suduo" && isAlwaysAskToolName(`suduo_${toolCall.tool}`);
     // 卡上声明的选项：删除 Lark 的行没有「完全同意」（K11）。
@@ -223,7 +227,7 @@ export function ApprovalDock({
         aria-label={text.label}
         data-testid="approval-card"
         data-status={current.status === "deciding" ? "deciding" : "pending"}
-        data-variant={requirementCreate !== null ? "requirement-create" : larkChange === null ? "tool-call" : `lark-${larkChange.change.operation}`}
+        data-variant={requirementCreate !== null ? "requirement-create" : larkComment !== null ? "lark-comment" : larkChange === null ? "tool-call" : `lark-${larkChange.change.operation}`}
         data-tool={toolCall.tool}
       >
         {current.origin === undefined ? null : (
@@ -233,6 +237,8 @@ export function ApprovalDock({
         )}
         {requirementCreate !== null ? (
           <RequirementCreateCard key={current.id} {...cardProps} preview={requirementCreate.preview} previewMissing={requirementCreate.missing} />
+        ) : larkComment !== null ? (
+          <LarkCommentCard key={current.id} {...cardProps} preview={larkComment.preview} previewMissing={larkComment.missing} />
         ) : larkChange === null ? (
           <ToolCallCard key={current.id} {...cardProps} />
         ) : (
@@ -872,6 +878,187 @@ function RequirementCreateCard({
 }
 
 /**
+ * Lark 发评论的确认卡（Lark 行评论需求 4.2）：标题「Codex 想在 Lark 里发评论 / 回复评论」，副行「哪一行 · 以 小苏 的 Lark 身份发出」；
+ * 回复时引用被回复评论的作者、时间与开头一段（读不到时写明）；正文原样显示。原始参数收在「原始参数」里。
+ */
+function LarkCommentCard({
+  card,
+  preview,
+  previewMissing,
+  agentName,
+  executing,
+  position,
+  deciding,
+  allowForSession,
+  onDecide,
+}: {
+  card: ToolCallConfirmationDto;
+  preview: LarkCommentPreviewDto;
+  /** 卡上没带预览（出卡前的补充失败），preview 是按原始参数拼的。 */
+  previewMissing: boolean;
+  agentName: string | null;
+  executing: boolean;
+  position: number | null;
+  deciding: ApprovalDecisionInput | null;
+  allowForSession: boolean;
+  onDecide(decision: "accept" | "acceptForSession" | "decline"): void;
+}) {
+  const t = useT();
+  const text = t.conversation.approval.toolCall;
+  const comment = t.conversation.approval.larkComment;
+  const lark = t.conversation.approval.lark;
+  const [armed, setArmed] = useState(false);
+  const [rawOpen, setRawOpen] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setArmed(true), TOOL_CARD_ARM_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+  const busy = deciding !== null || executing || !armed;
+  const params = toolCallParams(card.arguments);
+  const id = preview.record.code ?? (preview.record.recordId === "" ? null : preview.record.recordId);
+  const record = preview.record.title.trim() === "" ? (id === null ? lark.untitledRecord : lark.recordIdOnly(id)) : lark.recordLabel(preview.record.title, id);
+  const target = [record, preview.identity === null ? (previewMissing ? null : lark.noIdentity) : comment.asIdentity(preview.identity.name)].filter(
+    (part): part is string => part !== null,
+  );
+  const reply = preview.replyTo;
+  return (
+    <>
+      <header className="flex items-center gap-2 px-3.5 pt-3 text-small">
+        <MessageSquareIcon className="size-4 shrink-0 text-warning" aria-hidden="true" />
+        <span className="min-w-0 font-medium break-words text-foreground" data-testid="tool-call-title">
+          {reply === null ? comment.titleCreate(agentName) : comment.titleReply(agentName)}
+        </span>
+        {position === null ? null : (
+          <span className="ml-auto shrink-0 text-caption text-subtle-foreground" aria-label={t.conversation.approval.position(position)}>
+            1/{position}
+          </span>
+        )}
+      </header>
+      <div className="flex flex-col gap-2 px-3.5 pt-1.5">
+        <p className="m-0 text-small text-muted-foreground" data-testid="lark-comment-target">
+          {target.join(" · ")}
+        </p>
+        {reply === null ? (
+          <p className="m-0 text-small text-muted-foreground" data-testid="lark-comment-new">{comment.newComment}</p>
+        ) : (
+          <blockquote className="m-0 border-l-2 border-border pl-2.5 text-small text-muted-foreground" data-testid="lark-comment-reply-to">
+            <span className="block font-medium text-foreground">
+              {comment.replyTo(reply.author ?? comment.someone, reply.createdAt === null ? null : formatRelativeTime(reply.createdAt))}
+            </span>
+            {reply.unreadable === true || reply.excerpt === "" ? (
+              <span className="block italic">{comment.replyUnreadable}</span>
+            ) : (
+              <span className="block break-words whitespace-pre-wrap">{reply.excerpt}</span>
+            )}
+          </blockquote>
+        )}
+        {/* 回复的评论不在这一行上、或认不出在哪一行：只告知，照样可以同意（ADR-0004）。 */}
+        {reply?.location === undefined ? null : (
+          <p className="m-0 flex items-center gap-1.5 text-small text-foreground" role="note" data-testid="lark-comment-location">
+            <InfoIcon className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
+            {reply.location === "other" ? comment.replyOtherRow(reply.otherRecordId ?? "") : comment.replyUnknownRow}
+          </p>
+        )}
+        {preview.scopeMissing === true ? (
+          <p className="m-0 flex items-center gap-1.5 text-small text-foreground" role="note" data-testid="lark-comment-scope">
+            <InfoIcon className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
+            {comment.scopeMissing}
+          </p>
+        ) : null}
+        <div className="overflow-hidden rounded-sm border border-border">
+          <div className="bg-muted px-2 py-1 text-caption font-medium text-subtle-foreground">{comment.textLabel}</div>
+          <div className="max-h-40 overflow-auto border-t border-border px-2 py-1.5 text-small break-words whitespace-pre-wrap text-foreground" data-testid="lark-comment-text">
+            {preview.text}
+          </div>
+          {preview.textClipped === true ? (
+            <p className="m-0 border-t border-border px-2 py-1 text-caption text-subtle-foreground" role="note">
+              {comment.clipped(LARK_COMMENT_PREVIEW_TEXT_MAX)}
+            </p>
+          ) : null}
+        </div>
+        {card.channel === "fallback" ? (
+          <p className="m-0 flex items-center gap-1.5 text-small text-foreground" role="note" data-testid="tool-call-fallback">
+            <InfoIcon className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
+            {text.fallback}
+          </p>
+        ) : null}
+        <div>
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 rounded-xs text-caption text-subtle-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            aria-expanded={rawOpen}
+            data-testid="lark-comment-raw-toggle"
+            onClick={() => setRawOpen((open) => !open)}
+          >
+            <ChevronRightIcon className={cn("size-3.5 transition-transform", rawOpen && "rotate-90")} aria-hidden="true" />
+            {lark.rawParams}
+          </button>
+          {rawOpen ? (
+            <pre
+              className="m-0 mt-1 max-h-40 overflow-auto rounded-sm bg-code-bg px-2.5 py-2 font-mono text-caption break-words whitespace-pre-wrap text-foreground"
+              data-testid="tool-call-params"
+            >
+              {params === "" ? text.noParams : params}
+            </pre>
+          ) : null}
+        </div>
+      </div>
+      <footer className="flex flex-wrap items-center gap-2 px-3.5 py-3">
+        <span className="min-w-0 flex-1 basis-40 text-caption text-subtle-foreground">
+          {comment.warning}
+          <span className="invisible group-focus/dock:visible" aria-hidden="true">
+            {" "}· <Kbd>Esc</Kbd> {text.decline}
+          </span>
+        </span>
+        <Button variant="secondary" size="sm" loading={deciding === "decline"} disabled={busy} data-testid="approval-decline" onClick={() => onDecide("decline")}>
+          {text.decline}
+        </Button>
+        {allowForSession ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={deciding === "acceptForSession"}
+            disabled={busy}
+            title={text.acceptForSessionHint}
+            data-testid="approval-accept-session"
+            onClick={() => onDecide("acceptForSession")}
+          >
+            {text.acceptForSession}
+          </Button>
+        ) : null}
+        <Button variant="primary" size="sm" loading={deciding === "accept" || executing} disabled={busy} data-testid="approval-accept" onClick={() => onDecide("accept")}>
+          {text.accept}
+        </Button>
+      </footer>
+    </>
+  );
+}
+
+/**
+ * Lark 发评论的卡要显示的内容：卡上带了预览就用它；没带（出卡前的补充失败或超时）时按原始参数拼一份。其他工具为 null。
+ */
+export function larkCommentOf(card: ToolCallConfirmationDto): { preview: LarkCommentPreviewDto; missing: boolean } | null {
+  if (card.larkComment !== undefined) return { preview: card.larkComment, missing: false };
+  if (card.source.kind !== "suduo" || card.tool !== "lark_comment_create") return null;
+  const args = card.arguments !== null && typeof card.arguments === "object" && !Array.isArray(card.arguments) ? card.arguments : {};
+  const value = (key: string): string => (typeof args[key] === "string" ? (args[key] as string).trim() : "");
+  const body = value("text");
+  const chars = [...body];
+  const clipped = chars.length > LARK_COMMENT_PREVIEW_TEXT_MAX;
+  const replyTo = value("reply_to");
+  return {
+    preview: {
+      record: { recordId: value("record_id"), title: "", code: null },
+      replyTo: replyTo === "" ? null : { commentId: replyTo, author: null, createdAt: null, excerpt: "", unreadable: true },
+      text: clipped ? chars.slice(0, LARK_COMMENT_PREVIEW_TEXT_MAX).join("") : body,
+      ...(clipped ? { textClipped: true as const } : {}),
+      identity: null,
+    },
+    missing: true,
+  };
+}
+
+/**
  * 建需求的卡要显示的内容：卡上带了预览就用它；没带（出卡前的补充失败或超时）时按原始参数拼一份（负责人照参数原样写）。
  * 其他工具为 null。
  */
@@ -971,7 +1158,7 @@ export function larkChangeOf(card: ToolCallConfirmationDto): { change: LarkChang
   if (card.larkChange !== undefined) return { change: card.larkChange, missing: false };
   if (card.source.kind !== "suduo") return null;
   const tool = `suduo_${card.tool}`;
-  if (!isSuDuoLarkWriteToolName(tool)) return null;
+  if (!isSuDuoLarkRecordWriteToolName(tool)) return null;
   const operation = tool === "suduo_lark_record_delete" ? "delete" : tool === "suduo_lark_record_create" ? "create" : "update";
   const args = card.arguments !== null && typeof card.arguments === "object" && !Array.isArray(card.arguments) ? card.arguments : {};
   const recordId = typeof args["record_id"] === "string" && args["record_id"] !== "" ? args["record_id"] : null;

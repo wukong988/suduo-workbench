@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 801,
+  "total": 822,
   "files": {
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
@@ -235,6 +235,20 @@
       "lark-card-running",
       "lark-priority"
     ],
+    "web/src/features/lark/board/LarkComments.tsx": [
+      "lark-comment",
+      "lark-comment-list",
+      "lark-comment-reply",
+      "lark-comment-solved-list",
+      "lark-comments",
+      "lark-comments-empty",
+      "lark-comments-open",
+      "lark-comments-refresh",
+      "lark-comments-scope",
+      "lark-comments-show-all",
+      "lark-comments-solved-toggle",
+      "lark-comments-unattributed"
+    ],
     "web/src/features/lark/board/LarkDetailPage.tsx": [
       "lark-detail",
       "lark-detail-rail",
@@ -288,6 +302,8 @@
       "lark-relogin-scopes"
     ],
     "web/src/features/lark/LarkLoginDialog.tsx": [
+      "lark-login-basic-only",
+      "lark-login-basic-only-retry",
       "lark-login-cancel",
       "lark-login-code",
       "lark-login-countdown",
@@ -562,6 +578,13 @@
       "lark-change-row",
       "lark-change-table",
       "lark-change-target",
+      "lark-comment-location",
+      "lark-comment-new",
+      "lark-comment-raw-toggle",
+      "lark-comment-reply-to",
+      "lark-comment-scope",
+      "lark-comment-target",
+      "lark-comment-text",
       "requirement-create-clipped",
       "requirement-create-preview-note",
       "requirement-create-raw-toggle",

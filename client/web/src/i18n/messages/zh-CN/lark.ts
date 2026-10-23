@@ -16,6 +16,9 @@ export const lark = {
     "bitable:app": { label: "多维表格读写", impact: "缺「多维表格读写」：看不到 Lark 看板，Agent 写入 Lark 也会失败" },
     "docx:document:readonly": { label: "文档读取", impact: "缺「文档读取」：Agent 读不了这一行链接的 Lark 文档" },
     "wiki:wiki:readonly": { label: "知识库读取", impact: "缺「知识库读取」：知识库里的文档读不了" },
+    "docs:document.comment:read": { label: "查看评论（可选）", impact: "缺「查看评论」：看不到 Lark 行的评论，Agent 读评论也会失败" },
+    "docs:document.comment:create": { label: "添加评论（可选）", impact: "缺「添加评论」：Agent 在 Lark 里发评论会失败" },
+    "contact:user.basic_profile:readonly": { label: "获取用户基本信息（可选）", impact: "缺「获取用户基本信息」：评论人只显示为「Lark 用户」" },
   } satisfies Record<LarkScope, { label: string; impact: string }>,
   /** 需要重新登录的原因（11.4：讲原因）。 */
   reloginReasons: {
@@ -145,6 +148,8 @@ export const lark = {
     waiting: "等待授权…",
     expiresIn: (time: string) => `${time} 后失效`,
     retrying: "暂时连不上 Lark，正在重试…",
+    basicOnlyHint: "授权页说应用没开通某些权限？",
+    basicOnly: "只申请基础权限登录",
     phishing: "只授权你自己刚在 SuDuo 里发起的登录；别人发来的授权链接或授权码不要授权。",
     switchHint: "要换成另一个账号：先在浏览器里切到那个 Lark 账号，再打开授权页；用同一个账号重新登录（如管理员开通了新权限）直接打开授权页即可。在新的登录完成之前，现在的登录照常可用。",
     codeLabel: "授权码",

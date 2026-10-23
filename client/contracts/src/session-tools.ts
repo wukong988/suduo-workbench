@@ -48,10 +48,25 @@ export type ActiveSuDuoToolName = Exclude<SuDuoToolName, RetiredSuDuoToolName>;
  * 有 Lark 看板的项目里所有会话都挂（建会话时定下），与登录状态无关；调用时没设置 / 没登录就说明，不弹确认卡（K22）。
  * 名字不在 SuDuoToolName 里（与房间工具一样）。
  */
-export const SUDUO_LARK_READ_TOOL_NAMES = ["suduo_lark_record_get", "suduo_lark_record_search", "suduo_lark_fields", "suduo_lark_doc_read"] as const;
+export const SUDUO_LARK_READ_TOOL_NAMES = ["suduo_lark_record_get", "suduo_lark_record_search", "suduo_lark_fields", "suduo_lark_doc_read", "suduo_lark_comment_list"] as const;
 
-/** Lark 的写工具：改字段、新建行、删除行（调用前确认，ADR-0020；R10）。并行试做的会话不挂（R17）。 */
-export const SUDUO_LARK_WRITE_TOOL_NAMES = ["suduo_lark_record_update", "suduo_lark_record_create", "suduo_lark_record_delete"] as const;
+/**
+ * Lark 的写工具：改字段、新建行、删除行（调用前确认，ADR-0020；R10）、发评论 / 回复评论（Lark 行评论需求 R3）。
+ * 并行试做、评审的会话不挂（R17）。
+ */
+export const SUDUO_LARK_WRITE_TOOL_NAMES = ["suduo_lark_record_update", "suduo_lark_record_create", "suduo_lark_record_delete", "suduo_lark_comment_create"] as const;
+
+/** 发评论 / 回复评论（Lark 行评论需求 4.1）：写工具里唯一不改行的，确认卡另有样式（larkComment）。 */
+export const SUDUO_LARK_COMMENT_CREATE_TOOL_NAME = "suduo_lark_comment_create";
+
+export function isSuDuoLarkCommentCreateToolName(value: string): value is typeof SUDUO_LARK_COMMENT_CREATE_TOOL_NAME {
+  return value === SUDUO_LARK_COMMENT_CREATE_TOOL_NAME;
+}
+
+/** 改行的 Lark 写工具（改字段、新建行、删除行）：确认卡是「字段 / 当前 / 写入后」（larkChange）。 */
+export function isSuDuoLarkRecordWriteToolName(value: string): boolean {
+  return isSuDuoLarkWriteToolName(value) && !isSuDuoLarkCommentCreateToolName(value);
+}
 
 export const SUDUO_LARK_TOOL_NAMES = [...SUDUO_LARK_READ_TOOL_NAMES, ...SUDUO_LARK_WRITE_TOOL_NAMES] as const;
 
@@ -185,6 +200,39 @@ export interface ToolCallConfirmationDto {
    * 同名只告知、不拒绝（ADR-0004）。其他工具没有。
    */
   requirementCreate?: RequirementCreatePreviewDto;
+  /**
+   * Lark 发评论 / 回复评论的卡另带哪一行、回复哪条评论、正文与以谁的身份（Lark 行评论需求 4.2）：本机服务在出卡前补上，
+   * 读不到被回复的评论时写明，照样可以决定。其他工具没有。
+   */
+  larkComment?: LarkCommentPreviewDto;
+}
+
+/** Lark 发评论的确认卡上正文最多显示这么多字；再长的截断并标 textClipped（发的时候照完整内容）。 */
+export const LARK_COMMENT_PREVIEW_TEXT_MAX = 2_000;
+
+/** Lark 发评论 / 回复评论的预览（确认卡用）。 */
+export interface LarkCommentPreviewDto {
+  /** 哪一行：title 是这一行现在的标题（读不到为空串）；code 是锚点短代号（LK-12），还没有为 null。 */
+  record: { recordId: string; title: string; code: string | null };
+  /**
+   * 回复哪条评论（null = 发一条新评论）：作者（取不到名字为 null）、时间、开头一段；读不到这条评论时 unreadable。
+   * location：这条评论不在这一行上（other，otherRecordId 是它所在的行）或认不出在哪一行（unknown）——只告知，照样可以回复（ADR-0004）。
+   */
+  replyTo: {
+    commentId: string;
+    author: string | null;
+    createdAt: string | null;
+    excerpt: string;
+    unreadable?: true;
+    location?: "other" | "unknown";
+    otherRecordId?: string;
+  } | null;
+  text: string;
+  textClipped?: true;
+  /** 登录时没授予「添加评论」：同意后多半会失败，卡上提醒（只告知）。 */
+  scopeMissing?: true;
+  /** 以谁的 Lark 身份发（R5）；没登录为 null。 */
+  identity: { name: string } | null;
 }
 
 /** 建需求的确认卡上描述最多显示这么多字；再长的截断并标 summaryClipped（建的时候照完整内容）。 */
@@ -293,6 +341,41 @@ export function toolCallConfirmationOf(payload: unknown): ToolCallConfirmationDt
     ...commentOf(card["comment"]),
     ...larkChangeOf(card["larkChange"]),
     ...requirementCreateOf(card["requirementCreate"]),
+    ...larkCommentOf(card["larkComment"]),
+  };
+}
+
+function larkCommentOf(value: unknown): Pick<ToolCallConfirmationDto, "larkComment"> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return {};
+  const preview = value as Record<string, unknown>;
+  const record = preview["record"] as Record<string, unknown> | null | undefined;
+  if (record === null || typeof record !== "object" || typeof record["recordId"] !== "string" || typeof preview["text"] !== "string") return {};
+  const reply = preview["replyTo"] as Record<string, unknown> | null | undefined;
+  const identity = preview["identity"] as Record<string, unknown> | null | undefined;
+  return {
+    larkComment: {
+      record: {
+        recordId: record["recordId"],
+        title: typeof record["title"] === "string" ? record["title"] : "",
+        code: typeof record["code"] === "string" ? record["code"] : null,
+      },
+      replyTo:
+        reply !== null && typeof reply === "object" && typeof reply["commentId"] === "string"
+          ? {
+              commentId: reply["commentId"],
+              author: typeof reply["author"] === "string" ? reply["author"] : null,
+              createdAt: typeof reply["createdAt"] === "string" ? reply["createdAt"] : null,
+              excerpt: typeof reply["excerpt"] === "string" ? reply["excerpt"] : "",
+              ...(reply["unreadable"] === true ? { unreadable: true as const } : {}),
+              ...(reply["location"] === "other" || reply["location"] === "unknown" ? { location: reply["location"] } : {}),
+              ...(typeof reply["otherRecordId"] === "string" ? { otherRecordId: reply["otherRecordId"] } : {}),
+            }
+          : null,
+      text: preview["text"],
+      ...(preview["textClipped"] === true ? { textClipped: true as const } : {}),
+      ...(preview["scopeMissing"] === true ? { scopeMissing: true as const } : {}),
+      identity: identity !== null && typeof identity === "object" && typeof identity["name"] === "string" ? { name: identity["name"] } : null,
+    },
   };
 }
 

@@ -3,7 +3,9 @@ import { existsSync, readFileSync } from "node:fs";
 import {
   LARK_APP_ERROR_REASONS,
   LARK_RELOGIN_REASONS,
+  LARK_SCOPES,
   LARK_SITES,
+  OPTIONAL_LARK_SCOPES,
   REQUIRED_LARK_SCOPES,
   type LarkAppErrorReason,
   type LarkConnectionDto,
@@ -321,6 +323,7 @@ export class LarkAuth {
   /** 开始登录；已有进行中的登录就返回它（两个标签页用同一次登录），`restart: true` 才重开。 */
   async startLogin(input: unknown): Promise<StartLarkLoginResponse> {
     const restart = parseRestart(input);
+    const basicOnly = parseBasicOnly(input);
     this.prune();
     const active = this.activeLogin();
     if (active !== null && !restart) return pendingDto(active);
@@ -330,7 +333,14 @@ export class LarkAuth {
     const generation = this.generation;
     let started: LarkDeviceStart;
     try {
-      started = await requestDeviceAuthorization(this.context(app), REQUIRED_LARK_SCOPES);
+      // basicOnly：登录弹窗里「只申请基础权限」（授权页说应用没开通评论权限时）。
+      started = await requestDeviceAuthorization(this.context(app), basicOnly ? REQUIRED_LARK_SCOPES : [...REQUIRED_LARK_SCOPES, ...OPTIONAL_LARK_SCOPES]);
+      // Lark 不认这次申请（如可选的评论权限在开发者后台没开通）：只申请必需的再试一次（Lark 行评论需求 D5）。
+      // 应用本身有问题（app_error）不重试：换了权限也一样。缺的权限登录后在设置里列出。
+      if (started.kind === "error" && !basicOnly) {
+        this.log({ event: "suduo.lark.login_scope_fallback", code: started.code });
+        started = await requestDeviceAuthorization(this.context(app), REQUIRED_LARK_SCOPES);
+      }
     } catch (error) {
       throw unreachable(error);
     }
@@ -353,7 +363,7 @@ export class LarkAuth {
     if (raced !== null && !restart) return pendingDto(raced);
     if (raced !== null) this.finish(raced, "cancelled");
     // 申请期间退出了、或改了应用：这个授权码属于旧设置，按现在的设置重来一次。
-    if (generation !== this.generation || !sameCredentials(app, this.appCredentials())) return await this.startLogin({});
+    if (generation !== this.generation || !sameCredentials(app, this.appCredentials())) return await this.startLogin({ basicOnly });
     this.loginAppError = null;
     const now = this.now();
     const unit = this.pollUnit();
@@ -1012,11 +1022,16 @@ export function maskAppId(appId: string): string {
   return appId.length <= prefix.length + 6 ? appId : `${prefix}••••${appId.slice(-4)}`;
 }
 
-/** REQUIRED_LARK_SCOPES 里没授予的；拿到了 refresh token 就算授予了「保持登录」（Lark 不一定在 scope 里回显它）。 */
+/**
+ * LARK_SCOPES（必需的与可选的评论权限）里没授予的；拿到了 refresh token 就算授予了「保持登录」（Lark 不一定在 scope 里回显它）。
+ * 用宽一级的权限也算授予（Lark 行评论需求 D5：列评论 `drive:drive` 也行，名字查询没有更宽的）。
+ */
 function missingScopes(session: Pick<LarkSessionFile, "scopes" | "refreshToken">): LarkScope[] {
   const granted = new Set(session.scopes);
   if (session.refreshToken !== "") granted.add("offline_access");
-  return REQUIRED_LARK_SCOPES.filter((scope) => !granted.has(scope));
+  if (granted.has("drive:drive") || granted.has("drive:drive:readonly")) granted.add("docs:document.comment:read");
+  if (granted.has("docs:document.comment:write_only")) granted.add("docs:document.comment:create");
+  return LARK_SCOPES.filter((scope) => !granted.has(scope));
 }
 
 function appDto(app: LarkAppSettings, secretSet: boolean): NonNullable<LarkConnectionDto["app"]> {
@@ -1093,6 +1108,14 @@ function parseRestart(input: unknown): boolean {
   if (restart === undefined) return false;
   if (typeof restart !== "boolean") throw new ApiError(400, "VALIDATION_ERROR", (t) => t.lark.restartInvalid);
   return restart;
+}
+
+function parseBasicOnly(input: unknown): boolean {
+  if (input === undefined || input === null || typeof input !== "object" || Array.isArray(input)) return false;
+  const basicOnly = (input as Record<string, unknown>)["basicOnly"];
+  if (basicOnly === undefined) return false;
+  if (typeof basicOnly !== "boolean") throw new ApiError(400, "VALIDATION_ERROR", (t) => t.lark.basicOnlyInvalid);
+  return basicOnly;
 }
 
 function normalizeSession(raw: unknown): LarkSessionFile | null {

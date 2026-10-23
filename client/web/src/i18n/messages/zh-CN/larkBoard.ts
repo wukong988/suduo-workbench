@@ -154,6 +154,30 @@ export const larkBoard = {
     /** 提出提案的 Agent 不在记录里时的称呼。 */
     agentUnknown: "Agent",
   },
+  /** 这一行的 Lark 评论（Lark 行评论需求 4.3）：只看，评论去 Lark 里写。 */
+  comments: {
+    title: "Lark 评论",
+    count: (count: number) => `${count} 条`,
+    refresh: "刷新评论",
+    commentInLark: "在 Lark 里评论",
+    empty: "这一行还没有评论",
+    loading: "正在读取评论…",
+    loadFailed: (message: string) => `读不到评论：${message}`,
+    solved: (count: number) => `已解决 ${count} 条`,
+    solvedBadge: "已解决",
+    showAll: (count: number) => `查看全部 ${count} 条`,
+    someone: "Lark 用户",
+    you: "你",
+    me: (name: string) => `${name}（你）`,
+    image: "[图片]",
+    unattributedOnly: (count: number) => `Lark 没告诉 SuDuo 这张表里的 ${count} 条评论各挂在哪一行，这里认不出这一行的评论，请在 Lark 里看`,
+    unattributed: (count: number) => `这张表另有 ${count} 条评论认不出属于哪一行，没有列出`,
+    truncated: "这张多维表格的评论太多，只读了最近的一部分",
+    namesUnavailable: "缺「获取用户基本信息」权限：评论人显示为「Lark 用户」",
+    scopeTitle: "读评论需要 Lark 的「查看评论」权限",
+    scopeDescription: "请管理员在 Lark 开发者后台为应用开通「查看评论」并发布版本，然后在这里重新登录一次。",
+    repliesLabel: "回复",
+  },
   /** 会话（需求看板接入 Lark X4；需求 4.5、4.6、4.10、11.2「开工」「会话里的 Lark 工具」）。 */
   session: {
     start: "开工",

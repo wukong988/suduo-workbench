@@ -9,6 +9,7 @@ import {
   SUDUO_LARK_TOOL_NAMES,
   SUDUO_WRITE_TOOL_NAMES,
   isSuDuoLarkToolName,
+  isSuDuoLarkCommentCreateToolName,
   isSuDuoLarkWriteToolName,
   type ActiveSuDuoToolName,
   type Locale,
@@ -185,6 +186,33 @@ function larkSpecs(locale: Locale): Record<SuDuoLarkToolName, RuntimeToolSpec> {
       name: "suduo_lark_doc_read",
       description: spec.docRead.description + d.textReturn("suduo_lark_doc_read"),
       inputSchema: { type: "object", properties: { url: { type: "string", description: spec.docRead.url } }, required: ["url"], additionalProperties: false },
+    },
+    suduo_lark_comment_list: {
+      name: "suduo_lark_comment_list",
+      description: spec.commentList.description + d.textReturn("suduo_lark_comment_list"),
+      inputSchema: {
+        type: "object",
+        properties: {
+          record_id: recordId(spec.commentList.recordId),
+          include_solved: { type: "boolean", description: spec.commentList.includeSolved },
+          limit: { type: "integer", minimum: 1, maximum: 50, description: spec.commentList.limit },
+        },
+        additionalProperties: false,
+      },
+    },
+    suduo_lark_comment_create: {
+      name: "suduo_lark_comment_create",
+      description: spec.commentCreate.description + d.textReturn("suduo_lark_comment_create"),
+      inputSchema: {
+        type: "object",
+        properties: {
+          record_id: recordId(spec.commentCreate.recordId),
+          text: { type: "string", description: spec.commentCreate.text },
+          reply_to: { type: "string", description: spec.commentCreate.replyTo },
+        },
+        required: ["text"],
+        additionalProperties: false,
+      },
     },
     suduo_lark_record_update: {
       name: "suduo_lark_record_update",
@@ -581,11 +609,12 @@ const ROOM_REQUIREMENT_TOOLS: ActiveSuDuoToolName[] = [
 
 /**
  * 外部讨论（挂在 Lark 的一行上，X5）里的只读工具（需求 4.7、R11，ADR-0022 读的有限例外，技术设计 K12）：
- * 读这一行（suduo_requirement_get 不给编号）与这一行链接字段里的 Lark 文档（suduo_lark_doc_read 只认这些链接），
+ * 读这一行（suduo_requirement_get 不给编号）、这一行的评论（suduo_lark_comment_list 只认这一行，Lark 行评论需求 D4）
+ * 与这一行链接字段里的 Lark 文档（suduo_lark_doc_read 只认这些链接），
  * 以及提出改动提案（suduo_change_propose，X6：只存 SuDuo 自己的提案，由讨论里的人确认后以他们自己的 Lark 身份写入）。
  * 不挂 Lark 的写工具、找行与看字段（房间不借用所有者的第三方凭据，能力层 R7）。
  */
-const ROOM_EXTERNAL_TOOLS: string[] = ["suduo_requirement_get", "suduo_lark_doc_read", CHANGE_PROPOSE_TOOL_NAME];
+const ROOM_EXTERNAL_TOOLS: string[] = ["suduo_requirement_get", "suduo_lark_doc_read", "suduo_lark_comment_list", CHANGE_PROPOSE_TOOL_NAME];
 
 /**
  * requirement = 需求会话；project = 项目会话；external = 从外部看板（Lark）的一行开的会话（X4）：需求只读工具（不带编号时
@@ -660,9 +689,14 @@ export function isCommentTool(name: string): name is "suduo_comment_submit" {
   return name === "suduo_comment_submit";
 }
 
-/** Lark 的写工具（改字段、新建、删除）。 */
+/** Lark 的写工具（改字段、新建、删除、发评论）。 */
 export function isLarkWriteTool(name: string): boolean {
   return isSuDuoLarkWriteToolName(name);
+}
+
+/** Lark 发评论 / 回复评论（Lark 行评论需求 4.1）：确认卡与执行都和改行的写工具分开。 */
+export function isLarkCommentCreateTool(name: string): boolean {
+  return isSuDuoLarkCommentCreateToolName(name);
 }
 
 /**

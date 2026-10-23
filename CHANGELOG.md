@@ -4,6 +4,13 @@
 
 ## Unreleased
 
+### Added
+
+- **Lark row comments**:
+  - A Lark row's preview, detail page and the **Requirement** tab beside a session now show the row's comments: unresolved ones oldest first, resolved ones folded at the end, replies indented, and @mentions shown by name. They're read-only here; click **Comment in Lark** to write in Lark.
+  - Sessions get two more Lark tools: **read comments** (no confirmation), and **post a comment / reply** (as your Lark identity, with a confirmation card first that shows the row, who you're replying to and the text; **Allow all** covers it). Agents in discussions can only read the comments of the row the discussion belongs to. Parallel tries and review sessions don't get the posting tool. In a session started from a Lark row, reading requirement comments without a number reads this row's Lark comments.
+  - The new tools apply to sessions started after upgrading.
+
 ### Changed
 
 - **Sessions are grouped by source**: general sessions in one group, and one group for each Lark row and each SuDuo requirement. Groups collapse (remembered per project in your browser). A group header shows `REQ-n` / `LK-n` and the requirement title; on hover you can start a session for that requirement or open it. A group shows its 5 latest sessions first; click **N more** for the rest. When a group is collapsed, its header shows if a session in it needs your confirmation, failed its last turn or is running.
@@ -15,6 +22,7 @@
 
 ### Upgrading
 
+- Lark row comments need three more user-identity permissions: view comments (`docs:document.comment:read`), add comments (`docs:document.comment:create`) and basic user info (`contact:user.basic_profile:readonly`, for commenters' names). Ask your admin to turn them on in the Lark developer console and publish a version, then each person signs in again under **Settings → Lark**. They're optional: without them signing in still works (SuDuo then asks only for the original permissions; if Lark's authorization page says the app lacks some permissions, click **Sign in with basic permissions only** in the sign-in dialog), you just can't see or post comments, or commenters show as "Lark user".
 - The local database gets a new migration, `030_session_list_pins` (pins in the session list), which runs automatically on start and only adds a table. After upgrading, the data folder can't be used by earlier versions.
 - It also gets `031_session_list_order` (the order in the session list), which likewise only adds a table; anything you haven't reordered looks the same as before.
 

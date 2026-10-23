@@ -198,6 +198,8 @@ export const timeline = {
       suduo_lark_record_update: "改 Lark 的一行",
       suduo_lark_record_create: "在 Lark 里新建一行",
       suduo_lark_record_delete: "删除 Lark 的一行",
+      suduo_lark_comment_list: "读取 Lark 行的评论",
+      suduo_lark_comment_create: "在 Lark 里发评论",
     },
     roomLabels: {
       suduo_room_history: "翻看房间消息",

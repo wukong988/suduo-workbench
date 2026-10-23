@@ -10,6 +10,7 @@ export const lark: typeof zh = {
   appSecretRequired: "Enter the App Secret.",
   appSecretInvalid: "The App Secret can't contain spaces and must be at most 256 characters.",
   restartInvalid: "restart must be true or false.",
+  basicOnlyInvalid: "basicOnly must be true or false.",
   loginNotFound: "This sign-in has ended, or SuDuo has restarted. Sign in again.",
   unreachable: (detail: string) => `Couldn't reach Lark (${detail}). Check your network or the Network proxy settings and try again.`,
   unexpected: (detail: string) => `Lark didn't return a usable result: ${detail}`,

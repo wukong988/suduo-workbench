@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import type { LarkBoardColumnDto } from "@suduo/client-contracts";
 import type { ExternalItemDto } from "@suduo/cloud-contracts";
 import { ChevronDownIcon, ChevronUpIcon, Maximize2Icon, PlayIcon, XIcon } from "lucide-react";
@@ -54,6 +54,7 @@ export function LarkPeek({
   const connection = useLarkConnection();
   const ready = connection.data?.kind === "signed_in";
   const record = useQuery({ ...larkRecordQuery(projectId, recordId), enabled: ready });
+  const navigate = useNavigate();
   const asideRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -128,7 +129,12 @@ export function LarkPeek({
         {record.data === undefined && item !== null && (!ready || record.isError) ? <AnchorFallback item={item} variant="peek" /> : null}
         <LarkGate connection={connection.data} purpose="detail">
           {record.data !== undefined ? (
-            <LarkRecordContent record={record.data} variant="peek" />
+            <LarkRecordContent
+              projectId={projectId}
+              record={record.data}
+              variant="peek"
+              onShowAllComments={() => void navigate({ to: "/p/$projectId/requirements/lark/$recordId", params: { projectId, recordId }, state: (previous) => ({ ...previous, fromList: true }) })}
+            />
           ) : record.isError ? (
             <LarkFailureState error={record.error} scope="record" openUrl={tableUrl} busy={record.isFetching} onRetry={() => void record.refetch()} />
           ) : (

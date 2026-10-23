@@ -13,7 +13,16 @@ export type LarkSite = (typeof LARK_SITES)[number];
  * 最小的细分集合（`base:record:*` 等）以后实测再定，只改这一处。
  */
 export const REQUIRED_LARK_SCOPES = ["offline_access", "bitable:app", "docx:document:readonly", "wiki:wiki:readonly"] as const;
-export type LarkScope = (typeof REQUIRED_LARK_SCOPES)[number];
+
+/**
+ * 可选的用户身份权限（Lark 行评论需求 D5）：查看评论、添加评论、评论人的名字。登录时和必需的一起申请；
+ * Lark 不认这次申请时（如应用在开发者后台没开通），改为只申请必需的再试一次。缺了只告知、不阻止（R24）。
+ */
+export const OPTIONAL_LARK_SCOPES = ["docs:document.comment:read", "docs:document.comment:create", "contact:user.basic_profile:readonly"] as const;
+
+/** SuDuo 会用到的全部用户身份权限：设置里按它列出缺哪些。 */
+export const LARK_SCOPES = [...REQUIRED_LARK_SCOPES, ...OPTIONAL_LARK_SCOPES] as const;
+export type LarkScope = (typeof LARK_SCOPES)[number];
 
 /** 本机连接状态（技术设计 4.0 的状态表）。登录进行中不是单独的状态，见 `pendingLogin`。 */
 export type LarkConnectionKind = "no_app" | "signed_out" | "signed_in" | "needs_relogin" | "app_error";
@@ -106,7 +115,7 @@ export interface LarkConnectionDto {
   refreshExpiresAt: number | null;
   /** 令牌返回的已授予权限。 */
   grantedScopes: string[];
-  /** REQUIRED_LARK_SCOPES 里没授予的（只告知，不阻止，R24）。 */
+  /** LARK_SCOPES 里没授予的（只告知，不阻止，R24；可选的评论权限也在内）。 */
   missingScopes: LarkScope[];
   /** needs_relogin 时是 LarkReloginReason，app_error 时是 LarkAppErrorReason，其余为 null。 */
   reason: LarkReloginReason | LarkAppErrorReason | null;
@@ -144,9 +153,13 @@ export interface PutLarkAppRequest {
   appSecret?: string;
 }
 
-/** POST /api/v1/lark/login：已有进行中的登录就返回它，`restart: true` 才重开。 */
+/**
+ * POST /api/v1/lark/login：已有进行中的登录就返回它，`restart: true` 才重开。
+ * `basicOnly: true`：只申请必需的权限（不申请可选的评论权限）——授权页说应用没开通评论权限时，登录弹窗据此重开（Lark 行评论 D5）。
+ */
 export interface StartLarkLoginRequest {
   restart?: boolean;
+  basicOnly?: boolean;
 }
 
 export type StartLarkLoginResponse = LarkPendingLoginDto;

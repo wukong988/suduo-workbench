@@ -146,7 +146,7 @@ export function LarkDetailPage({ projectId, recordId, search }: { projectId: str
             {disconnected && record.data === undefined ? <LarkBoardDisconnectedNotice /> : null}
             <LarkGate connection={connection.data} purpose="detail">
               {record.data !== undefined ? (
-                <LarkRecordContent record={record.data} variant="page" disconnected={disconnected} />
+                <LarkRecordContent projectId={projectId} record={record.data} variant="page" disconnected={disconnected} />
               ) : record.isError ? (
                 // 已断开、又没带这一行所在的表时读不到：上面已说明「不再接 Lark 看板」，不再重复说没接。
                 disconnected && classifyFailure(record.error).code === "LARK_BOARD_NOT_CONFIGURED" ? null : (
