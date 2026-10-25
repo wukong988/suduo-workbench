@@ -21,7 +21,7 @@ The paths are relative to the app's resources folder: `SuDuo.app/Contents/Resour
 
 ## client/ (frontend and local backend)
 
-466 packages.
+482 packages.
 
 | Package | Version | License |
 |---|---|---|
@@ -31,6 +31,7 @@ The paths are relative to the app's resources folder: `SuDuo.app/Contents/Resour
 | @babel/runtime | 7.29.10 | MIT |
 | @dnd-kit/accessibility | 3.1.1 | MIT |
 | @dnd-kit/core | 6.3.1 | MIT |
+| @dnd-kit/sortable | 10.0.0 | MIT |
 | @dnd-kit/utilities | 3.2.2 | MIT |
 | @esbuild/darwin-arm64 | 0.28.1 | MIT |
 | @fastify/ajv-compiler | 4.0.6 | MIT |
@@ -57,46 +58,46 @@ The paths are relative to the app's resources folder: `SuDuo.app/Contents/Resour
 | @radix-ui/number | 1.1.3 | MIT |
 | @radix-ui/primitive | 1.1.7 | MIT |
 | @radix-ui/react-alert-dialog | 1.1.23 | MIT |
-| @radix-ui/react-arrow | 1.1.13, 1.1.15 | MIT |
+| @radix-ui/react-arrow | 1.1.15 | MIT |
 | @radix-ui/react-avatar | 1.2.6 | MIT |
 | @radix-ui/react-checkbox | 1.3.11 | MIT |
 | @radix-ui/react-collapsible | 1.1.20 | MIT |
-| @radix-ui/react-collection | 1.1.13, 1.1.15 | MIT |
-| @radix-ui/react-compose-refs | 1.1.4, 1.1.5 | MIT |
-| @radix-ui/react-context | 1.2.1, 1.2.2 | MIT |
+| @radix-ui/react-collection | 1.1.15 | MIT |
+| @radix-ui/react-compose-refs | 1.1.5 | MIT |
+| @radix-ui/react-context | 1.2.2 | MIT |
 | @radix-ui/react-dialog | 1.1.23 | MIT |
-| @radix-ui/react-direction | 1.1.3, 1.1.4 | MIT |
-| @radix-ui/react-dismissable-layer | 1.1.17, 1.1.19 | MIT |
-| @radix-ui/react-dropdown-menu | 2.1.22 | MIT |
-| @radix-ui/react-focus-guards | 1.1.5, 1.1.6 | MIT |
-| @radix-ui/react-focus-scope | 1.1.14, 1.1.16 | MIT |
-| @radix-ui/react-id | 1.1.3, 1.1.4 | MIT |
+| @radix-ui/react-direction | 1.1.4 | MIT |
+| @radix-ui/react-dismissable-layer | 1.1.19 | MIT |
+| @radix-ui/react-dropdown-menu | 2.1.24 | MIT |
+| @radix-ui/react-focus-guards | 1.1.6 | MIT |
+| @radix-ui/react-focus-scope | 1.1.16 | MIT |
+| @radix-ui/react-id | 1.1.4 | MIT |
 | @radix-ui/react-label | 2.1.15 | MIT |
-| @radix-ui/react-menu | 2.1.22 | MIT |
+| @radix-ui/react-menu | 2.1.24 | MIT |
 | @radix-ui/react-popover | 1.1.23 | MIT |
-| @radix-ui/react-popper | 1.3.5, 1.3.7 | MIT |
-| @radix-ui/react-portal | 1.1.15, 1.1.17 | MIT |
-| @radix-ui/react-presence | 1.1.9, 1.1.10 | MIT |
-| @radix-ui/react-primitive | 2.1.8, 2.1.10 | MIT |
+| @radix-ui/react-popper | 1.3.7 | MIT |
+| @radix-ui/react-portal | 1.1.17 | MIT |
+| @radix-ui/react-presence | 1.1.10 | MIT |
+| @radix-ui/react-primitive | 2.1.10 | MIT |
 | @radix-ui/react-radio-group | 1.4.7 | MIT |
-| @radix-ui/react-roving-focus | 1.1.17, 1.1.19 | MIT |
+| @radix-ui/react-roving-focus | 1.1.19 | MIT |
 | @radix-ui/react-scroll-area | 1.2.18 | MIT |
 | @radix-ui/react-select | 2.3.7 | MIT |
 | @radix-ui/react-separator | 1.1.15 | MIT |
-| @radix-ui/react-slot | 1.3.1, 1.3.3 | MIT |
+| @radix-ui/react-slot | 1.3.3 | MIT |
 | @radix-ui/react-switch | 1.3.7 | MIT |
 | @radix-ui/react-tabs | 1.1.21 | MIT |
 | @radix-ui/react-toggle | 1.1.18 | MIT |
 | @radix-ui/react-toggle-group | 1.1.19 | MIT |
 | @radix-ui/react-tooltip | 1.2.16 | MIT |
-| @radix-ui/react-use-callback-ref | 1.1.3, 1.1.4 | MIT |
-| @radix-ui/react-use-controllable-state | 1.2.5, 1.2.6 | MIT |
-| @radix-ui/react-use-effect-event | 0.0.4, 0.0.5 | MIT |
-| @radix-ui/react-use-is-hydrated | 0.1.2, 0.1.3 | MIT |
-| @radix-ui/react-use-layout-effect | 1.1.3, 1.1.4 | MIT |
+| @radix-ui/react-use-callback-ref | 1.1.4 | MIT |
+| @radix-ui/react-use-controllable-state | 1.2.6 | MIT |
+| @radix-ui/react-use-effect-event | 0.0.5 | MIT |
+| @radix-ui/react-use-is-hydrated | 0.1.3 | MIT |
+| @radix-ui/react-use-layout-effect | 1.1.4 | MIT |
 | @radix-ui/react-use-previous | 1.1.4 | MIT |
-| @radix-ui/react-use-rect | 1.1.3, 1.1.4 | MIT |
-| @radix-ui/react-use-size | 1.1.3, 1.1.4 | MIT |
+| @radix-ui/react-use-rect | 1.1.4 | MIT |
+| @radix-ui/react-use-size | 1.1.4 | MIT |
 | @radix-ui/react-visually-hidden | 1.2.11 | MIT |
 | @radix-ui/rect | 1.1.3 | MIT |
 | @reduxjs/toolkit | 2.13.0 | MIT |
@@ -133,7 +134,7 @@ The paths are relative to the app's resources folder: `SuDuo.app/Contents/Resour
 | @types/hast | 3.0.5 | MIT |
 | @types/mdast | 4.0.4 | MIT |
 | @types/ms | 2.1.0 | MIT |
-| @types/node | 26.2.0 | MIT |
+| @types/node | 26.1.1, 26.2.0 | MIT |
 | @types/react | 19.2.17 | MIT |
 | @types/react-dom | 19.2.3 | MIT |
 | @types/trusted-types | 2.0.7 | MIT |
@@ -147,15 +148,19 @@ The paths are relative to the app's resources folder: `SuDuo.app/Contents/Resour
 | ajv-formats | 3.0.1 | MIT |
 | argparse | 2.0.1 | Python-2.0 |
 | aria-hidden | 1.2.6 | MIT |
+| asn1 | 0.2.6 | MIT |
 | atomic-sleep | 1.0.0 | MIT |
 | avvio | 9.3.0 | MIT |
+| aws-ssl-profiles | 1.1.2 | MIT |
 | bail | 2.0.2 | MIT |
 | base64-js | 1.5.1 | MIT |
+| bcrypt-pbkdf | 1.0.2 | BSD-3-Clause |
 | better-sqlite3 | 12.11.1 | MIT |
 | bindings | 1.5.0 | MIT |
 | bl | 4.1.0 | MIT |
 | body-parser | 2.3.0 | MIT |
 | buffer | 5.7.1 | MIT |
+| buildcheck | 0.0.7 | MIT |
 | builder-util-runtime | 9.7.0 | MIT |
 | bytes | 3.1.2 | MIT |
 | call-bind-apply-helpers | 1.0.2 | MIT |
@@ -178,6 +183,7 @@ The paths are relative to the app's resources folder: `SuDuo.app/Contents/Resour
 | cookie-es | 3.1.1 | MIT |
 | cookie-signature | 1.2.2 | MIT |
 | cors | 2.8.6 | MIT |
+| cpu-features | 0.0.10 | MIT |
 | crc-32 | 1.2.2 | Apache-2.0 |
 | cross-spawn | 7.0.6 | MIT |
 | csstype | 3.2.3 | MIT |
@@ -246,6 +252,7 @@ The paths are relative to the app's resources folder: `SuDuo.app/Contents/Resour
 | fs-extra | 10.1.0 | MIT |
 | fsevents | 2.3.3 | MIT |
 | function-bind | 1.1.2 | MIT |
+| generate-function | 2.3.1 | MIT |
 | get-intrinsic | 1.3.0 | MIT |
 | get-nonce | 1.0.1 | MIT |
 | get-proto | 1.0.1 | MIT |
@@ -277,6 +284,7 @@ The paths are relative to the app's resources folder: `SuDuo.app/Contents/Resour
 | is-hexadecimal | 2.0.1 | MIT |
 | is-plain-obj | 4.1.0 | MIT |
 | is-promise | 4.0.0 | MIT |
+| is-property | 1.0.2 | MIT |
 | isbot | 5.2.2 | Unlicense |
 | isexe | 2.0.0 | ISC |
 | jiti | 2.7.0 | MIT |
@@ -293,8 +301,10 @@ The paths are relative to the app's resources folder: `SuDuo.app/Contents/Resour
 | lightningcss-darwin-arm64 | 1.32.0 | MPL-2.0 |
 | lodash.escaperegexp | 4.1.2 | MIT |
 | lodash.isequal | 4.5.0 | MIT |
+| long | 5.3.2 | Apache-2.0 |
 | longest-streak | 3.1.0 | MIT |
 | lowlight | 3.3.0 | MIT |
+| lru.min | 1.1.5 | MIT |
 | lucide-react | 1.26.0 | ISC |
 | magic-string | 0.30.21 | MIT |
 | markdown-table | 3.0.4 | MIT |
@@ -352,6 +362,9 @@ The paths are relative to the app's resources folder: `SuDuo.app/Contents/Resour
 | mkdirp-classic | 0.5.3 | MIT |
 | monaco-editor | 0.55.1 | MIT |
 | ms | 2.1.3 | MIT |
+| mysql2 | 3.24.6 | MIT |
+| named-placeholders | 1.1.6 | MIT |
+| nan | 2.30.0 | MIT |
 | nanoid | 3.3.15 | MIT |
 | napi-build-utils | 2.0.0 | MIT |
 | negotiator | 1.1.0 | MIT |
@@ -435,7 +448,9 @@ The paths are relative to the app's resources folder: `SuDuo.app/Contents/Resour
 | source-map-js | 1.2.1 | BSD-3-Clause |
 | space-separated-tokens | 2.0.2 | MIT |
 | split2 | 4.2.0 | ISC |
+| sql-escaper | 1.5.2 | MIT |
 | ssf | 0.11.2 | Apache-2.0 |
+| ssh2 | 1.17.0 | MIT |
 | standardwebhooks | 1.1.1 | MIT |
 | statuses | 2.0.2 | MIT |
 | string_decoder | 1.3.0 | MIT |
@@ -461,6 +476,7 @@ The paths are relative to the app's resources folder: `SuDuo.app/Contents/Resour
 | tsx | 4.23.0 | MIT |
 | tunnel-agent | 0.6.0 | Apache-2.0 |
 | tw-animate-css | 1.4.0 | MIT |
+| tweetnacl | 0.14.5 | Unlicense |
 | type-is | 2.1.0 | MIT |
 | undici | 8.9.0 | MIT |
 | undici-types | 8.3.0 | MIT |
@@ -495,6 +511,8 @@ The paths are relative to the app's resources folder: `SuDuo.app/Contents/Resour
 `@anthropic-ai/claude-agent-sdk` (used to drive a locally installed Claude Code) is not open source. Its package states: "© Anthropic PBC. All rights reserved. Use is subject to the Legal Agreements outlined here: https://code.claude.com/docs/en/legal-and-compliance." SuDuo uses it to run the Claude Code you installed and signed in to yourself; SuDuo never reads or stores your Claude credentials.
 
 `@agentclientprotocol/sdk` (Apache-2.0) is used to drive other agents over the Agent Client Protocol.
+
+`mysql2` and `ssh2` (both MIT) run team ops accounts from the local service. `ssh2`'s optional native add-ons (its own crypto binding and `cpu-features`, which brings in `buildcheck` and `nan`) are installed but not built; SuDuo uses `ssh2`'s pure JavaScript code.
 
 ## cloud/ (requirements service)
 
