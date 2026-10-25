@@ -2,7 +2,7 @@
 // "安装包内布局", decision 3). electron-builder then packs `app/` into app.asar and copies `resources/*` next to it.
 //   app/                       the shell: package.json, dist/ (main, preload, startup page), assets/
 //   resources/suduo/           local service bundle (server/dist/main.mjs, doctor.mjs, migrations), web/dist,
-//                              node_modules/better-sqlite3 (prebuild for the bundled Node's ABI)
+//                              node_modules/better-sqlite3 (prebuild for the bundled Node's ABI), node_modules/ssh2 and its deps
 //   resources/node/            official Node binary
 //   resources/codex/<triple>/  Codex vendor directory, unchanged (binaries keep their publisher signatures)
 //   resources/licenses/        SuDuo licence, third-party notices, licences of the bundled runtimes
@@ -94,7 +94,9 @@ async function stageService(suDuoDir, betterSqlite3Archive, target) {
     platform: "node",
     format: "esm",
     target: "node24",
-    external: ["better-sqlite3"],
+    // ssh2（团队运维账号的 SSH 执行器）是 CommonJS，用到 __dirname 且可选地 require 原生模块：打进 ESM 包会坏，
+    // 照 better-sqlite3 留在包外、连同运行依赖复制进 node_modules（见下）。
+    external: ["better-sqlite3", "ssh2"],
     banner: {
       js: "import { createRequire as __suDuoCreateRequire } from 'node:module'; const require = __suDuoCreateRequire(import.meta.url);",
     },
@@ -123,6 +125,21 @@ async function stageService(suDuoDir, betterSqlite3Archive, target) {
   copyPackage(betterRequire, "bindings", join(modules, "bindings"));
   const bindingsRequire = createRequire(join(packageRoot(betterRequire, "bindings"), "package.json"));
   copyPackage(bindingsRequire, "file-uri-to-path", join(modules, "file-uri-to-path"));
+  copyPackageTree(serverRequire, "ssh2", modules);
+}
+
+/**
+ * 留在包外的纯 JS 包连同它的运行依赖（dependencies）平铺复制进 node_modules。可选依赖不复制：ssh2 的 cpu-features 与
+ * 自带的加密原生模块都没有构建（client/package.json 的 ignoredBuiltDependencies），ssh2 在 try/catch 里加载它们、缺了就退回纯 JS。
+ */
+function copyPackageTree(requireFrom, name, modules, seen = new Set()) {
+  if (seen.has(name)) return;
+  seen.add(name);
+  const root = packageRoot(requireFrom, name);
+  cpSync(root, join(modules, name), { recursive: true, dereference: true });
+  const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  const ownRequire = createRequire(join(root, "package.json"));
+  for (const dependency of Object.keys(manifest.dependencies ?? {})) copyPackageTree(ownRequire, dependency, modules, seen);
 }
 
 function stageNode(nodeDir, archive, work, target) {
