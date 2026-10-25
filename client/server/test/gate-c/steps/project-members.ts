@@ -75,6 +75,8 @@ export const projectMembersStep: GateCStep = {
       await confirm.waitFor();
       await confirm.locator('button[data-variant="danger"]').click();
       await memberRow(tab, newcomer).waitFor({ state: "detached", timeout: 20_000 });
+      // 确认框关闭动画期间按 Esc 会被它接走（与菜单同理）：等它离开 DOM，最后的 Esc 才落到项目设置对话框上。
+      await confirm.waitFor({ state: "detached", timeout: 10_000 });
 
       // 6. 成员变动记录
       for (const action of ["project_member.added", "project_member.role_changed", "project_member.removed"]) {

@@ -55,6 +55,8 @@ export function ProjectMembersTab({
   const [failure, setFailure] = useState<Failure | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<ProjectMemberDto | null>(null);
+  // 确认框关闭动画期间 confirmRemove 已清空、这一行也可能已移出名单：标题用打开时记下的名字，不闪成空。
+  const [removeName, setRemoveName] = useState("");
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [confirmDemoteSelf, setConfirmDemoteSelf] = useState<ProjectMemberDto | null>(null);
   const [adding, setAdding] = useState(false);
@@ -180,7 +182,10 @@ export function ProjectMembersTab({
               if (member.userId === meId && role === "member") setConfirmDemoteSelf(member);
               else changeRole(member, role);
             }}
-            onRemove={() => setConfirmRemove(member)}
+            onRemove={() => {
+              setRemoveName(member.displayName);
+              setConfirmRemove(member);
+            }}
           />
         ))}
       </ul>
@@ -196,7 +201,7 @@ export function ProjectMembersTab({
       <ConfirmDialog
         open={confirmRemove !== null}
         onOpenChange={(open) => !open && setConfirmRemove(null)}
-        title={text.removeConfirmTitle(confirmRemove?.displayName ?? "")}
+        title={text.removeConfirmTitle(confirmRemove?.displayName ?? removeName)}
         description={text.removeConfirmDescription}
         confirmLabel={text.removeConfirm}
         onConfirm={() => {
