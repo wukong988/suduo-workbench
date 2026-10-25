@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 969,
+  "total": 971,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -413,6 +413,7 @@
     ],
     "web/src/features/ops-accounts/OpsAssignDialog.tsx": [
       "ops-assign-check",
+      "ops-assign-client-notice",
       "ops-assign-dialog",
       "ops-assign-member",
       "ops-assign-revoke",
@@ -765,6 +766,7 @@
       "ops-card-clipped-marker",
       "ops-card-first-use",
       "ops-card-footnote",
+      "ops-card-full-consent",
       "ops-card-hidden",
       "ops-card-hidden-char",
       "ops-card-lines",

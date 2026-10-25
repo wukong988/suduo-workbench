@@ -172,6 +172,11 @@ export function OpsToolCallCard({
           </p>
         ) : null}
       </div>
+      {withSession ? (
+        <p className="m-0 px-3.5 pt-2 text-caption text-muted-foreground" data-testid="ops-card-full-consent">
+          {toolCall.acceptForSessionHint}
+        </p>
+      ) : null}
       <footer className="flex flex-wrap items-center gap-2 px-3.5 py-3">
         <span className={cn("min-w-0 flex-1 basis-40 text-caption", prodWrite ? "font-medium text-danger" : "text-subtle-foreground")} data-testid="ops-card-footnote">
           {prodWrite ? text.prodWrite : firstUse ? text.firstUseWarning : text.writeWarning}

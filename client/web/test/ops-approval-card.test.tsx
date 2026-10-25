@@ -147,6 +147,10 @@ describe("运维确认卡", () => {
     expect($("ops-card-statement")?.textContent).toBe("UPDATE orders SET status = 'paid' WHERE id = 42");
     expect($("ops-card-footnote")?.textContent).toContain("写操作，同意后才会执行");
     expect(buttons()).toEqual(["拒绝", "完全同意", "同意"]);
+    // 「完全同意」对本会话之后的所有写操作生效（含其他写工具与运维的非生产写），写在卡上。
+    expect($("ops-card-full-consent")?.textContent).toContain("本会话之后的写操作都不再询问");
+    expect($("ops-card-full-consent")?.textContent).toContain("运维账号在非生产环境的 MySQL 写语句与 SSH 命令");
+    expect($("approval-accept-session")?.getAttribute("title")).toBe($("ops-card-full-consent")?.textContent);
     await act(async () => $("approval-accept-session")?.click());
     expect(onDecide).toHaveBeenCalledWith(expect.objectContaining({ id: "ap-ops" }), "acceptForSession", "acceptForSession");
   });
@@ -167,6 +171,7 @@ describe("运维确认卡", () => {
     expect($("ops-card-note")?.textContent).toBe("备注：只看日志，别重启服务");
     expect($("ops-card-footnote")?.textContent).toContain("生产环境的写操作每次都会询问");
     expect($("approval-accept-session")).toBeNull();
+    expect($("ops-card-full-consent")).toBeNull();
     expect(buttons()).toEqual(["拒绝", "同意"]);
     await act(async () => $("approval-accept")?.click());
     expect(onDecide).toHaveBeenCalledWith(expect.objectContaining({ id: "ap-ops" }), "accept", "accept");

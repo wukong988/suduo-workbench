@@ -163,6 +163,8 @@ export const opsAccounts = {
         : `${new Intl.ListFormat("en", { type: "conjunction" }).format(names)} aren't in this project and were skipped`,
     unassignHeading: "Unassigning doesn't invalidate a password that has already reached their computer:",
     staleShape: "Reloading the accounts for your current role. Save once that's done",
+    clientNotice:
+      "Assigned members need the current SuDuo client: in older clients, an agent shared into a discussion could read their sign-in token and use it to get this account's password",
   },
   revoke: {
     line: (name: string, reveals: number, uses: number, last: string | null) =>

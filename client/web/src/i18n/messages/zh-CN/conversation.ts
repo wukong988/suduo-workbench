@@ -336,7 +336,9 @@ export const conversation = {
       fallback: "Agent 没有先来问，SuDuo 暂停了这次调用等你决定；等太久按未同意处理",
       accept: "同意",
       acceptForSession: "完全同意",
-      acceptForSessionHint: "本会话之后的写操作都不再询问",
+      /** 「完全同意」的说明（按钮悬停、运维写卡底部）：对本会话之后的所有写工具生效，生产写与删除 Lark 的行除外。 */
+      acceptForSessionHint:
+        "完全同意：本会话之后的写操作都不再询问——包括需求、Lark、我的 MCP 等写工具，以及运维账号在非生产环境的 MySQL 写语句与 SSH 命令；生产环境的写操作、删除 Lark 的行仍每次询问",
       decline: "拒绝",
     },
   },

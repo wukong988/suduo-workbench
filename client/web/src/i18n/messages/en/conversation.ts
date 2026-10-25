@@ -293,7 +293,8 @@ export const conversation = {
       fallback: "The agent didn't ask first, so SuDuo paused this call for your decision; waiting too long counts as not approved",
       accept: "Approve",
       acceptForSession: "Approve all",
-      acceptForSessionHint: "Don't ask again for write actions in this session",
+      acceptForSessionHint:
+        "Approve all: write actions later in this session won't ask again, including requirement, Lark, and My MCP write tools, plus MySQL writes and SSH commands on non-production ops accounts. Writes in production and deleting Lark rows still ask every time",
       decline: "Decline",
     },
   },

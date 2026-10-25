@@ -160,6 +160,8 @@ export const opsAccounts = {
     skipped: (names: readonly string[]) => `${names.join("、")} 不在这个项目里，已跳过`,
     unassignHeading: "取消分配不会让已经到过对方电脑上的密码失效：",
     staleShape: "正在按你现在的角色重新读取账号，读到后再保存",
+    /** 分配时的固定提示（讨论里的任务读不到本机登录令牌，要新版客户端才有这层保护）。 */
+    clientNotice: "被分配的人要用新版 SuDuo 客户端：旧版客户端里，共享进讨论的 Agent 可能读到他的登录令牌，进而取到这个账号的密码",
   },
   /** 取消分配、删除账号、移出成员时的收回告知（需求 4.2、R13：只告知不阻止）。 */
   revoke: {

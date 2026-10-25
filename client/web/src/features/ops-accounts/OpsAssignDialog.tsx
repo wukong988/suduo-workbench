@@ -1,6 +1,6 @@
 import type { OpsAccountDto } from "@suduo/cloud-contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangleIcon } from "lucide-react";
+import { AlertTriangleIcon, InfoIcon } from "lucide-react";
 import { useState } from "react";
 import { api } from "../../api/client.js";
 import { classifyFailure } from "../../feedback/classify.js";
@@ -95,6 +95,10 @@ export function OpsAssignDialog({
   return (
     <FormDialog open={account !== null} onOpenChange={onOpenChange} title={account === null ? "" : text.title(account.name)} description={text.description} hasUnsavedChanges={dirty}>
       <div className="flex flex-col gap-3" data-testid="ops-assign-dialog">
+        <p className="m-0 flex items-start gap-2 rounded-md bg-muted px-3 py-2 text-caption text-muted-foreground" data-testid="ops-assign-client-notice">
+          <InfoIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+          {text.clientNotice}
+        </p>
         {members.isPending ? (
           <p className="m-0 flex items-center gap-2 text-small text-subtle-foreground">
             <Spinner size="sm" />

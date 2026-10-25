@@ -799,6 +799,8 @@ describe("分配、删除与收回告知", () => {
     const checked = () => $$("ops-assign-member").filter((item) => $("ops-assign-check", item)?.getAttribute("data-state") === "checked").map((item) => item.dataset["userId"]);
     expect(checked()).toEqual([LIN, ZHOU]);
     expect($("ops-assign-revoke")).toBeNull();
+    expect($("ops-assign-client-notice")?.textContent).toContain("被分配的人要用新版 SuDuo 客户端");
+    expect($("ops-assign-client-notice")?.textContent).toContain("进而取到这个账号的密码");
     const zhouRow = document.querySelector(`[data-testid="ops-assign-member"][data-user-id="${ZHOU}"]`)!;
     await click($("ops-assign-check", zhouRow));
     const line = $("ops-revoke-line", $("ops-assign-revoke")!);
