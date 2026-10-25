@@ -2,7 +2,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { Page } from "playwright";
 import type { AgentRunSummaryDto, ChangeProposalDto } from "@suduo/cloud-contracts";
-import { REQUIRED_LARK_SCOPES } from "@suduo/client-contracts";
+import { LARK_SCOPES } from "@suduo/client-contracts";
 import { GATE_C_LARK } from "../lark-fixture.js";
 import { GATE_C_FIXTURE_ME_NAME } from "../requirements-service-fixture.js";
 import { auditUntranslatedText } from "../untranslated-audit.js";
@@ -90,8 +90,8 @@ async function signInToLark(context: GateCStepContext): Promise<void> {
   // 授予了 SuDuo 要的全部权限：权限清单每一项都标「已授予」，没有标「缺少」的（不渲染状态时两者都数不到，不会空过）。
   const granted = await page.locator('[data-testid="lark-scopes"] [data-missing="false"]').count();
   const missing = await page.locator('[data-testid="lark-scopes"] [data-missing="true"]').count();
-  if (granted !== REQUIRED_LARK_SCOPES.length || missing > 0) {
-    throw new Error(`假 Lark 授予了全部权限，设置里却是 ${String(granted)} 项已授予、${String(missing)} 项缺少（应为 ${String(REQUIRED_LARK_SCOPES.length)} / 0）`);
+  if (granted !== LARK_SCOPES.length || missing > 0) {
+    throw new Error(`假 Lark 授予了全部权限，设置里却是 ${String(granted)} 项已授予、${String(missing)} 项缺少（应为 ${String(LARK_SCOPES.length)} / 0）`);
   }
   await capture(context, "lark-01-settings-signed-in.png");
   await auditUntranslatedText(context, "lark-settings", { mustCover: ["lark-account", "lark-scopes", "lark-app"] });

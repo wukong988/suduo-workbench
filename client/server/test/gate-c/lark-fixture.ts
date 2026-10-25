@@ -1,3 +1,4 @@
+import { LARK_SCOPES } from "@suduo/client-contracts";
 import { FakeLark, type FakeRecord } from "../helpers/fake-lark.js";
 
 /**
@@ -113,8 +114,8 @@ export async function startGateCLark(): Promise<GateCLark> {
   const fake = new FakeLark();
   fake.userName = GATE_C_LARK.userName;
   fake.openId = GATE_C_LARK.openId;
-  // 授予 SuDuo 要的全部用户身份权限（REQUIRED_LARK_SCOPES），设置 › Lark 不出「缺少权限」。
-  fake.scope = "offline_access bitable:app docx:document:readonly wiki:wiki:readonly";
+  // 授予 SuDuo 要的全部用户身份权限（必需的 REQUIRED_LARK_SCOPES + 行评论用的可选 OPTIONAL_LARK_SCOPES），设置 › Lark 不出「缺少权限」。
+  fake.scope = [...LARK_SCOPES].join(" ");
   let optionId = 0;
   const options = (names: readonly string[]) => names.map((name, color) => ({ id: `opt${String((optionId += 1))}`, name, color }));
   const { fields } = GATE_C_LARK;
