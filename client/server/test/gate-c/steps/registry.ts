@@ -15,6 +15,7 @@ import { mcpSettingsStep } from "./mcp-settings.js";
 import { multiAgentWalkthroughStep } from "./multi-agent-walkthrough.js";
 import { overviewWorkbenchStep } from "./overview-workbench.js";
 import { projectMembersStep } from "./project-members.js";
+import { opsAccountsStep } from "./ops-accounts.js";
 import { settingsCodexStep } from "./settings-codex.js";
 import { settingsShellStep } from "./settings-shell.js";
 import { visualCloseoutStep } from "./visual-closeout.js";
@@ -59,6 +60,8 @@ export const gateCSteps = defineGateCSteps(
   capabilityMountStep,
   // 项目成员与角色（M2）：项目设置 › 成员：我是管理员 → 加新同事为成员 → 设为管理员 → 移出（收尾时名单与开始时一样）。
   projectMembersStep,
+  // 团队运维账号（O3）：项目设置 › 运维账号：新建 MySQL 账号 → 分配给同事 → 查看密码（30 秒内可见）→ 使用记录里有「查看密码」；收尾删掉账号。
+  opsAccountsStep,
   visualCloseoutStep,
   a11yAuditStep,
   extensionSeamStep,
@@ -106,6 +109,7 @@ export const gateCStepPrerequisites: Readonly<Record<string, readonly string[]>>
     "capabilities-page": ["v2-user-path"],
     "capability-mount": ["v2-user-path"],
     "project-members": ["v2-user-path"],
+    "ops-accounts": ["v2-user-path"],
     "visual-closeout": ["v2-user-path"],
     "a11y-audit": ["v2-user-path"],
     "extension-seam": [],

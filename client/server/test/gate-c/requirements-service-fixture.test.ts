@@ -342,3 +342,45 @@ describe("gate-c 夹具：项目成员（项目成员与角色 M2）", () => {
     expect(ordinary.body.items.every((entry) => !entry.action.startsWith("project_member."))).toBe(true);
   });
 });
+
+describe("gate-c 夹具：团队运维账号（O3）", () => {
+  const accounts = `/v2/projects/${GATE_C_FIXTURE_IDS.project}/ops-accounts`;
+  const usage = `/v2/projects/${GATE_C_FIXTURE_IDS.project}/ops-usage`;
+  it("登记 → 分配（跳过非成员）→ 取凭据先记一条 → 使用记录有查看密码与查看统计 → 删除后列表为空、记录保留；传输是 HTTPS", async () => {
+    expect((await call("GET", "/v2/ops/transport")).body).toEqual({ secure: true, allowHttp: false });
+    expect((await call<{ items: unknown[] }>("GET", accounts)).body.items).toEqual([]);
+    const created = await call<{ id: string; secretSet: boolean; secretVersion: number; assignees: unknown[] }>("POST", accounts, {
+      kind: "mysql",
+      name: "订单库-测试",
+      environment: "test",
+      connection: { host: "10.0.2.20", port: 3306, username: "dev", database: "order", tls: "off" },
+      secret: { password: "pw-1" },
+    });
+    expect(created.status).toBe(201);
+    expect(created.body).toMatchObject({ secretSet: true, secretVersion: 1, assignees: [] });
+    expect(JSON.stringify(created.body)).not.toContain("pw-1");
+    // 连接信息里混进不认得的字段（比如密码）：参数错误，不明文存下。
+    expect((await call("POST", accounts, { kind: "mysql", name: "x", environment: "dev", connection: { host: "h", port: 1, username: "u", tls: "off", password: "p" } })).status).toBe(400);
+
+    const assigned = await call<{ skippedUserIds: string[]; assignees: Array<{ user: { id: string } }> }>("PUT", `/v2/ops-accounts/${created.body.id}/assignments`, {
+      userIds: [GATE_C_FIXTURE_IDS.userTeammate, GATE_C_FIXTURE_IDS.userNewcomer],
+    });
+    expect(assigned.body.skippedUserIds).toEqual([GATE_C_FIXTURE_IDS.userNewcomer]);
+    expect(assigned.body.assignees.map((item) => item.user.id)).toEqual([GATE_C_FIXTURE_IDS.userTeammate]);
+
+    const credential = await call<{ usageId: string; secret: { password: string } }>("POST", `/v2/ops-accounts/${created.body.id}/credential`, { purpose: "reveal" });
+    expect(credential.body.secret).toEqual({ password: "pw-1" });
+    const records = await call<{ items: Array<{ id: string; action: string; status: string; user: { id: string } }>; nextCursor: string | null }>("GET", `${usage}?accountId=${created.body.id}`);
+    expect(records.body.items.map((item) => [item.id, item.action, item.status, item.user.id])).toEqual([[credential.body.usageId, "reveal", "succeeded", GATE_C_FIXTURE_IDS.userMe]]);
+    const listed = await call<{ items: Array<{ assignees: Array<{ revealCount: number }> }> }>("GET", accounts);
+    expect(listed.body.items[0]?.assignees[0]?.revealCount).toBe(0);
+
+    const removed = await fetch(`${fixture.origin}/v2/ops-accounts/${created.body.id}`, { method: "DELETE" });
+    expect(removed.status).toBe(204);
+    expect((await call<{ items: unknown[] }>("GET", accounts)).body.items).toEqual([]);
+    expect(fixture.opsAccountCount()).toBe(0);
+    const kept = await call<{ items: Array<{ account: { deleted: boolean } }> }>("GET", usage);
+    expect(kept.body.items[0]?.account.deleted).toBe(true);
+    expect((await call<{ error: { code: string } }>("POST", `/v2/ops-accounts/${created.body.id}/credential`, { purpose: "reveal" })).body.error.code).toBe("OPS_ACCOUNT_NOT_FOUND");
+  });
+});

@@ -54,6 +54,7 @@ import {
   validationError,
 } from "./fixture-http.js";
 import { GATE_C_LARK_HUMAN_TEXTS } from "./lark-fixture.js";
+import { createOpsFixture } from "./ops-fixture.js";
 
 /**
  * 远程 requirements-v2 契约要求资源 id 为 UUID。可读含义留在键名和标题中，
@@ -167,6 +168,8 @@ export interface RequirementsServiceFixture {
   enableExternalBoard(): void;
   /** 外部看板这一部分的现状（Lark 步骤核对接入、锚点与提案用；见 collab-fixture.ts）。 */
   collab: Pick<CollabFixture, "externalBoard" | "externalItems" | "changeProposals" | "agents" | "agentRuns" | "externalRoomMessages">;
+  /** 运维账号还剩几个（「运维账号」步骤收尾核对删干净了）。 */
+  opsAccountCount(): number;
   close(): Promise<void>;
 }
 
@@ -473,6 +476,16 @@ export async function startRequirementsServiceFixture(): Promise<RequirementsSer
     writeEvent(`data: ${JSON.stringify(event)}\n\n`);
   };
 
+  // ---------- 团队运维账号（ops-fixture.ts）：我是管理员；分配只给项目成员；移出成员时取消他的分配 ----------
+  const ops = createOpsFixture({
+    projectId: project.id,
+    me,
+    isMember: (userId) => members.has(userId),
+    meIsAdmin: () => members.get(me.id)?.role === "admin",
+    userOf: (userId) => registeredUsers.find((user) => user.id === userId) ?? null,
+    emitChanged: () => publish({ type: "ops_accounts.changed" }),
+  });
+
   // ---------- 讨论、Agent 与外部看板（collab-fixture.ts）：项目默认房间一直在；外部看板由 Lark 步骤打开 ----------
   let roomEventSequence = 0;
   const collab = createCollabFixture({
@@ -618,10 +631,13 @@ export async function startRequirementsServiceFixture(): Promise<RequirementsSer
         members.delete(userId);
         recordMember(userId === me.id ? "project_member.left" : "project_member.removed", userId, before, null);
         publish({ type: "project.members_changed", userId });
+        ops.onMemberRemoved(userId);
         response.statusCode = 204;
         return response.end();
       }
     }
+    // 团队运维账号（与云端同形）：账号、分配、取凭据、使用记录、传输情况。
+    if (await ops.handle(request, response, url)) return;
     if (
       request.method === "GET" &&
       url.pathname === `/v2/projects/${project.id}/requirements`
@@ -1042,6 +1058,7 @@ export async function startRequirementsServiceFixture(): Promise<RequirementsSer
     roomMessageBodies: () => collab.projectRoomMessageBodies(),
     enableExternalBoard: () => collab.enableExternalBoard(),
     collab,
+    opsAccountCount: () => ops.accountCount(),
     close: () => closeServer(server, eventClients),
   };
 }

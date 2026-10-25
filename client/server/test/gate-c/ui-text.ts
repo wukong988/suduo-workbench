@@ -110,6 +110,11 @@ export interface GateUiText {
   members: {
     roles: { admin: string; member: string };
   };
+  /** 团队运维账号（O3）：新建账号时选的环境、页内「使用记录」视图。 */
+  ops: {
+    environmentTest: string;
+    viewUsage: string;
+  };
   lark: {
     /** 登录弹窗成功时的「已登录为 X」。 */
     loginSucceeded: (name: string) => string;
@@ -237,6 +242,10 @@ function buildGateUiText(locale: Locale, dict: unknown): GateUiText {
     },
     members: {
       roles: { admin: text("projectMembers.roles.admin"), member: text("projectMembers.roles.member") },
+    },
+    ops: {
+      environmentTest: text("opsAccounts.environments.test"),
+      viewUsage: text("opsAccounts.tab.viewUsage"),
     },
     lark: {
       loginSucceeded: template("lark.login.succeeded"),
