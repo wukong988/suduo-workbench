@@ -27,6 +27,7 @@ Good to know:
 
 - **Closing the window doesn't quit SuDuo.** It keeps running in the menu bar (macOS) or the notification area (Windows), so sessions keep going and Agents you share in rooms keep responding. Quit from that icon, or with ⌘Q on macOS. If sessions are in progress, SuDuo asks first.
 - **AI agents.** The app includes the Codex CLI version SuDuo is tested with and uses your `~/.codex`, so an existing Codex sign-in or setup works as it is; SuDuo doesn't change that folder. The first-run setup lets you pick the agents you use and connect each one: with its own sign-in (for Codex, click **Sign in with ChatGPT** there: you authorize in your browser, and Codex keeps the sign-in itself), or with your own API key that SuDuo keeps on this computer. You can change this later under **Settings → AI Agents**.
+- **Using SuDuo in a browser**: choose **Open in browser** from the app's menu, which adds a one-time launch link. Typing the address into a browser shows "Open SuDuo from its launcher"; see [Opening SuDuo](#opening-suduo).
 - **Open at login** and the data and log folders are under **Settings → Desktop app**. Open at login is off by default; when it's on, SuDuo starts in the background without a window. On macOS you may also need to allow SuDuo under **System Settings → General → Login Items**.
 - **Your data** is kept in `~/Library/Application Support/SuDuo Desktop` (macOS) or `%LOCALAPPDATA%\SuDuo Desktop` (Windows). It is separate from a source run, and the app listens on port 8790 instead of 8787, so you can use both. Requirements and rooms are on your team's server either way; sessions you had in a source run stay there.
 - **Updating**: SuDuo checks for a new version when it starts and once a day (you can turn this off or check now under **Settings → Desktop app**), and shows a bar at the top of the window. It never updates on its own. On Windows, click **Update**: SuDuo downloads the new version, asks first if sessions are in progress, then quits, installs and reopens. On macOS (the unsigned trial can't replace itself), **Download** opens the release page: quit SuDuo from the menu bar, then replace it in Applications. Your data is kept.
@@ -63,6 +64,15 @@ Use the same release as your team's server. SuDuo shows a hint in **Settings →
 | `pnpm start --no-open` | Do not open the browser |
 | `pnpm start --rebuild` | Rebuild before starting |
 
+### Opening SuDuo
+
+SuDuo's local pages have to be opened from its launcher, so that other programs on your computer (including an agent someone @ mentions in a discussion) can't use SuDuo as you even if they can reach its port.
+
+- When you run from source, open SuDuo with `pnpm start` every time: it gets a one-time launch link from the local service (valid for 60 seconds, usable once) and opens your browser with it. If SuDuo is already running, it only opens the browser and doesn't restart the service. If you started it with `--no-open`, run `pnpm start` again in another terminal to open it (with the same `--port` if you changed it).
+- Typing `http://127.0.0.1:8787`, opening a bookmark, or reloading after the local service restarted shows "Open SuDuo from its launcher": run `pnpm start` again.
+- If your bookmark or address bar uses `localhost`, change it to `127.0.0.1`: the sign-in from the launcher only works on `127.0.0.1`.
+- Scripts of your own that call the local service directly need `Authorization: Bearer <key>`. The key is in `secrets/local-api.key` in the data folder (readable only by you), and the local service generates a new one every time it starts. `/healthz` doesn't need it.
+
 ## Connect your AI agents
 
 SuDuo runs the Codex CLI version pinned in `client/` with your own Codex configuration in `~/.codex`, the same directory your own Codex CLI uses. SuDuo doesn't write to it. Under **Settings → AI Agents → Codex → Access**, choose one:
@@ -88,8 +98,75 @@ Under **Settings → Capabilities → My capabilities**, give SuDuo your MCP ser
 ## Connect to your team
 
 1. **Settings → Requirements service**: enter your team's server address, then register or sign in.
-2. For each project, choose the folder on your computer where its code lives.
-3. Open a requirement and start a session.
+2. A newly registered account isn't in any project: ask a project admin to add you, or create a project yourself (see [Project members](#project-members)).
+3. For each project, choose the folder on your computer where its code lives.
+4. Open a requirement and start a session.
+
+## Project members
+
+Projects on the team server are visible only to their members; people who aren't in a project can't see it. There are two roles:
+
+| | Admin | Member |
+|---|---|---|
+| Requirements, comments, attachments, discussions, AI rules, shared agents, change proposals | ✓ | ✓ |
+| See the member list, leave the project | ✓ | ✓ |
+| Rename, archive and restore the project | ✓ | |
+| Connect, edit and disconnect the external (Lark) board | ✓ | |
+| Add members, change roles, remove members | ✓ | |
+| Register and assign ops accounts, see everyone's usage log | ✓ | |
+
+- Whoever creates a project is its admin, and a project can have several admins. The last admin can't leave, become a member or be removed; make someone else an admin first.
+- The member list and the history of member changes are under the project switcher → **Manage project** → **Members**. Admins click **Add member**, search registered users by display name or login name, pick a role and add them; the menu at the end of each row changes roles or removes people. Only registered accounts can be added; there are no invitation links.
+- Members see admin controls grayed out, with "Only project admins can change this".
+- Agents in sessions reach the team server as you, so they can't do what you can't. For example, if a member asks an agent to rename the project, it gets back that only project admins can do that.
+- If you're removed from a project, it disappears from your list at once. Agents you shared into its discussions stop being shared, and ops accounts assigned to you are unassigned. Your local sessions and folder links stay, but SuDuo's tools in those sessions say you're no longer in the project; the **Projects you've left** entry on the Sessions page lists those sessions together.
+- If your team's server is on an older version, the **Members** tab asks you to upgrade it, and admin controls aren't grayed out.
+
+## Ops accounts
+
+Admins can register the team's database and server accounts in a project and assign them to members. Agents in those members' sessions then use them to query databases and run commands when needed, without seeing the passwords. MySQL and SSH are supported for now. The team server needs HTTPS (see the [deployment guide](../cloud/DEPLOYMENT.md#ops-accounts)); otherwise this tab says ops accounts are unavailable.
+
+**Admins: registering and assigning** (project switcher → **Manage project** → **Ops accounts** → **New account**)
+
+- Fill in the type (MySQL or SSH; it can't be changed later), a name, a note, the environment (Dev / Test / Production) and the connection details. Members and agents see the name and note exactly as written and use them to pick an account, so say what it's for, such as "Orders DB - read-only" or "Logs only, don't restart services". What an account can really do is decided by the database's or server's own permissions.
+  - **MySQL**: host, port, user name, password, default database (optional), encrypted connection (not required / required), certificate fingerprint (optional) and read-only. "Not required" prefers encryption and falls back to plain text only if the server doesn't support it; "required" always encrypts. Neither checks the certificate chain: to guard against an impostor server, pin the server's certificate fingerprint, after which only encrypted connections are used. An account marked **Read-only** can only run queries; an agent trying to run a write is refused straight away.
+  - **SSH**: host, port, user name, authentication (a password, or a private key with an optional passphrase) and the host key fingerprint. SuDuo doesn't connect to a server without a fingerprint.
+- You can leave the password empty and add it later; when editing, leaving it empty keeps the current one.
+- **Test connection** connects once from your computer. MySQL signs in and runs `SELECT 1`, and over an encrypted connection brings back the server's certificate fingerprint. For SSH without a fingerprint yet, it only fetches the fingerprint without signing in: check it with the server's admin and save, then test again to sign in. If the fingerprint differs from the one registered, SuDuo tells you; save only once you're sure.
+- **Assign to members**: tick project members, yourself included if you like.
+
+**Members: viewing a password.** The **Ops accounts** tab lists the accounts assigned to you. **View password** shows it for 30 seconds, then hides it, with a copy button, so you can connect with Navicat or a terminal yourself in an emergency. Every view is recorded.
+
+**Using them in sessions**
+
+- When you have accounts assigned to you in a project, new sessions there get 4 tools: list ops accounts, MySQL query, MySQL execute and SSH exec; session info shows "Ops accounts: N available". Review sessions and parallel tries get only the list and query tools, and agents in discussions get none. Accounts assigned after a session started need a new session.
+- Just tell the agent what data to look up or which logs to check: it lists the accounts first and picks one by name and note.
+- When SuDuo asks you:
+
+  | | Dev / Test | Production |
+  |---|---|---|
+  | MySQL query | Runs right away | Asks once, the first time the account is used in a session |
+  | MySQL execute, SSH command | Asks before it runs; **Approve all** covers it | Asks every time, no **Approve all** |
+
+  SSH commands always count as writes. The card shows the account, environment, host, database or user, the note and the full statement or command; if a statement is very long, the card shows its beginning and end, and the full statement is what runs. In read-only sessions only queries run.
+- Queries run in a read-only transaction and return at most 200 rows by default (up to 1,000) and 64 KB in total, and stop after 30 seconds. A write statement can run for up to 60 seconds. SSH commands run for 60 seconds by default and up to 600, with standard output and errors capped at 64 KB each. If a write or a command times out, the agent says the result is unknown and it may have taken effect: check before deciding whether to retry.
+
+**Usage log** (**Ops accounts** tab → **Usage log**): every run (including failed, refused and declined ones), password view and connection test is recorded: who, when, which session, which account, what ran (the statement, shortened), the result, how long it took, and the row count or exit code. Query results and command output aren't recorded; they stay in your session on your computer. Admins see everything and can filter by account and member; members see only their own.
+
+**Limits to know**
+
+- Everything runs from your computer, so it needs to reach the database or server (for example, from the office network or over a VPN). When it can't, the agent says your computer can't reach the host and that you may need the internal network or a VPN.
+- Query results and command output are passed to the agent and the model service. In production, use read-only accounts with the least access they need.
+- Unassigning doesn't take anything back: the password has been on the member's computer. When you unassign an account, remove a member or delete an account, SuDuo lists who viewed or used the password and how often; to revoke access for good, change the password on the database or server. Deleting an account erases the password stored on the team server right away, so using it again means registering it again.
+- Passwords are fetched from the team server only to run something or to view them, discarded afterwards, and never written to files or logs on your computer. An agent with full access in your own session can still get one, though: it can already do whatever you can.
+
+## Agents shared into discussions
+
+When you share your agent into a discussion, teammates can @ it, and it runs read-only on your computer (with network access) and replies in the thread.
+
+- Codex and Claude Code can be shared. OpenCode can't, because it can't block a symlink inside the project that points to the data folder; an OpenCode share that was on before the upgrade shows as offline, @ mentions don't run it, and you can turn it off in the share panel.
+- It can't read SuDuo's data folder (your team server sign-in, agent keys, Lark sign-in and so on), Codex's whole `CODEX_HOME`, or Claude Code's whole configuration folder (`~/.claude`) and `~/.claude.json`, and it can't call the local service. It can still read other files on your computer: share only in discussions you trust, and turn sharing off when you're done.
+- Agents in discussions don't get the ops tools, or your MCP servers and Skills.
 
 ## Lark board
 
@@ -112,7 +189,7 @@ A project can connect a table in Lark Base. The Requirements page then gets a **
 
 **Sign in.** Under **Settings → Capabilities → Lark**, choose the region (Lark international or Feishu; it must match the app), enter the App ID and App Secret, and save. Sign-in starts right away: click **Open Lark authorization page**, check that the page shows the same code, authorize, and come back to SuDuo. Only authorize a sign-in you just started yourself. The App Secret and your sign-in are kept in `secrets/` in SuDuo's data folder on this computer and never go to the team server. The sign-in renews automatically while you use SuDuo; **Sign out** also revokes the authorization in Lark.
 
-**Connect a board** (once per project; anyone on the team can do it). Open the project switcher → **Manage project** → **Lark board** → **Connect a Lark board**. Paste a link to the table or a view (a Base inside a wiki works too), click **Recognize**, check the field mapping SuDuo guessed (title and board column are required) and the preview, then click **Connect**. The table address and field mapping are stored on the team server. You can later edit the field mapping, change tables or disconnect; discussions and sessions on Lark rows are kept.
+**Connect a board** (once per project, by a project admin). Open the project switcher → **Manage project** → **External board** → **Connect a Lark board**. Paste a link to the table or a view (a Base inside a wiki works too), click **Recognize**, check the field mapping SuDuo guessed (title and board column are required) and the preview, then click **Connect**. The table address and field mapping are stored on the team server. You can later edit the field mapping, change tables or disconnect; discussions and sessions on Lark rows are kept.
 
 **What SuDuo does with it**
 
@@ -154,7 +231,7 @@ SUDUO_LOCALE=en pnpm start                # macOS
 $env:SUDUO_LOCALE = "en"; pnpm start      # Windows PowerShell (applies to this window)
 ```
 
-`SUDUO_LOCALE` only changes terminal output; the interface keeps its own setting. The diagnostics page at `http://127.0.0.1:8787/doctor` uses the language you last used in the interface; add `?lang=en` or `?lang=zh-CN` to choose.
+`SUDUO_LOCALE` only changes terminal output; the interface keeps its own setting. The diagnostics page at `http://127.0.0.1:8787/doctor` (open it in a browser where you've opened SuDuo from its launcher) uses the language you last used in the interface; add `?lang=en` or `?lang=zh-CN` to choose.
 
 ## Updating
 
@@ -176,6 +253,7 @@ Your local data is migrated on start. Going back to an older version is not supp
 | Local data (sessions, settings) | `~/Library/Application Support/SuDuo` (before 0.7: `~/.local/share/suduo`) | `%LOCALAPPDATA%\SuDuo` |
 | Logs | `<data directory>/logs/suduo.log` | `<data directory>\logs\suduo.log` |
 | Codex configuration | `~/.codex` | `%USERPROFILE%\.codex` |
+| Local service key | `<data directory>/secrets/local-api.key` | `<data directory>\secrets\local-api.key` |
 
 Set `SUDUO_DATA_DIR` to use another data directory, and `SUDUO_CODEX_HOME` (or `CODEX_HOME`) to use another Codex directory. [`server/.env.example`](server/.env.example) lists all settings.
 
@@ -184,6 +262,7 @@ Set `SUDUO_DATA_DIR` to use another data directory, and `SUDUO_CODEX_HOME` (or `
 | Problem | What to do |
 |---|---|
 | Something is wrong and you don't know what | `pnpm run doctor` in `client/`, or **Settings → Diagnostics**, or open `http://127.0.0.1:8787/doctor` |
+| The page says "Open SuDuo from its launcher" | From source: run `pnpm start` again, and change a `localhost` bookmark to `127.0.0.1`. Desktop app: click **Open again** on that page |
 | `pnpm install` fails on `better-sqlite3` | It downloads a prebuilt binary; behind a firewall it falls back to compiling. Install build tools: `xcode-select --install` on macOS, or Visual Studio Build Tools with "Desktop development with C++" on Windows. Then run `pnpm install` again |
 | Downloads from npm are slow or fail (for example in mainland China) | `pnpm config set registry https://registry.npmmirror.com`, then `pnpm install` |
 | You are behind a company proxy | Set `HTTPS_PROXY` for `pnpm install`. For Codex, set the proxy in **Settings → Network proxy** |

@@ -44,10 +44,11 @@ SuDuo (速舵) is where a development team keeps its requirements and discussion
 |---|---|
 | Projects, requirements, comments and attachments | Code repositories |
 | Discussion rooms, messages and room files | Agent sessions, approvals and their history |
-| Accounts and activity history | Codex configuration and model credentials; other agents' own configuration and sign-in (SuDuo never reads them) |
+| Accounts, project members and activity history | Codex configuration and model credentials; other agents' own configuration and sign-in (SuDuo never reads them) |
 | Answers from agents that members share into a room | Which local folder belongs to which project |
 | Handoffs, review reports and session snapshots that members publish to a requirement | Drafts you haven't published, and parallel-trial worktrees |
 | Project AI rules, and collaboration records (metadata only; can be turned off per session) | |
+| Team ops accounts (passwords stored encrypted) and their usage log | Query results and command output from ops accounts (kept in the session) |
 
 1. **Deploy the server** once per team: one command on a Linux server with Docker.
 2. **Run the client** on each computer and connect it to the server.
@@ -66,11 +67,16 @@ SuDuo (速舵) is where a development team keeps its requirements and discussion
 - My work: what needs your answer, your requirements, your sessions and recent activity
 - Lark board: connect a Lark Base table to a project and switch between the SuDuo board and the Lark board. Sign in with your own Lark account; start sessions and discussions from Lark rows. Agents ask before they write to Lark, and changes proposed in discussions are written by the person who confirms them. See the [client guide](client/README.md#lark-board)
 
+**Projects and team**
+
+- Project members and roles: a project is visible only to its members. Admins handle project settings, members, the external board and ops accounts, and every member keeps doing day-to-day work as before. Agents in sessions work as the person who started the session, never with more rights. See the [client guide](client/README.md#project-members)
+- Team ops accounts: admins register MySQL and SSH accounts and assign them to members. Agents in sessions query databases and run commands through SuDuo's tools without seeing the passwords. Writes ask you first, and writes in production ask every time. Assigned members can view a password to take over by hand in an emergency, and every use is recorded. See the [client guide](client/README.md#ops-accounts)
+
 **Discussion rooms**
 
 - A room for every project, and rooms for individual requirements
 - Threads, @mentions, files and video
-- Shared agents: share your agent into a room, and teammates can @ it. It runs read-only on your computer and replies in the thread
+- Shared agents: share your agent (Codex or Claude Code) into a room, and teammates can @ it. It runs read-only on your computer, can't read SuDuo's data folder or the agent's configuration folder, and replies in the thread
 - Floating room windows that stay open while you move around
 
 **Local AI workbench**
@@ -138,9 +144,9 @@ pnpm install
 pnpm start
 ```
 
-`pnpm start` checks your environment, builds SuDuo the first time (about 1–2 minutes), starts it on `http://127.0.0.1:8787` and opens your browser. Use the same release as your server.
+`pnpm start` checks your environment, builds SuDuo the first time (about 1–2 minutes), starts it on `http://127.0.0.1:8787` and opens your browser. Use the same release as your server. Run `pnpm start` whenever you want to open SuDuo (if it's already running, it only opens the browser): local pages have to be opened from the launcher, and typing the address or opening a bookmark shows "Open SuDuo from its launcher".
 
-**3. Connect.** The first-run setup walks you through it: enter the server address and register, pick the AI agents you use and connect each one (for Codex, sign in with ChatGPT or enter your own API key, which SuDuo keeps on this computer; you can skip this and do it later under **Settings → AI Agents**), then choose the folder for your project. Open a requirement and start a session.
+**3. Connect.** The first-run setup walks you through it: enter the server address and register (then ask a project admin to add you to a project, or create one yourself and become its admin), pick the AI agents you use and connect each one (for Codex, sign in with ChatGPT or enter your own API key, which SuDuo keeps on this computer; you can skip this and do it later under **Settings → AI Agents**), then choose the folder for your project. Open a requirement and start a session.
 
 The [client guide](client/README.md) covers connecting your AI agents in detail, updating, where your data is kept, and troubleshooting.
 
@@ -157,7 +163,7 @@ SuDuo's interface is available in English and Simplified Chinese. It follows you
 SuDuo is in early access. The latest release is 0.14.0, which lets a project connect a Lark Base table: the SuDuo board and the Lark board sit side by side, you sign in with your own Lark account, and you start sessions and discussions from Lark rows. Agents ask before they write to Lark, and changes proposed in discussions are written by the person who confirms them. 0.13.0 added My capabilities: your MCP servers and Skills for every AI agent. The desktop app for macOS and Windows (from 0.9.0) is a trial.
 
 - The desktop app isn't signed yet. From 0.11.0 it tells you when a new version is out: on Windows it installs the update in the app; on macOS you download it from the releases page. Running from source still works.
-- The server has no administrator or invitation system yet: anyone who can reach it can register. Keep it on a private network or VPN, or behind a reverse proxy with access control.
+- Projects now have admins and members, but the server has no invitations and no way to turn off registration yet: anyone who can reach it can register (they start out in no project and can't see any). Keep it on a private network or VPN, or behind a reverse proxy with access control.
 - Tested on macOS (Apple silicon) and on Ubuntu 22.04 / 24.04 servers. Windows and Intel Macs are supported but have had less testing.
 
 See the [changelog](CHANGELOG.md) and [releases](https://github.com/Im-Sue/suduo-workbench/releases).
@@ -168,7 +174,7 @@ See the [changelog](CHANGELOG.md) and [releases](https://github.com/Im-Sue/suduo
 <summary><b>Does my code go to the server?</b></summary>
 <br>
 
-No. Agents run on your computer, in your folder. The server only receives what you post there yourself: requirements, comments, messages, the files you attach to requirements and comments, and the confirmed versions published with earlier versions of SuDuo (which can include files from your project folder). If you share your agent into a room, its answers and what it did are posted in that room and can include code.
+No. Agents run on your computer, in your folder. The server only receives what you post there yourself: requirements, comments, messages, the files you attach to requirements and comments, and the confirmed versions published with earlier versions of SuDuo (which can include files from your project folder). If you share your agent into a room, its answers and what it did are posted in that room and can include code. When you use a team ops account, the statement or command (shortened) goes into the usage log on the team server; query results and command output don't.
 
 Handoffs, review reports and session snapshots go to the server only when you publish them: you see the full content first, local paths are replaced, and SuDuo flags anything that looks like a secret. Collaboration records (who used which agent on a requirement, for what, its status and branch name; no conversation or code) are sent by default and can be turned off per session; the record that a session was opened is sent when the session starts, before you can turn it off.
 
@@ -178,7 +184,7 @@ Handoffs, review reports and session snapshots go to the server only when you pu
 <summary><b>Can SuDuo's authors or the team server see my model credentials or requests?</b></summary>
 <br>
 
-No. Codex keeps its own configuration in `~/.codex` and talks to your model provider directly; SuDuo doesn't change that folder. If you give SuDuo your own API key for Codex or Claude Code, SuDuo keeps it on your computer (in its data folder, readable only by you) and passes it only to sessions SuDuo starts. Other agents keep their own configuration and sign-in; SuDuo only runs their official CLIs and never reads their credential files. Nothing is sent to SuDuo's authors, and credentials never go to the team server.
+No. Codex keeps its own configuration in `~/.codex` and talks to your model provider directly; SuDuo doesn't change that folder. If you give SuDuo your own API key for Codex or Claude Code, SuDuo keeps it on your computer (in its data folder, readable only by you) and passes it only to sessions SuDuo starts. Other agents keep their own configuration and sign-in; SuDuo only runs their official CLIs and never reads their credential files. Nothing is sent to SuDuo's authors, and credentials never go to the team server. Team ops accounts are the exception: they're the team's own accounts, registered on the team server by project admins and stored encrypted; see the [deployment guide](cloud/DEPLOYMENT.md#ops-accounts).
 
 </details>
 

@@ -74,7 +74,7 @@ Each team member runs the SuDuo client on their own computer, opens **Settings â
 
 ## Security
 
-- **Anyone who can reach the service can register an account.** This version has no administrator or invitation system. Keep the service on a private network or VPN, or put it behind a reverse proxy with access control.
+- **Anyone who can reach the service can register an account.** New accounts start out in no project and see a project only after a project admin adds them, but this version has no invitations and no way to turn off registration. Keep the service on a private network or VPN, or put it behind a reverse proxy with access control.
 - Limit who can reach the port with your cloud provider's security group or network firewall. **ufw does not help here**: Docker publishes container ports through its own iptables rules, which take effect before ufw's.
 - Use HTTPS when the service is reachable beyond a trusted network (see below).
 - `server/.env` contains the database password, the signing secret and the ops account encryption key. It is created with mode 600; keep it that way.
