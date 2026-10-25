@@ -758,6 +758,75 @@ describe("迁移 021 项目成员与角色", () => {
   });
 });
 
+describe("迁移 022 运维账号", () => {
+  it("在 021 之上升级：建账号、分配、使用记录三张表；取值约束；审计资源类型加 ops_account（只属于项目）", async () => {
+    const legacyDirectory = await legacyMigrationsDirectory(ALL_MIGRATIONS.slice(0, ALL_MIGRATIONS.indexOf(VERSION_022)));
+    try {
+      await withTemporaryDatabase(async (pool) => {
+        await expect(runMigrations(pool, legacyDirectory)).resolves.toBe(VERSION_021);
+        const userId = randomUUID();
+        await pool.query("INSERT INTO users (id, login_name, display_name, password_hash) VALUES ($1, 'ops-user', '运维', 'hash')", [userId]);
+        const projectId = await insertLegacyProject(pool, userId, "运维项目");
+
+        await expect(runMigrations(pool)).resolves.toBe(LATEST_VERSION);
+
+        const insertAccount = (kind: string, readOnly: boolean, extra: { environment?: string; deleted?: boolean } = {}) =>
+          pool.query(
+            `INSERT INTO ops_accounts (id, project_id, kind, name, environment, read_only, connection, secret_ciphertext, created_by, updated_by, deleted_at, deleted_by)
+             VALUES ($1, $2, $3, '账号', $4, $5, '{"host":"h"}', $6, $7, $7, $8, $9)`,
+            [
+              randomUUID(), projectId, kind, extra.environment ?? "prod", readOnly,
+              extra.deleted === true ? "v1.x" : null, userId,
+              extra.deleted === true ? new Date() : null, extra.deleted === true ? userId : null,
+            ],
+          );
+        await insertAccount("mysql", true);
+        await expect(insertAccount("ssh", true)).rejects.toMatchObject({ constraint: "ops_accounts_read_only_kind" });
+        await expect(insertAccount("redis", false)).rejects.toMatchObject({ constraint: "ops_accounts_kind_fixed" });
+        await expect(insertAccount("mysql", false, { environment: "staging" })).rejects.toMatchObject({ constraint: "ops_accounts_environment_fixed" });
+        // 已删除的账号不留凭据。
+        await expect(insertAccount("mysql", false, { deleted: true })).rejects.toMatchObject({ constraint: "ops_accounts_deleted_secret_wiped" });
+
+        const accountId = (await pool.query<{ id: string }>("SELECT id FROM ops_accounts LIMIT 1")).rows[0]!.id;
+        const insertUsage = (status: string, finished: boolean, action = "execute") =>
+          pool.query(
+            `INSERT INTO ops_usage_records (id, project_id, account_id, user_id, action, status, finished_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+            [randomUUID(), projectId, accountId, userId, action, status, finished ? new Date() : null],
+          );
+        await insertUsage("started", false);
+        await insertUsage("succeeded", true, "reveal");
+        await expect(insertUsage("started", true)).rejects.toMatchObject({ constraint: "ops_usage_records_finished_shape" });
+        await expect(insertUsage("succeeded", false)).rejects.toMatchObject({ constraint: "ops_usage_records_finished_shape" });
+        await expect(insertUsage("started", false, "reveal")).rejects.toMatchObject({ constraint: "ops_usage_records_started_execute" });
+
+        // 运维账号的审计只属于项目。
+        const opsAudit = (requirementId: string | null) =>
+          pool.query(
+            `INSERT INTO audit_logs (id, actor_id, project_id, requirement_id, resource_type, resource_id, action)
+             VALUES ($1, $2, $3, $4, 'ops_account', $5, 'ops_account.created')`,
+            [randomUUID(), userId, projectId, requirementId, accountId],
+          );
+        await opsAudit(null);
+        const requirementId = randomUUID();
+        await pool.query(
+          "INSERT INTO requirements (id, project_id, number, title, summary, status, created_by, updated_by) VALUES ($1, $2, 1, '需求', '', 'draft', $3, $3)",
+          [requirementId, projectId, userId],
+        );
+        await expect(opsAudit(requirementId)).rejects.toMatchObject({ constraint: "audit_logs_requirement_scope" });
+        // 成员变动的审计照旧可写（021 的约束没丢）。
+        await pool.query(
+          `INSERT INTO audit_logs (id, actor_id, project_id, requirement_id, resource_type, resource_id, action)
+           VALUES ($1, $2, $3, NULL, 'project_member', $2, 'project_member.added')`,
+          [randomUUID(), userId, projectId],
+        );
+      });
+    } finally {
+      await rm(legacyDirectory, { recursive: true, force: true });
+    }
+  });
+});
+
 async function legacyMigrationsDirectory(migrations: readonly string[]): Promise<string> {
   const directory = await mkdtemp(join(tmpdir(), "suduo-migrations-legacy-"));
   await Promise.all(

@@ -13,6 +13,10 @@ import {
   EXTERNAL_ITEM_ACTIVITY_ACTIONS,
   PROJECT_MEMBER_AUDIT_ACTIONS,
   OPS_ACCOUNT_AUDIT_ACTIONS,
+  OPS_USAGE_FINAL_STATUSES,
+  truncateOpsText,
+  validateOpsConnection,
+  validateOpsSecret,
   AUDIT_RESOURCE_TYPES,
   PROJECT_ROLES,
   REQUIREMENTS_EVENT_TYPES,
@@ -32,6 +36,7 @@ import {
   requirementPriorityRank,
 } from "../src/index.js";
 import type {
+  FinishOpsUsageResponse,
   CommentDto,
   CommentFileDto,
   CreateCommentRequest,
@@ -171,6 +176,8 @@ describe("活动时间线", () => {
       ...PROJECT_MEMBER_AUDIT_ACTIONS,
       ...OPS_ACCOUNT_AUDIT_ACTIONS,
     ]);
+    // 运维账号的动作同样不进需求活动时间线。
+    for (const action of OPS_ACCOUNT_AUDIT_ACTIONS) expect(REQUIREMENT_ACTIVITY_ACTIONS).not.toContain(action);
     // 项目成员变动（项目成员与角色 4.8）同房间动作：不进 /v2/audit 的契约动作表（带 resourceType=project_member 时才返回），也不进需求活动时间线。
     for (const action of PROJECT_MEMBER_AUDIT_ACTIONS) {
       expect(AUDIT_ACTIONS).not.toContain(action);
@@ -280,5 +287,84 @@ describe("改动提案（X6）", () => {
     expect(create.properties.fields.maxItems).toBe(CHANGE_PROPOSAL_MAX_FIELDS);
     expect(create.properties.fields.items.properties.value).toEqual({});
     expect(REQUIREMENTS_V2_ROOM_SCHEMAS.decideChangeProposal.required).toEqual(["decision"]);
+  });
+});
+
+describe("团队运维账号", () => {
+  const FINGERPRINT = `SHA256:${"A".repeat(43)}`;
+
+  it("新错误码、事件、功能声明、审计动作与资源类型（审计动作不并入 AUDIT_ACTIONS）", () => {
+    expect(REQUIREMENTS_V2_ERROR_CODES).toEqual(
+      expect.arrayContaining([
+        "OPS_ACCOUNT_NOT_FOUND",
+        "OPS_NOT_ASSIGNED",
+        "OPS_INSECURE_TRANSPORT",
+        "OPS_SECRET_UNREADABLE",
+        "OPS_ASSIGNEE_NOT_IN_PROJECT",
+      ]),
+    );
+    // 补过结果的使用记录再补：不改写、告知（alreadyFinished），不是错误。
+    expect(REQUIREMENTS_V2_ERROR_CODES as readonly string[]).not.toContain("OPS_USAGE_FINISHED");
+    expectTypeOf<FinishOpsUsageResponse["alreadyFinished"]>().toEqualTypeOf<boolean>();
+    expect(REQUIREMENTS_EVENT_TYPES).toContain("ops_accounts.changed");
+    expect(CLOUD_FEATURES).toContain("ops_accounts_v1");
+    expect(AUDIT_RESOURCE_TYPES).toContain("ops_account");
+    expect(RECORDED_AUDIT_ACTIONS).toEqual(expect.arrayContaining([...OPS_ACCOUNT_AUDIT_ACTIONS]));
+    for (const action of OPS_ACCOUNT_AUDIT_ACTIONS) expect(AUDIT_ACTIONS as readonly string[]).not.toContain(action);
+  });
+
+  it("连接信息按类型校验并规整：不认得的字段报错（免得把密码放进连接信息）；指纹去掉末尾的 =；可选项为空时去掉", () => {
+    expect(validateOpsConnection("mysql", { host: "10.0.1.20", port: 3306, username: "ro", database: "", tls: "off" })).toEqual({
+      ok: true,
+      value: { host: "10.0.1.20", port: 3306, username: "ro", tls: "off" },
+    });
+    expect(validateOpsConnection("ssh", { host: "[::1]", port: 22, username: "deploy", auth: "privateKey", hostKeyFingerprint: `${FINGERPRINT}=` })).toEqual({
+      ok: true,
+      value: { host: "[::1]", port: 22, username: "deploy", auth: "privateKey", hostKeyFingerprint: FINGERPRINT },
+    });
+    const leaked = validateOpsConnection("mysql", { host: "h", port: 3306, username: "u", tls: "off", password: "p" });
+    expect(leaked).toEqual({ ok: false, issues: [{ path: "connection.password", message: "is not a mysql connection field" }] });
+    const bad = validateOpsConnection("ssh", { host: "a b", port: 65_536, username: "", auth: "kbd", hostKeyFingerprint: "SHA256:short" });
+    expect(bad.ok ? [] : bad.issues.map((issue) => issue.path)).toEqual([
+      "connection.host",
+      "connection.port",
+      "connection.username",
+      "connection.auth",
+      "connection.hostKeyFingerprint",
+    ]);
+    expect(validateOpsConnection("mysql", "host=h").ok).toBe(false);
+  });
+
+  it("凭据按类型与认证方式校验：MySQL 允许空密码；SSH 密码登录要有密码；私钥要像私钥（不是公钥）；空口令去掉；报错不带凭据的值", () => {
+    const mysql = { host: "h", port: 3306, username: "u", tls: "off" } as const;
+    const sshKey = { host: "h", port: 22, username: "u", auth: "privateKey" } as const;
+    const sshPassword = { ...sshKey, auth: "password" } as const;
+    expect(validateOpsSecret("mysql", mysql, { password: "" })).toEqual({ ok: true, value: { password: "" } });
+    expect(validateOpsSecret("ssh", sshPassword, { password: "" }).ok).toBe(false);
+    const key = "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----";
+    expect(validateOpsSecret("ssh", sshKey, { privateKey: key, passphrase: "" })).toEqual({ ok: true, value: { privateKey: key } });
+    expect(validateOpsSecret("ssh", sshKey, { privateKey: "PuTTY-User-Key-File-3: ssh-ed25519\n..." }).ok).toBe(true);
+    const publicKey = validateOpsSecret("ssh", sshKey, { privateKey: "ssh-ed25519 AAAAC3Nz-top-secret me@host" });
+    expect(publicKey.ok).toBe(false);
+    expect(JSON.stringify(publicKey)).not.toContain("top-secret");
+    expect(validateOpsSecret("ssh", sshKey, { password: "p" })).toMatchObject({ ok: false, issues: [{ path: "secret.password" }, { path: "secret.privateKey" }] });
+  });
+
+  it("截断按码点；补结果只能是终态；请求体不收多余字段", () => {
+    expect(truncateOpsText("😀😀😀", 2)).toBe("😀😀");
+    expect(truncateOpsText("abc", 5)).toBe("abc");
+    expect(OPS_USAGE_FINAL_STATUSES).not.toContain("started");
+    expect(REQUIREMENTS_V2_SCHEMAS.finishOpsUsage.properties.status.enum).toEqual(OPS_USAGE_FINAL_STATUSES);
+    expect(REQUIREMENTS_V2_SCHEMAS.recordOpsUsage.properties.status.enum).toEqual(["failed", "rejected", "declined"]);
+    expect(REQUIREMENTS_V2_SCHEMAS.createOpsAccount.required).toEqual(["kind", "name", "environment", "connection"]);
+    for (const schema of [
+      REQUIREMENTS_V2_SCHEMAS.createOpsAccount,
+      REQUIREMENTS_V2_SCHEMAS.updateOpsAccount,
+      REQUIREMENTS_V2_SCHEMAS.opsCredential,
+      REQUIREMENTS_V2_SCHEMAS.recordOpsUsage,
+      REQUIREMENTS_V2_SCHEMAS.finishOpsUsage,
+    ]) {
+      expect(schema.additionalProperties).toBe(false);
+    }
   });
 });

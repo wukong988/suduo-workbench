@@ -204,3 +204,76 @@ describe.skipIf(process.platform === "win32")("suduo-cloud.sh：退掉旧版模�
     expect(example).not.toMatch(/^REQUIREMENTS_MAX_ATTACHMENTS_PER_REQUIREMENT=/mu);
   });
 });
+
+describe.skipIf(process.platform === "win32")("suduo-cloud.sh：新装生成 server/.env（含运维账号的加密密钥）", () => {
+  /** 复制脚本与真实的 .env.example，把末尾的 main 调用换成只跑 create_env_file（不碰 Docker）。 */
+  function createEnv(): string {
+    const dir = mkdtempSync(join(tmpdir(), "suduo-cloud-env-"));
+    try {
+      mkdirSync(join(dir, "scripts"));
+      mkdirSync(join(dir, "server"));
+      const source = readFileSync(SOURCE, "utf8");
+      writeFileSync(join(dir, "scripts", "suduo-cloud.sh"), source.trimEnd().replace(/main "\$@"$/u, 'create_env_file 4321\n'));
+      copyFileSync(fileURLToPath(new URL("../.env.example", import.meta.url)), join(dir, "server", ".env.example"));
+      const result = spawnSync("bash", [join(dir, "scripts", "suduo-cloud.sh")], {
+        env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", LANG: "en_US.UTF-8" },
+        encoding: "utf8",
+      });
+      expect(result.status, result.stderr).toBe(0);
+      return readFileSync(join(dir, "server", ".env"), "utf8");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  function value(env: string, key: string): string | undefined {
+    return new RegExp(`^${key}=(.*)$`, "mu").exec(env)?.[1];
+  }
+
+  it("数据库密码、签名密钥、运维密钥都是随机值；运维密钥是 base64 的 32 字节、填在模板原来那一行；每次都不同", () => {
+    const first = createEnv();
+    const second = createEnv();
+    const key = value(first, "REQUIREMENTS_OPS_SECRET_KEY");
+    expect(key).toMatch(/^[A-Za-z0-9+/]{43}=$/u);
+    expect(Buffer.from(key!, "base64")).toHaveLength(32);
+    expect(value(second, "REQUIREMENTS_OPS_SECRET_KEY")).not.toBe(key);
+    expect(first.match(/^REQUIREMENTS_OPS_SECRET_KEY=/gmu)).toHaveLength(1);
+    expect(value(first, "REQUIREMENTS_AUTH_SECRET")).toMatch(/^[A-Za-z0-9]{64}$/u);
+    expect(value(first, "POSTGRES_PASSWORD")).toMatch(/^[A-Za-z0-9]{32}$/u);
+    expect(value(first, "REQUIREMENTS_DATABASE_URL")).toBe(`postgresql://suduo:${value(first, "POSTGRES_PASSWORD")!}@postgres:5432/suduo_requirements`);
+    expect(value(first, "REQUIREMENTS_PORT")).toBe("4321");
+    // 放开 HTTP 缺省不开（模板里是注释）。
+    expect(value(first, "REQUIREMENTS_OPS_ALLOW_HTTP")).toBeUndefined();
+    expect(first).toContain("# REQUIREMENTS_OPS_ALLOW_HTTP=false");
+  });
+
+  it("没有 openssl 时用 /dev/urandom 生成，同样是 base64 的 32 字节", () => {
+    const bin = mkdtempSync(join(tmpdir(), "suduo-cloud-no-openssl-"));
+    try {
+      // 只含必要命令（不含 openssl）的 PATH。
+      for (const tool of ["bash", "sed", "awk", "tr", "cut", "head", "od", "base64", "cp", "chmod", "mktemp", "cat", "grep", "rm", "tail", "printf", "dirname", "pwd"]) {
+        const found = spawnSync("bash", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim();
+        if (found.startsWith("/")) spawnSync("ln", ["-s", found, join(bin, tool)]);
+      }
+      const dir = mkdtempSync(join(tmpdir(), "suduo-cloud-env-"));
+      try {
+        mkdirSync(join(dir, "scripts"));
+        mkdirSync(join(dir, "server"));
+        const source = readFileSync(SOURCE, "utf8");
+        writeFileSync(join(dir, "scripts", "suduo-cloud.sh"), source.trimEnd().replace(/main "\$@"$/u, 'create_env_file 4100\n'));
+        copyFileSync(fileURLToPath(new URL("../.env.example", import.meta.url)), join(dir, "server", ".env.example"));
+        const result = spawnSync(join(bin, "bash"), [join(dir, "scripts", "suduo-cloud.sh")], {
+          env: { PATH: bin, LANG: "en_US.UTF-8" },
+          encoding: "utf8",
+        });
+        expect(result.status, result.stderr).toBe(0);
+        const key = value(readFileSync(join(dir, "server", ".env"), "utf8"), "REQUIREMENTS_OPS_SECRET_KEY");
+        expect(Buffer.from(key!, "base64")).toHaveLength(32);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
+  });
+});

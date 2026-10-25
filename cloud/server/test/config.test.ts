@@ -53,3 +53,22 @@ it("附件缺省允许的类型与房间文件同一份清单：压缩包、视�
   expect(loadConfig({ ...REQUIRED_ENVIRONMENT, REQUIREMENTS_ALLOWED_ATTACHMENT_EXTENSIONS: "pdf,.ZIP" }).allowedAttachmentExtensions)
     .toEqual(new Set([".pdf", ".zip"]));
 });
+
+it("运维凭据的专用密钥：base64 的正好 32 字节；没设或为空时不用（由登录密钥派生）；放开 HTTP 缺省 false（技术设计 K12 / K13）", () => {
+  const defaults = loadConfig(REQUIRED_ENVIRONMENT);
+  expect(defaults.opsSecretKey).toBeUndefined();
+  expect(defaults.opsAllowHttp).toBe(false);
+  expect(loadConfig({ ...REQUIRED_ENVIRONMENT, REQUIREMENTS_OPS_SECRET_KEY: "  " }).opsSecretKey).toBeUndefined();
+
+  const key = Buffer.alloc(32, 7);
+  expect(loadConfig({ ...REQUIRED_ENVIRONMENT, REQUIREMENTS_OPS_SECRET_KEY: key.toString("base64") }).opsSecretKey).toEqual(key);
+  // openssl 不带填充 / base64url 写法也认。
+  expect(loadConfig({ ...REQUIRED_ENVIRONMENT, REQUIREMENTS_OPS_SECRET_KEY: key.toString("base64url") }).opsSecretKey).toEqual(key);
+  for (const bad of [Buffer.alloc(16, 1).toString("base64"), Buffer.alloc(48, 1).toString("base64"), "not base64 at all!", "短"]) {
+    expect(() => loadConfig({ ...REQUIRED_ENVIRONMENT, REQUIREMENTS_OPS_SECRET_KEY: bad }), bad).toThrow(/REQUIREMENTS_OPS_SECRET_KEY must be 32 random bytes/u);
+  }
+
+  expect(loadConfig({ ...REQUIRED_ENVIRONMENT, REQUIREMENTS_OPS_ALLOW_HTTP: "true" }).opsAllowHttp).toBe(true);
+  expect(loadConfig({ ...REQUIRED_ENVIRONMENT, REQUIREMENTS_OPS_ALLOW_HTTP: "false" }).opsAllowHttp).toBe(false);
+  expect(() => loadConfig({ ...REQUIRED_ENVIRONMENT, REQUIREMENTS_OPS_ALLOW_HTTP: "yes" })).toThrow(/REQUIREMENTS_OPS_ALLOW_HTTP must be true or false/u);
+});
