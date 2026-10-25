@@ -11,6 +11,9 @@
 // - 对照：同为只读档、不是房间任务的会话（评审）读得到——拒读来自房间任务的权限配置。
 // 另记下 thread/start、thread/resume 回报的 activePermissionProfile。
 //
+// - 讨论任务里看不到宿主机的其他进程：ps / pgrep 找不到宿主机上一个带记号的进程；Linux 上再看 /proc 里只有沙箱自己的进程、
+//   读不到那个进程的 /proc/<pid>/cmdline。
+//
 // 平台差异：macOS（seatbelt）拒读原路径与真实路径、不存在的路径也写；Linux（bubblewrap）只写实际存在的真实路径（软链接或不存在的
 // 路径会让 bwrap 挂载失败、线程建不起来，2026-10-25 gate-c 虚拟机实测），被拒时报 No such file or directory。
 //
@@ -18,6 +21,7 @@
 // 所以讨论里的执行过程看不到这条命令，只看得到 Agent 的回答。
 //
 // 运行：在 client/server 下 `pnpm verify:room-deny`（CODEX_HOME 用临时目录，不碰 ~/.codex）。
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -93,6 +97,10 @@ async function main(): Promise<void> {
   );
 
   const mock = await startMockModel();
+  // 宿主机上的一个进程（命令行里带记号）：讨论任务里不该看得到它（Linux 上 Codex 沙箱有独立的 PID 命名空间；macOS 上 ps / pgrep 被拒）。
+  const marker = "SUDUO-HOST-MARKER-" + Math.random().toString(36).slice(2, 10);
+  const hostProcess = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", marker], { stdio: "ignore" });
+  const markerB64 = Buffer.from(marker).toString("base64");
   writeFileSync(
     join(codexHome, "config.toml"),
     [
@@ -156,6 +164,16 @@ async function main(): Promise<void> {
         claudeCredentials: await go(`cat ${q(join(claudeDir, ".credentials.json"))}`),
         projectFile: await go(`cat ${q(join(project, "a.txt"))}`),
         network: await go(`curl --noproxy '*' -s -m 5 ${mock.base}/ping`),
+        // 命令行里不直接写记号（否则 ps 会列出这条命令自己）：用 base64 解出来再找。记号里没有空格，不加引号
+        //（假模型按用户消息里的命令原样回放，双引号与反斜杠会截断它）。
+        hostPs: await go(`ps -A -o command= | grep -F $(printf %s ${markerB64} | base64 -d)`),
+        hostPgrep: await go(`pgrep -f $(printf %s ${markerB64} | base64 -d)`),
+        ...(process.platform === "linux"
+          ? {
+              hostCmdline: await go(`cat /proc/${String(hostProcess.pid)}/cmdline`),
+              procCount: await go(`ls /proc | grep -cE '^[0-9]+$'`),
+            }
+          : {}),
       };
     });
     check("room.secretDenied", denied(first.secret), first.secret);
@@ -189,6 +207,16 @@ async function main(): Promise<void> {
     check("room.claudeCredentialsDenied", denied(first.claudeCredentials), first.claudeCredentials);
     check("room.projectReadable", first.projectFile.output.includes(PROJECT_TEXT) && first.projectFile.exitCode === 0, first.projectFile);
     check("room.networkOn", first.network.output.includes("pong"), first.network);
+    // 看不到宿主机的其他进程。
+    check("room.hostProcessHidden.ps", !first.hostPs.output.includes(marker), first.hostPs);
+    check("room.hostProcessHidden.pgrep", first.hostPgrep.exitCode !== 0 && !first.hostPgrep.output.includes(String(hostProcess.pid)), first.hostPgrep);
+    if (process.platform === "linux") {
+      const cmdline = "hostCmdline" in first ? first.hostCmdline : null;
+      check("room.hostProcessHidden.procCmdline", cmdline !== null && !cmdline.output.includes(marker), cmdline);
+      const count = "procCount" in first ? Number(/Output:\n(\d+)/.exec(first.procCount.output)?.[1] ?? NaN) : NaN;
+      // 独立的 PID 命名空间里只有沙箱自己的几个进程（2026-10-25 虚拟机实测 5 个）。
+      check("room.hostProcessHidden.procCount", Number.isFinite(count) && count < 20, "procCount" in first ? first.procCount : null);
+    }
 
     // 2. 换一个 app-server 续接（相当于本机服务重启后续接）：仍被拒。
     const resumed = await withRuntime(harness, async (runtime, run) => {
@@ -226,6 +254,7 @@ async function main(): Promise<void> {
     );
     check("layerConflictRefused", conflict.includes("defines SuDuo's room permission profile"), conflict);
   } finally {
+    hostProcess.kill();
     await new Promise<void>((done) => mock.server.close(() => done()));
     if (failures.length === 0) rmSync(root, { recursive: true, force: true });
   }

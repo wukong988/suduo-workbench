@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { agentConfigPaths, knownSuDuoDirs, roomDenyList } from "../src/application/room-agent/room-deny-list.js";
+import { agentConfigPaths, knownSuDuoDirs, otherAgentDirs, roomDenyList } from "../src/application/room-agent/room-deny-list.js";
 import { codexDenyPathForms, denyPathForms, existingRealDenyPaths, isSameOrWithin, realPathOrNearest } from "../src/infrastructure/platform/real-path.js";
 
 /** 讨论里的任务读不到的路径（ADR-0026 第 1 条，2026-10-25 两轮复核后定）。 */
@@ -80,10 +80,77 @@ describe("房间任务的拒读清单", () => {
       "/Users/me/.claude/shell-snapshots/x",
       "/Users/me/.claude/debug/x.txt",
       "/Users/me/.claude.json",
+      // SuDuo 接入的其他各家（运维工具也挂给它们的会话）。
+      "/Users/me/.copilot/session-state/s.jsonl",
+      "/Users/me/.gemini/oauth_creds.json",
+      "/Users/me/.gemini/tmp/chats/c.json",
+      "/Users/me/.cursor/chats/c.json",
+      "/Users/me/.local/share/opencode/auth.json",
+      "/Users/me/.local/share/opencode/opencode.db",
+      "/Users/me/.config/opencode/opencode.jsonc",
+      "/Users/me/.qwen/oauth_creds.json",
+      "/Users/me/.kimi/sessions/s.jsonl",
     ];
     expect(missedBefore.filter((path) => !covered(path))).toEqual([]);
     // 所有者其他文件不屏蔽（ADR-0009 第 5 条）。
     for (const path of ["/Users/me/.ssh/id_rsa", "/Users/me/code/app/a.ts", "/Users/me/.config/gh/hosts.yml"]) expect(covered(path)).toBe(false);
+  });
+
+  it("SuDuo 接入的其他各家 Agent 的配置 / 数据目录：默认位置、XDG 与各家的覆盖变量；主目录本身不会被拒读", () => {
+    expect(otherAgentDirs({ platform: "darwin", env: {}, homeDir: "/Users/me" })).toEqual([
+      "/Users/me/.copilot",
+      "/Users/me/.config/.copilot",
+      "/Users/me/.config/github-copilot",
+      "/Users/me/.gemini",
+      "/Users/me/.cursor",
+      "/Users/me/.config/cursor",
+      "/Users/me/.local/share/opencode",
+      "/Users/me/.config/opencode",
+      "/Users/me/.local/state/opencode",
+      "/Users/me/.cache/opencode",
+      "/Users/me/.qwen",
+      "/Users/me/.kimi",
+    ]);
+    const linux = otherAgentDirs({
+      platform: "linux",
+      env: {
+        XDG_CONFIG_HOME: "/x/config",
+        XDG_DATA_HOME: "/x/data",
+        XDG_STATE_HOME: "/x/state",
+        XDG_CACHE_HOME: "/x/cache",
+        COPILOT_HOME: "/x/copilot",
+        GEMINI_CLI_HOME: "/x/gemini-home",
+        CURSOR_CONFIG_DIR: "/x/cursor",
+        QWEN_HOME: "/x/qwen",
+        KIMI_SHARE_DIR: "/x/kimi",
+      },
+      homeDir: "/home/me",
+    });
+    expect(linux).toEqual(
+      expect.arrayContaining([
+        "/x/copilot",
+        "/x/config/.copilot",
+        "/x/config/github-copilot",
+        "/x/gemini-home/.gemini",
+        "/home/me/.gemini",
+        "/x/cursor",
+        "/x/config/cursor",
+        "/x/data/opencode",
+        "/x/config/opencode",
+        "/x/state/opencode",
+        "/x/cache/opencode",
+        "/x/qwen",
+        "/x/kimi",
+      ]),
+    );
+    expect(otherAgentDirs({ platform: "win32", env: {}, homeDir: "C:\\Users\\me" })).toEqual(
+      expect.arrayContaining(["C:\\Users\\me\\.copilot", "C:\\Users\\me\\.gemini", "C:\\Users\\me\\.cursor", "C:\\Users\\me\\.qwen", "C:\\Users\\me\\.kimi", "C:\\Users\\me\\.local\\share\\opencode"]),
+    );
+    // 覆盖变量指到主目录（或根目录）时不收：整个主目录拒读会让讨论任务连项目都读不了。
+    const risky = otherAgentDirs({ platform: "linux", env: { QWEN_HOME: "/home/me", COPILOT_HOME: "/home/me/", CURSOR_CONFIG_DIR: "/" }, homeDir: "/home/me" });
+    expect(risky).not.toContain("/home/me");
+    expect(risky).not.toContain("/home/me/");
+    expect(risky).not.toContain("/");
   });
 
   it("写进规则时原路径与真实路径都列上，落在拒读目录里的去掉", () => {

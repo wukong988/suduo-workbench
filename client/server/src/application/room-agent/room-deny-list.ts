@@ -7,8 +7,9 @@ import { defaultSuDuoConfigDir, defaultSuDuoDataDir } from "../../infrastructure
  * - 本机已知的所有 SuDuo 数据目录：本实例的数据目录（与另行指定的密钥、登录令牌、能力库目录）、源码运行的默认目录、配置目录、
  *   桌面应用外壳目录（安装版与开发版，含窗口的会话 Cookie）、`~/.local/share/suduo` 与 XDG_DATA_HOME 下的旧位置；
  * - Agent 的整个配置目录：SuDuo 用的 CODEX_HOME（登录、会话记录、各数据库、附件、配置……之后才建的文件也在里面），
- *   Claude 的配置目录（CLAUDE_CONFIG_DIR 或 ~/.claude）与 ~/.claude.json。按名字列会漏（复核列出过十几项），整目录拒读；
- *   讨论任务不挂能力库与 Skills（R7），CODEX_HOME 里所有者自己的 skills/ 读不到属预期。
+ *   Claude 的配置目录（CLAUDE_CONFIG_DIR 或 ~/.claude）与 ~/.claude.json，以及 SuDuo 接入的其他各家（AGENT_CATALOG：Copilot CLI、
+ *   Gemini CLI、Cursor CLI、OpenCode、Qwen Code、Kimi Code）的配置 / 数据目录——运维工具也挂给它们的会话，会话记录里有运维查询结果。
+ *   按名字列会漏（复核列出过十几项），整目录拒读；讨论任务不挂能力库与 Skills（R7），CODEX_HOME 里所有者自己的 skills/ 读不到属预期。
  * 所有者其他文件不屏蔽（ADR-0009 第 5 条）。不存在的路径也列上（Codex 对之后才建的目录同样拒读，Claude 的规则按路径匹配）。
  * 推导不出来的：别的实例用 SUDUO_DATA_DIR 指定在别处的数据目录（需求「边界」）。
  */
@@ -41,8 +42,9 @@ export function roomDenyList(input: RoomDenyListInput): RoomDenyList {
   }
   dirs.push(...knownSuDuoDirs({ platform, env, homeDir: home }));
   const agents = agentConfigPaths({ codexHome: input.codexHome, platform, env, homeDir: home });
+  const others = otherAgentDirs({ platform, env, homeDir: home });
   return {
-    dirs: unique([...dirs, ...agents.dirs].filter((dir) => dir !== "")),
+    dirs: unique([...dirs, ...agents.dirs, ...others].filter((dir) => dir !== "")),
     files: unique(agents.files),
   };
 }
@@ -78,6 +80,55 @@ export function agentConfigPaths(options: { codexHome: string; platform: NodeJS.
     dirs: [options.codexHome, claudeDir].filter((dir) => dir !== ""),
     files: [path.join(options.homeDir, ".claude.json")],
   };
+}
+
+/**
+ * SuDuo 接入的其他各家 Agent（AGENT_CATALOG）的配置 / 数据目录，按各家的实现与文档（2026-10-25 核对，本机实际也看过）：
+ * - GitHub Copilot CLI：`COPILOT_HOME`，默认 `~/.copilot`（包内实现）；`$XDG_CONFIG_HOME/.copilot`（文档里的覆盖方式）；
+ *   旧的 Copilot 登录 `~/.config/github-copilot`（XDG_CONFIG_HOME 下）。
+ * - Gemini CLI：`<GEMINI_CLI_HOME 或主目录>/.gemini`（包内实现：GEMINI_CLI_HOME 换的是主目录）。
+ * - Cursor CLI：`~/.cursor`、`CURSOR_CONFIG_DIR`、`$XDG_CONFIG_HOME/cursor`（文档：Linux 认 XDG）。
+ * - OpenCode：XDG 的 data / config / state / cache 下的 `opencode`（各平台同一规则，本机即 `~/.local/share/opencode` 等）。
+ * - Qwen Code：`QWEN_HOME`，默认 `~/.qwen`（包内实现：QWEN_HOME 就是这个目录本身）。
+ * - Kimi Code：`~/.kimi`、`KIMI_SHARE_DIR`。
+ * 主目录本身、环境变量为空的不算（免得把整个主目录拒读掉）。
+ */
+export function otherAgentDirs(options: { platform: NodeJS.Platform; env: NodeJS.ProcessEnv; homeDir: string }): string[] {
+  const { env, homeDir } = options;
+  const path = options.platform === "win32" ? win32 : posix;
+  const fromEnv = (name: string) => {
+    const value = env[name];
+    return value === undefined || value === "" ? [] : [value];
+  };
+  const xdg = (name: "XDG_CONFIG_HOME" | "XDG_DATA_HOME" | "XDG_STATE_HOME" | "XDG_CACHE_HOME", fallback: string[]) => env[name] || path.join(homeDir, ...fallback);
+  const config = xdg("XDG_CONFIG_HOME", [".config"]);
+  const dirs = [
+    // GitHub Copilot CLI
+    ...fromEnv("COPILOT_HOME"),
+    path.join(homeDir, ".copilot"),
+    path.join(config, ".copilot"),
+    path.join(config, "github-copilot"),
+    // Gemini CLI
+    ...fromEnv("GEMINI_CLI_HOME").map((home) => path.join(home, ".gemini")),
+    path.join(homeDir, ".gemini"),
+    // Cursor CLI
+    path.join(homeDir, ".cursor"),
+    ...fromEnv("CURSOR_CONFIG_DIR"),
+    path.join(config, "cursor"),
+    // OpenCode
+    path.join(xdg("XDG_DATA_HOME", [".local", "share"]), "opencode"),
+    path.join(config, "opencode"),
+    path.join(xdg("XDG_STATE_HOME", [".local", "state"]), "opencode"),
+    path.join(xdg("XDG_CACHE_HOME", [".cache"]), "opencode"),
+    // Qwen Code
+    ...fromEnv("QWEN_HOME"),
+    path.join(homeDir, ".qwen"),
+    // Kimi Code
+    path.join(homeDir, ".kimi"),
+    ...fromEnv("KIMI_SHARE_DIR"),
+  ];
+  const home = path.resolve(homeDir);
+  return unique(dirs.filter((dir) => path.resolve(dir) !== home && path.resolve(dir) !== path.parse(home).root));
 }
 
 function unique(values: readonly string[]): string[] {
