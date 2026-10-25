@@ -58,6 +58,11 @@ describe("MySQL 执行器", () => {
     expect(bytes.truncatedBytes).toBe(true);
     expect(bytes.rows.length).toBeLessThan(5);
 
+    // 先抹凭据再截单元格：截断点落在密码中间也不会露出半截。
+    fake.handler = () => ({ type: "rows", columns: ["v"], rows: [["z".repeat(1_995) + PASSWORD]] });
+    const clipped = await runMysqlQuery(target, "SELECT v FROM t");
+    expect(String(clipped.rows[0]![0])).not.toContain(PASSWORD.slice(0, 5));
+
     fake.handler = () => ({ type: "rows", columns: ["long"], rows: [["y".repeat(3_000)]] });
     const cells = await runMysqlQuery(target, "SELECT long FROM t");
     expect(cells.truncatedCells).toBe(true);

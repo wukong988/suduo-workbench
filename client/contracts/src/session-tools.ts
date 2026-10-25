@@ -134,8 +134,12 @@ export function isSuDuoOpsWriteToolName(value: string): boolean {
 export const OPS_CARD_KINDS = ["prod_first_use", "write", "prod_write"] as const;
 export type OpsCardKind = (typeof OPS_CARD_KINDS)[number];
 
-/** 运维确认卡上语句或命令最多显示这么多字；再长的截断并标 statementClipped（执行照完整内容）。 */
-export const OPS_CARD_STATEMENT_MAX = 8_000;
+/**
+ * 运维确认卡上语句或命令最多显示这么多字；再长的只显示开头与结尾各一半、中间写明省略了多少字，并标 statementClipped
+ * （执行照完整内容；界面要醒目写明「语句太长，卡上只显示了开头与结尾」，由人决定，ADR-0004 告知代替拒绝）。
+ * 头尾都给是因为危险的部分常藏在末尾（例如一长串空格之后的 `; rm -rf …`）。
+ */
+export const OPS_CARD_STATEMENT_MAX = 16_000;
 
 /**
  * 运维工具的确认卡内容（`ToolCallConfirmationDto.ops`；团队运维账号 4.4「确认卡写：账号名称、类型、环境、主机、库或用户、
@@ -160,7 +164,7 @@ export interface OpsToolCallPreviewDto {
     /** MySQL 的默认库；SSH 与没设默认库为 null。 */
     database: string | null;
   };
-  /** 要执行的完整语句或命令（太长时只有前面一部分，statementClipped 为 true）。 */
+  /** 要执行的完整语句或命令（太长时只有开头与结尾、中间是省略说明，statementClipped 为 true）。 */
   statement: string;
   statementClipped?: true;
   /** 卡上是否提供「完全同意」：只有非生产的写（生产写每次都问、首次使用生产账号只确认这一次，K17）。 */
@@ -378,7 +382,8 @@ export const TOOL_CALL_ALWAYS_ASK_OPTIONS = [
 
 /** 这个工具（交给 Agent 的名字，不带 suduo 前缀）的确认卡用哪组选项。 */
 export function toolCallConfirmOptions(mcpTool: string): typeof TOOL_CALL_CONFIRM_OPTIONS | typeof TOOL_CALL_ALWAYS_ASK_OPTIONS {
-  return isAlwaysAskToolName("suduo_" + mcpTool) ? TOOL_CALL_ALWAYS_ASK_OPTIONS : TOOL_CALL_CONFIRM_OPTIONS;
+  // 运维的执行工具：选项按账号与语句定（出卡前的补充给出，只有非生产写有「完全同意」）；补充取不到时按保守的「同意 / 拒绝」。
+  return isAlwaysAskToolName("suduo_" + mcpTool) || isSuDuoOpsExecToolName("suduo_" + mcpTool) ? TOOL_CALL_ALWAYS_ASK_OPTIONS : TOOL_CALL_CONFIRM_OPTIONS;
 }
 
 /** 调用参数存进确认卡的上限（JSON 字符数）；超过就存截断后的 JSON 文本。 */

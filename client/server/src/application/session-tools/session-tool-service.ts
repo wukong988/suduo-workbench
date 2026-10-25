@@ -141,7 +141,7 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
       /** 讨论里的改动提案（需求看板接入 Lark X6）；不传时 suduo_change_propose 回「不可用」。 */
       proposalTools?: Pick<ChangeProposalTools, "propose">;
       /** 运维工具（团队运维账号 O2）；不传时运维工具一律回「不可用」。 */
-      opsTools?: Pick<OpsTools, "listAccounts" | "cardExtras" | "call" | "rememberConfirmed" | "recordDeclined">;
+      opsTools?: Pick<OpsTools, "listAccounts" | "cardExtras" | "call" | "approved" | "recordDeclined">;
       /**
        * 会话记录：会话没关联 SuDuo 项目（取不到工具上下文）时，按它记下的语言回包；
        * 会话记录也查不到时用 `FALLBACK_LOCALE`。必填，免得漏接时英文会话悄悄收到中文。
@@ -416,7 +416,7 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
       if (card === null || preview === undefined || ops === undefined) return;
       const accepted = decision === "accept" || decision === "acceptForSession" || decision === "acceptAlways";
       if (accepted) {
-        ops.rememberConfirmed(approval.sessionId, preview.account.id);
+        ops.approved(approval.sessionId, preview, card.arguments);
         return;
       }
       if (fallbackCard || card.channel !== "agent") return;

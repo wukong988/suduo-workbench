@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  OPS_CARD_STATEMENT_MAX,
+  toolCallConfirmOptions,
   toolCallConfirmationOf,
   type AgentRuntime,
   type ApproveResult,
@@ -16,7 +18,8 @@ import type { OpsAccountDto, OpsCredentialRequest, OpsCredentialResponse, Record
 import { ApiError } from "../src/application/api-error.js";
 import { ApprovalService } from "../src/application/approval-service.js";
 import { EventLedger } from "../src/application/event-ledger.js";
-import { OpsTools, opsCacheSignal } from "../src/application/ops/ops-tools.js";
+import { OpsTools, cardStatement, opsCacheSignal } from "../src/application/ops/ops-tools.js";
+import { scrubTruncatedTail } from "../src/application/ops/ops-errors.js";
 import { RequirementsV2Service } from "../src/application/requirements-v2-service.js";
 import { RuntimeSupervisor } from "../src/application/runtime-supervisor.js";
 import { SessionService } from "../src/application/session-service.js";
@@ -617,6 +620,55 @@ describe("确认策略：Agent 调用前来问（出卡前的补充）", () => {
     await vi.waitFor(() => expect(h.records()).toEqual([expect.objectContaining({ accountId: ACCOUNT.roProd, tool: "suduo_mysql_query", status: "declined", statement: "SELECT 1" })]));
     h.tools.toolCallDecided(approval("accept"), "accept", false);
     expect(await h.tools.cardExtras(session.id, "mysql_query", { account: ACCOUNT.roProd, sql: "SELECT 2" })).toEqual({ skip: true });
+  });
+});
+
+describe("复核修正", () => {
+  it("卡上的语句太长：给开头与结尾、中间写明省略了多少字（危险的尾巴藏不住）", () => {
+    const long = "echo start" + " ".repeat(30_000) + "; rm -rf /srv/app";
+    const shown = cardStatement(long);
+    expect(shown.clipped).toBe(true);
+    expect(shown.text.startsWith("echo start")).toBe(true);
+    expect(shown.text.endsWith("; rm -rf /srv/app")).toBe(true);
+    expect(shown.text).toContain(`…[${String(long.length - OPS_CARD_STATEMENT_MAX)}]…`);
+    expect(cardStatement("SELECT 1")).toEqual({ text: "SELECT 1", clipped: false });
+  });
+
+  it("出卡前的补充取不到时（超时、出错）运维工具按保守的「同意 / 拒绝」，不给完全同意", () => {
+    for (const tool of ["mysql_query", "mysql_execute", "ssh_exec"]) expect(toolCallConfirmOptions(tool).map((option) => option.decision)).toEqual(["accept", "decline"]);
+    expect(toolCallConfirmOptions("comment_submit").map((option) => option.decision)).toEqual(["accept", "acceptForSession", "decline"]);
+  });
+
+  it("用户同意的是非生产写，执行前账号已被改成生产：通行票不算数，按生产写重新出卡", async () => {
+    const h = await harness();
+    const session = await h.projectSession();
+    const args = { account: ACCOUNT.test, sql: "UPDATE t SET a = 1" };
+    const extras = (await h.tools.cardExtras(session.id, "mysql_execute", args)) as { ops: unknown };
+    const approval = { id: "ap-x", sessionId: session.id, status: "deciding", decision: "accept", requestPayload: { toolCall: { tool: "mysql_execute", risk: "write", channel: "agent", arguments: args, source: { kind: "suduo" }, ops: extras.ops } } } as unknown as ApprovalRecord;
+    h.tools.toolCallDecided(approval, "accept", false);
+    h.consent.admit(session.id, "mysql_execute", "user", args);
+    h.accounts[1] = { ...h.accounts[1]!, environment: "prod" } as OpsAccountDto;
+    void h.call(session.id, "mysql_execute", { ...args });
+    expect(toolCallConfirmationOf((await h.pendingCard(session.id)).requestPayload)?.ops).toMatchObject({ cardKind: "prod_write", account: { environment: "prod" } });
+  });
+
+  it("「生产账号本会话已确认」只认卡上写着生产的：账号后来才改成生产的，首次查询照样问", async () => {
+    const h = await harness();
+    h.mysql.handler = () => ({ type: "ok", affectedRows: 1 });
+    const session = await h.projectSession();
+    const pending = h.call(session.id, "mysql_execute", { account: ACCOUNT.test, sql: "UPDATE t SET a = 1" });
+    await h.approvalService.decide((await h.pendingCard(session.id)).id, { decision: "accept" });
+    await pending;
+    h.accounts[1] = { ...h.accounts[1]!, environment: "prod" } as OpsAccountDto;
+    void h.call(session.id, "mysql_query", { account: ACCOUNT.test, sql: "SELECT 1" });
+    await vi.waitFor(() => expect(h.approvals.listBySession(session.id).filter((approval) => approval.status === "pending")).toHaveLength(1));
+    const card = h.approvals.listBySession(session.id).find((approval) => approval.status === "pending")!;
+    expect(toolCallConfirmationOf(card.requestPayload)?.ops?.cardKind).toBe("prod_first_use");
+  });
+
+  it("截到上限的输出：末尾停在凭据中间时也遮掉", () => {
+    expect(scrubTruncatedTail("…token=Deploy-SSH-Sec", [SSH_PASSWORD])).toBe("…token=••••");
+    expect(scrubTruncatedTail("plain output", [SSH_PASSWORD])).toBe("plain output");
   });
 });
 

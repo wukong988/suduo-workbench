@@ -40,7 +40,7 @@ import { failure, textResult, toolFormat, type ToolResult } from "../session-too
 import type { ToolSessionContext } from "../session-tools/requirement-tools.js";
 import { mcpToolName } from "../session-tools/catalog.js";
 import { decideOps, type OpsDecision, type OpsDenyReason } from "./ops-consent-policy.js";
-import { OpsExecError, scrub, toOpsError } from "./ops-errors.js";
+import { OpsExecError, scrub, scrubTruncatedTail, toOpsError } from "./ops-errors.js";
 import { MYSQL_DEFAULTS, runMysqlExecute, runMysqlQuery, testMysql, type MysqlRows, type MysqlTarget } from "./mysql-executor.js";
 import { SSH_DEFAULTS, normalizeFingerprint, runSshCommand, testSsh, type SshAuth, type SshTarget } from "./ssh-executor.js";
 
@@ -124,6 +124,11 @@ export class OpsTools {
   private features: { at: number; value: string[] | null } | null = null;
   /** 本进程里确认过的生产账号（会话 + 账号）：卡刚被同意、审批表还没写完时也认得（审批表是重启后的来源）。 */
   private readonly confirmed = new Set<string>();
+  /**
+   * Agent 来问、用户点了同意的运维卡上写的环境（会话 + 调用参数 → 环境）：之后那次调用带着通行票来时，账号若已被改成生产、
+   * 而卡上写的不是生产，就不认这张票、重新出卡（用户同意的是「非生产写」）。
+   */
+  private readonly approvedEnvironment = new Map<string, OpsAccountDto["environment"]>();
 
   constructor(private readonly deps: OpsToolsDependencies) {}
 
@@ -245,7 +250,10 @@ export class OpsTools {
       return failure(t.reply.unavailable(toolFormat(context.locale).reasonOf(error)));
     }
     const account = findAccount(accounts, parsed.account);
-    const decision = this.decide(context.sessionId, tool, account, parsed.statement, options.readonly, options.ticket);
+    const approvedAs = this.approvedEnvironment.get(approvalKey(context.sessionId, args));
+    // 用户同意的卡上写的不是生产、账号现在却是生产：这张通行票不算数，按现在的设置再问一次。
+    const ticket = options.ticket && !(account !== null && account.environment === "prod" && approvedAs !== undefined && approvedAs !== "prod");
+    const decision = this.decide(context.sessionId, tool, account, parsed.statement, options.readonly, ticket);
     const usageBase = { tool, statement: parsed.statement };
     if (decision.verdict === "deny") {
       const accountId = account?.id ?? (UUID_PATTERN.test(parsed.account) ? parsed.account : null);
@@ -261,9 +269,9 @@ export class OpsTools {
         this.log({ event: "ops.tool.not_approved", sessionId: context.sessionId, tool, accountId: account.id, outcome });
         return failure(outcome === "decline" ? t.reply.declined : outcome === "timeout" ? t.reply.timedOutWaiting : outcome === "no-thread" ? t.reply.noThread : t.reply.interrupted);
       }
-      this.rememberConfirmed(context.sessionId, account.id);
+      if (account.environment === "prod") this.rememberConfirmed(context.sessionId, account.id);
     } else if (decision.reason === "ticket") {
-      this.rememberConfirmed(context.sessionId, account.id);
+      if (account.environment === "prod") this.rememberConfirmed(context.sessionId, account.id);
     } else if (decision.reason === "full_consent") {
       this.deps.consent?.markFullConsent(context.sessionId, mcpToolName(tool));
     }
@@ -274,7 +282,17 @@ export class OpsTools {
     return this.execute(context, tool, account, parsed, options.signal, started);
   }
 
-  /** 用户在 Agent 来问的卡上点了同意：记下这个账号本会话已确认（审批表随后也会有，K18）。 */
+  /**
+   * 用户在 Agent 来问的运维卡上点了同意（审批服务转来）：卡上是生产账号的，记下这个账号本会话已确认（审批表随后也会有，K18）；
+   * 另记下卡上写的环境，通行票来时据此核对。
+   */
+  approved(sessionId: string, preview: OpsToolCallPreviewDto, args: unknown): void {
+    if (preview.account.environment === "prod") this.rememberConfirmed(sessionId, preview.account.id);
+    this.approvedEnvironment.set(approvalKey(sessionId, args), preview.account.environment);
+    if (this.approvedEnvironment.size > 2_000) this.approvedEnvironment.delete(this.approvedEnvironment.keys().next().value!);
+  }
+
+  /** 这个生产账号本会话已确认（K18）。 */
   rememberConfirmed(sessionId: string, accountId: string): void {
     this.confirmed.add(sessionId + "\u0000" + accountId);
     if (this.confirmed.size > 5_000) this.confirmed.delete(this.confirmed.values().next().value!);
@@ -304,13 +322,15 @@ export class OpsTools {
 
   /**
    * 这个生产账号本会话已确认过吗（K18）：本进程记下的，或审批表里本会话有一张这个账号的运维卡被同意过（含重启前的）。
-   * 「首次使用」按需求 D4「本会话第一次使用这个账号时确认一次」：本会话里对这个账号同意过任何一张运维卡（首次使用、写）都算用过。
+   * 「首次使用」按需求 D4「本会话第一次使用这个账号时确认一次」：本会话里对这个账号同意过任何一张运维卡（首次使用、生产写）都算用过；
+   * 只算卡上写着「生产」的（账号后来才改成生产的，之前在非生产时同意的卡不算）。
    */
   private prodConfirmed(sessionId: string, accountId: string): boolean {
     if (this.confirmed.has(sessionId + "\u0000" + accountId)) return true;
     const found = this.deps.approvals.listBySession(sessionId).some((approval) => {
       if (approval.status !== "resolved" || (approval.decision !== "accept" && approval.decision !== "acceptForSession" && approval.decision !== "acceptAlways")) return false;
-      return toolCallConfirmationOf(approval.requestPayload)?.ops?.account.id === accountId;
+      const ops = toolCallConfirmationOf(approval.requestPayload)?.ops;
+      return ops?.account.id === accountId && ops.account.environment === "prod";
     });
     if (found) this.rememberConfirmed(sessionId, accountId);
     return found;
@@ -377,7 +397,13 @@ export class OpsTools {
         ...(completed ? {} : { error: result.timedOut ? "timeout" : "output_limit" }),
       });
       this.log({ event: "ops.tool.executed", sessionId: context.sessionId, tool, accountId: account.id, exitCode: result.exitCode, durationMs: this.now() - started });
-      return textResult(scrub(formatSsh(label, result, parsed.timeoutSec, t), secrets), completed);
+      // 截到上限的输出末尾可能停在凭据中间：先整段抹，再补抹截断处。
+      const cleaned = {
+        ...result,
+        stdout: result.stdoutTruncated || result.stoppedAtLimit ? scrubTruncatedTail(scrub(result.stdout, secrets), secrets) : result.stdout,
+        stderr: result.stderrTruncated || result.stoppedAtLimit ? scrubTruncatedTail(scrub(result.stderr, secrets), secrets) : result.stderr,
+      };
+      return textResult(scrub(formatSsh(label, cleaned, parsed.timeoutSec, t), secrets), completed);
     } catch (error) {
       const problem = toOpsError(error, secrets);
       await this.finish(usageId, { status: "failed", error: truncateOpsText(`${problem.kind}: ${problem.detail}`, OPS_USAGE_ERROR_MAX), durationMs: this.now() - started });
@@ -563,6 +589,19 @@ function clampInteger(value: unknown, min: number, max: number, fallback: number
   return Math.min(max, Math.max(min, Math.trunc(number)));
 }
 
+/** 会话 + 调用参数（键排好序的 JSON，同通行票）。 */
+function approvalKey(sessionId: string, args: unknown): string {
+  return sessionId + "\u0000" + canonicalJson(args ?? null);
+}
+
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value ?? null);
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  const entries = Object.entries(value as Record<string, unknown>).filter(([, item]) => item !== undefined);
+  entries.sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+  return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`).join(",")}}`;
+}
+
 /** 按 id 找；找不到时名称完全相同而且只有一个也认（Agent 偶尔会传名称）。 */
 function findAccount(accounts: readonly OpsAccountDto[], key: string): OpsAccountDto | null {
   const byId = accounts.find((account) => account.id.toLowerCase() === key.toLowerCase());
@@ -577,7 +616,7 @@ function optionsFor(decision: Extract<OpsDecision, { verdict: "ask" }>): Readonl
 
 function previewOf(account: OpsAccountDto, tool: ExecTool, statement: string, decision: Extract<OpsDecision, { verdict: "ask" }>): OpsToolCallPreviewDto {
   const connection = account.connection;
-  const clipped = statement.length > OPS_CARD_STATEMENT_MAX;
+  const shown = cardStatement(statement);
   return {
     cardKind: decision.cardKind,
     tool: mcpToolName(tool) as OpsToolCallPreviewDto["tool"],
@@ -593,10 +632,19 @@ function previewOf(account: OpsAccountDto, tool: ExecTool, statement: string, de
       username: connection.username,
       database: account.kind === "mysql" ? ((connection as OpsMysqlConnection).database ?? null) : null,
     },
-    statement: clipped ? truncateOpsText(statement, OPS_CARD_STATEMENT_MAX) : statement,
-    ...(clipped ? { statementClipped: true as const } : {}),
+    statement: shown.text,
+    ...(shown.clipped ? { statementClipped: true as const } : {}),
     fullConsentOffered: decision.fullConsentOffered,
   };
+}
+
+/** 卡上显示的语句：太长时给开头与结尾各一半，中间写明省略了多少字（按码点，不拆字）。 */
+export function cardStatement(statement: string): { text: string; clipped: boolean } {
+  const chars = Array.from(statement);
+  if (chars.length <= OPS_CARD_STATEMENT_MAX) return { text: statement, clipped: false };
+  const half = Math.floor(OPS_CARD_STATEMENT_MAX / 2);
+  const omitted = chars.length - half * 2;
+  return { text: chars.slice(0, half).join("") + `\n…[${String(omitted)}]…\n` + chars.slice(chars.length - half).join(""), clipped: true };
 }
 
 type OpsMessages = ServerMessages["opsTools"];

@@ -71,3 +71,25 @@ export function scrub(text: string, secrets: readonly string[]): string {
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
+
+/**
+ * 截断过的文字末尾可能停在凭据中间（截断点落在密码里）：末尾是某个凭据（或凭据里按空白分开的段）开头至少 4 个字符时换成掩码。
+ * 先整段抹（scrub），再对截断处补这一步。
+ */
+export function scrubTruncatedTail(text: string, secrets: readonly string[]): string {
+  const fragments = new Set<string>();
+  for (const secret of secrets) {
+    if (secret.length >= 4) fragments.add(secret);
+    for (const part of secret.split(/\s+/u)) if (part.length >= 8) fragments.add(part);
+  }
+  let longest = 0;
+  for (const fragment of fragments) {
+    for (let length = Math.min(fragment.length - 1, text.length); length >= 4; length -= 1) {
+      if (length > longest && text.endsWith(fragment.slice(0, length))) {
+        longest = length;
+        break;
+      }
+    }
+  }
+  return longest === 0 ? text : text.slice(0, text.length - longest) + "••••";
+}

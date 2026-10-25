@@ -1,5 +1,5 @@
 import { createConnection, type Connection, type ConnectionOptions, type FieldPacket } from "mysql2";
-import { OpsExecError, toOpsError } from "./ops-errors.js";
+import { OpsExecError, scrub, toOpsError } from "./ops-errors.js";
 
 /**
  * MySQL 执行器（团队运维账号 4.4；技术设计 K19、K20）：每次调用一条新连接，用完就断，凭据只在这一次调用的参数里。
@@ -84,7 +84,7 @@ export async function runMysqlQuery(target: MysqlTarget, sql: string, limits: My
       if (!isUnsupportedVariable(error)) throw error;
     });
     await run(connection, "START TRANSACTION READ ONLY");
-    const rows = await streamRows(connection, sql, limits);
+    const rows = await streamRows(connection, sql, limits, secretsOf(target));
     if (!rows.rows.truncatedRows && !rows.rows.truncatedBytes) await run(connection, "ROLLBACK").catch(() => undefined);
     return { ...rows.rows, durationMs: Date.now() - started, serverVersion: serverVersionOf(connection) };
   });
@@ -94,7 +94,7 @@ export async function runMysqlQuery(target: MysqlTarget, sql: string, limits: My
 export async function runMysqlExecute(target: MysqlTarget, sql: string, limits: MysqlLimits = {}): Promise<MysqlExecuteResult> {
   const timeoutMs = limits.timeoutMs ?? MYSQL_DEFAULTS.executeTimeoutMs;
   return withConnection(target, limits, timeoutMs, async (connection, started) => {
-    const outcome = await streamRows(connection, sql, limits);
+    const outcome = await streamRows(connection, sql, limits, secretsOf(target));
     const header = outcome.header;
     const warningCount = header?.warningStatus ?? 0;
     let warnings: MysqlExecuteResult["warnings"] = [];
@@ -152,7 +152,7 @@ async function withConnection<T>(
   timeoutMs: number,
   operation: (connection: Connection, started: number) => Promise<T>,
 ): Promise<T> {
-  const secrets = target.password === "" ? [] : [target.password];
+  const secrets = secretsOf(target);
   const started = Date.now();
   const connection = createConnection(connectionOptions(target, limits));
   // 连接层的错误（断线等）在没有进行中的查询时也会抛到连接上：接住，免得成为未处理的 error 事件。
@@ -186,6 +186,10 @@ async function withConnection<T>(
   } finally {
     if (timer !== null) clearTimeout(timer);
   }
+}
+
+function secretsOf(target: MysqlTarget): string[] {
+  return target.password === "" ? [] : [target.password];
 }
 
 /** 正常结束：发 QUIT 再断开；连接已经断了（读到上限时断开过）就直接断。 */
@@ -246,7 +250,7 @@ interface ResultHeader {
  * 流式读一条语句的结果：结果集按上限读（到上限停止读取并断开连接），OK 包取影响行数。
  * 只读第一个结果集；断开后服务器上的事务随之回滚（查询本来就在只读事务里）。
  */
-function streamRows(connection: Connection, sql: string, limits: MysqlLimits): Promise<{ rows: MysqlRows; header: ResultHeader | null; sawResultSet: boolean }> {
+function streamRows(connection: Connection, sql: string, limits: MysqlLimits, secrets: readonly string[] = []): Promise<{ rows: MysqlRows; header: ResultHeader | null; sawResultSet: boolean }> {
   const maxRows = limits.maxRows ?? MYSQL_DEFAULTS.maxRows;
   const cellMax = limits.cellMax ?? MYSQL_DEFAULTS.cellMax;
   const totalBytes = limits.totalBytes ?? MYSQL_DEFAULTS.totalBytes;
@@ -288,7 +292,8 @@ function streamRows(connection: Connection, sql: string, limits: MysqlLimits): P
         return;
       }
       const rendered = (result as unknown[]).map((value) => {
-        const cell = renderCell(value, cellMax);
+        // 先抹凭据再截单元格（截断点不会停在密码中间）。
+        const cell = renderCell(typeof value === "string" && secrets.length > 0 ? scrub(value, secrets) : value, cellMax);
         if (cell.clipped) rows.truncatedCells = true;
         return cell.value;
       });
