@@ -19,7 +19,6 @@ import { ApiError } from "../src/application/api-error.js";
 import { ApprovalService } from "../src/application/approval-service.js";
 import { EventLedger } from "../src/application/event-ledger.js";
 import { OpsTools, cardStatement, opsCacheSignal } from "../src/application/ops/ops-tools.js";
-import { scrubTruncatedTail } from "../src/application/ops/ops-errors.js";
 import { RequirementsV2Service } from "../src/application/requirements-v2-service.js";
 import { RuntimeSupervisor } from "../src/application/runtime-supervisor.js";
 import { SessionService } from "../src/application/session-service.js";
@@ -45,7 +44,8 @@ import type { RequirementsRemoteClient } from "../src/infrastructure/requirement
 import { RequirementsSettingsStore } from "../src/infrastructure/requirements-v2/settings-store.js";
 import { suDuoHookDecision } from "../src/infrastructure/runtime/claude/claude-permissions.js";
 import { RuntimeRegistry } from "../src/infrastructure/runtime/runtime-registry.js";
-import { EvilMysql, FakeMysql, FakeSsh } from "./helpers/fake-ops-servers.js";
+import { EvilMysql, FakeMysql, FakeSsh, TlsMysql, testCertificate } from "./helpers/fake-ops-servers.js";
+import { OpsExecError, scrubTruncatedTail } from "../src/application/ops/ops-errors.js";
 
 /**
  * 会话里的运维工具（团队运维账号 4.4、4.6、R3–R12；技术设计 K14–K18、K23）：挂在哪些会话、列账号、确认策略在调用前
@@ -112,7 +112,7 @@ function account(id: string, patch: Partial<OpsAccountDto> & Pick<OpsAccountDto,
   } as OpsAccountDto;
 }
 
-async function harness(options: { dataDir?: string; features?: string[]; listFails?: ApiError } = {}) {
+async function harness(options: { dataDir?: string; features?: string[]; listFails?: ApiError; executors?: ConstructorParameters<typeof OpsTools>[0]["executors"] } = {}) {
   const mysql = await new FakeMysql({ user: "ro_order", password: MYSQL_PASSWORD }).start();
   cleanups.push(() => mysql.close());
   const ssh = await new FakeSsh({ user: "deploy", password: SSH_PASSWORD }).start();
@@ -206,6 +206,7 @@ async function harness(options: { dataDir?: string; features?: string[]; listFai
         return session === null ? null : { localSessionId: sessionId, title: session.title, agent: session.agentId };
       },
       log: (line) => logs.push(line),
+      ...(options.executors === undefined ? {} : { executors: options.executors }),
     });
   let ops = makeOps();
   context.setOps({ mountable: (id) => ops.mountable(id), availableCount: (id) => ops.availableCount(id) });
@@ -680,6 +681,98 @@ describe("复核修正", () => {
   it("截到上限的输出：末尾停在凭据中间时也遮掉", () => {
     expect(scrubTruncatedTail("…token=Deploy-SSH-Sec", [SSH_PASSWORD])).toBe("…token=••••");
     expect(scrubTruncatedTail("plain output", [SSH_PASSWORD])).toBe("plain output");
+  });
+});
+
+describe("复核修正（第二轮）", () => {
+  it("通行票核对卡上的账号：同意的那张卡是 A，执行时同名找到的是 B（改过名）——重新出卡", async () => {
+    const h = await harness();
+    const session = await h.projectSession();
+    const args = { account: "订单库-测试", sql: "SELECT 1" };
+    const ticketCard = (await h.tools.cardExtras(session.id, "mysql_query", { account: ACCOUNT.roProd, sql: "SELECT 1" })) as { ops: { account: Record<string, unknown> } };
+    // 卡上是「订单库-只读」（生产），用户同意；之后「订单库-测试」这个名字指向了只读生产库。
+    const approval = { id: "ap-y", sessionId: session.id, status: "deciding", decision: "accept", requestPayload: { toolCall: { tool: "mysql_query", risk: "write", channel: "agent", arguments: args, source: { kind: "suduo" }, ops: { ...ticketCard.ops, account: { ...ticketCard.ops.account, id: ACCOUNT.test, environment: "prod" } } } } } as unknown as ApprovalRecord;
+    h.tools.toolCallDecided(approval, "accept", false);
+    h.consent.admit(session.id, "mysql_query", "user", args);
+    h.accounts[1] = { ...h.accounts[1]!, name: "订单库-测试-旧" } as OpsAccountDto;
+    h.accounts[0] = { ...h.accounts[0]!, name: "订单库-测试" } as OpsAccountDto;
+    void h.call(session.id, "mysql_query", { ...args });
+    expect(toolCallConfirmationOf((await h.pendingCard(session.id)).requestPayload)?.ops).toMatchObject({ cardKind: "prod_first_use", account: { id: ACCOUNT.roProd } });
+  });
+
+  it("卡上写的连接信息与执行时取到的不同（管理员刚改过）：照常执行，结果里告知", async () => {
+    const h = await harness();
+    h.mysql.handler = () => ({ type: "ok", affectedRows: 1 });
+    const session = await h.projectSession();
+    const pending = h.call(session.id, "mysql_execute", { account: ACCOUNT.test, sql: "UPDATE t SET a = 1" });
+    const card = await h.pendingCard(session.id);
+    h.accounts[1] = { ...h.accounts[1]!, connection: { ...h.accounts[1]!.connection, database: "order_v2" } } as OpsAccountDto;
+    await h.approvalService.decide(card.id, { decision: "accept" });
+    const output = h.text(await pending);
+    expect(output).toContain(`注意：确认卡上写的是 ro_order@127.0.0.1:${String(h.mysql.port)}/order，执行时这个账号的连接信息已是 ro_order@127.0.0.1:${String(h.mysql.port)} · 库 order_v2`);
+    expect(output).toContain("影响 1 行");
+  });
+
+  it("写语句等到超时、SSH 超时：说「已停止等待，结果未知，可能已经生效」，使用记录记 failed + timeout_unknown", async () => {
+    const h = await harness({
+      executors: {
+        mysqlExecute: async () => {
+          throw new OpsExecError("timeout", "timed out after 60s", { timeoutSec: 60 });
+        },
+      },
+    });
+    h.ssh.handler = () => ({ stdout: "started\n", hang: true });
+    const session = await h.projectSession();
+    h.consent.grantFullConsent(session.id);
+    expect(h.text(await h.call(session.id, "mysql_execute", { account: ACCOUNT.test, sql: "UPDATE big SET a = 1" }))).toBe("等了 60 秒还没结束，已停止等待：结果未知，语句可能已经生效。请先查一下再决定要不要重试。");
+    const ssh = h.text(await h.call(session.id, "ssh_exec", { account: ACCOUNT.sshDev, command: "long-job", timeoutSec: 1 }));
+    expect(ssh).toContain("已停止等待并断开：结果未知，可能已经生效");
+    expect(h.finishes().map((entry) => entry.input)).toEqual([
+      expect.objectContaining({ status: "failed", error: expect.stringMatching(/^timeout_unknown: /u) }),
+      expect.objectContaining({ status: "failed", error: "timeout_unknown" }),
+    ]);
+  });
+
+  it("同一参数并发调用：一张通行票只放行一次，另一次照样出卡", async () => {
+    const h = await harness();
+    h.ssh.handler = () => ({ stdout: "ok\n", exitCode: 0 });
+    const session = await h.projectSession();
+    const args = { account: ACCOUNT.sshProd, command: "uptime" };
+    h.consent.admit(session.id, "ssh_exec", "user", args);
+    const [first, second] = [h.call(session.id, "ssh_exec", { ...args }), h.call(session.id, "ssh_exec", { ...args })];
+    const card = await h.pendingCard(session.id);
+    expect(toolCallConfirmationOf(card.requestPayload)?.ops?.cardKind).toBe("prod_write");
+    await h.approvalService.decide(card.id, { decision: "decline" });
+    const texts = [h.text(await first), h.text(await second)];
+    expect(texts.filter((text) => text.includes("退出码 0"))).toHaveLength(1);
+    expect(texts.filter((text) => text === "用户没有同意，这次没有执行。")).toHaveLength(1);
+    expect(h.ssh.commands).toHaveLength(1);
+  });
+
+  it("测试连接报错不含密码（整段结果里找不到密码的任何 6 字以上片段）", async () => {
+    const h = await harness();
+    const wrongPassword = "Wr0ng-" + MYSQL_PASSWORD;
+    const result = await h.ops.test({ kind: "mysql", connection: { host: "127.0.0.1", port: h.mysql.port, username: "ro_order", tls: "off" }, secret: { password: wrongPassword } }, "zh-CN");
+    expect(result).toMatchObject({ outcome: "failed", errorKind: "auth_failed", tlsFingerprint: null, tlsFingerprintMatches: null });
+    const serialized = JSON.stringify(result);
+    for (let start = 0; start + 6 <= wrongPassword.length; start += 1) expect(serialized).not.toContain(wrongPassword.slice(start, start + 6));
+  });
+
+  it("MySQL 账号固定了证书指纹：连接信息带给执行器；冒充的服务器拿不到认证数据，工具回「服务器证书指纹不符」", async () => {
+    const h = await harness();
+    const genuine = testCertificate("genuine");
+    const impostor = await new TlsMysql(testCertificate("impostor"), "ok").start();
+    cleanups.push(() => impostor.close());
+    h.accounts[1] = { ...h.accounts[1]!, connection: { ...h.accounts[1]!.connection, port: impostor.port, tlsFingerprint: genuine.fingerprint } } as OpsAccountDto;
+    const session = await h.projectSession();
+    const output = h.text(await h.call(session.id, "mysql_query", { account: ACCOUNT.test, sql: "SELECT 1" }));
+    expect(output).toContain("服务器证书指纹不符，可能被冒充或服务器换了证书");
+    expect(output).toContain(genuine.fingerprint);
+    expect(impostor.received).toHaveLength(1);
+    expect(h.finishes().at(-1)!.input).toMatchObject({ status: "failed", error: expect.stringMatching(/^tls_fingerprint_mismatch/u) });
+    // 测试连接：带回这次的证书指纹，并说明不符。
+    const tested = await h.ops.test({ kind: "mysql", connection: { host: "127.0.0.1", port: impostor.port, username: "ro_order", tls: "off", tlsFingerprint: genuine.fingerprint }, secret: { password: MYSQL_PASSWORD } }, "zh-CN");
+    expect(tested).toMatchObject({ outcome: "failed", errorKind: "tls_fingerprint_mismatch", tlsFingerprint: testCertificate("impostor").fingerprint, tlsFingerprintMatches: false });
   });
 });
 

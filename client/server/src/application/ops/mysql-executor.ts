@@ -24,6 +24,8 @@ export interface MysqlTarget {
   password: string;
   database?: string;
   tls: "off" | "required";
+  /** 固定的服务器证书指纹（`SHA256:…`）：设了就只走 TLS，并在发出认证数据之前核对（不符就断开）。 */
+  tlsFingerprint?: string | null;
 }
 
 export interface MysqlLimits {
@@ -120,12 +122,64 @@ export async function runMysqlExecute(target: MysqlTarget, sql: string, limits: 
   });
 }
 
-/** 测试连接（K22）：登录并执行 `SELECT 1`，返回服务器版本。 */
-export async function testMysql(target: MysqlTarget, limits: MysqlLimits = {}): Promise<{ serverVersion: string | null; durationMs: number }> {
+/** 测试连接（K22）：登录并执行 `SELECT 1`，返回服务器版本与这次连上的服务器证书指纹（明文连接为 null）。 */
+export async function testMysql(target: MysqlTarget, limits: MysqlLimits = {}): Promise<{ serverVersion: string | null; tlsFingerprint: string | null; durationMs: number }> {
   return withConnection(target, limits, limits.timeoutMs ?? MYSQL_DEFAULTS.connectTimeoutMs + 5_000, async (connection, started) => {
     await run(connection, "SELECT 1");
-    return { serverVersion: serverVersionOf(connection), durationMs: Date.now() - started };
+    return { serverVersion: serverVersionOf(connection), tlsFingerprint: peerCertificateFingerprint(connection), durationMs: Date.now() - started };
   });
+}
+
+/** 服务器证书指纹：叶证书 DER 的 SHA-256，`SHA256:<base64 无填充>`（与 SSH 指纹同一写法）。 */
+export function certificateFingerprint(der: Buffer): string {
+  return "SHA256:" + createHash("sha256").update(der).digest("base64").replace(/=+$/u, "");
+}
+
+function normalizeTlsFingerprint(value: string): string {
+  return value.trim().replace(/=+$/u, "");
+}
+
+function peerCertificateFingerprint(connection: Connection): string | null {
+  const stream = (connection as unknown as { stream?: unknown }).stream;
+  if (!(stream instanceof TLSSocket)) return null;
+  const raw = stream.getPeerCertificate(false)?.raw;
+  return Buffer.isBuffer(raw) && raw.length > 0 ? certificateFingerprint(raw) : null;
+}
+
+/** 证书指纹不符（mysql2 会改写错误码，用单独的属性带出来，ops-errors 据此归类）。 */
+export interface MysqlTlsMismatch {
+  expected: string;
+  actual: string | null;
+}
+
+/**
+ * 固定证书指纹（需求 D10 延伸到 MySQL）：在 mysql2 升级到 TLS 之后、发出认证数据（握手应答）之前核对服务器叶证书的指纹，
+ * 不符就断开并报错。mysql2 的 TLS 不校验证书链（rejectUnauthorized: false 时 Node 也不调 checkServerIdentity），
+ * 所以接在它的 `startTLS` 完成回调上：回调里 mysql2 才发握手应答。mysql2 版本锁定（3.24.6），测试覆盖这条路径。
+ */
+function pinCertificate(connection: Connection, expected: string): void {
+  const target = connection as unknown as { startTLS?: (onSecure: (error?: Error) => void) => void; stream?: unknown };
+  const original = target.startTLS;
+  if (typeof original !== "function") throw new Error("mysql2 startTLS is unavailable; refusing to connect without the certificate check");
+  target.startTLS = function (this: typeof target, onSecure: (error?: Error) => void) {
+    original.call(this, (error?: Error) => {
+      if (error) {
+        onSecure(error);
+        return;
+      }
+      const stream = this.stream;
+      const raw = stream instanceof TLSSocket ? stream.getPeerCertificate(false)?.raw : undefined;
+      const actual = Buffer.isBuffer(raw) && raw.length > 0 ? certificateFingerprint(raw) : null;
+      if (actual !== expected) {
+        const mismatch = new Error(`server certificate fingerprint ${actual ?? "(none)"} does not match ${expected}`);
+        (mismatch as Error & { suDuoOpsTls?: MysqlTlsMismatch }).suDuoOpsTls = { expected, actual };
+        if (stream instanceof TLSSocket) stream.destroy();
+        onSecure(mismatch);
+        return;
+      }
+      onSecure();
+    });
+  };
 }
 
 /** 认证插件拒绝时带的原因（mysql2 会改写错误码，用单独的属性带出来，ops-errors 据此归类）。 */
@@ -222,9 +276,11 @@ function connectionOptions(target: MysqlTarget, limits: MysqlLimits, tls: boolea
  * 返回连接与实际是否加密（KILL QUERY 的第二条连接照同样的方式连）。
  */
 async function openConnection(target: MysqlTarget, limits: MysqlLimits): Promise<{ connection: Connection; tls: boolean }> {
+  const pinned = target.tlsFingerprint === undefined || target.tlsFingerprint === null || target.tlsFingerprint.trim() === "" ? null : normalizeTlsFingerprint(target.tlsFingerprint);
   const attempt = (tls: boolean) =>
     new Promise<{ connection: Connection; tls: boolean }>((resolve, reject) => {
       const connection = createConnection(connectionOptions(target, limits, tls));
+      if (tls && pinned !== null) pinCertificate(connection, pinned);
       // 连接层的错误（断线等）在没有进行中的查询时也会抛到连接上：接住，免得成为未处理的 error 事件。
       connection.on("error", () => undefined);
       connection.connect((error) => {
@@ -236,7 +292,8 @@ async function openConnection(target: MysqlTarget, limits: MysqlLimits): Promise
         resolve({ connection, tls });
       });
     });
-  if (target.tls === "required") return attempt(true);
+  // 「要求」，或固定了证书指纹（不能退回明文，否则冒充方声称不支持 TLS 就绕过了核对）：只走 TLS。
+  if (target.tls === "required" || pinned !== null) return attempt(true);
   try {
     return await attempt(true);
   } catch (error) {

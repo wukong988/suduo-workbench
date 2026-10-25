@@ -345,6 +345,21 @@ describe("团队运维账号", () => {
     expect(validateOpsConnection("mysql", "host=h").ok).toBe(false);
   });
 
+  it("MySQL 可以固定服务器证书指纹（tlsFingerprint）：写法同 SSH 指纹，去掉末尾 = 与两头空白，空串当没有；格式不对报错", () => {
+    expect(validateOpsConnection("mysql", { host: "h", port: 3306, username: "u", tls: "required", tlsFingerprint: ` ${FINGERPRINT}= ` })).toEqual({
+      ok: true,
+      value: { host: "h", port: 3306, username: "u", tls: "required", tlsFingerprint: FINGERPRINT },
+    });
+    expect(validateOpsConnection("mysql", { host: "h", port: 3306, username: "u", tls: "off", tlsFingerprint: "" })).toEqual({
+      ok: true,
+      value: { host: "h", port: 3306, username: "u", tls: "off" },
+    });
+    const bad = validateOpsConnection("mysql", { host: "h", port: 3306, username: "u", tls: "off", tlsFingerprint: "AB:CD:EF" });
+    expect(bad.ok ? [] : bad.issues.map((issue) => issue.path)).toEqual(["connection.tlsFingerprint"]);
+    // SSH 账号不认这个字段。
+    expect(validateOpsConnection("ssh", { host: "h", port: 22, username: "u", auth: "password", tlsFingerprint: FINGERPRINT }).ok).toBe(false);
+  });
+
   it("凭据按类型与认证方式校验：MySQL 允许空密码；SSH 密码登录要有密码；私钥要像私钥（不是公钥）；空口令去掉；报错不带凭据的值", () => {
     const mysql = { host: "h", port: 3306, username: "u", tls: "off" } as const;
     const sshKey = { host: "h", port: 22, username: "u", auth: "privateKey" } as const;

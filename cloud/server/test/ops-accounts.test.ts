@@ -230,6 +230,10 @@ describe("登记与可见性（4.1 / 4.3）", () => {
     const ssh = await createAccount(admin, project.id, SSH_ACCOUNT);
     // 指纹末尾的 = 去掉（OpenSSH 的写法）；SSH 没有只读。
     expect(ssh).toMatchObject({ kind: "ssh", readOnly: false, connection: { ...SSH_ACCOUNT.connection, hostKeyFingerprint: FINGERPRINT } });
+    // MySQL 可以固定服务器证书指纹（与 SSH 指纹同一写法，末尾的 = 去掉），原样回在连接信息里。
+    const pinned = await createAccount(admin, project.id, { ...MYSQL_ACCOUNT, name: "订单库-固定证书", connection: { ...MYSQL_ACCOUNT.connection, tlsFingerprint: `${FINGERPRINT}=` } });
+    expect(pinned.connection).toEqual({ ...MYSQL_ACCOUNT.connection, tlsFingerprint: FINGERPRINT });
+    expect((await call(admin, "DELETE", `/v2/ops-accounts/${pinned.id}`)).statusCode).toBe(204);
     // 可以先不带凭据登记：secretSet false、版本 0。
     const draft = await createAccount(admin, project.id, { kind: "mysql", name: " 草稿库 ", environment: "dev", connection: { host: "db.local", port: 3307, username: "dev", tls: "off" } });
     expect(draft).toMatchObject({ name: "草稿库", note: "", readOnly: false, secretSet: false, secretVersion: 0, connection: { host: "db.local", port: 3307, username: "dev", tls: "off" } });
@@ -277,6 +281,8 @@ describe("登记与可见性（4.1 / 4.3）", () => {
       ["MySQL 连接带 SSH 字段", { ...MYSQL_ACCOUNT, connection: { ...mysqlConnection, auth: "password" } }],
       ["SSH 认证方式", { ...SSH_ACCOUNT, connection: { ...SSH_ACCOUNT.connection, auth: "keyboard" } }],
       ["SSH 指纹格式", { ...SSH_ACCOUNT, connection: { ...SSH_ACCOUNT.connection, hostKeyFingerprint: "MD5:aa:bb" } }],
+      ["MySQL 证书指纹格式", { ...MYSQL_ACCOUNT, connection: { ...mysqlConnection, tlsFingerprint: "AB:CD:EF:01" } }],
+      ["SSH 带证书指纹", { ...SSH_ACCOUNT, connection: { ...SSH_ACCOUNT.connection, tlsFingerprint: FINGERPRINT } }],
       ["SSH 勾只读", { ...SSH_ACCOUNT, readOnly: true }],
       ["私钥账号给了密码", { ...SSH_ACCOUNT, secret: { password: SECRETS.sshPassword } }],
       ["私钥给成了公钥", { ...SSH_ACCOUNT, secret: { privateKey: `ssh-ed25519 AAAA${SECRETS.privateKeyMaterial} me@host` } }],

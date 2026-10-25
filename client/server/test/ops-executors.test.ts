@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { OpsExecError } from "../src/application/ops/ops-errors.js";
 import { renderCell, runMysqlExecute, runMysqlQuery, testMysql, type MysqlTarget } from "../src/application/ops/mysql-executor.js";
 import { probeSshHostKey, runSshCommand, sshFingerprint, testSsh, type SshTarget } from "../src/application/ops/ssh-executor.js";
-import { EvilMysql, FakeMysql, FakeSsh } from "./helpers/fake-ops-servers.js";
+import { EvilMysql, FakeMysql, FakeSsh, TlsMysql, testCertificate } from "./helpers/fake-ops-servers.js";
 
 /**
  * 运维执行器（团队运维账号 4.4；技术设计 K19–K21、K23）：用 mysql2 自带的服务端实现、ssh2 的 Server 当假服务，
@@ -167,6 +167,52 @@ describe("MySQL 认证加固（ADR-0004「凭据泄露不可逆」，同官方�
     await expect(testMysql(target(fake.port))).rejects.toMatchObject({ kind: "auth_failed", extra: { code: "OPS_MYSQL_NEEDS_TLS" } });
     expect(leaked(fake)).toBe(false);
     expect(fake.received).toHaveLength(1);
+  });
+});
+
+describe("MySQL 证书指纹固定（需求 D10 延伸）", () => {
+  const genuine = testCertificate("genuine");
+  const impostor = testCertificate("impostor");
+  const target = (port: number, tlsFingerprint?: string): MysqlTarget => ({ host: "127.0.0.1", port, username: "ro_order", password: PASSWORD, tls: "off", ...(tlsFingerprint === undefined ? {} : { tlsFingerprint }) });
+  const sentCredentials = (fake: TlsMysql) => fake.received.some((packet) => packet.includes(Buffer.from("ro_order")));
+
+  it("指纹对上：TLS 握手后照常发认证数据并登录；测试连接带回证书指纹（末尾带 = 也认）", async () => {
+    const fake = await new TlsMysql(genuine, "ok").start();
+    cleanups.push(() => fake.close());
+    expect(await testMysql(target(fake.port, genuine.fingerprint + "="))).toMatchObject({ serverVersion: "8.4.0-tls-fake", tlsFingerprint: genuine.fingerprint });
+    expect(fake.sslRequests).toBe(1);
+    expect(sentCredentials(fake)).toBe(true);
+  });
+
+  it("指纹不符（冒充的服务器用自己的证书）：在发出任何认证数据之前断开，报证书指纹不符并写出两个指纹", async () => {
+    const fake = await new TlsMysql(impostor, "ok").start();
+    cleanups.push(() => fake.close());
+    const error = (await testMysql(target(fake.port, genuine.fingerprint)).catch((caught: unknown) => caught)) as OpsExecError;
+    expect(error).toBeInstanceOf(OpsExecError);
+    expect(error).toMatchObject({ kind: "tls_fingerprint_mismatch", extra: { expectedFingerprint: genuine.fingerprint, actualFingerprint: impostor.fingerprint } });
+    // 只收到 SSL 请求（不含用户名与认证数据）。
+    expect(fake.received).toHaveLength(1);
+    expect(sentCredentials(fake)).toBe(false);
+    expect(fake.received.some((packet) => packet.includes(Buffer.from(PASSWORD)))).toBe(false);
+  });
+
+  it("没固定指纹：照常走 TLS（不校验证书），测试连接带回这次的证书指纹", async () => {
+    const fake = await new TlsMysql(impostor, "ok").start();
+    cleanups.push(() => fake.close());
+    expect(await testMysql(target(fake.port))).toMatchObject({ tlsFingerprint: impostor.fingerprint });
+  });
+
+  it("固定了指纹、服务器却不提供 TLS：不退回明文（冒充方声称不支持 TLS 也绕不过核对），什么都没发", async () => {
+    const { fake, target: plain } = await mysqlServer();
+    await expect(testMysql({ ...plain, tlsFingerprint: genuine.fingerprint })).rejects.toMatchObject({ kind: "tls" });
+    expect(fake.users).toEqual([]);
+    expect(fake.connections).toBe(1);
+  });
+
+  it("指纹对上、认证失败：照常报认证失败（不是指纹不符）", async () => {
+    const fake = await new TlsMysql(genuine, "reject").start();
+    cleanups.push(() => fake.close());
+    await expect(testMysql(target(fake.port, genuine.fingerprint))).rejects.toMatchObject({ kind: "auth_failed" });
   });
 });
 

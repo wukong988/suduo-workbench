@@ -70,6 +70,8 @@ export const OPS_ASSIGNEES_MAX = 500;
 export const OPS_TOOL_PATTERN = "^[a-z][a-z0-9_]{0,63}$";
 /** SSH 服务器指纹：OpenSSH 的 `SHA256:<base64 无填充>`（32 字节摘要 = 43 个字符）。 */
 export const OPS_HOST_KEY_FINGERPRINT_PATTERN = "^SHA256:[A-Za-z0-9+/]{43}$";
+/** MySQL 服务器证书指纹：叶证书 DER 的 SHA-256，写法同 SSH 指纹（`SHA256:<base64 无填充>`）。 */
+export const OPS_TLS_FINGERPRINT_PATTERN = OPS_HOST_KEY_FINGERPRINT_PATTERN;
 
 // ───────────────────────────── 连接信息与凭据 ─────────────────────────────
 
@@ -80,7 +82,14 @@ export interface OpsMysqlConnection {
   username: string;
   /** 默认库；不设时不选库。 */
   database?: string;
+  /** 加密连接：off = 不要求（官方客户端的 PREFERRED：先试 TLS，服务器不支持再用明文）；required = 要求（只加密）。两种都不校验证书链。 */
   tls: OpsMysqlTlsMode;
+  /**
+   * 固定的服务器证书指纹（可选；需求 D10 延伸到 MySQL）：服务器叶证书 DER 的 SHA-256，`SHA256:<base64 无填充>`。
+   * 设了就核对：不符时在发出任何认证数据之前断开；设了也就只走加密连接（服务器不提供 TLS 时不连，不退回明文）。
+   * 管理员「测试连接」时取得（测试结果的 `tlsFingerprint`），也可以手动填。没开 TLS 的库没有证书可固定，留空。
+   */
+  tlsFingerprint?: string;
 }
 
 /** SSH 连接信息（不含凭据）。没有服务器指纹时本机不连（需求 D10、R11）。 */
@@ -411,7 +420,7 @@ const PRIVATE_KEY_PATTERN = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|^PuTTY-User-K
 export function validateOpsConnection(kind: OpsAccountKind, value: unknown): OpsValidation<OpsConnection> {
   const issues: OpsValidationIssue[] = [];
   if (!isPlainObject(value)) return { ok: false, issues: [{ path: "connection", message: "must be an object" }] };
-  const allowed = kind === "mysql" ? ["host", "port", "username", "database", "tls"] : ["host", "port", "username", "auth", "hostKeyFingerprint"];
+  const allowed = kind === "mysql" ? ["host", "port", "username", "database", "tls", "tlsFingerprint"] : ["host", "port", "username", "auth", "hostKeyFingerprint"];
   for (const key of Object.keys(value)) {
     if (!allowed.includes(key)) issues.push({ path: `connection.${key}`, message: `is not a ${kind} connection field` });
   }
@@ -434,6 +443,11 @@ export function validateOpsConnection(kind: OpsAccountKind, value: unknown): Ops
     }
     const tls = value["tls"];
     if (!OPS_MYSQL_TLS_MODES.includes(tls as OpsMysqlTlsMode)) issues.push({ path: "connection.tls", message: "must be off or required" });
+    const rawTlsFingerprint = optionalText(value["tlsFingerprint"]);
+    const tlsFingerprint = typeof rawTlsFingerprint === "string" ? rawTlsFingerprint.trim().replace(/=+$/u, "") : rawTlsFingerprint;
+    if (tlsFingerprint !== undefined && (typeof tlsFingerprint !== "string" || !FINGERPRINT_PATTERN.test(tlsFingerprint))) {
+      issues.push({ path: "connection.tlsFingerprint", message: "must look like SHA256:<base64> (SHA-256 of the server certificate)" });
+    }
     if (issues.length > 0) return { ok: false, issues };
     return {
       ok: true,
@@ -443,6 +457,7 @@ export function validateOpsConnection(kind: OpsAccountKind, value: unknown): Ops
         username: username as string,
         ...(typeof database === "string" ? { database } : {}),
         tls: tls as OpsMysqlTlsMode,
+        ...(typeof tlsFingerprint === "string" ? { tlsFingerprint } : {}),
       },
     };
   }

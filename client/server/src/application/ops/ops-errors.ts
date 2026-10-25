@@ -48,6 +48,14 @@ export function toOpsError(error: unknown, secrets: readonly string[]): OpsExecE
   const errno = typeof record["errno"] === "number" ? record["errno"] : undefined;
   const level = typeof record["level"] === "string" ? record["level"] : undefined;
   // MySQL 认证加固拒绝的（mysql-executor 的认证插件）：归入认证类，带原因（K23）。
+  // 证书指纹不符（固定了指纹的 MySQL 账号）：发出认证数据之前已断开。
+  const tlsMismatch = record["suDuoOpsTls"] as { expected?: unknown; actual?: unknown } | undefined;
+  if (tlsMismatch !== undefined && tlsMismatch !== null && typeof tlsMismatch.expected === "string") {
+    return new OpsExecError("tls_fingerprint_mismatch", message, {
+      expectedFingerprint: tlsMismatch.expected,
+      ...(typeof tlsMismatch.actual === "string" ? { actualFingerprint: tlsMismatch.actual } : {}),
+    });
+  }
   const authRefusal = record["suDuoOpsAuth"];
   if (authRefusal === "needs_tls") return new OpsExecError("auth_failed", message, { code: MYSQL_NEEDS_TLS });
   if (authRefusal === "cleartext" || code === "MYSQL_CLEAR_PASSWORD_NOT_ENABLED") return new OpsExecError("auth_failed", message, { code: MYSQL_CLEARTEXT_REFUSED });

@@ -58,8 +58,8 @@ export const opsTools: typeof zh = {
     exitCode: (code) => `exit code ${String(code)}`,
     exitSignal: (signal) => `ended by signal ${signal}`,
     exitUnknown: "exit code unknown",
-    sshTimedOut: (seconds) => `The command was still running after ${String(seconds)} seconds, so it was stopped and disconnected (exit code unknown).`,
-    sshStoppedAtLimit: (kb) => `Output went over ${String(kb)} KB, so reading stopped and the connection was closed (exit code unknown).`,
+    sshTimedOut: (seconds) => `The command was still running after ${String(seconds)} seconds, so SuDuo stopped waiting and disconnected. The result is unknown and it may already have taken effect (exit code unknown).`,
+    sshStoppedAtLimit: (kb) => `Output went over ${String(kb)} KB, so reading stopped and the connection was closed. The result is unknown and the command may already have taken effect (exit code unknown).`,
     stdout: "--- stdout ---",
     stderr: "--- stderr ---",
     emptyOutput: "(empty)",
@@ -79,6 +79,7 @@ export const opsTools: typeof zh = {
     interrupted: "The call was interrupted, so nothing ran.",
     noThread: "Couldn't find this session's thread, so nothing ran.",
     settingsChanged: "An admin just changed this account's settings (environment or read-only), so nothing ran. Call it again.",
+    connectionChanged: (shown, actual) => `Note: the confirmation card said ${shown}, but when it ran the account's connection was ${actual} (an admin just changed it).`,
     unreachable: (host, port, why) => `This computer can't reach ${host}:${String(port)} (${why}). You may need to join the internal network or VPN.`,
     unreachableWhy: { timeout: "timed out", refused: "connection refused", notFound: "host not found", other: "connection dropped" },
     authFailed: (name) => `Wrong username or password. Ask an admin to check "${name}".`,
@@ -88,7 +89,10 @@ export const opsTools: typeof zh = {
     hostKeyMissing: "This SSH account has no pinned server fingerprint, so SuDuo won't connect. Ask an admin to test the connection in Ops accounts and save the fingerprint.",
     hostKeyMismatch: (expected, actual) =>
       `The server fingerprint doesn't match: the server may be an impostor, or it was reinstalled. Ask an admin to test the connection again. (Saved ${expected}, got ${actual})`,
+    tlsFingerprintMismatch: (expected, actual) =>
+      `The server certificate fingerprint doesn't match: the server may be an impostor, or its certificate was replaced. Ask an admin to test the connection again. (Saved ${expected}, got ${actual}; no password was sent)`,
     timeout: (seconds) => `Stopped after running for ${String(seconds)} seconds.`,
+    executeTimeout: (seconds) => `Still running after ${String(seconds)} seconds, so SuDuo stopped waiting. The result is unknown and the statement may already have taken effect. Check before deciding whether to retry.`,
     tls: (detail) => `Encrypted connection failed: ${detail}`,
     secretMissing: (name) => `An admin hasn't entered a password for this account ("${name}") yet, so SuDuo didn't connect.`,
     invalidKey: "The private key can't be read (wrong format or passphrase). Ask an admin to check it.",
@@ -103,6 +107,8 @@ export const opsTools: typeof zh = {
     fingerprintOnly: (fingerprint) => `Got the server fingerprint ${fingerprint}. Check it with the server's admin, enter it as the server fingerprint, then test again to sign in.`,
     mismatch: (expected, actual) => `The server fingerprint doesn't match (saved ${expected}, got ${actual}), so SuDuo didn't sign in. If the server was reinstalled, enter the new fingerprint; otherwise it may be an impostor.`,
     failed: (reason) => `Connection failed: ${reason}`,
+    mysqlPlaintext: "This connection was unencrypted (the server doesn't offer TLS), so there's no certificate to pin.",
+    mysqlCertificate: (fingerprint) => `Server certificate fingerprint ${fingerprint}. After checking it with the server's admin, you can enter it as the certificate fingerprint to pin it.`,
     invalid: (detail) => `Invalid connection test: ${detail}`,
   },
 };

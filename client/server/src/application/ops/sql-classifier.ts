@@ -2,10 +2,11 @@
  * MySQL 读语句判定（团队运维账号 D4、R8；技术设计 K19）：判定为读的才走 `suduo_mysql_query`，并且在只读事务里执行兜底。
  *
  * 规则：
- * - 去掉注释（`-- `、`#`、`/* *\/`；`/*+ … *\/` 优化器提示也当注释）；**`/*! … *\/` 可执行注释视为不可判定 → 按写**；
+ * - 去掉注释（`-- `、`#`、`/* *\/`；`/*+ … *\/` 优化器提示也当注释）；**`/*! … *\/`、`/*M! … *\/` 可执行注释视为不可判定 → 按写**；
+ *   `-- ` 后面的空白只认 ASCII 空白与控制字符（与 MySQL 一致）；
  * - 按字符串（`'…'`、`"…"`）与反引号标识符切分后只允许一条语句（结尾分号可有）；
  * - 首个关键字（跳过开头的括号）为 SELECT、SHOW、DESCRIBE、DESC、EXPLAIN、WITH、TABLE、VALUES 才算读；
- * - 任何位置出现 `INTO OUTFILE` / `INTO DUMPFILE` → 写；
+ * - 任何位置出现 `INTO OUTFILE` / `INTO DUMPFILE` → 写；另外去掉字符串字面量后原文（含注释）出现 OUTFILE / DUMPFILE 也判写（兜底）；
  * - WITH 开头的语句在顶层（括号外）出现 INSERT / UPDATE / DELETE / REPLACE → 写（`FOR UPDATE` 与同名函数 `REPLACE(…)`、`INSERT(…)` 除外）；
  * - EXPLAIN / DESCRIBE 带 ANALYZE 而解释的是写语句（`EXPLAIN ANALYZE DELETE …` 会真的执行）→ 写。
  *
@@ -57,12 +58,59 @@ export function classifySql(sql: string): SqlClassification {
   if (statementCount === 0) return { verdict: "empty", keyword: null, statementCount };
   if (statementCount > 1) return { verdict: "multiple", keyword, statementCount };
   if (keyword === null || !READ_KEYWORDS.has(keyword)) return { verdict: "write", keyword, reason: "keyword", statementCount };
-  if (hasIntoFile(tokens)) return { verdict: "write", keyword, reason: "into_outfile", statementCount };
+  if (hasIntoFile(tokens) || mentionsFileWrite(sql)) return { verdict: "write", keyword, reason: "into_outfile", statementCount };
   if (keyword === "WITH" && hasTopLevelDml(tokens)) return { verdict: "write", keyword, reason: "with_dml", statementCount };
   if ((keyword === "EXPLAIN" || keyword === "DESCRIBE" || keyword === "DESC") && explainAnalyzesWrite(tokens)) {
     return { verdict: "write", keyword, reason: "explain_analyze", statementCount };
   }
   return { verdict: "read", keyword, statementCount };
+}
+
+/**
+ * 兜底（复核高 1）：`INTO OUTFILE` / `INTO DUMPFILE` 写的是服务器上的文件，只读事务挡不住。去掉字符串字面量之后，原文（含注释）
+ * 里只要出现 OUTFILE / DUMPFILE（不分大小写）就判写。字符串按两种规则各去一次（反斜杠转义 / 不转义），任一种剩下的文字里有就算——
+ * 服务器开了 NO_BACKSLASH_ESCAPES 或 ANSI_QUOTES 时切分可能与这里不同，两种都查就藏不住；注释不去掉，免得注释判定与服务器不一致时漏掉。
+ */
+function mentionsFileWrite(sql: string): boolean {
+  const pattern = /(?<![A-Za-z0-9_$])(?:OUTFILE|DUMPFILE)(?![A-Za-z0-9_$])/iu;
+  return pattern.test(stripStringLiterals(sql, true)) || pattern.test(stripStringLiterals(sql, false));
+}
+
+/** 去掉 `'…'`、`"…"`、反引号里的内容（换成一个空格）；没闭合的从引号起全部去掉。 */
+function stripStringLiterals(sql: string, backslashEscapes: boolean): string {
+  let result = "";
+  let index = 0;
+  while (index < sql.length) {
+    const char = sql[index]!;
+    if (char !== "'" && char !== '"' && char !== "`") {
+      result += char;
+      index += 1;
+      continue;
+    }
+    let end = index + 1;
+    let closed = false;
+    while (end < sql.length) {
+      const current = sql[end]!;
+      if (current === "\\" && backslashEscapes && char !== "`") {
+        end += 2;
+        continue;
+      }
+      if (current === char) {
+        if (sql[end + 1] === char) {
+          end += 2;
+          continue;
+        }
+        closed = true;
+        end += 1;
+        break;
+      }
+      end += 1;
+    }
+    result += " ";
+    if (!closed) break;
+    index = end;
+  }
+  return result;
 }
 
 /** 切出来有几条非空语句（MySQL 执行工具据此把「多语句」的报错说清楚）。引号、注释没闭合时为 null。 */
@@ -135,7 +183,8 @@ function scanSql(sql: string): ScanResult {
   while (index < length) {
     const char = sql[index]!;
     const next = sql[index + 1];
-    if (/\s/u.test(char)) {
+    // 只认 MySQL 认的空白（ASCII 空白与控制字符）：U+00A0、U+3000 之类在 MySQL 里不是空白（复核高 1）。
+    if (isSpaceOrControl(char)) {
       index += 1;
       continue;
     }
@@ -149,7 +198,8 @@ function scanSql(sql: string): ScanResult {
       continue;
     }
     if (char === "/" && next === "*") {
-      if (sql[index + 2] === "!") executableComment = true;
+      // `/*! … */`（MySQL）与 `/*M! … */`（MariaDB）是可执行注释：服务器会执行里面的内容（复核中 2）。
+      if (sql[index + 2] === "!" || (sql[index + 2] === "M" && sql[index + 3] === "!")) executableComment = true;
       const close = sql.indexOf("*/", index + 2);
       if (close < 0) {
         unterminated = true;
@@ -204,12 +254,19 @@ function scanSql(sql: string): ScanResult {
 
 /** 空白或控制字符（`-- ` 注释要求后面跟它们）。 */
 function isSpaceOrControl(char: string): boolean {
-  return char.charCodeAt(0) <= 0x20 || /\s/u.test(char);
+  return char.charCodeAt(0) <= 0x20;
 }
 
+/**
+ * 行注释（`#`、`-- `）结束的位置：换行、回车或 NUL 都当结束（MySQL 的词法在 NUL 处结束行注释；回车也当结束是往保守里放——
+ * 注释算短了，后面的内容照样参与判定）。
+ */
 function endOfLine(sql: string, from: number): number {
-  const newline = sql.indexOf("\n", from);
-  return newline < 0 ? sql.length : newline + 1;
+  for (let index = from; index < sql.length; index += 1) {
+    const char = sql[index]!;
+    if (char === "\n" || char === "\r" || char === "\u0000") return index + 1;
+  }
+  return sql.length;
 }
 
 /** 引号结束之后的位置；没闭合为 -1。反引号里只认两个反引号转义；字符串里认反斜杠与重复引号。 */

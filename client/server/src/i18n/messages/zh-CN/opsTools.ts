@@ -69,8 +69,8 @@ export const opsTools = {
     exitCode: (code: number) => `退出码 ${String(code)}`,
     exitSignal: (signal: string) => `被信号 ${signal} 结束`,
     exitUnknown: "退出码未知",
-    sshTimedOut: (seconds: number) => `命令超过 ${String(seconds)} 秒还没结束，已停止并断开（退出码未知）。`,
-    sshStoppedAtLimit: (kb: number) => `输出超过 ${String(kb)} KB，已停止读取并断开（退出码未知）。`,
+    sshTimedOut: (seconds: number) => `命令超过 ${String(seconds)} 秒还没结束，已停止等待并断开：结果未知，可能已经生效（退出码未知）。`,
+    sshStoppedAtLimit: (kb: number) => `输出超过 ${String(kb)} KB，已停止读取并断开：结果未知，命令可能已经生效（退出码未知）。`,
     stdout: "--- 标准输出 ---",
     stderr: "--- 错误输出 ---",
     emptyOutput: "（空）",
@@ -91,6 +91,8 @@ export const opsTools = {
     interrupted: "这次调用已中断，没有执行。",
     noThread: "找不到这个会话的线程，没有执行。",
     settingsChanged: "这个账号的设置刚被管理员修改过（环境或只读），这次没有执行；请重新调用。",
+    /** 卡上写的连接信息与执行时的不同（复核低 7：照常执行，告知）。 */
+    connectionChanged: (shown: string, actual: string) => `注意：确认卡上写的是 ${shown}，执行时这个账号的连接信息已是 ${actual}（管理员刚改过）。`,
 
     unreachable: (host: string, port: number, why: string) => `你这台电脑连不到 ${host}:${String(port)}（${why}），可能需要接入内网或 VPN。`,
     unreachableWhy: { timeout: "超时", refused: "拒绝连接", notFound: "找不到主机", other: "连接中断" },
@@ -101,7 +103,11 @@ export const opsTools = {
     hostKeyMissing: "这个 SSH 账号还没有固定服务器指纹，SuDuo 不连；请管理员在运维账号里测试连接并保存指纹。",
     hostKeyMismatch: (expected: string, actual: string) =>
       `服务器指纹不符，可能被冒充或服务器重装过；请管理员重新测试连接确认。（登记的 ${expected}，这次的 ${actual}）`,
+    tlsFingerprintMismatch: (expected: string, actual: string) =>
+      `服务器证书指纹不符，可能被冒充或服务器换了证书；请管理员重新测试连接确认。（登记的 ${expected}，这次的 ${actual}；没有发送密码）`,
     timeout: (seconds: number) => `执行超过 ${String(seconds)} 秒，已停止。`,
+    /** 写语句等到超时：已经发给服务器了，结果未知（复核低 6）。 */
+    executeTimeout: (seconds: number) => `等了 ${String(seconds)} 秒还没结束，已停止等待：结果未知，语句可能已经生效。请先查一下再决定要不要重试。`,
     tls: (detail: string) => `加密连接失败：${detail}`,
     secretMissing: (name: string) => `管理员还没给这个账号（「${name}」）填写密码，SuDuo 没有去连。`,
     invalidKey: "私钥读不出来（格式不对或口令不对），请联系管理员检查。",
@@ -118,6 +124,8 @@ export const opsTools = {
     fingerprintOnly: (fingerprint: string) => `取到服务器指纹 ${fingerprint}。请与服务器管理员核对后填入「服务器指纹」，再测一次才会登录。`,
     mismatch: (expected: string, actual: string) => `服务器指纹不符（登记的 ${expected}，这次的 ${actual}），没有登录。服务器重装过就填入新指纹；否则可能被冒充。`,
     failed: (reason: string) => `连接失败：${reason}`,
+    mysqlPlaintext: "这次走的是明文连接（服务器没有提供 TLS），没有证书可固定。",
+    mysqlCertificate: (fingerprint: string) => `服务器证书指纹 ${fingerprint}；与服务器管理员核对后可以填入「证书指纹」固定下来。`,
     invalid: (detail: string) => `测试连接的参数不对：${detail}`,
   },
 };

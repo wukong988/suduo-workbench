@@ -128,10 +128,11 @@ export class OpsTools {
   /** 本进程里确认过的生产账号（会话 + 账号）：卡刚被同意、审批表还没写完时也认得（审批表是重启后的来源）。 */
   private readonly confirmed = new Set<string>();
   /**
-   * Agent 来问、用户点了同意的运维卡上写的环境（会话 + 调用参数 → 环境）：之后那次调用带着通行票来时，账号若已被改成生产、
-   * 而卡上写的不是生产，就不认这张票、重新出卡（用户同意的是「非生产写」）。
+   * Agent 来问、用户点了同意的运维卡上写的账号（会话 + 调用参数 → 卡上的账号）：之后那次调用带着通行票来时核对——
+   * 找到的不是卡上那个账号（改名、同名指向了别的账号），或账号已被改成生产而卡上写的不是生产，就不认这张票、重新出卡；
+   * 卡上的主机 / 用户名与执行时取到的连接信息不一致时在结果里告知（不拒绝，ADR-0004）。
    */
-  private readonly approvedEnvironment = new Map<string, OpsAccountDto["environment"]>();
+  private readonly approvedCards = new Map<string, ShownAccount>();
 
   constructor(private readonly deps: OpsToolsDependencies) {}
 
@@ -253,9 +254,12 @@ export class OpsTools {
       return failure(t.reply.unavailable(toolFormat(context.locale).reasonOf(error)));
     }
     const account = findAccount(accounts, parsed.account);
-    const approvedAs = this.approvedEnvironment.get(approvalKey(context.sessionId, args));
-    // 用户同意的卡上写的不是生产、账号现在却是生产：这张通行票不算数，按现在的设置再问一次。
-    const ticket = options.ticket && !(account !== null && account.environment === "prod" && approvedAs !== undefined && approvedAs !== "prod");
+    const approvedAs = this.approvedCards.get(approvalKey(context.sessionId, args));
+    // 用户同意的卡上不是这个账号、或卡上写的不是生产而账号现在是生产：这张通行票不算数，按现在的设置再问一次。
+    const ticket =
+      options.ticket &&
+      !(account !== null && approvedAs !== undefined && (approvedAs.id !== account.id || (account.environment === "prod" && approvedAs.environment !== "prod")));
+    let shown: ShownAccount | null = ticket && approvedAs !== undefined ? approvedAs : null;
     const decision = this.decide(context.sessionId, tool, account, parsed.statement, options.readonly, ticket);
     const usageBase = { tool, statement: parsed.statement };
     if (decision.verdict === "deny") {
@@ -266,7 +270,9 @@ export class OpsTools {
     }
     if (account === null) return failure(t.reply.notAssigned);
     if (decision.verdict === "ask") {
-      const outcome = await options.confirm(previewOf(account, tool, parsed.statement, decision), optionsFor(decision));
+      const preview = previewOf(account, tool, parsed.statement, decision);
+      shown = preview.account;
+      const outcome = await options.confirm(preview, optionsFor(decision));
       if (outcome !== "accept") {
         this.recordUnexecuted(context, account.id, { ...usageBase, status: "declined", error: outcome, durationMs: this.now() - started });
         this.log({ event: "ops.tool.not_approved", sessionId: context.sessionId, tool, accountId: account.id, outcome });
@@ -282,7 +288,7 @@ export class OpsTools {
       this.recordUnexecuted(context, account.id, { ...usageBase, status: "declined", error: "interrupted", durationMs: this.now() - started });
       return failure(t.reply.interrupted);
     }
-    return this.execute(context, tool, account, parsed, options.signal, started);
+    return this.execute(context, tool, account, parsed, options.signal, started, shown);
   }
 
   /**
@@ -291,8 +297,8 @@ export class OpsTools {
    */
   approved(sessionId: string, preview: OpsToolCallPreviewDto, args: unknown): void {
     if (preview.account.environment === "prod") this.rememberConfirmed(sessionId, preview.account.id);
-    this.approvedEnvironment.set(approvalKey(sessionId, args), preview.account.environment);
-    if (this.approvedEnvironment.size > 2_000) this.approvedEnvironment.delete(this.approvedEnvironment.keys().next().value!);
+    this.approvedCards.set(approvalKey(sessionId, args), preview.account);
+    if (this.approvedCards.size > 2_000) this.approvedCards.delete(this.approvedCards.keys().next().value!);
   }
 
   /** 这个生产账号本会话已确认（K18）。 */
@@ -339,7 +345,16 @@ export class OpsTools {
     return found;
   }
 
-  private async execute(context: ToolSessionContext, tool: ExecTool, account: OpsAccountDto, parsed: ParsedArgs, signal: AbortSignal, started: number): Promise<ToolResult> {
+  private async execute(
+    context: ToolSessionContext,
+    tool: ExecTool,
+    account: OpsAccountDto,
+    parsed: ParsedArgs,
+    signal: AbortSignal,
+    started: number,
+    /** 用户在卡上看到的账号（出了卡、或带通行票时）；没出卡为 null。 */
+    shown: ShownAccount | null = null,
+  ): Promise<ToolResult> {
     const f = toolFormat(context.locale);
     const t = f.t.opsTools;
     const session = this.usageSessionOf(context.sessionId);
@@ -364,6 +379,15 @@ export class OpsTools {
     const usageId = credential.usageId;
     const secrets = secretTexts(credential.secret);
     const label = accountLabel(account, t);
+    // 卡上写的主机 / 用户名 / 库与执行时取到的连接信息不一致（管理员刚改过）：照常执行，结果里告知（复核低 7，ADR-0004）。
+    const actual = credential.connection;
+    const changed =
+      shown !== null &&
+      (shown.host !== actual.host ||
+        shown.port !== actual.port ||
+        shown.username !== actual.username ||
+        (credential.kind === "mysql" && (shown.database ?? null) !== ((actual as OpsMysqlConnection).database ?? null)));
+    const notice = changed && shown !== null ? t.reply.connectionChanged(shownTarget(shown), targetLabel({ kind: credential.kind, connection: actual } as OpsAccountDto, t)) + "\n" : "";
     // 云端给的是取凭据那一刻的环境与只读：比判定时更严了（变成生产、执行工具遇到只读）就不执行，请 Agent 重新调用（再判一次）。
     const stricter = credential.kind !== account.kind || (credential.environment === "prod" && account.environment !== "prod") || (tool === "suduo_mysql_execute" && credential.readOnly);
     if (stricter) {
@@ -383,12 +407,12 @@ export class OpsTools {
           const result = await executors.mysqlQuery(target, parsed.statement, { maxRows: parsed.maxRows, signal });
           await this.finish(usageId, { status: "succeeded", durationMs: this.now() - started, rowCount: result.rows.length });
           this.log({ event: "ops.tool.executed", sessionId: context.sessionId, tool, accountId: account.id, rows: result.rows.length, durationMs: this.now() - started });
-          return textResult(scrub(formatRows(t.reply.queryHeading(label, result.rows.length, result.durationMs), result, t), secrets));
+          return textResult(scrub(notice + formatRows(t.reply.queryHeading(label, result.rows.length, result.durationMs), result, t), secrets));
         }
         const result = await executors.mysqlExecute(target, parsed.statement, { signal });
         await this.finish(usageId, { status: "succeeded", durationMs: this.now() - started, affectedRows: result.affectedRows });
         this.log({ event: "ops.tool.executed", sessionId: context.sessionId, tool, accountId: account.id, affectedRows: result.affectedRows, durationMs: this.now() - started });
-        return textResult(scrub(formatExecute(label, result, t), secrets));
+        return textResult(scrub(notice + formatExecute(label, result, t), secrets));
       }
       const target = sshTarget(credential.connection, credential.secret as SshAuth);
       const result = await executors.ssh(target, parsed.statement, { timeoutMs: parsed.timeoutSec * 1000, signal });
@@ -397,7 +421,8 @@ export class OpsTools {
         status: completed ? "succeeded" : "failed",
         durationMs: this.now() - started,
         ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
-        ...(completed ? {} : { error: result.timedOut ? "timeout" : "output_limit" }),
+        // 超时或输出到上限时停止等待：命令可能已经生效，结果未知（复核低 6，云端状态不加值，用 error 码区分）。
+        ...(completed ? {} : { error: result.timedOut ? "timeout_unknown" : "output_limit_unknown" }),
       });
       this.log({ event: "ops.tool.executed", sessionId: context.sessionId, tool, accountId: account.id, exitCode: result.exitCode, durationMs: this.now() - started });
       // 截到上限的输出末尾可能停在凭据中间：先整段抹，再补抹截断处。
@@ -406,12 +431,16 @@ export class OpsTools {
         stdout: result.stdoutTruncated || result.stoppedAtLimit ? scrubTruncatedTail(scrub(result.stdout, secrets), secrets) : result.stdout,
         stderr: result.stderrTruncated || result.stoppedAtLimit ? scrubTruncatedTail(scrub(result.stderr, secrets), secrets) : result.stderr,
       };
-      return textResult(scrub(formatSsh(label, cleaned, parsed.timeoutSec, t), secrets), completed);
+      return textResult(scrub(notice + formatSsh(label, cleaned, parsed.timeoutSec, t), secrets), completed);
     } catch (error) {
       const problem = toOpsError(error, secrets);
-      await this.finish(usageId, { status: "failed", error: truncateOpsText(`${problem.kind}: ${problem.detail}`, OPS_USAGE_ERROR_MAX), durationMs: this.now() - started });
-      this.log({ event: "ops.tool.failed", sessionId: context.sessionId, tool, accountId: account.id, kind: problem.kind, durationMs: this.now() - started });
-      return failure(scrub(errorText(problem, account, t), secrets));
+      // 写语句等到超时：已经发给服务器了，可能已经生效（复核低 6）。查询超时没有副作用，照常说「已停止」。
+      const unknownOutcome = tool === "suduo_mysql_execute" && problem.kind === "timeout";
+      const code = unknownOutcome ? "timeout_unknown" : problem.kind;
+      await this.finish(usageId, { status: "failed", error: truncateOpsText(`${code}: ${problem.detail}`, OPS_USAGE_ERROR_MAX), durationMs: this.now() - started });
+      this.log({ event: "ops.tool.failed", sessionId: context.sessionId, tool, accountId: account.id, kind: code, durationMs: this.now() - started });
+      const text = unknownOutcome ? t.reply.executeTimeout(problem.extra.timeoutSec ?? Math.round(MYSQL_DEFAULTS.executeTimeoutMs / 1000)) : errorText(problem, account, t);
+      return failure(scrub(text, secrets));
     }
   }
 
@@ -506,11 +535,13 @@ export class OpsTools {
       connection = request.connection === undefined ? credential.connection : validated(validateOpsConnection(kind, request.connection));
       secret = credential.secret;
       if (secret === null && !(kind === "ssh" && missingFingerprint(connection))) {
-        return { outcome: "failed", hostKeyFingerprint: null, fingerprintMatches: null, serverVersion: null, errorKind: "secret_missing", message: t.reply.secretMissing(credential.name), durationMs: this.now() - started, secretSource };
+        return { outcome: "failed", hostKeyFingerprint: null, fingerprintMatches: null, tlsFingerprint: null, tlsFingerprintMatches: null, serverVersion: null, errorKind: "secret_missing", message: t.reply.secretMissing(credential.name), durationMs: this.now() - started, secretSource };
       }
     }
     const secrets = secretTexts(secret);
-    const result = (partial: Omit<OpsTestConnectionResultDto, "durationMs" | "secretSource">): OpsTestConnectionResultDto => ({
+    const result = (partial: Omit<OpsTestConnectionResultDto, "durationMs" | "secretSource" | "tlsFingerprint" | "tlsFingerprintMatches"> & Partial<Pick<OpsTestConnectionResultDto, "tlsFingerprint" | "tlsFingerprintMatches">>): OpsTestConnectionResultDto => ({
+      tlsFingerprint: null,
+      tlsFingerprintMatches: null,
       ...partial,
       message: scrub(partial.message, secrets),
       durationMs: this.now() - started,
@@ -518,8 +549,19 @@ export class OpsTools {
     });
     try {
       if (kind === "mysql") {
-        const tested = await executors.testMysql(mysqlTarget(connection as OpsMysqlConnection, secret as { password: string }));
-        return result({ outcome: "connected", hostKeyFingerprint: null, fingerprintMatches: null, serverVersion: tested.serverVersion, errorKind: null, message: t.test.mysqlConnected(tested.serverVersion) });
+        const mysql = connection as OpsMysqlConnection;
+        const tested = await executors.testMysql(mysqlTarget(mysql, secret as { password: string }));
+        const pinned = mysql.tlsFingerprint === undefined ? null : normalizeFingerprint(mysql.tlsFingerprint);
+        return result({
+          outcome: "connected",
+          hostKeyFingerprint: null,
+          fingerprintMatches: null,
+          tlsFingerprint: tested.tlsFingerprint,
+          tlsFingerprintMatches: pinned === null || tested.tlsFingerprint === null ? null : pinned === tested.tlsFingerprint,
+          serverVersion: tested.serverVersion,
+          errorKind: null,
+          message: t.test.mysqlConnected(tested.serverVersion) + (tested.tlsFingerprint === null ? " " + t.test.mysqlPlaintext : " " + t.test.mysqlCertificate(tested.tlsFingerprint)),
+        });
       }
       const ssh = connection as OpsSshConnection;
       const target = sshTarget(ssh, (secret ?? { password: "" }) as SshAuth);
@@ -535,10 +577,13 @@ export class OpsTools {
     } catch (error) {
       const problem = toOpsError(error, secrets);
       const name = accountName ?? connection.username;
+      const tlsMismatch = problem.kind === "tls_fingerprint_mismatch";
       return result({
         outcome: "failed",
-        hostKeyFingerprint: problem.extra.actualFingerprint ?? null,
+        hostKeyFingerprint: tlsMismatch ? null : (problem.extra.actualFingerprint ?? null),
         fingerprintMatches: problem.kind === "host_key_mismatch" ? false : null,
+        tlsFingerprint: tlsMismatch ? (problem.extra.actualFingerprint ?? null) : null,
+        tlsFingerprintMatches: tlsMismatch ? false : null,
         serverVersion: null,
         errorKind: problem.kind,
         message: t.test.failed(errorText(problem, { name, connection }, t)),
@@ -563,6 +608,14 @@ export class OpsTools {
   private log(line: Record<string, unknown>): void {
     (this.deps.log ?? ((value) => console.info(JSON.stringify(value))))(line);
   }
+}
+
+/** 卡上显示的账号（OpsToolCallPreviewDto.account）。 */
+type ShownAccount = OpsToolCallPreviewDto["account"];
+
+function shownTarget(shown: ShownAccount): string {
+  const base = `${shown.username}@${shown.host}:${String(shown.port)}`;
+  return shown.database === null || shown.database === "" ? base : `${base}/${shown.database}`;
 }
 
 interface ParsedArgs {
@@ -695,6 +748,8 @@ function errorText(problem: OpsExecError, account: { name: string; connection: O
       return t.reply.hostKeyMissing;
     case "host_key_mismatch":
       return t.reply.hostKeyMismatch(problem.extra.expectedFingerprint ?? "?", problem.extra.actualFingerprint ?? "?");
+    case "tls_fingerprint_mismatch":
+      return t.reply.tlsFingerprintMismatch(problem.extra.expectedFingerprint ?? "?", problem.extra.actualFingerprint ?? "?");
     case "timeout":
       return t.reply.timeout(problem.extra.timeoutSec ?? Math.round(MYSQL_DEFAULTS.queryTimeoutMs / 1000));
     case "tls":
@@ -754,6 +809,7 @@ function mysqlTarget(connection: OpsMysqlConnection, secret: { password: string 
     password: secret.password,
     ...(connection.database === undefined ? {} : { database: connection.database }),
     tls: connection.tls,
+    ...(connection.tlsFingerprint === undefined ? {} : { tlsFingerprint: connection.tlsFingerprint }),
   };
 }
 

@@ -1,4 +1,7 @@
 import { createHash, generateKeyPairSync, timingSafeEqual } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { Duplex } from "node:stream";
+import { TLSSocket } from "node:tls";
 import { createServer as createTcpServer, type AddressInfo, type Server as TcpServer } from "node:net";
 import { createServer } from "mysql2";
 import ssh2 from "ssh2";
@@ -301,6 +304,150 @@ export class EvilMysql {
           }
         }
       });
+    });
+    this.server = server;
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    return this;
+  }
+
+  get port(): number {
+    return (this.server!.address() as AddressInfo).port;
+  }
+
+  async close(): Promise<void> {
+    const server = this.server;
+    if (server === null) return;
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      setTimeout(resolve, 1_000).unref();
+    });
+  }
+}
+
+/** 测试用的自签证书（test/fixtures/ops-tls，只用于测试，与任何真实服务无关）。 */
+export function testCertificate(name: "genuine" | "impostor"): { cert: string; key: string; fingerprint: string } {
+  const directory = new URL("../fixtures/ops-tls/", import.meta.url);
+  const cert = readFileSync(new URL(`${name}.cert.pem`, directory), "utf8");
+  const key = readFileSync(new URL(`${name}.key.pem`, directory), "utf8");
+  const der = Buffer.from(cert.replace(/-----[^-]+-----/gu, "").replace(/\s+/gu, ""), "base64");
+  return { cert, key, fingerprint: "SHA256:" + createHash("sha256").update(der).digest("base64").replace(/=+$/u, "") };
+}
+
+/**
+ * 支持 TLS 的 MySQL（证书指纹固定的测试，原始协议手写）：握手时声明 SSL，客户端发 SSL 请求后用给定的证书升级到 TLS，
+ * 再读握手应答（含用户名与认证数据）。mode：reject = 回认证失败；ok = 登录成功，`SELECT 1` 回一行。
+ * 记下客户端发来的每个包——看指纹不符时握手应答（认证数据）有没有发出来。
+ */
+export class TlsMysql {
+  readonly received: Buffer[] = [];
+  /** 客户端发来 SSL 请求的次数。 */
+  sslRequests = 0;
+  private server: TcpServer | null = null;
+
+  constructor(
+    private readonly certificate: { cert: string; key: string },
+    private readonly mode: "reject" | "ok",
+  ) {}
+
+  async start(): Promise<this> {
+    const server = createTcpServer((socket) => {
+      socket.on("error", () => undefined);
+      let buffer = Buffer.alloc(0);
+      let secure: TLSSocket | null = null;
+      const write = (data: Buffer) => (secure === null ? socket.write(data) : secure.write(data));
+      const send = (sequence: number, payload: Buffer) => {
+        const header = Buffer.alloc(4);
+        header.writeUIntLE(payload.length, 0, 3);
+        header[3] = sequence;
+        write(Buffer.concat([header, payload]));
+      };
+      const scramble = Buffer.from("abcdefghijklmnopqrst");
+      // 能力位：同 EvilMysql，另加 SSL（0x800）。
+      const flags = 0x1 | 0x2 | 0x4 | 0x8 | 0x200 | 0x800 | 0x2000 | 0x8000 | 0x20000 | 0x80000;
+      send(
+        0,
+        Buffer.concat([
+          Buffer.from([0x0a]),
+          Buffer.from("8.4.0-tls-fake\0"),
+          Buffer.from([1, 0, 0, 0]),
+          scramble.subarray(0, 8),
+          Buffer.from([0]),
+          Buffer.from([flags & 0xff, (flags >> 8) & 0xff]),
+          Buffer.from([0x21]),
+          Buffer.from([2, 0]),
+          Buffer.from([(flags >> 16) & 0xff, (flags >> 24) & 0xff]),
+          Buffer.from([21]),
+          Buffer.alloc(10),
+          scramble.subarray(8, 20),
+          Buffer.from([0]),
+          Buffer.from("mysql_native_password\0"),
+        ]),
+      );
+      const lenenc = (text: string) => Buffer.concat([Buffer.from([Buffer.byteLength(text)]), Buffer.from(text)]);
+      const eof = () => Buffer.from([0xfe, 0, 0, 2, 0]);
+      const handle = (sequence: number, payload: Buffer) => {
+        this.received.push(Buffer.from(payload));
+        if (secure === null) {
+          // SSL 请求（32 字节、只有能力位等，不含用户名与认证数据）：之后的字节都走 TLS。
+          this.sslRequests += 1;
+          return "upgrade" as const;
+        }
+        if (this.received.length === 2) {
+          // TLS 上的握手应答。
+          if (this.mode === "reject") send(sequence + 1, Buffer.concat([Buffer.from([0xff, 0x15, 0x04]), Buffer.from("#28000Access denied")]));
+          else send(sequence + 1, Buffer.from([0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00]));
+          return "continue" as const;
+        }
+        // 命令：SELECT 1 回一行，其余回 OK。
+        const text = payload.subarray(1).toString("utf8");
+        if (payload[0] === 0x03 && /^SELECT 1$/iu.test(text.trim())) {
+          send(1, Buffer.from([0x01]));
+          send(2, Buffer.concat([lenenc("def"), lenenc(""), lenenc(""), lenenc(""), lenenc("1"), lenenc(""), Buffer.from([0x0c, 0x3f, 0x00, 1, 0, 0, 0, 0x08, 0x81, 0x00, 0x00, 0x00, 0x00])]));
+          send(3, eof());
+          send(4, lenenc("1"));
+          send(5, eof());
+        } else if (payload[0] === 0x01) {
+          socket.end();
+        } else {
+          send(1, Buffer.from([0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00]));
+        }
+        return "continue" as const;
+      };
+      const drain = (incoming: Buffer): Buffer | null => {
+        buffer = Buffer.concat([buffer, incoming]);
+        while (buffer.length >= 4) {
+          const length = buffer.readUIntLE(0, 3);
+          if (buffer.length < 4 + length) break;
+          const sequence = buffer[3]!;
+          const payload = buffer.subarray(4, 4 + length);
+          buffer = buffer.subarray(4 + length);
+          if (handle(sequence, payload) === "upgrade") {
+            const rest = buffer;
+            buffer = Buffer.alloc(0);
+            return rest;
+          }
+        }
+        return null;
+      };
+      const onPlain = (chunk: Buffer) => {
+        const rest = drain(chunk);
+        if (rest === null) return;
+        // 升级到 TLS：SSL 请求之后的字节（可能已经带着 ClientHello）交给 TLS 层。
+        socket.removeListener("data", onPlain);
+        const tunnel = new Duplex({
+          read() {},
+          write(data: Buffer, _encoding, callback) {
+            socket.write(data, () => callback());
+          },
+        });
+        socket.on("data", (data: Buffer) => tunnel.push(data));
+        socket.on("end", () => tunnel.push(null));
+        if (rest.length > 0) tunnel.push(rest);
+        secure = new TLSSocket(tunnel, { isServer: true, cert: this.certificate.cert, key: this.certificate.key });
+        secure.on("error", () => undefined);
+        secure.on("data", (data: Buffer) => void drain(data));
+      };
+      socket.on("data", onPlain);
     });
     this.server = server;
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));

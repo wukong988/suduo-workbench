@@ -15,6 +15,8 @@ export const OPS_ERROR_KINDS = [
   "host_key_missing",
   /** SSH 服务器指纹与登记的不符：不连。 */
   "host_key_mismatch",
+  /** MySQL 服务器证书指纹与登记的不符：在发出任何认证数据之前断开。 */
+  "tls_fingerprint_mismatch",
   /** 执行超时（查询 30 秒、执行 60 秒、SSH 按 timeoutSec）。 */
   "timeout",
   /** 要求加密连接但服务器不支持，或加密握手失败。 */
@@ -69,6 +71,13 @@ export interface OpsTestConnectionResultDto {
   hostKeyFingerprint: string | null;
   /** SSH：与登记的指纹一致吗；没有登记的指纹或没取到为 null。 */
   fingerprintMatches: boolean | null;
+  /**
+   * MySQL：这次连上的服务器证书指纹（叶证书 DER 的 SHA-256，`SHA256:…`，同连接信息的 `tlsFingerprint`）；走的是明文连接、
+   * SSH 账号或没连上为 null。界面据此填入「证书指纹」。
+   */
+  tlsFingerprint: string | null;
+  /** MySQL：与登记的证书指纹一致吗；没有登记或没取到为 null。 */
+  tlsFingerprintMatches: boolean | null;
   /** MySQL：服务器版本；取不到为 null。 */
   serverVersion: string | null;
   errorKind: OpsErrorKind | null;

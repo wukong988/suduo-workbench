@@ -98,6 +98,39 @@ describe("classifySql", () => {
     expect(classifySql("EXPLAIN FORMAT=JSON SELECT 1")).toMatchObject({ verdict: "read" });
   });
 
+  it("`--` 后面只认 ASCII 空白与控制字符（复核高 1）：U+00A0、U+3000 之后的内容不是注释，INTO OUTFILE 照样判写", () => {
+    const derived = "SELECT * FROM (SELECT 1 AS `\u3000`) d WHERE 1";
+    expect(classifySql(`${derived} --\u3000 INTO OUTFILE '/tmp/e.txt'`)).toMatchObject({ verdict: "write", reason: "into_outfile" });
+    expect(classifySql(`SELECT * FROM (SELECT 1 AS \`\u00a0\`) d WHERE 1 --\u00a0 INTO OUTFILE '/tmp/c.txt'`)).toMatchObject({ verdict: "write" });
+    // 非 ASCII 空白也不当语句之间的空白：不会把后面的内容吞进注释或切错。
+    expect(classifySql("SELECT\u00a01")).toMatchObject({ verdict: "read" });
+  });
+
+  it("行注释在换行、回车、NUL 处结束（与 MySQL 一致或更保守）：后面的写照样看得到", () => {
+    expect(classifySql("SELECT 1 # c\r INTO OUTFILE '/tmp/f.txt'")).toMatchObject({ verdict: "write" });
+    expect(classifySql("SELECT 1 -- c\r INTO OUTFILE '/tmp/g.txt'")).toMatchObject({ verdict: "write" });
+    expect(classifySql("SELECT 1 #\u0000 INTO OUTFILE '/tmp/a.txt'")).toMatchObject({ verdict: "write" });
+    expect(classifySql("WITH x AS (SELECT 1) #\u0000 UPDATE t SET v = 'pwned' WHERE id = 1")).toMatchObject({ verdict: "write", reason: "with_dml" });
+  });
+
+  it("兜底：去掉字符串后原文（含注释）出现 OUTFILE / DUMPFILE 就判写；字符串按转义 / 不转义两种规则各查一次", () => {
+    expect(classifySql("SELECT 1 -- INTO OUTFILE '/tmp/x'")).toMatchObject({ verdict: "write", reason: "into_outfile" });
+    expect(classifySql("SELECT 1 /* dumpfile */")).toMatchObject({ verdict: "write", reason: "into_outfile" });
+    // ANSI_QUOTES / NO_BACKSLASH_ESCAPES 下 `"a\"` 在反斜杠处就结束：服务器看到的是 INTO OUTFILE。
+    expect(classifySql(`SELECT "a\\" INTO OUTFILE '/tmp/x' -- "`)).toMatchObject({ verdict: "write", reason: "into_outfile" });
+    expect(classifySql(`SELECT 'a\\' INTO OUTFILE '/tmp/x' -- '`)).toMatchObject({ verdict: "write", reason: "into_outfile" });
+    // 只在字符串里提到不算。
+    expect(classifySql("SELECT 'outfile', \"dumpfile\" AS x")).toMatchObject({ verdict: "read" });
+    expect(classifySql("SELECT outfile_count FROM stats")).toMatchObject({ verdict: "read" });
+  });
+
+  it("MariaDB 的可执行注释 /*M! … */ 同样按写（复核中 2）", () => {
+    expect(classifySql("SELECT 1 /*M! , 2 */")).toMatchObject({ verdict: "write", reason: "executable_comment" });
+    expect(classifySql("/*M!100100 SET @x = 1 */")).toMatchObject({ verdict: "write", reason: "executable_comment" });
+    // 普通注释里的 M 不算。
+    expect(classifySql("SELECT 1 /*M note */")).toMatchObject({ verdict: "read" });
+  });
+
   it("变量、数字、中文标识符不当关键字", () => {
     expect(classifySql("SELECT @@session.max_execution_time, @delete, 1e3 FROM 订单")).toMatchObject({ verdict: "read" });
   });
