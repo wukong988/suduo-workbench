@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 860,
+  "total": 957,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -341,6 +341,100 @@
       "workbench-session-left-project",
       "workbench-sessions"
     ],
+    "web/src/features/ops-accounts/badges.tsx": [
+      "ops-environment-badge",
+      "ops-kind-badge",
+      "ops-usage-status"
+    ],
+    "web/src/features/ops-accounts/OpsAccountDialog.tsx": [
+      "ops-account-form",
+      "ops-form-auth",
+      "ops-form-database",
+      "ops-form-environment",
+      "ops-form-fingerprint",
+      "ops-form-fingerprint-changed",
+      "ops-form-fingerprint-filled",
+      "ops-form-fingerprint-restore",
+      "ops-form-host",
+      "ops-form-kind",
+      "ops-form-kind-fixed",
+      "ops-form-name",
+      "ops-form-note",
+      "ops-form-notes",
+      "ops-form-passphrase",
+      "ops-form-password",
+      "ops-form-port",
+      "ops-form-private-key",
+      "ops-form-read-only",
+      "ops-form-submit",
+      "ops-form-test",
+      "ops-form-test-result",
+      "ops-form-tls",
+      "ops-form-username"
+    ],
+    "web/src/features/ops-accounts/OpsAccountsTab.tsx": [
+      "ops-account-actions",
+      "ops-account-assign",
+      "ops-account-assignee",
+      "ops-account-assignees",
+      "ops-account-create",
+      "ops-account-edit",
+      "ops-account-more",
+      "ops-account-name",
+      "ops-account-note",
+      "ops-account-read-only",
+      "ops-account-remove",
+      "ops-account-reveal",
+      "ops-account-row",
+      "ops-account-secret",
+      "ops-account-target",
+      "ops-account-test",
+      "ops-account-test-result",
+      "ops-account-usage",
+      "ops-accounts-empty",
+      "ops-accounts-legacy",
+      "ops-accounts-member-note",
+      "ops-accounts-not-member",
+      "ops-accounts-notes",
+      "ops-accounts-tab",
+      "ops-accounts-view",
+      "ops-remove-description",
+      "ops-remove-revoke",
+      "ops-revoke-line",
+      "ops-transport-blocked",
+      "ops-transport-http"
+    ],
+    "web/src/features/ops-accounts/OpsAssignDialog.tsx": [
+      "ops-assign-check",
+      "ops-assign-dialog",
+      "ops-assign-member",
+      "ops-assign-revoke",
+      "ops-assign-save",
+      "ops-revoke-line"
+    ],
+    "web/src/features/ops-accounts/OpsUsageView.tsx": [
+      "ops-usage-action",
+      "ops-usage-empty",
+      "ops-usage-error",
+      "ops-usage-expand",
+      "ops-usage-filter-account",
+      "ops-usage-filter-user",
+      "ops-usage-mine-only",
+      "ops-usage-more",
+      "ops-usage-row",
+      "ops-usage-session",
+      "ops-usage-statement",
+      "ops-usage-view"
+    ],
+    "web/src/features/ops-accounts/RevealPanel.tsx": [
+      "ops-reveal-copy",
+      "ops-reveal-countdown",
+      "ops-reveal-empty",
+      "ops-reveal-hide",
+      "ops-reveal-panel",
+      "ops-reveal-recorded",
+      "ops-reveal-value"
+    ],
     "web/src/features/overview/OverviewPage.tsx": [
       "overview-realtime-state",
       "overview-stale-requirements",
@@ -354,6 +448,7 @@
       "assignee-left-project"
     ],
     "web/src/features/project-members/MembersTab.tsx": [
+      "ops-revoke-line",
       "project-member-actions",
       "project-member-activity",
       "project-member-activity-entry",
@@ -366,6 +461,7 @@
       "project-member-make-admin",
       "project-member-make-member",
       "project-member-more",
+      "project-member-ops-revoke",
       "project-member-remove",
       "project-member-role",
       "project-member-row",
@@ -651,6 +747,20 @@
       "cascade-stop-dialog",
       "cascade-stop-this"
     ],
+    "web/src/features/sessions/OpsToolCallCard.tsx": [
+      "approval-accept",
+      "approval-accept-session",
+      "approval-decline",
+      "ops-card-account",
+      "ops-card-clipped",
+      "ops-card-clipped-marker",
+      "ops-card-first-use",
+      "ops-card-footnote",
+      "ops-card-note",
+      "ops-card-statement",
+      "tool-call-fallback",
+      "tool-call-title"
+    ],
     "web/src/features/sessions/ReviewDialog.tsx": [
       "review-agent",
       "review-dialog",
@@ -696,7 +806,8 @@
       "session-capability-skill",
       "session-info-button",
       "session-info-notices",
-      "session-info-panel"
+      "session-info-panel",
+      "session-ops-accounts"
     ],
     "web/src/features/sessions/SessionList.tsx": [
       "new-session",

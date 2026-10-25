@@ -109,6 +109,9 @@ import type {
   LocalAgentStateDto,
   ProxyConnectivityDto,
   DoctorResultDto,
+  OpsRevealResponseDto,
+  OpsTestConnectionRequest,
+  OpsTestConnectionResultDto,
 } from "@suduo/client-contracts";
 import type {
   ArtifactVersionDetailDto,
@@ -189,6 +192,14 @@ import type {
   ListChangeProposalsResponse,
   ChangeProposalDto,
   DecideChangeProposalRequest,
+  CreateOpsAccountRequest,
+  ListOpsAccountsResponse,
+  ListOpsUsageQuery,
+  ListOpsUsageResponse,
+  OpsAccountDto,
+  OpsTransportDto,
+  PutOpsAccountAssignmentsResponse,
+  UpdateOpsAccountRequest,
 } from "@suduo/cloud-contracts";
 import { ROOM_FILE_MAX_BYTES } from "@suduo/cloud-contracts";
 
@@ -435,6 +446,38 @@ export const api = {
       `/api/v2/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(userId)}`,
       { method: "DELETE", expectedStatus: 204 },
     ),
+
+  // 团队运维账号（技术设计 4.5、第七节）：账号、分配、使用记录、传输情况一比一转发到云端；查看密码与测试连接是本机的。
+  getOpsTransport: () => request<OpsTransportDto>("/api/v2/ops/transport"),
+
+  listOpsAccounts: (projectId: string) =>
+    request<ListOpsAccountsResponse>(`/api/v2/projects/${encodeURIComponent(projectId)}/ops-accounts`),
+
+  createOpsAccount: (projectId: string, body: CreateOpsAccountRequest) =>
+    request<OpsAccountDto>(`/api/v2/projects/${encodeURIComponent(projectId)}/ops-accounts`, { method: "POST", body }),
+
+  updateOpsAccount: (accountId: string, body: UpdateOpsAccountRequest) =>
+    request<OpsAccountDto>(`/api/v2/ops-accounts/${encodeURIComponent(accountId)}`, { method: "PATCH", body }),
+
+  deleteOpsAccount: (accountId: string) =>
+    request<void>(`/api/v2/ops-accounts/${encodeURIComponent(accountId)}`, { method: "DELETE", expectedStatus: 204 }),
+
+  putOpsAccountAssignments: (accountId: string, userIds: string[]) =>
+    request<PutOpsAccountAssignmentsResponse>(`/api/v2/ops-accounts/${encodeURIComponent(accountId)}/assignments`, {
+      method: "PUT",
+      body: { userIds },
+    }),
+
+  /** 查看密码：现取一次，云端记一条「查看密码」；返回的凭据只放在组件状态里，到点清掉。 */
+  revealOpsAccount: (accountId: string) =>
+    request<OpsRevealResponseDto>(`/api/v2/ops-accounts/${encodeURIComponent(accountId)}/reveal`, { method: "POST" }),
+
+  /** 测试连接：在这台电脑上连一次（表单里的值，或已存账号的凭据）。 */
+  testOpsConnection: (body: OpsTestConnectionRequest) =>
+    request<OpsTestConnectionResultDto>("/api/v2/ops-accounts/test", { method: "POST", body }),
+
+  listOpsUsage: (projectId: string, query: ListOpsUsageQuery = {}) =>
+    request<ListOpsUsageResponse>(`/api/v2/projects/${encodeURIComponent(projectId)}/ops-usage${queryString({ ...query })}`),
 
   /** 记下「读到这儿了」（个人状态，打开需求详情时调用）。 */
   markRequirementRead: (requirementId: string, body: { upTo?: string } = {}) =>

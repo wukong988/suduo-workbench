@@ -171,6 +171,7 @@ export const shell = {
       label: "项目设置分区",
       general: "常规",
       members: "成员",
+      ops: "运维账号",
       board: "外部看板",
       rules: "AI 规范",
     },

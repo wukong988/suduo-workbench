@@ -27,6 +27,9 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
+import { lastTouchedAt, memberSecretExposure } from "../ops-accounts/logic.js";
+import { opsAccountKeys, opsAccountsQuery } from "../ops-accounts/queries.js";
+import { useCloudFeature } from "../requirements/cloud-features.js";
 import { isNotFound, projectAccessOf } from "./access.js";
 import { consumeLeaving, markLeaving, memberActivityQuery, projectMemberKeys, projectMembersQuery } from "./queries.js";
 
@@ -57,9 +60,14 @@ export function ProjectMembersTab({
   const [confirmRemove, setConfirmRemove] = useState<ProjectMemberDto | null>(null);
   // 确认框关闭动画期间 confirmRemove 已清空、这一行也可能已移出名单：标题用打开时记下的名字，不闪成空。
   const [removeName, setRemoveName] = useState("");
+  const [removeUserId, setRemoveUserId] = useState<string | null>(null);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [confirmDemoteSelf, setConfirmDemoteSelf] = useState<ProjectMemberDto | null>(null);
   const [adding, setAdding] = useState(false);
+  // 移出成员时的收回告知（团队运维账号 4.2、技术设计 4.8）：他拿到过哪些账号的当前这版密码。只在确认框打开时读，读不到就不写。
+  const opsSupported = useCloudFeature("ops_accounts_v1");
+  const opsAccounts = useQuery({ ...opsAccountsQuery(project.id), enabled: confirmRemove !== null && opsSupported && access.myRole === "admin" });
+  const exposure = removeUserId === null || opsAccounts.data === undefined || opsAccounts.data.legacy ? [] : memberSecretExposure(opsAccounts.data.items, removeUserId);
 
   if (access.legacyCloud || members.data?.legacy === true) {
     return (
@@ -125,6 +133,8 @@ export function ProjectMembersTab({
   const remove = (member: ProjectMemberDto) =>
     void run(`remove:${member.userId}`, async () => {
       await api.removeProjectMember(project.id, member.userId);
+      // 他的运维账号分配随之取消（云端同一事务）：账号列表跟着重取。
+      void queryClient.invalidateQueries({ queryKey: opsAccountKeys.project(project.id) });
       await refresh(false);
       showMessage(text.removed(member.displayName), "success");
     });
@@ -184,6 +194,7 @@ export function ProjectMembersTab({
             }}
             onRemove={() => {
               setRemoveName(member.displayName);
+              setRemoveUserId(member.userId);
               setConfirmRemove(member);
             }}
           />
@@ -202,7 +213,27 @@ export function ProjectMembersTab({
         open={confirmRemove !== null}
         onOpenChange={(open) => !open && setConfirmRemove(null)}
         title={text.removeConfirmTitle(confirmRemove?.displayName ?? removeName)}
-        description={text.removeConfirmDescription}
+        description={
+          exposure.length === 0 ? (
+            text.removeConfirmDescription
+          ) : (
+            <span className="flex flex-col gap-2">
+              <span>{text.removeConfirmDescription}</span>
+              <span className="flex flex-col gap-0.5 rounded-sm bg-warning-soft px-2 py-1.5 text-foreground" data-testid="project-member-ops-revoke">
+                <span className="font-medium">{t.opsAccounts.revoke.memberHeading(confirmRemove?.displayName ?? removeName)}</span>
+                {exposure.map(({ account, assignee }) => {
+                  const last = lastTouchedAt(assignee);
+                  return (
+                    <span key={account.id} data-testid="ops-revoke-line" data-account-id={account.id}>
+                      {t.opsAccounts.revoke.accountLine(account.name, assignee.revealCount, assignee.useCount, last === null ? null : formatDateTime(last))}
+                    </span>
+                  );
+                })}
+                <span>{t.opsAccounts.revoke.memberAdvice}</span>
+              </span>
+            </span>
+          )
+        }
         confirmLabel={text.removeConfirm}
         onConfirm={() => {
           if (confirmRemove !== null) remove(confirmRemove);

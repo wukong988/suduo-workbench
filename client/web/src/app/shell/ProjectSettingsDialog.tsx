@@ -11,6 +11,7 @@ import { ProjectAiRulesSetting } from "../../features/collab/ProjectAiRules.js";
 import { LarkBoardSetting } from "../../features/lark/board/LarkBoardSetting.js";
 import { projectAccessOf } from "../../features/project-members/access.js";
 import { ProjectMembersTab } from "../../features/project-members/MembersTab.js";
+import { OpsAccountsTab } from "../../features/ops-accounts/OpsAccountsTab.js";
 import { useCloudFeature } from "../../features/requirements/cloud-features.js";
 import { requirementKeys } from "../../features/requirements/keys.js";
 import { useT } from "../../i18n/provider.js";
@@ -24,7 +25,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { queryKeys, settingsQuery } from "../queries.js";
 
 /** 项目设置的分页签（项目成员与角色 4.1；需求十一节草图：常规 / 成员 / 运维账号 / 外部看板 / AI 规范）。 */
-export type ProjectSettingsTabId = "general" | "members" | "board" | "rules";
+export type ProjectSettingsTabId = "general" | "members" | "ops" | "board" | "rules";
 
 /**
  * 一个页签：加页签（如团队运维账号的「运维账号」，排在「成员」之后）就往 `projectSettingsTabs` 的数组里加一项，
@@ -41,6 +42,7 @@ interface ProjectSettingsTab {
  * 项目设置（分页签）：
  * - 常规：改名、本机代码目录（更改 / 解除关联，只影响本机）、归档与恢复；
  * - 成员：名单、添加 / 改角色 / 移除（管理员）、退出项目（项目成员与角色）；
+ * - 运维账号：登记、分配、查看密码、使用记录（团队运维账号）；较早的云端只提示升级；
  * - 外部看板：Lark 看板（接入 / 改对应 / 换表 / 断开）；云端不支持时不显示这个页签；
  * - AI 规范：项目 AI 规范；云端不支持时不显示。
  * 管理类操作（改名、归档 / 恢复、外部看板）只给管理员：成员视角置灰，旁边写「只有项目管理员可以修改」；较早的云端不区分，不置灰（K11）。
@@ -75,7 +77,8 @@ export function ProjectSettingsDialog({
   const tabs: ProjectSettingsTab[] = [
     { id: "general", label: text.tabs.general, content: <GeneralSettings project={project} open={open} canManage={access.canManage} meId={meId} /> },
     { id: "members", label: text.tabs.members, content: <ProjectMembersTab project={project} meId={meId} onLeft={close} /> },
-    // 团队运维账号（O3）的「运维账号」页签加在这里。
+    // 团队运维账号（需求十一节）：排在成员之后；较早的云端也显示这个页签，页内提示升级云端。
+    { id: "ops", label: text.tabs.ops, content: <OpsAccountsTab project={project} meId={meId} /> },
     ...(boardSupported
       ? [{ id: "board", label: text.tabs.board, content: <LarkBoardSetting projectId={project.id} onLeave={close} canManage={access.canManage} /> }]
       : []),

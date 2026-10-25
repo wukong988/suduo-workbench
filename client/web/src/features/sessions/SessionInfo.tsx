@@ -1,6 +1,6 @@
-import type { SessionCapabilitiesDto, SessionDto } from "@suduo/client-contracts";
+import type { SessionCapabilitiesDto, SessionContextDto, SessionDto } from "@suduo/client-contracts";
 import { Link } from "@tanstack/react-router";
-import { InfoIcon, PlugIcon, PuzzleIcon } from "lucide-react";
+import { DatabaseIcon, InfoIcon, PlugIcon, PuzzleIcon } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { api } from "../../api/client.js";
 import type { StreamNotice } from "../../event-projection/reducer.js";
@@ -33,6 +33,7 @@ export function SessionInfoButton({ session, notices }: { session: SessionDto; n
       <PopoverContent align="end" className="max-h-[70vh] w-96 overflow-y-auto" aria-labelledby={titleId} data-testid="session-info-panel">
         <p id={titleId} className="m-0 mb-2 text-small font-medium text-foreground">{text.title}</p>
         {open ? <LiveCapabilities sessionId={session.id} initial={session.capabilities} readonly={session.approvalMode === "readonly"} /> : null}
+        {open ? <LiveOpsAccounts sessionId={session.id} /> : null}
         {notices.length === 0 ? null : (
           <section className="mt-3 border-t border-border pt-3" data-testid="session-info-notices">
             <p className="m-0 mb-2 text-caption font-medium text-muted-foreground">{t.conversation.header.noticesTitle}</p>
@@ -64,6 +65,41 @@ function LiveCapabilities({ sessionId, initial, readonly }: { sessionId: string;
     };
   }, [sessionId]);
   return capabilities === undefined ? null : <SessionCapabilities capabilities={capabilities} readonly={readonly} />;
+}
+
+/**
+ * 「运维账号」一节（团队运维账号 4.4「会话信息：运维账号 N 个可用」）：打开时取一次会话上下文；这个会话挂了运维工具时
+ * 才有 `opsAccounts`，没挂、旧会话、取不到都不显示。
+ */
+function LiveOpsAccounts({ sessionId }: { sessionId: string }) {
+  const [context, setContext] = useState<SessionContextDto | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.resolve()
+      .then(() => api.getSessionContext(sessionId))
+      .then((value) => {
+        if (!cancelled) setContext(value);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId]);
+  const ops = context?.opsAccounts;
+  return ops === undefined ? null : <SessionOpsAccounts available={ops.available} />;
+}
+
+export function SessionOpsAccounts({ available }: { available: number | null }) {
+  const text = useT().opsAccounts.sessionInfo;
+  return (
+    <section className="mt-3 flex flex-col gap-1 border-t border-border pt-3" data-testid="session-ops-accounts" data-available={available === null ? undefined : String(available)} aria-label={text.title}>
+      <p className="m-0 flex items-center gap-1.5 text-small font-medium text-foreground">
+        <DatabaseIcon className="size-3.5 shrink-0 text-subtle-foreground" aria-hidden="true" />
+        {available === null ? text.unknown : text.available(available)}
+      </p>
+      <p className="m-0 pl-5 text-caption text-muted-foreground">{text.hint}</p>
+    </section>
+  );
 }
 
 /** 「能力」一节：我的 MCP（工具数、写操作确认）、Skills（原生 / 降级）、房间与只读档的说明、空状态。 */

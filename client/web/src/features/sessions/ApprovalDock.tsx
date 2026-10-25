@@ -39,6 +39,7 @@ import { useT } from "../../i18n/provider.js";
 import { currentLocale } from "../../i18n/locale.js";
 import { messagesFor, type Messages } from "../../i18n/messages/index.js";
 import { formatRelativeTime } from "../../ui/format.js";
+import { OpsToolCallCard } from "./OpsToolCallCard.js";
 
 /**
  * 审批坞（需求 §4.5）：固定在输入框上方，一次处理一个，多个时显示 1/3。
@@ -54,6 +55,7 @@ import { formatRelativeTime } from "../../ui/format.js";
  * 调用什么、来源（SuDuo / 我的 MCP）、写操作与参数，按钮「拒绝 / 完全同意 / 同意」。同样只能点按钮确认，Esc 是拒绝。
  * Lark 写工具（需求看板接入 Lark X4）的卡按「字段 / 当前 / 写入后」与「以谁的 Lark 身份」显示，原始参数收起；
  * 删除卡用危险样式，只有「拒绝 / 删除这一行」（删除每次都问，「完全同意」不覆盖，K11）。
+ * 运维工具（团队运维账号）的卡写明账号、环境、语句或命令（OpsToolCallCard）；生产环境的卡用危险样式，生产写没有「完全同意」。
  */
 export type ApprovalDecisionInput = ApprovalDecision;
 
@@ -203,10 +205,13 @@ export function ApprovalDock({
     const larkChange = larkChangeOf(toolCall);
     const requirementCreate = requirementCreateOf(toolCall);
     const larkComment = larkCommentOf(toolCall);
+    // 运维工具（团队运维账号 4.4）：卡上带了账号与语句时用专门的卡；补充取不到时退回通用卡（选项是保守的「同意 / 拒绝」）。
+    const ops = toolCall.ops ?? null;
     // 危险样式与删除提示按工具名定（不看有没有预览）：出卡前的补充失败时删除卡照样是删除卡。
     const deleting = toolCall.source.kind === "suduo" && isAlwaysAskToolName(`suduo_${toolCall.tool}`);
-    // 卡上声明的选项：删除 Lark 的行没有「完全同意」（K11）。
-    const allowForSession = !deleting && approvalChoices(current.request).more.some((choice) => choice.decision === "acceptForSession");
+    // 卡上声明的选项：删除 Lark 的行没有「完全同意」（K11）；运维卡只有本机服务说提供时才有（非生产写，K17）。
+    const allowForSession =
+      !deleting && (ops === null || ops.fullConsentOffered) && approvalChoices(current.request).more.some((choice) => choice.decision === "acceptForSession");
     const cardProps = {
       card: toolCall,
       agentName: current.origin?.agentName ?? toolCall.agentName ?? agentName,
@@ -222,12 +227,23 @@ export function ApprovalDock({
         tabIndex={-1}
         className={cn(
           "group/dock mx-auto mb-2 w-full max-w-[760px] rounded-lg border bg-card shadow-2 outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          deleting ? "border-danger/50" : "border-warning/40",
+          deleting || ops?.account.environment === "prod" ? "border-danger/50" : "border-warning/40",
         )}
         aria-label={text.label}
         data-testid="approval-card"
         data-status={current.status === "deciding" ? "deciding" : "pending"}
-        data-variant={requirementCreate !== null ? "requirement-create" : larkComment !== null ? "lark-comment" : larkChange === null ? "tool-call" : `lark-${larkChange.change.operation}`}
+        data-variant={
+          ops !== null
+            ? "ops"
+            : requirementCreate !== null
+              ? "requirement-create"
+              : larkComment !== null
+                ? "lark-comment"
+                : larkChange === null
+                  ? "tool-call"
+                  : `lark-${larkChange.change.operation}`
+        }
+        data-card-kind={ops?.cardKind}
         data-tool={toolCall.tool}
       >
         {current.origin === undefined ? null : (
@@ -235,7 +251,9 @@ export function ApprovalDock({
             <OriginBadge origin={current.origin} />
           </div>
         )}
-        {requirementCreate !== null ? (
+        {ops !== null ? (
+          <OpsToolCallCard key={current.id} {...cardProps} ops={ops} />
+        ) : requirementCreate !== null ? (
           <RequirementCreateCard key={current.id} {...cardProps} preview={requirementCreate.preview} previewMissing={requirementCreate.missing} />
         ) : larkComment !== null ? (
           <LarkCommentCard key={current.id} {...cardProps} preview={larkComment.preview} previewMissing={larkComment.missing} />

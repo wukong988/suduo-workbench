@@ -12,13 +12,17 @@ export function useCloudFeature(feature: CloudFeature): boolean {
   return useCloudFeatureState(feature).supported;
 }
 
-/** 同上，另给出「还在测」：入口要等结果再决定显示哪个页面时用（如需求页按记住的看板来源）。 */
-export function useCloudFeatureState(feature: CloudFeature): { supported: boolean; pending: boolean } {
+/**
+ * 同上，另给出「还在测」：入口要等结果再决定显示哪个页面时用（如需求页按记住的看板来源）；
+ * `known`：连上了云端、拿到了功能声明（没声明这项才说明云端确实较旧；连不上时不算）。
+ */
+export function useCloudFeatureState(feature: CloudFeature): { supported: boolean; pending: boolean; known: boolean } {
   const settings = useQuery(settingsQuery);
   const baseUrl = settings.data?.configured === true ? (settings.data.baseUrl ?? "") : "";
   const health = useQuery({ ...serviceHealthQuery(baseUrl), enabled: baseUrl !== "" });
   return {
     supported: health.data?.features?.includes(feature) ?? false,
     pending: settings.isPending || (baseUrl !== "" && health.isPending),
+    known: health.data?.reachable === true,
   };
 }

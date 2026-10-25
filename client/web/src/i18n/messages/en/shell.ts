@@ -166,6 +166,7 @@ export const shell = {
       label: "Project settings sections",
       general: "General",
       members: "Members",
+      ops: "Ops accounts",
       board: "External board",
       rules: "AI rules",
     },
