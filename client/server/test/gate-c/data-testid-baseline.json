@@ -1,8 +1,11 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 822,
+  "total": 823,
   "files": {
+    "web/src/app/LocalAuthRequiredPage.tsx": [
+      "local-auth-required"
+    ],
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
     ],

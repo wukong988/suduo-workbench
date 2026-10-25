@@ -6,6 +6,7 @@ import { classifyFailure } from "../feedback/classify.js";
 import type { FailureKind } from "../feedback/types.js";
 import { useT } from "../i18n/provider.js";
 import { parseCsv } from "../ui/csv.js";
+import { probeLocalAuth } from "../api/local-auth.js";
 
 const MAX_ROWS = 500;
 const MAX_COLS = 60;
@@ -53,6 +54,8 @@ export function SheetPreview({
           fetch(api.fileRawUrl(projectId, path)),
         ]);
         if (!response.ok) {
+          // 本机接口要口令（ADR-0026）：确认是口令的问题就整页切到「请从 SuDuo 启动入口打开」。
+          if (response.status === 401) void probeLocalAuth();
           throw new Error(`HTTP ${String(response.status)}`);
         }
         const buffer = await response.arrayBuffer();

@@ -3,6 +3,7 @@ import { createWriteStream, mkdirSync, renameSync, statSync, type WriteStream } 
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { HealthzResponse, SystemActivityResponse } from "@suduo/client-contracts";
+import { localAuthHeaders } from "./local-auth.js";
 import { canBind, fetchHealth, isOwnServer } from "./ports.js";
 
 /** 本机服务的拉起、就绪等待、停止与意外退出（技术设计 §4.1、§4.2）。 */
@@ -25,6 +26,8 @@ export interface ServerProcessOptions {
   env: Record<string, string>;
   port: number;
   instanceId: string;
+  /** 本机服务的数据目录：口令文件在它的 secrets/ 下（ADR-0026），关闭、查活动时带上。 */
+  dataDir: string;
   logFile: string;
   log(message: string): void;
   readyTimeoutMs?: number;
@@ -123,7 +126,7 @@ export class ServerProcess {
     const child = this.child;
     if (child === null || child.exitCode !== null || child.signalCode !== null) return;
     const exited = new Promise<void>((resolveExit) => child.once("exit", () => resolveExit()));
-    const accepted = await requestShutdown(this.baseUrl);
+    const accepted = await requestShutdown(this.baseUrl, localAuthHeaders(this.options.dataDir));
     if (!accepted) {
       if (process.platform === "win32") terminateTree(child);
       else signalGroup(child, "SIGTERM");
@@ -138,14 +141,14 @@ export class ServerProcess {
 
   /** 进行中的会话数；问不到时按 0（退出时不该因为查询失败就卡住）。 */
   runningSessions(): Promise<number> {
-    return runningSessionsAt(this.baseUrl);
+    return runningSessionsAt(this.baseUrl, localAuthHeaders(this.options.dataDir));
   }
 }
 
-/** 某个本机服务上进行中的会话数；问不到按 0。 */
-export async function runningSessionsAt(baseUrl: string): Promise<number> {
+/** 某个本机服务上进行中的会话数；问不到按 0。headers：口令请求头（ADR-0026，见 local-auth.ts）。 */
+export async function runningSessionsAt(baseUrl: string, headers: Record<string, string> = {}): Promise<number> {
   try {
-    const response = await fetch(new URL("api/v1/system/activity", baseUrl), { signal: AbortSignal.timeout(3_000) });
+    const response = await fetch(new URL("api/v1/system/activity", baseUrl), { headers, signal: AbortSignal.timeout(3_000) });
     if (!response.ok) return 0;
     const body = (await response.json()) as Partial<SystemActivityResponse>;
     return typeof body.runningSessions === "number" ? body.runningSessions : 0;
@@ -155,8 +158,8 @@ export async function runningSessionsAt(baseUrl: string): Promise<number> {
 }
 
 /** 停掉上次外壳异常退出时留下的本机服务，等端口空出来；停不掉返回 false。 */
-export async function stopOrphan(port: number, timeoutMs = STOP_TIMEOUT_MS): Promise<boolean> {
-  await requestShutdown(`http://127.0.0.1:${String(port)}/`);
+export async function stopOrphan(port: number, timeoutMs = STOP_TIMEOUT_MS, headers: Record<string, string> = {}): Promise<boolean> {
+  await requestShutdown(`http://127.0.0.1:${String(port)}/`, headers);
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (await canBind(port)) return true;
@@ -166,12 +169,12 @@ export async function stopOrphan(port: number, timeoutMs = STOP_TIMEOUT_MS): Pro
 }
 
 /** 关闭接口受理了返回 true；连不上（还没监听、已经退出）返回 false。 */
-async function requestShutdown(baseUrl: string): Promise<boolean> {
+async function requestShutdown(baseUrl: string, headers: Record<string, string>): Promise<boolean> {
   const origin = baseUrl.replace(/\/$/, "");
   try {
     const response = await fetch(new URL("api/v1/admin/shutdown", baseUrl), {
       method: "POST",
-      headers: { Origin: origin },
+      headers: { ...headers, Origin: origin },
       signal: AbortSignal.timeout(3_000),
     });
     return response.ok;

@@ -18,3 +18,4 @@ export * from "./codex-account.js";
 export * from "./capabilities.js";
 export * from "./lark.js";
 export * from "./lark-board.js";
+export * from "./local-auth.js";

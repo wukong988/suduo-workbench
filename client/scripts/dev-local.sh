@@ -13,7 +13,9 @@
 #   secrets/        需求服务的签名密钥（首次生成，0600）
 #   logs/ run/      日志与进程号
 #
-# 用法：sh scripts/dev-local.sh start|stop|restart|status
+# 用法：sh scripts/dev-local.sh start|stop|restart|status|open
+#   open：本机接口凭口令（ADR-0026），直接打开地址会显示「请从 SuDuo 启动入口打开」；
+#         这个命令读本机服务写在 app/secrets/local-api.key 的口令，换一次性启动链接并用浏览器打开（同时打印出来）。
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -119,6 +121,23 @@ start_app() {
   echo "本机服务已启动：http://127.0.0.1:${APP_PORT}（日志 ${LOGS}/app-server.log，CODEX_HOME ${CODEX_HOME_DIR}）"
 }
 
+# 换一次性启动码（60 秒、用一次），打印并打开启动链接。口令只在请求头里，不打印。
+open_app() {
+  key_file="$DATA/app/secrets/local-api.key"
+  if ! running app || [ ! -s "$key_file" ]; then
+    echo "本机服务没在运行，或还没写出口令文件 ${key_file}" >&2
+    exit 1
+  fi
+  # 口令经标准输入交给 curl（-H @-），不出现在进程列表里（printf 是 shell 内建命令）。
+  code=$(printf 'Authorization: Bearer %s\n' "$(cat "$key_file")" |
+    curl -fsS --noproxy '*' --max-time 5 -X POST -H @- -H "Origin: http://127.0.0.1:${APP_PORT}" \
+    "http://127.0.0.1:${APP_PORT}/api/v1/local-auth/launch-codes" |
+    node -e 'let s="";process.stdin.on("data",(d)=>(s+=d)).on("end",()=>process.stdout.write(JSON.parse(s).code))')
+  link="http://127.0.0.1:${APP_PORT}/auth/launch?code=${code}"
+  echo "启动链接（60 秒内有效、用一次）：${link}"
+  if command -v open >/dev/null 2>&1; then open "$link"; elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$link" >/dev/null 2>&1 & fi
+}
+
 # 发 TERM 后等进程真正退出（最多 15 秒），免得 restart 时新进程撞上还没释放的端口。
 stop_one() {
   if running "$1"; then
@@ -143,7 +162,10 @@ case "${1:-status}" in
     prepare
     start_requirements
     start_app
-    echo "浏览器打开 http://127.0.0.1:${APP_PORT}；需求服务地址填 http://127.0.0.1:${REQ_PORT}"
+    echo "浏览器打开：sh scripts/dev-local.sh open（本机接口凭口令，直接打开地址进不去）；需求服务地址填 http://127.0.0.1:${REQ_PORT}"
+    ;;
+  open)
+    open_app
     ;;
   stop)
     stop_one app "本机服务"
@@ -159,7 +181,7 @@ case "${1:-status}" in
     echo "数据目录：${DATA}；CODEX_HOME：${CODEX_HOME_DIR}"
     ;;
   *)
-    echo "用法：sh scripts/dev-local.sh start|stop|restart|status" >&2
+    echo "用法：sh scripts/dev-local.sh start|stop|restart|status|open" >&2
     exit 2
     ;;
 esac

@@ -9,6 +9,16 @@ export const setup = {
     retry: "Retry",
     routeLoading: "Loading",
   },
+  localAuth: {
+    title: "Open SuDuo from its launcher",
+    body: "To keep other programs on this computer from using SuDuo as you, this page has to be opened from SuDuo's launcher. You'll see this page if you open the address directly or from a bookmark, or after the local service restarts.",
+    desktopTitle: "With the desktop app",
+    desktopBody: "Open the SuDuo desktop app and its window goes straight in. \"Open in browser\" in its menu works too.",
+    sourceTitle: "Running from source",
+    sourceBody: "Run the command below in SuDuo's client/ folder. If the service is already running, it only opens your browser with a fresh launch link and doesn't restart anything.",
+    reloadHint: "Already opened SuDuo again from the launcher? Reload this page and it will work.",
+    reload: "Reload",
+  },
   crash: {
     title: "Something went wrong and this page can't be shown",
     body: "Your sessions and your agents' work are still on this computer. Nothing is lost. Try reloading first. If this keeps happening, clear the local cache and reload. Your history will be restored automatically.",

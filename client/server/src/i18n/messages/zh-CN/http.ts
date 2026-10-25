@@ -75,6 +75,9 @@ export const http = {
   originRequired: "写请求必须携带同源 Origin",
   originInvalid: "Origin 无效",
   originMismatch: "Origin 与当前 loopback Host 不匹配",
+  /** 本机接口凭口令（ADR-0026）：页面要从 SuDuo 启动入口打开，脚本带口令。 */
+  localAuthRequired: "需要从 SuDuo 启动入口打开（桌面应用，或在终端运行 pnpm start）；脚本请带上本机口令",
+  localAuthKeyRequired: "换启动码要带本机口令（Authorization: Bearer）",
   /** 调起系统程序（打开文件、终端、VS Code）失败；reason 是系统的原文报错。 */
   systemOpenFailed: (command: string, reason: string) => `无法调用系统程序 ${command}：${reason}`,
 };

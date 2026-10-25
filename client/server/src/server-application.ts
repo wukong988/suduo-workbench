@@ -11,6 +11,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   DEFAULT_CODEX_RUNTIME_ID,
+  LOCAL_API_KEY_FILE,
   SUDUO_DEFAULTS,
   type CodexTransportFactory,
   type Locale,
@@ -100,6 +101,7 @@ import { terminalOpener } from "./application/agents/terminal-login.js";
 import { MCP_ENDPOINT_PATH } from "./infrastructure/mcp/mcp-endpoint.js";
 import { ToolTokenRegistry } from "./infrastructure/mcp/tool-tokens.js";
 import { LoopbackGuard } from "./infrastructure/http/loopback-guard.js";
+import { LocalAuth } from "./infrastructure/http/local-auth.js";
 import { AcpRuntime } from "./infrastructure/runtime/acp/acp-runtime.js";
 import { ClaudeRuntime, CLAUDE_AGENT_ID } from "./infrastructure/runtime/claude/claude-runtime.js";
 import { CodexRuntime } from "./infrastructure/runtime/codex/codex-runtime.js";
@@ -198,6 +200,8 @@ export interface SuDuoApplication {
   server: FastifyInstance;
   database: DatabasePort;
   runtime: CodexRuntime;
+  /** 本机接口的口令文件（ADR-0026）：本次启动生成，脚本与启动器读它。 */
+  localApiKeyFile: string;
   close(): Promise<void>;
 }
 
@@ -305,6 +309,9 @@ export function createSuDuoApplication(
   const capabilitiesDir = options.capabilitiesDir ?? resolve(dirname(options.databasePath), "capabilities");
   // 讨论里的任务（房间任务）读不到的目录（ADR-0026 第 1 条）：整个数据目录；密钥、登录令牌、能力库另行指定在别处时一并算上。
   const roomDeniedDirs = [dataDirectory, secretsDir, v2DataDirectory, capabilitiesDir];
+  // 本机接口的口令（ADR-0026 第 2 条）：每次启动生成，写 secrets/local-api.key（600，覆盖旧的）。
+  const localApiKeyFile = resolve(secretsDir, LOCAL_API_KEY_FILE);
+  const localAuth = LocalAuth.createWithKeyFile(localApiKeyFile);
   const secrets = new LocalSecretStore(secretsFile);
   const launchAccess = new LaunchAccess({ settings: agentSettings, secrets, secretsDir });
   const agentCatalog = new AgentCatalogService({
@@ -1190,6 +1197,8 @@ export function createSuDuoApplication(
   void workspace.collectBaselineGarbage();
   const server = buildHttpServer({
     requestGuard: new LoopbackGuard(),
+    // 本机接口凭口令（ADR-0026）：每次启动换一个口令，写进数据目录的 secrets/。
+    localAuth,
     // ACP 会话的 Skill 降级（C1-3）：skill_list / skill_read 包在会话工具服务外面，其余工具原样交给它。
     toolMcp: {
       tokens: toolTokens,
@@ -1303,6 +1312,7 @@ export function createSuDuoApplication(
     server,
     database,
     runtime,
+    localApiKeyFile,
     close: async () => {
       if (closed) {
         return;

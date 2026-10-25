@@ -7,6 +7,7 @@ import { openBetterSqlite3Database } from "../src/infrastructure/db/better-sqlit
 import { runMigrations } from "../src/infrastructure/db/migration-runner.js";
 import { SessionListOrderRepository } from "../src/infrastructure/db/repositories/session-list-order-repository.js";
 import { createSuDuoApplication } from "../src/server-application.js";
+import { localAuthHeader } from "./helpers/local-auth.js";
 
 /** 会话列表的拖动排序（会话列表拖动排序，迁移 031）。 */
 
@@ -71,7 +72,7 @@ describe("顺序接口（HTTP，经 createSuDuoApplication 装配）", () => {
       webRoot: root,
       prewarmAgents: false,
     });
-    const headers = { host: "127.0.0.1:8787", origin: "http://127.0.0.1:8787" };
+    const headers = { host: "127.0.0.1:8787", origin: "http://127.0.0.1:8787", ...localAuthHeader(application) };
     let key = 0;
     const call = (method: "GET" | "PUT" | "DELETE", url: string, body?: unknown) =>
       application.server.inject({

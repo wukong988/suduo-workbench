@@ -28,7 +28,9 @@ export type ErrorCode =
   | "RUNTIME_REQUEST_FAILED"
   /** 这家 Agent 没装或没登录（多 Agent，ADR-0014 / ADR-0016）；details 带 agentId 与 reason。 */
   | "AGENT_NOT_READY"
-  | "SHUTDOWN_UNAVAILABLE";
+  | "SHUTDOWN_UNAVAILABLE"
+  /** 本机接口要口令（ADR-0026）：没带会话 Cookie 或脚本口令。页面据此显示「请从 SuDuo 启动入口打开」。 */
+  | "LOCAL_AUTH_REQUIRED";
 
 export interface ErrorResponse {
   error: {

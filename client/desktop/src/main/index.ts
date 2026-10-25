@@ -39,6 +39,7 @@ import { resolveDesktopPaths } from "./paths.js";
 import { LAST_CANDIDATE_PORT, PREFERRED_PORT, choosePort, fetchHealth, inspectPort, isOwnServer, isProcessAlive } from "./ports.js";
 import { loadPreferences, savePreferences, type DesktopPreferences, type WindowBounds } from "./preferences.js";
 import { ServerProcess, nextRestartDelay, runningSessionsAt, stopOrphan, type StartFailure } from "./server-process.js";
+import { appPathOf, launchUrl, localAuthHeaders } from "./local-auth.js";
 import { loadShellEnvironment, needsShellEnvironment } from "./shell-env.js";
 import { SuDuoTray } from "./tray.js";
 import { createUpdateBackend } from "./update-backend.js";
@@ -139,7 +140,7 @@ class DesktopController {
   private readonly menuActions: MenuActions = {
     showWindow: () => this.showWindow(),
     openInBrowser: () => {
-      if (this.baseUrl !== null) void shell.openExternal(this.baseUrl);
+      if (this.baseUrl !== null) void this.openAppExternally(this.baseUrl);
     },
     openHelp: (kind) => void shell.openExternal(helpUrl(kind, this.locale())),
     openLogs: () => void shell.openPath(paths.logDir),
@@ -274,7 +275,7 @@ class DesktopController {
    */
   private async handleOrphan(port: number): Promise<boolean> {
     if (this.orphanDecision !== "stop") {
-      const running = await runningSessionsAt(`http://127.0.0.1:${String(port)}/`);
+      const running = await runningSessionsAt(`http://127.0.0.1:${String(port)}/`, localAuthHeaders(paths.dataDir));
       if (running > 0) {
         if (this.orphanDecision === "wait") {
           this.showStartup({ kind: "orphanBusy", port, running, waiting: true });
@@ -287,7 +288,7 @@ class DesktopController {
     }
     this.orphanDecision = null;
     this.log(`stopping a local service left over on port ${String(port)}`);
-    if (await stopOrphan(port)) return true;
+    if (await stopOrphan(port, undefined, localAuthHeaders(paths.dataDir))) return true;
     this.fail({ kind: "orphanNotStopped", port });
     return false;
   }
@@ -297,7 +298,7 @@ class DesktopController {
     while (this.quitState === "running" && this.orphanDecision === "wait" && this.view.kind === "orphanBusy") {
       await delay(ORPHAN_POLL_MS);
       if (this.orphanDecision !== "wait" || this.view.kind !== "orphanBusy") return;
-      const running = await runningSessionsAt(`http://127.0.0.1:${String(port)}/`);
+      const running = await runningSessionsAt(`http://127.0.0.1:${String(port)}/`, localAuthHeaders(paths.dataDir));
       if (running === 0) {
         this.orphanDecision = "stop";
         void this.boot();
@@ -317,6 +318,7 @@ class DesktopController {
       env: this.serverEnvironment(port),
       port,
       instanceId: this.prefs.instanceId,
+      dataDir: paths.dataDir,
       logFile: paths.serverLog,
       log: this.log,
     });
@@ -354,7 +356,7 @@ class DesktopController {
       detail: health.up ? JSON.stringify(health.body) : "down",
     });
     try {
-      const response = await fetch(new URL("api/v1/doctor", baseUrl), { signal: AbortSignal.timeout(120_000) });
+      const response = await fetch(new URL("api/v1/doctor", baseUrl), { headers: localAuthHeaders(paths.dataDir), signal: AbortSignal.timeout(120_000) });
       const doctor = (await response.json()) as DoctorResultDto;
       for (const id of [SUDUO_DOCTOR_CHECK_IDS.node, SUDUO_DOCTOR_CHECK_IDS.sqlite, SUDUO_DOCTOR_CHECK_IDS.codexCli]) {
         const check = doctor.checks.find((item) => item.id === id);
@@ -387,14 +389,20 @@ class DesktopController {
     this.quitWithoutConfirm();
   }
 
-  /** 页面载入失败不等于服务没起来：被新的导航打断（ERR_ABORTED）不用管，其余记日志、稍后再试一次。 */
+  /**
+   * 页面载入失败不等于服务没起来：被新的导航打断（ERR_ABORTED）不用管，其余记日志、稍后再试一次。
+   * 本机接口凭口令（ADR-0026）：每次载入先换一次性启动码，打开启动链接，本机服务发会话 Cookie 后跳回首页；换不到（旧版本的服务）时直接打开。
+   */
   private async loadApp(url: string): Promise<void> {
     const window = this.window;
     if (window === null || window.isDestroyed()) return;
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
         this.log(`loading ${url}`);
-        await window.loadURL(url);
+        // 启动码只能用一次：每次尝试都重新换。日志里只记服务地址，不记启动码。
+        const target = (await launchUrl(url, paths.dataDir)) ?? url;
+        if (window.isDestroyed() || this.baseUrl !== url) return;
+        await window.loadURL(target);
         this.log(`loaded ${url}`);
         return;
       } catch (error) {
@@ -405,6 +413,16 @@ class DesktopController {
         if (window.isDestroyed() || this.baseUrl !== url) return;
       }
     }
+  }
+
+  /**
+   * 在系统浏览器里打开本机服务的某个页面（菜单「在浏览器中打开」、页面里的新窗口链接）：浏览器没有窗口里的会话 Cookie，
+   * 先换一次性启动码（ADR-0026），打开后跳到原页面；换不到时直接打开。
+   */
+  private async openAppExternally(url: string): Promise<void> {
+    const baseUrl = this.baseUrl;
+    const target = baseUrl === null ? null : await launchUrl(baseUrl, paths.dataDir, appPathOf(url));
+    void shell.openExternal(target ?? url);
   }
 
   private serverEnvironment(port: number): Record<string, string> {
@@ -658,8 +676,9 @@ class DesktopController {
     });
     const contents = window.webContents;
     contents.setWindowOpenHandler(({ url }) => {
-      // 新窗口一律交给系统浏览器（含本机地址：在浏览器里打开也是同一个服务）。
-      if (isAppUrl(url, this.baseUrl) || isExternalOpenable(url)) void shell.openExternal(url);
+      // 新窗口一律交给系统浏览器（含本机地址：在浏览器里打开也是同一个服务，经启动链接带上口令，ADR-0026）。
+      if (isAppUrl(url, this.baseUrl)) void this.openAppExternally(url);
+      else if (isExternalOpenable(url)) void shell.openExternal(url);
       return { action: "deny" };
     });
     const guardNavigation = (event: Electron.Event, url: string) => {

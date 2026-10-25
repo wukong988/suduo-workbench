@@ -70,5 +70,7 @@ export const http = {
   originRequired: "Write requests must include a same-origin Origin header",
   originInvalid: "The Origin header is invalid",
   originMismatch: "Origin doesn't match the loopback Host",
+  localAuthRequired: "Open SuDuo from its launcher (the desktop app, or run pnpm start in a terminal); scripts must send the local API key",
+  localAuthKeyRequired: "Getting a launch code requires the local API key (Authorization: Bearer)",
   systemOpenFailed: (command: string, reason: string) => `Couldn't run ${command}: ${reason}`,
 } satisfies ServerMessages["http"];

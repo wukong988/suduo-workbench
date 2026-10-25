@@ -25,6 +25,7 @@ import { claudeAbsolutePathRule, claudePermissionOptions } from "../src/infrastr
 import { ClaudeRuntime, type ClaudeLaunch, type ClaudeSdk } from "../src/infrastructure/runtime/claude/claude-runtime.js";
 import { createSuDuoApplication } from "../src/server-application.js";
 import { CodexRuntime, type CodexThreadAccess } from "../src/infrastructure/runtime/codex/codex-runtime.js";
+import { localAuthHeader } from "./helpers/local-auth.js";
 
 /**
  * Agent 接入整合 A2：本机 Key 存储、接入设置、会话启动注入（Codex 线程级服务商、Claude 环境）、检测、生效来源。
@@ -932,7 +933,7 @@ describe("Key 与接入的接口（HTTP，经 createSuDuoApplication 装配）",
       webRoot: root,
       prewarmAgents: false,
     });
-    const headers = { host: "127.0.0.1:8787", origin: "http://127.0.0.1:8787" };
+    const headers = { host: "127.0.0.1:8787", origin: "http://127.0.0.1:8787", ...localAuthHeader(application) };
     const call = (method: "PUT" | "DELETE" | "POST", url: string, body?: unknown) =>
       application.server.inject({
         method,
@@ -958,7 +959,7 @@ describe("Key 与接入的接口（HTTP，经 createSuDuoApplication 装配）",
         keyMasked: "••••abcd",
       });
       expect(readFileSync(join(root, "secrets", "access.json"), "utf8")).toContain(KEY);
-      const listed = await application.server.inject({ method: "GET", url: "/api/v1/settings/agents", headers: { host: headers.host } });
+      const listed = await application.server.inject({ method: "GET", url: "/api/v1/settings/agents", headers: { host: headers.host, authorization: headers.authorization } });
       expect(listed.body).not.toContain(KEY);
       expect((await call("PUT", "/api/v1/settings/agents/gemini/key", { key: KEY })).statusCode).toBe(400);
       // Codex 的接入变了不由本机服务另起重连（换 app-server 在 CodexRuntime 下一次用到连接时串行做，A2 第二轮复核）。

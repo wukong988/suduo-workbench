@@ -43,6 +43,8 @@ export const en = {
     legacyDataDir: (legacy, dataDir) =>
       `Found earlier local data in ${legacy}; the default location is now ${dataDir}. To keep using it: press Ctrl+C, move the old directory here, or run SUDUO_DATA_DIR="${legacy}" pnpm start.`,
     openManually: (url) => `Open ${url} in your browser`,
+    launchUnavailable: (keyFile) =>
+      `Couldn't get a one-time launch link (the local API key ${keyFile} couldn't be read, or the service didn't respond). If the browser says to open SuDuo from its launcher, check that the running service uses the same data directory (SUDUO_DATA_DIR).`,
   },
   installer: {
     invalidServiceName: "Invalid --service-name",

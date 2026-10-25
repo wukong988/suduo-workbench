@@ -13,6 +13,7 @@ import { markRemoteChange } from "./highlight.js";
 import { requirementKeys } from "./keys.js";
 import { invalidateProjectLists, refreshCardCounts } from "./queries.js";
 import { setRealtimeLive } from "./realtime-status.js";
+import { probeLocalAuth } from "../../api/local-auth.js";
 
 /**
  * 需求实时同步（技术设计 §6.4 / §9.2）：
@@ -178,6 +179,8 @@ export function RequirementsRealtimeProvider({ enabled, children }: { enabled: b
         if (stopped || source !== next) return;
         next.close();
         setState("reconnecting");
+        // EventSource 拿不到状态码：问一次是不是本机口令失效了（ADR-0026）。
+        void probeLocalAuth();
         // 断线可能是登录过期：刷新设置，由根路由决定是否回到登录页。
         void queryClient.invalidateQueries({ queryKey: queryKeys.settings });
         if (reconnectTimer === null) {

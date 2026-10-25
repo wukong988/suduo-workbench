@@ -31,6 +31,7 @@ import {
   waitForTurnTerminal,
 } from "./helpers.js";
 import type { GateCStep, GateCStepContext } from "./types.js";
+import { authenticateBrowserContext } from "../../helpers/local-launch.js";
 
 /** 夹具项目名（项目默认讨论房间同名）。 */
 const PROJECT_NAME = "Gate C 远程项目";
@@ -78,6 +79,8 @@ export const englishMyWorkStep: GateCStep = {
     if (browser === null) throw new Error("取不到浏览器实例，没法验「跟随系统」");
     const followSystem = await browser.newContext({ locale: browserLocaleOf(context.locale) });
     try {
+      // 新的浏览器上下文没有会话 Cookie：同样先走启动链接（ADR-0026）。
+      await authenticateBrowserContext(followSystem, context.origin, context.localDataDir);
       const probe = await followSystem.newPage();
       await probe.goto(context.origin + "/my", { waitUntil: "domcontentloaded" });
       await probe.getByRole("heading", { level: 1, name: context.ui.myWork.title, exact: true }).waitFor({ timeout: 30_000 });

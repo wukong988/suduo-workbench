@@ -53,7 +53,8 @@ async function main() {
   const health = await probeHealth(baseUrl);
   if (health === "ok") {
     ok(t.alreadyRunning(baseUrl));
-    if (options.open) openBrowser(baseUrl);
+    // 服务已在跑：照样换一个一次性启动码再打开（本机接口凭口令，ADR-0026）。
+    if (options.open) openBrowser(await launchUrl(baseUrl, await resolveDataDir().catch(() => null)));
     return;
   }
   if (health === "foreign") {
@@ -267,7 +268,7 @@ async function startServer(options, baseUrl) {
   print("  " + t.dataDir(dataDir));
   print("  " + t.log(logPath));
   if (options.open) {
-    openBrowser(baseUrl);
+    openBrowser(await launchUrl(baseUrl, dataDir));
     ok(t.opened);
   }
   print(t.stopHint);
@@ -277,7 +278,7 @@ async function startServer(options, baseUrl) {
     if (stopping) return;
     stopping = true;
     print(t.stopping);
-    void requestShutdown(baseUrl, options.port);
+    void requestShutdown(baseUrl, options.port, dataDir);
     const force = setTimeout(() => {
       if (exited === null) child.kill();
     }, STOP_TIMEOUT_MS);
@@ -324,11 +325,12 @@ function serverEnvironment(port) {
   return env;
 }
 
-async function requestShutdown(baseUrl, port) {
+async function requestShutdown(baseUrl, port, dataDir) {
+  const key = readLocalApiKey(dataDir);
   try {
     await fetch(baseUrl + "api/v1/admin/shutdown", {
       method: "POST",
-      headers: { Origin: `http://127.0.0.1:${port}` },
+      headers: { Origin: `http://127.0.0.1:${port}`, ...(key === null ? {} : { Authorization: `Bearer ${key}` }) },
       signal: AbortSignal.timeout(3_000),
     });
   } catch {
@@ -397,13 +399,54 @@ async function probeHealth(baseUrl) {
   }
 }
 
+// ---------- 本机口令（ADR-0026） ----------
+// 本机服务每次启动把口令写进数据目录 secrets/local-api.key；这里读它换一次性启动码（60 秒、用一次），
+// 打开 /auth/launch?code=…，本机服务发会话 Cookie 后跳回首页。口令本身不进地址、不进日志。
+
+function localApiKeyFile(dataDir) {
+  return join(dataDir, "secrets", "local-api.key");
+}
+
+function readLocalApiKey(dataDir) {
+  if (!dataDir) return null;
+  try {
+    const key = readFileSync(localApiKeyFile(dataDir), "utf8").trim();
+    return key === "" ? null : key;
+  } catch {
+    return null;
+  }
+}
+
+/** 换到启动码时返回启动链接；换不到时提示一句，退回首页地址。 */
+async function launchUrl(baseUrl, dataDir) {
+  const key = readLocalApiKey(dataDir);
+  if (key !== null) {
+    try {
+      const response = await fetch(baseUrl + "api/v1/local-auth/launch-codes", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${key}`, Origin: baseUrl.replace(/\/$/, "") },
+        signal: AbortSignal.timeout(5_000),
+      });
+      const body = response.ok ? await response.json().catch(() => null) : null;
+      // 启动码是 base64url（只有字母、数字、- 与 _），拼进地址不用转义，也不含 cmd 的元字符。
+      if (body && typeof body.code === "string" && /^[A-Za-z0-9_-]+$/.test(body.code)) {
+        return `${baseUrl}auth/launch?code=${body.code}`;
+      }
+    } catch {
+      // 落到下面的提示。
+    }
+  }
+  warn(t.launchUnavailable(dataDir ? localApiKeyFile(dataDir) : "secrets/local-api.key"));
+  return baseUrl;
+}
+
 function openBrowser(url) {
   const ignore = () => undefined;
   try {
     if (process.platform === "darwin") {
       spawn("open", [url], { detached: true, stdio: "ignore" }).on("error", ignore).unref();
     } else if (process.platform === "win32") {
-      // url 只由校验过的整数端口拼成，不含 & 等 cmd 元字符。
+      // url 由校验过的整数端口与 base64url 的启动码拼成（只有 ? 与 =），不含 & 等 cmd 元字符。
       spawn("cmd.exe", ["/c", "start", "", url], { detached: true, stdio: "ignore", windowsHide: true }).on("error", ignore).unref();
     } else {
       spawn("xdg-open", [url], { detached: true, stdio: "ignore" }).on("error", ignore).unref();

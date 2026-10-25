@@ -9,6 +9,7 @@ import { ProjectRepository } from "../src/infrastructure/db/repositories/project
 import { SessionPinRepository } from "../src/infrastructure/db/repositories/session-pin-repository.js";
 import { SessionRepository } from "../src/infrastructure/db/repositories/session-repository.js";
 import { createSuDuoApplication } from "../src/server-application.js";
+import { localAuthHeader } from "./helpers/local-auth.js";
 
 /** 会话列表的置顶（会话列表按来源分组与置顶，迁移 030）。 */
 
@@ -57,7 +58,7 @@ describe("置顶接口（HTTP，经 createSuDuoApplication 装配）", () => {
       webRoot: root,
       prewarmAgents: false,
     });
-    const headers = { host: "127.0.0.1:8787", origin: "http://127.0.0.1:8787" };
+    const headers = { host: "127.0.0.1:8787", origin: "http://127.0.0.1:8787", ...localAuthHeader(application) };
     let key = 0;
     const call = (method: "GET" | "PUT" | "DELETE" | "PATCH", url: string, body?: unknown) =>
       application.server.inject({

@@ -25,12 +25,15 @@ import { gateCStepsFor, resolveGateCStepSelection } from "./gate-c/steps/registr
 import { runGateCSteps, type GateCStepContext } from "./gate-c/steps/types.js";
 import { browserLocaleOf, gateLocaleFromEnv, loadGateUiText } from "./gate-c/ui-text.js";
 import { untranslatedSummary } from "./gate-c/untranslated-audit.js";
+import { authenticateBrowserContext, localAuthHeaders } from "./helpers/local-launch.js";
 
 const serverRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const workspaceRoot = resolve(serverRoot, "..");
 const artifactRoot = resolve(workspaceRoot, "artifacts", "gate-c");
 const projectRoot = resolve(artifactRoot, "project");
 const installHome = resolve(artifactRoot, "install-home");
+// 安装器写进 suduo.env 的数据目录（scripts/install.mjs）：本机接口的口令文件在它的 secrets/ 下（ADR-0026）。
+const localDataDir = resolve(installHome, ".local", "share", "suduo");
 const evidenceDatabase = resolve(artifactRoot, "gate-c.sqlite");
 const resultPath = resolve(artifactRoot, "result.json");
 const serviceName = "suduo-gate-c.service";
@@ -219,6 +222,8 @@ try {
     }, gateLocale);
   }
   await context.tracing.start({ screenshots: true, snapshots: true });
+  // 本机接口凭口令（ADR-0026）：先走一次性启动链接拿会话 Cookie，之后各步骤的页面与 page.evaluate 里的 fetch 都自动带上。
+  await authenticateBrowserContext(context, origin, localDataDir);
   const page = await context.newPage();
   const gateContext: GateCStepContext = {
     locale: gateLocale,
@@ -228,6 +233,7 @@ try {
     artifactRoot,
     projectRoot,
     origin,
+    localDataDir,
     page,
     browserContext: context,
     screenshots,
@@ -501,7 +507,7 @@ async function waitForHttpReady(baseUrl: string, timeoutMs: number): Promise<voi
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
-      const response = await fetch(baseUrl + "/api/v1/projects");
+      const response = await fetch(baseUrl + "/api/v1/projects", { headers: localAuthHeaders(localDataDir) });
       if (response.status === 200) return;
     } catch {
       // The service is still starting.
