@@ -315,3 +315,29 @@ async function openEvents(): Promise<{ waitFor(match: (frame: string) => boolean
     },
   };
 }
+
+describe("gate-c 夹具：项目成员（项目成员与角色 M2）", () => {
+  const members = `/v2/projects/${GATE_C_FIXTURE_IDS.project}/members`;
+  it("项目带我的角色；名单是我（管理员）与同事；加新同事 201、改角色 200、移出 204；最后一位管理员 409；变动记录只在 resourceType=project_member 时返回", async () => {
+    const projects = await call<{ items: Array<{ myRole?: string }> }>("GET", "/v2/projects");
+    expect(projects.body.items[0]?.myRole).toBe("admin");
+    const list = await call<{ items: Array<{ userId: string; role: string }> }>("GET", members);
+    expect(list.body.items.map((item) => [item.userId, item.role])).toEqual([
+      [GATE_C_FIXTURE_IDS.userMe, "admin"],
+      [GATE_C_FIXTURE_IDS.userTeammate, "member"],
+    ]);
+    const users = await call<{ items: Array<{ id: string }> }>("GET", "/v2/users");
+    expect(users.body.items.map((user) => user.id)).toContain(GATE_C_FIXTURE_IDS.userNewcomer);
+    expect((await call("POST", members, { userId: GATE_C_FIXTURE_IDS.userNewcomer, role: "member" })).status).toBe(201);
+    expect((await call("PATCH", `${members}/${GATE_C_FIXTURE_IDS.userNewcomer}`, { role: "admin" })).body).toMatchObject({ role: "admin" });
+    const removed = await fetch(`${fixture.origin}${members}/${GATE_C_FIXTURE_IDS.userNewcomer}`, { method: "DELETE" });
+    expect(removed.status).toBe(204);
+    const last = await call<{ error: { code: string } }>("PATCH", `${members}/${GATE_C_FIXTURE_IDS.userMe}`, { role: "member" });
+    expect(last.status).toBe(409);
+    expect(last.body.error.code).toBe("PROJECT_LAST_ADMIN");
+    const audit = await call<{ items: Array<{ action: string }> }>("GET", `/v2/audit?projectId=${GATE_C_FIXTURE_IDS.project}&resourceType=project_member`);
+    expect(audit.body.items.map((entry) => entry.action)).toEqual(["project_member.removed", "project_member.role_changed", "project_member.added"]);
+    const ordinary = await call<{ items: Array<{ action: string }> }>("GET", `/v2/audit?projectId=${GATE_C_FIXTURE_IDS.project}`);
+    expect(ordinary.body.items.every((entry) => !entry.action.startsWith("project_member."))).toBe(true);
+  });
+});

@@ -22,6 +22,9 @@ import {
   type ListAuditResponse,
   type ListCommentsResponse,
   type ListProjectsResponse,
+  type ListProjectMembersResponse,
+  type ProjectMemberDto,
+  type ProjectRole,
   type ListRequirementActivityResponse,
   type ListRequirementsByIdsResponse,
   type ListRequirementsResponse,
@@ -78,6 +81,8 @@ export const GATE_C_FIXTURE_IDS = {
   projectRoom: "10000000-0000-4000-8000-000000000016",
   /** 房间里预置的一条同事消息。 */
   roomWelcomeMessage: "10000000-0000-4000-8000-000000000017",
+  /** 已注册、不在项目里的人：项目成员步骤把他加进来、改角色、再移出（项目成员与角色 M2）。 */
+  userNewcomer: "10000000-0000-4000-8000-000000000018",
 } as const;
 
 /** 需求编号：与远程服务一致，项目内按创建顺序从 1 编号。 */
@@ -93,7 +98,18 @@ export const GATE_C_FIXTURE_NUMBERS = {
 export const GATE_C_FIXTURE_ME_NAME = "Gate C 用户";
 const me: UserSummaryDto = { id: GATE_C_FIXTURE_IDS.userMe, displayName: GATE_C_FIXTURE_ME_NAME };
 const teammate: UserSummaryDto = { id: GATE_C_FIXTURE_IDS.userTeammate, displayName: "Gate C 同事" };
+/** 项目成员与角色（M2）：已注册、但不在项目里的人（项目成员步骤加他进来）。 */
+export const GATE_C_FIXTURE_NEWCOMER_NAME = "Gate C 新同事";
+const newcomer: UserSummaryDto = { id: GATE_C_FIXTURE_IDS.userNewcomer, displayName: GATE_C_FIXTURE_NEWCOMER_NAME };
+/** 项目成员（默认讨论、负责人与拉人的候选）：我（管理员）与同事（成员）。 */
 const users: readonly UserSummaryDto[] = [me, teammate];
+/** 全站注册的人（「添加成员」从这里搜）。 */
+const registeredUsers: readonly UserSummaryDto[] = [me, teammate, newcomer];
+const LOGIN_NAMES: Readonly<Record<string, string>> = {
+  [me.id]: "gate-c-user",
+  [teammate.id]: "gate-c-teammate",
+  [newcomer.id]: "gate-c-newcomer",
+};
 
 const currentUser: CurrentUserDto = {
   ...me,
@@ -239,7 +255,7 @@ function initialRequirements(): Map<string, FixtureRequirement> {
  */
 export const GATE_C_FIXTURE_HUMAN_TEXTS: readonly string[] = [
   project.name,
-  ...users.map((user) => user.displayName),
+  ...registeredUsers.map((user) => user.displayName),
   ...[...initialRequirements().values()].map((requirement) => requirement.title),
   PUBLISH_MATERIAL_NAME,
   DELETABLE_MATERIAL_NAME,
@@ -393,6 +409,50 @@ export async function startRequirementsServiceFixture(): Promise<RequirementsSer
     });
   }
 
+  // ---------- 项目成员（项目成员与角色 M2）：我是管理员、同事是成员；新同事已注册、不在项目里 ----------
+  interface FixtureMember {
+    role: ProjectRole;
+    addedBy: UserSummaryDto | null;
+    addedAt: string;
+    updatedAt: string;
+  }
+  const members = new Map<string, FixtureMember>([
+    [me.id, { role: "admin", addedBy: null, addedAt: CREATED_AT, updatedAt: CREATED_AT }],
+    [teammate.id, { role: "member", addedBy: null, addedAt: CREATED_AT, updatedAt: CREATED_AT }],
+  ]);
+  const memberAudit: AuditEntryDto[] = [];
+  const memberDto = (userId: string, entry: FixtureMember): ProjectMemberDto => ({
+    userId,
+    loginName: LOGIN_NAMES[userId] ?? userId,
+    displayName: registeredUsers.find((user) => user.id === userId)?.displayName ?? userId,
+    role: entry.role,
+    addedBy: entry.addedBy,
+    addedAt: entry.addedAt,
+    updatedAt: entry.updatedAt,
+  });
+  const listMembers = (): ProjectMemberDto[] =>
+    [...members.entries()]
+      .map(([userId, entry]) => memberDto(userId, entry))
+      .toSorted((left, right) => (left.role === right.role ? left.addedAt.localeCompare(right.addedAt) : left.role === "admin" ? -1 : 1));
+  const adminCount = () => [...members.values()].filter((entry) => entry.role === "admin").length;
+  /** 与云端同形：带「我的角色」（新云端总是返回）。 */
+  const projectDto = (): ProjectDto => ({ ...project, ...(members.has(me.id) ? { myRole: members.get(me.id)!.role } : {}) });
+  const recordMember = (action: string, userId: string, before: FixtureMember | null, after: FixtureMember | null) => {
+    const name = registeredUsers.find((user) => user.id === userId)?.displayName ?? userId;
+    memberAudit.unshift({
+      id: fixtureUuid(900 + memberAudit.length),
+      actor: me,
+      resourceType: "project_member",
+      resourceId: userId,
+      action: action as AuditEntryDto["action"],
+      before: before === null ? null : { userId, displayName: name, role: before.role },
+      after: after === null ? null : { userId, displayName: name, role: after.role },
+      createdAt: new Date().toISOString(),
+    });
+  };
+  const lastAdmin = (response: ServerResponse) =>
+    json(response, 409, { error: { code: "PROJECT_LAST_ADMIN", message: "A project needs at least one admin. Make someone else an admin first" } });
+
   let eventSequence = 0;
   let remoteFailure = false;
   const readMarks = new Map<string, string>();
@@ -503,17 +563,62 @@ export async function startRequirementsServiceFixture(): Promise<RequirementsSer
     }
     if (request.method === "GET" && url.pathname === "/v2/users") {
       return json<ListUsersResponse>(response, 200, {
-        items: users.toSorted(
+        items: registeredUsers.toSorted(
           (left, right) =>
             left.displayName.localeCompare(right.displayName) || left.id.localeCompare(right.id),
         ),
       });
     }
     if (request.method === "GET" && url.pathname === "/v2/projects") {
-      return json<ListProjectsResponse>(response, 200, { items: [project], nextCursor: null });
+      return json<ListProjectsResponse>(response, 200, { items: members.has(me.id) ? [projectDto()] : [], nextCursor: null });
     }
     if (request.method === "GET" && url.pathname === `/v2/projects/${project.id}`) {
-      return json<ProjectDto>(response, 200, project);
+      return json<ProjectDto>(response, 200, projectDto());
+    }
+    // 项目成员（项目成员与角色 4.1，与云端同形）：名单；加人（新加入 201 / 已是成员改角色 200）、改角色、移除；最后一位管理员 409。
+    if (url.pathname === `/v2/projects/${project.id}/members`) {
+      if (request.method === "GET") return json<ListProjectMembersResponse>(response, 200, { items: listMembers() });
+      if (request.method === "POST") {
+        const body = (await requestJson(request)) as { userId?: unknown; role?: unknown };
+        const userId = typeof body.userId === "string" ? body.userId : "";
+        const role = body.role === "admin" || body.role === "member" ? body.role : null;
+        if (role === null) return validationError(response);
+        if (!registeredUsers.some((user) => user.id === userId)) return notFound(response);
+        const before = members.get(userId) ?? null;
+        if (before !== null && before.role === "admin" && role === "member" && adminCount() === 1) return lastAdmin(response);
+        const now = new Date().toISOString();
+        const after: FixtureMember = before === null ? { role, addedBy: me, addedAt: now, updatedAt: now } : { ...before, role, updatedAt: now };
+        members.set(userId, after);
+        if (before === null) recordMember("project_member.added", userId, null, after);
+        else if (before.role !== role) recordMember("project_member.role_changed", userId, before, after);
+        publish({ type: "project.members_changed", userId });
+        return json<ProjectMemberDto>(response, before === null ? 201 : 200, memberDto(userId, after));
+      }
+    }
+    const memberMatch = /^\/v2\/projects\/([^/]+)\/members\/([^/]+)$/u.exec(url.pathname);
+    if (memberMatch?.[1] === project.id && memberMatch[2] !== undefined) {
+      const userId = decodeURIComponent(memberMatch[2]);
+      const before = members.get(userId);
+      if (before === undefined) return notFound(response);
+      if (request.method === "PATCH") {
+        const body = (await requestJson(request)) as { role?: unknown };
+        const role = body.role === "admin" || body.role === "member" ? body.role : null;
+        if (role === null) return validationError(response);
+        if (before.role === "admin" && role === "member" && adminCount() === 1) return lastAdmin(response);
+        const after: FixtureMember = { ...before, role, updatedAt: new Date().toISOString() };
+        members.set(userId, after);
+        if (before.role !== role) recordMember("project_member.role_changed", userId, before, after);
+        publish({ type: "project.members_changed", userId });
+        return json<ProjectMemberDto>(response, 200, memberDto(userId, after));
+      }
+      if (request.method === "DELETE") {
+        if (before.role === "admin" && adminCount() === 1) return lastAdmin(response);
+        members.delete(userId);
+        recordMember(userId === me.id ? "project_member.left" : "project_member.removed", userId, before, null);
+        publish({ type: "project.members_changed", userId });
+        response.statusCode = 204;
+        return response.end();
+      }
     }
     if (
       request.method === "GET" &&
@@ -696,6 +801,10 @@ export async function startRequirementsServiceFixture(): Promise<RequirementsSer
     if (request.method === "GET" && url.pathname === "/v2/audit") {
       if (remoteFailure) return remoteUnavailable(response);
       const belongsToProject = url.searchParams.get("projectId") === project.id;
+      // 成员变动只在带 resourceType=project_member 时返回（与云端一致）。
+      if (url.searchParams.get("resourceType") === "project_member") {
+        return json<ListAuditResponse>(response, 200, { items: belongsToProject ? memberAudit : [], nextCursor: null });
+      }
       const entry: AuditEntryDto = {
         id: GATE_C_FIXTURE_IDS.auditStatusChange,
         actor: me,

@@ -14,6 +14,7 @@ import { sessionsRailStep } from "./sessions-rail.js";
 import { mcpSettingsStep } from "./mcp-settings.js";
 import { multiAgentWalkthroughStep } from "./multi-agent-walkthrough.js";
 import { overviewWorkbenchStep } from "./overview-workbench.js";
+import { projectMembersStep } from "./project-members.js";
 import { settingsCodexStep } from "./settings-codex.js";
 import { settingsShellStep } from "./settings-shell.js";
 import { visualCloseoutStep } from "./visual-closeout.js";
@@ -56,6 +57,8 @@ export const gateCSteps = defineGateCSteps(
   capabilitiesPageStep,
   // 能力层一期 C1-5a：我的 MCP 经 SuDuo 转发 + 写操作调用前确认（真实 Codex）+ 会话信息里的能力。排在 C1-4 的 capabilities-page 之后。
   capabilityMountStep,
+  // 项目成员与角色（M2）：项目设置 › 成员：我是管理员 → 加新同事为成员 → 设为管理员 → 移出（收尾时名单与开始时一样）。
+  projectMembersStep,
   visualCloseoutStep,
   a11yAuditStep,
   extensionSeamStep,
@@ -102,6 +105,7 @@ export const gateCStepPrerequisites: Readonly<Record<string, readonly string[]>>
     "mcp-settings": ["v2-user-path"],
     "capabilities-page": ["v2-user-path"],
     "capability-mount": ["v2-user-path"],
+    "project-members": ["v2-user-path"],
     "visual-closeout": ["v2-user-path"],
     "a11y-audit": ["v2-user-path"],
     "extension-seam": [],

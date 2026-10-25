@@ -106,6 +106,10 @@ export interface GateUiText {
     healthTitle: string;
   };
   /** 需求看板接入 Lark（lark-board 步骤）：设置 › Lark、接入、看板、会话头部、改动提案卡与讨论里的系统消息。 */
+  /** 项目成员与角色（M2）：成员页的角色名。 */
+  members: {
+    roles: { admin: string; member: string };
+  };
   lark: {
     /** 登录弹窗成功时的「已登录为 X」。 */
     loginSucceeded: (name: string) => string;
@@ -230,6 +234,9 @@ function buildGateUiText(locale: Locale, dict: unknown): GateUiText {
       configWarningTitle: text("settingsConnection.model.banner.warningTitle"),
       lockReason: templateParts(template("settingsAgent.execution.approval.lockReason")),
       healthTitle: text("settings.diagnostics.healthTitle"),
+    },
+    members: {
+      roles: { admin: text("projectMembers.roles.admin"), member: text("projectMembers.roles.member") },
     },
     lark: {
       loginSucceeded: template("lark.login.succeeded"),
