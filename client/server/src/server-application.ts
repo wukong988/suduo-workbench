@@ -1132,9 +1132,10 @@ export function createSuDuoApplication(
   // 与转给浏览器的是同一帧、同步处理：浏览器据此发出的重取一定在缓存丢掉之后才到。
   remoteEvents.subscribe((signal) => {
     if (signal.type !== "event") return;
-    // 运维账号或分配、项目成员变了：丢掉会话工具的账号缓存（会话信息里的可用数随之对上；执行前本来就重取）。
+    // 运维账号或分配、项目成员变了：后台重取会话工具的账号元数据（会话信息里的可用数随之对上；顺带看出哪些账号的分配中断过，
+    // 之后再分配回来要重新确认首次使用；执行前本来就重取）。
     const ops = opsCacheSignal(signal.event);
-    if (ops !== null) opsTools.dropCache(ops.projectId);
+    if (ops !== null) opsTools.accountsChanged(ops.projectId);
     const lark = larkCacheSignal(signal.event);
     if (lark === null) return;
     larkBoard.dropCache(lark.projectId);

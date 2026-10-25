@@ -112,6 +112,11 @@ export interface OpsCallOptions {
   readonly: boolean;
   /** 兜底挂起、出卡来问（工具服务给出：建卡、等决定、到期按未同意）。 */
   confirm(preview: OpsToolCallPreviewDto, options: ReadonlyArray<{ id: string; decision: string }>): Promise<OpsConfirmOutcome>;
+  /**
+   * 这次调用最晚什么时候要把结果交回（毫秒时间戳；MCP 调用上限减去余量）。等确认用掉的时间从执行时限里扣：执行时限取
+   * min(工具自己的时限, 剩下的预算)，剩得太少就不执行（免得 Agent 那边先超时、结果丢了、模型再重试一遍）。不传为不限。
+   */
+  deadline?: number;
 }
 
 interface CachedAccounts {
@@ -125,8 +130,16 @@ type ExecTool = SuDuoOpsExecToolName;
 export class OpsTools {
   private readonly accountsCache = new Map<string, CachedAccounts>();
   private features: { at: number; value: string[] | null } | null = null;
-  /** 本进程里确认过的生产账号（会话 + 账号）：卡刚被同意、审批表还没写完时也认得（审批表是重启后的来源）。 */
-  private readonly confirmed = new Set<string>();
+  /**
+   * 本进程里确认过的生产账号（会话 + 账号 + 连接信息 → 确认的时刻）：卡刚被同意、审批表还没写完时也认得（审批表是重启后的来源）。
+   * 连接信息（主机、端口、用户名、库）变了就不算确认过（管理员把账号改指向别处之后重新问）。
+   */
+  private readonly confirmed = new Map<string, number>();
+  /**
+   * 账号的分配中断过的时刻（账号 id → 时刻，本进程里看到的）：取凭据时云端说已不再分配、元数据里本人不在分配里、或项目已查不到。
+   * 中断之前的确认不算（取消分配后再分配、移出项目再加回，同一会话重新问首次使用）。
+   */
+  private readonly interruptedAt = new Map<string, number>();
   /**
    * Agent 来问、用户点了同意的运维卡上写的账号（会话 + 调用参数 → 卡上的账号）：之后那次调用带着通行票来时核对——
    * 找到的不是卡上那个账号（改名、同名指向了别的账号），或账号已被改成生产而卡上写的不是生产，就不认这张票、重新出卡；
@@ -163,8 +176,10 @@ export class OpsTools {
 
   /** 账号或分配有变动（云端 ops_accounts.changed）、登录换了人：丢掉缓存。 */
   dropCache(remoteProjectId?: string): void {
-    if (remoteProjectId === undefined) this.accountsCache.clear();
-    else this.accountsCache.delete(remoteProjectId);
+    // 只标过期、不删：下次重取时还要和上次的列表比，看出哪些账号的分配中断了。
+    for (const [projectId, entry] of this.accountsCache) {
+      if (remoteProjectId === undefined || projectId === remoteProjectId) this.accountsCache.set(projectId, { ...entry, at: 0 });
+    }
   }
 
   private async supported(): Promise<boolean> {
@@ -183,10 +198,43 @@ export class OpsTools {
     const userId = this.deps.remote.currentUserId();
     const cached = this.accountsCache.get(remoteProjectId);
     if (!options.fresh && cached !== undefined && cached.userId === userId && this.now() - cached.at <= ACCOUNTS_TTL_MS) return cached.accounts;
-    const response = await this.deps.remote.listOpsAccounts(remoteProjectId);
+    let response: ListOpsAccountsResponse;
+    try {
+      response = await this.deps.remote.listOpsAccounts(remoteProjectId);
+    } catch (error) {
+      // 项目查不到了（被移出项目等）：之前分配给我的账号都算中断过。
+      if (error instanceof ApiError && error.statusCode === 404 && cached !== undefined && cached.userId === userId) {
+        for (const account of cached.accounts) this.markInterrupted(account.id);
+      }
+      throw error;
+    }
     const accounts = response.items.filter((account) => account.assignees === undefined || (userId !== null && account.assignees.some((assignee) => assignee.user.id === userId)));
+    if (cached !== undefined && cached.userId === userId) {
+      // 上次还分配给我、这次不在了：分配中断过（之后再分配回来，首次使用要重新确认）。
+      const now = new Set(accounts.map((account) => account.id));
+      for (const account of cached.accounts) if (!now.has(account.id)) this.markInterrupted(account.id);
+    }
     this.accountsCache.set(remoteProjectId, { at: this.now(), userId, accounts });
     return accounts;
+  }
+
+  /** 账号的分配中断过（见 interruptedAt）。 */
+  markInterrupted(accountId: string): void {
+    this.interruptedAt.set(accountId, this.now());
+    if (this.interruptedAt.size > 5_000) this.interruptedAt.delete(this.interruptedAt.keys().next().value!);
+  }
+
+  /**
+   * 云端推来账号 / 分配 / 成员变动：缓存里有这个项目时在后台重取一次（顺带看出哪些账号的分配中断了）；没有就只丢缓存。
+   * 出错只进日志。
+   */
+  accountsChanged(remoteProjectId: string): void {
+    const cached = this.accountsCache.get(remoteProjectId);
+    if (cached === undefined) return;
+    void this.assigned(remoteProjectId, { fresh: true }).catch((error: unknown) => {
+      this.accountsCache.set(remoteProjectId, { ...cached, at: 0 });
+      this.log({ event: "ops.accounts_refresh_failed", projectId: remoteProjectId, message: reasonCode(error) });
+    });
   }
 
   // ───────────── 工具 ─────────────
@@ -264,6 +312,7 @@ export class OpsTools {
     const usageBase = { tool, statement: parsed.statement };
     if (decision.verdict === "deny") {
       const accountId = account?.id ?? (UUID_PATTERN.test(parsed.account) ? parsed.account : null);
+      if (decision.reason === "not_assigned" && accountId !== null) this.markInterrupted(accountId);
       this.recordUnexecuted(context, accountId, { ...usageBase, status: "rejected", error: decision.reason, durationMs: this.now() - started });
       this.log({ event: "ops.tool.rejected", sessionId: context.sessionId, tool, accountId, reason: decision.reason });
       return failure(denyText(decision, account, t));
@@ -278,9 +327,9 @@ export class OpsTools {
         this.log({ event: "ops.tool.not_approved", sessionId: context.sessionId, tool, accountId: account.id, outcome });
         return failure(outcome === "decline" ? t.reply.declined : outcome === "timeout" ? t.reply.timedOutWaiting : outcome === "no-thread" ? t.reply.noThread : t.reply.interrupted);
       }
-      if (account.environment === "prod") this.rememberConfirmed(context.sessionId, account.id);
+      if (account.environment === "prod") this.rememberConfirmed(context.sessionId, account.id, connectionSignature(preview.account));
     } else if (decision.reason === "ticket") {
-      if (account.environment === "prod") this.rememberConfirmed(context.sessionId, account.id);
+      if (account.environment === "prod") this.rememberConfirmed(context.sessionId, account.id, connectionSignature(approvedAs ?? accountShown(account)));
     } else if (decision.reason === "full_consent") {
       this.deps.consent?.markFullConsent(context.sessionId, mcpToolName(tool));
     }
@@ -288,7 +337,7 @@ export class OpsTools {
       this.recordUnexecuted(context, account.id, { ...usageBase, status: "declined", error: "interrupted", durationMs: this.now() - started });
       return failure(t.reply.interrupted);
     }
-    return this.execute(context, tool, account, parsed, options.signal, started, shown);
+    return this.execute(context, tool, account, parsed, options.signal, started, shown, options.deadline);
   }
 
   /**
@@ -296,15 +345,15 @@ export class OpsTools {
    * 另记下卡上写的环境，通行票来时据此核对。
    */
   approved(sessionId: string, preview: OpsToolCallPreviewDto, args: unknown): void {
-    if (preview.account.environment === "prod") this.rememberConfirmed(sessionId, preview.account.id);
+    if (preview.account.environment === "prod") this.rememberConfirmed(sessionId, preview.account.id, connectionSignature(preview.account));
     this.approvedCards.set(approvalKey(sessionId, args), preview.account);
     if (this.approvedCards.size > 2_000) this.approvedCards.delete(this.approvedCards.keys().next().value!);
   }
 
-  /** 这个生产账号本会话已确认（K18）。 */
-  rememberConfirmed(sessionId: string, accountId: string): void {
-    this.confirmed.add(sessionId + "\u0000" + accountId);
-    if (this.confirmed.size > 5_000) this.confirmed.delete(this.confirmed.values().next().value!);
+  /** 这个生产账号（在这份连接信息下）本会话已确认（K18）。 */
+  rememberConfirmed(sessionId: string, accountId: string, signature: string): void {
+    this.confirmed.set(confirmKey(sessionId, accountId, signature), this.now());
+    if (this.confirmed.size > 5_000) this.confirmed.delete(this.confirmed.keys().next().value!);
   }
 
   /** Agent 来问的卡被拒绝（审批服务转来）：记一条「未同意」（工具服务收不到这次调用，只能在这里记）。从不抛错。 */
@@ -325,23 +374,28 @@ export class OpsTools {
       readonlySession,
       ticket,
       fullConsent: this.deps.consent?.hasFullConsent(sessionId) === true,
-      prodConfirmed: account !== null && account.environment === "prod" && this.prodConfirmed(sessionId, account.id),
+      prodConfirmed: account !== null && account.environment === "prod" && this.prodConfirmed(sessionId, account),
     });
   }
 
   /**
    * 这个生产账号本会话已确认过吗（K18）：本进程记下的，或审批表里本会话有一张这个账号的运维卡被同意过（含重启前的）。
    * 「首次使用」按需求 D4「本会话第一次使用这个账号时确认一次」：本会话里对这个账号同意过任何一张运维卡（首次使用、生产写）都算用过；
-   * 只算卡上写着「生产」的（账号后来才改成生产的，之前在非生产时同意的卡不算）。
+   * 只算卡上写着「生产」的（账号后来才改成生产的，之前在非生产时同意的卡不算）。按「账号 id + 连接信息（主机、端口、用户名、库）」认：
+   * 管理员把账号改指向别的主机 / 端口 / 库 / 用户之后重新问；分配中断过（见 interruptedAt）之后，中断之前的确认也不算。
    */
-  private prodConfirmed(sessionId: string, accountId: string): boolean {
-    if (this.confirmed.has(sessionId + "\u0000" + accountId)) return true;
+  private prodConfirmed(sessionId: string, account: OpsAccountDto): boolean {
+    const signature = connectionSignature(accountShown(account));
+    const since = this.interruptedAt.get(account.id) ?? Number.NEGATIVE_INFINITY;
+    const remembered = this.confirmed.get(confirmKey(sessionId, account.id, signature));
+    if (remembered !== undefined && remembered > since) return true;
     const found = this.deps.approvals.listBySession(sessionId).some((approval) => {
       if (approval.status !== "resolved" || (approval.decision !== "accept" && approval.decision !== "acceptForSession" && approval.decision !== "acceptAlways")) return false;
+      if ((approval.decidedAt ?? approval.requestedAt) <= since) return false;
       const ops = toolCallConfirmationOf(approval.requestPayload)?.ops;
-      return ops?.account.id === accountId && ops.account.environment === "prod";
+      return ops?.account.id === account.id && ops.account.environment === "prod" && connectionSignature(ops.account) === signature;
     });
-    if (found) this.rememberConfirmed(sessionId, accountId);
+    if (found) this.rememberConfirmed(sessionId, account.id, signature);
     return found;
   }
 
@@ -354,10 +408,22 @@ export class OpsTools {
     started: number,
     /** 用户在卡上看到的账号（出了卡、或带通行票时）；没出卡为 null。 */
     shown: ShownAccount | null = null,
+    /** 这次调用最晚交回结果的时刻（见 OpsCallOptions.deadline）。 */
+    deadline?: number,
   ): Promise<ToolResult> {
     const f = toolFormat(context.locale);
     const t = f.t.opsTools;
     const session = this.usageSessionOf(context.sessionId);
+    // 执行时限 = min(工具自己的时限, 这次调用剩下的预算)。剩下的不够就不执行（先于取凭据，不留 started 记录）。
+    const ownLimitMs = tool === "suduo_ssh_exec" ? parsed.timeoutSec * 1000 : tool === "suduo_mysql_query" ? MYSQL_DEFAULTS.queryTimeoutMs : MYSQL_DEFAULTS.executeTimeoutMs;
+    const budgetMs = deadline === undefined ? Number.POSITIVE_INFINITY : deadline - this.now();
+    if (budgetMs < MIN_EXECUTION_BUDGET_MS) {
+      this.recordUnexecuted(context, account.id, { tool, statement: parsed.statement, status: "failed", error: "budget_exhausted", durationMs: this.now() - started });
+      this.log({ event: "ops.tool.budget_exhausted", sessionId: context.sessionId, tool, accountId: account.id });
+      return failure(t.reply.budgetExhausted);
+    }
+    const limitMs = Math.min(ownLimitMs, budgetMs);
+    const limitSec = Math.max(1, Math.floor(limitMs / 1000));
     let credential: OpsCredentialResponse;
     try {
       credential = await this.deps.remote.opsCredential(account.id, {
@@ -372,7 +438,10 @@ export class OpsTools {
       this.recordUnexecuted(context, account.id, { tool, statement: parsed.statement, status: notAssigned ? "rejected" : "failed", error: code ?? reasonCode(error), durationMs: this.now() - started });
       this.dropCache(context.remoteProjectId);
       this.log({ event: "ops.tool.credential_failed", sessionId: context.sessionId, tool, accountId: account.id, code });
-      if (notAssigned) return failure(t.reply.notAssigned);
+      if (notAssigned) {
+        this.markInterrupted(account.id);
+        return failure(t.reply.notAssigned);
+      }
       if (code === "OPS_INSECURE_TRANSPORT") return failure(t.reply.insecure);
       return failure(t.reply.unavailable(f.reasonOf(error)));
     }
@@ -404,18 +473,18 @@ export class OpsTools {
       if (credential.kind === "mysql") {
         const target = mysqlTarget(credential.connection, credential.secret as { password: string });
         if (tool === "suduo_mysql_query") {
-          const result = await executors.mysqlQuery(target, parsed.statement, { maxRows: parsed.maxRows, signal });
+          const result = await executors.mysqlQuery(target, parsed.statement, { maxRows: parsed.maxRows, signal, timeoutMs: limitMs });
           await this.finish(usageId, { status: "succeeded", durationMs: this.now() - started, rowCount: result.rows.length });
           this.log({ event: "ops.tool.executed", sessionId: context.sessionId, tool, accountId: account.id, rows: result.rows.length, durationMs: this.now() - started });
           return textResult(scrub(notice + formatRows(t.reply.queryHeading(label, result.rows.length, result.durationMs), result, t), secrets));
         }
-        const result = await executors.mysqlExecute(target, parsed.statement, { signal });
+        const result = await executors.mysqlExecute(target, parsed.statement, { signal, timeoutMs: limitMs });
         await this.finish(usageId, { status: "succeeded", durationMs: this.now() - started, affectedRows: result.affectedRows });
         this.log({ event: "ops.tool.executed", sessionId: context.sessionId, tool, accountId: account.id, affectedRows: result.affectedRows, durationMs: this.now() - started });
         return textResult(scrub(notice + formatExecute(label, result, t), secrets));
       }
       const target = sshTarget(credential.connection, credential.secret as SshAuth);
-      const result = await executors.ssh(target, parsed.statement, { timeoutMs: parsed.timeoutSec * 1000, signal });
+      const result = await executors.ssh(target, parsed.statement, { timeoutMs: limitMs, signal });
       const completed = !result.timedOut && !result.stoppedAtLimit;
       await this.finish(usageId, {
         status: completed ? "succeeded" : "failed",
@@ -431,7 +500,7 @@ export class OpsTools {
         stdout: result.stdoutTruncated || result.stoppedAtLimit ? scrubTruncatedTail(scrub(result.stdout, secrets), secrets) : result.stdout,
         stderr: result.stderrTruncated || result.stoppedAtLimit ? scrubTruncatedTail(scrub(result.stderr, secrets), secrets) : result.stderr,
       };
-      return textResult(scrub(notice + formatSsh(label, cleaned, parsed.timeoutSec, t), secrets), completed);
+      return textResult(scrub(notice + formatSsh(label, cleaned, limitSec, t), secrets), completed);
     } catch (error) {
       const problem = toOpsError(error, secrets);
       // 写语句等到超时：已经发给服务器了，可能已经生效（复核低 6）。查询超时没有副作用，照常说「已停止」。
@@ -612,6 +681,28 @@ export class OpsTools {
 
 /** 卡上显示的账号（OpsToolCallPreviewDto.account）。 */
 type ShownAccount = OpsToolCallPreviewDto["account"];
+
+/** 剩下的预算少于这个就不执行（取凭据、连接、补记结果、交回都要时间）。 */
+const MIN_EXECUTION_BUDGET_MS = 5_000;
+
+/** 账号现在的样子，按卡上的写法（只取连接信息相关的几项）。 */
+function accountShown(account: OpsAccountDto): Pick<ShownAccount, "host" | "port" | "username" | "database"> {
+  return {
+    host: account.connection.host,
+    port: account.connection.port,
+    username: account.connection.username,
+    database: account.kind === "mysql" ? ((account.connection as OpsMysqlConnection).database ?? null) : null,
+  };
+}
+
+/** 连接信息的签名：主机、端口、用户名、库（「生产账号已确认」按它认）。 */
+function connectionSignature(shown: Pick<ShownAccount, "host" | "port" | "username" | "database">): string {
+  return JSON.stringify([shown.host.toLowerCase(), shown.port, shown.username, shown.database ?? null]);
+}
+
+function confirmKey(sessionId: string, accountId: string, signature: string): string {
+  return sessionId + "\u0000" + accountId + "\u0000" + signature;
+}
 
 function shownTarget(shown: ShownAccount): string {
   const base = `${shown.username}@${shown.host}:${String(shown.port)}`;

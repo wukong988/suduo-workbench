@@ -78,6 +78,7 @@ export const opsTools: typeof zh = {
     timedOutWaiting: "Timed out waiting for the user to confirm, so nothing ran.",
     interrupted: "The call was interrupted, so nothing ran.",
     noThread: "Couldn't find this session's thread, so nothing ran.",
+    budgetExhausted: "Waiting for confirmation used up most of the time for this call, so nothing ran. Call it again.",
     settingsChanged: "An admin just changed this account's settings (environment or read-only), so nothing ran. Call it again.",
     connectionChanged: (shown, actual) => `Note: the confirmation card said ${shown}, but when it ran the account's connection was ${actual} (an admin just changed it).`,
     unreachable: (host, port, why) => `This computer can't reach ${host}:${String(port)} (${why}). You may need to join the internal network or VPN.`,

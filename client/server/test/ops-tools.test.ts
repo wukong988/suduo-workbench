@@ -229,10 +229,10 @@ async function harness(options: { dataDir?: string; features?: string[]; listFai
   approvalService.setToolConsent(consent);
   const text = (result: unknown) => ((result as { content?: Array<{ type: string; text?: string }> }).content ?? []).map((item) => item.text ?? "").join("\n");
   const isError = (result: unknown) => (result as { isError?: boolean }).isError === true;
-  const call = (sessionId: string, name: string, args: Record<string, unknown>, signal = new AbortController().signal) => {
+  const call = (sessionId: string, name: string, args: Record<string, unknown>, signal = new AbortController().signal, toolTimeoutSec = 600) => {
     const toolNames = grants.get(sessionId) ?? toolNamesOf(sessionId) ?? [];
     grants.set(sessionId, toolNames);
-    return tools.callTool({ sessionId, toolNames, toolTimeoutSec: 600 }, name, args, { requestKey: `${sessionId}:${name}:${String(Math.random())}`, signal });
+    return tools.callTool({ sessionId, toolNames, toolTimeoutSec }, name, args, { requestKey: `${sessionId}:${name}:${String(Math.random())}`, signal });
   };
   const pendingCard = async (sessionId: string) => {
     await vi.waitFor(() => expect(approvals.listBySession(sessionId).some((approval) => approval.status === "pending")).toBe(true));
@@ -779,6 +779,115 @@ describe("复核修正（第二轮）", () => {
     const tested = await h.ops.test({ kind: "mysql", connection: { host: "127.0.0.1", port: impostor.port, username: "ro_order", tls: "off", tlsFingerprint: genuine.fingerprint }, secret: { password: MYSQL_PASSWORD } }, "zh-CN");
     expect(tested).toMatchObject({ outcome: "failed", errorKind: "tls_fingerprint_mismatch", tlsFingerprint: testCertificate("impostor").fingerprint, tlsFingerprintMatches: false });
   });
+});
+
+describe("合入前复核修正", () => {
+  /** 生产首次使用卡出来就同意，返回调用结果。 */
+  async function acceptFirstUse(h: Awaited<ReturnType<typeof harness>>, sessionId: string, sql: string) {
+    const pending = h.call(sessionId, "mysql_query", { account: ACCOUNT.roProd, sql });
+    const card = await h.pendingCard(sessionId);
+    expect(toolCallConfirmationOf(card.requestPayload)?.ops?.cardKind).toBe("prod_first_use");
+    await h.approvalService.decide(card.id, { decision: "accept" });
+    return pending;
+  }
+  const pendingCount = (h: Awaited<ReturnType<typeof harness>>, sessionId: string) => h.approvals.listBySession(sessionId).filter((approval) => approval.status === "pending").length;
+
+  it("「生产账号已确认」按账号 + 连接信息认：管理员把账号改指向别的库 / 主机后重新问首次使用，重启后也一样", async () => {
+    const h = await harness();
+    const session = await h.projectSession();
+    expect(h.isError(await acceptFirstUse(h, session.id, "SELECT 1"))).toBe(false);
+    expect(h.isError(await h.call(session.id, "mysql_query", { account: ACCOUNT.roProd, sql: "SELECT 2" }))).toBe(false);
+    expect(pendingCount(h, session.id)).toBe(0);
+    // 改了库：重新问。
+    h.accounts[0] = { ...h.accounts[0]!, connection: { ...h.accounts[0]!.connection, database: "order_archive" } } as OpsAccountDto;
+    expect(h.isError(await acceptFirstUse(h, session.id, "SELECT 3"))).toBe(false);
+    // 重启后（只剩审批表）：同样按连接信息认（连接信息没变就不再问）。
+    h.restart();
+    h.accounts[0] = { ...h.accounts[0]!, connection: { ...h.accounts[0]!.connection, host: "127.0.0.1" } } as OpsAccountDto;
+    expect(h.isError(await h.call(session.id, "mysql_query", { account: ACCOUNT.roProd, sql: "SELECT 4" }))).toBe(false);
+    expect(pendingCount(h, session.id)).toBe(0);
+    // 换了用户名：重新问。
+    h.accounts[0] = { ...h.accounts[0]!, connection: { ...h.accounts[0]!.connection, username: "ro_order_v2" } } as OpsAccountDto;
+    void h.call(session.id, "mysql_query", { account: ACCOUNT.roProd, sql: "SELECT 5" });
+    expect(toolCallConfirmationOf((await h.pendingCard(session.id)).requestPayload)?.ops?.cardKind).toBe("prod_first_use");
+  });
+
+  it("分配中断过（这次调用时不在分配里）之后再分配回来：同一会话重新问首次使用", async () => {
+    const h = await harness();
+    const session = await h.projectSession();
+    await acceptFirstUse(h, session.id, "SELECT 1");
+    const roProd = h.accounts[0]!;
+    h.accounts.splice(0, 1);
+    expect(h.text(await h.call(session.id, "mysql_query", { account: ACCOUNT.roProd, sql: "SELECT 2" }))).toContain("已不再分配给你");
+    h.accounts.unshift(roProd);
+    void h.call(session.id, "mysql_query", { account: ACCOUNT.roProd, sql: "SELECT 3" });
+    expect(toolCallConfirmationOf((await h.pendingCard(session.id)).requestPayload)?.ops?.cardKind).toBe("prod_first_use");
+  });
+
+  it("分配中断由云端推送看出来（两次调用之间取消又分配回来）、或取凭据时云端说不再分配：之后都重新问", async () => {
+    const h = await harness();
+    const session = await h.projectSession();
+    await acceptFirstUse(h, session.id, "SELECT 1");
+    const roProd = h.accounts[0]!;
+    h.accounts.splice(0, 1);
+    h.ops.accountsChanged(PROJECT);
+    await vi.waitFor(() => expect(h.remote.listOpsAccounts.mock.calls.length).toBeGreaterThanOrEqual(3));
+    h.accounts.unshift(roProd);
+    void h.call(session.id, "mysql_query", { account: ACCOUNT.roProd, sql: "SELECT 2" });
+    const card = await h.pendingCard(session.id);
+    expect(toolCallConfirmationOf(card.requestPayload)?.ops?.cardKind).toBe("prod_first_use");
+    await h.approvalService.decide(card.id, { decision: "accept" });
+    // 取凭据时云端说已不再分配（元数据还没跟上）：也算中断过。
+    h.failCredential(new ApiError(404, "OPS_NOT_ASSIGNED", (t) => t.remote.errorCodes.OPS_NOT_ASSIGNED));
+    await vi.waitFor(() => expect(pendingCount(h, session.id)).toBe(0));
+    expect(h.text(await h.call(session.id, "mysql_query", { account: ACCOUNT.roProd, sql: "SELECT 3" }))).toContain("已不再分配给你");
+    h.failCredential(null);
+    void h.call(session.id, "mysql_query", { account: ACCOUNT.roProd, sql: "SELECT 4" });
+    expect(toolCallConfirmationOf((await h.pendingCard(session.id)).requestPayload)?.ops?.cardKind).toBe("prod_first_use");
+  });
+
+  it("执行时限扣掉等确认用掉的时间：MySQL 执行的时限取 min(60 秒, 剩下的预算)", async () => {
+    const seen: number[] = [];
+    const h = await harness({
+      executors: {
+        mysqlExecute: async (_target, _sql, limits = {}) => {
+          seen.push(limits.timeoutMs ?? -1);
+          return { affectedRows: 1, changedRows: null, insertId: null, warningCount: 0, warnings: [], info: null, resultSet: null, durationMs: 1 };
+        },
+      },
+    });
+    const session = await h.projectSession();
+    h.consent.grantFullConsent(session.id);
+    await h.call(session.id, "mysql_execute", { account: ACCOUNT.test, sql: "UPDATE t SET a = 1" });
+    await h.call(session.id, "mysql_execute", { account: ACCOUNT.test, sql: "UPDATE t SET a = 2" }, new AbortController().signal, 40);
+    expect(seen[0]).toBe(60_000);
+    // 40 秒的调用上限减 15 秒余量：剩下约 25 秒。
+    expect(seen[1]).toBeLessThanOrEqual(25_000);
+    expect(seen[1]).toBeGreaterThan(20_000);
+  });
+
+  it("剩下的预算不够（少于 5 秒）：不执行、不取凭据，回「等待确认用掉了大部分时间」并记一条未执行", async () => {
+    const h = await harness();
+    const session = await h.projectSession();
+    h.consent.grantFullConsent(session.id);
+    // 19 秒的调用上限减 15 秒余量：只剩约 4 秒。
+    const result = await h.call(session.id, "ssh_exec", { account: ACCOUNT.sshDev, command: "uptime" }, new AbortController().signal, 19);
+    expect(h.text(result)).toBe("等待确认用掉了大部分时间，这次没有执行，请重新调用。");
+    expect(h.credentials()).toHaveLength(0);
+    expect(h.ssh.commands).toHaveLength(0);
+    await vi.waitFor(() => expect(h.records()).toEqual([expect.objectContaining({ accountId: ACCOUNT.sshDev, status: "failed", error: "budget_exhausted" })]));
+  });
+
+  it("SSH 的时限同样取 min(timeoutSec, 剩下的预算)：到点停止等待，说出实际的秒数", async () => {
+    const h = await harness();
+    h.ssh.handler = () => ({ stdout: "started\n", hang: true });
+    const session = await h.projectSession();
+    h.consent.grantFullConsent(session.id);
+    const started = Date.now();
+    const output = h.text(await h.call(session.id, "ssh_exec", { account: ACCOUNT.sshDev, command: "long-job", timeoutSec: 600 }, new AbortController().signal, 21));
+    expect(Date.now() - started).toBeLessThan(9_000);
+    expect(output).toMatch(/命令超过 [56] 秒还没结束，已停止等待并断开/u);
+  }, 20_000);
 });
 
 describe("凭据不落盘（R4、K15）", () => {

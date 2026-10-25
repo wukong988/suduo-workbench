@@ -90,6 +90,8 @@ export const opsTools = {
     timedOutWaiting: "等用户确认超时，这次没有执行。",
     interrupted: "这次调用已中断，没有执行。",
     noThread: "找不到这个会话的线程，没有执行。",
+    /** 等确认用掉了大部分调用时间（Agent 那边快要超时）：这次不执行。 */
+    budgetExhausted: "等待确认用掉了大部分时间，这次没有执行，请重新调用。",
     settingsChanged: "这个账号的设置刚被管理员修改过（环境或只读），这次没有执行；请重新调用。",
     /** 卡上写的连接信息与执行时的不同（复核低 7：照常执行，告知）。 */
     connectionChanged: (shown: string, actual: string) => `注意：确认卡上写的是 ${shown}，执行时这个账号的连接信息已是 ${actual}（管理员刚改过）。`,

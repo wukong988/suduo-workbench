@@ -82,6 +82,12 @@ const FALLBACK_LOCALE: Locale = "zh-CN";
 /** 经 MCP 的写工具在 Agent 工具超时前多少秒转草稿（S0：Codex 超时既不断开也不取消，只能自己计时）。 */
 const MCP_DRAFT_MARGIN_SEC = 30;
 
+/**
+ * 运维工具的结果要在 Agent 的工具超时之前多少毫秒交回（执行时限 = min(工具自己的时限, 剩下的预算)，团队运维账号复核）：
+ * 留给取凭据、补记结果与回包。
+ */
+const OPS_RESULT_MARGIN_MS = 15_000;
+
 /** 旧的 dynamicTools 通道里 Lark 写工具挂起等确认的时限（同 MCP 通道：工具超时减余量）。 */
 const DYNAMIC_CONFIRM_MS = (SUDUO_MCP_TOOL_TIMEOUT_SEC - MCP_DRAFT_MARGIN_SEC) * 1000;
 
@@ -323,7 +329,16 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
     }
     if (isOpsToolName(internal)) {
       // 运维工具（团队运维账号 O2）：确认策略、只读档、取凭据与执行都在 OpsTools 里（K17）。
-      const result = await this.runOpsTool(context, internal, args, call, startedAt + (this.deps.mcpDraftAfterMs ?? (grant.toolTimeoutSec - MCP_DRAFT_MARGIN_SEC) * 1000), ticket).catch(
+      const result = await this.runOpsTool(
+        context,
+        internal,
+        args,
+        call,
+        startedAt + (this.deps.mcpDraftAfterMs ?? (grant.toolTimeoutSec - MCP_DRAFT_MARGIN_SEC) * 1000),
+        ticket,
+        // 结果最晚这时交回：Agent 给 SuDuo 工具配的超时减余量（等确认用掉的时间从执行时限里扣）。
+        startedAt + grant.toolTimeoutSec * 1000 - OPS_RESULT_MARGIN_MS,
+      ).catch(
         (error: unknown) => failure(f.t.toolReply.dispatch.runFailed(f.reasonOf(error))),
       );
       this.log({ event: "suduo.tool.mcp_call", sessionId, tool: internal, success: result.success, durationMs: Date.now() - startedAt });
@@ -374,6 +389,8 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
     call: { requestKey: string; signal: AbortSignal },
     expiresAt: number,
     ticket: boolean,
+    /** 结果最晚交回的时刻（执行时限从这里扣，见 OpsCallOptions.deadline）。 */
+    deadline: number,
   ): Promise<ToolResult> {
     const ops = this.deps.opsTools;
     const text = toolFormat(context.locale).t.toolReply;
@@ -383,6 +400,7 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
     return ops.call(context, tool, args, {
       signal: call.signal,
       ticket,
+      deadline,
       readonly: this.readonlySession(context.sessionId),
       confirm: (preview, options) => {
         const agentId = this.safeAgentOf(context.sessionId);
@@ -1111,7 +1129,16 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
       const controller = new AbortController();
       this.dynamicCalls.set(request.callRef, controller);
       try {
-        const result = await this.runOpsTool(context, request.tool, args, { requestKey: request.callRef, signal: controller.signal }, Date.now() + DYNAMIC_CONFIRM_MS, false);
+        const callStarted = Date.now();
+        const result = await this.runOpsTool(
+          context,
+          request.tool,
+          args,
+          { requestKey: request.callRef, signal: controller.signal },
+          callStarted + DYNAMIC_CONFIRM_MS,
+          false,
+          callStarted + SUDUO_MCP_TOOL_TIMEOUT_SEC * 1000 - OPS_RESULT_MARGIN_MS,
+        );
         await this.respond(event, request.callRef, result, OPS_RESULT_TEXT_LIMIT);
       } finally {
         this.dynamicCalls.delete(request.callRef);
