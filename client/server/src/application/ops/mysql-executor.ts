@@ -1,13 +1,19 @@
+import { createHash } from "node:crypto";
+import { TLSSocket } from "node:tls";
 import { createConnection, type Connection, type ConnectionOptions, type FieldPacket } from "mysql2";
 import { OpsExecError, scrub, toOpsError } from "./ops-errors.js";
 
 /**
- * MySQL 执行器（团队运维账号 4.4；技术设计 K19、K20）：每次调用一条新连接，用完就断，凭据只在这一次调用的参数里。
+ * MySQL 执行器（团队运维账号 4.4；技术设计 K19、K20、K23）：每次调用一条新连接，用完就断，凭据只在这一次调用的参数里。
  * - 查询：`SET SESSION MAX_EXECUTION_TIME`（不支持的服务器忽略）→ `START TRANSACTION READ ONLY` → 流式读结果，
  *   到行数 / 总长上限即停止并断开 → `ROLLBACK`；
  * - 执行：直接执行（自动提交），返回影响行数与警告；万一返回了结果集也按查询的上限读；
- * - 都关掉多语句（驱动默认）与 LOCAL INFILE（不让服务器读这台电脑上的文件）；TLS「要求」时带 `ssl`（只要求加密，
- *   不校验证书，同 MySQL 客户端的 `--ssl-mode=REQUIRED`）。
+ * - 都关掉多语句（驱动默认）与 LOCAL INFILE（不让服务器读这台电脑上的文件）。
+ * - 加密连接按官方客户端的语义：「不要求」= PREFERRED（先试 TLS、服务器不支持再退回明文）；「要求」= REQUIRED（只要求加密）。
+ *   两种都不校验证书（同官方客户端这两档）。
+ * - 认证加固（依据 ADR-0004「凭据泄露不可逆」，与官方客户端默认一致）：不用 `mysql_clear_password`（明文发密码）；
+ *   明文连接上不向服务器取公钥来加密密码（caching_sha2_password 的完整认证、sha256_password）——冒充的服务器给一把自己的公钥
+ *   就能拿到密码。服务器要完整认证而连接没加密时报「需要加密连接」（归入认证类错误）。
  * - 本机计时到点时先用另一条连接 `KILL QUERY` 那条语句（尽力而为），再断开。
  */
 
@@ -71,7 +77,7 @@ export const MYSQL_DEFAULTS = {
   maxRows: 200,
   maxRowsLimit: 1_000,
   cellMax: 2_000,
-  totalBytes: 256 * 1024,
+  totalBytes: 64 * 1024,
 } as const;
 
 /** 在只读事务里执行一条读语句（调用方已判定为读）。 */
@@ -122,7 +128,74 @@ export async function testMysql(target: MysqlTarget, limits: MysqlLimits = {}): 
   });
 }
 
-function connectionOptions(target: MysqlTarget, limits: MysqlLimits): ConnectionOptions {
+/** 认证插件拒绝时带的原因（mysql2 会改写错误码，用单独的属性带出来，ops-errors 据此归类）。 */
+export type MysqlAuthRefusal = "needs_tls" | "cleartext";
+
+function refusal(reason: MysqlAuthRefusal): Error {
+  const error = new Error(reason === "needs_tls" ? "the server wants the password sent in full over an unencrypted connection" : "the server asked for mysql_clear_password");
+  (error as Error & { suDuoOpsAuth?: MysqlAuthRefusal }).suDuoOpsAuth = reason;
+  return error;
+}
+
+function encrypted(connection: Connection): boolean {
+  const stream = (connection as unknown as { stream?: unknown }).stream;
+  return stream instanceof TLSSocket && stream.encrypted === true;
+}
+
+function sha256(data: Buffer): Buffer {
+  return createHash("sha256").update(data).digest();
+}
+
+/** caching_sha2_password 的快速认证令牌：SHA256(pw) XOR SHA256(SHA256(SHA256(pw)) + scramble)。 */
+function cachingSha2Token(password: string, scramble: Buffer): Buffer {
+  if (password === "") return Buffer.alloc(0);
+  const stage1 = sha256(Buffer.from(password, "utf8"));
+  const stage3 = sha256(Buffer.concat([sha256(stage1), scramble]));
+  return Buffer.from(stage1.map((byte, index) => byte ^ stage3[index]!));
+}
+
+/**
+ * 自己的认证插件（覆盖 mysql2 自带的）：
+ * - caching_sha2_password：快速认证照常；服务器要完整认证时，连接已加密就发密码，没加密就拒绝（不去要服务器公钥）；
+ * - sha256_password：连接已加密才发密码，否则拒绝（同样不去要公钥）；
+ * - mysql_clear_password：一律拒绝。
+ * mysql_native_password 用 mysql2 自带的（挑战应答，不发密码原文）。
+ */
+function hardenedAuthPlugins(password: string): NonNullable<ConnectionOptions["authPlugins"]> {
+  return {
+    mysql_clear_password: () => () => {
+      throw refusal("cleartext");
+    },
+    sha256_password:
+      ({ connection }) =>
+      () => {
+        if (encrypted(connection)) return Buffer.from(`${password}\0`, "utf8");
+        throw refusal("needs_tls");
+      },
+    caching_sha2_password: ({ connection }) => {
+      let state: "initial" | "token_sent" | "done" = "initial";
+      return (data: Buffer) => {
+        if (state === "initial") {
+          state = "token_sent";
+          return cachingSha2Token(password, data.subarray(0, 20));
+        }
+        if (state === "token_sent" && data.length === 1 && data[0] === 0x03) {
+          // 快速认证成功（服务器缓存了这个账号的散列）。
+          state = "done";
+          return null;
+        }
+        if (state === "token_sent" && data.length === 1 && data[0] === 0x04) {
+          state = "done";
+          if (encrypted(connection)) return Buffer.from(`${password}\0`, "utf8");
+          throw refusal("needs_tls");
+        }
+        throw new Error("unexpected caching_sha2_password data from the server");
+      };
+    },
+  };
+}
+
+function connectionOptions(target: MysqlTarget, limits: MysqlLimits, tls: boolean): ConnectionOptions {
   return {
     host: target.host,
     port: target.port,
@@ -138,8 +211,38 @@ function connectionOptions(target: MysqlTarget, limits: MysqlLimits): Connection
     supportBigNumbers: true,
     bigNumberStrings: true,
     charset: "utf8mb4",
-    ...(target.tls === "required" ? { ssl: { rejectUnauthorized: false, minVersion: "TLSv1.2" } } : {}),
+    enableCleartextPlugin: false,
+    authPlugins: hardenedAuthPlugins(target.password),
+    ...(tls ? { ssl: { rejectUnauthorized: false, minVersion: "TLSv1.2" } } : {}),
   };
+}
+
+/**
+ * 建连接并登录：「要求」只走 TLS；「不要求」先试 TLS，服务器不支持 TLS（HANDSHAKE_NO_SSL_SUPPORT）再退回明文。
+ * 返回连接与实际是否加密（KILL QUERY 的第二条连接照同样的方式连）。
+ */
+async function openConnection(target: MysqlTarget, limits: MysqlLimits): Promise<{ connection: Connection; tls: boolean }> {
+  const attempt = (tls: boolean) =>
+    new Promise<{ connection: Connection; tls: boolean }>((resolve, reject) => {
+      const connection = createConnection(connectionOptions(target, limits, tls));
+      // 连接层的错误（断线等）在没有进行中的查询时也会抛到连接上：接住，免得成为未处理的 error 事件。
+      connection.on("error", () => undefined);
+      connection.connect((error) => {
+        if (error) {
+          connection.destroy();
+          reject(error);
+          return;
+        }
+        resolve({ connection, tls });
+      });
+    });
+  if (target.tls === "required") return attempt(true);
+  try {
+    return await attempt(true);
+  } catch (error) {
+    if ((error as { code?: unknown }).code === "HANDSHAKE_NO_SSL_SUPPORT") return attempt(false);
+    throw error;
+  }
 }
 
 /**
@@ -154,16 +257,15 @@ async function withConnection<T>(
 ): Promise<T> {
   const secrets = secretsOf(target);
   const started = Date.now();
-  const connection = createConnection(connectionOptions(target, limits));
-  // 连接层的错误（断线等）在没有进行中的查询时也会抛到连接上：接住，免得成为未处理的 error 事件。
-  connection.on("error", () => undefined);
+  let opened: { connection: Connection; tls: boolean } | null = null;
   let finished = false;
   let timer: NodeJS.Timeout | null = null;
   const stop = new Promise<never>((_, reject) => {
     const fail = (error: OpsExecError) => {
       if (finished) return;
       finished = true;
-      void killQuery(target, limits, connection).finally(() => connection.destroy());
+      const current = opened;
+      if (current !== null) void killQuery(target, limits, current.connection, current.tls).finally(() => current.connection.destroy());
       reject(error);
     };
     timer = setTimeout(() => fail(new OpsExecError("timeout", `timed out after ${String(Math.round(timeoutMs / 1000))}s`, { timeoutSec: Math.round(timeoutMs / 1000) })), timeoutMs + 1_000);
@@ -175,13 +277,21 @@ async function withConnection<T>(
   });
   stop.catch(() => undefined);
   try {
-    const result = await Promise.race([operation(connection, started), stop]);
+    const result = await Promise.race([
+      openConnection(target, limits).then((value) => {
+        opened = value;
+        // 计时已到（或已中止）：刚连上的连接直接断开。
+        if (finished) value.connection.destroy();
+        return operation(value.connection, started);
+      }),
+      stop,
+    ]);
     finished = true;
-    closeQuietly(connection);
+    if (opened !== null) closeQuietly((opened as { connection: Connection }).connection);
     return result;
   } catch (error) {
     finished = true;
-    connection.destroy();
+    if (opened !== null) (opened as { connection: Connection }).connection.destroy();
     throw toOpsError(error, secrets);
   } finally {
     if (timer !== null) clearTimeout(timer);
@@ -202,10 +312,10 @@ function closeQuietly(connection: Connection): void {
 }
 
 /** 本机计时到点：用另一条连接停掉那条语句（服务器上可能还在跑）。尽力而为，2 秒为限。 */
-async function killQuery(target: MysqlTarget, limits: MysqlLimits, connection: Connection): Promise<void> {
+async function killQuery(target: MysqlTarget, limits: MysqlLimits, connection: Connection, tls: boolean): Promise<void> {
   const threadId = connection.threadId;
   if (typeof threadId !== "number" || threadId <= 0) return;
-  const killer = createConnection({ ...connectionOptions(target, limits), connectTimeout: 2_000 });
+  const killer = createConnection({ ...connectionOptions(target, limits, tls), connectTimeout: 2_000 });
   killer.on("error", () => undefined);
   await Promise.race([
     run(killer, `KILL QUERY ${String(threadId)}`).catch(() => undefined),

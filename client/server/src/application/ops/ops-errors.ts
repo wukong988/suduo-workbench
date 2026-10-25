@@ -29,6 +29,11 @@ const UNREACHABLE_CODES = new Set(["ECONNREFUSED", "ETIMEDOUT", "EHOSTUNREACH", 
 /** MySQL 的「执行时间超过 MAX_EXECUTION_TIME」。 */
 const MYSQL_QUERY_TIMEOUT = 3024;
 const MYSQL_ACCESS_DENIED = 1045;
+/** ER_SECURE_TRANSPORT_REQUIRED：服务器要求加密连接。 */
+const MYSQL_INSECURE_TRANSPORT = 3159;
+/** 认证加固拒绝的原因码（OpsExecError.extra.code）。 */
+export const MYSQL_NEEDS_TLS = "OPS_MYSQL_NEEDS_TLS";
+export const MYSQL_CLEARTEXT_REFUSED = "OPS_MYSQL_CLEARTEXT_REFUSED";
 
 /**
  * 把执行时的异常归类（已是 OpsExecError 的原样返回，只再抹一次凭据）。secrets：这次用到的凭据原文（密码、私钥、口令）。
@@ -42,6 +47,12 @@ export function toOpsError(error: unknown, secrets: readonly string[]): OpsExecE
   const code = typeof record["code"] === "string" ? record["code"] : undefined;
   const errno = typeof record["errno"] === "number" ? record["errno"] : undefined;
   const level = typeof record["level"] === "string" ? record["level"] : undefined;
+  // MySQL 认证加固拒绝的（mysql-executor 的认证插件）：归入认证类，带原因（K23）。
+  const authRefusal = record["suDuoOpsAuth"];
+  if (authRefusal === "needs_tls") return new OpsExecError("auth_failed", message, { code: MYSQL_NEEDS_TLS });
+  if (authRefusal === "cleartext" || code === "MYSQL_CLEAR_PASSWORD_NOT_ENABLED") return new OpsExecError("auth_failed", message, { code: MYSQL_CLEARTEXT_REFUSED });
+  // 服务器开了 require_secure_transport、而连接没加密（服务器又不支持 TLS 时才会这样）。
+  if (errno === MYSQL_INSECURE_TRANSPORT) return new OpsExecError("tls", message, { code: errno });
   if (errno === MYSQL_ACCESS_DENIED || code === "ER_ACCESS_DENIED_ERROR") return new OpsExecError("auth_failed", message, { code: errno ?? code! });
   if (errno === MYSQL_QUERY_TIMEOUT) return new OpsExecError("timeout", message, { code: errno });
   if (level === "client-authentication" || /All configured authentication methods failed/iu.test(message)) return new OpsExecError("auth_failed", message);

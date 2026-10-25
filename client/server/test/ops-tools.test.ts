@@ -45,7 +45,7 @@ import type { RequirementsRemoteClient } from "../src/infrastructure/requirement
 import { RequirementsSettingsStore } from "../src/infrastructure/requirements-v2/settings-store.js";
 import { suDuoHookDecision } from "../src/infrastructure/runtime/claude/claude-permissions.js";
 import { RuntimeRegistry } from "../src/infrastructure/runtime/runtime-registry.js";
-import { FakeMysql, FakeSsh } from "./helpers/fake-ops-servers.js";
+import { EvilMysql, FakeMysql, FakeSsh } from "./helpers/fake-ops-servers.js";
 
 /**
  * 会话里的运维工具（团队运维账号 4.4、4.6、R3–R12；技术设计 K14–K18、K23）：挂在哪些会话、列账号、确认策略在调用前
@@ -568,6 +568,17 @@ describe("确认策略：工具服务兜底（Agent 没来问）", () => {
     for (const entry of h.finishes()) expect(JSON.stringify(entry)).not.toContain(MYSQL_PASSWORD);
     expect(h.finishes().map((entry) => entry.input.status)).toEqual(["failed", "failed"]);
     expect(JSON.stringify(h.logs)).not.toContain(MYSQL_PASSWORD);
+  });
+
+  it("服务器在明文连接上要完整认证（冒充或没开 TLS）：回「需要加密连接」，不发密码", async () => {
+    const h = await harness();
+    const evil = await new EvilMysql("full_auth").start();
+    cleanups.push(() => evil.close());
+    h.accounts[1] = { ...h.accounts[1]!, connection: { ...h.accounts[1]!.connection, port: evil.port } } as OpsAccountDto;
+    const session = await h.projectSession();
+    expect(h.text(await h.call(session.id, "mysql_query", { account: ACCOUNT.test, sql: "SELECT 1" }))).toContain("这台 MySQL 需要加密连接才能用「订单库-测试」这个账号登录");
+    expect(evil.received.some((packet) => packet.includes(Buffer.from(MYSQL_PASSWORD)))).toBe(false);
+    expect(h.finishes().at(-1)!.input).toMatchObject({ status: "failed" });
   });
 
   it("结果里出现密码也抹掉", async () => {

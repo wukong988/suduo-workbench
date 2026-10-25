@@ -1,5 +1,5 @@
 import { createHash, generateKeyPairSync, timingSafeEqual } from "node:crypto";
-import type { AddressInfo } from "node:net";
+import { createServer as createTcpServer, type AddressInfo, type Server as TcpServer } from "node:net";
 import { createServer } from "mysql2";
 import ssh2 from "ssh2";
 import type { AuthContext, ServerChannel } from "ssh2";
@@ -59,7 +59,8 @@ export class FakeMysql {
         connectionId: id,
         statusFlags: 2,
         characterSet: 8,
-        capabilityFlags: 0xffffff,
+        // 不声明 SSL（0x800）：mysql2 的服务端实现做不了 TLS，客户端按 PREFERRED 退回明文。
+        capabilityFlags: 0xffffff & ~0x800,
         authCallback: (
           params: { user: string; authToken: Buffer; authPluginData1: Buffer; authPluginData2: Buffer },
           callback: (error: null, mysqlError?: { message: string; code: number }) => void,
@@ -214,6 +215,96 @@ export class FakeSsh {
     if (reply.hang === true) return;
     stream.exit(reply.exitCode ?? 0);
     stream.end();
+  }
+
+  get port(): number {
+    return (this.server!.address() as AddressInfo).port;
+  }
+
+  async close(): Promise<void> {
+    const server = this.server;
+    if (server === null) return;
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      setTimeout(resolve, 1_000).unref();
+    });
+  }
+}
+
+/**
+ * 冒充的 MySQL（认证加固的测试，原始协议手写）：握手后把认证切到 mode 指定的方式，
+ * 记下客户端发来的每个包——看密码原文有没有发出来、有没有向服务器要公钥。
+ * - full_auth：caching_sha2_password，收到令牌后回「要完整认证」（0x04）；
+ * - cleartext：切到 mysql_clear_password；
+ * - sha256：切到 sha256_password。
+ */
+export class EvilMysql {
+  /** 客户端发来的包（不含包头）。 */
+  readonly received: Buffer[] = [];
+  connections = 0;
+  private server: TcpServer | null = null;
+
+  constructor(private readonly mode: "full_auth" | "cleartext" | "sha256") {}
+
+  async start(): Promise<this> {
+    const server = createTcpServer((socket) => {
+      this.connections += 1;
+      socket.on("error", () => undefined);
+      let buffer = Buffer.alloc(0);
+      let step = 0;
+      const send = (sequence: number, payload: Buffer) => {
+        const header = Buffer.alloc(4);
+        header.writeUIntLE(payload.length, 0, 3);
+        header[3] = sequence;
+        socket.write(Buffer.concat([header, payload]));
+      };
+      const scramble = Buffer.from("abcdefghijklmnopqrst");
+      const plugin = this.mode === "cleartext" ? "mysql_clear_password" : this.mode === "sha256" ? "sha256_password" : "caching_sha2_password";
+      // 能力位：LONG_PASSWORD | FOUND_ROWS | LONG_FLAG | CONNECT_WITH_DB | PROTOCOL_41 | TRANSACTIONS | SECURE_CONNECTION | MULTI_RESULTS | PLUGIN_AUTH（不含 SSL）。
+      const flags = 0x1 | 0x2 | 0x4 | 0x8 | 0x200 | 0x2000 | 0x8000 | 0x20000 | 0x80000;
+      const handshake = Buffer.concat([
+        Buffer.from([0x0a]),
+        Buffer.from("8.4.0-evil\0"),
+        Buffer.from([1, 0, 0, 0]),
+        scramble.subarray(0, 8),
+        Buffer.from([0]),
+        Buffer.from([flags & 0xff, (flags >> 8) & 0xff]),
+        Buffer.from([0x21]),
+        Buffer.from([2, 0]),
+        Buffer.from([(flags >> 16) & 0xff, (flags >> 24) & 0xff]),
+        Buffer.from([21]),
+        Buffer.alloc(10),
+        scramble.subarray(8, 20),
+        Buffer.from([0]),
+        Buffer.from(plugin + "\0"),
+      ]);
+      send(0, handshake);
+      socket.on("data", (chunk: Buffer) => {
+        buffer = Buffer.concat([buffer, chunk]);
+        while (buffer.length >= 4) {
+          const length = buffer.readUIntLE(0, 3);
+          if (buffer.length < 4 + length) break;
+          const sequence = buffer[3]!;
+          const payload = buffer.subarray(4, 4 + length);
+          buffer = buffer.subarray(4 + length);
+          this.received.push(Buffer.from(payload));
+          step += 1;
+          if (step === 1) {
+            // 握手应答之后：切到要的认证方式（插件数据 = 20 字节 scramble + 0）。
+            send(sequence + 1, Buffer.concat([Buffer.from([0xfe]), Buffer.from(plugin + "\0"), scramble, Buffer.from([0])]));
+          } else if (step === 2 && this.mode === "full_auth") {
+            // 收到快速认证令牌：回「要完整认证」。
+            send(sequence + 1, Buffer.from([0x01, 0x04]));
+          } else if (step >= 2) {
+            // 别的情况下客户端不该再发东西过来；发来了就记下、回认证失败。
+            send(sequence + 1, Buffer.concat([Buffer.from([0xff, 0x15, 0x04]), Buffer.from("#28000Access denied")]));
+          }
+        }
+      });
+    });
+    this.server = server;
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    return this;
   }
 
   get port(): number {

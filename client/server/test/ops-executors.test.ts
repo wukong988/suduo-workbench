@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { OpsExecError } from "../src/application/ops/ops-errors.js";
 import { renderCell, runMysqlExecute, runMysqlQuery, testMysql, type MysqlTarget } from "../src/application/ops/mysql-executor.js";
 import { probeSshHostKey, runSshCommand, sshFingerprint, testSsh, type SshTarget } from "../src/application/ops/ssh-executor.js";
-import { FakeMysql, FakeSsh } from "./helpers/fake-ops-servers.js";
+import { EvilMysql, FakeMysql, FakeSsh } from "./helpers/fake-ops-servers.js";
 
 /**
  * 运维执行器（团队运维账号 4.4；技术设计 K19–K21、K23）：用 mysql2 自带的服务端实现、ssh2 的 Server 当假服务，
@@ -120,6 +120,53 @@ describe("MySQL 执行器", () => {
     expect(renderCell(Buffer.from([0xde, 0xad]))).toEqual({ value: "0xdead", clipped: false });
     expect(renderCell({ a: 1 })).toEqual({ value: '{"a":1}', clipped: false });
     expect(renderCell("中文".repeat(10), 5)).toEqual({ value: "中文中文中…", clipped: true });
+  });
+});
+
+describe("MySQL 认证加固（ADR-0004「凭据泄露不可逆」，同官方客户端默认）", () => {
+  const target = (port: number, tls: "off" | "required" = "off"): MysqlTarget => ({ host: "127.0.0.1", port, username: "ro_order", password: PASSWORD, tls });
+  const leaked = (fake: EvilMysql) => fake.received.some((packet) => packet.includes(Buffer.from(PASSWORD)));
+
+  it("「不要求」= PREFERRED：服务器不支持 TLS 时退回明文照常登录", async () => {
+    const { fake, target: plain } = await mysqlServer();
+    expect(await testMysql({ ...plain, tls: "off" })).toMatchObject({ serverVersion: "8.4.0-fake" });
+    // 先试过一次 TLS（服务器不支持，没发任何东西就断开），再用明文连上。
+    expect(fake.connections).toBe(2);
+  });
+
+  it("「要求」：服务器不支持 TLS 就不连（报加密连接失败），不退回明文", async () => {
+    const { fake, target: plain } = await mysqlServer();
+    await expect(testMysql({ ...plain, tls: "required" })).rejects.toMatchObject({ kind: "tls" });
+    expect(fake.users).toEqual([]);
+  });
+
+  it("冒充的服务器在明文连接上要完整认证（caching_sha2_password）：不发密码、不要公钥，报「需要加密连接」", async () => {
+    const fake = await new EvilMysql("full_auth").start();
+    cleanups.push(() => fake.close());
+    const error = (await testMysql(target(fake.port)).catch((caught: unknown) => caught)) as OpsExecError;
+    expect(error).toBeInstanceOf(OpsExecError);
+    expect(error).toMatchObject({ kind: "auth_failed", extra: { code: "OPS_MYSQL_NEEDS_TLS" } });
+    expect(leaked(fake)).toBe(false);
+    // 握手应答 + 快速认证令牌，之后什么都没发（0x02 = 向服务器要公钥）。
+    expect(fake.received).toHaveLength(2);
+    expect(fake.received[1]).toHaveLength(32);
+    expect(fake.received.some((packet) => packet.length === 1 && packet[0] === 0x02)).toBe(false);
+  });
+
+  it("冒充的服务器要 mysql_clear_password：一律不发，报认证类错误", async () => {
+    const fake = await new EvilMysql("cleartext").start();
+    cleanups.push(() => fake.close());
+    await expect(testMysql(target(fake.port))).rejects.toMatchObject({ kind: "auth_failed", extra: { code: "OPS_MYSQL_CLEARTEXT_REFUSED" } });
+    expect(leaked(fake)).toBe(false);
+    expect(fake.received).toHaveLength(1);
+  });
+
+  it("冒充的服务器在明文连接上切到 sha256_password：不发密码、不要公钥", async () => {
+    const fake = await new EvilMysql("sha256").start();
+    cleanups.push(() => fake.close());
+    await expect(testMysql(target(fake.port))).rejects.toMatchObject({ kind: "auth_failed", extra: { code: "OPS_MYSQL_NEEDS_TLS" } });
+    expect(leaked(fake)).toBe(false);
+    expect(fake.received).toHaveLength(1);
   });
 });
 

@@ -9,7 +9,7 @@ export const opsTools: typeof zh = {
     },
     mysqlQuery: {
       description:
-        "Run one read-only statement (SELECT, SHOW, DESCRIBE, EXPLAIN, WITH built on them, TABLE, VALUES) on a MySQL ops account, inside a read-only transaction. One statement per call. Returns: the first line names the account and row count; the second is `columns: [...]` (a JSON array of column names); then one JSON array per row, with NULL as null. At most 200 rows by default (maxRows up to 1000), cells over 2000 characters are cut, and the whole result is capped at 256 KB, marked when cut. Narrow with WHERE / LIMIT if you need more. Queries running over 30 seconds are stopped. The first use of a production account in a session asks the user first. Use suduo_mysql_execute for writes. Results go to you and the model service, so don't query sensitive data the task doesn't need.",
+        "Run one read-only statement (SELECT, SHOW, DESCRIBE, EXPLAIN, WITH built on them, TABLE, VALUES) on a MySQL ops account, inside a read-only transaction. One statement per call. Returns: the first line names the account and row count; the second is `columns: [...]` (a JSON array of column names); then one JSON array per row, with NULL as null. At most 200 rows by default (maxRows up to 1000), cells over 2000 characters are cut, and the whole result is capped at 64 KB, marked when cut. Narrow with WHERE / LIMIT if you need more. Queries running over 30 seconds are stopped. The first use of a production account in a session asks the user first. Use suduo_mysql_execute for writes. Results go to you and the model service, so don't query sensitive data the task doesn't need.",
       account: "Ops account id (from suduo_ops_accounts).",
       sql: "One read-only SQL statement.",
       maxRows: "At most this many rows (default 200, at most 1000).",
@@ -82,6 +82,9 @@ export const opsTools: typeof zh = {
     unreachable: (host, port, why) => `This computer can't reach ${host}:${String(port)} (${why}). You may need to join the internal network or VPN.`,
     unreachableWhy: { timeout: "timed out", refused: "connection refused", notFound: "host not found", other: "connection dropped" },
     authFailed: (name) => `Wrong username or password. Ask an admin to check "${name}".`,
+    needsTls: (name) =>
+      `This MySQL server needs an encrypted connection to sign in as "${name}" (it doesn't offer TLS, and SuDuo doesn't send passwords over unencrypted connections). Ask an admin to enable TLS on the server and set the account's encrypted connection to Required.`,
+    cleartextRefused: (name) => `This MySQL server wants the password for "${name}" sent in plain text (mysql_clear_password), which SuDuo doesn't do. Ask an admin to switch the account to another authentication method.`,
     hostKeyMissing: "This SSH account has no pinned server fingerprint, so SuDuo won't connect. Ask an admin to test the connection in Ops accounts and save the fingerprint.",
     hostKeyMismatch: (expected, actual) =>
       `The server fingerprint doesn't match: the server may be an impostor, or it was reinstalled. Ask an admin to test the connection again. (Saved ${expected}, got ${actual})`,

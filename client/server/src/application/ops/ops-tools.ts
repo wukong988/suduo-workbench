@@ -40,7 +40,7 @@ import { failure, textResult, toolFormat, type ToolResult } from "../session-too
 import type { ToolSessionContext } from "../session-tools/requirement-tools.js";
 import { mcpToolName } from "../session-tools/catalog.js";
 import { decideOps, type OpsDecision, type OpsDenyReason } from "./ops-consent-policy.js";
-import { OpsExecError, scrub, scrubTruncatedTail, toOpsError } from "./ops-errors.js";
+import { MYSQL_CLEARTEXT_REFUSED, MYSQL_NEEDS_TLS, OpsExecError, scrub, scrubTruncatedTail, toOpsError } from "./ops-errors.js";
 import { MYSQL_DEFAULTS, runMysqlExecute, runMysqlQuery, testMysql, type MysqlRows, type MysqlTarget } from "./mysql-executor.js";
 import { SSH_DEFAULTS, normalizeFingerprint, runSshCommand, testSsh, type SshAuth, type SshTarget } from "./ssh-executor.js";
 
@@ -62,8 +62,11 @@ const FEATURES_TTL_MS = 5 * 60_000;
 export const OPS_FEATURE = "ops_accounts_v1";
 /** 查看密码时界面显示多久（需求 D6）。 */
 const REVEAL_DISPLAY_SECONDS = 30;
-/** 运维工具结果的文字上限（结果本身由执行器按 K20 限到 256 KB；输出另加说明行）。 */
-export const OPS_RESULT_TEXT_LIMIT = MYSQL_DEFAULTS.totalBytes + 16 * 1024;
+/**
+ * 运维工具结果的文字上限：结果本身由执行器限过（MySQL 查询总长 64 KB；SSH 标准输出 / 错误输出各 64 KB），这里给到两者之和再加说明行，
+ * 不再按通用的 12000 字截。
+ */
+export const OPS_RESULT_TEXT_LIMIT = 2 * SSH_DEFAULTS.outputMax + 16 * 1024;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 
 export interface OpsToolsRemote {
@@ -685,6 +688,8 @@ function errorText(problem: OpsExecError, account: { name: string; connection: O
       return t.reply.unreachable(host, port, why);
     }
     case "auth_failed":
+      if (problem.extra.code === MYSQL_NEEDS_TLS) return t.reply.needsTls(account.name);
+      if (problem.extra.code === MYSQL_CLEARTEXT_REFUSED) return t.reply.cleartextRefused(account.name);
       return t.reply.authFailed(account.name);
     case "host_key_missing":
       return t.reply.hostKeyMissing;

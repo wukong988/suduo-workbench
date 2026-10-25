@@ -12,7 +12,7 @@ export const opsTools = {
     },
     mysqlQuery: {
       description:
-        "在指定 MySQL 账号上执行一条只读语句（SELECT、SHOW、DESCRIBE、EXPLAIN、以它们为主体的 WITH、TABLE、VALUES），在只读事务里执行。一次一条，不要带多条语句。返回：第一行是账号与行数；第二行 `columns: [...]`（列名的 JSON 数组）；之后每行一个 JSON 数组，NULL 为 null。默认最多 200 行（maxRows 最多 1000），单元格超过 2000 字截断，结果总长以 256 KB 为限，超出时标明已截断——需要更多请加 WHERE / LIMIT。查询超过 30 秒会被中止。生产账号在本会话第一次使用时会先请用户确认。写语句请用 suduo_mysql_execute。查询结果会交给你和模型服务，不要查与任务无关的敏感数据。",
+        "在指定 MySQL 账号上执行一条只读语句（SELECT、SHOW、DESCRIBE、EXPLAIN、以它们为主体的 WITH、TABLE、VALUES），在只读事务里执行。一次一条，不要带多条语句。返回：第一行是账号与行数；第二行 `columns: [...]`（列名的 JSON 数组）；之后每行一个 JSON 数组，NULL 为 null。默认最多 200 行（maxRows 最多 1000），单元格超过 2000 字截断，结果总长以 64 KB 为限，超出时标明已截断——需要更多请加 WHERE / LIMIT。查询超过 30 秒会被中止。生产账号在本会话第一次使用时会先请用户确认。写语句请用 suduo_mysql_execute。查询结果会交给你和模型服务，不要查与任务无关的敏感数据。",
       account: "运维账号编号（suduo_ops_accounts 列出的 id）。",
       sql: "一条只读 SQL 语句。",
       maxRows: "最多返回几行（默认 200，最多 1000）。",
@@ -95,6 +95,9 @@ export const opsTools = {
     unreachable: (host: string, port: number, why: string) => `你这台电脑连不到 ${host}:${String(port)}（${why}），可能需要接入内网或 VPN。`,
     unreachableWhy: { timeout: "超时", refused: "拒绝连接", notFound: "找不到主机", other: "连接中断" },
     authFailed: (name: string) => `账号或密码不对，请联系管理员检查「${name}」。`,
+    needsTls: (name: string) =>
+      `这台 MySQL 需要加密连接才能用「${name}」这个账号登录（服务器没有提供 TLS，SuDuo 不在明文连接上发送密码）：请管理员给服务器启用 TLS，并把账号的加密连接改为「要求」。`,
+    cleartextRefused: (name: string) => `这台 MySQL 要求以明文方式发送「${name}」的密码（mysql_clear_password），SuDuo 不这样发送；请管理员给这个账号换一种认证方式。`,
     hostKeyMissing: "这个 SSH 账号还没有固定服务器指纹，SuDuo 不连；请管理员在运维账号里测试连接并保存指纹。",
     hostKeyMismatch: (expected: string, actual: string) =>
       `服务器指纹不符，可能被冒充或服务器重装过；请管理员重新测试连接确认。（登记的 ${expected}，这次的 ${actual}）`,
