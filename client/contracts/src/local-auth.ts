@@ -59,3 +59,21 @@ export function isLocalAuthNextPath(next: string): boolean {
   }
   return !next.includes("\\");
 }
+
+/**
+ * 启动链接实际跳回的地址：先按规则校验，再规范化（非 ASCII、空格等转成百分号编码，响应头里放得下），规范化后仍须是本站相对路径；
+ * 不合规、处理不了的一律跳回 `/`。
+ */
+export function normalizeLocalAuthNextPath(next: string | undefined): string {
+  if (next === undefined || !isLocalAuthNextPath(next)) return "/";
+  const base = "http://suduo.invalid";
+  let url: URL;
+  try {
+    url = new URL(next, base);
+  } catch {
+    return "/";
+  }
+  if (url.origin !== base) return "/";
+  const normalized = url.pathname + url.search + url.hash;
+  return isLocalAuthNextPath(normalized) && /^[\x21-\x7e]+$/.test(normalized) ? normalized : "/";
+}

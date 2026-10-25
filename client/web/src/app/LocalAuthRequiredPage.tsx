@@ -7,6 +7,8 @@ import { useT } from "../i18n/provider.js";
  */
 export function LocalAuthRequiredPage() {
   const t = useT().setup.localAuth;
+  const bridge = desktopBridge();
+  const reopen = bridge?.reopen === undefined ? null : () => bridge.reopen?.();
   return (
     <div className="grid h-full w-full place-items-center overflow-auto bg-background p-6 text-foreground" data-testid="local-auth-required">
       <main className="w-[560px] max-w-full rounded-lg border border-border bg-card p-8 shadow-overlay" aria-labelledby="local-auth-title">
@@ -25,18 +27,17 @@ export function LocalAuthRequiredPage() {
             <code>pnpm start</code>
           </pre>
         </section>
-        <p className="m-0 mb-3 text-small text-subtle-foreground">{t.reloadHint}</p>
+        <p className="m-0 mb-3 text-small text-subtle-foreground">{t.addressHint}</p>
         <button
           type="button"
           className="h-8 rounded-md border border-border-strong bg-card px-3 text-small font-medium text-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
           onClick={() => {
-            // 桌面应用的窗口：让外壳重新换启动码再打开（重新加载本身不带口令）；浏览器里重新加载即可（别的入口打开过就有 Cookie 了）。
-            const bridge = desktopBridge();
-            if (bridge?.reopen !== undefined) bridge.reopen();
+            // 桌面应用的窗口：让外壳重新换启动码再打开（重新加载本身不带口令）；浏览器里只是重新加载（从启动入口打开过才进得去）。
+            if (reopen !== null) reopen();
             else window.location.reload();
           }}
         >
-          {t.reload}
+          {reopen !== null ? t.reopen : t.reload}
         </button>
       </main>
     </div>

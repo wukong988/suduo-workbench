@@ -15,8 +15,8 @@ import {
   LOCAL_AUTH_LAUNCH_CODES_PATH,
   LOCAL_AUTH_LAUNCH_PATH,
   LOCAL_AUTH_STATUS_PATH,
-  isLocalAuthNextPath,
   isLocale,
+  normalizeLocalAuthNextPath,
   type HealthzResponse,
   type Locale,
   type LocalAuthLaunchCodeResponse,
@@ -1658,7 +1658,8 @@ function registerLocalAuthRoutes(server: FastifyInstance, localAuth: LocalAuth):
   server.get(LOCAL_AUTH_LAUNCH_PATH, async (request, reply) => {
     const query = queryObject(request.query);
     const code = typeof query["code"] === "string" ? query["code"] : "";
-    const next = typeof query["next"] === "string" && isLocalAuthNextPath(query["next"]) ? query["next"] : "/";
+    // 先校验再规范化（非 ASCII 的路径直接放进 Location 会让响应出错）；不合规的跳回首页。
+    const next = normalizeLocalAuthNextPath(typeof query["next"] === "string" ? query["next"] : undefined);
     const token = code === "" ? null : localAuth.exchange(code);
     if (token !== null) reply.header("Set-Cookie", localAuthSetCookie(requestPort(request), token));
     return reply

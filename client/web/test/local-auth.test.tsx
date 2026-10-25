@@ -131,6 +131,24 @@ describe("本机口令：整页说明", () => {
     expect(page!.querySelector("button")?.textContent).toBe(t.reload);
   });
 
+  it("书签 / localhost 的提示；桌面应用的窗口里按钮让外壳重新换码打开（不只是重新加载）", async () => {
+    const reopen = vi.fn();
+    (window as unknown as { suDuoDesktop?: unknown }).suDuoDesktop = { info: async () => ({}), setLocale: () => undefined, reopen };
+    try {
+      markLocalAuthRequired();
+      const node = await render(<AppRoot />);
+      const page = node.querySelector("[data-testid='local-auth-required']");
+      expect(page?.textContent).toContain("127.0.0.1");
+      expect(page?.textContent).not.toContain("重新加载后就能用");
+      const button = page?.querySelector("button");
+      expect(button?.textContent).toBe("重新打开");
+      await act(async () => button?.click());
+      expect(reopen).toHaveBeenCalledTimes(1);
+    } finally {
+      delete (window as unknown as { suDuoDesktop?: unknown }).suDuoDesktop;
+    }
+  });
+
   it("英文界面按英文显示", async () => {
     applyLocalePreference("en");
     markLocalAuthRequired();

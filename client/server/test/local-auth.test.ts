@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentRuntime, CodexTransportFactory, StartThreadResult, StartTurnResult } from "@suduo/client-contracts";
-import { isLocalAuthNextPath, localAuthCookieName, localAuthLaunchPath } from "@suduo/client-contracts";
+import { isLocalAuthNextPath, localAuthCookieName, localAuthLaunchPath, normalizeLocalAuthNextPath } from "@suduo/client-contracts";
 import { cookieValues, LocalAuth, localAuthSetCookie } from "../src/infrastructure/http/local-auth.js";
 import { ToolTokenRegistry } from "../src/infrastructure/mcp/tool-tokens.js";
 import type { McpToolHost } from "../src/infrastructure/mcp/mcp-endpoint.js";
@@ -109,6 +109,10 @@ describe("LocalAuth", () => {
     expect(localAuthLaunchPath("c", "//evil.test")).toBe("/auth/launch?code=c");
     expect(localAuthLaunchPath("c", "/")).toBe("/auth/launch?code=c");
     expect(localAuthLaunchPath("c", "/sessions/1")).toBe("/auth/launch?code=c&next=%2Fsessions%2F1");
+    expect(normalizeLocalAuthNextPath("/中")).toBe("/%E4%B8%AD");
+    expect(normalizeLocalAuthNextPath("/a/../b")).toBe("/b");
+    expect(normalizeLocalAuthNextPath("//evil.test")).toBe("/");
+    expect(normalizeLocalAuthNextPath(undefined)).toBe("/");
   });
 });
 
@@ -188,6 +192,12 @@ describe("本机接口的口令守卫（HTTP）", () => {
       expect(redirect.headers["set-cookie"]).toBeDefined();
     }
     expect((await context.server.inject({ method: "GET", url: "/auth/launch", headers: HOST })).headers["location"]).toBe("/");
+    // 非 ASCII 的路径（复核：曾回 500）：规范化成百分号编码后跳回。
+    const fresh = await context.server.inject({ method: "POST", url: "/api/v1/local-auth/launch-codes", headers: { ...SAME_ORIGIN, authorization: "Bearer test-key-0123456789" } });
+    const unicode = await context.server.inject({ method: "GET", url: `/auth/launch?code=${fresh.json<{ code: string }>().code}&next=${encodeURIComponent("/需求/中 文?q=是#段")}`, headers: HOST });
+    expect(unicode.statusCode).toBe(302);
+    expect(unicode.headers["location"]).toBe("/%E9%9C%80%E6%B1%82/%E4%B8%AD%20%E6%96%87?q=%E6%98%AF#%E6%AE%B5");
+    expect(unicode.headers["set-cookie"]).toBeDefined();
   });
 
   it("过期的启动码不发 Cookie", async () => {
