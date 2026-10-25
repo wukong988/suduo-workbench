@@ -45,6 +45,11 @@ export interface SuDuoDesktopBridge {
   openDirectory(kind: "data" | "logs"): Promise<void>;
   /** 把窗口带到前面（点系统通知时：窗口可能关到了菜单栏 / 通知区域）。 */
   showWindow(): void;
+  /**
+   * 让外壳重新换一次性启动码、重新打开本机服务页面（本机接口凭口令，ADR-0026）：页面显示「请从 SuDuo 启动入口打开」时用。
+   * 旧版外壳没有。
+   */
+  reopen?(): void;
 }
 
 /** 桌面应用的偏好（存在外壳的 desktop.json）。 */

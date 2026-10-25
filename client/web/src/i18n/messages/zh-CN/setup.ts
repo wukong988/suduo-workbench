@@ -8,7 +8,6 @@ export const setup = {
     retry: "重试",
     routeLoading: "正在加载",
   },
-  /** 顶层错误边界的兜底页。 */
   /** 本机接口凭口令（ADR-0026）：没从 SuDuo 启动入口打开时的整页说明。 */
   localAuth: {
     title: "请从 SuDuo 启动入口打开",
@@ -20,6 +19,7 @@ export const setup = {
     reloadHint: "已经从别的入口重新打开过？这个页面重新加载后就能用。",
     reload: "重新加载",
   },
+  /** 顶层错误边界的兜底页。 */
   crash: {
     title: "页面出了问题，暂时显示不了",
     body: "你的会话和 Agent 的工作都还在这台电脑上，没有丢。先重新加载试试；如果反复出现，再清除本机缓存后重新加载，历史记录会自动补回来。",

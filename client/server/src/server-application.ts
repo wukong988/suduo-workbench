@@ -102,6 +102,7 @@ import { MCP_ENDPOINT_PATH } from "./infrastructure/mcp/mcp-endpoint.js";
 import { ToolTokenRegistry } from "./infrastructure/mcp/tool-tokens.js";
 import { LoopbackGuard } from "./infrastructure/http/loopback-guard.js";
 import { LocalAuth } from "./infrastructure/http/local-auth.js";
+import { roomDataBoundaryProblem } from "./application/room-agent/data-boundary.js";
 import { AcpRuntime } from "./infrastructure/runtime/acp/acp-runtime.js";
 import { ClaudeRuntime, CLAUDE_AGENT_ID } from "./infrastructure/runtime/claude/claude-runtime.js";
 import { CodexRuntime } from "./infrastructure/runtime/codex/codex-runtime.js";
@@ -200,8 +201,10 @@ export interface SuDuoApplication {
   server: FastifyInstance;
   database: DatabasePort;
   runtime: CodexRuntime;
-  /** 本机接口的口令文件（ADR-0026）：本次启动生成，脚本与启动器读它。 */
+  /** 本机接口的口令文件（ADR-0026）：本次启动生成、开始监听时写入，脚本与启动器读它。 */
   localApiKeyFile: string;
+  /** 本次启动的脚本口令请求头（同一进程里的测试用）。 */
+  localAuthHeader(): { authorization: string };
   close(): Promise<void>;
 }
 
@@ -309,9 +312,9 @@ export function createSuDuoApplication(
   const capabilitiesDir = options.capabilitiesDir ?? resolve(dirname(options.databasePath), "capabilities");
   // 讨论里的任务（房间任务）读不到的目录（ADR-0026 第 1 条）：整个数据目录；密钥、登录令牌、能力库另行指定在别处时一并算上。
   const roomDeniedDirs = [dataDirectory, secretsDir, v2DataDirectory, capabilitiesDir];
-  // 本机接口的口令（ADR-0026 第 2 条）：每次启动生成，写 secrets/local-api.key（600，覆盖旧的）。
+  // 本机接口的口令（ADR-0026 第 2 条）：每次启动生成；拿到端口后写 secrets/local-api.key（600，覆盖旧的，见 onListen）。
   const localApiKeyFile = resolve(secretsDir, LOCAL_API_KEY_FILE);
-  const localAuth = LocalAuth.createWithKeyFile(localApiKeyFile);
+  const localAuth = LocalAuth.generate();
   const secrets = new LocalSecretStore(secretsFile);
   const launchAccess = new LaunchAccess({ settings: agentSettings, secrets, secretsDir });
   const agentCatalog = new AgentCatalogService({
@@ -1111,6 +1114,9 @@ export function createSuDuoApplication(
     remote: requirementsRemote,
     presence,
     agentProblem: (kind) => agentCatalog.roomAgentProblem(kind),
+    // ADR-0026 R4：只会禁止访问项目以外目录的 Agent（OpenCode），项目目录包含数据目录时挡不住，这次不执行（见 data-boundary.ts）。
+    dataBoundaryProblem: (kind, projectRoot) =>
+      roomDataBoundaryProblem(AGENT_CATALOG.find((agent) => agent.id === kind), projectRoot, roomDeniedDirs),
     hub: remoteEvents,
     mappings: workspaceMappings,
     projects,
@@ -1293,7 +1299,14 @@ export function createSuDuoApplication(
   });
   httpServer = server;
   server.addHook("onListen", (done) => {
-    // 端口拿到了（这个数据目录归这个实例）：清掉上次进程留下的 Claude 插件集合目录（C1-3 复核）。
+    // 端口拿到了（这个数据目录归这个实例）：写本机接口的口令文件（ADR-0026）。在这之前写的话，同一数据目录上端口被占、
+    // 起不来的实例会把运行中那个的口令覆盖掉。写不了只记下：页面与脚本会拿到 401，重启服务即可。
+    try {
+      localAuth.writeKeyFile(localApiKeyFile);
+    } catch (error) {
+      options.onBackgroundError?.(error);
+    }
+    // 清掉上次进程留下的 Claude 插件集合目录（C1-3 复核）。
     claudeSkillPlugins.cleanupStale();
     restoration = restore();
     // 重启前排着的委派消息：等已挂线程续接完再发（MCP 通道的续接在监听之后才有地址）。
@@ -1313,6 +1326,7 @@ export function createSuDuoApplication(
     database,
     runtime,
     localApiKeyFile,
+    localAuthHeader: () => ({ authorization: localAuth.authorizationHeader() }),
     close: async () => {
       if (closed) {
         return;

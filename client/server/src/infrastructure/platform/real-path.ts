@@ -33,6 +33,13 @@ export function deniedRoots(dirs: readonly string[]): string[] {
   return real.filter((dir) => !real.some((other) => other !== dir && isWithin(dir, other)));
 }
 
+/** dir 就是 root，或在 root 里面（都按真实路径比）。 */
+export function isSameOrWithin(dir: string, root: string): boolean {
+  const realDir = realPathOrNearest(dir);
+  const realRoot = realPathOrNearest(root);
+  return realDir === realRoot || isWithin(realDir, realRoot);
+}
+
 function isWithin(child: string, parent: string): boolean {
   const rel = relative(parent, child);
   return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);

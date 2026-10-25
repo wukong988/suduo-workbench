@@ -12,7 +12,7 @@ let required = false;
 const listeners = new Set<() => void>();
 let probing: Promise<void> | null = null;
 let lastProbeAt = 0;
-/** 两次探测的最小间隔：EventSource 断线时浏览器会反复重连、反复报错。 */
+/** 两次探测的最小间隔：EventSource 断线时浏览器会反复重连、反复报错。只从上一次问到结果算起（连不上不算）。 */
 const PROBE_INTERVAL_MS = 5_000;
 
 export const LOCAL_AUTH_REQUIRED_CODE = "LOCAL_AUTH_REQUIRED";
@@ -43,13 +43,13 @@ export function noteUnauthorized(status: number, code: string | null | undefined
 /** 实时事件连不上时问一次：确实没带有效口令才切页面（网络断了、服务停了不算，交给连接横幅）。 */
 export function probeLocalAuth(): Promise<void> {
   if (required || typeof fetch !== "function") return Promise.resolve();
-  const now = Date.now();
   if (probing !== null) return probing;
-  if (now - lastProbeAt < PROBE_INTERVAL_MS) return Promise.resolve();
-  lastProbeAt = now;
+  if (Date.now() - lastProbeAt < PROBE_INTERVAL_MS) return Promise.resolve();
   probing = (async () => {
     try {
       const response = await fetch(LOCAL_AUTH_STATUS_PATH, { headers: { Accept: "application/json" } });
+      // 问到了才开始节流：服务停着时连不上不算，服务重启回来后（实时事件会因 401 断开、不再重连）下一次出错还会再问。
+      lastProbeAt = Date.now();
       if (!response.ok) return;
       const body = (await response.json()) as Partial<LocalAuthStatusResponse>;
       if (body.authenticated === false) markLocalAuthRequired();

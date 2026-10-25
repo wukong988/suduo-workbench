@@ -99,9 +99,13 @@ describe("本机口令：请求结果", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
 
     resetLocalAuthForTest();
-    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    const offline = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+    vi.stubGlobal("fetch", offline);
     await probeLocalAuth();
     expect(isLocalAuthRequired()).toBe(false);
+    // 连不上不占节流：服务回来后马上能再问。
+    await probeLocalAuth();
+    expect(offline).toHaveBeenCalledTimes(2);
 
     resetLocalAuthForTest();
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(200, { authenticated: false })));

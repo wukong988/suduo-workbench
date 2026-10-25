@@ -521,10 +521,14 @@ export function buildHttpServer(
         path,
         query["sessionId"],
       );
+      // 项目里的文件原样同源返回（.html、.svg 也是）：不嗅探类型，在独立文档里打开时脚本一律不跑——同源页面带着会话 Cookie
+      // 就能调本机接口（ADR-0026）。Chromium 的 PDF 查看器在 sandbox 下不渲染，PDF 只收紧资源加载（同附件预览）。
       return reply
         .type(file.mediaType)
         .header("Content-Length", String(file.size))
         .header("Cache-Control", "no-store")
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Content-Security-Policy", file.mediaType === "application/pdf" ? "default-src 'none'" : "sandbox")
         .send(createReadStream(file.absolutePath));
     },
   );

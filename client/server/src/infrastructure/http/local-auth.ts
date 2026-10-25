@@ -27,19 +27,34 @@ export class LocalAuth {
     this.codeTtlMs = options.codeTtlMs ?? LOCAL_AUTH_LAUNCH_CODE_TTL_MS;
   }
 
-  /** 生成新口令并写进口令文件（目录 700、文件 600，先写临时文件再换名，读的人不会读到半截）。 */
+  /** 生成新口令（只在内存里；拿到端口后再 writeKeyFile，免得同一数据目录上起不来的实例把运行中那个的口令覆盖掉）。 */
+  static generate(options: { now?: () => number; codeTtlMs?: number } = {}): LocalAuth {
+    return new LocalAuth({ key: randomBytes(32).toString("base64url"), ...options });
+  }
+
+  /** 生成新口令并马上写进口令文件。 */
   static createWithKeyFile(keyFile: string, options: { now?: () => number; codeTtlMs?: number } = {}): LocalAuth {
-    const key = randomBytes(32).toString("base64url");
+    const auth = LocalAuth.generate(options);
+    auth.writeKeyFile(keyFile);
+    return auth;
+  }
+
+  /** 把口令写进口令文件（目录 700、文件 600，覆盖旧的；先写临时文件再换名，读的人不会读到半截）。 */
+  writeKeyFile(keyFile: string): void {
     mkdirSync(dirname(keyFile), { recursive: true, mode: 0o700 });
     const temporary = `${keyFile}.${String(process.pid)}.tmp`;
-    writeFileSync(temporary, key + "\n", { mode: 0o600 });
+    writeFileSync(temporary, this.key.toString("utf8") + "\n", { mode: 0o600 });
     renameSync(temporary, keyFile);
     try {
       chmodSync(keyFile, 0o600);
     } catch {
       // Windows 不认 POSIX 权限位：文件在用户自己的数据目录里，照常用。
     }
-    return new LocalAuth({ key, ...options });
+  }
+
+  /** 脚本口令的请求头（同一进程里的测试与工具用；口令不出进程）。 */
+  authorizationHeader(): string {
+    return "Bearer " + this.key.toString("utf8");
   }
 
   /** 发一个一次性启动码（60 秒）。 */
@@ -70,10 +85,12 @@ export class LocalAuth {
     return timingSafeEqual(sha256(Buffer.from(match[1]!, "utf8")), this.keyHash);
   }
 
-  /** 请求带了这个端口的有效会话 Cookie。 */
+  /**
+   * 请求带了这个端口的有效会话 Cookie。同名的可能有几个（浏览器的 Cookie 不分端口，别的程序能在同一主机名下种一个 Path 更长的
+   * 同名 Cookie 排在前面）：任一有效即可。
+   */
   hasSession(cookieHeader: string | undefined, port: number | string): boolean {
-    const token = cookieValue(cookieHeader, localAuthCookieName(port));
-    return token !== null && this.sessions.has(hashText(token));
+    return cookieValues(cookieHeader, localAuthCookieName(port)).some((token) => this.sessions.has(hashText(token)));
   }
 
   /** 会话 Cookie 或脚本口令，任一有效即通过。 */
@@ -94,18 +111,17 @@ export function localAuthSetCookie(port: number | string, token: string): string
   return `${localAuthCookieName(port)}=${token}; HttpOnly; SameSite=Strict; Path=/`;
 }
 
-/** 从 Cookie 请求头里取某个名字的值；没有为 null。 */
-export function cookieValue(header: string | undefined, name: string): string | null {
-  if (header === undefined || header === "") return null;
+/** 从 Cookie 请求头里取某个名字的全部值（非空的）。 */
+export function cookieValues(header: string | undefined, name: string): string[] {
+  if (header === undefined || header === "") return [];
+  const values: string[] = [];
   for (const part of header.split(";")) {
     const index = part.indexOf("=");
-    if (index < 0) continue;
-    if (part.slice(0, index).trim() === name) {
-      const value = part.slice(index + 1).trim();
-      return value === "" ? null : value;
-    }
+    if (index < 0 || part.slice(0, index).trim() !== name) continue;
+    const value = part.slice(index + 1).trim();
+    if (value !== "") values.push(value);
   }
-  return null;
+  return values;
 }
 
 function sha256(value: Buffer): Buffer {

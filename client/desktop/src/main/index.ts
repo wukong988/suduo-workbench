@@ -400,13 +400,14 @@ class DesktopController {
       try {
         this.log(`loading ${url}`);
         // 启动码只能用一次：每次尝试都重新换。日志里只记服务地址，不记启动码。
-        const target = (await launchUrl(url, paths.dataDir)) ?? url;
+        const target = (await this.launchUrlWithRetry(url)) ?? url;
         if (window.isDestroyed() || this.baseUrl !== url) return;
         await window.loadURL(target);
         this.log(`loaded ${url}`);
         return;
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+        // Electron 的报错里带着地址：去掉启动码再记。
+        const message = (error instanceof Error ? error.message : String(error)).replace(/([?&]code=)[^&\s]*/g, "$1<redacted>");
         if (/ERR_ABORTED/.test(message)) return;
         this.log(`loading ${url} failed: ${message}`);
         await delay(1_000);
@@ -416,12 +417,27 @@ class DesktopController {
   }
 
   /**
+   * 换一次性启动码，一时换不到（服务刚起、忙）退避重试几次；都不行返回 null（旧版本的服务不要口令，调用方直接打开）。
+   * 不重试的话窗口会落到「请从启动入口打开」，页面上的按钮经 IPC 让外壳再换一次（IPC.reopen）。
+   */
+  private async launchUrlWithRetry(baseUrl: string, next?: string): Promise<string | null> {
+    for (const wait of [0, 300, 800, 2_000]) {
+      if (wait > 0) await delay(wait);
+      if (this.baseUrl !== baseUrl) return null;
+      const url = await launchUrl(baseUrl, paths.dataDir, next);
+      if (url !== null) return url;
+    }
+    this.log("could not get a launch code from the local service; opening it without one");
+    return null;
+  }
+
+  /**
    * 在系统浏览器里打开本机服务的某个页面（菜单「在浏览器中打开」、页面里的新窗口链接）：浏览器没有窗口里的会话 Cookie，
    * 先换一次性启动码（ADR-0026），打开后跳到原页面；换不到时直接打开。
    */
   private async openAppExternally(url: string): Promise<void> {
     const baseUrl = this.baseUrl;
-    const target = baseUrl === null ? null : await launchUrl(baseUrl, paths.dataDir, appPathOf(url));
+    const target = baseUrl === null ? null : await this.launchUrlWithRetry(baseUrl, appPathOf(url));
     void shell.openExternal(target ?? url);
   }
 
@@ -877,6 +893,11 @@ class DesktopController {
         dataDir: paths.dataDir,
         logDir: paths.logDir,
       };
+    });
+    // 页面显示「请从 SuDuo 启动入口打开」（启动码没换到、会话 Cookie 失效）：外壳重新换码、重新载入（ADR-0026）。
+    ipcMain.on(IPC.reopen, (event) => {
+      if (!fromApp(event) || this.baseUrl === null) return;
+      void this.loadApp(this.baseUrl);
     });
     ipcMain.on(IPC.setLocale, (event, locale: unknown) => {
       if (!fromApp(event) || (locale !== "zh-CN" && locale !== "en")) return;

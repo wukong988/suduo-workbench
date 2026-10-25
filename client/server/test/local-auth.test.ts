@@ -1,12 +1,13 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { AgentRuntime, StartThreadResult, StartTurnResult } from "@suduo/client-contracts";
+import type { AgentRuntime, CodexTransportFactory, StartThreadResult, StartTurnResult } from "@suduo/client-contracts";
 import { isLocalAuthNextPath, localAuthCookieName, localAuthLaunchPath } from "@suduo/client-contracts";
-import { cookieValue, LocalAuth, localAuthSetCookie } from "../src/infrastructure/http/local-auth.js";
+import { cookieValues, LocalAuth, localAuthSetCookie } from "../src/infrastructure/http/local-auth.js";
 import { ToolTokenRegistry } from "../src/infrastructure/mcp/tool-tokens.js";
 import type { McpToolHost } from "../src/infrastructure/mcp/mcp-endpoint.js";
+import { createSuDuoApplication } from "../src/server-application.js";
 import { createMinimalHttpContext } from "./helpers/minimal-http-context.js";
 
 /** 本机接口凭口令（ADR-0026 第 2 条，技术设计 4.9 H2）。 */
@@ -96,8 +97,10 @@ describe("LocalAuth", () => {
     expect(auth.exchange("never-issued")).toBeNull();
 
     expect(localAuthSetCookie(8787, "tok")).toBe("suduo_session_8787=tok; HttpOnly; SameSite=Strict; Path=/");
-    expect(cookieValue("a=1; b=2", "b")).toBe("2");
-    expect(cookieValue(undefined, "b")).toBeNull();
+    expect(cookieValues("a=1; b=2; b=3; b=", "b")).toEqual(["2", "3"]);
+    expect(cookieValues(undefined, "b")).toEqual([]);
+    // 同名的几个里任一有效即可（别人种的同名 Cookie 排在前面也不影响）。
+    expect(auth.hasSession(`${localAuthCookieName(8787)}=planted; ${localAuthCookieName(8787)}=${token!}`, 8787)).toBe(true);
   });
 
   it("跳回地址只认本站相对路径", () => {
@@ -210,6 +213,23 @@ describe("本机接口的口令守卫（HTTP）", () => {
     expect(log).not.toContain(cookie.split("=")[1]!);
   });
 
+  it("项目文件原样返回时不跑脚本（同源页面带着 Cookie 能调接口）：sandbox + nosniff，PDF 只收紧资源加载", async () => {
+    const { context, bearer } = setup();
+    writeFileSync(join(context.projectRoot, "page.html"), "<script>fetch('/api/v1/settings')</script>");
+    writeFileSync(join(context.projectRoot, "doc.pdf"), "%PDF-1.4\n");
+    const created = await context.server.inject({ method: "POST", url: "/api/v1/projects", headers: { ...SAME_ORIGIN, ...bearer, "content-type": "application/json", "idempotency-key": "p-raw" }, payload: { rootPath: context.projectRoot } });
+    expect(created.statusCode).toBe(201);
+    const projectId = created.json<{ id: string }>().id;
+    const html = await context.server.inject({ method: "GET", url: `/api/v1/projects/${projectId}/files/raw?path=page.html`, headers: { ...HOST, ...bearer } });
+    expect(html.statusCode).toBe(200);
+    expect(html.headers["content-security-policy"]).toBe("sandbox");
+    expect(html.headers["x-content-type-options"]).toBe("nosniff");
+    const pdf = await context.server.inject({ method: "GET", url: `/api/v1/projects/${projectId}/files/raw?path=doc.pdf`, headers: { ...HOST, ...bearer } });
+    expect(pdf.statusCode).toBe(200);
+    expect(pdf.headers["content-security-policy"]).toBe("default-src 'none'");
+    expect((await context.server.inject({ method: "GET", url: `/api/v1/projects/${projectId}/files/raw?path=page.html`, headers: HOST })).statusCode).toBe(401);
+  });
+
   it("/mcp 不受口令影响：照旧只认会话令牌", async () => {
     const tokens = new ToolTokenRegistry();
     const host: McpToolHost = { listTools: () => [], callTool: async () => ({ content: [], isError: false }) };
@@ -248,5 +268,59 @@ describe("本机接口的口令守卫（HTTP）", () => {
     expect(stream.headers.get("content-type")).toContain("text/event-stream");
     abort.abort();
     await stream.body?.cancel().catch(() => undefined);
+  });
+});
+
+describe("口令文件（经 createSuDuoApplication 装配）", () => {
+  it("开始监听时才写口令文件；同一数据目录上端口被占、起不来的实例不覆盖运行中那个的口令", async () => {
+    const root = mkdtempSync(join(tmpdir(), "suduo-local-key-"));
+    dirs.push(root);
+    const transport: CodexTransportFactory = { kind: "stdio", connect: async () => { throw new Error("Codex is not used in this test"); } };
+    const make = () =>
+      createSuDuoApplication({
+        databasePath: join(root, "suduo.sqlite"),
+        dataDir: root,
+        settingsFile: join(root, "settings.json"),
+        secretsFile: join(root, "secrets", "access.json"),
+        codexHome: join(root, "codex-home"),
+        codexBin: join(root, "no-such-codex"),
+        runtimeTransport: transport,
+        webRoot: root,
+        prewarmAgents: false,
+      });
+    const running = make();
+    contexts.push(running);
+    expect(running.localApiKeyFile).toBe(join(root, "secrets", "local-api.key"));
+    expect(existsSync(running.localApiKeyFile)).toBe(false);
+    await running.server.listen({ host: "127.0.0.1", port: 0 });
+    const port = (running.server.server.address() as { port: number }).port;
+    const written = readFileSync(running.localApiKeyFile, "utf8").trim();
+    expect(running.localAuthHeader().authorization).toBe("Bearer " + written);
+    const ok = await fetch(`http://127.0.0.1:${String(port)}/api/v1/settings`, { headers: { authorization: "Bearer " + written } });
+    expect(ok.status).toBe(200);
+
+    const second = make();
+    contexts.push(second);
+    await expect(second.server.listen({ host: "127.0.0.1", port })).rejects.toThrow();
+    expect(readFileSync(running.localApiKeyFile, "utf8").trim()).toBe(written);
+  });
+});
+
+describe("讨论任务的数据目录边界（ADR-0026 R4）", () => {
+  it("只会禁止访问项目以外目录的 Agent：项目目录包含数据目录或在数据目录里时不执行；Codex、Claude Code 不受影响", async () => {
+    const { roomDataBoundaryProblem } = await import("../src/application/room-agent/data-boundary.js");
+    const { messagesFor } = await import("../src/i18n/messages/index.js");
+    const home = mkdtempSync(join(tmpdir(), "suduo-boundary-"));
+    dirs.push(home);
+    const dataDir = join(home, "Library", "Application Support", "SuDuo");
+    const opencode = { id: "opencode", displayName: "OpenCode", channel: "acp" };
+    const render = (text: ReturnType<typeof roomDataBoundaryProblem>) => (text === null ? null : typeof text === "string" ? text : text(messagesFor("zh-CN")));
+    expect(render(roomDataBoundaryProblem(opencode, home, [dataDir]))).toContain("OpenCode");
+    expect(render(roomDataBoundaryProblem(opencode, join(dataDir, "proj"), [dataDir]))).toContain(dataDir);
+    expect(roomDataBoundaryProblem(opencode, join(home, "code", "proj"), [dataDir])).toBeNull();
+    expect(roomDataBoundaryProblem(opencode, home + "-other", [home])).toBeNull();
+    expect(roomDataBoundaryProblem({ id: "codex", displayName: "Codex", channel: "codex" }, home, [dataDir])).toBeNull();
+    expect(roomDataBoundaryProblem({ id: "claude-code", displayName: "Claude Code", channel: "claude-sdk" }, home, [dataDir])).toBeNull();
+    expect(roomDataBoundaryProblem(undefined, home, [dataDir])).toBeNull();
   });
 });

@@ -1,3 +1,4 @@
+import { desktopBridge } from "../desktop/bridge.js";
 import { useT } from "../i18n/provider.js";
 
 /**
@@ -28,7 +29,12 @@ export function LocalAuthRequiredPage() {
         <button
           type="button"
           className="h-8 rounded-md border border-border-strong bg-card px-3 text-small font-medium text-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
-          onClick={() => window.location.reload()}
+          onClick={() => {
+            // 桌面应用的窗口：让外壳重新换启动码再打开（重新加载本身不带口令）；浏览器里重新加载即可（别的入口打开过就有 Cookie 了）。
+            const bridge = desktopBridge();
+            if (bridge?.reopen !== undefined) bridge.reopen();
+            else window.location.reload();
+          }}
         >
           {t.reload}
         </button>

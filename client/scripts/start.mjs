@@ -417,9 +417,18 @@ function readLocalApiKey(dataDir) {
   }
 }
 
-/** 换到启动码时返回启动链接；换不到时提示一句，退回首页地址。 */
+/** 换到启动码时返回启动链接；一时换不到（口令文件刚写）稍等重试，仍不行提示一句，退回首页地址。 */
 async function launchUrl(baseUrl, dataDir) {
-  const key = readLocalApiKey(dataDir);
+  for (const wait of [0, 300, 1_000]) {
+    if (wait > 0) await delay(wait);
+    const url = await tryLaunchUrl(baseUrl, readLocalApiKey(dataDir));
+    if (url !== null) return url;
+  }
+  warn(t.launchUnavailable(dataDir ? localApiKeyFile(dataDir) : "secrets/local-api.key"));
+  return baseUrl;
+}
+
+async function tryLaunchUrl(baseUrl, key) {
   if (key !== null) {
     try {
       const response = await fetch(baseUrl + "api/v1/local-auth/launch-codes", {
@@ -433,11 +442,10 @@ async function launchUrl(baseUrl, dataDir) {
         return `${baseUrl}auth/launch?code=${body.code}`;
       }
     } catch {
-      // 落到下面的提示。
+      // 换不到：由调用方重试或提示。
     }
   }
-  warn(t.launchUnavailable(dataDir ? localApiKeyFile(dataDir) : "secrets/local-api.key"));
-  return baseUrl;
+  return null;
 }
 
 function openBrowser(url) {
