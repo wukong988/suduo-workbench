@@ -252,11 +252,29 @@ export function createOpsFixture(options: {
         const body = await requestObject(request);
         const fields = parseAccountFields(body, account.kind, account);
         if (fields === null) return replied(() => validationError(response));
+        // 与云端一致：已有凭据的 SSH 账号换认证方式必须同时给新凭据。
+        if (
+          account.kind === "ssh" &&
+          account.secret !== null &&
+          (fields.connection as OpsSshConnection).auth !== (account.connection as OpsSshConnection).auth &&
+          fields.secret === undefined
+        ) {
+          return replied(() => validationError(response));
+        }
+        const before = JSON.stringify({ name: account.name, note: account.note, environment: account.environment, readOnly: account.readOnly, connection: account.connection });
+        const after = JSON.stringify({ name: fields.name, note: fields.note, environment: fields.environment, readOnly: fields.readOnly, connection: fields.connection });
+        // 填回同一个凭据不算改：不升版本（查看统计不清零）。
+        const secretChanged = fields.secret !== undefined && JSON.stringify(fields.secret) !== JSON.stringify(account.secret);
+        if (before === after && !secretChanged) {
+          json<OpsAccountDto>(response, 200, dto(account, true));
+          return true;
+        }
         Object.assign(account, { name: fields.name, note: fields.note, environment: fields.environment, readOnly: fields.readOnly, connection: fields.connection, updatedAt: now() });
-        if (fields.secret !== undefined) {
-          account.secret = fields.secret;
+        if (secretChanged) {
+          account.secret = fields.secret ?? null;
           account.secretVersion += 1;
         }
+        // 没有变化的修改不推事件（与云端一致）。
         options.emitChanged();
         json<OpsAccountDto>(response, 200, dto(account, true));
         return true;

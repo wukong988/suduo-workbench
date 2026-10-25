@@ -2,7 +2,7 @@ import type { OpsRevealResponseDto, OpsTestConnectionResultDto } from "@suduo/cl
 import type { OpsAccountDto } from "@suduo/cloud-contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DatabaseIcon, EyeIcon, HistoryIcon, InfoIcon, MoreHorizontalIcon, PencilIcon, PlugZapIcon, PlusIcon, TerminalSquareIcon, Trash2Icon, UsersIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type RequirementsProjectDto } from "../../api/client.js";
 import { classifyFailure } from "../../feedback/classify.js";
 import { ConfirmDialog, InlineError, RegionError } from "../../feedback/components/index.js";
@@ -29,13 +29,25 @@ import { OpsRevealPanel } from "./RevealPanel.js";
 
 type View = "accounts" | "usage";
 
+/** 云端没给显示时长时按 30 秒（需求 D6）。 */
+const REVEAL_FALLBACK_SECONDS = 30;
+
+/** 正在显示的密码：明文与到点的时刻（只在这个页签的状态里，不进查询缓存、不落浏览器存储）。 */
+interface ShownSecret {
+  reveal: OpsRevealResponseDto;
+  until: number;
+}
+
 /**
  * 项目设置 › 运维账号（团队运维账号 4.1–4.5、十一节草图；技术设计 4.7）：
- * - 管理员视角：全部账号（类型、名称、环境徽标、只读、目标、被分配者、密码状态），新建 / 修改 / 分配 / 测试连接 / 删除，查看密码；
- * - 成员视角：只有分配给自己的账号，只能查看密码；
- * - 「使用记录」是页内的子视图（管理员看全部、成员看自己的）；
- * - 页顶固定写两句提示；云端是明文 HTTP 且没放开时写明运维账号不可用、凭据字段与查看密码置灰；放开了 HTTP 时持续警示（K13）；
- * - 较早的云端（健康检查没有 ops_accounts_v1，或接口不存在）：只提示升级云端。
+ * - 管理员视角：全部账号（类型、名称、环境徽标、只读、目标、证书 / 指纹是否固定、被分配者、密码状态），新建 / 修改 / 分配 /
+ *   测试连接 / 删除，查看密码；成员视角：只有分配给自己的账号，只能查看密码；列表的形状随角色变，角色进查询键。
+ * - 「使用记录」是页内的子视图（管理员看全部、成员看自己的）。
+ * - 页顶固定写两句提示；传输按云端 transport：明文且没放开时写明不可用、查看密码置灰；放开了 HTTP 时持续警示；
+ *   还没确认 / 确认不了时表单里的凭据字段置灰、给「重试」（K13）。
+ * - 较早的云端（明确没声明 ops_accounts_v1，或接口不存在）：只提示升级云端。
+ * - 查看密码的明文由这里管：到点、点隐藏、换到使用记录、这一行没了（取消分配 / 删除）时立即清掉；请求还在路上时换了视图或
+ *   页签卸载，回来的明文不写进状态。
  * 不加任何新的拒绝：置灰以云端 transport 为准，其余一律以云端的回应为准（ADR-0004）。
  */
 export function OpsAccountsTab({ project, meId }: { project: RequirementsProjectDto; meId: string | null }) {
@@ -47,7 +59,7 @@ export function OpsAccountsTab({ project, meId }: { project: RequirementsProject
   // 云端明确没声明 ops_accounts_v1 才当旧云端；连不上、测不到时照样去读（读不到就照实报错，不误报「云端较旧」）。
   const legacy = access.legacyCloud || (feature.known && !feature.supported);
   const enabled = !feature.pending && !legacy;
-  const accounts = useQuery({ ...opsAccountsQuery(project.id), enabled });
+  const accounts = useQuery({ ...opsAccountsQuery(project.id, access.myRole), enabled });
   const transport = useQuery({ ...opsTransportQuery, enabled });
   const [view, setView] = useState<View>("accounts");
   const [usageAccount, setUsageAccount] = useState<string | null>(null);
@@ -56,10 +68,40 @@ export function OpsAccountsTab({ project, meId }: { project: RequirementsProject
   const [removing, setRemoving] = useState<OpsAccountDto | null>(null);
   // 确认框关闭动画期间 removing 已清空：标题与收回告知用打开时记下的那个账号，不闪成空。
   const [removeShown, setRemoveShown] = useState<OpsAccountDto | null>(null);
-  const [reveals, setReveals] = useState<ReadonlyMap<string, OpsRevealResponseDto>>(new Map());
+  const [reveals, setReveals] = useState<ReadonlyMap<string, ShownSecret>>(new Map());
+  const [now, setNow] = useState(() => Date.now());
   const [busy, setBusy] = useState<string | null>(null);
   const [failure, setFailure] = useState<{ accountId: string; failure: Failure } | null>(null);
   const [testResults, setTestResults] = useState<ReadonlyMap<string, OpsTestConnectionResultDto>>(new Map());
+  // 换视图、卸载时加一：之前发出、还没回来的查看密码请求作废（回来的明文不写进状态）。
+  const revealGeneration = useRef(0);
+  useEffect(
+    () => () => {
+      revealGeneration.current += 1;
+    },
+    [],
+  );
+
+  // 有密码在显示时每秒走一次：倒计时与到点清掉。
+  const showing = reveals.size > 0;
+  useEffect(() => {
+    if (!showing) return undefined;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, [showing]);
+  useEffect(() => {
+    if ([...reveals.values()].some((shown) => shown.until <= now)) {
+      setReveals((current) => new Map([...current].filter(([, shown]) => shown.until > Date.now())));
+    }
+  }, [now, reveals]);
+  // 这一行没了（取消分配、删除、我不再能看）：它的明文立即清掉。
+  const items = accounts.data !== undefined && !accounts.data.legacy ? accounts.data.items : null;
+  useEffect(() => {
+    if (items === null) return;
+    const ids = new Set(items.map((account) => account.id));
+    setReveals((current) => ([...current.keys()].every((id) => ids.has(id)) ? current : new Map([...current].filter(([id]) => ids.has(id)))));
+  }, [items]);
 
   if (feature.pending) return <Loading />;
   if (legacy || accounts.data?.legacy === true) {
@@ -71,7 +113,7 @@ export function OpsAccountsTab({ project, meId }: { project: RequirementsProject
     );
   }
   if (accounts.isPending) return <Loading />;
-  if (accounts.isError) {
+  if (accounts.isError || items === null) {
     if (isNotFound(accounts.error)) {
       return <p className="m-0 py-4 text-small text-muted-foreground" data-testid="ops-accounts-not-member">{text.tab.notMember}</p>;
     }
@@ -79,35 +121,45 @@ export function OpsAccountsTab({ project, meId }: { project: RequirementsProject
     return <RegionError kind={loadFailure.kind} message={text.tab.loadFailed(loadFailure.message)} busy={accounts.isFetching} onRetry={() => void accounts.refetch()} />;
   }
 
-  const items = accounts.data.items;
   const isAdmin = access.myRole === "admin";
-  const transportState = opsTransportState(transport.data);
-  const credentialsBlocked = transportState === "blocked";
+  const transportState = opsTransportState(transport.data, transport.isPending ? "pending" : transport.isError ? "error" : "success");
+  const retryTransport = () => void transport.refetch();
 
-  const run = async (key: string, accountId: string, work: () => Promise<void>) => {
+  const run = async (key: string, accountId: string, work: () => Promise<void>, describe: (message: string) => string = (message) => message) => {
     setBusy(key);
     setFailure(null);
     try {
       await work();
     } catch (cause) {
-      setFailure({ accountId, failure: classifyFailure(cause) });
+      const problem = classifyFailure(cause);
+      setFailure({ accountId, failure: { ...problem, message: describe(problem.message) } });
     } finally {
       setBusy(null);
     }
   };
   // 换到使用记录时把显示着的密码一并清掉：不在看不见的地方留着。
   const changeView = (next: View) => {
+    revealGeneration.current += 1;
     setReveals(new Map());
     setView(next);
   };
   const refreshProject = () => queryClient.invalidateQueries({ queryKey: opsAccountKeys.project(project.id) });
-  const reveal = (account: OpsAccountDto) =>
-    void run(`reveal:${account.id}`, account.id, async () => {
-      const revealed = await api.revealOpsAccount(account.id);
-      setReveals((current) => new Map(current).set(account.id, revealed));
-      // 云端记了一条「查看密码」，查看次数也变了。
-      void refreshProject();
-    });
+  const reveal = (account: OpsAccountDto) => {
+    const generation = revealGeneration.current;
+    void run(
+      `reveal:${account.id}`,
+      account.id,
+      async () => {
+        const revealed = await api.revealOpsAccount(account.id);
+        // 云端记了一条「查看密码」，查看次数也变了。
+        void refreshProject();
+        if (generation !== revealGeneration.current) return;
+        const seconds = revealed.displaySeconds > 0 ? revealed.displaySeconds : REVEAL_FALLBACK_SECONDS;
+        setReveals((current) => new Map(current).set(account.id, { reveal: revealed, until: Date.now() + seconds * 1_000 }));
+      },
+      text.reveal.failed,
+    );
+  };
   const hideReveal = (accountId: string) =>
     setReveals((current) => {
       if (!current.has(accountId)) return current;
@@ -155,6 +207,18 @@ export function OpsAccountsTab({ project, meId }: { project: RequirementsProject
         <Banner tone="danger" data-testid="ops-transport-blocked">{text.tab.transportBlocked}</Banner>
       ) : transportState === "http" ? (
         <Banner tone="warning" data-testid="ops-transport-http">{text.tab.transportHttp}</Banner>
+      ) : transportState === "unknown" ? (
+        <Banner
+          tone="warning"
+          data-testid="ops-transport-unknown"
+          actions={
+            <Button size="sm" variant="secondary" loading={transport.isFetching} onClick={retryTransport} data-testid="ops-transport-retry">
+              {text.tab.transportRetry}
+            </Button>
+          }
+        >
+          {text.tab.transportUnknown(transport.error === null ? "" : classifyFailure(transport.error).message)}
+        </Banner>
       ) : null}
       <div data-testid="ops-accounts-notes">
         <OpsNotes />
@@ -167,38 +231,41 @@ export function OpsAccountsTab({ project, meId }: { project: RequirementsProject
         <p className="m-0 py-4 text-small text-muted-foreground" data-testid="ops-accounts-empty">{isAdmin ? text.tab.emptyAdmin : text.tab.emptyMember}</p>
       ) : (
         <ul className="m-0 flex list-none flex-col p-0" aria-label={isAdmin ? text.tab.heading(items.length) : text.tab.mineHeading(items.length)}>
-          {items.map((account) => (
-            <AccountRow
-              key={account.id}
-              account={account}
-              isAdmin={isAdmin}
-              credentialsBlocked={credentialsBlocked}
-              busy={busy}
-              revealed={reveals.get(account.id) ?? null}
-              testResult={testResults.get(account.id) ?? null}
-              failure={failure?.accountId === account.id ? failure.failure : null}
-              onReveal={() => reveal(account)}
-              onHideReveal={() => hideReveal(account.id)}
-              onEdit={() => setEditing(account)}
-              onAssign={() => setAssigning(account)}
-              onTest={() => test(account)}
-              onUsage={() => {
-                setUsageAccount(account.id);
-                changeView("usage");
-              }}
-              onRemove={() => {
-                setRemoveShown(account);
-                setRemoving(account);
-              }}
-            />
-          ))}
+          {items.map((account) => {
+            const shown = reveals.get(account.id) ?? null;
+            return (
+              <AccountRow
+                key={account.id}
+                account={account}
+                isAdmin={isAdmin}
+                revealBlocked={transportState === "blocked"}
+                busy={busy}
+                revealed={shown === null ? null : { reveal: shown.reveal, secondsLeft: Math.max(1, Math.ceil((shown.until - now) / 1_000)) }}
+                testResult={testResults.get(account.id) ?? null}
+                failure={failure?.accountId === account.id ? failure.failure : null}
+                onReveal={() => reveal(account)}
+                onHideReveal={() => hideReveal(account.id)}
+                onEdit={() => setEditing(account)}
+                onAssign={() => setAssigning(account)}
+                onTest={() => test(account)}
+                onUsage={() => {
+                  setUsageAccount(account.id);
+                  changeView("usage");
+                }}
+                onRemove={() => {
+                  setRemoveShown(account);
+                  setRemoving(account);
+                }}
+              />
+            );
+          })}
         </ul>
       )}
 
       <OpsAccountDialog
         projectId={project.id}
         target={editing}
-        credentialsBlocked={credentialsBlocked}
+        transport={{ state: transportState, retry: retryTransport }}
         onOpenChange={(open) => !open && setEditing(null)}
         onSaved={(account, created) => {
           setEditing(null);
@@ -256,7 +323,7 @@ function RemoveDescription({ account }: { account: OpsAccountDto | null }) {
 function AccountRow({
   account,
   isAdmin,
-  credentialsBlocked,
+  revealBlocked,
   busy,
   revealed,
   testResult,
@@ -271,9 +338,10 @@ function AccountRow({
 }: {
   account: OpsAccountDto;
   isAdmin: boolean;
-  credentialsBlocked: boolean;
+  /** 云端是明文且没放开：查看密码置灰（云端本来也会拒绝）。 */
+  revealBlocked: boolean;
   busy: string | null;
-  revealed: OpsRevealResponseDto | null;
+  revealed: { reveal: OpsRevealResponseDto; secondsLeft: number } | null;
   testResult: OpsTestConnectionResultDto | null;
   failure: Failure | null;
   onReveal(): void;
@@ -289,6 +357,17 @@ function AccountRow({
   const secretState = account.secretUnreadable ? "unreadable" : account.secretSet ? "set" : "unset";
   const KindIcon = account.kind === "mysql" ? DatabaseIcon : TerminalSquareIcon;
   const target = opsTargetLabel(account.kind, { ...account.connection, database: account.kind === "mysql" ? (account.connection.database ?? null) : null });
+  // 证书 / 指纹：MySQL 固定了证书就写明（之后只走加密连接并核对）；SSH 还没有指纹时写明它连不了。
+  const pinning =
+    account.kind === "mysql"
+      ? account.connection.tlsFingerprint !== undefined
+        ? { state: "pinned", label: text.tlsPinned }
+        : account.connection.tls === "required"
+          ? { state: "required", label: text.tlsRequired }
+          : null
+      : account.connection.hostKeyFingerprint === undefined
+        ? { state: "missing", label: text.sshNoFingerprint }
+        : null;
   return (
     <li
       className="flex flex-col border-b border-border py-2.5 last:border-b-0"
@@ -311,8 +390,13 @@ function AccountRow({
           {account.note === "" ? null : <p className="m-0 line-clamp-2 text-caption break-words text-muted-foreground" data-testid="ops-account-note">{account.note}</p>}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption">
             <span className={secretState === "unreadable" ? "text-danger" : secretState === "unset" ? "text-warning" : "text-subtle-foreground"} data-testid="ops-account-secret" data-state={secretState}>
-              {secretState === "unreadable" ? text.secretUnreadable : secretState === "set" ? text.secretSet : text.secretUnset}
+              {secretState === "unreadable" ? (isAdmin ? text.secretUnreadable : text.secretUnreadableMember) : secretState === "set" ? text.secretSet : text.secretUnset}
             </span>
+            {pinning === null ? null : (
+              <span className={pinning.state === "missing" ? "text-warning" : "text-subtle-foreground"} data-testid="ops-account-pinning" data-state={pinning.state}>
+                {pinning.label}
+              </span>
+            )}
             {isAdmin ? <Assignees account={account} /> : null}
           </div>
         </div>
@@ -321,8 +405,8 @@ function AccountRow({
             size="sm"
             variant="secondary"
             loading={busy === `reveal:${account.id}`}
-            disabled={credentialsBlocked || revealed !== null}
-            {...(credentialsBlocked ? { disabledReason: text.revealBlocked } : {})}
+            disabled={revealBlocked || revealed !== null}
+            {...(revealBlocked ? { disabledReason: text.revealBlocked } : {})}
             onClick={onReveal}
             data-testid="ops-account-reveal"
           >
@@ -369,7 +453,7 @@ function AccountRow({
           ) : null}
         </div>
       </div>
-      {revealed === null ? null : <OpsRevealPanel reveal={revealed} onHide={onHideReveal} />}
+      {revealed === null ? null : <OpsRevealPanel reveal={revealed.reveal} secondsLeft={revealed.secondsLeft} onHide={onHideReveal} />}
       {testResult === null ? null : (
         <p
           className={testResult.outcome === "failed" ? "m-0 mt-1.5 text-caption break-words text-danger" : "m-0 mt-1.5 text-caption break-words text-success"}

@@ -59,6 +59,8 @@ export function OpsAssignDialog({
     .map((assignee) => ({ id: assignee.user.id, displayName: assignee.user.displayName, loginName: undefined }));
   const rows = [...people, ...stale];
   const notices = account === null ? [] : unassignNotices(account, selected);
+  // 列表还是成员视角的形状（没有分配）：多半是角色刚变、正在重取。这时保存会把原有分配整份清掉，先不让存。
+  const staleShape = account !== null && account.assignees === undefined;
 
   const toggle = (userId: string, checked: boolean) =>
     setSelected((current) => {
@@ -69,7 +71,7 @@ export function OpsAssignDialog({
     });
 
   const save = async () => {
-    if (account === null) return;
+    if (account === null || staleShape) return;
     if (!dirty) {
       onOpenChange(false);
       return;
@@ -142,12 +144,21 @@ export function OpsAssignDialog({
             </div>
           </div>
         )}
+        {staleShape ? <p className="m-0 text-caption text-subtle-foreground" data-testid="ops-assign-stale">{text.staleShape}</p> : null}
         {failure === null ? null : <InlineError kind={failure.kind}>{failure.message}</InlineError>}
         <div className="flex justify-end gap-2">
           <Button type="button" disabled={saving} onClick={() => onOpenChange(false)}>
             {text.cancel}
           </Button>
-          <Button type="button" variant="primary" loading={saving} onClick={() => void save()} data-testid="ops-assign-save">
+          <Button
+            type="button"
+            variant="primary"
+            loading={saving}
+            disabled={staleShape}
+            {...(staleShape ? { disabledReason: text.staleShape } : {})}
+            onClick={() => void save()}
+            data-testid="ops-assign-save"
+          >
             {text.save}
           </Button>
         </div>

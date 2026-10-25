@@ -1,34 +1,22 @@
 import type { OpsRevealResponseDto } from "@suduo/client-contracts";
 import { CopyIcon, EyeOffIcon, InfoIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { useT } from "../../i18n/provider.js";
 import { showMessage } from "../../ui/message.js";
 import { Button } from "@/components/ui/button";
 
-/** 云端没给显示时长时按 30 秒（需求 D6）。 */
-const FALLBACK_SECONDS = 30;
-
 /**
- * 查看密码（需求 D6、4.3）：现取的凭据显示一段时间后自动清掉（默认 30 秒），可复制；SSH 私钥按多行显示，有口令另起一行。
- * 凭据只在这个组件的状态里（不进查询缓存、不落浏览器存储），隐藏或卸载即丢。顶上写明「这次查看已记录」。
+ * 查看密码（需求 D6、4.3）的显示：现取的凭据、还剩几秒、复制；SSH 私钥按多行显示，有口令另起一行；顶上写明「这次查看已记录」。
+ * 只负责显示：明文存在哪、什么时候清掉（到点、点隐藏、换视图、这一行没了、页签卸载）由父级（OpsAccountsTab）管。
+ * 出现时焦点移进来（读屏念到「这次查看已记录」，键盘能直接点复制）。
  */
-export function OpsRevealPanel({ reveal, onHide }: { reveal: OpsRevealResponseDto; onHide(): void }) {
+export function OpsRevealPanel({ reveal, secondsLeft, onHide }: { reveal: OpsRevealResponseDto; secondsLeft: number; onHide(): void }) {
   const t = useT();
   const text = t.opsAccounts.reveal;
-  const seconds = reveal.displaySeconds > 0 ? reveal.displaySeconds : FALLBACK_SECONDS;
-  const [left, setLeft] = useState(seconds);
-  const hideRef = useRef(onHide);
-  hideRef.current = onHide;
-
+  const panelRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    setLeft(seconds);
-    const tick = window.setInterval(() => setLeft((value) => Math.max(1, value - 1)), 1_000);
-    const hide = window.setTimeout(() => hideRef.current(), seconds * 1_000);
-    return () => {
-      window.clearInterval(tick);
-      window.clearTimeout(hide);
-    };
-  }, [reveal.usageId, seconds]);
+    panelRef.current?.focus();
+  }, [reveal.usageId]);
 
   const copy = (what: string, value: string) => {
     void navigator.clipboard
@@ -49,16 +37,24 @@ export function OpsRevealPanel({ reveal, onHide }: { reveal: OpsRevealResponseDt
         : [{ id: "password", label: text.password, value: secret.password, multiline: false }];
 
   return (
-    <div className="mt-2 flex flex-col gap-2 rounded-md border border-warning/40 bg-warning-soft/40 px-3 py-2" data-testid="ops-reveal-panel" data-account-id={reveal.accountId}>
+    <div
+      ref={panelRef}
+      tabIndex={-1}
+      role="region"
+      aria-label={text.recorded}
+      className="mt-2 flex flex-col gap-2 rounded-md border border-warning/40 bg-warning-soft/40 px-3 py-2 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      data-testid="ops-reveal-panel"
+      data-account-id={reveal.accountId}
+    >
       <div className="flex flex-wrap items-center gap-2 text-caption">
         <span className="inline-flex items-center gap-1 font-medium text-foreground" data-testid="ops-reveal-recorded">
           <InfoIcon className="size-3.5 text-warning" aria-hidden="true" />
           {text.recorded}
         </span>
         <span className="text-subtle-foreground" data-testid="ops-reveal-countdown" aria-live="off">
-          {text.hideIn(left)}
+          {text.hideIn(secondsLeft)}
         </span>
-        <Button size="sm" variant="ghost" className="ml-auto" onClick={() => hideRef.current()} data-testid="ops-reveal-hide">
+        <Button size="sm" variant="ghost" className="ml-auto" onClick={onHide} data-testid="ops-reveal-hide">
           <EyeOffIcon />
           {text.hide}
         </Button>

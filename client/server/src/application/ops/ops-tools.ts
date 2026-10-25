@@ -689,18 +689,23 @@ function previewOf(account: OpsAccountDto, tool: ExecTool, statement: string, de
       database: account.kind === "mysql" ? ((connection as OpsMysqlConnection).database ?? null) : null,
     },
     statement: shown.text,
-    ...(shown.clipped ? { statementClipped: true as const } : {}),
+    ...(shown.clipped ? { statementClipped: true as const, statementHead: shown.head, statementTail: shown.tail, statementOmittedChars: shown.omitted } : {}),
     fullConsentOffered: decision.fullConsentOffered,
   };
 }
 
-/** 卡上显示的语句：太长时给开头与结尾各一半，中间写明省略了多少字（按码点，不拆字）。 */
-export function cardStatement(statement: string): { text: string; clipped: boolean } {
+/**
+ * 卡上显示的语句：太长时给开头与结尾各一半，另外单独给出头、尾与省略字数（界面按字段渲染，不解析拼起来的文字，
+ * 免得语句里本来就有的「…[N]…」被当成省略标记）；`text` 里拼好的那份只为较早的界面兼容。按码点切，不拆字。
+ */
+export function cardStatement(statement: string): { text: string; clipped: false } | { text: string; clipped: true; head: string; tail: string; omitted: number } {
   const chars = Array.from(statement);
   if (chars.length <= OPS_CARD_STATEMENT_MAX) return { text: statement, clipped: false };
   const half = Math.floor(OPS_CARD_STATEMENT_MAX / 2);
   const omitted = chars.length - half * 2;
-  return { text: chars.slice(0, half).join("") + `\n…[${String(omitted)}]…\n` + chars.slice(chars.length - half).join(""), clipped: true };
+  const head = chars.slice(0, half).join("");
+  const tail = chars.slice(chars.length - half).join("");
+  return { text: head + `\n…[${String(omitted)}]…\n` + tail, clipped: true, head, tail, omitted };
 }
 
 type OpsMessages = ServerMessages["opsTools"];

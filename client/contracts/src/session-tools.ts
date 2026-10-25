@@ -164,9 +164,18 @@ export interface OpsToolCallPreviewDto {
     /** MySQL 的默认库；SSH 与没设默认库为 null。 */
     database: string | null;
   };
-  /** 要执行的完整语句或命令（太长时只有开头与结尾、中间是省略说明，statementClipped 为 true）。 */
+  /**
+   * 要执行的完整语句或命令。太长时（statementClipped 为 true）是开头 + `\n…[省略字数]…\n` + 结尾，只为较早的界面兼容保留；
+   * 新界面一律用下面三个字段渲染，**不解析这里的省略标记**（语句里本来就可能有长得一样的文字）。
+   */
   statement: string;
   statementClipped?: true;
+  /** statementClipped 时：卡上显示的开头（按码点切，不拆字）。 */
+  statementHead?: string;
+  /** statementClipped 时：卡上显示的结尾（危险的部分常藏在末尾）。 */
+  statementTail?: string;
+  /** statementClipped 时：中间省略了多少个字（码点）。 */
+  statementOmittedChars?: number;
   /** 卡上是否提供「完全同意」：只有非生产的写（生产写每次都问、首次使用生产账号只确认这一次，K17）。 */
   fullConsentOffered: boolean;
 }
@@ -454,6 +463,13 @@ function opsPreviewOf(value: unknown): Pick<ToolCallConfirmationDto, "ops"> {
       },
       statement: preview["statement"],
       ...(preview["statementClipped"] === true ? { statementClipped: true as const } : {}),
+      ...(preview["statementClipped"] === true && typeof preview["statementHead"] === "string" && typeof preview["statementTail"] === "string"
+        ? {
+            statementHead: preview["statementHead"],
+            statementTail: preview["statementTail"],
+            ...(typeof preview["statementOmittedChars"] === "number" ? { statementOmittedChars: preview["statementOmittedChars"] } : {}),
+          }
+        : {}),
       // 认不出时按不提供（少给一个选项，不会多放行）。
       fullConsentOffered: preview["fullConsentOffered"] === true,
     },

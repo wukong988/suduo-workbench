@@ -643,7 +643,12 @@ describe("复核修正", () => {
     expect(shown.text.startsWith("echo start")).toBe(true);
     expect(shown.text.endsWith("; rm -rf /srv/app")).toBe(true);
     expect(shown.text).toContain(`…[${String(long.length - OPS_CARD_STATEMENT_MAX)}]…`);
+    // 头、尾、省略字数单独给出：界面按字段渲染，不解析拼起来的文字。
+    expect(shown.clipped && [shown.head.length, shown.tail.length, shown.omitted]).toEqual([OPS_CARD_STATEMENT_MAX / 2, OPS_CARD_STATEMENT_MAX / 2, long.length - OPS_CARD_STATEMENT_MAX]);
+    expect(shown.clipped && shown.tail.endsWith("; rm -rf /srv/app")).toBe(true);
     expect(cardStatement("SELECT 1")).toEqual({ text: "SELECT 1", clipped: false });
+    // 语句里本来就有长得像省略标记的文字：不算截断。
+    expect(cardStatement("SELECT 1\n…[5]…\nSELECT 2")).toEqual({ text: "SELECT 1\n…[5]…\nSELECT 2", clipped: false });
   });
 
   it("出卡前的补充取不到时（超时、出错）运维工具按保守的「同意 / 拒绝」，不给完全同意", () => {

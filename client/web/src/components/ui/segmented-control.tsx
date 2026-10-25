@@ -25,6 +25,9 @@ function SegmentedControl<T extends string>({
   className?: string;
   "aria-label"?: string;
   "aria-labelledby"?: string;
+  /** 必选而没选时（表单校验）：读屏与「定位到第一个出错的控件」据此找到它。 */
+  "aria-invalid"?: boolean;
+  "aria-describedby"?: string;
   "data-testid"?: string;
 }) {
   return (

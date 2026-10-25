@@ -1,14 +1,14 @@
-import type { OpsTestConnectionRequest, OpsTestConnectionResultDto } from "@suduo/client-contracts";
+import type { OpsTestConnectionResultDto } from "@suduo/client-contracts";
 import type { OpsAccountDto, OpsAccountKind, OpsEnvironment, OpsMysqlTlsMode, OpsSshAuthMethod } from "@suduo/cloud-contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertTriangleIcon, CheckCircle2Icon, InfoIcon, PlugZapIcon, XCircleIcon } from "lucide-react";
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api } from "../../api/client.js";
 import { classifyFailure } from "../../feedback/classify.js";
 import { FormDialog, InlineError } from "../../feedback/components/index.js";
 import type { Failure } from "../../feedback/types.js";
 import { useT } from "../../i18n/provider.js";
-import { MultilineValue, SecretInput } from "../settings/components/SecretInput.js";
+import { MultilineValue, SecretInput, textSecuritySupported } from "../settings/components/SecretInput.js";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field } from "@/components/ui/field";
@@ -17,41 +17,48 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import {
+  credentialsAllowed,
   emptyOpsDraft,
-  opsDraftConnection,
+  fingerprintOutcome,
+  lineCount,
   opsDraftFrom,
+  opsDraftHasSecret,
   opsDraftsEqual,
-  opsDraftSecret,
   planOpsSave,
+  planOpsTest,
   switchOpsKind,
+  withoutSecrets,
   type OpsDraft,
   type OpsDraftErrors,
+  type OpsTransportState,
 } from "./logic.js";
 import { opsAccountKeys } from "./queries.js";
 
-/** 测试连接后表单里指纹的变化：填入了新取得的指纹，或与原来登记的不一样（醒目提示，可以恢复原来的）。 */
-type FingerprintNote = { kind: "filled"; fingerprint: string } | { kind: "changed"; before: string; after: string };
+/** 测试连接后表单里指纹的变化（SSH 服务器指纹、MySQL 服务器证书指纹）：填入了新取得的指纹，或与登记的不同（不替换，由人决定）。 */
+type FingerprintField = "fingerprint" | "tlsFingerprint";
+type FingerprintNote = { field: FingerprintField; kind: "filled"; value: string } | { field: FingerprintField; kind: "changed"; before: string; after: string };
 
 /**
- * 新建 / 修改运维账号（团队运维账号 4.1；技术设计 4.5、K22）：
- * - 先选类型（创建后不能改），再按类型显示字段：MySQL 主机 / 端口 / 用户名 / 密码 / 默认库 / 加密连接 / 只读；
- *   SSH 主机 / 端口 / 用户名 / 认证方式（密码，或私钥 + 口令）/ 服务器指纹；公共的名称、备注、环境。
- * - 密码类字段只写不回显：修改时留空表示不改。云端是明文 HTTP 且没放开时置灰（以云端的 transport 为准，K13）。
- * - 「测试连接」从这台电脑连一次：新账号用表单里的值；已保存的账号密码留空时用已存的密码（云端记一条「测试连接」）。
- *   SSH 把这次取得的指纹填进表单；与原来登记的不同时醒目写「服务器指纹变了」，可以恢复原来的（人来决定，ADR-0004）。
+ * 新建 / 修改运维账号（团队运维账号 4.1；技术设计 4.5、4.7、K13、K22）：
+ * - 先选类型（创建后不能改），再按类型显示字段：MySQL 主机 / 端口 / 用户名 / 密码（或「无密码」）/ 默认库 / 加密连接 /
+ *   服务器证书指纹（可选）/ 只读；SSH 主机 / 端口 / 用户名 / 认证方式（密码，或私钥 + 口令）/ 服务器指纹；公共的名称、备注、环境。
+ * - 密码类字段只写不回显：修改时留空表示不改。云端确认了是加密链路（或部署方显式放开明文）才能填写、才会发出；还在确认、
+ *   确认不了、确认是没放开的明文时一律置灰，已经填进去的清掉（K13）。
+ * - 「测试连接」从这台电脑连一次：新账号用表单里的值；已保存的账号凭据留空时用已存的（云端记一条「测试连接」）。
+ *   取到的指纹：表单里原来没有就填入并说明；原来有而不一样就不替换，醒目提示，由人点「改用新指纹」（需求 D10，ADR-0004）。
  * - 测试结果只告知，不阻止保存（需求 4.1）。
  */
 export function OpsAccountDialog({
   projectId,
   target,
-  credentialsBlocked,
+  transport,
   onOpenChange,
   onSaved,
 }: {
   projectId: string;
   target: OpsAccountDto | "new" | null;
-  /** 云端是明文 HTTP 且没放开：凭据字段置灰。 */
-  credentialsBlocked: boolean;
+  /** 云端的链路情况（见 logic.ts 的 opsTransportState）与「重试」。 */
+  transport: { state: OpsTransportState; retry(): void };
   onOpenChange(open: boolean): void;
   onSaved(account: OpsAccountDto, created: boolean): void;
 }) {
@@ -72,6 +79,7 @@ export function OpsAccountDialog({
   const formRef = useRef<HTMLFormElement>(null);
   const kindLabelId = useId();
   const environmentLabelId = useId();
+  const environmentErrorId = useId();
   const tlsLabelId = useId();
   const authLabelId = useId();
   if (openedFor !== target) {
@@ -84,19 +92,32 @@ export function OpsAccountDialog({
     setTestErrors({});
     setFingerprintNote(null);
   }
+  const allowSecret = credentialsAllowed(transport.state);
+  // 填完以后才变成不能填（云端改了配置、重新确认失败）：草稿里的凭据一并清掉，不留在界面上，也不会被发出去。
+  const hasSecret = opsDraftHasSecret(draft);
+  useEffect(() => {
+    if (!allowSecret && hasSecret) setDraft((current) => withoutSecrets(current));
+  }, [allowSecret, hasSecret]);
+
   const existing = target !== null && target !== "new" ? target : null;
   const initial = initialFor(target);
   const dirty = !opsDraftsEqual(draft, initial);
-  const plan = planOpsSave(draft, existing, text);
+  const plan = planOpsSave(draft, existing, text, allowSecret);
   const errors: OpsDraftErrors = { ...testErrors, ...(attempted && plan.kind === "invalid" ? plan.errors : {}) };
   const set = <K extends keyof OpsDraft>(field: K, value: OpsDraft[K]) => {
     setDraft((current) => ({ ...current, [field]: value }));
     if (testErrors[field as keyof OpsDraftErrors] !== undefined) setTestErrors((current) => ({ ...current, [field]: undefined }));
   };
-  const secretHint = credentialsBlocked ? text.secretBlocked : existing?.secretSet === true ? text.secretKeep : text.secretOptional;
+  const secretUnavailable = transport.state === "blocked" ? text.secretBlocked : transport.state === "checking" ? text.secretChecking : text.secretUnconfirmed;
+  const secretHint = !allowSecret ? secretUnavailable : existing?.secretSet === true ? text.secretKeep : text.secretOptional;
   const usesKey = draft.kind === "ssh" && draft.auth === "privateKey";
 
-  const focusFirstError = () => requestAnimationFrame(() => formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
+  const focusFirstError = () =>
+    requestAnimationFrame(() => {
+      const invalid = formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
+      // 分段选择（环境）本身不能获焦：落到它的第一个选项上。
+      (invalid?.matches("input, textarea, button, select") === true ? invalid : invalid?.querySelector<HTMLElement>("button"))?.focus();
+    });
 
   const submit = async () => {
     setAttempted(true);
@@ -126,43 +147,25 @@ export function OpsAccountDialog({
     setTestResult(null);
     setTestFailure(null);
     setFingerprintNote(null);
-    const connection = opsDraftConnection(draft, text);
-    if (!connection.ok) {
-      setTestErrors(connection.errors);
-      focusFirstError();
-      return;
-    }
-    const secret = opsDraftSecret(draft, connection.value, text);
-    if (!secret.ok) {
-      setTestErrors(secret.errors);
-      focusFirstError();
-      return;
-    }
-    // 新账号要用表单里的凭据测（SSH 还没有指纹时只取指纹，不必有凭据）。
-    const fingerprintOnly = draft.kind === "ssh" && draft.fingerprint.trim() === "";
-    if (existing === null && secret.value === undefined && !fingerprintOnly) {
-      setTestErrors(usesKey ? { privateKey: text.errors.privateKey } : { password: text.errors.password });
+    const planned = planOpsTest(draft, existing, text, allowSecret, secretUnavailable);
+    if (!planned.ok) {
+      setTestErrors(planned.errors);
       focusFirstError();
       return;
     }
     setTestErrors({});
-    const body: OpsTestConnectionRequest = {
-      ...(existing === null ? {} : { accountId: existing.id }),
-      kind: draft.kind,
-      connection: connection.value,
-      ...(secret.value === undefined ? {} : { secret: secret.value }),
-    };
     setTesting(true);
     try {
-      const result = await api.testOpsConnection(body);
+      const result = await api.testOpsConnection(planned.body);
       setTestResult(result);
-      const fingerprint = result.hostKeyFingerprint;
-      if (draft.kind === "ssh" && fingerprint !== null) {
-        const before = draft.fingerprint.trim().replace(/=+$/u, "");
-        if (before !== fingerprint) {
-          setDraft((current) => ({ ...current, fingerprint }));
-          setFingerprintNote(before === "" ? { kind: "filled", fingerprint } : { kind: "changed", before, after: fingerprint });
-        }
+      const field: FingerprintField = draft.kind === "ssh" ? "fingerprint" : "tlsFingerprint";
+      const outcome = fingerprintOutcome(draft[field], draft.kind === "ssh" ? result.hostKeyFingerprint : result.tlsFingerprint);
+      if (outcome?.kind === "filled") {
+        setDraft((current) => ({ ...current, [field]: outcome.value }));
+        setFingerprintNote({ field, kind: "filled", value: outcome.value });
+      } else if (outcome?.kind === "changed") {
+        // 不替换：表单里仍是登记的指纹，由人决定要不要改用新的。
+        setFingerprintNote({ field, kind: "changed", before: outcome.before, after: outcome.after });
       }
       // 用已存的凭据测过：云端记了一条「测试连接」。
       if (result.secretSource === "saved") void queryClient.invalidateQueries({ queryKey: opsAccountKeys.project(projectId) });
@@ -172,6 +175,47 @@ export function OpsAccountDialog({
       setTesting(false);
     }
   };
+
+  const fingerprintNoteFor = (field: FingerprintField) =>
+    fingerprintNote === null || fingerprintNote.field !== field ? null : fingerprintNote.kind === "filled" ? (
+      <Note tone="info" data-testid="ops-form-fingerprint-filled">
+        {field === "fingerprint" ? text.fingerprintFilled(fingerprintNote.value) : text.tlsFingerprintFilled(fingerprintNote.value)}
+      </Note>
+    ) : (
+      <Note tone="danger" data-testid="ops-form-fingerprint-changed">
+        <span className="flex flex-col items-start gap-1.5">
+          <span className="font-medium break-all">
+            {field === "fingerprint"
+              ? text.fingerprintChanged(fingerprintNote.before, fingerprintNote.after)
+              : text.tlsFingerprintChanged(fingerprintNote.before, fingerprintNote.after)}
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            data-testid="ops-form-fingerprint-use-new"
+            onClick={() => {
+              setDraft((current) => ({ ...current, [field]: fingerprintNote.after }));
+              setFingerprintNote(null);
+            }}
+          >
+            {text.useNewFingerprint}
+          </Button>
+        </span>
+      </Note>
+    );
+
+  const secretBlockedNote =
+    allowSecret ? null : (
+      <div className="flex items-center gap-2 text-caption text-subtle-foreground" data-testid="ops-form-secret-unavailable" data-transport={transport.state}>
+        <span>{secretUnavailable}</span>
+        {transport.state === "unknown" ? (
+          <Button type="button" size="sm" variant="ghost" onClick={transport.retry} data-testid="ops-form-transport-retry">
+            {text.transportRetry}
+          </Button>
+        ) : null}
+      </div>
+    );
 
   return (
     <FormDialog
@@ -228,6 +272,8 @@ export function OpsAccountDialog({
           </span>
           <SegmentedControl<OpsEnvironment | "">
             aria-labelledby={environmentLabelId}
+            aria-invalid={errors.environment !== undefined}
+            {...(errors.environment === undefined ? {} : { "aria-describedby": environmentErrorId })}
             data-testid="ops-form-environment"
             value={draft.environment}
             options={[
@@ -239,7 +285,7 @@ export function OpsAccountDialog({
             className="self-start"
           />
           {errors.environment === undefined ? null : (
-            <p role="alert" className="m-0 text-caption text-danger">{errors.environment}</p>
+            <p id={environmentErrorId} role="alert" className="m-0 text-caption text-danger">{errors.environment}</p>
           )}
           <p className="m-0 text-caption text-subtle-foreground">{text.environmentHint}</p>
         </div>
@@ -276,26 +322,46 @@ export function OpsAccountDialog({
         {usesKey ? (
           <>
             <Field label={text.privateKey} error={errors.privateKey} hint={secretHint}>
-              <MultilineValue
+              <PrivateKeyInput
                 data-testid="ops-form-private-key"
-                masked
-                rows={4}
-                className="font-mono"
+                disabled={!allowSecret}
                 placeholder={existing?.secretSet === true ? "" : text.privateKeyPlaceholder}
-                disabled={credentialsBlocked}
                 value={draft.privateKey}
-                onChange={(event) => set("privateKey", event.target.value)}
+                onValueChange={(value) => set("privateKey", value)}
               />
             </Field>
             <Field label={text.passphrase} error={errors.passphrase}>
-              <SecretInput data-testid="ops-form-passphrase" disabled={credentialsBlocked} value={draft.passphrase} onChange={(event) => set("passphrase", event.target.value)} />
+              <SecretInput data-testid="ops-form-passphrase" disabled={!allowSecret} value={draft.passphrase} onChange={(event) => set("passphrase", event.target.value)} />
             </Field>
           </>
         ) : (
-          <Field label={text.password} error={errors.password} hint={secretHint}>
-            <SecretInput data-testid="ops-form-password" disabled={credentialsBlocked} value={draft.password} onChange={(event) => set("password", event.target.value)} />
-          </Field>
+          <div className="flex flex-col gap-1.5">
+            <Field label={text.password} error={errors.password} hint={secretHint}>
+              <SecretInput
+                data-testid="ops-form-password"
+                disabled={!allowSecret || (draft.kind === "mysql" && draft.noPassword)}
+                value={draft.password}
+                onChange={(event) => set("password", event.target.value)}
+              />
+            </Field>
+            {draft.kind === "mysql" ? (
+              <label className="flex cursor-pointer items-start gap-2 text-small">
+                <Checkbox
+                  className="mt-0.5"
+                  data-testid="ops-form-no-password"
+                  disabled={!allowSecret}
+                  checked={draft.noPassword}
+                  onCheckedChange={(checked) => setDraft((current) => ({ ...current, noPassword: checked === true, password: checked === true ? "" : current.password }))}
+                />
+                <span className="flex flex-col gap-0.5">
+                  <span className="font-medium text-foreground">{text.noPassword}</span>
+                  {draft.noPassword ? <span className="text-caption text-subtle-foreground">{text.noPasswordHint}</span> : null}
+                </span>
+              </label>
+            ) : null}
+          </div>
         )}
+        {secretBlockedNote}
 
         {draft.kind === "mysql" ? (
           <>
@@ -316,6 +382,21 @@ export function OpsAccountDialog({
                 className="self-start"
               />
             </div>
+            <Field label={text.tlsFingerprint} error={errors.tlsFingerprint} hint={text.tlsFingerprintHint}>
+              <Input
+                data-testid="ops-form-tls-fingerprint"
+                className="font-mono"
+                placeholder="SHA256:…"
+                spellCheck={false}
+                autoComplete="off"
+                value={draft.tlsFingerprint}
+                onChange={(event) => {
+                  set("tlsFingerprint", event.target.value);
+                  setFingerprintNote(null);
+                }}
+              />
+            </Field>
+            {fingerprintNoteFor("tlsFingerprint")}
             <label className="flex cursor-pointer items-start gap-2 text-small">
               <Checkbox className="mt-0.5" data-testid="ops-form-read-only" checked={draft.readOnly} onCheckedChange={(checked) => set("readOnly", checked === true)} />
               <span className="flex flex-col gap-0.5">
@@ -325,41 +406,23 @@ export function OpsAccountDialog({
             </label>
           </>
         ) : (
-          <Field label={text.fingerprint} error={errors.fingerprint} hint={text.fingerprintHint}>
-            <Input
-              data-testid="ops-form-fingerprint"
-              className="font-mono"
-              placeholder="SHA256:…"
-              spellCheck={false}
-              autoComplete="off"
-              value={draft.fingerprint}
-              onChange={(event) => {
-                set("fingerprint", event.target.value);
-                setFingerprintNote(null);
-              }}
-            />
-          </Field>
-        )}
-        {draft.kind !== "ssh" || fingerprintNote === null ? null : fingerprintNote.kind === "filled" ? (
-          <Note tone="info" data-testid="ops-form-fingerprint-filled">{text.fingerprintFilled(fingerprintNote.fingerprint)}</Note>
-        ) : (
-          <Note tone="danger" data-testid="ops-form-fingerprint-changed">
-            <span className="flex flex-col items-start gap-1.5">
-              <span className="font-medium break-all">{text.fingerprintChanged(fingerprintNote.before, fingerprintNote.after)}</span>
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                data-testid="ops-form-fingerprint-restore"
-                onClick={() => {
-                  setDraft((current) => ({ ...current, fingerprint: fingerprintNote.before }));
+          <>
+            <Field label={text.fingerprint} error={errors.fingerprint} hint={text.fingerprintHint}>
+              <Input
+                data-testid="ops-form-fingerprint"
+                className="font-mono"
+                placeholder="SHA256:…"
+                spellCheck={false}
+                autoComplete="off"
+                value={draft.fingerprint}
+                onChange={(event) => {
+                  set("fingerprint", event.target.value);
                   setFingerprintNote(null);
                 }}
-              >
-                {text.restoreFingerprint}
-              </Button>
-            </span>
-          </Note>
+              />
+            </Field>
+            {fingerprintNoteFor("fingerprint")}
+          </>
         )}
 
         <Field label={text.note} error={errors.note} hint={text.noteHint}>
@@ -391,6 +454,65 @@ export function OpsAccountDialog({
         </div>
       </form>
     </FormDialog>
+  );
+}
+
+/**
+ * 私钥输入：浏览器能遮挡多行文字时用多行框（圆点遮挡）；遮不了时（组件约定见 SecretInput 的 textSecuritySupported）退回
+ * 不显示内容的方式——一个密码框只用来接粘贴，粘进来的私钥（含换行）只放在表单状态里，框里写「已粘贴私钥（N 行）」，可清空。
+ */
+function PrivateKeyInput({
+  value,
+  onValueChange,
+  disabled,
+  placeholder,
+  ...rest
+}: {
+  value: string;
+  onValueChange(value: string): void;
+  disabled: boolean;
+  placeholder: string;
+  "data-testid": string;
+  id?: string;
+  "aria-invalid"?: boolean;
+  "aria-describedby"?: string;
+}) {
+  const text = useT().opsAccounts.form;
+  if (textSecuritySupported()) {
+    return (
+      <MultilineValue
+        {...rest}
+        masked
+        rows={4}
+        className="font-mono"
+        placeholder={placeholder}
+        disabled={disabled}
+        value={value}
+        onChange={(event) => onValueChange(event.target.value)}
+      />
+    );
+  }
+  return (
+    <div className="flex items-center gap-2" data-private-key-fallback="true">
+      <SecretInput
+        {...rest}
+        className="flex-1"
+        disabled={disabled}
+        // 只接粘贴：框里永远是空的（打的字不留），粘进来的私钥只放在表单状态里。
+        value=""
+        onChange={() => undefined}
+        placeholder={value === "" ? text.privateKeyPasteHint : text.privateKeyPasted(lineCount(value.trimEnd()))}
+        onPaste={(event) => {
+          event.preventDefault();
+          onValueChange(event.clipboardData.getData("text"));
+        }}
+      />
+      {value === "" ? null : (
+        <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => onValueChange("")}>
+          {text.privateKeyClear}
+        </Button>
+      )}
+    </div>
   );
 }
 

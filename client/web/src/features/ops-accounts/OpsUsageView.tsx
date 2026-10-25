@@ -1,4 +1,4 @@
-import type { OpsAccountDto, OpsUsageRecordDto } from "@suduo/cloud-contracts";
+import { agentKindName, type OpsAccountDto, type OpsUsageRecordDto } from "@suduo/cloud-contracts";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { ChevronRightIcon } from "lucide-react";
 import { useState } from "react";
@@ -177,7 +177,7 @@ function UsageRow({ record }: { record: OpsUsageRecordDto }) {
       ) : null}
       {record.session === null ? null : (
         <p className="m-0 truncate text-caption text-subtle-foreground" data-testid="ops-usage-session" title={record.session.title}>
-          {text.session(record.session.title)}
+          {text.session(record.session.title, agentKindName(record.session.agent))}
         </p>
       )}
     </li>

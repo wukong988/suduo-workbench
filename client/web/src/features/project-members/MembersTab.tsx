@@ -66,7 +66,10 @@ export function ProjectMembersTab({
   const [adding, setAdding] = useState(false);
   // 移出成员时的收回告知（团队运维账号 4.2、技术设计 4.8）：他拿到过哪些账号的当前这版密码。只在确认框打开时读，读不到就不写。
   const opsSupported = useCloudFeature("ops_accounts_v1");
-  const opsAccounts = useQuery({ ...opsAccountsQuery(project.id), enabled: confirmRemove !== null && opsSupported && access.myRole === "admin" });
+  const opsCheckEnabled = confirmRemove !== null && opsSupported && access.myRole === "admin";
+  const opsAccounts = useQuery({ ...opsAccountsQuery(project.id, access.myRole), enabled: opsCheckEnabled });
+  // 还在读他拿到过哪些密码：先不让确认（读不到就不拦，照常可以移出）。
+  const opsChecking = opsCheckEnabled && opsAccounts.isPending;
   const exposure = removeUserId === null || opsAccounts.data === undefined || opsAccounts.data.legacy ? [] : memberSecretExposure(opsAccounts.data.items, removeUserId);
 
   if (access.legacyCloud || members.data?.legacy === true) {
@@ -111,6 +114,8 @@ export function ProjectMembersTab({
       queryClient.invalidateQueries({ queryKey: projectMemberKeys.project(project.id) }),
       // 自己的角色变了：项目列表里的「我的角色」跟着变（入口置灰与否）。
       selfChanged ? queryClient.invalidateQueries({ queryKey: queryKeys.projects }) : Promise.resolve(),
+      // 自己的角色变了：运维账号列表的形状跟着变。
+      selfChanged ? queryClient.invalidateQueries({ queryKey: opsAccountKeys.project(project.id) }) : Promise.resolve(),
     ]);
   };
   const run = async (key: string, work: () => Promise<void>) => {
@@ -213,8 +218,14 @@ export function ProjectMembersTab({
         open={confirmRemove !== null}
         onOpenChange={(open) => !open && setConfirmRemove(null)}
         title={text.removeConfirmTitle(confirmRemove?.displayName ?? removeName)}
+        confirmDisabled={opsChecking}
         description={
-          exposure.length === 0 ? (
+          opsChecking ? (
+            <span className="flex flex-col gap-2">
+              <span>{text.removeConfirmDescription}</span>
+              <span className="text-subtle-foreground" data-testid="project-member-ops-checking">{t.opsAccounts.revoke.memberChecking}</span>
+            </span>
+          ) : exposure.length === 0 ? (
             text.removeConfirmDescription
           ) : (
             <span className="flex flex-col gap-2">

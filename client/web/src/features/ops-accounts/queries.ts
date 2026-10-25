@@ -1,5 +1,5 @@
 import { infiniteQueryOptions, queryOptions, type QueryClient } from "@tanstack/react-query";
-import type { OpsAccountDto, RequirementsEventDto } from "@suduo/cloud-contracts";
+import type { OpsAccountDto, ProjectRole, RequirementsEventDto } from "@suduo/cloud-contracts";
 import { api } from "../../api/client.js";
 import { isRemoteRouteMissing } from "../project-members/access.js";
 
@@ -10,7 +10,10 @@ import { isRemoteRouteMissing } from "../project-members/access.js";
 export const opsAccountKeys = {
   all: ["ops-accounts"] as const,
   project: (projectId: string) => ["ops-accounts", projectId] as const,
-  list: (projectId: string) => ["ops-accounts", projectId, "list"] as const,
+  /**
+   * 列表的形状随角色变（管理员带分配与统计、成员只有分配给自己的）：角色进键，升降角色后不会拿旧形状的数据当新角色用。
+   */
+  list: (projectId: string, role: ProjectRole | undefined) => ["ops-accounts", projectId, "list", role ?? "legacy"] as const,
   usageAll: (projectId: string) => ["ops-accounts", projectId, "usage"] as const,
   usage: (projectId: string, filters: OpsUsageFilters) => ["ops-accounts", projectId, "usage", filters.accountId ?? "", filters.userId ?? ""] as const,
   transport: ["ops-transport"] as const,
@@ -24,9 +27,9 @@ export interface OpsUsageFilters {
 /** 账号列表；较早的云端没有这个接口时为 `legacy`。 */
 export type OpsAccountsData = { legacy: true } | { legacy: false; items: OpsAccountDto[] };
 
-export function opsAccountsQuery(projectId: string) {
+export function opsAccountsQuery(projectId: string, role: ProjectRole | undefined) {
   return queryOptions({
-    queryKey: opsAccountKeys.list(projectId),
+    queryKey: opsAccountKeys.list(projectId, role),
     queryFn: async (): Promise<OpsAccountsData> => {
       try {
         return { legacy: false, items: (await api.listOpsAccounts(projectId)).items };
@@ -39,17 +42,15 @@ export function opsAccountsQuery(projectId: string) {
   });
 }
 
-/** 云端看到的链路（K13）：取不到时为 null，界面按「不知道」处理、不置灰（以云端的实际回应为准）。 */
+/**
+ * 云端看到的链路（K13）。还没取到、取不到时凭据字段一律置灰（不知道是不是加密链路就不让填、不发凭据），取不到时给「重试」。
+ */
 export const opsTransportQuery = queryOptions({
   queryKey: opsAccountKeys.transport,
-  queryFn: async () => {
-    try {
-      return await api.getOpsTransport();
-    } catch {
-      return null;
-    }
-  },
+  queryFn: () => api.getOpsTransport(),
   staleTime: 60_000,
+  // 取不到时界面给「重试」，不自动重试（免得凭据字段长时间停在「正在确认」）。
+  retry: false,
 });
 
 const USAGE_PAGE_SIZE = 30;

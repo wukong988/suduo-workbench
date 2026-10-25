@@ -187,14 +187,57 @@ describe("运维确认卡", () => {
     expect(buttons()).toEqual(["拒绝", "同意"]);
   });
 
-  it("语句太长：卡上中间有省略标记，醒目写明省略了多少字、执行的是完整语句", async () => {
-    const ops = preview({ statement: "UPDATE a SET b = 1\n…[24000]…\nWHERE id = 1; DROP TABLE x", statementClipped: true });
+  it("语句太长：按本机服务单独给的头、尾、省略字数渲染，醒目写明省略了多少字、执行的是完整语句", async () => {
+    const ops = preview({
+      statement: "UPDATE a SET b = 1\n…[24000]…\nWHERE id = 1; DROP TABLE x",
+      statementClipped: true,
+      statementHead: "UPDATE a SET b = 1",
+      statementTail: "WHERE id = 1; DROP TABLE x",
+      statementOmittedChars: 24000,
+    });
     await render(<ApprovalDock approvals={[card(ops)]} onDecide={vi.fn()} />);
     expect($("ops-card-clipped-marker")?.textContent).toBe("…… 中间省略 24000 字 ……");
     expect($("ops-card-statement")?.textContent).toContain("UPDATE a SET b = 1");
     expect($("ops-card-statement")?.textContent).toContain("DROP TABLE x");
     expect($("ops-card-statement")?.textContent).not.toContain("…[24000]…");
     expect($("ops-card-clipped")?.textContent).toBe("语句太长，卡上中间省略了 24000 字；同意后执行的是完整语句");
+  });
+
+  it("语句里本来就有长得像省略标记的文字：不当成省略，原样显示", async () => {
+    const forged = "SELECT 1\n…[999]…\n; DROP TABLE users";
+    await render(<ApprovalDock approvals={[card(preview({ statement: forged }))]} onDecide={vi.fn()} />);
+    expect($("ops-card-clipped-marker")).toBeNull();
+    expect($("ops-card-clipped")).toBeNull();
+    expect($("ops-card-statement")?.textContent).toBe(forged);
+  });
+
+  it("较早的本机服务只标了 statementClipped、没给头尾：原样显示并写明只显示了开头与结尾", async () => {
+    await render(<ApprovalDock approvals={[card(preview({ statement: "head\n…[5]…\ntail", statementClipped: true }))]} onDecide={vi.fn()} />);
+    expect($("ops-card-clipped-marker")).toBeNull();
+    expect($("ops-card-statement")?.textContent).toBe("head\n…[5]…\ntail");
+    expect($("ops-card-clipped")?.textContent).toBe("语句太长，卡上只显示了开头与结尾；同意后执行的是完整语句");
+  });
+
+  it("几百个空行之后藏着命令：写明共多少行、向下滚动查看全部", async () => {
+    const statement = "echo hello" + "\n".repeat(300) + "rm -rf /srv/app";
+    await render(<ApprovalDock approvals={[card(preview({ tool: "ssh_exec", statement }, { kind: "ssh", database: null }))]} onDecide={vi.fn()} />);
+    expect($("ops-card-lines")?.textContent).toBe("共 301 行，向下滚动查看全部");
+    expect($("ops-card-statement")?.textContent).toContain("rm -rf /srv/app");
+  });
+
+  it("文字方向控制符（U+202E）、零宽字符、控制字符：显式标成可见符号并醒目提示，本身不输出", async () => {
+    const rlo = String.fromCodePoint(0x202e);
+    const zwsp = String.fromCodePoint(0x200b);
+    const bell = String.fromCodePoint(0x7);
+    const statement = `cat /var/log/app/${rlo}gol.ppa${zwsp} ${bell}`;
+    await render(<ApprovalDock approvals={[card(preview({ tool: "ssh_exec", statement }, { kind: "ssh", database: null }))]} onDecide={vi.fn()} />);
+    const marks = [...document.querySelectorAll<HTMLElement>('[data-testid="ops-card-hidden-char"]')].map((item) => item.dataset["code"]);
+    expect(marks).toEqual(["U+202E", "U+200B", "U+0007"]);
+    expect($("ops-card-statement")?.textContent).toContain("⟨U+202E⟩");
+    expect($("ops-card-statement")?.textContent).not.toContain(rlo);
+    expect($("ops-card-statement")?.textContent).not.toContain(zwsp);
+    expect($("ops-card-hidden")?.textContent).toContain("语句里有 3 个看不见的字符");
+    expect($("ops-card-lines")).toBeNull();
   });
 
   it("出卡前的补充取不到（卡上没有 ops）：退回通用卡，只有保守的「同意 / 拒绝」", async () => {

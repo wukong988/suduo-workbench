@@ -1,15 +1,40 @@
 import type { ApprovalDecision, OpsToolCallPreviewDto, ToolCallConfirmationDto } from "@suduo/client-contracts";
 import { AlertTriangleIcon, DatabaseIcon, InfoIcon, ShieldAlertIcon, TerminalSquareIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/utils";
 import { useT } from "../../i18n/provider.js";
 import { EnvironmentBadge, KindBadge } from "../ops-accounts/badges.js";
-import { opsTargetLabel, splitClippedStatement } from "../ops-accounts/logic.js";
+import { lineCount, opsTargetLabel, statementSegments, type StatementSegment } from "../ops-accounts/logic.js";
 
 /** 卡片刚出现的一小会儿按钮不可点（与其他工具确认卡一致：上一张卡上的连击不落到这张）。 */
 const ARM_DELAY_MS = 400;
+/** 代码块不滚动时大约显示得下的行数（量不到高度时按行数判断要不要提示「向下滚动查看全部」）。 */
+const VISIBLE_LINES = 12;
+
+/** 语句分段渲染：看不见的字符（控制、零宽、文字方向控制）显式标成 ⟨U+XXXX⟩，本身不输出（不让它改变显示）。 */
+function Segments({ segments }: { segments: readonly StatementSegment[] }) {
+  return (
+    <>
+      {segments.map((segment, index) =>
+        segment.kind === "text" ? (
+          <span key={index}>{segment.text}</span>
+        ) : (
+          <span
+            key={index}
+            className="mx-px rounded-xs bg-danger-soft px-0.5 font-sans text-[10px] font-semibold text-danger"
+            title={segment.code}
+            data-testid="ops-card-hidden-char"
+            data-code={segment.code}
+          >
+            {`⟨${segment.code}⟩`}
+          </span>
+        ),
+      )}
+    </>
+  );
+}
 
 /**
  * 运维工具的确认卡（团队运维账号 4.4、D4、十一节草图；技术设计 4.7、K17）：
@@ -61,7 +86,19 @@ export function OpsToolCallCard({
         : text.titleMysqlQuery(agentName);
   const Icon = firstUse ? ShieldAlertIcon : account.kind === "ssh" ? TerminalSquareIcon : DatabaseIcon;
   const target = opsTargetLabel(account.kind, account);
-  const clipped = ops.statementClipped === true ? splitClippedStatement(ops.statement) : null;
+  // 太长时按本机服务单独给的头、尾、省略字数渲染；不解析 statement 里的文字（语句里本来就可能有长得像省略标记的东西）。
+  const clipped = ops.statementClipped === true && ops.statementHead !== undefined && ops.statementTail !== undefined ? { head: ops.statementHead, tail: ops.statementTail, omitted: ops.statementOmittedChars ?? null } : null;
+  const headSegments = statementSegments(clipped === null ? ops.statement : clipped.head);
+  const tailSegments = clipped === null ? null : statementSegments(clipped.tail);
+  const hiddenCount = headSegments.hiddenCount + (tailSegments?.hiddenCount ?? 0);
+  const lines = lineCount(clipped === null ? ops.statement : clipped.head) + (clipped === null ? 0 : lineCount(clipped.tail));
+  const statementRef = useRef<HTMLPreElement>(null);
+  const [overflowing, setOverflowing] = useState(false);
+  useLayoutEffect(() => {
+    const element = statementRef.current;
+    setOverflowing(element !== null && element.scrollHeight > element.clientHeight + 1);
+  }, [ops.statement, ops.statementHead, ops.statementTail]);
+  const showLines = overflowing || lines > VISIBLE_LINES;
   const withSession = allowForSession && !prodWrite && !firstUse;
   return (
     <>
@@ -96,26 +133,36 @@ export function OpsToolCallCard({
         <div className="overflow-hidden rounded-sm border border-border">
           <div className="bg-muted px-2 py-1 text-caption font-medium text-subtle-foreground">{account.kind === "ssh" ? text.statementCommand : text.statementSql}</div>
           <pre
+            ref={statementRef}
             className="m-0 max-h-60 overflow-auto border-t border-border bg-code-bg px-2.5 py-2 font-mono text-caption break-words whitespace-pre-wrap text-foreground"
             data-testid="ops-card-statement"
           >
-            {clipped === null ? (
-              ops.statement
-            ) : (
+            <Segments segments={headSegments.segments} />
+            {clipped === null || tailSegments === null ? null : (
               <>
-                {clipped.head}
                 <span className="my-1 block rounded-xs bg-warning-soft px-1.5 py-0.5 text-center font-sans font-medium text-warning" data-testid="ops-card-clipped-marker">
-                  {text.clippedMarker(clipped.omitted)}
+                  {clipped.omitted === null ? text.clippedUnknown : text.clippedMarker(clipped.omitted)}
                 </span>
-                {clipped.tail}
+                <Segments segments={tailSegments.segments} />
               </>
             )}
           </pre>
+          {showLines ? (
+            <p className="m-0 border-t border-border px-2 py-1 text-caption text-subtle-foreground" role="note" data-testid="ops-card-lines">
+              {text.lines(lines)}
+            </p>
+          ) : null}
         </div>
+        {hiddenCount === 0 ? null : (
+          <p className="m-0 flex items-start gap-1.5 text-small font-medium text-danger" role="note" data-testid="ops-card-hidden">
+            <AlertTriangleIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+            {text.hiddenChars(hiddenCount)}
+          </p>
+        )}
         {ops.statementClipped === true ? (
           <p className="m-0 flex items-start gap-1.5 text-small font-medium text-warning" role="note" data-testid="ops-card-clipped">
             <AlertTriangleIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-            {text.clipped(clipped?.omitted ?? 0)}
+            {clipped === null || clipped.omitted === null ? text.clippedUnknown : text.clipped(clipped.omitted)}
           </p>
         ) : null}
         {card.channel === "fallback" ? (

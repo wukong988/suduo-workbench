@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 957,
+  "total": 969,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -354,11 +354,12 @@
       "ops-form-fingerprint",
       "ops-form-fingerprint-changed",
       "ops-form-fingerprint-filled",
-      "ops-form-fingerprint-restore",
+      "ops-form-fingerprint-use-new",
       "ops-form-host",
       "ops-form-kind",
       "ops-form-kind-fixed",
       "ops-form-name",
+      "ops-form-no-password",
       "ops-form-note",
       "ops-form-notes",
       "ops-form-passphrase",
@@ -366,10 +367,13 @@
       "ops-form-port",
       "ops-form-private-key",
       "ops-form-read-only",
+      "ops-form-secret-unavailable",
       "ops-form-submit",
       "ops-form-test",
       "ops-form-test-result",
       "ops-form-tls",
+      "ops-form-tls-fingerprint",
+      "ops-form-transport-retry",
       "ops-form-username"
     ],
     "web/src/features/ops-accounts/OpsAccountsTab.tsx": [
@@ -382,6 +386,7 @@
       "ops-account-more",
       "ops-account-name",
       "ops-account-note",
+      "ops-account-pinning",
       "ops-account-read-only",
       "ops-account-remove",
       "ops-account-reveal",
@@ -402,7 +407,9 @@
       "ops-remove-revoke",
       "ops-revoke-line",
       "ops-transport-blocked",
-      "ops-transport-http"
+      "ops-transport-http",
+      "ops-transport-retry",
+      "ops-transport-unknown"
     ],
     "web/src/features/ops-accounts/OpsAssignDialog.tsx": [
       "ops-assign-check",
@@ -410,6 +417,7 @@
       "ops-assign-member",
       "ops-assign-revoke",
       "ops-assign-save",
+      "ops-assign-stale",
       "ops-revoke-line"
     ],
     "web/src/features/ops-accounts/OpsUsageView.tsx": [
@@ -461,6 +469,7 @@
       "project-member-make-admin",
       "project-member-make-member",
       "project-member-more",
+      "project-member-ops-checking",
       "project-member-ops-revoke",
       "project-member-remove",
       "project-member-role",
@@ -756,6 +765,9 @@
       "ops-card-clipped-marker",
       "ops-card-first-use",
       "ops-card-footnote",
+      "ops-card-hidden",
+      "ops-card-hidden-char",
+      "ops-card-lines",
       "ops-card-note",
       "ops-card-statement",
       "tool-call-fallback",

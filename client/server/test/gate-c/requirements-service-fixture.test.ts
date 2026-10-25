@@ -375,6 +375,20 @@ describe("gate-c 夹具：团队运维账号（O3）", () => {
     const listed = await call<{ items: Array<{ assignees: Array<{ revealCount: number }> }> }>("GET", accounts);
     expect(listed.body.items[0]?.assignees[0]?.revealCount).toBe(0);
 
+    // 填回同一个凭据：不升版本；换个凭据才升。
+    expect((await call<{ secretVersion: number }>("PATCH", `/v2/ops-accounts/${created.body.id}`, { secret: { password: "pw-1" } })).body.secretVersion).toBe(1);
+    expect((await call<{ secretVersion: number }>("PATCH", `/v2/ops-accounts/${created.body.id}`, { secret: { password: "pw-2" } })).body.secretVersion).toBe(2);
+    const ssh = await call<{ id: string }>("POST", accounts, {
+      kind: "ssh",
+      name: "应用服务器",
+      environment: "prod",
+      connection: { host: "10.0.1.30", port: 22, username: "deploy", auth: "password" },
+      secret: { password: "ssh-pw" },
+    });
+    // 已有凭据时换认证方式不带新凭据：400（与云端一致）。
+    expect((await call("PATCH", `/v2/ops-accounts/${ssh.body.id}`, { connection: { host: "10.0.1.30", port: 22, username: "deploy", auth: "privateKey" } })).status).toBe(400);
+    expect((await fetch(`${fixture.origin}/v2/ops-accounts/${ssh.body.id}`, { method: "DELETE" })).status).toBe(204);
+
     const removed = await fetch(`${fixture.origin}/v2/ops-accounts/${created.body.id}`, { method: "DELETE" });
     expect(removed.status).toBe(204);
     expect((await call<{ items: unknown[] }>("GET", accounts)).body.items).toEqual([]);

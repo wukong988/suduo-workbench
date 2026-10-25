@@ -61,8 +61,11 @@ import {
   opsDraftFrom,
   opsTargetLabel,
   opsTransportState,
+  fingerprintOutcome,
+  lineCount,
   planOpsSave,
-  splitClippedStatement,
+  planOpsTest,
+  statementSegments,
   switchOpsKind,
   unassignNotices,
 } from "../src/features/ops-accounts/logic.js";
@@ -70,7 +73,9 @@ import { OpsAccountsTab } from "../src/features/ops-accounts/OpsAccountsTab.js";
 import { opsAccountKeys } from "../src/features/ops-accounts/queries.js";
 import { OpsRevealPanel } from "../src/features/ops-accounts/RevealPanel.js";
 import { ProjectMembersTab } from "../src/features/project-members/MembersTab.js";
+import { onMembersChanged } from "../src/features/project-members/realtime.js";
 import { invalidateForEvent } from "../src/features/requirements/realtime.js";
+import { queryKeys } from "../src/app/queries.js";
 import { applyLocalePreference } from "../src/i18n/locale.js";
 import { messagesFor } from "../src/i18n/messages/index.js";
 
@@ -384,15 +389,73 @@ describe("传输与旧云端", () => {
     expect(($("ops-account-reveal") as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("HTTPS：没有警示；取不到传输情况时不置灰（以云端回应为准）", async () => {
+  it("HTTPS：没有警示，可以填写密码", async () => {
     await render(<OpsAccountsTab project={project()} meId={ME} />);
     expect($("ops-accounts-tab")?.dataset["transport"]).toBe("secure");
     expect($("ops-transport-http")).toBeNull();
     expect($("ops-transport-blocked")).toBeNull();
-    expect(opsTransportState(null)).toBe("unknown");
+    expect($("ops-transport-unknown")).toBeNull();
+    await click($("ops-account-create"));
+    expect(($("ops-form-password") as HTMLInputElement).disabled).toBe(false);
+    expect($("ops-form-secret-unavailable")).toBeNull();
+    expect(opsTransportState(null, "error")).toBe("unknown");
+    expect(opsTransportState(undefined, "pending")).toBe("checking");
     expect(opsTransportState({ secure: true, allowHttp: true })).toBe("secure");
     expect(opsTransportState({ secure: false, allowHttp: true })).toBe("http");
     expect(opsTransportState({ secure: false, allowHttp: false })).toBe("blocked");
+  });
+
+  it("还没确认是否 HTTPS：凭据字段置灰并写明正在确认；查看密码不拦（云端会先拒绝）", async () => {
+    apiMocks.getOpsTransport.mockReturnValue(new Promise(() => undefined));
+    await render(<OpsAccountsTab project={project()} meId={ME} />);
+    expect($("ops-accounts-tab")?.dataset["transport"]).toBe("checking");
+    expect(($("ops-account-reveal") as HTMLButtonElement).disabled).toBe(false);
+    await click($("ops-account-create"));
+    expect(($("ops-form-password") as HTMLInputElement).disabled).toBe(true);
+    expect(($("ops-form-no-password") as HTMLButtonElement).disabled).toBe(true);
+    expect($("ops-form-secret-unavailable")?.textContent).toContain("正在确认服务器是否启用 HTTPS");
+    expect($("ops-form-transport-retry")).toBeNull();
+  });
+
+  it("确认不了是否 HTTPS（请求失败）：页顶说明并给重试，表单里凭据置灰也给重试；重试成功后可以填写", async () => {
+    apiMocks.getOpsTransport.mockRejectedValue(new ApiClientError(503, "REMOTE_UNAVAILABLE", "需求服务暂时连不上"));
+    await render(<OpsAccountsTab project={project()} meId={ME} />);
+    await flush(20);
+    expect($("ops-accounts-tab")?.dataset["transport"]).toBe("unknown");
+    expect($("ops-transport-unknown")?.textContent).toContain("没能确认服务器是否启用 HTTPS");
+    await click($("ops-account-create"));
+    expect(($("ops-form-password") as HTMLInputElement).disabled).toBe(true);
+    expect($("ops-form-secret-unavailable")?.textContent).toContain("没能确认服务器是否启用 HTTPS");
+    apiMocks.getOpsTransport.mockResolvedValue({ secure: true, allowHttp: false });
+    await click($("ops-form-transport-retry"));
+    await flush();
+    expect(($("ops-form-password") as HTMLInputElement).disabled).toBe(false);
+  });
+
+  it("填完以后才变成不能填（重新确认是没放开的明文）：草稿里的密码清掉，保存与测试连接的请求里都没有凭据", async () => {
+    apiMocks.createOpsAccount.mockResolvedValue(orderTest());
+    apiMocks.testOpsConnection.mockResolvedValue({ outcome: "fingerprint_only", hostKeyFingerprint: FP1, fingerprintMatches: null, tlsFingerprint: null, tlsFingerprintMatches: null, serverVersion: null, errorKind: null, message: "", durationMs: 1, secretSource: "form" });
+    await render(<OpsAccountsTab project={project()} meId={ME} />);
+    await click($("ops-account-create"));
+    await typeInto($("ops-form-name"), "订单库-测试");
+    await click(segment("ops-form-environment", "测试"));
+    await typeInto($("ops-form-host"), "10.0.2.20");
+    await typeInto($("ops-form-username"), "dev");
+    await typeInto($("ops-form-password"), "typed-secret");
+    apiMocks.getOpsTransport.mockResolvedValue({ secure: false, allowHttp: false });
+    await act(async () => queryClient!.invalidateQueries({ queryKey: opsAccountKeys.transport }));
+    await flush();
+    expect(($("ops-form-password") as HTMLInputElement).value).toBe("");
+    expect(($("ops-form-password") as HTMLInputElement).disabled).toBe(true);
+    await click($("ops-form-submit"));
+    expect(apiMocks.createOpsAccount).toHaveBeenCalledWith("p1", expect.not.objectContaining({ secret: expect.anything() }));
+    // 纯函数：不允许凭据时请求体里绝不放凭据。
+    const text = messagesFor("zh-CN").opsAccounts.form;
+    const draft = { ...emptyOpsDraft("mysql"), name: "x", environment: "dev" as const, host: "h", username: "u", password: "pw" };
+    const plan = planOpsSave(draft, null, text, false);
+    expect(plan.kind === "create" && "secret" in plan.body).toBe(false);
+    const testPlan = planOpsTest({ ...draft, kind: "ssh", port: "22" }, appServer(), text, false, "x");
+    expect(testPlan.ok && "secret" in testPlan.body).toBe(false);
   });
 
   it("云端没声明 ops_accounts_v1：提示升级云端，不去读账号", async () => {
@@ -548,7 +611,7 @@ describe("新建与修改", () => {
     expect($("ops-form-fingerprint-changed")).toBeNull();
   });
 
-  it("测试连接（已保存的 SSH，指纹变了）：醒目写「服务器指纹变了」，可以恢复原来的指纹", async () => {
+  it("测试连接（已保存的 SSH，指纹变了）：不替换，醒目写「服务器指纹变了」，由人点「改用新指纹」", async () => {
     apiMocks.testOpsConnection.mockResolvedValue({
       outcome: "failed",
       hostKeyFingerprint: FP2,
@@ -567,15 +630,19 @@ describe("新建与修改", () => {
       kind: "ssh",
       connection: { host: "10.0.1.30", port: 22, username: "deploy", auth: "privateKey", hostKeyFingerprint: FP1 },
     });
-    expect(($("ops-form-fingerprint") as HTMLInputElement).value).toBe(FP2);
+    // 不自动替换：表单里仍是登记的指纹。
+    expect(($("ops-form-fingerprint") as HTMLInputElement).value).toBe(FP1);
     const changed = $("ops-form-fingerprint-changed");
-    expect(changed?.textContent).toContain("服务器指纹变了");
+    expect(changed?.textContent).toContain("服务器指纹变了，可能被冒充或服务器重装过");
     expect(changed?.textContent).toContain(FP1);
     expect(changed?.textContent).toContain(FP2);
     expect($("ops-form-test-result")?.dataset["outcome"]).toBe("failed");
-    await click($("ops-form-fingerprint-restore"));
-    expect(($("ops-form-fingerprint") as HTMLInputElement).value).toBe(FP1);
+    await click($("ops-form-fingerprint-use-new"));
+    expect(($("ops-form-fingerprint") as HTMLInputElement).value).toBe(FP2);
     expect($("ops-form-fingerprint-changed")).toBeNull();
+    expect(fingerprintOutcome("", FP1)).toEqual({ kind: "filled", value: FP1 });
+    expect(fingerprintOutcome(`${FP1}=`, FP1)).toBeNull();
+    expect(fingerprintOutcome(FP1, null)).toBeNull();
   });
 
   it("测试连接（新 MySQL）：没填密码先说明；填了就用表单的值测，结果照实显示、不阻止保存", async () => {
@@ -666,18 +733,47 @@ describe("查看密码", () => {
   });
 
   it("30 秒后自动隐藏，之前一直可见（倒计时跟着走）", async () => {
-    vi.useFakeTimers();
-    const onHide = vi.fn();
-    node = document.createElement("div");
-    document.body.append(node);
-    root = createRoot(node);
-    await act(async () => root!.render(<OpsRevealPanel reveal={revealed()} onHide={onHide} />));
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    apiMocks.revealOpsAccount.mockResolvedValue(revealed());
+    await render(<OpsAccountsTab project={project({ myRole: "member" })} meId={LIN} />);
+    await click($("ops-account-reveal", accountRow("acc-test")!));
+    expect(document.activeElement).toBe($("ops-reveal-panel"));
     await act(async () => vi.advanceTimersByTime(10_000));
     expect($("ops-reveal-countdown")?.textContent).toBe("20 秒后自动隐藏");
     await act(async () => vi.advanceTimersByTime(19_000));
-    expect(onHide).not.toHaveBeenCalled();
+    expect($("ops-reveal-panel")).not.toBeNull();
     await act(async () => vi.advanceTimersByTime(1_000));
-    expect(onHide).toHaveBeenCalledTimes(1);
+    expect($("ops-reveal-panel")).toBeNull();
+    expect(document.body.textContent).not.toContain("s3cret!");
+  });
+
+  it("这一行没了（取消分配 / 删除）：明文立即清掉；请求在路上时换了视图，回来的明文不显示", async () => {
+    apiMocks.revealOpsAccount.mockResolvedValue(revealed());
+    await render(<OpsAccountsTab project={project({ myRole: "member" })} meId={LIN} />);
+    await click($("ops-account-reveal", accountRow("acc-test")!));
+    expect($("ops-reveal-panel")).not.toBeNull();
+    apiMocks.listOpsAccounts.mockResolvedValue({ items: [orderReadOnly()] });
+    await act(async () => queryClient!.invalidateQueries({ queryKey: opsAccountKeys.project("p1") }));
+    await flush();
+    expect($("ops-reveal-panel")).toBeNull();
+    expect(document.body.textContent).not.toContain("s3cret!");
+
+    let resolve: (value: OpsRevealResponseDto) => void = () => undefined;
+    apiMocks.revealOpsAccount.mockReturnValue(new Promise<OpsRevealResponseDto>((done) => (resolve = done)));
+    await click($("ops-account-reveal", accountRow("acc-ro")!));
+    await click(segment("ops-accounts-view", "使用记录"));
+    await click(segment("ops-accounts-view", "账号"));
+    await act(async () => resolve(revealed({ accountId: "acc-ro", secret: { password: "late-secret" } })));
+    await flush();
+    expect($("ops-reveal-panel")).toBeNull();
+    expect(document.body.textContent).not.toContain("late-secret");
+  });
+
+  it("取不到密码：写明「没能取到密码：原因」", async () => {
+    apiMocks.revealOpsAccount.mockRejectedValue(new ApiClientError(404, "OPS_NOT_ASSIGNED", "这个运维账号已不再分配给你"));
+    await render(<OpsAccountsTab project={project({ myRole: "member" })} meId={LIN} />);
+    await click($("ops-account-reveal", accountRow("acc-test")!));
+    expect(accountRow("acc-test")?.textContent).toContain("没能取到密码：这个运维账号已不再分配给你");
   });
 
   it("SSH 私钥多行显示，有口令另起一行；还没填密码时写明", async () => {
@@ -685,12 +781,12 @@ describe("查看密码", () => {
     document.body.append(node);
     root = createRoot(node);
     const key = "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\nBBBB\n-----END OPENSSH PRIVATE KEY-----";
-    await act(async () => root!.render(<OpsRevealPanel reveal={revealed({ kind: "ssh", secret: { privateKey: key, passphrase: "pp" } })} onHide={() => undefined} />));
+    await act(async () => root!.render(<OpsRevealPanel reveal={revealed({ kind: "ssh", secret: { privateKey: key, passphrase: "pp" } })} secondsLeft={30} onHide={() => undefined} />));
     const values = $$("ops-reveal-value");
     expect(values.map((item) => item.dataset["field"])).toEqual(["privateKey", "passphrase"]);
     expect(values[0]?.tagName).toBe("PRE");
     expect(values[0]?.textContent).toBe(key);
-    await act(async () => root!.render(<OpsRevealPanel reveal={revealed({ secret: null, usageId: "use-10" })} onHide={() => undefined} />));
+    await act(async () => root!.render(<OpsRevealPanel reveal={revealed({ secret: null, usageId: "use-10" })} secondsLeft={30} onHide={() => undefined} />));
     expect($("ops-reveal-empty")?.textContent).toBe("管理员还没有填写密码");
   });
 });
@@ -809,7 +905,7 @@ describe("使用记录", () => {
     expect(rows[1]?.textContent).toContain("MySQL 执行");
     expect(rows[1]?.textContent).toContain("85 毫秒");
     expect(rows[1]?.textContent).toContain("影响 1 行");
-    expect($("ops-usage-session", rows[1]!)?.textContent).toBe("会话「支付失败排查」");
+    expect($("ops-usage-session", rows[1]!)?.textContent).toBe("会话「支付失败排查」· Codex");
     expect(rows[2]?.textContent).toContain("应用服务器-日志（已删除）");
     expect(rows[2]?.textContent).toContain("退出码 2");
     expect($("ops-usage-status", rows[2]!)?.textContent).toBe("失败");
@@ -842,13 +938,13 @@ describe("实时推送", () => {
     const event = parseRequirementsEvent(JSON.stringify({ id: "e1", type: "ops_accounts.changed", projectId: "p1", occurredAt: T0 }));
     expect(event?.type).toBe("ops_accounts.changed");
     const client = new QueryClient();
-    client.setQueryData(opsAccountKeys.list("p1"), { legacy: false, items: [] });
+    client.setQueryData(opsAccountKeys.list("p1", "admin"), { legacy: false, items: [] });
     client.setQueryData(opsAccountKeys.usage("p1", {}), { pages: [], pageParams: [] });
-    client.setQueryData(opsAccountKeys.list("p2"), { legacy: false, items: [] });
+    client.setQueryData(opsAccountKeys.list("p2", "admin"), { legacy: false, items: [] });
     invalidateForEvent(client, event!);
-    expect(client.getQueryState(opsAccountKeys.list("p1"))?.isInvalidated).toBe(true);
+    expect(client.getQueryState(opsAccountKeys.list("p1", "admin"))?.isInvalidated).toBe(true);
     expect(client.getQueryState(opsAccountKeys.usage("p1", {}))?.isInvalidated).toBe(true);
-    expect(client.getQueryState(opsAccountKeys.list("p2"))?.isInvalidated).toBe(false);
+    expect(client.getQueryState(opsAccountKeys.list("p2", "admin"))?.isInvalidated).toBe(false);
     client.clear();
   });
 
@@ -863,9 +959,19 @@ describe("实时推送", () => {
 });
 
 describe("文案", () => {
-  it("确认卡上被省略的长语句拆回头尾", () => {
-    expect(splitClippedStatement("SELECT 1")).toBeNull();
-    expect(splitClippedStatement("head\n…[1234]…\ntail")).toEqual({ head: "head", tail: "tail", omitted: 1234 });
+  it("确认卡上的不可见字符分段标出；行数按换行数", () => {
+    const rlo = String.fromCodePoint(0x202e);
+    const zwsp = String.fromCodePoint(0x200b);
+    const { segments, hiddenCount } = statementSegments(`rm -rf /tmp/a${rlo}fdp.txt${zwsp}\tok\n`);
+    expect(hiddenCount).toBe(2);
+    expect(segments).toEqual([
+      { kind: "text", text: "rm -rf /tmp/a" },
+      { kind: "hidden", code: "U+202E" },
+      { kind: "text", text: "fdp.txt" },
+      { kind: "hidden", code: "U+200B" },
+      { kind: "text", text: "\tok\n" },
+    ]);
+    expect(lineCount("a\nb\nc")).toBe(3);
   });
 
   it("英文界面：运维账号页没有中文框架文字", async () => {
@@ -877,5 +983,173 @@ describe("文案", () => {
     expect(text).toContain("Agents never see the passwords");
     expect(text).not.toMatch(/[\u3400-\u9fff]/u);
     expect(zh.tab.legacy).toBe("云端版本较旧，升级云端后可以使用运维账号");
+  });
+});
+
+describe("第二轮复核", () => {
+  it("角色变了：账号列表按新角色重取（角色进查询键）；我的成员变动推来时整组失效", async () => {
+    await render(<OpsAccountsTab project={project()} meId={ME} />);
+    expect($("ops-account-more")).not.toBeNull();
+    apiMocks.listOpsAccounts.mockResolvedValue({ items: [memberView(orderTest())] });
+    await act(async () =>
+      root!.render(
+        <QueryClientProvider client={queryClient!}>
+          <TooltipProvider>
+            <OpsAccountsTab project={project({ myRole: "member" })} meId={ME} />
+          </TooltipProvider>
+        </QueryClientProvider>,
+      ),
+    );
+    await flush();
+    expect($("ops-accounts-tab")?.dataset["myRole"]).toBe("member");
+    expect($$("ops-account-row").map((row) => row.dataset["accountId"])).toEqual(["acc-test"]);
+    expect($("ops-account-more")).toBeNull();
+
+    const client = new QueryClient();
+    client.setQueryData(queryKeys.settings, { configured: true, baseUrl: "https://cloud.test", session: { user: { id: ME, displayName: "阿明" } }, mappingCount: 1 });
+    client.setQueryData(opsAccountKeys.list("p1", "admin"), { legacy: false, items: [] });
+    await onMembersChanged(client, { id: "e3", type: "project.members_changed", projectId: "p1", userId: ME, occurredAt: T0 });
+    expect(client.getQueryState(opsAccountKeys.list("p1", "admin"))?.isInvalidated).toBe(true);
+    client.clear();
+  });
+
+  it("分配框拿到的是成员视角的数据（没有分配）：不勾、不让保存，免得把原有分配清掉", async () => {
+    apiMocks.listOpsAccounts.mockResolvedValue({ items: [memberView(orderReadOnly())] });
+    await render(<OpsAccountsTab project={project()} meId={ME} />);
+    await rowAction("acc-ro", "ops-account-assign");
+    expect($("ops-assign-stale")?.textContent).toContain("正在按你现在的角色重新读取账号");
+    expect(($("ops-assign-save") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("MySQL「无密码」：新建、修改、测试连接都发空密码", async () => {
+    apiMocks.createOpsAccount.mockResolvedValue(orderTest());
+    apiMocks.updateOpsAccount.mockResolvedValue(orderTest());
+    apiMocks.testOpsConnection.mockResolvedValue({ outcome: "connected", hostKeyFingerprint: null, fingerprintMatches: null, tlsFingerprint: null, tlsFingerprintMatches: null, serverVersion: "8.4.13", errorKind: null, message: "ok", durationMs: 1, secretSource: "form" });
+    await render(<OpsAccountsTab project={project()} meId={ME} />);
+    await click($("ops-account-create"));
+    await typeInto($("ops-form-name"), "本机库");
+    await click(segment("ops-form-environment", "开发"));
+    await typeInto($("ops-form-host"), "127.0.0.1");
+    await typeInto($("ops-form-username"), "root");
+    await typeInto($("ops-form-password"), "will-be-dropped");
+    await click($("ops-form-no-password"));
+    expect(($("ops-form-password") as HTMLInputElement).disabled).toBe(true);
+    expect(($("ops-form-password") as HTMLInputElement).value).toBe("");
+    await click($("ops-form-test"));
+    expect(apiMocks.testOpsConnection).toHaveBeenCalledWith(expect.objectContaining({ secret: { password: "" } }));
+    await click($("ops-form-submit"));
+    expect(apiMocks.createOpsAccount).toHaveBeenCalledWith("p1", expect.objectContaining({ secret: { password: "" } }));
+
+    await rowAction("acc-test", "ops-account-edit");
+    await click($("ops-form-no-password"));
+    await click($("ops-form-submit"));
+    expect(apiMocks.updateOpsAccount).toHaveBeenLastCalledWith("acc-test", { secret: { password: "" } });
+  });
+
+  it("MySQL 证书指纹：第一次测试连接取到就填入并说明只走加密连接；与登记的不同则不替换、可改用新指纹；列表写明已固定证书", async () => {
+    const TFP1 = `SHA256:${"c".repeat(43)}`;
+    const TFP2 = `SHA256:${"d".repeat(43)}`;
+    const tested = (tlsFingerprint: string, matches: boolean | null) => ({
+      outcome: matches === false ? "failed" : "connected",
+      hostKeyFingerprint: null,
+      fingerprintMatches: null,
+      tlsFingerprint,
+      tlsFingerprintMatches: matches,
+      serverVersion: "8.4.13",
+      errorKind: matches === false ? "tls_fingerprint_mismatch" : null,
+      message: "",
+      durationMs: 3,
+      secretSource: "saved",
+    });
+    apiMocks.listOpsAccounts.mockResolvedValue({
+      items: [orderTest(), orderReadOnly({ connection: { host: "10.0.1.20", port: 3306, username: "ro_order", database: "order", tls: "required", tlsFingerprint: TFP1 } } as Partial<OpsAccountDto>)],
+    });
+    await render(<OpsAccountsTab project={project()} meId={ME} />);
+    expect($("ops-account-pinning", accountRow("acc-ro")!)?.textContent).toBe("已固定证书");
+    expect($("ops-account-pinning", accountRow("acc-test")!)).toBeNull();
+
+    apiMocks.testOpsConnection.mockResolvedValue(tested(TFP1, null));
+    await rowAction("acc-test", "ops-account-edit");
+    await click($("ops-form-test"));
+    expect(($("ops-form-tls-fingerprint") as HTMLInputElement).value).toBe(TFP1);
+    expect($("ops-form-fingerprint-filled")?.textContent).toContain("填上后只走加密连接，并核对证书");
+    await act(async () => document.querySelector<HTMLElement>('[data-testid="form-dialog"] button[aria-label]')?.click());
+    await flush();
+
+    apiMocks.testOpsConnection.mockResolvedValue(tested(TFP2, false));
+    await rowAction("acc-ro", "ops-account-edit");
+    await click($("ops-form-test"));
+    expect(apiMocks.testOpsConnection).toHaveBeenLastCalledWith({
+      accountId: "acc-ro",
+      kind: "mysql",
+      connection: { host: "10.0.1.20", port: 3306, username: "ro_order", database: "order", tls: "required", tlsFingerprint: TFP1 },
+    });
+    expect(($("ops-form-tls-fingerprint") as HTMLInputElement).value).toBe(TFP1);
+    expect($("ops-form-fingerprint-changed")?.textContent).toContain("服务器证书指纹变了，可能被冒充或证书换过");
+    await click($("ops-form-fingerprint-use-new"));
+    expect(($("ops-form-tls-fingerprint") as HTMLInputElement).value).toBe(TFP2);
+  });
+
+  it("环境没选：分段控件标 aria-invalid；修改时换认证方式没填新凭据，测试连接先说明、不发请求", async () => {
+    await render(<OpsAccountsTab project={project()} meId={ME} />);
+    await click($("ops-account-create"));
+    await click($("ops-form-submit"));
+    expect($("ops-form-environment")?.getAttribute("aria-invalid")).toBe("true");
+    await act(async () => document.querySelector<HTMLElement>('[data-testid="form-dialog"] button[aria-label]')?.click());
+    await flush();
+    const discard = $("form-dialog-discard")?.querySelector<HTMLElement>('button[data-variant="danger"]');
+    if (discard !== null && discard !== undefined) await click(discard);
+
+    await rowAction("acc-ssh", "ops-account-edit");
+    await click(segment("ops-form-auth", "密码"));
+    await click($("ops-form-test"));
+    expect(apiMocks.testOpsConnection).not.toHaveBeenCalled();
+    expect($("ops-account-form")?.textContent).toContain("换认证方式要同时填写新的密码或私钥");
+  });
+
+  it("浏览器遮不住多行文字时，私钥只接粘贴（框里不显示内容，写明粘贴了几行），保存时照原样发出", async () => {
+    apiMocks.createOpsAccount.mockResolvedValue(appServer());
+    await render(<OpsAccountsTab project={project()} meId={ME} />);
+    await click($("ops-account-create"));
+    await click(segment("ops-form-kind", "SSH"));
+    await click(segment("ops-form-auth", "私钥"));
+    const input = $("ops-form-private-key") as HTMLInputElement;
+    expect(input.tagName).toBe("INPUT");
+    const key = "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\nBBBB\n-----END OPENSSH PRIVATE KEY-----\n";
+    await act(async () => {
+      const event = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "clipboardData", { value: { getData: () => key } });
+      input.dispatchEvent(event);
+    });
+    await flush(2);
+    expect(input.value).toBe("");
+    expect(input.placeholder).toBe("已粘贴私钥（4 行，不显示内容）");
+    await typeInto($("ops-form-name"), "应用服务器-日志");
+    await click(segment("ops-form-environment", "生产"));
+    await typeInto($("ops-form-host"), "10.0.1.30");
+    await typeInto($("ops-form-username"), "deploy");
+    await click($("ops-form-submit"));
+    expect(apiMocks.createOpsAccount).toHaveBeenCalledWith("p1", expect.objectContaining({ secret: { privateKey: key } }));
+  });
+
+  it("移出成员：还在读他的运维账号情况时先不让确认", async () => {
+    apiMocks.listOpsAccounts.mockReturnValue(new Promise(() => undefined));
+    await render(<ProjectMembersTab project={project()} meId={ME} onLeft={() => undefined} />);
+    await openMenu(document.querySelector(`[data-testid="project-member-row"][data-user-id="${ZHOU}"] [data-testid="project-member-more"]`));
+    await click($("project-member-remove"));
+    expect($("project-member-ops-checking")?.textContent).toContain("正在读取他查看、取用运维账号密码的情况");
+    expect(($("confirm-dialog")?.querySelector('button[data-variant="danger"]') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("成员看到「密码读不出」时请他联系管理员；使用记录写出是哪家 Agent", async () => {
+    apiMocks.listOpsAccounts.mockResolvedValue({ items: [memberView(orderTest({ secretUnreadable: true }))] });
+    apiMocks.listOpsUsage.mockResolvedValue({
+      items: [usageRecord({ action: "execute", tool: "suduo_mysql_query", statement: "SELECT 1", session: { localSessionId: "s1", title: "支付失败排查", agent: "claude-code" } })],
+      nextCursor: null,
+    });
+    await render(<OpsAccountsTab project={project({ myRole: "member" })} meId={LIN} />);
+    expect($("ops-account-secret")?.textContent).toBe("密码读不出，请联系项目管理员");
+    await click(segment("ops-accounts-view", "使用记录"));
+    expect($("ops-usage-session")?.textContent).toBe("会话「支付失败排查」· Claude Code");
   });
 });

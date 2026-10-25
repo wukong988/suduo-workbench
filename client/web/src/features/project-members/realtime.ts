@@ -5,6 +5,7 @@ import { queryKeys } from "../../app/queries.js";
 import { currentLocale } from "../../i18n/locale.js";
 import { messagesFor } from "../../i18n/messages/index.js";
 import { showMessage } from "../../ui/message.js";
+import { opsAccountKeys } from "../ops-accounts/queries.js";
 import { roomKeys } from "../rooms/keys.js";
 import { consumeLeaving, projectMemberKeys } from "./queries.js";
 
@@ -20,6 +21,8 @@ export async function onMembersChanged(queryClient: QueryClient, event: Requirem
   void queryClient.invalidateQueries({ queryKey: roomKeys.all, predicate: (query) => query.queryKey[1] === "room" && query.queryKey[3] === "members" });
   const meId = queryClient.getQueryData<RequirementsSettingsDto>(queryKeys.settings)?.session?.user.id ?? null;
   if (event.userId === undefined || meId === null || event.userId !== meId) return;
+  // 我的角色变了（或被移出）：运维账号列表的形状随角色变，整组重取（团队运维账号 4.3）。
+  void queryClient.invalidateQueries({ queryKey: opsAccountKeys.project(event.projectId) });
   // 自己点的退出：记号在这里用掉（推送比自己那次刷新晚到时，项目早已不在列表里，也要清掉记号）。
   const selfLeft = consumeLeaving(event.projectId);
   const before = queryClient.getQueryData<RequirementsProjectDto[]>(queryKeys.projects)?.find((project) => project.id === event.projectId) ?? null;
