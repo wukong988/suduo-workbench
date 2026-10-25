@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AgentDto, AgentShareDuration, RoomDto } from "@suduo/cloud-contracts";
+import { ROOM_SHAREABLE_AGENT_IDS } from "@suduo/client-contracts";
 import { BotIcon, FolderGit2Icon, PlusIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -308,8 +309,11 @@ function MyAgentSection({ room, meId }: { room: RoomDto; meId: string | null }) 
       {!ready ? null : (
         <>
           <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
-            {mine.map((agent) => (
-              <li key={agent.id} className="flex items-center gap-2 text-small" data-testid="my-agent-row" data-agent-kind={agent.kind}>
+            {mine.map((agent) => {
+              // ADR-0026 R4：做不到「讨论里的任务读不到 SuDuo 数据目录」的种类（如 OpenCode）不能共享：开关只能关、不能开，并写明原因。
+              const blocked = !ROOM_SHAREABLE_AGENT_IDS.includes(agent.kind);
+              return (
+              <li key={agent.id} className="flex flex-wrap items-center gap-2 text-small" data-testid="my-agent-row" data-agent-kind={agent.kind}>
                 <OnlineDot online={agent.online} />
                 <span className="min-w-0 flex-1 truncate">{agentLabel(agent, t)}</span>
                 {/* 其他家在哪个房间都没共享着时可以去掉（停止登记）；Codex 是本机默认登记的。 */}
@@ -331,7 +335,7 @@ function MyAgentSection({ room, meId }: { room: RoomDto; meId: string | null }) 
                   <TooltipTrigger asChild>
                     <Switch
                       checked={shareOf(agent) !== undefined}
-                      disabled={busy || archived || meId === null}
+                      disabled={busy || archived || meId === null || (blocked && shareOf(agent) === undefined)}
                       aria-label={text.switchLabel(agentLabel(agent, t))}
                       aria-describedby={`share-risk-${room.id}`}
                       data-testid="my-agent-switch"
@@ -340,8 +344,14 @@ function MyAgentSection({ room, meId }: { room: RoomDto; meId: string | null }) 
                   </TooltipTrigger>
                   <TooltipContent className="max-w-[320px]" data-testid="my-agent-switch-tip">{text.switchRiskTip}</TooltipContent>
                 </Tooltip>
+                {blocked ? (
+                  <p className="m-0 basis-full text-caption text-muted-foreground" data-testid="my-agent-not-shareable">
+                    {text.notShareableNote(agentLabel(agent, t))}
+                  </p>
+                ) : null}
               </li>
-            ))}
+              );
+            })}
           </ul>
           <ShareAnotherAgent
             registeredKinds={mine.map((agent) => agent.kind)}
@@ -421,17 +431,19 @@ function ShareAnotherAgent({
         {candidates.map((agent) => (
           <DropdownMenuItem
             key={agent.id}
-            disabled={!isUsable(agent)}
+            disabled={!isUsable(agent) || agent.roomShareable === false}
             data-testid={`share-another-${agent.id}`}
             onSelect={() => onPick(agent.id)}
           >
-            {/* 需要登录等也能共享（A3：不拒绝），名字后写上状态；没装、停用的不能选。 */}
-            {isUsable(agent) && !needsAttention(agent)
-              ? agent.displayName
-              : text.anotherNotReady(
-                  agent.displayName,
-                  agent.enabled ? t.agents.section.status[agent.status] : t.agents.section.reason.disabled,
-                )}
+            {/* 需要登录等也能共享（A3：不拒绝），名字后写上状态；没装、停用、做不到「读不到 SuDuo 数据目录」（ADR-0026 R4）的不能选。 */}
+            {agent.roomShareable === false
+              ? text.notShareable(agent.displayName)
+              : isUsable(agent) && !needsAttention(agent)
+                ? agent.displayName
+                : text.anotherNotReady(
+                    agent.displayName,
+                    agent.enabled ? t.agents.section.status[agent.status] : t.agents.section.reason.disabled,
+                  )}
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>

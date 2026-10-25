@@ -102,7 +102,7 @@ import { MCP_ENDPOINT_PATH } from "./infrastructure/mcp/mcp-endpoint.js";
 import { ToolTokenRegistry } from "./infrastructure/mcp/tool-tokens.js";
 import { LoopbackGuard } from "./infrastructure/http/loopback-guard.js";
 import { LocalAuth } from "./infrastructure/http/local-auth.js";
-import { roomDataBoundaryProblem } from "./application/room-agent/data-boundary.js";
+import { roomDenyList } from "./application/room-agent/room-deny-list.js";
 import { AcpRuntime } from "./infrastructure/runtime/acp/acp-runtime.js";
 import { ClaudeRuntime, CLAUDE_AGENT_ID } from "./infrastructure/runtime/claude/claude-runtime.js";
 import { CodexRuntime } from "./infrastructure/runtime/codex/codex-runtime.js";
@@ -310,8 +310,14 @@ export function createSuDuoApplication(
   const dataDirectory = options.dataDir ?? dirname(options.databasePath);
   // 我的能力（能力层一期）的能力库目录：Skill 装在 skills/<名>/，Claude 会话的本地插件目录在 claude-plugins/<集合哈希>/（C1-3）。
   const capabilitiesDir = options.capabilitiesDir ?? resolve(dirname(options.databasePath), "capabilities");
-  // 讨论里的任务（房间任务）读不到的目录（ADR-0026 第 1 条）：整个数据目录；密钥、登录令牌、能力库另行指定在别处时一并算上。
-  const roomDeniedDirs = [dataDirectory, secretsDir, v2DataDirectory, capabilitiesDir];
+  // 讨论里的任务（房间任务）读不到的路径（ADR-0026 第 1 条，见 room-deny-list.ts）：本机所有 SuDuo 数据目录（本实例的，与密钥、
+  // 登录令牌、能力库另行指定在别处的）、Agent 的登录文件与会话记录。每次建线程 / 启动查询时现算（CODEX_HOME 里的库按实际文件名列）。
+  const roomDenyPaths = () =>
+    roomDenyList({
+      instanceDirs: [dataDirectory, secretsDir, v2DataDirectory, capabilitiesDir],
+      desktop: options.runMode === "desktop",
+      codexHome,
+    });
   // 本机接口的口令（ADR-0026 第 2 条）：每次启动生成；拿到端口后写 secrets/local-api.key（600，覆盖旧的，见 onListen）。
   const localApiKeyFile = resolve(secretsDir, LOCAL_API_KEY_FILE);
   const localAuth = LocalAuth.generate();
@@ -355,7 +361,7 @@ export function createSuDuoApplication(
     // 用 SuDuo 保管的 Key 时按线程指定服务商（A2）；建线程、续接、开回合时取当时的值。
     access: () => launchAccess.codexAccess(),
     // 房间任务的线程用 SuDuo 的权限配置：数据目录拒读（ADR-0026）。
-    roomDeniedDirs: () => roomDeniedDirs,
+    roomDenyList: roomDenyPaths,
   });
   const registry = new RuntimeRegistry();
   registry.register(runtime);
@@ -373,7 +379,7 @@ export function createSuDuoApplication(
     // 房间任务拒读整个数据目录。
     launch: (readonly) => launchAccess.claudeLaunch(readonly),
     protectedDirs: [secretsDir, v2DataDirectory],
-    roomProtectedDirs: roomDeniedDirs,
+    roomDenyList: roomDenyPaths,
     onAuthRequired: () => agentCatalog.markAuthRequired(CLAUDE_AGENT_ID),
     onSupportedModels: (models) => agentModels.set(CLAUDE_AGENT_ID, claudeModelOptions(models)),
     // SuDuo 托管的 Skills 挂成本地插件 suduo（C1-3）；上次留下的集合目录在拿到端口后清掉（见 onListen）。
@@ -1114,9 +1120,6 @@ export function createSuDuoApplication(
     remote: requirementsRemote,
     presence,
     agentProblem: (kind) => agentCatalog.roomAgentProblem(kind),
-    // ADR-0026 R4：只会禁止访问项目以外目录的 Agent（OpenCode），项目目录包含数据目录时挡不住，这次不执行（见 data-boundary.ts）。
-    dataBoundaryProblem: (kind, projectRoot) =>
-      roomDataBoundaryProblem(AGENT_CATALOG.find((agent) => agent.id === kind), projectRoot, roomDeniedDirs),
     hub: remoteEvents,
     mappings: workspaceMappings,
     projects,

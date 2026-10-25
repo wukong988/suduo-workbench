@@ -97,11 +97,6 @@ export interface RoomAgentRunnerDependencies {
    * 任务以「没能在本机开始执行」收尾。登记时已把关，这里是执行前的最后一道（配置表或设置之后可能改了）。
    */
   agentProblem?(kind: string): ErrorText | null;
-  /**
-   * 这家 Agent 在这个项目目录里能不能做到「读不到 SuDuo 数据目录」（ADR-0026 R1 / R4）：只会禁止访问项目以外目录的 Agent，
-   * 项目目录包含数据目录时挡不住，返回原因，任务以「没能在本机开始执行」收尾。不传 = 不检查（测试）。
-   */
-  dataBoundaryProblem?(kind: string, projectRoot: string): ErrorText | null;
   hub: { subscribe(listener: (signal: RemoteEventsSignal) => void): () => void };
   mappings: Pick<WorkspaceMappingRepository, "getByRemoteProjectId">;
   projects: Pick<ProjectRepository, "getById">;
@@ -546,10 +541,6 @@ export class RoomAgentRunner {
     const rootOk = await stat(project.rootPath).then((info) => info.isDirectory(), () => false);
     if (!rootOk) {
       return { kind: "failed", reason: { code: "local_folder_unavailable", params: { path: project.rootPath } } };
-    }
-    const boundary = this.deps.dataBoundaryProblem?.(agent.kind, project.rootPath) ?? null;
-    if (boundary !== null) {
-      return { kind: "failed", reason: { code: "local_start_failed", params: { detail: renderText(boundary, this.ownerMessages()) } } };
     }
 
     const thread = await this.loadThread(room.id, run.threadRootId);

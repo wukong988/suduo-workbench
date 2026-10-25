@@ -282,8 +282,6 @@ function setup(
     extraAgents?: AgentDto[];
     /** 种类能不能在讨论里执行（配置表）；默认都能。 */
     agentProblem?: (kind: string) => string | null;
-    /** 这家 Agent 在这个项目目录里能不能挡住数据目录（ADR-0026）；默认都能。 */
-    dataBoundaryProblem?: (kind: string, projectRoot: string) => string | null;
     /** 外部讨论读 Lark（X5）。 */
     lark?: RoomRunnerLark;
   } = {},
@@ -338,7 +336,6 @@ function setup(
       agentById: (agentId) => localAgents.find((agent) => agent.id === agentId) ?? null,
     },
     ...(options.agentProblem === undefined ? {} : { agentProblem: options.agentProblem }),
-    ...(options.dataBoundaryProblem === undefined ? {} : { dataBoundaryProblem: options.dataBoundaryProblem }),
     hub: {
       subscribe: (next) => {
         listener = next;
@@ -1088,27 +1085,6 @@ describe("RoomAgentRunner", () => {
     });
     expect(context.extraRuntimes.get("gemini")!.threads).toEqual([]);
     expect(context.roomTasks.get("agent-gemini", "room-1", "m-4")).toBeNull();
-  });
-
-  it("项目目录包含 SuDuo 数据目录、Agent 只会禁止访问项目以外的目录（OpenCode）：不建会话，以「没能在本机开始执行」收尾（ADR-0026 R4）", async () => {
-    const opencode: AgentDto = { ...AGENT, id: "agent-opencode", kind: "opencode", label: "陈思远's OpenCode · MacBook" };
-    const seen: Array<[string, string]> = [];
-    const context = setup({
-      extraAgents: [opencode],
-      dataBoundaryProblem: (kind, projectRoot) => {
-        seen.push([kind, projectRoot]);
-        return kind === "opencode" ? "OpenCode 挡不住数据目录" : null;
-      },
-    });
-    context.remote.messages = [message(4)];
-    context.emitRun(runFixture("run-oc", { agent: opencode }));
-    await until(() => context.remote.finished.length === 1, "finished");
-    expect(context.remote.finished[0]).toMatchObject({
-      runId: "run-oc",
-      body: { status: "failed", reasonCode: "local_start_failed", reasonParams: { detail: "OpenCode 挡不住数据目录" } },
-    });
-    expect(seen).toEqual([["opencode", context.project.rootPath]]);
-    expect(context.extraRuntimes.get("opencode")!.threads).toEqual([]);
   });
 
   it("回写一直失败（远程暂不可用）：记下结果，下次同步再发；带执行过程发不出去时退一步不带执行过程", async () => {

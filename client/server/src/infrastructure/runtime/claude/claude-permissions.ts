@@ -60,11 +60,19 @@ export interface ClaudePermissionOptions {
  * 只读 / 写判定（只读放行、写弹确认卡）；完全访问档 canUseTool 不调，由 PreToolUse 钩子把写工具转回 canUseTool
  * （见 suDuoHookDecision）。只读档仍整体放行 SuDuo 工具（只读工具不问），写工具由钩子拒掉（与 Codex 只读档自动拒写一致）。
  */
-export function claudePermissionOptions(mode: RuntimeApprovalMode, protectedDirs: readonly string[] = []): ClaudePermissionOptions {
+export function claudePermissionOptions(
+  mode: RuntimeApprovalMode,
+  protectedPaths: readonly string[] | { dirs: readonly string[]; files: readonly string[] } = [],
+): ClaudePermissionOptions {
   const suDuoTools = "mcp__" + SUDUO_MCP_SERVER_NAME;
+  const protectedDirs = "dirs" in protectedPaths ? protectedPaths.dirs : protectedPaths;
+  const protectedFiles = "dirs" in protectedPaths ? protectedPaths.files : [];
   // 所有档位都拒读 SuDuo 的密钥目录与云端登录令牌（A2 复核、ADR-0026；房间任务由调用方扩到整个数据目录）：拒绝规则在完全访问档也生效；
   // Read 规则 Claude 也套到 Grep、Glob 上（2026-10-12 实测）。
-  const protectedRules = protectedDirs.map((dir) => claudeAbsolutePathRule("Read", dir));
+  const protectedRules = [
+    ...protectedDirs.map((dir) => claudeAbsolutePathRule("Read", dir)),
+    ...protectedFiles.map((file) => claudeAbsoluteFileRule("Read", file)),
+  ];
   if (mode === "readonly") {
     return {
       permissionMode: "dontAsk",
@@ -114,10 +122,19 @@ export function suDuoHookDecision(mode: RuntimeApprovalMode, risk: "read" | "wri
  * 代价是同一位置换了别的字符的兄弟目录也一并拒读，只多挡、不少挡。
  */
 export function claudeAbsolutePathRule(tool: "Read" | ClaudeFileWriteTool, dir: string): string {
-  const posix = dir.replace(/\\/g, "/").replace(/\/+$/, "");
+  return `${tool}(//${claudeRulePath(dir)}/**)`;
+}
+
+/** 绝对路径的单个文件的规则（写法同 claudeAbsolutePathRule，不带 `/**`）。 */
+export function claudeAbsoluteFileRule(tool: "Read" | ClaudeFileWriteTool, file: string): string {
+  return `${tool}(//${claudeRulePath(file)})`;
+}
+
+function claudeRulePath(target: string): string {
+  const posix = target.replace(/\\/g, "/").replace(/\/+$/, "");
   const drive = /^([A-Za-z]):\//.exec(posix);
   const path = drive === null ? posix.replace(/^\/+/, "") : `${drive[1]!.toLowerCase()}/${posix.slice(3)}`;
-  return `${tool}(//${path.replace(/[[\]{}()*?!#]/g, "?")}/**)`;
+  return path.replace(/[[\]{}()*?!#]/g, "?");
 }
 
 /**

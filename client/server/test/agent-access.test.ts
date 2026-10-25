@@ -706,7 +706,11 @@ class FakeClaudeQuery {
 const RESULT = { type: "result", subtype: "success", is_error: false, result: "ok", usage: { input_tokens: 1, output_tokens: 1 } };
 
 describe("Claude 查询参数", () => {
-  const setup = (launch: (readonly: boolean) => ClaudeLaunch | null, protectedDirs: readonly string[] = [], roomProtectedDirs: readonly string[] = []) => {
+  const setup = (
+    launch: (readonly: boolean) => ClaudeLaunch | null,
+    protectedDirs: readonly string[] = [],
+    roomDeny: { dirs: readonly string[]; files: readonly string[] } = { dirs: [], files: [] },
+  ) => {
     const queries: FakeClaudeQuery[] = [];
     const sdk: ClaudeSdk = {
       query: ({ prompt, options }) => {
@@ -721,7 +725,7 @@ describe("Claude 查询参数", () => {
       env: () => ({ PATH: "/bin", ANTHROPIC_API_KEY: "user-own-key", ANTHROPIC_BASE_URL: "https://user.example" }),
       launch,
       protectedDirs,
-      roomProtectedDirs,
+      roomDenyList: () => roomDeny,
       sdk,
     });
     return { runtime, queries };
@@ -817,12 +821,12 @@ describe("Claude 查询参数", () => {
     expect(claudeAbsolutePathRule("Read", "/Users/me/data [1] (x86)/a*b{1,2}/!#?/secrets")).toBe("Read(//Users/me/data ?1? ?x86?/a?b?1,2?/???/secrets/**)");
   });
 
-  it("房间任务（ADR-0026）：另外拒读整个数据目录；同为只读档的评审不带；原路径与真实路径都拒", async () => {
+  it("房间任务（ADR-0026）：另外拒读清单里的目录与文件；同为只读档的评审不带；原路径与真实路径都拒", async () => {
     const real = mkdtempSync(join(tmpdir(), "suduo-claude-room-"));
     const alias = join(mkdtempSync(join(tmpdir(), "suduo-claude-alias-")), "data");
     symlinkSync(real, alias);
     const protectedDirs = ["/Users/me/.suduo/data/secrets", "/Users/me/.suduo/data/requirements-v2"];
-    const room = setup(() => null, protectedDirs, [alias]);
+    const room = setup(() => null, protectedDirs, { dirs: [alias, "/Users/me/.claude/projects"], files: ["/Users/me/.claude/.credentials.json"] });
     const threadRef = (await room.runtime.startThread({ mode: "create", sessionId: "s-1", projectRoot: "/repo", workspaceRoots: ["/repo"], approvalMode: "readonly", roomTask: true })).primaryThread.threadRef;
     await room.runtime.startTurn({ ...turn(threadRef, "readonly"), roomTask: true });
     await vi.waitFor(() => expect(room.queries).toHaveLength(1));
@@ -831,14 +835,18 @@ describe("Claude 查询参数", () => {
       "Read(//Users/me/.suduo/data/requirements-v2/**)",
       claudeAbsolutePathRule("Read", alias),
       claudeAbsolutePathRule("Read", realpathSync(real)),
+      "Read(//Users/me/.claude/projects/**)",
+      // 文件按单个文件写规则（不带 /**）。
+      "Read(//Users/me/.claude/.credentials.json)",
     ]));
 
-    const review = setup(() => null, protectedDirs, [alias]);
+    const review = setup(() => null, protectedDirs, { dirs: [alias], files: ["/Users/me/.claude/.credentials.json"] });
     await review.runtime.startTurn(turn(await start(review, "readonly"), "readonly"));
     await vi.waitFor(() => expect(review.queries).toHaveLength(1));
     const rules = review.queries[0]!.options.disallowedTools ?? [];
     expect(rules).toEqual(expect.arrayContaining(["Read(//Users/me/.suduo/data/secrets/**)", "Read(//Users/me/.suduo/data/requirements-v2/**)"]));
     expect(rules).not.toContain(claudeAbsolutePathRule("Read", alias));
+    expect(rules).not.toContain("Read(//Users/me/.claude/.credentials.json)");
   });
 });
 

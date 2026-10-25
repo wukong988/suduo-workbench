@@ -315,22 +315,3 @@ describe("口令文件（经 createSuDuoApplication 装配）", () => {
     expect(readFileSync(running.localApiKeyFile, "utf8").trim()).toBe(written);
   });
 });
-
-describe("讨论任务的数据目录边界（ADR-0026 R4）", () => {
-  it("只会禁止访问项目以外目录的 Agent：项目目录包含数据目录或在数据目录里时不执行；Codex、Claude Code 不受影响", async () => {
-    const { roomDataBoundaryProblem } = await import("../src/application/room-agent/data-boundary.js");
-    const { messagesFor } = await import("../src/i18n/messages/index.js");
-    const home = mkdtempSync(join(tmpdir(), "suduo-boundary-"));
-    dirs.push(home);
-    const dataDir = join(home, "Library", "Application Support", "SuDuo");
-    const opencode = { id: "opencode", displayName: "OpenCode", channel: "acp" };
-    const render = (text: ReturnType<typeof roomDataBoundaryProblem>) => (text === null ? null : typeof text === "string" ? text : text(messagesFor("zh-CN")));
-    expect(render(roomDataBoundaryProblem(opencode, home, [dataDir]))).toContain("OpenCode");
-    expect(render(roomDataBoundaryProblem(opencode, join(dataDir, "proj"), [dataDir]))).toContain(dataDir);
-    expect(roomDataBoundaryProblem(opencode, join(home, "code", "proj"), [dataDir])).toBeNull();
-    expect(roomDataBoundaryProblem(opencode, home + "-other", [home])).toBeNull();
-    expect(roomDataBoundaryProblem({ id: "codex", displayName: "Codex", channel: "codex" }, home, [dataDir])).toBeNull();
-    expect(roomDataBoundaryProblem({ id: "claude-code", displayName: "Claude Code", channel: "claude-sdk" }, home, [dataDir])).toBeNull();
-    expect(roomDataBoundaryProblem(undefined, home, [dataDir])).toBeNull();
-  });
-});

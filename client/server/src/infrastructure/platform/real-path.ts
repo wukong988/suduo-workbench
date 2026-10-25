@@ -26,11 +26,15 @@ export function realPathOrNearest(dir: string): string {
 }
 
 /**
- * 一组要拒读的目录 → 去重、去掉被别的目录包含的（数据目录下的 secrets/ 等），按真实路径给出。
+ * 一组要拒读的目录与文件 → 原路径与真实路径两种写法都列上（去重），去掉落在别的拒读目录里的（数据目录下的 secrets/ 等）。
+ * 规则按路径匹配：Codex 认真实路径（软链接、别名路径都被拒），Claude 的规则按写下的路径比，两种都写才都挡得住。
  */
-export function deniedRoots(dirs: readonly string[]): string[] {
-  const real = [...new Set(dirs.filter((dir) => dir !== "").map(realPathOrNearest))];
-  return real.filter((dir) => !real.some((other) => other !== dir && isWithin(dir, other)));
+export function denyPathForms(list: { dirs: readonly string[]; files: readonly string[] }): { dirs: string[]; files: string[] } {
+  const forms = (paths: readonly string[]) => [...new Set(paths.filter((path) => path !== "").flatMap((path) => [resolve(path), realPathOrNearest(path)]))];
+  const dirs = forms(list.dirs);
+  const keptDirs = dirs.filter((dir) => !dirs.some((other) => other !== dir && isWithin(dir, other)));
+  const files = forms(list.files).filter((file) => !keptDirs.some((dir) => isWithin(file, dir)));
+  return { dirs: keptDirs, files };
 }
 
 /** dir 就是 root，或在 root 里面（都按真实路径比）。 */

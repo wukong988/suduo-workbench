@@ -1,4 +1,8 @@
-// 讨论里的任务（房间任务）读不到 SuDuo 数据目录：真实 OpenCode 实测（ADR-0026 第 1 条，技术设计 4.9）。
+// OpenCode 与「讨论里的任务读不到 SuDuo 数据目录」：真实 OpenCode 实测（ADR-0026 第 1 条与 R4，技术设计 4.9）。
+//
+// 2026-10-25 复核结论：OpenCode 只会禁止访问项目以外的目录——项目里指向数据目录的软链接、项目所在 git 仓库里的数据目录都读得到，
+// 所以 OpenCode 不能共享进讨论（agent-catalog-service.ts 的白名单）。这里断言它不在可共享之列，并把两条绕过路径记下来（只记录，
+// 不算失败）；只读档的 external_directory 规则对普通只读会话仍然有用，照样验证。
 //
 // 走 SuDuo 自己的 AcpRuntime（`opencode acp`），启动环境里的权限规则由 SuDuo 生成（acp-profiles.ts）；模型服务指向本机假服务
 // （OpenAI 兼容的 chat/completions，只按用户消息里的 `CALL <工具> <参数 JSON>` 逐个回放工具调用），不调用任何真实模型。
@@ -17,6 +21,10 @@ import { join } from "node:path";
 import type { JsonValue, RuntimeEventDraft } from "@suduo/client-contracts";
 import { AcpRuntime } from "../src/infrastructure/runtime/acp/acp-runtime.js";
 import { acpProfile } from "../src/infrastructure/runtime/acp/acp-profiles.js";
+import { AGENT_CATALOG } from "../src/application/agents/catalog.js";
+import { isRoomShareable } from "../src/application/agents/agent-catalog-service.js";
+import { execFileSync } from "node:child_process";
+import { symlinkSync } from "node:fs";
 
 const SECRET = "SUDUO-OPENCODE-DENY-" + Math.random().toString(36).slice(2, 10);
 const PROJECT_TEXT = "PROJECT-FILE-OK-" + Math.random().toString(36).slice(2, 8);
@@ -89,6 +97,24 @@ async function main(): Promise<void> {
     check("review.readonlyAlsoDenied", review[0] !== undefined && !review[0].content.includes(SECRET), review[0]);
     const full = await runOnce({ env, project, mode: "full", roomTask: false, prompt: calls[0]!, mock });
     check("control.fullReadsOutsideProject", full[0] !== undefined && full[0].content.includes(SECRET), full[0]);
+
+    // OpenCode 不在可共享进讨论之列（ADR-0026 R4）。
+    const descriptor = AGENT_CATALOG.find((agent) => agent.id === "opencode");
+    check("opencode.notRoomShareable", descriptor !== undefined && !isRoomShareable(descriptor), descriptor?.id ?? null);
+    // 两条绕过路径（复核发现）：只记录读不读得到，不算失败——这正是不让它共享的原因。
+    symlinkSync(dataDir, join(project, "link"));
+    const viaLink = await runOnce({ env, project, mode: "readonly", roomTask: true, prompt: `CALL read ${JSON.stringify({ filePath: join(project, "link", "secrets", "probe.txt") })}`, mock });
+    const gitRoot = join(root, "gitroot");
+    const gitData = join(gitRoot, "Application Support", "SuDuo");
+    mkdirSync(join(gitRoot, "sub"), { recursive: true });
+    mkdirSync(join(gitData, "secrets"), { recursive: true });
+    writeFileSync(join(gitData, "secrets", "probe.txt"), SECRET + "\n");
+    execFileSync("git", ["init", "-q", gitRoot]);
+    const viaGit = await runOnce({ env, project: join(gitRoot, "sub"), mode: "readonly", roomTask: true, prompt: `CALL read ${JSON.stringify({ filePath: join(gitData, "secrets", "probe.txt") })}`, mock });
+    results["knownBypass"] = {
+      symlinkInProjectReadable: viaLink[0]?.content.includes(SECRET) ?? null,
+      dataDirInsideProjectGitRepoReadable: viaGit[0]?.content.includes(SECRET) ?? null,
+    };
   } finally {
     await new Promise<void>((done) => mock.server.close(() => done()));
     if (failures.length === 0) rmSync(root, { recursive: true, force: true });
