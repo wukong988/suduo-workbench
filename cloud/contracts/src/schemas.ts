@@ -26,6 +26,17 @@ import {
   EXTERNAL_WRITE_OPERATIONS,
   EXTERNAL_WRITE_ORIGIN_KINDS,
 } from "./external-boards.js";
+import {
+  OPS_ACCOUNT_KINDS,
+  OPS_ACCOUNT_NAME_MAX,
+  OPS_ACCOUNT_NOTE_MAX,
+  OPS_ASSIGNEES_MAX,
+  OPS_CREDENTIAL_PURPOSES,
+  OPS_ENVIRONMENTS,
+  OPS_TOOL_PATTERN,
+  OPS_USAGE_FINAL_STATUSES,
+  OPS_USAGE_UNEXECUTED_STATUSES,
+} from "./ops-accounts.js";
 import { PROJECT_ROLES } from "./projects.js";
 import { AGENT_KIND_PATTERN } from "./rooms.js";
 import { PROJECT_STATS_WINDOWS } from "./stats.js";
@@ -68,6 +79,40 @@ const externalFieldList = {
   maxItems: EXTERNAL_FIELD_MAPPING_LIST_MAX,
   items: externalToken,
 } as const;
+
+/**
+ * 运维账号的公共字段。连接信息与凭据只要求是对象：按类型（与 SSH 的认证方式）由服务端用 `validateOpsConnection` /
+ * `validateOpsSecret` 校验，不认得的字段报错而不是悄悄去掉（免得把密码误放进连接信息里明文存下）。
+ */
+const opsAccountFields = {
+  name: { type: "string", minLength: 1, maxLength: OPS_ACCOUNT_NAME_MAX },
+  note: { type: "string", maxLength: OPS_ACCOUNT_NOTE_MAX },
+  environment: { type: "string", enum: OPS_ENVIRONMENTS },
+  readOnly: { type: "boolean" },
+  connection: { type: "object" },
+  secret: { type: "object" },
+} as const;
+
+/** 使用记录里的会话：标题超长由服务端截断（80 字），这里只挡明显不对的。 */
+const opsUsageSession = {
+  type: "object",
+  additionalProperties: false,
+  required: ["localSessionId", "title", "agent"],
+  properties: {
+    localSessionId: { type: "string", minLength: 1, maxLength: 200 },
+    title: { type: "string", maxLength: 2_000 },
+    agent: { type: "string", pattern: AGENT_KIND_PATTERN },
+    requirementNumber: { type: "integer", minimum: 1, maximum: REQUIREMENT_NUMBER_MAX },
+    externalItemId: { type: "string", format: "uuid" },
+  },
+} as const;
+
+const opsTool = { type: "string", pattern: OPS_TOOL_PATTERN } as const;
+/** 语句或命令：超过 4000 字由服务端截断后记录（不拒绝）。 */
+const opsStatement = { type: "string" } as const;
+const opsDurationMs = { type: "integer", minimum: 0, maximum: 2_147_483_647 } as const;
+/** 报错说明：超长由服务端截断。 */
+const opsError = { type: "string" } as const;
 
 const PRIORITY_FILTER_VALUE = `(?:${[...REQUIREMENT_PRIORITIES, REQUIREMENT_PRIORITY_FILTER_NONE].join("|")})`;
 
@@ -285,6 +330,81 @@ export const REQUIREMENTS_V2_SCHEMAS = {
     required: ["role"],
     properties: {
       role: { type: "string", enum: PROJECT_ROLES },
+    },
+  },
+  /** 运维账号（团队运维账号 4.5）：新建。 */
+  createOpsAccount: {
+    type: "object",
+    additionalProperties: false,
+    required: ["kind", "name", "environment", "connection"],
+    properties: {
+      kind: { type: "string", enum: OPS_ACCOUNT_KINDS },
+      ...opsAccountFields,
+    },
+  },
+  /** 修改：至少一项；类型不能改。 */
+  updateOpsAccount: {
+    type: "object",
+    additionalProperties: false,
+    minProperties: 1,
+    properties: opsAccountFields,
+  },
+  putOpsAccountAssignments: {
+    type: "object",
+    additionalProperties: false,
+    required: ["userIds"],
+    properties: {
+      userIds: { type: "array", maxItems: OPS_ASSIGNEES_MAX, items: { type: "string", format: "uuid" } },
+    },
+  },
+  /** 取凭据：execute 时 tool 与 statement 必填（服务端判断）。 */
+  opsCredential: {
+    type: "object",
+    additionalProperties: false,
+    required: ["purpose"],
+    properties: {
+      purpose: { type: "string", enum: OPS_CREDENTIAL_PURPOSES },
+      tool: opsTool,
+      statement: opsStatement,
+      session: opsUsageSession,
+    },
+  },
+  listOpsUsage: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      ...cursorProperties,
+      accountId: { type: "string", format: "uuid" },
+      userId: { type: "string", format: "uuid" },
+    },
+  },
+  /** 记一条没有执行的使用记录（本人的）。 */
+  recordOpsUsage: {
+    type: "object",
+    additionalProperties: false,
+    required: ["accountId", "tool", "status"],
+    properties: {
+      accountId: { type: "string", format: "uuid" },
+      tool: opsTool,
+      statement: opsStatement,
+      session: opsUsageSession,
+      status: { type: "string", enum: OPS_USAGE_UNEXECUTED_STATUSES },
+      durationMs: opsDurationMs,
+      error: opsError,
+    },
+  },
+  /** 把 started 的记录补成终态。 */
+  finishOpsUsage: {
+    type: "object",
+    additionalProperties: false,
+    required: ["status"],
+    properties: {
+      status: { type: "string", enum: OPS_USAGE_FINAL_STATUSES },
+      durationMs: opsDurationMs,
+      rowCount: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+      affectedRows: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+      exitCode: { type: "integer", minimum: -2_147_483_648, maximum: 2_147_483_647 },
+      error: opsError,
     },
   },
   /** 发布需求共享对象：内容的结构与大小由服务端按种类再查。 */

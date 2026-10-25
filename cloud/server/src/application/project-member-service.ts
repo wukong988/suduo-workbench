@@ -11,6 +11,7 @@ import type { Database, QueryExecutor } from "../infrastructure/database.js";
 import type { ProjectMemberRepository } from "../infrastructure/project-member-repository.js";
 import { ApplicationError, notFound } from "./errors.js";
 import type { MembershipChange } from "./access/membership-directory.js";
+import type { OpsDepartureCascade } from "./ops/ops-account-service.js";
 import type { DepartureOutcome } from "./rooms/share-service.js";
 
 /** 成员离开项目时的级联（房间模块提供；没注册房间时没有）。 */
@@ -27,6 +28,8 @@ export interface MemberChangeOutcome<T> {
   membership: MembershipChange | null;
   /** 离开项目时级联改动的对象；其余为 null。 */
   departure: DepartureOutcome | null;
+  /** 离开项目时取消了他几个运维账号的分配（>0 时推 `ops_accounts.changed`）；其余为 0。 */
+  opsUnassigned: number;
 }
 
 export const PROJECT_ADMIN_REQUIRED_MESSAGE = "Only project admins can do this";
@@ -45,6 +48,7 @@ export class ProjectMemberService {
     private readonly database: Database,
     private readonly members: ProjectMemberRepository,
     private readonly cascade: MemberDepartureCascade | null,
+    private readonly ops: OpsDepartureCascade | null = null,
   ) {}
 
   async list(projectId: string): Promise<ListProjectMembersResponse> {
@@ -65,7 +69,7 @@ export class ProjectMemberService {
       if (existing !== null) {
         const changed = await this.changeRole(client, actorId, projectId, existing, request.role);
         const member = await this.requireMember(client, projectId, request.userId);
-        return { value: { member, created: false }, changed, membership: null, departure: null };
+        return { value: { member, created: false }, changed, membership: null, departure: null, opsUnassigned: 0 };
       }
       // 之后一律用库里的 id（小写）：成员集合、事件按它比较。
       await this.members.insert(client, { projectId, userId: user.id, role: request.role, addedBy: actorId });
@@ -80,6 +84,7 @@ export class ProjectMemberService {
         changed: true,
         membership: { projectId, userId: user.id, member: true },
         departure: null,
+        opsUnassigned: 0,
       };
     });
   }
@@ -91,13 +96,13 @@ export class ProjectMemberService {
       const existing = await this.members.find(client, projectId, userId);
       if (existing === null) throw notFound("Project member");
       const changed = await this.changeRole(client, actorId, projectId, existing, role);
-      return { value: await this.requireMember(client, projectId, userId), changed, membership: null, departure: null };
+      return { value: await this.requireMember(client, projectId, userId), changed, membership: null, departure: null, opsUnassigned: 0 };
     });
   }
 
   /**
    * 移除（管理员）或退出（自己）。最后一位管理员 409。级联（K9，同一事务）：关闭他在这个项目讨论里的共享、停掉相应任务、
-   * 忽略与他有关的未处理共享申请。`actorRole` 是请求人当下的角色（访问守卫查到的）。
+   * 忽略与他有关的未处理共享申请、取消他在这个项目运维账号上的分配。`actorRole` 是请求人当下的角色（访问守卫查到的）。
    */
   async remove(
     actorId: string,
@@ -125,7 +130,9 @@ export class ProjectMemberService {
         null,
       );
       const departure = this.cascade === null ? null : await this.cascade.closeForDepartedMember(client, { actorId, projectId, userId: target });
-      return { value: null, changed: true, membership: { projectId, userId: target, member: false }, departure };
+      // 运维账号：他在本项目的分配一并取消（K9）。取消分配不等于收回：查看过的密码由管理员决定是否修改（需求 4.2，界面告知）。
+      const opsUnassigned = this.ops === null ? 0 : await this.ops.unassignDepartedMember(client, { actorId, projectId, userId: target });
+      return { value: null, changed: true, membership: { projectId, userId: target, member: false }, departure, opsUnassigned };
     });
   }
 

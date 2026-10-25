@@ -17,14 +17,17 @@ export interface ProjectMemberRouteDependencies {
   rooms?: RoomsModule;
   /** 成员身份变了（已提交）：更新实时事件的成员集合并推 `project.members_changed`。 */
   membersChanged(projectId: string, userId: string, change: MembershipChange | null): void;
+  /** 离开项目时取消了运维账号的分配（已提交）：推 `ops_accounts.changed`。 */
+  opsAccountsChanged(projectId: string): void;
 }
 
 /**
  * 项目成员（项目成员与角色 4.1，技术设计 4.2）：名单（成员）、添加 / 改角色（管理员）、移除（管理员）或退出（本人）。
- * 变动在事务提交后先推级联的房间事件（共享关闭、任务停止、系统消息），再推 `project.members_changed`。
+ * 变动在事务提交后先推 `project.members_changed`（同时更新成员集合），再推运维账号的分配变动（`ops_accounts.changed`）
+ * 与级联的房间事件（共享关闭、任务停止、系统消息）。
  */
 export function registerProjectMemberRoutes(server: FastifyInstance, dependencies: ProjectMemberRouteDependencies): void {
-  const { members, rooms, membersChanged } = dependencies;
+  const { members, rooms, membersChanged, opsAccountsChanged } = dependencies;
 
   /**
    * 事务已提交之后的通知：项目 id 用守卫查到的、当事人用库里的（都是小写），与成员集合、事件里的 id 同形。
@@ -34,6 +37,7 @@ export function registerProjectMemberRoutes(server: FastifyInstance, dependencie
     if (!outcome.changed) return;
     // 先改成员集合：被移出的人收不到之后的房间事件（共享关闭等只推给仍在项目里的人）。
     membersChanged(projectId, userId, outcome.membership);
+    if (outcome.opsUnassigned > 0) opsAccountsChanged(projectId);
     if (outcome.departure === null || rooms === undefined) return;
     try {
       rooms.realtime.publishAll(await rooms.shares.departureEvents(outcome.departure));

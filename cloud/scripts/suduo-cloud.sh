@@ -161,6 +161,31 @@ random_secret() { # random_secret LENGTH → [A-Za-z0-9] only (safe inside a dat
   fi
 }
 
+random_key_base64() { # random_key_base64 → 32 random bytes in base64 (REQUIREMENTS_OPS_SECRET_KEY)
+  if command -v openssl >/dev/null 2>&1; then
+    openssl rand -base64 32 | tr -d '\n'
+  else
+    head -c 32 /dev/urandom | base64 | tr -d '\n'
+  fi
+}
+
+# 新装：从模板生成 server/.env。数据库密码、签名密钥、运维账号凭据的加密密钥都是随机值。
+# 只在还没有 .env 时调用（已有的 .env 绝不覆盖）；upgrade 不改 .env：没有运维密钥的老部署由签名密钥派生，云端按密文里的指纹选密钥，
+# 之后再补上专用密钥也不会让旧密码失效。
+create_env_file() { # create_env_file PORT
+  local db_password auth_secret ops_key
+  db_password="$(random_secret 32)"
+  auth_secret="$(random_secret 64)"
+  ops_key="$(random_key_base64)"
+  cp "$ENV_EXAMPLE" "$ENV_FILE"
+  chmod 600 "$ENV_FILE"
+  set_env_value POSTGRES_PASSWORD "$db_password"
+  set_env_value REQUIREMENTS_AUTH_SECRET "$auth_secret"
+  set_env_value REQUIREMENTS_OPS_SECRET_KEY "$ops_key"
+  set_env_value REQUIREMENTS_DATABASE_URL "postgresql://suduo:$db_password@postgres:5432/suduo_requirements"
+  set_env_value REQUIREMENTS_PORT "${1:-4100}"
+}
+
 port() { local value; value="$(env_value REQUIREMENTS_PORT)"; printf '%s' "${value:-4100}"; }
 
 is_service_running() { compose ps --status running --services 2>/dev/null | grep -qx "$1"; }
@@ -301,17 +326,9 @@ cmd_install() {
     fi
   else
     [ -f "$ENV_EXAMPLE" ] || die "缺少 server/.env.example，请确认在完整的仓库里运行。" "server/.env.example is missing; run this from a full checkout."
-    local db_password auth_secret
-    db_password="$(random_secret 32)"
-    auth_secret="$(random_secret 64)"
-    cp "$ENV_EXAMPLE" "$ENV_FILE"
-    chmod 600 "$ENV_FILE"
-    set_env_value POSTGRES_PASSWORD "$db_password"
-    set_env_value REQUIREMENTS_AUTH_SECRET "$auth_secret"
-    set_env_value REQUIREMENTS_DATABASE_URL "postgresql://suduo:$db_password@postgres:5432/suduo_requirements"
-    set_env_value REQUIREMENTS_PORT "${wanted_port:-4100}"
-    ok "已生成 server/.env（数据库密码与签名密钥为随机值，请妥善保管此文件）" \
-       "Created server/.env with a random database password and signing secret. Keep this file safe."
+    create_env_file "${wanted_port:-4100}"
+    ok "已生成 server/.env（数据库密码、签名密钥与运维账号的加密密钥为随机值，请妥善保管此文件）" \
+       "Created server/.env with a random database password, signing secret and ops account encryption key. Keep this file safe."
   fi
   [ -z "$mirror" ] || apply_mirror "$mirror"
 

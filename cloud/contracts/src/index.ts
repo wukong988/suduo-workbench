@@ -9,6 +9,7 @@ export * from "./external-boards.js";
 export * from "./health.js";
 export * from "./limits.js";
 export * from "./members.js";
+export * from "./ops-accounts.js";
 export * from "./pagination.js";
 export * from "./priority.js";
 export * from "./projects.js";

@@ -32,6 +32,13 @@ export interface RequirementsServiceConfig {
   logger: boolean;
   /** 产品版本，健康检查对外报告；直接构造配置的测试可不传，按 "dev" 处理。 */
   version?: string;
+  /**
+   * 运维凭据的专用加密密钥（`REQUIREMENTS_OPS_SECRET_KEY`，base64 的 32 字节，技术设计 K12）。
+   * 没配时由 `REQUIREMENTS_AUTH_SECRET` 派生；直接构造配置的测试可不传。
+   */
+  opsSecretKey?: Buffer;
+  /** 部署方显式放开：运维凭据也可以经明文 HTTP 传输（`REQUIREMENTS_OPS_ALLOW_HTTP`，缺省 false，K13）。 */
+  opsAllowHttp?: boolean;
 }
 
 export function loadConfig(
@@ -109,7 +116,20 @@ export function loadConfig(
     runMigrations: boolean(environment, "REQUIREMENTS_RUN_MIGRATIONS", true),
     logger: boolean(environment, "REQUIREMENTS_LOGGER", true),
     version: resolveServiceVersion(environment),
+    ...opsSecretKey(environment["REQUIREMENTS_OPS_SECRET_KEY"]),
+    opsAllowHttp: boolean(environment, "REQUIREMENTS_OPS_ALLOW_HTTP", false),
   };
+}
+
+/** 运维凭据的专用密钥：base64（或 base64url）的正好 32 字节；没设或为空表示不用专用密钥（由登录密钥派生）。 */
+function opsSecretKey(raw: string | undefined): { opsSecretKey?: Buffer } {
+  const value = raw?.trim();
+  if (value === undefined || value === "") return {};
+  const key = /^[A-Za-z0-9+/_-]+={0,2}$/u.test(value) ? Buffer.from(value, "base64") : Buffer.alloc(0);
+  if (key.length !== 32) {
+    throw new Error("REQUIREMENTS_OPS_SECRET_KEY must be 32 random bytes in base64, for example: openssl rand -base64 32");
+  }
+  return { opsSecretKey: key };
 }
 
 /**

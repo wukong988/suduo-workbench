@@ -23,6 +23,7 @@ import type {
 } from "@suduo/cloud-contracts";
 import {
   AUDIT_ACTIONS,
+  OPS_ACCOUNT_AUDIT_ACTIONS,
   PROJECT_MEMBER_AUDIT_ACTIONS,
   REQUIREMENT_ACTIVITY_ACTIONS,
   REQUIREMENT_PRIORITIES,
@@ -1003,7 +1004,8 @@ export class CollaborationRepository {
   /**
    * 只含 viewerId 所在项目的记录（K6）：带 projectId 而不是成员时为空页，与项目不存在时相同。
    * 动作过渡期内只返回契约 AUDIT_ACTIONS 内的（见 REQUIREMENT_ASSIGNEE_CHANGED_ACTION）；成员变动只在
-   * resourceType=project_member 时返回（见 PROJECT_MEMBER_AUDIT_ACTIONS）。
+   * resourceType=project_member 时返回（见 PROJECT_MEMBER_AUDIT_ACTIONS）；运维账号的变动只在 resourceType=ops_account 时返回，
+   * 而且只含请求人是管理员的项目的（成员看不到没分配给自己的账号，见 OPS_ACCOUNT_AUDIT_ACTIONS）。
    */
   async listAudit(input: {
     viewerId: string;
@@ -1019,7 +1021,11 @@ export class CollaborationRepository {
       input.resourceId ?? null,
       input.projectId ?? null,
       input.limit + 1,
-      input.resourceType === "project_member" ? [...PROJECT_MEMBER_AUDIT_ACTIONS] : [...AUDIT_ACTIONS],
+      input.resourceType === "project_member"
+        ? [...PROJECT_MEMBER_AUDIT_ACTIONS]
+        : input.resourceType === "ops_account"
+          ? [...OPS_ACCOUNT_AUDIT_ACTIONS]
+          : [...AUDIT_ACTIONS],
       input.viewerId,
     ];
     const cursorClause = cursor === null
@@ -1048,7 +1054,11 @@ export class CollaborationRepository {
             OR a.after_json ->> 'requirementId' = $2::text
           )
           AND ($3::uuid IS NULL OR a.project_id = $3)
-          AND EXISTS (SELECT 1 FROM project_members viewer_member WHERE viewer_member.project_id = a.project_id AND viewer_member.user_id = $6)
+          AND EXISTS (
+            SELECT 1 FROM project_members viewer_member
+            WHERE viewer_member.project_id = a.project_id AND viewer_member.user_id = $6
+              AND (a.resource_type <> 'ops_account' OR viewer_member.role = 'admin')
+          )
           AND a.action = ANY($5::varchar[])
           ${cursorClause}
         ORDER BY a.created_at DESC, a.id DESC

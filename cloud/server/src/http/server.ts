@@ -48,12 +48,16 @@ import type { RoomsModule } from "../application/rooms/module.js";
 import { ProjectMembershipDirectory, type MembershipChange } from "../application/access/membership-directory.js";
 import { CROSS_ACCESS, PUBLIC_ACCESS, USER_ACCESS, admin, member } from "../application/access/route-access.js";
 import { ProjectMemberService } from "../application/project-member-service.js";
+import { OpsAccountService } from "../application/ops/ops-account-service.js";
+import { OpsSecretBox } from "../application/ops/secret-box.js";
+import { OpsTransportPolicy } from "../application/ops/transport.js";
 import type { RequirementsServiceConfig } from "../config.js";
 import type { AttachmentStorage } from "../infrastructure/attachment-storage.js";
 import type { Database } from "../infrastructure/database.js";
 import { currentSchemaVersion } from "../infrastructure/migration-runner.js";
 import { ProjectAccessRepository } from "../infrastructure/project-access-repository.js";
 import { ProjectMemberRepository } from "../infrastructure/project-member-repository.js";
+import { OpsAccountRepository } from "../infrastructure/ops-account-repository.js";
 import { installAccessGuard, projectAccess } from "./access-guard.js";
 import { actorId, downloadDisposition, headerValue, idSchema } from "./http-helpers.js";
 import { singleMultipartFile } from "./multipart.js";
@@ -65,6 +69,7 @@ import { registerCommentFileRoutes } from "./routes/comment-files-routes.js";
 import { registerAiCollabRoutes } from "./routes/ai-collab-routes.js";
 import { registerExternalBoardRoutes } from "./routes/external-board-routes.js";
 import { registerProjectMemberRoutes } from "./routes/project-members-routes.js";
+import { registerOpsAccountRoutes } from "./routes/ops-accounts-routes.js";
 import type { CommentFileService } from "../application/comment-file-service.js";
 import type { AiCollabService } from "../application/ai-collab-service.js";
 import type { ExternalBoardService } from "../application/external-board-service.js";
@@ -140,7 +145,13 @@ export async function buildHttpServer(
   const projectAccessRepository = new ProjectAccessRepository(database);
   installAccessGuard(server, projectAccessRepository);
   const membership = new ProjectMembershipDirectory((userId) => projectAccessRepository.memberProjectIds(userId));
-  const members = new ProjectMemberService(database, new ProjectMemberRepository(database), rooms?.shares ?? null);
+  // 团队运维账号（ADR-0025）：凭据用部署配置里的密钥加密（专用密钥，或由登录密钥派生，K12）；移出成员时级联取消他的分配（K9）。
+  const ops = new OpsAccountService(
+    database,
+    new OpsAccountRepository(database),
+    new OpsSecretBox({ authSecret: config.authSecret, dedicatedKey: config.opsSecretKey }),
+  );
+  const members = new ProjectMemberService(database, new ProjectMemberRepository(database), rooms?.shares ?? null, ops);
   /** 成员身份变了（已提交）：先更新实时事件的成员集合，再推 `project.members_changed`（推给项目成员与当事人）。 */
   const membersChanged = (projectId: string, userId: string, change: MembershipChange | null) => {
     if (change !== null) membership.apply(change);
@@ -714,7 +725,10 @@ export async function buildHttpServer(
     members,
     ...(rooms === undefined ? {} : { rooms }),
     membersChanged,
+    opsAccountsChanged: (projectId) => events.publish({ type: "ops_accounts.changed", projectId }),
   });
+
+  registerOpsAccountRoutes(server, { ops, transport: new OpsTransportPolicy(config.opsAllowHttp ?? false), events });
 
   if (rooms !== undefined) {
     registerRoomRoutes(server, rooms, events);

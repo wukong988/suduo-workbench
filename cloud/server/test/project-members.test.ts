@@ -19,7 +19,13 @@ import type {
   RoomEventDto,
   SharedItemDetailDto,
 } from "@suduo/cloud-contracts";
-import { PROJECT_LOCATORS, member, type ProjectLocator, type RouteAccess } from "../src/application/access/route-access.js";
+import {
+  PROJECT_LOCATORS,
+  locatorNotFoundCode,
+  member,
+  type ProjectLocator,
+  type RouteAccess,
+} from "../src/application/access/route-access.js";
 import type { ArtifactVersionService } from "../src/application/artifact-version-service.js";
 import type { AttachmentService } from "../src/application/attachment-service.js";
 import type { AuthService } from "../src/application/auth-service.js";
@@ -174,6 +180,17 @@ const EXPECTED_ROUTE_ACCESS: Record<string, string> = {
   "PATCH /v2/projects/:projectId/members/:userId": "admin:project",
   // 移除别人要管理员（服务层 403）；自己退出成员即可。
   "DELETE /v2/projects/:projectId/members/:userId": "member:project",
+  // 运维账号（团队运维账号 4.5）：登记、修改、删除、分配是管理类；取凭据要被分配或是管理员、使用记录只看 / 只补自己的（服务层收窄）。
+  "GET /v2/ops/transport": "user",
+  "GET /v2/projects/:projectId/ops-accounts": "member:project",
+  "POST /v2/projects/:projectId/ops-accounts": "admin:project",
+  "PATCH /v2/ops-accounts/:accountId": "admin:opsAccount",
+  "DELETE /v2/ops-accounts/:accountId": "admin:opsAccount",
+  "PUT /v2/ops-accounts/:accountId/assignments": "admin:opsAccount",
+  "POST /v2/ops-accounts/:accountId/credential": "member:opsAccount",
+  "GET /v2/projects/:projectId/ops-usage": "member:project",
+  "POST /v2/projects/:projectId/ops-usage": "member:project",
+  "PATCH /v2/ops-usage/:usageId": "member:opsUsage",
   "GET /v2/projects/:projectId/rooms": "member:project",
   "GET /v2/external-items/:externalItemId/rooms": "member:externalItem",
   "POST /v2/external-items/:externalItemId/rooms": "member:externalItem",
@@ -279,7 +296,8 @@ describe("非成员一律按不存在回应（R1、K3）", () => {
       expect(outsider.statusCode, `${label} ${outsider.body}`).toBe(404);
       expect(missing.statusCode, `${label} ${missing.body}`).toBe(404);
       expect(errorOf(outsider), label).toEqual(errorOf(missing));
-      expect(errorOf(outsider).code, label).toBe("NOT_FOUND");
+      // 运维账号有专用的「不存在」错误码（OPS_ACCOUNT_NOT_FOUND），其余都是 NOT_FOUND。
+      expect(errorOf(outsider).code, label).toBe(locatorNotFoundCode(locator));
     }
     // 每种定位方式都覆盖到了（K2）。
     expect([...covered].sort()).toEqual(Object.keys(PROJECT_LOCATORS).sort());
@@ -735,6 +753,20 @@ async function projectFixtures(alice: TestUser, bob: TestUser, project: ProjectD
      VALUES ($1, $2, 'a.png', 'image/png', 1, $3, $4, $5)`,
     [roomFile, room.id, sha256, `objects/${roomFile.slice(0, 2)}/${roomFile}`, alice.id],
   );
+  // 运维账号分配给 bob，bob 取过一次凭据（留下一条 started 的使用记录）。
+  const opsAccount = await json<{ id: string }>(alice, "POST", `/v2/projects/${project.id}/ops-accounts`, {
+    kind: "mysql",
+    name: "守卫库",
+    environment: "test",
+    connection: { host: "10.0.0.1", port: 3306, username: "guard", tls: "off" },
+    secret: { password: "guard-secret" },
+  }, 201);
+  await json(alice, "PUT", `/v2/ops-accounts/${opsAccount.id}/assignments`, { userIds: [bob.id] });
+  const opsUsage = await json<{ usageId: string }>(bob, "POST", `/v2/ops-accounts/${opsAccount.id}/credential`, {
+    purpose: "execute",
+    tool: "suduo_mysql_query",
+    statement: "SELECT 1",
+  });
   return {
     project: project.id,
     requirement: requirement.id,
@@ -749,6 +781,8 @@ async function projectFixtures(alice: TestUser, bob: TestUser, project: ProjectD
     shareRequest: shareRequest.id,
     agentRun: run.id,
     changeProposal: proposal.id,
+    opsAccount: opsAccount.id,
+    opsUsage: opsUsage.usageId,
   };
 }
 

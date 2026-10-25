@@ -1,5 +1,6 @@
 import type { UserSummaryDto } from "./auth.js";
 import type { ExternalItemChangedPart } from "./external-boards.js";
+import { OPS_ACCOUNT_AUDIT_ACTIONS } from "./ops-accounts.js";
 import type { RoomFileKind } from "./rooms.js";
 import type {
   RequirementsCursorPage,
@@ -90,6 +91,8 @@ export const AUDIT_RESOURCE_TYPES = [
   "change_proposal",
   /** 项目成员的加入、移除、退出、改角色（项目成员与角色 4.8）：只属于项目，resource_id 是当事人的用户 id。 */
   "project_member",
+  /** 运维账号的登记、修改、改凭据、删除、分配与取消分配（团队运维账号 4.5）：只属于项目，resource_id 是账号 id。 */
+  "ops_account",
 ] as const;
 
 export type AuditResourceType = (typeof AUDIT_RESOURCE_TYPES)[number];
@@ -195,6 +198,7 @@ export const RECORDED_AUDIT_ACTIONS = [
   ...AI_COLLAB_AUDIT_ACTIONS,
   ...EXTERNAL_BOARD_AUDIT_ACTIONS,
   ...PROJECT_MEMBER_AUDIT_ACTIONS,
+  ...OPS_ACCOUNT_AUDIT_ACTIONS,
 ] as const;
 
 export type RecordedAuditAction = (typeof RECORDED_AUDIT_ACTIONS)[number];
@@ -279,6 +283,11 @@ export const REQUIREMENTS_EVENT_TYPES = [
    * （被移出的人也收到这一条，之后不再收到这个项目的事件）。较早的客户端不认识，直接忽略。
    */
   "project.members_changed",
+  /**
+   * 项目的运维账号或分配有变动（登记、修改、改凭据、删除、分配、取消分配，含成员离开项目时自动取消的分配）：只带 projectId，
+   * 按项目推给成员；收到后重取运维账号列表。较早的客户端不认识，直接忽略。
+   */
+  "ops_accounts.changed",
 ] as const;
 
 export type RequirementsEventType =

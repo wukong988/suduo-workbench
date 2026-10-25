@@ -39,6 +39,11 @@ export const remote = {
     ROOM_ARCHIVED: "房间已归档，只能查看",
     PROJECT_ADMIN_REQUIRED: "只有项目管理员可以这样做",
     PROJECT_LAST_ADMIN: "项目至少要有一位管理员，请先指定另一位管理员",
+    OPS_ACCOUNT_NOT_FOUND: "这个运维账号不存在或已被删除",
+    OPS_NOT_ASSIGNED: "这个运维账号已不再分配给你",
+    OPS_INSECURE_TRANSPORT: "服务器没有启用 HTTPS，运维账号暂不可用；请部署方配置 HTTPS，或在云端配置里显式允许 HTTP",
+    OPS_SECRET_UNREADABLE: "服务器的加密密钥换过了，读不出这个账号存的密码；请项目管理员重新填写密码",
+    OPS_ASSIGNEE_NOT_IN_PROJECT: "运维账号只能分配给项目里的成员",
     INTERNAL_ERROR: "远程需求服务处理失败",
   } satisfies Record<RequirementsV2ErrorCode, string>,
   /** 发往需求服务之前的本机校验。 */

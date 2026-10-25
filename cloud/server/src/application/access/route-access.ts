@@ -1,4 +1,4 @@
-import type { ProjectRole } from "@suduo/cloud-contracts";
+import type { ProjectRole, RequirementsV2ErrorCode } from "@suduo/cloud-contracts";
 
 /**
  * 路由的访问声明（项目成员与角色，技术设计 K1 / K2，ADR-0024）。
@@ -7,9 +7,17 @@ import type { ProjectRole } from "@suduo/cloud-contracts";
  * 统一的前置钩子按声明执行（见 `http/access-guard.ts`），启动时检查所有 `/v2` 路由都声明了。
  */
 
+/** 一种定位方式：路径参数、查不到时报的资源名，以及（有专用错误码的资源）查不到时的错误码。 */
+interface ProjectLocatorDefinition {
+  param: string;
+  label: string;
+  /** 查不到 / 不是成员时的错误码；缺省 `NOT_FOUND`。 */
+  code?: RequirementsV2ErrorCode;
+}
+
 /**
  * 资源怎么找到所属项目（K2）：每种对应路径里的一个参数与一条按主键的查询（`infrastructure/project-access-repository.ts`）。
- * `label` 是查不到时报的资源名，与该资源原有的「不存在」一致（K3）。
+ * `label`（与 `code`）是查不到时报的资源名与错误码，与该资源原有的「不存在」一致（K3）。
  */
 export const PROJECT_LOCATORS = {
   project: { param: "projectId", label: "Project" },
@@ -25,9 +33,17 @@ export const PROJECT_LOCATORS = {
   shareRequest: { param: "requestId", label: "Share request" },
   agentRun: { param: "runId", label: "Agent run" },
   changeProposal: { param: "proposalId", label: "Change proposal" },
-} as const satisfies Record<string, { param: string; label: string }>;
+  // 运维账号（团队运维账号 4.5）：已删除的账号与不存在相同；有专用错误码，本机据此说「账号已不存在」。
+  opsAccount: { param: "accountId", label: "Ops account", code: "OPS_ACCOUNT_NOT_FOUND" },
+  opsUsage: { param: "usageId", label: "Ops usage record" },
+} as const satisfies Record<string, ProjectLocatorDefinition>;
 
 export type ProjectLocator = keyof typeof PROJECT_LOCATORS;
+
+/** 这种定位方式查不到时的错误码（缺省 `NOT_FOUND`）。 */
+export function locatorNotFoundCode(locator: ProjectLocator): RequirementsV2ErrorCode {
+  return (PROJECT_LOCATORS[locator] as ProjectLocatorDefinition).code ?? "NOT_FOUND";
+}
 
 /** 属于某个项目的路由：非成员一律按资源不存在回应（404）；`admin` 时成员 403 `PROJECT_ADMIN_REQUIRED`。 */
 export interface ProjectRouteAccess {

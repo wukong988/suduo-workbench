@@ -20,6 +20,7 @@ import {
   type ChangeProposalDto,
   type ExternalItemActivityEntryDto,
   type ExternalItemDto,
+  type OpsAccountDto,
   type ProjectExternalBoardDto,
   type RoomDto,
   type SharedItemDetailDto,
@@ -151,6 +152,7 @@ describe("审计项目归属与写入完备性", () => {
     let externalBoard: ProjectExternalBoardDto | undefined;
     let externalItem: ExternalItemDto | undefined;
     let proposal: ChangeProposalDto | undefined;
+    let opsAccount: OpsAccountDto | undefined;
 
     const cases: Record<RecordedAuditAction, AuditCase> = {
       "project.created": {
@@ -672,6 +674,64 @@ describe("审计项目归属与写入完备性", () => {
       "project_member.role_changed": {
         invoke: async () => memberCase(actorId, required(project, "项目").id, "role_changed"),
       },
+      // 运维账号（团队运维账号 4.5）：审计按（项目、资源 = 账号、动作）各一条；快照从不含凭据。
+      "ops_account.created": {
+        invoke: async () => {
+          const created = await createOpsAccount(actorId, required(project, "项目").id, "审计库");
+          opsAccount = created.account;
+          return created.expectations;
+        },
+      },
+      "ops_account.updated": {
+        invoke: async () => {
+          const account = required(opsAccount, "运维账号");
+          const response = await server.inject({
+            method: "PATCH", url: `/v2/ops-accounts/${account.id}`, headers: authorization(actorId), payload: { name: "审计库-改名" },
+          });
+          expect(response.statusCode, response.body).toBe(200);
+          opsAccount = response.json<OpsAccountDto>();
+          return [{
+            action: "ops_account.updated", projectId: account.projectId, resourceType: "ops_account", resourceId: account.id,
+            before: opsAccountAudit(account), after: opsAccountAudit(opsAccount),
+          }];
+        },
+      },
+      "ops_account.secret_changed": {
+        invoke: async () => {
+          const account = required(opsAccount, "运维账号");
+          const response = await server.inject({
+            method: "PATCH", url: `/v2/ops-accounts/${account.id}`, headers: authorization(actorId), payload: { secret: { password: "审计新密码" } },
+          });
+          expect(response.statusCode, response.body).toBe(200);
+          opsAccount = response.json<OpsAccountDto>();
+          return [{
+            action: "ops_account.secret_changed", projectId: account.projectId, resourceType: "ops_account", resourceId: account.id,
+            before: { accountId: account.id, accountName: account.name, secretVersion: 1 },
+            after: { accountId: account.id, accountName: account.name, secretVersion: 2 },
+          }];
+        },
+      },
+      "ops_account.deleted": {
+        invoke: async () => {
+          const account = required(opsAccount, "运维账号");
+          const response = await server.inject({ method: "DELETE", url: `/v2/ops-accounts/${account.id}`, headers: authorization(actorId) });
+          expect(response.statusCode, response.body).toBe(204);
+          return [{
+            action: "ops_account.deleted", projectId: account.projectId, resourceType: "ops_account", resourceId: account.id,
+            before: opsAccountAudit(account), after: null,
+          }];
+        },
+      },
+      "ops_account.assigned": {
+        invoke: async () => {
+          const created = await createOpsAccount(actorId, required(project, "项目").id, "审计分配库");
+          opsAccount = created.account;
+          return [...created.expectations, await assignmentCase(actorId, created.account, [actorId], "ops_account.assigned")];
+        },
+      },
+      "ops_account.unassigned": {
+        invoke: async () => [await assignmentCase(actorId, required(opsAccount, "运维账号"), [], "ops_account.unassigned")],
+      },
     };
 
     for (const action of RECORDED_AUDIT_ACTIONS) {
@@ -1013,6 +1073,55 @@ async function memberCase(
     });
   }
   return expectations;
+}
+
+async function createOpsAccount(
+  actorId: string,
+  projectId: string,
+  name: string,
+): Promise<{ account: OpsAccountDto; expectations: AuditExpectation[] }> {
+  const response = await server.inject({
+    method: "POST", url: `/v2/projects/${projectId}/ops-accounts`, headers: authorization(actorId),
+    payload: {
+      kind: "mysql", name, note: "只读看订单", environment: "prod", readOnly: true,
+      connection: { host: "10.0.1.20", port: 3306, username: "ro_order", database: "order", tls: "required" },
+      secret: { password: "审计密码" },
+    },
+  });
+  expect(response.statusCode, response.body).toBe(201);
+  const account = response.json<OpsAccountDto>();
+  return {
+    account,
+    expectations: [{
+      action: "ops_account.created", projectId, resourceType: "ops_account", resourceId: account.id,
+      before: null, after: opsAccountAudit(account),
+    }],
+  };
+}
+
+async function assignmentCase(
+  actorId: string,
+  account: OpsAccountDto,
+  userIds: string[],
+  action: "ops_account.assigned" | "ops_account.unassigned",
+): Promise<AuditExpectation> {
+  const response = await server.inject({
+    method: "PUT", url: `/v2/ops-accounts/${account.id}/assignments`, headers: authorization(actorId), payload: { userIds },
+  });
+  expect(response.statusCode, response.body).toBe(200);
+  const snapshot = { accountId: account.id, accountName: account.name, userId: actorId, displayName: "Audit User" };
+  return {
+    action, projectId: account.projectId, resourceType: "ops_account", resourceId: account.id,
+    before: action === "ops_account.unassigned" ? snapshot : null,
+    after: action === "ops_account.assigned" ? snapshot : null,
+  };
+}
+
+function opsAccountAudit(account: OpsAccountDto): Record<string, unknown> {
+  return {
+    accountId: account.id, kind: account.kind, name: account.name, note: account.note, environment: account.environment,
+    readOnly: account.readOnly, connection: account.connection, secretSet: account.secretSet,
+  };
 }
 
 async function createActor(): Promise<string> {

@@ -1,9 +1,10 @@
 /**
  * 云端声明自己支持的功能（需求附件评论文件与优先级；agent_kinds_v2 = 讨论里可以共享 Codex 以外的 Agent；
- * ai_collab_v1 = 需求共享对象、项目 AI 规范、协作记录；external_board_v1 = 项目外部看板配置与外部条目）。
+ * ai_collab_v1 = 需求共享对象、项目 AI 规范、协作记录；external_board_v1 = 项目外部看板配置与外部条目；
+ * ops_accounts_v1 = 团队运维账号：登记、分配、取凭据、使用记录）。
  * 客户端据此显示或隐藏对应入口，不靠比较版本号；较早的服务端不返回 `features`，按「都不支持」处理。
  */
-export const CLOUD_FEATURES = ["requirement_priority", "comment_files", "agent_kinds_v2", "ai_collab_v1", "external_board_v1"] as const;
+export const CLOUD_FEATURES = ["requirement_priority", "comment_files", "agent_kinds_v2", "ai_collab_v1", "external_board_v1", "ops_accounts_v1"] as const;
 
 export type CloudFeature = (typeof CLOUD_FEATURES)[number];
 

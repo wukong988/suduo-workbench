@@ -12,6 +12,7 @@ import {
   EXTERNAL_BOARD_AUDIT_ACTIONS,
   EXTERNAL_ITEM_ACTIVITY_ACTIONS,
   PROJECT_MEMBER_AUDIT_ACTIONS,
+  OPS_ACCOUNT_AUDIT_ACTIONS,
   AUDIT_RESOURCE_TYPES,
   PROJECT_ROLES,
   REQUIREMENTS_EVENT_TYPES,
@@ -152,7 +153,7 @@ describe("评论文件", () => {
     expect(schema.properties.body.minLength).toBe(0);
     expect(schema.properties.fileIds.maxItems).toBe(REQUIREMENT_COMMENT_MAX_FILES);
     expect(REQUIREMENT_COMMENT_MAX_FILES).toBe(10);
-    expect(CLOUD_FEATURES).toEqual(["requirement_priority", "comment_files", "agent_kinds_v2", "ai_collab_v1", "external_board_v1"]);
+    expect(CLOUD_FEATURES).toEqual(["requirement_priority", "comment_files", "agent_kinds_v2", "ai_collab_v1", "external_board_v1", "ops_accounts_v1"]);
     expectTypeOf<{ fileIds: string[] }>().toMatchTypeOf<CreateCommentRequest>();
     expectTypeOf<CommentDto["files"]>().toEqualTypeOf<CommentFileDto[] | undefined>();
   });
@@ -168,6 +169,7 @@ describe("活动时间线", () => {
       ...AI_COLLAB_AUDIT_ACTIONS,
       ...EXTERNAL_BOARD_AUDIT_ACTIONS,
       ...PROJECT_MEMBER_AUDIT_ACTIONS,
+      ...OPS_ACCOUNT_AUDIT_ACTIONS,
     ]);
     // 项目成员变动（项目成员与角色 4.8）同房间动作：不进 /v2/audit 的契约动作表（带 resourceType=project_member 时才返回），也不进需求活动时间线。
     for (const action of PROJECT_MEMBER_AUDIT_ACTIONS) {

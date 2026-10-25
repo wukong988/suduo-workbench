@@ -2,11 +2,12 @@ import { Readable } from "node:stream";
 import type { FastifyInstance, FastifyRequest, RouteOptions } from "fastify";
 import {
   PROJECT_LOCATORS,
+  locatorNotFoundCode,
   type ProjectRouteAccess,
   type RequestAccess,
   type RouteAccess,
 } from "../application/access/route-access.js";
-import { notFound } from "../application/errors.js";
+import { ApplicationError } from "../application/errors.js";
 import { projectAdminRequired } from "../application/project-member-service.js";
 import type { ProjectAccessRepository } from "../infrastructure/project-access-repository.js";
 
@@ -84,7 +85,7 @@ export function installAccessGuard(server: FastifyInstance, repository: ProjectA
   server.addHook("preHandler", async (request) => {
     const access = request.routeOptions.config.access;
     if (typeof access === "object" && (request.access === null || request.access.projectId === null)) {
-      throw notFound(access.notFound ?? PROJECT_LOCATORS[access.project].label);
+      throw locatorNotFound(access);
     }
   });
 }
@@ -112,7 +113,7 @@ async function resolveProjectAccess(
   if (typeof resourceId !== "string" || !UUID.test(resourceId)) return null;
   const userId = request.user.sub;
   const resolved = await repository.resolve(access.project, resourceId, userId);
-  const missing = () => notFound(access.notFound ?? locator.label);
+  const missing = () => locatorNotFound(access);
   if (resolved === null) throw missing();
   if (resolved.role === null) {
     if (access.agentOwner === true && resolved.agentOwnerId === userId) return { projectId: resolved.projectId, role: null };
@@ -120,6 +121,11 @@ async function resolveProjectAccess(
   }
   if (access.role === "admin" && resolved.role !== "admin") throw projectAdminRequired();
   return { projectId: resolved.projectId, role: resolved.role };
+}
+
+/** 查不到或不是成员：与这个资源原有的「不存在」完全相同（K3）。 */
+function locatorNotFound(access: ProjectRouteAccess): ApplicationError {
+  return new ApplicationError(404, locatorNotFoundCode(access.project), `${access.notFound ?? PROJECT_LOCATORS[access.project].label} not found`);
 }
 
 /** 定位参数必须在路径参数的 schema 里按 uuid 校验：守卫遇到不像 uuid 的值时交给校验报 400，不能漏过去。 */
