@@ -55,7 +55,7 @@ The script's messages are in English, or in Chinese when the server's locale is 
 The script:
 
 1. checks Docker, Compose and the port;
-2. creates `server/.env` with a random database password and signing secret. **Keep this file safe.** If it already exists, it is kept as is and never overwritten;
+2. creates `server/.env` with a random database password, signing secret and ops account encryption key. **Keep this file safe.** If it already exists, it is kept as is and never overwritten;
 3. builds the image from source and starts PostgreSQL and the service. The first build takes about 3â€“8 minutes;
 4. waits until `/v2/health` reports ready, then prints the address.
 
@@ -77,7 +77,7 @@ Each team member runs the SuDuo client on their own computer, opens **Settings â
 - **Anyone who can reach the service can register an account.** This version has no administrator or invitation system. Keep the service on a private network or VPN, or put it behind a reverse proxy with access control.
 - Limit who can reach the port with your cloud provider's security group or network firewall. **ufw does not help here**: Docker publishes container ports through its own iptables rules, which take effect before ufw's.
 - Use HTTPS when the service is reachable beyond a trusted network (see below).
-- `server/.env` contains the database password and the signing secret. It is created with mode 600; keep it that way.
+- `server/.env` contains the database password, the signing secret and the ops account encryption key. It is created with mode 600; keep it that way.
 
 ### HTTPS with a reverse proxy
 
@@ -133,6 +133,24 @@ services:
 
 Then apply it with `sudo ./scripts/suduo-cloud.sh stop && sudo ./scripts/suduo-cloud.sh start`.
 
+### Ops accounts
+
+Project admins can register MySQL, SSH and similar ops accounts in SuDuo and assign them to members. Their passwords and private keys are stored in the cloud database, so keep three things in mind when you deploy.
+
+**The encryption key.** Passwords are encrypted with `REQUIREMENTS_OPS_SECRET_KEY` in `server/.env` (32 random bytes in base64) before they go into the database. A fresh `install` generates it for you.
+
+- The key exists only in `.env`. It is not in the database, and backups don't include `.env`. Keep a safe copy of `.env`: when you restore a backup on a new server, bring the same `.env`, or none of the stored ops passwords can be read.
+- Don't change or remove the key once it is set. After a change, passwords encrypted with the old key can't be read, and an admin has to enter each of them again.
+- Without this key (for example after upgrading an older deployment, since `upgrade` doesn't touch `.env`), a key derived from `REQUIREMENTS_AUTH_SECRET` is used instead. In that case, **changing `REQUIREMENTS_AUTH_SECRET` makes every stored ops password unreadable**, and admins have to enter them again. We recommend adding a dedicated key: run `openssl rand -base64 32`, put the result after `REQUIREMENTS_OPS_SECRET_KEY=` in `.env`, and restart the service. Old passwords stay readable after that, and each account is re-encrypted with the new key the next time it is edited. Don't change `REQUIREMENTS_AUTH_SECRET` until all of them have been re-encrypted.
+
+**HTTPS only.** Creating or editing an account with a password, viewing a password, and fetching it to run something only work over HTTPS. Otherwise the server returns `OPS_INSECURE_TRANSPORT` and the client says the server isn't using HTTPS. These count as HTTPS:
+
+- A reverse proxy terminates HTTPS and sends `X-Forwarded-Proto: https`. The Nginx example above already has `proxy_set_header X-Forwarded-Proto $scheme;`; add it if you write your own configuration. Caddy sends it by default.
+- A direct connection to `127.0.0.1` on the server itself, with no proxy in between (development, trying it out on one machine). When the service runs in Docker, connections through the published port don't arrive from a local address inside the container, so they don't count.
+- If your internal network can only use HTTP, set `REQUIREMENTS_OPS_ALLOW_HTTP=true` in `.env` to allow it explicitly. Passwords then travel in plain text, and the client keeps showing a warning that ops accounts are sent over plain HTTP.
+
+**Unassigning doesn't take a password back.** Members can view the passwords of accounts assigned to them (so they can step in by hand in an emergency), and every view is recorded. After you unassign someone, remove them from the project or delete the account, anyone who viewed the password still knows it. The admin screens show who viewed it. To revoke access for good, change the password on the database or server.
+
 ## Operations
 
 All commands run in the `cloud/` directory.
@@ -168,6 +186,8 @@ git fetch --tags
 git checkout v0.14.0           # the release you want
 sudo ./scripts/suduo-cloud.sh upgrade
 ```
+
+`upgrade` doesn't change `server/.env`. If you are upgrading from a version without ops accounts, see the advice on the encryption key under [Ops accounts](#ops-accounts).
 
 The script backs up first (to `/var/backups/suduo/<timestamp>-pre-upgrade`, or `--backup-to <dir>`). If the backup fails, it stops and does not upgrade; you can fix the problem and retry, or add `--no-backup` if you already have another way back, such as a server snapshot. Then it rebuilds, starts, and the service migrates the database on start. Database migrations only go forward.
 
@@ -239,7 +259,7 @@ Only the registry is stored; the Node.js and PostgreSQL versions stay in `server
 The script only wraps Docker Compose. To run the same steps by hand:
 
 ```bash
-cp server/.env.example server/.env    # then replace the password and the secret
+cp server/.env.example server/.env    # then replace the password and the secret, and fill in REQUIREMENTS_OPS_SECRET_KEY with openssl rand -base64 32
 docker compose --env-file server/.env -f server/compose.yaml up --build -d
 curl --fail http://127.0.0.1:4100/v2/health
 ```

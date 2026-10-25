@@ -61,7 +61,7 @@ sudo SUDUO_LOCALE=zh-CN ./scripts/suduo-cloud.sh install
 脚本会：
 
 1. 检查 Docker、Compose 和端口；
-2. 生成 `server/.env`，数据库密码和签名密钥都是随机值。**请妥善保管这个文件。** 文件已存在时原样沿用，绝不覆盖；
+2. 生成 `server/.env`，数据库密码、签名密钥和运维账号的加密密钥都是随机值。**请妥善保管这个文件。** 文件已存在时原样沿用，绝不覆盖；
 3. 从源码构建镜像，启动 PostgreSQL 和服务。首次构建约 3–8 分钟；
 4. 等 `/v2/health` 报告就绪后，打印访问地址。下面是中文提示时的样子；提示是英文时，内容相同，以 `✓ SuDuo cloud is ready` 开头。
 
@@ -83,7 +83,7 @@ sudo SUDUO_LOCALE=zh-CN ./scripts/suduo-cloud.sh install
 - **任何能访问到服务的人都能注册账号。** 这一版没有管理员和邀请机制。请只在内网或 VPN 内开放，或放到带访问控制的反向代理后面。
 - 用云服务商的安全组或网络防火墙限制谁能访问这个端口。**ufw 在这里不起作用**：Docker 通过自己的 iptables 规则发布容器端口，这些规则先于 ufw 生效。
 - 服务需要在可信网络以外被访问时，请使用 HTTPS（见下文）。
-- `server/.env` 里有数据库密码和签名密钥，创建时权限为 600，请保持。
+- `server/.env` 里有数据库密码、签名密钥和运维账号的加密密钥，创建时权限为 600，请保持。
 
 ### 用反向代理提供 HTTPS
 
@@ -139,6 +139,24 @@ services:
 
 然后执行 `sudo ./scripts/suduo-cloud.sh stop && sudo ./scripts/suduo-cloud.sh start` 生效。
 
+### 运维账号
+
+项目管理员可以在 SuDuo 里登记 MySQL、SSH 等运维账号并分配给成员。它们的密码和私钥存在云端数据库里，部署时要注意三件事。
+
+**加密密钥。** 密码用 `server/.env` 里的 `REQUIREMENTS_OPS_SECRET_KEY`（32 个随机字节的 base64）加密后才存进数据库，`install` 新装时会自动生成。
+
+- 这个密钥只在 `.env` 里，数据库和备份（`backup` 不含 `.env`）里都没有。请另外妥善保存 `.env`：在新服务器上恢复备份时，要带上同一份 `.env`，否则已存的运维密码都读不出来。
+- 配好之后不要再改或删。改了之后，用旧密钥加密的密码会读不出来，只能由管理员逐个重新填写。
+- 没有配这个密钥时（例如老版本升级上来，`upgrade` 不改 `.env`），改用 `REQUIREMENTS_AUTH_SECRET` 派生出的密钥。这时**更换 `REQUIREMENTS_AUTH_SECRET` 会让已存的运维密码全部读不出来**，需要管理员重新填写。建议补上专用密钥：执行 `openssl rand -base64 32`，把结果写进 `.env` 的 `REQUIREMENTS_OPS_SECRET_KEY=`，再重启服务。补上之后旧密码照样读得出，那个账号下次被修改时会换成新密钥加密。在全部换完之前，不要更换 `REQUIREMENTS_AUTH_SECRET`。
+
+**只走 HTTPS。** 新建或修改带密码、查看密码、执行时取密码，这几个接口只在 HTTPS 下可用。否则返回 `OPS_INSECURE_TRANSPORT`，客户端会提示「服务器没有启用 HTTPS」。下面几种情况算 HTTPS：
+
+- 反向代理终结 HTTPS，并带上 `X-Forwarded-Proto: https`。上面的 Nginx 配置里已经有 `proxy_set_header X-Forwarded-Proto $scheme;`，自己写的配置要记得加上。Caddy 默认会带。
+- 在服务所在的机器上直接连 `127.0.0.1`，中间没有代理（开发、同机试用）。注意：服务跑在 Docker 里时，经端口映射进来的连接在容器里看到的不是本机地址，算不上这一条。
+- 内网确实只能用 HTTP 时，可以在 `.env` 里设 `REQUIREMENTS_OPS_ALLOW_HTTP=true` 显式放开。这时密码在网络上是明文，客户端会一直显示「运维账号经明文 HTTP 传输」的警示。
+
+**取消分配不等于收回。** 成员可以查看分配给自己的账号密码（用于紧急时人工接管），每次查看都有记录。取消分配、移出成员或删除账号之后，看过的人仍然知道密码。管理员界面会提示谁查看过，需要彻底收回时，请到数据库或服务器上改密码。
+
 ## 日常运维
 
 以下命令都在 `cloud/` 目录下执行。
@@ -174,6 +192,8 @@ git fetch --tags
 git checkout v0.14.0           # 要升级到的版本
 sudo ./scripts/suduo-cloud.sh upgrade
 ```
+
+`upgrade` 不改 `server/.env`。从没有运维账号的版本升级上来时，见[运维账号](#运维账号)里关于加密密钥的建议。
 
 脚本会先备份（到 `/var/backups/suduo/<时间戳>-pre-upgrade`，或用 `--backup-to <目录>` 指定）。备份失败就停下来，不会继续升级：可以修好后重试；如果已经有别的退路（例如服务器快照），可以加 `--no-backup`。然后重新构建并启动，服务启动时自动迁移数据库。数据库迁移只能向前。
 
@@ -245,7 +265,7 @@ SUDUO_NPM_REGISTRY=https://registry.npmmirror.com
 脚本只是对 Docker Compose 的封装，也可以手动执行同样的步骤：
 
 ```bash
-cp server/.env.example server/.env    # 然后替换其中的密码和密钥
+cp server/.env.example server/.env    # 然后替换其中的密码和密钥，并用 openssl rand -base64 32 填上 REQUIREMENTS_OPS_SECRET_KEY
 docker compose --env-file server/.env -f server/compose.yaml up --build -d
 curl --fail http://127.0.0.1:4100/v2/health
 ```
