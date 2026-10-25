@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 /**
@@ -35,6 +35,40 @@ export function denyPathForms(list: { dirs: readonly string[]; files: readonly s
   const keptDirs = dirs.filter((dir) => !dirs.some((other) => other !== dir && isWithin(dir, other)));
   const files = forms(list.files).filter((file) => !keptDirs.some((dir) => isWithin(file, dir)));
   return { dirs: keptDirs, files };
+}
+
+/**
+ * 只取实际存在的路径、解析成真实路径（去重，去掉落在别的拒读目录里的）。Linux 的 Codex 沙箱用 bubblewrap，拒读目录是在沙箱里
+ * 挂一层 tmpfs 盖住：路径是软链接或不存在时 bwrap 挂载失败，线程整个建不起来（2026-10-25 gate-c 虚拟机实测，Ubuntu 24.04）。
+ * 之后才建的目录要到下次建线程 / 续接才会被拒读（需求「边界」）。
+ */
+export function existingRealDenyPaths(list: { dirs: readonly string[]; files: readonly string[] }): { dirs: string[]; files: string[] } {
+  const existing = (paths: readonly string[], kind: "dir" | "file") => [
+    ...new Set(
+      paths.flatMap((path) => {
+        if (path === "") return [];
+        try {
+          const real = realpathSync.native(path);
+          const stat = statSync(real);
+          return (kind === "dir" ? stat.isDirectory() : stat.isFile()) ? [real] : [];
+        } catch {
+          return [];
+        }
+      }),
+    ),
+  ];
+  const dirs = existing(list.dirs, "dir");
+  const keptDirs = dirs.filter((dir) => !dirs.some((other) => other !== dir && isWithin(dir, other)));
+  const files = existing(list.files, "file").filter((file) => !keptDirs.some((dir) => isWithin(file, dir)));
+  return { dirs: keptDirs, files };
+}
+
+/**
+ * Codex 权限配置里拒读路径的写法，按平台：macOS（seatbelt 按路径规则匹配）原路径与真实路径都写、不存在的也写（之后才建的目录同样
+ * 被拒）；Linux（bubblewrap）与 Windows（未验证，按保守处理）只写实际存在的真实路径。Claude 的规则不经沙箱，不用这个。
+ */
+export function codexDenyPathForms(platform: NodeJS.Platform, list: { dirs: readonly string[]; files: readonly string[] }): { dirs: string[]; files: string[] } {
+  return platform === "darwin" ? denyPathForms(list) : existingRealDenyPaths(list);
 }
 
 /** dir 就是 root，或在 root 里面（都按真实路径比）。 */

@@ -1,9 +1,9 @@
-import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { agentConfigPaths, knownSuDuoDirs, roomDenyList } from "../src/application/room-agent/room-deny-list.js";
-import { denyPathForms, isSameOrWithin, realPathOrNearest } from "../src/infrastructure/platform/real-path.js";
+import { codexDenyPathForms, denyPathForms, existingRealDenyPaths, isSameOrWithin, realPathOrNearest } from "../src/infrastructure/platform/real-path.js";
 
 /** 讨论里的任务读不到的路径（ADR-0026 第 1 条，2026-10-25 两轮复核后定）。 */
 
@@ -97,5 +97,27 @@ describe("房间任务的拒读清单", () => {
     const forms = denyPathForms({ dirs: [alias, join(alias, "secrets")], files: [join(real, "x.json"), "/nowhere/auth.json"] });
     expect(forms.dirs.sort()).toEqual([alias, realPathOrNearest(real)].sort());
     expect(forms.files).toEqual(["/nowhere/auth.json", realPathOrNearest("/nowhere/auth.json")].filter((value, index, all) => all.indexOf(value) === index));
+  });
+
+  it("Codex 的写法按平台：macOS 原路径 + 真实路径、不存在的也写；Linux / Windows 只写实际存在的真实路径（目录与文件分开认）", () => {
+    const real = mkdtempSync(join(tmpdir(), "suduo-deny-platform-"));
+    dirs.push(real);
+    mkdirSync(join(real, "secrets"));
+    writeFileSync(join(real, "file.json"), "{}");
+    const parent = mkdtempSync(join(tmpdir(), "suduo-deny-platform-alias-"));
+    dirs.push(parent);
+    const alias = join(parent, "data");
+    symlinkSync(real, alias);
+    const list = { dirs: [alias, join(alias, "secrets"), "/nowhere/dir", join(real, "file.json")], files: [join(real, "file.json"), join(parent, "missing.json"), join(real, "secrets")] };
+    const realDir = realPathOrNearest(real);
+    expect(existingRealDenyPaths(list)).toEqual({ dirs: [realDir], files: [] });
+    expect(codexDenyPathForms("linux", list)).toEqual(existingRealDenyPaths(list));
+    expect(codexDenyPathForms("win32", list)).toEqual(existingRealDenyPaths(list));
+    const outside = mkdtempSync(join(tmpdir(), "suduo-deny-platform-file-"));
+    dirs.push(outside);
+    writeFileSync(join(outside, ".claude.json"), "{}");
+    expect(existingRealDenyPaths({ dirs: [], files: [join(outside, ".claude.json")] }).files).toEqual([realPathOrNearest(join(outside, ".claude.json"))]);
+    const mac = codexDenyPathForms("darwin", { dirs: [alias, "/nowhere/dir"], files: [] });
+    expect(mac.dirs).toEqual(expect.arrayContaining([alias, realDir, "/nowhere/dir"]));
   });
 });

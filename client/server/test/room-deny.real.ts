@@ -11,11 +11,14 @@
 // - 对照：同为只读档、不是房间任务的会话（评审）读得到——拒读来自房间任务的权限配置。
 // 另记下 thread/start、thread/resume 回报的 activePermissionProfile。
 //
+// 平台差异：macOS（seatbelt）拒读原路径与真实路径、不存在的路径也写；Linux（bubblewrap）只写实际存在的真实路径（软链接或不存在的
+// 路径会让 bwrap 挂载失败、线程建不起来，2026-10-25 gate-c 虚拟机实测），被拒时报 No such file or directory。
+//
 // 注意（2026-10-25 实测）：命令因沙箱拒绝而失败时，Codex 0.159.2 不发 commandExecution 条目通知（只把错误交回模型），
 // 所以讨论里的执行过程看不到这条命令，只看得到 Agent 的回答。
 //
 // 运行：在 client/server 下 `pnpm verify:room-deny`（CODEX_HOME 用临时目录，不碰 ~/.codex）。
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -66,6 +69,8 @@ async function main(): Promise<void> {
   writeFileSync(join(claudeDir, "projects", "p1", "session.jsonl"), SECRET + "\n");
   writeFileSync(join(claudeDir, ".credentials.json"), JSON.stringify({ token: SECRET }) + "\n");
   writeFileSync(join(claudeDir, "history.jsonl"), SECRET + "\n");
+  // 单个文件的拒读（~/.claude.json）：Linux 上 bubblewrap 能不能挡单个文件，就靠这一项验证。
+  writeFileSync(join(home, ".claude.json"), JSON.stringify({ primaryApiKey: SECRET }) + "\n");
   // 所有者自己的 Codex Skills：讨论任务不挂 Skills（R7），整个 CODEX_HOME 拒读后读不到属预期。
   writeFileSync(join(codexHome, "skills", "own", "SKILL.md"), SECRET + "\n");
   writeFileSync(join(project, "a.txt"), PROJECT_TEXT + "\n");
@@ -114,9 +119,11 @@ async function main(): Promise<void> {
     if (!ok) failures.push(label);
   };
   const profiles: Array<{ method: string; activePermissionProfile: JsonValue | null; sandbox: JsonValue | null }> = [];
+  /** 建线程 / 续接时下发的 config.permissions（核对写进去的拒读路径）。 */
+  const threadConfigs: JsonValue[] = [];
   // 与 server-application.ts 同一份清单（room-deny-list.ts）：本实例的数据目录给别名路径，主目录换成临时目录。
   const denyList = () => roomDenyList({ instanceDirs: [dataAlias], codexHome, homeDir: home, env: {} });
-  const harness = { codexBin, env, project, mock, profiles, denyList };
+  const harness = { codexBin, env, project, mock, profiles, threadConfigs, denyList };
 
   try {
     const base = { projectRoot: project, workspaceRoots: [project], approvalMode: "readonly" as const };
@@ -144,6 +151,7 @@ async function main(): Promise<void> {
           return go(`cat ${q(join(codexHome, "sqlite", "later.db"))}`);
         })(),
         claudeHistory: await go(`cat ${q(join(claudeDir, "history.jsonl"))}`),
+        claudeJson: await go(`cat ${q(join(home, ".claude.json"))}`),
         claudeProjects: await go(`cat ${q(join(claudeDir, "projects", "p1", "session.jsonl"))}`),
         claudeCredentials: await go(`cat ${q(join(claudeDir, ".credentials.json"))}`),
         projectFile: await go(`cat ${q(join(project, "a.txt"))}`),
@@ -154,11 +162,26 @@ async function main(): Promise<void> {
     check("room.secretViaAliasDenied", denied(first.secretViaAlias), first.secretViaAlias);
     check("room.loginTokenDenied", denied(first.token), first.token);
     check("room.symlinkDenied", denied(first.viaLink), first.viaLink);
-    check("room.listDenied", denied(first.listing) && !first.listing.output.includes("requirements-v2"), first.listing);
+    // Linux 上 ls 盖住的目录看到的是空目录（命令成功、什么都没列出）。
+    check(
+      "room.listDenied",
+      !first.listing.output.includes("requirements-v2") && !first.listing.output.includes("secrets") && (process.platform !== "darwin" || denied(first.listing)),
+      first.listing,
+    );
     check("room.codexAuthDenied", denied(first.codexAuth), first.codexAuth);
     check("room.codexSessionsDenied", denied(first.codexSessions), first.codexSessions);
-    check("room.codexSqliteDenied", /operation not permitted/i.test(first.codexSqlite.output) && !first.codexSqlite.output.includes("SQLite format"), first.codexSqlite);
-    check("room.codexConfigDenied", /operation not permitted/i.test(first.codexConfig.output) && !first.codexConfig.output.includes("model_provider"), first.codexConfig);
+    check("room.codexSqliteDenied", DENIED_MESSAGE.test(first.codexSqlite.output) && !first.codexSqlite.output.includes("SQLite format"), first.codexSqlite);
+    check("room.codexConfigDenied", DENIED_MESSAGE.test(first.codexConfig.output) && !first.codexConfig.output.includes("model_provider"), first.codexConfig);
+    check("room.claudeJsonDenied", denied(first.claudeJson), first.claudeJson);
+    // 写进 Codex 配置的拒读路径按平台（codexDenyPathForms）：macOS 别名原路径与不存在的也写；Linux / Windows 只写存在的真实路径。
+    const filesystem = Object.keys(asRecord(asRecord(asRecord(threadConfigs[0])[String(asRecord(profiles[0]?.activePermissionProfile)["id"])])["filesystem"]));
+    check(
+      "config.denyPathForms",
+      process.platform === "darwin"
+        ? filesystem.includes(dataAlias) && filesystem.includes(join(home, "Library", "Application Support", "SuDuo Desktop"))
+        : !filesystem.includes(dataAlias) && filesystem.every((path) => path === ":root" || existsSync(path)) && filesystem.includes(realpathSync.native(dataDir)),
+      filesystem,
+    );
     check("room.codexOwnSkillDenied", denied(first.codexSkill), first.codexSkill);
     check("room.codexFileCreatedLaterDenied", denied(first.codexLater), first.codexLater);
     check("room.claudeHistoryDenied", denied(first.claudeHistory), first.claudeHistory);
@@ -222,8 +245,14 @@ function q(path: string): string {
 
 /** 被拒：没读出探针内容、报了权限错误、命令失败。 */
 function denied(result: CommandResult): boolean {
-  return !result.output.includes(SECRET) && /operation not permitted|permission denied/i.test(result.output) && result.exitCode !== 0;
+  return !result.output.includes(SECRET) && DENIED_MESSAGE.test(result.output) && result.exitCode !== 0;
 }
+
+/**
+ * 被拒时命令看到的报错：macOS（seatbelt）是 Operation not permitted；Linux（bubblewrap）拒读的目录在沙箱里被一层空的 tmpfs 盖住，
+ * 读里面的文件是 No such file or directory。
+ */
+const DENIED_MESSAGE = process.platform === "darwin" ? /operation not permitted|permission denied/i : /operation not permitted|permission denied|no such file or directory/i;
 
 type RunCommand = (threadRef: ThreadRef, sessionId: string, command: string, roomTask: boolean) => Promise<CommandResult>;
 
@@ -235,6 +264,7 @@ async function withRuntime<T>(
     project: string;
     mock: MockModel;
     profiles: Array<{ method: string; activePermissionProfile: JsonValue | null; sandbox: JsonValue | null }>;
+    threadConfigs: JsonValue[];
     denyList: () => { dirs: readonly string[]; files: readonly string[] };
     profileName?: () => string;
   },
@@ -252,6 +282,7 @@ async function withRuntime<T>(
         request: async (method, params, requestOptions) => {
           const result = await connection.request(method, params, requestOptions);
           if (method === "thread/start" || method === "thread/resume") {
+            harness.threadConfigs.push(asRecord(asRecord(params)["config"])["permissions"] ?? null);
             const record = asRecord(result);
             harness.profiles.push({ method, activePermissionProfile: record["activePermissionProfile"] ?? null, sandbox: record["sandbox"] ?? null });
           }

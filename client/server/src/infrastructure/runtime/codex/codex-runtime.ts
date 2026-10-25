@@ -43,7 +43,7 @@ import {
 } from "./codex-event-normalizer.js";
 import { mapRuntimeInputs } from "./codex-input-mapper.js";
 import { withLoopbackNoProxy } from "../../mcp/loopback-no-proxy.js";
-import { denyPathForms } from "../../platform/real-path.js";
+import { codexDenyPathForms } from "../../platform/real-path.js";
 import {
   CodexThreadModelTracker,
   createCodexModelDefaults,
@@ -112,7 +112,7 @@ export interface CodexRuntimeOptions {
   toolGate?: SuDuoToolGate;
   /**
    * 房间任务拒读的目录与文件（ADR-0026 第 1 条：SuDuo 数据目录、Agent 的登录文件与会话记录，见 room-deny-list.ts）。
-   * 房间任务的线程用 SuDuo 定义的权限配置：整盘可读、这些路径（原路径与真实路径）拒读、可联网；建线程、续接、每回合都带上。
+   * 房间任务的线程用 SuDuo 定义的权限配置：整盘可读、这些路径拒读（写法按平台，见 codexDenyPathForms）、可联网；建线程、续接、每回合都带上。
    * 每次建线程 / 续接时取当时的值。不传 = 不拒读任何路径（测试）。
    */
   roomDenyList?: () => { dirs: readonly string[]; files: readonly string[] };
@@ -311,7 +311,7 @@ export class CodexRuntime implements AgentRuntime {
           input.approvalMode === "readonly" ? await this.externalToolsOff(connection, input.projectRoot, roomProfile) : null,
           input.toolServer ?? null,
           access?.config ?? null,
-          roomProfile !== null ? roomPermissionsConfig(roomProfile, this.roomDenyList()) : null,
+          roomProfile !== null ? roomPermissionsConfig(roomProfile, this.roomDenyList(), this.platform) : null,
         ),
       };
       // SuDuo 托管的 Skills（C1-3）：登记能力库根目录，本会话没启用的按 SKILL.md 路径关掉（建线程与续接都要带）。
@@ -2029,12 +2029,18 @@ export function newRoomPermissionProfile(): string {
 }
 
 /**
- * 房间任务的权限配置（ADR-0026 第 1 条，技术设计 4.9 / 12.1）：`:root` 可读、拒读清单里的目录与文件（原路径与真实路径）拒读、
+ * 房间任务的权限配置（ADR-0026 第 1 条，技术设计 4.9 / 12.1）：`:root` 可读、拒读清单里的目录与文件拒读（macOS 原路径与真实路径、
+ * 不存在的也写；Linux / Windows 只写实际存在的真实路径）、
  * 网络开（ADR-0009「可联网」）。按线程经配置覆盖定义（config.toml 里写 `[permissions]` 而不写 `default_permissions` 会整份加载失败）。
  */
-export function roomPermissionsConfig(profile: string, denied: { dirs: readonly string[]; files: readonly string[] }): Record<string, JsonValue> {
+export function roomPermissionsConfig(
+  profile: string,
+  denied: { dirs: readonly string[]; files: readonly string[] },
+  platform: NodeJS.Platform = process.platform,
+): Record<string, JsonValue> {
   const filesystem: Record<string, JsonValue> = { ":root": "read" };
-  const forms = denyPathForms(denied);
+  // 按平台写（Linux 的 bubblewrap 只认实际存在的真实路径，见 codexDenyPathForms）。
+  const forms = codexDenyPathForms(platform, denied);
   for (const path of [...forms.dirs, ...forms.files]) filesystem[path] = "deny";
   return { permissions: { [profile]: { filesystem, network: { enabled: true } } } };
 }

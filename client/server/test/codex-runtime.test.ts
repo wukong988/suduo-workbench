@@ -9,7 +9,7 @@ import {
   type RuntimeEventDraft,
   toolCallConfirmOptions,
 } from "@suduo/client-contracts";
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CodexRuntime, LateEvents, withLateEvents } from "../src/infrastructure/runtime/codex/codex-runtime.js";
@@ -123,7 +123,8 @@ describe("T4 CodexRuntime", () => {
     const runtime = new CodexRuntime({
       transport: { kind: "stdio", connect: async () => connection },
       codexBin: "fake-codex",
-      // 经软链接给的数据目录、还没建的子目录、被包含的 secrets/、文件：目录归到原路径与真实路径各一条，目录里的文件去掉。
+      // macOS（seatbelt）：经软链接给的数据目录、还没建的子目录、被包含的 secrets/、文件：目录归到原路径与真实路径各一条，目录里的文件去掉。
+      platform: "darwin",
       roomDenyList: () => ({ dirs: [alias, join(alias, "secrets"), join(alias, "requirements-v2")], files: [join(alias, "secrets", "x.json"), "/tmp/codex-home/auth.json"] }),
     });
     const base = { sessionId: "session-room", projectRoot: "/tmp/project", workspaceRoots: ["/tmp/project"], approvalMode: "readonly" as const };
@@ -194,6 +195,34 @@ describe("T4 CodexRuntime", () => {
     const reviewTurn = asObject(connection.requests.filter((request) => request.method === "turn/start").at(-1)?.params);
     expect(reviewTurn["sandboxPolicy"]).toEqual({ type: "readOnly", networkAccess: true });
     expect(reviewTurn).not.toHaveProperty("permissions");
+  });
+
+  it("房间任务（ADR-0026）：Linux（bubblewrap）与 Windows 只写实际存在的真实路径——软链接原路径、不存在的路径不写（bwrap 挂载会失败）", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "suduo-room-linux-"));
+    mkdirSync(join(dataDir, "secrets"));
+    writeFileSync(join(dataDir, "creds.json"), "{}");
+    const aliasParent = mkdtempSync(join(tmpdir(), "suduo-room-linux-alias-"));
+    const alias = join(aliasParent, "data");
+    symlinkSync(dataDir, alias);
+    const outside = mkdtempSync(join(tmpdir(), "suduo-room-linux-file-"));
+    const file = join(outside, ".claude.json");
+    writeFileSync(file, "{}");
+    for (const platform of ["linux", "win32"] as const) {
+      const connection = new FakeRpcConnection();
+      const runtime = new CodexRuntime({
+        transport: { kind: "stdio", connect: async () => connection },
+        codexBin: "fake-codex",
+        platform,
+        roomDenyList: () => ({
+          dirs: [alias, join(alias, "secrets"), join(dataDir, "not-yet"), "/nowhere/SuDuo Desktop"],
+          files: [file, join(outside, "missing.json"), join(dataDir, "creds.json")],
+        }),
+      });
+      await runtime.startThread({ sessionId: "s", projectRoot: "/tmp/project", workspaceRoots: ["/tmp/project"], approvalMode: "readonly", mode: "create", roomTask: true });
+      const params = asObject(connection.requests.find((request) => request.method === "thread/start")?.params);
+      const profile = asObject(asObject(asObject(params["config"])["permissions"])[params["permissions"] as string]);
+      expect(profile["filesystem"]).toEqual({ ":root": "read", [realpathSync.native(dataDir)]: "deny", [realpathSync.native(file)]: "deny" });
+    }
   });
 
   it("房间任务（ADR-0026）：生效的权限配置对不上、有配置层定义了同名配置、读不到配置层 → 不建线程（卸载）、不开回合", async () => {
