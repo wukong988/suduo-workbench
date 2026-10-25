@@ -350,7 +350,18 @@ function AddMembers({ roomId, projectId, memberIds }: { roomId: string; projectI
               <CommandItem
                 key={user.id}
                 value={`${user.displayName} ${user.loginName ?? ""} ${user.id}`}
-                onSelect={() => join.mutate({ roomId, userIds: [user.id] }, { onSuccess: () => showMessage(t.rooms.members.added(user.displayName), "success") })}
+                onSelect={() =>
+                  join.mutate(
+                    { roomId, userIds: [user.id] },
+                    {
+                      // 云端只加项目成员：名单刚变过、他已不在项目里时跳过并告知（不拒绝，K8）。
+                      onSuccess: (response) =>
+                        response.skippedUserIds?.includes(user.id) === true
+                          ? showMessage(t.rooms.members.skipped([user.displayName]), "warning")
+                          : showMessage(t.rooms.members.added(user.displayName), "success"),
+                    },
+                  )
+                }
               >
                 <UserAvatar user={user} />
                 {user.displayName}

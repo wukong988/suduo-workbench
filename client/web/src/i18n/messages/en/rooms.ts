@@ -76,6 +76,8 @@ export const rooms = {
     loading: "Loading members…",
     noneToAdd: "No one else to add",
     added: (name: string) => `Added ${name} to the room`,
+    skipped: (names: readonly string[]) =>
+      names.length === 1 ? `${names[0] ?? ""} isn't in this project, so they were skipped` : `${names.join(", ")} aren't in this project, so they were skipped`,
   },
   body: {
     loadingMessages: "Loading messages",

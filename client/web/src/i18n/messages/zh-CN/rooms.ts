@@ -90,6 +90,8 @@ export const rooms = {
     loading: "正在加载成员…",
     noneToAdd: "没有可以添加的人",
     added: (name: string) => `已把 ${name} 拉进讨论`,
+    /** 云端只加项目成员，不在项目里的人跳过（项目成员与角色 K8）。 */
+    skipped: (names: readonly string[]) => `${names.join("、")} 不在这个项目里，已跳过`,
   },
   body: {
     loadingMessages: "正在加载消息",

@@ -30,6 +30,7 @@ const apiMocks = vi.hoisted(() => ({
   listRoomShares: vi.fn(),
   listShareRequests: vi.fn(),
   listUsers: vi.fn(),
+  listProjectMembers: vi.fn(),
   markRoomRead: vi.fn(),
   openAgentShare: vi.fn(),
   requestAgentShare: vi.fn(),
@@ -42,6 +43,11 @@ const apiMocks = vi.hoisted(() => ({
   uploadRoomFile: vi.fn(),
 }));
 const navigateMock = vi.hoisted(() => vi.fn());
+const toastMocks = vi.hoisted(() => ({ toast: vi.fn(), success: vi.fn(), error: vi.fn(), warning: vi.fn() }));
+vi.mock("sonner", () => ({
+  toast: Object.assign(toastMocks.toast, { success: toastMocks.success, error: toastMocks.error, warning: toastMocks.warning }),
+  Toaster: () => null,
+}));
 const projectState = vi.hoisted(() => ({ project: { id: "p1", name: "Checkout" } as { id: string; name: string } | null }));
 
 vi.mock("../src/api/client.js", () => ({
@@ -259,6 +265,33 @@ afterEach(async () => {
   vi.clearAllMocks();
   applyLocalePreference("system");
   localStorage.clear();
+});
+
+describe("拉人进讨论（项目成员与角色 K8）", () => {
+  it("候选是项目成员；云端跳过不在项目里的人时提示「X isn't in this project」，没跳过照旧", async () => {
+    const CHRIS = { id: "u-chris", displayName: "Chris" };
+    const KIM = { id: "u-kim", displayName: "Kim" };
+    apiMocks.listProjectMembers.mockResolvedValue({
+      items: [ME, SAM, JO, CHRIS, KIM].map((user) => ({ userId: user.id, loginName: user.displayName.toLowerCase(), displayName: user.displayName, role: "member", addedBy: null, addedAt: "2026-10-01T00:00:00.000Z", updatedAt: "2026-10-01T00:00:00.000Z" })),
+    });
+    const proto = Element.prototype as { scrollIntoView?: () => void };
+    proto.scrollIntoView = () => undefined;
+    apiMocks.addRoomMembers.mockResolvedValueOnce({ items: [member(ME), member(SAM), member(JO)], skippedUserIds: [CHRIS.id] });
+    const node = await render(<RoomsPage projectId="p1" roomId="room-2" search={{}} />);
+    await click(q(node, "room-members-button"));
+    await click(button(document.body, "Add members"));
+    const option = (name: string) => [...document.body.querySelectorAll("[cmdk-item]")].find((item) => item.textContent?.includes(name));
+    expect(apiMocks.listUsers).not.toHaveBeenCalled();
+    await click(option("Chris"));
+    expect(apiMocks.addRoomMembers).toHaveBeenCalledWith("room-2", { userIds: [CHRIS.id] });
+    const texts = (mock: ReturnType<typeof vi.fn>) => mock.mock.calls.map((call) => String((call[0] as ReactElement<{ children: unknown }>).props.children));
+    expect(texts(toastMocks.warning)).toContain("Chris isn't in this project, so they were skipped");
+
+    // 拉人列表还开着：接着拉下一个；云端没跳过时照旧说「已拉进」。
+    apiMocks.addRoomMembers.mockResolvedValueOnce({ items: [member(ME), member(SAM), member(JO), member(KIM)] });
+    await click(option("Kim"));
+    expect(texts(toastMocks.success)).toContain("Added Kim to the room");
+  });
 });
 
 describe("讨论页：英文界面", () => {

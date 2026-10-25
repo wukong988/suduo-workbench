@@ -32,6 +32,7 @@ import type {
   ListRoomMessagesResponse,
   ListRoomsResponse,
   AddRoomMembersRequest,
+  AddRoomMembersResponse,
   MarkRoomReadRequest,
   OpenAgentShareRequest,
   RegisterAgentRequest,
@@ -654,7 +655,8 @@ export class RequirementsRemoteClient {
     });
   }
 
-  addRoomMembers(roomId: string, input: AddRoomMembersRequest): Promise<ListRoomMembersResponse> {
+  /** 拉人进讨论：云端只加项目成员，不在项目里的列在 `skippedUserIds`（较早的云端没有这一项）。 */
+  addRoomMembers(roomId: string, input: AddRoomMembersRequest): Promise<AddRoomMembersResponse> {
     return this.request<ListRoomMembersResponse>(`/v2/rooms/${encodeURIComponent(roomId)}/members`, {
       method: "POST",
       body: input,

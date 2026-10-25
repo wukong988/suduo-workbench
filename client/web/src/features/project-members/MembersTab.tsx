@@ -311,7 +311,7 @@ function MemberActions({
 }
 
 /**
- * 添加成员（管理员，需求 4.1 / R7）：从全站已注册的用户里挑（按显示名搜；云端的用户列表带登录名时也能按登录名搜），选角色后加入。
+ * 添加成员（管理员，需求 4.1 / R7）：从全站已注册的用户里挑，按显示名或登录名搜（较早的云端不带登录名时只能按显示名），选角色后加入。
  * 已是成员的人不列出；不做邀请链接。
  */
 function AddMemberPanel({
@@ -366,7 +366,8 @@ function AddMemberPanel({
           {users.isPending || users.isError ? null : <CommandEmpty>{text.empty}</CommandEmpty>}
           <CommandGroup>
             {candidates.map((user) => {
-              const loginName = (user as UserSummaryDto & { loginName?: unknown }).loginName;
+              // 较早的云端的用户列表不带登录名：那时只能按显示名搜。
+              const loginName: unknown = user.loginName;
               return (
                 <CommandItem
                   key={user.id}

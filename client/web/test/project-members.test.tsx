@@ -163,7 +163,13 @@ beforeEach(() => {
   apiMocks.testRequirementsSettings.mockResolvedValue({ reachable: true, features: [], version: null });
   apiMocks.listRequirementsMappings.mockResolvedValue({ items: [] });
   apiMocks.listProjectMembers.mockResolvedValue({ items: [member(ME, "阿明", "admin"), member(LIN, "小林", "member", { id: ME, displayName: "阿明" })] });
-  apiMocks.listUsers.mockResolvedValue({ items: [{ id: ME, displayName: "阿明" }, { id: LIN, displayName: "小林" }, { id: ZHOU, displayName: "老周" }] });
+  apiMocks.listUsers.mockResolvedValue({
+    items: [
+      { id: ME, displayName: "阿明", loginName: "aming" },
+      { id: LIN, displayName: "小林", loginName: "lin" },
+      { id: ZHOU, displayName: "老周", loginName: "zhou" },
+    ],
+  });
   apiMocks.listRequirementsAudit.mockResolvedValue({ items: [], nextCursor: null });
   apiMocks.addProjectMember.mockResolvedValue(member(ZHOU, "老周", "admin"));
   apiMocks.updateProjectMember.mockResolvedValue(member(LIN, "小林", "admin"));
@@ -228,6 +234,34 @@ describe("项目设置 › 成员（管理员视角）", () => {
     expect(apiMocks.addProjectMember).toHaveBeenCalledWith("p1", { userId: ZHOU, role: "admin" });
     expect(row(ZHOU)?.dataset["role"]).toBe("admin");
     expect(toastTexts(toastMocks.success)).toContain("已把 老周 加为管理员");
+  });
+
+  it("添加成员按显示名或登录名搜：候选显示登录名", async () => {
+    apiMocks.listUsers.mockResolvedValue({
+      items: [
+        { id: ME, displayName: "阿明", loginName: "aming" },
+        { id: ZHOU, displayName: "老周", loginName: "zhou" },
+        { id: "u-wang", displayName: "小王", loginName: "xiaowang" },
+      ],
+    });
+    await render(<ProjectSettingsDialog project={project()} open onOpenChange={() => undefined} />);
+    await press(tab("members"));
+    await click($("project-member-add"));
+    const candidates = () => $$("project-member-candidate").map((item) => item.dataset["userId"]);
+    expect(candidates()).toEqual([ZHOU, "u-wang"]);
+    expect($$("project-member-candidate")[0]?.textContent).toContain("zhou");
+    const search = (value: string) =>
+      act(async () => {
+        const input = $("project-member-search") as HTMLInputElement;
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    await search("xiaowang");
+    await flush();
+    expect(candidates()).toEqual(["u-wang"]);
+    await search("老周");
+    await flush();
+    expect(candidates()).toEqual([ZHOU]);
   });
 
   it("改角色、移出（确认）；最后一位管理员 409 照原样显示云端的说明（在项目设置对话框里点）", async () => {

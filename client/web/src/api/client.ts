@@ -148,6 +148,7 @@ import type {
   UpdateProjectRequest as RequirementsUpdateProjectRequest,
   UpdateRequirementRequest,
   AddRoomMembersRequest,
+  AddRoomMembersResponse,
   AgentDto as RoomAgentDto,
   AgentRunDetailDto,
   AgentRunSummaryDto,
@@ -1250,7 +1251,7 @@ export const api = {
 
   /** 加入（不带 userIds）或拉人。 */
   addRoomMembers: (roomId: string, body: AddRoomMembersRequest = {}) =>
-    request<unknown>(`/api/v2/rooms/${encodeURIComponent(roomId)}/members`, { method: "POST", body }),
+    request<AddRoomMembersResponse>(`/api/v2/rooms/${encodeURIComponent(roomId)}/members`, { method: "POST", body }),
 
   /** 记已读：只会前进，回退按「位置不变」处理；返回记完后的「我的视角」（未读、@ 未读）。 */
   markRoomRead: (roomId: string, upToSeq: number) =>

@@ -1,5 +1,5 @@
 import type { Locator, Page } from "playwright";
-import { GATE_C_FIXTURE_IDS, GATE_C_FIXTURE_NEWCOMER_NAME } from "../requirements-service-fixture.js";
+import { GATE_C_FIXTURE_IDS, GATE_C_FIXTURE_NEWCOMER_LOGIN } from "../requirements-service-fixture.js";
 import { capture, openSection } from "./helpers.js";
 import type { GateCStep } from "./types.js";
 
@@ -8,7 +8,7 @@ import type { GateCStep } from "./types.js";
  *
  * 1. 项目切换器「管理」打开项目设置：管理员视角下「常规」页的改名、归档可用（没有「只有项目管理员可以修改」的旁注）。
  * 2. 「成员」页：我是管理员，同事是成员。
- * 3. 添加成员：搜「Gate C 新同事」（已注册、不在项目里），以成员身份加入，名单里出现他。
+ * 3. 添加成员：按登录名搜「Gate C 新同事」（已注册、不在项目里），以成员身份加入，名单里出现他。
  * 4. 改角色：把他设为管理员。
  * 5. 移出（确认）：名单里不再有他。
  * 6. 成员变动记录里有加入、改角色、移出。
@@ -56,7 +56,8 @@ export const projectMembersStep: GateCStep = {
       await tab.getByTestId("project-member-add").click();
       const panel = tab.getByTestId("project-member-add-panel");
       await panel.waitFor();
-      await panel.getByTestId("project-member-search").fill(GATE_C_FIXTURE_NEWCOMER_NAME);
+      // 按登录名搜（显示名也能搜）
+      await panel.getByTestId("project-member-search").fill(GATE_C_FIXTURE_NEWCOMER_LOGIN);
       await panel.locator(`[data-testid="project-member-candidate"][data-user-id="${newcomer}"]`).click();
       await panel.getByTestId("project-member-add-submit").click();
       await panel.waitFor({ state: "detached", timeout: 20_000 });

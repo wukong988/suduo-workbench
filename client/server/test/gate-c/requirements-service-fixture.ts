@@ -105,10 +105,12 @@ const newcomer: UserSummaryDto = { id: GATE_C_FIXTURE_IDS.userNewcomer, displayN
 const users: readonly UserSummaryDto[] = [me, teammate];
 /** 全站注册的人（「添加成员」从这里搜）。 */
 const registeredUsers: readonly UserSummaryDto[] = [me, teammate, newcomer];
+/** 新同事的登录名：项目成员步骤按登录名搜他（「添加成员」按显示名或登录名搜）。 */
+export const GATE_C_FIXTURE_NEWCOMER_LOGIN = "gate-c-newcomer";
 const LOGIN_NAMES: Readonly<Record<string, string>> = {
   [me.id]: "gate-c-user",
   [teammate.id]: "gate-c-teammate",
-  [newcomer.id]: "gate-c-newcomer",
+  [newcomer.id]: GATE_C_FIXTURE_NEWCOMER_LOGIN,
 };
 
 const currentUser: CurrentUserDto = {
@@ -563,7 +565,7 @@ export async function startRequirementsServiceFixture(): Promise<RequirementsSer
     }
     if (request.method === "GET" && url.pathname === "/v2/users") {
       return json<ListUsersResponse>(response, 200, {
-        items: registeredUsers.toSorted(
+        items: registeredUsers.map((user) => ({ ...user, loginName: LOGIN_NAMES[user.id] ?? user.id })).toSorted(
           (left, right) =>
             left.displayName.localeCompare(right.displayName) || left.id.localeCompare(right.id),
         ),

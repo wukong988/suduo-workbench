@@ -328,6 +328,7 @@ describe("gate-c 夹具：项目成员（项目成员与角色 M2）", () => {
     ]);
     const users = await call<{ items: Array<{ id: string }> }>("GET", "/v2/users");
     expect(users.body.items.map((user) => user.id)).toContain(GATE_C_FIXTURE_IDS.userNewcomer);
+    expect((users.body.items as Array<{ id: string; loginName?: string }>).find((user) => user.id === GATE_C_FIXTURE_IDS.userNewcomer)?.loginName).toBe("gate-c-newcomer");
     expect((await call("POST", members, { userId: GATE_C_FIXTURE_IDS.userNewcomer, role: "member" })).status).toBe(201);
     expect((await call("PATCH", `${members}/${GATE_C_FIXTURE_IDS.userNewcomer}`, { role: "admin" })).body).toMatchObject({ role: "admin" });
     const removed = await fetch(`${fixture.origin}${members}/${GATE_C_FIXTURE_IDS.userNewcomer}`, { method: "DELETE" });
