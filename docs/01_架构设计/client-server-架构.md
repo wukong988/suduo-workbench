@@ -158,6 +158,7 @@ client/server/
 | ⭐ `RoomAgentRunner` (`application/room-agent/`) | 房间共享 Agent 在所有者本机执行：串行取任务 → 房间任务会话（隐藏，只读 + 联网 + 不审批）→ 组装房间上下文 → 回写进度、执行过程与回答 | 会话运行时、会话工具层（房间工具） |
 | ⭐ `WorkspaceMappingRepository` / `RequirementSessionRefRepository` | V2 本机状态：远程项目→本机项目映射、会话的开工版本与水位线（`context_mode` 区分新版 / 旧版） | SQLite（迁移 010、015） |
 | `LoopbackGuard` | 拒绝非本机来源请求 | — |
+| `LocalAuth`（`infrastructure/http/local-auth.ts`，2026-10-25 起） | 本机接口凭口令：启动时生成口令写 `secrets/local-api.key`，换一次性启动码、发会话 Cookie；`/api/*`、`/doctor` 不通过回 401 `LOCAL_AUTH_REQUIRED`（ADR-0026） | — |
 | `runDoctor` | 环境自检 | `platform/` |
 
 ---
@@ -254,7 +255,7 @@ workspace.captureBaselineInBackground(sessionId)  「改动」面板基线（数
 ## 十、边界 / 不做项
 
 - 不做智能编排；模型调用由本机锁定版本的 Codex CLI 完成（README）。
-- 不监听非回环地址：`SUDUO_HOST` 非 `127.0.0.1` 直接启动失败，并有 `LoopbackGuard` 兜底。
+- 不监听非回环地址：`SUDUO_HOST` 非 `127.0.0.1` 直接启动失败，并有 `LoopbackGuard` 兜底。2026-10-25 起回环上也不是谁都能调：本机接口凭口令访问，讨论任务读不到数据目录（[ADR-0026](../06_决策记录/ADR-0026-讨论里的任务读不到SuDuo数据目录-本机接口凭口令访问.md)）。
 - 不支持 stdio 之外的 Codex 传输方式（`SUDUO_CODEX_TRANSPORT` 只接受 `stdio`）。
 - **不承载 V2 需求数据的权威存储**：项目/需求/评论/附件的真相源在远程需求服务，本机 SQLite 只存目录映射与会话快照引用两张 `v2_*` 表。
 - 不把远程 token 暴露给浏览器：凭据由 `RequirementsCredentialStore` 存在本机 V2 数据目录。
