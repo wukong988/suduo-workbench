@@ -16,8 +16,9 @@ The desktop installers include the runtime packages of `client/` listed below (b
 | Node.js | 24.21.0 | MIT; its bundled components under their own licenses | `node/LICENSE` |
 | Codex CLI (`@openai/codex`) | 0.159.2 | Apache-2.0 | `licenses/codex/LICENSE`, `licenses/codex/NOTICE` |
 | better-sqlite3, including SQLite | 12.11.1 | MIT; SQLite is in the public domain | `suduo/node_modules/better-sqlite3/LICENSE` |
+| ssh2, with its runtime dependencies asn1, safer-buffer, bcrypt-pbkdf and tweetnacl | ssh2 1.17.0; asn1 0.2.6, safer-buffer 2.1.2, bcrypt-pbkdf 1.0.2, tweetnacl 0.14.5 | ssh2, asn1, safer-buffer: MIT; bcrypt-pbkdf: BSD-3-Clause; tweetnacl: Unlicense | `suduo/node_modules/<package>/LICENSE` (each of the five has one) |
 
-The paths are relative to the app's resources folder: `SuDuo.app/Contents/Resources` on macOS, `resources` in the install folder on Windows. SuDuo's own license and these notices are in `licenses/` there as well.
+The paths are relative to the app's resources folder: `SuDuo.app/Contents/Resources` on macOS, `resources` in the install folder on Windows. SuDuo's own license and these notices are in `licenses/` there as well. better-sqlite3 and ssh2 (with its dependencies) aren't bundled into the local service; they're shipped as package folders under `suduo/node_modules/`.
 
 ## client/ (frontend and local backend)
 
@@ -512,7 +513,7 @@ The paths are relative to the app's resources folder: `SuDuo.app/Contents/Resour
 
 `@agentclientprotocol/sdk` (Apache-2.0) is used to drive other agents over the Agent Client Protocol.
 
-`mysql2` and `ssh2` (both MIT) run team ops accounts from the local service. `ssh2`'s optional native add-ons (its own crypto binding and `cpu-features`, which brings in `buildcheck` and `nan`) are installed but not built; SuDuo uses `ssh2`'s pure JavaScript code.
+`mysql2` and `ssh2` (both MIT) run team ops accounts from the local service. `ssh2`'s optional native add-ons (its own crypto binding and `cpu-features`, which brings in `buildcheck` and `nan`) are installed but not built, and the desktop app doesn't include them; SuDuo uses `ssh2`'s pure JavaScript code.
 
 ## cloud/ (requirements service)
 
