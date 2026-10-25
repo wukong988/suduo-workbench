@@ -16,7 +16,13 @@ import { UserAvatar } from "../requirements/components/UserAvatar.js";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
@@ -252,11 +258,7 @@ function MemberRow({
   );
 }
 
-/**
- * 行上的操作（管理员）：设为管理员 / 成员、移出项目（自己这一行没有移出，用「退出项目」）。
- * 用 Popover 而不是 DropdownMenu：项目设置是模态对话框，本仓库里 Dialog 与 DropdownMenu 依赖的 Radix 浮层
- * （react-dismissable-layer）不是同一份，下拉菜单放在对话框里打不开、按 Esc 会连对话框一起关掉；Popover 与 Dialog 是同一份。
- */
+/** 行上的操作（管理员）：设为管理员 / 成员、移出项目（自己这一行没有移出，用「退出项目」）。 */
 function MemberActions({
   member,
   isMe,
@@ -272,41 +274,35 @@ function MemberActions({
 }) {
   const t = useT();
   const text = t.projectMembers.tab;
-  const [open, setOpen] = useState(false);
-  const choose = (action: () => void) => {
-    setOpen(false);
-    action();
-  };
-  const item = "flex h-8 w-full items-center gap-2 rounded-[5px] px-2 text-left text-small outline-none hover:bg-popover-hover focus-visible:bg-popover-hover disabled:pointer-events-none disabled:opacity-45 [&_svg]:size-4 [&_svg]:shrink-0";
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
         <Button size="icon-sm" variant="ghost" aria-label={text.rowMenu(member.displayName)} loading={busy} data-testid="project-member-more">
           <MoreHorizontalIcon />
         </Button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-44 p-1" data-testid="project-member-actions">
-        <button type="button" className={cn(item, "text-foreground")} disabled={member.role === "admin"} onClick={() => choose(() => onRole("admin"))} data-testid="project-member-make-admin">
-          <ShieldIcon className="text-muted-foreground" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-44" data-testid="project-member-actions">
+        <DropdownMenuItem onSelect={() => onRole("admin")} disabled={member.role === "admin"} data-testid="project-member-make-admin">
+          <ShieldIcon />
           <span className="flex-1">{text.makeAdmin}</span>
-          {member.role === "admin" ? <CheckIcon className="text-primary-text" /> : null}
-        </button>
-        <button type="button" className={cn(item, "text-foreground")} disabled={member.role === "member"} onClick={() => choose(() => onRole("member"))} data-testid="project-member-make-member">
-          <UserRoundIcon className="text-muted-foreground" />
+          {member.role === "admin" ? <CheckIcon className="size-4 text-primary-text!" /> : null}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => onRole("member")} disabled={member.role === "member"} data-testid="project-member-make-member">
+          <UserRoundIcon />
           <span className="flex-1">{text.makeMember}</span>
-          {member.role === "member" ? <CheckIcon className="text-primary-text" /> : null}
-        </button>
+          {member.role === "member" ? <CheckIcon className="size-4 text-primary-text!" /> : null}
+        </DropdownMenuItem>
         {isMe ? null : (
           <>
-            <div className="-mx-1 my-1 h-px bg-border" role="separator" />
-            <button type="button" className={cn(item, "text-danger hover:bg-danger-soft focus-visible:bg-danger-soft")} onClick={() => choose(onRemove)} data-testid="project-member-remove">
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="danger" onSelect={onRemove} data-testid="project-member-remove">
               <UserMinusIcon />
               {text.remove}
-            </button>
+            </DropdownMenuItem>
           </>
         )}
-      </PopoverContent>
-    </Popover>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

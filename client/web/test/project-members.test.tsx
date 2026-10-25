@@ -131,10 +131,13 @@ async function press(element: Element | null | undefined): Promise<void> {
   await flush();
 }
 
-/** 行上的操作浮层（Popover）：点「更多」打开。 */
+/** 行上的操作（Radix 下拉）：聚焦触发后按 Enter 打开（键盘可用，与设置页测试同一做法）。 */
 async function openMenu(trigger: Element | null | undefined): Promise<void> {
   expect(trigger).toBeTruthy();
-  await act(async () => (trigger as HTMLElement).click());
+  await act(async () => {
+    (trigger as HTMLElement).focus();
+    trigger!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  });
   await flush();
 }
 
