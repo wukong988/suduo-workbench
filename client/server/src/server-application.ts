@@ -148,6 +148,11 @@ import { withLoopbackNoProxy } from "./infrastructure/mcp/loopback-no-proxy.js";
 
 export interface SuDuoApplicationOptions {
   databasePath: string;
+  /**
+   * SuDuo 数据目录（`SUDUO_DATA_DIR`）：讨论里的任务读不到它（ADR-0026），本机接口的口令文件在它的 `secrets/` 里。
+   * 不传时取数据库所在目录。
+   */
+  dataDir?: string;
   codexBin: string;
   /** 测试可替换 stdio transport；生产始终使用 Codex app-server stdio。 */
   runtimeTransport?: CodexTransportFactory;
@@ -295,6 +300,11 @@ export function createSuDuoApplication(
   const agentSettings = new AgentSettingsStore(agentSettingsPathFor(settingsFile));
   const secretsFile = options.secretsFile ?? resolve(dirname(options.databasePath), "secrets", "access.json");
   const secretsDir = dirname(secretsFile);
+  const dataDirectory = options.dataDir ?? dirname(options.databasePath);
+  // 我的能力（能力层一期）的能力库目录：Skill 装在 skills/<名>/，Claude 会话的本地插件目录在 claude-plugins/<集合哈希>/（C1-3）。
+  const capabilitiesDir = options.capabilitiesDir ?? resolve(dirname(options.databasePath), "capabilities");
+  // 讨论里的任务（房间任务）读不到的目录（ADR-0026 第 1 条）：整个数据目录；密钥、登录令牌、能力库另行指定在别处时一并算上。
+  const roomDeniedDirs = [dataDirectory, secretsDir, v2DataDirectory, capabilitiesDir];
   const secrets = new LocalSecretStore(secretsFile);
   const launchAccess = new LaunchAccess({ settings: agentSettings, secrets, secretsDir });
   const agentCatalog = new AgentCatalogService({
@@ -334,6 +344,8 @@ export function createSuDuoApplication(
     sessionLocale: (sessionId) => sessions.getById(sessionId)?.locale ?? null,
     // 用 SuDuo 保管的 Key 时按线程指定服务商（A2）；建线程、续接、开回合时取当时的值。
     access: () => launchAccess.codexAccess(),
+    // 房间任务的线程用 SuDuo 的权限配置：数据目录拒读（ADR-0026）。
+    roomDeniedDirs: () => roomDeniedDirs,
   });
   const registry = new RuntimeRegistry();
   registry.register(runtime);
@@ -341,17 +353,17 @@ export function createSuDuoApplication(
   const inheritedAgentEnvironment = runtimeEnvironment(undefined);
   const agentEnvironment = { ...inheritedAgentEnvironment };
   applyProxySettings(agentEnvironment, inheritedAgentEnvironment, settingsService.proxySettings());
-  // 我的能力（能力层一期）的能力库目录：Skill 装在 skills/<名>/，Claude 会话的本地插件目录在 claude-plugins/<集合哈希>/（C1-3）。
-  const capabilitiesDir = options.capabilitiesDir ?? resolve(dirname(options.databasePath), "capabilities");
   const claudePluginsDir = resolve(capabilitiesDir, "claude-plugins");
   const claudeSkillPlugins = new ClaudeSkillPlugins({ dir: claudePluginsDir, skillsRoot: resolve(capabilitiesDir, "skills") });
   const claudeRuntime = new ClaudeRuntime({
     toolGate,
     resolveExecutable: () => agentCatalog.executablePath(CLAUDE_AGENT_ID),
     env: () => agentChildEnv(agentEnvironment) as Record<string, string>,
-    // 用 SuDuo 保管的 Key 时走 flag 层设置文件（A2）；每次启动查询时取。所有档位都拒读 SuDuo 的密钥目录。
+    // 用 SuDuo 保管的 Key 时走 flag 层设置文件（A2）；每次启动查询时取。所有档位都拒读 SuDuo 的密钥目录与云端登录令牌（ADR-0026），
+    // 房间任务拒读整个数据目录。
     launch: (readonly) => launchAccess.claudeLaunch(readonly),
-    protectedDirs: [secretsDir],
+    protectedDirs: [secretsDir, v2DataDirectory],
+    roomProtectedDirs: roomDeniedDirs,
     onAuthRequired: () => agentCatalog.markAuthRequired(CLAUDE_AGENT_ID),
     onSupportedModels: (models) => agentModels.set(CLAUDE_AGENT_ID, claudeModelOptions(models)),
     // SuDuo 托管的 Skills 挂成本地插件 suduo（C1-3）；上次留下的集合目录在拿到端口后清掉（见 onListen）。

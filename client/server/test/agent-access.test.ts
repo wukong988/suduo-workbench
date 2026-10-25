@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -705,7 +705,7 @@ class FakeClaudeQuery {
 const RESULT = { type: "result", subtype: "success", is_error: false, result: "ok", usage: { input_tokens: 1, output_tokens: 1 } };
 
 describe("Claude 查询参数", () => {
-  const setup = (launch: (readonly: boolean) => ClaudeLaunch | null, protectedDirs: readonly string[] = []) => {
+  const setup = (launch: (readonly: boolean) => ClaudeLaunch | null, protectedDirs: readonly string[] = [], roomProtectedDirs: readonly string[] = []) => {
     const queries: FakeClaudeQuery[] = [];
     const sdk: ClaudeSdk = {
       query: ({ prompt, options }) => {
@@ -720,6 +720,7 @@ describe("Claude 查询参数", () => {
       env: () => ({ PATH: "/bin", ANTHROPIC_API_KEY: "user-own-key", ANTHROPIC_BASE_URL: "https://user.example" }),
       launch,
       protectedDirs,
+      roomProtectedDirs,
       sdk,
     });
     return { runtime, queries };
@@ -813,6 +814,30 @@ describe("Claude 查询参数", () => {
     expect(claudeAbsolutePathRule("Read", "C:\\Users\\me\\AppData\\SuDuo\\secrets")).toBe("Read(//c/Users/me/AppData/SuDuo/secrets/**)");
     // 路径里的通配与特殊字符换成单字符通配 ?（原样写 [1] 会失效、反斜杠转义也不可靠；复核与 2026-10-12 实测）。空格照写。
     expect(claudeAbsolutePathRule("Read", "/Users/me/data [1] (x86)/a*b{1,2}/!#?/secrets")).toBe("Read(//Users/me/data ?1? ?x86?/a?b?1,2?/???/secrets/**)");
+  });
+
+  it("房间任务（ADR-0026）：另外拒读整个数据目录；同为只读档的评审不带；原路径与真实路径都拒", async () => {
+    const real = mkdtempSync(join(tmpdir(), "suduo-claude-room-"));
+    const alias = join(mkdtempSync(join(tmpdir(), "suduo-claude-alias-")), "data");
+    symlinkSync(real, alias);
+    const protectedDirs = ["/Users/me/.suduo/data/secrets", "/Users/me/.suduo/data/requirements-v2"];
+    const room = setup(() => null, protectedDirs, [alias]);
+    const threadRef = (await room.runtime.startThread({ mode: "create", sessionId: "s-1", projectRoot: "/repo", workspaceRoots: ["/repo"], approvalMode: "readonly", roomTask: true })).primaryThread.threadRef;
+    await room.runtime.startTurn({ ...turn(threadRef, "readonly"), roomTask: true });
+    await vi.waitFor(() => expect(room.queries).toHaveLength(1));
+    expect(room.queries[0]!.options.disallowedTools).toEqual(expect.arrayContaining([
+      "Read(//Users/me/.suduo/data/secrets/**)",
+      "Read(//Users/me/.suduo/data/requirements-v2/**)",
+      claudeAbsolutePathRule("Read", alias),
+      claudeAbsolutePathRule("Read", realpathSync(real)),
+    ]));
+
+    const review = setup(() => null, protectedDirs, [alias]);
+    await review.runtime.startTurn(turn(await start(review, "readonly"), "readonly"));
+    await vi.waitFor(() => expect(review.queries).toHaveLength(1));
+    const rules = review.queries[0]!.options.disallowedTools ?? [];
+    expect(rules).toEqual(expect.arrayContaining(["Read(//Users/me/.suduo/data/secrets/**)", "Read(//Users/me/.suduo/data/requirements-v2/**)"]));
+    expect(rules).not.toContain(claudeAbsolutePathRule("Read", alias));
   });
 });
 

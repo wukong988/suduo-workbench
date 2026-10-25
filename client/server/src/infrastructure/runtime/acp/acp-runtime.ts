@@ -119,6 +119,8 @@ interface AcpSession {
   threadId: string;
   cwd: string;
   approvalMode: RuntimeApprovalMode;
+  /** 房间任务（ADR-0026）：启动环境另带「读不到 SuDuo 数据目录」的规则（OpenCode：禁止访问项目以外的目录）。 */
+  roomTask: boolean;
   /** 这个会话还没把 SuDuo 的说明交给 Agent（ACP 没有系统提示参数，放在第一条消息前）。 */
   instructions: string | null;
   toolServer: RuntimeToolServer | null;
@@ -191,7 +193,7 @@ export class AcpRuntime implements AgentRuntime {
       this.sessions.set(session.threadId, session);
       return this.threadResult(session);
     }
-    const launched = await this.startProcess(input.projectRoot, input.approvalMode);
+    const launched = await this.startProcess(input.projectRoot, input.approvalMode, input.roomTask === true);
     try {
       const created = await this.timed(
         launched.connection.newSession({ cwd: input.projectRoot, mcpServers: this.mcpServers(launched, input.toolServer ?? null) }),
@@ -297,7 +299,7 @@ export class AcpRuntime implements AgentRuntime {
     this.emit(session, session.translator.beginTurn(turnId));
     void (async () => {
       if (turn.approvalMode !== session.approvalMode) {
-        const envChanged = this.envKey(turn.approvalMode) !== this.envKey(session.approvalMode);
+        const envChanged = this.envKey(turn.approvalMode, session.roomTask) !== this.envKey(session.approvalMode, session.roomTask);
         session.approvalMode = turn.approvalMode;
         session.appliedMode = null;
         // 启动环境随档位变（OpenCode 的权限规则）：这时没有回合在跑，直接重启进程。
@@ -349,7 +351,7 @@ export class AcpRuntime implements AgentRuntime {
   }
 
   private async load(session: AcpSession): Promise<AgentProcess> {
-    const agent = await this.startProcess(session.cwd, session.approvalMode);
+    const agent = await this.startProcess(session.cwd, session.approvalMode, session.roomTask);
     try {
       const capabilities = agent.init.agentCapabilities;
       const mcpServers = this.mcpServers(agent, session.toolServer);
@@ -375,13 +377,13 @@ export class AcpRuntime implements AgentRuntime {
     }
   }
 
-  private async startProcess(cwd: string, mode: RuntimeApprovalMode): Promise<AgentProcess> {
+  private async startProcess(cwd: string, mode: RuntimeApprovalMode, roomTask: boolean): Promise<AgentProcess> {
     const launch = this.options.launch();
     if (launch === null) {
       throw new AgentNotReadyError(this.agentId, this.options.agentName, "not_installed", "not on PATH");
     }
     const sdk = await this.sdk();
-    const extraEnv = this.profile.env?.(mode) ?? {};
+    const extraEnv = this.profile.env?.(mode, { roomTask }) ?? {};
     const env = { ...withLoopbackNoProxy(this.options.env()), ...extraEnv };
     const windowsScript = process.platform === "win32" && /\.(cmd|bat)$/i.test(launch.file);
     // cmd.exe 的 /s 会去掉整行首尾各一个引号：整行外面再包一层，路径里有空格也不会被拆开。
@@ -397,7 +399,7 @@ export class AcpRuntime implements AgentRuntime {
     });
     const stream = sdk.ndJsonStream(Writable.toWeb(child.stdin!), Readable.toWeb(child.stdout!) as ReadableStream<Uint8Array>);
     const connection = new sdk.ClientSideConnection(() => this.client(connectionId), stream);
-    const agent: AgentProcess = { child, connection, init: { protocolVersion: sdk.PROTOCOL_VERSION }, connectionId, stderr, closed: false, envKey: this.envKey(mode) };
+    const agent: AgentProcess = { child, connection, init: { protocolVersion: sdk.PROTOCOL_VERSION }, connectionId, stderr, closed: false, envKey: this.envKey(mode, roomTask) };
     const exited = new Promise<never>((_, reject) => {
       child.once("error", (error) => reject(error));
       child.once("exit", (code, signal) => reject(new Error(`${this.options.agentName} exited (${String(code ?? signal)})`)));
@@ -738,8 +740,8 @@ export class AcpRuntime implements AgentRuntime {
     this.onExit(agent);
   }
 
-  private envKey(mode: RuntimeApprovalMode): string {
-    return JSON.stringify(this.profile.env?.(mode) ?? {});
+  private envKey(mode: RuntimeApprovalMode, roomTask: boolean): string {
+    return JSON.stringify(this.profile.env?.(mode, { roomTask }) ?? {});
   }
 
   /**
@@ -778,6 +780,7 @@ export class AcpRuntime implements AgentRuntime {
       threadId,
       cwd: input.projectRoot,
       approvalMode: input.approvalMode,
+      roomTask: input.roomTask === true,
       instructions,
       toolServer: input.toolServer ?? null,
       process: null,

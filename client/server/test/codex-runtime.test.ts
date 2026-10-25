@@ -9,7 +9,9 @@ import {
   type RuntimeEventDraft,
   toolCallConfirmOptions,
 } from "@suduo/client-contracts";
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { CodexRuntime, LateEvents, withLateEvents } from "../src/infrastructure/runtime/codex/codex-runtime.js";
 import { CODEX_TITLE_INSTRUCTIONS } from "../src/infrastructure/runtime/codex/codex-session-title.js";
 import type { SuDuoToolGate } from "../src/infrastructure/mcp/tool-gate.js";
@@ -109,6 +111,71 @@ describe("T4 CodexRuntime", () => {
 
     connection.failConfigRead = true;
     await expect(runtime.startThread({ ...base, mode: "create" })).rejects.toThrow("confirm the owner's MCP tools are turned off");
+  });
+
+  it("房间任务（ADR-0026）：建线程、续接、回合都用 suduo_room 权限配置（数据目录真实路径拒读、可联网），不传 sandbox；评审等只读会话不变", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "suduo-room-deny-"));
+    mkdirSync(join(dataDir, "secrets"));
+    const alias = join(mkdtempSync(join(tmpdir(), "suduo-room-alias-")), "data");
+    symlinkSync(dataDir, alias);
+    const connection = new FakeRpcConnection();
+    connection.config = { mcp_servers: { figma: { command: "x" } } };
+    const runtime = new CodexRuntime({
+      transport: { kind: "stdio", connect: async () => connection },
+      codexBin: "fake-codex",
+      // 经软链接给的数据目录、还没建的子目录、被包含的 secrets/：都归到数据目录的真实路径一条。
+      roomDeniedDirs: () => [alias, join(alias, "secrets"), join(alias, "requirements-v2")],
+    });
+    const base = { sessionId: "session-room", projectRoot: "/tmp/project", workspaceRoots: ["/tmp/project"], approvalMode: "readonly" as const };
+    const started = await runtime.startThread({ ...base, mode: "create", roomTask: true });
+    await runtime.startTurn({
+      sessionId: "session-room",
+      threadRef: started.primaryThread.threadRef,
+      clientTurnId: "c-1",
+      input: [{ type: "text", text: "hi" }],
+      projectRoot: "/tmp/project",
+      workspaceRoots: ["/tmp/project"],
+      approvalMode: "readonly",
+      roomTask: true,
+    });
+    await runtime.startThread({ ...base, mode: "resume", roomTask: true, threadRef: started.primaryThread.threadRef });
+    const real = realpathSync.native(dataDir);
+    const expectedConfig = {
+      mcp_servers: { figma: { enabled: false } },
+      apps: { _default: { enabled: false } },
+      permissions: { suduo_room: { filesystem: { ":root": "read", [real]: "deny" }, network: { enabled: true } } },
+    };
+    for (const method of ["thread/start", "thread/resume"]) {
+      const params = asObject(connection.requests.find((request) => request.method === method)?.params);
+      expect(params["permissions"]).toBe("suduo_room");
+      expect(params).not.toHaveProperty("sandbox");
+      expect(params["approvalPolicy"]).toBe("never");
+      // 与关掉所有者 MCP / 连接器的覆盖合并在同一个 config 里。
+      expect(params["config"]).toEqual(expectedConfig);
+    }
+    const turn = asObject(connection.requests.find((request) => request.method === "turn/start")?.params);
+    expect(turn["permissions"]).toBe("suduo_room");
+    expect(turn).not.toHaveProperty("sandboxPolicy");
+    expect(turn["approvalPolicy"]).toBe("never");
+
+    // 只读评审（同为 readonly 档、不是房间任务）：照旧只读沙箱 + 关 MCP，不带权限配置。
+    const review = await runtime.startThread({ ...base, sessionId: "session-review", mode: "create" });
+    await runtime.startTurn({
+      sessionId: "session-review",
+      threadRef: review.primaryThread.threadRef,
+      clientTurnId: "c-2",
+      input: [{ type: "text", text: "hi" }],
+      projectRoot: "/tmp/project",
+      workspaceRoots: ["/tmp/project"],
+      approvalMode: "readonly",
+    });
+    const reviewStart = asObject(connection.requests.filter((request) => request.method === "thread/start").at(-1)?.params);
+    expect(reviewStart["sandbox"]).toBe("read-only");
+    expect(reviewStart).not.toHaveProperty("permissions");
+    expect(asObject(reviewStart["config"])).not.toHaveProperty("permissions");
+    const reviewTurn = asObject(connection.requests.filter((request) => request.method === "turn/start").at(-1)?.params);
+    expect(reviewTurn["sandboxPolicy"]).toEqual({ type: "readOnly", networkAccess: true });
+    expect(reviewTurn).not.toHaveProperty("permissions");
   });
 
   it("全局通知不挂到唯一的会话上；currentTime/read 回当前时间，其余非审批请求回「不支持」", async () => {

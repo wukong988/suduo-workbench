@@ -26,7 +26,7 @@ import type {
 import { ApiError, IndeterminateOperationError } from "./api-error.js";
 import type { RuntimeSupervisor } from "./runtime-supervisor.js";
 import { WorkspaceContextResolver } from "./workspace-context.js";
-import { sessionRuntimeApprovalMode } from "./approval-mode-cap.js";
+import { roomTaskParam, sessionRuntimeApprovalMode } from "./approval-mode-cap.js";
 import { sessionHandles } from "./context/session-handles.js";
 import { SchedulerCancelledError, type SchedulerSource, type TurnScheduler, type TurnTicket } from "./scheduler/turn-scheduler.js";
 import { toolServerTools } from "./runtime-supervisor.js";
@@ -189,6 +189,8 @@ export class MessageService {
           workspaceRoots: [workspace.executionRoot],
           // 房间任务会话固定为只读档（Codex 换算为只读 + 联网 + 不审批）；其余按会话审批档。
           approvalMode: sessionRuntimeApprovalMode(current, this.approvalModeEnvironment),
+          // 房间任务（ADR-0026）：Codex 每回合下发 SuDuo 的权限配置（数据目录拒读），不下发沙箱策略。
+          ...roomTaskParam(current),
           // 审批档每回合都显式下发；模型 / 推理强度只在需要改变时由 runtime 下发
           // （null = 跟随默认，粘性覆盖的回退由 runtime 负责）。Codex 以外的「跟随默认」已按 SuDuo 里的默认解析过。
           model: chosen.model,

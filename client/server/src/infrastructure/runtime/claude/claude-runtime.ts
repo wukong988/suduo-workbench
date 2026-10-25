@@ -77,8 +77,15 @@ export interface ClaudeRuntimeOptions {
    * 压过用户自己的 Claude 设置）；用 Claude 自己的登录或配置时为 null。每次启动查询时取；开回合时发现变了就重启查询（续接不丢历史）。
    */
   launch?(readonly: boolean): ClaudeLaunch | null;
-  /** 所有档位都拒读的目录（SuDuo 的密钥目录）：Read 规则 Claude 也套到 Grep、Glob 上（2026-10-12 实测）。 */
+  /**
+   * 所有档位都拒读的目录（SuDuo 的密钥目录 `secrets/` 与云端登录令牌所在的 `requirements-v2/`，ADR-0026）：
+   * Read 规则 Claude 也套到 Grep、Glob 上（2026-10-12 实测）。原路径与真实路径都拒。
+   */
   protectedDirs?: readonly string[];
+  /**
+   * 房间任务另外拒读的目录（ADR-0026 第 1 条：整个 SuDuo 数据目录）。房间任务不挂能力库与 Skills（R7），不需要读 `capabilities/`。
+   */
+  roomProtectedDirs?: readonly string[];
   sdk?: ClaudeSdk;
   /** Claude 报登录失效时回调（把这家 Agent 标成需要登录）。 */
   onAuthRequired?(): void;
@@ -149,6 +156,8 @@ interface ClaudeSession {
   threadId: string;
   cwd: string;
   approvalMode: RuntimeApprovalMode;
+  /** 房间任务（ADR-0026）：拒读整个 SuDuo 数据目录。 */
+  roomTask: boolean;
   developerInstructions: string | undefined;
   toolServer: RuntimeToolServer | null;
   /** undefined = 不管（用 Claude 自己的默认）；null = 跟随默认；字符串 = 指定。 */
@@ -245,6 +254,7 @@ export class ClaudeRuntime implements AgentRuntime {
       threadId,
       cwd: input.projectRoot,
       approvalMode: input.approvalMode,
+      roomTask: input.roomTask === true,
       developerInstructions: input.developerInstructions,
       toolServer: input.toolServer ?? null,
       model: undefined,
@@ -425,7 +435,7 @@ export class ClaudeRuntime implements AgentRuntime {
       return;
     }
     if (session.queryMode !== turn.approvalMode) {
-      await this.control(session, (query) => query.setPermissionMode(claudePermissionOptions(turn.approvalMode, this.options.protectedDirs).permissionMode));
+      await this.control(session, (query) => query.setPermissionMode(claudePermissionOptions(turn.approvalMode, this.protectedDirsFor(session)).permissionMode));
       session.queryMode = turn.approvalMode;
     }
     if (modelChanged) {
@@ -434,6 +444,11 @@ export class ClaudeRuntime implements AgentRuntime {
     if (effortChanged) {
       await this.control(session, (query) => query.applyFlagSettings({ effortLevel: claudeEffort(session.effort) }));
     }
+  }
+
+  /** 这个会话拒读的目录：所有档位的（密钥与登录令牌），房间任务再加整个数据目录（ADR-0026）；原路径与真实路径都拒。 */
+  private protectedDirsFor(session: Pick<ClaudeSession, "roomTask">): string[] {
+    return pathForms([...(this.options.protectedDirs ?? []), ...(session.roomTask ? (this.options.roomProtectedDirs ?? []) : [])]);
   }
 
   /** 回合收口：发出事件，接着跑排队的下一个；都跑完了开始计闲置。 */
@@ -572,7 +587,7 @@ export class ClaudeRuntime implements AgentRuntime {
         } satisfies RuntimeNoticePayload,
       });
     }
-    const permissions = claudePermissionOptions(session.approvalMode, this.options.protectedDirs);
+    const permissions = claudePermissionOptions(session.approvalMode, this.protectedDirsFor(session));
     const connectionId = randomUUID();
     const input = new InputQueue();
     session.stderr = [];

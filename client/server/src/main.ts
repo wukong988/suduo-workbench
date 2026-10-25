@@ -112,6 +112,7 @@ async function startFromEnvironment(): Promise<void> {
   };
   const application = createSuDuoApplication({
     databasePath,
+    dataDir,
     codexBin: resolvePinnedCodexBin(
       process.env["SUDUO_CODEX_BIN"] === undefined
         ? {}

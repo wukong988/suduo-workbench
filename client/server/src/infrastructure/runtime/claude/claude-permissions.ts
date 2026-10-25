@@ -62,7 +62,8 @@ export interface ClaudePermissionOptions {
  */
 export function claudePermissionOptions(mode: RuntimeApprovalMode, protectedDirs: readonly string[] = []): ClaudePermissionOptions {
   const suDuoTools = "mcp__" + SUDUO_MCP_SERVER_NAME;
-  // 所有档位都拒读 SuDuo 的密钥目录（A2 复核）：拒绝规则在完全访问档也生效；Read 规则 Claude 也套到 Grep、Glob 上（2026-10-12 实测）。
+  // 所有档位都拒读 SuDuo 的密钥目录与云端登录令牌（A2 复核、ADR-0026；房间任务由调用方扩到整个数据目录）：拒绝规则在完全访问档也生效；
+  // Read 规则 Claude 也套到 Grep、Glob 上（2026-10-12 实测）。
   const protectedRules = protectedDirs.map((dir) => claudeAbsolutePathRule("Read", dir));
   if (mode === "readonly") {
     return {

@@ -43,6 +43,7 @@ import {
 } from "./codex-event-normalizer.js";
 import { mapRuntimeInputs } from "./codex-input-mapper.js";
 import { withLoopbackNoProxy } from "../../mcp/loopback-no-proxy.js";
+import { deniedRoots } from "../../platform/real-path.js";
 import {
   CodexThreadModelTracker,
   createCodexModelDefaults,
@@ -109,7 +110,15 @@ export interface CodexRuntimeOptions {
    * 据此判断只读 / 写、来源与本会话是否已完全同意。不传时按令牌授予的 SuDuo 工具当只读放行。
    */
   toolGate?: SuDuoToolGate;
+  /**
+   * 房间任务拒读的目录（ADR-0026 第 1 条：SuDuo 数据目录）。房间任务的线程用 SuDuo 定义的权限配置 `suduo_room`：整盘可读、
+   * 这些目录（取真实路径）拒读、可联网；建线程、续接、每回合都带上。每次建线程 / 续接时取当时的值。不传 = 不拒读任何目录（测试）。
+   */
+  roomDeniedDirs?: () => readonly string[];
 }
+
+/** 房间任务线程的权限配置名（ADR-0026）：按线程经配置覆盖定义，不写用户的 config.toml。 */
+export const ROOM_PERMISSION_PROFILE = "suduo_room";
 
 /** Codex 征求同意请求的方法名（`default_tools_approval_mode = "writes"` 时，写工具调用前发来）。 */
 const ELICITATION_METHOD = "mcpServer/elicitation/request";
@@ -189,6 +198,7 @@ export class CodexRuntime implements AgentRuntime {
    */
   private readonly suDuoCalls = new Map<string, Array<{ itemId: string; turnId: string | null; tool: string; arguments: JsonValue; claimed: boolean }>>();
   private readonly toolGate: SuDuoToolGate | undefined;
+  private readonly roomDeniedDirs: () => readonly string[];
   /** 还没回包的客户端自定义工具调用（ADR-0008），按 callRef 索引。 */
   private readonly pendingToolCalls = new Map<string, PendingToolCall>();
   private connection: RpcConnection | null = null;
@@ -227,6 +237,7 @@ export class CodexRuntime implements AgentRuntime {
     this.platform = options.platform ?? process.platform;
     this.access = options.access ?? (() => null);
     this.toolGate = options.toolGate;
+    this.roomDeniedDirs = options.roomDeniedDirs ?? (() => []);
   }
 
   async startThread(input: StartThreadInput): Promise<StartThreadResult> {
@@ -273,20 +284,24 @@ export class CodexRuntime implements AgentRuntime {
         console.info(JSON.stringify({ event: "launch.assembled", agent: "codex", access: "suduo_key", mode: input.mode, sessionId: input.sessionId }));
       }
       const provider = access !== null ? access.modelProvider : input.mode === "resume" ? await this.configuredProvider(connection, input.projectRoot) : null;
+      const room = input.roomTask === true;
       const common = {
         cwd: input.projectRoot,
         runtimeWorkspaceRoots: input.workspaceRoots,
         approvalPolicy: security.approvalPolicy,
         approvalsReviewer: security.approvalsReviewer,
-        sandbox: security.sandbox.mode,
+        // 房间任务（ADR-0026）：用 SuDuo 的权限配置，不传 sandbox（同传报错；只传 sandbox 会顶掉权限配置，2026-10-25 实测）。
+        // 续接也必须同时重传配置名与配置本身，否则回到 :read-only。
+        ...(room ? { permissions: ROOM_PERMISSION_PROFILE } : { sandbox: security.sandbox.mode }),
         ...(developerInstructions === "" ? {} : { developerInstructions }),
         ...(provider === null ? {} : { modelProvider: provider }),
         ...(access?.model === undefined ? {} : { model: access.model }),
-        // 房间 Agent 档（关掉所有者的 MCP）与 SuDuo 工具服务：建线程与续接都要带（续接不带的话 MCP 会重新启动）。
+        // 房间 Agent 档（关掉所有者的 MCP）、房间任务的权限配置与 SuDuo 工具服务：建线程与续接都要带（续接不带的话 MCP 会重新启动）。
         ...threadConfig(
           input.approvalMode === "readonly" ? await this.externalToolsOff(connection, input.projectRoot) : null,
           input.toolServer ?? null,
           access?.config ?? null,
+          room ? roomPermissionsConfig(this.roomDeniedDirs()) : null,
         ),
       };
       // SuDuo 托管的 Skills（C1-3）：登记能力库根目录，本会话没启用的按 SKILL.md 路径关掉（建线程与续接都要带）。
@@ -443,13 +458,18 @@ export class CodexRuntime implements AgentRuntime {
           // 审批与沙箱每回合都显式下发，粘性覆盖始终等于会话当前审批档。
           approvalPolicy: security.approvalPolicy,
           approvalsReviewer: security.approvalsReviewer,
-          sandboxPolicy:
-            security.sandbox.mode === "danger-full-access"
-              ? { type: "dangerFullAccess" }
-              : {
-                  type: sandboxPolicyType(security.sandbox.mode),
-                  networkAccess: security.sandbox.networkAccess,
-                },
+          // 房间任务（ADR-0026）：回合传权限配置名、不传 sandboxPolicy（两者同传报错；回合里的 sandboxPolicy 设了不联网会一直关着）。
+          ...(input.roomTask === true
+            ? { permissions: ROOM_PERMISSION_PROFILE }
+            : {
+                sandboxPolicy:
+                  security.sandbox.mode === "danger-full-access"
+                    ? { type: "dangerFullAccess" }
+                    : {
+                        type: sandboxPolicyType(security.sandbox.mode),
+                        networkAccess: security.sandbox.networkAccess,
+                      },
+              }),
           // 模型 / 推理强度只在需要改变线程现值时下发（见 CodexThreadModelTracker）。
           ...(overrides.model === undefined ? {} : { model: overrides.model }),
           ...(overrides.effort === undefined ? {} : { effort: overrides.effort }),
@@ -1927,11 +1947,13 @@ export function threadConfig(
   toolServer: RuntimeToolServer | null,
   /** 接入（A2）：用 SuDuo 保管的 Key 时的服务商表与上下文窗口（点号键，Codex 按配置路径合并）。 */
   access: Record<string, JsonValue> | null = null,
+  /** 房间任务的权限配置（ADR-0026，`roomPermissionsConfig`）。 */
+  roomPermissions: Record<string, JsonValue> | null = null,
 ): { config?: Record<string, JsonValue> } {
-  if (roomOff === null && toolServer === null && access === null) {
+  if (roomOff === null && toolServer === null && access === null && roomPermissions === null) {
     return {};
   }
-  const config: Record<string, JsonValue> = { ...(roomOff ?? {}), ...(access ?? {}) };
+  const config: Record<string, JsonValue> = { ...(roomOff ?? {}), ...(access ?? {}), ...(roomPermissions ?? {}) };
   if (toolServer !== null) {
     const servers = config["mcp_servers"];
     config["mcp_servers"] = {
@@ -1947,6 +1969,16 @@ export function threadConfig(
     };
   }
   return { config };
+}
+
+/**
+ * 房间任务的权限配置（ADR-0026 第 1 条，技术设计 4.9 / 12.1）：`:root` 可读、SuDuo 数据目录（真实路径）拒读、网络开
+ * （ADR-0009「可联网」）。按线程经配置覆盖定义（config.toml 里写 `[permissions]` 而不写 `default_permissions` 会整份加载失败）。
+ */
+export function roomPermissionsConfig(deniedDirs: readonly string[]): Record<string, JsonValue> {
+  const filesystem: Record<string, JsonValue> = { ":root": "read" };
+  for (const dir of deniedRoots(deniedDirs)) filesystem[dir] = "deny";
+  return { permissions: { [ROOM_PERMISSION_PROFILE]: { filesystem, network: { enabled: true } } } };
 }
 
 /** 用 SuDuo 保管的 Key 且设了模型名时，全局默认模型换成它（推理强度的默认仍按 Codex 的配置与模型清单）。 */

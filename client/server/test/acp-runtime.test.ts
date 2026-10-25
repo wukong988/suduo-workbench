@@ -153,6 +153,12 @@ describe("档位与模式", () => {
     expect(Object.entries(rules.tools)[0]).toEqual(["*", false]);
     expect(rules.agent).toEqual({ plan: { permission: rules.permission, tools: rules.tools }, build: { permission: rules.permission, tools: rules.tools } });
     expect(readonly["OPENCODE_DISABLE_PROJECT_CONFIG"]).toBe("1");
+    // 只读评审等不带 external_directory；房间任务（ADR-0026）另外禁止访问项目以外的目录，全局与 plan / build 各一份。
+    expect(rules.permission).not.toHaveProperty("external_directory");
+    expect(acpProfile("opencode").env!("readonly", { roomTask: false })).toEqual(readonly);
+    const room = JSON.parse(acpProfile("opencode").env!("readonly", { roomTask: true })["OPENCODE_CONFIG_CONTENT"]!) as typeof rules;
+    expect(room.permission).toEqual({ ...rules.permission, external_directory: "deny" });
+    expect(room.agent).toEqual({ plan: { permission: room.permission, tools: room.tools }, build: { permission: room.permission, tools: room.tools } });
     expect(acpProfile("opencode").env!("ask")).toEqual({ OPENCODE_CONFIG_CONTENT: JSON.stringify({ permission: { edit: "ask", bash: "ask", webfetch: "ask" } }) });
     // Kimi Code 的 MCP 工具默认 60 秒超时：调到与 SuDuo 工具服务相同的上限
     expect(acpProfile("kimi-code").env!("ask")).toEqual({ KIMI_MCP_TOOL_TIMEOUT_MS: "600000" });
@@ -387,6 +393,20 @@ describe("ACP 运行时（假 Agent 进程）", () => {
     expect(second.calls().find((call) => call["method"] === "session/load")).toMatchObject({ mcpServers: [{ headers: [{ value: "Bearer tok-2" }] }] });
     const tool = second.ofType("item.completed").map((event) => (event.payload as Record<string, JsonValue>)["item"] as Record<string, JsonValue>).find((item) => item["type"] === "dynamicToolCall");
     expect(tool).toMatchObject({ tool: "suduo_requirement_get", success: true });
+  });
+
+  it("OpenCode 房间任务（ADR-0026）：启动环境带 external_directory = deny，续接重启进程时照样带", async () => {
+    const context = setup({ agentId: "opencode" });
+    const created = await context.runtime.startThread({ mode: "create", sessionId: "s-1", projectRoot: context.dir, workspaceRoots: [context.dir], approvalMode: "readonly", roomTask: true, toolServer });
+    const permissionOf = (call: Record<string, JsonValue>) =>
+      (JSON.parse(String((call["env"] as Record<string, JsonValue>)["OPENCODE_CONFIG_CONTENT"])) as { permission: Record<string, string> }).permission;
+    expect(permissionOf(context.calls().find((call) => call["method"] === "session/new")!)).toMatchObject({ external_directory: "deny", read: "allow" });
+    // 本机服务重启后续接（新运行时实例里先登记会话，回合时启动进程并 session/load）。
+    const resumed = setup({ agentId: "opencode" });
+    await resumed.runtime.startThread({ mode: "resume", sessionId: "s-1", threadRef: created.primaryThread.threadRef, projectRoot: resumed.dir, workspaceRoots: [resumed.dir], approvalMode: "readonly", roomTask: true });
+    await resumed.runtime.startTurn({ ...turn(created.primaryThread.threadRef, "hello", "readonly"), roomTask: true });
+    await vi.waitFor(() => expect(resumed.calls().filter((call) => call["method"] === "session/load")).toHaveLength(1));
+    expect(permissionOf(resumed.calls().find((call) => call["method"] === "session/load")!)).toMatchObject({ external_directory: "deny" });
   });
 
   it("OpenCode：按档位在启动时注入权限规则，跨档位重启进程", async () => {

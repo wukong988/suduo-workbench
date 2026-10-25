@@ -27,6 +27,12 @@ export interface StartThreadBase {
   workspaceRoots: string[];
   /** 会话的审批档；各适配器换算成自己的机制（Codex 见 `RUNTIME_APPROVAL_MODE_POLICIES`）。 */
   approvalMode: RuntimeApprovalMode;
+  /**
+   * 讨论里的任务（房间任务，ADR-0026 第 1 条）：读不到 SuDuo 数据目录。各适配器按自己的机制做——Codex 用 SuDuo 的权限配置
+   * （整盘可读、数据目录拒读、可联网），Claude 拒读整个数据目录，OpenCode 禁止访问项目以外的目录。只读评审、委派等别的只读会话不带。
+   * 不传 = 不是房间任务。
+   */
+  roomTask?: boolean;
   /** 附加给模型的系统级指令（如需求会话的需求卡）；runtime 负责与自身指令合并。 */
   developerInstructions?: string;
   /**
@@ -150,6 +156,8 @@ export interface StartTurnInput {
   workspaceRoots: string[];
   /** 每回合显式下发的审批档。 */
   approvalMode: RuntimeApprovalMode;
+  /** 房间任务（ADR-0026）：同 `StartThreadBase.roomTask`，Codex 每回合据此下发权限配置而不是沙箱策略。 */
+  roomTask?: boolean;
   /**
    * 会话级模型。undefined = 调用方不管理（不下发，保持旧行为）；null = 跟随全局默认；
    * 字符串 = 显式指定。Codex 的回合覆盖对「本回合及后续回合」粘性生效，

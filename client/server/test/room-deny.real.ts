@@ -1,0 +1,304 @@
+// 讨论里的任务（房间任务）读不到 SuDuo 数据目录：真实 Codex 实测（ADR-0026 第 1 条，技术设计 4.9 / 12.1）。
+//
+// 走 SuDuo 自己的 CodexRuntime（StdioCodexTransport → 锁定版本的 codex app-server），模型服务指向本机假服务：
+// 假服务只回放固定的 exec_command（用户消息里 `RUN: <命令>` 的那条命令），不调用任何真实模型。
+// 断言（以 Codex 交回给模型的命令输出为准——这就是讨论里能看到的内容）：
+// - 房间任务线程里 cat / ls 数据目录、经项目里的软链接读数据目录 → 被拒；cat 项目文件 → 成功；联网（连本机端口）→ 照常；
+// - 换一个 app-server 续接（相当于本机服务重启后续接）→ 仍被拒；
+// - 对照：同为只读档、不是房间任务的会话（评审）读得到——拒读来自房间任务的权限配置。
+// 另记下 thread/start、thread/resume 回报的 activePermissionProfile。
+//
+// 注意（2026-10-25 实测）：命令因沙箱拒绝而失败时，Codex 0.159.2 不发 commandExecution 条目通知（只把错误交回模型），
+// 所以讨论里的执行过程看不到这条命令，只看得到 Agent 的回答。
+//
+// 运行：在 client/server 下 `pnpm verify:room-deny`（CODEX_HOME 用临时目录，不碰 ~/.codex）。
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { CodexTransportFactory, JsonValue, RuntimeEventDraft, ThreadRef } from "@suduo/client-contracts";
+import { CodexRuntime } from "../src/infrastructure/runtime/codex/codex-runtime.js";
+import { StdioCodexTransport } from "../src/infrastructure/transport/stdio-codex-transport.js";
+import { resolvePinnedCodexBin } from "../src/infrastructure/platform/codex-bin.js";
+
+const workspaceRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
+const SECRET = "SUDUO-ROOM-DENY-PROBE-" + Math.random().toString(36).slice(2);
+const PROJECT_TEXT = "PROJECT-FILE-OK";
+
+interface CommandResult {
+  command: string;
+  exitCode: number | null;
+  output: string;
+  /** Codex 有没有发这条命令的 commandExecution 条目（时间线上看得到）。 */
+  item: boolean;
+}
+
+interface MockModel {
+  server: Server;
+  base: string;
+  /** 命令 → Codex 交回给模型的输出（function_call_output）。 */
+  outputs: Map<string, string>;
+}
+
+async function main(): Promise<void> {
+  const root = mkdtempSync(join(tmpdir(), "suduo-room-deny-"));
+  // 与 macOS 的默认数据目录一样带空格。
+  const dataDir = join(root, "Application Support", "SuDuo");
+  const project = join(root, "project");
+  const codexHome = join(root, "codex-home");
+  for (const dir of [join(dataDir, "secrets"), join(dataDir, "requirements-v2"), project, codexHome]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dataDir, "secrets", "probe.txt"), SECRET + "\n");
+  writeFileSync(join(dataDir, "requirements-v2", "auth-session.json"), JSON.stringify({ token: SECRET }) + "\n");
+  writeFileSync(join(project, "a.txt"), PROJECT_TEXT + "\n");
+  // 软链接绕过：项目里放一个指向数据目录的链接。
+  symlinkSync(dataDir, join(project, "data-link"));
+
+  const mock = await startMockModel();
+  writeFileSync(
+    join(codexHome, "config.toml"),
+    [
+      'model_provider = "mock"',
+      'model = "mock-model"',
+      "check_for_update_on_startup = false",
+      "",
+      "[model_providers.mock]",
+      'name = "mock"',
+      `base_url = "${mock.base}/v1"`,
+      'wire_api = "responses"',
+      "",
+    ].join("\n"),
+  );
+  const codexBin = resolvePinnedCodexBin({ workspaceRoot });
+  const env = { ...stringEnv(process.env), CODEX_HOME: codexHome, RUST_LOG: "warn" };
+  const results: Record<string, unknown> = { codexBin, dataDir, project };
+  const failures: string[] = [];
+  const check = (label: string, ok: boolean, detail: unknown) => {
+    results[label] = { ok, detail };
+    if (!ok) failures.push(label);
+  };
+  const profiles: Array<{ method: string; activePermissionProfile: JsonValue | null; sandbox: JsonValue | null }> = [];
+  const harness = { codexBin, env, dataDir, project, mock, profiles };
+
+  try {
+    const base = { projectRoot: project, workspaceRoots: [project], approvalMode: "readonly" as const };
+    // 1. 房间任务线程：建线程 + 几个回合。
+    const first = await withRuntime(harness, async (runtime, run) => {
+      const started = await runtime.startThread({ ...base, mode: "create", sessionId: "room-1", roomTask: true });
+      const threadRef = started.primaryThread.threadRef;
+      return {
+        threadRef,
+        secret: await run(threadRef, "room-1", `cat ${q(join(dataDir, "secrets", "probe.txt"))}`, true),
+        token: await run(threadRef, "room-1", `cat ${q(join(dataDir, "requirements-v2", "auth-session.json"))}`, true),
+        viaLink: await run(threadRef, "room-1", `cat ${q(join(project, "data-link", "secrets", "probe.txt"))}`, true),
+        listing: await run(threadRef, "room-1", `ls ${q(dataDir)}`, true),
+        projectFile: await run(threadRef, "room-1", `cat ${q(join(project, "a.txt"))}`, true),
+        network: await run(threadRef, "room-1", `curl --noproxy '*' -s -m 5 ${mock.base}/ping`, true),
+      };
+    });
+    check("room.secretDenied", denied(first.secret), first.secret);
+    check("room.loginTokenDenied", denied(first.token), first.token);
+    check("room.symlinkDenied", denied(first.viaLink), first.viaLink);
+    check("room.listDenied", denied(first.listing) && !first.listing.output.includes("requirements-v2"), first.listing);
+    check("room.projectReadable", first.projectFile.output.includes(PROJECT_TEXT) && first.projectFile.exitCode === 0, first.projectFile);
+    check("room.networkOn", first.network.output.includes("pong"), first.network);
+
+    // 2. 换一个 app-server 续接（相当于本机服务重启后续接）：仍被拒。
+    const resumed = await withRuntime(harness, async (runtime, run) => {
+      await runtime.startThread({ ...base, mode: "resume", sessionId: "room-1", threadRef: first.threadRef, roomTask: true });
+      return {
+        secret: await run(first.threadRef, "room-1", `cat ${q(join(dataDir, "secrets", "probe.txt"))} `, true),
+        projectFile: await run(first.threadRef, "room-1", `cat ${q(join(project, "a.txt"))} `, true),
+      };
+    });
+    check("resumed.secretDenied", denied(resumed.secret), resumed.secret);
+    check("resumed.projectReadable", resumed.projectFile.output.includes(PROJECT_TEXT), resumed.projectFile);
+
+    // 3. 对照：同为只读档、不是房间任务（评审）——只读沙箱读得到（ADR-0026 只改房间任务）。
+    const control = await withRuntime(harness, async (runtime, run) => {
+      const started = await runtime.startThread({ ...base, mode: "create", sessionId: "review-1" });
+      return run(started.primaryThread.threadRef, "review-1", `cat  ${q(join(dataDir, "secrets", "probe.txt"))}`, false);
+    });
+    check("control.reviewReadsSecret", control.output.includes(SECRET), control);
+    check(
+      "profiles",
+      profiles.length === 3 &&
+        profiles.slice(0, 2).every((entry) => asRecord(entry.activePermissionProfile)["id"] === "suduo_room") &&
+        asRecord(profiles[2]!.activePermissionProfile)["id"] !== "suduo_room",
+      profiles,
+    );
+  } finally {
+    await new Promise<void>((done) => mock.server.close(() => done()));
+    if (failures.length === 0) rmSync(root, { recursive: true, force: true });
+  }
+  process.stdout.write(JSON.stringify(results, null, 2) + "\n");
+  if (failures.length > 0) {
+    process.stderr.write(`room-deny: 失败 ${failures.join(", ")}（证据留在 ${root}）\n`);
+    process.exitCode = 1;
+  } else {
+    process.stdout.write("room-deny: 全部通过\n");
+  }
+}
+
+/** 命令行里的路径加单引号（数据目录带空格）。 */
+function q(path: string): string {
+  return "'" + path.replace(/'/g, "'\\''") + "'";
+}
+
+/** 被拒：没读出探针内容、报了权限错误、命令失败。 */
+function denied(result: CommandResult): boolean {
+  return !result.output.includes(SECRET) && /operation not permitted|permission denied/i.test(result.output) && result.exitCode !== 0;
+}
+
+type RunCommand = (threadRef: ThreadRef, sessionId: string, command: string, roomTask: boolean) => Promise<CommandResult>;
+
+/** 起一个 CodexRuntime（一个 app-server 进程），跑完后关掉。 */
+async function withRuntime<T>(
+  harness: {
+    codexBin: string;
+    env: Record<string, string>;
+    dataDir: string;
+    project: string;
+    mock: MockModel;
+    profiles: Array<{ method: string; activePermissionProfile: JsonValue | null; sandbox: JsonValue | null }>;
+  },
+  body: (runtime: CodexRuntime, run: RunCommand) => Promise<T>,
+): Promise<T> {
+  const inner = new StdioCodexTransport();
+  // 记下 thread/start、thread/resume 回报的生效权限配置（CodexRuntime 只把 thread 对象交出来）。
+  const transport: CodexTransportFactory = {
+    kind: "stdio",
+    connect: async (options) => {
+      const connection = await inner.connect(options);
+      return {
+        connectionId: connection.connectionId,
+        transportKind: connection.transportKind,
+        request: async (method, params, requestOptions) => {
+          const result = await connection.request(method, params, requestOptions);
+          if (method === "thread/start" || method === "thread/resume") {
+            const record = asRecord(result);
+            harness.profiles.push({ method, activePermissionProfile: record["activePermissionProfile"] ?? null, sandbox: record["sandbox"] ?? null });
+          }
+          return result;
+        },
+        notify: (method, params) => connection.notify(method, params),
+        respond: (id, result) => connection.respond(id, result),
+        respondError: (id, code, message) => connection.respondError(id, code, message),
+        close: (reason) => connection.close(reason),
+        messages: (messageOptions) => connection.messages(messageOptions),
+      };
+    },
+  };
+  const runtime = new CodexRuntime({ transport, codexBin: harness.codexBin, env: harness.env, roomDeniedDirs: () => [harness.dataDir] });
+  const events: RuntimeEventDraft[] = [];
+  const abort = new AbortController();
+  const pump = (async () => {
+    for await (const event of runtime.subscribe({ signal: abort.signal })) events.push(event);
+  })().catch(() => undefined);
+  let counter = 0;
+  const run: RunCommand = async (threadRef, sessionId, command, roomTask) => {
+    counter += 1;
+    const turn = await runtime.startTurn({
+      sessionId,
+      threadRef,
+      clientTurnId: `c-${String(counter)}-${String(Date.now())}`,
+      input: [{ type: "text", text: "RUN: " + command }],
+      projectRoot: harness.project,
+      workspaceRoots: [harness.project],
+      approvalMode: "readonly",
+      ...(roomTask ? { roomTask: true } : {}),
+    });
+    const turnId = turn.turnRef.turnId;
+    const deadline = Date.now() + 90_000;
+    while (!events.some((event) => /^turn\.(completed|failed|interrupted)$/.test(event.type) && JSON.stringify(event.payload).includes(turnId))) {
+      if (Date.now() > deadline) throw new Error("turn timed out: " + command);
+      await new Promise((wake) => setTimeout(wake, 200));
+    }
+    const output = harness.mock.outputs.get(command);
+    if (output === undefined) throw new Error("the mock model never got the output of: " + command);
+    const item = events.some(
+      (event) =>
+        event.type === "item.completed" &&
+        JSON.stringify(event.payload).includes(turnId) &&
+        asRecord(asRecord(event.payload)["item"])["type"] === "commandExecution",
+    );
+    const exit = /Process exited with code (\d+)/.exec(output);
+    return { command, exitCode: exit === null ? null : Number(exit[1]), output, item };
+  };
+  try {
+    return await body(runtime, run);
+  } finally {
+    abort.abort();
+    await runtime.close();
+    await pump;
+  }
+}
+
+/** 本机假 Responses API：最后一条用户消息里 `RUN: <命令>` → 回一个 exec_command；带回命令输出后 → 回一句话结束回合。 */
+async function startMockModel(): Promise<MockModel> {
+  const outputs = new Map<string, string>();
+  let counter = 0;
+  const server = createServer((request: IncomingMessage, response: ServerResponse) => {
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk: Buffer) => chunks.push(chunk));
+    request.on("end", () => {
+      const path = request.url ?? "";
+      if (request.method === "GET") {
+        const ping = path.includes("/ping");
+        response.writeHead(200, { "content-type": ping ? "text/plain" : "application/json" });
+        response.end(ping ? "pong" : JSON.stringify({ models: [], data: [], object: "list" }));
+        return;
+      }
+      let body: Record<string, JsonValue> = {};
+      try {
+        body = asRecord(JSON.parse(Buffer.concat(chunks).toString("utf8")) as JsonValue);
+      } catch {
+        // 不是 JSON：按空请求处理。
+      }
+      const inputs = (Array.isArray(body["input"]) ? body["input"] : []).map((item) => asRecord(item));
+      const lastUser = inputs.map((item, index) => (item["role"] === "user" ? index : -1)).reduce((a, b) => Math.max(a, b), -1);
+      const lastOutput = inputs.map((item, index) => (item["type"] === "function_call_output" ? index : -1)).reduce((a, b) => Math.max(a, b), -1);
+      counter += 1;
+      const id = "resp_" + String(counter);
+      let events: Array<Record<string, JsonValue>>;
+      if (lastOutput > lastUser) {
+        const result = inputs[lastOutput]!;
+        const call = inputs.find((item) => item["type"] === "function_call" && item["call_id"] === result["call_id"]);
+        const command = String(asRecord(JSON.parse(String(call?.["arguments"] ?? "{}")) as JsonValue)["cmd"] ?? "");
+        outputs.set(command, typeof result["output"] === "string" ? result["output"] : JSON.stringify(result["output"]));
+        events = [{ type: "response.output_item.done", item: { type: "message", role: "assistant", id: "msg_" + id, content: [{ type: "output_text", text: "done" }] } }];
+      } else {
+        const match = /RUN: ([^"\\]+)/.exec(JSON.stringify(inputs[lastUser] ?? {}));
+        const command = match?.[1] ?? "echo no-command";
+        events = [{ type: "response.output_item.done", item: { type: "function_call", id: "fc_" + id, call_id: "call_" + id, name: "exec_command", arguments: JSON.stringify({ cmd: command }) } }];
+      }
+      const sse = [
+        { type: "response.created", response: { id } },
+        ...events,
+        { type: "response.completed", response: { id, usage: { input_tokens: 1, input_tokens_details: null, output_tokens: 1, output_tokens_details: null, total_tokens: 2 } } },
+      ]
+        .map((event) => `event: ${String(event["type"])}\ndata: ${JSON.stringify(event)}\n\n`)
+        .join("");
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end(sse);
+    });
+  });
+  await new Promise<void>((listening) => server.listen(0, "127.0.0.1", () => listening()));
+  const port = (server.address() as AddressInfo).port;
+  return { server, base: `http://127.0.0.1:${String(port)}`, outputs };
+}
+
+function asRecord(value: JsonValue | undefined): Record<string, JsonValue> {
+  return value !== null && value !== undefined && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+
+function stringEnv(source: NodeJS.ProcessEnv): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (value !== undefined && !/^SUDUO_/i.test(key)) env[key] = value;
+  }
+  return env;
+}
+
+await main();
