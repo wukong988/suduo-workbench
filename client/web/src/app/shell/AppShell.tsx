@@ -14,9 +14,10 @@ import { ConnectionBanner } from "./ConnectionBanner.js";
 import { UpdateBanner } from "./UpdateBanner.js";
 import { CreateProjectDialog } from "./CreateProjectDialog.js";
 import { ProjectSettingsDialog } from "./ProjectSettingsDialog.js";
+import { useProjectSettingsTarget } from "./project-settings-target.js";
 import { SessionLauncherProvider } from "./SessionLauncher.js";
 import { Sidebar, sectionOf } from "./Sidebar.js";
-import { clearProjectAction, setCommandPaletteOpen, setShortcutsOpen, usePendingProjectAction } from "./shell-actions.js";
+import { clearProjectAction, pendingProjectSettingsTab, setCommandPaletteOpen, setShortcutsOpen, usePendingProjectAction } from "./shell-actions.js";
 import { ShortcutsDialog } from "./ShortcutsDialog.js";
 import { useLogout } from "./use-logout.js";
 
@@ -56,19 +57,13 @@ export function AppShell() {
 
   const pendingAction = usePendingProjectAction();
   const [creatingProject, setCreatingProject] = useState(false);
-  const [managingProject, setManagingProject] = useState(false);
-  // 设置对话框只管打开时的那个项目：当前项目中途变了（例如我被移出、项目从列表里没了）不跟着换成别的项目。
-  const [managedProjectId, setManagedProjectId] = useState<string | null>(null);
-  const { project, projects: projectList } = useCurrentProject();
+  const settingsTarget = useProjectSettingsTarget();
+  const { project } = useCurrentProject();
   useEffect(() => {
     if (pendingAction === "create") setCreatingProject(true);
-    if (pendingAction === "manage") {
-      setManagedProjectId(project?.id ?? null);
-      setManagingProject(true);
-    }
+    if (pendingAction === "manage") settingsTarget.openFor(project, pendingProjectSettingsTab() ?? "general");
     if (pendingAction !== null) clearProjectAction();
   }, [pendingAction]);
-  const managedProject = managedProjectId === null ? null : (projectList.find((item) => item.id === managedProjectId) ?? null);
 
   const logout = useLogout();
   useEffect(() => registerAuthExpiredHandler(() => void logout()), [logout]);
@@ -80,11 +75,6 @@ export function AppShell() {
     if (!projects.isError || projects.data !== undefined) return;
     reportFailure(projects.error, { surface: "page", retry: () => void refetchProjects() });
   }, [projects.isError, projects.data, projects.error, projects.errorUpdatedAt, refetchProjects]);
-
-  // 对话框管的项目从列表里没了（我被移出或刚退出）：关掉，免得之后这个项目回到列表时对话框自己又弹出来。
-  useEffect(() => {
-    if (managingProject && projects.data !== undefined && managedProject === null) setManagingProject(false);
-  }, [managingProject, projects.data, managedProject]);
 
   const pageFailure = usePageFailureProps();
 
@@ -154,9 +144,10 @@ export function AppShell() {
       <ShortcutsDialog />
       <CreateProjectDialog open={creatingProject} onOpenChange={setCreatingProject} />
       <ProjectSettingsDialog
-        project={managedProject}
-        open={managingProject && managedProject !== null}
-        onOpenChange={setManagingProject}
+        project={settingsTarget.project}
+        open={settingsTarget.open}
+        onOpenChange={settingsTarget.setOpen}
+        initialTab={settingsTarget.tab}
       />
     </SessionLauncherProvider>
     </RequirementsRealtimeProvider>

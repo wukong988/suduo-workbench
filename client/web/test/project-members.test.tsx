@@ -47,6 +47,7 @@ vi.mock("sonner", () => ({
 import { ApiClientError, type RequirementsProjectDto } from "../src/api/client.js";
 import { projectsQuery, queryKeys } from "../src/app/queries.js";
 import { ProjectSettingsDialog } from "../src/app/shell/ProjectSettingsDialog.js";
+import { useProjectSettingsTarget } from "../src/app/shell/project-settings-target.js";
 import { parseRequirementsEvent } from "../src/components/requirements-v2/requirements-events.js";
 import { TooltipProvider } from "../src/components/ui/tooltip.js";
 import { LarkBoardSetting } from "../src/features/lark/board/LarkBoardSetting.js";
@@ -286,7 +287,13 @@ describe("项目设置 › 成员（管理员视角）", () => {
     expect($("project-member-make-member")).not.toBeNull();
     expect($("project-member-remove")).toBeNull();
     apiMocks.updateProjectMember.mockRejectedValueOnce(new ApiClientError(409, "PROJECT_LAST_ADMIN", "项目至少要有一位管理员，请先指定另一位管理员"));
+    // 把自己降为成员先确认（复核低 1）。
+    apiMocks.updateProjectMember.mockClear();
     await click($("project-member-make-member"));
+    expect(apiMocks.updateProjectMember).not.toHaveBeenCalled();
+    expect($("confirm-dialog")?.textContent).toContain("把自己设为成员？");
+    await click(buttonByText("设为成员"));
+    expect(apiMocks.updateProjectMember).toHaveBeenCalledWith("p1", ME, { role: "member" });
     expect($("inline-error")?.textContent).toBe("项目至少要有一位管理员，请先指定另一位管理员");
   });
 });
@@ -325,6 +332,50 @@ describe("项目设置（成员视角）", () => {
     expect(($("lark-board-connect") as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it("Lark 看板已接入时：成员视角下改字段对应、换表、断开都置灰", async () => {
+    apiMocks.testRequirementsSettings.mockResolvedValue({ reachable: true, features: ["external_board_v1"], version: null });
+    apiMocks.externalBoard.mockResolvedValue({
+      board: {
+        id: "board-1",
+        projectId: "p1",
+        source: "lark",
+        site: "lark",
+        baseToken: "bascnBase1",
+        tableId: "tblReq",
+        viewId: null,
+        url: "https://acme.larksuite.com/base/bascnBase1?table=tblReq",
+        tableName: "需求",
+        fieldMapping: { title: "fldTitle", column: "fldStatus" },
+        createdBy: { id: ME, displayName: "阿明" },
+        updatedBy: { id: ME, displayName: "阿明" },
+        createdAt: "2026-10-17T00:00:00.000Z",
+        updatedAt: "2026-10-17T00:00:00.000Z",
+      },
+    });
+    await render(<LarkBoardSetting projectId="p1" onLeave={() => undefined} canManage={false} />);
+    for (const id of ["lark-board-edit", "lark-board-change", "lark-board-disconnect"]) {
+      expect(($(id) as HTMLButtonElement).disabled, id).toBe(true);
+    }
+    expect($("lark-board-admin-only")?.textContent).toBe("只有项目管理员可以修改");
+  });
+
+  it("已归档的项目：成员视角下「恢复」置灰", async () => {
+    await render(<ProjectSettingsDialog project={project({ myRole: "member", isArchived: true })} open onOpenChange={() => undefined} />);
+    expect(($("project-settings-restore") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("从 Lark 页的入口打开时停在「外部看板」页签（initialTab）；云端不支持时回到「常规」", async () => {
+    apiMocks.testRequirementsSettings.mockResolvedValue({ reachable: true, features: ["external_board_v1"], version: null });
+    await render(<ProjectSettingsDialog project={project()} open initialTab="board" onOpenChange={() => undefined} />);
+    expect(tab("board")?.getAttribute("data-state")).toBe("active");
+    expect($("lark-board-setting")).not.toBeNull();
+    await act(async () => root!.unmount());
+    root = null;
+    apiMocks.testRequirementsSettings.mockResolvedValue({ reachable: true, features: [], version: null });
+    await render(<ProjectSettingsDialog project={project()} open initialTab="board" onOpenChange={() => undefined} />);
+    expect(tab("general")?.getAttribute("data-state")).toBe("active");
+  });
+
   it("云端支持外部看板时有「外部看板」页签，里面按角色置灰", async () => {
     apiMocks.testRequirementsSettings.mockResolvedValue({ reachable: true, features: ["external_board_v1"], version: null });
     await render(<ProjectSettingsDialog project={project({ myRole: "member" })} open onOpenChange={() => undefined} />);
@@ -357,6 +408,34 @@ describe("旧云端与已不在项目里", () => {
     await render(<ProjectSettingsDialog project={project()} open onOpenChange={() => undefined} />);
     await press(tab("members"));
     expect($("project-members-not-member")?.textContent).toBe("你已不在这个项目里");
+  });
+});
+
+describe("项目设置对话框管的项目（复核低 6）", () => {
+  function Target() {
+    const target = useProjectSettingsTarget();
+    const projects = useQuery(projectsQuery);
+    return (
+      <div>
+        <button type="button" data-testid="open-settings" onClick={() => target.openFor(projects.data?.[0] ?? null, "members")}>open</button>
+        <span data-testid="target">{`${String(target.open)}:${target.project?.name ?? "-"}:${target.tab}`}</span>
+      </div>
+    );
+  }
+
+  it("打开时记下项目与页签；项目从列表里没了就关上，之后回来也不自己弹出", async () => {
+    apiMocks.listRequirementsProjects.mockResolvedValue({ items: [project()], nextCursor: null });
+    await render(<Target />);
+    await click($("open-settings"));
+    expect($("target")?.textContent).toBe("true:商城:members");
+    apiMocks.listRequirementsProjects.mockResolvedValue({ items: [], nextCursor: null });
+    await act(async () => queryClient!.invalidateQueries({ queryKey: queryKeys.projects }));
+    await flush();
+    expect($("target")?.textContent).toBe("false:-:members");
+    apiMocks.listRequirementsProjects.mockResolvedValue({ items: [project()], nextCursor: null });
+    await act(async () => queryClient!.invalidateQueries({ queryKey: queryKeys.projects }));
+    await flush();
+    expect($("target")?.textContent).toBe("false:商城:members");
   });
 });
 
@@ -438,6 +517,17 @@ describe("推来 project.members_changed", () => {
     expect($("projects")?.textContent).toBe("");
     expect(toastTexts(toastMocks.warning)).toContain("你已不在「商城」里");
     expect(queryClient!.getQueryState(["project-members", "p1", "list"])?.isInvalidated).toBe(true);
+  });
+
+  it("推送比自己退出后的刷新晚到（项目已不在列表里）：照样用掉退出记号，不留到之后（复核低 2）", async () => {
+    apiMocks.listRequirementsProjects.mockResolvedValue({ items: [], nextCursor: null });
+    await render(<Projects />);
+    queryClient!.setQueryData(queryKeys.settings, await apiMocks.requirementsSettings());
+    markLeaving("p1");
+    await act(async () => invalidateForEvent(queryClient!, event(ME)));
+    await flush();
+    expect(consumeLeaving("p1")).toBe(false);
+    expect(toastMocks.warning).not.toHaveBeenCalled();
   });
 
   it("自己点的退出不再提示；被加入时提示「你已加入」；别人的变动不重取我的项目列表", async () => {

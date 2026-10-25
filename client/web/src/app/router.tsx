@@ -339,7 +339,7 @@ const legacyOverviewRoute = createRoute({
 type SessionsSearch = {
   sessionId?: string;
   remoteProjectId?: string;
-  filter?: "running" | "needs-me" | "room-tasks";
+  filter?: "running" | "needs-me" | "room-tasks" | "left-projects";
   source?: "general" | "lark" | "suduo";
 };
 
@@ -348,7 +348,7 @@ function sessionFilterSearch(search: Record<string, unknown>): Pick<SessionsSear
   const filter = search["filter"];
   const source = sessionSourceParam(search["source"]);
   return {
-    ...(filter === "running" || filter === "needs-me" || filter === "room-tasks" ? { filter } : {}),
+    ...(filter === "running" || filter === "needs-me" || filter === "room-tasks" || filter === "left-projects" ? { filter } : {}),
     ...(source === undefined ? {} : { source }),
   };
 }

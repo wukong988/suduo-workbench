@@ -1,3 +1,4 @@
+import { plural } from "@suduo/client-contracts";
 import type { ProjectRole } from "@suduo/cloud-contracts";
 import type { Messages } from "../zh-CN/index.js";
 
@@ -29,6 +30,9 @@ export const projectMembers = {
     removeConfirmDescription:
       "They'll lose access to this project right away, and any agent they shared in its discussions stops being shared. Their local sessions aren't affected, and requirements assigned to them keep their assignee.",
     removeConfirm: "Remove",
+    demoteSelfConfirmTitle: "Make yourself a member?",
+    demoteSelfConfirmDescription: "You won't be able to manage members, project settings, or the external board anymore. To change it back, ask another admin.",
+    demoteSelfConfirm: "Make me a member",
     leave: "Leave project",
     leaveConfirmTitle: (project: string) => `Leave “${project}”?`,
     leaveConfirmDescription: "You'll lose access to this project. To come back, ask a project admin to add you again. Your local sessions aren't affected.",
@@ -63,6 +67,13 @@ export const projectMembers = {
   },
   leftProject: "No longer in project",
   withLeft: (name: string) => `${name} (no longer in project)`,
+  sessions: {
+    entry: (count: number) => `Projects you've left · ${plural("en", count, { one: "1 session", other: `${String(count)} sessions` })}`,
+    back: "Back to this project's sessions",
+    emptyTitle: "No sessions from projects you've left",
+    emptyDescription: "After you're removed from a project or leave it, your local sessions from that project show up here.",
+    notice: "You're no longer in this session's project: SuDuo tools for its requirements and discussions can't read or change it anymore. The local conversation and files are unaffected.",
+  },
   realtime: {
     removed: (project: string) => `You're no longer in “${project}”`,
     removedUnnamed: "You're no longer in this project",

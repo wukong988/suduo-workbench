@@ -31,9 +31,10 @@ describe("讨论里的「Agent 已停止共享」系统消息（4.6）", () => {
 });
 
 describe("会话工具的成员确认（membership-probe）", () => {
-  it("云端说项目不存在 = 已不在项目里；取得到、没有这个接口、连不上、超时都算不确定", async () => {
+  it("云端说项目不存在 = 已不在项目里；取得到、没有这个接口、连不上、超时都算不确定；当前服务器没关联这个项目时不问", async () => {
     const getProject = vi.fn();
-    const probe = createMembershipProbe({ getProject }, 50);
+    const mapped = new Set(["p1"]);
+    const probe = createMembershipProbe({ getProject }, { mappedOnCurrentServer: (id) => mapped.has(id) }, 50);
     getProject.mockRejectedValueOnce(new ApiError(404, "NOT_FOUND", "找不到"));
     expect(await probe.hasLeft("p1")).toBe(true);
     getProject.mockResolvedValueOnce({ id: "p1" });
@@ -44,5 +45,10 @@ describe("会话工具的成员确认（membership-probe）", () => {
     expect(await probe.hasLeft("p1")).toBe(false);
     getProject.mockReturnValueOnce(new Promise(() => undefined));
     expect(await probe.hasLeft("p1")).toBe(false);
+    // 换过服务器（别的服务器上的项目）：不问、不改写。
+    getProject.mockClear();
+    getProject.mockRejectedValue(new ApiError(404, "NOT_FOUND", "找不到"));
+    expect(await probe.hasLeft("p-other-server")).toBe(false);
+    expect(getProject).not.toHaveBeenCalled();
   });
 });

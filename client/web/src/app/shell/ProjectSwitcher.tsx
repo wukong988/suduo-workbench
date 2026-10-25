@@ -48,13 +48,13 @@ export function projectSectionOf(pathname: string): "requirements" | "overview" 
 
 /** 换项目时会话列表留下状态筛选与来源（会话列表按来源分组与置顶 R1），其余参数（打开的会话等）不带。 */
 function sessionsFilterOnly(search: { filter?: string; source?: string }): {
-  filter?: "running" | "needs-me" | "room-tasks";
+  filter?: "running" | "needs-me" | "room-tasks" | "left-projects";
   source?: "general" | "lark" | "suduo";
 } {
   const filter = search.filter;
   const source = sessionSourceParam(search.source);
   return {
-    ...(filter === "running" || filter === "needs-me" || filter === "room-tasks" ? { filter } : {}),
+    ...(filter === "running" || filter === "needs-me" || filter === "room-tasks" || filter === "left-projects" ? { filter } : {}),
     ...(source === undefined ? {} : { source }),
   };
 }

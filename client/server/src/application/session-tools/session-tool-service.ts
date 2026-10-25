@@ -151,7 +151,11 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
        * 我还在不在会话所属的项目里（项目成员与角色 4.6）：工具失败时问一次，已不在（云端说项目不存在）就改回
        * 「你已不在这个项目里」，不说成「找不到」。不传时不改写。
        */
-      membership?: { hasLeft(remoteProjectId: string): Promise<boolean> };
+      membership?: {
+        hasLeft(remoteProjectId: string): Promise<boolean>;
+        /** 最近从云端读到的项目名（「你已不在项目 X 里」优先用它，取不到再用本机记的名字）。 */
+        projectName?(remoteProjectId: string): string | null;
+      };
     },
   ) {}
 
@@ -313,7 +317,8 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
     const left = await membership.hasLeft(context.remoteProjectId).catch(() => false);
     if (!left) return result;
     this.log({ event: "suduo.tool.not_in_project", sessionId: context.sessionId });
-    const name = context.projectName === undefined || context.projectName === "" ? null : context.projectName;
+    const localName = context.projectName === undefined || context.projectName === "" ? null : context.projectName;
+    const name = membership.projectName?.(context.remoteProjectId) ?? localName;
     return failure(toolFormat(context.locale).t.toolReply.dispatch.notInProject(name));
   }
 
@@ -1303,7 +1308,6 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
     }
   }
 
-  /** 调用所在的会话：先按线程找绑定，没有时用 runtime 给的会话提示。 */
   /** 事件所属会话的工具上下文；查不到或查库出错为 null（回包路径不抛错）。 */
   private safeToolContext(event: RuntimeEventDraft): ToolSessionContext | null {
     try {
@@ -1314,6 +1318,7 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
     }
   }
 
+  /** 调用所在的会话：先按线程找绑定，没有时用 runtime 给的会话提示。 */
   private sessionOf(event: RuntimeEventDraft): { binding: SessionThreadRecord | null; sessionId: string | null } {
     const binding = event.threadRef
       ? this.deps.threads.getByRuntimeThread(event.threadRef.runtimeId, event.threadRef.threadId)

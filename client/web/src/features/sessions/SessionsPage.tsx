@@ -1,7 +1,7 @@
 import type { ListSessionPinsResponse, SessionDto, SessionListItemDto, SessionPinDto, SessionPinKind } from "@suduo/client-contracts";
 import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { MessagesSquareIcon } from "lucide-react";
+import { InfoIcon, MessagesSquareIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Group as PanelGroup, Panel, Separator as PanelSeparator, useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import { api } from "../../api/client.js";
@@ -58,7 +58,7 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
   const leftProject = useLeftProjectCheck();
   const projectId = project?.id;
   // 状态筛选与来源写在 URL 的 filter / source 参数里（技术设计 §9.1；会话列表按来源分组与置顶 R1）：可分享、可回退，打开会话时保留。
-  const search = useSearch({ strict: false }) as { filter?: "running" | "needs-me" | "room-tasks"; source?: string };
+  const search = useSearch({ strict: false }) as { filter?: "running" | "needs-me" | "room-tasks" | "left-projects"; source?: string };
   const filter: SessionFilter = search.filter ?? "all";
   const source: SessionSource = sessionSourceParam(search.source) ?? "all";
   // 普通会话与房间任务是服务端按 kind 分开的两份列表：普通筛选里没有房间任务。
@@ -69,9 +69,13 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
     ...sessionListQuery("active", "room_task", projectId),
     enabled: projectId !== undefined && (filter === "room-tasks" || session?.kind === "room_task"),
   });
-  const list = filter === "room-tasks" ? roomTaskList : normalList;
+  // 所属项目已不在我的项目列表里的会话（被移出或退出，项目成员与角色 4.6）：列表只按当前项目取，看不到它们，
+  // 跨项目取一份本机会话、挑出这些，作为单独的入口（有这类会话时才显示）。
+  const allLocalList = useQuery(allSessionsQuery("active"));
+  const leftSessions = flattenSessions(allLocalList.data).filter((item) => leftProject(item.project.remoteProjectId));
+  const list = filter === "room-tasks" ? roomTaskList : filter === "left-projects" ? allLocalList : normalList;
   const normalItems = flattenSessions(normalList.data);
-  const items = filter === "room-tasks" ? flattenSessions(roomTaskList.data) : normalItems;
+  const items = filter === "room-tasks" ? flattenSessions(roomTaskList.data) : filter === "left-projects" ? leftSessions : normalItems;
   // 「Lark 看板」切换项：项目接了 Lark 看板，或列表里有挂在 Lark 行上的会话（断开后它们还在，Lark 看板需求 4.11）；地址指定了也显示。
   const boardSource = useBoardSource(projectId ?? "", undefined);
   const larkAvailable = boardSource.available || source === "lark" || normalItems.some((item) => item.externalItem != null);
@@ -212,7 +216,10 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
       ? undefined
       : (items.find((item) => item.id === activeId) ??
         flattenSessions(normalList.data).find((item) => item.id === activeId) ??
-        flattenSessions(roomTaskList.data).find((item) => item.id === activeId));
+        flattenSessions(roomTaskList.data).find((item) => item.id === activeId) ??
+        leftSessions.find((item) => item.id === activeId));
+  // 打开的会话所属项目已不在我的项目列表里：会话照常（本机私有），顶上说明 SuDuo 工具读写不了这个项目了。
+  const activeLeftProject = sessionContext.data?.sessionId === activeId && leftProject(sessionContext.data?.remoteProjectId ?? null);
 
   /**
    * 选中会话的实时运行态：SessionRuntime 经 SSE 得到后回传。会话激活一变就清零（绘制前），
@@ -380,7 +387,8 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
                 : {})}
               projectName={(item) => remoteProjectName(item.project.remoteProjectId, item.project.name) ?? item.project.name}
               leftProject={(item) => leftProject(item.project.remoteProjectId)}
-              loading={projectLoading || (projectId !== undefined && list.isPending)}
+              loading={filter === "left-projects" ? allLocalList.isPending : projectLoading || (projectId !== undefined && list.isPending)}
+              leftProjectCount={leftSessions.length}
               error={listError}
               hasMore={filter === "room-tasks" && roomTaskList.hasNextPage}
               loadingMore={filter === "room-tasks" && roomTaskList.isFetchingNextPage}
@@ -421,6 +429,12 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
         <PanelSeparator className="w-px bg-border outline-none transition-colors hover:bg-primary focus-visible:bg-primary data-[separator=active]:bg-primary" />
         <Panel id="session-main" minSize={480}>
           <section className="flex h-full min-w-0 flex-col" aria-label={text.regionLabel}>
+            {session !== null && activeLeftProject ? (
+              <p className="m-0 flex items-start gap-2 border-b border-border bg-muted px-4 py-2 text-small text-muted-foreground" role="status" data-testid="session-left-project-notice">
+                <InfoIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                <span>{t.projectMembers.sessions.notice}</span>
+              </p>
+            ) : null}
             {session !== null ? (
               <SessionRuntime
                 key={session.id}

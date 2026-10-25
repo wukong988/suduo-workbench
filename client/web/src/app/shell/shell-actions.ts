@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import type { ProjectSettingsTabId } from "./ProjectSettingsDialog.js";
 
 /**
  * 外壳发给页面的一次性动作（例：侧栏「新建项目」→ 需求页打开项目对话框）。
@@ -7,20 +8,29 @@ import { useSyncExternalStore } from "react";
 export type ProjectAction = "create" | "manage";
 
 let pendingProjectAction: ProjectAction | null = null;
+/** 「manage」打开项目设置时停在哪个页签（Lark 页的入口停在「外部看板」）；不给为「常规」。 */
+let pendingSettingsTab: ProjectSettingsTabId | undefined;
 const listeners = new Set<() => void>();
 
 function emit(): void {
   for (const listener of listeners) listener();
 }
 
-export function requestProjectAction(action: ProjectAction): void {
+export function requestProjectAction(action: ProjectAction, options: { tab?: ProjectSettingsTabId } = {}): void {
   pendingProjectAction = action;
+  pendingSettingsTab = options.tab;
   emit();
+}
+
+/** 待处理的「manage」要停的页签（外壳打开对话框时读）。 */
+export function pendingProjectSettingsTab(): ProjectSettingsTabId | undefined {
+  return pendingSettingsTab;
 }
 
 export function clearProjectAction(): void {
   if (pendingProjectAction === null) return;
   pendingProjectAction = null;
+  pendingSettingsTab = undefined;
   emit();
 }
 

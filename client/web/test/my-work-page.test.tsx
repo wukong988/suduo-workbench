@@ -376,3 +376,27 @@ describe("我的工作", () => {
     expect(`${window.location.pathname}${window.location.search}`).toBe("/setup?step=4");
   });
 });
+
+describe("我的工作：会话所属项目已不在我的项目列表里（项目成员与角色 4.6）", () => {
+  it("当前服务器上关联过、但不在我的项目列表里的项目：会话卡标「已不在项目里」；别的不标", async () => {
+    stubShell();
+    vi.spyOn(api, "getMyWorkbench").mockResolvedValue(readyWorkbench());
+    vi.spyOn(api, "listRequirementsMappings").mockResolvedValue({
+      items: [
+        { remoteProjectId: "p1", localProjectId: "l1", rootPath: "/code/order", localProjectName: "订单中心", lastValidatedAt: 0 },
+        { remoteProjectId: "p-gone", localProjectId: "l2", rootPath: "/code/shop", localProjectName: "商城", lastValidatedAt: 0 },
+      ],
+    });
+    const gone = { id: "l2", name: "商城", rootPath: "/code/shop", state: "active" as const, remoteProjectId: "p-gone" };
+    const otherServer = { id: "l3", name: "别处", rootPath: "/code/other", state: "active" as const, remoteProjectId: "p-other-server" };
+    vi.spyOn(api, "listAllSessions").mockResolvedValue({
+      items: [session("s1"), session("s2", { project: gone, requirement: null }), session("s3", { project: otherServer, requirement: null })],
+      nextCursor: null,
+    });
+    const page = await open();
+    await waitUntil(() => page.querySelector('[data-testid="workbench-session-s2"] [data-testid="workbench-session-left-project"]') !== null);
+    expect(page.querySelector('[data-testid="workbench-session-s2"] [data-testid="workbench-session-left-project"]')?.textContent).toBe("已不在项目里");
+    expect(page.querySelector('[data-testid="workbench-session-s1"] [data-testid="workbench-session-left-project"]')).toBeNull();
+    expect(page.querySelector('[data-testid="workbench-session-s3"] [data-testid="workbench-session-left-project"]')).toBeNull();
+  });
+});

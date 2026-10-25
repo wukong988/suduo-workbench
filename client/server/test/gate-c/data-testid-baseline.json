@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 858,
+  "total": 860,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -707,6 +707,7 @@
       "session-group-number",
       "session-group-reset-order",
       "session-group-toggle",
+      "session-list-left-projects",
       "session-list-source",
       "session-move",
       "session-move-down",
@@ -735,6 +736,7 @@
     ],
     "web/src/features/sessions/SessionsPage.tsx": [
       "delete-with-children",
+      "session-left-project-notice",
       "sessions-workbench"
     ],
     "web/src/features/sessions/stream/ConversationStream.tsx": [

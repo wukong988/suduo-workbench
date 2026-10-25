@@ -692,7 +692,14 @@ export function createSuDuoApplication(
     larkTools,
     proposalTools,
     // 项目成员与角色 4.6：工具失败时确认还在不在会话所属的项目里，已不在就回「你已不在这个项目里」。
-    membership: createMembershipProbe(requirementsRemote),
+    membership: createMembershipProbe(requirementsRemote, {
+      // 只认当前服务器上关联过的项目：换过服务器后，别的服务器的项目在这里本来就查不到（复核中 1）。
+      mappedOnCurrentServer: (remoteProjectId) => {
+        const origin = currentServerOrigin();
+        return origin !== null && workspaceMappings.getByRemoteProjectId(remoteProjectId)?.serverOrigin === origin;
+      },
+      knownProjectName: (remoteProjectId) => requirementsRemote.knownProjectName(remoteProjectId),
+    }),
   });
   // 登录 / 退出 / 改服务地址后：上游推送重连、本机 Agent 重新登记、续期重新排期（下方组装后绑定）。
   let remoteConnectionChanged: () => void = () => undefined;

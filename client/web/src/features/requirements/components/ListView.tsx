@@ -19,6 +19,7 @@ import { formatDateTime, formatRelativeTime } from "../../../ui/format.js";
 import { requirementPriorityLabel } from "../../../ui/requirement-priority.js";
 import { requirementStatusLabel } from "../../../ui/requirement-status.js";
 import { useT } from "../../../i18n/provider.js";
+import { DepartedMark } from "../../project-members/DepartedMark.js";
 
 /**
  * 列表视图：按状态分组（可折叠），与看板共用每个状态的分页查询，切换视图不重新加载。
@@ -256,6 +257,7 @@ function ListRow({
         <span className={cn("truncate", requirement.assignee === null && "text-subtle-foreground")}>
           {requirement.assignee?.displayName ?? t.requirements.assignee.unassigned}
         </span>
+        <DepartedMark projectId={requirement.projectId} userId={requirement.assignee?.id} />
       </span>
       <span className="w-28 shrink-0 font-mono text-caption text-subtle-foreground">
         {requirement.attachmentCount} · {requirement.commentCount} · {requirement.localSessionCount}

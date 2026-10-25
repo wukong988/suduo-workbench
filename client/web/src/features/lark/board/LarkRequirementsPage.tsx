@@ -338,7 +338,7 @@ export function LarkRequirementsPage({ projectId, config }: { projectId: string;
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-48">
-            <DropdownMenuItem onSelect={() => requestProjectAction("manage")}>
+            <DropdownMenuItem onSelect={() => requestProjectAction("manage", { tab: "board" })}>
               <SettingsIcon />
               {t.requirements.page.projectSettings}
             </DropdownMenuItem>
@@ -395,7 +395,7 @@ export function LarkRequirementsPage({ projectId, config }: { projectId: string;
             <RefreshFailed error={board.error} busy={board.isFetching || refreshing} onRetry={() => void refresh()} />
           ) : null}
           {data === undefined ? null : (
-            <BoardNotices board={data} onFixMapping={() => requestProjectAction("manage")} onAllRows={() => setSearch({ lview: "", lark: undefined })} />
+            <BoardNotices board={data} onFixMapping={() => requestProjectAction("manage", { tab: "board" })} onAllRows={() => setSearch({ lview: "", lark: undefined })} />
           )}
 
           <div ref={viewRef} className="relative flex min-h-0 flex-1">

@@ -31,6 +31,9 @@ export const projectMembers = {
     removeConfirmDescription:
       "他会立刻看不到这个项目；他共享在这个项目讨论里的 Agent 会停止共享。他本机的会话不受影响，名下需求的负责人不会自动清空。",
     removeConfirm: "移出",
+    demoteSelfConfirmTitle: "把自己设为成员？",
+    demoteSelfConfirmDescription: "之后你就不能再管成员、改项目设置和外部看板了；要改回来得请另一位管理员。",
+    demoteSelfConfirm: "设为成员",
     leave: "退出项目",
     leaveConfirmTitle: (project: string) => `退出「${project}」？`,
     leaveConfirmDescription: "退出后你会看不到这个项目，要回来得请项目管理员把你加回来。你本机的会话不受影响。",
@@ -67,6 +70,14 @@ export const projectMembers = {
   leftProject: "已不在项目里",
   /** 「小周（已不在项目里）」：负责人筛选的标签等只能放一段文字的地方。 */
   withLeft: (name: string) => `${name}（已不在项目里）`,
+  /** 会话页：所属项目已不在我的项目列表里的会话（4.6）。 */
+  sessions: {
+    entry: (count: number) => `已不在的项目 · ${String(count)} 个会话`,
+    back: "返回当前项目的会话",
+    emptyTitle: "没有已不在项目里的会话",
+    emptyDescription: "被移出或退出项目后，你本机在那个项目里的会话会列在这里。",
+    notice: "这个会话所属的项目你已不在里面：SuDuo 的需求、讨论等工具读写不了它了；本机的对话和文件照常。",
+  },
   realtime: {
     removed: (project: string) => `你已不在「${project}」里`,
     removedUnnamed: "你已不在这个项目里",

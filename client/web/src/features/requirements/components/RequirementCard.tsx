@@ -10,6 +10,7 @@ import { formatDateTime, formatRelativeTime } from "../../../ui/format.js";
 import { requirementPriorityLabel } from "../../../ui/requirement-priority.js";
 import { requirementStatusLabel } from "../../../ui/requirement-status.js";
 import { useT } from "../../../i18n/provider.js";
+import { useLeftMember } from "../../project-members/queries.js";
 
 /**
  * 看板卡片（原型 Main · 看板）：优先级、编号、负责人、标题（两行）、描述（一行）、材料 / 评论 / 本机会话计数与更新时间。
@@ -36,7 +37,14 @@ export function RequirementCard({
   const descriptionId = useId();
   const summary = summaryPreview(requirement.summary);
   const code = requirementCode(requirement.number);
-  const assigneeName = requirement.assignee?.displayName ?? t.requirements.assignee.unassigned;
+  // 负责人已不在项目里（项目成员与角色 4.6：不自动清空）：名字照样有，标「已不在项目里」，头像淡一些。
+  const assigneeLeft = useLeftMember(requirement.projectId, requirement.assignee?.id);
+  const assigneeName =
+    requirement.assignee === null
+      ? t.requirements.assignee.unassigned
+      : assigneeLeft
+        ? t.projectMembers.withLeft(requirement.assignee.displayName)
+        : requirement.assignee.displayName;
   return (
     <button
       type="button"
@@ -72,7 +80,7 @@ export function RequirementCard({
           </span>
         )}
         <span className="font-mono text-caption text-subtle-foreground">{code}</span>
-        <span className="ml-auto" title={assigneeName}>
+        <span className={cn("ml-auto", assigneeLeft && "opacity-50")} title={assigneeName} data-assignee-left={assigneeLeft ? "true" : undefined}>
           <UserAvatar user={requirement.assignee} />
         </span>
       </span>

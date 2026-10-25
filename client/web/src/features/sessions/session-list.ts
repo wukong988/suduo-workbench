@@ -24,7 +24,10 @@ import {
  * 顺序（会话列表拖动排序）：置顶区、组这一层、每个组里各自独立，没拖过按默认顺序，拖过按人排的顺序（session-order.ts）。
  * 房间任务（共享到讨论里的 Codex 在本机执行的隐藏会话）由服务端按 kind 单独列出，普通筛选里没有它们。
  */
-export type SessionFilter = "all" | "running" | "needs-me" | "room-tasks";
+/**
+ * 状态筛选；`left-projects` = 所属项目已不在我的项目列表里的会话（被移出或退出，项目成员与角色 4.6），跨项目列出。
+ */
+export type SessionFilter = "all" | "running" | "needs-me" | "room-tasks" | "left-projects";
 
 export const sessionKeys = {
   all: ["sessions"] as const,
@@ -80,7 +83,7 @@ const ALL_MAX_PAGES = 50;
  * 这个项目在本机的全部会话（逐页取完；X7 复核 L4）：要数全的地方用它——卡片上的「会话进行中」、换表 / 断开前告知「会保留 M 个会话」。
  * 只看第一页会漏掉排在后面的。数据与分页查询同形（只有一页），列表缓存的原地修改、整组失效照样适用。
  */
-export function allSessionsQuery(state: "active" | "archived", remoteProjectId: string) {
+export function allSessionsQuery(state: "active" | "archived", remoteProjectId?: string) {
   return queryOptions({
     queryKey: [...sessionKeys.list(state, "normal", remoteProjectId), "all-pages"] as readonly string[],
     queryFn: async ({ signal }): Promise<SessionListData> => {
@@ -88,7 +91,7 @@ export function allSessionsQuery(state: "active" | "archived", remoteProjectId: 
       let cursor: string | undefined;
       for (let page = 0; page < ALL_MAX_PAGES; page += 1) {
         const response = await api.listAllSessions(
-          { state, remoteProjectId, limit: ALL_PAGE_SIZE, ...(cursor === undefined ? {} : { cursor }) },
+          { state, ...(remoteProjectId === undefined ? {} : { remoteProjectId }), limit: ALL_PAGE_SIZE, ...(cursor === undefined ? {} : { cursor }) },
           { signal },
         );
         items.push(...response.items);
@@ -142,7 +145,7 @@ export function rowStatus(item: SessionListItemDto, live: SessionLiveRunState | 
 
 export function matchesFilter(status: SessionUiStatus, filter: SessionFilter): boolean {
   // 房间任务：列表本身就是服务端按 kind 取的，不再按状态筛。
-  if (filter === "room-tasks") return true;
+  if (filter === "room-tasks" || filter === "left-projects") return true;
   if (filter === "running") return status === "running" || status === "approval";
   if (filter === "needs-me") return status === "approval" || status === "error";
   return true;

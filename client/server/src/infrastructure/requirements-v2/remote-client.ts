@@ -204,24 +204,44 @@ export class RequirementsRemoteClient {
     };
   }
 
-  listProjects(query: Record<string, string | undefined>): Promise<ListProjectsResponse> {
-    return this.request<ListProjectsResponse>(withQuery("/v2/projects", query), {
-      authenticated: true,
-    });
+  /**
+   * 最近从云端读到的项目名（只在内存里，按项目 id）：被移出项目之后云端就读不到它了，会话工具说「你已不在项目 X 里」时
+   * 优先用这里的名字（项目成员与角色 4.6），没读到过再用本机记的名字。本机服务重启后清空。
+   */
+  private readonly projectNames = new Map<string, string>();
+
+  knownProjectName(projectId: string): string | null {
+    return this.projectNames.get(projectId.toLowerCase()) ?? null;
   }
 
-  createProject(input: CreateProjectRequest): Promise<ProjectDto> {
-    return this.request<ProjectDto>("/v2/projects", {
+  private rememberProjects<T extends { id: string; name: string }>(projects: readonly T[]): void {
+    for (const project of projects) this.projectNames.set(project.id.toLowerCase(), project.name);
+  }
+
+  async listProjects(query: Record<string, string | undefined>): Promise<ListProjectsResponse> {
+    const page = await this.request<ListProjectsResponse>(withQuery("/v2/projects", query), {
+      authenticated: true,
+    });
+    this.rememberProjects(page.items);
+    return page;
+  }
+
+  async createProject(input: CreateProjectRequest): Promise<ProjectDto> {
+    const project = await this.request<ProjectDto>("/v2/projects", {
       method: "POST",
       body: input,
       authenticated: true,
     });
+    this.rememberProjects([project]);
+    return project;
   }
 
-  getProject(projectId: string): Promise<ProjectDto> {
-    return this.request<ProjectDto>(`/v2/projects/${encodeURIComponent(projectId)}`, {
+  async getProject(projectId: string): Promise<ProjectDto> {
+    const project = await this.request<ProjectDto>(`/v2/projects/${encodeURIComponent(projectId)}`, {
       authenticated: true,
     });
+    this.rememberProjects([project]);
+    return project;
   }
 
   getProjectStats(
@@ -237,12 +257,14 @@ export class RequirementsRemoteClient {
     );
   }
 
-  updateProject(projectId: string, input: UpdateProjectRequest): Promise<ProjectDto> {
-    return this.request<ProjectDto>(`/v2/projects/${encodeURIComponent(projectId)}`, {
+  async updateProject(projectId: string, input: UpdateProjectRequest): Promise<ProjectDto> {
+    const project = await this.request<ProjectDto>(`/v2/projects/${encodeURIComponent(projectId)}`, {
       method: "PATCH",
       body: input,
       authenticated: true,
     });
+    this.rememberProjects([project]);
+    return project;
   }
 
   listRequirements(

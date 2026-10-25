@@ -20,12 +20,14 @@ export async function onMembersChanged(queryClient: QueryClient, event: Requirem
   void queryClient.invalidateQueries({ queryKey: roomKeys.all, predicate: (query) => query.queryKey[1] === "room" && query.queryKey[3] === "members" });
   const meId = queryClient.getQueryData<RequirementsSettingsDto>(queryKeys.settings)?.session?.user.id ?? null;
   if (event.userId === undefined || meId === null || event.userId !== meId) return;
+  // 自己点的退出：记号在这里用掉（推送比自己那次刷新晚到时，项目早已不在列表里，也要清掉记号）。
+  const selfLeft = consumeLeaving(event.projectId);
   const before = queryClient.getQueryData<RequirementsProjectDto[]>(queryKeys.projects)?.find((project) => project.id === event.projectId) ?? null;
   await queryClient.invalidateQueries({ queryKey: queryKeys.projects });
   const after = queryClient.getQueryData<RequirementsProjectDto[]>(queryKeys.projects)?.find((project) => project.id === event.projectId) ?? null;
   const text = messagesFor(currentLocale()).projectMembers.realtime;
   if (before !== null && after === null) {
-    if (!consumeLeaving(event.projectId)) showMessage(text.removed(before.name), "warning");
+    if (!selfLeft) showMessage(text.removed(before.name), "warning");
   } else if (before === null && after !== null) {
     showMessage(text.added(after.name), "info");
   }

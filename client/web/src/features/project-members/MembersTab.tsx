@@ -56,6 +56,7 @@ export function ProjectMembersTab({
   const [busy, setBusy] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<ProjectMemberDto | null>(null);
   const [confirmLeave, setConfirmLeave] = useState(false);
+  const [confirmDemoteSelf, setConfirmDemoteSelf] = useState<ProjectMemberDto | null>(null);
   const [adding, setAdding] = useState(false);
 
   if (access.legacyCloud || members.data?.legacy === true) {
@@ -174,7 +175,11 @@ export function ProjectMembersTab({
             isMe={member.userId === meId}
             canManage={isAdmin}
             busy={busy === `role:${member.userId}` || busy === `remove:${member.userId}`}
-            onRole={(role) => changeRole(member, role)}
+            onRole={(role) => {
+              // 管理员把自己降为成员：之后就管不了成员与项目设置了，先确认（复核低 1）。
+              if (member.userId === meId && role === "member") setConfirmDemoteSelf(member);
+              else changeRole(member, role);
+            }}
             onRemove={() => setConfirmRemove(member)}
           />
         ))}
@@ -196,6 +201,16 @@ export function ProjectMembersTab({
         confirmLabel={text.removeConfirm}
         onConfirm={() => {
           if (confirmRemove !== null) remove(confirmRemove);
+        }}
+      />
+      <ConfirmDialog
+        open={confirmDemoteSelf !== null}
+        onOpenChange={(open) => !open && setConfirmDemoteSelf(null)}
+        title={text.demoteSelfConfirmTitle}
+        description={text.demoteSelfConfirmDescription}
+        confirmLabel={text.demoteSelfConfirm}
+        onConfirm={() => {
+          if (confirmDemoteSelf !== null) changeRole(confirmDemoteSelf, "member");
         }}
       />
       <ConfirmDialog

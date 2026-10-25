@@ -201,6 +201,8 @@ async function harness(options: { requirements?: RequirementDto[]; confirmAfterM
   );
   mappings.save({ remoteProjectId: PROJECT, localProjectId: project.id, serverOrigin: "https://requirements.fixture" });
   const grants = new Map<string, string[]>();
+  /** 最近从云端读到的项目名（被移出后「你已不在项目 X 里」优先用它）。 */
+  const cloudNames = new Map<string, string>();
   const readonly = new Set<string>();
   const consent = new ToolConsentService({
     grantFor: (sessionId) => (grants.has(sessionId) ? { sessionId, toolNames: grants.get(sessionId)!, toolTimeoutSec: 600 } : null),
@@ -219,7 +221,14 @@ async function harness(options: { requirements?: RequirementDto[]; confirmAfterM
     approvalMode: (sessionId) => (readonly.has(sessionId) ? "readonly" : null),
     log: () => undefined,
     mcpDraftAfterMs: options.confirmAfterMs ?? 5_000,
-    membership: createMembershipProbe(remote as never, 1_000),
+    membership: createMembershipProbe(
+      remote as never,
+      {
+        mappedOnCurrentServer: (remoteProjectId) => mappings.getByRemoteProjectId(remoteProjectId)?.serverOrigin === settings.getBaseUrl(),
+        knownProjectName: (remoteProjectId) => cloudNames.get(remoteProjectId) ?? null,
+      },
+      1_000,
+    ),
   });
   const approvalService = new ApprovalService(approvals, threads, registry, ledger);
   approvalService.setToolConfirmationHandler(tools);
@@ -247,7 +256,7 @@ async function harness(options: { requirements?: RequirementDto[]; confirmAfterM
       ts: Date.now(),
     } as RuntimeEventDraft);
   };
-  return { remote, board, approvals, approvalService, consent, readonly, tools, runtime, text, call, pendingCard, projectSession, dynamicCall };
+  return { remote, board, approvals, approvalService, consent, readonly, tools, runtime, text, call, pendingCard, projectSession, dynamicCall, settings, cloudNames };
 }
 
 describe("挂在哪些会话上（R3）", () => {
@@ -582,6 +591,10 @@ describe("项目成员与角色（M2：负责人按项目成员找、已不在�
     const gone = h.text(await h.call(session.id, "requirement_list", {}));
     expect(gone).toContain("你已不在项目「商城」里（被移出或已退出）");
     expect(gone).not.toContain("不存在（可能已删除");
+    // 项目名优先用云端读到过的（本机记的名字可能是目录名或旧名），取不到才用本机名（复核低 3）。
+    h.cloudNames.set(PROJECT, "商城二期");
+    expect(h.text(await h.call(session.id, "requirement_list", {}))).toContain("你已不在项目「商城二期」里");
+    h.cloudNames.clear();
     // 还在项目里（项目取得到）：照原样说查不到。
     h.remote.getProject.mockResolvedValue({ id: PROJECT, name: "商城" });
     const missing = h.text(await h.call(session.id, "requirement_list", {}));
@@ -590,6 +603,15 @@ describe("项目成员与角色（M2：负责人按项目成员找、已不在�
     // 连不上云端：不确定，照原样。
     h.remote.getProject.mockRejectedValue(new ApiError(503, "DEPENDENCY_UNAVAILABLE", "连不上"));
     expect(h.text(await h.call(session.id, "requirement_list", {}))).not.toContain("你已不在");
+    // 换过服务器：这个项目是别的服务器上的（本机为当前服务器没有它的关联），查不到不能说成「你已不在」，也不去问（复核中 1）。
+    h.remote.getProject.mockRejectedValue(new ApiError(404, "NOT_FOUND", "找不到"));
+    h.remote.getProject.mockClear();
+    h.settings.setBaseUrl("https://other-server.fixture");
+    const otherServer = h.text(await h.call(session.id, "requirement_list", {}));
+    expect(otherServer).not.toContain("你已不在");
+    expect(otherServer).toContain("查不到");
+    expect(h.remote.getProject).not.toHaveBeenCalled();
+    h.settings.setBaseUrl("https://requirements.fixture");
     // 成功的调用不多问一次项目。
     h.remote.listRequirements.mockResolvedValue({ items: [], nextCursor: null });
     h.remote.getProject.mockClear();

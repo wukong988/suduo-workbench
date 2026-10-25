@@ -132,7 +132,7 @@ export function LarkFailureState({
         description={scope === "board" ? text.states.notFoundDescription : text.peek.notFoundDescription}
         action={
           scope === "board" ? (
-            <Button variant="primary" onClick={() => requestProjectAction("manage")}>
+            <Button variant="primary" onClick={() => requestProjectAction("manage", { tab: "board" })}>
               <SettingsIcon />
               {t.requirements.page.projectSettings}
             </Button>

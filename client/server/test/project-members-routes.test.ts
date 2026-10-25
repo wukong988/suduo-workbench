@@ -78,6 +78,7 @@ function setup(options: { legacyCloud?: boolean } = {}) {
       // 较早的云端：没有这个路由，Fastify 默认的 404 正文（不是我们的错误格式）。
       return json(404, { message: `Route ${method}:${url.pathname} not found`, error: "Not Found", statusCode: 404 });
     }
+    if (url.pathname === "/v2/projects" && method === "GET") return json(200, { items: [{ id: PROJECT.toUpperCase(), name: "商城" }], nextCursor: null });
     const members = `/v2/projects/${PROJECT}/members`;
     if (url.pathname === members && method === "GET") return json(200, { items: [member(ME, "阿明", "admin"), member(LIN, "小林", "member")] });
     if (url.pathname === members && method === "POST") {
@@ -102,7 +103,7 @@ function setup(options: { legacyCloud?: boolean } = {}) {
   const service = new RequirementsV2Service(settings, credentials, remote, null as never, null as never, null as never, null as never, null as never);
   const context = createMinimalHttpContext(new IdleRuntime(), { requirementsV2: service });
   closers.push(() => context.close());
-  return { context, requests };
+  return { context, requests, remote };
 }
 
 describe("项目成员代理（本机 /api/v2/projects/:id/members）", () => {
@@ -180,5 +181,14 @@ describe("项目成员代理（本机 /api/v2/projects/:id/members）", () => {
     const response = await context.server.inject({ method: "GET", url: `/api/v2/projects/${PROJECT}/members` });
     expect(response.statusCode).toBe(404);
     expect(response.json()).toMatchObject({ error: { code: "NOT_FOUND", details: { remoteRouteMissing: true } } });
+  });
+});
+
+describe("最近读到的项目名（会话工具「你已不在项目 X 里」用）", () => {
+  it("列项目时记下名字（按 id 不分大小写）；没读到过为 null", async () => {
+    const { context, remote } = setup();
+    expect(remote.knownProjectName(PROJECT)).toBeNull();
+    expect((await context.server.inject({ method: "GET", url: "/api/v2/projects" })).statusCode).toBe(200);
+    expect(remote.knownProjectName(PROJECT)).toBe("商城");
   });
 });

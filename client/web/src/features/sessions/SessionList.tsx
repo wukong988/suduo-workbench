@@ -169,6 +169,7 @@ export function SessionList({
   onResetOrder,
   projectName = (item) => item.project.name,
   leftProject,
+  leftProjectCount = 0,
 }: {
   items: SessionListItemDto[];
   /**
@@ -178,6 +179,11 @@ export function SessionList({
   projectName?(item: SessionListItemDto): string;
   /** 会话所属的项目已不在我的项目列表里（被移出或退出，项目成员与角色 4.6）：行里标「已不在项目里」。不传时不标。 */
   leftProject?(item: SessionListItemDto): boolean;
+  /**
+   * 所属项目已不在我的项目列表里的会话有几个（项目成员与角色 4.6）：有的时候显示「已不在的项目」入口，
+   * 点开是 `left-projects` 筛选（跨项目的平铺列表）。
+   */
+  leftProjectCount?: number;
   /** 「运行中 / 需要我」计数用的列表（房间任务筛选下显示的是另一份列表）；缺省同 items。 */
   countItems?: SessionListItemDto[];
   /** 房间任务：回到讨论里对应的话题。 */
@@ -243,9 +249,12 @@ export function SessionList({
   const effectiveOrder = pendingOrder !== null && pendingOrder.base === order ? withContainerOrder(order, pendingOrder.container, pendingOrder.keys) : order;
 
   const roomTasks = filter === "room-tasks";
-  const roomVisible = roomTasks ? items.filter((item) => matchesFilter(statusOf(item), filter) && matchesSearch(item, keyword)) : [];
+  const leftProjects = filter === "left-projects";
+  // 房间任务与「已不在的项目」都是平铺的按天列表，不按来源分组、不拖动排序。
+  const flatList = roomTasks || leftProjects;
+  const roomVisible = flatList ? items.filter((item) => matchesFilter(statusOf(item), filter) && matchesSearch(item, keyword)) : [];
   const fallbackOption = groupFallbacks === undefined ? {} : { fallbacks: groupFallbacks };
-  const model: SourceListModel | null = roomTasks
+  const model: SourceListModel | null = flatList
     ? null
     : buildSourceList(items, {
         source,
@@ -812,7 +821,21 @@ export function SessionList({
             { value: "room-tasks", label: text.filters.roomTasks },
           ]}
         />
-        {onSourceChange === undefined || roomTasks ? null : (
+        {leftProjectCount > 0 || leftProjects ? (
+          <button
+            type="button"
+            aria-pressed={leftProjects}
+            className={cn(
+              "flex h-7 items-center gap-1.5 self-start rounded-sm px-2 text-caption outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              leftProjects ? "bg-muted-strong font-medium text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+            )}
+            onClick={() => onFilterChange(leftProjects ? "all" : "left-projects")}
+            data-testid="session-list-left-projects"
+          >
+            {leftProjects ? t.projectMembers.sessions.back : t.projectMembers.sessions.entry(leftProjectCount)}
+          </button>
+        ) : null}
+        {onSourceChange === undefined || flatList ? null : (
           <SegmentedControl<SessionSource>
             size="sm"
             aria-label={text.sourceLabel}
@@ -843,11 +866,13 @@ export function SessionList({
         {!loading && error === null && items.length === 0 ? (
           roomTasks ? (
             <EmptyList title={text.empty.roomTasks.title} description={text.empty.roomTasks.description} />
+          ) : leftProjects ? (
+            <EmptyList title={t.projectMembers.sessions.emptyTitle} description={t.projectMembers.sessions.emptyDescription} />
           ) : (
             <EmptyList title={text.empty.sessions.title} description={text.empty.sessions.description} />
           )
         ) : null}
-        {!loading && items.length > 0 && (roomTasks ? roomVisible.length === 0 : modelEmpty) ? (
+        {!loading && items.length > 0 && (flatList ? roomVisible.length === 0 : modelEmpty) ? (
           keyword !== "" ? (
             <EmptyList title={text.empty.noMatch(keyword.trim())} description={text.empty.noMatchHint} />
           ) : filter === "running" || filter === "needs-me" ? (
@@ -856,7 +881,7 @@ export function SessionList({
             <EmptyList title={sourceEmpty.title} description={sourceEmpty.description} />
           ) : null
         ) : null}
-        {roomTasks ? renderDays(roomVisible) : null}
+        {flatList ? renderDays(roomVisible) : null}
         {model === null ? null : (
           <DndContext
             sensors={sensors}
