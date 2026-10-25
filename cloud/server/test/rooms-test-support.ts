@@ -17,6 +17,7 @@ import type { AttachmentService } from "../src/application/attachment-service.js
 import { AiCollabService } from "../src/application/ai-collab-service.js";
 import { AuthService } from "../src/application/auth-service.js";
 import { CollaborationService } from "../src/application/collaboration-service.js";
+import { CommentFileService } from "../src/application/comment-file-service.js";
 import { RequirementsEventHub } from "../src/application/event-hub.js";
 import { ExternalBoardService } from "../src/application/external-board-service.js";
 import { ROOM_FILE_ROOT_MARKER } from "../src/application/rooms/constants.js";
@@ -26,6 +27,7 @@ import { buildHttpServer } from "../src/http/server.js";
 import type { AttachmentStorage } from "../src/infrastructure/attachment-storage.js";
 import { AiCollabRepository } from "../src/infrastructure/ai-collab-repository.js";
 import { CollaborationRepository } from "../src/infrastructure/collaboration-repository.js";
+import { CommentFileRepository } from "../src/infrastructure/comment-file-repository.js";
 import { Database } from "../src/infrastructure/database.js";
 import { ExternalBoardRepository } from "../src/infrastructure/external-board-repository.js";
 import { ExternalItemRepository } from "../src/infrastructure/external-item-repository.js";
@@ -53,6 +55,8 @@ export async function setupRoomsTest(options: {
   name: string;
   maxFileBytes?: number;
   allowedFileExtensions?: ReadonlySet<string>;
+  /** 一并注册评论文件路由（附件服务是空壳，只用于访问守卫等不走到附件的测试）。 */
+  commentFiles?: boolean;
 }): Promise<RoomsTestContext> {
   const databaseName = `suduo_${options.name}_${randomUUID().replaceAll("-", "")}`;
   const identifier = quotedIdentifier(databaseName);
@@ -76,18 +80,22 @@ export async function setupRoomsTest(options: {
     ...(options.allowedFileExtensions === undefined ? {} : { allowedFileExtensions: options.allowedFileExtensions }),
   });
   const events = new RequirementsEventHub();
+  const attachments = { close: async () => undefined } as unknown as AttachmentService;
   const server = await buildHttpServer({
     config: testConfig(roomFileRoot),
     database,
     auth: new AuthService(new UserRepository(database)),
     collaboration: new CollaborationService(new CollaborationRepository(database)),
-    attachments: { close: async () => undefined } as unknown as AttachmentService,
+    attachments,
     artifactVersions: {} as ArtifactVersionService,
     attachmentStorage: {} as AttachmentStorage,
     events,
     rooms,
     aiCollab: new AiCollabService(new AiCollabRepository(database)),
     externalBoards: new ExternalBoardService(new ExternalBoardRepository(database), new ExternalItemRepository(database)),
+    ...(options.commentFiles === true
+      ? { commentFiles: new CommentFileService(new CommentFileRepository(database), blobStore, attachments, new Set([".txt", ".png"])) }
+      : {}),
   });
   return {
     pool,
@@ -131,7 +139,16 @@ export async function createUser(context: RoomsTestContext, displayName: string)
   };
 }
 
-export async function createProject(context: RoomsTestContext, user: TestUser, name: string): Promise<ProjectDto> {
+/**
+ * 建项目：创建者自动成为管理员（项目成员与角色 R8）；`members` 里的人由创建者加为成员（项目只对成员可见，
+ * 测试里要让别人看到这个项目就把他列进来）。
+ */
+export async function createProject(
+  context: RoomsTestContext,
+  user: TestUser,
+  name: string,
+  members: readonly TestUser[] = [],
+): Promise<ProjectDto> {
   const response = await context.server.inject({
     method: "POST",
     url: "/v2/projects",
@@ -139,7 +156,26 @@ export async function createProject(context: RoomsTestContext, user: TestUser, n
     payload: { name },
   });
   expect(response.statusCode).toBe(201);
-  return response.json<ProjectDto>();
+  const project = response.json<ProjectDto>();
+  for (const member of members) await addMember(context, user, project.id, member);
+  return project;
+}
+
+/** 管理员 admin 把 user 加进项目（缺省为成员）。 */
+export async function addMember(
+  context: RoomsTestContext,
+  admin: TestUser,
+  projectId: string,
+  user: TestUser,
+  role: "admin" | "member" = "member",
+): Promise<void> {
+  const response = await context.server.inject({
+    method: "POST",
+    url: `/v2/projects/${projectId}/members`,
+    headers: admin.headers,
+    payload: { userId: user.id, role },
+  });
+  expect([200, 201], response.body).toContain(response.statusCode);
 }
 
 export async function createRequirement(

@@ -7,9 +7,16 @@ import {
 } from "@suduo/cloud-contracts";
 import type { FastifyInstance } from "fastify";
 import type { RoomsModule } from "../../application/rooms/module.js";
+import { CROSS_ACCESS, member } from "../../application/access/route-access.js";
 import { actorId, emit, idSchema } from "../http-helpers.js";
 
 const SCHEMAS = REQUIREMENTS_V2_ROOM_SCHEMAS;
+
+/**
+ * 任务所在讨论的项目成员；或这个任务的 Agent 的所有者（本机回写）——被移出项目后，执行中的任务还要能回写为已停止、
+ * 看到停止请求，不留一直「执行中」的任务。服务层照旧按所有者 / 触发人授权。
+ */
+const OWNER_OR_MEMBER = member("agentRun", { agentOwner: true });
 
 /** 执行过程（本机截到 1.5MB）连同回答一起回写，放宽到 8MiB。 */
 const RUN_WRITE_BODY_LIMIT = 8 * 1024 * 1024;
@@ -21,52 +28,53 @@ export function registerAgentRunRoutes(server: FastifyInstance, module: RoomsMod
 
   server.get<{ Querystring: ListAgentRunsQuery }>(
     "/v2/agent-runs",
-    { schema: { querystring: SCHEMAS.listAgentRuns } },
-    async (request) => module.runs.list(request.query),
+    // 跨项目（K6）：Agent 所有者看自己 Agent 的全部（接收器拉任务），其他人只看自己所在项目讨论里的。
+    { config: CROSS_ACCESS, schema: { querystring: SCHEMAS.listAgentRuns } },
+    async (request) => module.runs.list(actorId(request), request.query),
   );
 
   server.get<{ Params: { runId: string } }>(
     "/v2/agent-runs/:runId",
-    { schema: { params: runParams } },
+    { config: OWNER_OR_MEMBER, schema: { params: runParams } },
     async (request) => module.runs.detail(request.params.runId),
   );
 
   server.post<{ Params: { runId: string } }>(
     "/v2/agent-runs/:runId/start",
-    { schema: { params: runParams } },
+    { config: OWNER_OR_MEMBER, schema: { params: runParams } },
     async (request) => emit(realtime, await module.runs.start(actorId(request), request.params.runId)),
   );
 
   server.post<{ Params: { runId: string }; Body: AgentRunProgressRequest }>(
     "/v2/agent-runs/:runId/progress",
-    { bodyLimit: RUN_WRITE_BODY_LIMIT, schema: { params: runParams, body: SCHEMAS.agentRunProgress } },
+    { config: OWNER_OR_MEMBER, bodyLimit: RUN_WRITE_BODY_LIMIT, schema: { params: runParams, body: SCHEMAS.agentRunProgress } },
     async (request) =>
       emit(realtime, await module.runs.progress(actorId(request), request.params.runId, request.body)),
   );
 
   server.post<{ Params: { runId: string }; Body: CompleteAgentRunRequest }>(
     "/v2/agent-runs/:runId/complete",
-    { bodyLimit: RUN_WRITE_BODY_LIMIT, schema: { params: runParams, body: SCHEMAS.completeAgentRun } },
+    { config: OWNER_OR_MEMBER, bodyLimit: RUN_WRITE_BODY_LIMIT, schema: { params: runParams, body: SCHEMAS.completeAgentRun } },
     async (request) =>
       emit(realtime, await module.runs.complete(actorId(request), request.params.runId, request.body)),
   );
 
   server.post<{ Params: { runId: string }; Body: FinishAgentRunRequest }>(
     "/v2/agent-runs/:runId/finish",
-    { bodyLimit: RUN_WRITE_BODY_LIMIT, schema: { params: runParams, body: SCHEMAS.finishAgentRun } },
+    { config: OWNER_OR_MEMBER, bodyLimit: RUN_WRITE_BODY_LIMIT, schema: { params: runParams, body: SCHEMAS.finishAgentRun } },
     async (request) =>
       emit(realtime, await module.runs.finish(actorId(request), request.params.runId, request.body)),
   );
 
   server.post<{ Params: { runId: string } }>(
     "/v2/agent-runs/:runId/stop",
-    { schema: { params: runParams } },
+    { config: OWNER_OR_MEMBER, schema: { params: runParams } },
     async (request) => emit(realtime, await module.runs.stop(actorId(request), request.params.runId)),
   );
 
   server.post<{ Params: { runId: string } }>(
     "/v2/agent-runs/:runId/retry",
-    { schema: { params: runParams } },
+    { config: member("agentRun"), schema: { params: runParams } },
     async (request) => emit(realtime, await module.runs.retry(actorId(request), request.params.runId)),
   );
 }

@@ -12,7 +12,7 @@ import type {
 } from "@suduo/cloud-contracts";
 import { formatExternalItemNumber, formatRequirementNumber } from "@suduo/cloud-contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createProject, createRequirement, createUser, setupRoomsTest, type RoomsTestContext, type TestUser } from "./rooms-test-support.js";
+import { addMember, createProject, createRequirement, createUser, setupRoomsTest, type RoomsTestContext, type TestUser } from "./rooms-test-support.js";
 
 /** 需求看板接入 Lark 多维表格（迁移 018，技术设计 6.1 / 七）：项目外部看板配置与外部条目（锚点）。 */
 
@@ -104,7 +104,9 @@ async function auditRows(projectId: string, action: string) {
 
 describe("项目的外部看板", () => {
   it("没接为 null；接入后读到配置；同样内容再存不写审计、不推送；改了写 updated（前后值）；后写生效", async () => {
-    const project = await createProject(context, alice, "订单中心");
+    const project = await createProject(context, alice, "订单中心", [bob]);
+    // 接入、修改、断开是管理类操作（项目成员与角色 4.3）：Bob 也是管理员；成员 403 见 project-members.test.ts。
+    await addMember(context, alice, project.id, bob, "admin");
     const url = `/v2/projects/${project.id}/external-board`;
     expect((await inject(bob, "GET", url)).json<GetProjectExternalBoardResponse>()).toEqual({ board: null, knownTables: [] });
 
@@ -168,7 +170,8 @@ describe("项目的外部看板", () => {
   });
 
   it("断开：删配置、写审计、推送；没接时断开照样成功（不写审计、不推送）；外部条目不删；之后可以重新接", async () => {
-    const project = await createProject(context, alice, "订单中心");
+    const project = await createProject(context, alice, "订单中心", [bob]);
+    await addMember(context, alice, project.id, bob, "admin");
     const url = `/v2/projects/${project.id}/external-board`;
     const notConnected = await inject(alice, "DELETE", url);
     expect(notConnected.statusCode).toBe(200);
@@ -196,7 +199,7 @@ describe("项目的外部看板", () => {
   });
 
   it("项目归档不挡接入、修改、断开（ADR-0004）；项目不在为 404", async () => {
-    const project = await createProject(context, alice, "订单中心");
+    const project = await createProject(context, alice, "订单中心", [bob]);
     expect((await inject(alice, "PATCH", `/v2/projects/${project.id}`, { isArchived: true })).statusCode).toBe(200);
     const url = `/v2/projects/${project.id}/external-board`;
     expect((await inject(alice, "PUT", url, board)).statusCode).toBe(200);
@@ -209,7 +212,7 @@ describe("项目的外部看板", () => {
   });
 
   it("参数不对报 400（输入校验）；没登录 401", async () => {
-    const project = await createProject(context, alice, "订单中心");
+    const project = await createProject(context, alice, "订单中心", [bob]);
     const url = `/v2/projects/${project.id}/external-board`;
     const bad = async (payload: Record<string, unknown>) => (await inject(alice, "PUT", url, payload)).statusCode;
     expect(await bad({ ...board, source: "jira" })).toBe(400);
@@ -231,7 +234,7 @@ describe("项目的外部看板", () => {
 
 describe("外部条目", () => {
   it("同一行再建立返回同一个（200），不拒绝；短代号按项目从 1 起、和需求编号各算各的；审计 external_item.created 挂在外部条目上", async () => {
-    const project = await createProject(context, alice, "订单中心");
+    const project = await createProject(context, alice, "订单中心", [bob]);
     const requirement = await createRequirement(context, alice, project.id, { title: "SuDuo 需求" });
     expect(requirement.number).toBe(1);
 
@@ -261,7 +264,7 @@ describe("外部条目", () => {
     expect((await createRequirement(context, alice, project.id, { title: "第二条需求" })).number).toBe(2);
     expect(formatRequirementNumber(2)).toBe("REQ-2");
     // 另一个项目从 1 起。
-    const otherProject = await createProject(context, alice, "另一个项目");
+    const otherProject = await createProject(context, alice, "另一个项目", [bob]);
     expect((await ensureItem(alice, otherProject.id, itemPayload("recA"))).number).toBe(1);
     // 换了表的同一 record id 是另一行。
     expect((await ensureItem(alice, project.id, itemPayload("recA", "旧表的行", { tableId: "tblOther" }))).number).toBe(3);
@@ -281,7 +284,7 @@ describe("外部条目", () => {
   });
 
   it("同时建立：同一行合并成一个，不同的行依次取号、不留空号", async () => {
-    const project = await createProject(context, alice, "订单中心");
+    const project = await createProject(context, alice, "订单中心", [bob]);
     const same = await Promise.all(Array.from({ length: 5 }, (_, index) => inject(index % 2 === 0 ? alice : bob, "POST", `/v2/projects/${project.id}/external-items`, itemPayload("recSame"))));
     expect(same.map((response) => response.statusCode).sort()).toEqual([200, 200, 200, 200, 201]);
     expect(new Set(same.map((response) => response.json<ExternalItemDto>().id)).size).toBe(1);
@@ -291,7 +294,7 @@ describe("外部条目", () => {
   });
 
   it("标题快照：合并时标题变了就更新（推送、不写审计），读不到（空串）不覆盖；换行并成空格、超长截到 200 字符", async () => {
-    const project = await createProject(context, alice, "订单中心");
+    const project = await createProject(context, alice, "订单中心", [bob]);
     const item = await ensureItem(alice, project.id, itemPayload("recA", "旧标题"));
     events = [];
     const renamed = await ensureItem(bob, project.id, itemPayload("recA", "新标题"), 200);
@@ -310,7 +313,7 @@ describe("外部条目", () => {
   });
 
   it("PATCH 更新标题快照：后写生效、不写审计；没变不推送；可以清空", async () => {
-    const project = await createProject(context, alice, "订单中心");
+    const project = await createProject(context, alice, "订单中心", [bob]);
     const item = await ensureItem(alice, project.id, itemPayload("recA", "旧标题"));
     events = [];
     const auditBefore = (await context.pool.query("SELECT 1 FROM audit_logs WHERE external_item_id = $1", [item.id])).rowCount;
@@ -331,7 +334,7 @@ describe("外部条目", () => {
   });
 
   it("列表按短代号升序，可按表筛；读一个；项目归档也能建立；参数不对 400、不在 404、没登录 401", async () => {
-    const project = await createProject(context, alice, "订单中心");
+    const project = await createProject(context, alice, "订单中心", [bob]);
     const a = await ensureItem(alice, project.id, itemPayload("recA"));
     const b = await ensureItem(alice, project.id, itemPayload("recB", "另一张表", { tableId: "tblOther" }));
     expect((await inject(alice, "PATCH", `/v2/projects/${project.id}`, { isArchived: true })).statusCode).toBe(200);
@@ -361,7 +364,7 @@ describe("外部条目", () => {
 
 describe("写入记录与 SuDuo 动态", () => {
   it("记一条写入：谁、Lark 账号、来自哪里、字段与新值；新值超过 1000 字符截断并标出；推 activity；审计属于外部条目", async () => {
-    const project = await createProject(context, alice, "订单中心");
+    const project = await createProject(context, alice, "订单中心", [bob]);
     const item = await ensureItem(alice, project.id, itemPayload("recA"));
     events = [];
     const long = "长".repeat(1_500);
@@ -405,7 +408,7 @@ describe("写入记录与 SuDuo 动态", () => {
   });
 
   it("参数不对 400（字段超过 50 个、种类不认识、缺 Lark 账号）；外部条目不在 404；没登录 401", async () => {
-    const project = await createProject(context, alice, "订单中心");
+    const project = await createProject(context, alice, "订单中心", [bob]);
     const item = await ensureItem(alice, project.id, itemPayload("recA"));
     const url = `/v2/external-items/${item.id}/writes`;
     const status = async (payload: Record<string, unknown>) => (await inject(alice, "POST", url, payload)).statusCode;
@@ -424,7 +427,7 @@ describe("写入记录与 SuDuo 动态", () => {
   });
 
   it("SuDuo 动态：只看这个外部条目的建立与写入，最新在前，游标分页；不在 404、游标不对 400", async () => {
-    const project = await createProject(context, alice, "订单中心");
+    const project = await createProject(context, alice, "订单中心", [bob]);
     const item = await ensureItem(alice, project.id, itemPayload("recA"));
     const other = await ensureItem(alice, project.id, itemPayload("recB"));
     for (const value of ["一", "二", "三"]) {
@@ -463,7 +466,7 @@ describe("写入记录与 SuDuo 动态", () => {
 
 describe("审计约束（数据库层）", () => {
   it("外部看板只属于项目；外部条目与改动提案必须挂外部条目、不挂需求；其余照旧必须属于需求；一条审计至多一个挂载目标", async () => {
-    const project = await createProject(context, alice, "订单中心");
+    const project = await createProject(context, alice, "订单中心", [bob]);
     const requirement = await createRequirement(context, alice, project.id);
     const item = await ensureItem(alice, project.id, itemPayload("recA"));
     const insert = (resourceType: string, requirementId: string | null, externalItemId: string | null) =>

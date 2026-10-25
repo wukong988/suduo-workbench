@@ -19,7 +19,7 @@ export interface WithEvents<T> {
 }
 
 /**
- * 推送是广播（房间对所有人可见），`viewer` 只对请求人有意义：
+ * 推送发给这个项目的所有成员（`/v2/events` 按连接的成员身份过滤），`viewer` 只对请求人有意义：
  * 事件里的房间一律带「中性」视角（未读 0），客户端应保留自己缓存里的 viewer。
  */
 export function broadcastRoom(room: RoomDto): RoomDto {

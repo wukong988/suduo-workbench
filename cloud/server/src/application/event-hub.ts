@@ -13,6 +13,8 @@ export class RequirementsEventHub {
     requirementVersion?: number;
     externalItemId?: string;
     what?: ExternalItemChangedPart;
+    /** `project.members_changed`：成员变动的当事人。 */
+    userId?: string;
   }): RequirementsEventDto {
     const event: RequirementsEventDto = {
       id: randomUUID(),
@@ -26,6 +28,7 @@ export class RequirementsEventHub {
         : { requirementVersion: input.requirementVersion }),
       ...(input.externalItemId === undefined ? {} : { externalItemId: input.externalItemId }),
       ...(input.what === undefined ? {} : { what: input.what }),
+      ...(input.userId === undefined ? {} : { userId: input.userId }),
       occurredAt: new Date().toISOString(),
     };
     for (const listener of this.listeners) {

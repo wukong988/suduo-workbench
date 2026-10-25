@@ -70,7 +70,8 @@ describe("requirements-service HTTP lifecycle", () => {
     const attachments = { close: vi.fn().mockResolvedValue(undefined) };
     const server = await buildHttpServer({
       config: testConfig(),
-      database: {} as Database,
+      // 实时事件流建立时读「我所在的项目」（项目成员与角色 K4）：这里不在任何项目里。
+      database: { query: vi.fn().mockResolvedValue({ rows: [] }) } as unknown as Database,
       auth: {} as AuthService,
       collaboration: {} as CollaborationService,
       attachments: attachments as unknown as AttachmentService,
@@ -121,7 +122,10 @@ describe("requirements-service HTTP lifecycle", () => {
       .mockResolvedValueOnce({ requirement, changed: true });
     const server = await buildHttpServer({
       config: testConfig(),
-      database: {} as Database,
+      // 访问守卫按需求查所属项目与请求人的角色（项目成员与角色 K1）：这里是成员。
+      database: {
+        query: vi.fn().mockResolvedValue({ rows: [{ project_id: requirement.projectId, agent_owner_id: null, role: "member" }] }),
+      } as unknown as Database,
       auth: {} as AuthService,
       collaboration: { updateRequirement } as unknown as CollaborationService,
       attachments: {} as AttachmentService,

@@ -16,6 +16,7 @@ import type {
   StartAgentRunResponse,
 } from "@suduo/cloud-contracts";
 import {
+  addMember,
   ageAgent,
   createProject,
   createUser,
@@ -45,15 +46,16 @@ interface Scene {
   asker: TestUser;
   room: RoomDto;
   agent: AgentDto;
+  projectId: string;
 }
 
 async function scene(label: string): Promise<Scene> {
   const owner = await createUser(context, `${label}开发`);
   const asker = await createUser(context, `${label}产品`);
-  const project = await createProject(context, owner, `${label}项目`);
+  const project = await createProject(context, owner, `${label}项目`, [asker]);
   const room = await defaultRoom(context, owner, project.id);
   const agent = await registerAgent(context, owner);
-  return { owner, asker, room, agent };
+  return { owner, asker, room, agent, projectId: project.id };
 }
 
 async function post<T>(user: TestUser, url: string, payload?: Record<string, unknown>, status = 200): Promise<T> {
@@ -146,7 +148,7 @@ describe("Agent 登记与心跳", () => {
     await post(owner, `/v2/agents/${agent.id}/heartbeat`, { browserActive: true });
     const presence = published.slice(before).filter((event) => event.type === "user.presence");
     expect(presence).toEqual([expect.objectContaining({ user: { id: owner.id, online: true }, projectId: null })]);
-    const project = await createProject(context, owner, "在线项目");
+    const project = await createProject(context, owner, "在线项目", [other]);
     const room = await defaultRoom(context, owner, project.id);
     const members = (await context.server.inject({
       method: "GET",
@@ -258,6 +260,7 @@ describe("共享", () => {
     expect(again.status).toBe("accepted");
 
     const other = await createUser(context, "另一个申请人");
+    await addMember(context, s.owner, s.projectId, other);
     const ignored = await post<AgentShareRequestDto>(other, `/v2/rooms/${s.room.id}/share-requests`, { agentId: s.agent.id }, 201);
     const resolved = await post<AgentShareRequestDto>(s.owner, `/v2/share-requests/${ignored.id}/resolve`, { action: "ignore" });
     expect(resolved.status).toBe("ignored");
@@ -451,7 +454,7 @@ describe("任务", () => {
 
     // 离线任务：所有者上线并共享后重试即排队；不在线时重试仍离线。
     const otherRoomOwner = await createUser(context, "离线重试人");
-    const project = await createProject(context, otherRoomOwner, "离线重试项目");
+    const project = await createProject(context, otherRoomOwner, "离线重试项目", [s.owner, s.asker]);
     const room2 = await defaultRoom(context, otherRoomOwner, project.id);
     const offline = await ask({ ...s, room: room2 });
     expect(offline.status).toBe("offline");
@@ -469,6 +472,8 @@ describe("任务", () => {
   it("停止：排队中直接停（触发人）；执行中只标记 stop_requested（所有者）；旁人 404", async () => {
     const s = await scene("停止");
     const bystander = await createUser(context, "旁观者");
+    // 旁观者是项目成员：验证的是任务的触发人 / 所有者授权，不是项目边界。
+    await addMember(context, s.owner, s.projectId, bystander);
     await openShare(context, s.owner, s.room.id, s.agent.id);
     const queued = await ask(s);
     await post(bystander, `/v2/agent-runs/${queued.id}/stop`, undefined, 404);

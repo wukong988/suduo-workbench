@@ -81,7 +81,7 @@ interface Setup {
 
 /** 外部讨论 + Alice 的 Codex 共享进来 + Bob @ 它，得到一次任务（Alice 的本机开始执行）。 */
 async function externalRun(): Promise<Setup> {
-  const project = await createProject(context, alice, "商城");
+  const project = await createProject(context, alice, "商城", [bob, carol]);
   const item = await json<ExternalItemDto>(
     alice,
     "POST",

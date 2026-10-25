@@ -116,8 +116,11 @@ export class AgentRunRepository {
     return row === undefined ? null : { ...mapRun(row).summary, events: row.events };
   }
 
-  /** 接收器用：按 Agent / 状态过滤；取排队时间最新的 200 条，按排队顺序返回。 */
-  async list(filter: { agentId?: string; status?: AgentRunStatus }): Promise<AgentRunSummaryDto[]> {
+  /**
+   * 接收器用：按 Agent / 状态过滤；取排队时间最新的 200 条，按排队顺序返回。
+   * 只含 viewerId 看得到的：他自己的 Agent 的任务（所有者本机），或他所在项目讨论里的任务（项目成员与角色 K6）。
+   */
+  async list(filter: { viewerId: string; agentId?: string; status?: AgentRunStatus }): Promise<AgentRunSummaryDto[]> {
     const result = await this.database.query<RunRow>(
       `
         SELECT * FROM (
@@ -125,12 +128,19 @@ export class AgentRunRepository {
           ${RUN_FROM}
           WHERE ($1::uuid IS NULL OR ar.agent_id = $1)
             AND ($2::varchar IS NULL OR ar.status = $2)
+            AND (
+              run_agent.owner_id = $3
+              OR EXISTS (
+                SELECT 1 FROM project_members viewer_member
+                WHERE viewer_member.project_id = run_room.project_id AND viewer_member.user_id = $3
+              )
+            )
           ORDER BY ar.queued_at DESC, ar.id DESC
           LIMIT 200
         ) recent
         ORDER BY recent.queued_at, recent.id
       `,
-      [filter.agentId ?? null, filter.status ?? null],
+      [filter.agentId ?? null, filter.status ?? null, filter.viewerId],
     );
     return result.rows.map((row) => mapRun(row).summary);
   }

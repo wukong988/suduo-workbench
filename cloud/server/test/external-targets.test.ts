@@ -101,7 +101,7 @@ async function audits(projectId: string, action: string) {
 
 describe("外部讨论", () => {
   it("在外部条目上建讨论：初始成员只有创建人 + 拉的人；缺省英文兜底名；审计带外部条目；推 room.changed 与 external_item.changed(rooms)", async () => {
-    const project = await createProject(context, alice, "商城");
+    const project = await createProject(context, alice, "商城", [bob, carol]);
     const item = await anchor(project.id);
     events.length = 0;
     roomEvents.length = 0;
@@ -149,7 +149,7 @@ describe("外部讨论", () => {
   });
 
   it("项目房间列表：缺省（老客户端）只有项目讨论 + 需求讨论；targets=external / all；参数不认识报 400", async () => {
-    const project = await createProject(context, alice, "商城");
+    const project = await createProject(context, alice, "商城", [bob, carol]);
     const requirement = await createRequirement(context, alice, project.id, { title: "技术需求" });
     const requirementRoom = await json<RoomDto>(alice, "POST", `/v2/requirements/${requirement.id}/rooms`, { name: "REQ-1 讨论" }, 201);
     const item = await anchor(project.id);
@@ -171,7 +171,7 @@ describe("外部讨论", () => {
   });
 
   it("发言即加入、已读、改名 / 归档的审计带外部条目；共享开关的审计也带", async () => {
-    const project = await createProject(context, alice, "商城");
+    const project = await createProject(context, alice, "商城", [bob, carol]);
     const item = await anchor(project.id);
     const room = await json<RoomDto>(alice, "POST", `/v2/external-items/${item.id}/rooms`, { name: "外部讨论" }, 201);
     roomEvents.length = 0;
@@ -193,7 +193,7 @@ describe("外部讨论", () => {
   });
 
   it("外部条目列表带 counts=1 时有讨论数（含已归档）与看的人的未读（只算没归档、已加入的）；缺省不算", async () => {
-    const project = await createProject(context, alice, "商城");
+    const project = await createProject(context, alice, "商城", [bob, carol]);
     const first = await anchor(project.id, "recA");
     const second = await anchor(project.id, "recB", "另一行");
     const room = await json<RoomDto>(alice, "POST", `/v2/external-items/${first.id}/rooms`, { name: "讨论一", memberIds: [bob.id] }, 201);
@@ -222,7 +222,7 @@ describe("外部讨论", () => {
   });
 
   it("看板配置带这个项目接过的全部表（现在的与换表前的，断开后也还在）", async () => {
-    const project = await createProject(context, alice, "商城");
+    const project = await createProject(context, alice, "商城", [bob, carol]);
     const url = `/v2/projects/${project.id}/external-board`;
     expect(await json(alice, "GET", url)).toEqual({ board: null, knownTables: [] });
     const board = {
@@ -246,7 +246,7 @@ describe("外部讨论", () => {
   });
 
   it("外部讨论任务的读取说明：progress / complete 带了就记下、没带不改；重试清掉", async () => {
-    const project = await createProject(context, alice, "商城");
+    const project = await createProject(context, alice, "商城", [bob, carol]);
     const item = await anchor(project.id);
     const room = await json<RoomDto>(alice, "POST", `/v2/external-items/${item.id}/rooms`, { name: "外部讨论" }, 201);
     const agent = await registerAgent(context, alice);
@@ -293,7 +293,7 @@ describe("外部讨论", () => {
 
 describe("外部条目上的共享对象与协作记录", () => {
   it("共享对象：发布 / 列表 / 读 / 撤回；新 DTO 带 externalItemId 不带 requirementId；审计挂外部条目；推 external_item.changed(shared_items)；需求的接口不变", async () => {
-    const project = await createProject(context, alice, "商城");
+    const project = await createProject(context, alice, "商城", [bob, carol]);
     const item = await anchor(project.id);
     const requirement = await createRequirement(context, alice, project.id, { title: "技术需求" });
     events.length = 0;
@@ -332,7 +332,7 @@ describe("外部条目上的共享对象与协作记录", () => {
   });
 
   it("协作记录：两条 ON CONFLICT 各管各的（同一编号在需求与外部条目上互不覆盖）；再报更新状态；旧状态不盖新状态；推 external_item.changed(ai_activity)", async () => {
-    const project = await createProject(context, alice, "商城");
+    const project = await createProject(context, alice, "商城", [bob, carol]);
     const item = await anchor(project.id);
     const requirement = await createRequirement(context, alice, project.id, { title: "技术需求" });
     const url = `/v2/external-items/${item.id}/ai-activity`;
@@ -362,7 +362,7 @@ describe("外部条目上的共享对象与协作记录", () => {
   });
 
   it("数据库约束：共享对象 / 协作记录恰好挂一个目标；外部讨论的形状", async () => {
-    const project = await createProject(context, alice, "商城");
+    const project = await createProject(context, alice, "商城", [bob, carol]);
     const item = await anchor(project.id);
     const requirement = await createRequirement(context, alice, project.id, { title: "技术需求" });
     await expect(

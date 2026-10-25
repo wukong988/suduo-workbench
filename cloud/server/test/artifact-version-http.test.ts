@@ -410,6 +410,8 @@ async function createRequirement(
       `,
       [projectId, actorId],
     );
+    // 项目只对成员可见（项目成员与角色）：直接写库建的项目，创建者同样是管理员。
+    await pool.query("INSERT INTO project_members (project_id, user_id, role) VALUES ($1, $2, 'admin')", [projectId, actorId]);
   }
   const requirementId = randomUUID();
   await pool.query(

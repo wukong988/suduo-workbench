@@ -36,8 +36,10 @@ export class CollaborationService {
     return this.repository.createProject(actorId, nonBlank(request.name, "Project name"));
   }
 
-  listProjects(query: ListProjectsQuery) {
+  /** 只列 viewerId 所在的项目，带他的角色（项目成员与角色 K6）。 */
+  listProjects(viewerId: string, query: ListProjectsQuery) {
     return this.repository.listProjects({
+      viewerId,
       includeArchived: query.includeArchived ?? false,
       ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
       limit: pageLimit(query.limit),
@@ -126,8 +128,9 @@ export class CollaborationService {
     });
   }
 
-  async listRequirementsByIds(query: ListRequirementsByIdsQuery) {
-    return { items: await this.repository.listRequirementsByIds(requirementIds(query.ids)) };
+  /** 只回 viewerId 所在项目的需求；其余 id 当作不存在、不出现在结果里（K6）。 */
+  async listRequirementsByIds(viewerId: string, query: ListRequirementsByIdsQuery) {
+    return { items: await this.repository.listRequirementsByIds(viewerId, requirementIds(query.ids)) };
   }
 
   getProjectStats(projectId: string, query: ProjectStatsQuery) {
@@ -187,8 +190,10 @@ export class CollaborationService {
     });
   }
 
-  listAudit(query: ListAuditQuery) {
+  /** 只含 viewerId 所在项目的记录（K6）。 */
+  listAudit(viewerId: string, query: ListAuditQuery) {
     return this.repository.listAudit({
+      viewerId,
       ...optionalResource(query.resourceType, query.resourceId),
       ...(query.projectId === undefined ? {} : { projectId: query.projectId }),
       ...(query.cursor === undefined ? {} : { cursor: query.cursor }),

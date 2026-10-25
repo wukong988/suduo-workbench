@@ -33,7 +33,7 @@ import { runMigrations } from "../src/infrastructure/migration-runner.js";
 import { LocalDiskBlobStore } from "../src/infrastructure/storage/local-disk-blob-store.js";
 import { UserRepository } from "../src/infrastructure/user-repository.js";
 import { ignoreTerminatedConnections } from "./pg-test-support.js";
-import { createProject, createRequirement, createUser, type RoomsTestContext, type TestUser } from "./rooms-test-support.js";
+import { addMember, createProject, createRequirement, createUser, type RoomsTestContext, type TestUser } from "./rooms-test-support.js";
 
 /** 评论文件（需求附件评论文件与优先级 S3）：上传、随评论发出、只有文件的评论、下载、存为附件。 */
 
@@ -284,6 +284,7 @@ describe("评论文件：下载与存为附件", () => {
   it("存为附件：复制成新附件（上传人是操作人），可重复存；推 attachment.changed；原评论文件不变", async () => {
     const { user, requirement } = await setupRequirement("评论人");
     const saver = await createUser(context, "存附件的人");
+    await addMember(context, user, requirement.projectId, saver);
     const content = Buffer.from("screenshot-bytes");
     const file = await uploaded(user, requirement.id, "报错截图.png", content);
     await postComment(user, requirement.id, { body: "看图", fileIds: [file.id] });

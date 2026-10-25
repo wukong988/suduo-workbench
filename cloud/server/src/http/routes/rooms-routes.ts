@@ -17,6 +17,7 @@ import { roomFileDisposition } from "../../application/rooms/file-types.js";
 import type { RequirementsEventHub } from "../../application/event-hub.js";
 import type { RoomsModule } from "../../application/rooms/module.js";
 import { parseRangeHeader } from "../../infrastructure/storage/blob-store.js";
+import { member } from "../../application/access/route-access.js";
 import { actorId, contentDisposition, emit, headerValue, idSchema } from "../http-helpers.js";
 import { singleMultipartFile } from "../multipart.js";
 
@@ -28,7 +29,7 @@ export async function defaultEmptyBody(request: FastifyRequest): Promise<void> {
 }
 
 /**
- * 房间、成员、已读、消息、文件（模块「房间」「消息」「媒体」）。全部需登录。
+ * 房间、成员、已读、消息、文件（模块「房间」「消息」「媒体」）。全部需登录、只对项目成员开放（访问声明见各路由的 config.access）。
  * `events`：外部讨论建好后推 `external_item.changed {what: rooms}`（需求事件那条通道，X5），前端据此重取这一行的讨论与卡片上的计数。
  */
 export function registerRoomRoutes(server: FastifyInstance, module: RoomsModule, events?: RequirementsEventHub): void {
@@ -36,20 +37,21 @@ export function registerRoomRoutes(server: FastifyInstance, module: RoomsModule,
 
   server.get<{ Params: { projectId: string }; Querystring: ListProjectRoomsQuery }>(
     "/v2/projects/:projectId/rooms",
-    { schema: { params: idSchema("projectId"), querystring: SCHEMAS.listProjectRooms } },
+    { config: member("project"), schema: { params: idSchema("projectId"), querystring: SCHEMAS.listProjectRooms } },
     async (request) => module.rooms.listProjectRooms(actorId(request), request.params.projectId, request.query.targets),
   );
 
   // 外部条目（Lark 的一行）上的讨论（需求看板接入 Lark X5，需求 4.7）。
   server.get<{ Params: { externalItemId: string } }>(
     "/v2/external-items/:externalItemId/rooms",
-    { schema: { params: idSchema("externalItemId") } },
+    { config: member("externalItem"), schema: { params: idSchema("externalItemId") } },
     async (request) => module.rooms.listExternalItemRooms(actorId(request), request.params.externalItemId),
   );
 
   server.post<{ Params: { externalItemId: string }; Body: CreateExternalItemRoomRequest }>(
     "/v2/external-items/:externalItemId/rooms",
     {
+      config: member("externalItem"),
       preValidation: defaultEmptyBody,
       schema: { params: idSchema("externalItemId"), body: SCHEMAS.createExternalItemRoom },
     },
@@ -65,13 +67,14 @@ export function registerRoomRoutes(server: FastifyInstance, module: RoomsModule,
 
   server.get<{ Params: { requirementId: string } }>(
     "/v2/requirements/:requirementId/rooms",
-    { schema: { params: idSchema("requirementId") } },
+    { config: member("requirement"), schema: { params: idSchema("requirementId") } },
     async (request) => module.rooms.listRequirementRooms(actorId(request), request.params.requirementId),
   );
 
   server.post<{ Params: { requirementId: string }; Body: CreateRequirementRoomRequest }>(
     "/v2/requirements/:requirementId/rooms",
     {
+      config: member("requirement"),
       preValidation: defaultEmptyBody,
       schema: { params: idSchema("requirementId"), body: SCHEMAS.createRequirementRoom },
     },
@@ -86,25 +89,26 @@ export function registerRoomRoutes(server: FastifyInstance, module: RoomsModule,
 
   server.get<{ Params: { roomId: string } }>(
     "/v2/rooms/:roomId",
-    { schema: { params: idSchema("roomId") } },
+    { config: member("room"), schema: { params: idSchema("roomId") } },
     async (request) => module.rooms.get(actorId(request), request.params.roomId),
   );
 
   server.patch<{ Params: { roomId: string }; Body: UpdateRoomRequest }>(
     "/v2/rooms/:roomId",
-    { schema: { params: idSchema("roomId"), body: SCHEMAS.updateRoom } },
+    { config: member("room"), schema: { params: idSchema("roomId"), body: SCHEMAS.updateRoom } },
     async (request) => emit(realtime, await module.rooms.update(actorId(request), request.params.roomId, request.body)),
   );
 
   server.get<{ Params: { roomId: string } }>(
     "/v2/rooms/:roomId/members",
-    { schema: { params: idSchema("roomId") } },
+    { config: member("room"), schema: { params: idSchema("roomId") } },
     async (request) => module.rooms.listMembers(request.params.roomId),
   );
 
   server.post<{ Params: { roomId: string }; Body: AddRoomMembersRequest }>(
     "/v2/rooms/:roomId/members",
     {
+      config: member("room"),
       preValidation: defaultEmptyBody,
       schema: { params: idSchema("roomId"), body: SCHEMAS.addRoomMembers },
     },
@@ -115,20 +119,20 @@ export function registerRoomRoutes(server: FastifyInstance, module: RoomsModule,
   // 已读：个人状态，不写审计、不推送；返回当前用户在房间里的视角。
   server.post<{ Params: { roomId: string }; Body: MarkRoomReadRequest }>(
     "/v2/rooms/:roomId/read",
-    { schema: { params: idSchema("roomId"), body: SCHEMAS.markRoomRead } },
+    { config: member("room"), schema: { params: idSchema("roomId"), body: SCHEMAS.markRoomRead } },
     async (request) => module.rooms.markRead(actorId(request), request.params.roomId, request.body),
   );
 
   server.get<{ Params: { roomId: string }; Querystring: ListRoomMessagesQuery }>(
     "/v2/rooms/:roomId/messages",
-    { schema: { params: idSchema("roomId"), querystring: SCHEMAS.listRoomMessages } },
+    { config: member("room"), schema: { params: idSchema("roomId"), querystring: SCHEMAS.listRoomMessages } },
     async (request) => module.messages.list(request.params.roomId, request.query),
   );
 
   // 发消息：新消息 201；按客户端 ID 合并到已有消息时 200（不重复建任务、不重复推送）。
   server.post<{ Params: { roomId: string }; Body: SendRoomMessageRequest }>(
     "/v2/rooms/:roomId/messages",
-    { schema: { params: idSchema("roomId"), body: SCHEMAS.sendRoomMessage } },
+    { config: member("room"), schema: { params: idSchema("roomId"), body: SCHEMAS.sendRoomMessage } },
     async (request, reply) => {
       const result = emit(
         realtime,
@@ -140,14 +144,14 @@ export function registerRoomRoutes(server: FastifyInstance, module: RoomsModule,
 
   server.get<{ Params: { roomId: string }; Querystring: SearchRoomMessagesQuery }>(
     "/v2/rooms/:roomId/messages/search",
-    { schema: { params: idSchema("roomId"), querystring: SCHEMAS.searchRoomMessages } },
+    { config: member("room"), schema: { params: idSchema("roomId"), querystring: SCHEMAS.searchRoomMessages } },
     async (request) => module.messages.search(request.params.roomId, request.query),
   );
 
   // 上传：multipart 单个 `file` 字段；文件先传，发消息时再关联。
   server.post<{ Params: { roomId: string }; Body: Readable }>(
     "/v2/rooms/:roomId/files",
-    { schema: { params: idSchema("roomId") } },
+    { config: member("room"), schema: { params: idSchema("roomId") } },
     async (request, reply) => {
       const contentType = headerValue(request.headers["content-type"]);
       if (!contentType || !(request.body instanceof Readable)) {
@@ -181,7 +185,7 @@ export function registerRoomRoutes(server: FastifyInstance, module: RoomsModule,
   // 下载 / 内联 / 分段（视频拖动进度）。下载不写审计。
   server.get<{ Params: { fileId: string }; Querystring: { disposition?: "inline" | "attachment" } }>(
     "/v2/room-files/:fileId/content",
-    { schema: { params: idSchema("fileId"), querystring: SCHEMAS.roomFileContentQuery } },
+    { config: member("roomFile"), schema: { params: idSchema("fileId"), querystring: SCHEMAS.roomFileContentQuery } },
     async (request, reply) => {
       const record = await module.files.find(request.params.fileId);
       const size = record.file.sizeBytes;

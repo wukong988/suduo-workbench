@@ -36,9 +36,11 @@ export class AgentRunService {
     private readonly runs: AgentRunRepository,
   ) {}
 
-  async list(query: ListAgentRunsQuery): Promise<ListAgentRunsResponse> {
+  /** 跨项目（项目成员与角色 K6）：viewerId 自己的 Agent 的任务全部可见（接收器拉任务），其余只含他所在项目讨论里的。 */
+  async list(viewerId: string, query: ListAgentRunsQuery): Promise<ListAgentRunsResponse> {
     return {
       items: await this.runs.list({
+        viewerId,
         ...(query.agentId === undefined ? {} : { agentId: query.agentId }),
         ...(query.status === undefined ? {} : { status: query.status }),
       }),

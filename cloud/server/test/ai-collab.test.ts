@@ -10,7 +10,7 @@ import type {
   SharedItemDetailDto,
 } from "@suduo/cloud-contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createProject, createRequirement, createUser, setupRoomsTest, type RoomsTestContext, type TestUser } from "./rooms-test-support.js";
+import { addMember, createProject, createRequirement, createUser, setupRoomsTest, type RoomsTestContext, type TestUser } from "./rooms-test-support.js";
 
 /** 多 Agent 协作的团队共享部分（迁移 017，技术设计 2.13）：需求共享对象、项目 AI 规范、协作记录。 */
 
@@ -34,7 +34,7 @@ afterEach(async () => {
 const handoff = { summary: "导出接口做完一半", decisions: ["按月分页"], todo: ["补测试"], risks: ["时区"], branch: "suduo/REQ-1-codex", files: ["src/export.ts"] };
 
 async function requirementOf(user: TestUser) {
-  const project = await createProject(context, user, "订单中心");
+  const project = await createProject(context, user, "订单中心", [alice, bob].filter((member) => member.id !== user.id));
   return createRequirement(context, user, project.id, { title: "订单导出" });
 }
 
@@ -91,6 +91,7 @@ describe("需求共享对象", () => {
     expect(again.json<SharedItemDetailDto>()).toMatchObject({ retractedAt: retracted.retractedAt, retractedBy: { id: bob.id } });
     expect(events).toHaveLength(1);
     const carol = await createUser(context, "Carol");
+    await addMember(context, alice, requirement.projectId, carol);
     expect((await context.server.inject({ method: "GET", url: `/v2/shared-items/${item.id}`, headers: carol.headers })).json<SharedItemDetailDto>()).toMatchObject({ content: null, readCount: 1 });
     const missing = "00000000-0000-4000-8000-000000000000";
     expect((await context.server.inject({ method: "GET", url: `/v2/shared-items/${missing}`, headers: bob.headers })).statusCode).toBe(404);
@@ -165,7 +166,7 @@ describe("需求共享对象", () => {
 
 describe("项目 AI 规范", () => {
   it("从没写过是版本 0；保存即新版本，内容没变不新增；别人保存成为新版本（两次修改都可见、内容按版本取得回）；推 ai_rules.changed", async () => {
-    const project = await createProject(context, alice, "订单中心");
+    const project = await createProject(context, alice, "订单中心", [bob]);
     const url = `/v2/projects/${project.id}/ai-rules`;
     expect((await context.server.inject({ method: "GET", url, headers: bob.headers })).json<ProjectAiRulesDto>()).toEqual({
       projectId: project.id,
@@ -201,7 +202,7 @@ describe("项目 AI 规范", () => {
   });
 
   it("同时保存不拒绝：依次成为两个版本（ADR-0004）；超过 32 KB（按 UTF-8 字节）报参数错", async () => {
-    const project = await createProject(context, alice, "订单中心");
+    const project = await createProject(context, alice, "订单中心", [bob]);
     const url = `/v2/projects/${project.id}/ai-rules`;
     const results = await Promise.all([
       context.server.inject({ method: "PUT", url, headers: alice.headers, payload: { content: "A 的规范" } }),

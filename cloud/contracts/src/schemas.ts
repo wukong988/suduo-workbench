@@ -26,6 +26,7 @@ import {
   EXTERNAL_WRITE_OPERATIONS,
   EXTERNAL_WRITE_ORIGIN_KINDS,
 } from "./external-boards.js";
+import { PROJECT_ROLES } from "./projects.js";
 import { AGENT_KIND_PATTERN } from "./rooms.js";
 import { PROJECT_STATS_WINDOWS } from "./stats.js";
 import { REQUIREMENT_STATUSES } from "./status.js";
@@ -257,6 +258,33 @@ export const REQUIREMENTS_V2_SCHEMAS = {
     required: ["id"],
     properties: {
       id: { type: "string", format: "uuid" },
+    },
+  },
+  /** 项目成员（项目成员与角色 4.2）：路径里的项目与成员。 */
+  projectMemberParams: {
+    type: "object",
+    additionalProperties: false,
+    required: ["projectId", "userId"],
+    properties: {
+      projectId: { type: "string", format: "uuid" },
+      userId: { type: "string", format: "uuid" },
+    },
+  },
+  addProjectMember: {
+    type: "object",
+    additionalProperties: false,
+    required: ["userId", "role"],
+    properties: {
+      userId: { type: "string", format: "uuid" },
+      role: { type: "string", enum: PROJECT_ROLES },
+    },
+  },
+  updateProjectMember: {
+    type: "object",
+    additionalProperties: false,
+    required: ["role"],
+    properties: {
+      role: { type: "string", enum: PROJECT_ROLES },
     },
   },
   /** 发布需求共享对象：内容的结构与大小由服务端按种类再查。 */

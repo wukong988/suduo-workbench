@@ -1,0 +1,184 @@
+import type {
+  AddProjectMemberRequest,
+  ListProjectMembersResponse,
+  ProjectMemberAuditAction,
+  ProjectMemberAuditSnapshot,
+  ProjectMemberDto,
+  ProjectRole,
+} from "@suduo/cloud-contracts";
+import { insertAuditLog } from "../infrastructure/audit-log.js";
+import type { Database, QueryExecutor } from "../infrastructure/database.js";
+import type { ProjectMemberRepository } from "../infrastructure/project-member-repository.js";
+import { ApplicationError, notFound } from "./errors.js";
+import type { MembershipChange } from "./access/membership-directory.js";
+import type { DepartureOutcome } from "./rooms/share-service.js";
+
+/** 成员离开项目时的级联（房间模块提供；没注册房间时没有）。 */
+export interface MemberDepartureCascade {
+  closeForDepartedMember(client: QueryExecutor, input: { actorId: string; projectId: string; userId: string }): Promise<DepartureOutcome>;
+}
+
+/** 成员变动的结果：提交后要做的事（更新实时事件的成员集合、推 `project.members_changed`、推级联的房间事件）。 */
+export interface MemberChangeOutcome<T> {
+  value: T;
+  /** 有实际变化（加入、改了角色、移除）。没变化时不推事件。 */
+  changed: boolean;
+  /** 成员身份的变化（加入 / 离开）；只改角色时为 null。 */
+  membership: MembershipChange | null;
+  /** 离开项目时级联改动的对象；其余为 null。 */
+  departure: DepartureOutcome | null;
+}
+
+export const PROJECT_ADMIN_REQUIRED_MESSAGE = "Only project admins can do this";
+
+export function projectAdminRequired(): ApplicationError {
+  return new ApplicationError(403, "PROJECT_ADMIN_REQUIRED", PROJECT_ADMIN_REQUIRED_MESSAGE);
+}
+
+/**
+ * 项目成员（项目成员与角色 4.1 / 4.8，技术设计 4.2 / K9，ADR-0024）。
+ * 角色与成员身份的判断（谁能调）在路由的访问声明里；这里只管名单本身、「至少一位管理员」（需求 R3）与离开项目的级联。
+ * 一致性（ADR-0004）：重复加入按改角色合并、不报冲突；同一项目的变动按项目行依次进行，只为 R3 的判断不被并发绕过。
+ */
+export class ProjectMemberService {
+  constructor(
+    private readonly database: Database,
+    private readonly members: ProjectMemberRepository,
+    private readonly cascade: MemberDepartureCascade | null,
+  ) {}
+
+  async list(projectId: string): Promise<ListProjectMembersResponse> {
+    return { items: await this.members.list(projectId) };
+  }
+
+  /** 加入一位已注册的用户；已是成员时按改角色处理（合并，不报冲突）。`created` 区分 201 / 200。 */
+  async add(
+    actorId: string,
+    projectId: string,
+    request: AddProjectMemberRequest,
+  ): Promise<MemberChangeOutcome<{ member: ProjectMemberDto; created: boolean }>> {
+    return this.database.transaction(async (client) => {
+      await this.members.lockProject(client, projectId);
+      const user = await this.members.findUser(client, request.userId);
+      if (user === null) throw notFound("User");
+      const existing = await this.members.find(client, projectId, request.userId);
+      if (existing !== null) {
+        const changed = await this.changeRole(client, actorId, projectId, existing, request.role);
+        const member = await this.requireMember(client, projectId, request.userId);
+        return { value: { member, created: false }, changed, membership: null, departure: null };
+      }
+      await this.members.insert(client, { projectId, userId: request.userId, role: request.role, addedBy: actorId });
+      await this.audit(client, actorId, projectId, request.userId, "project_member.added", null, {
+        userId: user.id,
+        displayName: user.displayName,
+        role: request.role,
+      });
+      const member = await this.requireMember(client, projectId, request.userId);
+      return {
+        value: { member, created: true },
+        changed: true,
+        membership: { projectId, userId: request.userId, member: true },
+        departure: null,
+      };
+    });
+  }
+
+  /** 改角色；把最后一位管理员降为成员 409。 */
+  async updateRole(actorId: string, projectId: string, userId: string, role: ProjectRole): Promise<MemberChangeOutcome<ProjectMemberDto>> {
+    return this.database.transaction(async (client) => {
+      await this.members.lockProject(client, projectId);
+      const existing = await this.members.find(client, projectId, userId);
+      if (existing === null) throw notFound("Project member");
+      const changed = await this.changeRole(client, actorId, projectId, existing, role);
+      return { value: await this.requireMember(client, projectId, userId), changed, membership: null, departure: null };
+    });
+  }
+
+  /**
+   * 移除（管理员）或退出（自己）。最后一位管理员 409。级联（K9，同一事务）：关闭他在这个项目讨论里的共享、停掉相应任务、
+   * 忽略与他有关的未处理共享申请。`actorRole` 是请求人当下的角色（访问守卫查到的）。
+   */
+  async remove(
+    actorId: string,
+    actorRole: ProjectRole | null,
+    projectId: string,
+    userId: string,
+  ): Promise<MemberChangeOutcome<null>> {
+    const leaving = userId === actorId;
+    if (!leaving && actorRole !== "admin") throw projectAdminRequired();
+    return this.database.transaction(async (client) => {
+      await this.members.lockProject(client, projectId);
+      const existing = await this.members.find(client, projectId, userId);
+      if (existing === null) throw notFound("Project member");
+      if (existing.role === "admin") await this.assertAnotherAdmin(client, projectId);
+      await this.members.delete(client, projectId, userId);
+      await this.audit(
+        client,
+        actorId,
+        projectId,
+        userId,
+        leaving ? "project_member.left" : "project_member.removed",
+        snapshot(existing, existing.role),
+        null,
+      );
+      const departure = this.cascade === null ? null : await this.cascade.closeForDepartedMember(client, { actorId, projectId, userId });
+      return { value: null, changed: true, membership: { projectId, userId, member: false }, departure };
+    });
+  }
+
+  private async changeRole(
+    client: QueryExecutor,
+    actorId: string,
+    projectId: string,
+    existing: ProjectMemberDto,
+    role: ProjectRole,
+  ): Promise<boolean> {
+    if (existing.role === role) return false;
+    if (existing.role === "admin") await this.assertAnotherAdmin(client, projectId);
+    await this.members.updateRole(client, projectId, existing.userId, role);
+    await this.audit(client, actorId, projectId, existing.userId, "project_member.role_changed", snapshot(existing, existing.role), snapshot(existing, role));
+    return true;
+  }
+
+  /**
+   * 至少一位管理员（需求 R3、ADR-0024 决策 5）：拿掉后项目无人能管成员与设置，没有系统管理员时人不能自己恢复，所以拒绝，
+   * 并说明「先指定另一位管理员」。
+   */
+  private async assertAnotherAdmin(client: QueryExecutor, projectId: string): Promise<void> {
+    if ((await this.members.adminCount(client, projectId)) <= 1) {
+      throw new ApplicationError(409, "PROJECT_LAST_ADMIN", "A project needs at least one admin. Make someone else an admin first");
+    }
+  }
+
+  private async requireMember(client: QueryExecutor, projectId: string, userId: string): Promise<ProjectMemberDto> {
+    const member = await this.members.find(client, projectId, userId);
+    if (member === null) throw notFound("Project member");
+    return member;
+  }
+
+  private async audit(
+    client: QueryExecutor,
+    actorId: string,
+    projectId: string,
+    userId: string,
+    action: ProjectMemberAuditAction,
+    before: ProjectMemberAuditSnapshot | null,
+    after: ProjectMemberAuditSnapshot | null,
+  ): Promise<void> {
+    await insertAuditLog(client, {
+      actorId,
+      projectId,
+      requirementId: null,
+      externalItemId: null,
+      resourceType: "project_member",
+      resourceId: userId,
+      action,
+      before: before === null ? null : { ...before },
+      after: after === null ? null : { ...after },
+    });
+  }
+}
+
+function snapshot(member: ProjectMemberDto, role: ProjectRole): ProjectMemberAuditSnapshot {
+  return { userId: member.userId, displayName: member.displayName, role };
+}

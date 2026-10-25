@@ -88,6 +88,8 @@ export const AUDIT_RESOURCE_TYPES = [
   "external_item",
   /** 讨论里的改动提案（X6）：同样属于外部条目（讨论所属的那一行）。 */
   "change_proposal",
+  /** 项目成员的加入、移除、退出、改角色（项目成员与角色 4.8）：只属于项目，resource_id 是当事人的用户 id。 */
+  "project_member",
 ] as const;
 
 export type AuditResourceType = (typeof AUDIT_RESOURCE_TYPES)[number];
@@ -170,6 +172,20 @@ export const EXTERNAL_BOARD_AUDIT_ACTIONS = [
 
 export type ExternalBoardAuditAction = (typeof EXTERNAL_BOARD_AUDIT_ACTIONS)[number];
 
+/**
+ * 项目成员变动的审计动作（项目成员与角色 4.8，before / after 见 `ProjectMemberAuditSnapshot`）：加入、被移除、自己退出、改角色。
+ * 同房间动作，暂不并入 `AUDIT_ACTIONS`（前端穷举文案表，并入会让旧界面编译失败）；`GET /v2/audit` 默认不返回它们，
+ * 带 `resourceType=project_member` 时只返回它们（项目的成员变动记录）。前端补齐文案后可并入 `AUDIT_ACTIONS`。
+ */
+export const PROJECT_MEMBER_AUDIT_ACTIONS = [
+  "project_member.added",
+  "project_member.removed",
+  "project_member.left",
+  "project_member.role_changed",
+] as const;
+
+export type ProjectMemberAuditAction = (typeof PROJECT_MEMBER_AUDIT_ACTIONS)[number];
+
 /** 服务端实际写入审计表的全部动作。 */
 export const RECORDED_AUDIT_ACTIONS = [
   ...AUDIT_ACTIONS,
@@ -178,6 +194,7 @@ export const RECORDED_AUDIT_ACTIONS = [
   ...ROOM_AUDIT_ACTIONS,
   ...AI_COLLAB_AUDIT_ACTIONS,
   ...EXTERNAL_BOARD_AUDIT_ACTIONS,
+  ...PROJECT_MEMBER_AUDIT_ACTIONS,
 ] as const;
 
 export type RecordedAuditAction = (typeof RECORDED_AUDIT_ACTIONS)[number];
@@ -193,6 +210,18 @@ export interface AuditEntryDto {
   createdAt: string;
 }
 
+/**
+ * `GET /v2/audit?resourceType=project_member` 返回的条目：动作是 `PROJECT_MEMBER_AUDIT_ACTIONS` 之一（`AuditEntryDto.action`
+ * 的类型过渡期内不放宽，免得旧界面的穷举表编译失败）。
+ */
+export interface ProjectMemberAuditEntryDto extends Omit<AuditEntryDto, "action" | "resourceType"> {
+  resourceType: "project_member";
+  action: ProjectMemberAuditAction;
+}
+
+/**
+ * 只含请求人所在项目的记录（项目成员与角色 K6）：带 projectId 而不是这个项目的成员时为空页（与项目不存在时相同）。
+ */
 export interface ListAuditQuery extends RequirementsCursorQuery {
   resourceType?: AuditResourceType;
   resourceId?: string;
@@ -245,6 +274,11 @@ export const REQUIREMENTS_EVENT_TYPES = [
   "external_board.changed",
   /** 外部条目有变化（带 externalItemId 与 what）。较早的客户端不认识，直接忽略。 */
   "external_item.changed",
+  /**
+   * 项目成员有变动（加入、移除、退出、改角色；新建项目时创建者加入也推）：带 userId（当事人）。推给项目成员与当事人
+   * （被移出的人也收到这一条，之后不再收到这个项目的事件）。较早的客户端不认识，直接忽略。
+   */
+  "project.members_changed",
 ] as const;
 
 export type RequirementsEventType =
@@ -264,6 +298,8 @@ export interface RequirementsEventDto {
   externalItemId?: string;
   /** `external_item.changed` 带：这个外部条目哪一块变了，前端据此只重取那一块。 */
   what?: ExternalItemChangedPart;
+  /** `project.members_changed` 带：成员变动的当事人。 */
+  userId?: string;
   occurredAt: string;
 }
 

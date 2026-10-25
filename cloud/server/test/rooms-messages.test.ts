@@ -10,6 +10,7 @@ import type {
 import type { QueryExecutor } from "../src/infrastructure/database.js";
 import { RoomRepository } from "../src/infrastructure/rooms/room-repository.js";
 import {
+  addMember,
   createProject,
   createRequirement,
   createUser,
@@ -81,16 +82,20 @@ describe("项目默认房间", () => {
     expect(rename.statusCode).toBe(400);
     expect(rename.json()).toMatchObject({ error: { code: "VALIDATION_ERROR" } });
 
-    // 默认房间成员 = 全部用户（隐式，没有加入时间）。
+    // 默认房间成员 = 项目成员（隐式，没有加入时间）；不在项目里的人不算（项目成员与角色 K8）。
     const other = await createUser(context, "李娜");
+    const stranger = await createUser(context, "不在项目里的人");
+    await addMember(context, owner, project.id, other);
     const members = await context.server.inject({
       method: "GET",
       url: `/v2/rooms/${first.id}/members`,
       headers: other.headers,
     });
     const items = members.json<ListRoomMembersResponse>().items;
-    expect(items.map((item) => item.user.id)).toEqual(expect.arrayContaining([owner.id, other.id]));
+    expect(items.map((item) => item.user.id).sort()).toEqual([owner.id, other.id].sort());
+    expect(items.map((item) => item.user.id)).not.toContain(stranger.id);
     expect(items.every((item) => item.joinedAt === null)).toBe(true);
+    expect((await getRoom(owner, first.id)).memberCount).toBe(2);
   });
 
   it("不存在的项目 404", async () => {
@@ -193,7 +198,7 @@ describe("消息", () => {
   it("话题：回复计入根消息，回复的回复归到同一个根；最近回复者最多 3 个", async () => {
     const author = await createUser(context, "话题发起人");
     const repliers = await Promise.all(["甲", "乙", "丙", "丁"].map((name) => createUser(context, name)));
-    const project = await createProject(context, author, "话题项目");
+    const project = await createProject(context, author, "话题项目", repliers);
     const room = await defaultRoom(context, author, project.id);
     const root = await sendMessage(context, author, room.id, { body: "大家看看这个" });
     expect(root.thread).toBeNull();
@@ -226,7 +231,7 @@ describe("消息", () => {
   it("未读只算别人发的；@ 我 / @ 所有人计入 @ 未读；已读只前进", async () => {
     const alice = await createUser(context, "爱丽丝");
     const bob = await createUser(context, "鲍勃");
-    const project = await createProject(context, alice, "未读项目");
+    const project = await createProject(context, alice, "未读项目", [bob]);
     const room = await defaultRoom(context, alice, project.id);
     await sendMessage(context, alice, room.id, { body: "普通消息" });
     const mentionBob = await sendMessage(context, alice, room.id, {
@@ -388,7 +393,7 @@ describe("需求房间", () => {
     const tester = await createUser(context, "测试");
     const roomCreator = await createUser(context, "建房间的人");
     const outsider = await createUser(context, "路过的人");
-    const project = await createProject(context, pm, "需求房间项目");
+    const project = await createProject(context, pm, "需求房间项目", [developer, tester, roomCreator, outsider]);
     const requirement = await createRequirement(context, pm, project.id, { assigneeId: developer.id });
 
     const created = await context.server.inject({
@@ -440,6 +445,7 @@ describe("需求房间", () => {
 
     // 主动加入 / 拉人：已是成员的合并。
     const late = await createUser(context, "后来的人");
+    await addMember(context, pm, project.id, late);
     const add = await context.server.inject({
       method: "POST",
       url: `/v2/rooms/${room.id}/members`,
@@ -453,6 +459,24 @@ describe("需求房间", () => {
     const self = await context.server.inject({ method: "POST", url: `/v2/rooms/${room.id}/members`, headers: late.headers });
     expect(self.statusCode).toBe(200);
     expect(self.json<ListRoomMembersResponse>().items).toHaveLength(6);
+    // 只能拉项目成员（K8）：不在项目里的人 422，说明是谁，一个都不加。
+    const stranger = await createUser(context, "不在项目里的人");
+    const outside = await context.server.inject({
+      method: "POST",
+      url: `/v2/rooms/${room.id}/members`,
+      headers: pm.headers,
+      payload: { userIds: [stranger.id, tester.id] },
+    });
+    expect(outside.statusCode).toBe(422);
+    expect(outside.json()).toMatchObject({ error: { code: "ROOM_MEMBER_NOT_IN_PROJECT", details: { userIds: [stranger.id] } } });
+    const outsideOnCreate = await context.server.inject({
+      method: "POST",
+      url: `/v2/requirements/${requirement.id}/rooms`,
+      headers: pm.headers,
+      payload: { memberIds: [stranger.id] },
+    });
+    expect(outsideOnCreate.statusCode).toBe(422);
+    expect((await getRoom(pm, room.id)).memberCount).toBe(6);
 
     // 改名、自定名字。
     const renamed = await context.server.inject({

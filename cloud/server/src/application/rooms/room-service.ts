@@ -24,7 +24,8 @@ import { roomEvent, type WithEvents } from "./events.js";
 
 /**
  * 房间、成员、已读（模块「房间」）。
- * 房间对所有登录用户可见可加入，不做房间级权限；成员只决定未读、提醒与 @ 候选（需求 R1）。
+ * 房间对项目成员可见可加入（项目成员与角色 4.5，访问由路由声明判断），不做房间级权限；讨论成员只决定未读、提醒与 @ 候选（需求 R1）。
+ * 拉进讨论的人必须是项目成员（422 `ROOM_MEMBER_NOT_IN_PROJECT`，K8）。
  */
 export class RoomService {
   constructor(
@@ -66,6 +67,7 @@ export class RoomService {
       const requirement = await this.requireRequirement(client, requirementId);
       const extraMembers = request.memberIds ?? [];
       await this.assertUsersExist(client, extraMembers, "memberIds");
+      await this.assertProjectMembers(client, requirement.projectId, extraMembers, "memberIds");
       // 缺省名（英文兜底，与前端英文字典的 createDialog.defaultName 一致）：前端总会传按界面语言生成的名字，只有直接调接口不带 name 时才用到。
       const name = request.name === undefined ? `${formatRequirementNumber(requirement.number)} room` : roomName(request.name);
       const id = randomUUID();
@@ -76,12 +78,10 @@ export class RoomService {
         name,
         createdBy: actorId,
       });
-      const memberIds = [
-        actorId,
-        requirement.assigneeId,
-        requirement.createdBy,
-        ...extraMembers,
-      ].filter((value): value is string => value !== null);
+      // 负责人、需求创建人已不在项目里时不自动拉进来（负责人不自动清空，需求 4.6）。
+      const automatic = [requirement.assigneeId, requirement.createdBy].filter((value): value is string => value !== null);
+      const automaticMembers = await this.rooms.projectMemberIds(client, requirement.projectId, automatic);
+      const memberIds = [actorId, ...automatic.filter((id) => automaticMembers.has(id)), ...extraMembers];
       await this.rooms.addMembers(client, id, memberIds);
       await insertAuditLog(client, {
         actorId,
@@ -117,6 +117,7 @@ export class RoomService {
       const item = await this.requireExternalItem(client, externalItemId);
       const extraMembers = request.memberIds ?? [];
       await this.assertUsersExist(client, extraMembers, "memberIds");
+      await this.assertProjectMembers(client, item.projectId, extraMembers, "memberIds");
       // 缺省名（英文兜底，与前端英文字典的 larkRooms.defaultName 一致）：前端总会传按界面语言生成的名字。
       const name = request.name === undefined ? defaultExternalRoomName(item) : roomName(request.name);
       const id = randomUUID();
@@ -204,8 +205,8 @@ export class RoomService {
   }
 
   /**
-   * 加入或拉人（缺省 = 自己加入）。已是成员的跳过（合并）。
-   * 默认房间的成员是隐式的全部用户，不需要加，直接返回成员列表。
+   * 加入或拉人（缺省 = 自己加入）。已是成员的跳过（合并）。只能拉项目成员（422，K8）。
+   * 默认房间的成员是隐式的项目成员，不需要加，直接返回成员列表。
    */
   async addMembers(
     actorId: string,
@@ -217,6 +218,7 @@ export class RoomService {
       const room = await this.rooms.requireRef(roomId, client);
       if (room.kind === "project_default") return { room, added: [] as string[] };
       await this.assertUsersExist(client, userIds, "userIds");
+      await this.assertProjectMembers(client, room.projectId, userIds, "userIds");
       return { room, added: await this.rooms.addMembers(client, roomId, userIds) };
     });
     const members = { items: await this.rooms.listMembers(room) };
@@ -269,6 +271,21 @@ export class RoomService {
     const row = result.rows[0];
     if (row === undefined) throw notFound("External item");
     return { projectId: row.project_id, number: row.number, title: row.title_snapshot, source: row.source };
+  }
+
+  /**
+   * 拉进讨论的人必须是项目成员（项目成员与角色 K8，需求 4.5）：不是成员 422 `ROOM_MEMBER_NOT_IN_PROJECT`，列出是谁。
+   * 访问控制（ADR-0024：讨论只对项目成员开放），不是并发守卫。
+   */
+  private async assertProjectMembers(executor: QueryExecutor, projectId: string, userIds: readonly string[], field: string): Promise<void> {
+    const members = await this.rooms.projectMemberIds(executor, projectId, userIds);
+    const outside = [...new Set(userIds)].filter((id) => !members.has(id));
+    if (outside.length > 0) {
+      throw new ApplicationError(422, "ROOM_MEMBER_NOT_IN_PROJECT", "Only project members can be added to this discussion", {
+        field,
+        userIds: outside,
+      });
+    }
   }
 
   /** 引用的用户必须存在：输入校验（400），不是并发守卫。 */

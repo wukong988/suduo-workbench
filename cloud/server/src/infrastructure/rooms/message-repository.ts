@@ -327,9 +327,23 @@ export class MessageRepository {
  * 房间列表的「最后一条」也用它。
  */
 export function roomMessageSystem(kind: string | null, raw: unknown): RoomMessageSystemContent | null {
-  if (kind !== "change_proposal_applied" || raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
   const params = raw as Record<string, unknown>;
   const text = (key: string) => (typeof params[key] === "string" ? params[key] : "");
+  if (kind === "agent_share_closed") {
+    if (params["reason"] !== "owner_left_project") return null;
+    return {
+      kind: "agent_share_closed",
+      params: {
+        agentId: text("agentId"),
+        ownerName: text("ownerName"),
+        deviceName: text("deviceName"),
+        agentKind: text("agentKind"),
+        reason: "owner_left_project",
+      },
+    };
+  }
+  if (kind !== "change_proposal_applied") return null;
   const operation = params["operation"];
   if (operation !== "update" && operation !== "create" && operation !== "delete") return null;
   const fields = Array.isArray(params["fields"]) ? params["fields"].filter((field): field is string => typeof field === "string") : [];

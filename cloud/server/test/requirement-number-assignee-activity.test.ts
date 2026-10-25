@@ -323,7 +323,7 @@ describe("描述与负责人", () => {
   it("按负责人过滤：用户 id、me、none", async () => {
     const actor = await createUser("filter-me", "我");
     const colleague = await createUser("filter-other", "同事");
-    const project = await createProject(actor, "过滤项目");
+    const project = await createProject(actor, "过滤项目", [colleague]);
     const mine = await createRequirement(actor, project.id, { title: "我的", assigneeId: actor });
     const theirs = await createRequirement(actor, project.id, {
       title: "同事的",
@@ -502,7 +502,7 @@ describe("创建人筛选与新评论", () => {
   it("按创建人过滤：me 与用户 id，可与负责人筛选组合（我提的、还没人负责）", async () => {
     const actor = await createUser("creator-me", "我");
     const colleague = await createUser("creator-other", "同事");
-    const project = await createProject(actor, "创建人项目");
+    const project = await createProject(actor, "创建人项目", [colleague]);
     const mineUnassigned = await createRequirement(actor, project.id, { title: "我提的没人管" });
     await createRequirement(actor, project.id, { title: "我提的有人管", assigneeId: colleague });
     const theirs = await createRequirement(colleague, project.id, { title: "同事提的" });
@@ -520,7 +520,7 @@ describe("创建人筛选与新评论", () => {
   it("新评论数只算别人发的、在我上次打开之后的；打开后清零，别人再评论又加一", async () => {
     const actor = await createUser("unread-me", "我");
     const colleague = await createUser("unread-other", "同事");
-    const project = await createProject(actor, "新评论项目");
+    const project = await createProject(actor, "新评论项目", [colleague]);
     const requirement = await createRequirement(actor, project.id, { title: "要跟进的", assigneeId: actor });
     await createComment(colleague, requirement.id, "同事第一条");
     await createComment(actor, requirement.id, "我自己回的");
@@ -546,7 +546,7 @@ describe("创建人筛选与新评论", () => {
   it("带水位时只记到界面上看到的那条；已读位置只往后挪；从没打开过的只算最近 7 天", async () => {
     const actor = await createUser("watermark-me", "我");
     const colleague = await createUser("watermark-other", "同事");
-    const project = await createProject(actor, "水位项目");
+    const project = await createProject(actor, "水位项目", [colleague]);
     const requirement = await createRequirement(actor, project.id, { title: "看了一半", assigneeId: actor });
     // 8 天前的老评论：从没打开过时不算。
     await pool.query(
@@ -611,7 +611,7 @@ describe("创建人筛选与新评论", () => {
   it("确认版的发布说明不算新评论（与时间线「评论」筛选看到的一致）", async () => {
     const actor = await createUser("publish-note-me", "我");
     const colleague = await createUser("publish-note-other", "同事");
-    const project = await createProject(actor, "发布说明项目");
+    const project = await createProject(actor, "发布说明项目", [colleague]);
     const requirement = await createRequirement(actor, project.id, { title: "要发确认版的", assigneeId: actor });
     const uploaded = await uploadAttachment(colleague, requirement.id, "spec.txt");
     await publish(colleague, requirement.id, [uploaded.attachment.id], "第一版说明");
@@ -672,7 +672,7 @@ describe("计数与活动时间线", () => {
   it("合并需求、评论、附件、产物审计；排除下载；发布评论并入发布条目", async () => {
     const actor = await createUser("activity", "活动人");
     const colleague = await createUser("activity-2", "协作者");
-    const project = await createProject(actor, "活动项目");
+    const project = await createProject(actor, "活动项目", [colleague]);
     const requirement = await createRequirement(actor, project.id, { title: "活动需求" });
     const unrelated = await createRequirement(actor, project.id, { title: "无关需求" });
     await createComment(actor, unrelated.id, "不应出现");
@@ -1030,7 +1030,8 @@ async function createUser(loginName: string, displayName: string): Promise<strin
   return id;
 }
 
-async function createProject(actorId: string, name: string): Promise<ProjectDto> {
+/** 建项目：创建者是管理员；members 由创建者加为成员（项目只对成员可见）。 */
+async function createProject(actorId: string, name: string, members: readonly string[] = []): Promise<ProjectDto> {
   const response = await server.inject({
     method: "POST",
     url: "/v2/projects",
@@ -1038,7 +1039,17 @@ async function createProject(actorId: string, name: string): Promise<ProjectDto>
     payload: { name },
   });
   expect(response.statusCode).toBe(201);
-  return response.json<ProjectDto>();
+  const project = response.json<ProjectDto>();
+  for (const userId of members) {
+    const added = await server.inject({
+      method: "POST",
+      url: `/v2/projects/${project.id}/members`,
+      headers: authorization(actorId),
+      payload: { userId, role: "member" },
+    });
+    expect(added.statusCode).toBe(201);
+  }
+  return project;
 }
 
 async function createRequirement(

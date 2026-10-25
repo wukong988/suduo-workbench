@@ -17,6 +17,7 @@ import type {
   AttachmentMutationResponse,
   PublishArtifactVersionRequest,
   MarkRequirementReadRequest,
+  ProjectDto,
   ProjectStatsQuery,
   RegisterRequest,
   RequirementsCursorQuery,
@@ -32,6 +33,7 @@ import {
 } from "@suduo/cloud-contracts";
 import Fastify, {
   type FastifyInstance,
+  type FastifyRequest,
 } from "fastify";
 import type { AuthService } from "../application/auth-service.js";
 import type { AttachmentService } from "../application/attachment-service.js";
@@ -43,10 +45,16 @@ import {
   errorResponse,
 } from "../application/errors.js";
 import type { RoomsModule } from "../application/rooms/module.js";
+import { ProjectMembershipDirectory, type MembershipChange } from "../application/access/membership-directory.js";
+import { CROSS_ACCESS, PUBLIC_ACCESS, USER_ACCESS, admin, member } from "../application/access/route-access.js";
+import { ProjectMemberService } from "../application/project-member-service.js";
 import type { RequirementsServiceConfig } from "../config.js";
 import type { AttachmentStorage } from "../infrastructure/attachment-storage.js";
 import type { Database } from "../infrastructure/database.js";
 import { currentSchemaVersion } from "../infrastructure/migration-runner.js";
+import { ProjectAccessRepository } from "../infrastructure/project-access-repository.js";
+import { ProjectMemberRepository } from "../infrastructure/project-member-repository.js";
+import { installAccessGuard, projectAccess } from "./access-guard.js";
 import { actorId, downloadDisposition, headerValue, idSchema } from "./http-helpers.js";
 import { singleMultipartFile } from "./multipart.js";
 import { registerAgentRunRoutes } from "./routes/agent-runs-routes.js";
@@ -56,6 +64,7 @@ import { registerRoomRoutes } from "./routes/rooms-routes.js";
 import { registerCommentFileRoutes } from "./routes/comment-files-routes.js";
 import { registerAiCollabRoutes } from "./routes/ai-collab-routes.js";
 import { registerExternalBoardRoutes } from "./routes/external-board-routes.js";
+import { registerProjectMemberRoutes } from "./routes/project-members-routes.js";
 import type { CommentFileService } from "../application/comment-file-service.js";
 import type { AiCollabService } from "../application/ai-collab-service.js";
 import type { ExternalBoardService } from "../application/external-board-service.js";
@@ -92,12 +101,6 @@ export interface HttpServerDependencies {
   externalBoards?: ExternalBoardService;
 }
 
-const PUBLIC_ROUTES = new Set([
-  "GET /v2/health",
-  "POST /v2/auth/register",
-  "POST /v2/auth/login",
-]);
-
 export async function buildHttpServer(
   dependencies: HttpServerDependencies,
 ): Promise<FastifyInstance> {
@@ -133,6 +136,17 @@ export async function buildHttpServer(
     done(null, payload);
   });
 
+  // 项目成员守卫（技术设计 K1）：要在注册任何路由之前装上，onRoute 才能检查到每个路由的访问声明。
+  const projectAccessRepository = new ProjectAccessRepository(database);
+  installAccessGuard(server, projectAccessRepository);
+  const membership = new ProjectMembershipDirectory((userId) => projectAccessRepository.memberProjectIds(userId));
+  const members = new ProjectMemberService(database, new ProjectMemberRepository(database), rooms?.shares ?? null);
+  /** 成员身份变了（已提交）：先更新实时事件的成员集合，再推 `project.members_changed`（推给项目成员与当事人）。 */
+  const membersChanged = (projectId: string, userId: string, change: MembershipChange | null) => {
+    if (change !== null) membership.apply(change);
+    events.publish({ type: "project.members_changed", projectId, userId });
+  };
+
   await server.register(jwt, {
     secret: config.authSecret,
     sign: {
@@ -147,8 +161,8 @@ export async function buildHttpServer(
   });
 
   server.addHook("onRequest", async (request) => {
-    const routeKey = `${request.method} ${request.url.split("?", 1)[0] ?? request.url}`;
-    if (PUBLIC_ROUTES.has(routeKey)) return;
+    // 只有声明为 public 的路由（健康检查、注册、登录）不用登录；不认识的路由也要先登录。
+    if (request.routeOptions.config.access === "public") return;
     const authorization = request.headers.authorization;
     if (!authorization) {
       throw new ApplicationError(401, "AUTH_REQUIRED", "Sign in required");
@@ -195,7 +209,7 @@ export async function buildHttpServer(
     );
   });
 
-  server.get("/v2/health", async (request, reply) => {
+  server.get("/v2/health", { config: PUBLIC_ACCESS }, async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
       await database.query("SELECT 1");
@@ -232,7 +246,7 @@ export async function buildHttpServer(
 
   server.post<{ Body: RegisterRequest }>(
     "/v2/auth/register",
-    { schema: { body: REQUIREMENTS_V2_SCHEMAS.register } },
+    { config: PUBLIC_ACCESS, schema: { body: REQUIREMENTS_V2_SCHEMAS.register } },
     async (request, reply) => {
       const user = await auth.register(request.body);
       return reply.code(201).send(authSession(server, config, user));
@@ -241,42 +255,45 @@ export async function buildHttpServer(
 
   server.post<{ Body: LoginRequest }>(
     "/v2/auth/login",
-    { schema: { body: REQUIREMENTS_V2_SCHEMAS.login } },
+    { config: PUBLIC_ACCESS, schema: { body: REQUIREMENTS_V2_SCHEMAS.login } },
     async (request) => {
       const user = await auth.login(request.body);
       return authSession(server, config, user);
     },
   );
 
-  server.get("/v2/auth/me", async (request) =>
+  server.get("/v2/auth/me", { config: USER_ACCESS }, async (request) =>
     auth.currentUser(actorId(request)),
   );
 
   // 续期：用当前有效令牌换一个新令牌（本机服务在过期前 1 小时调用，共享期间保持登录）。
-  server.post("/v2/auth/refresh", async (request) =>
+  server.post("/v2/auth/refresh", { config: USER_ACCESS }, async (request) =>
     authSession(server, config, await auth.currentUser(actorId(request))),
   );
 
   server.post<{ Body: CreateProjectRequest }>(
     "/v2/projects",
-    { schema: { body: REQUIREMENTS_V2_SCHEMAS.createProject } },
+    // 新建项目谁都可以（日常协作，需求 4.4）；新建者在同一事务里成为管理员（R8）。
+    { config: USER_ACCESS, schema: { body: REQUIREMENTS_V2_SCHEMAS.createProject } },
     async (request, reply) => {
       const project = await collaboration.createProject(actorId(request), request.body);
+      membersChanged(project.id, actorId(request), { projectId: project.id, userId: actorId(request), member: true });
       events.publish({ type: "project.changed", projectId: project.id });
-      return reply.code(201).send(project);
+      return reply.code(201).send({ ...project, myRole: "admin" } satisfies ProjectDto);
     },
   );
 
   server.get<{ Querystring: ListProjectsQuery }>(
     "/v2/projects",
-    { schema: { querystring: REQUIREMENTS_V2_SCHEMAS.listProjects } },
-    async (request) => collaboration.listProjects(request.query),
+    // 只列请求人所在的项目，每个带 myRole（K6）。
+    { config: CROSS_ACCESS, schema: { querystring: REQUIREMENTS_V2_SCHEMAS.listProjects } },
+    async (request) => collaboration.listProjects(actorId(request), request.query),
   );
 
   server.get<{ Params: { projectId: string } }>(
     "/v2/projects/:projectId",
-    { schema: { params: idSchema("projectId") } },
-    async (request) => collaboration.getProject(request.params.projectId),
+    { config: member("project"), schema: { params: idSchema("projectId") } },
+    async (request) => withMyRole(await collaboration.getProject(request.params.projectId), request),
   );
 
   server.get<{
@@ -285,6 +302,7 @@ export async function buildHttpServer(
   }>(
     "/v2/projects/:projectId/stats",
     {
+      config: member("project"),
       schema: {
         params: idSchema("projectId"),
         querystring: REQUIREMENTS_V2_SCHEMAS.projectStats,
@@ -300,6 +318,8 @@ export async function buildHttpServer(
   }>(
     "/v2/projects/:projectId",
     {
+      // 改名、归档、恢复是管理类操作（需求 4.3）。
+      config: admin("project"),
       schema: {
         params: idSchema("projectId"),
         body: REQUIREMENTS_V2_SCHEMAS.updateProject,
@@ -312,7 +332,7 @@ export async function buildHttpServer(
         request.body,
       );
       if (changed) events.publish({ type: "project.changed", projectId: project.id });
-      return project;
+      return withMyRole(project, request);
     },
   );
 
@@ -322,6 +342,7 @@ export async function buildHttpServer(
   }>(
     "/v2/projects/:projectId/requirements",
     {
+      config: member("project"),
       schema: {
         params: idSchema("projectId"),
         body: REQUIREMENTS_V2_SCHEMAS.createRequirement,
@@ -349,6 +370,7 @@ export async function buildHttpServer(
   }>(
     "/v2/projects/:projectId/requirements",
     {
+      config: member("project"),
       schema: {
         params: idSchema("projectId"),
         querystring: REQUIREMENTS_V2_SCHEMAS.listRequirements,
@@ -364,7 +386,8 @@ export async function buildHttpServer(
 
   server.get<{ Params: { projectId: string; number: number } }>(
     "/v2/projects/:projectId/requirements/by-number/:number",
-    { schema: { params: REQUIREMENTS_V2_SCHEMAS.requirementByNumberParams } },
+    // 按编号找不到时原来报「需求不存在」：非成员同样报这一句。
+    { config: member("project", { notFound: "Requirement" }), schema: { params: REQUIREMENTS_V2_SCHEMAS.requirementByNumberParams } },
     async (request) =>
       collaboration.getRequirementByNumber(
         request.params.projectId,
@@ -372,17 +395,19 @@ export async function buildHttpServer(
       ),
   );
 
-  server.get("/v2/users", async () => collaboration.listUsers());
+  // 全站用户（「添加成员」搜索用，K7）；负责人、拉人进讨论的候选改用项目成员（GET /v2/projects/:id/members）。
+  server.get("/v2/users", { config: USER_ACCESS }, async () => collaboration.listUsers());
 
   server.get<{ Querystring: ListRequirementsByIdsQuery }>(
     "/v2/requirements",
-    { schema: { querystring: REQUIREMENTS_V2_SCHEMAS.listRequirementsByIds } },
-    async (request) => collaboration.listRequirementsByIds(request.query),
+    // 只回请求人所在项目的（K6）。
+    { config: CROSS_ACCESS, schema: { querystring: REQUIREMENTS_V2_SCHEMAS.listRequirementsByIds } },
+    async (request) => collaboration.listRequirementsByIds(actorId(request), request.query),
   );
 
   server.get<{ Params: { requirementId: string } }>(
     "/v2/requirements/:requirementId",
-    { schema: { params: idSchema("requirementId") } },
+    { config: member("requirement"), schema: { params: idSchema("requirementId") } },
     async (request) =>
       collaboration.getRequirement(request.params.requirementId),
   );
@@ -391,7 +416,7 @@ export async function buildHttpServer(
   server.put<{ Params: { requirementId: string }; Body: MarkRequirementReadRequest | undefined }>(
     "/v2/requirements/:requirementId/read",
     // 请求体可以没有（按现在记）：不挂 body schema，upTo 在服务里校验。
-    { schema: { params: idSchema("requirementId") } },
+    { config: member("requirement"), schema: { params: idSchema("requirementId") } },
     async (request, reply) => {
       await collaboration.markRequirementRead(actorId(request), request.params.requirementId, request.body ?? {});
       return reply.status(204).send();
@@ -400,7 +425,7 @@ export async function buildHttpServer(
 
   server.get<{ Params: { requirementId: string } }>(
     "/v2/requirements/:requirementId/artifact-versions",
-    { schema: { params: idSchema("requirementId") } },
+    { config: member("requirement"), schema: { params: idSchema("requirementId") } },
     async (request) => artifactVersions.list(request.params.requirementId),
   );
 
@@ -410,6 +435,7 @@ export async function buildHttpServer(
   }>(
     "/v2/requirements/:requirementId/artifact-versions",
     {
+      config: member("requirement"),
       schema: {
         params: idSchema("requirementId"),
         body: REQUIREMENTS_V2_SCHEMAS.publishArtifactVersion,
@@ -433,7 +459,7 @@ export async function buildHttpServer(
 
   server.get<{ Params: { versionId: string } }>(
     "/v2/artifact-versions/:versionId",
-    { schema: { params: idSchema("versionId") } },
+    { config: member("artifactVersion"), schema: { params: idSchema("versionId") } },
     async (request) => artifactVersions.getDetail(request.params.versionId),
   );
 
@@ -442,6 +468,8 @@ export async function buildHttpServer(
   }>(
     "/v2/artifact-versions/:versionId/files/:fileId/content",
     {
+      // 版本或文件找不到时原来报「确认版文件不存在」：非成员同样报这一句。
+      config: member("artifactVersion", { notFound: "Confirmed version file" }),
       schema: {
         params: {
           type: "object",
@@ -478,6 +506,7 @@ export async function buildHttpServer(
   }>(
     "/v2/requirements/:requirementId",
     {
+      config: member("requirement"),
       schema: {
         params: idSchema("requirementId"),
         body: REQUIREMENTS_V2_SCHEMAS.updateRequirement,
@@ -507,6 +536,7 @@ export async function buildHttpServer(
   }>(
     "/v2/requirements/:requirementId/comments",
     {
+      config: member("requirement"),
       schema: {
         params: idSchema("requirementId"),
         body: REQUIREMENTS_V2_SCHEMAS.createComment,
@@ -535,6 +565,7 @@ export async function buildHttpServer(
   }>(
     "/v2/requirements/:requirementId/comments",
     {
+      config: member("requirement"),
       schema: {
         params: idSchema("requirementId"),
         querystring: REQUIREMENTS_V2_SCHEMAS.cursorQuery,
@@ -550,6 +581,7 @@ export async function buildHttpServer(
   }>(
     "/v2/requirements/:requirementId/activity",
     {
+      config: member("requirement"),
       schema: {
         params: idSchema("requirementId"),
         querystring: REQUIREMENTS_V2_SCHEMAS.cursorQuery,
@@ -561,19 +593,20 @@ export async function buildHttpServer(
 
   server.get<{ Querystring: ListAuditQuery }>(
     "/v2/audit",
-    { schema: { querystring: REQUIREMENTS_V2_SCHEMAS.listAudit } },
-    async (request) => collaboration.listAudit(request.query),
+    // 只含请求人所在项目的记录（K6）：带 projectId 而不是成员时为空页，与项目不存在时相同。
+    { config: CROSS_ACCESS, schema: { querystring: REQUIREMENTS_V2_SCHEMAS.listAudit } },
+    async (request) => collaboration.listAudit(actorId(request), request.query),
   );
 
   server.get<{ Params: { requirementId: string } }>(
     "/v2/requirements/:requirementId/attachments",
-    { schema: { params: idSchema("requirementId") } },
+    { config: member("requirement"), schema: { params: idSchema("requirementId") } },
     async (request) => attachments.list(request.params.requirementId),
   );
 
   server.post<{ Params: { requirementId: string }; Body: Readable }>(
     "/v2/requirements/:requirementId/attachments",
-    { schema: { params: idSchema("requirementId") } },
+    { config: member("requirement"), schema: { params: idSchema("requirementId") } },
     async (request, reply) => {
       const contentType = headerValue(request.headers["content-type"]);
       if (!contentType || !(request.body instanceof Readable)) {
@@ -623,7 +656,7 @@ export async function buildHttpServer(
 
   server.get<{ Params: { attachmentId: string } }>(
     "/v2/attachments/:attachmentId/content",
-    { schema: { params: idSchema("attachmentId") } },
+    { config: member("attachment"), schema: { params: idSchema("attachmentId") } },
     async (request, reply) => {
       const result = await attachments.download(actorId(request), request.params.attachmentId);
       reply.headers({
@@ -640,7 +673,7 @@ export async function buildHttpServer(
 
   server.delete<{ Params: { attachmentId: string } }>(
     "/v2/attachments/:attachmentId/content",
-    { schema: { params: idSchema("attachmentId") } },
+    { config: member("attachment"), schema: { params: idSchema("attachmentId") } },
     async (request, reply) => {
       const result = await attachments.delete(
         actorId(request),
@@ -677,6 +710,12 @@ export async function buildHttpServer(
     registerExternalBoardRoutes(server, externalBoards, events);
   }
 
+  registerProjectMemberRoutes(server, {
+    members,
+    ...(rooms === undefined ? {} : { rooms }),
+    membersChanged,
+  });
+
   if (rooms !== undefined) {
     registerRoomRoutes(server, rooms, events);
     registerAgentRoutes(server, rooms);
@@ -688,10 +727,21 @@ export async function buildHttpServer(
    * 推送：需求事件格式不变（默认 message 事件、uuid id、只提示刷新）；
    * 房间事件是命名事件 `room`，id 为进程内单调序号，带内容。
    * `ready` 帧带 epoch；请求带 `Last-Event-ID`（房间事件序号）且 `?epoch=` 与当前一致时，补发缓冲里更大的 id。
+   * 按连接的成员身份过滤（技术设计 K4 / K5）：带项目的事件只推给这个项目的成员（补发同样过滤）；不带项目的（在线状态）照发；
+   * `project.members_changed` 另外推给当事人（被移出的人也收到这一条）。成员集合随成员变动就地更新。
    */
-  server.get("/v2/events", async (request, reply) => {
+  server.get("/v2/events", { config: USER_ACCESS }, async (request, reply) => {
+    const me = actorId(request);
+    // 先读「我所在的项目」再接管连接：读不出来时照常回错误，不留半开的流。
+    const myProjects = await membership.acquire(me);
+    const visible = (projectId: string | null) => projectId === null || myProjects.projects.has(projectId);
     reply.hijack();
     const raw = reply.raw;
+    if (raw.destroyed || request.raw.destroyed) {
+      // 读成员集合的这一会儿客户端已经断开：不再建流。
+      myProjects.release();
+      return;
+    }
     raw.writeHead(200, {
       "Content-Type": "text/event-stream; charset=utf-8",
       "Cache-Control": "no-cache, no-transform",
@@ -708,11 +758,13 @@ export async function buildHttpServer(
     write(`retry: 2000\nevent: ready\ndata: ${realtime === undefined ? "{}" : JSON.stringify({ epoch: realtime.epoch })}\n\n`);
     liveEventResponses.add(raw);
     const unsubscribe = events.subscribe((event) => {
+      if (!visible(event.projectId) && !(event.type === "project.members_changed" && event.userId === me)) return;
       write(`id: ${event.id}\ndata: ${JSON.stringify(event)}\n\n`);
     });
     let unsubscribeRooms = () => {};
     if (realtime !== undefined) {
       const writeRoom = (event: RoomEventDto) => {
+        if (!visible(event.projectId)) return;
         write(`id: ${event.id}\nevent: ${ROOM_SSE_EVENT_NAME}\ndata: ${JSON.stringify(event)}\n\n`);
       };
       // 补发与订阅在同一个同步段内完成，期间不会有新事件插进来。
@@ -739,6 +791,7 @@ export async function buildHttpServer(
     cancelAuthExpiration();
     unsubscribe();
     unsubscribeRooms();
+    myProjects.release();
     liveEventResponses.delete(raw);
   });
 
@@ -753,6 +806,12 @@ export async function buildHttpServer(
   });
 
   return server;
+}
+
+/** 单个项目的响应带上请求人的角色（守卫查到的，K11）。 */
+function withMyRole(project: ProjectDto, request: FastifyRequest): ProjectDto {
+  const role = projectAccess(request).role;
+  return role === null ? project : { ...project, myRole: role };
 }
 
 /** 单条 SSE 连接允许积压的字节数，超过即断开（客户端会重连补拉）。 */

@@ -122,6 +122,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await pool.query("TRUNCATE TABLE users CASCADE");
+  memberCaseUsers.clear();
 });
 
 interface AuditExpectation {
@@ -658,6 +659,19 @@ describe("审计项目归属与写入完备性", () => {
       "change_proposal.failed": {
         invoke: async () => decisionCase(actorId, required(proposal, "改动提案"), "failed"),
       },
+      // 项目成员（项目成员与角色 4.8）：每个动作用不同的人，审计按（项目、资源 = 当事人、动作）各一条。
+      "project_member.added": {
+        invoke: async () => memberCase(actorId, required(project, "项目").id, "added"),
+      },
+      "project_member.removed": {
+        invoke: async () => memberCase(actorId, required(project, "项目").id, "removed"),
+      },
+      "project_member.left": {
+        invoke: async () => memberCase(actorId, required(project, "项目").id, "left"),
+      },
+      "project_member.role_changed": {
+        invoke: async () => memberCase(actorId, required(project, "项目").id, "role_changed"),
+      },
     };
 
     for (const action of RECORDED_AUDIT_ACTIONS) {
@@ -945,6 +959,60 @@ async function decisionCase(actorId: string, proposal: ChangeProposalDto, decisi
       fields: ["状态"], larkUser: larkUser ?? null, result: result ?? null,
     },
   }];
+}
+
+/** 成员审计的当事人：added / removed 用同一个人（先加后移除），left、role_changed 各用一个新的人（先加入）。 */
+const memberCaseUsers = new Map<string, string>();
+
+async function memberCase(
+  adminId: string,
+  projectId: string,
+  kind: "added" | "removed" | "left" | "role_changed",
+): Promise<AuditExpectation[]> {
+  const loginName = kind === "removed" ? "audit-member-added" : `audit-member-${kind}`;
+  let userId = memberCaseUsers.get(loginName);
+  const expectations: AuditExpectation[] = [];
+  const snapshot = (id: string, role: "admin" | "member") => ({ userId: id, displayName: `Member ${loginName}`, role });
+  if (userId === undefined) {
+    userId = randomUUID();
+    memberCaseUsers.set(loginName, userId);
+    await pool.query("INSERT INTO users (id, login_name, display_name, password_hash) VALUES ($1, $2, $3, 'hash')", [
+      userId,
+      loginName,
+      `Member ${loginName}`,
+    ]);
+    const added = await server.inject({
+      method: "POST", url: `/v2/projects/${projectId}/members`, headers: authorization(adminId),
+      payload: { userId, role: "member" },
+    });
+    expect(added.statusCode, added.body).toBe(201);
+    expectations.push({
+      action: "project_member.added", projectId, resourceType: "project_member", resourceId: userId,
+      before: null, after: snapshot(userId, "member"),
+    });
+  }
+  if (kind === "removed" || kind === "left") {
+    const response = await server.inject({
+      method: "DELETE", url: `/v2/projects/${projectId}/members/${userId}`, headers: authorization(kind === "left" ? userId : adminId),
+    });
+    expect(response.statusCode, response.body).toBe(204);
+    expectations.push({
+      action: `project_member.${kind}`, projectId, resourceType: "project_member", resourceId: userId,
+      before: snapshot(userId, "member"), after: null,
+    });
+  }
+  if (kind === "role_changed") {
+    const response = await server.inject({
+      method: "PATCH", url: `/v2/projects/${projectId}/members/${userId}`, headers: authorization(adminId),
+      payload: { role: "admin" },
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    expectations.push({
+      action: "project_member.role_changed", projectId, resourceType: "project_member", resourceId: userId,
+      before: snapshot(userId, "member"), after: snapshot(userId, "admin"),
+    });
+  }
+  return expectations;
 }
 
 async function createActor(): Promise<string> {

@@ -6,11 +6,12 @@ import { ApplicationError, errorResponse } from "../../application/errors.js";
 import type { RequirementsEventHub } from "../../application/event-hub.js";
 import { roomFileDisposition } from "../../application/rooms/file-types.js";
 import { parseRangeHeader } from "../../infrastructure/storage/blob-store.js";
+import { member } from "../../application/access/route-access.js";
 import { actorId, contentDisposition, headerValue, idSchema } from "../http-helpers.js";
 import { singleMultipartFile } from "../multipart.js";
 
 /**
- * 评论文件（需求附件评论文件与优先级 4.2）：上传、元数据、下载 / 内联、存为附件。全部需登录。
+ * 评论文件（需求附件评论文件与优先级 4.2）：上传、元数据、下载 / 内联、存为附件。全部需登录、只对项目成员开放（访问声明见各路由的 config.access）。
  * 下载规则同房间文件（图片 / 视频 / pdf 原样内联，文本按纯文本，其余一律下载；支持分段），下载不写审计。
  */
 export function registerCommentFileRoutes(
@@ -21,7 +22,7 @@ export function registerCommentFileRoutes(
   // 上传：multipart 单个 `file` 字段；先传，发评论时再挂上。
   server.post<{ Params: { requirementId: string }; Body: Readable }>(
     "/v2/requirements/:requirementId/comment-files",
-    { schema: { params: idSchema("requirementId") } },
+    { config: member("requirement"), schema: { params: idSchema("requirementId") } },
     async (request, reply) => {
       const contentType = headerValue(request.headers["content-type"]);
       if (!contentType || !(request.body instanceof Readable)) {
@@ -55,13 +56,13 @@ export function registerCommentFileRoutes(
   // 元数据：会话工具据此确认文件属于哪条需求。
   server.get<{ Params: { fileId: string } }>(
     "/v2/comment-files/:fileId",
-    { schema: { params: idSchema("fileId") } },
+    { config: member("commentFile"), schema: { params: idSchema("fileId") } },
     async (request) => (await files.find(request.params.fileId)).file,
   );
 
   server.get<{ Params: { fileId: string }; Querystring: { disposition?: "inline" | "attachment" } }>(
     "/v2/comment-files/:fileId/content",
-    { schema: { params: idSchema("fileId"), querystring: REQUIREMENTS_V2_SCHEMAS.commentFileContentQuery } },
+    { config: member("commentFile"), schema: { params: idSchema("fileId"), querystring: REQUIREMENTS_V2_SCHEMAS.commentFileContentQuery } },
     async (request, reply) => {
       const record = await files.find(request.params.fileId);
       const size = record.file.sizeBytes;
@@ -102,7 +103,7 @@ export function registerCommentFileRoutes(
   // 存为附件：复制成这条需求的新附件，广播 attachment.changed。
   server.post<{ Params: { fileId: string } }>(
     "/v2/comment-files/:fileId/save-as-attachment",
-    { schema: { params: idSchema("fileId") } },
+    { config: member("commentFile"), schema: { params: idSchema("fileId") } },
     async (request, reply) => {
       const result = await files.saveAsAttachment(actorId(request), request.params.fileId);
       events.publish({

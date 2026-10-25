@@ -60,6 +60,7 @@ export function createRoomsModule(options: CreateRoomsModuleOptions): RoomsModul
     agentRepository,
     shareRepository,
     runRepository,
+    messageRepository,
     options.now,
   );
   const runs = new AgentRunService(database, roomRepository, messageRepository, agentRepository, runRepository);

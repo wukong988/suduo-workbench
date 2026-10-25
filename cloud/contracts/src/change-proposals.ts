@@ -1,6 +1,6 @@
 import type { UserSummaryDto } from "./auth.js";
 import type { ExternalUserDto, ExternalWriteOperation } from "./external-boards.js";
-import type { AgentSummaryDto } from "./rooms.js";
+import { agentKindName, type AgentSummaryDto } from "./rooms.js";
 
 /**
  * 讨论里的改动提案（需求看板接入 Lark X6；需求 4.8、R11、R12、R18；技术设计 4.4、6.1、K7、K21；ADR-0022）：
@@ -161,7 +161,29 @@ export interface ChangeProposalAppliedMessageParams {
  * 房间里的系统消息的类型 + 参数（中英双语技术设计 §4.3 的做法）：前端按它用自己的语言渲染，正文 body 只作英文兜底，
  * 给还不认识类型的旧客户端看。以后加类型就往这个联合里加。
  */
-export type RoomMessageSystemContent = { kind: "change_proposal_applied"; params: ChangeProposalAppliedMessageParams };
+export type RoomMessageSystemContent =
+  | { kind: "change_proposal_applied"; params: ChangeProposalAppliedMessageParams }
+  | { kind: "agent_share_closed"; params: AgentShareClosedMessageParams };
+
+/**
+ * 讨论里的系统消息「X 的 Agent 已停止共享」的参数（项目成员与角色 4.6、R9）：Agent 的所有者被移出项目或自己退出时，
+ * 他共享在这个项目各个讨论里的 Agent 自动停止共享，每个讨论留一条。`reason` 以后可以加别的取值，前端不认识时显示正文。
+ */
+export interface AgentShareClosedMessageParams {
+  agentId: string;
+  /** 所有者显示名的快照。 */
+  ownerName: string;
+  deviceName: string;
+  /** Agent 类型（codex、claude-code 等）。 */
+  agentKind: string;
+  /** owner_left_project = 所有者已不在这个项目里（被移除或自己退出）。 */
+  reason: "owner_left_project";
+}
+
+/** 「Agent 已停止共享」的英文兜底正文（旧客户端直接显示）。 */
+export function agentShareClosedFallback(params: AgentShareClosedMessageParams): string {
+  return `${params.ownerName}'s ${agentKindName(params.agentKind)} · ${params.deviceName} is no longer shared here: ${params.ownerName} is no longer a member of this project`;
+}
 
 /** 系统消息的英文兜底正文（旧客户端直接显示）。 */
 export function changeProposalAppliedFallback(params: ChangeProposalAppliedMessageParams): string {

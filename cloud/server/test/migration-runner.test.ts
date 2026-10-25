@@ -30,7 +30,8 @@ const VERSION_017 = "017_ai_collab.sql";
 const VERSION_018 = "018_external_boards.sql";
 const VERSION_019 = "019_external_item_targets.sql";
 const VERSION_020 = "020_change_proposals.sql";
-const LATEST_VERSION = VERSION_020;
+const VERSION_021 = "021_project_members.sql";
+const LATEST_VERSION = VERSION_021;
 const LEGACY_MIGRATIONS = [
   "001_initial.sql",
   "002_attachments.sql",
@@ -55,6 +56,7 @@ const ALL_MIGRATIONS = [
   VERSION_018,
   VERSION_019,
   VERSION_020,
+  VERSION_021,
 ];
 
 describe("迁移 005 审计项目归属", () => {
@@ -677,6 +679,76 @@ describe("迁移 020 讨论里的改动提案", () => {
           );
         await proposalAudit(itemId);
         await expect(proposalAudit(null)).rejects.toMatchObject({ constraint: "audit_logs_requirement_scope" });
+      });
+    } finally {
+      await rm(legacyDirectory, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("迁移 021 项目成员与角色", () => {
+  it("回填：升级前已注册的所有用户都成为所有现有项目的成员，创建人是管理员；加入时间取项目建立与注册较晚的；之后新注册的不在任何项目里", async () => {
+    const legacyDirectory = await legacyMigrationsDirectory(ALL_MIGRATIONS.slice(0, ALL_MIGRATIONS.indexOf(VERSION_021)));
+    try {
+      await withTemporaryDatabase(async (pool) => {
+        await expect(runMigrations(pool, legacyDirectory)).resolves.toBe(VERSION_020);
+        const users = [randomUUID(), randomUUID(), randomUUID()] as const;
+        for (const [index, id] of users.entries()) {
+          await pool.query(
+            "INSERT INTO users (id, login_name, display_name, password_hash, created_at) VALUES ($1, $2, $3, 'hash', $4)",
+            [id, `member-user-${String(index)}`, `成员 ${String(index)}`, `2026-0${String(index + 1)}-01T00:00:00Z`],
+          );
+        }
+        const projectA = await insertLegacyProject(pool, users[0], "项目甲");
+        const projectB = await insertLegacyProject(pool, users[1], "项目乙");
+        await pool.query("UPDATE projects SET created_at = '2026-02-15T00:00:00Z' WHERE id = $1", [projectA]);
+
+        await expect(runMigrations(pool)).resolves.toBe(LATEST_VERSION);
+
+        const rows = await pool.query<{ project_id: string; user_id: string; role: string; added_by: string | null; created_at: Date }>(
+          "SELECT project_id, user_id, role, added_by, created_at FROM project_members ORDER BY project_id, user_id",
+        );
+        expect(rows.rows).toHaveLength(6);
+        const role = (projectId: string, userId: string) =>
+          rows.rows.find((row) => row.project_id === projectId && row.user_id === userId)?.role;
+        expect(role(projectA, users[0])).toBe("admin");
+        expect(role(projectA, users[1])).toBe("member");
+        expect(role(projectA, users[2])).toBe("member");
+        expect(role(projectB, users[1])).toBe("admin");
+        expect(role(projectB, users[0])).toBe("member");
+        expect(rows.rows.every((row) => row.added_by === null)).toBe(true);
+        // 项目甲 2 月 15 日建立：1 月注册的成员从项目建立算起，3 月注册的从注册算起。
+        const joined = (userId: string) => rows.rows.find((row) => row.project_id === projectA && row.user_id === userId)?.created_at.toISOString();
+        expect(joined(users[0])).toBe("2026-02-15T00:00:00.000Z");
+        expect(joined(users[2])).toBe("2026-03-01T00:00:00.000Z");
+
+        // 之后新注册的人默认不在任何项目里。
+        const newcomer = randomUUID();
+        await pool.query("INSERT INTO users (id, login_name, display_name, password_hash) VALUES ($1, 'newcomer', '新人', 'hash')", [newcomer]);
+        await expect(pool.query("SELECT 1 FROM project_members WHERE user_id = $1", [newcomer])).resolves.toMatchObject({ rowCount: 0 });
+
+        // 角色只收两档；一人在一个项目里只有一行。
+        await expect(
+          pool.query("INSERT INTO project_members (project_id, user_id, role) VALUES ($1, $2, 'guest')", [projectA, newcomer]),
+        ).rejects.toMatchObject({ constraint: "project_members_role_fixed" });
+        await expect(
+          pool.query("INSERT INTO project_members (project_id, user_id, role) VALUES ($1, $2, 'member')", [projectA, users[1]]),
+        ).rejects.toMatchObject({ constraint: "project_members_pkey" });
+
+        // 成员变动的审计只属于项目。
+        const memberAudit = (requirementId: string | null) =>
+          pool.query(
+            `INSERT INTO audit_logs (id, actor_id, project_id, requirement_id, resource_type, resource_id, action)
+             VALUES ($1, $2, $3, $4, 'project_member', $5, 'project_member.added')`,
+            [randomUUID(), users[0], projectA, requirementId, newcomer],
+          );
+        await memberAudit(null);
+        const requirementId = randomUUID();
+        await pool.query(
+          "INSERT INTO requirements (id, project_id, number, title, summary, status, created_by, updated_by) VALUES ($1, $2, 1, '需求', '', 'draft', $3, $3)",
+          [requirementId, projectA, users[0]],
+        );
+        await expect(memberAudit(requirementId)).rejects.toMatchObject({ constraint: "audit_logs_requirement_scope" });
       });
     } finally {
       await rm(legacyDirectory, { recursive: true, force: true });

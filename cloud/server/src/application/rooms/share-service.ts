@@ -1,16 +1,20 @@
-import type {
-  AgentShareDto,
-  AgentShareDuration,
-  AgentShareRequestDto,
-  CreateAgentShareRequestRequest,
-  ListAgentShareRequestsResponse,
-  ListAgentSharesResponse,
-  OpenAgentShareRequest,
-  ResolveAgentShareRequestRequest,
+import { randomUUID } from "node:crypto";
+import {
+  agentShareClosedFallback,
+  type AgentShareDto,
+  type AgentShareDuration,
+  type AgentShareRequestDto,
+  type CreateAgentShareRequestRequest,
+  type ListAgentShareRequestsResponse,
+  type ListAgentSharesResponse,
+  type OpenAgentShareRequest,
+  type ResolveAgentShareRequestRequest,
+  type RoomMessageSystemContent,
 } from "@suduo/cloud-contracts";
 import { insertAuditLog } from "../../infrastructure/audit-log.js";
 import type { Database, QueryExecutor } from "../../infrastructure/database.js";
 import type { AgentRepository } from "../../infrastructure/rooms/agent-repository.js";
+import type { MessageRepository } from "../../infrastructure/rooms/message-repository.js";
 import type { RoomRef, RoomRepository } from "../../infrastructure/rooms/room-repository.js";
 import type { AgentRunRepository } from "../../infrastructure/rooms/run-repository.js";
 import type { AgentShareRepository } from "../../infrastructure/rooms/share-repository.js";
@@ -31,6 +35,7 @@ export class AgentShareService {
     private readonly agents: AgentRepository,
     private readonly shares: AgentShareRepository,
     private readonly runs: AgentRunRepository,
+    private readonly messages: MessageRepository,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
@@ -96,6 +101,114 @@ export class AgentShareService {
       if (record !== null) events.push(roomEvent.shares(record.projectId, record.share));
     }
     for (const run of await this.runs.findMany(expired.runIds)) events.push(roomEvent.run(run.projectId, run.summary));
+    return events;
+  }
+
+  /**
+   * 成员离开项目的级联（项目成员与角色 4.6、R9，技术设计 K9），在移除成员的同一个事务里调用：
+   * 他的 Agent 在这个项目各讨论里开着的共享一律关闭（像手动关闭一样：排队中的任务停止、执行中的请求停止），
+   * 每个共享在所在讨论里留一条系统消息、写一条 `agent_share.closed` 审计（操作人 = 移除他的人，退出时是他自己）；
+   * 与他有关的未处理共享申请（他发起的、或申请的是他的 Agent）一律忽略。事件在提交后由 `departureEvents` 生成。
+   */
+  async closeForDepartedMember(
+    client: QueryExecutor,
+    input: { actorId: string; projectId: string; userId: string },
+  ): Promise<DepartureOutcome> {
+    const closed = await client.query<{ id: string; agent_id: string; room_id: string; expires_at: Date | null }>(
+      `
+        UPDATE agent_shares s
+        SET closed_at = now(), closed_reason = 'closed'
+        FROM rooms r, agents a
+        WHERE r.id = s.room_id AND a.id = s.agent_id
+          AND r.project_id = $1 AND a.owner_id = $2 AND s.closed_at IS NULL
+        RETURNING s.id, s.agent_id, s.room_id, s.expires_at
+      `,
+      [input.projectId, input.userId],
+    );
+    const shares = [...closed.rows].sort((left, right) => left.room_id.localeCompare(right.room_id) || left.id.localeCompare(right.id));
+    const runIds: string[] = [];
+    const messageIds: string[] = [];
+    for (const share of shares) {
+      runIds.push(...(await this.runs.stopForShare(client, share.agent_id, share.room_id, RUN_REASONS.shareClosed)));
+      const room = await this.rooms.lock(client, share.room_id);
+      const agent = await this.agents.find(share.agent_id, client);
+      await insertAuditLog(client, {
+        actorId: input.actorId,
+        projectId: room.projectId,
+        requirementId: room.requirementId,
+        externalItemId: room.externalItemId,
+        resourceType: "agent_share",
+        resourceId: share.id,
+        action: "agent_share.closed",
+        before: shareAudit(share.agent_id, share.room_id, share.expires_at),
+        after: { ...shareAudit(share.agent_id, share.room_id, share.expires_at), closedReason: "owner_left_project" },
+      });
+      if (agent === null) continue;
+      const system: RoomMessageSystemContent = {
+        kind: "agent_share_closed",
+        params: {
+          agentId: agent.agent.id,
+          ownerName: agent.agent.owner.displayName,
+          deviceName: agent.agent.deviceName,
+          agentKind: agent.agent.kind,
+          reason: "owner_left_project",
+        },
+      };
+      const messageId = randomUUID();
+      await this.messages.insert(client, {
+        id: messageId,
+        roomId: room.id,
+        seq: await this.rooms.allocateSeq(client, room.id),
+        clientId: null,
+        // 作者记为操作的人（同改动提案写入的系统消息），类型为系统。
+        authorKind: "system",
+        authorId: input.actorId,
+        agentId: null,
+        body: agentShareClosedFallback(system.params),
+        mentions: [],
+        threadRootId: null,
+        system,
+      });
+      messageIds.push(messageId);
+    }
+    const ignored = await client.query<{ id: string }>(
+      `
+        UPDATE agent_share_requests sr
+        SET status = 'ignored', resolved_at = now()
+        FROM rooms r, agents a
+        WHERE r.id = sr.room_id AND a.id = sr.agent_id
+          AND r.project_id = $1 AND sr.status = 'pending'
+          AND (sr.requester_id = $2 OR a.owner_id = $2)
+        RETURNING sr.id
+      `,
+      [input.projectId, input.userId],
+    );
+    return {
+      shareIds: shares.map((share) => share.id),
+      runIds,
+      messageIds,
+      requestIds: ignored.rows.map((row) => row.id),
+    };
+  }
+
+  /** 级联提交后要推的房间事件：系统消息、共享关闭、任务变化、申请被忽略。 */
+  async departureEvents(outcome: DepartureOutcome): Promise<RoomEventDraft[]> {
+    const events: RoomEventDraft[] = [];
+    for (const messageId of outcome.messageIds) {
+      const message = await this.messages.getById(messageId);
+      if (message === null) continue;
+      const room = await this.rooms.findRef(message.roomId);
+      if (room !== null) events.push(roomEvent.message(room.projectId, message));
+    }
+    for (const shareId of outcome.shareIds) {
+      const record = await this.shares.find(shareId);
+      if (record !== null) events.push(roomEvent.shares(record.projectId, record.share));
+    }
+    for (const run of await this.runs.findMany(outcome.runIds)) events.push(roomEvent.run(run.projectId, run.summary));
+    for (const requestId of outcome.requestIds) {
+      const request = await this.shares.findRequest(requestId);
+      if (request !== null) events.push(roomEvent.shareRequest(request.projectId, request.request));
+    }
     return events;
   }
 
@@ -201,6 +314,14 @@ export class AgentShareService {
     const agent = await this.agents.find(agentId, client);
     if (agent === null || agent.ownerId !== actorId) throw notFound("Agent");
   }
+}
+
+/** 成员离开项目时级联改动的对象（提交后据此推事件）。 */
+export interface DepartureOutcome {
+  shareIds: string[];
+  runIds: string[];
+  messageIds: string[];
+  requestIds: string[];
 }
 
 /**

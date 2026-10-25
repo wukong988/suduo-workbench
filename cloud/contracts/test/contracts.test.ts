@@ -11,6 +11,12 @@ import {
   CLOUD_FEATURES,
   EXTERNAL_BOARD_AUDIT_ACTIONS,
   EXTERNAL_ITEM_ACTIVITY_ACTIONS,
+  PROJECT_MEMBER_AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
+  PROJECT_ROLES,
+  REQUIREMENTS_EVENT_TYPES,
+  REQUIREMENTS_V2_ERROR_CODES,
+  agentShareClosedFallback,
   EXTERNAL_TOKEN_PATTERN,
   CHANGE_PROPOSAL_MAX_FIELDS,
   REQUIREMENTS_V2_ROOM_SCHEMAS,
@@ -37,6 +43,8 @@ import type {
   UserSummaryDto,
   RequirementsEventDto,
   ExternalItemChangedPart,
+  ProjectDto,
+  ProjectMemberDto,
 } from "../src/index.js";
 
 describe("需求编号", () => {
@@ -159,7 +167,14 @@ describe("活动时间线", () => {
       ...ROOM_AUDIT_ACTIONS,
       ...AI_COLLAB_AUDIT_ACTIONS,
       ...EXTERNAL_BOARD_AUDIT_ACTIONS,
+      ...PROJECT_MEMBER_AUDIT_ACTIONS,
     ]);
+    // 项目成员变动（项目成员与角色 4.8）同房间动作：不进 /v2/audit 的契约动作表（带 resourceType=project_member 时才返回），也不进需求活动时间线。
+    for (const action of PROJECT_MEMBER_AUDIT_ACTIONS) {
+      expect(AUDIT_ACTIONS).not.toContain(action);
+      expect(REQUIREMENT_ACTIVITY_ACTIONS).not.toContain(action);
+    }
+    expect(AUDIT_RESOURCE_TYPES).toContain("project_member");
     // 外部看板的动作同样不进 /v2/audit 与需求活动时间线；外部条目的 SuDuo 动态只收外部条目自己的动作。
     for (const action of EXTERNAL_BOARD_AUDIT_ACTIONS) {
       expect(AUDIT_ACTIONS).not.toContain(action);
@@ -189,6 +204,25 @@ describe("活动时间线", () => {
   it("条目不带审计原始前后值", () => {
     expectTypeOf<RequirementActivityEntryDto>().not.toHaveProperty("before");
     expectTypeOf<RequirementActivityEntryDto>().not.toHaveProperty("after");
+  });
+});
+
+describe("项目成员与角色", () => {
+  it("两档角色；新错误码、成员变动事件、成员 DTO；ProjectDto.myRole 可缺（旧云端不返回）", () => {
+    expect(PROJECT_ROLES).toEqual(["admin", "member"]);
+    expect(REQUIREMENTS_V2_ERROR_CODES).toEqual(expect.arrayContaining(["PROJECT_ADMIN_REQUIRED", "PROJECT_LAST_ADMIN", "ROOM_MEMBER_NOT_IN_PROJECT"]));
+    expect(REQUIREMENTS_EVENT_TYPES).toContain("project.members_changed");
+    expectTypeOf<ProjectDto["myRole"]>().toEqualTypeOf<"admin" | "member" | undefined>();
+    expectTypeOf<RequirementsEventDto["userId"]>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<ProjectMemberDto>().toHaveProperty("addedBy");
+    expect(REQUIREMENTS_V2_SCHEMAS.addProjectMember.required).toEqual(["userId", "role"]);
+    expect(REQUIREMENTS_V2_SCHEMAS.updateProjectMember.properties.role.enum).toEqual(PROJECT_ROLES);
+  });
+
+  it("「Agent 已停止共享」的系统消息带英文兜底正文", () => {
+    expect(agentShareClosedFallback({ agentId: "a", ownerName: "Alice", deviceName: "Mac", agentKind: "claude-code", reason: "owner_left_project" })).toBe(
+      "Alice's Claude Code · Mac is no longer shared here: Alice is no longer a member of this project",
+    );
   });
 });
 

@@ -5,6 +5,7 @@ import type {
   AuditResourceType,
   CommentDto,
   ProjectDto,
+  ProjectRole,
   RequirementActivityAction,
   RequirementActivityChangeDto,
   RequirementActivityEntryDto,
@@ -22,6 +23,7 @@ import type {
 } from "@suduo/cloud-contracts";
 import {
   AUDIT_ACTIONS,
+  PROJECT_MEMBER_AUDIT_ACTIONS,
   REQUIREMENT_ACTIVITY_ACTIONS,
   REQUIREMENT_PRIORITIES,
   REQUIREMENT_PRIORITY_CHANGED_ACTION,
@@ -235,6 +237,7 @@ export class CollaborationRepository {
     private readonly now: () => Date = () => new Date(),
   ) {}
 
+  /** 新建项目与「把创建者加为管理员」在同一事务（需求 R8）。 */
   async createProject(actorId: string, name: string): Promise<ProjectDto> {
     return this.database.transaction(async (client) => {
       const id = randomUUID();
@@ -244,6 +247,10 @@ export class CollaborationRepository {
           VALUES ($1, $2, $3, $3)
         `,
         [id, name, actorId],
+      );
+      await client.query(
+        "INSERT INTO project_members (project_id, user_id, role, added_by) VALUES ($1, $2, 'admin', $2)",
+        [id, actorId],
       );
       const project = await this.getProject(id, client);
       await insertAuditLog(client, {
@@ -260,21 +267,24 @@ export class CollaborationRepository {
     });
   }
 
+  /** 只列 viewerId 所在的项目，每个带他的角色（项目成员与角色 K6）。 */
   async listProjects(input: {
+    viewerId: string;
     includeArchived: boolean;
     cursor?: string;
     limit: number;
   }): Promise<RequirementsCursorPage<ProjectDto>> {
     const cursor = decodeCursor(input.cursor);
-    const values: unknown[] = [input.includeArchived, input.limit + 1];
+    const values: unknown[] = [input.includeArchived, input.limit + 1, input.viewerId];
     const cursorClause = cursor === null
       ? ""
-      : "AND (p.updated_at, p.id) < ($3::timestamptz, $4::uuid)";
+      : "AND (p.updated_at, p.id) < ($4::timestamptz, $5::uuid)";
     if (cursor !== null) values.push(cursor.timestamp, cursor.id);
-    const result = await this.database.query<ProjectRow & CursorRow>(
+    const result = await this.database.query<ProjectRow & CursorRow & { my_role: ProjectRole }>(
       `
-        SELECT ${PROJECT_COLUMNS}, ${cursorTimestampColumn("p.updated_at")}
+        SELECT ${PROJECT_COLUMNS}, viewer_member.role AS my_role, ${cursorTimestampColumn("p.updated_at")}
         ${PROJECT_FROM}
+        JOIN project_members viewer_member ON viewer_member.project_id = p.id AND viewer_member.user_id = $3
         WHERE ($1::boolean OR p.is_archived = false)
         ${cursorClause}
         ORDER BY p.updated_at DESC, p.id DESC
@@ -282,7 +292,7 @@ export class CollaborationRepository {
       `,
       values,
     );
-    return cursorPage(result.rows, input.limit, mapProject);
+    return cursorPage(result.rows, input.limit, (row) => ({ ...mapProject(row), myRole: row.my_role }));
   }
 
   async getProject(id: string, executor: QueryExecutor = this.database): Promise<ProjectDto> {
@@ -535,15 +545,17 @@ export class CollaborationRepository {
     );
   }
 
-  async listRequirementsByIds(ids: string[]): Promise<RequirementDto[]> {
+  /** 只回 viewerId 所在项目的需求（K6）。 */
+  async listRequirementsByIds(viewerId: string, ids: string[]): Promise<RequirementDto[]> {
     if (ids.length === 0) return [];
     const result = await this.database.query<RequirementRow>(
       `
         ${REQUIREMENT_SELECT}
         WHERE r.id = ANY($1::uuid[])
+          AND EXISTS (SELECT 1 FROM project_members viewer_member WHERE viewer_member.project_id = r.project_id AND viewer_member.user_id = $2)
         ORDER BY array_position($1::uuid[], r.id)
       `,
-      [ids],
+      [ids, viewerId],
     );
     return result.rows.map(mapRequirement);
   }
@@ -988,7 +1000,13 @@ export class CollaborationRepository {
     return cursorPage(result.rows, input.limit, (row) => ({ ...mapComment(row), files: files.get(row.id) ?? [] }));
   }
 
+  /**
+   * 只含 viewerId 所在项目的记录（K6）：带 projectId 而不是成员时为空页，与项目不存在时相同。
+   * 动作过渡期内只返回契约 AUDIT_ACTIONS 内的（见 REQUIREMENT_ASSIGNEE_CHANGED_ACTION）；成员变动只在
+   * resourceType=project_member 时返回（见 PROJECT_MEMBER_AUDIT_ACTIONS）。
+   */
   async listAudit(input: {
+    viewerId: string;
     resourceType?: AuditResourceType;
     resourceId?: string;
     projectId?: string;
@@ -1001,12 +1019,12 @@ export class CollaborationRepository {
       input.resourceId ?? null,
       input.projectId ?? null,
       input.limit + 1,
-      // 过渡期：只返回契约 AUDIT_ACTIONS 内的动作，见 REQUIREMENT_ASSIGNEE_CHANGED_ACTION。
-      [...AUDIT_ACTIONS],
+      input.resourceType === "project_member" ? [...PROJECT_MEMBER_AUDIT_ACTIONS] : [...AUDIT_ACTIONS],
+      input.viewerId,
     ];
     const cursorClause = cursor === null
       ? ""
-      : "AND (a.created_at, a.id) < ($6::timestamptz, $7::uuid)";
+      : "AND (a.created_at, a.id) < ($7::timestamptz, $8::uuid)";
     if (cursor !== null) values.push(cursor.timestamp, cursor.id);
     const result = await this.database.query<AuditRow & CursorRow>(
       `
@@ -1030,6 +1048,7 @@ export class CollaborationRepository {
             OR a.after_json ->> 'requirementId' = $2::text
           )
           AND ($3::uuid IS NULL OR a.project_id = $3)
+          AND EXISTS (SELECT 1 FROM project_members viewer_member WHERE viewer_member.project_id = a.project_id AND viewer_member.user_id = $6)
           AND a.action = ANY($5::varchar[])
           ${cursorClause}
         ORDER BY a.created_at DESC, a.id DESC

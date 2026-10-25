@@ -75,7 +75,8 @@ interface RoomRow {
 /**
  * 房间查询（`$1` 恒为当前用户 ID，可为 null = 广播用的中性视角）。
  * 未读只算别人发的、序号大于已读位置的；需求房间只有成员才有未读。
- * 默认房间里还没有已读行的人：只算注册之后的消息，后注册的人不背整段历史的未读（`um.created_at > viewer.created_at`）。
+ * 默认房间里还没有已读行的人：只算加入项目之后的消息（较早的、没有加入时间的按注册时间），后加入的人不背整段历史的未读。
+ * 成员数（项目成员与角色 K8）：默认房间 = 项目成员数；其余 = 讨论成员里仍在项目里的人数。
  */
 function roomSelect(tail: string): string {
   return `
@@ -97,8 +98,13 @@ function roomSelect(tail: string): string {
         )
       END AS external_item_json,
       ${userJson("r.created_by")} AS created_by_json,
-      CASE WHEN r.kind = 'project_default' THEN (SELECT count(*)::integer FROM users)
-        ELSE (SELECT count(*)::integer FROM room_members cm WHERE cm.room_id = r.id)
+      CASE WHEN r.kind = 'project_default' THEN (SELECT count(*)::integer FROM project_members cpm WHERE cpm.project_id = r.project_id)
+        ELSE (
+          SELECT count(*)::integer
+          FROM room_members cm
+          JOIN project_members cpm ON cpm.project_id = r.project_id AND cpm.user_id = cm.user_id
+          WHERE cm.room_id = r.id
+        )
       END AS member_count,
       (r.kind = 'project_default' OR me.user_id IS NOT NULL) AS viewer_joined,
       COALESCE(me.last_read_seq, 0) AS viewer_last_read_seq,
@@ -121,6 +127,7 @@ function roomSelect(tail: string): string {
     LEFT JOIN external_items ei ON ei.id = r.external_item_id
     LEFT JOIN users viewer ON viewer.id = $1::uuid
     LEFT JOIN room_members me ON me.room_id = r.id AND me.user_id = viewer.id
+    LEFT JOIN project_members viewer_member ON viewer_member.project_id = r.project_id AND viewer_member.user_id = viewer.id
     LEFT JOIN LATERAL (
       SELECT
         count(*)::integer AS unread_count,
@@ -135,7 +142,7 @@ function roomSelect(tail: string): string {
         AND um.seq > COALESCE(me.last_read_seq, 0)
         AND NOT (um.author_kind = 'user' AND um.author_id = viewer.id)
         AND um.author_kind <> 'system'
-        AND (me.user_id IS NOT NULL OR um.created_at > viewer.created_at)
+        AND (me.user_id IS NOT NULL OR um.created_at > COALESCE(viewer_member.created_at, viewer.created_at))
     ) unread ON true
     LEFT JOIN LATERAL (
       SELECT
@@ -372,16 +379,23 @@ export class RoomRepository {
     );
   }
 
+  /**
+   * 讨论成员（项目成员与角色 K8）：默认房间 = 项目成员（隐式，没有加入时间）；需求讨论、外部讨论 = 加入过的人里仍在项目里的
+   * （被移出项目的人不再出现在名单与 @ 候选里；再被加回项目时照旧是讨论成员）。
+   */
   async listMembers(room: RoomRef): Promise<RoomMemberDto[]> {
     if (room.kind === "project_default") {
       const result = await this.database.query<MemberRow>(
         `
           SELECT u.id, u.display_name, NULL::timestamptz AS joined_at,
                  COALESCE(up.last_active_at > ${ONLINE_SINCE}, false) AS online
-          FROM users u
+          FROM project_members pm
+          JOIN users u ON u.id = pm.user_id
           LEFT JOIN user_presence up ON up.user_id = u.id
+          WHERE pm.project_id = $1
           ORDER BY u.display_name, u.id
         `,
+        [room.projectId],
       );
       return result.rows.map(mapMember);
     }
@@ -390,6 +404,8 @@ export class RoomRepository {
         SELECT u.id, u.display_name, m.joined_at,
                COALESCE(up.last_active_at > ${ONLINE_SINCE}, false) AS online
         FROM room_members m
+        JOIN rooms r ON r.id = m.room_id
+        JOIN project_members pm ON pm.project_id = r.project_id AND pm.user_id = m.user_id
         JOIN users u ON u.id = m.user_id
         LEFT JOIN user_presence up ON up.user_id = u.id
         WHERE m.room_id = $1
@@ -398,6 +414,16 @@ export class RoomRepository {
       [room.id],
     );
     return result.rows.map(mapMember);
+  }
+
+  /** 这些用户里哪些是项目成员（拉人进讨论只能拉项目成员，K8）。 */
+  async projectMemberIds(executor: QueryExecutor, projectId: string, userIds: readonly string[]): Promise<Set<string>> {
+    if (userIds.length === 0) return new Set();
+    const result = await executor.query<{ user_id: string }>(
+      "SELECT user_id FROM project_members WHERE project_id = $1 AND user_id = ANY($2::uuid[])",
+      [projectId, [...new Set(userIds)]],
+    );
+    return new Set(result.rows.map((row) => row.user_id));
   }
 
   /** 输入里引用的用户有哪些存在（输入校验用）。 */
