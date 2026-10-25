@@ -22,7 +22,7 @@ import { FormDialog, InlineError } from "../../../feedback/components/index.js";
 import { useT } from "../../../i18n/provider.js";
 import { showMessage } from "../../../ui/message.js";
 import { UserAvatar } from "../../requirements/components/UserAvatar.js";
-import { usersQuery } from "../../requirements/queries.js";
+import { useProjectPeople } from "../../project-members/queries.js";
 import { useLarkConnection } from "../../lark/connection.js";
 import { externalBoardConfigQuery, larkRecordQuery } from "../../lark/board/queries.js";
 import { useCloudFeature } from "../../requirements/cloud-features.js";
@@ -312,7 +312,7 @@ export function MembersButton({ room }: { room: RoomDto }) {
             ))}
           </ul>
           {room.kind !== "project_default" && room.archivedAt === null ? (
-            <AddMembers roomId={room.id} memberIds={new Set(items.map((member) => member.user.id))} />
+            <AddMembers roomId={room.id} projectId={room.projectId} memberIds={new Set(items.map((member) => member.user.id))} />
           ) : null}
         </div>
       </PopoverContent>
@@ -320,10 +320,11 @@ export function MembersButton({ room }: { room: RoomDto }) {
   );
 }
 
-function AddMembers({ roomId, memberIds }: { roomId: string; memberIds: ReadonlySet<string> }) {
+/** 拉人进讨论：候选只列项目成员（项目成员与角色 4.5、K7），已在讨论里的不列。 */
+function AddMembers({ roomId, projectId, memberIds }: { roomId: string; projectId: string; memberIds: ReadonlySet<string> }) {
   const t = useT();
   const [adding, setAdding] = useState(false);
-  const users = useQuery({ ...usersQuery, enabled: adding });
+  const users = useProjectPeople(projectId, adding);
   const join = useJoinRoom();
   if (!adding) {
     return (
@@ -335,7 +336,7 @@ function AddMembers({ roomId, memberIds }: { roomId: string; memberIds: Readonly
       </div>
     );
   }
-  const candidates = (users.data?.items ?? []).filter((user) => !memberIds.has(user.id));
+  const candidates = users.items.filter((user) => !memberIds.has(user.id));
   return (
     <div className="border-t border-border">
       <Command>
@@ -348,7 +349,7 @@ function AddMembers({ roomId, memberIds }: { roomId: string; memberIds: Readonly
             {candidates.map((user) => (
               <CommandItem
                 key={user.id}
-                value={`${user.displayName} ${user.id}`}
+                value={`${user.displayName} ${user.loginName ?? ""} ${user.id}`}
                 onSelect={() => join.mutate({ roomId, userIds: [user.id] }, { onSuccess: () => showMessage(t.rooms.members.added(user.displayName), "success") })}
               >
                 <UserAvatar user={user} />

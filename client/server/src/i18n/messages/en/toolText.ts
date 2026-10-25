@@ -7,6 +7,7 @@ export const toolText = {
   reason: {
     notSignedIn: "SuDuo isn't signed in to the requirements service, or the sign-in has expired (ask the user to sign in again in SuDuo settings)",
     notFound: "It doesn't exist in the requirements service (it may have been deleted, or the number may be wrong)",
+    adminRequired: "Only project admins can do this (you're a member of this project)",
     unreachable: (detail: string) => `The requirements service can't be reached right now (${detail})`,
   },
   requirementLabel: (number: string, title: string) => `${number} “${title}”`,

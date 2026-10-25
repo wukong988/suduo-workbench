@@ -34,6 +34,9 @@ const CODE_KINDS: Record<string, FailureKind> = {
   APPROVAL_NOT_PENDING: "stale_state",
   APPROVAL_ALREADY_DECIDED: "stale_state",
   WORKSPACE_MAPPING_CONFLICT: "stale_state",
+  /** 项目成员与角色（ADR-0024）：成员做管理类操作；最后一位管理员不能退出、降级或被移除（照原样显示说明，不当成版本冲突）。 */
+  PROJECT_ADMIN_REQUIRED: "forbidden",
+  PROJECT_LAST_ADMIN: "validation",
   VALIDATION_ERROR: "validation",
   ATTACHMENT_INVALID: "validation",
   ATTACHMENT_TOO_LARGE: "validation",

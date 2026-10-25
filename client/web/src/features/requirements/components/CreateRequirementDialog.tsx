@@ -265,7 +265,7 @@ export function CreateRequirementDialog({
                   </button>
                 }
               />
-              <AssigneeMenu assignee={assignee} currentUserId={currentUser?.id ?? null} onChange={setAssignee}>
+              <AssigneeMenu projectId={projectId} assignee={assignee} currentUserId={currentUser?.id ?? null} onChange={setAssignee}>
                 <button
                   type="button"
                   className={CHIP}

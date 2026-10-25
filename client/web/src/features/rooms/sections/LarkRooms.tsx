@@ -24,7 +24,7 @@ import { useT } from "../../../i18n/provider.js";
 import { formatDateTime, formatRelativeTime } from "../../../ui/format.js";
 import { larkBoardKeys } from "../../lark/board/queries.js";
 import { UserAvatar } from "../../requirements/components/UserAvatar.js";
-import { usersQuery } from "../../requirements/queries.js";
+import { useProjectPeople } from "../../project-members/queries.js";
 import { upsertRoom } from "../cache.js";
 import { MentionBadge, RoomKindIcon, roomAccessibleLabel, UnreadBadge } from "../components/RoomBadges.js";
 import { roomKeys } from "../keys.js";
@@ -291,9 +291,10 @@ export function CreateLarkRoomDialog({
   const [memberIds, setMemberIds] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<Failure | null>(null);
-  const users = useQuery({ ...usersQuery, enabled: open });
+  // 候选只列项目成员（项目成员与角色 4.5、K7）。
+  const users = useProjectPeople(row.projectId, open);
   // 总在里面的只有创建人（我）：Lark 的负责人对不上 SuDuo 账号（需求 4.7）。
-  const others = (users.data?.items ?? []).filter((user) => user.id !== me?.id);
+  const others = users.items.filter((user) => user.id !== me?.id);
 
   const reset = () => {
     setName(defaultName);

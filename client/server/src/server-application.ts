@@ -113,6 +113,7 @@ import { runDoctor } from "./infrastructure/doctor/doctor-service.js";
 import { adjustThreadSetup, RequirementsV2Service } from "./application/requirements-v2-service.js";
 import { retireLegacySessionContext } from "./application/session-tools/legacy-cleanup.js";
 import { RequirementBoardTools } from "./application/session-tools/requirement-board-tools.js";
+import { createMembershipProbe } from "./application/session-tools/membership-probe.js";
 import { RequirementTools } from "./application/session-tools/requirement-tools.js";
 import { SessionContextService } from "./application/session-tools/session-context.js";
 import { SessionToolService } from "./application/session-tools/session-tool-service.js";
@@ -690,6 +691,8 @@ export function createSuDuoApplication(
     consent: toolConsent,
     larkTools,
     proposalTools,
+    // 项目成员与角色 4.6：工具失败时确认还在不在会话所属的项目里，已不在就回「你已不在这个项目里」。
+    membership: createMembershipProbe(requirementsRemote),
   });
   // 登录 / 退出 / 改服务地址后：上游推送重连、本机 Agent 重新登记、续期重新排期（下方组装后绑定）。
   let remoteConnectionChanged: () => void = () => undefined;

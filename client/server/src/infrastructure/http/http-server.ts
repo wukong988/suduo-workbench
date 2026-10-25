@@ -1057,6 +1057,34 @@ function registerRequirementsV2Routes(
 
   server.get("/api/v2/users", async () => service.listUsers());
 
+  // 项目成员（项目成员与角色 4.1，技术设计 4.4）：一比一转发；加人新加入 201、已是成员改角色 200，退出 / 移除 204。
+  server.get<{ Params: { projectId: string } }>(
+    "/api/v2/projects/:projectId/members",
+    async (request) => service.listProjectMembers(request.params.projectId),
+  );
+
+  server.post<{ Params: { projectId: string } }>(
+    "/api/v2/projects/:projectId/members",
+    async (request, reply) => {
+      const outcome = await service.addProjectMember(request.params.projectId, requireObject(request.body));
+      return reply.code(outcome.created ? 201 : 200).send(outcome.member);
+    },
+  );
+
+  server.patch<{ Params: { projectId: string; userId: string } }>(
+    "/api/v2/projects/:projectId/members/:userId",
+    async (request) =>
+      service.updateProjectMember(request.params.projectId, request.params.userId, requireObject(request.body)),
+  );
+
+  server.delete<{ Params: { projectId: string; userId: string } }>(
+    "/api/v2/projects/:projectId/members/:userId",
+    async (request, reply) => {
+      await service.removeProjectMember(request.params.projectId, request.params.userId);
+      return reply.code(204).send();
+    },
+  );
+
   server.post<{ Params: { projectId: string } }>(
     "/api/v2/projects/:projectId/requirements",
     async (request, reply) =>

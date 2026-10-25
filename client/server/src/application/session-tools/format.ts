@@ -85,6 +85,10 @@ export function toolFormat(locale: Locale) {
       if (error.statusCode === 401 || error.code === "AUTH_REQUIRED" || error.code === "AUTH_INVALID") {
         return text.reason.notSignedIn;
       }
+      // 项目成员与角色（ADR-0024）：管理类操作对成员 403。「已不在这个项目里」由工具服务失败后问一次项目判断（非成员云端一律回不存在）。
+      if (error.code === "PROJECT_ADMIN_REQUIRED") {
+        return text.reason.adminRequired;
+      }
       if (error.statusCode === 404) {
         return text.reason.notFound;
       }

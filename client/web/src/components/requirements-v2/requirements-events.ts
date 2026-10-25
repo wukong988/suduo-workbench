@@ -23,7 +23,8 @@ export function parseRequirementsEvent(value: string): RequirementsEventDto | nu
         event.type !== "ai_activity.changed" &&
         event.type !== "ai_rules.changed" &&
         event.type !== "external_board.changed" &&
-        event.type !== "external_item.changed")
+        event.type !== "external_item.changed" &&
+        event.type !== "project.members_changed")
     ) {
       return null;
     }

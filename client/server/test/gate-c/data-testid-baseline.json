@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 824,
+  "total": 858,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -38,7 +38,14 @@
       "connection-banner"
     ],
     "web/src/app/shell/ProjectSettingsDialog.tsx": [
-      "project-settings-dialog"
+      "project-settings-admin-only",
+      "project-settings-archive",
+      "project-settings-dialog",
+      "project-settings-general",
+      "project-settings-name",
+      "project-settings-panel",
+      "project-settings-restore",
+      "project-settings-tab"
     ],
     "web/src/app/shell/ProjectSwitcher.tsx": [
       "project-switcher"
@@ -214,6 +221,7 @@
       "lark-map-select"
     ],
     "web/src/features/lark/board/LarkBoardSetting.tsx": [
+      "lark-board-admin-only",
       "lark-board-change",
       "lark-board-connect",
       "lark-board-disconnect",
@@ -330,6 +338,7 @@
       "workbench-activity",
       "workbench-refresh",
       "workbench-requirements",
+      "workbench-session-left-project",
       "workbench-sessions"
     ],
     "web/src/features/overview/OverviewPage.tsx": [
@@ -340,6 +349,38 @@
     ],
     "web/src/features/overview/OverviewTimeline.tsx": [
       "overview-timeline"
+    ],
+    "web/src/features/project-members/DepartedMark.tsx": [
+      "assignee-left-project"
+    ],
+    "web/src/features/project-members/MembersTab.tsx": [
+      "project-member-actions",
+      "project-member-activity",
+      "project-member-activity-entry",
+      "project-member-add",
+      "project-member-add-panel",
+      "project-member-add-role",
+      "project-member-add-submit",
+      "project-member-candidate",
+      "project-member-leave",
+      "project-member-make-admin",
+      "project-member-make-member",
+      "project-member-more",
+      "project-member-remove",
+      "project-member-role",
+      "project-member-row",
+      "project-member-search",
+      "project-members-legacy",
+      "project-members-member-note",
+      "project-members-not-member",
+      "project-members-tab"
+    ],
+    "web/src/features/project-members/NoProjectsNotice.tsx": [
+      "no-projects-create",
+      "no-projects-notice"
+    ],
+    "web/src/features/requirements/components/AssigneeMenu.tsx": [
+      "assignee-departed"
     ],
     "web/src/features/requirements/components/BoardView.tsx": [
       "requirements-board"
@@ -680,6 +721,7 @@
       "session-row-agent",
       "session-row-approval",
       "session-row-continued-from",
+      "session-row-left-project",
       "session-search",
       "sessions-empty",
       "sessions-rail"

@@ -147,6 +147,11 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
       consent?: ToolConsentService;
       /** 会话这一回合的审批档（只读档里的写调用一律不执行，复核中 1）；不传时按会话记录推算。 */
       approvalMode?: (sessionId: string) => RuntimeApprovalMode | null;
+      /**
+       * 我还在不在会话所属的项目里（项目成员与角色 4.6）：工具失败时问一次，已不在（云端说项目不存在）就改回
+       * 「你已不在这个项目里」，不说成「找不到」。不传时不改写。
+       */
+      membership?: { hasLeft(remoteProjectId: string): Promise<boolean> };
     },
   ) {}
 
@@ -294,7 +299,22 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
         : this.runReadTool(context, internal, args, { signal: call.signal, toolTimeoutSec: grant.toolTimeoutSec })
     ).catch((error: unknown) => failure(f.t.toolReply.dispatch.runFailed(f.reasonOf(error))));
     this.log({ event: "suduo.tool.mcp_call", sessionId, tool: internal, success: result.success, durationMs: Date.now() - startedAt });
-    return toMcpResult(limitToolResult(result, f));
+    return toMcpResult(limitToolResult(await this.explainMembership(context, result), f));
+  }
+
+  /**
+   * 工具失败时确认我还在不在会话所属的项目里（项目成员与角色 4.6、R1）：非成员访问项目里的任何东西云端都回「不存在」，
+   * 工具会说成「找不到需求」等；这里问一次项目，云端说项目不存在（会话建时它在）= 已被移出或退出，改回「你已不在这个项目里」。
+   * 问不到（离线、超时）就照原样回。只在失败时问，成功的调用不多一次请求。
+   */
+  private async explainMembership(context: ToolSessionContext | null, result: ToolResult): Promise<ToolResult> {
+    const membership = this.deps.membership;
+    if (result.success || context === null || membership === undefined) return result;
+    const left = await membership.hasLeft(context.remoteProjectId).catch(() => false);
+    if (!left) return result;
+    this.log({ event: "suduo.tool.not_in_project", sessionId: context.sessionId });
+    const name = context.projectName === undefined || context.projectName === "" ? null : context.projectName;
+    return failure(toolFormat(context.locale).t.toolReply.dispatch.notInProject(name));
   }
 
   private async mcpWrite(
@@ -924,8 +944,11 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
       result =
         context === null
           ? failure(f.t.toolReply.dispatch.sessionUnlinked)
-          : await this.deps.tools.executeWrite(context, confirmation).catch((error: unknown) =>
-              failure(f.t.toolReply.dispatch.runFailed(f.reasonOf(error))),
+          : await this.explainMembership(
+              context,
+              await this.deps.tools.executeWrite(context, confirmation).catch((error: unknown) =>
+                failure(f.t.toolReply.dispatch.runFailed(f.reasonOf(error))),
+              ),
             );
     }
     const binding = this.deps.threads.getById(approval.sessionThreadId);
@@ -1252,7 +1275,8 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
     if (!event.threadRef) {
       return;
     }
-    const limited = limitToolResult(result, toolFormat(this.safeLocaleOf(() => this.sessionOf(event).sessionId)));
+    const explained = await this.explainMembership(this.safeToolContext(event), result);
+    const limited = limitToolResult(explained, toolFormat(this.safeLocaleOf(() => this.sessionOf(event).sessionId)));
     const outcome = await this.deliver(event.threadRef.runtimeId, callRef, limited);
     if (!outcome.delivered) {
       this.log({ event: "suduo.tool.respond_dropped", reason: "call no longer valid (connection replaced or withdrawn by Codex)" });
@@ -1280,6 +1304,16 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
   }
 
   /** 调用所在的会话：先按线程找绑定，没有时用 runtime 给的会话提示。 */
+  /** 事件所属会话的工具上下文；查不到或查库出错为 null（回包路径不抛错）。 */
+  private safeToolContext(event: RuntimeEventDraft): ToolSessionContext | null {
+    try {
+      const sessionId = this.sessionOf(event).sessionId;
+      return sessionId === null ? null : this.deps.context.toolContext(sessionId);
+    } catch {
+      return null;
+    }
+  }
+
   private sessionOf(event: RuntimeEventDraft): { binding: SessionThreadRecord | null; sessionId: string | null } {
     const binding = event.threadRef
       ? this.deps.threads.getByRuntimeThread(event.threadRef.runtimeId, event.threadRef.threadId)

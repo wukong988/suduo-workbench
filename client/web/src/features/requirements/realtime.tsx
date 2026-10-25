@@ -9,6 +9,7 @@ import { ROOM_RESYNC_SSE_EVENT_NAME } from "@suduo/client-contracts";
 import { attachRoomListeners, resyncRooms } from "../rooms/realtime.js";
 import { roomKeys } from "../rooms/keys.js";
 import { larkBoardKeys } from "../lark/board/queries.js";
+import { onMembersChanged } from "../project-members/realtime.js";
 import { markRemoteChange } from "./highlight.js";
 import { requirementKeys } from "./keys.js";
 import { invalidateProjectLists, refreshCardCounts } from "./queries.js";
@@ -103,6 +104,10 @@ export function invalidateForEvent(queryClient: QueryClient, event: Requirements
     // 外部看板（需求看板接入 Lark X3）：接入、改对应、换表、断开 → 这个项目的看板配置、看板数据、锚点、行详情整组重取。
     case "external_board.changed":
       void queryClient.invalidateQueries({ queryKey: larkBoardKeys.project(event.projectId) });
+      return;
+    // 项目成员变动（项目成员与角色 4.1、4.6）：成员名单、讨论成员；当事人是我时项目列表与我的角色（见 project-members/realtime.ts）。
+    case "project.members_changed":
+      void onMembersChanged(queryClient, event);
       return;
     // 锚点有变化：锚点列表（卡片上的 LK-n、标题快照、讨论数）；其余只重取那一个锚点变了的那一块：
     // SuDuo 动态（写入记录）、讨论（X5，新讨论本身另由房间推送写进列表）、共享对象、协作记录。

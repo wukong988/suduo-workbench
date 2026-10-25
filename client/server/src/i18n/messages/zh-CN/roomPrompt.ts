@@ -102,6 +102,8 @@ export const roomPrompt = {
       const list = fields.length === 0 ? "" : ` · ${fields.join("、")}`;
       return operation === "create" ? `${actor} 在 Lark 里新建了一行${list}` : operation === "delete" ? `${actor} 在 Lark 里删除了一行` : `${actor} 确认写入了 Lark${list}`;
     },
+    /** 所有者已不在项目里，他的 Agent 在这个讨论里停止共享（项目成员与角色 4.6），与前端同一写法。 */
+    agentShareClosed: (owner: string, agent: string, device: string) => `${owner} 的 ${agent} · ${device} 已停止在这里共享：${owner} 已不在这个项目里`,
     unknownUser: "未知用户",
     clipped: (total: number) => `……（这条共 ${total} 字，后面省略）`,
     fileKind: { image: "图片", video: "视频", file: "文件" },

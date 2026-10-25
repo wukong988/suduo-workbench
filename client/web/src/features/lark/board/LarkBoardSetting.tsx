@@ -20,7 +20,16 @@ import { externalBoardConfigQuery, externalItemsQuery, larkBoardQuery } from "./
  * 可「改字段对应」「换表」「断开」。换表、断开都不因为已有挂载而被拒绝（ADR-0004），操作前说明挂在 Lark 行上的讨论和会话会保留。
  * 云端不支持外部看板（较早的服务器）时整节不显示。
  */
-export function LarkBoardSetting({ projectId, onLeave }: { projectId: string; onLeave(): void }) {
+export function LarkBoardSetting({
+  projectId,
+  onLeave,
+  canManage = true,
+}: {
+  projectId: string;
+  onLeave(): void;
+  /** 接入、改对应、换表、断开只给项目管理员（项目成员与角色 4.3）：成员视角置灰并写旁注；较早的云端不区分（K11）。 */
+  canManage?: boolean;
+}) {
   const t = useT();
   const text = t.larkBoard.settings;
   const navigate = useNavigate();
@@ -52,6 +61,8 @@ export function LarkBoardSetting({ projectId, onLeave }: { projectId: string; on
       : flattenSessions(sessions.data).filter((item) => item.externalItem != null).length;
 
   if (!supported) return null;
+  const adminOnly = t.projectMembers.adminOnly;
+  const adminOnlyReason = canManage ? {} : { disabledReason: adminOnly };
 
   const disconnect = async () => {
     setBusy(true);
@@ -86,6 +97,9 @@ export function LarkBoardSetting({ projectId, onLeave }: { projectId: string; on
       <div className="flex items-start gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <h3 className="m-0 text-small font-semibold">{text.heading}</h3>
+          {canManage ? null : (
+            <p className="m-0 text-caption text-subtle-foreground" data-testid="lark-board-admin-only">{t.projectMembers.adminOnly}</p>
+          )}
           {board === null ? (
             <p className="m-0 text-caption text-muted-foreground">{text.notConnected}</p>
           ) : (
@@ -122,8 +136,8 @@ export function LarkBoardSetting({ projectId, onLeave }: { projectId: string; on
             <Button
               size="sm"
               variant="secondary"
-              disabled={config.isPending}
-              disabledReason={text.loadingConfig}
+              disabled={config.isPending || !canManage}
+              disabledReason={canManage ? text.loadingConfig : adminOnly}
               onClick={() => setDialog("connect")}
               data-testid="lark-board-connect"
             >
@@ -131,13 +145,21 @@ export function LarkBoardSetting({ projectId, onLeave }: { projectId: string; on
             </Button>
           ) : (
             <>
-              <Button size="sm" variant="secondary" onClick={() => setDialog("edit")} data-testid="lark-board-edit">
+              <Button size="sm" variant="secondary" disabled={!canManage} {...adminOnlyReason} onClick={() => setDialog("edit")} data-testid="lark-board-edit">
                 {text.editMapping}
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => setConfirm("change")} data-testid="lark-board-change">
+              <Button size="sm" variant="ghost" disabled={!canManage} {...adminOnlyReason} onClick={() => setConfirm("change")} data-testid="lark-board-change">
                 {text.changeTable}
               </Button>
-              <Button size="sm" variant="danger-ghost" loading={busy} onClick={() => setConfirm("disconnect")} data-testid="lark-board-disconnect">
+              <Button
+                size="sm"
+                variant="danger-ghost"
+                loading={busy}
+                disabled={!canManage}
+                {...adminOnlyReason}
+                onClick={() => setConfirm("disconnect")}
+                data-testid="lark-board-disconnect"
+              >
                 {text.disconnect}
               </Button>
             </>

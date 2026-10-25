@@ -173,6 +173,9 @@ export const toolReply = {
   dispatch: {
     failed: (reason: string) => `SuDuo 执行工具时出错：${reason}`,
     noProject: "这个会话没有关联 SuDuo 项目，不能使用 suduo 工具。",
+    /** 项目成员与角色 4.6：会话所属的项目里已经没有这个人（被移出或退出），工具一律这样回，不说成「找不到」。 */
+    notInProject: (project: string | null) =>
+      `你已不在${project === null ? "这个项目" : `项目「${project}」`}里（被移出或已退出），SuDuo 工具读写不了它了。请如实告诉用户；需要的话请项目管理员把你加回来。本机的会话与文件不受影响。`,
     roomReadOnly: (tool: string) => `房间里的共享 Agent 只能用只读工具，不能调用 ${tool}。`,
     threadMissing: "找不到会话线程，没有执行。",
     roomToolsUnavailable: "房间工具暂时不可用。",

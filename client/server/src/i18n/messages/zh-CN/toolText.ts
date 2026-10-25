@@ -7,6 +7,7 @@ export const toolText = {
   reason: {
     notSignedIn: "SuDuo 没有登录需求服务或登录已过期（请用户在 SuDuo 设置里重新登录）",
     notFound: "需求服务里不存在（可能已删除或编号不对）",
+    adminRequired: "只有项目管理员可以这样做（你在这个项目里是成员）",
     unreachable: (detail: string) => "需求服务暂时连不上（" + detail + "）",
   },
   /** 「REQ-12「标题」」。 */

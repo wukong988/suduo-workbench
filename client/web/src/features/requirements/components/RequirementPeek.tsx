@@ -18,6 +18,7 @@ import { ActivityFeed } from "../sections/ActivityFeed.js";
 import { LocalSessions } from "../sections/LocalSessions.js";
 import { MaterialsPreview } from "../sections/Materials.js";
 import { AssigneeMenu } from "./AssigneeMenu.js";
+import { DepartedMark } from "../../project-members/DepartedMark.js";
 import { PriorityMenu } from "./PriorityMenu.js";
 import { StatusMenu } from "./StatusMenu.js";
 import { UserAvatar } from "./UserAvatar.js";
@@ -144,6 +145,7 @@ export function RequirementPeek({
               <dt className="text-subtle-foreground">{t.requirements.peek.field.assignee}</dt>
               <dd className="m-0">
                 <AssigneeMenu
+                  projectId={requirement.projectId}
                   assignee={requirement.assignee}
                   currentUserId={currentUserId}
                   onChange={(assignee) =>
@@ -161,6 +163,7 @@ export function RequirementPeek({
                     <span className={requirement.assignee === null ? "text-subtle-foreground" : undefined}>
                       {requirement.assignee?.displayName ?? t.requirements.assignee.unassigned}
                     </span>
+                    <DepartedMark projectId={requirement.projectId} userId={requirement.assignee?.id} />
                   </button>
                 </AssigneeMenu>
               </dd>

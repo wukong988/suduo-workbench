@@ -1,0 +1,80 @@
+import type { ProjectRole } from "@suduo/cloud-contracts";
+
+const ROLES: Record<ProjectRole, string> = { admin: "管理员", member: "成员" };
+
+/**
+ * 项目成员与角色（需求 4.1–4.8，ADR-0024）：项目设置的「成员」页、管理类入口的旁注、「已不在项目里」、没有项目时的空状态、
+ * 成员变动记录。
+ */
+export const projectMembers = {
+  roles: ROLES,
+  /** 管理类入口（改名、归档、外部看板）在成员视角下的旁注。 */
+  adminOnly: "只有项目管理员可以修改",
+  tab: {
+    heading: (count: number) => `成员 · ${String(count)} 人`,
+    loading: "正在读取成员",
+    loadFailed: (message: string) => `成员读不到：${message}`,
+    retry: "重试",
+    legacy: "云端版本较旧，升级云端后可以管理成员与角色",
+    notMember: "你已不在这个项目里",
+    memberNote: "只有项目管理员可以添加成员、改角色或移除成员",
+    you: "（你）",
+    joined: (date: string) => `${date} 加入`,
+    joinedBy: (date: string, who: string) => `${date} 由${who}加入`,
+    rowMenu: (name: string) => `${name} 的更多操作`,
+    makeAdmin: "设为管理员",
+    makeMember: "设为成员",
+    remove: "移出项目",
+    roleChanged: (name: string, role: ProjectRole) => `已把 ${name} 设为${ROLES[role]}`,
+    removed: (name: string) => `已把 ${name} 移出项目`,
+    removeConfirmTitle: (name: string) => `把 ${name} 移出项目？`,
+    removeConfirmDescription:
+      "他会立刻看不到这个项目；他共享在这个项目讨论里的 Agent 会停止共享。他本机的会话不受影响，名下需求的负责人不会自动清空。",
+    removeConfirm: "移出",
+    leave: "退出项目",
+    leaveConfirmTitle: (project: string) => `退出「${project}」？`,
+    leaveConfirmDescription: "退出后你会看不到这个项目，要回来得请项目管理员把你加回来。你本机的会话不受影响。",
+    leaveConfirm: "退出",
+    left: (project: string) => `已退出「${project}」`,
+    failed: (message: string) => message,
+  },
+  add: {
+    open: "添加成员",
+    title: "添加成员",
+    search: "按显示名或登录名搜索",
+    loading: "正在读取用户",
+    loadFailed: (message: string) => `用户读不到：${message}`,
+    empty: "没有可以添加的人（只能加已注册的账号）",
+    roleLabel: "角色",
+    submit: "加入",
+    cancel: "取消",
+    pickFirst: "先选一个人",
+    added: (name: string, role: ProjectRole) => `已把 ${name} 加为${ROLES[role]}`,
+  },
+  activity: {
+    heading: "成员变动",
+    empty: "还没有成员变动",
+    loadFailed: (message: string) => `成员变动读不到：${message}`,
+    added: (actor: string, target: string, role: ProjectRole) => `${actor} 把 ${target} 加为${ROLES[role]}`,
+    joined: (target: string, role: ProjectRole) => `${target} 加入了项目（${ROLES[role]}）`,
+    removed: (actor: string, target: string) => `${actor} 把 ${target} 移出了项目`,
+    left: (target: string) => `${target} 退出了项目`,
+    roleChanged: (actor: string, target: string, before: ProjectRole, after: ProjectRole) =>
+      `${actor} 把 ${target} 从${ROLES[before]}改为${ROLES[after]}`,
+    someone: "有人",
+  },
+  /** 负责人、拉人候选里已不在项目里的人；会话列表里所属项目已不在我的项目列表里的会话。 */
+  leftProject: "已不在项目里",
+  /** 「小周（已不在项目里）」：负责人筛选的标签等只能放一段文字的地方。 */
+  withLeft: (name: string) => `${name}（已不在项目里）`,
+  realtime: {
+    removed: (project: string) => `你已不在「${project}」里`,
+    removedUnnamed: "你已不在这个项目里",
+    added: (project: string) => `你已加入「${project}」`,
+  },
+  noProjects: {
+    title: "你还没有加入任何项目",
+    body: "请项目管理员把你加进来，或新建一个项目。",
+    create: "新建项目",
+  },
+};

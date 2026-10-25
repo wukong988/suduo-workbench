@@ -6,7 +6,9 @@ import { AlertTriangleIcon, ArrowRightIcon, CheckCircle2Icon, FolderXIcon, HandI
 import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../../api/client.js";
 import { invalidateMappingCaches } from "../../app/mapping-cache.js";
-import { useCurrentProject, useRemoteProjectName } from "../../app/project-context.js";
+import { useCurrentProject, useProjects, useRemoteProjectName } from "../../app/project-context.js";
+import { NoProjectsNotice } from "../project-members/NoProjectsNotice.js";
+import { useLeftProjectCheck } from "../project-members/queries.js";
 import { summarizeDoctor } from "../../app/pages/doctor-summary.js";
 import { clearSetupPending, readSetupPending } from "../../app/pages/setup-pending.js";
 import { SETUP_PROJECT_STEP } from "../../app/pages/SetupPage.js";
@@ -80,6 +82,10 @@ export function MyWorkPage() {
   const data = useMyWorkData();
   const { workbench, attention } = data;
   const sessionList = useInfiniteQuery(sessionListQuery("active"));
+  const leftProject = useLeftProjectCheck();
+  // 一个项目都没有（新注册、还没被加进任何项目，项目成员与角色 4.2）：顶上说明怎么办。
+  const allProjects = useProjects();
+  const noProjects = allProjects.data !== undefined && allProjects.data.length === 0;
 
   // 整个工作台接口都没拿到（断网、本机服务出错）：各区块显示「暂不可用」，不能掉进「都处理完了」的空态。
   const workbenchFailed = workbench.isError && workbench.data === undefined;
@@ -128,6 +134,8 @@ export function MyWorkPage() {
             {text.header.refresh}
           </Button>
         </header>
+
+        {noProjects ? <NoProjectsNotice /> : null}
 
         <SetupChecklist mappingCount={settings.data?.mappingCount ?? null} onNavigate={(step) => void navigate({ to: "/setup", search: { step } })} />
 
@@ -200,7 +208,13 @@ export function MyWorkPage() {
               ) : (
                 <ul className="m-0 grid list-none grid-cols-1 gap-2 p-0 md:grid-cols-2">
                   {shownSessions.map(({ session, status }) => (
-                    <SessionCard key={session.id} session={session} status={status} onOpen={() => openSession(session.id)} />
+                    <SessionCard
+                      key={session.id}
+                      session={session}
+                      status={status}
+                      leftProject={leftProject(session.project.remoteProjectId)}
+                      onOpen={() => openSession(session.id)}
+                    />
                   ))}
                 </ul>
               )}
@@ -479,7 +493,18 @@ function sessionCardText(status: SessionUiStatus, session: SessionListItemDto, t
 }
 
 /** 会话卡：状态点与文字同源（同一个 status）；副行写关联需求编号或项目，再给最后一句话。 */
-function SessionCard({ session, status, onOpen }: { session: SessionListItemDto; status: SessionUiStatus; onOpen(): void }) {
+function SessionCard({
+  session,
+  status,
+  leftProject,
+  onOpen,
+}: {
+  session: SessionListItemDto;
+  status: SessionUiStatus;
+  /** 所属项目已不在我的项目列表里（项目成员与角色 4.6）。 */
+  leftProject: boolean;
+  onOpen(): void;
+}) {
   const t = useT();
   const external = session.externalItem ?? null;
   const requirementLabel =
@@ -503,6 +528,11 @@ function SessionCard({ session, status, onOpen }: { session: SessionListItemDto;
         <span className="flex w-full items-center gap-2">
           <SessionStatusDot status={status} />
           <span className="min-w-0 flex-1 truncate text-small font-medium text-foreground">{session.title || t.myWork.fallback.untitledSession}</span>
+          {leftProject ? (
+            <span className="shrink-0 rounded-xs bg-muted px-1 text-caption text-muted-foreground" data-testid="workbench-session-left-project">
+              {t.projectMembers.leftProject}
+            </span>
+          ) : null}
           <span className="shrink-0 text-caption text-subtle-foreground">{formatRelativeTime(at)}</span>
         </span>
         <span className="truncate pl-5.5 text-caption text-subtle-foreground">

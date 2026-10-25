@@ -11,7 +11,7 @@ import {
   type UserSummaryDto,
 } from "@suduo/cloud-contracts";
 import { ApiError } from "../api-error.js";
-import type { RequirementsRemoteClient } from "../../infrastructure/requirements-v2/remote-client.js";
+import { isRemoteRouteMissing, type RequirementsRemoteClient } from "../../infrastructure/requirements-v2/remote-client.js";
 import { failure, formatTime, textResult, toolFormat, type ToolFormat, type ToolResult } from "./format.js";
 import type { ToolSessionContext } from "./requirement-tools.js";
 
@@ -21,7 +21,7 @@ import type { ToolSessionContext } from "./requirement-tools.js";
  */
 
 /** 工具实现用到的远程接口（RequirementsRemoteClient 的子集，测试里可替换）。 */
-export type RequirementBoardRemote = Pick<RequirementsRemoteClient, "listRequirements" | "createRequirement" | "listUsers" | "me">;
+export type RequirementBoardRemote = Pick<RequirementsRemoteClient, "listRequirements" | "createRequirement" | "listProjectMembers" | "listUsers" | "me">;
 
 /** 与界面「新建需求」一致的上限（R4；本机服务 requirements-v2-service 的校验）。 */
 const TITLE_MAX = 200;
@@ -85,7 +85,7 @@ export class RequirementBoardTools {
       if (reserved === REQUIREMENT_ASSIGNEE_FILTER_ME || reserved === REQUIREMENT_ASSIGNEE_FILTER_NONE) {
         query["assignee"] = reserved;
       } else {
-        const resolved = await this.memberByName(f, assignee);
+        const resolved = await this.memberByName(ctx, f, assignee);
         if (!resolved.ok) return resolved.result;
         query["assignee"] = resolved.user.id;
       }
@@ -155,7 +155,7 @@ export class RequirementBoardTools {
           return { ok: false, result: f.unavailable(f.t.toolReply.what.currentUser, error) };
         }
       } else {
-        const resolved = await this.memberByName(f, assignee);
+        const resolved = await this.memberByName(ctx, f, assignee);
         if (!resolved.ok) return resolved;
         assigneeUser = resolved.user;
       }
@@ -229,22 +229,40 @@ export class RequirementBoardTools {
     }
   }
 
-  /** 按显示名找成员（不分大小写、去首尾空格）：唯一才算找到。 */
-  private async memberByName(f: ToolFormat, name: string): Promise<{ ok: true; user: UserSummaryDto } | { ok: false; result: ToolResult }> {
+  /**
+   * 按显示名找成员（不分大小写、去首尾空格）：唯一才算找到；显示名对不上时再按登录名找。候选是这个项目的成员
+   * （项目成员与角色 K7：不再用全站用户列表）；较早的云端没有成员接口时退回全站用户（那时人人都是成员）。
+   */
+  private async memberByName(ctx: ToolSessionContext, f: ToolFormat, name: string): Promise<{ ok: true; user: UserSummaryDto } | { ok: false; result: ToolResult }> {
     const text = f.t.toolReply.board;
-    let users: UserSummaryDto[];
+    let users: Array<UserSummaryDto & { loginName?: string }>;
     try {
-      users = (await this.remote.listUsers()).items;
+      users = await this.projectPeople(ctx.remoteProjectId);
     } catch (error) {
       return { ok: false, result: f.unavailable(f.t.toolReply.what.members, error) };
     }
     const key = normalized(name);
-    const matches = users.filter((user) => normalized(user.displayName) === key);
-    if (matches.length === 1) return { ok: true, user: matches[0]! };
+    const byName = users.filter((user) => normalized(user.displayName) === key);
+    const matches = byName.length > 0 ? byName : users.filter((user) => user.loginName !== undefined && normalized(user.loginName) === key);
+    if (matches.length === 1) return { ok: true, user: { id: matches[0]!.id, displayName: matches[0]!.displayName } };
     if (matches.length > 1) return { ok: false, result: failure(text.assigneeAmbiguous(name.trim(), matches.length)) };
     const names = users.slice(0, MEMBER_HINT_LIMIT).map((user) => user.displayName);
     const hint = names.length === 0 ? "" : text.members(names, users.length > names.length);
     return { ok: false, result: failure(text.assigneeNotFound(name.trim(), hint)) };
+  }
+
+  /** 项目成员（显示名 + 登录名）；较早的云端没有成员接口时是全站用户。 */
+  private async projectPeople(remoteProjectId: string): Promise<Array<UserSummaryDto & { loginName?: string }>> {
+    try {
+      return (await this.remote.listProjectMembers(remoteProjectId)).items.map((member) => ({
+        id: member.userId,
+        displayName: member.displayName,
+        loginName: member.loginName,
+      }));
+    } catch (error) {
+      if (isRemoteRouteMissing(error)) return (await this.remote.listUsers()).items;
+      throw error;
+    }
   }
 
   /**

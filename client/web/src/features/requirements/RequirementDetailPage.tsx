@@ -28,6 +28,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { useCloudFeature } from "./cloud-features.js";
 import { AssigneeMenu } from "./components/AssigneeMenu.js";
+import { DepartedMark } from "../project-members/DepartedMark.js";
 import { PriorityMenu } from "./components/PriorityMenu.js";
 import { StatusMenu } from "./components/StatusMenu.js";
 import { UserAvatar } from "./components/UserAvatar.js";
@@ -676,6 +677,7 @@ function CompactProperties({ requirement, me }: { requirement: RequirementListIt
         />
       ) : null}
       <AssigneeMenu
+        projectId={requirement.projectId}
         assignee={requirement.assignee}
         currentUserId={me?.id ?? null}
         onChange={(assignee) => update.mutate({ requirement, patch: { assigneeId: assignee?.id ?? null }, assignee })}
@@ -689,6 +691,7 @@ function CompactProperties({ requirement, me }: { requirement: RequirementListIt
           <span className={cn(requirement.assignee === null && "text-subtle-foreground")}>
             {requirement.assignee?.displayName ?? text.unassigned}
           </span>
+          <DepartedMark projectId={requirement.projectId} userId={requirement.assignee?.id} />
         </button>
       </AssigneeMenu>
     </div>
@@ -734,6 +737,7 @@ function PropertiesRail({
         <dt className="text-subtle-foreground">{text.assignee}</dt>
         <dd className="m-0">
           <AssigneeMenu
+            projectId={requirement.projectId}
             assignee={requirement.assignee}
             currentUserId={me?.id ?? null}
             onChange={(assignee) => update.mutate({ requirement, patch: { assigneeId: assignee?.id ?? null }, assignee })}
@@ -747,6 +751,7 @@ function PropertiesRail({
               <span className={cn(requirement.assignee === null && "text-subtle-foreground")}>
                 {requirement.assignee?.displayName ?? text.unassigned}
               </span>
+              <DepartedMark projectId={requirement.projectId} userId={requirement.assignee?.id} />
             </button>
           </AssigneeMenu>
         </dd>

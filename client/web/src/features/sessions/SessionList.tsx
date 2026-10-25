@@ -168,6 +168,7 @@ export function SessionList({
   onReorder,
   onResetOrder,
   projectName = (item) => item.project.name,
+  leftProject,
 }: {
   items: SessionListItemDto[];
   /**
@@ -175,6 +176,8 @@ export function SessionList({
    * 本机项目名只是第一个关联它的项目的名字，会话页传入按所属项目取的远程项目名。
    */
   projectName?(item: SessionListItemDto): string;
+  /** 会话所属的项目已不在我的项目列表里（被移出或退出，项目成员与角色 4.6）：行里标「已不在项目里」。不传时不标。 */
+  leftProject?(item: SessionListItemDto): boolean;
   /** 「运行中 / 需要我」计数用的列表（房间任务筛选下显示的是另一份列表）；缺省同 items。 */
   countItems?: SessionListItemDto[];
   /** 房间任务：回到讨论里对应的话题。 */
@@ -422,6 +425,7 @@ export function SessionList({
         pending={pendingApprovalCount(item, live)}
         active={item.id === activeSessionId}
         projectName={projectName(item)}
+        leftProject={leftProject?.(item) === true}
         renaming={renaming === item.id}
         onOpen={() => onOpen(item)}
         onStartRename={() => setRenaming(item.id)}
@@ -1117,6 +1121,7 @@ function SessionRow({
   pending,
   active,
   projectName,
+  leftProject = false,
   renaming,
   onOpen,
   onStartRename,
@@ -1140,6 +1145,8 @@ function SessionRow({
   pending: number;
   active: boolean;
   projectName: string;
+  /** 所属项目已不在我的项目列表里。 */
+  leftProject?: boolean;
   renaming: boolean;
   onOpen(): void;
   onStartRename(): void;
@@ -1233,6 +1240,11 @@ function SessionRow({
                   {agentName}
                 </span>
               )}
+              {leftProject ? (
+                <span className="shrink-0 rounded-xs bg-muted px-1 text-muted-foreground" data-testid="session-row-left-project">
+                  {t.projectMembers.leftProject}
+                </span>
+              ) : null}
               {status === "approval" ? (
                 <span className="shrink-0 font-medium text-warning" data-testid="session-row-approval">
                   {text.awaitingApproval(pending)}

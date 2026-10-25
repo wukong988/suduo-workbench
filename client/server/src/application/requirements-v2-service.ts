@@ -28,7 +28,7 @@ import type {
   CreateExternalItemRoomRequest,
   RoomDto,
 } from "@suduo/cloud-contracts";
-import { formatExternalItemNumber, REQUIREMENT_COMMENT_MAX_FILES, REQUIREMENT_PRIORITIES } from "@suduo/cloud-contracts";
+import { formatExternalItemNumber, PROJECT_ROLES, REQUIREMENT_COMMENT_MAX_FILES, REQUIREMENT_PRIORITIES, type ProjectRole } from "@suduo/cloud-contracts";
 import type { Locale, RuntimeToolSpec } from "@suduo/client-contracts";
 import { ApiError } from "./api-error.js";
 import { pathKey } from "./project-service.js";
@@ -274,6 +274,27 @@ export class RequirementsV2Service {
 
   listUsers(): Promise<ListUsersResponse> {
     return this.remote.listUsers();
+  }
+
+  /** 项目成员名单（项目成员与角色 4.1）：照转云端；较早的云端没有这个接口时回 404 `NOT_FOUND`，界面据此提示升级云端（K11）。 */
+  listProjectMembers(projectId: string) {
+    return this.remote.listProjectMembers(projectId);
+  }
+
+  /** 加入成员（管理员）：只查形状，用户是否存在、是不是管理员由云端判断。 */
+  addProjectMember(projectId: string, input: { userId?: unknown; role?: unknown }) {
+    const userId = validateMemberUserId(input.userId);
+    const role = validateMemberRole(input.role);
+    return this.remote.addProjectMember(projectId, { userId, role });
+  }
+
+  updateProjectMember(projectId: string, userId: string, input: { role?: unknown }) {
+    return this.remote.updateProjectMember(projectId, validateMemberUserId(userId), { role: validateMemberRole(input.role) });
+  }
+
+  /** 移除成员（管理员）或退出（`userId` 是自己）；最后一位管理员由云端拒绝（409，需求 R3）。 */
+  removeProjectMember(projectId: string, userId: string) {
+    return this.remote.removeProjectMember(projectId, validateMemberUserId(userId));
   }
 
   listComments(requirementId: string, query: Record<string, string | undefined>) {
@@ -992,6 +1013,22 @@ function validateAssigneeId(value: unknown): asserts value is string | null {
   if (value !== null && (typeof value !== "string" || value.trim() === "" || value.length > 64)) {
     throw new ApiError(400, "VALIDATION_ERROR", (t) => t.remote.validation.assigneeInvalid);
   }
+}
+
+/** 成员的用户 id：非空、不超过 64 字的字符串（是否存在由云端判断）。 */
+function validateMemberUserId(value: unknown): string {
+  if (typeof value !== "string" || value.trim() === "" || value.length > 64) {
+    throw new ApiError(400, "VALIDATION_ERROR", (t) => t.remote.validation.memberUserInvalid);
+  }
+  return value;
+}
+
+/** 成员角色：管理员或成员（ADR-0024 两档）。 */
+function validateMemberRole(value: unknown): ProjectRole {
+  if (!(PROJECT_ROLES as readonly unknown[]).includes(value)) {
+    throw new ApiError(400, "VALIDATION_ERROR", (t) => t.remote.validation.memberRoleInvalid);
+  }
+  return value as ProjectRole;
 }
 
 /** 优先级：四档之一或 null（清空）。 */

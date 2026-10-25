@@ -1,0 +1,34 @@
+import { ApiError } from "../api-error.js";
+import { isRemoteRouteMissing, type RequirementsRemoteClient } from "../../infrastructure/requirements-v2/remote-client.js";
+
+/** 问一次「我还在不在这个项目里」最多等多久：工具回包不能因为它多卡太久。 */
+const PROBE_TIMEOUT_MS = 3_000;
+
+/**
+ * 会话工具失败后的成员确认（项目成员与角色 4.6）：取一次项目，云端回「不存在」（`NOT_FOUND`）= 我已不在这个项目里
+ * （非成员一律按不存在回应；云端没有删项目，会话建时项目在）。其他结果（成功、离线、超时、别的错误）都算「不确定」，
+ * 返回 false，工具照原样回。
+ */
+export function createMembershipProbe(
+  remote: Pick<RequirementsRemoteClient, "getProject">,
+  timeoutMs = PROBE_TIMEOUT_MS,
+): { hasLeft(remoteProjectId: string): Promise<boolean> } {
+  return {
+    async hasLeft(remoteProjectId) {
+      let timer: NodeJS.Timeout | undefined;
+      const timeout = new Promise<false>((resolve) => {
+        timer = setTimeout(() => resolve(false), timeoutMs);
+        timer.unref?.();
+      });
+      const probe = remote.getProject(remoteProjectId).then(
+        () => false,
+        (error: unknown) => error instanceof ApiError && error.code === "NOT_FOUND" && !isRemoteRouteMissing(error),
+      );
+      try {
+        return await Promise.race([probe, timeout]);
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+  };
+}

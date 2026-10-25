@@ -29,6 +29,7 @@ import {
   trialDropsTool,
 } from "../src/application/session-tools/catalog.js";
 import { RequirementBoardTools } from "../src/application/session-tools/requirement-board-tools.js";
+import { createMembershipProbe } from "../src/application/session-tools/membership-probe.js";
 import { RequirementTools } from "../src/application/session-tools/requirement-tools.js";
 import { SessionContextService } from "../src/application/session-tools/session-context.js";
 import { SessionToolService } from "../src/application/session-tools/session-tool-service.js";
@@ -45,7 +46,7 @@ import { SessionRepository } from "../src/infrastructure/db/repositories/session
 import { SessionThreadRepository } from "../src/infrastructure/db/repositories/session-thread-repository.js";
 import { WorkspaceMappingRepository } from "../src/infrastructure/db/repositories/workspace-mapping-repository.js";
 import { RequirementsCredentialStore } from "../src/infrastructure/requirements-v2/credential-store.js";
-import type { RequirementsRemoteClient } from "../src/infrastructure/requirements-v2/remote-client.js";
+import { REMOTE_ROUTE_MISSING, type RequirementsRemoteClient } from "../src/infrastructure/requirements-v2/remote-client.js";
 import { RequirementsSettingsStore } from "../src/infrastructure/requirements-v2/settings-store.js";
 import { RuntimeRegistry } from "../src/infrastructure/runtime/runtime-registry.js";
 
@@ -57,6 +58,17 @@ import { RuntimeRegistry } from "../src/infrastructure/runtime/runtime-registry.
 const PROJECT = "proj-1";
 const USER = { id: "user-1", displayName: "小苏" };
 const MEMBERS = [USER, { id: "user-2", displayName: "陈思远" }, { id: "user-3", displayName: "Alex" }, { id: "user-4", displayName: " alex" }];
+/** 全站注册了、但不在这个项目里的人：负责人只在项目成员里找（项目成员与角色 K7）。 */
+const OUTSIDER = { id: "user-9", displayName: "外人" };
+const memberOf = (user: { id: string; displayName: string }, index: number) => ({
+  userId: user.id,
+  loginName: `login-${user.id}`,
+  displayName: user.displayName,
+  role: index === 0 ? "admin" : "member",
+  addedBy: null,
+  addedAt: "2026-10-01T00:00:00.000Z",
+  updatedAt: "2026-10-01T00:00:00.000Z",
+});
 const cleanups: Array<() => Promise<void> | void> = [];
 
 afterEach(async () => {
@@ -117,7 +129,8 @@ async function harness(options: { requirements?: RequirementDto[]; confirmAfterM
     getProject: vi.fn(async (id: string) => ({ id, name: "商城" })),
     getProjectAiRules: vi.fn(async () => ({ version: 0, content: "" })),
     getExternalBoard: vi.fn(async () => ({ board: null })),
-    listUsers: vi.fn(async () => ({ items: MEMBERS })),
+    listUsers: vi.fn(async () => ({ items: [...MEMBERS, OUTSIDER] })),
+    listProjectMembers: vi.fn(async (): Promise<{ items: Array<ReturnType<typeof memberOf>> }> => ({ items: MEMBERS.map(memberOf) })),
     me: vi.fn(async () => ({ ...USER, loginName: "xiaosu", createdAt: "2026-10-01T00:00:00.000Z" })),
     listRequirements: vi.fn(async (_projectId: string, query: Record<string, string | undefined>) => {
       const search = query["search"]?.toLowerCase();
@@ -206,6 +219,7 @@ async function harness(options: { requirements?: RequirementDto[]; confirmAfterM
     approvalMode: (sessionId) => (readonly.has(sessionId) ? "readonly" : null),
     log: () => undefined,
     mcpDraftAfterMs: options.confirmAfterMs ?? 5_000,
+    membership: createMembershipProbe(remote as never, 1_000),
   });
   const approvalService = new ApprovalService(approvals, threads, registry, ledger);
   approvalService.setToolConfirmationHandler(tools);
@@ -535,5 +549,59 @@ describe("独立复核后补的情况", () => {
     expect(toolCardPreviews({ options: [], requirementCreate: preview })).toEqual({ requirementCreate: preview });
     expect(toolCardPreviews({ options: [] })).toEqual({});
     expect(toolCardPreviews({ skip: true })).toEqual({});
+  });
+});
+
+describe("项目成员与角色（M2：负责人按项目成员找、已不在项目里）", () => {
+  it("负责人只在项目成员里找：全站有、项目里没有的人找不到；显示名对不上时按登录名找", async () => {
+    const h = await harness();
+    const session = await h.projectSession();
+    const outsider = h.text(await h.call(session.id, "requirement_list", { assignee: "外人" }));
+    expect(outsider).toContain("成员里没有叫「外人」的人");
+    expect(outsider).not.toContain("外人、");
+    expect(h.remote.listProjectMembers).toHaveBeenCalledWith(PROJECT);
+    expect(h.remote.listUsers).not.toHaveBeenCalled();
+    await h.call(session.id, "requirement_list", { assignee: "LOGIN-user-2" });
+    expect(h.remote.listRequirements).toHaveBeenLastCalledWith(PROJECT, expect.objectContaining({ assignee: "user-2" }));
+  });
+
+  it("较早的云端没有成员接口（框架默认 404）：退回全站用户", async () => {
+    const h = await harness();
+    const session = await h.projectSession();
+    h.remote.listProjectMembers.mockRejectedValue(new ApiError(404, "NOT_FOUND", "找不到", REMOTE_ROUTE_MISSING));
+    await h.call(session.id, "requirement_list", { assignee: "外人" });
+    expect(h.remote.listRequirements).toHaveBeenLastCalledWith(PROJECT, expect.objectContaining({ assignee: "user-9" }));
+  });
+
+  it("被移出项目后：工具失败时问一次项目，云端说不存在 → 回「你已不在这个项目里」，不说成「找不到」；问不到就照原样", async () => {
+    const h = await harness();
+    const session = await h.projectSession();
+    // 非成员访问项目里的任何东西，云端一律回「不存在」。
+    h.remote.listRequirements.mockRejectedValue(new ApiError(404, "NOT_FOUND", "找不到"));
+    h.remote.getProject.mockRejectedValue(new ApiError(404, "NOT_FOUND", "找不到"));
+    const gone = h.text(await h.call(session.id, "requirement_list", {}));
+    expect(gone).toContain("你已不在项目「商城」里（被移出或已退出）");
+    expect(gone).not.toContain("不存在（可能已删除");
+    // 还在项目里（项目取得到）：照原样说查不到。
+    h.remote.getProject.mockResolvedValue({ id: PROJECT, name: "商城" });
+    const missing = h.text(await h.call(session.id, "requirement_list", {}));
+    expect(missing).toContain("查不到");
+    expect(missing).not.toContain("你已不在");
+    // 连不上云端：不确定，照原样。
+    h.remote.getProject.mockRejectedValue(new ApiError(503, "DEPENDENCY_UNAVAILABLE", "连不上"));
+    expect(h.text(await h.call(session.id, "requirement_list", {}))).not.toContain("你已不在");
+    // 成功的调用不多问一次项目。
+    h.remote.listRequirements.mockResolvedValue({ items: [], nextCursor: null });
+    h.remote.getProject.mockClear();
+    await h.call(session.id, "requirement_list", {});
+    expect(h.remote.getProject).not.toHaveBeenCalled();
+  });
+
+  it("英文会话的说明是英文；管理类操作被拒时写「只有项目管理员可以这样做」", async () => {
+    const { toolFormat } = await import("../src/application/session-tools/format.js");
+    expect(toolFormat("zh-CN").reasonOf(new ApiError(403, "PROJECT_ADMIN_REQUIRED", "x"))).toBe("只有项目管理员可以这样做（你在这个项目里是成员）");
+    expect(toolFormat("en").reasonOf(new ApiError(403, "PROJECT_ADMIN_REQUIRED", "x"))).toBe("Only project admins can do this (you're a member of this project)");
+    expect(toolFormat("en").t.toolReply.dispatch.notInProject("Shop")).toContain("You're no longer in the project “Shop”");
+    expect(toolFormat("zh-CN").t.toolReply.dispatch.notInProject(null)).toContain("你已不在这个项目里");
   });
 });

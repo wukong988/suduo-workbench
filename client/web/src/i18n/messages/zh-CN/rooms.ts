@@ -112,6 +112,8 @@ export const rooms = {
       const list = fields.length === 0 ? "" : ` · ${fields.join("、")}`;
       return operation === "create" ? `${actor} 在 Lark 里新建了一行${list}` : operation === "delete" ? `${actor} 在 Lark 里删除了一行` : `${actor} 确认写入了 Lark${list}`;
     },
+    /** 所有者已不在项目里，他的 Agent 在这个讨论里停止共享（项目成员与角色 4.6）。 */
+    agentShareClosed: (owner: string, agent: string, device: string) => `${owner} 的 ${agent} · ${device} 已停止在这里共享：${owner} 已不在这个项目里`,
     someone: "有人",
     label: (name: string, time: string) => `${name}，${time}`,
     replyLabel: (name: string) => `回复 ${name} 的消息`,

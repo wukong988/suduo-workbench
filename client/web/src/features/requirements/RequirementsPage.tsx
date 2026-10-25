@@ -57,7 +57,8 @@ import { ListView } from "./components/ListView.js";
 import { RequirementPeek } from "./components/RequirementPeek.js";
 import { requirementCode } from "./format.js";
 import type { RequirementListFilters } from "./keys.js";
-import { findCachedItem, usersQuery, useRequirementIdByRef, useUpdateRequirement, type ColumnState } from "./queries.js";
+import { findCachedItem, useRequirementIdByRef, useUpdateRequirement, type ColumnState } from "./queries.js";
+import { useProjectPeople } from "../project-members/queries.js";
 import { useRequirementsRealtimeState } from "./realtime.js";
 import { requirementPriorityLabel } from "../../ui/requirement-priority.js";
 import { requirementStatusLabel } from "../../ui/requirement-status.js";
@@ -374,7 +375,14 @@ export function RequirementsPage({ projectId }: { projectId: string }) {
     return element === null ? null : () => moveTo(element);
   };
 
-  const users = useQuery({ ...usersQuery, enabled: search.assignee !== undefined && !isReservedAssignee(search.assignee) });
+  // 负责人筛选的候选与名字：项目成员（项目成员与角色 K7）；筛的人已不在项目里时从看板上的需求里找回名字，标「已不在项目里」。
+  const filteredUserId = search.assignee !== undefined && !isReservedAssignee(search.assignee) ? search.assignee : null;
+  const people = useProjectPeople(projectId, filteredUserId !== null);
+  const filteredPerson = filteredUserId === null ? undefined : people.items.find((user) => user.id === filteredUserId);
+  const departedAssignee =
+    filteredUserId === null || filteredPerson !== undefined || people.isMember(filteredUserId) !== false
+      ? null
+      : (findCachedItem(queryClient, (item) => item.projectId === projectId && item.assignee?.id === filteredUserId)?.assignee ?? null);
   const assigneeLabel =
     search.assignee === undefined
       ? null
@@ -382,7 +390,8 @@ export function RequirementsPage({ projectId }: { projectId: string }) {
         ? t.requirements.filter.mine
         : search.assignee === REQUIREMENT_ASSIGNEE_FILTER_NONE
           ? t.requirements.assignee.unassigned
-          : (users.data?.items.find((user) => user.id === search.assignee)?.displayName ?? t.requirements.filter.someone);
+          : (filteredPerson?.displayName ??
+            (departedAssignee === null ? t.requirements.filter.someone : t.projectMembers.withLeft(departedAssignee.displayName)));
 
   return (
     <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden" data-testid="requirements-page">
@@ -510,8 +519,10 @@ export function RequirementsPage({ projectId }: { projectId: string }) {
             </FilterChip>
           </DropdownMenuTrigger>
           <AssigneeFilterMenu
+            projectId={projectId}
             value={search.assignee}
             currentUserId={me?.id ?? null}
+            departed={departedAssignee}
             onChange={(assignee) => setSearch({ assignee })}
           />
         </DropdownMenu>
@@ -683,16 +694,22 @@ function FilterChip({ active, children, ...props }: { active: boolean; children:
 }
 
 function AssigneeFilterMenu({
+  projectId,
   value,
   currentUserId,
+  departed,
   onChange,
 }: {
+  projectId: string;
   value: string | undefined;
   currentUserId: string | null;
+  /** 正在筛的人已不在项目里：仍列出来（标「已不在项目里」），好取消。 */
+  departed: { id: string; displayName: string } | null;
   onChange(value: string | undefined): void;
 }) {
   const t = useT();
-  const users = useQuery(usersQuery);
+  const people = useProjectPeople(projectId);
+  const others = [...people.items.filter((user) => user.id !== currentUserId), ...(departed === null ? [] : [departed])];
   const pick = (next: string) => onChange(value === next ? undefined : next);
   const check = (candidate: string) => (value === candidate ? <CheckIcon className="size-4 text-primary-text!" /> : null);
   return (
@@ -705,15 +722,16 @@ function AssigneeFilterMenu({
         <span className="flex-1">{t.requirements.assignee.unassigned}</span>
         {check(REQUIREMENT_ASSIGNEE_FILTER_NONE)}
       </DropdownMenuItem>
-      {(users.data?.items ?? []).filter((user) => user.id !== currentUserId).length > 0 ? <DropdownMenuSeparator /> : null}
-      {(users.data?.items ?? [])
-        .filter((user) => user.id !== currentUserId)
-        .map((user) => (
-          <DropdownMenuItem key={user.id} onSelect={() => pick(user.id)}>
-            <span className="flex-1 truncate">{user.displayName}</span>
-            {check(user.id)}
-          </DropdownMenuItem>
-        ))}
+      {others.length > 0 ? <DropdownMenuSeparator /> : null}
+      {others.map((user) => (
+        <DropdownMenuItem key={user.id} onSelect={() => pick(user.id)}>
+          <span className="flex-1 truncate">
+            {user.displayName}
+            {departed?.id === user.id ? <span className="ml-1 text-subtle-foreground">{t.projectMembers.leftProject}</span> : null}
+          </span>
+          {check(user.id)}
+        </DropdownMenuItem>
+      ))}
       {value === undefined ? null : (
         <>
           <DropdownMenuSeparator />

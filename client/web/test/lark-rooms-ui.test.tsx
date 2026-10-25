@@ -26,6 +26,7 @@ const apiMocks = vi.hoisted(() => ({
   listRequirementsSessions: vi.fn(),
   listRoomMembers: vi.fn(),
   listUsers: vi.fn(),
+  listProjectMembers: vi.fn(),
   requirementsSettings: vi.fn(),
   sendRoomMessage: vi.fn(),
   testRequirementsSettings: vi.fn(),
@@ -251,6 +252,10 @@ beforeEach(() => {
   apiMocks.listRequirementsSessions.mockResolvedValue({ items: [] });
   apiMocks.listLocalAgents.mockResolvedValue({ agents: [] });
   apiMocks.listUsers.mockResolvedValue({ items: [ME, WANG] });
+  // 负责人、拉人候选是项目成员（项目成员与角色 K7）。
+  apiMocks.listProjectMembers.mockResolvedValue({
+    items: [ME, WANG].map((user) => ({ userId: user.id, loginName: user.id, displayName: user.displayName, role: "member", addedBy: null, addedAt: "2026-10-01T00:00:00.000Z", updatedAt: "2026-10-01T00:00:00.000Z" })),
+  });
   apiMocks.listRoomMembers.mockResolvedValue({ items: [] });
 });
 

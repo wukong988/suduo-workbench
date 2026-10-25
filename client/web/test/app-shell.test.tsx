@@ -281,9 +281,9 @@ describe("应用壳：反馈收口", () => {
     const node = await renderApp("/my");
     const labels = Array.from(node.querySelectorAll('[aria-disabled="true"]')).map((element) => element.getAttribute("aria-label") ?? "");
     expect(labels).toHaveLength(3);
-    expect(labels[0]).toMatch(/^需求（还没有项目/);
-    expect(labels[1]).toMatch(/^讨论（还没有项目/);
-    expect(labels[2]).toMatch(/^概览（还没有项目/);
+    expect(labels[0]).toMatch(/^需求（你还没有加入任何项目/);
+    expect(labels[1]).toMatch(/^讨论（你还没有加入任何项目/);
+    expect(labels[2]).toMatch(/^概览（你还没有加入任何项目/);
     expect(toastMocks.toast).not.toHaveBeenCalled();
     expect(toastMocks.error).not.toHaveBeenCalled();
   });

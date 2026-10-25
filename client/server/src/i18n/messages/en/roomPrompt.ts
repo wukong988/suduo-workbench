@@ -86,6 +86,8 @@ export const roomPrompt = {
       const list = fields.length === 0 ? "" : ` · ${fields.join(", ")}`;
       return operation === "create" ? `${actor} created a row in Lark${list}` : operation === "delete" ? `${actor} deleted a row in Lark` : `${actor} wrote to Lark${list}`;
     },
+    agentShareClosed: (owner: string, agent: string, device: string) =>
+      `${owner}'s ${agent} · ${device} is no longer shared here: ${owner} is no longer a member of this project`,
     unknownUser: "Unknown user",
     clipped: (total: number) => `… (this message has ${characters(total)}; the rest is left out)`,
     fileKind: { image: "Image", video: "Video", file: "File" },

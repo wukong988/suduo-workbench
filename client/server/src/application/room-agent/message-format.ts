@@ -79,9 +79,14 @@ export function formatMessageLine(
   options: { bodyLimit: number; time: string; withTool: boolean; withSeq?: boolean; locale: Locale },
 ): string {
   const text = messagesFor(options.locale).roomPrompt.message;
-  // 系统消息认得类型时按任务会话的语言写（X6：改动提案写入），否则用正文（英文兜底）。
+  // 系统消息认得类型时按任务会话的语言写（X6：改动提案写入；项目成员与角色 4.6：Agent 停止共享），否则用正文（英文兜底）。
   const system = message.system;
-  const raw = system?.kind === "change_proposal_applied" ? text.proposalApplied(system.params.actorName, system.params.operation, system.params.fields) : message.body;
+  const raw =
+    system?.kind === "change_proposal_applied"
+      ? text.proposalApplied(system.params.actorName, system.params.operation, system.params.fields)
+      : system?.kind === "agent_share_closed" && system.params.reason === "owner_left_project"
+        ? text.agentShareClosed(system.params.ownerName, agentKindName(system.params.agentKind), system.params.deviceName)
+        : message.body;
   const body = clipBody(raw, options.bodyLimit, options.locale);
   const files =
     message.files.length === 0 ? "" : describeFiles(message.files, { withTool: options.withTool, locale: options.locale });

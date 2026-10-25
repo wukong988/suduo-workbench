@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArchiveIcon, ArchiveRestoreIcon, FolderGit2Icon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type RequirementsProjectDto } from "../../api/client.js";
 import { invalidateMappingCaches } from "../mapping-cache.js";
 import { classifyFailure } from "../../feedback/classify.js";
@@ -9,6 +9,9 @@ import type { Failure } from "../../feedback/types.js";
 import { DirectoryPicker } from "../../features/requirements/components/DirectoryPicker.js";
 import { ProjectAiRulesSetting } from "../../features/collab/ProjectAiRules.js";
 import { LarkBoardSetting } from "../../features/lark/board/LarkBoardSetting.js";
+import { projectAccessOf } from "../../features/project-members/access.js";
+import { ProjectMembersTab } from "../../features/project-members/MembersTab.js";
+import { useCloudFeature } from "../../features/requirements/cloud-features.js";
 import { requirementKeys } from "../../features/requirements/keys.js";
 import { useT } from "../../i18n/provider.js";
 import { showMessage } from "../../ui/message.js";
@@ -17,27 +20,115 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { queryKeys, settingsQuery } from "../queries.js";
 
+/** 项目设置的分页签（项目成员与角色 4.1；需求十一节草图：常规 / 成员 / 运维账号 / 外部看板 / AI 规范）。 */
+export type ProjectSettingsTabId = "general" | "members" | "board" | "rules";
+
 /**
- * 项目设置：改名、本机代码目录（更改 / 解除关联）、Lark 看板（接入 / 改对应 / 换表 / 断开）、项目 AI 规范、归档与恢复。
+ * 一个页签：加页签（如团队运维账号的「运维账号」，排在「成员」之后）就往 `projectSettingsTabs` 的数组里加一项，
+ * 其余（标签、testid、切换、打开时回到第一个）不用改。页签与面板的 testid 是 `project-settings-tab` / `project-settings-panel`，
+ * `data-tab` 是 `id`。
+ */
+interface ProjectSettingsTab {
+  id: string;
+  label: string;
+  content: ReactNode;
+}
+
+/**
+ * 项目设置（分页签）：
+ * - 常规：改名、本机代码目录（更改 / 解除关联，只影响本机）、归档与恢复；
+ * - 成员：名单、添加 / 改角色 / 移除（管理员）、退出项目（项目成员与角色）；
+ * - 外部看板：Lark 看板（接入 / 改对应 / 换表 / 断开）；云端不支持时不显示这个页签；
+ * - AI 规范：项目 AI 规范；云端不支持时不显示。
+ * 管理类操作（改名、归档 / 恢复、外部看板）只给管理员：成员视角置灰，旁边写「只有项目管理员可以修改」；较早的云端不区分，不置灰（K11）。
  * 名称后写生效：不带版本号直接保存；打开对话框后有别人改过名，照常保存，只在保存后说明覆盖了谁的修改（ADR-0004）。
  */
 export function ProjectSettingsDialog({
   project,
   open,
   onOpenChange,
+  initialTab = "general",
 }: {
   project: RequirementsProjectDto | null;
   open: boolean;
   onOpenChange(open: boolean): void;
+  /** 打开时停在哪个页签（缺省「常规」）。 */
+  initialTab?: ProjectSettingsTabId;
 }) {
-  const queryClient = useQueryClient();
   const t = useT();
   const text = t.shell.projectSettings;
   const settings = useQuery(settingsQuery);
   const meId = settings.data?.session?.user.id ?? null;
-  const [name, setName] = useState("");
+  const boardSupported = useCloudFeature("external_board_v1");
+  const rulesSupported = useCloudFeature("ai_collab_v1");
+  const [tab, setTab] = useState<string>(initialTab);
+  useEffect(() => {
+    if (open) setTab(initialTab);
+  }, [open, initialTab]);
+
+  if (project === null) return null;
+  const access = projectAccessOf(project);
+  const close = () => onOpenChange(false);
+  const tabs: ProjectSettingsTab[] = [
+    { id: "general", label: text.tabs.general, content: <GeneralSettings project={project} open={open} canManage={access.canManage} meId={meId} /> },
+    { id: "members", label: text.tabs.members, content: <ProjectMembersTab project={project} meId={meId} onLeft={close} /> },
+    // 团队运维账号（O3）的「运维账号」页签加在这里。
+    ...(boardSupported
+      ? [{ id: "board", label: text.tabs.board, content: <LarkBoardSetting projectId={project.id} onLeave={close} canManage={access.canManage} /> }]
+      : []),
+    ...(rulesSupported ? [{ id: "rules", label: text.tabs.rules, content: <ProjectAiRulesSetting projectId={project.id} /> }] : []),
+  ];
+  const active = tabs.some((item) => item.id === tab) ? tab : "general";
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent size="lg" data-testid="project-settings-dialog" data-my-role={access.myRole}>
+        <DialogHeader>
+          <DialogTitle>{text.title}</DialogTitle>
+          <DialogDescription>{text.description}</DialogDescription>
+        </DialogHeader>
+        <Tabs value={active} onValueChange={setTab} className="flex min-h-0 flex-col gap-4">
+          <TabsList aria-label={text.tabs.label}>
+            {tabs.map((item) => (
+              <TabsTrigger key={item.id} value={item.id} data-testid="project-settings-tab" data-tab={item.id}>
+                {item.label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          {tabs.map((item) => (
+            <TabsContent key={item.id} value={item.id} className="min-h-[300px]" data-testid="project-settings-panel" data-tab={item.id}>
+              {item.content}
+            </TabsContent>
+          ))}
+        </Tabs>
+        <DialogFooter>
+          <Button variant="secondary" onClick={close}>{text.done}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** 常规：改名（管理员）、本机代码目录（谁都能改，只影响本机）、归档与恢复（管理员）。 */
+function GeneralSettings({
+  project,
+  open,
+  canManage,
+  meId,
+}: {
+  project: RequirementsProjectDto;
+  open: boolean;
+  canManage: boolean;
+  meId: string | null;
+}) {
+  const queryClient = useQueryClient();
+  const t = useT();
+  const text = t.shell.projectSettings;
+  const adminOnly = t.projectMembers.adminOnly;
+  const [name, setName] = useState(project.name);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [confirmArchive, setConfirmArchive] = useState(false);
@@ -49,14 +140,13 @@ export function ProjectSettingsDialog({
       opened.current = null;
       return;
     }
-    if (project !== null && opened.current === null) {
+    if (opened.current === null) {
       opened.current = project;
       setName(project.name);
       setFailure(null);
     }
   }, [open, project]);
 
-  if (project === null) return null;
   const trimmed = name.trim();
 
   const patch = async (body: { name: string } | { isArchived: boolean }, success: string) => {
@@ -84,59 +174,68 @@ export function ProjectSettingsDialog({
   };
 
   return (
-    <>
-      <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent size="md" data-testid="project-settings-dialog">
-          <DialogHeader>
-            <DialogTitle>{text.title}</DialogTitle>
-            <DialogDescription>{text.description}</DialogDescription>
-          </DialogHeader>
-          <form
-            className="flex items-end gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (trimmed === "" || trimmed === project.name) return;
-              void patch({ name: trimmed }, text.nameSaved);
-            }}
+    <div className="flex flex-col gap-4" data-testid="project-settings-general">
+      <form
+        className="flex items-end gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!canManage || trimmed === "" || trimmed === project.name) return;
+          void patch({ name: trimmed }, text.nameSaved);
+        }}
+      >
+        <Field label={text.nameLabel} className="flex-1" error={trimmed === "" ? text.nameEmpty : undefined}>
+          <Input value={name} maxLength={120} disabled={!canManage} onChange={(event) => setName(event.target.value)} data-testid="project-settings-name" />
+        </Field>
+        <Button
+          type="submit"
+          variant="secondary"
+          loading={saving}
+          disabled={!canManage || trimmed === "" || trimmed === project.name}
+          {...(canManage ? {} : { disabledReason: adminOnly })}
+        >
+          {text.save}
+        </Button>
+      </form>
+      {canManage ? null : (
+        <p className="m-0 text-caption text-subtle-foreground" data-testid="project-settings-admin-only">{adminOnly}</p>
+      )}
+      {failure === null ? null : <InlineError kind={failure.kind}>{failure.message}</InlineError>}
+      <Separator />
+      <LocalDirectorySetting projectId={project.id} />
+      <Separator />
+      <section className="flex items-start gap-3">
+        <div className="flex flex-1 flex-col gap-0.5">
+          <h3 className="m-0 text-small font-semibold">{project.isArchived ? text.archive.headingArchived : text.archive.heading}</h3>
+          <p className="m-0 text-caption text-muted-foreground">
+            {project.isArchived ? text.archive.hintArchived : text.archive.hint}
+          </p>
+          {canManage ? null : <p className="m-0 text-caption text-subtle-foreground">{adminOnly}</p>}
+        </div>
+        {project.isArchived ? (
+          <Button
+            variant="secondary"
+            loading={saving}
+            disabled={!canManage}
+            {...(canManage ? {} : { disabledReason: adminOnly })}
+            onClick={() => void patch({ isArchived: false }, text.archive.restored)}
+            data-testid="project-settings-restore"
           >
-            <Field label={text.nameLabel} className="flex-1" error={trimmed === "" ? text.nameEmpty : undefined}>
-              <Input value={name} maxLength={120} onChange={(event) => setName(event.target.value)} />
-            </Field>
-            <Button type="submit" variant="secondary" loading={saving} disabled={trimmed === "" || trimmed === project.name}>
-              {text.save}
-            </Button>
-          </form>
-          {failure === null ? null : <InlineError kind={failure.kind}>{failure.message}</InlineError>}
-          <Separator />
-          <LocalDirectorySetting projectId={project.id} />
-          {/* Lark 看板（需求看板接入 Lark X3）：接入、改字段对应、换表、断开；云端不支持时整节不显示。 */}
-          <LarkBoardSetting projectId={project.id} onLeave={() => onOpenChange(false)} />
-          <ProjectAiRulesSetting projectId={project.id} />
-          <Separator />
-          <section className="flex items-start gap-3">
-            <div className="flex flex-1 flex-col gap-0.5">
-              <h3 className="m-0 text-small font-semibold">{project.isArchived ? text.archive.headingArchived : text.archive.heading}</h3>
-              <p className="m-0 text-caption text-muted-foreground">
-                {project.isArchived ? text.archive.hintArchived : text.archive.hint}
-              </p>
-            </div>
-            {project.isArchived ? (
-              <Button variant="secondary" loading={saving} onClick={() => void patch({ isArchived: false }, text.archive.restored)}>
-                <ArchiveRestoreIcon />
-                {text.archive.restore}
-              </Button>
-            ) : (
-              <Button variant="danger-ghost" onClick={() => setConfirmArchive(true)}>
-                <ArchiveIcon />
-                {text.archive.archive}
-              </Button>
-            )}
-          </section>
-          <DialogFooter>
-            <Button variant="secondary" onClick={() => onOpenChange(false)}>{text.done}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+            <ArchiveRestoreIcon />
+            {text.archive.restore}
+          </Button>
+        ) : (
+          <Button
+            variant="danger-ghost"
+            disabled={!canManage}
+            {...(canManage ? {} : { disabledReason: adminOnly })}
+            onClick={() => setConfirmArchive(true)}
+            data-testid="project-settings-archive"
+          >
+            <ArchiveIcon />
+            {text.archive.archive}
+          </Button>
+        )}
+      </section>
       <ConfirmDialog
         open={confirmArchive}
         onOpenChange={setConfirmArchive}
@@ -145,7 +244,7 @@ export function ProjectSettingsDialog({
         confirmLabel={text.archive.confirm}
         onConfirm={() => void patch({ isArchived: true }, text.archive.archived)}
       />
-    </>
+    </div>
   );
 }
 

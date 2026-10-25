@@ -111,6 +111,8 @@ async function connectBoard(context: GateCStepContext, projectId: string): Promi
   await page.getByRole("option", { name: context.ui.lark.manageProject }).click();
   const settings = page.getByTestId("project-settings-dialog");
   await settings.waitFor({ timeout: 20_000 });
+  // 项目设置分页签（项目成员与角色 M2）：Lark 看板在「外部看板」页签里。
+  await settings.locator('[data-testid="project-settings-tab"][data-tab="board"]').click();
   const section = settings.getByTestId("lark-board-setting");
   await section.waitFor({ timeout: 30_000 });
   await section.getByTestId("lark-board-connect").click();

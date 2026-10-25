@@ -8,7 +8,7 @@ export const shell = {
     sessions: "会话",
     overview: "概览",
     settings: "设置",
-    noProject: "还没有项目：先在左上角新建一个项目",
+    noProject: "你还没有加入任何项目：请项目管理员把你加进来，或在左上角新建一个项目",
     /** 提示框里入口名后附的说明（不可用原因、待处理数）。 */
     withNote: (label: string, note: string) => `${label}（${note}）`,
     /** 读屏念的入口名与数量。 */
@@ -166,6 +166,14 @@ export const shell = {
   projectSettings: {
     title: "项目设置",
     description: "这些设置对团队所有成员生效；本机代码目录只影响你这台电脑。",
+    /** 分页签（项目成员与角色 4.1；运维账号页签由后续分片加在「成员」之后）。 */
+    tabs: {
+      label: "项目设置分区",
+      general: "常规",
+      members: "成员",
+      board: "外部看板",
+      rules: "AI 规范",
+    },
     nameLabel: "项目名称",
     nameEmpty: "项目名称不能为空",
     save: "保存",

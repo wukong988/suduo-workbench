@@ -62,6 +62,10 @@ import type {
   ListUsersResponse,
   LoginRequest,
   ProjectDto,
+  ListProjectMembersResponse,
+  AddProjectMemberRequest,
+  UpdateProjectMemberRequest,
+  ProjectMemberDto,
   ProjectStatsQuery,
   ProjectStatsResponse,
   RegisterRequest,
@@ -97,6 +101,17 @@ import type { RequirementsSettingsStore } from "./settings-store.js";
 const REQUEST_TIMEOUT_MS = 15_000;
 const FILE_TIMEOUT_MS = 30 * 60_000;
 const ERROR_CODES = new Set<string>(REQUIREMENTS_V2_ERROR_CODES);
+
+/**
+ * 云端回的是框架默认的 404（没有这个接口，较早的云端）时 `ApiError.details` 带的标记。与云端自己回的 `NOT_FOUND`
+ * （资源不存在，或不是这个项目的成员——非成员一律按不存在回应）区分。
+ */
+export const REMOTE_ROUTE_MISSING = Object.freeze({ remoteRouteMissing: true });
+
+/** 这个错误是不是「较早的云端没有这个接口」。 */
+export function isRemoteRouteMissing(error: unknown): boolean {
+  return error instanceof ApiError && error.code === "NOT_FOUND" && error.details?.["remoteRouteMissing"] === true;
+}
 
 export class RequirementsRemoteClient {
   constructor(
@@ -322,6 +337,41 @@ export class RequirementsRemoteClient {
 
   listUsers(): Promise<ListUsersResponse> {
     return this.request<ListUsersResponse>("/v2/users", { authenticated: true });
+  }
+
+  // ───────────────────────────── 项目成员（项目成员与角色 4.1，技术设计 4.2） ─────────────────────────────
+
+  /** 成员名单（管理员在前）。较早的云端没有这个接口：回框架默认的 404，按 `NOT_FOUND` 抛出（K11）。 */
+  listProjectMembers(projectId: string): Promise<ListProjectMembersResponse> {
+    return this.request<ListProjectMembersResponse>(`/v2/projects/${encodeURIComponent(projectId)}/members`, {
+      authenticated: true,
+    });
+  }
+
+  /** 加入一位已注册的用户（管理员）。新加入 201、已是成员按改角色处理 200：`created` 据此给出。 */
+  async addProjectMember(projectId: string, input: AddProjectMemberRequest): Promise<{ created: boolean; member: ProjectMemberDto }> {
+    const result = await this.requestWithStatus<ProjectMemberDto>(`/v2/projects/${encodeURIComponent(projectId)}/members`, {
+      method: "POST",
+      body: input,
+      authenticated: true,
+    });
+    return { created: result.status === 201, member: result.payload };
+  }
+
+  /** 改角色（管理员）。把最后一位管理员降为成员 409 `PROJECT_LAST_ADMIN`。 */
+  updateProjectMember(projectId: string, userId: string, input: UpdateProjectMemberRequest): Promise<ProjectMemberDto> {
+    return this.request<ProjectMemberDto>(
+      `/v2/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(userId)}`,
+      { method: "PATCH", body: input, authenticated: true },
+    );
+  }
+
+  /** 移除成员（管理员）；`userId` 是自己时为退出（成员即可）。成功 204。 */
+  async removeProjectMember(projectId: string, userId: string): Promise<void> {
+    await this.request<null>(
+      `/v2/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(userId)}`,
+      { method: "DELETE", authenticated: true },
+    );
   }
 
   listComments(
@@ -1087,9 +1137,10 @@ export class RequirementsRemoteClient {
         safeRemoteMessage(code, remoteError.reason),
       );
     }
-    // 较早的需求服务没有某个端点时回的是框架默认的 404（不是我们的错误格式）：照「找不到」处理。
+    // 较早的需求服务没有某个端点时回的是框架默认的 404（不是我们的错误格式）：照「找不到」处理，并注明是没有这个接口
+    // （项目成员与角色 K11：成员接口据此认出旧云端，与「不是这个项目的成员」的 404 区分开）。
     if (response.status === 404) {
-      throw new ApiError(404, "NOT_FOUND", safeRemoteMessage("NOT_FOUND"));
+      throw new ApiError(404, "NOT_FOUND", safeRemoteMessage("NOT_FOUND"), REMOTE_ROUTE_MISSING);
     }
     throw new ApiError(
       503,
@@ -1177,7 +1228,7 @@ export class RequirementsRemoteClient {
     }
     // 同 requestWithStatus：较早的需求服务没有这个端点时回框架默认的 404。
     if (status === 404) {
-      throw new ApiError(404, "NOT_FOUND", safeRemoteMessage("NOT_FOUND"));
+      throw new ApiError(404, "NOT_FOUND", safeRemoteMessage("NOT_FOUND"), REMOTE_ROUTE_MISSING);
     }
     throw new ApiError(503, "DEPENDENCY_UNAVAILABLE", (t) => t.remote.unrecognizedResponse);
   }

@@ -15,7 +15,7 @@ import type { Failure } from "../../../feedback/types.js";
 import { useT } from "../../../i18n/provider.js";
 import { UserAvatar } from "../../requirements/components/UserAvatar.js";
 import { requirementCode } from "../../requirements/format.js";
-import { usersQuery } from "../../requirements/queries.js";
+import { useProjectPeople } from "../../project-members/queries.js";
 import { upsertRoom } from "../cache.js";
 import { roomKeys } from "../keys.js";
 import { lastMessageAuthor, lastMessagePreview, sortRooms } from "../model.js";
@@ -133,10 +133,11 @@ export function CreateRoomDialog({
   const [memberIds, setMemberIds] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<Failure | null>(null);
-  const users = useQuery({ ...usersQuery, enabled: open });
+  // 候选只列项目成员（项目成员与角色 4.5、K7）。
+  const users = useProjectPeople(requirement.projectId, open);
   // 总在里面的人：创建人（我）、需求负责人、需求创建人。
   const always = new Set([me?.id, requirement.assignee?.id, requirement.createdBy.id].filter((id): id is string => id !== undefined));
-  const others = (users.data?.items ?? []).filter((user) => !always.has(user.id));
+  const others = users.items.filter((user) => !always.has(user.id));
 
   const reset = () => {
     setName(defaultName);

@@ -6,6 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { Group as PanelGroup, Panel, Separator as PanelSeparator, useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import { api } from "../../api/client.js";
 import { rememberProjectId, useCurrentProject, useRemoteProjectName } from "../../app/project-context.js";
+import { useLeftProjectCheck } from "../project-members/queries.js";
 import { SessionRuntime } from "../../app/SessionRuntime.js";
 import { useSessionLauncher } from "../../app/shell/SessionLauncher.js";
 import type { LinkedRequirement } from "../../components/RequirementMaterials.js";
@@ -54,6 +55,7 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
   const launcher = useSessionLauncher();
   const { project, isLoading: projectLoading } = useCurrentProject();
   const remoteProjectName = useRemoteProjectName();
+  const leftProject = useLeftProjectCheck();
   const projectId = project?.id;
   // 状态筛选与来源写在 URL 的 filter / source 参数里（技术设计 §9.1；会话列表按来源分组与置顶 R1）：可分享、可回退，打开会话时保留。
   const search = useSearch({ strict: false }) as { filter?: "running" | "needs-me" | "room-tasks"; source?: string };
@@ -377,6 +379,7 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
                 ? { onReorder: (container: string, keys: string[]) => void writeOrder(container, keys), onResetOrder: (container?: string) => void writeOrder(container, []) }
                 : {})}
               projectName={(item) => remoteProjectName(item.project.remoteProjectId, item.project.name) ?? item.project.name}
+              leftProject={(item) => leftProject(item.project.remoteProjectId)}
               loading={projectLoading || (projectId !== undefined && list.isPending)}
               error={listError}
               hasMore={filter === "room-tasks" && roomTaskList.hasNextPage}

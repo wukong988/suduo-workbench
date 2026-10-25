@@ -168,6 +168,8 @@ export const toolReply = {
   dispatch: {
     failed: (reason: string) => `SuDuo ran into an error while running the tool: ${reason}`,
     noProject: "This session isn't linked to a SuDuo project, so it can't use suduo tools.",
+    notInProject: (project: string | null) =>
+      `You're no longer in ${project === null ? "this project" : `the project “${project}”`} (removed or left), so SuDuo tools can't read or change it. Tell the user plainly; if needed, a project admin can add them back. Local sessions and files aren't affected.`,
     roomReadOnly: (tool: string) => `A shared agent in a room can only use read-only tools; it can't call ${tool}.`,
     threadMissing: "Couldn't find the session thread, so nothing was done.",
     roomToolsUnavailable: "Room tools are unavailable right now.",

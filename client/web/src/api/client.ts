@@ -129,6 +129,10 @@ import type {
   ListProjectsResponse as RequirementsListProjectsResponse,
   ListRequirementActivityResponse,
   ListUsersResponse,
+  ListProjectMembersResponse,
+  AddProjectMemberRequest,
+  UpdateProjectMemberRequest,
+  ProjectMemberDto,
   LoginRequest,
   ListArtifactVersionsResponse,
   ProjectStatsQuery,
@@ -408,6 +412,28 @@ export const api = {
     ),
 
   listUsers: () => request<ListUsersResponse>("/api/v2/users"),
+
+  // 项目成员（项目成员与角色 4.1）：名单所有成员可见；加人、改角色、移除只给管理员；userId 是自己时 DELETE 为退出。
+  listProjectMembers: (projectId: string) =>
+    request<ListProjectMembersResponse>(`/api/v2/projects/${encodeURIComponent(projectId)}/members`),
+
+  addProjectMember: (projectId: string, body: AddProjectMemberRequest) =>
+    request<ProjectMemberDto>(`/api/v2/projects/${encodeURIComponent(projectId)}/members`, {
+      method: "POST",
+      body,
+    }),
+
+  updateProjectMember: (projectId: string, userId: string, body: UpdateProjectMemberRequest) =>
+    request<ProjectMemberDto>(
+      `/api/v2/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(userId)}`,
+      { method: "PATCH", body },
+    ),
+
+  removeProjectMember: (projectId: string, userId: string) =>
+    request<void>(
+      `/api/v2/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(userId)}`,
+      { method: "DELETE", expectedStatus: 204 },
+    ),
 
   /** 记下「读到这儿了」（个人状态，打开需求详情时调用）。 */
   markRequirementRead: (requirementId: string, body: { upTo?: string } = {}) =>

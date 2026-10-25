@@ -17,6 +17,7 @@ const apiMocks = vi.hoisted(() => ({
   listRequirementsMappings: vi.fn(),
   listRequirementsSessions: vi.fn(),
   listUsers: vi.fn(),
+  listProjectMembers: vi.fn(),
   saveRequirementsMapping: vi.fn(),
 }));
 
@@ -146,6 +147,10 @@ beforeEach(() => {
   }));
   apiMocks.getRequirement.mockResolvedValue(requirement);
   apiMocks.listUsers.mockResolvedValue({ items: [ME, { id: "u2", displayName: "Sam Lee" }] });
+  // 负责人、拉人候选是项目成员（项目成员与角色 K7）。
+  apiMocks.listProjectMembers.mockResolvedValue({
+    items: [ME, { id: "u2", displayName: "Sam Lee" }].map((user) => ({ userId: user.id, loginName: user.id, displayName: user.displayName, role: "member", addedBy: null, addedAt: "2026-10-01T00:00:00.000Z", updatedAt: "2026-10-01T00:00:00.000Z" })),
+  });
   apiMocks.listRequirementsMappings.mockResolvedValue({ items: [mapping] });
   apiMocks.listRequirementsSessions.mockResolvedValue({ items: [] });
   apiMocks.inspectLocalDir.mockResolvedValue(usable);
@@ -328,7 +333,7 @@ describe("英文界面：速览与菜单", () => {
 
   it("负责人菜单：搜索框、未指派与「我」", async () => {
     await render(
-      <AssigneeMenu assignee={null} currentUserId="u1" onChange={() => undefined}>
+      <AssigneeMenu projectId="p1" assignee={null} currentUserId="u1" onChange={() => undefined}>
         <button type="button">Pick assignee</button>
       </AssigneeMenu>,
     );

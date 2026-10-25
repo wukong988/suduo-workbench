@@ -11,6 +11,7 @@ const apiMocks = vi.hoisted(() => ({
   createRequirementRoom: vi.fn(),
   listRequirementRooms: vi.fn(),
   listUsers: vi.fn(),
+  listProjectMembers: vi.fn(),
 }));
 const navigateMock = vi.hoisted(() => vi.fn());
 
@@ -70,6 +71,10 @@ async function render() {
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   apiMocks.listUsers.mockResolvedValue({ items: [ME, WANG, ZHANG] });
+  // 负责人、拉人候选是项目成员（项目成员与角色 K7）。
+  apiMocks.listProjectMembers.mockResolvedValue({
+    items: [ME, WANG, ZHANG].map((user) => ({ userId: user.id, loginName: user.id, displayName: user.displayName, role: "member", addedBy: null, addedAt: "2026-10-01T00:00:00.000Z", updatedAt: "2026-10-01T00:00:00.000Z" })),
+  });
 });
 
 afterEach(async () => {

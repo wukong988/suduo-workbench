@@ -1,19 +1,20 @@
-import { useQuery } from "@tanstack/react-query";
 import type { UserSummaryDto } from "@suduo/cloud-contracts";
 import { CheckIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Spinner } from "@/components/ui/spinner";
-import { usersQuery } from "../queries.js";
+import { useProjectPeople } from "../../project-members/queries.js";
 import { UserAvatar } from "./UserAvatar.js";
 import { useT } from "../../../i18n/provider.js";
 
 /**
- * 负责人选择：可搜索；「未指派」和「我」固定在最前。
+ * 负责人选择：可搜索；「未指派」和「我」固定在最前。候选只列项目成员（项目成员与角色 4.5、K7）；
+ * 现在的负责人已不在项目里时仍列在前面、标「已不在项目里」（名字照样显示，人决定改给谁，需求 4.6）。
  * 触发器由调用方提供（卡片、速览、详情属性栏、新建对话框外观各不相同）。
  */
 export function AssigneeMenu({
+  projectId,
   assignee,
   currentUserId,
   onChange,
@@ -21,6 +22,8 @@ export function AssigneeMenu({
   align = "start",
   disabled = false,
 }: {
+  /** 需求所在的项目：候选是它的成员。 */
+  projectId: string;
   assignee: UserSummaryDto | null;
   currentUserId: string | null;
   onChange(next: UserSummaryDto | null): void;
@@ -30,14 +33,15 @@ export function AssigneeMenu({
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
-  const users = useQuery({ ...usersQuery, enabled: open });
-  const items = users.data?.items ?? [];
+  const users = useProjectPeople(projectId, open);
+  const items = users.items.map((person) => ({ id: person.id, displayName: person.displayName, loginName: person.loginName ?? "" }));
   const me = items.find((user) => user.id === currentUserId) ?? null;
   const others = items.filter((user) => user.id !== currentUserId);
+  const departed = assignee !== null && users.isMember(assignee.id) === false ? assignee : null;
 
   const pick = (next: UserSummaryDto | null) => {
     setOpen(false);
-    if ((next?.id ?? null) !== (assignee?.id ?? null)) onChange(next);
+    if ((next?.id ?? null) !== (assignee?.id ?? null)) onChange(next === null ? null : { id: next.id, displayName: next.displayName });
   };
 
   return (
@@ -65,6 +69,16 @@ export function AssigneeMenu({
                 <span className="flex-1">{t.requirements.assignee.unassigned}</span>
                 {assignee === null ? <CheckIcon className="size-4 text-primary-text!" /> : null}
               </CommandItem>
+              {departed === null ? null : (
+                <CommandItem value={`${departed.displayName} ${departed.id}`} onSelect={() => pick(departed)} data-testid="assignee-departed">
+                  <UserAvatar user={departed} />
+                  <span className="flex-1 truncate">
+                    {departed.displayName}
+                    <span className="ml-1 text-subtle-foreground">{t.projectMembers.leftProject}</span>
+                  </span>
+                  <CheckIcon className="size-4 text-primary-text!" />
+                </CommandItem>
+              )}
               {me === null ? null : (
                 <CommandItem value={t.requirements.assignee.meKeywords(me.displayName)} onSelect={() => pick(me)}>
                   <UserAvatar user={me} />
@@ -76,7 +90,7 @@ export function AssigneeMenu({
                 </CommandItem>
               )}
               {others.map((user) => (
-                <CommandItem key={user.id} value={`${user.displayName} ${user.id}`} onSelect={() => pick(user)}>
+                <CommandItem key={user.id} value={`${user.displayName} ${user.loginName} ${user.id}`} onSelect={() => pick(user)}>
                   <UserAvatar user={user} />
                   <span className="flex-1 truncate">{user.displayName}</span>
                   {assignee?.id === user.id ? <CheckIcon className="size-4 text-primary-text!" /> : null}

@@ -10,7 +10,7 @@ export const shell = {
     sessions: "Sessions",
     overview: "Overview",
     settings: "Settings",
-    noProject: "No projects yet — create one at the top left",
+    noProject: "You haven't joined any projects yet — ask a project admin to add you, or create one at the top left",
     withNote: (label: string, note: string) => `${label} (${note})`,
     withCount: (label: string, count: string) => `${label}, ${count}`,
     myWorkTodo: (count: number) =>
@@ -162,6 +162,13 @@ export const shell = {
   projectSettings: {
     title: "Project settings",
     description: "These settings apply to everyone on the team. The local folder only affects this computer.",
+    tabs: {
+      label: "Project settings sections",
+      general: "General",
+      members: "Members",
+      board: "External board",
+      rules: "AI rules",
+    },
     nameLabel: "Project name",
     nameEmpty: "Project name can't be empty",
     save: "Save",

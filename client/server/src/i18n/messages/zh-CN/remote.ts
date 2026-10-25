@@ -58,6 +58,9 @@ export const remote = {
     assigneeInvalid: "assigneeId 必须是用户 ID 或 null",
     commentFilesInvalid: "fileIds 必须是文件 ID 数组（最多 10 个）；带文件时评论正文最多 4000 字",
     priorityInvalid: "priority 必须是 urgent、high、medium、low 之一或 null",
+    /** 项目成员（项目成员与角色 4.1）：加人、改角色的请求体。 */
+    memberUserInvalid: "userId 必须是用户 ID",
+    memberRoleInvalid: "role 必须是 admin 或 member",
     /** label 是下面 fields 里的字段名。 */
     lengthOutOfRange: (label: string, maximum: number) => `${label}长度必须为 1 到 ${String(maximum)}`,
     fields: {

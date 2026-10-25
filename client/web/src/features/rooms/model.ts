@@ -171,6 +171,10 @@ export function rootMessages(items: readonly RoomMessageDto[]): RoomMessageDto[]
 export function systemMessageText(message: Pick<RoomMessageDto, "body" | "system">, t: Messages = messagesFor(currentLocale())): string {
   const system = message.system;
   if (system?.kind === "change_proposal_applied") return t.rooms.message.proposalApplied(system.params.actorName, system.params.operation, system.params.fields);
+  // 所有者已不在项目里，他的 Agent 在这里停止共享（项目成员与角色 4.6、R9）；以后加的 reason 不认识时用正文。
+  if (system?.kind === "agent_share_closed" && system.params.reason === "owner_left_project") {
+    return t.rooms.message.agentShareClosed(system.params.ownerName, agentKindName(system.params.agentKind), system.params.deviceName);
+  }
   return message.body;
 }
 
@@ -235,6 +239,9 @@ export function lastMessagePreview(last: RoomLastMessageDto, t: Messages = messa
   // 系统消息认得类型时按看的人的语言写（X6：改动提案写入）。
   const system = last.system ?? null;
   if (system?.kind === "change_proposal_applied") return summaryPreview(t.rooms.message.proposalApplied(system.params.actorName, system.params.operation, system.params.fields), 80);
+  if (system?.kind === "agent_share_closed" && system.params.reason === "owner_left_project") {
+    return summaryPreview(t.rooms.message.agentShareClosed(system.params.ownerName, agentKindName(system.params.agentKind), system.params.deviceName), 80);
+  }
   if (last.text === undefined) return last.preview;
   if (last.text !== "") return last.text;
   return last.firstFile == null ? last.preview : filesPreview(last.firstFile, last.fileCount ?? 1, t);

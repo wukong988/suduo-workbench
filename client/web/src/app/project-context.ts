@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
 import { useCallback, useSyncExternalStore } from "react";
 import type { RequirementsProjectDto } from "../api/client.js";
+import { projectAccessOf, type ProjectAccess } from "../features/project-members/access.js";
 import { projectsQuery } from "./queries.js";
 
 /**
@@ -75,20 +76,25 @@ export function useRemoteProjectName(): (remoteProjectId: string | null, fallbac
   );
 }
 
-/** 当前项目：路由参数优先，否则上次使用的项目。项目列表未加载完时返回 null。 */
+/**
+ * 当前项目：路由参数优先，否则上次使用的项目。项目列表未加载完时返回 null。
+ * `access`：我在当前项目里的角色与能不能做管理类操作（项目成员与角色 K11：`canManage = myRole === "admin" || 旧云端`）。
+ */
 export function useCurrentProject(): {
   project: RequirementsProjectDto | null;
   projects: RequirementsProjectDto[];
   isLoading: boolean;
+  access: ProjectAccess;
 } {
   const params = useParams({ strict: false }) as { projectId?: string };
   const lastId = useLastProjectId();
   const projectsResult = useProjects();
   const projects = projectsResult.data ?? [];
+  const project = projectsResult.data === undefined ? null : pickProject(projects, params.projectId, lastId);
   return {
-    project:
-      projectsResult.data === undefined ? null : pickProject(projects, params.projectId, lastId),
+    project,
     projects,
     isLoading: projectsResult.isPending,
+    access: projectAccessOf(project),
   };
 }
