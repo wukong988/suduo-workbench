@@ -156,6 +156,8 @@ loadConfig()
 | 事件 | `GET /v2/events`（SSE） |
 | 审计 | `/v2/audit` |
 
+> 2026-10-25 起：云端不再「登录即可」。每个 `/v2` 路由在注册时声明访问规则（所属项目怎么定位、要成员还是管理员，或 `public` / `user` / `cross`），统一前置钩子按 `project_members` 判断：非成员按资源不存在 404，管理类对成员 403 `PROJECT_ADMIN_REQUIRED`；`/v2/events` 按连接当下的成员身份过滤。另有成员接口与运维账号（`ops_accounts` 密文、分配、使用记录）。见 [ADR-0024](../06_决策记录/ADR-0024-项目成员与角色-只收管理类与凭据类-日常协作保持平级.md)、[ADR-0025](../06_决策记录/ADR-0025-团队下发的系统账号-云端加密保管-成员按分配在本机使用.md)、[技术设计](../03_开发计划/项目成员角色与团队运维账号-技术设计.md)。
+
 调用方是本机 BFF 而非浏览器：`client/server` 的 `RequirementsRemoteClient` 以 `baseUrl + path` 拼接请求，并按 baseUrl 取对应会话凭据。BFF 对浏览器暴露的是同名的 `/api/v2/*`，与本服务的 `/v2/*` 一一对应（BFF 另加 `project-mappings`、`workspace-mapping`、`requirements/settings`、`requirements/:id/sessions` 等纯本机路由，那几个不打到本服务）。
 
 ---
