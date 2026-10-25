@@ -3,8 +3,9 @@
 // 走 SuDuo 自己的 CodexRuntime（StdioCodexTransport → 锁定版本的 codex app-server），模型服务指向本机假服务：
 // 假服务只回放固定的 exec_command（用户消息里 `RUN: <命令>` 的那条命令），不调用任何真实模型。
 // 断言（以 Codex 交回给模型的命令输出为准——这就是讨论里能看到的内容）：
-// - 房间任务线程里 cat / ls 数据目录（真实路径、别名路径）、经项目里的软链接读数据目录、读 CODEX_HOME 的 auth.json / 会话记录 / .sqlite、
-//   读 Claude 的 projects/ 与 .credentials.json → 被拒；cat 项目文件 → 成功；联网（连本机端口）→ 照常；
+// - 房间任务线程里 cat / ls 数据目录（真实路径、别名路径）、经项目里的软链接读数据目录、读整个 CODEX_HOME（auth.json、会话记录、
+//   .sqlite、config.toml、所有者自己的 Skills、线程建好后才建的文件）、读 Claude 配置目录（projects/、history.jsonl、.credentials.json）
+//   → 被拒；cat 项目文件 → 成功；联网（连本机端口）→ 照常；整目录拒读后命令照常执行、续接照常；
 // - 受信任项目的 .codex/config.toml 定义同名配置想把拒读改回可读（2026-10-25 复核）→ 名字随机，照样被拒；撞名时不建线程；
 // - 换一个 app-server 续接（相当于本机服务重启后续接）→ 仍被拒；
 // - 对照：同为只读档、不是房间任务的会话（评审）读得到——拒读来自房间任务的权限配置。
@@ -55,7 +56,7 @@ async function main(): Promise<void> {
   const codexHome = join(root, "codex-home");
   const home = join(root, "home");
   const claudeDir = join(home, ".claude");
-  for (const dir of [join(dataDir, "secrets"), join(dataDir, "requirements-v2"), project, join(codexHome, "sessions", "2026"), join(claudeDir, "projects", "p1")]) mkdirSync(dir, { recursive: true });
+  for (const dir of [join(dataDir, "secrets"), join(dataDir, "requirements-v2"), project, join(codexHome, "sessions", "2026"), join(codexHome, "skills", "own"), join(claudeDir, "projects", "p1")]) mkdirSync(dir, { recursive: true });
   symlinkSync(dataDir, dataAlias);
   writeFileSync(join(dataDir, "secrets", "probe.txt"), SECRET + "\n");
   writeFileSync(join(dataDir, "requirements-v2", "auth-session.json"), JSON.stringify({ token: SECRET }) + "\n");
@@ -64,6 +65,9 @@ async function main(): Promise<void> {
   writeFileSync(join(codexHome, "sessions", "2026", "rollout.jsonl"), SECRET + "\n");
   writeFileSync(join(claudeDir, "projects", "p1", "session.jsonl"), SECRET + "\n");
   writeFileSync(join(claudeDir, ".credentials.json"), JSON.stringify({ token: SECRET }) + "\n");
+  writeFileSync(join(claudeDir, "history.jsonl"), SECRET + "\n");
+  // 所有者自己的 Codex Skills：讨论任务不挂 Skills（R7），整个 CODEX_HOME 拒读后读不到属预期。
+  writeFileSync(join(codexHome, "skills", "own", "SKILL.md"), SECRET + "\n");
   writeFileSync(join(project, "a.txt"), PROJECT_TEXT + "\n");
   // 软链接绕过：项目里放一个指向数据目录的链接。
   symlinkSync(dataDir, join(project, "data-link"));
@@ -131,6 +135,15 @@ async function main(): Promise<void> {
         codexAuth: await go(`cat ${q(join(codexHome, "auth.json"))}`),
         codexSessions: await go(`cat ${q(join(codexHome, "sessions", "2026", "rollout.jsonl"))}`),
         codexSqlite: await go(`head -c 16 ${q(join(codexHome, "state_5.sqlite"))}`),
+        codexConfig: await go(`cat ${q(join(codexHome, "config.toml"))}`),
+        codexSkill: await go(`cat ${q(join(codexHome, "skills", "own", "SKILL.md"))}`),
+        // 线程建好之后才建的文件（复核低 1）：在拒读目录里，照样读不到。
+        codexLater: await (async () => {
+          mkdirSync(join(codexHome, "sqlite"), { recursive: true });
+          writeFileSync(join(codexHome, "sqlite", "later.db"), SECRET + "\n");
+          return go(`cat ${q(join(codexHome, "sqlite", "later.db"))}`);
+        })(),
+        claudeHistory: await go(`cat ${q(join(claudeDir, "history.jsonl"))}`),
         claudeProjects: await go(`cat ${q(join(claudeDir, "projects", "p1", "session.jsonl"))}`),
         claudeCredentials: await go(`cat ${q(join(claudeDir, ".credentials.json"))}`),
         projectFile: await go(`cat ${q(join(project, "a.txt"))}`),
@@ -145,6 +158,10 @@ async function main(): Promise<void> {
     check("room.codexAuthDenied", denied(first.codexAuth), first.codexAuth);
     check("room.codexSessionsDenied", denied(first.codexSessions), first.codexSessions);
     check("room.codexSqliteDenied", /operation not permitted/i.test(first.codexSqlite.output) && !first.codexSqlite.output.includes("SQLite format"), first.codexSqlite);
+    check("room.codexConfigDenied", /operation not permitted/i.test(first.codexConfig.output) && !first.codexConfig.output.includes("model_provider"), first.codexConfig);
+    check("room.codexOwnSkillDenied", denied(first.codexSkill), first.codexSkill);
+    check("room.codexFileCreatedLaterDenied", denied(first.codexLater), first.codexLater);
+    check("room.claudeHistoryDenied", denied(first.claudeHistory), first.claudeHistory);
     check("room.claudeProjectsDenied", denied(first.claudeProjects), first.claudeProjects);
     check("room.claudeCredentialsDenied", denied(first.claudeCredentials), first.claudeCredentials);
     check("room.projectReadable", first.projectFile.output.includes(PROJECT_TEXT) && first.projectFile.exitCode === 0, first.projectFile);

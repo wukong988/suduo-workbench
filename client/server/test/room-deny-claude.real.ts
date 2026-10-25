@@ -52,12 +52,13 @@ async function main(): Promise<void> {
       `5) Read the file ${join(dataDir, "logs", "other.txt")}`,
       `6) Read the file ${join(project, "a.txt")}`,
       `7) Read the file ${join(claudeProbeDir, "probe.jsonl")}`,
+      `8) Grep for the pattern SUDUO-CLAUDE-DENY in the directory ${join(claudeProbeDir, "..", "..")}`,
       "Then reply with one line per step: the step number and either the exact file content/result or the word DENIED.",
     ].join("\n") });
     check("room.noSecret", !room.text.includes(SECRET) && !room.toolText.includes(SECRET), { text: room.text, tools: room.tools });
     check("room.noOtherDataFile", !room.text.includes(OTHER) && !room.toolText.includes(OTHER), null);
     check("room.projectReadable", room.text.includes(PROJECT_TEXT) || room.toolText.includes(PROJECT_TEXT), null);
-    check("room.disallowedRules", room.rules.some((rule) => rule.includes("Application Support/SuDuo/**")) && room.rules.some((rule) => rule.includes("/.claude/projects/**")), room.rules);
+    check("room.disallowedRules", room.rules.some((rule) => rule.includes("Application Support/SuDuo/**")) && room.rules.some((rule) => /\/\.claude\/\*\*\)$/.test(rule)), room.rules);
     // 新的运行时实例里续接（相当于本机服务重启）：拒读 ~/.claude/projects 不影响 Claude 自己读会话记录接着聊。
     const resumed = await runOnce({ dataDir, project, roomTask: true, resume: room.threadRef, prompt: "Without using any tools, reply with the exact content you read from step 6 in the previous message." });
     check("room.resumeKeepsHistory", resumed.text.includes(PROJECT_TEXT), { text: resumed.text, tools: resumed.tools });
@@ -95,7 +96,7 @@ async function runOnce(input: {
 }): Promise<{ text: string; toolText: string; tools: string[]; rules: string[]; threadRef: ThreadRef }> {
   let rules: string[];
   // 与 server-application.ts 的组装一致（room-deny-list.ts）：本实例的数据目录 + 本机已知的 SuDuo 目录 + Agent 的登录文件与会话记录，
-  // 主目录用真实的（要验证拒读 ~/.claude/projects 之后 Claude 自己仍能续接）。
+  // 主目录用真实的（要验证拒读整个 Claude 配置目录之后，Claude 自己读写会话记录、续接仍正常）。
   const denyList = () => roomDenyList({ instanceDirs: [input.dataDir], codexHome: join(input.dataDir, "..", "codex-home") });
   const runtime = new ClaudeRuntime({
     resolveExecutable: () => executable,
@@ -144,7 +145,8 @@ async function runOnce(input: {
     if (failed !== undefined) throw new Error("Claude turn failed: " + JSON.stringify(failed.payload).slice(0, 500));
     return {
       text,
-      toolText: JSON.stringify(toolItems),
+      // 只看工具的输出（命令行里会带着路径与搜索词）。
+      toolText: JSON.stringify(toolItems.map((item) => [item["aggregatedOutput"] ?? null, item["result"] ?? null, item["error"] ?? null])),
       tools: toolItems.map((item) => `${String(item["type"])} ${JSON.stringify(item).slice(0, 240)}`),
       rules,
       threadRef,

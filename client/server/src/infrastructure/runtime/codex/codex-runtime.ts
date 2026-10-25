@@ -1196,7 +1196,6 @@ export class CodexRuntime implements AgentRuntime {
     );
   }
 
-
   /**
    * 会话名（需求「会话自动命名」）：app-server 模式下 Codex 不自己起名，SuDuo 另开一个 app-server、建不落盘的临时线程调一次模型
    * ——只读、不审批、不挂工具，所有者的 MCP 与连接器关掉，Codex 的长系统提示换成起名说明，工作目录用系统临时目录（不读项目的
