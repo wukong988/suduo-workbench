@@ -109,7 +109,8 @@ export function OpsAccountDialog({
     if (testErrors[field as keyof OpsDraftErrors] !== undefined) setTestErrors((current) => ({ ...current, [field]: undefined }));
   };
   const secretUnavailable = transport.state === "blocked" ? text.secretBlocked : transport.state === "checking" ? text.secretChecking : text.secretUnconfirmed;
-  const secretHint = !allowSecret ? secretUnavailable : existing?.secretSet === true ? text.secretKeep : text.secretOptional;
+  // 不能填时说明与「重试」写在凭据字段下方（secretBlockedNote），字段自己不再重复。
+  const secretHint = !allowSecret ? undefined : existing?.secretSet === true ? text.secretKeep : text.secretOptional;
   const usesKey = draft.kind === "ssh" && draft.auth === "privateKey";
 
   const focusFirstError = () =>
@@ -207,7 +208,7 @@ export function OpsAccountDialog({
 
   const secretBlockedNote =
     allowSecret ? null : (
-      <div className="flex items-center gap-2 text-caption text-subtle-foreground" data-testid="ops-form-secret-unavailable" data-transport={transport.state}>
+      <div className="-mt-2 flex items-center gap-2 text-caption text-warning" role="status" data-testid="ops-form-secret-unavailable" data-transport={transport.state}>
         <span>{secretUnavailable}</span>
         {transport.state === "unknown" ? (
           <Button type="button" size="sm" variant="ghost" onClick={transport.retry} data-testid="ops-form-transport-retry">
@@ -242,6 +243,7 @@ export function OpsAccountDialog({
             <SegmentedControl<OpsAccountKind>
               aria-labelledby={kindLabelId}
               data-testid="ops-form-kind"
+              className="self-start"
               value={draft.kind}
               options={[
                 { value: "mysql", label: t.opsAccounts.kinds.mysql },
