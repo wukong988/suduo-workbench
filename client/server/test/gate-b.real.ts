@@ -20,6 +20,7 @@ import {
 import { openBetterSqlite3Database } from "../src/infrastructure/db/better-sqlite3-database.js";
 import { runMigrations } from "../src/infrastructure/db/migration-runner.js";
 import { EventRepository } from "../src/infrastructure/db/repositories/event-repository.js";
+import { localAuthHeaders } from "./helpers/local-launch.js";
 
 const serverRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const workspaceRoot = resolve(serverRoot, "..");
@@ -36,6 +37,9 @@ const codexBin = resolve(
 );
 const codexHome =
   process.env["SUDUO_CODEX_HOME"] ?? process.env["CODEX_HOME"];
+// 本机服务的数据目录：放在 gate 自己的产物目录里，不碰使用者默认数据目录（那里的口令文件属于使用者自己的本机服务）。
+// 本机接口的口令文件在它的 secrets/ 下（ADR-0026），每次启动换新，每个请求现读。
+const dataDir = resolve(artifactRoot, "data");
 
 async function main(): Promise<void> {
   rmSync(artifactRoot, { recursive: true, force: true });
@@ -402,6 +406,7 @@ async function startServer(port: number): Promise<ChildProcess> {
       ...runtimeEnvironment(),
       SUDUO_HOST: "127.0.0.1",
       SUDUO_PORT: String(port),
+      SUDUO_DATA_DIR: dataDir,
       SUDUO_DB_PATH: databasePath,
       SUDUO_CODEX_BIN: codexBin,
       SUDUO_LOG_LEVEL: "silent",
@@ -443,7 +448,7 @@ async function waitForHttpReady(baseUrl: string, timeoutMs: number): Promise<voi
   while (Date.now() < deadline) {
     try {
       const response = await fetch(baseUrl + "/api/v1/projects", {
-        headers: { Host: new URL(baseUrl).host },
+        headers: { Host: new URL(baseUrl).host, ...localAuthHeaders(dataDir) },
       });
       if (response.status === 200) {
         return;
@@ -463,7 +468,7 @@ async function api(
   path: string,
   options: { key?: string; body?: unknown; ifMatch?: number } = {},
 ): Promise<Response> {
-  const headers: Record<string, string> = { Cookie: cookie };
+  const headers: Record<string, string> = { Cookie: cookie, ...localAuthHeaders(dataDir) };
   if (method !== "GET") {
     headers["Origin"] = baseUrl;
     headers["Idempotency-Key"] = options.key ?? "gate-b-" + crypto.randomUUID();
@@ -544,7 +549,7 @@ class SseClient {
     const response = await fetch(
       `${baseUrl}/api/v1/sessions/${sessionId}/events?after=${String(after)}`,
       {
-        headers: { Cookie: cookie, Accept: "text/event-stream" },
+        headers: { Cookie: cookie, Accept: "text/event-stream", ...localAuthHeaders(dataDir) },
         signal: abort.signal,
       },
     );

@@ -314,10 +314,10 @@ class FakeCodexConnection implements RpcConnection {
     if (method === "thread/start") {
       const id = "thread-" + String(++this.threadSeq);
       if (this.threadStartGate !== null) await this.threadStartGate;
-      return { thread: { id } };
+      return { thread: { id }, activePermissionProfile: activeProfileOf(params) };
     }
     if (method === "thread/resume" && this.failResume) throw new Error("no rollout found for thread id x");
-    if (method === "thread/resume") return { thread: { id: (params as Record<string, JsonValue>)["threadId"] as string } };
+    if (method === "thread/resume") return { thread: { id: (params as Record<string, JsonValue>)["threadId"] as string }, activePermissionProfile: activeProfileOf(params) };
     if (method === "turn/start") return { turn: { id: "turn-" + String(this.requests.length), status: this.turnStatus } };
     if (method === "config/read") return { config: {}, origins: {}, layers: [] };
     if (method === "skills/extraRoots/set" && this.extraRootsGate !== null) {
@@ -365,6 +365,12 @@ const threadInput = (skills: RuntimeSkillMount | undefined, mode: "create" | "re
   const base = { sessionId: "s-1", projectRoot: "/repo", workspaceRoots: ["/repo"], approvalMode: "ask" as const, ...(skills === undefined ? {} : { skills }) };
   return mode === "create" ? { mode: "create", ...base } : { mode: "resume", threadRef: { runtimeId: "codex-local", runtimeKind: "codex", threadId: "thread-1" }, ...base };
 };
+
+/** 房间任务（ADR-0026）：建线程 / 续接回报的生效权限配置照抄请求里的名字（真 Codex 的行为）。 */
+function activeProfileOf(params: JsonValue | undefined): JsonValue {
+  const name = (params as Record<string, JsonValue> | undefined)?.["permissions"];
+  return typeof name === "string" ? { id: name, extends: null } : null;
+}
 
 const threadConfigOf = (connection: FakeCodexConnection, method: "thread/start" | "thread/resume", index = 0) =>
   ((connection.of(method)[index]?.params as Record<string, JsonValue>)["config"] ?? null) as Record<string, JsonValue> | null;
@@ -565,8 +571,10 @@ describe("Codex（复核修正）：嵌套 SKILL.md、并发登记、能力库�
     const spoken = new Set<string>();
     const talk = async (sessionId: string) => {
       const threadRef = threads.getPrimary(sessionId)!.threadRef;
-      const approvalMode = sessions.getById(sessionId)!.kind === "room_task" ? ("readonly" as const) : ("ask" as const);
-      await runtime.startTurn({ sessionId, threadRef, clientTurnId: "c", input: [{ type: "text", text: "hi" }], projectRoot: "/repo", workspaceRoots: ["/repo"], approvalMode });
+      const room = sessions.getById(sessionId)!.kind === "room_task";
+      const approvalMode = room ? ("readonly" as const) : ("ask" as const);
+      // 同发消息服务（message-service.ts）：房间任务的回合带 roomTask（ADR-0026）。
+      await runtime.startTurn({ sessionId, threadRef, clientTurnId: "c", input: [{ type: "text", text: "hi" }], projectRoot: "/repo", workspaceRoots: ["/repo"], approvalMode, ...(room ? { roomTask: true } : {}) });
       spoken.add(sessionId);
     };
     const send = (sessionId: string) =>

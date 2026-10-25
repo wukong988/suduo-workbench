@@ -14,7 +14,7 @@ import { AgentNotReadyError } from "../infrastructure/runtime/agent-not-ready.js
 import type { SessionRecord } from "../infrastructure/db/repositories/session-repository.js";
 import type { SessionThreadRecord } from "../infrastructure/db/repositories/session-thread-repository.js";
 import { ApiError, IndeterminateOperationError } from "./api-error.js";
-import { sessionRuntimeApprovalMode } from "./approval-mode-cap.js";
+import { roomTaskParam, sessionRuntimeApprovalMode } from "./approval-mode-cap.js";
 import { mcpToolName } from "./session-tools/catalog.js";
 import {
   skillThreadParams,
@@ -176,6 +176,7 @@ export class RuntimeSupervisor {
         projectRoot: input.workspace.executionRoot,
         workspaceRoots: [input.workspace.executionRoot],
         approvalMode: sessionRuntimeApprovalMode(input.session, this.approvalModeEnvironment),
+        ...roomTaskParam(input.session),
         ...(developerInstructions === undefined ? {} : { developerInstructions }),
         ...tools.params,
         ...skillThreadParams(skills),
@@ -267,6 +268,7 @@ export class RuntimeSupervisor {
           projectRoot: input.workspace.executionRoot,
           workspaceRoots: [input.workspace.executionRoot],
           approvalMode: sessionRuntimeApprovalMode(input.session, this.approvalModeEnvironment),
+          ...roomTaskParam(input.session),
           ...(developerInstructions === undefined ? {} : { developerInstructions }),
           ...tools.params,
           ...skillThreadParams(skills),
@@ -366,6 +368,7 @@ export class RuntimeSupervisor {
         projectRoot: input.workspace.executionRoot,
         workspaceRoots: [input.workspace.executionRoot],
         approvalMode: sessionRuntimeApprovalMode(input.session, this.approvalModeEnvironment),
+        ...roomTaskParam(input.session),
         ...(toolServer === null ? {} : { toolServer }),
         hasHistory: (input.session.lastMessageSeq ?? null) !== null,
         ...(instructions === null ? {} : { developerInstructions: instructions }),

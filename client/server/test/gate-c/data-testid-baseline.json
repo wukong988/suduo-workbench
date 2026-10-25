@@ -1,8 +1,11 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 822,
+  "total": 824,
   "files": {
+    "web/src/app/LocalAuthRequiredPage.tsx": [
+      "local-auth-required"
+    ],
     "web/src/app/pages/BootScreens.tsx": [
       "page-failure"
     ],
@@ -493,6 +496,7 @@
       "incoming-share-request",
       "my-agent-active-run",
       "my-agent-no-mapping",
+      "my-agent-not-shareable",
       "my-agent-remove",
       "my-agent-row",
       "my-agent-section",

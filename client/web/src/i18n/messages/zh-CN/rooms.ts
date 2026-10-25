@@ -362,6 +362,11 @@ export const rooms = {
       shareAnotherLabel: "选择要共享到这个房间的本机 Agent",
       /** 不能用的 Agent 在选项里的说明：「Gemini CLI · 未登录」。 */
       anotherNotReady: (agent: string, status: string) => `${agent} · ${status}`,
+      /** ADR-0026 R4：做不到「讨论里的任务读不到 SuDuo 数据目录」的 Agent（如 OpenCode）在选项里的说明。 */
+      notShareable: (agent: string) => `${agent} · 不能共享进讨论`,
+      /** 已登记的这类 Agent 行下的说明。 */
+      notShareableNote: (agent: string) =>
+        `${agent} 不能共享进讨论：它挡不住讨论里的任务读你的 SuDuo 数据目录与 Agent 登录文件（项目里的软链接、项目所在的 git 仓库都能绕过）。讨论里 @ 它不会执行，请改用 Codex 或 Claude Code。`,
       /** 没有任何房间共享着时，可以不再在讨论里提供它（停止登记，以后可以再添加）。 */
       removeLabel: (agent: string) => `不再在讨论里提供 ${agent}（以后可以再添加）`,
       /** ADR-0016 第 7 条：共享开关旁的说明，只告知、不限制。 */
@@ -370,7 +375,7 @@ export const rooms = {
       switchLabel: (agent: string) => `把 ${agent} 共享到这个房间`,
       /** 共享开关的悬停提示（2026-10-18 用户定：讨论里 Agent 的本机边界先提示、不限制）。 */
       switchRiskTip:
-        "共享后，讨论里的人 @ 它时，它在你这台电脑上运行：能读到你电脑上的文件（包括 SuDuo 保存的 Agent Key 和 Lark 登录信息），也能访问本机的 SuDuo 服务。只在信任的讨论里共享，用完记得关掉。",
+        "共享后，讨论里的人 @ 它时，它在你这台电脑上运行：能读到你电脑上的文件（SuDuo 的数据目录、Agent 的登录文件与会话记录除外），能连到本机端口，但没有口令调不动 SuDuo 的接口。只在信任的讨论里共享，用完记得关掉。",
       durationLabel: "共享多久",
       notShared: (duration: string) =>
         `没有共享到这个房间。打开后按「${duration}」共享，房间里的人可以 @ 它提问，它在你的电脑上只读地分析。`,

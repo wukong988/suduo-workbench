@@ -85,6 +85,11 @@ export interface AgentDto {
   capabilities: AgentCapability[];
   /** 能做到「只读」（ADR-0014 第 9 条）；做不到的不能被共享进讨论。 */
   readOnlyCapable: boolean;
+  /**
+   * 能共享进讨论（ADR-0026 R4）：做得到只读，且做得到「讨论里的任务读不到 SuDuo 数据目录、Agent 的登录文件与会话记录」——
+   * 按 Agent 白名单（`ROOM_SHAREABLE_AGENT_IDS`）。旧版本机服务没有这个字段。
+   */
+  roomShareable?: boolean;
   homepageUrl: string;
   /** 该厂商的使用条款（ADR-0016：只提示、不限制）；没有可靠链接时为 null。 */
   termsUrl: string | null;
@@ -150,6 +155,12 @@ export type AgentAccess = "agent" | "suduo_key";
 
 /** 一期能用「SuDuo 保管的 Key」的 Agent：Codex 与 Claude Code（ACP 各家只给官方说明）。 */
 export const SUDUO_KEY_AGENT_IDS: readonly string[] = ["codex", "claude-code"];
+
+/**
+ * 能共享进讨论的 Agent（ADR-0026 R4，2026-10-25 复核后定）：Codex（权限配置按路径拒读）与 Claude Code（拒读规则按路径）。
+ * OpenCode 只会禁止访问项目以外的目录，项目里指向数据目录的软链接、项目所在的 git 仓库都能绕过，不在里面；不认识的一律不行。
+ */
+export const ROOM_SHAREABLE_AGENT_IDS: readonly string[] = ["codex", "claude-code"];
 
 /**
  * 当前生效的接入来源（只展示，避免以为在用订阅、实际在花 API 费用）：

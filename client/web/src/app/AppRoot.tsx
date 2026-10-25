@@ -1,8 +1,10 @@
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
+import { isLocalAuthRequired, subscribeLocalAuth } from "../api/local-auth.js";
 import { DeferredLocaleNotice } from "../i18n/DeferredLocaleNotice.js";
 import { LocaleBoundary } from "../i18n/provider.js";
+import { LocalAuthRequiredPage } from "./LocalAuthRequiredPage.js";
 import { createQueryClient } from "./queries.js";
 import { createAppRouter } from "./router.js";
 
@@ -10,10 +12,12 @@ import { createAppRouter } from "./router.js";
 export function AppRoot({ queryClient: providedClient }: { queryClient?: QueryClient } = {}) {
   const [queryClient] = useState(() => providedClient ?? createQueryClient());
   const [router] = useState(() => createAppRouter(queryClient));
+  // 本机接口要口令（ADR-0026）：任何请求回了 LOCAL_AUTH_REQUIRED，整页换成「请从 SuDuo 启动入口打开」。
+  const localAuthRequired = useSyncExternalStore(subscribeLocalAuth, isLocalAuthRequired, isLocalAuthRequired);
   return (
     <QueryClientProvider client={queryClient}>
       <LocaleBoundary>
-        <RouterProvider router={router} />
+        {localAuthRequired ? <LocalAuthRequiredPage /> : <RouterProvider router={router} />}
         {/* 别的标签页改了语言、这里还在等时的提示（i18n/locale.ts）。 */}
         <DeferredLocaleNotice />
       </LocaleBoundary>

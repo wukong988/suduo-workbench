@@ -11,7 +11,7 @@ import type {
   CodexAccountDto,
   UpdateAgentSettingsRequest,
 } from "@suduo/client-contracts";
-import { isReasoningEffort, SUDUO_KEY_AGENT_IDS } from "@suduo/client-contracts";
+import { isReasoningEffort, ROOM_SHAREABLE_AGENT_IDS, SUDUO_KEY_AGENT_IDS } from "@suduo/client-contracts";
 import { ApiError, type ErrorText } from "../api-error.js";
 import type { ServerMessages } from "../../i18n/messages/index.js";
 import { agentKeyRef, maskSecret } from "../secrets/local-secret-store.js";
@@ -161,6 +161,7 @@ export class AgentCatalogService {
       actions: [],
       capabilities: [...descriptor.capabilities],
       readOnlyCapable: descriptor.readOnlyCapable,
+      roomShareable: isRoomShareable(descriptor),
       homepageUrl: descriptor.homepageUrl,
       termsUrl: descriptor.termsUrl,
       checkedAt: null,
@@ -181,6 +182,8 @@ export class AgentCatalogService {
     const descriptor = this.catalog.find((agent) => agent.id === agentId);
     if (descriptor === undefined || !descriptor.runtimeAvailable) return (t) => t.room.agentUnsupported(agentId);
     if (!descriptor.readOnlyCapable) return (t) => t.room.agentNotReadOnly(descriptor.displayName);
+    // ADR-0026 R4：做不到「讨论里的任务读不到 SuDuo 数据目录、Agent 的登录文件与会话记录」的不共享、不执行（按白名单）。
+    if (!isRoomShareable(descriptor)) return (t) => t.room.agentCannotHideData(descriptor.displayName);
     if (!this.options.store.entry(agentId).enabled) return (t) => t.room.agentDisabled(descriptor.displayName);
     return null;
   }
@@ -430,6 +433,7 @@ export class AgentCatalogService {
         actions: [],
         capabilities: [...descriptor.capabilities],
         readOnlyCapable: descriptor.readOnlyCapable,
+        roomShareable: isRoomShareable(descriptor),
         homepageUrl: descriptor.homepageUrl,
         termsUrl: descriptor.termsUrl,
         checkedAt: this.now(),
@@ -705,4 +709,9 @@ function validateModelDefaults(defaults: unknown): void {
   if (effort !== undefined && effort !== null && !isReasoningEffort(effort)) {
     throw new ApiError(400, "VALIDATION_ERROR", (t) => t.session.reasoningEffortInvalid("low / medium / high"));
   }
+}
+
+/** 能共享进讨论（ADR-0026 R4）：做得到只读，且在白名单里（ROOM_SHAREABLE_AGENT_IDS）。 */
+export function isRoomShareable(descriptor: { id: string; readOnlyCapable: boolean; runtimeAvailable: boolean }): boolean {
+  return descriptor.runtimeAvailable && descriptor.readOnlyCapable && ROOM_SHAREABLE_AGENT_IDS.includes(descriptor.id);
 }

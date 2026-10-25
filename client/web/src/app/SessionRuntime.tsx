@@ -71,6 +71,7 @@ import { type SidePanelTab } from "../components/ChangesPanel.js";
 import { Banner } from "@/components/ui/banner";
 import { FileExistenceStore } from "../ui/file-existence.js";
 import { MarkdownLinkContext, type MarkdownLinkHandlers } from "../ui/markdown-link-context.js";
+import { probeLocalAuth } from "../api/local-auth.js";
 import {
   INITIAL_TIMING,
   elapsedFor,
@@ -810,6 +811,8 @@ export function SessionRuntime(props: {
       );
     };
     watcher.addEventListener("workspace.changed", refresh);
+    // 连不上时看一眼是不是本机口令失效了（ADR-0026；EventSource 拿不到状态码）。
+    watcher.onerror = () => void probeLocalAuth();
     return () => {
       cancelled = true;
       watcher.close();
@@ -916,7 +919,11 @@ export function SessionRuntime(props: {
       // 回放边界控制帧：不合并进事件、不进缓存；之后实时到达的 turn.started 才计时。
       source.addEventListener(STREAM_LIVE_CONTROL, () => setTiming(onStreamLive));
       // 连接出错后浏览器会自动重连并从头回放：边界作废，等下一个 stream.live。
-      source.onerror = () => setTiming(onStreamReset);
+      source.onerror = () => {
+        setTiming(onStreamReset);
+        // EventSource 拿不到状态码：问一次是不是本机口令失效了（ADR-0026）。
+        void probeLocalAuth();
+      };
     };
     void openStream();
     return () => {

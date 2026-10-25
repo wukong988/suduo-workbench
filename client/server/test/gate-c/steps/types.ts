@@ -15,6 +15,8 @@ export interface GateCStepContext {
   artifactRoot: string;
   projectRoot: string;
   origin: string;
+  /** 被测本机服务的数据目录：本机接口的口令文件在它的 secrets/ 下（ADR-0026）；另开浏览器上下文时用它走启动链接。 */
+  localDataDir: string;
   page: Page;
   browserContext: BrowserContext;
   screenshots: string[];

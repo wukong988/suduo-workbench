@@ -265,7 +265,9 @@ db.close();
   ).run(JSON.stringify({ runtimeId: "codex-local", runtimeKind: "codex", threadId: "t-d0" }), now);
   db2.close();
 }
-const activity = await (await fetch(`http://127.0.0.1:${port}/api/v1/system/activity`)).json();
+// 本机接口凭口令（ADR-0026）：脚本读数据目录里本次启动写下的口令。
+const localApiKey = readFileSync(join(home, "data", "secrets", "local-api.key"), "utf8").trim();
+const activity = await (await fetch(`http://127.0.0.1:${port}/api/v1/system/activity`, { headers: { Authorization: `Bearer ${localApiKey}` } })).json();
 check("活动接口看到 1 个进行中的会话", activity.runningSessions === 1, JSON.stringify(activity));
 
 await app.evaluate(({ dialog }) => {

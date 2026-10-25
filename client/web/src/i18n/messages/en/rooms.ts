@@ -337,12 +337,15 @@ export const rooms = {
       shareAnother: "Share another local agent…",
       shareAnotherLabel: "Choose a local agent to share in this room",
       anotherNotReady: (agent: string, status: string) => `${agent} · ${status}`,
+      notShareable: (agent: string) => `${agent} · can't be shared in rooms`,
+      notShareableNote: (agent: string) =>
+        `${agent} can't be shared in rooms: it can't keep room tasks out of your SuDuo data folder and agent sign-in files (a symlink in the project or the project's Git repository can get around it). @-mentions of it in rooms won't run. Use Codex or Claude Code instead.`,
       removeLabel: (agent: string) => `Stop offering ${agent} in rooms (you can add it again later)`,
       subscriptionNote:
         "Personal subscriptions (like Claude Pro / Max or ChatGPT Plus / Pro) are designed for individual use. For long-term team use, consider the vendor's team or enterprise plans (like Claude Team / Enterprise or ChatGPT Business) or an API key.",
       switchLabel: (agent: string) => `Share ${agent} in this room`,
       switchRiskTip:
-        "Once shared, anyone in this room can @ it and it runs on your computer: it can read files on your computer (including the agent keys and Lark sign-in SuDuo stores) and reach your local SuDuo service. Share it only in rooms you trust, and turn it off when you're done.",
+        "Once shared, anyone in this room can @ it and it runs on your computer: it can read files on your computer (except SuDuo's data folders and agents' sign-in files and session history) and reach local ports, but it can't call SuDuo's local API without the key. Share it only in rooms you trust, and turn it off when you're done.",
       durationLabel: "How long to share",
       notShared: (duration: string) =>
         `Not shared in this room. Turn it on to share it with the “${duration}” option. People in the room can @ it with questions, and it analyzes your code read-only on your computer.`,

@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import type {
@@ -43,6 +43,7 @@ import {
 } from "./codex-event-normalizer.js";
 import { mapRuntimeInputs } from "./codex-input-mapper.js";
 import { withLoopbackNoProxy } from "../../mcp/loopback-no-proxy.js";
+import { denyPathForms } from "../../platform/real-path.js";
 import {
   CodexThreadModelTracker,
   createCodexModelDefaults,
@@ -109,7 +110,18 @@ export interface CodexRuntimeOptions {
    * 据此判断只读 / 写、来源与本会话是否已完全同意。不传时按令牌授予的 SuDuo 工具当只读放行。
    */
   toolGate?: SuDuoToolGate;
+  /**
+   * 房间任务拒读的目录与文件（ADR-0026 第 1 条：SuDuo 数据目录、Agent 的登录文件与会话记录，见 room-deny-list.ts）。
+   * 房间任务的线程用 SuDuo 定义的权限配置：整盘可读、这些路径（原路径与真实路径）拒读、可联网；建线程、续接、每回合都带上。
+   * 每次建线程 / 续接时取当时的值。不传 = 不拒读任何路径（测试）。
+   */
+  roomDenyList?: () => { dirs: readonly string[]; files: readonly string[] };
+  /** 房间任务权限配置名的生成（测试固定下来用）；默认 newRoomPermissionProfile。 */
+  roomProfileName?: () => string;
 }
+
+/** 房间任务线程的权限配置名的前缀（ADR-0026）：后面接每次建线程 / 续接随机生成的一段，见 newRoomPermissionProfile。 */
+export const ROOM_PERMISSION_PROFILE_PREFIX = "suduo_room_";
 
 /** Codex 征求同意请求的方法名（`default_tools_approval_mode = "writes"` 时，写工具调用前发来）。 */
 const ELICITATION_METHOD = "mcpServer/elicitation/request";
@@ -148,6 +160,8 @@ export class CodexRuntime implements AgentRuntime {
       accessModel: string | null;
       /** 建线程 / 续接时的接入指纹：和现在的不一样，说明这个线程还用着之前的接入（等空闲换 app-server）。 */
       accessJson: string;
+      /** 房间任务：这次建线程 / 续接时定义并核对过的权限配置名，开回合用它；不是房间任务为 null。 */
+      permissionProfile: string | null;
     }
   >();
   /** 被我们卸载、还没续接成功的线程（续接失败时下个回合再续）：线程 id → 连接 id 与续接参数。 */
@@ -189,6 +203,8 @@ export class CodexRuntime implements AgentRuntime {
    */
   private readonly suDuoCalls = new Map<string, Array<{ itemId: string; turnId: string | null; tool: string; arguments: JsonValue; claimed: boolean }>>();
   private readonly toolGate: SuDuoToolGate | undefined;
+  private readonly roomDenyList: () => { dirs: readonly string[]; files: readonly string[] };
+  private readonly roomProfileName: () => string;
   /** 还没回包的客户端自定义工具调用（ADR-0008），按 callRef 索引。 */
   private readonly pendingToolCalls = new Map<string, PendingToolCall>();
   private connection: RpcConnection | null = null;
@@ -227,6 +243,8 @@ export class CodexRuntime implements AgentRuntime {
     this.platform = options.platform ?? process.platform;
     this.access = options.access ?? (() => null);
     this.toolGate = options.toolGate;
+    this.roomDenyList = options.roomDenyList ?? (() => ({ dirs: [], files: [] }));
+    this.roomProfileName = options.roomProfileName ?? newRoomPermissionProfile;
   }
 
   async startThread(input: StartThreadInput): Promise<StartThreadResult> {
@@ -273,20 +291,27 @@ export class CodexRuntime implements AgentRuntime {
         console.info(JSON.stringify({ event: "launch.assembled", agent: "codex", access: "suduo_key", mode: input.mode, sessionId: input.sessionId }));
       }
       const provider = access !== null ? access.modelProvider : input.mode === "resume" ? await this.configuredProvider(connection, input.projectRoot) : null;
+      const room = input.roomTask === true;
+      // 房间任务（ADR-0026）：权限配置名每次建线程 / 续接都随机生成——固定的名字会被受信任项目的 .codex/config.toml 定义同名配置、
+      // 按子路径把拒读的目录改回可读（2026-10-25 复核实测，配置深合并）。
+      const roomProfile = room ? this.roomProfileName() : null;
       const common = {
         cwd: input.projectRoot,
         runtimeWorkspaceRoots: input.workspaceRoots,
         approvalPolicy: security.approvalPolicy,
         approvalsReviewer: security.approvalsReviewer,
-        sandbox: security.sandbox.mode,
+        // 房间任务（ADR-0026）：用 SuDuo 的权限配置，不传 sandbox（同传报错；只传 sandbox 会顶掉权限配置，2026-10-25 实测）。
+        // 续接也必须同时重传配置名与配置本身，否则回到 :read-only。
+        ...(roomProfile !== null ? { permissions: roomProfile } : { sandbox: security.sandbox.mode }),
         ...(developerInstructions === "" ? {} : { developerInstructions }),
         ...(provider === null ? {} : { modelProvider: provider }),
         ...(access?.model === undefined ? {} : { model: access.model }),
-        // 房间 Agent 档（关掉所有者的 MCP）与 SuDuo 工具服务：建线程与续接都要带（续接不带的话 MCP 会重新启动）。
+        // 房间 Agent 档（关掉所有者的 MCP）、房间任务的权限配置与 SuDuo 工具服务：建线程与续接都要带（续接不带的话 MCP 会重新启动）。
         ...threadConfig(
-          input.approvalMode === "readonly" ? await this.externalToolsOff(connection, input.projectRoot) : null,
+          input.approvalMode === "readonly" ? await this.externalToolsOff(connection, input.projectRoot, roomProfile) : null,
           input.toolServer ?? null,
           access?.config ?? null,
+          roomProfile !== null ? roomPermissionsConfig(roomProfile, this.roomDenyList()) : null,
         ),
       };
       // SuDuo 托管的 Skills（C1-3）：登记能力库根目录，本会话没启用的按 SKILL.md 路径关掉（建线程与续接都要带）。
@@ -311,6 +336,7 @@ export class CodexRuntime implements AgentRuntime {
       const resultObject = requireObject(result, "thread response");
       const thread = requireObject(resultObject["thread"], "thread");
       const threadId = requireString(thread["id"], "thread.id");
+      if (roomProfile !== null) await this.confirmRoomProfile(connection, threadId, resultObject, roomProfile);
       const threadRef = this.threadRef(threadId);
       this.threadSessions.set(threadId, input.sessionId);
       this.loadedThreads.set(threadId, {
@@ -319,6 +345,7 @@ export class CodexRuntime implements AgentRuntime {
         readonly: input.approvalMode === "readonly",
         accessModel: access?.model ?? null,
         accessJson: accessFingerprint(access),
+        permissionProfile: roomProfile,
       });
       this.unloadedThreads.delete(threadId);
       this.resumeOnUse.delete(threadId);
@@ -394,8 +421,12 @@ export class CodexRuntime implements AgentRuntime {
     if (await this.reloadStaleSkills(input)) connection = await this.ensureConnection();
     const loaded = this.loadedThreads.get(input.threadRef.threadId);
     const unloaded = this.unloadedThreads.get(input.threadRef.threadId);
+    const room = input.roomTask === true;
     const reload =
-      loaded !== undefined && loaded.connectionId === connection.connectionId && loaded.readonly !== (input.approvalMode === "readonly")
+      loaded !== undefined &&
+      loaded.connectionId === connection.connectionId &&
+      // 跨了只读，或房间任务的权限配置对不上（没定义过：例如老版本建的线程）：卸载后带着该有的配置重新续接。
+      (loaded.readonly !== (input.approvalMode === "readonly") || (loaded.permissionProfile !== null) !== room)
         ? loaded.input
         : unloaded !== undefined && unloaded.connectionId === connection.connectionId
           ? unloaded.input
@@ -408,8 +439,13 @@ export class CodexRuntime implements AgentRuntime {
       // 已经续接过；这里兜的是监督器检查之后、开回合之前别的会话触发了换连接（或在本机队列里等过）的情况。
       // Skill 清单待重载的（C1-3 聚焦复核）：带该挂的续接，不用记下的旧清单。
       const skills = this.staleSkills.get(input.threadRef.threadId) ?? reload.skills;
-      await this.startThread({ ...reload, mode: "resume", threadRef: input.threadRef, approvalMode: input.approvalMode, ...(skills === undefined ? {} : { skills }) });
+      await this.startThread({ ...reload, mode: "resume", threadRef: input.threadRef, approvalMode: input.approvalMode, roomTask: room, ...(skills === undefined ? {} : { skills }) });
       connection = await this.ensureConnection();
+    }
+    // 房间任务的回合用这个线程建 / 续接时定义并核对过的权限配置名（ADR-0026）；没有就不开回合（宁可不执行，也不按只读沙箱读整盘）。
+    const roomProfile = this.loadedThreads.get(input.threadRef.threadId)?.permissionProfile ?? null;
+    if (room && roomProfile === null) {
+      throw new Error("This room task thread isn't loaded with SuDuo's permission profile, so the turn wasn't started (ADR-0026)");
     }
     const accessModel = this.loadedThreads.get(input.threadRef.threadId)?.accessModel ?? null;
     this.threadSessions.set(input.threadRef.threadId, input.sessionId);
@@ -443,13 +479,18 @@ export class CodexRuntime implements AgentRuntime {
           // 审批与沙箱每回合都显式下发，粘性覆盖始终等于会话当前审批档。
           approvalPolicy: security.approvalPolicy,
           approvalsReviewer: security.approvalsReviewer,
-          sandboxPolicy:
-            security.sandbox.mode === "danger-full-access"
-              ? { type: "dangerFullAccess" }
-              : {
-                  type: sandboxPolicyType(security.sandbox.mode),
-                  networkAccess: security.sandbox.networkAccess,
-                },
+          // 房间任务（ADR-0026）：回合传权限配置名、不传 sandboxPolicy（两者同传报错；回合里的 sandboxPolicy 设了不联网会一直关着）。
+          ...(room && roomProfile !== null
+            ? { permissions: roomProfile }
+            : {
+                sandboxPolicy:
+                  security.sandbox.mode === "danger-full-access"
+                    ? { type: "dangerFullAccess" }
+                    : {
+                        type: sandboxPolicyType(security.sandbox.mode),
+                        networkAccess: security.sandbox.networkAccess,
+                      },
+              }),
           // 模型 / 推理强度只在需要改变线程现值时下发（见 CodexThreadModelTracker）。
           ...(overrides.model === undefined ? {} : { model: overrides.model }),
           ...(overrides.effort === undefined ? {} : { effort: overrides.effort }),
@@ -1101,21 +1142,38 @@ export class CodexRuntime implements AgentRuntime {
    * 名字里有点号也不会拆错；已用真实 Codex 0.159.2 验证建线程与续接都生效）。
    * 读不到配置就不建线程：确认不了已关掉，宁可这次任务失败（红线：不可逆对外副作用）。
    */
-  private async externalToolsOff(connection: RpcConnection, cwd: string): Promise<Record<string, JsonValue>> {
+  /**
+   * 只读档（房间任务、评审）关掉所有者的 MCP 与连接器：按生效配置逐个 `enabled = false`（ADR-0009）。
+   * 房间任务另外核对（ADR-0026）：所有配置层（用户、项目、系统、托管）里都没有定义这次要用的权限配置名——有就说明有人能改写它，不建线程。
+   */
+  private async externalToolsOff(connection: RpcConnection, cwd: string, roomProfile: string | null = null): Promise<Record<string, JsonValue>> {
     let servers: Record<string, JsonValue>;
     let apps: Record<string, JsonValue>;
+    let layers: JsonValue | undefined;
     try {
       const result = requireObject(
-        await connection.request("config/read", { includeLayers: false, cwd }, { timeoutMs: 20_000 }),
+        await connection.request("config/read", { includeLayers: roomProfile !== null, cwd }, { timeoutMs: 20_000 }),
         "config/read response",
       );
       const config = requireObject(result["config"], "config/read config");
       servers = objectOrEmpty(config["mcp_servers"]);
       apps = objectOrEmpty(config["apps"]);
+      layers = result["layers"];
     } catch (error) {
       throw new Error(`Couldn't read the Codex config to confirm the owner's MCP tools are turned off: ${error instanceof Error ? error.message : String(error)}`, {
         cause: error,
       });
+    }
+    if (roomProfile !== null) {
+      if (!Array.isArray(layers)) {
+        throw new Error("Couldn't read the Codex config layers to confirm nothing overrides SuDuo's permission profile for room tasks (ADR-0026)");
+      }
+      for (const layer of layers) {
+        const record = objectOrEmpty(layer);
+        if (objectOrEmpty(objectOrEmpty(record["config"])["permissions"])[roomProfile] !== undefined) {
+          throw new Error(`A Codex config layer (${JSON.stringify(record["name"] ?? null)}) defines SuDuo's room permission profile, so the room task wasn't started (ADR-0026)`);
+        }
+      }
     }
     const off = (names: string[]) => Object.fromEntries(names.map((name) => [name, { enabled: false }]));
     return {
@@ -1123,6 +1181,21 @@ export class CodexRuntime implements AgentRuntime {
       apps: off(["_default", ...Object.keys(apps).filter((name) => name !== "_default")]),
     };
   }
+
+  /**
+   * 房间任务（ADR-0026）：建线程 / 续接回报的生效权限配置必须就是这次下发的（名字一样、没有 extends）。对不上（被别的配置顶掉、
+   * Codex 不认）就卸载这个线程并报错，房间任务不执行——宁可不执行，也不按别的配置读整盘。
+   */
+  private async confirmRoomProfile(connection: RpcConnection, threadId: string, response: Record<string, JsonValue>, roomProfile: string): Promise<void> {
+    const active = objectOrEmpty(response["activePermissionProfile"]);
+    if (active["id"] === roomProfile && (active["extends"] ?? null) === null) return;
+    await connection.request("thread/unsubscribe", { threadId }, { timeoutMs: 10_000 }).catch(() => undefined);
+    this.loadedThreads.delete(threadId);
+    throw new Error(
+      `Codex didn't apply SuDuo's permission profile for this room task (active: ${JSON.stringify(response["activePermissionProfile"] ?? null)}), so it wasn't started (ADR-0026)`,
+    );
+  }
+
 
   /**
    * 会话名（需求「会话自动命名」）：app-server 模式下 Codex 不自己起名，SuDuo 另开一个 app-server、建不落盘的临时线程调一次模型
@@ -1927,11 +2000,13 @@ export function threadConfig(
   toolServer: RuntimeToolServer | null,
   /** 接入（A2）：用 SuDuo 保管的 Key 时的服务商表与上下文窗口（点号键，Codex 按配置路径合并）。 */
   access: Record<string, JsonValue> | null = null,
+  /** 房间任务的权限配置（ADR-0026，`roomPermissionsConfig`）。 */
+  roomPermissions: Record<string, JsonValue> | null = null,
 ): { config?: Record<string, JsonValue> } {
-  if (roomOff === null && toolServer === null && access === null) {
+  if (roomOff === null && toolServer === null && access === null && roomPermissions === null) {
     return {};
   }
-  const config: Record<string, JsonValue> = { ...(roomOff ?? {}), ...(access ?? {}) };
+  const config: Record<string, JsonValue> = { ...(roomOff ?? {}), ...(access ?? {}), ...(roomPermissions ?? {}) };
   if (toolServer !== null) {
     const servers = config["mcp_servers"];
     config["mcp_servers"] = {
@@ -1947,6 +2022,22 @@ export function threadConfig(
     };
   }
   return { config };
+}
+
+/** 房间任务的权限配置名：固定前缀 + 12 位随机（项目或用户配置猜不到，定义不了同名配置）。 */
+export function newRoomPermissionProfile(): string {
+  return ROOM_PERMISSION_PROFILE_PREFIX + randomBytes(9).toString("base64url").replace(/[-_]/g, "x").slice(0, 12);
+}
+
+/**
+ * 房间任务的权限配置（ADR-0026 第 1 条，技术设计 4.9 / 12.1）：`:root` 可读、拒读清单里的目录与文件（原路径与真实路径）拒读、
+ * 网络开（ADR-0009「可联网」）。按线程经配置覆盖定义（config.toml 里写 `[permissions]` 而不写 `default_permissions` 会整份加载失败）。
+ */
+export function roomPermissionsConfig(profile: string, denied: { dirs: readonly string[]; files: readonly string[] }): Record<string, JsonValue> {
+  const filesystem: Record<string, JsonValue> = { ":root": "read" };
+  const forms = denyPathForms(denied);
+  for (const path of [...forms.dirs, ...forms.files]) filesystem[path] = "deny";
+  return { permissions: { [profile]: { filesystem, network: { enabled: true } } } };
 }
 
 /** 用 SuDuo 保管的 Key 且设了模型名时，全局默认模型换成它（推理强度的默认仍按 Codex 的配置与模型清单）。 */

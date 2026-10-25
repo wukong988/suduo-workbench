@@ -139,7 +139,7 @@ beforeEach(() => {
       localAgent("codex", "Codex", { channel: "codex" }),
       localAgent("claude-code", "Claude Code", { channel: "claude" }),
       localAgent("gemini", "Gemini CLI", { status: "auth_required" }),
-      localAgent("opencode", "OpenCode", { enabled: false }),
+      localAgent("opencode", "OpenCode", { enabled: false, roomShareable: false }),
       localAgent("cursor", "Cursor CLI", { readOnlyCapable: false }),
     ],
   });
@@ -168,8 +168,9 @@ describe("共享 Agent 面板", () => {
     expect(describedBy).not.toBe("");
     const tip = document.getElementById(describedBy)?.textContent ?? "";
     expect(tip).toContain("能读到你电脑上的文件");
-    expect(tip).toContain("Lark 登录信息");
-    expect(tip).toContain("本机的 SuDuo 服务");
+    // ADR-0026：SuDuo 的数据目录、Agent 的登录文件与会话记录除外；连得到本机端口但没有口令调不动接口。
+    expect(tip).toContain("SuDuo 的数据目录、Agent 的登录文件与会话记录除外");
+    expect(tip).toContain("没有口令调不动 SuDuo 的接口");
   });
 
   it("打开开关按选的时长共享；「今天」带浏览器本地当天结束时刻", async () => {
@@ -315,14 +316,31 @@ describe("共享 Agent 面板：多 Agent（S6）", () => {
     await settle(3);
     await openMenu(q(node, "share-another-agent"));
     const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-    // Codex 已登记、Cursor 做不到只读：都不列；Gemini 需要登录：能选、写明状态（A3：不拒绝）；OpenCode 在设置里停用了：灰显并写明原因。
-    expect(items.map((item) => item.textContent)).toEqual(["Claude Code", "Gemini CLI · 需要登录", "OpenCode · 已停用"]);
+    // Codex 已登记、Cursor 做不到只读：都不列；Gemini 需要登录：能选、写明状态（A3：不拒绝）；OpenCode 不能共享进讨论（ADR-0026 R4）：灰显并写明原因。
+    expect(items.map((item) => item.textContent)).toEqual(["Claude Code", "Gemini CLI · 需要登录", "OpenCode · 不能共享进讨论"]);
     expect(items[1]?.getAttribute("aria-disabled")).toBeNull();
     expect(items[2]?.getAttribute("aria-disabled")).toBe("true");
     await act(async () => items[0]?.click());
     await settle(3);
     expect(apiMocks.addAgentKind).toHaveBeenCalledWith("claude-code");
     expect(apiMocks.openAgentShare).toHaveBeenCalledWith("room-1", expect.objectContaining({ agentId: "agent-me-claude", duration: "today" }));
+  });
+
+  it("做不到「讨论里的任务读不到 SuDuo 数据目录」的种类（OpenCode，ADR-0026 R4）：选项里灰显写明不能共享；已登记的那行开关不能打开、写明原因", async () => {
+    cloudSupportsAgentKinds();
+    apiMocks.listLocalAgents.mockResolvedValue({
+      defaultAgentId: "codex",
+      agents: [localAgent("codex", "Codex", { roomShareable: true }), localAgent("opencode", "OpenCode", { readOnlyCapable: true, roomShareable: false })],
+    });
+    const opencode = agent({ id: "agent-me-oc", kind: "opencode", owner: ME, deviceName: "MacBook Air", label: "李娜's OpenCode · MacBook Air" });
+    apiMocks.getSelfAgent.mockResolvedValue(ready({ agents: [myAgent, opencode] }));
+    apiMocks.listRoomShares.mockResolvedValue({ items: [] });
+    const node = await render();
+    await settle(3);
+    const row = node.querySelector<HTMLElement>('[data-agent-kind="opencode"]');
+    expect(row?.querySelector('[data-testid="my-agent-switch"]')?.hasAttribute("disabled")).toBe(true);
+    expect(row?.querySelector('[data-testid="my-agent-not-shareable"]')?.textContent).toContain("不能共享进讨论");
+    expect(node.querySelector('[data-agent-kind="codex"] [data-testid="my-agent-not-shareable"]')).toBeNull();
   });
 
   it("其他家在哪个房间都没共享着时可以去掉（Codex 不能去掉）；还共享着就不给去掉", async () => {

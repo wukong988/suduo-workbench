@@ -9,7 +9,9 @@ import {
   type RuntimeEventDraft,
   toolCallConfirmOptions,
 } from "@suduo/client-contracts";
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { CodexRuntime, LateEvents, withLateEvents } from "../src/infrastructure/runtime/codex/codex-runtime.js";
 import { CODEX_TITLE_INSTRUCTIONS } from "../src/infrastructure/runtime/codex/codex-session-title.js";
 import type { SuDuoToolGate } from "../src/infrastructure/mcp/tool-gate.js";
@@ -109,6 +111,117 @@ describe("T4 CodexRuntime", () => {
 
     connection.failConfigRead = true;
     await expect(runtime.startThread({ ...base, mode: "create" })).rejects.toThrow("confirm the owner's MCP tools are turned off");
+  });
+
+  it("房间任务（ADR-0026）：建线程、续接、回合都用随机名字的权限配置（拒读清单原路径与真实路径、可联网），不传 sandbox；评审等只读会话不变", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "suduo-room-deny-"));
+    mkdirSync(join(dataDir, "secrets"));
+    const alias = join(mkdtempSync(join(tmpdir(), "suduo-room-alias-")), "data");
+    symlinkSync(dataDir, alias);
+    const connection = new FakeRpcConnection();
+    connection.config = { mcp_servers: { figma: { command: "x" } } };
+    const runtime = new CodexRuntime({
+      transport: { kind: "stdio", connect: async () => connection },
+      codexBin: "fake-codex",
+      // 经软链接给的数据目录、还没建的子目录、被包含的 secrets/、文件：目录归到原路径与真实路径各一条，目录里的文件去掉。
+      roomDenyList: () => ({ dirs: [alias, join(alias, "secrets"), join(alias, "requirements-v2")], files: [join(alias, "secrets", "x.json"), "/tmp/codex-home/auth.json"] }),
+    });
+    const base = { sessionId: "session-room", projectRoot: "/tmp/project", workspaceRoots: ["/tmp/project"], approvalMode: "readonly" as const };
+    const started = await runtime.startThread({ ...base, mode: "create", roomTask: true });
+    await runtime.startTurn({
+      sessionId: "session-room",
+      threadRef: started.primaryThread.threadRef,
+      clientTurnId: "c-1",
+      input: [{ type: "text", text: "hi" }],
+      projectRoot: "/tmp/project",
+      workspaceRoots: ["/tmp/project"],
+      approvalMode: "readonly",
+      roomTask: true,
+    });
+    await runtime.startThread({ ...base, mode: "resume", roomTask: true, threadRef: started.primaryThread.threadRef });
+    await runtime.startTurn({
+      sessionId: "session-room",
+      threadRef: started.primaryThread.threadRef,
+      clientTurnId: "c-2",
+      input: [{ type: "text", text: "again" }],
+      projectRoot: "/tmp/project",
+      workspaceRoots: ["/tmp/project"],
+      approvalMode: "readonly",
+      roomTask: true,
+    });
+    const real = realpathSync.native(dataDir);
+    const names: string[] = [];
+    for (const method of ["thread/start", "thread/resume"]) {
+      const params = asObject(connection.requests.find((request) => request.method === method)?.params);
+      const name = params["permissions"] as string;
+      expect(name).toMatch(/^suduo_room_[A-Za-z0-9]{12}$/);
+      names.push(name);
+      expect(params).not.toHaveProperty("sandbox");
+      expect(params["approvalPolicy"]).toBe("never");
+      // 与关掉所有者 MCP / 连接器的覆盖合并在同一个 config 里。
+      expect(params["config"]).toEqual({
+        mcp_servers: { figma: { enabled: false } },
+        apps: { _default: { enabled: false } },
+        permissions: { [name]: { filesystem: { ":root": "read", [alias]: "deny", [real]: "deny", "/tmp/codex-home/auth.json": "deny", [realpathSync.native("/tmp") + "/codex-home/auth.json"]: "deny" }, network: { enabled: true } } },
+      });
+    }
+    // 每次建线程 / 续接换一个名字；回合用这个线程当前的名字。
+    expect(names[0]).not.toBe(names[1]);
+    const turns = connection.requests.filter((request) => request.method === "turn/start").map((request) => asObject(request.params));
+    expect(turns.map((turn) => turn["permissions"])).toEqual(names);
+    for (const turn of turns) {
+      expect(turn).not.toHaveProperty("sandboxPolicy");
+      expect(turn["approvalPolicy"]).toBe("never");
+    }
+    // 房间任务读配置要带各层（核对没有别的层定义这个名字）。
+    expect(connection.requests.find((request) => request.method === "config/read")?.params).toMatchObject({ includeLayers: true, cwd: "/tmp/project" });
+
+    // 只读评审（同为 readonly 档、不是房间任务）：照旧只读沙箱 + 关 MCP，不带权限配置。
+    const review = await runtime.startThread({ ...base, sessionId: "session-review", mode: "create" });
+    await runtime.startTurn({
+      sessionId: "session-review",
+      threadRef: review.primaryThread.threadRef,
+      clientTurnId: "c-3",
+      input: [{ type: "text", text: "hi" }],
+      projectRoot: "/tmp/project",
+      workspaceRoots: ["/tmp/project"],
+      approvalMode: "readonly",
+    });
+    const reviewStart = asObject(connection.requests.filter((request) => request.method === "thread/start").at(-1)?.params);
+    expect(reviewStart["sandbox"]).toBe("read-only");
+    expect(reviewStart).not.toHaveProperty("permissions");
+    expect(asObject(reviewStart["config"])).not.toHaveProperty("permissions");
+    const reviewTurn = asObject(connection.requests.filter((request) => request.method === "turn/start").at(-1)?.params);
+    expect(reviewTurn["sandboxPolicy"]).toEqual({ type: "readOnly", networkAccess: true });
+    expect(reviewTurn).not.toHaveProperty("permissions");
+  });
+
+  it("房间任务（ADR-0026）：生效的权限配置对不上、有配置层定义了同名配置、读不到配置层 → 不建线程（卸载）、不开回合", async () => {
+    const base = { sessionId: "session-room", projectRoot: "/tmp/project", workspaceRoots: ["/tmp/project"], approvalMode: "readonly" as const, roomTask: true };
+    // 1. 回报的生效配置是别的（被顶掉、Codex 不认）。
+    const overridden = new FakeRpcConnection();
+    overridden.activeProfile = () => ({ id: ":read-only", extends: null });
+    const first = new CodexRuntime({ transport: { kind: "stdio", connect: async () => overridden }, codexBin: "fake-codex" });
+    await expect(first.startThread({ ...base, mode: "create" })).rejects.toThrow("didn't apply SuDuo's permission profile");
+    expect(overridden.requests.some((request) => request.method === "thread/unsubscribe")).toBe(true);
+    // 带 extends 的也不认。
+    const extended = new FakeRpcConnection();
+    extended.activeProfile = (requested) => ({ id: requested, extends: ":workspace" });
+    await expect(new CodexRuntime({ transport: { kind: "stdio", connect: async () => extended }, codexBin: "fake-codex" }).startThread({ ...base, mode: "create" })).rejects.toThrow("didn't apply");
+    // 2. 某一层（例如受信任项目的 .codex/config.toml）定义了这次的名字（名字随机，这里固定下来模拟）。
+    const layered = new FakeRpcConnection();
+    layered.layers = [
+      { name: { type: "user" }, version: "u1", config: {} },
+      { name: { type: "project", dotCodexFolder: "/tmp/project/.codex" }, version: "p1", config: { permissions: { suduo_room_fixed0000001: { filesystem: { "/data/secrets": "read" } } } } },
+    ];
+    const layeredRuntime = new CodexRuntime({ transport: { kind: "stdio", connect: async () => layered }, codexBin: "fake-codex", roomProfileName: () => "suduo_room_fixed0000001" });
+    await expect(layeredRuntime.startThread({ ...base, mode: "create" })).rejects.toThrow("defines SuDuo's room permission profile");
+    expect(layered.requests.some((request) => request.method === "thread/start")).toBe(false);
+    // 3. 读不到配置层（旧版本、includeLayers 不认）。
+    const noLayers = new FakeRpcConnection();
+    noLayers.layers = null;
+    await expect(new CodexRuntime({ transport: { kind: "stdio", connect: async () => noLayers }, codexBin: "fake-codex" }).startThread({ ...base, mode: "create" })).rejects.toThrow("config layers");
+    expect(noLayers.requests.some((request) => request.method === "thread/start")).toBe(false);
   });
 
   it("全局通知不挂到唯一的会话上；currentTime/read 回当前时间，其余非审批请求回「不支持」", async () => {
@@ -665,6 +778,10 @@ class FakeRpcConnection implements RpcConnection {
   /** config/read 回的生效配置。 */
   config: Record<string, JsonValue> = { model_provider: "fixture" };
   failConfigRead = false;
+  /** config/read 带 includeLayers 时回的各层（默认一个空的用户层）。 */
+  layers: JsonValue[] | null = [{ name: { type: "user" }, version: "user-v1", config: {} }];
+  /** 建线程 / 续接回报的生效权限配置；不设时照抄请求里的 permissions（房间任务），没带就是 null。 */
+  activeProfile: ((requested: string | null) => JsonValue) | null = null;
   /** 送完 inbound 后让消息流抛出这个错误（模拟连接异常断开）。 */
   failWith: Error | null = null;
   /** 送完 inbound 后消息流再等这么久才结束。 */
@@ -681,10 +798,12 @@ class FakeRpcConnection implements RpcConnection {
       return { userAgent: "fake" };
     }
     if (method === "thread/start" || method === "thread/resume") {
+      const requested = params !== null && typeof params === "object" && !Array.isArray(params) && typeof params["permissions"] === "string" ? params["permissions"] : null;
       return {
         thread: {
           id: "thread-1",
         },
+        activePermissionProfile: this.activeProfile !== null ? this.activeProfile(requested) : requested === null ? null : { id: requested, extends: null },
       };
     }
     if (method === "turn/start") {
@@ -699,7 +818,7 @@ class FakeRpcConnection implements RpcConnection {
       return {
         config: this.config,
         origins: { model_provider: { name: { type: "user" }, version: "user-v1" } },
-        layers: [{ name: { type: "user" }, version: "user-v1", config: {} }],
+        layers: this.layers,
       };
     }
     if (method === "config/batchWrite") {

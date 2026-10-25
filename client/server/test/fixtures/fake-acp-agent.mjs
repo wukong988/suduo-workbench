@@ -52,7 +52,7 @@ class FakeAgent {
   }
 
   async loadSession(params) {
-    record({ method: "session/load", sessionId: params.sessionId, mcpServers: params.mcpServers });
+    record({ method: "session/load", sessionId: params.sessionId, mcpServers: params.mcpServers, env: { OPENCODE_CONFIG_CONTENT: process.env.OPENCODE_CONFIG_CONTENT ?? null } });
     // 回放历史：这些更新不该进账本。
     await this.update(params.sessionId, { sessionUpdate: "user_message_chunk", content: { type: "text", text: "old question" } });
     await this.update(params.sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "old answer" } });

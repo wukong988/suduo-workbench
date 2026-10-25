@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -25,6 +25,7 @@ import { claudeAbsolutePathRule, claudePermissionOptions } from "../src/infrastr
 import { ClaudeRuntime, type ClaudeLaunch, type ClaudeSdk } from "../src/infrastructure/runtime/claude/claude-runtime.js";
 import { createSuDuoApplication } from "../src/server-application.js";
 import { CodexRuntime, type CodexThreadAccess } from "../src/infrastructure/runtime/codex/codex-runtime.js";
+import { localAuthHeader } from "./helpers/local-auth.js";
 
 /**
  * Agent 接入整合 A2：本机 Key 存储、接入设置、会话启动注入（Codex 线程级服务商、Claude 环境）、检测、生效来源。
@@ -705,7 +706,11 @@ class FakeClaudeQuery {
 const RESULT = { type: "result", subtype: "success", is_error: false, result: "ok", usage: { input_tokens: 1, output_tokens: 1 } };
 
 describe("Claude 查询参数", () => {
-  const setup = (launch: (readonly: boolean) => ClaudeLaunch | null, protectedDirs: readonly string[] = []) => {
+  const setup = (
+    launch: (readonly: boolean) => ClaudeLaunch | null,
+    protectedDirs: readonly string[] = [],
+    roomDeny: { dirs: readonly string[]; files: readonly string[] } = { dirs: [], files: [] },
+  ) => {
     const queries: FakeClaudeQuery[] = [];
     const sdk: ClaudeSdk = {
       query: ({ prompt, options }) => {
@@ -720,6 +725,7 @@ describe("Claude 查询参数", () => {
       env: () => ({ PATH: "/bin", ANTHROPIC_API_KEY: "user-own-key", ANTHROPIC_BASE_URL: "https://user.example" }),
       launch,
       protectedDirs,
+      roomDenyList: () => roomDeny,
       sdk,
     });
     return { runtime, queries };
@@ -814,6 +820,34 @@ describe("Claude 查询参数", () => {
     // 路径里的通配与特殊字符换成单字符通配 ?（原样写 [1] 会失效、反斜杠转义也不可靠；复核与 2026-10-12 实测）。空格照写。
     expect(claudeAbsolutePathRule("Read", "/Users/me/data [1] (x86)/a*b{1,2}/!#?/secrets")).toBe("Read(//Users/me/data ?1? ?x86?/a?b?1,2?/???/secrets/**)");
   });
+
+  it("房间任务（ADR-0026）：另外拒读清单里的目录与文件；同为只读档的评审不带；原路径与真实路径都拒", async () => {
+    const real = mkdtempSync(join(tmpdir(), "suduo-claude-room-"));
+    const alias = join(mkdtempSync(join(tmpdir(), "suduo-claude-alias-")), "data");
+    symlinkSync(real, alias);
+    const protectedDirs = ["/Users/me/.suduo/data/secrets", "/Users/me/.suduo/data/requirements-v2"];
+    const room = setup(() => null, protectedDirs, { dirs: [alias, "/Users/me/.claude/projects"], files: ["/Users/me/.claude/.credentials.json"] });
+    const threadRef = (await room.runtime.startThread({ mode: "create", sessionId: "s-1", projectRoot: "/repo", workspaceRoots: ["/repo"], approvalMode: "readonly", roomTask: true })).primaryThread.threadRef;
+    await room.runtime.startTurn({ ...turn(threadRef, "readonly"), roomTask: true });
+    await vi.waitFor(() => expect(room.queries).toHaveLength(1));
+    expect(room.queries[0]!.options.disallowedTools).toEqual(expect.arrayContaining([
+      "Read(//Users/me/.suduo/data/secrets/**)",
+      "Read(//Users/me/.suduo/data/requirements-v2/**)",
+      claudeAbsolutePathRule("Read", alias),
+      claudeAbsolutePathRule("Read", realpathSync(real)),
+      "Read(//Users/me/.claude/projects/**)",
+      // 文件按单个文件写规则（不带 /**）。
+      "Read(//Users/me/.claude/.credentials.json)",
+    ]));
+
+    const review = setup(() => null, protectedDirs, { dirs: [alias], files: ["/Users/me/.claude/.credentials.json"] });
+    await review.runtime.startTurn(turn(await start(review, "readonly"), "readonly"));
+    await vi.waitFor(() => expect(review.queries).toHaveLength(1));
+    const rules = review.queries[0]!.options.disallowedTools ?? [];
+    expect(rules).toEqual(expect.arrayContaining(["Read(//Users/me/.suduo/data/secrets/**)", "Read(//Users/me/.suduo/data/requirements-v2/**)"]));
+    expect(rules).not.toContain(claudeAbsolutePathRule("Read", alias));
+    expect(rules).not.toContain("Read(//Users/me/.claude/.credentials.json)");
+  });
 });
 
 /** 本机假模型服务：记下请求的路径与头，按路径回状态码。 */
@@ -907,7 +941,7 @@ describe("Key 与接入的接口（HTTP，经 createSuDuoApplication 装配）",
       webRoot: root,
       prewarmAgents: false,
     });
-    const headers = { host: "127.0.0.1:8787", origin: "http://127.0.0.1:8787" };
+    const headers = { host: "127.0.0.1:8787", origin: "http://127.0.0.1:8787", ...localAuthHeader(application) };
     const call = (method: "PUT" | "DELETE" | "POST", url: string, body?: unknown) =>
       application.server.inject({
         method,
@@ -933,7 +967,7 @@ describe("Key 与接入的接口（HTTP，经 createSuDuoApplication 装配）",
         keyMasked: "••••abcd",
       });
       expect(readFileSync(join(root, "secrets", "access.json"), "utf8")).toContain(KEY);
-      const listed = await application.server.inject({ method: "GET", url: "/api/v1/settings/agents", headers: { host: headers.host } });
+      const listed = await application.server.inject({ method: "GET", url: "/api/v1/settings/agents", headers: { host: headers.host, authorization: headers.authorization } });
       expect(listed.body).not.toContain(KEY);
       expect((await call("PUT", "/api/v1/settings/agents/gemini/key", { key: KEY })).statusCode).toBe(400);
       // Codex 的接入变了不由本机服务另起重连（换 app-server 在 CodexRuntime 下一次用到连接时串行做，A2 第二轮复核）。

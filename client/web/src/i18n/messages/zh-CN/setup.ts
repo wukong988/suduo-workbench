@@ -8,6 +8,18 @@ export const setup = {
     retry: "重试",
     routeLoading: "正在加载",
   },
+  /** 本机接口凭口令（ADR-0026）：没从 SuDuo 启动入口打开时的整页说明。 */
+  localAuth: {
+    title: "请从 SuDuo 启动入口打开",
+    body: "为了不让这台电脑上的其他程序冒用你的身份调用 SuDuo，页面要从 SuDuo 的启动入口打开。直接输入地址、用书签打开，或本机服务重启过之后，都会看到这一页。",
+    desktopTitle: "用桌面应用",
+    desktopBody: "打开 SuDuo 桌面应用，窗口会自动进入；要在浏览器里用，点应用菜单里的「在浏览器中打开」。",
+    sourceTitle: "从源码运行",
+    sourceBody: "在 SuDuo 的 client/ 目录下运行下面的命令，它会用一次性的启动链接打开浏览器；服务已经在运行时只打开浏览器，不会重启服务。",
+    addressHint: "书签或地址栏里是 localhost 的地址时请改成 127.0.0.1：启动入口给的登录状态只在 127.0.0.1 上有效。",
+    reload: "重新加载",
+    reopen: "重新打开",
+  },
   /** 顶层错误边界的兜底页。 */
   crash: {
     title: "页面出了问题，暂时显示不了",

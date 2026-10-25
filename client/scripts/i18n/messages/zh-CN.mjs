@@ -48,6 +48,9 @@ export const zhCN = {
     legacyDataDir: (legacy, dataDir) =>
       `在旧位置 ${legacy} 发现了以前的本机数据，现在的默认位置是 ${dataDir}。要继续用以前的数据：先按 Ctrl+C 停止，把旧目录移动过来，或用 SUDUO_DATA_DIR="${legacy}" pnpm start。`,
     openManually: (url) => `请在浏览器中打开 ${url}`,
+    /** 本机接口凭口令（ADR-0026）：读不到口令文件、换不到一次性启动码。keyFile：口令文件路径。 */
+    launchUnavailable: (keyFile) =>
+      `没拿到一次性启动链接（读不到本机口令 ${keyFile}，或服务没有响应）。浏览器里若显示「请从 SuDuo 启动入口打开」，确认运行中的服务与这里用的是同一个数据目录（SUDUO_DATA_DIR）。`,
   },
   /** scripts/install.mjs 与 scripts/uninstall.mjs（Linux systemd 用户服务）。 */
   installer: {

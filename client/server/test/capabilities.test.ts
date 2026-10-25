@@ -37,6 +37,7 @@ import { CapabilityRepository } from "../src/infrastructure/db/repositories/capa
 import { ProjectRepository } from "../src/infrastructure/db/repositories/project-repository.js";
 import { createSuDuoApplication } from "../src/server-application.js";
 import { createMinimalHttpContext } from "./helpers/minimal-http-context.js";
+import { localAuthHeader } from "./helpers/local-auth.js";
 
 /**
  * 能力层一期 C1-1（能力库后端基础）：纯规则（D-T10 / D-T11）、能力存储（短名、密钥分开存、删除清理、按项目启用）、
@@ -872,15 +873,15 @@ describe("应用装配", () => {
     // 假上游复制一份到这个测试自己的目录：按命令行找进程时不会找到别的测试起的。
     const script = join(root, "fake-upstream-app.mjs");
     copyFileSync(FAKE_UPSTREAM, script);
-    const created = await application.server.inject({ method: "POST", url: "/api/v1/capabilities/mcp", headers: WRITE_HEADERS, payload: { name: "fake", config: stdioConfig(SECRET, script) } });
+    const created = await application.server.inject({ method: "POST", url: "/api/v1/capabilities/mcp", headers: { ...WRITE_HEADERS, ...localAuthHeader(application) }, payload: { name: "fake", config: stdioConfig(SECRET, script) } });
     expect(created.statusCode).toBe(201);
     const id = created.json<CapabilityDto>().id;
-    const tested = await application.server.inject({ method: "POST", url: `/api/v1/capabilities/mcp/${id}/test`, headers: WRITE_HEADERS });
+    const tested = await application.server.inject({ method: "POST", url: `/api/v1/capabilities/mcp/${id}/test`, headers: { ...WRITE_HEADERS, ...localAuthHeader(application) } });
     expect(tested.json<McpCapabilityTestDto>().ok).toBe(true);
     // 凭据在数据目录的本机密钥文件里（与 Agent 的 Key 同一个），不在数据库里。
     expect(readSecrets(join(root, "secrets", "access.json"))[`capability:${id}:env.FAKE_MCP_TOKEN`]!.value).toBe(SECRET);
     // Skill 默认装在数据库所在目录的 capabilities/skills/ 下。
-    const skill = await application.server.inject({ method: "POST", url: "/api/v1/capabilities/skills", headers: WRITE_HEADERS, payload: { source: "folder", path: writeSkill(join(root, "skill-src")) } });
+    const skill = await application.server.inject({ method: "POST", url: "/api/v1/capabilities/skills", headers: { ...WRITE_HEADERS, ...localAuthHeader(application) }, payload: { source: "folder", path: writeSkill(join(root, "skill-src")) } });
     expect(skill.json<CapabilityDto>().skill!.installDir).toBe(join(root, "capabilities", "skills", "commit-style"));
     const pids = execFileSync("pgrep", ["-f", script]).toString().trim().split("\n").map(Number);
     expect(pids).toHaveLength(1);

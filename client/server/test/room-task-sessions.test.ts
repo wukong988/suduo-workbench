@@ -158,6 +158,11 @@ describe("房间任务会话", () => {
       await context.messages.send(normal.id, { content: [{ type: "text", text: "你好" }] }, "key-2");
       expect(context.runtime.turns[0]!.approvalMode).toEqual("readonly");
       expect(context.runtime.turns[1]!.approvalMode).toEqual("ask");
+      // 房间任务标记（ADR-0026：读不到 SuDuo 数据目录）：建线程与回合都带，普通会话不带。
+      expect(context.runtime.threads[0]!.roomTask).toBe(true);
+      expect(context.runtime.threads[1]).not.toHaveProperty("roomTask");
+      expect(context.runtime.turns[0]!.roomTask).toBe(true);
+      expect(context.runtime.turns[1]).not.toHaveProperty("roomTask");
 
       // 会话自己的审批档（哪怕被改成 full）不影响房间任务会话。
       expect(sessionRuntimeApprovalMode({ approvalMode: "full", kind: "room_task" })).toEqual("readonly");

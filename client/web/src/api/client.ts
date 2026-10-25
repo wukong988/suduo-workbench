@@ -2,6 +2,7 @@ import { LOCALE_HEADER } from "@suduo/client-contracts";
 import { currentLocale, withLocaleParam } from "../i18n/locale.js";
 import { messagesFor } from "../i18n/messages/index.js";
 import { markRequestNetworkFailure, markRequestReachedServer } from "./connectivity.js";
+import { noteUnauthorized } from "./local-auth.js";
 import type {
   AgentDto,
   AgentFolderTrustDto,
@@ -1427,6 +1428,7 @@ function uploadFileWithProgress<T>(
       const details = error && typeof error === "object" && !Array.isArray(error)
         ? error as Record<string, unknown>
         : null;
+      noteUnauthorized(request.status, typeof details?.["code"] === "string" ? details["code"] : null);
       reject(
         new ApiClientError(
           request.status,
@@ -1510,6 +1512,7 @@ function uploadRequirementAttachment(
       const details = error && typeof error === "object" && !Array.isArray(error)
         ? error as Record<string, unknown>
         : null;
+      noteUnauthorized(request.status, typeof details?.["code"] === "string" ? details["code"] : null);
       reject(
         new ApiClientError(
           request.status,
@@ -1618,6 +1621,8 @@ async function request<T = unknown>(
     const payload = await response.json().catch(() => null) as {
       error?: { code?: string; message?: string; details?: Record<string, unknown> };
     } | null;
+    // 本机接口要口令（ADR-0026）：整页切到「请从 SuDuo 启动入口打开」。
+    noteUnauthorized(response.status, payload?.error?.code);
     throw new ApiClientError(
       response.status,
       payload?.error?.code ?? "HTTP_ERROR",

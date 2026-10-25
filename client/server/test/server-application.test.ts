@@ -12,6 +12,7 @@ import type {
 } from "@suduo/client-contracts";
 import { withLoopbackNoProxy } from "../src/infrastructure/mcp/loopback-no-proxy.js";
 import { createSuDuoApplication } from "../src/server-application.js";
+import { localAuthHeader } from "./helpers/local-auth.js";
 
 const temporaryPaths: string[] = [];
 
@@ -75,7 +76,7 @@ describe("G 应用层代理热生效", () => {
       const updated = await application.server.inject({
         method: "PATCH",
         url: "/api/v1/settings",
-        headers: { host: "127.0.0.1:8787", origin: "http://127.0.0.1:8787" },
+        headers: { host: "127.0.0.1:8787", origin: "http://127.0.0.1:8787", ...localAuthHeader(application) },
         payload: { allProxy: "", noProxy: "" },
       });
       expect(updated.statusCode).toBe(200);

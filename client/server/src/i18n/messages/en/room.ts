@@ -6,6 +6,8 @@ export const room = {
   agentNotReadOnly: (name: string) =>
     `${name} can't run read-only (it may write files without asking), so it can't be shared in rooms or run room tasks`,
   agentDisabled: (name: string) => `${name} is turned off in this computer's AI agent settings, so it doesn't run room tasks`,
+  agentCannotHideData: (name: string) =>
+    `${name} can't keep room tasks out of the SuDuo data folder and agent sign-in files (a symlink in the project or the project's Git repository can get around it), so it can't be shared in rooms or run room tasks. Use Codex or Claude Code instead`,
   agentUnsupported: (agentId: string) => `This version of SuDuo can't use ${agentId} in rooms`,
   clipped: (total: number) =>
     `… (cut off here; ${plural("en", total, { one: "1 character", other: `${String(total)} characters` })} in total)`,

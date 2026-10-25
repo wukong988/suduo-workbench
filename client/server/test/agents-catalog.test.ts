@@ -296,14 +296,20 @@ describe("Agent 状态检测", () => {
     expect(agents.loginCommand("copilot")).toBe("copilot login");
   });
 
-  it("能不能在讨论里替别人执行（多 Agent S6，ADR-0009 只读红线）：做得到只读、没停用的才行", () => {
+  it("能不能在讨论里替别人执行（多 Agent S6，ADR-0009 只读红线、ADR-0026 R4 白名单）：做得到只读、在白名单里、没停用的才行", async () => {
     const agents = service({ exec: fakeExec({}) });
     const text = (agentId: string) => {
       const problem = agents.roomAgentProblem(agentId);
       return problem === null ? null : typeof problem === "string" ? problem : problem(messagesFor("zh-CN"));
     };
-    // 实测过只读拦截的三家。
-    expect(["codex", "claude-code", "opencode"].map(text)).toEqual([null, null, null]);
+    // 白名单（ADR-0026 R4）：Codex、Claude Code 按路径拒读 SuDuo 数据目录；OpenCode 做得到只读，但项目里的软链接、项目所在的
+    // git 仓库能绕过「读不到数据目录」，不能共享、不执行。
+    expect(["codex", "claude-code"].map(text)).toEqual([null, null]);
+    expect(text("opencode")).toBe(
+      "OpenCode 做不到「讨论里的任务读不到 SuDuo 数据目录与 Agent 的登录文件」（项目里的软链接、项目所在的 git 仓库都能绕过），不能共享进讨论、不执行讨论里的任务。请改用 Codex 或 Claude Code",
+    );
+    const listed = await agents.list();
+    expect(Object.fromEntries(listed.agents.map((agent) => [agent.id, agent.roomShareable]))).toMatchObject({ codex: true, "claude-code": true, opencode: false, gemini: false });
     expect(text("gemini")).toBe("Gemini CLI 做不到只读（可能不经询问就写文件），不能共享进讨论、不执行讨论里的任务");
     expect(text("nope")).toBe("这个版本的 SuDuo 不能在讨论里使用 nope");
     agents.updateSettings({ agents: [{ id: "claude-code", enabled: false }] });

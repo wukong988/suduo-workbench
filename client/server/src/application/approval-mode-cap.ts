@@ -58,3 +58,11 @@ export function sessionRuntimeApprovalMode(
   }
   return effectiveApprovalMode(session, env);
 }
+
+/**
+ * 交给运行时的「房间任务」标记（ADR-0026 第 1 条：讨论里的任务读不到 SuDuo 数据目录）：只有房间任务会话带，
+ * 别的只读会话（评审、委派）不带。不是房间任务时不带这个字段（老调用方与测试的参数不变）。
+ */
+export function roomTaskParam(session: { kind?: SessionRecord["kind"] }): { roomTask?: true } {
+  return session.kind === "room_task" ? { roomTask: true } : {};
+}

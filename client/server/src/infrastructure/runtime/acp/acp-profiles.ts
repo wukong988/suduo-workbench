@@ -7,8 +7,14 @@ import { SUDUO_MCP_TOOL_TIMEOUT_SEC, type RuntimeApprovalMode } from "@suduo/cli
 export interface AcpProfile {
   /** 各档位优先选的会话模式（ACP `modes` 或 category 为 mode 的配置项），按顺序找第一个有的。 */
   modes: Record<RuntimeApprovalMode, string[]>;
-  /** 按档位给进程加的环境变量（改档位会重启进程）。 */
-  env?(mode: RuntimeApprovalMode): Record<string, string>;
+  /** 按档位给进程加的环境变量（改档位会重启进程）。roomTask：房间任务（ADR-0026，读不到 SuDuo 数据目录）。 */
+  env?(mode: RuntimeApprovalMode, context?: AcpLaunchContext): Record<string, string>;
+}
+
+/** 启动 Agent 进程时除档位以外的上下文。 */
+export interface AcpLaunchContext {
+  /** 讨论里的任务（房间任务，ADR-0026 第 1 条）。 */
+  roomTask: boolean;
 }
 
 /** 通用的模式名偏好（比较时忽略大小写与连字符、下划线）。 */
@@ -32,9 +38,13 @@ const OPENCODE_READONLY_TOOLS = ["read", "grep", "glob", "list", "webfetch", "to
  * 与工具开关（tools）两套都写，全局与 plan / build 代理级各写一份——内联配置优先级最高，所有者在全局配置里
  * 显式放行某个工具（含代理级）也压得住（S6 实测）；再关掉仓库里的项目配置（同 Claude 只读不加载设置）。
  */
-function openCodeEnv(mode: RuntimeApprovalMode): Record<string, string> {
+function openCodeEnv(mode: RuntimeApprovalMode, context?: AcpLaunchContext): Record<string, string> {
   if (mode === "readonly") {
-    const permission = Object.fromEntries([["*", "deny"], ...OPENCODE_READONLY_TOOLS.map((tool) => [tool, "allow"])]);
+    const permission: Record<string, string> = Object.fromEntries([["*", "deny"], ...OPENCODE_READONLY_TOOLS.map((tool) => [tool, "allow"])]);
+    // 房间任务（ADR-0026 第 1 条）：禁止访问项目以外的目录，SuDuo 数据目录（登录令牌、密钥）随之读不到。
+    // 2026-10-25 OpenCode 1.18.35 实测（test/room-deny-opencode.real.ts）：read / grep / glob 指向项目外都被拒、项目内照常。
+    // 规则按「最后一条匹配的生效」，上面的 `"*": "deny"` 已经压过 OpenCode 自带的 `external_directory: ask`；这里显式再写一条，不依赖这个顺序。
+    if (context?.roomTask === true) permission["external_directory"] = "deny";
     const tools = Object.fromEntries([["*", false], ...OPENCODE_READONLY_TOOLS.map((tool) => [tool, true])]);
     const rules = { permission, tools };
     return {

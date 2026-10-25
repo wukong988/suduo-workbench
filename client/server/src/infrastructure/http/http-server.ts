@@ -12,9 +12,15 @@ import Fastify, {
 } from "fastify";
 import {
   APPROVAL_DECISIONS,
+  LOCAL_AUTH_LAUNCH_CODES_PATH,
+  LOCAL_AUTH_LAUNCH_PATH,
+  LOCAL_AUTH_STATUS_PATH,
   isLocale,
+  normalizeLocalAuthNextPath,
   type HealthzResponse,
   type Locale,
+  type LocalAuthLaunchCodeResponse,
+  type LocalAuthStatusResponse,
   type SuDuoRunMode,
 } from "@suduo/client-contracts";
 import type {
@@ -77,6 +83,7 @@ import type {
   WorkspaceWatcher,
 } from "../workspace/workspace-watcher.js";
 import type { LoopbackGuard } from "./loopback-guard.js";
+import { localAuthSetCookie, type LocalAuth } from "./local-auth.js";
 import { prepareInlinePreview } from "./attachment-inline-preview.js";
 import type { DoctorResult } from "../doctor/doctor-service.js";
 import { DOCTOR_PAGE_SCRIPT, renderDoctorPage } from "./doctor-page.js";
@@ -151,6 +158,11 @@ export interface HttpServerDependencies
     LocalDirectoryRouteDependencies,
     SystemActivityRouteDependencies {
   requestGuard: LoopbackGuard;
+  /**
+   * 本机接口的口令（ADR-0026）：`/api/*` 与 `/doctor` 要会话 Cookie 或脚本口令，开 `/auth/launch` 与口令相关的两个接口。
+   * 不传时不设这道门（旧 HTTP 测试工厂兼容）；本机服务（createSuDuoApplication）总是传。
+   */
+  localAuth?: LocalAuth;
   idempotency: IdempotencyService;
   /** SuDuo 本机 MCP 工具服务（ADR-0015）；不传时不开 /mcp。 */
   toolMcp?: { tokens: ToolTokenRegistry; host: McpToolHost; serverVersion: string };
@@ -217,7 +229,7 @@ export function buildHttpServer(
   dependencies: HttpServerDependencies,
 ): FastifyInstance {
   const server = Fastify({
-    logger: dependencies.logger ?? false,
+    logger: withRedactedRequests(dependencies.logger ?? false),
   });
 
   if (dependencies.requirementsV2 || dependencies.rooms) {
@@ -233,6 +245,11 @@ export function buildHttpServer(
       return;
     }
     dependencies.requestGuard.guard(request);
+    // 本机接口凭口令（ADR-0026，Host / Origin 检查之后）：按匹配到的路由判断，编码过、大小写不同的路径绕不过去。
+    const localAuth = dependencies.localAuth;
+    if (localAuth !== undefined && requiresLocalAuth(request) && !localAuth.verify(request.headers, requestPort(request))) {
+      throw new ApiError(401, "LOCAL_AUTH_REQUIRED", (t) => t.http.localAuthRequired);
+    }
     dependencies.activity?.touch();
   });
   if (dependencies.toolMcp !== undefined) {
@@ -268,6 +285,10 @@ export function buildHttpServer(
       ),
     );
   });
+
+  if (dependencies.localAuth !== undefined) {
+    registerLocalAuthRoutes(server, dependencies.localAuth);
+  }
 
   server.get("/healthz", async (_request, reply) => {
     const body: HealthzResponse = {
@@ -500,10 +521,14 @@ export function buildHttpServer(
         path,
         query["sessionId"],
       );
+      // 项目里的文件原样同源返回（.html、.svg 也是）：不嗅探类型，在独立文档里打开时脚本一律不跑——同源页面带着会话 Cookie
+      // 就能调本机接口（ADR-0026）。Chromium 的 PDF 查看器在 sandbox 下不渲染，PDF 只收紧资源加载（同附件预览）。
       return reply
         .type(file.mediaType)
         .header("Content-Length", String(file.size))
         .header("Cache-Control", "no-store")
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Content-Security-Policy", file.mediaType === "application/pdf" ? "default-src 'none'" : "sandbox")
         .send(createReadStream(file.absolutePath));
     },
   );
@@ -1593,6 +1618,77 @@ function formatWorkspaceNotice(notice: WorkspaceChangeNotice): string {
     JSON.stringify(notice) +
     "\n\n"
   );
+}
+
+/** 要口令的路由：`/api/*`（口令状态除外）与 `/doctor` 页面。按路由表里的写法判断，没匹配到路由（404）的不算。 */
+function requiresLocalAuth(request: FastifyRequest): boolean {
+  const route = request.routeOptions.url;
+  if (route === undefined) return false;
+  if (route === LOCAL_AUTH_STATUS_PATH) return false;
+  return route.startsWith("/api/") || route === "/doctor";
+}
+
+/** 请求的端口（会话 Cookie 按端口区分）：取 Host 请求头（已由 LoopbackGuard 核过是本机地址）。 */
+function requestPort(request: FastifyRequest): string {
+  try {
+    return new URL("http://" + (request.headers.host ?? "")).port || "80";
+  } catch {
+    return "80";
+  }
+}
+
+/**
+ * 口令相关的三个入口（ADR-0026）：
+ * - `POST /api/v1/local-auth/launch-codes`：只认脚本口令，发一次性启动码；
+ * - `GET /auth/launch?code=&next=`：启动码换会话 Cookie，跳回 next（只认本站相对路径，默认 `/`）；码不对、过期时照样跳，页面会显示「请从启动入口打开」；
+ * - `GET /api/v1/local-auth/status`：不要口令，告诉页面当前带没带有效口令（实时事件连不上时用来判断）。
+ */
+function registerLocalAuthRoutes(server: FastifyInstance, localAuth: LocalAuth): void {
+  server.post(LOCAL_AUTH_LAUNCH_CODES_PATH, async (request, reply) => {
+    if (!localAuth.hasKey(request.headers.authorization)) {
+      throw new ApiError(401, "LOCAL_AUTH_REQUIRED", (t) => t.http.localAuthKeyRequired);
+    }
+    const body: LocalAuthLaunchCodeResponse = localAuth.mintLaunchCode();
+    return reply.header("Cache-Control", "no-store").send(body);
+  });
+  server.get(LOCAL_AUTH_STATUS_PATH, async (request, reply) => {
+    const body: LocalAuthStatusResponse = { authenticated: localAuth.verify(request.headers, requestPort(request)) };
+    return reply.header("Cache-Control", "no-store").send(body);
+  });
+  server.get(LOCAL_AUTH_LAUNCH_PATH, async (request, reply) => {
+    const query = queryObject(request.query);
+    const code = typeof query["code"] === "string" ? query["code"] : "";
+    // 先校验再规范化（非 ASCII 的路径直接放进 Location 会让响应出错）；不合规的跳回首页。
+    const next = normalizeLocalAuthNextPath(typeof query["next"] === "string" ? query["next"] : undefined);
+    const token = code === "" ? null : localAuth.exchange(code);
+    if (token !== null) reply.header("Set-Cookie", localAuthSetCookie(requestPort(request), token));
+    return reply
+      .header("Cache-Control", "no-store")
+      .header("Referrer-Policy", "no-referrer")
+      .redirect(next, 302);
+  });
+}
+
+/**
+ * Fastify 请求日志里的地址去掉启动码（ADR-0026 R3：一次性、60 秒，用过即废，也不留在日志里）。
+ * 其余字段同 Fastify 默认的请求序列化（不记请求头，Cookie 与口令本来就不进日志）。
+ */
+function withRedactedRequests(
+  logger: boolean | { level?: string; stream: { write(line: string): void } },
+): boolean | Record<string, unknown> {
+  if (logger === false) return false;
+  return {
+    ...(logger === true ? {} : logger),
+    serializers: {
+      req: (request: FastifyRequest) => ({
+        method: request.method,
+        url: request.url.replace(/([?&]code=)[^&#]*/g, "$1<redacted>"),
+        host: request.headers.host,
+        remoteAddress: request.ip,
+        remotePort: request.socket?.remotePort,
+      }),
+    },
+  };
 }
 
 async function sendWebFile(

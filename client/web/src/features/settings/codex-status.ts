@@ -3,6 +3,7 @@ import { useSyncExternalStore } from "react";
 import { api } from "../../api/client.js";
 import { localizeNotice } from "../../event-projection/shared.js";
 import { currentLocale } from "../../i18n/locale.js";
+import { probeLocalAuth } from "../../api/local-auth.js";
 
 /**
  * Codex 的全局通知（无会话归属，例如配置提醒）经本机服务的推送流到达。
@@ -51,7 +52,11 @@ function connect(): void {
       // 单条解析失败不代表连接坏了。
     }
   });
-  source.onerror = () => emit({ ...snapshot, stream: "broken" });
+  source.onerror = () => {
+    emit({ ...snapshot, stream: "broken" });
+    // EventSource 拿不到状态码：问一次是不是本机口令失效了（ADR-0026）。
+    void probeLocalAuth();
+  };
 }
 
 function subscribe(listener: () => void): () => void {
