@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { Writable } from "node:stream";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type {
+  PutOpsAccountAssignmentsResponse,
   FinishOpsUsageResponse,
   ListAuditResponse,
   ListOpsAccountsResponse,
@@ -38,10 +40,8 @@ import { createProject, createUser, setupRoomsTest, type RoomsTestContext, type 
 let context: RoomsTestContext;
 const extraServers: Array<Awaited<ReturnType<typeof buildHttpServer>>> = [];
 const events: RequirementsEventDto[] = [];
-/** 整个文件推过的全部需求事件（不清空，扫凭据用）。 */
-const allEvents: RequirementsEventDto[] = [];
 
-/** 每个凭据都是独一无二的字符串：扫响应体、活动、事件、数据库时按它们找。 */
+/** 每个凭据都是独一无二的字符串。 */
 const SECRETS = {
   mysql: "mysql-秘密-7f3a9e",
   privateKeyMaterial: "ssh-key-material-91c2d4",
@@ -70,15 +70,10 @@ const SSH_ACCOUNT = {
   secret: { privateKey: PRIVATE_KEY, passphrase: SECRETS.passphrase },
 };
 
-/** 所有非取凭据的响应体（扫凭据用）。 */
-const scannedBodies: string[] = [];
-
 beforeAll(async () => {
+  // 主服务按本地测试的做法显式放开 HTTP（REQUIREMENTS_OPS_ALLOW_HTTP，见 rooms-test-support）；HTTPS 要求另起不放开的服务验证。
   context = await setupRoomsTest({ name: "ops_accounts" });
-  context.events.subscribe((event) => {
-    events.push(event);
-    allEvents.push(event);
-  });
+  context.events.subscribe((event) => events.push(event));
 });
 
 afterAll(async () => {
@@ -94,7 +89,7 @@ type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 type Server = Awaited<ReturnType<typeof buildHttpServer>>;
 
 interface CallOptions {
-  /** 请求从哪来（缺省 127.0.0.1：直连回环，算加密链路）。 */
+  /** 请求从哪来（缺省 127.0.0.1）。本机直连不算加密链路（K13）。 */
   remoteAddress?: string;
   headers?: Record<string, string>;
   server?: Server;
@@ -109,7 +104,6 @@ async function call(user: TestUser, method: Method, url: string, payload?: unkno
     ...(options.remoteAddress === undefined ? {} : { remoteAddress: options.remoteAddress }),
     ...(payload === undefined ? {} : { payload: payload as Record<string, unknown> }),
   });
-  if (!/\/credential$/u.test(url)) scannedBodies.push(response.body);
   return response;
 }
 
@@ -139,8 +133,8 @@ async function createAccount(admin: TestUser, projectId: string, body: unknown =
   return json<OpsAccountDto>(admin, "POST", `/v2/projects/${projectId}/ops-accounts`, body, 201);
 }
 
-async function assign(admin: TestUser, accountId: string, users: TestUser[]): Promise<OpsAccountDto> {
-  return json<OpsAccountDto>(admin, "PUT", `/v2/ops-accounts/${accountId}/assignments`, { userIds: users.map((user) => user.id) });
+async function assign(admin: TestUser, accountId: string, users: TestUser[]): Promise<PutOpsAccountAssignmentsResponse> {
+  return json<PutOpsAccountAssignmentsResponse>(admin, "PUT", `/v2/ops-accounts/${accountId}/assignments`, { userIds: users.map((user) => user.id) });
 }
 
 async function credential(user: TestUser, accountId: string, payload: unknown, options: CallOptions = {}) {
@@ -158,8 +152,14 @@ async function usageRows(accountId: string) {
   ).rows;
 }
 
-/** 与主服务共用数据库、配置不同的另一个云端进程（换密钥、放开 HTTP）。 */
-async function serverWith(overrides: Partial<RequirementsServiceConfig>): Promise<Server> {
+/**
+ * 与主服务共用数据库、配置不同的另一个云端进程（换密钥、不放开 HTTP）。缺省同主服务放开 HTTP；
+ * 可以把日志收进给定的流、事件推到给定的事件中心（扫凭据用）。
+ */
+async function serverWith(
+  overrides: Partial<RequirementsServiceConfig>,
+  options: { logStream?: NodeJS.WritableStream; events?: RequirementsEventHub } = {},
+): Promise<Server> {
   const server = await buildHttpServer({
     config: {
       host: "127.0.0.1",
@@ -177,6 +177,7 @@ async function serverWith(overrides: Partial<RequirementsServiceConfig>): Promis
       allowedAttachmentExtensions: new Set([".txt"]),
       runMigrations: false,
       logger: false,
+      opsAllowHttp: true,
       ...overrides,
     },
     database: context.database,
@@ -185,10 +186,23 @@ async function serverWith(overrides: Partial<RequirementsServiceConfig>): Promis
     attachments: { close: async () => undefined } as unknown as AttachmentService,
     artifactVersions: {} as ArtifactVersionService,
     attachmentStorage: {} as AttachmentStorage,
-    events: new RequirementsEventHub(),
+    events: options.events ?? new RequirementsEventHub(),
+    ...(options.logStream === undefined ? {} : { logStream: options.logStream }),
   });
   extraServers.push(server);
   return server;
+}
+
+/** 收日志的内存流（JSON 行）。 */
+function memoryLog(): { stream: Writable; lines: string[] } {
+  const lines: string[] = [];
+  const stream = new Writable({
+    write(chunk, _encoding, callback) {
+      lines.push(String(chunk));
+      callback();
+    },
+  });
+  return { stream, lines };
 }
 
 function tokenFor(server: Server, user: TestUser): string {
@@ -295,6 +309,10 @@ describe("登记与可见性（4.1 / 4.3）", () => {
       secret: { password: SECRETS.sshPassword },
     });
     expect(switched).toMatchObject({ connection: { auth: "password" }, secretVersion: 2 });
+    // 还没填凭据的 SSH 账号：换认证方式不要求同时给凭据（没有对不上的旧凭据）。
+    const draft = await createAccount(admin, project.id, { kind: "ssh", name: "没填凭据的机器", environment: "dev", connection: SSH_ACCOUNT.connection });
+    const draftSwitched = await json<OpsAccountDto>(admin, "PATCH", `/v2/ops-accounts/${draft.id}`, { connection: { ...SSH_ACCOUNT.connection, auth: "password" } });
+    expect(draftSwitched).toMatchObject({ connection: { auth: "password" }, secretSet: false, secretVersion: 0 });
   });
 
   it("成员调管理接口：登记、修改、删除、分配都是 403 PROJECT_ADMIN_REQUIRED，什么都不改；列表、取凭据、使用记录不按角色拒绝", async () => {
@@ -333,20 +351,24 @@ describe("登记与可见性（4.1 / 4.3）", () => {
 });
 
 describe("分配（4.2）", () => {
-  it("整份替换；只能分给项目成员（含管理员自己）：有不是成员的人 422 OPS_ASSIGNEE_NOT_IN_PROJECT、列出是谁、什么都不改；没变化不记活动不推事件", async () => {
+  it("整份替换；只分给项目成员（含管理员自己）：不是成员的人跳过、列在 skippedUserIds 里（不拒绝）；没变化不记活动不推事件", async () => {
     const { admin, alice, bob, outsider, project } = await team("分配");
     const account = await createAccount(admin, project.id);
     const ghost = randomUUID();
-    const before = await auditCount();
     events.length = 0;
-    const rejected = await call(admin, "PUT", `/v2/ops-accounts/${account.id}/assignments`, { userIds: [alice.id, outsider.id, ghost] });
-    expect(rejected.statusCode).toBe(422);
-    expect(errorOf(rejected)).toMatchObject({ code: "OPS_ASSIGNEE_NOT_IN_PROJECT", details: { userIds: [outsider.id, ghost].sort() } });
-    expect(await auditCount()).toBe(before);
-    expect(events).toEqual([]);
-    expect((await json<ListOpsAccountsResponse>(alice, "GET", `/v2/projects/${project.id}/ops-accounts`)).items).toEqual([]);
+    const partly = await assign(admin, account.id, [alice, outsider, { id: ghost.toUpperCase() } as TestUser]);
+    expect(partly.skippedUserIds).toEqual([outsider.id, ghost].sort());
+    expect(partly.assignees?.map((assignee) => assignee.user.id)).toEqual([alice.id]);
+    expect(events.filter((event) => event.type === "ops_accounts.changed").map((event) => event.projectId)).toEqual([project.id]);
+    expect((await json<ListOpsAccountsResponse>(alice, "GET", `/v2/projects/${project.id}/ops-accounts`)).items.map((item) => item.id)).toEqual([account.id]);
+    await json(outsider, "GET", `/v2/projects/${project.id}/ops-accounts`, undefined, 404);
+    // 只有非成员、没有一个成员：什么都没改（原来的分配被整份替换为空），也照常 200。
+    const onlyOutsiders = await assign(admin, account.id, [outsider]);
+    expect(onlyOutsiders).toMatchObject({ skippedUserIds: [outsider.id], assignees: [] });
 
+    events.length = 0;
     const assigned = await assign(admin, account.id, [alice, admin, alice]);
+    expect(assigned.skippedUserIds).toEqual([]);
     expect(assigned.assignees?.map((assignee) => assignee.user.id).sort()).toEqual([alice.id, admin.id].sort());
     expect(events.filter((event) => event.type === "ops_accounts.changed").map((event) => event.projectId)).toEqual([project.id]);
     const replaced = await assign(admin, account.id, [bob, admin]);
@@ -356,8 +378,15 @@ describe("分配（4.2）", () => {
       [account.id],
     );
     const changes = audit.rows.map((row) => [row.action, (row.after_json ?? row.before_json)?.userId]);
-    expect(changes.filter(([action]) => action === "ops_account.assigned").map(([, userId]) => userId).sort()).toEqual([alice.id, admin.id, bob.id].sort());
-    expect(changes.filter(([action]) => action === "ops_account.unassigned")).toEqual([["ops_account.unassigned", alice.id]]);
+    // 跳过的人不记活动。
+    expect(changes.map(([, userId]) => userId)).not.toContain(outsider.id);
+    expect(changes).toEqual([
+      ["ops_account.assigned", alice.id],
+      ["ops_account.unassigned", alice.id],
+      ...[alice.id, admin.id].sort().map((id) => ["ops_account.assigned", id]),
+      ["ops_account.unassigned", alice.id],
+      ["ops_account.assigned", bob.id],
+    ]);
 
     events.length = 0;
     const unchanged = await auditCount();
@@ -441,9 +470,13 @@ describe("取凭据（K14）", () => {
     ]);
 
     const draft = await createAccount(admin, project.id, { kind: "mysql", name: "没填密码", environment: "dev", connection: { host: "h", port: 3306, username: "u", tls: "off" } });
-    const empty = await credential(admin, draft.id, { purpose: "reveal" });
+    await assign(admin, draft.id, [alice]);
+    const empty = await credential(alice, draft.id, { purpose: "reveal" });
     expect(empty.json<OpsCredentialResponse>()).toMatchObject({ secret: null, secretVersion: 0 });
-    expect(await usageRows(draft.id)).toHaveLength(1);
+    // 照样记一条，但什么凭据都没给出去：记录的凭据版本为空，不计入查看统计。
+    expect(await usageRows(draft.id)).toEqual([expect.objectContaining({ user_id: alice.id, action: "reveal", status: "succeeded", secret_version: null })]);
+    const draftListed = (await json<ListOpsAccountsResponse>(admin, "GET", `/v2/projects/${project.id}/ops-accounts`)).items.find((item) => item.id === draft.id)!;
+    expect(draftListed.assignees).toEqual([expect.objectContaining({ revealCount: 0, lastRevealedAt: null, useCount: 0, lastUsedAt: null })]);
   });
 
   it("没分配给请求人：404 OPS_NOT_ASSIGNED、不留记录；本项目管理员没分配也能取（查看、测试连接）", async () => {
@@ -464,20 +497,28 @@ describe("取凭据（K14）", () => {
 });
 
 describe("HTTPS 要求（K13）", () => {
-  it("不是加密链路：取凭据、带凭据的登记与修改 403 OPS_INSECURE_TRANSPORT、不留记录；不带凭据的登记与修改照常；/v2/ops/transport 如实回报", async () => {
+  it("不是加密链路（含本机直连 127.0.0.1）：取凭据、带凭据的登记与修改 403 OPS_INSECURE_TRANSPORT、不留记录；不带凭据的登记与修改照常；/v2/ops/transport 如实回报", async () => {
     const { admin, alice, project } = await team("明文");
     const account = await createAccount(admin, project.id);
     await assign(admin, account.id, [alice]);
-    const lan = { remoteAddress: "10.0.0.5" };
-    const proxiedHttp = { remoteAddress: "127.0.0.1", headers: { "x-forwarded-for": "203.0.113.5" } };
-    for (const options of [lan, proxiedHttp, { remoteAddress: "172.17.0.1", headers: { "x-forwarded-proto": "http" } }]) {
+    const strict = await serverWith({ opsAllowHttp: false });
+    const loopback = { server: strict, remoteAddress: "127.0.0.1" };
+    const lan = { server: strict, remoteAddress: "10.0.0.5" };
+    // 本机直连、同机明文中转（nginx 缺省 proxy_pass、frp、socat 不加代理头）、带 X-Forwarded-For、代理明说是 http：都不算。
+    for (const options of [
+      loopback,
+      { server: strict, remoteAddress: "::1" },
+      lan,
+      { server: strict, remoteAddress: "127.0.0.1", headers: { "x-forwarded-for": "203.0.113.5" } },
+      { server: strict, remoteAddress: "172.17.0.1", headers: { "x-forwarded-proto": "http" } },
+    ]) {
       const denied = await credential(alice, account.id, EXECUTE, options);
-      expect(denied.statusCode, JSON.stringify(options)).toBe(403);
+      expect(denied.statusCode, JSON.stringify(options.remoteAddress)).toBe(403);
       expect(errorOf(denied)).toMatchObject({ code: "OPS_INSECURE_TRANSPORT" });
       expect(await json<OpsTransportDto>(alice, "GET", "/v2/ops/transport", undefined, 200, options)).toEqual({ secure: false, allowHttp: false });
     }
     expect(await usageRows(account.id)).toEqual([]);
-    const withSecret = await call(admin, "POST", `/v2/projects/${project.id}/ops-accounts`, MYSQL_ACCOUNT, lan);
+    const withSecret = await call(admin, "POST", `/v2/projects/${project.id}/ops-accounts`, MYSQL_ACCOUNT, loopback);
     expect(withSecret.statusCode).toBe(403);
     expect(errorOf(withSecret).code).toBe("OPS_INSECURE_TRANSPORT");
     const patchSecret = await call(admin, "PATCH", `/v2/ops-accounts/${account.id}`, { secret: { password: SECRETS.rotated } }, lan);
@@ -486,11 +527,12 @@ describe("HTTPS 要求（K13）", () => {
     expect((await call(admin, "POST", `/v2/projects/${project.id}/ops-accounts`, withoutSecret, lan)).statusCode).toBe(201);
     expect((await json<OpsAccountDto>(admin, "PATCH", `/v2/ops-accounts/${account.id}`, { note: "明文改备注" }, 200, lan)).secretVersion).toBe(1);
 
-    // 反向代理终结 TLS（X-Forwarded-Proto: https）、直连回环：可用。
-    const proxiedHttps = { remoteAddress: "172.17.0.1", headers: { "x-forwarded-proto": "https", "x-forwarded-for": "203.0.113.5" } };
-    expect(await json<OpsTransportDto>(alice, "GET", "/v2/ops/transport", undefined, 200, proxiedHttps)).toEqual({ secure: true, allowHttp: false });
-    expect((await credential(alice, account.id, EXECUTE, proxiedHttps)).statusCode).toBe(200);
-    expect(await json<OpsTransportDto>(alice, "GET", "/v2/ops/transport")).toEqual({ secure: true, allowHttp: false });
+    // 反向代理终结 TLS（X-Forwarded-Proto: https 或 Forwarded: proto=https）：可用。
+    for (const headers of [{ "x-forwarded-proto": "https", "x-forwarded-for": "203.0.113.5" }, { forwarded: "for=203.0.113.5;proto=https" }]) {
+      const proxied = { server: strict, remoteAddress: "172.17.0.1", headers };
+      expect(await json<OpsTransportDto>(alice, "GET", "/v2/ops/transport", undefined, 200, proxied)).toEqual({ secure: true, allowHttp: false });
+      expect((await credential(alice, account.id, EXECUTE, proxied)).statusCode).toBe(200);
+    }
   });
 
   it("部署方显式放开 HTTP（REQUIREMENTS_OPS_ALLOW_HTTP=true）：明文也能取凭据，/v2/ops/transport 回 secure=false、allowHttp=true", async () => {
@@ -499,6 +541,8 @@ describe("HTTPS 要求（K13）", () => {
     await assign(admin, account.id, [alice]);
     const relaxed = await serverWith({ opsAllowHttp: true });
     const options = { server: relaxed, remoteAddress: "10.0.0.5" };
+    // 本地测试的主服务同样是显式放开的。
+    expect(await json<OpsTransportDto>(alice, "GET", "/v2/ops/transport")).toEqual({ secure: false, allowHttp: true });
     expect(await json<OpsTransportDto>(alice, "GET", "/v2/ops/transport", undefined, 200, options)).toEqual({ secure: false, allowHttp: true });
     const response = await credential(alice, account.id, EXECUTE, options);
     expect(response.statusCode, response.body).toBe(200);
@@ -507,76 +551,128 @@ describe("HTTPS 要求（K13）", () => {
 });
 
 describe("密钥更换（K12）", () => {
-  it("之后配上专用密钥：旧密码照样取得出；下次改写账号时用专用密钥重加密（不算修改）；去掉专用密钥后读不出 → 409 OPS_SECRET_UNREADABLE、列表标出，重新填写后恢复", async () => {
+  it("之后配上专用密钥：旧密码照样取得出，取用或修改时用专用密钥重加密（不算修改）；去掉专用密钥后读不出 → 409 OPS_SECRET_UNREADABLE（key_changed）、列表标出，重新填写后恢复", async () => {
     const { admin, alice, project } = await team("换钥");
-    const account = await createAccount(admin, project.id);
-    await assign(admin, account.id, [alice]);
-    const fingerprint = async () =>
-      (await context.pool.query<{ secret_ciphertext: string }>("SELECT secret_ciphertext FROM ops_accounts WHERE id = $1", [account.id])).rows[0]!.secret_ciphertext.split(".")[1];
-    const derivedFingerprint = await fingerprint();
+    const fetched = await createAccount(admin, project.id);
+    const edited = await createAccount(admin, project.id, { ...MYSQL_ACCOUNT, name: "换钥-修改" });
+    await assign(admin, fetched.id, [alice]);
+    const fingerprint = async (accountId: string) =>
+      (await context.pool.query<{ secret_ciphertext: string }>("SELECT secret_ciphertext FROM ops_accounts WHERE id = $1", [accountId])).rows[0]!.secret_ciphertext.split(".")[1];
+    const derivedFingerprint = await fingerprint(fetched.id);
+    expect(await fingerprint(edited.id)).toBe(derivedFingerprint);
 
     const dedicated = await serverWith({ opsSecretKey: Buffer.alloc(32, 0x42) });
-    const viaDedicated = await credential(alice, account.id, { purpose: "reveal" }, { server: dedicated });
+    // 取凭据：读得出，并在同一事务里换成专用密钥加密。
+    const viaDedicated = await credential(alice, fetched.id, { purpose: "reveal" }, { server: dedicated });
     expect(viaDedicated.json<OpsCredentialResponse>().secret).toEqual({ password: SECRETS.mysql });
-    expect(await fingerprint()).toBe(derivedFingerprint);
-    // 一次只改备注的修改：凭据顺手重加密，版本不变、不记 secret_changed。
-    const updated = await json<OpsAccountDto>(admin, "PATCH", `/v2/ops-accounts/${account.id}`, { note: "换钥后" }, 200, { server: dedicated });
+    const dedicatedFingerprint = await fingerprint(fetched.id);
+    expect(dedicatedFingerprint).not.toBe(derivedFingerprint);
+    // 只改备注的修改：凭据顺手重加密，版本不变、不记 secret_changed。
+    const updated = await json<OpsAccountDto>(admin, "PATCH", `/v2/ops-accounts/${edited.id}`, { note: "换钥后" }, 200, { server: dedicated });
     expect(updated.secretVersion).toBe(1);
-    expect(await fingerprint()).not.toBe(derivedFingerprint);
-    expect((await credential(alice, account.id, { purpose: "reveal" }, { server: dedicated })).json<OpsCredentialResponse>().secret).toEqual({
+    expect(await fingerprint(edited.id)).toBe(dedicatedFingerprint);
+    expect((await credential(alice, fetched.id, { purpose: "reveal" }, { server: dedicated })).json<OpsCredentialResponse>().secret).toEqual({
       password: SECRETS.mysql,
     });
 
     // 回到没有专用密钥的进程：指纹不认得。
-    const usageBefore = (await usageRows(account.id)).length;
-    const unreadable = await credential(alice, account.id, EXECUTE);
+    const usageBefore = (await usageRows(fetched.id)).length;
+    const unreadable = await credential(alice, fetched.id, EXECUTE);
     expect(unreadable.statusCode).toBe(409);
-    expect(errorOf(unreadable)).toMatchObject({ code: "OPS_SECRET_UNREADABLE", details: { reason: "key_changed" } });
-    expect(await usageRows(account.id)).toHaveLength(usageBefore);
-    const listed = (await json<ListOpsAccountsResponse>(admin, "GET", `/v2/projects/${project.id}/ops-accounts`)).items[0]!;
+    expect(errorOf(unreadable)).toEqual({
+      code: "OPS_SECRET_UNREADABLE",
+      message: "The server's encryption key has changed, so it can't read this account's stored credentials. Ask a project admin to enter them again",
+      details: { reason: "key_changed" },
+    });
+    expect(await usageRows(fetched.id)).toHaveLength(usageBefore);
+    const listed = (await json<ListOpsAccountsResponse>(admin, "GET", `/v2/projects/${project.id}/ops-accounts`)).items.find((item) => item.id === fetched.id)!;
     expect(listed).toMatchObject({ secretSet: true, secretUnreadable: true });
     // 只改名字的修改照常（读不出的密文原样留着）；重新填写密码后恢复。
-    expect((await json<OpsAccountDto>(admin, "PATCH", `/v2/ops-accounts/${account.id}`, { name: "换钥库" })).secretUnreadable).toBe(true);
-    const refilled = await json<OpsAccountDto>(admin, "PATCH", `/v2/ops-accounts/${account.id}`, { secret: { password: SECRETS.rotated } });
+    expect((await json<OpsAccountDto>(admin, "PATCH", `/v2/ops-accounts/${fetched.id}`, { name: "换钥库" })).secretUnreadable).toBe(true);
+    const refilled = await json<OpsAccountDto>(admin, "PATCH", `/v2/ops-accounts/${fetched.id}`, { secret: { password: SECRETS.rotated } });
     expect(refilled).toMatchObject({ secretUnreadable: false, secretVersion: 2 });
-    expect((await credential(alice, account.id, { purpose: "reveal" })).json<OpsCredentialResponse>().secret).toEqual({ password: SECRETS.rotated });
+    expect((await credential(alice, fetched.id, { purpose: "reveal" })).json<OpsCredentialResponse>().secret).toEqual({ password: SECRETS.rotated });
 
     // 换了登录密钥又没配专用密钥：同样读不出（部署文档写明）。
     const rotatedAuth = await serverWith({ authSecret: "a-completely-different-auth-secret-of-32-chars-or-more" });
-    const rotated = await credential(alice, account.id, { purpose: "reveal" }, { server: rotatedAuth, authorization: tokenFor(rotatedAuth, alice) });
-    expect(errorOf(rotated)).toMatchObject({ code: "OPS_SECRET_UNREADABLE" });
+    const rotated = await credential(alice, fetched.id, { purpose: "reveal" }, { server: rotatedAuth, authorization: tokenFor(rotatedAuth, alice) });
+    expect(errorOf(rotated)).toMatchObject({ code: "OPS_SECRET_UNREADABLE", details: { reason: "key_changed" } });
+  });
+
+  it("密文损坏（指纹认得、解不开）：409 OPS_SECRET_UNREADABLE（corrupted），说法不同；不留记录；列表只看指纹，标不出来", async () => {
+    const { admin, alice, project } = await team("损坏");
+    const account = await createAccount(admin, project.id);
+    await assign(admin, account.id, [alice]);
+    const stored = (await context.pool.query<{ secret_ciphertext: string }>("SELECT secret_ciphertext FROM ops_accounts WHERE id = $1", [account.id])).rows[0]!.secret_ciphertext;
+    const parts = stored.split(".");
+    const body = Buffer.from(parts[4]!, "base64url");
+    body[0] = body[0]! ^ 0xff;
+    await context.pool.query("UPDATE ops_accounts SET secret_ciphertext = $2 WHERE id = $1", [account.id, [...parts.slice(0, 4), body.toString("base64url")].join(".")]);
+    const damaged = await credential(alice, account.id, { purpose: "reveal" });
+    expect(damaged.statusCode).toBe(409);
+    expect(errorOf(damaged)).toEqual({
+      code: "OPS_SECRET_UNREADABLE",
+      message: "This account's stored credentials are damaged. Ask a project admin to enter them again",
+      details: { reason: "corrupted" },
+    });
+    expect(await usageRows(account.id)).toEqual([]);
+    expect((await json<ListOpsAccountsResponse>(admin, "GET", `/v2/projects/${project.id}/ops-accounts`)).items[0]).toMatchObject({ secretUnreadable: false });
+  });
+
+  it("启动时报告：还有多少账号用旧密钥加密（读得出）、多少的密钥服务器已不认得（读不出）", async () => {
+    const { admin, project } = await team("启动报告");
+    await createAccount(admin, project.id);
+    const warnings = async (overrides: Partial<RequirementsServiceConfig>) => {
+      const log = memoryLog();
+      const server = await serverWith(overrides, { logStream: log.stream });
+      await server.ready();
+      return log.lines.map((line) => JSON.parse(line) as { level: number; msg: string; opsAccounts?: number }).filter((line) => line.level === 40);
+    };
+    const withDedicated = await warnings({ opsSecretKey: Buffer.alloc(32, 0x24) });
+    expect(withDedicated).toContainEqual(
+      expect.objectContaining({ msg: expect.stringMatching(/^\d+ ops account\(s\) are still encrypted with an older key/u), opsAccounts: expect.any(Number) }),
+    );
+    const rotated = await warnings({ authSecret: "yet-another-auth-secret-of-at-least-32-characters" });
+    expect(rotated).toContainEqual(
+      expect.objectContaining({ msg: expect.stringMatching(/were encrypted with a key this server no longer has/u), opsAccounts: expect.any(Number) }),
+    );
+    expect(rotated.some((line) => line.msg.includes("older key"))).toBe(false);
   });
 });
 
 describe("查看统计与改密码（4.2 收回告知）", () => {
-  it("管理员列表带每位被分配者查看当前这版密码的次数与最近时间；改密码后从 0 算起；填回同一个密码不算改（不升版本、不清零、不记活动）", async () => {
+  it("管理员列表带每位被分配者对当前这版密码的查看与取用次数（执行、测试连接也是把明文送到他电脑上）与最近时间；改密码后从 0 算起；填回同一个密码不算改（不升版本、不清零、不记活动）", async () => {
     const { admin, alice, bob, project } = await team("统计");
     const account = await createAccount(admin, project.id);
     await assign(admin, account.id, [alice, bob]);
     await credential(alice, account.id, { purpose: "reveal" });
     await credential(alice, account.id, { purpose: "reveal" });
     await credential(alice, account.id, EXECUTE);
+    await credential(bob, account.id, { purpose: "test" });
     await credential(admin, account.id, { purpose: "reveal" });
+    // 没执行的记录（被拒、未同意）没给出凭据，不算取用。
+    await json(bob, "POST", `/v2/projects/${project.id}/ops-usage`, { accountId: account.id, tool: "suduo_mysql_execute", status: "rejected" }, 201);
     const stats = async () =>
       Object.fromEntries(
         (await json<ListOpsAccountsResponse>(admin, "GET", `/v2/projects/${project.id}/ops-accounts`)).items[0]!.assignees!.map((assignee) => [
           assignee.user.id,
-          [assignee.revealCount, assignee.lastRevealedAt !== null],
+          [assignee.revealCount, assignee.lastRevealedAt !== null, assignee.useCount, assignee.lastUsedAt !== null],
         ]),
       );
-    expect(await stats()).toEqual({ [alice.id]: [2, true], [bob.id]: [0, false] });
+    expect(await stats()).toEqual({ [alice.id]: [2, true, 1, true], [bob.id]: [0, false, 1, true] });
 
     const auditBefore = await auditCount();
     const same = await json<OpsAccountDto>(admin, "PATCH", `/v2/ops-accounts/${account.id}`, { secret: { password: SECRETS.mysql } });
     expect(same.secretVersion).toBe(1);
     expect(await auditCount()).toBe(auditBefore);
-    expect(await stats()).toEqual({ [alice.id]: [2, true], [bob.id]: [0, false] });
+    expect(await stats()).toEqual({ [alice.id]: [2, true, 1, true], [bob.id]: [0, false, 1, true] });
 
     const changed = await json<OpsAccountDto>(admin, "PATCH", `/v2/ops-accounts/${account.id}`, { secret: { password: SECRETS.rotated } });
     expect(changed.secretVersion).toBe(2);
-    expect(await stats()).toEqual({ [alice.id]: [0, false], [bob.id]: [0, false] });
+    expect(await stats()).toEqual({ [alice.id]: [0, false, 0, false], [bob.id]: [0, false, 0, false] });
     await credential(bob, account.id, { purpose: "reveal" });
-    expect(await stats()).toEqual({ [alice.id]: [0, false], [bob.id]: [1, true] });
+    await credential(alice, account.id, EXECUTE);
+    expect(await stats()).toEqual({ [alice.id]: [0, false, 1, true], [bob.id]: [1, true, 0, false] });
   });
 });
 
@@ -622,6 +718,52 @@ describe("使用记录（4.5、K14）", () => {
     });
     expect((await call(alice, "PATCH", `/v2/ops-usage/${randomUUID()}`, { status: "succeeded" })).statusCode).toBe(404);
     expect((await call(alice, "PATCH", `/v2/ops-usage/${usageId}`, { status: "started" })).statusCode).toBe(400);
+  });
+
+  it("PATCH 只认记录的主人、不要求仍是成员：取了凭据之后被移出项目的人照样能补上结果；外人与不存在的记录完全相同（404）", async () => {
+    const { admin, alice, outsider, project } = await team("移出后补");
+    const account = await createAccount(admin, project.id);
+    await assign(admin, account.id, [alice]);
+    const { usageId } = (await credential(alice, account.id, EXECUTE)).json<OpsCredentialResponse>();
+    expect((await call(admin, "DELETE", `/v2/projects/${project.id}/members/${alice.id}`)).statusCode).toBe(204);
+    const foreign = await call(outsider, "PATCH", `/v2/ops-usage/${usageId}`, { status: "succeeded" });
+    const missing = await call(outsider, "PATCH", `/v2/ops-usage/${randomUUID()}`, { status: "succeeded" });
+    expect(foreign.statusCode).toBe(404);
+    expect(errorOf(foreign)).toEqual(errorOf(missing));
+    const finished = await json<FinishOpsUsageResponse>(alice, "PATCH", `/v2/ops-usage/${usageId.toUpperCase()}`, { status: "succeeded", durationMs: 7 });
+    expect(finished).toMatchObject({ id: usageId, status: "succeeded", durationMs: 7, alreadyFinished: false });
+    // 他已经看不到项目里的任何东西（列表、记录都是 404）。
+    expect((await call(alice, "GET", `/v2/projects/${project.id}/ops-usage`)).statusCode).toBe(404);
+  });
+
+  it("文本里的 NUL（\\u0000）入库前去掉：名称、备注、语句、会话、报错都不再 500；连接信息里的照样 400", async () => {
+    const { admin, alice, project } = await team("NUL");
+    const account = await createAccount(admin, project.id, { ...MYSQL_ACCOUNT, name: "订单\u0000库", note: "备\u0000注" });
+    expect(account).toMatchObject({ name: "订单库", note: "备注" });
+    expect(await json<OpsAccountDto>(admin, "PATCH", `/v2/ops-accounts/${account.id}`, { note: "新\u0000备注", name: "\u0000订单库2" })).toMatchObject({ name: "订单库2", note: "新备注" });
+    const badUser = await call(admin, "POST", `/v2/projects/${project.id}/ops-accounts`, { ...MYSQL_ACCOUNT, connection: { ...MYSQL_ACCOUNT.connection, username: "ro\u0000" } });
+    expect(badUser.statusCode).toBe(400);
+    await assign(admin, account.id, [alice]);
+    const fetched = await credential(alice, account.id, {
+      purpose: "execute",
+      tool: "suduo_mysql_query",
+      statement: "SELECT 1\u0000",
+      session: { localSessionId: "s\u00001", title: "a\u0000b", agent: "codex" },
+    });
+    expect(fetched.statusCode, fetched.body).toBe(200);
+    const finished = await json<FinishOpsUsageResponse>(alice, "PATCH", `/v2/ops-usage/${fetched.json<OpsCredentialResponse>().usageId}`, {
+      status: "failed",
+      error: "bad\u0000thing",
+    });
+    expect(finished).toMatchObject({ statement: "SELECT 1", session: { localSessionId: "s1", title: "ab" }, error: "badthing" });
+    const recorded = await json<OpsUsageRecordDto>(alice, "POST", `/v2/projects/${project.id}/ops-usage`, {
+      accountId: account.id,
+      tool: "suduo_mysql_execute",
+      statement: "UPDATE t\u0000",
+      status: "declined",
+      error: "no\u0000pe",
+    }, 201);
+    expect(recorded).toMatchObject({ statement: "UPDATE t", error: "nope" });
   });
 
   it("POST：记一条自己的、没有执行的记录（被拒 / 未同意）；账号要属于这个项目（已删除的也行），别的项目的 404", async () => {
@@ -698,7 +840,7 @@ describe("并发：设置分配与移除成员（K9）", () => {
     return (await context.pool.query("SELECT 1 FROM ops_account_assignments WHERE account_id = $1 AND user_id = $2", [accountId, userId])).rowCount ?? 0;
   }
 
-  it("移除先开始、还没提交：设置分配等它提交，再发现他已不是成员 → 422，不留非成员的分配", async () => {
+  it("移除先开始、还没提交：设置分配等它提交，再发现他已不是成员 → 跳过（skippedUserIds），不留非成员的分配", async () => {
     const { admin, bob, project } = await team("并发甲");
     const account = await createAccount(admin, project.id);
     const removal = await context.pool.connect();
@@ -706,11 +848,12 @@ describe("并发：设置分配与移除成员（K9）", () => {
       await removal.query("BEGIN");
       await removal.query("DELETE FROM project_members WHERE project_id = $1 AND user_id = $2", [project.id, bob.id]);
       const assigning = service().putAssignments(admin.id, account.id, [bob.id]);
-      assigning.catch(() => undefined);
       // 设置分配锁成员行（FOR SHARE）时被挡住；没有这把锁时它会按旧快照当他还是成员，直接写进分配。
       await waitForLockWaiters(1);
       await removal.query("COMMIT");
-      await expect(assigning).rejects.toMatchObject({ statusCode: 422, code: "OPS_ASSIGNEE_NOT_IN_PROJECT", details: { userIds: [bob.id] } });
+      const assigned = await assigning;
+      expect(assigned.value).toMatchObject({ skippedUserIds: [bob.id], assignees: [] });
+      expect(assigned.changed).toBe(false);
     } finally {
       removal.release();
     }
@@ -847,37 +990,98 @@ describe("事件、活动与凭据不外泄", () => {
     expect(defaultAudit.items.map((item) => item.action).filter((action) => action.startsWith("ops_account."))).toEqual([]);
   });
 
-  it("凭据从不出现在取凭据以外的任何响应、活动、事件、报错里，数据库里只有密文", async () => {
-    // 上面所有用例的响应体都收在 scannedBodies 里；这里再补一轮会带上凭据的请求（含报错）。
-    const { admin, alice, project } = await team("扫描");
-    const account = await createAccount(admin, project.id, SSH_ACCOUNT);
-    await assign(admin, account.id, [alice]);
-    await call(admin, "PATCH", `/v2/ops-accounts/${account.id}`, { connection: { ...SSH_ACCOUNT.connection, auth: "password" }, secret: { password: SECRETS.sshPassword } });
-    await call(admin, "PATCH", `/v2/ops-accounts/${account.id}`, { secret: { privateKey: `bad ${SECRETS.privateKeyMaterial}` } });
-    await call(admin, "POST", `/v2/projects/${project.id}/ops-accounts`, { ...MYSQL_ACCOUNT, connection: { ...MYSQL_ACCOUNT.connection, password: SECRETS.mysql } });
-    await call(admin, "POST", `/v2/projects/${project.id}/ops-accounts`, MYSQL_ACCOUNT, { remoteAddress: "10.0.0.5" });
-    await call(alice, "GET", `/v2/projects/${project.id}/ops-accounts`);
-    await call(admin, "GET", `/v2/projects/${project.id}/ops-accounts`);
-    await call(admin, "GET", `/v2/projects/${project.id}/ops-usage`);
-    await call(admin, "GET", `/v2/audit?projectId=${project.id}&resourceType=ops_account&limit=100`);
+  it("凭据从不出现在取凭据以外的任何响应、日志、活动、事件、报错里，数据库里只有密文（本用例自己发起要扫的全部请求）", async () => {
+    const secrets = {
+      mysql: "scan-mysql-秘密-4e1d",
+      key: "scan-key-material-8c3b",
+      passphrase: "scan-口令-77aa",
+      sshPassword: "scan-ssh-password-19fe",
+      rotated: "scan-rotated-0b9c",
+    };
+    const privateKey = `-----BEGIN OPENSSH PRIVATE KEY-----\n${secrets.key}\n-----END OPENSSH PRIVATE KEY-----\n`;
+    const log = memoryLog();
+    const hub = new RequirementsEventHub();
+    const published: RequirementsEventDto[] = [];
+    hub.subscribe((event) => published.push(event));
+    const server = await serverWith({}, { logStream: log.stream, events: hub });
+    const strict = await serverWith({ opsAllowHttp: false }, { logStream: log.stream, events: hub });
+    const bodies: string[] = [];
+    const credentials: string[] = [];
+    const send = async (user: TestUser, method: Method, url: string, payload?: unknown, options: CallOptions = {}) => {
+      const response = await call(user, method, url, payload, { server, ...options });
+      (url.endsWith("/credential") && response.statusCode === 200 ? credentials : bodies).push(response.body);
+      return response;
+    };
+    const { admin, alice, outsider, project } = await team("扫描");
+    const base = `/v2/projects/${project.id}/ops-accounts`;
+    const mysqlBody = { ...MYSQL_ACCOUNT, secret: { password: secrets.mysql } };
+    const sshBody = { ...SSH_ACCOUNT, secret: { privateKey, passphrase: secrets.passphrase } };
+    const mysql = (await send(admin, "POST", base, mysqlBody)).json<OpsAccountDto>();
+    const ssh = (await send(admin, "POST", base, sshBody)).json<OpsAccountDto>();
+    await send(admin, "PUT", `/v2/ops-accounts/${mysql.id}/assignments`, { userIds: [alice.id, outsider.id] });
+    await send(admin, "PUT", `/v2/ops-accounts/${ssh.id}/assignments`, { userIds: [alice.id] });
+    // 取凭据（它的响应本来就带凭据，不扫；但它的日志、事件要扫），补结果、查看、测试连接。
+    const fetched = (await send(alice, "POST", `/v2/ops-accounts/${mysql.id}/credential`, EXECUTE)).json<OpsCredentialResponse>();
+    expect(fetched.secret).toEqual({ password: secrets.mysql });
+    await send(alice, "PATCH", `/v2/ops-usage/${fetched.usageId}`, { status: "failed", error: "Access denied for user 'ro_order'" });
+    await send(alice, "PATCH", `/v2/ops-usage/${fetched.usageId}`, { status: "succeeded" });
+    await send(alice, "POST", `/v2/ops-accounts/${ssh.id}/credential`, { purpose: "reveal" });
+    await send(admin, "POST", `/v2/ops-accounts/${ssh.id}/credential`, { purpose: "test" });
+    // 改凭据、换认证方式、填回同一个。
+    await send(admin, "PATCH", `/v2/ops-accounts/${ssh.id}`, { connection: { ...SSH_ACCOUNT.connection, auth: "password" }, secret: { password: secrets.sshPassword } });
+    await send(admin, "PATCH", `/v2/ops-accounts/${mysql.id}`, { secret: { password: secrets.rotated } });
+    await send(admin, "PATCH", `/v2/ops-accounts/${mysql.id}`, { secret: { password: secrets.rotated }, note: "改了备注" });
+    // 带着凭据的各种报错：校验不过、明文链路、非成员、管理类、请求体不是 JSON。
+    const failures = [
+      await send(admin, "PATCH", `/v2/ops-accounts/${ssh.id}`, { secret: { privateKey: `bad ${secrets.key}` } }),
+      await send(admin, "PATCH", `/v2/ops-accounts/${ssh.id}`, { environment: "staging", secret: { password: secrets.sshPassword } }),
+      await send(admin, "POST", base, { ...mysqlBody, connection: { ...MYSQL_ACCOUNT.connection, password: secrets.mysql } }),
+      await send(admin, "POST", base, { ...mysqlBody, name: "x".repeat(200) }),
+      await send(admin, "POST", base, mysqlBody, { server: strict, remoteAddress: "10.0.0.5" }),
+      await send(admin, "POST", `/v2/ops-accounts/${mysql.id}/credential`, EXECUTE, { server: strict }),
+      await send(outsider, "POST", base, mysqlBody),
+      await send(alice, "PATCH", `/v2/ops-accounts/${mysql.id}`, { secret: { password: secrets.rotated } }),
+      await send(outsider, "POST", `/v2/ops-accounts/${mysql.id}/credential`, { purpose: "reveal" }),
+    ];
+    for (const raw of [`{"secret":{"password":"${secrets.mysql}"`, `{"kind":"mysql","secret":{"password":"${secrets.rotated}"},}`]) {
+      const response = await server.inject({ method: "POST", url: base, headers: { ...admin.headers, "content-type": "application/json" }, payload: raw });
+      failures.push(response);
+      bodies.push(response.body);
+    }
+    expect(failures.every((response) => response.statusCode >= 400)).toBe(true);
+    // 读：列表（管理员 / 成员）、使用记录、活动。
+    await send(alice, "GET", base);
+    await send(admin, "GET", base);
+    await send(admin, "GET", `/v2/projects/${project.id}/ops-usage`);
+    await send(alice, "GET", `/v2/projects/${project.id}/ops-usage`);
+    await send(admin, "GET", `/v2/audit?projectId=${project.id}&resourceType=ops_account&limit=100`);
 
-    const values = Object.values(SECRETS);
+    const values = Object.values(secrets);
     const leaks = (text: string) => values.filter((value) => text.includes(value));
-    expect(scannedBodies.length).toBeGreaterThan(50);
-    for (const body of scannedBodies) expect(leaks(body), body.slice(0, 200)).toEqual([]);
-    expect(allEvents.length).toBeGreaterThan(10);
-    expect(leaks(JSON.stringify(allEvents))).toEqual([]);
+    // 取凭据的响应确实带着凭据（扫描本身没问题）。
+    expect(leaks(credentials.join("\n")).length).toBeGreaterThan(0);
+    expect(bodies.length).toBeGreaterThan(20);
+    for (const body of bodies) expect(leaks(body), body.slice(0, 200)).toEqual([]);
+    expect(log.lines.length).toBeGreaterThan(20);
+    expect(leaks(log.lines.join("\n"))).toEqual([]);
+    expect(published.length).toBeGreaterThan(3);
+    expect(leaks(JSON.stringify(published))).toEqual([]);
 
     const tables = await context.pool.query<{ dump: string }>(
       `SELECT concat_ws('|',
-         (SELECT string_agg(concat_ws(',', name, note, connection::text, secret_ciphertext), '|') FROM ops_accounts),
-         (SELECT string_agg(concat_ws(',', statement, session::text, error), '|') FROM ops_usage_records),
-         (SELECT string_agg(concat_ws(',', before_json::text, after_json::text), '|') FROM audit_logs)
+         (SELECT string_agg(concat_ws(',', name, note, connection::text, secret_ciphertext), '|') FROM ops_accounts WHERE project_id = $1),
+         (SELECT string_agg(concat_ws(',', statement, session::text, error), '|') FROM ops_usage_records WHERE project_id = $1),
+         (SELECT string_agg(concat_ws(',', before_json::text, after_json::text), '|') FROM audit_logs WHERE project_id = $1)
        ) AS dump`,
+      [project.id],
     );
+    expect(tables.rows[0]!.dump.length).toBeGreaterThan(100);
     expect(leaks(tables.rows[0]!.dump)).toEqual([]);
-    const ciphertexts = await context.pool.query<{ secret_ciphertext: string }>("SELECT secret_ciphertext FROM ops_accounts WHERE secret_ciphertext IS NOT NULL");
-    expect(ciphertexts.rows.length).toBeGreaterThan(0);
+    const ciphertexts = await context.pool.query<{ secret_ciphertext: string }>(
+      "SELECT secret_ciphertext FROM ops_accounts WHERE project_id = $1 AND secret_ciphertext IS NOT NULL",
+      [project.id],
+    );
+    expect(ciphertexts.rows).toHaveLength(2);
     expect(ciphertexts.rows.every((row) => /^v1\.[A-Za-z0-9_-]{8}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/u.test(row.secret_ciphertext))).toBe(true);
   });
 });

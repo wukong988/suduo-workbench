@@ -34,8 +34,8 @@ export const PROJECT_LOCATORS = {
   agentRun: { param: "runId", label: "Agent run" },
   changeProposal: { param: "proposalId", label: "Change proposal" },
   // 运维账号（团队运维账号 4.5）：已删除的账号与不存在相同；有专用错误码，本机据此说「账号已不存在」。
+  // 使用记录的补结果只认记录的主人（不要求仍是成员），声明为 user、在服务层判断，不需要定位方式。
   opsAccount: { param: "accountId", label: "Ops account", code: "OPS_ACCOUNT_NOT_FOUND" },
-  opsUsage: { param: "usageId", label: "Ops usage record" },
 } as const satisfies Record<string, ProjectLocatorDefinition>;
 
 export type ProjectLocator = keyof typeof PROJECT_LOCATORS;

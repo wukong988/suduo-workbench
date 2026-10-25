@@ -64,7 +64,6 @@ const LOCATOR_SQL: Record<ProjectLocator, string> = {
   `,
   // 已删除的运维账号与不存在相同（软删除后不能再改、不能再取凭据）。
   opsAccount: "SELECT a.project_id, NULL::uuid AS agent_owner_id FROM ops_accounts a WHERE a.id = $1 AND a.deleted_at IS NULL",
-  opsUsage: "SELECT r.project_id, NULL::uuid AS agent_owner_id FROM ops_usage_records r WHERE r.id = $1",
 };
 
 export interface ResolvedProjectAccess {

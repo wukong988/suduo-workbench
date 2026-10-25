@@ -43,9 +43,10 @@ export const remote = {
     OPS_NOT_ASSIGNED: "这个运维账号已不再分配给你",
     OPS_INSECURE_TRANSPORT: "服务器没有启用 HTTPS，运维账号暂不可用；请部署方配置 HTTPS，或在云端配置里显式允许 HTTP",
     OPS_SECRET_UNREADABLE: "服务器的加密密钥换过了，读不出这个账号存的密码；请项目管理员重新填写密码",
-    OPS_ASSIGNEE_NOT_IN_PROJECT: "运维账号只能分配给项目里的成员",
     INTERNAL_ERROR: "远程需求服务处理失败",
   } satisfies Record<RequirementsV2ErrorCode, string>,
+  /** `OPS_SECRET_UNREADABLE` 且 `details.reason` 为 corrupted（存的密文损坏，不是换了密钥）。 */
+  opsSecretCorrupted: "这个账号保存的密码已损坏，读不出来；请项目管理员重新填写密码",
   /** 发往需求服务之前的本机校验。 */
   validation: {
     baseUrlNotString: "baseUrl 必须是字符串",

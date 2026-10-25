@@ -8,40 +8,22 @@ import { ApplicationError } from "../errors.js";
  *
  * 判定 `isSecureTransport`（以下任一）：
  * 1. 连接本身是 TLS；
- * 2. `X-Forwarded-Proto` 首个值为 https（没有它时看 RFC 7239 `Forwarded` 首段的 `proto`）——反向代理终结了 TLS；
- * 3. 直连回环地址、而且没有任何代理头（同机部署与开发）。同机反向代理到 127.0.0.1 时代理会带 `X-Forwarded-For`，
- *    不会被当成直连回环。
+ * 2. `X-Forwarded-Proto` 首个值为 https（没有它时看 RFC 7239 `Forwarded` 首段的 `proto`）——反向代理终结了 TLS。
+ * 不认「直连回环地址」：nginx 缺省的 proxy_pass、frp / socat / ssh -R 之类的中转都不加代理头，同机的明文中转看起来与本机直连一样。
  * 代理头可以被客户端伪造，但伪造只害伪造者自己：这条防的是明文链路被窃听，不是防请求人。
  *
- * 部署方确实要在内网用 HTTP 时，设 `REQUIREMENTS_OPS_ALLOW_HTTP=true` 显式放开；界面据 `GET /v2/ops/transport` 持续警示。
+ * 部署方确实要用 HTTP 时（内网、本地开发与测试），设 `REQUIREMENTS_OPS_ALLOW_HTTP=true` 显式放开；
+ * 界面据 `GET /v2/ops/transport` 持续警示。
  */
 
 export interface TransportFacts {
   /** 连接本身是 TLS。 */
   encrypted: boolean;
-  remoteAddress: string | undefined;
   headers: IncomingHttpHeaders;
 }
 
 export function isSecureTransport(facts: TransportFacts): boolean {
-  if (facts.encrypted) return true;
-  const forwardedProto = firstForwardedProto(facts.headers);
-  if (forwardedProto !== null) return forwardedProto === "https";
-  return isLoopback(facts.remoteAddress) && !hasProxyHeaders(facts.headers);
-}
-
-export function isLoopback(address: string | undefined): boolean {
-  if (address === undefined) return false;
-  const normalized = address.toLowerCase();
-  return normalized === "::1" || normalized.startsWith("127.") || normalized.startsWith("::ffff:127.");
-}
-
-/** 代理留下的头：`X-Forwarded-*`、`Forwarded`、`X-Real-IP`。 */
-function hasProxyHeaders(headers: IncomingHttpHeaders): boolean {
-  return Object.keys(headers).some((name) => {
-    const lower = name.toLowerCase();
-    return lower.startsWith("x-forwarded-") || lower === "forwarded" || lower === "x-real-ip";
-  });
+  return facts.encrypted || firstForwardedProto(facts.headers) === "https";
 }
 
 /** `X-Forwarded-Proto` 的首个值；没有时取 `Forwarded` 首段的 proto；都没有为 null。小写。 */
@@ -70,12 +52,8 @@ function firstHeader(value: string | string[] | undefined): string | undefined {
 }
 
 export function transportFacts(request: FastifyRequest): TransportFacts {
-  const socket = request.raw.socket as { encrypted?: unknown; remoteAddress?: string } | undefined;
-  return {
-    encrypted: socket?.encrypted === true,
-    remoteAddress: socket?.remoteAddress,
-    headers: request.headers,
-  };
+  const socket = request.raw.socket as { encrypted?: unknown } | undefined;
+  return { encrypted: socket?.encrypted === true, headers: request.headers };
 }
 
 export function opsInsecureTransport(): ApplicationError {

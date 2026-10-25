@@ -25,10 +25,11 @@ export const REQUIREMENTS_V2_ERROR_CODES = [
   "OPS_NOT_ASSIGNED",
   /** 涉及运维凭据的接口只在 HTTPS 下提供（403，需求 R10）：服务器没启用 HTTPS，也没在云端配置里显式放开 HTTP。 */
   "OPS_INSECURE_TRANSPORT",
-  /** 服务器现在的密钥解不开这个账号存的凭据（409，技术设计 K12）：管理员需要重新填写密码。 */
+  /**
+   * 读不出这个账号存的凭据（409，技术设计 K12）：管理员需要重新填写。`details.reason`：`key_changed` 服务器的密钥换过了；
+   * `corrupted` 存的密文损坏了。
+   */
   "OPS_SECRET_UNREADABLE",
-  /** 运维账号只能分配给项目成员（422）：details.userIds 列出不是成员的人。 */
-  "OPS_ASSIGNEE_NOT_IN_PROJECT",
   "INTERNAL_ERROR",
 ] as const;
 

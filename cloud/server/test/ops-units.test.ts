@@ -11,7 +11,7 @@ import { OpsTransportPolicy, isSecureTransport, type TransportFacts } from "../s
 
 /**
  * 团队运维账号的两块纯逻辑（技术设计 K12 / K13，第五节 ⑧）：凭据加密（往返、按指纹选密钥、指纹不符、密文损坏）与
- * HTTPS 判定（TLS、X-Forwarded-Proto、直连回环无代理头、回环但带代理头、显式放开 HTTP）。接口层的用例见 ops-accounts.test.ts。
+ * HTTPS 判定（TLS、X-Forwarded-Proto、Forwarded、不认直连回环、显式放开 HTTP）。接口层的用例见 ops-accounts.test.ts。
  */
 
 const AUTH_SECRET = "ops-units-auth-secret-at-least-thirty-two-characters";
@@ -57,6 +57,9 @@ describe("凭据加密（K12）", () => {
     expect(after.canRead(legacy)).toBe(true);
     expect(after.decrypt(legacy, ACCOUNT)).toEqual({ password: "旧密码" });
     expect(after.needsReencryption(legacy)).toBe(true);
+    expect(after.fingerprintState(legacy.split(".")[1]!)).toBe("legacy");
+    expect(after.fingerprintState(after.currentKey.fingerprint)).toBe("current");
+    expect(before.fingerprintState(after.currentKey.fingerprint)).toBe("unknown");
     const reencrypted = after.encrypt(after.decrypt(legacy, ACCOUNT), ACCOUNT);
     expect(after.needsReencryption(reencrypted)).toBe(false);
     // 去掉专用密钥（回到派生）：专用密钥加密的读不出（指纹不认得）。
@@ -86,58 +89,50 @@ describe("凭据加密（K12）", () => {
   });
 });
 
-function facts(remoteAddress: string | undefined, headers: IncomingHttpHeaders = {}, encrypted = false): TransportFacts {
-  return { encrypted, remoteAddress, headers };
+function facts(headers: IncomingHttpHeaders = {}, encrypted = false): TransportFacts {
+  return { encrypted, headers };
+}
+
+function request(remoteAddress: string, headers: IncomingHttpHeaders = {}, encrypted = false): FastifyRequest {
+  return { raw: { socket: { remoteAddress, ...(encrypted ? { encrypted: true } : {}) } }, headers } as unknown as FastifyRequest;
 }
 
 describe("HTTPS 判定（K13）", () => {
-  it("连接本身是 TLS：安全（不看来源与代理头）", () => {
-    expect(isSecureTransport(facts("203.0.113.5", {}, true))).toBe(true);
-    expect(isSecureTransport(facts("203.0.113.5", { "x-forwarded-proto": "http" }, true))).toBe(true);
+  it("连接本身是 TLS：安全（不看代理头）", () => {
+    expect(isSecureTransport(facts({}, true))).toBe(true);
+    expect(isSecureTransport(facts({ "x-forwarded-proto": "http" }, true))).toBe(true);
   });
 
-  it("X-Forwarded-Proto 首个值为 https：安全；首个值为 http：不安全（哪怕来自回环）；没有它时看 Forwarded 的 proto", () => {
-    expect(isSecureTransport(facts("172.17.0.1", { "x-forwarded-proto": "https" }))).toBe(true);
-    expect(isSecureTransport(facts("172.17.0.1", { "x-forwarded-proto": "HTTPS, http" }))).toBe(true);
-    expect(isSecureTransport(facts("172.17.0.1", { "x-forwarded-proto": ["https", "http"] }))).toBe(true);
-    expect(isSecureTransport(facts("172.17.0.1", { "x-forwarded-proto": "http, https" }))).toBe(false);
-    expect(isSecureTransport(facts("127.0.0.1", { "x-forwarded-proto": "http" }))).toBe(false);
-    expect(isSecureTransport(facts("10.0.0.2", { forwarded: 'for=10.0.0.9;proto="https";host=suduo.example.com' }))).toBe(true);
-    expect(isSecureTransport(facts("10.0.0.2", { forwarded: "for=10.0.0.9;proto=http, proto=https" }))).toBe(false);
+  it("X-Forwarded-Proto 首个值为 https：安全；首个值为 http：不安全；没有它时看 Forwarded 的 proto", () => {
+    expect(isSecureTransport(facts({ "x-forwarded-proto": "https" }))).toBe(true);
+    expect(isSecureTransport(facts({ "x-forwarded-proto": "HTTPS, http" }))).toBe(true);
+    expect(isSecureTransport(facts({ "x-forwarded-proto": ["https", "http"] }))).toBe(true);
+    expect(isSecureTransport(facts({ "x-forwarded-proto": "http, https" }))).toBe(false);
+    expect(isSecureTransport(facts({ "x-forwarded-proto": "http" }))).toBe(false);
+    expect(isSecureTransport(facts({ forwarded: 'for=10.0.0.9;proto="https";host=suduo.example.com' }))).toBe(true);
+    expect(isSecureTransport(facts({ forwarded: "for=10.0.0.9;proto=http, proto=https" }))).toBe(false);
+    // X-Forwarded-Proto 优先于 Forwarded。
+    expect(isSecureTransport(facts({ "x-forwarded-proto": "http", forwarded: "proto=https" }))).toBe(false);
   });
 
-  it("直连回环地址、没有任何代理头：安全（同机部署与开发）；IPv6 回环与映射写法同样认", () => {
-    for (const address of ["127.0.0.1", "127.0.0.53", "::1", "::ffff:127.0.0.1"]) {
-      expect(isSecureTransport(facts(address)), address).toBe(true);
+  it("不认直连回环：本机 127.0.0.1 / ::1 没有代理头也不算（nginx 缺省 proxy_pass、frp、socat、ssh -R 的明文中转看起来一样）", () => {
+    const strict = new OpsTransportPolicy(false);
+    for (const address of ["127.0.0.1", "::1", "::ffff:127.0.0.1", "10.0.0.5", "172.17.0.1"]) {
+      expect(strict.allows(request(address)), address).toBe(false);
+      expect(strict.describe(request(address)), address).toEqual({ secure: false, allowHttp: false });
     }
+    expect(strict.allows(request("127.0.0.1", { "x-forwarded-for": "203.0.113.5" }))).toBe(false);
+    expect(isSecureTransport(facts())).toBe(false);
   });
 
-  it("回环但带了代理头（同机反向代理转过来的 HTTP）：不安全；非回环直连：不安全", () => {
-    for (const headers of [
-      { "x-forwarded-for": "203.0.113.5" },
-      { "x-forwarded-host": "suduo.example.com" },
-      { "x-real-ip": "203.0.113.5" },
-      { forwarded: "for=203.0.113.5" },
-    ] satisfies IncomingHttpHeaders[]) {
-      expect(isSecureTransport(facts("127.0.0.1", headers)), JSON.stringify(headers)).toBe(false);
-    }
-    for (const address of ["10.0.0.5", "172.17.0.1", "::ffff:10.0.0.5", "fe80::1", undefined]) {
-      expect(isSecureTransport(facts(address)), String(address)).toBe(false);
-    }
-  });
-
-  it("REQUIREMENTS_OPS_ALLOW_HTTP=true：明文也放行，但如实回报 secure=false（界面持续警示）", () => {
-    const plain = { raw: { socket: { remoteAddress: "10.0.0.5" } }, headers: {} } as unknown as FastifyRequest;
-    const proxied = { raw: { socket: { remoteAddress: "172.17.0.1" } }, headers: { "x-forwarded-proto": "https" } } as unknown as FastifyRequest;
+  it("REQUIREMENTS_OPS_ALLOW_HTTP=true：明文也放行，但如实回报 secure=false（界面持续警示）；反向代理带 https 头、TLS 照常安全", () => {
     const allowHttp = new OpsTransportPolicy(true);
     const strict = new OpsTransportPolicy(false);
-    expect(allowHttp.allows(plain)).toBe(true);
-    expect(allowHttp.describe(plain)).toEqual({ secure: false, allowHttp: true });
-    expect(strict.allows(plain)).toBe(false);
-    expect(strict.describe(plain)).toEqual({ secure: false, allowHttp: false });
+    expect(allowHttp.allows(request("10.0.0.5"))).toBe(true);
+    expect(allowHttp.describe(request("127.0.0.1"))).toEqual({ secure: false, allowHttp: true });
+    const proxied = request("172.17.0.1", { "x-forwarded-proto": "https" });
     expect(strict.allows(proxied)).toBe(true);
     expect(strict.describe(proxied)).toEqual({ secure: true, allowHttp: false });
-    const tls = { raw: { socket: { remoteAddress: "203.0.113.5", encrypted: true } }, headers: {} } as unknown as FastifyRequest;
-    expect(strict.allows(tls)).toBe(true);
+    expect(strict.allows(request("203.0.113.5", {}, true))).toBe(true);
   });
 });

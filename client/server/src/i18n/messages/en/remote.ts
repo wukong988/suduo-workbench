@@ -38,9 +38,9 @@ export const remote = {
     OPS_NOT_ASSIGNED: "This ops account is no longer assigned to you",
     OPS_INSECURE_TRANSPORT: "The server isn't using HTTPS, so ops accounts are unavailable. Ask whoever runs it to set up HTTPS, or to allow HTTP explicitly in the server configuration",
     OPS_SECRET_UNREADABLE: "The server's encryption key has changed and it can't read this account's saved password. Ask a project admin to enter it again",
-    OPS_ASSIGNEE_NOT_IN_PROJECT: "Ops accounts can only be assigned to members of this project",
     INTERNAL_ERROR: "The requirements service couldn't complete the request",
   },
+  opsSecretCorrupted: "This account's saved password is damaged and can't be read. Ask a project admin to enter it again",
   validation: {
     baseUrlNotString: "baseUrl must be a string",
     baseUrlInvalid: "The server address isn't valid",

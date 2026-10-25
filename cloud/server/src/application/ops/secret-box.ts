@@ -81,6 +81,12 @@ export class OpsSecretBox {
     }
   }
 
+  /** 密文里的密钥指纹：是当前加密密钥（current）、还认得的旧密钥（legacy），还是不认得了（unknown）。 */
+  fingerprintState(fingerprint: string): "current" | "legacy" | "unknown" {
+    if (fingerprint === this.current.fingerprint) return "current";
+    return this.keys.has(fingerprint) ? "legacy" : "unknown";
+  }
+
   /** 这份密文用的密钥服务器还认得（只看指纹，不解密）。 */
   canRead(stored: string): boolean {
     const parts = parse(stored);

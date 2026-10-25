@@ -104,6 +104,8 @@ export interface HttpServerDependencies {
   aiCollab?: AiCollabService;
   /** 项目外部看板配置与外部条目（需求看板接入 Lark）；不给时不注册，也不声明 external_board_v1。 */
   externalBoards?: ExternalBoardService;
+  /** 日志写到这里（测试用：把日志收进内存流再检查里面有没有凭据）；给了就开日志，不看 `config.logger`。 */
+  logStream?: NodeJS.WritableStream;
 }
 
 export async function buildHttpServer(
@@ -122,18 +124,20 @@ export async function buildHttpServer(
     commentFiles,
     aiCollab,
     externalBoards,
+    logStream,
   } = dependencies;
   const liveEventResponses = new Set<ServerResponse>();
   const server = Fastify({
     // 任务进度 / 原因的参数取值是「字符串或数字」（`type: ["string", "number"]`）：不能写成 anyOf，
     // 开着类型强转时 anyOf 会在第一个分支把数字转成字符串。其余默认选项（强转、去掉多余字段）不变。
     ajv: { customOptions: { allowUnionTypes: true } },
-    logger: config.logger
+    logger: config.logger || logStream !== undefined
       ? {
           redact: {
             paths: ["req.headers.authorization", "req.body.password"],
             censor: "[REDACTED]",
           },
+          ...(logStream === undefined ? {} : { stream: logStream }),
         }
       : false,
   });
@@ -729,6 +733,26 @@ export async function buildHttpServer(
   });
 
   registerOpsAccountRoutes(server, { ops, transport: new OpsTransportPolicy(config.opsAllowHttp ?? false), events });
+  // 启动时报告还有多少运维账号用旧密钥加密 / 读不出（K12）。只是提示：查不了也不影响启动。
+  server.addHook("onReady", async () => {
+    try {
+      const { legacy, unreadable } = await ops.encryptionReport();
+      if (legacy > 0) {
+        server.log.warn(
+          { opsAccounts: legacy },
+          `${String(legacy)} ops account(s) are still encrypted with an older key; each is re-encrypted with the current key the next time it is edited or used`,
+        );
+      }
+      if (unreadable > 0) {
+        server.log.warn(
+          { opsAccounts: unreadable },
+          `${String(unreadable)} ops account(s) were encrypted with a key this server no longer has; a project admin has to enter their credentials again`,
+        );
+      }
+    } catch (error) {
+      server.log.warn({ error }, "could not check how ops account credentials are encrypted");
+    }
+  });
 
   if (rooms !== undefined) {
     registerRoomRoutes(server, rooms, events);

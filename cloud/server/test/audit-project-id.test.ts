@@ -1476,6 +1476,8 @@ function testConfig(attachmentRoot: string): RequirementsServiceConfig {
     allowedAttachmentExtensions: new Set([".txt"]),
     runMigrations: false,
     logger: false,
+    // 测试走明文 HTTP（inject）：运维账号的凭据接口显式放开（K13）。
+    opsAllowHttp: true,
   };
 }
 

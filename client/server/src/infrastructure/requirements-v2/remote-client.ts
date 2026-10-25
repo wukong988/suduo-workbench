@@ -1084,7 +1084,7 @@ export class RequirementsRemoteClient {
       throw new ApiError(
         safeRemoteStatus(response.status),
         code,
-        safeRemoteMessage(code),
+        safeRemoteMessage(code, remoteError.reason),
       );
     }
     // 较早的需求服务没有某个端点时回的是框架默认的 404（不是我们的错误格式）：照「找不到」处理。
@@ -1173,7 +1173,7 @@ export class RequirementsRemoteClient {
     }
     if (remoteError && ERROR_CODES.has(remoteError.code)) {
       const code = remoteError.code as RequirementsV2ErrorCode;
-      throw new ApiError(safeRemoteStatus(status), code, safeRemoteMessage(code));
+      throw new ApiError(safeRemoteStatus(status), code, safeRemoteMessage(code, remoteError.reason));
     }
     // 同 requestWithStatus：较早的需求服务没有这个端点时回框架默认的 404。
     if (status === 404) {
@@ -1236,21 +1236,26 @@ async function mapBatches<TInput, TResult>(
   return results;
 }
 
-function errorBody(value: unknown): { code: string } | null {
+function errorBody(value: unknown): { code: string; reason?: string } | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const error = (value as Record<string, unknown>)["error"];
   if (!error || typeof error !== "object" || Array.isArray(error)) return null;
   const code = (error as Record<string, unknown>)["code"];
-  return typeof code === "string" ? { code } : null;
+  if (typeof code !== "string") return null;
+  // 少数错误码按原因分说法（运维账号读不出凭据：密钥换了 / 密文损坏）。
+  const details = (error as Record<string, unknown>)["details"];
+  const reason = details && typeof details === "object" ? (details as Record<string, unknown>)["reason"] : undefined;
+  return typeof reason === "string" ? { code, reason } : { code };
 }
 
 function safeRemoteStatus(status: number): number {
   return status >= 400 && status <= 599 ? status : 502;
 }
 
-/** 远程错误码的本机说明（按请求语言）；远程返回的原文不透传。 */
-function safeRemoteMessage(code: RequirementsV2ErrorCode): ErrorText {
+/** 远程错误码的本机说明（按请求语言）；远程返回的原文不透传。`reason` 是远程 details.reason（少数错误码据此分说法）。 */
+function safeRemoteMessage(code: RequirementsV2ErrorCode, reason?: string): ErrorText {
   return (t) => {
+    if (code === "OPS_SECRET_UNREADABLE" && reason === "corrupted") return t.remote.opsSecretCorrupted;
     const messages: Record<RequirementsV2ErrorCode, string> = t.remote.errorCodes;
     return messages[code] ?? t.remote.errorCodes.INTERNAL_ERROR;
   };

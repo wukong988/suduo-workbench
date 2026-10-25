@@ -7,7 +7,7 @@ import type { RequirementsCursorPage, RequirementsCursorQuery } from "./paginati
  *
  * 项目管理员登记 MySQL / SSH 账号、分配给成员；被分配的成员（与本项目管理员）在执行或查看时向云端取凭据，取之前云端先落一条使用记录。
  * 凭据在云端加密存放，列表、活动、事件、报错里都不出现；只有取凭据接口（`POST /v2/ops-accounts/:accountId/credential`）回明文，
- * 而且只在 HTTPS 下提供（回环直连与部署方显式放开 HTTP 除外，见 `OpsTransportDto`）。
+ * 而且只在 HTTPS 下提供（部署方显式放开 HTTP 除外，见 `OpsTransportDto`）。
  */
 
 /** 账号类型：一期 MySQL 与 SSH，其他中间件逐步补充。 */
@@ -107,14 +107,20 @@ export type OpsSecret = OpsMysqlSecret | OpsSshSecret;
 
 // ───────────────────────────── 账号 ─────────────────────────────
 
-/** 一位被分配者与他对当前这版凭据的查看统计（只有管理员看得到，需求 4.2「收回告知」）。 */
+/**
+ * 一位被分配者与当前这版凭据到过他电脑上的统计（只有管理员看得到，需求 4.2「收回告知」）。
+ * 只算真的给出了凭据的（账号还没填凭据时的查看不算）；改过密码后从 0 算起（之前拿到的旧密码已经没用了）。
+ */
 export interface OpsAccountAssigneeDto {
   user: UserSummaryDto;
   assignedBy: UserSummaryDto;
   assignedAt: string;
-  /** 他查看当前这版密码的次数（改过密码后从 0 算起：之前看过的旧密码已经没用了）。 */
+  /** 他点「查看密码」的次数。 */
   revealCount: number;
   lastRevealedAt: string | null;
+  /** 他取凭据执行或测试连接的次数（凭据同样到过他的电脑，只是没显示出来）。 */
+  useCount: number;
+  lastUsedAt: string | null;
 }
 
 interface OpsAccountFields {
@@ -129,7 +135,8 @@ interface OpsAccountFields {
   secretSet: boolean;
   /**
    * 填过凭据，但服务器现在的密钥解不开（更换过 `REQUIREMENTS_AUTH_SECRET` 且没配专用密钥等）：管理员需要重新填写密码。
-   * 取凭据时为 409 `OPS_SECRET_UNREADABLE`。
+   * 只看密文里的密钥指纹、不解密（列表不为每个账号解一次）；密文损坏这类要解密才知道的，取凭据时才发现。
+   * 取凭据时为 409 `OPS_SECRET_UNREADABLE`（`details.reason` 区分 `key_changed` / `corrupted`）。
    */
   secretUnreadable: boolean;
   /** 凭据第几版：每改一次 +1，没填过为 0。 */
@@ -187,12 +194,17 @@ export interface UpdateOpsAccountRequest {
  */
 
 /**
- * `PUT /v2/ops-accounts/:accountId/assignments`（管理员）→ `OpsAccountDto`（管理员视角）。整份替换分配给谁；
- * 只能分给项目成员（含管理员自己），有不是成员的人时 422 `OPS_ASSIGNEE_NOT_IN_PROJECT`（details.userIds 列出是谁），什么都不改。
+ * `PUT /v2/ops-accounts/:accountId/assignments`（管理员）→ `PutOpsAccountAssignmentsResponse`。整份替换分配给谁；
+ * 只分给项目成员（含管理员自己）：不在项目里的人跳过、不拒绝（ADR-0004，同拉人进讨论），列在 `skippedUserIds` 里，界面据此告知。
  */
 export interface PutOpsAccountAssignmentsRequest {
   userIds: string[];
 }
+
+export type PutOpsAccountAssignmentsResponse = OpsAccountDto & {
+  /** 不是这个项目成员、因而没有分配的人（按请求里的写法去重、规整成小写）。 */
+  skippedUserIds: string[];
+};
 
 // ───────────────────────────── 取凭据与使用记录 ─────────────────────────────
 
@@ -253,7 +265,7 @@ export interface OpsUsageRecordDto {
   statement: string | null;
   session: OpsUsageSession | null;
   status: OpsUsageStatus;
-  /** 取凭据时给出的是第几版凭据；没取凭据的记录为 null。 */
+  /** 取凭据时给出的是第几版凭据；没取凭据（被拒、未同意）或账号还没填凭据的记录为 null。 */
   secretVersion: number | null;
   durationMs: number | null;
   rowCount: number | null;
@@ -291,8 +303,8 @@ export interface RecordOpsUsageRequest {
 }
 
 /**
- * `PATCH /v2/ops-usage/:usageId`（记录的主人）→ `FinishOpsUsageResponse`：把 `started` 的记录补成终态。
- * 不是自己的记录 404（与不存在相同）。已经是终态的记录不改写（记录是给管理员看的凭证，补过就不再改），
+ * `PATCH /v2/ops-usage/:usageId`（记录的主人）→ `FinishOpsUsageResponse`：把 `started` 的记录补成终态，只改结果字段。
+ * 只认记录的主人、不要求仍是项目成员（取了凭据之后被移出项目的人也能把执行结果补上）；不是自己的记录 404（与不存在相同）。已经是终态的记录不改写（记录是给管理员看的凭证，补过就不再改），
  * 照常 200 回原记录并带 `alreadyFinished: true`（ADR-0004：告知代替拒绝；本机重试补结果也不会报错）。
  */
 export interface FinishOpsUsageRequest {
@@ -312,7 +324,8 @@ export type FinishOpsUsageResponse = OpsUsageRecordDto & {
 /**
  * `GET /v2/ops/transport`（登录即可）：云端看到的这条连接是不是加密链路，以及部署方是否显式放开了明文 HTTP。
  * 涉及凭据的接口在 `secure || allowHttp` 时才可用；`!secure && allowHttp` 时界面要持续警示「运维账号经明文 HTTP 传输」。
- * 判定：连接本身是 TLS；或 `X-Forwarded-Proto`（或 `Forwarded` 的 proto）首个值为 https；或直连回环地址且没有任何代理头。
+ * 判定：连接本身是 TLS；或 `X-Forwarded-Proto`（或 `Forwarded` 的 proto）首个值为 https。本机直连 127.0.0.1 不算
+ * （同机的明文中转看起来一样），本地开发与测试由 `REQUIREMENTS_OPS_ALLOW_HTTP=true` 显式放开。
  */
 export interface OpsTransportDto {
   secure: boolean;

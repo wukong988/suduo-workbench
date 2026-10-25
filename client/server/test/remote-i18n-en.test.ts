@@ -120,6 +120,24 @@ describe("需求服务的说明按请求语言", () => {
     expect(en.json().error).toMatchObject({ code: "LOGIN_CREDENTIALS_INVALID", message: "Incorrect username or password" });
   });
 
+  it("运维账号读不出凭据：按远程 details.reason 分说法（密钥换了 / 密文损坏），其余仍按错误码", async () => {
+    for (const [reason, zhText, enText] of [
+      ["key_changed", "服务器的加密密钥换过了，读不出这个账号存的密码；请项目管理员重新填写密码", "The server's encryption key has changed and it can't read this account's saved password. Ask a project admin to enter it again"],
+      ["corrupted", "这个账号保存的密码已损坏，读不出来；请项目管理员重新填写密码", "This account's saved password is damaged and can't be read. Ask a project admin to enter it again"],
+      [undefined, "服务器的加密密钥换过了，读不出这个账号存的密码；请项目管理员重新填写密码", "The server's encryption key has changed and it can't read this account's saved password. Ask a project admin to enter it again"],
+    ] as const) {
+      const { send } = setup({
+        fetch: async () =>
+          json(409, { error: { code: "OPS_SECRET_UNREADABLE", message: "remote", requestId: "r", ...(reason === undefined ? {} : { details: { reason } }) } }),
+      });
+      const body = { loginName: "alice", password: "secret" };
+      expect((await send("POST", "/api/v2/auth/login", null, body)).json().error).toMatchObject({ code: "OPS_SECRET_UNREADABLE", message: zhText });
+      const en = await send("POST", "/api/v2/auth/login", "en", body);
+      expect(en.statusCode).toBe(409);
+      expect(en.json().error).toMatchObject({ code: "OPS_SECRET_UNREADABLE", message: enText });
+    }
+  });
+
   it("未配置地址、未登录", async () => {
     const notConfigured = setup({ fetch: async () => json(200, {}), configured: false });
     const body = { loginName: "alice", password: "secret" };

@@ -37,6 +37,8 @@ import {
 } from "../src/index.js";
 import type {
   FinishOpsUsageResponse,
+  OpsAccountAssigneeDto,
+  PutOpsAccountAssignmentsResponse,
   CommentDto,
   CommentFileDto,
   CreateCommentRequest,
@@ -300,12 +302,16 @@ describe("团队运维账号", () => {
         "OPS_NOT_ASSIGNED",
         "OPS_INSECURE_TRANSPORT",
         "OPS_SECRET_UNREADABLE",
-        "OPS_ASSIGNEE_NOT_IN_PROJECT",
       ]),
     );
-    // 补过结果的使用记录再补：不改写、告知（alreadyFinished），不是错误。
-    expect(REQUIREMENTS_V2_ERROR_CODES as readonly string[]).not.toContain("OPS_USAGE_FINISHED");
+    // 补过结果的使用记录再补：不改写、告知（alreadyFinished），不是错误；分配给非成员：跳过并列出（skippedUserIds），不是错误。
+    for (const code of ["OPS_USAGE_FINISHED", "OPS_ASSIGNEE_NOT_IN_PROJECT"]) {
+      expect(REQUIREMENTS_V2_ERROR_CODES as readonly string[]).not.toContain(code);
+    }
     expectTypeOf<FinishOpsUsageResponse["alreadyFinished"]>().toEqualTypeOf<boolean>();
+    expectTypeOf<PutOpsAccountAssignmentsResponse["skippedUserIds"]>().toEqualTypeOf<string[]>();
+    expectTypeOf<OpsAccountAssigneeDto>().toHaveProperty("useCount");
+    expectTypeOf<OpsAccountAssigneeDto["lastUsedAt"]>().toEqualTypeOf<string | null>();
     expect(REQUIREMENTS_EVENT_TYPES).toContain("ops_accounts.changed");
     expect(CLOUD_FEATURES).toContain("ops_accounts_v1");
     expect(AUDIT_RESOURCE_TYPES).toContain("ops_account");

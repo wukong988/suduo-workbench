@@ -281,6 +281,8 @@ function testConfig(roomFileRoot: string): RequirementsServiceConfig {
     allowedAttachmentExtensions: new Set([".txt"]),
     runMigrations: false,
     logger: false,
+    // 测试走明文 HTTP（inject）：运维账号的凭据接口显式放开（技术设计 K13）；要验证 HTTPS 要求的测试另起不放开的服务。
+    opsAllowHttp: true,
   };
 }
 

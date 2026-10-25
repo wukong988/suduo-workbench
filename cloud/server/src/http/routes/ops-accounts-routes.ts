@@ -75,6 +75,7 @@ export function registerOpsAccountRoutes(server: FastifyInstance, dependencies: 
       config: admin("opsAccount"),
       schema: { params: idSchema("accountId"), body: REQUIREMENTS_V2_SCHEMAS.putOpsAccountAssignments },
     },
+    // 只分给项目成员，不在项目里的人跳过、列在 skippedUserIds 里（ADR-0004，同拉人进讨论）。
     async (request) => announce(await ops.putAssignments(actorId(request), request.params.accountId, request.body.userIds)),
   );
 
@@ -101,10 +102,11 @@ export function registerOpsAccountRoutes(server: FastifyInstance, dependencies: 
     async (request, reply) => reply.code(201).send(await ops.recordUsage(actorId(request), request.params.projectId, request.body)),
   );
 
-  // 记录的主人补结果（服务层判断：不是自己的 404；已补过的不改写，回原记录并标 alreadyFinished）。
+  // 记录的主人补结果：不要求仍是项目成员（取了凭据之后被移出的人也能补上执行结果），只能补结果字段。
+  // 服务层判断：不是自己的 404（与不存在相同）；已补过的不改写，回原记录并标 alreadyFinished。
   server.patch<{ Params: { usageId: string }; Body: FinishOpsUsageRequest }>(
     "/v2/ops-usage/:usageId",
-    { config: member("opsUsage"), schema: { params: idSchema("usageId"), body: REQUIREMENTS_V2_SCHEMAS.finishOpsUsage } },
+    { config: USER_ACCESS, schema: { params: idSchema("usageId"), body: REQUIREMENTS_V2_SCHEMAS.finishOpsUsage } },
     async (request) => ops.finishUsage(actorId(request), request.params.usageId, request.body),
   );
 }

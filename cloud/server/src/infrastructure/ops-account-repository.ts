@@ -38,6 +38,8 @@ export interface OpsAssigneeRecord {
   assignedAt: string;
   revealCount: number;
   lastRevealedAt: string | null;
+  useCount: number;
+  lastUsedAt: string | null;
 }
 
 interface AccountRow {
@@ -229,6 +231,27 @@ export class OpsAccountRepository {
     await executor.query("UPDATE ops_accounts SET secret_ciphertext = $2 WHERE id = $1", [accountId, ciphertext]);
   }
 
+  /**
+   * 取凭据时顺带重加密：只在密文还是读到的那一份时替换（同时有人改了密码就什么都不做，不覆盖新密码）。
+   * 不锁账号行：取凭据不必等别的改写。
+   */
+  async replaceCiphertextIfUnchanged(executor: QueryExecutor, accountId: string, expected: string, ciphertext: string): Promise<void> {
+    await executor.query("UPDATE ops_accounts SET secret_ciphertext = $3 WHERE id = $1 AND secret_ciphertext = $2", [accountId, expected, ciphertext]);
+  }
+
+  /** 未删除账号的密文按密钥指纹分组计数（启动时报告还有多少账号用旧密钥加密）。 */
+  async countCiphertextsByFingerprint(): Promise<Array<{ fingerprint: string; count: number }>> {
+    const result = await this.database.query<{ fingerprint: string; count: number }>(
+      `
+        SELECT split_part(secret_ciphertext, '.', 2) AS fingerprint, count(*)::integer AS count
+        FROM ops_accounts
+        WHERE secret_ciphertext IS NOT NULL AND deleted_at IS NULL
+        GROUP BY 1
+      `,
+    );
+    return result.rows;
+  }
+
   /** 软删除：抹掉凭据、删掉分配；账号行保留给使用记录显示账号名。 */
   async softDeleteAccount(executor: QueryExecutor, accountId: string, actorId: string): Promise<void> {
     await executor.query("DELETE FROM ops_account_assignments WHERE account_id = $1", [accountId]);
@@ -256,7 +279,10 @@ export class OpsAccountRepository {
     return result.rows.map(mapAccount);
   }
 
-  /** 各账号的被分配者与他们对当前这版凭据的查看统计（只算当前 secret_version 的「查看密码」）。 */
+  /**
+   * 各账号的被分配者与当前这版凭据到过他们电脑上的统计：查看（reveal）与取用（execute / test）分开计，
+   * 只算当前 secret_version 的（没给出凭据的记录 secret_version 为空，不算）。
+   */
   async listAssignees(executor: QueryExecutor, accountIds: readonly string[]): Promise<OpsAssigneeRecord[]> {
     if (accountIds.length === 0) return [];
     const result = await executor.query<{
@@ -266,6 +292,8 @@ export class OpsAccountRepository {
       created_at: Date;
       reveal_count: number;
       last_revealed_at: Date | null;
+      use_count: number;
+      last_used_at: Date | null;
     }>(
       `
         SELECT
@@ -274,15 +302,21 @@ export class OpsAccountRepository {
           json_build_object('id', assigner.id, 'displayName', assigner.display_name) AS assigned_by_user,
           asg.created_at,
           coalesce(stats.reveal_count, 0)::integer AS reveal_count,
-          stats.last_revealed_at
+          stats.last_revealed_at,
+          coalesce(stats.use_count, 0)::integer AS use_count,
+          stats.last_used_at
         FROM ops_account_assignments asg
         JOIN ops_accounts a ON a.id = asg.account_id
         JOIN users u ON u.id = asg.user_id
         JOIN users assigner ON assigner.id = asg.assigned_by
         LEFT JOIN LATERAL (
-          SELECT count(*) AS reveal_count, max(r.created_at) AS last_revealed_at
+          SELECT
+            count(*) FILTER (WHERE r.action = 'reveal') AS reveal_count,
+            max(r.created_at) FILTER (WHERE r.action = 'reveal') AS last_revealed_at,
+            count(*) FILTER (WHERE r.action <> 'reveal') AS use_count,
+            max(r.created_at) FILTER (WHERE r.action <> 'reveal') AS last_used_at
           FROM ops_usage_records r
-          WHERE r.account_id = asg.account_id AND r.user_id = asg.user_id AND r.action = 'reveal' AND r.secret_version = a.secret_version
+          WHERE r.account_id = asg.account_id AND r.user_id = asg.user_id AND r.secret_version = a.secret_version
         ) stats ON true
         WHERE asg.account_id = ANY($1::uuid[])
         ORDER BY asg.created_at, u.display_name, asg.user_id
@@ -296,6 +330,8 @@ export class OpsAccountRepository {
       assignedAt: row.created_at.toISOString(),
       revealCount: row.reveal_count,
       lastRevealedAt: row.last_revealed_at?.toISOString() ?? null,
+      useCount: row.use_count,
+      lastUsedAt: row.last_used_at?.toISOString() ?? null,
     }));
   }
 

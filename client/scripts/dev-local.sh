@@ -85,6 +85,7 @@ prepare() {
   done
 }
 
+# 本机联调的云端走明文 HTTP：运维账号的凭据接口显式放开（REQUIREMENTS_OPS_ALLOW_HTTP，云端技术设计 K13），否则一律 403。
 start_requirements() {
   if running requirements; then
     echo "需求服务已在运行（127.0.0.1:${REQ_PORT}）"
@@ -96,6 +97,7 @@ start_requirements() {
     REQUIREMENTS_AUTH_SECRET="$(cat "$DATA/secrets/requirements-auth-secret")" \
     REQUIREMENTS_ATTACHMENT_ROOT="$DATA/attachments" \
     REQUIREMENTS_HOST=127.0.0.1 REQUIREMENTS_PORT="$REQ_PORT" REQUIREMENTS_RUN_MIGRATIONS=true \
+    REQUIREMENTS_OPS_ALLOW_HTTP=true \
       nohup node ../cloud/server/dist/main.js >>"$LOGS/requirements-service.log" 2>&1 &
     echo $! > "${RUN}/requirements.pid"
   )

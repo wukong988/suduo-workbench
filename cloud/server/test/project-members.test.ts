@@ -190,7 +190,8 @@ const EXPECTED_ROUTE_ACCESS: Record<string, string> = {
   "POST /v2/ops-accounts/:accountId/credential": "member:opsAccount",
   "GET /v2/projects/:projectId/ops-usage": "member:project",
   "POST /v2/projects/:projectId/ops-usage": "member:project",
-  "PATCH /v2/ops-usage/:usageId": "member:opsUsage",
+  // 补结果只认记录的主人、不要求仍是成员（取了凭据之后被移出的人也能补上结果）：服务层判断，非主人 404。
+  "PATCH /v2/ops-usage/:usageId": "user",
   "GET /v2/projects/:projectId/rooms": "member:project",
   "GET /v2/external-items/:externalItemId/rooms": "member:externalItem",
   "POST /v2/external-items/:externalItemId/rooms": "member:externalItem",
@@ -753,7 +754,7 @@ async function projectFixtures(alice: TestUser, bob: TestUser, project: ProjectD
      VALUES ($1, $2, 'a.png', 'image/png', 1, $3, $4, $5)`,
     [roomFile, room.id, sha256, `objects/${roomFile.slice(0, 2)}/${roomFile}`, alice.id],
   );
-  // 运维账号分配给 bob，bob 取过一次凭据（留下一条 started 的使用记录）。
+  // 运维账号分配给 bob。
   const opsAccount = await json<{ id: string }>(alice, "POST", `/v2/projects/${project.id}/ops-accounts`, {
     kind: "mysql",
     name: "守卫库",
@@ -762,11 +763,6 @@ async function projectFixtures(alice: TestUser, bob: TestUser, project: ProjectD
     secret: { password: "guard-secret" },
   }, 201);
   await json(alice, "PUT", `/v2/ops-accounts/${opsAccount.id}/assignments`, { userIds: [bob.id] });
-  const opsUsage = await json<{ usageId: string }>(bob, "POST", `/v2/ops-accounts/${opsAccount.id}/credential`, {
-    purpose: "execute",
-    tool: "suduo_mysql_query",
-    statement: "SELECT 1",
-  });
   return {
     project: project.id,
     requirement: requirement.id,
@@ -782,7 +778,6 @@ async function projectFixtures(alice: TestUser, bob: TestUser, project: ProjectD
     agentRun: run.id,
     changeProposal: proposal.id,
     opsAccount: opsAccount.id,
-    opsUsage: opsUsage.usageId,
   };
 }
 
