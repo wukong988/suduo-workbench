@@ -26,7 +26,15 @@ export interface AuthSessionDto {
   user: CurrentUserDto;
 }
 
-/** `GET /v2/users`：全部用户，按显示名排序；供负责人选择器使用。 */
+/**
+ * `GET /v2/users` 的一项：带登录名，「添加成员」按显示名或登录名搜索（项目成员与角色 4.1、K7）。
+ * 只用在全站用户列表上；别处的人员摘要（负责人、创建人、操作人、作者等）仍是 `UserSummaryDto`，不带登录名。
+ */
+export interface UserListItemDto extends UserSummaryDto {
+  loginName: string;
+}
+
+/** `GET /v2/users`：全部已注册的用户，按显示名排序；供「添加成员」搜索（负责人、拉人的候选改用项目成员，K7）。 */
 export interface ListUsersResponse {
-  items: UserSummaryDto[];
+  items: UserListItemDto[];
 }

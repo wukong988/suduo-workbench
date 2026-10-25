@@ -646,7 +646,9 @@ describe("用户列表", () => {
     expect(response.statusCode).toBe(200);
     const body = response.json<ListUsersResponse>();
     expect(body.items.map((user) => user.displayName)).toEqual(["Alice", "Bob", "王五"]);
-    expect(Object.keys(body.items[0] ?? {}).sort()).toEqual(["displayName", "id"]);
+    // 带登录名（「添加成员」按显示名或登录名搜，项目成员与角色 4.1）；不带密码等别的字段。
+    expect(Object.keys(body.items[0] ?? {}).sort()).toEqual(["displayName", "id", "loginName"]);
+    expect(body.items.map((user) => user.loginName)).toEqual(["alpha", "beta", "zeta"]);
   });
 });
 

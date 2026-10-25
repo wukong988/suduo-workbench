@@ -53,6 +53,7 @@ import type {
   ExternalItemChangedPart,
   ProjectDto,
   ProjectMemberDto,
+  ListUsersResponse,
 } from "../src/index.js";
 
 describe("需求编号", () => {
@@ -226,6 +227,9 @@ describe("项目成员与角色", () => {
     expectTypeOf<ProjectDto["myRole"]>().toEqualTypeOf<"admin" | "member" | undefined>();
     expectTypeOf<RequirementsEventDto["userId"]>().toEqualTypeOf<string | undefined>();
     expectTypeOf<ProjectMemberDto>().toHaveProperty("addedBy");
+    // 全站用户列表带登录名（「添加成员」搜索）；别处的人员摘要不带。
+    expectTypeOf<ListUsersResponse["items"][number]>().toHaveProperty("loginName");
+    expectTypeOf<UserSummaryDto>().not.toHaveProperty("loginName");
     expect(REQUIREMENTS_V2_SCHEMAS.addProjectMember.required).toEqual(["userId", "role"]);
     expect(REQUIREMENTS_V2_SCHEMAS.updateProjectMember.properties.role.enum).toEqual(PROJECT_ROLES);
   });

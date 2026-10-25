@@ -19,6 +19,7 @@ import type {
   ProjectStatsResponse,
   ProjectStatsWindow,
   StaleRequirementDto,
+  UserListItemDto,
   UserSummaryDto,
 } from "@suduo/cloud-contracts";
 import {
@@ -727,11 +728,12 @@ export class CollaborationRepository {
     return mapRequirementDetail(result.rows[0]);
   }
 
-  async listUsers(): Promise<UserSummaryDto[]> {
-    const result = await this.database.query<{ id: string; display_name: string }>(
-      "SELECT id, display_name FROM users ORDER BY display_name ASC, id ASC",
+  /** 全站用户（「添加成员」搜索用，带登录名）。 */
+  async listUsers(): Promise<UserListItemDto[]> {
+    const result = await this.database.query<{ id: string; login_name: string; display_name: string }>(
+      "SELECT id, login_name, display_name FROM users ORDER BY display_name ASC, id ASC",
     );
-    return result.rows.map((row) => ({ id: row.id, displayName: row.display_name }));
+    return result.rows.map((row) => ({ id: row.id, displayName: row.display_name, loginName: row.login_name }));
   }
 
   async updateRequirement(input: {

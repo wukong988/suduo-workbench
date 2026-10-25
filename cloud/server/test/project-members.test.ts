@@ -422,6 +422,8 @@ describe("成员接口（4.2）", () => {
     // 「添加成员」搜索要全站用户（K7）：不在项目里的人也在。
     const users = await json<ListUsersResponse>(admin, "GET", "/v2/users");
     expect(users.items.map((item) => item.id)).toEqual(expect.arrayContaining([admin.id, newcomer.id, stranger.id]));
+    // 带登录名：按显示名或登录名都能搜到（需求 4.1）。
+    expect(users.items.every((item) => typeof item.loginName === "string" && item.loginName !== "")).toBe(true);
 
     // 活动：加入、改角色写进项目的成员变动记录（resourceType=project_member 时返回），默认的项目动态不含它们。
     const memberAudit = await json<ListAuditResponse>(admin, "GET", `/v2/audit?projectId=${project.id}&resourceType=project_member`);
