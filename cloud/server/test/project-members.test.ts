@@ -201,8 +201,9 @@ const EXPECTED_ROUTE_ACCESS: Record<string, string> = {
   "GET /v2/agent-runs": "cross",
   "GET /v2/agent-runs/:runId": "member:agentRun+owner",
   "POST /v2/agent-runs/:runId/start": "member:agentRun+owner",
-  "POST /v2/agent-runs/:runId/progress": "member:agentRun+owner",
-  "POST /v2/agent-runs/:runId/complete": "member:agentRun+owner",
+  // 进度与完成往讨论里写内容：只认项目成员（被移出的所有者 404）。
+  "POST /v2/agent-runs/:runId/progress": "member:agentRun",
+  "POST /v2/agent-runs/:runId/complete": "member:agentRun",
   "POST /v2/agent-runs/:runId/finish": "member:agentRun+owner",
   "POST /v2/agent-runs/:runId/stop": "member:agentRun+owner",
   "POST /v2/agent-runs/:runId/retry": "member:agentRun",
@@ -259,6 +260,8 @@ describe("非成员一律按不存在回应（R1、K3）", () => {
     await createProject(context, carol, "乙项目");
     const fixtures = await projectFixtures(alice, bob, project);
     const auditBefore = await auditCount();
+    // 不写审计的路由（发消息、标已读、上报进度等）也不能改动任何东西：整库每张表的内容指纹前后一致。
+    const fingerprintBefore = await databaseFingerprint();
 
     const projectRoutes = context.server.routeAccess.filter(
       (entry): entry is typeof entry & { access: Exclude<RouteAccess, string> } => typeof entry.access === "object",
@@ -281,6 +284,7 @@ describe("非成员一律按不存在回应（R1、K3）", () => {
     // 每种定位方式都覆盖到了（K2）。
     expect([...covered].sort()).toEqual(Object.keys(PROJECT_LOCATORS).sort());
     expect(await auditCount()).toBe(auditBefore);
+    expect(await databaseFingerprint()).toEqual(fingerprintBefore);
     // 成员照常看得到（同一批资源）。
     expect((await inject(bob, "GET", `/v2/requirements/${fixtures.requirement}`)).statusCode).toBe(200);
     expect((await inject(bob, "GET", `/v2/change-proposals/${fixtures.changeProposal}`)).statusCode).toBe(200);
@@ -451,6 +455,71 @@ describe("成员接口（4.2）", () => {
   });
 });
 
+describe("边界：id 大小写、并发开共享、提交后的通知出错", () => {
+  it("路径里的 id 写成大写：守卫照常认，「是不是自己」不判错，事件里的项目 id 与库里一致", async () => {
+    const admin = await createUser(context, "大写管理员");
+    const plain = await createUser(context, "大写成员");
+    const project = await createProject(context, admin, "大写项目", [plain]);
+    const upper = project.id.toUpperCase();
+    const published: Array<{ type: string; projectId: string; userId?: string }> = [];
+    const unsubscribe = context.events.subscribe((event) => published.push(event));
+    try {
+      expect((await json<ProjectDto>(plain, "GET", `/v2/projects/${upper}`)).id).toBe(project.id);
+      await json(plain, "PUT", `/v2/projects/${upper}/ai-rules`, { content: "- 大写路径存的规范" });
+      expect(published.filter((event) => event.type === "ai_rules.changed").map((event) => event.projectId)).toEqual([project.id]);
+      // 成员用大写的自己的 id 退出：按退出处理（不是「移除别人要管理员」）。
+      expect((await inject(plain, "DELETE", `/v2/projects/${upper}/members/${plain.id.toUpperCase()}`)).statusCode).toBe(204);
+      expect(published.filter((event) => event.type === "project.members_changed").map((event) => [event.projectId, event.userId])).toEqual([[project.id, plain.id]]);
+      const audit = await json<ListAuditResponse>(admin, "GET", `/v2/audit?projectId=${project.id}&resourceType=project_member`);
+      expect(audit.items[0]).toMatchObject({ action: "project_member.left", resourceId: plain.id });
+      // 管理员用大写 id 把他加回来：事件里是库里的 id。
+      published.length = 0;
+      await json(admin, "POST", `/v2/projects/${upper}/members`, { userId: plain.id.toUpperCase(), role: "member" }, 201);
+      expect(published.filter((event) => event.type === "project.members_changed").map((event) => [event.projectId, event.userId])).toEqual([[project.id, plain.id]]);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("开共享与处理申请在事务里再确认所有者仍是成员：已不是成员时 404，不留开着的共享", async () => {
+    const admin = await createUser(context, "共享边界管理员");
+    const owner = await createUser(context, "共享边界所有者");
+    const asker = await createUser(context, "共享边界申请人");
+    const project = await createProject(context, admin, "共享边界项目", [owner, asker]);
+    const room = await defaultRoom(context, admin, project.id);
+    const agent = await registerAgent(context, owner);
+    expect((await inject(admin, "DELETE", `/v2/projects/${project.id}/members/${owner.id}`)).statusCode).toBe(204);
+    // 绕过访问守卫直接调服务（模拟守卫判断之后、事务之前他被移出）。
+    await expect(context.rooms.shares.open(owner.id, room.id, { agentId: agent.id, duration: "until_closed" })).rejects.toMatchObject({
+      statusCode: 404,
+      message: "Room not found",
+    });
+    const request = await json<AgentShareRequestDto>(asker, "POST", `/v2/rooms/${room.id}/share-requests`, { agentId: agent.id }, 201);
+    await expect(context.rooms.shares.resolveRequest(owner.id, request.id, { action: "accept" })).rejects.toMatchObject({
+      statusCode: 404,
+      message: "Share request not found",
+    });
+    expect(await context.pool.query("SELECT 1 FROM agent_shares WHERE agent_id = $1", [agent.id])).toMatchObject({ rowCount: 0 });
+  });
+
+  it("移除成员后生成级联事件出错：只记日志，移除照常 204", async () => {
+    const admin = await createUser(context, "通知管理员");
+    const owner = await createUser(context, "通知所有者");
+    const project = await createProject(context, admin, "通知项目", [owner]);
+    const room = await defaultRoom(context, admin, project.id);
+    const agent = await registerAgent(context, owner);
+    await openShare(context, owner, room.id, agent.id);
+    const failing = vi.spyOn(context.rooms.shares, "departureEvents").mockRejectedValueOnce(new Error("event build failed"));
+    try {
+      expect((await inject(admin, "DELETE", `/v2/projects/${project.id}/members/${owner.id}`)).statusCode).toBe(204);
+    } finally {
+      failing.mockRestore();
+    }
+    expect(await context.pool.query("SELECT 1 FROM project_members WHERE project_id = $1 AND user_id = $2", [project.id, owner.id])).toMatchObject({ rowCount: 0 });
+    expect(await context.pool.query("SELECT 1 FROM agent_shares WHERE agent_id = $1 AND closed_at IS NULL", [agent.id])).toMatchObject({ rowCount: 0 });
+  });
+});
+
 describe("跨项目的接口只含自己所在的项目（K6）", () => {
   it("项目列表、按 id 批量取需求、活动、Agent 任务列表", async () => {
     const alice = await createUser(context, "跨项目甲");
@@ -593,12 +662,26 @@ describe("移出项目的级联（K9、R9）", () => {
     expect(audits.rows.map((row) => row.action).sort()).toEqual(["agent_share.closed", "agent_share.closed", "project_member.removed"]);
     expect(audits.rows.filter((row) => row.action === "agent_share.closed").every((row) => row.after_json?.["closedReason"] === "owner_left_project")).toBe(true);
 
-    // 他立刻看不到项目；但还能把执行中的任务回写为已停止（Agent 所有者放行），不留一直「执行中」的任务。
+    // 他立刻看不到项目。往讨论里写内容的回写（进度、回答）不再收：404，讨论里不多一条消息、任务不变。
     expect((await inject(owner, "GET", `/v2/projects/${project.id}`)).statusCode).toBe(404);
     expect((await inject(owner, "GET", `/v2/rooms/${defaultRoomA.id}/messages`)).statusCode).toBe(404);
+    const messageCount = async () => (await context.pool.query<{ count: number }>("SELECT count(*)::integer AS count FROM room_messages WHERE room_id = ANY($1::uuid[])", [[defaultRoomA.id, requirementRoom.id]])).rows[0]!.count;
+    const messagesBefore = await messageCount();
+    const progress = await inject(owner, "POST", `/v2/agent-runs/${running.id}/progress`, { progress: "还在跑" });
+    expect(progress.statusCode).toBe(404);
+    expect(errorOf(progress)).toEqual({ code: "NOT_FOUND", message: "Agent run not found" });
+    const complete = await inject(owner, "POST", `/v2/agent-runs/${running.id}/complete`, { replyBody: "被移出后写的回答", summary: "s", events: [] });
+    expect(complete.statusCode).toBe(404);
+    expect(await messageCount()).toBe(messagesBefore);
+    const stillRunning = await context.pool.query<{ status: string; progress: string | null }>("SELECT status, progress FROM agent_runs WHERE id = $1", [running.id]);
+    expect(stillRunning.rows[0]).toEqual({ status: "running", progress: null });
+    // 收尾需要的照常（Agent 所有者放行）：看详情（停止请求）、开始（已停止的不再开始）、停止、回写为已停止——不留一直「执行中」的任务。
     expect((await json<AgentRunSummaryDto>(owner, "GET", `/v2/agent-runs/${running.id}`)).stopRequested).toBe(true);
+    expect(await json<{ started: boolean; run: AgentRunSummaryDto }>(owner, "POST", `/v2/agent-runs/${queued.id}/start`)).toMatchObject({ started: false, run: { status: "stopped" } });
+    expect((await json<AgentRunSummaryDto>(owner, "POST", `/v2/agent-runs/${running.id}/stop`)).stopRequested).toBe(true);
     const finished = await json<AgentRunSummaryDto>(owner, "POST", `/v2/agent-runs/${running.id}/finish`, { status: "stopped", reason: "已停止" });
     expect(finished.status).toBe("stopped");
+    expect(await messageCount()).toBe(messagesBefore);
     // 不再是成员：不能再把 Agent 共享进这个项目的讨论；共享在别的项目里照常。
     expect((await inject(owner, "POST", `/v2/rooms/${defaultRoomA.id}/shares`, { agentId: ownerAgent.id, duration: "until_closed" })).statusCode).toBe(404);
     expect(await json<{ items: AgentShareDto[] }>(owner, "GET", `/v2/rooms/${roomB.id}/shares`)).toMatchObject({
@@ -679,6 +762,21 @@ function fillParams(url: string, locator: ProjectLocator, resourceId: string, us
     if (value === undefined) throw new Error(`no placeholder for :${name} in ${url}`);
     return value;
   });
+}
+
+/** 每张表的内容指纹（按行文本排序后取 md5）：任何插入、更新、删除都会变。 */
+async function databaseFingerprint(): Promise<Record<string, string>> {
+  const tables = await context.pool.query<{ table_name: string }>(
+    "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY table_name",
+  );
+  const fingerprint: Record<string, string> = {};
+  for (const { table_name: table } of tables.rows) {
+    const result = await context.pool.query<{ hash: string }>(
+      `SELECT md5(coalesce(string_agg(t::text, '|' ORDER BY t::text), '')) AS hash FROM "${table.replaceAll('"', '""')}" t`,
+    );
+    fingerprint[table] = result.rows[0]!.hash;
+  }
+  return fingerprint;
 }
 
 async function auditCount(): Promise<number> {

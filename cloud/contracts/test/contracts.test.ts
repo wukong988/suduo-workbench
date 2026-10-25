@@ -210,7 +210,7 @@ describe("活动时间线", () => {
 describe("项目成员与角色", () => {
   it("两档角色；新错误码、成员变动事件、成员 DTO；ProjectDto.myRole 可缺（旧云端不返回）", () => {
     expect(PROJECT_ROLES).toEqual(["admin", "member"]);
-    expect(REQUIREMENTS_V2_ERROR_CODES).toEqual(expect.arrayContaining(["PROJECT_ADMIN_REQUIRED", "PROJECT_LAST_ADMIN", "ROOM_MEMBER_NOT_IN_PROJECT"]));
+    expect(REQUIREMENTS_V2_ERROR_CODES).toEqual(expect.arrayContaining(["PROJECT_ADMIN_REQUIRED", "PROJECT_LAST_ADMIN"]));
     expect(REQUIREMENTS_EVENT_TYPES).toContain("project.members_changed");
     expectTypeOf<ProjectDto["myRole"]>().toEqualTypeOf<"admin" | "member" | undefined>();
     expectTypeOf<RequirementsEventDto["userId"]>().toEqualTypeOf<string | undefined>();

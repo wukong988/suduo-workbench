@@ -51,10 +51,10 @@ export class ProjectMemberRepository {
 
   /**
    * 锁住项目行：同一项目的成员变动依次进行，「最后一位管理员」的判断不会被并发的两次降级 / 移除同时绕过（需求 R3）。
-   * 只为 R3 服务，不做别的拒绝。
+   * 只为 R3 服务，不做别的拒绝。用 FOR NO KEY UPDATE（同 external-item-repository 取号）：不挡新建需求、讨论等引用这个项目的外键锁。
    */
   async lockProject(executor: QueryExecutor, projectId: string): Promise<void> {
-    const result = await executor.query("SELECT id FROM projects WHERE id = $1 FOR UPDATE", [projectId]);
+    const result = await executor.query("SELECT id FROM projects WHERE id = $1 FOR NO KEY UPDATE", [projectId]);
     if (result.rowCount === 0) throw notFound("Project");
   }
 

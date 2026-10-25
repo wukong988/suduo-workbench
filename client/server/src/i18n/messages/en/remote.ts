@@ -34,7 +34,6 @@ export const remote = {
     ROOM_ARCHIVED: "This room is archived and read-only",
     PROJECT_ADMIN_REQUIRED: "Only project admins can do this",
     PROJECT_LAST_ADMIN: "A project needs at least one admin. Make someone else an admin first",
-    ROOM_MEMBER_NOT_IN_PROJECT: "Only members of this project can be added to the discussion",
     INTERNAL_ERROR: "The requirements service couldn't complete the request",
   },
   validation: {

@@ -66,6 +66,7 @@ export function installAccessGuard(server: FastifyInstance, repository: ProjectA
   });
 
   server.addHook("preValidation", async (request) => {
+    normalizeUuidParams(request);
     const access = request.routeOptions.config.access;
     if (access === undefined || typeof access === "string") {
       request.access = NO_PROJECT;
@@ -86,6 +87,18 @@ export function installAccessGuard(server: FastifyInstance, repository: ProjectA
       throw notFound(access.notFound ?? PROJECT_LOCATORS[access.project].label);
     }
   });
+}
+
+/**
+ * 路径里的 uuid 一律规整成小写（库里的 uuid 是小写）：处理函数拿路径参数发事件、比身份时与库里、令牌里的 id 同形，
+ * 不会因为调用方写了大写就对不上（实时事件按项目 id 过滤、「移除的是不是自己」的判断）。
+ */
+function normalizeUuidParams(request: FastifyRequest): void {
+  const params = request.params as Record<string, unknown> | undefined;
+  if (params === undefined || params === null) return;
+  for (const [name, value] of Object.entries(params)) {
+    if (typeof value === "string" && UUID.test(value)) params[name] = value.toLowerCase();
+  }
 }
 
 async function resolveProjectAccess(

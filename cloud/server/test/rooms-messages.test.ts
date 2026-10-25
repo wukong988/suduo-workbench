@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type {
+  AddRoomMembersResponse,
   ListRoomMembersResponse,
   ListRoomMessagesResponse,
   RoomDto,
@@ -459,24 +460,36 @@ describe("需求房间", () => {
     const self = await context.server.inject({ method: "POST", url: `/v2/rooms/${room.id}/members`, headers: late.headers });
     expect(self.statusCode).toBe(200);
     expect(self.json<ListRoomMembersResponse>().items).toHaveLength(6);
-    // 只能拉项目成员（K8）：不在项目里的人 422，说明是谁，一个都不加。
+    // 只加项目成员（K8）：不在项目里的人跳过、不拒绝（ADR-0004），列在 skippedUserIds；id 大小写不影响判断。
     const stranger = await createUser(context, "不在项目里的人");
+    const latecomer = await createUser(context, "刚加进项目的人");
+    await addMember(context, pm, project.id, latecomer);
     const outside = await context.server.inject({
       method: "POST",
       url: `/v2/rooms/${room.id}/members`,
       headers: pm.headers,
-      payload: { userIds: [stranger.id, tester.id] },
+      payload: { userIds: [stranger.id, latecomer.id.toUpperCase(), tester.id] },
     });
-    expect(outside.statusCode).toBe(422);
-    expect(outside.json()).toMatchObject({ error: { code: "ROOM_MEMBER_NOT_IN_PROJECT", details: { userIds: [stranger.id] } } });
+    expect(outside.statusCode).toBe(200);
+    const outsideBody = outside.json<AddRoomMembersResponse>();
+    expect(outsideBody.skippedUserIds).toEqual([stranger.id]);
+    expect(outsideBody.items.map((item) => item.user.id)).toContain(latecomer.id);
+    expect(outsideBody.items.map((item) => item.user.id)).not.toContain(stranger.id);
+    expect((await getRoom(pm, room.id)).memberCount).toBe(7);
+    // 建讨论时拉的人里不在项目里的静默跳过（回的是讨论本身）。
     const outsideOnCreate = await context.server.inject({
       method: "POST",
       url: `/v2/requirements/${requirement.id}/rooms`,
       headers: pm.headers,
-      payload: { memberIds: [stranger.id] },
+      payload: { name: "带外人的讨论", memberIds: [stranger.id, tester.id] },
     });
-    expect(outsideOnCreate.statusCode).toBe(422);
-    expect((await getRoom(pm, room.id)).memberCount).toBe(6);
+    expect(outsideOnCreate.statusCode).toBe(201);
+    const createdWithOutsider = outsideOnCreate.json<RoomDto>();
+    const createdMembers = await context.server.inject({ method: "GET", url: `/v2/rooms/${createdWithOutsider.id}/members`, headers: pm.headers });
+    expect(createdMembers.json<ListRoomMembersResponse>().items.map((item) => item.user.id).sort()).toEqual(
+      [pm.id, developer.id, tester.id].sort(),
+    );
+    expect(await context.pool.query("SELECT 1 FROM room_members WHERE user_id = $1", [stranger.id])).toMatchObject({ rowCount: 0 });
 
     // 改名、自定名字。
     const renamed = await context.server.inject({

@@ -3,6 +3,7 @@ import {
   formatExternalItemNumber,
   formatRequirementNumber,
   type AddRoomMembersRequest,
+  type AddRoomMembersResponse,
   type CreateExternalItemRoomRequest,
   type CreateRequirementRoomRequest,
   type ExternalSource,
@@ -25,7 +26,7 @@ import { roomEvent, type WithEvents } from "./events.js";
 /**
  * 房间、成员、已读（模块「房间」）。
  * 房间对项目成员可见可加入（项目成员与角色 4.5，访问由路由声明判断），不做房间级权限；讨论成员只决定未读、提醒与 @ 候选（需求 R1）。
- * 拉进讨论的人必须是项目成员（422 `ROOM_MEMBER_NOT_IN_PROJECT`，K8）。
+ * 拉人进讨论只加项目成员（K8）：不在项目里的人跳过、不拒绝（ADR-0004：拿掉最坏只是一条看不见的讨论成员记录，人能自己处理）。
  */
 export class RoomService {
   constructor(
@@ -65,9 +66,8 @@ export class RoomService {
   ): Promise<WithEvents<RoomDto>> {
     const room = await this.database.transaction(async (client) => {
       const requirement = await this.requireRequirement(client, requirementId);
-      const extraMembers = request.memberIds ?? [];
-      await this.assertUsersExist(client, extraMembers, "memberIds");
-      await this.assertProjectMembers(client, requirement.projectId, extraMembers, "memberIds");
+      const requested = normalizedIds(request.memberIds ?? []);
+      await this.assertUsersExist(client, requested, "memberIds");
       // 缺省名（英文兜底，与前端英文字典的 createDialog.defaultName 一致）：前端总会传按界面语言生成的名字，只有直接调接口不带 name 时才用到。
       const name = request.name === undefined ? `${formatRequirementNumber(requirement.number)} room` : roomName(request.name);
       const id = randomUUID();
@@ -78,10 +78,11 @@ export class RoomService {
         name,
         createdBy: actorId,
       });
-      // 负责人、需求创建人已不在项目里时不自动拉进来（负责人不自动清空，需求 4.6）。
+      // 负责人、需求创建人、拉的人里已不在项目里的跳过（负责人不自动清空，需求 4.6）。建讨论回的是讨论本身，
+      // 没有地方列出被跳过的人：静默跳过，名单里看得到实际加了谁。
       const automatic = [requirement.assigneeId, requirement.createdBy].filter((value): value is string => value !== null);
-      const automaticMembers = await this.rooms.projectMemberIds(client, requirement.projectId, automatic);
-      const memberIds = [actorId, ...automatic.filter((id) => automaticMembers.has(id)), ...extraMembers];
+      const { members } = await this.onlyProjectMembers(client, requirement.projectId, [...automatic, ...requested]);
+      const memberIds = [actorId, ...members];
       await this.rooms.addMembers(client, id, memberIds);
       await insertAuditLog(client, {
         actorId,
@@ -115,9 +116,10 @@ export class RoomService {
   ): Promise<WithEvents<RoomDto>> {
     const room = await this.database.transaction(async (client) => {
       const item = await this.requireExternalItem(client, externalItemId);
-      const extraMembers = request.memberIds ?? [];
-      await this.assertUsersExist(client, extraMembers, "memberIds");
-      await this.assertProjectMembers(client, item.projectId, extraMembers, "memberIds");
+      const requested = normalizedIds(request.memberIds ?? []);
+      await this.assertUsersExist(client, requested, "memberIds");
+      // 拉的人里不在项目里的静默跳过（同需求讨论：建讨论回的是讨论本身，没有地方列出被跳过的人）。
+      const { members: extraMembers } = await this.onlyProjectMembers(client, item.projectId, requested);
       // 缺省名（英文兜底，与前端英文字典的 larkRooms.defaultName 一致）：前端总会传按界面语言生成的名字。
       const name = request.name === undefined ? defaultExternalRoomName(item) : roomName(request.name);
       const id = randomUUID();
@@ -205,23 +207,25 @@ export class RoomService {
   }
 
   /**
-   * 加入或拉人（缺省 = 自己加入）。已是成员的跳过（合并）。只能拉项目成员（422，K8）。
-   * 默认房间的成员是隐式的项目成员，不需要加，直接返回成员列表。
+   * 加入或拉人（缺省 = 自己加入）。已是成员的跳过（合并）。只加项目成员：不在项目里的人跳过，列在 `skippedUserIds`（K8，不拒绝）。
+   * 默认房间的成员是隐式的项目成员，不需要加，直接返回成员列表（不在项目里的同样列为跳过）。
    */
   async addMembers(
     actorId: string,
     roomId: string,
     request: AddRoomMembersRequest,
-  ): Promise<WithEvents<ListRoomMembersResponse>> {
-    const userIds = request.userIds === undefined || request.userIds.length === 0 ? [actorId] : request.userIds;
-    const { room, added } = await this.database.transaction(async (client) => {
+  ): Promise<WithEvents<AddRoomMembersResponse>> {
+    const userIds = request.userIds === undefined || request.userIds.length === 0 ? [actorId] : normalizedIds(request.userIds);
+    const { room, added, skipped } = await this.database.transaction(async (client) => {
       const room = await this.rooms.requireRef(roomId, client);
-      if (room.kind === "project_default") return { room, added: [] as string[] };
+      if (room.kind === "project_default") {
+        return { room, added: [] as string[], skipped: (await this.onlyProjectMembers(client, room.projectId, userIds)).skipped };
+      }
       await this.assertUsersExist(client, userIds, "userIds");
-      await this.assertProjectMembers(client, room.projectId, userIds, "userIds");
-      return { room, added: await this.rooms.addMembers(client, roomId, userIds) };
+      const { members, skipped } = await this.onlyProjectMembers(client, room.projectId, userIds);
+      return { room, added: await this.rooms.addMembers(client, roomId, members), skipped };
     });
-    const members = { items: await this.rooms.listMembers(room) };
+    const members = { items: await this.rooms.listMembers(room), skippedUserIds: skipped };
     if (added.length === 0) return { value: members, events: [] };
     const dto = await this.rooms.getRoom(roomId, null);
     return { value: members, events: [roomEvent.members(dto)] };
@@ -273,19 +277,15 @@ export class RoomService {
     return { projectId: row.project_id, number: row.number, title: row.title_snapshot, source: row.source };
   }
 
-  /**
-   * 拉进讨论的人必须是项目成员（项目成员与角色 K8，需求 4.5）：不是成员 422 `ROOM_MEMBER_NOT_IN_PROJECT`，列出是谁。
-   * 访问控制（ADR-0024：讨论只对项目成员开放），不是并发守卫。
-   */
-  private async assertProjectMembers(executor: QueryExecutor, projectId: string, userIds: readonly string[], field: string): Promise<void> {
-    const members = await this.rooms.projectMemberIds(executor, projectId, userIds);
-    const outside = [...new Set(userIds)].filter((id) => !members.has(id));
-    if (outside.length > 0) {
-      throw new ApplicationError(422, "ROOM_MEMBER_NOT_IN_PROJECT", "Only project members can be added to this discussion", {
-        field,
-        userIds: outside,
-      });
-    }
+  /** 分出项目成员与不在项目里的人（项目成员与角色 K8）：只加前者，后者跳过（不拒绝，ADR-0004）。 */
+  private async onlyProjectMembers(
+    executor: QueryExecutor,
+    projectId: string,
+    userIds: readonly string[],
+  ): Promise<{ members: string[]; skipped: string[] }> {
+    const unique = [...new Set(userIds)];
+    const inProject = await this.rooms.projectMemberIds(executor, projectId, unique);
+    return { members: unique.filter((id) => inProject.has(id)), skipped: unique.filter((id) => !inProject.has(id)) };
   }
 
   /** 引用的用户必须存在：输入校验（400），不是并发守卫。 */
@@ -296,6 +296,11 @@ export class RoomService {
       throw new ApplicationError(400, "VALIDATION_ERROR", "User not found", { field, userIds: missing });
     }
   }
+}
+
+/** 输入里的用户 id 统一成小写（库里的 uuid 是小写；在 JS 里比较前先规整）。 */
+function normalizedIds(ids: readonly string[]): string[] {
+  return ids.map((id) => id.toLowerCase());
 }
 
 /** 房间名：去掉 NUL（PostgreSQL 不收，见 stripNul）与首尾空白后 1 到 120 个字。 */

@@ -147,6 +147,14 @@ export interface AddRoomMembersRequest {
   userIds?: string[];
 }
 
+/**
+ * `POST /v2/rooms/:roomId/members`：加入后的成员名单。只加项目成员（项目成员与角色 K8）：不在项目里的人跳过、不拒绝
+ * （ADR-0004），列在 `skippedUserIds` 里，界面据此告知。较早的云端不返回这一项。
+ */
+export interface AddRoomMembersResponse extends ListRoomMembersResponse {
+  skippedUserIds?: string[];
+}
+
 export interface MarkRoomReadRequest {
   /** 读到哪个序号（只会前进，回退请求按「已读位置不变」处理，不报错）。 */
   upToSeq: number;

@@ -49,6 +49,8 @@ export class AgentShareService {
     const opened = await this.database.transaction(async (client) => {
       const room = await this.rooms.requireRef(roomId, client);
       await this.requireOwnAgent(client, actorId, request.agentId);
+      // 访问守卫已判断过是成员；这里在事务里再确认并锁住成员行，免得与移除成员并发时留下开着的共享（R9）。
+      if (!(await this.shares.lockOwnerMembership(client, room.projectId, actorId))) throw notFound("Room");
       return this.openWithin(client, actorId, room, request.agentId, expiresAt);
     });
     return this.openedOutcome(opened);
@@ -254,6 +256,8 @@ export class AgentShareService {
         return { opened: null, ignored: true, projectId: record.projectId };
       }
       const room = await this.rooms.requireRef(record.request.roomId, client);
+      // 同开共享：所有者仍是项目成员才开（事务里锁住成员行，R9）。
+      if (!(await this.shares.lockOwnerMembership(client, room.projectId, actorId))) throw notFound("Share request");
       const opened = await this.openWithin(client, actorId, room, record.agentId, expiresAt);
       return { opened, ignored: false, projectId: record.projectId };
     });

@@ -26,6 +26,18 @@ export interface ShareLockRow {
 export class AgentShareRepository {
   constructor(private readonly database: Database) {}
 
+  /**
+   * 开共享的人（= Agent 所有者）当下是不是项目成员，并把成员行锁到事务结束（FOR SHARE）：与「移除成员」并发时，
+   * 要么移除等开共享提交后再把它关掉，要么开共享等移除提交后发现已不是成员（项目成员与角色 R9）。
+   */
+  async lockOwnerMembership(executor: QueryExecutor, projectId: string, userId: string): Promise<boolean> {
+    const result = await executor.query(
+      "SELECT 1 FROM project_members WHERE project_id = $1 AND user_id = $2 FOR SHARE",
+      [projectId, userId],
+    );
+    return (result.rowCount ?? 0) > 0;
+  }
+
   /** 房间里开着的共享（含已到期但还没被扫描关闭的，active=false）。 */
   async listOpen(roomId: string): Promise<ShareRecord[]> {
     const result = await this.database.query<ShareRow>(

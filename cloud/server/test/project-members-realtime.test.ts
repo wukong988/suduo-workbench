@@ -278,6 +278,27 @@ describe("实时事件按成员身份过滤（K5）", () => {
     }
   });
 
+  it("用大写的项目 id、成员 id 移出：成员集合照样更新，之后这个项目的事件收不到", async () => {
+    const { alice, bob, projectA } = await twoProjects("大写");
+    const roomA = await defaultRoom(context, alice, projectA.id);
+    const bobStream = await EventStream.open(bob);
+    try {
+      const removed = await context.server.inject({
+        method: "DELETE",
+        url: `/v2/projects/${projectA.id.toUpperCase()}/members/${bob.id.toUpperCase()}`,
+        headers: alice.headers,
+      });
+      expect(removed.statusCode).toBe(204);
+      await sendMessage(context, alice, roomA.id, { body: "移出后的秘密" });
+      await createRequirement(context, alice, projectA.id, { title: "移出后的需求" });
+      await settle(bobStream);
+      expect(bobStream.requirementEvents().map((event) => [event.type, event.projectId, event.userId])).toEqual([["project.members_changed", projectA.id, bob.id]]);
+      expect(bobStream.roomEvents().some((event) => event.projectId === projectA.id)).toBe(false);
+    } finally {
+      bobStream.close();
+    }
+  });
+
   it("新建项目：创建者马上收到这个项目的事件（不用重连）；别人收不到", async () => {
     const creator = await createUser(context, "新建者");
     const other = await createUser(context, "旁人");

@@ -67,17 +67,18 @@ export class ProjectMemberService {
         const member = await this.requireMember(client, projectId, request.userId);
         return { value: { member, created: false }, changed, membership: null, departure: null };
       }
-      await this.members.insert(client, { projectId, userId: request.userId, role: request.role, addedBy: actorId });
-      await this.audit(client, actorId, projectId, request.userId, "project_member.added", null, {
+      // 之后一律用库里的 id（小写）：成员集合、事件按它比较。
+      await this.members.insert(client, { projectId, userId: user.id, role: request.role, addedBy: actorId });
+      await this.audit(client, actorId, projectId, user.id, "project_member.added", null, {
         userId: user.id,
         displayName: user.displayName,
         role: request.role,
       });
-      const member = await this.requireMember(client, projectId, request.userId);
+      const member = await this.requireMember(client, projectId, user.id);
       return {
         value: { member, created: true },
         changed: true,
-        membership: { projectId, userId: request.userId, member: true },
+        membership: { projectId, userId: user.id, member: true },
         departure: null,
       };
     });
@@ -104,25 +105,27 @@ export class ProjectMemberService {
     projectId: string,
     userId: string,
   ): Promise<MemberChangeOutcome<null>> {
-    const leaving = userId === actorId;
+    // 路径里的 id 已由守卫规整成小写；这里再规整一次，「是不是自己」不因大小写判错。
+    const target = userId.toLowerCase();
+    const leaving = target === actorId.toLowerCase();
     if (!leaving && actorRole !== "admin") throw projectAdminRequired();
     return this.database.transaction(async (client) => {
       await this.members.lockProject(client, projectId);
-      const existing = await this.members.find(client, projectId, userId);
+      const existing = await this.members.find(client, projectId, target);
       if (existing === null) throw notFound("Project member");
       if (existing.role === "admin") await this.assertAnotherAdmin(client, projectId);
-      await this.members.delete(client, projectId, userId);
+      await this.members.delete(client, projectId, target);
       await this.audit(
         client,
         actorId,
         projectId,
-        userId,
+        target,
         leaving ? "project_member.left" : "project_member.removed",
         snapshot(existing, existing.role),
         null,
       );
-      const departure = this.cascade === null ? null : await this.cascade.closeForDepartedMember(client, { actorId, projectId, userId });
-      return { value: null, changed: true, membership: { projectId, userId, member: false }, departure };
+      const departure = this.cascade === null ? null : await this.cascade.closeForDepartedMember(client, { actorId, projectId, userId: target });
+      return { value: null, changed: true, membership: { projectId, userId: target, member: false }, departure };
     });
   }
 

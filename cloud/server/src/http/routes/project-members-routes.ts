@@ -3,7 +3,7 @@ import {
   type AddProjectMemberRequest,
   type UpdateProjectMemberRequest,
 } from "@suduo/cloud-contracts";
-import type { FastifyInstance } from "fastify";
+import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import type { MembershipChange } from "../../application/access/membership-directory.js";
 import { admin, member } from "../../application/access/route-access.js";
 import type { MemberChangeOutcome, ProjectMemberService } from "../../application/project-member-service.js";
@@ -26,12 +26,19 @@ export interface ProjectMemberRouteDependencies {
 export function registerProjectMemberRoutes(server: FastifyInstance, dependencies: ProjectMemberRouteDependencies): void {
   const { members, rooms, membersChanged } = dependencies;
 
-  const announce = async (projectId: string, userId: string, outcome: MemberChangeOutcome<unknown>) => {
+  /**
+   * 事务已提交之后的通知：项目 id 用守卫查到的、当事人用库里的（都是小写），与成员集合、事件里的 id 同形。
+   * 级联的房间事件要再读库生成：出错只记日志（改动已经生效，客户端按序号补拉能看到），不把移除的结果变成 500。
+   */
+  const announce = async (log: FastifyBaseLogger, projectId: string, userId: string, outcome: MemberChangeOutcome<unknown>) => {
     if (!outcome.changed) return;
     // 先改成员集合：被移出的人收不到之后的房间事件（共享关闭等只推给仍在项目里的人）。
     membersChanged(projectId, userId, outcome.membership);
-    if (outcome.departure !== null && rooms !== undefined) {
+    if (outcome.departure === null || rooms === undefined) return;
+    try {
       rooms.realtime.publishAll(await rooms.shares.departureEvents(outcome.departure));
+    } catch (error) {
+      log.warn({ error, projectId, userId }, "member departure events could not be published");
     }
   };
 
@@ -46,8 +53,9 @@ export function registerProjectMemberRoutes(server: FastifyInstance, dependencie
     "/v2/projects/:projectId/members",
     { config: admin("project"), schema: { params: idSchema("projectId"), body: REQUIREMENTS_V2_SCHEMAS.addProjectMember } },
     async (request, reply) => {
-      const outcome = await members.add(actorId(request), request.params.projectId, request.body);
-      await announce(request.params.projectId, request.body.userId, outcome);
+      const { projectId } = projectAccess(request);
+      const outcome = await members.add(actorId(request), projectId, request.body);
+      await announce(request.log, projectId, outcome.value.member.userId, outcome);
       return reply.code(outcome.value.created ? 201 : 200).send(outcome.value.member);
     },
   );
@@ -59,8 +67,9 @@ export function registerProjectMemberRoutes(server: FastifyInstance, dependencie
       schema: { params: REQUIREMENTS_V2_SCHEMAS.projectMemberParams, body: REQUIREMENTS_V2_SCHEMAS.updateProjectMember },
     },
     async (request) => {
-      const outcome = await members.updateRole(actorId(request), request.params.projectId, request.params.userId, request.body.role);
-      await announce(request.params.projectId, request.params.userId, outcome);
+      const { projectId } = projectAccess(request);
+      const outcome = await members.updateRole(actorId(request), projectId, request.params.userId, request.body.role);
+      await announce(request.log, projectId, outcome.value.userId, outcome);
       return outcome.value;
     },
   );
@@ -70,13 +79,9 @@ export function registerProjectMemberRoutes(server: FastifyInstance, dependencie
     "/v2/projects/:projectId/members/:userId",
     { config: member("project"), schema: { params: REQUIREMENTS_V2_SCHEMAS.projectMemberParams } },
     async (request, reply) => {
-      const outcome = await members.remove(
-        actorId(request),
-        projectAccess(request).role,
-        request.params.projectId,
-        request.params.userId,
-      );
-      await announce(request.params.projectId, request.params.userId, outcome);
+      const { projectId, role } = projectAccess(request);
+      const outcome = await members.remove(actorId(request), role, projectId, request.params.userId);
+      await announce(request.log, projectId, outcome.membership?.userId ?? request.params.userId.toLowerCase(), outcome);
       return reply.code(204).send();
     },
   );

@@ -39,7 +39,6 @@ export const remote = {
     ROOM_ARCHIVED: "房间已归档，只能查看",
     PROJECT_ADMIN_REQUIRED: "只有项目管理员可以这样做",
     PROJECT_LAST_ADMIN: "项目至少要有一位管理员，请先指定另一位管理员",
-    ROOM_MEMBER_NOT_IN_PROJECT: "只能拉项目里的成员进讨论",
     INTERNAL_ERROR: "远程需求服务处理失败",
   } satisfies Record<RequirementsV2ErrorCode, string>,
   /** 发往需求服务之前的本机校验。 */
