@@ -1,9 +1,12 @@
 import {
+  SUDUO_OPS_EXEC_TOOL_NAMES,
+  SUDUO_OPS_WRITE_TOOL_NAMES,
   SUDUO_WRITE_TOOL_NAMES,
   toolCallConfirmOptions,
   type JsonValue,
   type LarkChangePreviewDto,
   type LarkCommentPreviewDto,
+  type OpsToolCallPreviewDto,
   type RequirementCreatePreviewDto,
   type RuntimeToolServer,
   type ToolCallSourceDto,
@@ -24,6 +27,11 @@ export interface ToolGateEntry {
   source: ToolCallSourceDto;
   /** 我的 MCP：上游服务里的原名；SuDuo 自带为 null。 */
   upstreamTool: string | null;
+  /**
+   * 标为写、但只读档里也能调用（MySQL 查询：评审会话可以查库，团队运维账号 K17）：只读档不据此拒绝，由 SuDuo 在工具服务里
+   * 按参数决定（生产账号首次使用仍会出卡）。
+   */
+  readonlyAllowed?: boolean;
 }
 
 export type ToolGateVerdict =
@@ -49,6 +57,8 @@ export type ToolCardExtras =
       requirementCreate?: RequirementCreatePreviewDto;
       /** Lark 发评论的卡（Lark 行评论需求 4.2）。 */
       larkComment?: LarkCommentPreviewDto;
+      /** 运维工具的卡（团队运维账号 4.4）：账号、环境、语句或命令、卡片种类。 */
+      ops?: OpsToolCallPreviewDto;
     };
 
 /** 补充里要放进确认卡（`toolCall`）的预览：Lark 改动、要建的需求。三家运行时出卡时展开进卡里。 */
@@ -58,6 +68,7 @@ export function toolCardPreviews(extras: ToolCardExtras): Record<string, JsonVal
     ...(extras.larkChange === undefined ? {} : { larkChange: extras.larkChange as unknown as JsonValue }),
     ...(extras.requirementCreate === undefined ? {} : { requirementCreate: extras.requirementCreate as unknown as JsonValue }),
     ...(extras.larkComment === undefined ? {} : { larkComment: extras.larkComment as unknown as JsonValue }),
+    ...(extras.ops === undefined ? {} : { ops: extras.ops as unknown as JsonValue }),
   };
 }
 
@@ -81,10 +92,13 @@ export interface SuDuoToolGate {
  */
 export function staticToolVerdict(server: RuntimeToolServer | null, mcpName: string, readonly = false): ToolGateVerdict {
   if (server?.tools?.includes(mcpName) !== true) return readonly ? { verdict: "deny", reason: "readonly", entry: null } : { verdict: "ask", entry: null };
-  const risk = (SUDUO_WRITE_TOOL_NAMES as readonly string[]).includes("suduo_" + mcpName) ? "write" : "read";
-  const entry: ToolGateEntry = { tool: mcpName, risk, source: { kind: "suduo" }, upstreamTool: null };
+  const internal = "suduo_" + mcpName;
+  const ops = (SUDUO_OPS_EXEC_TOOL_NAMES as readonly string[]).includes(internal);
+  const risk = (SUDUO_WRITE_TOOL_NAMES as readonly string[]).includes(internal) || ops ? "write" : "read";
+  const readonlyAllowed = ops && !(SUDUO_OPS_WRITE_TOOL_NAMES as readonly string[]).includes(internal);
+  const entry: ToolGateEntry = { tool: mcpName, risk, source: { kind: "suduo" }, upstreamTool: null, ...(readonlyAllowed ? { readonlyAllowed } : {}) };
   if (risk === "read") return { verdict: "allow", reason: "read", entry };
-  return readonly ? { verdict: "deny", reason: "readonly", entry } : { verdict: "ask", entry };
+  return readonly && !readonlyAllowed ? { verdict: "deny", reason: "readonly", entry } : { verdict: "ask", entry };
 }
 
 /** 没接闸门时的描述（Claude 钩子用）：同 staticToolVerdict 的判定。 */

@@ -109,9 +109,11 @@ export const SUDUO_TOOL_HOOK_MATCHER = "^mcp__" + SUDUO_MCP_SERVER_NAME + "__";
  * canUseTool 本来不调，"ask" 把它转进 canUseTool 弹 SuDuo 的确认卡（询问 / 自动档本来就进 canUseTool，结果一样）。
  * 只读工具不表态（null），按各档原样处理。
  */
-export function suDuoHookDecision(mode: RuntimeApprovalMode, risk: "read" | "write"): "ask" | "deny" | null {
+export function suDuoHookDecision(mode: RuntimeApprovalMode, risk: "read" | "write", readonlyAllowed = false): "ask" | "deny" | null {
   if (risk === "read") return null;
-  return mode === "readonly" ? "deny" : "ask";
+  // 只读档里也能调用的（MySQL 查询，团队运维账号 K17）：不表态，交给 SuDuo 工具服务按参数决定（生产首次使用照样出卡）。
+  if (mode === "readonly") return readonlyAllowed ? null : "deny";
+  return "ask";
 }
 
 /**

@@ -1,4 +1,4 @@
-import type { RequirementPriority, RequirementStatus } from "@suduo/cloud-contracts";
+import type { OpsAccountKind, OpsEnvironment, RequirementPriority, RequirementStatus } from "@suduo/cloud-contracts";
 import type { JsonValue } from "./events.js";
 
 /**
@@ -95,6 +95,76 @@ export const SUDUO_ALWAYS_ASK_TOOL_NAMES = ["suduo_lark_record_delete"] as const
 
 export function isAlwaysAskToolName(value: string): boolean {
   return (SUDUO_ALWAYS_ASK_TOOL_NAMES as readonly string[]).includes(value);
+}
+
+/**
+ * 会话里的运维工具（团队运维账号 4.4，技术设计 K16；ADR-0025）：本会话项目里有分配给我的账号时，需求会话、项目会话、
+ * 从 Lark 行开的会话、委派子会话挂上；评审会话（只读档）只挂列账号与查询；讨论里的任务不挂。账号只是参数（账号 id），
+ * Agent 看不到密码。名字不在 SuDuoToolName 里（与 Lark 工具一样）。
+ */
+export const SUDUO_OPS_TOOL_NAMES = ["suduo_ops_accounts", "suduo_mysql_query", "suduo_mysql_execute", "suduo_ssh_exec"] as const;
+export type SuDuoOpsToolName = (typeof SUDUO_OPS_TOOL_NAMES)[number];
+
+/**
+ * 执行类运维工具（列账号以外的三个）：下发给 Agent 时标「非只读」，让 Agent 调用前来问；SuDuo 按参数里的账号逐次决定
+ * 放行、出卡还是直接拒（技术设计 K17）。
+ */
+export const SUDUO_OPS_EXEC_TOOL_NAMES = ["suduo_mysql_query", "suduo_mysql_execute", "suduo_ssh_exec"] as const;
+export type SuDuoOpsExecToolName = (typeof SUDUO_OPS_EXEC_TOOL_NAMES)[number];
+
+/** 写类运维工具（MySQL 执行、SSH 命令）：只读档不执行，评审会话、并行试做不挂。 */
+export const SUDUO_OPS_WRITE_TOOL_NAMES = ["suduo_mysql_execute", "suduo_ssh_exec"] as const;
+
+export function isSuDuoOpsToolName(value: string): value is SuDuoOpsToolName {
+  return (SUDUO_OPS_TOOL_NAMES as readonly string[]).includes(value);
+}
+
+export function isSuDuoOpsExecToolName(value: string): value is SuDuoOpsExecToolName {
+  return (SUDUO_OPS_EXEC_TOOL_NAMES as readonly string[]).includes(value);
+}
+
+export function isSuDuoOpsWriteToolName(value: string): boolean {
+  return (SUDUO_OPS_WRITE_TOOL_NAMES as readonly string[]).includes(value);
+}
+
+/**
+ * 运维确认卡的种类（团队运维账号 D4，技术设计 K17）：prod_first_use = 本会话第一次用这个生产账号查询（同意 / 拒绝，
+ * 之后本会话读不再问）；write = 非生产的写（同意 / 完全同意 / 拒绝）；prod_write = 生产的写（每次都问，同意 / 拒绝）。
+ */
+export const OPS_CARD_KINDS = ["prod_first_use", "write", "prod_write"] as const;
+export type OpsCardKind = (typeof OPS_CARD_KINDS)[number];
+
+/** 运维确认卡上语句或命令最多显示这么多字；再长的截断并标 statementClipped（执行照完整内容）。 */
+export const OPS_CARD_STATEMENT_MAX = 8_000;
+
+/**
+ * 运维工具的确认卡内容（`ToolCallConfirmationDto.ops`；团队运维账号 4.4「确认卡写：账号名称、类型、环境、主机、库或用户、
+ * 完整语句或命令、这个账号的备注」）。本机服务在出卡前按云端的账号元数据补上；没有任何凭据。
+ */
+export interface OpsToolCallPreviewDto {
+  cardKind: OpsCardKind;
+  /** 交给 Agent 的工具名（不带 suduo 前缀）。 */
+  tool: "mysql_query" | "mysql_execute" | "ssh_exec";
+  account: {
+    id: string;
+    kind: OpsAccountKind;
+    name: string;
+    /** 管理员写的备注（原样）。 */
+    note: string;
+    environment: OpsEnvironment;
+    /** 只对 MySQL 有意义。 */
+    readOnly: boolean;
+    host: string;
+    port: number;
+    username: string;
+    /** MySQL 的默认库；SSH 与没设默认库为 null。 */
+    database: string | null;
+  };
+  /** 要执行的完整语句或命令（太长时只有前面一部分，statementClipped 为 true）。 */
+  statement: string;
+  statementClipped?: true;
+  /** 卡上是否提供「完全同意」：只有非生产的写（生产写每次都问、首次使用生产账号只确认这一次，K17）。 */
+  fullConsentOffered: boolean;
 }
 
 export function isRetiredSuDuoToolName(value: string): value is RetiredSuDuoToolName {
@@ -205,6 +275,11 @@ export interface ToolCallConfirmationDto {
    * 读不到被回复的评论时写明，照样可以决定。其他工具没有。
    */
   larkComment?: LarkCommentPreviewDto;
+  /**
+   * 运维工具（MySQL 查询 / 执行、SSH 命令）的卡另带账号、环境、语句或命令与卡片种类（团队运维账号 4.4，技术设计 4.7）：
+   * 本机服务在出卡前补上。其他工具没有。
+   */
+  ops?: OpsToolCallPreviewDto;
 }
 
 /** Lark 发评论的确认卡上正文最多显示这么多字；再长的截断并标 textClipped（发的时候照完整内容）。 */
@@ -342,6 +417,41 @@ export function toolCallConfirmationOf(payload: unknown): ToolCallConfirmationDt
     ...larkChangeOf(card["larkChange"]),
     ...requirementCreateOf(card["requirementCreate"]),
     ...larkCommentOf(card["larkComment"]),
+    ...opsPreviewOf(card["ops"]),
+  };
+}
+
+function opsPreviewOf(value: unknown): Pick<ToolCallConfirmationDto, "ops"> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return {};
+  const preview = value as Record<string, unknown>;
+  const account = preview["account"] as Record<string, unknown> | null | undefined;
+  const cardKind = preview["cardKind"];
+  const tool = preview["tool"];
+  if (!(OPS_CARD_KINDS as readonly unknown[]).includes(cardKind) || (tool !== "mysql_query" && tool !== "mysql_execute" && tool !== "ssh_exec")) return {};
+  if (account === null || typeof account !== "object" || typeof account["id"] !== "string" || typeof preview["statement"] !== "string") return {};
+  const kind = account["kind"] === "ssh" ? "ssh" : "mysql";
+  const environment = account["environment"] === "prod" || account["environment"] === "test" ? account["environment"] : "dev";
+  return {
+    ops: {
+      cardKind: cardKind as OpsCardKind,
+      tool,
+      account: {
+        id: account["id"],
+        kind,
+        name: typeof account["name"] === "string" ? account["name"] : "",
+        note: typeof account["note"] === "string" ? account["note"] : "",
+        environment,
+        readOnly: account["readOnly"] === true,
+        host: typeof account["host"] === "string" ? account["host"] : "",
+        port: typeof account["port"] === "number" ? account["port"] : 0,
+        username: typeof account["username"] === "string" ? account["username"] : "",
+        database: typeof account["database"] === "string" ? account["database"] : null,
+      },
+      statement: preview["statement"],
+      ...(preview["statementClipped"] === true ? { statementClipped: true as const } : {}),
+      // 认不出时按不提供（少给一个选项，不会多放行）。
+      fullConsentOffered: preview["fullConsentOffered"] === true,
+    },
   };
 }
 
@@ -514,6 +624,11 @@ export interface SessionContextDto {
    * 这个会话挂没挂 Lark 工具（建会话时定下，K13）；会话页据此决定要不要提示「Lark 未登录」。不知道（旧会话、没走工具服务的线程）时缺省。
    */
   larkTools?: boolean;
+  /**
+   * 运维账号（团队运维账号 4.4「会话信息：运维账号 N 个可用」）：这个会话挂了运维工具（建会话时定下）时，本项目现在分配给我的
+   * 账号有几个（云端一时查不到为 null）。没挂运维工具、或不知道（旧会话）时缺省。
+   */
+  opsAccounts?: { available: number | null };
   /** tools = 新版（挂 suduo_* 工具）；legacy = 旧版（快照与现状文件，已不再刷新）；none 时为 null。 */
   contextMode: "tools" | "legacy" | null;
   remoteProjectId: string | null;

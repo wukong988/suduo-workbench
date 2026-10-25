@@ -871,7 +871,7 @@ export class ClaudeRuntime implements AgentRuntime {
                 gate === undefined
                   ? staticToolEntry(session.toolServer, tool)
                   : (gate.describe(session.sessionId, tool) ?? (await gate.describeAsync?.(session.sessionId, tool).catch(() => null)) ?? null);
-              const decision = suDuoHookDecision(session.approvalMode, entry?.risk ?? "write");
+              const decision = suDuoHookDecision(session.approvalMode, entry?.risk ?? "write", entry?.readonlyAllowed === true);
               if (decision === null) return {};
               return {
                 hookSpecificOutput: {

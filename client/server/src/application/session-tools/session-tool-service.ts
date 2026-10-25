@@ -9,6 +9,8 @@ import {
   TOOL_CALL_CONFIRM_OPTIONS,
   currentSuDuoToolName,
   isAlwaysAskToolName,
+  isSuDuoOpsExecToolName,
+  isSuDuoOpsWriteToolName,
   toolCallConfirmOptions,
   isRetiredSuDuoToolName,
   toolCallArguments,
@@ -22,12 +24,14 @@ import {
   type RuntimeToolCallRequest,
   type SuDuoToolConfirmationDto,
   type SuDuoToolItemExtras,
+  type OpsToolCallPreviewDto,
   type ToolCallConfirmationDto,
 } from "@suduo/client-contracts";
 import { AGENT_CATALOG } from "../agents/catalog.js";
 import { sessionRuntimeApprovalMode } from "../approval-mode-cap.js";
 import type { CapabilityToolEntry, CapabilityToolRegistry } from "../capabilities/capability-tools.js";
 import type { ToolConsentService } from "./tool-consent.js";
+import { OPS_RESULT_TEXT_LIMIT, type OpsTools } from "../ops/ops-tools.js";
 import type { SessionReaderService } from "../context/session-reader.js";
 import type { DelegationTools } from "../collab/delegation-tools.js";
 import type { ReviewTools } from "../collab/review-tools.js";
@@ -45,6 +49,9 @@ import {
   isHandoffToolName,
   isChangeProposeToolName,
   isLarkToolName,
+  isOpsToolName,
+  opsScope,
+  OPS_TOOL_NAMES,
   isLarkCommentCreateTool,
   isLarkWriteTool,
   isRequirementCreateTool,
@@ -133,6 +140,8 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
       larkTools?: LarkTools;
       /** 讨论里的改动提案（需求看板接入 Lark X6）；不传时 suduo_change_propose 回「不可用」。 */
       proposalTools?: Pick<ChangeProposalTools, "propose">;
+      /** 运维工具（团队运维账号 O2）；不传时运维工具一律回「不可用」。 */
+      opsTools?: Pick<OpsTools, "listAccounts" | "cardExtras" | "call" | "rememberConfirmed" | "recordDeclined">;
       /**
        * 会话记录：会话没关联 SuDuo 项目（取不到工具上下文）时，按它记下的语言回包；
        * 会话记录也查不到时用 `FALLBACK_LOCALE`。必填，免得漏接时英文会话悄悄收到中文。
@@ -184,6 +193,11 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
     this.deps.proposalTools = tools;
   }
 
+  /** 运维工具同理（依赖远程与确认状态）。 */
+  setOpsTools(tools: NonNullable<SessionToolService["deps"]["opsTools"]>): void {
+    this.deps.opsTools = tools;
+  }
+
   /**
    * Agent 来问时（Codex 征求同意、Claude 权限回调、ACP 权限请求）运行时在出卡前取的补充（技术设计 K10）：
    * 卡上的选项（删除没有「完全同意」，K11）；Lark 写工具另带「字段 / 当前 / 写入后」的预览（5 秒为限）。
@@ -193,6 +207,7 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
   async cardExtras(sessionId: string, mcpName: string, args: unknown): Promise<ToolCardExtras> {
     const options = toolCallConfirmOptions(mcpName);
     const internal = internalToolName(mcpName);
+    if (isSuDuoOpsExecToolName(internal)) return this.opsCardExtras(sessionId, internal, args, options);
     if (isRequirementCreateTool(internal)) return this.requirementCardExtras(sessionId, args, options);
     if (isLarkCommentCreateTool(internal)) return this.larkCommentCardExtras(sessionId, args, options);
     if (!isLarkWriteTool(internal)) return { options };
@@ -205,6 +220,22 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
     } catch (error) {
       this.log({ event: "suduo.tool.card_extras_failed", sessionId, message: logReason(error) });
       return { options };
+    }
+  }
+
+  /**
+   * 运维工具的卡（团队运维账号 K17）：按 OpsConsentPolicy——放行、拒绝都不出卡（工具调用到工具服务时再判一次，执行或回原因），
+   * 要问就带账号与语句的预览和对应的选项。出错时不出卡（工具服务照样会再判，要问就兜底挂起来问）。
+   */
+  private async opsCardExtras(sessionId: string, internal: Parameters<OpsTools["cardExtras"]>[1], args: unknown, options: ReadonlyArray<{ id: string; decision: string }>): Promise<ToolCardExtras> {
+    try {
+      const context = this.deps.context.toolContext(sessionId);
+      const ops = this.deps.opsTools;
+      if (context === null || ops === undefined) return { options };
+      return await ops.cardExtras(context, internal, args, this.readonlySession(sessionId));
+    } catch (error) {
+      this.log({ event: "suduo.tool.card_extras_failed", sessionId, message: logReason(error) });
+      return { skip: true };
     }
   }
 
@@ -241,12 +272,14 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
    * 的工具（C1-2，去上游列）。只读 / 写由 SuDuo 判定并重写 `readOnlyHint`（ADR-0020 第 2 条）：只读的一律标 true。
    */
   async listTools(grant: ToolGrant): Promise<McpToolDefinition[]> {
-    const own: McpToolDefinition[] = mcpToolSpecsFor(grant.toolNames, this.localeOf(grant.sessionId)).map((spec) => ({
-      name: spec.name,
-      description: spec.description,
-      inputSchema: spec.inputSchema,
-      annotations: suDuoToolRisk(internalToolName(spec.name)) === "read" ? { readOnlyHint: true } : WRITE_ANNOTATIONS,
-    }));
+    // 只读档的会话（评审会话）里 MySQL 查询标只读：Agent 在只读档不会来问写工具（Codex 直接拒），标只读让它照常调用，
+    // 由工具服务按参数决定（生产首次使用照样兜底出卡，团队运维账号 K17）。
+    const readonlySession = this.readonlySession(grant.sessionId);
+    const own: McpToolDefinition[] = mcpToolSpecsFor(grant.toolNames, this.localeOf(grant.sessionId)).map((spec) => {
+      const internal = internalToolName(spec.name);
+      const read = suDuoToolRisk(internal) === "read" || (readonlySession && isSuDuoOpsExecToolName(internal) && !isSuDuoOpsWriteToolName(internal));
+      return { name: spec.name, description: spec.description, inputSchema: spec.inputSchema, annotations: read ? { readOnlyHint: true } : WRITE_ANNOTATIONS };
+    });
     const capabilityIds = grant.capabilityIds ?? [];
     const registry = this.deps.capabilityTools;
     if (capabilityIds.length === 0 || registry === undefined) return own;
@@ -288,6 +321,14 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
       const reason = context.room !== undefined ? f.t.toolReply.dispatch.roomReadOnly(internal) : f.t.toolReply.dispatch.unknownTool(name);
       return toMcpResult(failure(reason));
     }
+    if (isOpsToolName(internal)) {
+      // 运维工具（团队运维账号 O2）：确认策略、只读档、取凭据与执行都在 OpsTools 里（K17）。
+      const result = await this.runOpsTool(context, internal, args, call, startedAt + (this.deps.mcpDraftAfterMs ?? (grant.toolTimeoutSec - MCP_DRAFT_MARGIN_SEC) * 1000), ticket).catch(
+        (error: unknown) => failure(f.t.toolReply.dispatch.runFailed(f.reasonOf(error))),
+      );
+      this.log({ event: "suduo.tool.mcp_call", sessionId, tool: internal, success: result.success, durationMs: Date.now() - startedAt });
+      return toMcpResult(limitToolResult(await this.explainMembership(context, result), f, OPS_RESULT_TEXT_LIMIT));
+    }
     if (isWriteTool(internal) && this.readonlySession(sessionId)) {
       // 只读档：用户选了只读，写调用一律不执行（不弹卡、不按完全同意放行；复核中 1，主线程定）。
       this.log({ event: "suduo.tool.readonly_denied", sessionId, tool: internal });
@@ -320,6 +361,70 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
     const localName = context.projectName === undefined || context.projectName === "" ? null : context.projectName;
     const name = membership.projectName?.(context.remoteProjectId) ?? localName;
     return failure(toolFormat(context.locale).t.toolReply.dispatch.notInProject(name));
+  }
+
+  /**
+   * 运维工具（团队运维账号 4.6）：列账号直接读；执行类按 OpsConsentPolicy 决定，要问时兜底挂起出卡（卡上带账号与语句），
+   * 到期、回合中断按「未同意」（不转草稿，同能力层 R10）。
+   */
+  private runOpsTool(
+    context: ToolSessionContext,
+    tool: string,
+    args: Record<string, unknown>,
+    call: { requestKey: string; signal: AbortSignal },
+    expiresAt: number,
+    ticket: boolean,
+  ): Promise<ToolResult> {
+    const ops = this.deps.opsTools;
+    const text = toolFormat(context.locale).t.toolReply;
+    if (ops === undefined) return Promise.resolve(failure(text.dispatch.unknownTool(tool)));
+    if (!isSuDuoOpsExecToolName(tool)) return ops.listAccounts(context);
+    const mcpName = mcpToolName(tool);
+    return ops.call(context, tool, args, {
+      signal: call.signal,
+      ticket,
+      readonly: this.readonlySession(context.sessionId),
+      confirm: (preview, options) => {
+        const agentId = this.safeAgentOf(context.sessionId);
+        const card: ToolCallConfirmationDto = {
+          tool: mcpName,
+          upstreamTool: null,
+          source: { kind: "suduo" },
+          risk: "write",
+          arguments: toolCallArguments(args),
+          agentId,
+          agentName: agentId === null ? null : (AGENT_CATALOG.find((agent) => agent.id === agentId)?.displayName ?? agentId),
+          channel: "fallback",
+          expiresAt,
+          ops: preview,
+        };
+        this.log({ event: "suduo.tool.awaiting_confirmation", sessionId: context.sessionId, tool, channel: "fallback" });
+        return this.askConfirmation(context.sessionId, card, mcpName, options, call, expiresAt);
+      },
+    });
+  }
+
+  /**
+   * 工具调用前确认卡上的决定（ApprovalService 转来，C1-2 之后的卡都走这里）：Agent 来问的运维卡被拒绝时记一条「未同意」
+   * 的使用记录（这次调用不会到工具服务）；被同意时记下这个账号本会话已确认（K18）。兜底卡的结局由挂着的调用自己记。从不抛错。
+   */
+  toolCallDecided(approval: ApprovalRecord, decision: ApprovalDecision, fallbackCard: boolean): void {
+    try {
+      const card = toolCallConfirmationOf(approval.requestPayload);
+      const preview: OpsToolCallPreviewDto | undefined = card?.ops;
+      const ops = this.deps.opsTools;
+      if (card === null || preview === undefined || ops === undefined) return;
+      const accepted = decision === "accept" || decision === "acceptForSession" || decision === "acceptAlways";
+      if (accepted) {
+        ops.rememberConfirmed(approval.sessionId, preview.account.id);
+        return;
+      }
+      if (fallbackCard || card.channel !== "agent") return;
+      const context = this.deps.context.toolContext(approval.sessionId);
+      if (context !== null) ops.recordDeclined(context, preview);
+    } catch (error) {
+      this.log({ event: "suduo.tool.decided_hook_failed", message: logReason(error) });
+    }
   }
 
   private async mcpWrite(
@@ -997,6 +1102,22 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
       this.log({ event: "suduo.tool.room_denied", sessionId: context.sessionId, tool: request.tool });
       return;
     }
+    if (isOpsToolName(request.tool)) {
+      // 旧的 dynamicTools 通道里的运维工具：同 MCP 通道（要问时兜底挂起来问）；Codex 撤回调用时中止。
+      if (!binding) {
+        await this.respond(event, request.callRef, failure(text.dispatch.threadMissing));
+        return;
+      }
+      const controller = new AbortController();
+      this.dynamicCalls.set(request.callRef, controller);
+      try {
+        const result = await this.runOpsTool(context, request.tool, args, { requestKey: request.callRef, signal: controller.signal }, Date.now() + DYNAMIC_CONFIRM_MS, false);
+        await this.respond(event, request.callRef, result, OPS_RESULT_TEXT_LIMIT);
+      } finally {
+        this.dynamicCalls.delete(request.callRef);
+      }
+      return;
+    }
     if (isLarkWriteTool(request.tool) || isRequirementCreateTool(request.tool)) {
       // 旧的 dynamicTools 通道（工具服务地址还没有时）：Lark 写工具与建需求同 MCP 通道兜底挂起来问；Codex 撤回调用时中止。
       if (!binding) {
@@ -1276,12 +1397,12 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
     }
   }
 
-  private async respond(event: RuntimeEventDraft, callRef: string, result: ToolResult): Promise<void> {
+  private async respond(event: RuntimeEventDraft, callRef: string, result: ToolResult, limit?: number): Promise<void> {
     if (!event.threadRef) {
       return;
     }
     const explained = await this.explainMembership(this.safeToolContext(event), result);
-    const limited = limitToolResult(explained, toolFormat(this.safeLocaleOf(() => this.sessionOf(event).sessionId)));
+    const limited = limitToolResult(explained, toolFormat(this.safeLocaleOf(() => this.sessionOf(event).sessionId)), limit);
     const outcome = await this.deliver(event.threadRef.runtimeId, callRef, limited);
     if (!outcome.delivered) {
       this.log({ event: "suduo.tool.respond_dropped", reason: "call no longer valid (connection replaced or withdrawn by Codex)" });
@@ -1456,7 +1577,9 @@ function isRecord(value: unknown): value is Record<string, JsonValue> {
  */
 function scopeTools(context: ToolSessionContext): string[] {
   const scope = scopeOf(context);
-  const names = scope === "requirement" || scope === "project" ? [...sessionToolNames(scope), ...LARK_TOOL_NAMES] : sessionToolNames(scope);
+  const base = scope === "requirement" || scope === "project" ? [...sessionToolNames(scope), ...LARK_TOOL_NAMES] : sessionToolNames(scope);
+  // 运维工具（K16）：只在有分配时挂，这里一律认得，实际挂没挂以令牌授予的为准；房间不挂。
+  const names = opsScope(scope) ? [...base, ...OPS_TOOL_NAMES] : base;
   return context.reviewer === true ? [...names, "suduo_review_submit"] : names;
 }
 

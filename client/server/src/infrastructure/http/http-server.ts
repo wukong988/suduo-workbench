@@ -112,6 +112,7 @@ import { registerCodexAccountRoutes, type CodexAccountRouteDependencies } from "
 import { registerLarkRoutes, type LarkRouteDependencies } from "./routes/lark-routes.js";
 import { registerLarkBoardRoutes, type LarkBoardRouteDependencies } from "./routes/lark-board-routes.js";
 import { registerChangeProposalRoutes, type ChangeProposalRouteDependencies } from "./routes/change-proposals-routes.js";
+import { registerOpsRoutes, type OpsRouteDependencies } from "./routes/ops-routes.js";
 import { registerCapabilitiesRoutes, SKILL_BODY_LIMIT, type CapabilitiesRouteDependencies } from "./routes/capabilities-routes.js";
 import { MCP_ENDPOINT_PATH, registerMcpEndpoint, type McpToolHost } from "../mcp/mcp-endpoint.js";
 import type { ToolTokenRegistry } from "../mcp/tool-tokens.js";
@@ -153,6 +154,7 @@ export interface HttpServerDependencies
     LarkRouteDependencies,
     LarkBoardRouteDependencies,
     ChangeProposalRouteDependencies,
+    OpsRouteDependencies,
     CapabilitiesRouteDependencies,
     McpRouteDependencies,
     LocalDirectoryRouteDependencies,
@@ -198,7 +200,11 @@ export interface HttpServerDependencies
     attachBrowser(response: ServerResponse): () => void;
   };
   /** 会话关联的 SuDuo 上下文 GET /api/v1/sessions/:id/context（ADR-0008）；optional 保持旧测试兼容。 */
-  sessionContext?: { describe(sessionId: string): SessionContextDto };
+  sessionContext?: {
+    describe(sessionId: string): SessionContextDto;
+    /** 另带「运维账号：N 个可用」（团队运维账号 4.4）；不传时用 describe。 */
+    describeAsync?(sessionId: string): Promise<SessionContextDto>;
+  };
   /** 实际运行时的 CODEX_HOME；配置文件专用打开端点只允许此路径。 */
   codexHome?: string;
   /** 仅供专用 config-file/open 路由测试替换，生产默认走系统打开器。 */
@@ -332,6 +338,7 @@ export function buildHttpServer(
   registerLarkRoutes(server, dependencies);
   registerLarkBoardRoutes(server, dependencies);
   registerChangeProposalRoutes(server, dependencies);
+  registerOpsRoutes(server, dependencies);
   registerCapabilitiesRoutes(server, dependencies);
   if (dependencies.mcp) {
     registerMcpRoutes(server, { mcp: dependencies.mcp });
@@ -821,7 +828,8 @@ export function buildHttpServer(
       if (!dependencies.sessionContext) {
         throw new ApiError(503, "DEPENDENCY_UNAVAILABLE", (t) => t.http.sessionContextUnavailable);
       }
-      return dependencies.sessionContext.describe(request.params.sessionId);
+      const context = dependencies.sessionContext;
+      return context.describeAsync === undefined ? context.describe(request.params.sessionId) : context.describeAsync(request.params.sessionId);
     },
   );
 

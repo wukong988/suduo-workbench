@@ -85,6 +85,7 @@ import { LaunchAccess, OPENAI_DEFAULT_BASE_URL } from "./application/agents/laun
 import { agentKeyRef, LocalSecretStore } from "./application/secrets/local-secret-store.js";
 import { LarkAuth } from "./application/lark/lark-auth.js";
 import { larkCacheSignal, LarkBoardService } from "./application/lark/lark-board-service.js";
+import { OpsTools, opsCacheSignal } from "./application/ops/ops-tools.js";
 import { LarkCommentService } from "./application/lark/lark-comment-service.js";
 import { LarkChangeExecutor } from "./application/lark/lark-change-executor.js";
 import { LarkTools } from "./application/session-tools/lark-tools.js";
@@ -676,6 +677,29 @@ export function createSuDuoApplication(
       return mapping !== null && mapping.serverOrigin !== null && current !== null && mapping.serverOrigin !== current;
     },
   });
+  // 团队运维账号（O2，ADR-0025）：会话里的运维工具、查看密码、测试连接。凭据执行时现取、用完即丢；使用记录上报云端。
+  const opsTools = new OpsTools({
+    remote: requirementsRemote,
+    approvals,
+    consent: toolConsent,
+    usageSession: (sessionId) => {
+      const session = sessions.getById(sessionId);
+      if (session === null) return null;
+      const requirementNumber = requirementSessionRefs.getBySessionId(sessionId)?.requirementNumber ?? null;
+      const externalItemId = externalSessionRefs.getBySessionId(sessionId)?.externalItemId ?? null;
+      return {
+        localSessionId: sessionId,
+        title: session.title,
+        agent: session.agentId,
+        ...(requirementNumber === null ? {} : { requirementNumber }),
+        ...(externalItemId === null ? {} : { externalItemId }),
+      };
+    },
+  });
+  sessionContext.setOps({
+    mountable: (remoteProjectId) => opsTools.mountable(remoteProjectId),
+    availableCount: (remoteProjectId) => opsTools.availableCount(remoteProjectId),
+  });
   const sessionTools = new SessionToolService({
     runtimes: registry,
     threads,
@@ -700,6 +724,7 @@ export function createSuDuoApplication(
       },
       knownProjectName: (remoteProjectId) => requirementsRemote.knownProjectName(remoteProjectId),
     }),
+    opsTools,
   });
   // 登录 / 退出 / 改服务地址后：上游推送重连、本机 Agent 重新登记、续期重新排期（下方组装后绑定）。
   let remoteConnectionChanged: () => void = () => undefined;
@@ -1107,6 +1132,9 @@ export function createSuDuoApplication(
   // 与转给浏览器的是同一帧、同步处理：浏览器据此发出的重取一定在缓存丢掉之后才到。
   remoteEvents.subscribe((signal) => {
     if (signal.type !== "event") return;
+    // 运维账号或分配、项目成员变了：丢掉会话工具的账号缓存（会话信息里的可用数随之对上；执行前本来就重取）。
+    const ops = opsCacheSignal(signal.event);
+    if (ops !== null) opsTools.dropCache(ops.projectId);
     const lark = larkCacheSignal(signal.event);
     if (lark === null) return;
     larkBoard.dropCache(lark.projectId);
@@ -1164,6 +1192,7 @@ export function createSuDuoApplication(
     onRefreshed: () => remoteEvents.restart(),
   });
   remoteConnectionChanged = () => {
+    opsTools.dropCache();
     remoteEvents.restart();
     presence.restart();
     tokenRefresher.reschedule();
@@ -1257,6 +1286,7 @@ export function createSuDuoApplication(
     lark: larkAuth,
     larkBoard: { service: larkBoard, remote: requirementsRemote, onBoardChanged: (projectId) => larkTools.dropProject(projectId), comments: larkComments },
     changeProposals: { service: changeProposals, remote: requirementsRemote },
+    ops: { remote: requirementsRemote, tools: opsTools },
     capabilities: { store: capabilityStore, pool: upstreamMcp, skills: skillInstaller },
     sessionAiRules: projectRulesService,
     aiActivity,

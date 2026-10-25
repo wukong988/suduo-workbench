@@ -26,7 +26,7 @@ import type {
   RoomTaskSessionRepository,
 } from "../../infrastructure/db/repositories/room-task-session-repository.js";
 import type { RequirementsRemoteClient } from "../../infrastructure/requirements-v2/remote-client.js";
-import { isLarkToolName, sessionToolNames, sessionToolSpecs } from "./catalog.js";
+import { isLarkToolName, isOpsToolName, sessionToolNames, sessionToolSpecs } from "./catalog.js";
 import {
   formatBytes,
   formatTime,
@@ -150,6 +150,19 @@ function externalRules(p: PromptMessages, l: LarkPromptMessages): string[] {
   ];
 }
 
+/** 挂了运维工具的会话（团队运维账号 D2、K16）：开场只写一句，不列清单。 */
+function opsRules(t: ToolFormat["t"]): string[] {
+  return bullets(t.opsTools.rules.mounted);
+}
+
+/** 会话里用运维账号需要的东西（团队运维账号 O2，组装时接上）：挂不挂、现在有几个可用。 */
+export interface SessionContextOps {
+  /** 本会话项目里有分配给我的账号（且云端支持运维账号）。 */
+  mountable(remoteProjectId: string): Promise<boolean>;
+  /** 分配给我的账号现在有几个；查不到为 null。 */
+  availableCount(remoteProjectId: string): Promise<number | null>;
+}
+
 /** 会话里用 Lark 需要的东西（需求看板接入 Lark X4，组装时接上）：看板配置、以本人身份读一行、以谁的身份。 */
 export interface SessionContextLark {
   /** 项目接入的 Lark 看板；没接为 null。 */
@@ -203,6 +216,35 @@ export class SessionContextService {
   private larkToolsOf(sessionId: string): boolean | undefined {
     const names = this.deps.toolNamesOf?.(sessionId) ?? null;
     return names === null ? undefined : names.some((name) => isLarkToolName(name));
+  }
+
+  /** 运维账号（O2）：本机服务组装时接上；没接时不挂运维工具。 */
+  private ops: SessionContextOps | null = null;
+
+  setOps(ops: SessionContextOps): void {
+    this.ops = ops;
+  }
+
+  /** 建会话时挂不挂运维工具（K16）：查不到按不挂（开场那句必须是真的）。 */
+  async opsMounted(remoteProjectId: string): Promise<boolean> {
+    if (this.ops === null) return false;
+    return this.ops.mountable(remoteProjectId).catch(() => false);
+  }
+
+  /** 这个会话挂没挂运维工具（建会话时定下）；不知道为 undefined。 */
+  private opsToolsOf(sessionId: string): boolean | undefined {
+    const names = this.deps.toolNamesOf?.(sessionId) ?? null;
+    return names === null ? undefined : names.some((name) => isOpsToolName(name));
+  }
+
+  /**
+   * 会话页要的上下文，另带「运维账号：N 个可用」（需求 4.4「会话信息」）：只在这个会话挂了运维工具时查（账号元数据缓存 30 秒）。
+   */
+  async describeAsync(sessionId: string): Promise<SessionContextDto> {
+    const base = this.describe(sessionId);
+    if (this.ops === null || base.remoteProjectId === null || this.opsToolsOf(sessionId) !== true) return base;
+    const available = await this.ops.availableCount(base.remoteProjectId).catch(() => null);
+    return { ...base, opsAccounts: { available } };
   }
 
   /** Lark（X4）：本机服务组装时接上；没接时不挂 Lark 工具，从 Lark 行开的会话的卡只有标题。 */
@@ -480,16 +522,26 @@ export class SessionContextService {
   }): Promise<ThreadSetup> {
     const t = toolFormat(input.locale).t;
     const p = t.prompt;
-    const [card, rules, lark] = await Promise.all([
+    const [card, rules, lark, ops] = await Promise.all([
       this.requirementCard({ ...input, personal: true }),
       this.projectAiRules(input.requirement.projectId, input.locale),
       this.larkMounted(input.requirement.projectId),
+      this.opsMounted(input.requirement.projectId),
     ]);
     // 规则在前（SuDuo 的规则、项目 AI 规范）、需求证据在后，免得证据里的文字被当成规则的一部分。
-    const lines = [card[0] ?? p.requirementTitle, "", ...requirementRules(p), ...(lark ? larkRules(t.larkTools) : []), ...rules.lines, "", ...card.slice(1)];
+    const lines = [
+      card[0] ?? p.requirementTitle,
+      "",
+      ...requirementRules(p),
+      ...(lark ? larkRules(t.larkTools) : []),
+      ...(ops ? opsRules(t) : []),
+      ...rules.lines,
+      "",
+      ...card.slice(1),
+    ];
     return {
       developerInstructions: lines.join("\n"),
-      dynamicTools: sessionToolSpecs("requirement", input.locale, { lark }),
+      dynamicTools: sessionToolSpecs("requirement", input.locale, { lark, ops }),
       ...(rules.version === undefined ? {} : { rulesVersion: rules.version }),
     };
   }
@@ -703,13 +755,13 @@ export class SessionContextService {
     if (agents.length > 0) {
       lines.push(p.card.agentsFiles(agents));
     }
-    const lark = await this.larkMounted(input.remoteProjectId);
-    lines.push("", ...projectRules(p), ...(lark ? larkRules(f.t.larkTools) : []));
+    const [lark, ops] = await Promise.all([this.larkMounted(input.remoteProjectId), this.opsMounted(input.remoteProjectId)]);
+    lines.push("", ...projectRules(p), ...(lark ? larkRules(f.t.larkTools) : []), ...(ops ? opsRules(f.t) : []));
     const rules = await this.projectAiRules(input.remoteProjectId, input.locale);
     lines.push(...rules.lines);
     return {
       developerInstructions: lines.join("\n"),
-      dynamicTools: sessionToolSpecs("project", input.locale, { lark }),
+      dynamicTools: sessionToolSpecs("project", input.locale, { lark, ops }),
       ...(rules.version === undefined ? {} : { rulesVersion: rules.version }),
     };
   }
@@ -736,7 +788,7 @@ export class SessionContextService {
       record?.priority?.name ?? null,
       record === null || record.assignee.length === 0 ? null : record.assignee.join(", "),
     );
-    const [rules, notes, agents, handoffs] = await Promise.all([
+    const [rules, notes, agents, handoffs, ops] = await Promise.all([
       this.projectAiRules(input.remoteProjectId, input.locale),
       code === null
         ? Promise.resolve<Settled<null>>({ ok: true, value: null })
@@ -751,6 +803,7 @@ export class SessionContextService {
             (response) => response.items.filter((item) => item.kind === "handoff" && item.retractedAt === null),
             () => [],
           ),
+      this.opsMounted(input.remoteProjectId),
     ]);
     const evidence = record === null ? [] : externalEvidence(record, f);
     if (handoffs.length > 0) {
@@ -762,6 +815,7 @@ export class SessionContextService {
       card.workingOn(heading),
       "",
       ...externalRules(p, l),
+      ...(ops ? opsRules(f.t) : []),
       ...rules.lines,
       "",
       card.location(f.t.lark.sites[target.site], target.baseToken, target.tableId, target.recordId) + " " + l.rules.externalDefault,
@@ -784,7 +838,7 @@ export class SessionContextService {
     if (agents.length > 0) lines.push(p.card.agentsFiles(agents));
     return {
       developerInstructions: lines.join("\n"),
-      dynamicTools: sessionToolSpecs("external", input.locale),
+      dynamicTools: sessionToolSpecs("external", input.locale, { ops }),
       ...(rules.version === undefined ? {} : { rulesVersion: rules.version }),
     };
   }
@@ -849,7 +903,7 @@ export class SessionContextService {
         // 需求查不到也要能继续对话：给一张最小的卡，工具照挂（项目接了 Lark 看板时 Lark 工具也照挂，K13），模型可以自己再查。
         const f = toolFormat(context.locale);
         const p = f.t.prompt;
-        const lark = await this.larkMounted(ref.remoteProjectId);
+        const [lark, ops] = await Promise.all([this.larkMounted(ref.remoteProjectId), this.opsMounted(ref.remoteProjectId)]);
         return {
           developerInstructions: [
             p.requirementTitle,
@@ -861,8 +915,9 @@ export class SessionContextService {
             "",
             ...requirementRules(p),
             ...(lark ? larkRules(f.t.larkTools) : []),
+            ...(ops ? opsRules(f.t) : []),
           ].join("\n"),
-          dynamicTools: sessionToolSpecs("requirement", context.locale, { lark }),
+          dynamicTools: sessionToolSpecs("requirement", context.locale, { lark, ops }),
         };
       }
     }

@@ -33,12 +33,15 @@ export function textResult(text: string, success = true): ToolResult {
   return { success, contentItems: [{ type: "inputText", text }] };
 }
 
-/** 回包前按会话语言截断超长的文字（「…（以下省略）」/「… (truncated)」）。所有工具结果都经过这里。 */
-export function limitToolResult(result: ToolResult, f: ToolFormat): ToolResult {
+/**
+ * 回包前按会话语言截断超长的文字（「…（以下省略）」/「… (truncated)」）。所有工具结果都经过这里。运维工具的结果由执行器按
+ * 自己的上限截过（团队运维账号 K20：结果总长 256 KB），传更大的 limit。
+ */
+export function limitToolResult(result: ToolResult, f: ToolFormat, limit: number = TOOL_TEXT_LIMIT): ToolResult {
   return {
     ...result,
     contentItems: result.contentItems.map((item) =>
-      item.type === "inputText" ? { ...item, text: f.truncate(item.text, TOOL_TEXT_LIMIT) } : item,
+      item.type === "inputText" ? { ...item, text: f.truncate(item.text, limit) } : item,
     ),
   };
 }

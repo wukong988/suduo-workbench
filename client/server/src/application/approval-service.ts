@@ -34,6 +34,11 @@ export interface ToolConfirmationHandler {
   confirm(approval: ApprovalRecord, decision: ApprovalDecision): Promise<JsonValue>;
   /** 一张审批卡刚作废（传作废前的记录）：Agent 来问的发评论卡据此留成待发出草稿（C1-2）。从不抛错。 */
   orphaned?(approval: ApprovalRecord): void;
+  /**
+   * 用户在工具调用前确认卡上做了决定（团队运维账号 O2）：运维卡被拒绝时记一条「未同意」的使用记录、被同意时记下这个账号
+   * 本会话已确认。fallbackCard = 工具服务兜底挂起的卡（结局由挂着的调用自己记）。从不抛错。
+   */
+  toolCallDecided?(approval: ApprovalRecord, decision: ApprovalDecision, fallbackCard: boolean): void;
 }
 
 /**
@@ -127,6 +132,7 @@ export class ApprovalService {
     const toolConfirmations = this.toolConfirmations;
     const isToolConfirmation = toolConfirmations?.isToolConfirmation(deciding) === true;
     this.recordToolCallConsent(deciding, input.decision, isToolConfirmation);
+    if (toolCallConfirmationOf(deciding.requestPayload) !== null) toolConfirmations?.toolCallDecided?.(deciding, input.decision, isToolConfirmation);
     if (toolConfirmations !== null && isToolConfirmation) {
       // 工具确认卡：执行（或不执行）对外写操作并回复工具调用，结果随审批入账。
       const outcome = await toolConfirmations.confirm(deciding, input.decision);

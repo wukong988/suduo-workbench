@@ -7,14 +7,19 @@ import {
   REVIEW_FOCUSES,
   REVIEW_SEVERITIES,
   SUDUO_LARK_TOOL_NAMES,
+  SUDUO_OPS_TOOL_NAMES,
   SUDUO_WRITE_TOOL_NAMES,
   isSuDuoLarkToolName,
+  isSuDuoOpsExecToolName,
+  isSuDuoOpsToolName,
+  isSuDuoOpsWriteToolName,
   isSuDuoLarkCommentCreateToolName,
   isSuDuoLarkWriteToolName,
   type ActiveSuDuoToolName,
   type Locale,
   type RuntimeToolSpec,
   type SuDuoLarkToolName,
+  type SuDuoOpsToolName,
 } from "@suduo/client-contracts";
 import { messagesFor, type ServerMessages } from "../../i18n/messages/index.js";
 
@@ -235,6 +240,77 @@ function larkSpecs(locale: Locale): Record<SuDuoLarkToolName, RuntimeToolSpec> {
       inputSchema: { type: "object", properties: { record_id: recordId(spec.recordDelete.recordId) }, required: ["record_id"], additionalProperties: false },
     },
   };
+}
+
+/**
+ * 会话里的运维工具（团队运维账号 4.4，技术设计 K16）：本会话项目里有分配给我的账号时在需求会话、项目会话、从 Lark 行开的会话上加
+ * （建会话时向云端查一次定下）；账号只是参数。评审会话、并行试做去掉写的两个（reviewerDropsTool / trialDropsTool）。
+ */
+function opsSpecs(locale: Locale): Record<SuDuoOpsToolName, RuntimeToolSpec> {
+  const d = messagesFor(locale).toolSpec;
+  const spec = messagesFor(locale).opsTools.spec;
+  const account = (description: string) => ({ type: "string", description });
+  return {
+    suduo_ops_accounts: {
+      name: "suduo_ops_accounts",
+      description: spec.accounts.description + d.textReturn("suduo_ops_accounts"),
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    },
+    suduo_mysql_query: {
+      name: "suduo_mysql_query",
+      description: spec.mysqlQuery.description + d.textReturn("suduo_mysql_query"),
+      inputSchema: {
+        type: "object",
+        properties: {
+          account: account(spec.mysqlQuery.account),
+          sql: { type: "string", description: spec.mysqlQuery.sql },
+          maxRows: { type: "integer", minimum: 1, maximum: 1000, description: spec.mysqlQuery.maxRows },
+        },
+        required: ["account", "sql"],
+        additionalProperties: false,
+      },
+    },
+    suduo_mysql_execute: {
+      name: "suduo_mysql_execute",
+      description: spec.mysqlExecute.description + d.textReturn("suduo_mysql_execute"),
+      inputSchema: {
+        type: "object",
+        properties: { account: account(spec.mysqlExecute.account), sql: { type: "string", description: spec.mysqlExecute.sql } },
+        required: ["account", "sql"],
+        additionalProperties: false,
+      },
+    },
+    suduo_ssh_exec: {
+      name: "suduo_ssh_exec",
+      description: spec.sshExec.description + d.textReturn("suduo_ssh_exec"),
+      inputSchema: {
+        type: "object",
+        properties: {
+          account: account(spec.sshExec.account),
+          command: { type: "string", description: spec.sshExec.command },
+          timeoutSec: { type: "integer", minimum: 1, maximum: 600, description: spec.sshExec.timeoutSec },
+        },
+        required: ["account", "command"],
+        additionalProperties: false,
+      },
+    },
+  };
+}
+
+export const OPS_TOOL_NAMES: readonly SuDuoOpsToolName[] = SUDUO_OPS_TOOL_NAMES;
+
+export function isOpsToolName(name: string): name is SuDuoOpsToolName {
+  return isSuDuoOpsToolName(name);
+}
+
+/** 执行类运维工具（查询、执行、SSH）：确认按参数里的账号逐次决定（OpsConsentPolicy）。 */
+export function isOpsExecTool(name: string): boolean {
+  return isSuDuoOpsExecToolName(name);
+}
+
+/** 写类运维工具（MySQL 执行、SSH 命令）。 */
+export function isOpsWriteTool(name: string): boolean {
+  return isSuDuoOpsWriteToolName(name);
 }
 
 /** 建需求（「会话里查需求与建需求」4.2）。 */
@@ -563,7 +639,8 @@ export function delegateChildDropsTool(name: string): boolean {
 
 /** 评审会话不挂的工具（技术设计 2.9）：结论笔记、对外写、委派与请求评审、提交交接包；另加 `review_submit`。 */
 export function reviewerDropsTool(name: string): boolean {
-  return isDelegationToolName(name) || isReviewToolName(name) || isWriteTool(name) || name === "suduo_notes_save" || name === "suduo_handoff_submit";
+  // 运维工具只留列账号与查询（团队运维账号 4.4：评审会话只读，K16）。
+  return isDelegationToolName(name) || isReviewToolName(name) || isWriteTool(name) || isOpsWriteTool(name) || name === "suduo_notes_save" || name === "suduo_handoff_submit";
 }
 
 /**
@@ -571,7 +648,8 @@ export function reviewerDropsTool(name: string): boolean {
  * R17）、提交交接包；结论笔记也不给（它在自己的 worktree 里，删了就没了；结论记在主线上）。
  */
 export function trialDropsTool(name: string): boolean {
-  return isDelegationToolName(name) || isReviewToolName(name) || isWriteTool(name) || name === "suduo_notes_save" || name === "suduo_handoff_submit";
+  // 运维的写（MySQL 执行、SSH 命令）同对外写：多版并行不应同时改同一个库、同一台服务器（R17 的同一理由）。
+  return isDelegationToolName(name) || isReviewToolName(name) || isWriteTool(name) || isOpsWriteTool(name) || name === "suduo_notes_save" || name === "suduo_handoff_submit";
 }
 
 /** 评审会话的工具（建评审会话时加在 scope 的工具之外）。 */
@@ -626,9 +704,10 @@ export type SessionToolScope = "requirement" | "project" | "external" | "room" |
 
 /**
  * 工具定义按会话的语言给出（建线程时下发，之后不变）。`lark`：项目接了 Lark 看板时在需求会话、项目会话上加 Lark 工具
- * （K13；从 Lark 行开的会话本来就有）。
+ * （K13；从 Lark 行开的会话本来就有）。`ops`：本会话项目里有分配给我的运维账号时在需求会话、项目会话、从 Lark 行开的会话上加
+ * 运维工具（团队运维账号 K16）；房间三种 scope 不加。
  */
-export function sessionToolSpecs(scope: SessionToolScope, locale: Locale, options: { lark?: boolean } = {}): RuntimeToolSpec[] {
+export function sessionToolSpecs(scope: SessionToolScope, locale: Locale, options: { lark?: boolean; ops?: boolean } = {}): RuntimeToolSpec[] {
   const d = messagesFor(locale).toolSpec;
   const larks = larkSpecs(locale);
   const specs = requirementSpecs(d);
@@ -637,10 +716,14 @@ export function sessionToolSpecs(scope: SessionToolScope, locale: Locale, option
   const delegations = delegationSpecs(locale, d);
   const reviews = reviewSpecs(locale, d);
   const handoffs = handoffSpecs(locale, d);
-  const names = options.lark === true && (scope === "requirement" || scope === "project") ? [...sessionToolNames(scope), ...LARK_TOOL_NAMES] : sessionToolNames(scope);
+  const ops = opsSpecs(locale);
+  const base = options.lark === true && (scope === "requirement" || scope === "project") ? [...sessionToolNames(scope), ...LARK_TOOL_NAMES] : sessionToolNames(scope);
+  const names = options.ops === true && opsScope(scope) ? [...base, ...OPS_TOOL_NAMES] : base;
   return names.map((name) =>
     isChangeProposeToolName(name)
       ? changeProposeSpec(locale)
+      : isOpsToolName(name)
+      ? ops[name]
       : isLarkToolName(name)
       ? larks[name]
       : isRoomToolName(name)
@@ -675,6 +758,11 @@ export function sessionToolNames(scope: SessionToolScope): string[] {
   }
 }
 
+/** 能挂运维工具的 scope（K16）：需求会话、项目会话、从 Lark 行开的会话（含它们的委派子会话、评审会话）。 */
+export function opsScope(scope: SessionToolScope): boolean {
+  return scope === "requirement" || scope === "project" || scope === "external";
+}
+
 export function isRoomToolName(name: string): name is RoomToolName {
   return (ROOM_TOOL_NAMES as readonly string[]).includes(name);
 }
@@ -705,7 +793,8 @@ export function isLarkCommentCreateTool(name: string): boolean {
  * 自己的数据、有自己的确认流程（改动提案由讨论里的人确认后才写 Lark），与 C1-2 之前一样直接执行。下发清单时据此标 `readOnlyHint`。
  */
 export function suDuoToolRisk(internal: string): "read" | "write" {
-  return isWriteTool(internal) ? "write" : "read";
+  // 运维的三个执行工具一律标写（K17）：让三家 Agent 都在调用前来问，SuDuo 再按参数里的账号决定放行、出卡还是拒绝。
+  return isWriteTool(internal) || isOpsExecTool(internal) ? "write" : "read";
 }
 
 /** 经 SuDuo 本机 MCP 工具服务（ADR-0015）下发时去掉的前缀：各家 Agent 会自己加服务名前缀（S0 实测）。 */
@@ -730,6 +819,7 @@ const KNOWN_TOOL_NAMES = new Set<string>([
   ...REVIEW_TOOL_NAMES,
   ...HANDOFF_TOOL_NAMES,
   ...LARK_TOOL_NAMES,
+  ...OPS_TOOL_NAMES,
   CHANGE_PROPOSE_TOOL_NAME,
 ]);
 
@@ -752,9 +842,12 @@ export function mcpToolSpecsFor(toolNames: readonly string[], locale: Locale): R
   const reviews = reviewSpecs(locale, d);
   const handoffs = handoffSpecs(locale, d);
   const larks = larkSpecs(locale);
+  const ops = opsSpecs(locale);
   return toolNames.flatMap((name): RuntimeToolSpec[] => {
     const spec = isChangeProposeToolName(name)
       ? changeProposeSpec(locale)
+      : isOpsToolName(name)
+      ? ops[name]
       : isLarkToolName(name)
       ? larks[name]
       : isRoomToolName(name)

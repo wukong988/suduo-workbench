@@ -91,6 +91,13 @@ import type {
   ListExternalItemsQuery,
   ListExternalItemsResponse,
   RecordExternalWriteRequest,
+  FinishOpsUsageRequest,
+  FinishOpsUsageResponse,
+  ListOpsAccountsResponse,
+  OpsCredentialRequest,
+  OpsCredentialResponse,
+  OpsUsageRecordDto,
+  RecordOpsUsageRequest,
 } from "@suduo/cloud-contracts";
 import { REQUIREMENTS_V2_ERROR_CODES, type RequirementsV2ErrorCode } from "@suduo/cloud-contracts";
 import type { Locale } from "@suduo/client-contracts";
@@ -1050,6 +1057,53 @@ export class RequirementsRemoteClient {
       method: "POST",
       authenticated: true,
     });
+  }
+
+  // ── 团队运维账号（O2；技术设计 K14、4.5）：会话工具取账号元数据、取凭据、记使用记录。凭据只在返回值里，不记日志。
+
+  listOpsAccounts(projectId: string): Promise<ListOpsAccountsResponse> {
+    return this.request<ListOpsAccountsResponse>(`/v2/projects/${encodeURIComponent(projectId)}/ops-accounts`, { authenticated: true });
+  }
+
+  /** 取凭据（云端先记一条使用记录再给）：返回值里有明文，调用方只在内存里用、用完即丢（R4）。 */
+  opsCredential(accountId: string, input: OpsCredentialRequest): Promise<OpsCredentialResponse> {
+    return this.request<OpsCredentialResponse>(`/v2/ops-accounts/${encodeURIComponent(accountId)}/credential`, {
+      method: "POST",
+      body: input,
+      authenticated: true,
+    });
+  }
+
+  /** 记一条没有执行的使用记录（被拒、没同意、取凭据之前就失败）。 */
+  recordOpsUsage(projectId: string, input: RecordOpsUsageRequest): Promise<OpsUsageRecordDto> {
+    return this.request<OpsUsageRecordDto>(`/v2/projects/${encodeURIComponent(projectId)}/ops-usage`, {
+      method: "POST",
+      body: input,
+      authenticated: true,
+    });
+  }
+
+  /** 执行后补结果（已补过的云端回原记录与 alreadyFinished，不报错）。 */
+  finishOpsUsage(usageId: string, input: FinishOpsUsageRequest): Promise<FinishOpsUsageResponse> {
+    return this.request<FinishOpsUsageResponse>(`/v2/ops-usage/${encodeURIComponent(usageId)}`, {
+      method: "PATCH",
+      body: input,
+      authenticated: true,
+    });
+  }
+
+  /** 云端声明支持的功能（健康检查的 features）；没配置服务地址为 null。 */
+  async cloudFeatures(): Promise<string[] | null> {
+    const baseUrl = this.settings.getBaseUrl();
+    if (baseUrl === null) return null;
+    return (await this.testConnection(baseUrl, "en")).features;
+  }
+
+  /** 当前登录的成员（本机保存的登录态里记的）；没登录为 null。 */
+  currentUserId(): string | null {
+    const baseUrl = this.settings.getBaseUrl();
+    if (baseUrl === null) return null;
+    return this.credentials.getForBaseUrl(baseUrl)?.user.id ?? null;
   }
 
   /**

@@ -1,0 +1,345 @@
+import { createConnection, type Connection, type ConnectionOptions, type FieldPacket } from "mysql2";
+import { OpsExecError, toOpsError } from "./ops-errors.js";
+
+/**
+ * MySQL 执行器（团队运维账号 4.4；技术设计 K19、K20）：每次调用一条新连接，用完就断，凭据只在这一次调用的参数里。
+ * - 查询：`SET SESSION MAX_EXECUTION_TIME`（不支持的服务器忽略）→ `START TRANSACTION READ ONLY` → 流式读结果，
+ *   到行数 / 总长上限即停止并断开 → `ROLLBACK`；
+ * - 执行：直接执行（自动提交），返回影响行数与警告；万一返回了结果集也按查询的上限读；
+ * - 都关掉多语句（驱动默认）与 LOCAL INFILE（不让服务器读这台电脑上的文件）；TLS「要求」时带 `ssl`（只要求加密，
+ *   不校验证书，同 MySQL 客户端的 `--ssl-mode=REQUIRED`）。
+ * - 本机计时到点时先用另一条连接 `KILL QUERY` 那条语句（尽力而为），再断开。
+ */
+
+export interface MysqlTarget {
+  host: string;
+  port: number;
+  username: string;
+  password: string;
+  database?: string;
+  tls: "off" | "required";
+}
+
+export interface MysqlLimits {
+  /** 连接超时（毫秒），默认 10 秒。 */
+  connectTimeoutMs?: number;
+  /** 本机最长等多久（毫秒）：查询默认 30 秒（另有服务器端 MAX_EXECUTION_TIME），执行默认 60 秒。 */
+  timeoutMs?: number;
+  /** 最多读几行。 */
+  maxRows?: number;
+  /** 单元格最多多少字。 */
+  cellMax?: number;
+  /** 结果总长（按 UTF-8 字节估算）上限。 */
+  totalBytes?: number;
+  signal?: AbortSignal;
+}
+
+/** 渲染后的单元格：字符串、数字或 NULL。 */
+export type MysqlCell = string | number | null;
+
+export interface MysqlRows {
+  columns: string[];
+  rows: MysqlCell[][];
+  /** 因为行数、总长上限没读完（停止读取并断开了）。 */
+  truncatedRows: boolean;
+  truncatedBytes: boolean;
+  /** 有单元格超过了单元格上限、被截断。 */
+  truncatedCells: boolean;
+}
+
+export interface MysqlQueryResult extends MysqlRows {
+  durationMs: number;
+  serverVersion: string | null;
+}
+
+export interface MysqlExecuteResult {
+  affectedRows: number;
+  changedRows: number | null;
+  insertId: number | string | null;
+  warningCount: number;
+  warnings: Array<{ level: string; code: number | string; message: string }>;
+  info: string | null;
+  /** 语句返回了结果集（例如调用了返回结果的存储过程）：按查询的上限读到的部分。 */
+  resultSet: MysqlRows | null;
+  durationMs: number;
+}
+
+export const MYSQL_DEFAULTS = {
+  connectTimeoutMs: 10_000,
+  queryTimeoutMs: 30_000,
+  executeTimeoutMs: 60_000,
+  maxRows: 200,
+  maxRowsLimit: 1_000,
+  cellMax: 2_000,
+  totalBytes: 256 * 1024,
+} as const;
+
+/** 在只读事务里执行一条读语句（调用方已判定为读）。 */
+export async function runMysqlQuery(target: MysqlTarget, sql: string, limits: MysqlLimits = {}): Promise<MysqlQueryResult> {
+  const timeoutMs = limits.timeoutMs ?? MYSQL_DEFAULTS.queryTimeoutMs;
+  return withConnection(target, limits, timeoutMs, async (connection, started) => {
+    // 服务器端的执行时限（只管 SELECT）；MariaDB 等不认这个变量，忽略报错。本机另有计时。
+    await run(connection, `SET SESSION MAX_EXECUTION_TIME=${String(Math.max(1, Math.round(timeoutMs)))}`).catch((error: unknown) => {
+      // 只忽略服务器不认这个变量 / 这种写法的报错（MariaDB 等）；连不上、认证失败照样抛出。
+      if (!isUnsupportedVariable(error)) throw error;
+    });
+    await run(connection, "START TRANSACTION READ ONLY");
+    const rows = await streamRows(connection, sql, limits);
+    if (!rows.rows.truncatedRows && !rows.rows.truncatedBytes) await run(connection, "ROLLBACK").catch(() => undefined);
+    return { ...rows.rows, durationMs: Date.now() - started, serverVersion: serverVersionOf(connection) };
+  });
+}
+
+/** 执行一条写语句（自动提交）。 */
+export async function runMysqlExecute(target: MysqlTarget, sql: string, limits: MysqlLimits = {}): Promise<MysqlExecuteResult> {
+  const timeoutMs = limits.timeoutMs ?? MYSQL_DEFAULTS.executeTimeoutMs;
+  return withConnection(target, limits, timeoutMs, async (connection, started) => {
+    const outcome = await streamRows(connection, sql, limits);
+    const header = outcome.header;
+    const warningCount = header?.warningStatus ?? 0;
+    let warnings: MysqlExecuteResult["warnings"] = [];
+    if (warningCount > 0 && !outcome.rows.truncatedRows && !outcome.rows.truncatedBytes) {
+      warnings = await listWarnings(connection).catch(() => []);
+    }
+    return {
+      affectedRows: header?.affectedRows ?? 0,
+      changedRows: typeof header?.changedRows === "number" ? header.changedRows : null,
+      insertId: header?.insertId === undefined || header.insertId === 0 ? null : header.insertId,
+      warningCount,
+      warnings,
+      info: typeof header?.info === "string" && header.info !== "" ? header.info : null,
+      resultSet: outcome.sawResultSet ? outcome.rows : null,
+      durationMs: Date.now() - started,
+    };
+  });
+}
+
+/** 测试连接（K22）：登录并执行 `SELECT 1`，返回服务器版本。 */
+export async function testMysql(target: MysqlTarget, limits: MysqlLimits = {}): Promise<{ serverVersion: string | null; durationMs: number }> {
+  return withConnection(target, limits, limits.timeoutMs ?? MYSQL_DEFAULTS.connectTimeoutMs + 5_000, async (connection, started) => {
+    await run(connection, "SELECT 1");
+    return { serverVersion: serverVersionOf(connection), durationMs: Date.now() - started };
+  });
+}
+
+function connectionOptions(target: MysqlTarget, limits: MysqlLimits): ConnectionOptions {
+  return {
+    host: target.host,
+    port: target.port,
+    user: target.username,
+    password: target.password,
+    ...(target.database === undefined || target.database === "" ? {} : { database: target.database }),
+    connectTimeout: limits.connectTimeoutMs ?? MYSQL_DEFAULTS.connectTimeoutMs,
+    multipleStatements: false,
+    // 不让服务器经 LOAD DATA LOCAL INFILE 读这台电脑上的文件。
+    flags: ["-LOCAL_FILES"],
+    rowsAsArray: true,
+    dateStrings: true,
+    supportBigNumbers: true,
+    bigNumberStrings: true,
+    charset: "utf8mb4",
+    ...(target.tls === "required" ? { ssl: { rejectUnauthorized: false, minVersion: "TLSv1.2" } } : {}),
+  };
+}
+
+/**
+ * 建连接、跑 operation、断开。本机计时到点（或 signal 中止）时：先尽力 KILL QUERY，再断开，报超时 / 中止。
+ * 抛出的错误都已归类（OpsExecError）、抹过密码。
+ */
+async function withConnection<T>(
+  target: MysqlTarget,
+  limits: MysqlLimits,
+  timeoutMs: number,
+  operation: (connection: Connection, started: number) => Promise<T>,
+): Promise<T> {
+  const secrets = target.password === "" ? [] : [target.password];
+  const started = Date.now();
+  const connection = createConnection(connectionOptions(target, limits));
+  // 连接层的错误（断线等）在没有进行中的查询时也会抛到连接上：接住，免得成为未处理的 error 事件。
+  connection.on("error", () => undefined);
+  let finished = false;
+  let timer: NodeJS.Timeout | null = null;
+  const stop = new Promise<never>((_, reject) => {
+    const fail = (error: OpsExecError) => {
+      if (finished) return;
+      finished = true;
+      void killQuery(target, limits, connection).finally(() => connection.destroy());
+      reject(error);
+    };
+    timer = setTimeout(() => fail(new OpsExecError("timeout", `timed out after ${String(Math.round(timeoutMs / 1000))}s`, { timeoutSec: Math.round(timeoutMs / 1000) })), timeoutMs + 1_000);
+    timer.unref?.();
+    if (limits.signal !== undefined) {
+      if (limits.signal.aborted) fail(new OpsExecError("other", "aborted"));
+      else limits.signal.addEventListener("abort", () => fail(new OpsExecError("other", "aborted")), { once: true });
+    }
+  });
+  stop.catch(() => undefined);
+  try {
+    const result = await Promise.race([operation(connection, started), stop]);
+    finished = true;
+    closeQuietly(connection);
+    return result;
+  } catch (error) {
+    finished = true;
+    connection.destroy();
+    throw toOpsError(error, secrets);
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
+
+/** 正常结束：发 QUIT 再断开；连接已经断了（读到上限时断开过）就直接断。 */
+function closeQuietly(connection: Connection): void {
+  try {
+    connection.end(() => connection.destroy());
+  } catch {
+    connection.destroy();
+  }
+}
+
+/** 本机计时到点：用另一条连接停掉那条语句（服务器上可能还在跑）。尽力而为，2 秒为限。 */
+async function killQuery(target: MysqlTarget, limits: MysqlLimits, connection: Connection): Promise<void> {
+  const threadId = connection.threadId;
+  if (typeof threadId !== "number" || threadId <= 0) return;
+  const killer = createConnection({ ...connectionOptions(target, limits), connectTimeout: 2_000 });
+  killer.on("error", () => undefined);
+  await Promise.race([
+    run(killer, `KILL QUERY ${String(threadId)}`).catch(() => undefined),
+    new Promise((resolve) => setTimeout(resolve, 2_000).unref?.()),
+  ]);
+  killer.destroy();
+}
+
+/** 服务器不认这个系统变量（1193）或这种写法（1064）：连接仍可用。 */
+function isUnsupportedVariable(error: unknown): boolean {
+  if (error === null || typeof error !== "object") return false;
+  const record = error as { errno?: unknown; fatal?: unknown };
+  return record.fatal !== true && (record.errno === 1193 || record.errno === 1064);
+}
+
+function run(connection: Connection, sql: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    connection.query(sql, (error) => (error ? reject(error) : resolve()));
+  });
+}
+
+async function listWarnings(connection: Connection): Promise<MysqlExecuteResult["warnings"]> {
+  const rows = await new Promise<unknown[]>((resolve, reject) => {
+    connection.query({ sql: "SHOW WARNINGS LIMIT 20", rowsAsArray: true }, (error, result) => (error ? reject(error) : resolve(Array.isArray(result) ? (result as unknown[]) : [])));
+  });
+  return rows.flatMap((row) => {
+    if (!Array.isArray(row)) return [];
+    const [level, code, message] = row as unknown[];
+    return [{ level: String(level ?? ""), code: typeof code === "number" ? code : String(code ?? ""), message: String(message ?? "") }];
+  });
+}
+
+interface ResultHeader {
+  affectedRows?: number;
+  changedRows?: number;
+  insertId?: number | string;
+  warningStatus?: number;
+  info?: string;
+}
+
+/**
+ * 流式读一条语句的结果：结果集按上限读（到上限停止读取并断开连接），OK 包取影响行数。
+ * 只读第一个结果集；断开后服务器上的事务随之回滚（查询本来就在只读事务里）。
+ */
+function streamRows(connection: Connection, sql: string, limits: MysqlLimits): Promise<{ rows: MysqlRows; header: ResultHeader | null; sawResultSet: boolean }> {
+  const maxRows = limits.maxRows ?? MYSQL_DEFAULTS.maxRows;
+  const cellMax = limits.cellMax ?? MYSQL_DEFAULTS.cellMax;
+  const totalBytes = limits.totalBytes ?? MYSQL_DEFAULTS.totalBytes;
+  return new Promise((resolve, reject) => {
+    const rows: MysqlRows = { columns: [], rows: [], truncatedRows: false, truncatedBytes: false, truncatedCells: false };
+    let header: ResultHeader | null = null;
+    let sawResultSet = false;
+    let resultSets = 0;
+    let bytes = 0;
+    let settled = false;
+    const settle = (outcome: { error?: unknown }) => {
+      if (settled) return;
+      settled = true;
+      if (outcome.error !== undefined) reject(outcome.error);
+      else resolve({ rows, header, sawResultSet });
+    };
+    const query = connection.query({ sql, rowsAsArray: true });
+    query.on("fields", (fields: FieldPacket[] | undefined) => {
+      // OK 包（写语句）也会发一次 fields（为 undefined）：不是结果集。
+      if (!Array.isArray(fields)) return;
+      resultSets += 1;
+      if (resultSets > 1) return;
+      sawResultSet = true;
+      rows.columns = fields.map((field) => field.name);
+      bytes += rows.columns.reduce((sum, name) => sum + Buffer.byteLength(name) + 4, 0);
+    });
+    query.on("result", (result: unknown) => {
+      if (settled) return;
+      if (!Array.isArray(result)) {
+        // OK 包（写语句的结果、或结果集之后的状态）。
+        if (header === null && result !== null && typeof result === "object") header = result as ResultHeader;
+        return;
+      }
+      if (resultSets > 1) return;
+      if (rows.rows.length >= maxRows) {
+        rows.truncatedRows = true;
+        stopReading(connection);
+        settle({});
+        return;
+      }
+      const rendered = (result as unknown[]).map((value) => {
+        const cell = renderCell(value, cellMax);
+        if (cell.clipped) rows.truncatedCells = true;
+        return cell.value;
+      });
+      const size = rendered.reduce<number>((sum, cell) => sum + (cell === null ? 4 : Buffer.byteLength(String(cell))) + 4, 2);
+      if (bytes + size > totalBytes) {
+        rows.truncatedBytes = true;
+        stopReading(connection);
+        settle({});
+        return;
+      }
+      bytes += size;
+      rows.rows.push(rendered);
+    });
+    query.on("error", (error: unknown) => settle({ error }));
+    query.on("end", () => settle({}));
+  });
+}
+
+/** 到上限：停止读取并断开（不再把剩下的结果拉到本机）。 */
+function stopReading(connection: Connection): void {
+  connection.pause();
+  connection.destroy();
+}
+
+/** 单元格渲染：NULL、数字原样；字符串截到 cellMax 字；二进制写成 0x 十六进制；JSON 等对象写成 JSON 文本。 */
+export function renderCell(value: unknown, cellMax: number = MYSQL_DEFAULTS.cellMax): { value: MysqlCell; clipped: boolean } {
+  if (value === null || value === undefined) return { value: null, clipped: false };
+  if (typeof value === "number") return { value: Number.isFinite(value) ? value : String(value), clipped: false };
+  if (typeof value === "bigint") return { value: value.toString(), clipped: false };
+  if (typeof value === "boolean") return { value: value ? 1 : 0, clipped: false };
+  let text: string;
+  if (Buffer.isBuffer(value)) {
+    // 十六进制一个字节两个字：最多给 cellMax/2 个字节。
+    const limit = Math.max(1, Math.floor((cellMax - 2) / 2));
+    const clipped = value.length > limit;
+    return { value: "0x" + value.subarray(0, limit).toString("hex") + (clipped ? "…" : ""), clipped };
+  }
+  if (value instanceof Date) text = Number.isNaN(value.getTime()) ? String(value) : value.toISOString();
+  else if (typeof value === "string") text = value;
+  else {
+    try {
+      text = JSON.stringify(value);
+    } catch {
+      text = String(value);
+    }
+  }
+  if (text.length <= cellMax) return { value: text, clipped: false };
+  return { value: Array.from(text).slice(0, cellMax).join("") + "…", clipped: true };
+}
+
+function serverVersionOf(connection: Connection): string | null {
+  const handshake = (connection as unknown as { _handshakePacket?: { serverVersion?: unknown } | null })._handshakePacket;
+  return typeof handshake?.serverVersion === "string" ? handshake.serverVersion : null;
+}

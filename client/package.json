@@ -21,7 +21,9 @@
       "@radix-ui/react-focus-scope": "1.1.16"
     },
     "ignoredBuiltDependencies": [
-      "electron"
+      "cpu-features",
+      "electron",
+      "ssh2"
     ]
   },
   "scripts": {

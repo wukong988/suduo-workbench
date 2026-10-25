@@ -1,4 +1,4 @@
-import { isAlwaysAskToolName, toolCallConfirmationOf } from "@suduo/client-contracts";
+import { isAlwaysAskToolName, isSuDuoOpsExecToolName, isSuDuoOpsWriteToolName, toolCallConfirmationOf } from "@suduo/client-contracts";
 import type { ApprovalRepository } from "../../infrastructure/db/repositories/approval-repository.js";
 import type { SuDuoToolGate, ToolCardExtras, ToolGateEntry, ToolGateVerdict } from "../../infrastructure/mcp/tool-gate.js";
 import type { ToolGrant } from "../../infrastructure/mcp/tool-tokens.js";
@@ -46,7 +46,9 @@ export class ToolConsentService implements SuDuoToolGate {
     if (grant === null || mcpName === "") return null;
     const internal = internalToolName(mcpName);
     if (grant.toolNames.includes(internal)) {
-      return { tool: mcpName, risk: suDuoToolRisk(internal), source: { kind: "suduo" }, upstreamTool: null };
+      // MySQL 查询标写（让 Agent 来问），但只读档里也能调用（评审会话查库，团队运维账号 K17）。
+      const readonlyAllowed = isSuDuoOpsExecToolName(internal) && !isSuDuoOpsWriteToolName(internal);
+      return { tool: mcpName, risk: suDuoToolRisk(internal), source: { kind: "suduo" }, upstreamTool: null, ...(readonlyAllowed ? { readonlyAllowed } : {}) };
     }
     const entry = this.options.capabilityTool?.(grant.capabilityIds ?? [], mcpName) ?? null;
     if (entry === null) return null;
@@ -61,6 +63,12 @@ export class ToolConsentService implements SuDuoToolGate {
   preCall(sessionId: string, mcpName: string, options: { readonly?: boolean } = {}): ToolGateVerdict {
     const entry = this.describe(sessionId, mcpName);
     if (entry?.risk === "read") return { verdict: "allow", reason: "read", entry };
+    if (entry !== null && entry.source.kind === "suduo" && isSuDuoOpsExecToolName(internalToolName(entry.tool))) {
+      // 运维工具（团队运维账号 K17）：按参数里的账号逐次决定（出卡前的补充里走 OpsConsentPolicy：放行 / 出卡 / 拒绝），
+      // 这里不按完全同意放行（生产写每次都问）。只读档里写的拒掉，查询照样往下走。
+      if (options.readonly === true && entry.readonlyAllowed !== true) return { verdict: "deny", reason: "readonly", entry };
+      return { verdict: "ask", entry };
+    }
     // 只读档：写（与认不出的）一律拒，先于完全同意判断——用户选了只读，完全同意不越过它（复核中 1）。
     if (options.readonly === true) return { verdict: "deny", reason: "readonly", entry };
     // 认得出的写工具、本会话已完全同意：直接放行，记一张通行票（工具服务不再挂起）与一条标注（时间线显示）。
@@ -173,9 +181,13 @@ export class ToolConsentService implements SuDuoToolGate {
   }
 }
 
-/** 通行票按什么记：一般按工具名；每次都要问的工具另带参数（键排好序的 JSON），只放行问过的那一次调用。 */
+/**
+ * 通行票按什么记：一般按工具名；每次都要问的工具与运维工具（账号与语句就是要确认的内容，团队运维账号 K17「生产写的通行票绑定参数」）
+ * 另带参数（键排好序的 JSON），只放行问过的那一次调用。
+ */
 function ticketTool(mcpName: string, args: unknown): string {
-  if (!isAlwaysAskToolName(internalToolName(mcpName))) return mcpName;
+  const internal = internalToolName(mcpName);
+  if (!isAlwaysAskToolName(internal) && !isSuDuoOpsExecToolName(internal)) return mcpName;
   return mcpName + "\u0001" + canonicalJson(args ?? null);
 }
 
