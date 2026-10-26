@@ -20,6 +20,7 @@ import { ProjectRepository } from "../src/infrastructure/db/repositories/project
 import { SessionMarkRepository } from "../src/infrastructure/db/repositories/session-mark-repository.js";
 import { SessionRepository } from "../src/infrastructure/db/repositories/session-repository.js";
 import { createSuDuoApplication } from "../src/server-application.js";
+import { localAuthHeader } from "./helpers/local-auth.js";
 import { createMinimalHttpContext } from "./helpers/minimal-http-context.js";
 
 /** 会话列表的标记与备注（会话列表标记与备注卡片，迁移 032）。 */
@@ -205,7 +206,7 @@ describe("标记接口（HTTP，经 createSuDuoApplication 装配）", () => {
       webRoot: root,
       prewarmAgents: false,
     });
-    const headers = { host: "127.0.0.1:8787", origin: "http://127.0.0.1:8787" };
+    const headers = { host: "127.0.0.1:8787", origin: "http://127.0.0.1:8787", ...localAuthHeader(application) };
     let key = 0;
     const call = (method: "GET" | "PUT" | "DELETE" | "PATCH", url: string, body?: unknown) =>
       application.server.inject({
