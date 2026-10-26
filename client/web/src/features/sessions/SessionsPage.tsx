@@ -1,4 +1,4 @@
-import type { ListSessionPinsResponse, SessionDto, SessionListItemDto, SessionPinDto, SessionPinKind } from "@suduo/client-contracts";
+import type { ListSessionPinsResponse, SessionDto, SessionListItemDto, SessionMarkDto, SessionPinDto, SessionPinKind } from "@suduo/client-contracts";
 import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { InfoIcon, MessagesSquareIcon } from "lucide-react";
@@ -28,6 +28,7 @@ import {
   requirementsMissingSnapshot,
   sessionKeys,
   sessionListQuery,
+  sessionMarkKeys,
   sessionPinKeys,
   sessionPinsQuery,
   sessionSourceParam,
@@ -37,10 +38,12 @@ import {
   type SessionSource,
   type SourceGroup,
 } from "./session-list.js";
+import { useSessionMarks } from "./session-marks.js";
 import { PINNED_CONTAINER, useSessionListOrder } from "./session-order.js";
 
 /** 老会话缺需求编号或标题时最多替几条需求查详情（需求 4.9）。 */
 const FALLBACK_LOOKUP_MAX = 20;
+
 
 /**
  * 会话页（需求 §4.5）：会话列表（默认 280px）｜会话（对话 + 检查面板），列表可拖宽、⌘B 收起。
@@ -135,6 +138,28 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
     const found = fallbackResults[index]?.data;
     if (found !== undefined) groupFallbacks.set(id, { number: found.number, title: found.title });
   });
+
+  // 标记与备注（会话列表标记与备注卡片）：先改界面、失败只撤这一条；标成已完成、自动取消已完成时提示并可撤销（4.5、4.7）。
+  // 提示里的名字：会话用标题，需求组同组头（编号 + 标题）。
+  const markTargetName = (mark: SessionMarkDto): string | null => {
+    if (mark.kind === "session") {
+      const found = normalItems.find((item) => item.id === mark.targetId);
+      return found === undefined ? null : found.title || t.conversation.untitled;
+    }
+    // 组名同组头：取组里会话记下的编号与标题，没有就用补来的（需求 4.9）。不在当前项目的列表里：不提示。
+    const holder =
+      mark.kind === "external_item"
+        ? normalItems.find((item) => item.externalItem?.externalItemId === mark.targetId)
+        : normalItems.find((item) => item.externalItem == null && item.requirement?.remoteRequirementId === mark.targetId);
+    if (holder === undefined) return null;
+    const snapshot = mark.kind === "external_item" ? holder.externalItem : holder.requirement;
+    const fallback = groupFallbacks.get(mark.targetId);
+    const number = snapshot?.number ?? fallback?.number ?? null;
+    const title = snapshot?.title ?? fallback?.title ?? null;
+    const code = number === null ? null : sourceGroupNumber({ kind: mark.kind, number });
+    return [code, title].filter((part): part is string => part !== null && part !== "").join(" ") || t.conversation.list.group.untitled;
+  };
+  const { marks, update: updateMark, ready: marksReady } = useSessionMarks(markTargetName);
 
   // 组头 [+]：组里的编号、标题已经按补来的填好（buildSourceList）；主题的写法同需求详情、Lark 行详情的「开工」。
   const startInGroup = (group: SourceGroup) => {
@@ -241,7 +266,10 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
   // 选中会话的运行态变了（开始 / 结束 / 等审批），列表的摘要、排序、最后一句随之刷新。
   const liveKey = live === null ? null : `${live.sessionId}:${live.running}:${live.pendingApprovals}:${live.lastTurnOutcome ?? ""}`;
   useEffect(() => {
-    if (liveKey !== null) void queryClient.invalidateQueries({ queryKey: sessionKeys.all });
+    if (liveKey === null) return;
+    void queryClient.invalidateQueries({ queryKey: sessionKeys.all });
+    // 发了消息、开始跑：本机服务可能刚自动取消了「已完成」（会话列表标记与备注卡片 4.7）。
+    void queryClient.invalidateQueries({ queryKey: sessionMarkKeys.list });
   }, [liveKey, queryClient]);
 
   // 关联需求（会话头的入口用）：开工版本、新版 / 旧版会话等由会话页自己读会话上下文接口。
@@ -272,10 +300,11 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [listPanel]);
 
-  // 归档、删除时本机服务顺带取消普通会话的置顶（R10）：置顶一起刷新。
+  // 归档、删除时本机服务顺带取消普通会话的置顶（R10）、删掉会话的标记（会话列表标记与备注卡片 R12）：一起刷新。
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: sessionKeys.all });
     void queryClient.invalidateQueries({ queryKey: sessionPinKeys.list });
+    void queryClient.invalidateQueries({ queryKey: sessionMarkKeys.list });
   };
 
   /** 在列表缓存里原地改一条（乐观更新 / 会话头改名后的同步）；返回改之前的缓存，失败时用来回滚。 */
@@ -385,6 +414,10 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
               {...(orderReady
                 ? { onReorder: (container: string, keys: string[]) => void writeOrder(container, keys), onResetOrder: (container?: string) => void writeOrder(container, []) }
                 : {})}
+              marks={marks}
+              marksReady={marksReady}
+              onUpdateMark={updateMark}
+              {...(project === null ? {} : { boardProjectId: project.id })}
               projectName={(item) => remoteProjectName(item.project.remoteProjectId, item.project.name) ?? item.project.name}
               leftProject={(item) => leftProject(item.project.remoteProjectId)}
               loading={filter === "left-projects" ? allLocalList.isPending : projectLoading || (projectId !== undefined && list.isPending)}

@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 971,
+  "total": 993,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -825,6 +825,9 @@
     ],
     "web/src/features/sessions/SessionList.tsx": [
       "new-session",
+      "session-done-attention",
+      "session-done-fold",
+      "session-done-toggle",
       "session-group",
       "session-group-attention",
       "session-group-more",
@@ -838,6 +841,7 @@
       "session-move-down",
       "session-move-top",
       "session-move-up",
+      "session-open-card",
       "session-order-menu",
       "session-order-reset-all",
       "session-order-reset-general",
@@ -848,9 +852,29 @@
       "session-row-approval",
       "session-row-continued-from",
       "session-row-left-project",
+      "session-row-title",
       "session-search",
       "sessions-empty",
       "sessions-rail"
+    ],
+    "web/src/features/sessions/SessionMarkCard.tsx": [
+      "session-group-board-status",
+      "session-group-card-counts",
+      "session-mark-badge",
+      "session-mark-card",
+      "session-mark-clear",
+      "session-mark-line",
+      "session-mark-option",
+      "session-note-add",
+      "session-note-dismiss-overwritten",
+      "session-note-draft",
+      "session-note-edit",
+      "session-note-indicator",
+      "session-note-input",
+      "session-note-overwritten",
+      "session-note-restore",
+      "session-note-save",
+      "session-note-text"
     ],
     "web/src/features/sessions/SessionModelSwitcher.tsx": [
       "effort-follow-note",

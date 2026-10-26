@@ -127,6 +127,7 @@ import {
 import { registerSessionListRoutes } from "./routes/session-list-routes.js";
 import type { SessionPinRepository } from "../db/repositories/session-pin-repository.js";
 import type { SessionListOrderRepository } from "../db/repositories/session-list-order-repository.js";
+import { afterUserActivity, type SessionMarkActivity, type SessionMarkRepository } from "../db/repositories/session-mark-repository.js";
 import {
   registerSystemActivityRoutes,
   type SystemActivityRouteDependencies,
@@ -189,6 +190,11 @@ export interface HttpServerDependencies
   sessionPins?: SessionPinRepository;
   /** 会话列表的拖动排序 /api/v1/session-list-order（迁移 031）；optional 保持旧 HTTP 测试工厂兼容。 */
   sessionListOrder?: SessionListOrderRepository;
+  /**
+   * 会话列表的标记与备注 /api/v1/session-marks（迁移 032）；发消息、在需求下开新会话后由它自动取消「已完成」（会话列表标记与备注卡片 4.7）。
+   * optional 保持旧 HTTP 测试工厂兼容。
+   */
+  sessionMarks?: SessionMarkActivity & Pick<SessionMarkRepository, "list" | "update">;
   /** 项目聊天房间与共享 Agent 的本机端点（一比一转发 + agents/self）；optional 保持旧测试兼容。 */
   rooms?: RoomsRouteDependencies;
   /**
@@ -348,6 +354,7 @@ export function buildHttpServer(
       sessionList: dependencies.sessionList,
       ...(dependencies.sessionPins === undefined ? {} : { pins: dependencies.sessionPins }),
       ...(dependencies.sessionListOrder === undefined ? {} : { order: dependencies.sessionListOrder }),
+      ...(dependencies.sessionMarks === undefined ? {} : { marks: dependencies.sessionMarks }),
     });
   }
   if (dependencies.rooms) {
@@ -808,15 +815,17 @@ export function buildHttpServer(
         dependencies.idempotency,
         "messages:" + request.params.sessionId,
         request.body,
-        async () => ({
-          statusCode: 202,
-          body: await dependencies.messages.send(
+        async () => {
+          const accepted = await dependencies.messages.send(
             request.params.sessionId,
             requireObject<SendMessageRequest>(request.body),
             key,
             { locale: request.locale },
-          ),
-        }),
+          );
+          // 你在这个会话里发了消息（包括排队等发的）：它与所在需求组的「已完成」取消（会话列表标记与备注卡片 4.7）。
+          afterUserActivity(dependencies.sessionMarks, (marks) => marks.afterUserMessage(request.params.sessionId));
+          return { statusCode: 202, body: accepted };
+        },
         key,
       );
     },
@@ -1392,12 +1401,13 @@ function registerRequirementsV2Routes(
     },
   );
 
+  // 你在需求下开的新会话：这条需求的「已完成」取消（会话列表标记与备注卡片 4.7）。
   server.post<{ Params: { requirementId: string } }>(
     "/api/v2/requirements/:requirementId/sessions",
     async (request, reply) => {
-      return reply
-        .code(201)
-        .send(await service.createRequirementSession(request.params.requirementId, request.locale, sessionStartOptions(request.body)));
+      const session = await service.createRequirementSession(request.params.requirementId, request.locale, sessionStartOptions(request.body));
+      afterUserActivity(dependencies.sessionMarks, (marks) => marks.afterUserStartedSession(session.id));
+      return reply.code(201).send(session);
     },
   );
 
@@ -1405,9 +1415,9 @@ function registerRequirementsV2Routes(
   server.post<{ Params: { sessionId: string } }>(
     "/api/v2/sessions/:sessionId/continue",
     async (request, reply) => {
-      return reply
-        .code(201)
-        .send(await service.continueSession(request.params.sessionId, request.locale, sessionStartOptions(request.body)));
+      const session = await service.continueSession(request.params.sessionId, request.locale, sessionStartOptions(request.body));
+      afterUserActivity(dependencies.sessionMarks, (marks) => marks.afterUserStartedSession(session.id));
+      return reply.code(201).send(session);
     },
   );
 
@@ -1428,12 +1438,12 @@ function registerRequirementsV2Routes(
       if ((baseToken !== undefined && typeof baseToken !== "string") || (tableId !== undefined && typeof tableId !== "string")) {
         throw validation((t) => t.lark.board.tableIdInvalid);
       }
-      return reply.code(201).send(
-        await service.createLarkRecordSession(request.params.projectId, request.params.recordId, request.locale, sessionStartOptions(start), {
-          ...(typeof baseToken === "string" && baseToken !== "" ? { baseToken } : {}),
-          ...(typeof tableId === "string" && tableId !== "" ? { tableId } : {}),
-        }),
-      );
+      const session = await service.createLarkRecordSession(request.params.projectId, request.params.recordId, request.locale, sessionStartOptions(start), {
+        ...(typeof baseToken === "string" && baseToken !== "" ? { baseToken } : {}),
+        ...(typeof tableId === "string" && tableId !== "" ? { tableId } : {}),
+      });
+      afterUserActivity(dependencies.sessionMarks, (marks) => marks.afterUserStartedSession(session.id));
+      return reply.code(201).send(session);
     },
   );
 

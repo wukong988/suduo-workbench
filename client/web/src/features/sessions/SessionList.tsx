@@ -10,7 +10,15 @@ import {
   type UniqueIdentifier,
 } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
-import type { SessionListItemDto, SessionPinDto, SessionPinKind } from "@suduo/client-contracts";
+import type {
+  SessionListItemDto,
+  SessionMarkDto,
+  SessionMarkKind,
+  SessionPinDto,
+  SessionPinKind,
+  UpdateSessionMarkRequest,
+  UpdateSessionMarkResponse,
+} from "@suduo/client-contracts";
 import {
   ArchiveIcon,
   ArrowDownIcon,
@@ -30,6 +38,7 @@ import {
   PlusIcon,
   RotateCcwIcon,
   SearchIcon,
+  StickyNoteIcon,
   Trash2Icon,
   XIcon,
 } from "lucide-react";
@@ -54,13 +63,17 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { SessionStatusDot } from "./SessionStatusDot.js";
+import { GroupCardContent, MarkBadges, MarkCard, SessionCardContent, type MarkCardHandle, type MarkUpdater } from "./SessionMarkCard.js";
 import {
   allGroupsOf,
   buildSourceList,
   containerKeys,
+  doneFoldKey,
   GROUP_PREVIEW_LIMIT,
+  groupMarkCounts,
   groupAttention,
   groupByDay,
+  hasMarkContent,
   lastActivity,
   matchesFilter,
   matchesSearch,
@@ -70,12 +83,16 @@ import {
   pinKey,
   pinTargetOf,
   readCollapsedGroups,
+  revealPathOf,
   rowStatus,
   sourceGroupKey,
   sourceGroupNumber,
   sourceGroupOf,
   writeCollapsedGroups,
+  type PinnedEntry,
+  type RememberedFoldKind,
   type SessionFilter,
+  type SessionMarks,
   type SessionSource,
   type SourceGroup,
   type SourceListModel,
@@ -167,6 +184,10 @@ export function SessionList({
   order,
   onReorder,
   onResetOrder,
+  marks,
+  marksReady = true,
+  onUpdateMark,
+  boardProjectId,
   projectName = (item) => item.project.name,
   leftProject,
   leftProjectCount = 0,
@@ -211,6 +232,14 @@ export function SessionList({
   onReorder?(container: string, keys: string[]): void;
   /** 恢复默认顺序：一处（组内）或不给 container（全部）；不传时没有恢复入口。 */
   onResetOrder?(container?: string): void;
+  /** 标记与备注（会话列表标记与备注卡片）；缺省都没有。 */
+  marks?: SessionMarks;
+  /** 标记读到了（成功或失败都算）：没读到之前不展开打开的会话所在的组与折叠，免得标记一到它又被收进「已完成」（复核 M1）。 */
+  marksReady?: boolean;
+  /** 改标记 / 备注（name：提示里用的名字）；不传时没有卡片与菜单入口。失败返回 null（页面已提示）。 */
+  onUpdateMark?(kind: SessionMarkKind, targetId: string, change: UpdateSessionMarkRequest, name: string): Promise<UpdateSessionMarkResponse | null>;
+  /** 组卡片读 Lark 行的看板状态用的项目（远程项目 id）。 */
+  boardProjectId?: string;
   loading: boolean;
   error: ReactNode | null;
   hasMore: boolean;
@@ -254,6 +283,7 @@ export function SessionList({
   const flatList = roomTasks || leftProjects;
   const roomVisible = flatList ? items.filter((item) => matchesFilter(statusOf(item), filter) && matchesSearch(item, keyword)) : [];
   const fallbackOption = groupFallbacks === undefined ? {} : { fallbacks: groupFallbacks };
+  const markOption = marks === undefined ? {} : { marks };
   const model: SourceListModel | null = flatList
     ? null
     : buildSourceList(items, {
@@ -262,6 +292,7 @@ export function SessionList({
         statusMatches: (item) => matchesFilter(statusOf(item), filter),
         keyword,
         ...fallbackOption,
+        ...markOption,
         ...(effectiveOrder === undefined ? {} : { order: effectiveOrder }),
       });
   // 筛选或搜索时命中的组临时全部展开、不受 5 条限制（不改记住的折叠，R6）。
@@ -276,15 +307,22 @@ export function SessionList({
   const [temporary, setTemporary] = useState<{ scope: string; keys: ReadonlySet<string> }>(() => ({ scope: temporaryScope, keys: new Set() }));
   const temporaryCollapsed = temporary.scope === temporaryScope ? temporary.keys : new Set<string>();
   const isGroupCollapsed = (key: string) => (forceExpand ? temporaryCollapsed.has(key) : collapsed.has(key));
-  const toggleGroup = (key: string) => {
-    if (!forceExpand) {
-      setGroupCollapsed(key, !collapsed.has(key));
-      return;
-    }
+  const toggleTemporary = (key: string) => {
     const next = new Set(temporaryCollapsed);
     if (next.has(key)) next.delete(key);
     else next.add(key);
     setTemporary({ scope: temporaryScope, keys: next });
+  };
+  const toggleGroup = (key: string) => {
+    if (forceExpand) toggleTemporary(key);
+    else setGroupCollapsed(key, !collapsed.has(key));
+  };
+  // 「已完成」折叠（会话列表标记与备注卡片 4.3）：默认折叠，展开的按项目记在浏览器；筛选或搜索时有命中的临时展开（同组，4.8）。
+  const [doneExpanded, setDoneExpanded] = useCollapsedGroups(collapseScope, "doneExpanded");
+  const isFoldOpen = (key: string) => (forceExpand ? !temporaryCollapsed.has(key) : doneExpanded.has(key));
+  const toggleFold = (key: string) => {
+    if (forceExpand) toggleTemporary(key);
+    else setDoneExpanded(key, !doneExpanded.has(key));
   };
   const [showAll, setShowAll] = useState<ReadonlySet<string>>(() => new Set());
   const toggleShowAll = (key: string, on: boolean) =>
@@ -295,17 +333,22 @@ export function SessionList({
       return next;
     });
 
-  // 打开的会话在折叠的组里：展开那一组（每个会话只做一次，之后人再折叠不拉回来）。
+  // 打开的会话在折叠的组里、或在「已完成」折叠里：展开它外面的组与折叠（每个会话只做一次，之后人再折叠不拉回来）。
   // 排在 5 条之后的不靠这里：渲染时把它所在组的显示条数放宽到包含它，之后被挤到后面也看得见（R6）。
   const activeSpot = model === null || activeSessionId === null ? null : locateSession(model, activeSessionId);
   const revealed = useRef<string | null>(null);
-  const activeGroupKey = activeSpot?.key ?? null;
+  const activePath = model === null || activeSessionId === null ? null : revealPathOf(model, activeSessionId);
+  const activePathKey = activePath?.join("\n") ?? null;
   useEffect(() => {
-    if (activeSessionId === null || activeGroupKey === null || revealed.current === activeSessionId) return;
+    if (!marksReady || activeSessionId === null || activePath === null || revealed.current === activeSessionId) return;
     revealed.current = activeSessionId;
-    if (collapsed.has(activeGroupKey)) setGroupCollapsed(activeGroupKey, false);
-    // 只看选中会话所在的组；折叠状态的变化不该重新触发。
-  }, [activeSessionId, activeGroupKey]);
+    for (const key of activePath) {
+      if (key.startsWith("done:")) {
+        if (!doneExpanded.has(key)) setDoneExpanded(key, true);
+      } else if (collapsed.has(key)) setGroupCollapsed(key, false);
+    }
+    // 只看选中会话所在的组与折叠；折叠状态的变化不该重新触发。
+  }, [activeSessionId, activePathKey, marksReady]);
 
   // 置顶 / 取消、「移动」后行或组会挪到别处，原来的「…」按钮没了或挪了位置：等置顶列表或顺序变了，把焦点放到挪过去之后的「…」上
   // （否则菜单关闭时焦点落回页面开头，用键盘的人要从头 Tab）。
@@ -313,6 +356,7 @@ export function SessionList({
   const titleRef = useRef<HTMLHeadingElement>(null);
   const focusAfterChange = useRef<{ selector: string; at: number } | null>(null);
   const pinsKey = pins.map(pinKey).join("\n");
+  const doneMarksKey = marks === undefined ? "" : [...marks.values()].filter((entry) => entry.mark === "done").map(pinKey).sort().join("\n");
   const orderKey = effectiveOrder === undefined ? "" : [...effectiveOrder].map(([container, keys]) => `${container}=${keys.join(",")}`).join("\n");
   useEffect(() => {
     const pending = focusAfterChange.current;
@@ -322,7 +366,7 @@ export function SessionList({
     if (Date.now() - pending.at > 3_000) return;
     // 原来的按钮没了（恢复默认后「排序」与普通会话组的「⋯」会消失，复核 L6）：放到列表标题上，不落回页面开头。
     (navRef.current?.querySelector<HTMLElement>(pending.selector) ?? titleRef.current)?.focus();
-  }, [pinsKey, orderKey]);
+  }, [pinsKey, orderKey, doneMarksKey]);
   const togglePin = (kind: SessionPinKind, targetId: string, isPinned: boolean, focusSelector: string) => {
     if (onPin === undefined || onUnpin === undefined) return;
     focusAfterChange.current = { selector: focusSelector, at: Date.now() };
@@ -333,6 +377,7 @@ export function SessionList({
   const attr = (value: string) => value.replace(/["\\]/gu, (char) => `\\${char}`);
   const rowScope = (id: string) => `[data-testid="session-row"][data-session-id="${attr(id)}"]`;
   const groupScope = (key: string) => `[data-testid="session-group"][data-group-key="${attr(key)}"] > div`;
+  const foldToggle = (key: string) => `[data-testid="session-done-fold"][data-fold-key="${attr(key)}"] [data-testid="session-done-toggle"]`;
 
   // ── 顺序 ──
   /** 一处正在显示的项（菜单里的「上移 / 下移」取看得见的相邻项、读屏报第几位）；每次渲染算一次。 */
@@ -351,6 +396,7 @@ export function SessionList({
    * 一处的完整顺序（写入用）：不带筛选的模型——来源「全部」、不按状态筛、没有关键字（R3）；
    * 再把记下顺序里这会儿置顶着（不在这一处）的项按原位置放回去（复核 M1），取消置顶后回到原位。置顶区本身不放回：取消置顶的再置顶排最上面。
    */
+  // 不带标记：标了已完成的不在这一处显示，但在完整顺序里照常占着自己的位置，取消后回到原位（会话列表标记与备注卡片 R4，复核 L3）。
   const fullKeysOf = (container: string): string[] =>
     keepHidden(
       containerKeys(
@@ -421,9 +467,35 @@ export function SessionList({
     };
   };
 
-  const renderRow = (item: SessionListItemDto, nested: boolean, place?: RowPlace) => {
+  /** 会话的卡片（会话列表标记与备注卡片 4.5）：房间任务没有。 */
+  const rowCard = (item: SessionListItemDto): RowCard | undefined => {
+    if (onUpdateMark === undefined || item.roomTask != null) return undefined;
+    const group = sourceGroupOf(item);
+    const owner = group.kind === "general" ? undefined : groupsByKey.get(sourceGroupKey(group.kind, group.targetId));
+    const current = marks?.get(sessionItemKey(item.id));
+    return {
+      hoverEnabled: hasMarkContent(current) && dragging === null && renaming !== item.id,
+      groupName: owner === undefined ? null : groupLabel(owner, text).name,
+      onUpdate: (change) => {
+        if (change.mark !== undefined && (change.mark === "done") !== (current?.mark === "done")) {
+          // 标成已完成 / 取消后行挪了地方，卡片跟着关：焦点放到它去的「已完成」上，或回来后的「…」上（复核 M3）。
+          const into = pinned.has(`session:${item.id}`) ? PINNED_CONTAINER : groupContainer(sourceGroupKey(group.kind, group.targetId));
+          focusAfterChange.current = {
+            selector: change.mark === "done" ? foldToggle(doneFoldKey(into)) : menuTrigger(rowScope(item.id)),
+            at: Date.now(),
+          };
+        }
+        return onUpdateMark("session", item.id, change, item.title || t.conversation.untitled);
+      },
+    };
+  };
+
+  /** dimmed：在「已完成」折叠里（整行变淡，状态点照旧，4.2）。 */
+  const renderRow = (item: SessionListItemDto, nested: boolean, place?: RowPlace, dimmed = false) => {
     const pin = pinAction(item);
     const move = place === undefined || nested ? undefined : moveAction(place.container, sessionItemKey(item.id), menuTrigger(rowScope(item.id)), place.onMoved);
+    const card = rowCard(item);
+    const mark = marks?.get(sessionItemKey(item.id));
     return (
       <SessionRow
         key={item.id}
@@ -449,7 +521,44 @@ export function SessionList({
         {...(move === undefined ? {} : { move })}
         {...(place === undefined || nested ? {} : { drag: place.drag })}
         {...(onOpenRoom === undefined || item.roomTask == null ? {} : { onOpenRoom: () => onOpenRoom(item) })}
+        {...(mark === undefined ? {} : { mark })}
+        {...(card === undefined ? {} : { card })}
+        dimmed={dimmed}
       />
+    );
+  };
+
+  /**
+   * 「已完成」折叠（4.3）：默认折叠；折叠时头上汇总里面最需要处理的状态（等你确认照样闪）。
+   * sessions：折叠里所有会话（含已完成的组里的），用来汇总状态。
+   */
+  const renderDoneFold = (foldKey: string, label: string, count: number, sessions: readonly SessionListItemDto[], body: () => ReactNode) => {
+    const open = isFoldOpen(foldKey);
+    const attention = open ? null : groupAttention(sessions.map(statusOf));
+    return (
+      <section key={foldKey} className="mt-1 flex flex-col gap-0.5" aria-label={label} data-testid="session-done-fold" data-fold-key={foldKey} data-open={open ? "true" : "false"}>
+        <button
+          type="button"
+          className="flex items-center gap-1.5 rounded-md px-2 py-1 text-left text-caption text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          aria-expanded={open}
+          onClick={() => toggleFold(foldKey)}
+          data-testid="session-done-toggle"
+        >
+          <ChevronRightIcon className={cn("size-3.5 shrink-0 transition-transform duration-(--dur-fast)", open && "rotate-90")} aria-hidden="true" />
+          {attention === null ? null : (
+            <span className="inline-flex shrink-0" title={text.doneFold.attention[attention]} data-testid="session-done-attention" data-status={attention}>
+              <SessionStatusDot status={attention} />
+              <span className="sr-only">{text.doneFold.attention[attention]}</span>
+            </span>
+          )}
+          <span className="min-w-0 flex-1 truncate">{label}</span>
+          <span className="shrink-0 text-subtle-foreground" aria-hidden="true">
+            {count}
+          </span>
+          <span className="sr-only">{text.doneFold.count(count)}</span>
+        </button>
+        {open ? body() : null}
+      </section>
     );
   };
 
@@ -495,8 +604,10 @@ export function SessionList({
       );
     });
 
-  const renderGroup = (group: SourceGroup, container: string) => {
+  /** container 为 null：在「已完成」折叠里的组（不能拖、组头变淡，组里照常，4.3）。 */
+  const renderGroup = (group: SourceGroup, container: string | null) => {
     const isCollapsed = isGroupCollapsed(group.key);
+    const inDone = container === null;
     const entries = nestByParent(group.items);
     const expandedAll = forceExpand || showAll.has(group.key);
     // 选中的会话排在 5 条之后时，至少显示到它（R6）。
@@ -504,16 +615,21 @@ export function SessionList({
     const shown = expandedAll ? entries : entries.slice(0, Math.max(GROUP_PREVIEW_LIMIT, activeIndex + 1));
     const hidden = entries.length - shown.length;
     const { number, title, name } = groupLabel(group, text);
-    const attention = isCollapsed ? groupAttention(group.items.map(statusOf)) : null;
+    const allSessions = [...group.items, ...group.done];
+    const attention = isCollapsed ? groupAttention(allSessions.map(statusOf)) : null;
     const isPinned = pinned.has(group.key);
     const requirementGroup = group.kind !== "general" && group.targetId !== null;
     const pinKind = group.kind === "general" ? null : group.kind;
     const canPin = requirementGroup && onPin !== undefined && onUnpin !== undefined;
-    const move = moveAction(container, group.key, menuTrigger(groupScope(group.key)));
+    const move = container === null ? undefined : moveAction(container, group.key, menuTrigger(groupScope(group.key)));
     const rowContainer = groupContainer(group.key);
     const canResetGroup = onResetOrder !== undefined && hasStoredOrder(rowContainer);
+    // 需求组能标记、写备注（会话列表标记与备注卡片 R2）；「普通会话」组没有。
+    const markKind = group.kind === "general" || group.targetId === null ? null : group.kind;
+    const markUpdater = markKind === null || group.targetId === null || onUpdateMark === undefined ? undefined : onUpdateMark;
+    const mark = marks?.get(group.key);
     // 「普通会话」组原来没有「⋯」：有「移动」或拖过（能恢复）时才有（会话列表拖动排序 D6）。
-    const hasMenu = (requirementGroup && (onOpenGroup !== undefined || canPin)) || move !== undefined || canResetGroup;
+    const hasMenu = (requirementGroup && (onOpenGroup !== undefined || canPin || markUpdater !== undefined)) || move !== undefined || canResetGroup;
     const hasActions = (requirementGroup && onNewSessionInGroup !== undefined) || hasMenu;
     // 「移动」把行挪到 5 条之后：展开这一组，挪过去的行看得见、焦点也落得下。
     const revealMoved = (id: string, next: readonly string[]) => {
@@ -521,40 +637,41 @@ export function SessionList({
       const index = nestByParent(orderGroupSessions(group.items, next)).findIndex((entry) => entry.item.id === id);
       if (index >= shown.length) toggleShowAll(group.key, true);
     };
-    return (
-      <SortableItem key={group.key} id={sortableId(container, group.key)} disabled={!canReorder}>
-        {(drag) => (
-          <section
-            ref={drag.nodeRef}
-            style={drag.style}
-            className="mt-1 flex flex-col gap-0.5"
-            aria-label={name}
-            data-testid="session-group"
-            data-group-key={group.key}
-            data-collapsed={isCollapsed ? "true" : "false"}
-          >
-            <div className="group/header relative flex items-center rounded-md hover:bg-muted">
+    const renderHeader = (drag: DragHandle, card: MarkCardHandle | null) => (
+            <div className="group/header relative flex items-center rounded-md hover:bg-muted" {...card?.anchorProps}>
               <button
                 ref={drag.activatorRef}
                 type="button"
-                className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className={cn(
+                  "flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  // 悬停时右边浮出 [+] [⋯]：让出它们的位置，标题与标记小标签往左缩，不被压住（会话列表标记与备注卡片 4.2）。
+                  hasActions && "group-focus-within/header:pr-14 group-hover/header:pr-14 group-has-[[data-state=open]]/header:pr-14",
+                )}
                 aria-expanded={!isCollapsed}
                 onClick={() => toggleGroup(group.key)}
                 data-testid="session-group-toggle"
                 {...drag.activatorProps}
               >
-                <GroupHeaderLabel collapsed={isCollapsed} attention={attention} number={number} title={title} />
+                <GroupHeaderLabel
+                  collapsed={isCollapsed}
+                  attention={attention}
+                  number={number}
+                  title={title}
+                  dimmed={inDone}
+                  {...(mark === undefined ? {} : { mark })}
+                  {...(card === null ? {} : { titleHoverProps: card.hoverProps })}
+                />
                 <span
                   className={cn(
                     "ml-auto shrink-0 pl-1 text-caption text-subtle-foreground",
-                    // 菜单开着时（鼠标移进了子菜单）「⋯」还显示着，数量也要让开。
-                    hasActions && "group-focus-within/header:invisible group-hover/header:invisible group-has-[[data-state=open]]/header:invisible",
+                    // 菜单开着时（鼠标移进了子菜单）「⋯」还显示着，数量也要让开（位置由上面的右内边距让出）。
+                    hasActions && "group-focus-within/header:hidden group-hover/header:hidden group-has-[[data-state=open]]/header:hidden",
                   )}
                   aria-hidden="true"
                 >
-                  {group.items.length}
+                  {allSessions.length}
                 </span>
-                <span className="sr-only">{text.group.count(group.items.length)}</span>
+                <span className="sr-only">{text.group.count(allSessions.length)}</span>
               </button>
               {hasActions ? (
                 <div className="absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-0.5 opacity-0 group-focus-within/header:opacity-100 group-hover/header:opacity-100 has-[[data-state=open]]:opacity-100">
@@ -576,6 +693,7 @@ export function SessionList({
                     <DropdownMenu modal={false}>
                       <DropdownMenuTrigger asChild>
                         <button
+                          ref={card?.triggerRef}
                           type="button"
                           className="inline-flex size-6 items-center justify-center rounded-sm text-subtle-foreground outline-none hover:bg-background hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                           aria-label={text.group.moreActions(name)}
@@ -583,7 +701,7 @@ export function SessionList({
                           <MoreHorizontalIcon className="size-4" />
                         </button>
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="w-48">
+                      <DropdownMenuContent align="end" className="w-48" {...card?.menuContentProps}>
                         {!canPin || pinKind === null || group.targetId === null ? null : (
                           <DropdownMenuItem
                             onSelect={() => {
@@ -594,6 +712,12 @@ export function SessionList({
                           >
                             {isPinned ? <PinOffIcon /> : <PinIcon />}
                             {isPinned ? text.group.unpin : text.group.pin}
+                          </DropdownMenuItem>
+                        )}
+                        {card === null ? null : (
+                          <DropdownMenuItem onSelect={card.openFromMenu} data-testid="session-open-card">
+                            <StickyNoteIcon />
+                            {text.row.openCard}
                           </DropdownMenuItem>
                         )}
                         {move === undefined ? null : <MoveSubmenu move={move} />}
@@ -615,11 +739,61 @@ export function SessionList({
                 </div>
               ) : null}
             </div>
+    );
+    const header = (drag: DragHandle) =>
+      markUpdater === undefined || markKind === null || group.targetId === null ? (
+        renderHeader(drag, null)
+      ) : (
+        <MarkCard
+          hoverEnabled={hasMarkContent(mark) && dragging === null}
+          label={text.card.label(name)}
+          content={(control) => (
+            <GroupCardContent
+              group={group}
+              number={number}
+              title={title}
+              mark={mark}
+              counts={groupMarkCounts(allSessions, statusOf, marks)}
+              boardProjectId={boardProjectId}
+              {...(onOpenGroup === undefined ? {} : { onOpenRequirement: () => onOpenGroup(group) })}
+              onUpdate={(change) => {
+                if (change.mark !== undefined && (change.mark === "done") !== (mark?.mark === "done")) {
+                  // 标成已完成 / 取消后组挪了地方，卡片跟着关：焦点放到它去的「已完成」上，或回来后的「⋯」上（复核 M3）。
+                  focusAfterChange.current = {
+                    selector: change.mark === "done" ? foldToggle(doneFoldKey(isPinned ? PINNED_CONTAINER : GROUPS_CONTAINER)) : menuTrigger(groupScope(group.key)),
+                    at: Date.now(),
+                  };
+                }
+                return markUpdater(markKind, group.targetId ?? "", change, name);
+              }}
+              control={control}
+            />
+          )}
+        >
+          {(card) => renderHeader(drag, card)}
+        </MarkCard>
+      );
+    const body = (drag: DragHandle) => (
+          <section
+            ref={drag.nodeRef}
+            style={drag.style}
+            className="mt-1 flex flex-col gap-0.5"
+            aria-label={name}
+            data-testid="session-group"
+            data-group-key={group.key}
+            data-collapsed={isCollapsed ? "true" : "false"}
+            data-done={inDone ? "true" : undefined}
+          >
+            {header(drag)}
             {isCollapsed ? null : (
               <>
-                <SortableContext id={rowContainer} items={blockIds(shown, rowContainer)} strategy={verticalListSortingStrategy}>
-                  <ul className="m-0 flex list-none flex-col gap-0.5 p-0 pl-3">{renderBlocks(shown, rowContainer, revealMoved)}</ul>
-                </SortableContext>
+                {inDone ? (
+                  <ul className="m-0 flex list-none flex-col gap-0.5 p-0 pl-3">{shown.map(({ item, nested }) => renderRow(item, nested))}</ul>
+                ) : (
+                  <SortableContext id={rowContainer} items={blockIds(shown, rowContainer)} strategy={verticalListSortingStrategy}>
+                    <ul className="m-0 flex list-none flex-col gap-0.5 p-0 pl-3">{renderBlocks(shown, rowContainer, revealMoved)}</ul>
+                  </SortableContext>
+                )}
                 {hidden > 0 ? (
                   <button
                     type="button"
@@ -638,10 +812,23 @@ export function SessionList({
                     {text.group.showLess}
                   </button>
                 ) : null}
+                {group.done.length === 0 ? null : (
+                  <div className="pl-3">
+                    {renderDoneFold(doneFoldKey(rowContainer), text.doneFold.sessions, group.done.length, group.done, () => (
+                      <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+                        {nestByParent(group.done).map(({ item, nested }) => renderRow(item, nested, undefined, true))}
+                      </ul>
+                    ))}
+                  </div>
+                )}
               </>
             )}
           </section>
-        )}
+    );
+    if (container === null) return <StaticItem key={group.key}>{body}</StaticItem>;
+    return (
+      <SortableItem key={group.key} id={sortableId(container, group.key)} disabled={!canReorder}>
+        {body}
       </SortableItem>
     );
   };
@@ -730,19 +917,26 @@ export function SessionList({
     return (
       <div className="flex items-center gap-1.5 rounded-md bg-card px-2 py-1.5 shadow-lg ring-1 ring-border">
         <GroupHeaderLabel collapsed={isGroupCollapsed(group.key)} attention={null} number={number} title={title} />
-        <span className="ml-auto shrink-0 pl-1 text-caption text-subtle-foreground">{group.items.length}</span>
+        <span className="ml-auto shrink-0 pl-1 text-caption text-subtle-foreground">{group.items.length + group.done.length}</span>
       </div>
     );
   };
 
-  const modelEmpty = model !== null && model.pinned.length === 0 && model.groups.length === 0;
+  const modelEmpty =
+    model !== null && model.pinned.length === 0 && model.pinnedDone.length === 0 && model.groups.length === 0 && model.groupsDone.length === 0;
+  const hasPinnedArea = model !== null && model.pinned.length + model.pinnedDone.length > 0;
+  const hasRestArea = model !== null && model.groups.length + model.groupsDone.length > 0;
+  /** 置顶区「已完成」里的会话（汇总状态用）：单个的会话与组里的全部会话。 */
+  const sessionsOfPinned = (entries: readonly PinnedEntry[]) =>
+    entries.flatMap((entry) => (entry.type === "session" ? [entry.item] : [...entry.group.items, ...entry.group.done]));
   const sourceEmpty = source === "all" ? null : text.empty[source];
   const generalFlat = source === "general" ? (model?.groups.flatMap((group) => group.items) ?? []) : [];
+  const generalDone = source === "general" ? (model?.groups.flatMap((group) => group.done) ?? []) : [];
   const generalContainer = groupContainer("general");
   const generalByDay = generalSplitsByDay(effectiveOrder);
 
   return (
-    <nav ref={navRef} className="flex h-full min-h-0 flex-col" aria-label={text.label} data-testid="sessions-rail">
+    <nav ref={navRef} className="@container/rail flex h-full min-h-0 flex-col" aria-label={text.label} data-testid="sessions-rail">
       <div className="flex h-[52px] shrink-0 items-center gap-2 border-b border-border pr-2 pl-4">
         <h2 ref={titleRef} tabIndex={-1} className="m-0 flex-1 text-body font-semibold text-foreground outline-none">
           {text.title}
@@ -891,7 +1085,7 @@ export function SessionList({
             onDragEnd={onDragEnd}
             onDragCancel={() => setDragging(null)}
           >
-            {model.pinned.length === 0 ? null : (
+            {!hasPinnedArea ? null : (
               <section className="mt-2 flex flex-col gap-0.5" aria-label={text.pinned} data-testid="session-pinned">
                 <h3 className="m-0 flex items-center gap-1 px-2 pb-1 text-caption font-medium text-subtle-foreground">
                   <PinIcon className="size-3" aria-hidden="true" />
@@ -920,9 +1114,22 @@ export function SessionList({
                     ),
                   )}
                 </SortableContext>
+                {model.pinnedDone.length === 0
+                  ? null
+                  : renderDoneFold(doneFoldKey(PINNED_CONTAINER), text.doneFold.sessions, model.pinnedDone.length, sessionsOfPinned(model.pinnedDone), () =>
+                      model.pinnedDone.map((entry) =>
+                        entry.type === "session" ? (
+                          <ul key={entry.key} className="m-0 flex list-none flex-col p-0">
+                            {renderRow(entry.item, false, undefined, true)}
+                          </ul>
+                        ) : (
+                          renderGroup(entry.group, null)
+                        ),
+                      ),
+                    )}
               </section>
             )}
-            {model.pinned.length > 0 && model.groups.length > 0 ? <div className="mx-2 my-2 border-t border-border" role="separator" /> : null}
+            {hasPinnedArea && hasRestArea ? <div className="mx-2 my-2 border-t border-border" role="separator" /> : null}
             {source === "general" ? (
               // 「普通会话」切换项（R6）：没拖过按今天 / 昨天 / 更早分段，拖过之后按人排的顺序平铺。
               <SortableContext
@@ -939,15 +1146,33 @@ export function SessionList({
                 ) : (
                   <ul className="m-0 mt-2 flex list-none flex-col gap-0.5 p-0">{renderBlocks(nestByParent(generalFlat), generalContainer)}</ul>
                 )}
+                {generalDone.length === 0
+                  ? null
+                  : renderDoneFold(doneFoldKey(generalContainer), text.doneFold.sessions, generalDone.length, generalDone, () => (
+                      <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+                        {nestByParent(generalDone).map(({ item, nested }) => renderRow(item, nested, undefined, true))}
+                      </ul>
+                    ))}
               </SortableContext>
             ) : (
-              <SortableContext
-                id={GROUPS_CONTAINER}
-                items={model.groups.map((group) => sortableId(GROUPS_CONTAINER, group.key))}
-                strategy={verticalListSortingStrategy}
-              >
-                {model.groups.map((group) => renderGroup(group, GROUPS_CONTAINER))}
-              </SortableContext>
+              <>
+                <SortableContext
+                  id={GROUPS_CONTAINER}
+                  items={model.groups.map((group) => sortableId(GROUPS_CONTAINER, group.key))}
+                  strategy={verticalListSortingStrategy}
+                >
+                  {model.groups.map((group) => renderGroup(group, GROUPS_CONTAINER))}
+                </SortableContext>
+                {model.groupsDone.length === 0
+                  ? null
+                  : renderDoneFold(
+                      doneFoldKey(GROUPS_CONTAINER),
+                      text.doneFold.groups,
+                      model.groupsDone.length,
+                      model.groupsDone.flatMap((group) => [...group.items, ...group.done]),
+                      () => model.groupsDone.map((group) => renderGroup(group, null)),
+                    )}
+              </>
             )}
             <DragOverlay dropAnimation={null}>
               <div aria-hidden="true">{renderDragPreview()}</div>
@@ -974,17 +1199,26 @@ function groupLabel(group: SourceGroup, text: Messages["conversation"]["list"]):
   return { number, title, name };
 }
 
-/** 组头左边：折叠箭头、折叠时的汇总状态、编号、标题（组头与拖动时跟着鼠标的组头共用）。 */
+/**
+ * 组头左边：折叠箭头、折叠时的汇总状态、编号、标题、标记小标签（组头与拖动时跟着鼠标的组头共用）。
+ * titleHoverProps：停在标题上弹出卡片（会话列表标记与备注卡片 R7）；dimmed：在「已完成的需求」里。
+ */
 function GroupHeaderLabel({
   collapsed,
   attention,
   number,
   title,
+  dimmed = false,
+  mark,
+  titleHoverProps,
 }: {
   collapsed: boolean;
   attention: Extract<SessionUiStatus, "approval" | "error" | "running"> | null;
   number: string | null;
   title: string | null;
+  dimmed?: boolean;
+  mark?: SessionMarkDto;
+  titleHoverProps?: MarkCardHandle["hoverProps"];
 }) {
   const text = useT().conversation.list;
   return (
@@ -999,18 +1233,30 @@ function GroupHeaderLabel({
         </span>
       )}
       {number === null ? null : (
-        <span className="shrink-0 rounded-xs bg-muted px-1 font-mono text-caption text-muted-foreground group-hover/header:bg-background" data-testid="session-group-number">
+        <span
+          className="shrink-0 rounded-xs bg-muted px-1 font-mono text-caption text-muted-foreground group-hover/header:bg-background"
+          data-testid="session-group-number"
+          {...titleHoverProps}
+        >
           {number}
         </span>
       )}
       {title === null ? null : (
-        <span className="min-w-0 flex-1 truncate text-caption font-semibold text-foreground" title={title}>
-          {title}
+        <span className={cn("min-w-0 flex-1 truncate text-caption font-semibold", dimmed ? "text-subtle-foreground" : "text-foreground")} title={title}>
+          <span {...titleHoverProps}>{title}</span>
         </span>
       )}
+      <MarkBadges mark={mark} />
     </>
   );
 }
+
+/** 不能拖的一项（「已完成」折叠里的组）：DOM 结构与 SortableItem 一样，只是没有拖动。 */
+function StaticItem({ children }: { children(handle: DragHandle): ReactNode }) {
+  return children(STATIC_HANDLE);
+}
+
+const STATIC_HANDLE: DragHandle = { nodeRef: noop, style: undefined, activatorRef: noop, activatorProps: {} };
 
 /** 一处里的块：顶层行 + 缩进在它下面的子会话（nestByParent 把子会话排在父会话后面）。 */
 function toBlocks(entries: ReadonlyArray<{ item: SessionListItemDto; nested: boolean }>) {
@@ -1105,19 +1351,22 @@ function locateSession(model: SourceListModel, sessionId: string): { key: string
   return null;
 }
 
-/** 组的折叠（R6）：按项目记在浏览器里；换项目时换成那个项目记的。 */
-function useCollapsedGroups(scope: string): [ReadonlySet<string>, (key: string, collapse: boolean) => void] {
-  const [state, setState] = useState(() => ({ scope, keys: new Set(scope === "" ? [] : readCollapsedGroups(scope)) as ReadonlySet<string> }));
+/**
+ * 组的折叠（R6）：按项目记在浏览器里；换项目时换成那个项目记的。
+ * kind = doneExpanded 时记的是展开了的「已完成」折叠（默认折叠，会话列表标记与备注卡片 4.3）。
+ */
+function useCollapsedGroups(scope: string, kind: RememberedFoldKind = "collapsed"): [ReadonlySet<string>, (key: string, collapse: boolean) => void] {
+  const [state, setState] = useState(() => ({ scope, keys: new Set(scope === "" ? [] : readCollapsedGroups(scope, kind)) as ReadonlySet<string> }));
   if (state.scope !== scope) {
     // 换了项目：按那个项目记的重来（渲染期间调整状态，React 会立即重渲）。
-    setState({ scope, keys: new Set(scope === "" ? [] : readCollapsedGroups(scope)) });
+    setState({ scope, keys: new Set(scope === "" ? [] : readCollapsedGroups(scope, kind)) });
   }
   const keys = state.scope === scope ? state.keys : new Set<string>();
   const changed = useRef(false);
   useEffect(() => {
     // 只在人点过之后写（换项目时读进来的不用写回去）。
     if (!changed.current || state.scope === "") return;
-    writeCollapsedGroups(state.scope, [...state.keys]);
+    writeCollapsedGroups(state.scope, [...state.keys], kind);
   }, [state]);
   const setCollapsed = (key: string, collapse: boolean) => {
     changed.current = true;
@@ -1136,6 +1385,15 @@ interface RowPinAction {
   pinned: boolean;
   label: string;
   onSelect(): void;
+}
+
+/** 会话的卡片（会话列表标记与备注卡片 4.5）。 */
+interface RowCard {
+  /** 带标记或备注、没在拖动或改名时停在名字上自动弹出（R7）。 */
+  hoverEnabled: boolean;
+  /** 属于哪条需求（卡片里「属于 …」）；普通会话为 null。 */
+  groupName: string | null;
+  onUpdate: MarkUpdater;
 }
 
 function SessionRow({
@@ -1159,6 +1417,9 @@ function SessionRow({
   move,
   drag,
   preview = false,
+  mark,
+  card,
+  dimmed = false,
 }: {
   item: SessionListItemDto;
   /** 接着做 / 委派出来、排在父会话后面的会话：缩进一级（多 Agent 协作 S7）。 */
@@ -1188,6 +1449,12 @@ function SessionRow({
   drag?: DragHandle;
   /** 拖动时跟着鼠标的那一份：只有行本身，没有菜单。 */
   preview?: boolean;
+  /** 标记与备注（会话列表标记与备注卡片）：标题后的小标签。 */
+  mark?: SessionMarkDto;
+  /** 卡片；没有时（房间任务、没接标记）不弹卡片、菜单里没有入口。 */
+  card?: RowCard;
+  /** 在「已完成」折叠里：整行变淡，状态点照旧（4.2）。 */
+  dimmed?: boolean;
 }) {
   const t = useT();
   const text = t.conversation.list.row;
@@ -1195,7 +1462,8 @@ function SessionRow({
   const roomTask = item.roomTask ?? null;
   const agentName = item.agent?.displayName ?? item.agentId ?? "";
   const previewText = item.preview === null ? null : `${item.preview.role === "user" ? text.previewFromYou : ""}${item.preview.text}`;
-  return (
+  const title = item.title || t.conversation.untitled;
+  const renderItem = (handle: MarkCardHandle | null) => (
     <li
       className={cn(
         "group/row relative flex items-start rounded-md",
@@ -1205,6 +1473,8 @@ function SessionRow({
       data-testid="session-row"
       data-session-id={preview ? undefined : item.id}
       data-active={active ? "true" : "false"}
+      data-dimmed={dimmed ? "true" : undefined}
+      {...handle?.anchorProps}
     >
       {renaming ? (
         <div className="flex w-full items-center gap-2 px-2 py-2">
@@ -1245,14 +1515,23 @@ function SessionRow({
           >
             <span className="flex w-full items-center gap-2">
               <SessionStatusDot status={status} />
-              <span className={cn("min-w-0 flex-1 truncate text-small", active ? "font-semibold text-foreground" : "font-medium text-foreground")}>
-                {item.title || t.conversation.untitled}
+              <span
+                className={cn(
+                  "min-w-0 flex-1 truncate text-small",
+                  active ? "font-semibold" : "font-medium",
+                  dimmed && !active ? "text-subtle-foreground" : "text-foreground",
+                )}
+              >
+                <span {...handle?.hoverProps} data-testid="session-row-title">
+                  {title}
+                </span>
               </span>
+              {preview ? null : <MarkBadges mark={mark} />}
               <time className="shrink-0 text-caption text-subtle-foreground group-hover/row:invisible" dateTime={new Date(lastActivity(item)).toISOString()}>
                 {formatRelativeTime(lastActivity(item))}
               </time>
             </span>
-            <span className="flex w-full items-center gap-1.5 pl-5.5 text-caption text-subtle-foreground">
+            <span className={cn("flex w-full items-center gap-1.5 pl-5.5 text-caption text-subtle-foreground", dimmed && "opacity-70")}>
               {roomTask === null ? null : (
                 <span className="inline-flex max-w-[50%] shrink-0 items-center gap-0.5 truncate rounded-xs bg-muted px-1 text-muted-foreground" data-testid="session-room-task">
                   <HashIcon className="size-3 shrink-0" aria-hidden="true" />
@@ -1287,6 +1566,7 @@ function SessionRow({
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <button
+                  ref={handle?.triggerRef}
                   type="button"
                   className="absolute top-1.5 right-1.5 inline-flex size-6 items-center justify-center rounded-sm text-subtle-foreground opacity-0 outline-none group-hover/row:opacity-100 hover:bg-background hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:opacity-100"
                   aria-label={text.moreActions(item.title)}
@@ -1294,11 +1574,17 @@ function SessionRow({
                   <MoreHorizontalIcon className="size-4" />
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-44">
+              <DropdownMenuContent align="end" className="w-44" {...handle?.menuContentProps}>
                 {pin === undefined ? null : (
                   <DropdownMenuItem onSelect={pin.onSelect}>
                     {pin.pinned ? <PinOffIcon /> : <PinIcon />}
                     {pin.label}
+                  </DropdownMenuItem>
+                )}
+                {handle === null ? null : (
+                  <DropdownMenuItem onSelect={handle.openFromMenu} data-testid="session-open-card">
+                    <StickyNoteIcon />
+                    {text.openCard}
                   </DropdownMenuItem>
                 )}
                 {move === undefined ? null : <MoveSubmenu move={move} />}
@@ -1332,6 +1618,28 @@ function SessionRow({
         </>
       )}
     </li>
+  );
+  if (card === undefined || preview) return renderItem(null);
+  return (
+    <MarkCard
+      hoverEnabled={card.hoverEnabled}
+      label={t.conversation.list.card.label(title)}
+      content={(control) => (
+        <SessionCardContent
+          item={item}
+          mark={mark}
+          status={status}
+          pending={pending}
+          lastActivityAt={lastActivity(item)}
+          parentTitle={parentTitle}
+          groupName={card.groupName}
+          onUpdate={card.onUpdate}
+          control={control}
+        />
+      )}
+    >
+      {renderItem}
+    </MarkCard>
   );
 }
 

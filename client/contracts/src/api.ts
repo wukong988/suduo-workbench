@@ -349,6 +349,62 @@ export interface ListSessionPinsResponse {
 }
 
 /**
+ * 会话列表的标记与备注（会话列表标记与备注卡片，本机迁移 032）：对象同置顶——会话（session，普通会话与需求下的会话都行）、
+ * 需求组（requirement = SuDuo 需求，external_item = Lark 行）。标记：blocked 卡住 / parked 搁置 / done 已完成，同时只有一种（R1）。
+ * 个人的，只存本机；会话删除时本机服务清掉它的，需求的一直留着（R12）。
+ */
+export type SessionMarkKind = SessionPinKind;
+
+export type SessionMarkValue = "blocked" | "parked" | "done";
+
+export const SESSION_MARK_VALUES: readonly SessionMarkValue[] = ["blocked", "parked", "done"];
+
+/** 备注最多这么多字（R8，按 UTF-16 码元算，与输入框的 maxLength 一致）。 */
+export const SESSION_NOTE_MAX_LENGTH = 2000;
+
+export interface SessionMarkDto {
+  kind: SessionMarkKind;
+  targetId: string;
+  /** 没标为 null。 */
+  mark: SessionMarkValue | null;
+  /** 标上现在这种标记的时间；没标为 null。 */
+  markedAt: number | null;
+  /** 纯文字、保留换行；没有为 null。 */
+  note: string | null;
+  /** 备注最后一次改的时间；没有备注为 null。 */
+  noteUpdatedAt: number | null;
+  /**
+   * 「已完成」因为你又在这里干活（发消息、在这条需求下开新会话）被自动取消的时间（需求 4.7）；前端据此提示一次、可撤销。
+   * 人再改标记时清掉；没有为 null。
+   */
+  doneClearedAt: number | null;
+}
+
+export interface ListSessionMarksResponse {
+  items: SessionMarkDto[];
+}
+
+/**
+ * GET /api/v1/session-marks：全部标记与备注。
+ * PUT /api/v1/session-marks/:kind/:targetId：字段不传 = 不改；标记与备注都没了就删掉这一条。
+ * 以最后一次保存为准，不比对版本、不拒绝（ADR-0004，R11）。
+ */
+export interface UpdateSessionMarkRequest {
+  mark?: SessionMarkValue | null;
+  /** 只有空白或 null = 删掉备注；最多 SESSION_NOTE_MAX_LENGTH 字。 */
+  note?: string | null;
+  /** 改备注时：开始编辑时看到的备注时间（当时没有备注为 null）。只用来告知被覆盖（R11），不拒绝。 */
+  noteBasis?: number | null;
+}
+
+export interface UpdateSessionMarkResponse {
+  /** 改完之后的这一条；标记与备注都没了为 null。 */
+  item: SessionMarkDto | null;
+  /** 这次保存盖掉了别处在你开始编辑之后写的备注（R11）：那一版，界面给「恢复成那一版」；没有为 null。 */
+  overwrittenNote: { note: string; updatedAt: number } | null;
+}
+
+/**
  * 会话列表的拖动排序（会话列表拖动排序，本机迁移 031）：按项目记每一「处」里人排的顺序。
  * container（处）：`pinned` 置顶区；`groups` 组这一层（需求组 + 普通会话组，不含置顶的组）；
  * `group:<组键>` 这个组里的会话（组键 `general` / `requirement:<id>` / `external_item:<id>`）。

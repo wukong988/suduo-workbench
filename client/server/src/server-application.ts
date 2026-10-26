@@ -65,6 +65,7 @@ import { SessionListService } from "./application/session-list-service.js";
 import { SessionListRepository } from "./infrastructure/db/repositories/session-list-repository.js";
 import { SessionPinRepository } from "./infrastructure/db/repositories/session-pin-repository.js";
 import { SessionListOrderRepository } from "./infrastructure/db/repositories/session-list-order-repository.js";
+import { SessionMarkRepository } from "./infrastructure/db/repositories/session-mark-repository.js";
 import { WorkspaceContextResolver } from "./application/workspace-context.js";
 import { WorkspaceService } from "./application/workspace-service.js";
 import { openBetterSqlite3Database } from "./infrastructure/db/better-sqlite3-database.js";
@@ -565,6 +566,7 @@ export function createSuDuoApplication(
   });
   const sessionPins = new SessionPinRepository(database);
   const sessionListOrder = new SessionListOrderRepository(database);
+  const sessionMarks = new SessionMarkRepository(database);
   const sessionContext = new SessionContextService({
     sessions,
     projects,
@@ -638,6 +640,13 @@ export function createSuDuoApplication(
       onStateChanged: ({ session }) => {
         if (session.state === "deleted") {
           void workspace.forgetSessionBaseline(session.id);
+          // 删掉的会话的标记与备注一起删；归档的留着，撤销归档回来还在（会话列表标记与备注卡片 R12）。
+          // 删不掉只记日志：不能让它把后面的置顶清理、撤队列跳过去。
+          try {
+            sessionMarks.removeForSession(session.id);
+          } catch (error) {
+            console.warn(JSON.stringify({ event: "session_marks.remove_failed", sessionId: session.id, message: error instanceof Error ? error.message : String(error) }));
+          }
         }
         // 删除或归档的会话不再开回合：撤掉它在本机队列里排着的（多 Agent 协作 S8）。
         if (session.state === "deleted" || session.state === "archived") {
@@ -1265,6 +1274,7 @@ export function createSuDuoApplication(
     sessionList: sessionListService,
     sessionPins,
     sessionListOrder,
+    sessionMarks,
     sessionContext,
     messages: messageService,
     approvals: approvalService,

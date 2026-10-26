@@ -86,6 +86,10 @@ import type {
   ListSessionPinsResponse,
   SessionPinDto,
   SessionPinKind,
+  ListSessionMarksResponse,
+  SessionMarkKind,
+  UpdateSessionMarkRequest,
+  UpdateSessionMarkResponse,
   ListSessionListOrderResponse,
   SessionListOrderDto,
   PutSessionListOrderRequest,
@@ -721,6 +725,14 @@ export const api = {
 
   unpinSessionListItem: (kind: SessionPinKind, targetId: string) =>
     request(`/api/v1/session-pins/${encodeURIComponent(kind)}/${encodeURIComponent(targetId)}`, { method: "DELETE", expectedStatus: 204 }),
+
+  /** 会话列表的标记与备注（会话列表标记与备注卡片）：会话与需求组的卡住 / 搁置 / 已完成和备注；只存本机，以最后一次保存为准。 */
+  listSessionMarks: (options: { signal?: AbortSignal } = {}) =>
+    request<ListSessionMarksResponse>("/api/v1/session-marks", options.signal === undefined ? {} : { signal: options.signal }),
+
+  /** 改标记 / 备注：不传的字段不改；备注被别处改过时照样保存，返回被盖掉的那一版。 */
+  updateSessionMark: (kind: SessionMarkKind, targetId: string, body: UpdateSessionMarkRequest) =>
+    request<UpdateSessionMarkResponse>(`/api/v1/session-marks/${encodeURIComponent(kind)}/${encodeURIComponent(targetId)}`, { method: "PUT", body }),
 
   /** 会话列表的拖动排序（会话列表拖动排序）：按项目记每一处人排的顺序；只存本机，以最后一次写为准。 */
   listSessionListOrder: (projectId: string, options: { signal?: AbortSignal } = {}) =>

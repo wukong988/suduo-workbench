@@ -124,6 +124,75 @@ export const conversation = {
       pinRequirement: "置顶这条需求",
       unpinRequirement: "取消置顶这条需求",
       awaitingApproval: (count: number) => (count > 0 ? `等你确认（${String(count)} 项）` : "等你确认"),
+      /** 「…」里打开卡片（会话列表标记与备注卡片 4.5，放在「置顶」下面）。 */
+      openCard: "备注与标记…",
+    },
+    /** 会话与需求组的标记（会话列表标记与备注卡片 R1）：卡住 / 搁置 / 已完成。 */
+    marks: {
+      blocked: "卡住",
+      parked: "搁置",
+      done: "已完成",
+      /** 读屏与悬停：小标签的全称。 */
+      badge: (label: string) => `标记：${label}`,
+      hasNote: "有备注",
+    },
+    /** 「已完成」折叠（4.3）：每一处底部默认折叠。 */
+    doneFold: {
+      sessions: "已完成",
+      groups: "已完成的需求",
+      count: (count: number) => `，${String(count)} 项`,
+      /** 折叠时头上的汇总状态（读屏与悬停）。 */
+      attention: {
+        approval: "里面有会话等你确认",
+        error: "里面有会话上一轮失败",
+        running: "里面有会话在运行",
+      },
+    },
+    /** 备注与标记卡片（4.5、4.6）。 */
+    card: {
+      label: (name: string) => `「${name}」的备注与标记`,
+      markedTime: (time: string) => `${time} 标的`,
+      noMark: "没有标记",
+      noteHeading: "备注",
+      noNote: "还没有备注",
+      addNote: "添加备注",
+      edit: "编辑",
+      save: "保存",
+      cancel: "取消",
+      notePlaceholder: "为什么停、在等什么、下次从哪儿接着做……",
+      noteWrittenAt: (time: string) => `${time} 写的`,
+      noteLength: (count: number, max: number) => `${String(count)} / ${String(max)}`,
+      saveHint: "⌘ / Ctrl + Enter 保存，Esc 取消",
+      draftRestored: "这是上次没保存的内容",
+      discardDraft: "放弃",
+      overwritten: (time: string) => `这条备注 ${time} 在别处改过，已换成你这次写的`,
+      restoreOverwritten: "恢复成那一版",
+      dismissOverwritten: "知道了",
+      markHeading: "标记",
+      clearMark: "清除",
+      status: {
+        running: "运行中",
+        error: "上一轮失败",
+        completed: "这一轮已完成",
+        idle: "空闲",
+      },
+      lastLine: (text: string) => `最后：${text}`,
+      belongsTo: (name: string) => `属于 ${name}`,
+      counts: {
+        total: (count: number) => `${String(count)} 个会话`,
+        running: (count: number) => `${String(count)} 运行中`,
+        approval: (count: number) => `${String(count)} 等你确认`,
+        error: (count: number) => `${String(count)} 上一轮失败`,
+        blocked: (count: number) => `${String(count)} 卡住`,
+        parked: (count: number) => `${String(count)} 搁置`,
+        done: (count: number) => `${String(count)} 已完成`,
+      },
+      board: {
+        value: (label: string) => `看板上：${label}`,
+        loading: "看板上：读取中…",
+        unavailable: "看板状态暂时读不到",
+      },
+      openRequirement: "打开需求",
     },
   },
   /** 会话页：列表上的操作反馈、没选会话时的占位、删除确认。 */
@@ -140,6 +209,12 @@ export const conversation = {
     unpinFailed: "没能取消置顶",
     /** 拖动、移动、恢复默认顺序没写进本机服务：顺序退回之前。 */
     orderSaveFailed: "顺序没保存上",
+    /** 标记与备注（会话列表标记与备注卡片）：没写进本机服务时退回之前。 */
+    markFailed: "标记没保存上",
+    noteFailed: "备注没保存上",
+    markedDone: (name: string) => `已把「${name}」标为已完成`,
+    /** 你又在里面干活了，「已完成」自动取消（4.7）。 */
+    doneCleared: (name: string) => `已取消「${name}」的已完成标记`,
     listFailed: (message: string) => `没能读取会话列表：${message}`,
     createDisabled: {
       noProject: "还没有项目：先在左上角新建一个项目",

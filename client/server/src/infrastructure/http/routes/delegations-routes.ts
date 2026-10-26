@@ -2,10 +2,13 @@ import type { FastifyInstance } from "fastify";
 import type { DelegationDto } from "@suduo/client-contracts";
 import type { DelegationService } from "../../../application/collab/delegation-service.js";
 import { ApiError } from "../../../application/api-error.js";
+import { afterUserActivity, type SessionMarkActivity } from "../../db/repositories/session-mark-repository.js";
 
 export interface DelegationsRouteDependencies {
   /** 委派（多 Agent 协作 S8）；optional 保持旧 HTTP 测试工厂兼容。 */
   delegations?: DelegationService;
+  /** 你点的委派、你回给子会话的话：所在需求的「已完成」取消（会话列表标记与备注卡片 4.7）。 */
+  sessionMarks?: SessionMarkActivity;
 }
 
 /**
@@ -37,6 +40,8 @@ export function registerDelegationsRoutes(server: FastifyInstance, dependencies:
         autoHandback: body.autoHandback === true,
         origin: "user",
       });
+      // 子会话跟父会话在同一条需求下。
+      afterUserActivity(dependencies.sessionMarks, (marks) => marks.afterUserStartedSession(request.params.sessionId));
       return reply.code(201).send(delegation);
     },
   );
@@ -54,6 +59,9 @@ export function registerDelegationsRoutes(server: FastifyInstance, dependencies:
     if (typeof message !== "string" || message.trim() === "") {
       throw new ApiError(400, "VALIDATION_ERROR", (t) => t.delegation.reply.messageMissing);
     }
-    return delegations.send(request.params.delegationId, message.trim());
+    const delegation = await delegations.send(request.params.delegationId, message.trim());
+    const child = delegation.childSessionId;
+    if (child !== null) afterUserActivity(dependencies.sessionMarks, (marks) => marks.afterUserMessage(child));
+    return delegation;
   });
 }

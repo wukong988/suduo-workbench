@@ -1,4 +1,4 @@
-import type { SessionKind, SessionListExternalItemDto, SessionListItemDto, SessionPinDto } from "@suduo/client-contracts";
+import type { SessionKind, SessionListExternalItemDto, SessionListItemDto, SessionMarkDto, SessionPinDto } from "@suduo/client-contracts";
 import { formatExternalItemNumber, formatRequirementNumber } from "@suduo/cloud-contracts";
 import { infiniteQueryOptions, queryOptions, type InfiniteData } from "@tanstack/react-query";
 import { isToday, isYesterday } from "date-fns";
@@ -151,8 +151,8 @@ export function matchesFilter(status: SessionUiStatus, filter: SessionFilter): b
   return true;
 }
 
-/** 搜索：标题、需求编号（REQ-12 / 12）、需求标题、项目名、最后一句。 */
-export function matchesSearch(item: SessionListItemDto, keyword: string): boolean {
+/** 搜索：标题、需求编号（REQ-12 / 12）、需求标题、项目名、最后一句；有备注时也搜备注（会话列表标记与备注卡片 R8）。 */
+export function matchesSearch(item: SessionListItemDto, keyword: string, note: string | null = null): boolean {
   const query = keyword.trim().toLowerCase();
   if (query === "") return true;
   const number = item.requirement?.number ?? null;
@@ -166,6 +166,7 @@ export function matchesSearch(item: SessionListItemDto, keyword: string): boolea
     external === null ? "" : `${external.number === null ? "" : formatExternalItemNumber("lark", external.number)} ${external.title ?? ""}`,
     item.project.name,
     item.preview?.text ?? "",
+    note ?? "",
   ]
     .join("\n")
     .toLowerCase();
@@ -287,8 +288,10 @@ export interface SourceGroup {
   title: string | null;
   /** Lark 行（开会话、打开行详情要带上它所在的表）；SuDuo 需求与普通会话为 null。 */
   externalItem: SessionListExternalItemDto | null;
-  /** 这一组里要显示的会话：没拖过按最近活动倒序，拖过按人排的顺序（会话列表拖动排序 R3）。 */
+  /** 这一组里要显示的会话：没拖过按最近活动倒序，拖过按人排的顺序（会话列表拖动排序 R3）。不含标了已完成的。 */
   items: SessionListItemDto[];
+  /** 组里标了已完成的会话（会话列表标记与备注卡片 R4）：后标的在上，显示在组底部默认折叠的「已完成」里。 */
+  done: SessionListItemDto[];
   /** 组内最近活动（组这一层的默认顺序，R4）。 */
   lastActivity: number;
 }
@@ -298,10 +301,14 @@ export type PinnedEntry =
   | { type: "group"; key: string; group: SourceGroup; pinnedAt: number };
 
 export interface SourceListModel {
-  /** 置顶区：普通会话（单个）与需求组；默认后置顶的在前（R4、R8），拖过按人排的顺序。 */
+  /** 置顶区：普通会话（单个）与需求组；默认后置顶的在前（R4、R8），拖过按人排的顺序。不含标了已完成的。 */
   pinned: PinnedEntry[];
-  /** 其余的组；默认按组内最近活动倒序，拖过按人排的顺序。 */
+  /** 置顶区里标了已完成的（会话列表标记与备注卡片 R4）：后标的在上，在置顶区底部的「已完成」里。 */
+  pinnedDone: PinnedEntry[];
+  /** 其余的组；默认按组内最近活动倒序，拖过按人排的顺序。不含标了已完成的组。 */
   groups: SourceGroup[];
+  /** 标了已完成的组：后标的在上，在最底下的「已完成的需求」里。 */
+  groupsDone: SourceGroup[];
 }
 
 /** 组属于哪个来源切换项。 */
@@ -317,11 +324,11 @@ export function sourceGroupNumber(group: Pick<SourceGroup, "kind" | "number">): 
   return null;
 }
 
-function groupMatchesSearch(group: SourceGroup, keyword: string): boolean {
+function groupMatchesSearch(group: SourceGroup, keyword: string, note: string | null): boolean {
   const query = keyword.trim().toLowerCase();
   if (query === "" || group.kind === "general") return false;
   const number = group.number === null ? "" : `${sourceGroupNumber(group) ?? ""} ${String(group.number)}`;
-  return `${number}\n${group.title ?? ""}`.toLowerCase().includes(query);
+  return `${number}\n${group.title ?? ""}\n${note ?? ""}`.toLowerCase().includes(query);
 }
 
 /**
@@ -331,6 +338,8 @@ function groupMatchesSearch(group: SourceGroup, keyword: string): boolean {
  * - 置顶的普通会话移出「普通会话」组、置顶的需求整组进置顶区；置顶区默认后置顶的在前，其余组默认按组内最近活动倒序。
  * - order（会话列表拖动排序）：置顶区、组这一层、每个组里各自套用记下的顺序，新出现的排最上面；
  *   组里先套顺序、显示时再把子会话挂到父会话下面（nestByParent），子会话跟着父会话走。
+ * - marks（会话列表标记与备注卡片）：标了已完成的会话、组移到所在那一处的「已完成」里（R4），后标的在上；
+ *   它们在记下的顺序里的位置不动（写回时由 keepHidden 放回），取消后回到原位。搜索也搜会话与组的备注（R8）。
  */
 export function buildSourceList(
   items: readonly SessionListItemDto[],
@@ -344,6 +353,8 @@ export function buildSourceList(
     fallbacks?: ReadonlyMap<string, { number: number | null; title: string | null }>;
     /** 记下的顺序（会话列表拖动排序）；缺省都按默认顺序。 */
     order?: ListOrder;
+    /** 标记与备注（会话列表标记与备注卡片），键同置顶；缺省都没有。 */
+    marks?: SessionMarks;
   },
 ): SourceListModel {
   const groups = new Map<string, SourceGroup>();
@@ -353,7 +364,7 @@ export function buildSourceList(
     const key = sourceGroupKey(kind, targetId);
     let group = groups.get(key);
     if (group === undefined) {
-      group = { key, kind, targetId, number: null, title: null, externalItem: null, items: [], lastActivity: 0 };
+      group = { key, kind, targetId, number: null, title: null, externalItem: null, items: [], done: [], lastActivity: 0 };
       groups.set(key, group);
     }
     group.items.push(item);
@@ -373,35 +384,55 @@ export function buildSourceList(
   }
 
   const pinnedAt = new Map(options.pins.map((pin) => [pinKey(pin), pin.pinnedAt]));
+  const marks = options.marks;
+  const noteOf = (key: string) => marks?.get(key)?.note ?? null;
+  const isDone = (key: string) => marks?.get(key)?.mark === "done";
+  const doneFirst = <T>(keyOf: (entry: T) => string) => (a: T, b: T) =>
+    (marks?.get(keyOf(b))?.markedAt ?? 0) - (marks?.get(keyOf(a))?.markedAt ?? 0) || keyOf(a).localeCompare(keyOf(b));
   const pinned: PinnedEntry[] = [];
+  const pinnedDone: PinnedEntry[] = [];
   const result: SourceGroup[] = [];
+  const resultDone: SourceGroup[] = [];
   for (const group of groups.values()) {
-    const wholeGroup = groupMatchesSearch(group, options.keyword);
+    const wholeGroup = groupMatchesSearch(group, options.keyword, noteOf(group.key));
     const visible = group.items.filter(
-      (item) => options.statusMatches(item) && (wholeGroup || matchesSearch(item, options.keyword)),
+      (item) => options.statusMatches(item) && (wholeGroup || matchesSearch(item, options.keyword, noteOf(sessionItemKey(item.id)))),
     );
+    // 组里标了已完成的会话进组底部的「已完成」（R4）；顺序先套过了，「已完成」里另按标记时间排。
+    const active = visible.filter((item) => !isDone(sessionItemKey(item.id)));
+    const done = visible.filter((item) => isDone(sessionItemKey(item.id))).sort(doneFirst((item) => sessionItemKey(item.id)));
     if (group.kind === "general") {
       const rest: SessionListItemDto[] = [];
-      for (const item of visible) {
+      for (const item of active) {
         const at = pinnedAt.get(`session:${item.id}`);
         if (at === undefined) rest.push(item);
         else pinned.push({ type: "session", key: `session:${item.id}`, item, pinnedAt: at });
       }
-      if (rest.length > 0) result.push({ ...group, items: rest, lastActivity: Math.max(...rest.map(lastActivity)) });
+      const restDone: SessionListItemDto[] = [];
+      for (const item of done) {
+        const at = pinnedAt.get(`session:${item.id}`);
+        if (at === undefined) restDone.push(item);
+        else pinnedDone.push({ type: "session", key: `session:${item.id}`, item, pinnedAt: at });
+      }
+      const all = [...rest, ...restDone];
+      if (all.length > 0) result.push({ ...group, items: rest, done: restDone, lastActivity: Math.max(...all.map(lastActivity)) });
       continue;
     }
     if (visible.length === 0) continue;
-    const shown: SourceGroup = { ...group, items: visible, lastActivity: Math.max(...visible.map(lastActivity)) };
+    const shown: SourceGroup = { ...group, items: active, done, lastActivity: Math.max(...visible.map(lastActivity)) };
     const at = pinnedAt.get(group.key);
-    if (at === undefined) result.push(shown);
-    else pinned.push({ type: "group", key: group.key, group: shown, pinnedAt: at });
+    const groupDone = isDone(group.key);
+    if (at === undefined) (groupDone ? resultDone : result).push(shown);
+    else (groupDone ? pinnedDone : pinned).push({ type: "group", key: group.key, group: shown, pinnedAt: at });
   }
   // 先排出默认顺序（没拖过时就是它；拖过之后新出现的几项之间也按它），再套用记下的顺序。
   pinned.sort((a, b) => b.pinnedAt - a.pinnedAt || a.key.localeCompare(b.key));
   result.sort((a, b) => b.lastActivity - a.lastActivity || a.key.localeCompare(b.key));
   return {
     pinned: applyStoredOrder(pinned, (entry) => entry.key, options.order?.get(PINNED_CONTAINER)),
+    pinnedDone: pinnedDone.sort(doneFirst((entry) => entry.key)),
     groups: applyStoredOrder(result, (group) => group.key, options.order?.get(GROUPS_CONTAINER)),
+    groupsDone: resultDone.sort(doneFirst((group) => group.key)),
   };
 }
 
@@ -436,9 +467,10 @@ export function topLevelSessionKeys(items: readonly SessionListItemDto[]): strin
     .map((entry) => sessionItemKey(entry.item.id));
 }
 
-/** 模型里的所有组（置顶的组在前）。 */
+/** 模型里的所有组（置顶的组在前，标了已完成的组也在里面）。 */
 export function allGroupsOf(model: SourceListModel): SourceGroup[] {
-  return [...model.pinned.flatMap((entry) => (entry.type === "group" ? [entry.group] : [])), ...model.groups];
+  const groupsIn = (entries: readonly PinnedEntry[]) => entries.flatMap((entry) => (entry.type === "group" ? [entry.group] : []));
+  return [...groupsIn(model.pinned), ...groupsIn(model.pinnedDone), ...model.groups, ...model.groupsDone];
 }
 
 /**
@@ -479,6 +511,115 @@ export function groupAttention(statuses: readonly SessionUiStatus[]): Extract<Se
 /** 组展开时先显示几条（R5）。 */
 export const GROUP_PREVIEW_LIMIT = 5;
 
+// ── 标记与备注（会话列表标记与备注卡片） ──────────────────────────────────────
+
+/** 标记查表：键同置顶（`session:<id>` / `requirement:<id>` / `external_item:<id>`；需求组的键就是组键）。 */
+export type SessionMarks = ReadonlyMap<string, SessionMarkDto>;
+
+export function toSessionMarks(items: readonly SessionMarkDto[] | undefined): SessionMarks {
+  return new Map((items ?? []).map((entry) => [pinKey(entry), entry]));
+}
+
+/** 有标记或备注（R7：带这些的停在名字上才自动弹卡片）。 */
+export function hasMarkContent(mark: SessionMarkDto | undefined): mark is SessionMarkDto {
+  return mark !== undefined && (mark.mark !== null || mark.note !== null);
+}
+
+/** 「已完成」折叠的键（展开记忆按它记）：`done:<处>`，处同排序（pinned / groups / group:<组键>）。 */
+export function doneFoldKey(container: string): string {
+  return `done:${container}`;
+}
+
+/**
+ * 打开的会话要看得见，需要展开哪些（R6，4.8）：组键与「已完成」折叠的键，从外到里；
+ * 置顶区单独显示的不在任何组里：在「已完成」里时只要展开置顶区的「已完成」。没找到为 null。
+ */
+export function revealPathOf(model: SourceListModel, sessionId: string): string[] | null {
+  const inside = (group: SourceGroup): string[] | null => {
+    if (group.items.some((item) => item.id === sessionId)) return [group.key];
+    if (group.done.some((item) => item.id === sessionId)) return [group.key, doneFoldKey(groupContainer(group.key))];
+    return null;
+  };
+  for (const entry of model.pinned) {
+    if (entry.type === "group") {
+      const path = inside(entry.group);
+      if (path !== null) return path;
+    }
+  }
+  for (const entry of model.pinnedDone) {
+    if (entry.type === "session" && entry.item.id === sessionId) return [doneFoldKey(PINNED_CONTAINER)];
+    if (entry.type === "group") {
+      const path = inside(entry.group);
+      if (path !== null) return [doneFoldKey(PINNED_CONTAINER), ...path];
+    }
+  }
+  for (const group of model.groups) {
+    const path = inside(group);
+    if (path !== null) return path;
+  }
+  for (const group of model.groupsDone) {
+    const path = inside(group);
+    if (path !== null) return [doneFoldKey(GROUPS_CONTAINER), ...path];
+  }
+  return null;
+}
+
+/** 组里的会话按状态与标记的计数（组卡片，4.5）：只给不为 0 的。 */
+export interface GroupMarkCounts {
+  total: number;
+  running: number;
+  approval: number;
+  error: number;
+  blocked: number;
+  parked: number;
+  done: number;
+}
+
+export function groupMarkCounts(
+  sessions: readonly SessionListItemDto[],
+  statusOf: (item: SessionListItemDto) => SessionUiStatus,
+  marks: SessionMarks | undefined,
+): GroupMarkCounts {
+  const counts: GroupMarkCounts = { total: sessions.length, running: 0, approval: 0, error: 0, blocked: 0, parked: 0, done: 0 };
+  for (const item of sessions) {
+    const status = statusOf(item);
+    if (status === "running" || status === "approval" || status === "error") counts[status] += 1;
+    const mark = marks?.get(sessionItemKey(item.id))?.mark ?? null;
+    if (mark !== null) counts[mark] += 1;
+  }
+  return counts;
+}
+
+/** 「已完成」被自动取消多久之内提示（4.7）：之后不再提示（多半是很早之前、别的窗口里的事）。 */
+export const DONE_CLEARED_NOTICE_WINDOW = 60_000;
+
+/** 要提示「已取消已完成标记」的（4.7）：刚被自动取消、还没提示过的；键里带取消时间，同一次只提示一回。 */
+export function freshDoneClears(items: readonly SessionMarkDto[], announced: ReadonlySet<string>, now: number): Array<{ key: string; mark: SessionMarkDto }> {
+  return items.flatMap((mark) => {
+    if (mark.doneClearedAt === null || mark.mark !== null || now - mark.doneClearedAt > DONE_CLEARED_NOTICE_WINDOW) return [];
+    const key = `${pinKey(mark)}@${String(mark.doneClearedAt)}`;
+    return announced.has(key) ? [] : [{ key, mark }];
+  });
+}
+
+export const sessionMarkKeys = {
+  /**
+   * 不放在 ["sessions"] 前缀下：会话页按前缀回滚列表缓存时不该连标记一起回滚。
+   * 自己改的先改缓存；发消息、开新会话时本机服务会自动取消「已完成」，所以照列表一样轮询。
+   */
+  list: ["session-marks"] as const,
+};
+
+export function sessionMarksQuery() {
+  return queryOptions({
+    queryKey: sessionMarkKeys.list,
+    queryFn: ({ signal }) => api.listSessionMarks({ signal }),
+    refetchInterval: 10_000,
+    refetchIntervalInBackground: false,
+    staleTime: 5_000,
+  });
+}
+
 export const sessionPinKeys = {
   /**
    * 不放在 ["sessions"] 前缀下：会话页改名失败时按前缀回滚列表缓存，不该连置顶一起回滚。
@@ -500,13 +641,16 @@ export function sessionPinsQuery() {
 /** 每个项目最多记多少个折叠的组（组没了的键不清理，靠上限兜住）。 */
 const COLLAPSED_MAX = 500;
 
-function collapsedStorageKey(projectId: string): string {
-  return `suduo.sessions.collapsed.${projectId}`;
+/** collapsed：折叠了的组（默认展开）；doneExpanded：展开了的「已完成」（默认折叠，会话列表标记与备注卡片 4.3）。 */
+export type RememberedFoldKind = "collapsed" | "doneExpanded";
+
+function collapsedStorageKey(projectId: string, kind: RememberedFoldKind): string {
+  return `suduo.sessions.${kind}.${projectId}`;
 }
 
-export function readCollapsedGroups(projectId: string): string[] {
+export function readCollapsedGroups(projectId: string, kind: RememberedFoldKind = "collapsed"): string[] {
   try {
-    const raw = window.localStorage.getItem(collapsedStorageKey(projectId));
+    const raw = window.localStorage.getItem(collapsedStorageKey(projectId, kind));
     const parsed: unknown = raw === null ? [] : JSON.parse(raw);
     // 最近折叠的在最后：超出上限时留最近的。
     return Array.isArray(parsed) ? parsed.filter((entry): entry is string => typeof entry === "string").slice(-COLLAPSED_MAX) : [];
@@ -515,10 +659,10 @@ export function readCollapsedGroups(projectId: string): string[] {
   }
 }
 
-export function writeCollapsedGroups(projectId: string, keys: readonly string[]): void {
+export function writeCollapsedGroups(projectId: string, keys: readonly string[], kind: RememberedFoldKind = "collapsed"): void {
   try {
-    if (keys.length === 0) window.localStorage.removeItem(collapsedStorageKey(projectId));
-    else window.localStorage.setItem(collapsedStorageKey(projectId), JSON.stringify(keys.slice(-COLLAPSED_MAX)));
+    if (keys.length === 0) window.localStorage.removeItem(collapsedStorageKey(projectId, kind));
+    else window.localStorage.setItem(collapsedStorageKey(projectId, kind), JSON.stringify(keys.slice(-COLLAPSED_MAX)));
   } catch {
     // 记不住折叠不影响使用。
   }

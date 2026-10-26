@@ -2,10 +2,13 @@ import type { FastifyInstance } from "fastify";
 import type { TrialDto, TrialPrecheckDto, TrialRepoStateDto, TrialTarget } from "@suduo/client-contracts";
 import type { TrialService } from "../../../application/collab/trial-service.js";
 import { ApiError } from "../../../application/api-error.js";
+import { afterUserActivity, type SessionMarkActivity } from "../../db/repositories/session-mark-repository.js";
 
 export interface TrialsRouteDependencies {
   /** 并行试做（多 Agent 协作 S10）；optional 保持旧 HTTP 测试工厂兼容。 */
   trials?: TrialService;
+  /** 你在需求下发起的并行试做：这条需求的「已完成」取消（会话列表标记与备注卡片 4.7）。 */
+  sessionMarks?: SessionMarkActivity;
 }
 
 /**
@@ -33,6 +36,10 @@ export function registerTrialsRoutes(server: FastifyInstance, dependencies: Tria
       },
       request.locale,
     );
+    afterUserActivity(dependencies.sessionMarks, (marks) => {
+      if (trial.externalItemId !== null) marks.afterUserStartedIn("external_item", trial.externalItemId);
+      else if (trial.remoteRequirementId !== null) marks.afterUserStartedIn("requirement", trial.remoteRequirementId);
+    });
     return reply.code(201).send(trial);
   });
   server.get<{ Params: { trialId: string } }>("/api/v1/trials/:trialId", async (request) => trials.get(request.params.trialId));

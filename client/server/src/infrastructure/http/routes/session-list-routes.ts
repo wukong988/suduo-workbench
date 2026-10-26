@@ -1,16 +1,23 @@
 import {
   SESSION_LIST_ORDER_LIMITS,
+  SESSION_MARK_VALUES,
+  SESSION_NOTE_MAX_LENGTH,
   SESSION_PIN_KINDS,
   type ListAllSessionsQuery,
   type ListSessionListOrderResponse,
+  type ListSessionMarksResponse,
   type ListSessionPinsResponse,
   type SessionListOrderDto,
+  type SessionMarkKind,
   type SessionPinKind,
+  type UpdateSessionMarkRequest,
+  type UpdateSessionMarkResponse,
 } from "@suduo/client-contracts";
 import type { FastifyInstance } from "fastify";
 import { ApiError } from "../../../application/api-error.js";
 import type { SessionListService } from "../../../application/session-list-service.js";
 import type { SessionListOrderRepository } from "../../db/repositories/session-list-order-repository.js";
+import type { SessionMarkRepository } from "../../db/repositories/session-mark-repository.js";
 import type { SessionPinRepository } from "../../db/repositories/session-pin-repository.js";
 
 export interface SessionListRouteDependencies {
@@ -19,6 +26,8 @@ export interface SessionListRouteDependencies {
   pins?: Pick<SessionPinRepository, "list" | "pin" | "unpin">;
   /** 会话列表的拖动排序（迁移 031）；旧的测试装配不传时不注册排序接口。 */
   order?: Pick<SessionListOrderRepository, "list" | "replace" | "clear">;
+  /** 会话列表的标记与备注（迁移 032）；旧的测试装配不传时不注册标记接口。 */
+  marks?: Pick<SessionMarkRepository, "list" | "update">;
 }
 
 /** 一处最多 5000 项、每项 300 字：请求体可能超过 Fastify 默认的 1 MiB，单独放宽到 4 MiB。 */
@@ -34,6 +43,8 @@ export function registerSessionListRoutes(
   );
   const order = dependencies.order;
   if (order !== undefined) registerOrderRoutes(server, order);
+  const marks = dependencies.marks;
+  if (marks !== undefined) registerMarkRoutes(server, marks);
   const pins = dependencies.pins;
   if (pins === undefined) return;
   // 置顶是个人偏好：以最后一次操作为准，不比对版本、不拒绝（ADR-0004）；不核对对象在不在，列表里对不上的置顶前端不显示。
@@ -75,6 +86,56 @@ function registerOrderRoutes(server: FastifyInstance, order: Pick<SessionListOrd
     order.clear(projectId, container === undefined ? undefined : parseOrderContainer(container).value);
     return reply.code(204).send();
   });
+}
+
+/**
+ * 会话列表的标记与备注（会话列表标记与备注卡片）：个人偏好，以最后一次保存为准，不比对版本、不拒绝（ADR-0004，R11）；
+ * 备注被别处改过时照样保存，返回被盖掉的那一版。不核对对象在不在，对不上的前端不显示。
+ */
+function registerMarkRoutes(server: FastifyInstance, marks: Pick<SessionMarkRepository, "list" | "update">): void {
+  server.get("/api/v1/session-marks", async (): Promise<ListSessionMarksResponse> => ({ items: marks.list() }));
+  server.put<{ Params: { kind: string; targetId: string } }>(
+    "/api/v1/session-marks/:kind/:targetId",
+    async (request): Promise<UpdateSessionMarkResponse> => {
+      const kind = SESSION_PIN_KINDS.find((entry): entry is SessionMarkKind => entry === request.params.kind);
+      if (kind === undefined) throw new ApiError(400, "VALIDATION_ERROR", (t) => t.session.markKindInvalid);
+      const targetId = request.params.targetId;
+      if (targetId.trim() === "" || targetId.trim() !== targetId) {
+        throw new ApiError(400, "VALIDATION_ERROR", (t) => t.session.markTargetInvalid);
+      }
+      return marks.update(kind, targetId, parseMarkChange(request.body));
+    },
+  );
+}
+
+/** 标记改动的请求体：mark / note / noteBasis 都可不传（不改）。 */
+function parseMarkChange(body: unknown): UpdateSessionMarkRequest {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+    throw new ApiError(400, "VALIDATION_ERROR", (t) => t.http.bodyMustBeObject);
+  }
+  const fields = body as Record<string, unknown>;
+  const change: UpdateSessionMarkRequest = {};
+  const mark = fields["mark"];
+  if (mark !== undefined) {
+    const value = mark === null ? null : SESSION_MARK_VALUES.find((entry) => entry === mark);
+    if (value === undefined) throw new ApiError(400, "VALIDATION_ERROR", (t) => t.session.markValueInvalid);
+    change.mark = value;
+  }
+  const note = fields["note"];
+  if (note !== undefined) {
+    if (note !== null && (typeof note !== "string" || note.length > SESSION_NOTE_MAX_LENGTH)) {
+      throw new ApiError(400, "VALIDATION_ERROR", (t) => t.session.noteInvalid(SESSION_NOTE_MAX_LENGTH));
+    }
+    change.note = note;
+  }
+  const basis = fields["noteBasis"];
+  if (basis !== undefined) {
+    if (basis !== null && (typeof basis !== "number" || !Number.isSafeInteger(basis) || basis < 0)) {
+      throw new ApiError(400, "VALIDATION_ERROR", (t) => t.session.noteBasisInvalid);
+    }
+    change.noteBasis = basis;
+  }
+  return change;
 }
 
 type OrderContainerKind = "pinned" | "groups" | "group";
