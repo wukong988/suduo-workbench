@@ -4,6 +4,14 @@
 
 ## Unreleased
 
+### Added
+
+- **Status and notes in the session list**:
+  - Mark a session or a requirement group as **Blocked**, **Parked** or **Done**, and write a note (why it stopped, what it's waiting for, where to pick up). Status and notes are stored on your computer only: your team doesn't see them, and they don't change the requirement's status on the board.
+  - Sessions and groups marked done move to a collapsed **Done** section at the bottom of where they were (pinned items, a group, or the group list); a session in there that needs your confirmation still blinks on the collapsed header. Clearing the mark puts the item back where it was. Sending a message in it, or starting a new session under that requirement, clears **Done** automatically (with Undo); Blocked and Parked never change on their own.
+  - Hover over the name of a session or group that has a status or note for about half a second to see a card with the status, note, run state and last message; a requirement group's card also counts its sessions and shows its status on the board. Change the status or edit the note right in the card (⌘ / Ctrl + Enter saves; unsaved drafts stay in your browser). For anything else, use **Notes and status…** in the … menu. Search also looks in notes.
+  - If two windows edit the same note, the last save wins, and you're told about the version it replaced so you can restore it.
+
 ## 0.15.0 — 2026-10-26
 
 Projects now have **members and roles**: a project is visible only to its members, admins handle renaming and archiving, external boards, members and ops accounts, and everyday work stays the same for everyone. Admins can assign the team's **MySQL and SSH accounts** to members; agents in sessions use them without seeing the passwords, and every write in production asks first. Agents mentioned in discussions can no longer read SuDuo's data folder or any agent's configuration folder, and the local service now requires a key. The session list is grouped by source, with pinning and drag-to-reorder; Lark rows show their comments; there's no longer a limit on how many agents run at once; and Claude Code sessions no longer get cut off while background work is running. Both the client and the server need upgrading; upgrade the server first.
