@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+## 0.15.0 — 2026-10-26
+
+Projects now have **members and roles**: a project is visible only to its members, admins handle renaming and archiving, external boards, members and ops accounts, and everyday work stays the same for everyone. Admins can assign the team's **MySQL and SSH accounts** to members; agents in sessions use them without seeing the passwords, and every write in production asks first. Agents mentioned in discussions can no longer read SuDuo's data folder or any agent's configuration folder, and the local service now requires a key. The session list is grouped by source, with pinning and drag-to-reorder; Lark rows show their comments; there's no longer a limit on how many agents run at once; and Claude Code sessions no longer get cut off while background work is running. Both the client and the server need upgrading; upgrade the server first.
+
 ### Added
 
 - **Lark row comments**:
@@ -86,6 +90,11 @@
 - Passwords in errors and results are removed on a best-effort basis; encoded copies (base64, URL encoding and so on) aren't caught.
 - Ops accounts support only MySQL and SSH for now, with no SSH jump hosts, file transfer or interactive commands.
 - There are still no invitations and no way to turn off registration: anyone who can reach the server can register (they start out in no project and can't see any). There's no guest (read-only) role yet either.
+- Reading Lark comments per row has been checked only against Lark's documentation, not on a real table.
+- The session list's pins and order are stored only on your computer.
+- If Claude Code starts working on its own within milliseconds of a message you send, what it does shows up in your message's turn (the turn still ends at the right time).
+- The Windows installer and the read restrictions for discussion tasks on Windows haven't been tested on a real machine for this release.
+- The other known limitations of 0.14.0 still apply.
 
 ## 0.14.0 — 2026-10-18
 

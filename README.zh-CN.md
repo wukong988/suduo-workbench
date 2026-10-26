@@ -158,7 +158,7 @@ AI Agent 接入细节、更新、数据位置和常见问题见[客户端指南]
 
 ## 当前状态
 
-速舵处于早期版本，最新版本是 0.14.0：项目可以接一张 Lark 多维表格，SuDuo 看板和 Lark 看板并存；你用自己的 Lark 账号登录，从 Lark 的一行开会话、建讨论；Agent 改 Lark 之前先问你，讨论里提出的改动由确认的人写入。0.13.0 起有「我的能力」：MCP 和 Skills 每家 AI Agent 都能用。macOS 与 Windows 桌面应用（0.9.0 起）为试用版。
+速舵处于早期版本，最新版本是 0.15.0：项目有了管理员和成员，管理员可以把团队的 MySQL、SSH 账号分配给成员，会话里的 Agent 直接用、看不到密码；会话列表按来源分组，可以置顶、拖动排序；Lark 行能看评论；不再限制 Agent 同时运行的数量；Claude Code 的后台任务不再被中途掐断。0.14.0 起项目可以接一张 Lark 多维表格，SuDuo 看板和 Lark 看板并存；你用自己的 Lark 账号登录，从 Lark 的一行开会话、建讨论；Agent 改 Lark 之前先问你，讨论里提出的改动由确认的人写入。0.13.0 起有「我的能力」：MCP 和 Skills 每家 AI Agent 都能用。macOS 与 Windows 桌面应用（0.9.0 起）为试用版。
 
 - 桌面应用还没有签名。0.11.0 起会提示新版本：Windows 上可以在应用里安装更新；macOS 需要到 Releases 页面下载。从源码运行照常可用。
 - 项目有了管理员和成员，但服务器还没有邀请和注册开关：能访问到它的人都能注册（注册后不在任何项目里，看不到任何项目）。请只在内网或 VPN 内开放，或放在带访问控制的反向代理后面。
@@ -190,7 +190,7 @@ AI Agent 接入细节、更新、数据位置和常见问题见[客户端指南]
 <summary><b>需要另外安装 Codex 吗？</b></summary>
 <br>
 
-不需要。桌面应用自带这个 SuDuo 版本测试过的 Codex CLI（SuDuo 0.14.0 对应 0.159.2），从源码运行时 `pnpm install` 也会装同一个版本。两种方式都和你可能已经装好的 Codex CLI 共用 `~/.codex`，SuDuo 不改它。其他 Agent 可选，需要你自己安装；用 Claude Code 时，使用受 Anthropic 条款约束。
+不需要。桌面应用自带这个 SuDuo 版本测试过的 Codex CLI（SuDuo 0.15.0 对应 0.159.2），从源码运行时 `pnpm install` 也会装同一个版本。两种方式都和你可能已经装好的 Codex CLI 共用 `~/.codex`，SuDuo 不改它。其他 Agent 可选，需要你自己安装；用 Claude Code 时，使用受 Anthropic 条款约束。
 
 </details>
 
