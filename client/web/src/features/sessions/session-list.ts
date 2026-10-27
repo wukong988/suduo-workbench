@@ -18,16 +18,22 @@ import {
 /**
  * 会话列表（需求 §4.5）：会话页与侧栏只看当前项目（用户 2026-10-01 改口径），我的工作仍跨本机所有项目；
  * 按最后活动时间倒序。
- * 筛选：全部 / 运行中 / 需要我（等你确认或上一轮失败）/ 房间任务。
+ * 筛选：全部 / 运行中 / 需要我（等你确认或上一轮失败）/ 已结束 / 房间任务（「全部」不含已结束的，会话列表已结束分栏 R2）。
  * 来源（会话列表按来源分组与置顶）：全部 / 普通会话 / Lark 看板 / SuDuo 看板；普通会话一组、每条需求一组，置顶在最上面。
  * 「普通会话」切换项与房间任务按今天 / 昨天 / 更早分组（「普通会话」拖过之后不分段，会话列表拖动排序 R6）。
  * 顺序（会话列表拖动排序）：置顶区、组这一层、每个组里各自独立，没拖过按默认顺序，拖过按人排的顺序（session-order.ts）。
  * 房间任务（共享到讨论里的 Codex 在本机执行的隐藏会话）由服务端按 kind 单独列出，普通筛选里没有它们。
  */
 /**
- * 状态筛选；`left-projects` = 所属项目已不在我的项目列表里的会话（被移出或退出，项目成员与角色 4.6），跨项目列出。
+ * 状态筛选；`ended` = 标了已结束的（会话列表已结束分栏）；`left-projects` = 所属项目已不在我的项目列表里的会话
+ * （被移出或退出，项目成员与角色 4.6），跨项目列出。
  */
-export type SessionFilter = "all" | "running" | "needs-me" | "room-tasks" | "left-projects";
+export type SessionFilter = "all" | "running" | "needs-me" | "ended" | "room-tasks" | "left-projects";
+
+/** 地址里 filter 参数认的值（「全部」不写）。 */
+export function sessionFilterParam(value: unknown): Exclude<SessionFilter, "all"> | undefined {
+  return value === "running" || value === "needs-me" || value === "ended" || value === "room-tasks" || value === "left-projects" ? value : undefined;
+}
 
 export const sessionKeys = {
   all: ["sessions"] as const,
@@ -144,8 +150,8 @@ export function rowStatus(item: SessionListItemDto, live: SessionLiveRunState | 
 }
 
 export function matchesFilter(status: SessionUiStatus, filter: SessionFilter): boolean {
-  // 房间任务：列表本身就是服务端按 kind 取的，不再按状态筛。
-  if (filter === "room-tasks" || filter === "left-projects") return true;
+  // 房间任务：列表本身就是服务端按 kind 取的，不再按状态筛；已结束按标记分，不按状态。
+  if (filter === "room-tasks" || filter === "left-projects" || filter === "ended") return true;
   if (filter === "running") return status === "running" || status === "approval";
   if (filter === "needs-me") return status === "approval" || status === "error";
   return true;
@@ -288,10 +294,13 @@ export interface SourceGroup {
   title: string | null;
   /** Lark 行（开会话、打开行详情要带上它所在的表）；SuDuo 需求与普通会话为 null。 */
   externalItem: SessionListExternalItemDto | null;
-  /** 这一组里要显示的会话：没拖过按最近活动倒序，拖过按人排的顺序（会话列表拖动排序 R3）。不含标了已完成的。 */
+  /**
+   * 这一组在这一栏里要显示的会话：「全部」里没拖过按最近活动倒序、拖过按人排的顺序（会话列表拖动排序 R3）；
+   * 「已结束」里按结束时间，后结束的在上（会话列表已结束分栏 R4）。
+   */
   items: SessionListItemDto[];
-  /** 组里标了已完成的会话（会话列表标记与备注卡片 R4）：后标的在上，显示在组底部默认折叠的「已完成」里。 */
-  done: SessionListItemDto[];
+  /** 组里的全部会话（不分栏、不筛选）：组卡片的计数用。 */
+  members: SessionListItemDto[];
   /** 组内最近活动（组这一层的默认顺序，R4）。 */
   lastActivity: number;
 }
@@ -301,14 +310,33 @@ export type PinnedEntry =
   | { type: "group"; key: string; group: SourceGroup; pinnedAt: number };
 
 export interface SourceListModel {
-  /** 置顶区：普通会话（单个）与需求组；默认后置顶的在前（R4、R8），拖过按人排的顺序。不含标了已完成的。 */
+  /** 置顶区：普通会话（单个）与需求组；默认后置顶的在前（R4、R8），拖过按人排的顺序。「已结束」里没有置顶区（会话列表已结束分栏 R4）。 */
   pinned: PinnedEntry[];
-  /** 置顶区里标了已完成的（会话列表标记与备注卡片 R4）：后标的在上，在置顶区底部的「已完成」里。 */
-  pinnedDone: PinnedEntry[];
-  /** 其余的组；默认按组内最近活动倒序，拖过按人排的顺序。不含标了已完成的组。 */
+  /** 其余的组；默认按组内最近活动倒序，拖过按人排的顺序；「已结束」里按组里最近一次结束，后结束的在上。 */
   groups: SourceGroup[];
-  /** 标了已完成的组：后标的在上，在最底下的「已完成的需求」里。 */
-  groupsDone: SourceGroup[];
+}
+
+/**
+ * 分栏（会话列表已结束分栏 R2）：active =「全部」，不含已结束的；ended =「已结束」，只含已结束的；
+ * both =「运行中」「需要我」，两边都含（已结束的放在原来的组里）。
+ */
+export type SessionListView = "active" | "ended" | "both";
+
+/** 筛选对应的分栏。 */
+export function sessionListViewOf(filter: SessionFilter): SessionListView {
+  return filter === "ended" ? "ended" : filter === "all" ? "active" : "both";
+}
+
+/**
+ * 会话结束的时间（会话列表已结束分栏 R3）：会话自己标了已结束、或所在需求组整组标了，取后标的那个时间；没结束为 null。
+ * 标记的值仍是 done（会话列表标记与备注卡片的「已完成」改名「已结束」，R1）。
+ */
+export function endedAtOf(item: Pick<SessionListItemDto, "id" | "requirement" | "externalItem">, marks: SessionMarks | undefined): number | null {
+  const own = marks?.get(sessionItemKey(item.id));
+  const { kind, targetId } = sourceGroupOf(item);
+  const group = kind === "general" ? undefined : marks?.get(sourceGroupKey(kind, targetId));
+  const times = [own, group].flatMap((entry) => (entry?.mark === "done" ? [entry.markedAt ?? 0] : []));
+  return times.length === 0 ? null : Math.max(...times);
 }
 
 /** 组属于哪个来源切换项。 */
@@ -338,8 +366,9 @@ function groupMatchesSearch(group: SourceGroup, keyword: string, note: string | 
  * - 置顶的普通会话移出「普通会话」组、置顶的需求整组进置顶区；置顶区默认后置顶的在前，其余组默认按组内最近活动倒序。
  * - order（会话列表拖动排序）：置顶区、组这一层、每个组里各自套用记下的顺序，新出现的排最上面；
  *   组里先套顺序、显示时再把子会话挂到父会话下面（nestByParent），子会话跟着父会话走。
- * - marks（会话列表标记与备注卡片）：标了已完成的会话、组移到所在那一处的「已完成」里（R4），后标的在上；
- *   它们在记下的顺序里的位置不动（写回时由 keepHidden 放回），取消后回到原位。搜索也搜会话与组的备注（R8）。
+ * - view（会话列表已结束分栏）：「全部」不含已结束的会话（会话自己标了、或所在需求组整组标了），「已结束」只含它们、
+ *   没有置顶区、按结束时间后结束的在上；已结束的在记下的顺序里的位置不动（写回时由 keepHidden 放回），取消后回到原位。
+ * - marks（会话列表标记与备注卡片）：搜索也搜会话与组的备注（R8）。
  */
 export function buildSourceList(
   items: readonly SessionListItemDto[],
@@ -355,6 +384,8 @@ export function buildSourceList(
     order?: ListOrder;
     /** 标记与备注（会话列表标记与备注卡片），键同置顶；缺省都没有。 */
     marks?: SessionMarks;
+    /** 分栏（会话列表已结束分栏）；缺省 both（不按是否结束分）。 */
+    view?: SessionListView;
   },
 ): SourceListModel {
   const groups = new Map<string, SourceGroup>();
@@ -364,7 +395,7 @@ export function buildSourceList(
     const key = sourceGroupKey(kind, targetId);
     let group = groups.get(key);
     if (group === undefined) {
-      group = { key, kind, targetId, number: null, title: null, externalItem: null, items: [], done: [], lastActivity: 0 };
+      group = { key, kind, targetId, number: null, title: null, externalItem: null, items: [], members: [], lastActivity: 0 };
       groups.set(key, group);
     }
     group.items.push(item);
@@ -385,54 +416,53 @@ export function buildSourceList(
 
   const pinnedAt = new Map(options.pins.map((pin) => [pinKey(pin), pin.pinnedAt]));
   const marks = options.marks;
+  const view = options.view ?? "both";
   const noteOf = (key: string) => marks?.get(key)?.note ?? null;
-  const isDone = (key: string) => marks?.get(key)?.mark === "done";
-  const doneFirst = <T>(keyOf: (entry: T) => string) => (a: T, b: T) =>
-    (marks?.get(keyOf(b))?.markedAt ?? 0) - (marks?.get(keyOf(a))?.markedAt ?? 0) || keyOf(a).localeCompare(keyOf(b));
+  const endedAt = new Map<string, number>();
+  for (const item of items) {
+    const at = endedAtOf(item, marks);
+    if (at !== null) endedAt.set(item.id, at);
+  }
+  const inView = (item: SessionListItemDto) => view === "both" || (view === "ended") === endedAt.has(item.id);
   const pinned: PinnedEntry[] = [];
-  const pinnedDone: PinnedEntry[] = [];
   const result: SourceGroup[] = [];
-  const resultDone: SourceGroup[] = [];
   for (const group of groups.values()) {
     const wholeGroup = groupMatchesSearch(group, options.keyword, noteOf(group.key));
     const visible = group.items.filter(
-      (item) => options.statusMatches(item) && (wholeGroup || matchesSearch(item, options.keyword, noteOf(sessionItemKey(item.id)))),
+      (item) => inView(item) && options.statusMatches(item) && (wholeGroup || matchesSearch(item, options.keyword, noteOf(sessionItemKey(item.id)))),
     );
-    // 组里标了已完成的会话进组底部的「已完成」（R4）；顺序先套过了，「已完成」里另按标记时间排。
-    const active = visible.filter((item) => !isDone(sessionItemKey(item.id)));
-    const done = visible.filter((item) => isDone(sessionItemKey(item.id))).sort(doneFirst((item) => sessionItemKey(item.id)));
+    if (view === "ended") {
+      // 「已结束」（R4）：后结束的在上，同一时间结束的（整组一起）按最近活动；没有置顶区、不套记下的顺序。
+      visible.sort((a, b) => (endedAt.get(b.id) ?? 0) - (endedAt.get(a.id) ?? 0) || lastActivity(b) - lastActivity(a) || a.id.localeCompare(b.id));
+      if (visible.length > 0) result.push({ ...group, items: visible, members: group.items, lastActivity: Math.max(...visible.map(lastActivity)) });
+      continue;
+    }
     if (group.kind === "general") {
       const rest: SessionListItemDto[] = [];
-      for (const item of active) {
+      for (const item of visible) {
         const at = pinnedAt.get(`session:${item.id}`);
         if (at === undefined) rest.push(item);
         else pinned.push({ type: "session", key: `session:${item.id}`, item, pinnedAt: at });
       }
-      const restDone: SessionListItemDto[] = [];
-      for (const item of done) {
-        const at = pinnedAt.get(`session:${item.id}`);
-        if (at === undefined) restDone.push(item);
-        else pinnedDone.push({ type: "session", key: `session:${item.id}`, item, pinnedAt: at });
-      }
-      const all = [...rest, ...restDone];
-      if (all.length > 0) result.push({ ...group, items: rest, done: restDone, lastActivity: Math.max(...all.map(lastActivity)) });
+      if (rest.length > 0) result.push({ ...group, items: rest, members: group.items, lastActivity: Math.max(...rest.map(lastActivity)) });
       continue;
     }
     if (visible.length === 0) continue;
-    const shown: SourceGroup = { ...group, items: active, done, lastActivity: Math.max(...visible.map(lastActivity)) };
+    const shown: SourceGroup = { ...group, items: visible, members: group.items, lastActivity: Math.max(...visible.map(lastActivity)) };
     const at = pinnedAt.get(group.key);
-    const groupDone = isDone(group.key);
-    if (at === undefined) (groupDone ? resultDone : result).push(shown);
-    else (groupDone ? pinnedDone : pinned).push({ type: "group", key: group.key, group: shown, pinnedAt: at });
+    if (at === undefined) result.push(shown);
+    else pinned.push({ type: "group", key: group.key, group: shown, pinnedAt: at });
+  }
+  if (view === "ended") {
+    const latestEnd = (group: SourceGroup) => Math.max(...group.items.map((item) => endedAt.get(item.id) ?? 0));
+    return { pinned: [], groups: result.sort((a, b) => latestEnd(b) - latestEnd(a) || b.lastActivity - a.lastActivity || a.key.localeCompare(b.key)) };
   }
   // 先排出默认顺序（没拖过时就是它；拖过之后新出现的几项之间也按它），再套用记下的顺序。
   pinned.sort((a, b) => b.pinnedAt - a.pinnedAt || a.key.localeCompare(b.key));
   result.sort((a, b) => b.lastActivity - a.lastActivity || a.key.localeCompare(b.key));
   return {
     pinned: applyStoredOrder(pinned, (entry) => entry.key, options.order?.get(PINNED_CONTAINER)),
-    pinnedDone: pinnedDone.sort(doneFirst((entry) => entry.key)),
     groups: applyStoredOrder(result, (group) => group.key, options.order?.get(GROUPS_CONTAINER)),
-    groupsDone: resultDone.sort(doneFirst((group) => group.key)),
   };
 }
 
@@ -467,10 +497,9 @@ export function topLevelSessionKeys(items: readonly SessionListItemDto[]): strin
     .map((entry) => sessionItemKey(entry.item.id));
 }
 
-/** 模型里的所有组（置顶的组在前，标了已完成的组也在里面）。 */
+/** 模型里的所有组（置顶的组在前）。 */
 export function allGroupsOf(model: SourceListModel): SourceGroup[] {
-  const groupsIn = (entries: readonly PinnedEntry[]) => entries.flatMap((entry) => (entry.type === "group" ? [entry.group] : []));
-  return [...groupsIn(model.pinned), ...groupsIn(model.pinnedDone), ...model.groups, ...model.groupsDone];
+  return [...model.pinned.flatMap((entry) => (entry.type === "group" ? [entry.group] : [])), ...model.groups];
 }
 
 /**
@@ -525,45 +554,6 @@ export function hasMarkContent(mark: SessionMarkDto | undefined): mark is Sessio
   return mark !== undefined && (mark.mark !== null || mark.note !== null);
 }
 
-/** 「已完成」折叠的键（展开记忆按它记）：`done:<处>`，处同排序（pinned / groups / group:<组键>）。 */
-export function doneFoldKey(container: string): string {
-  return `done:${container}`;
-}
-
-/**
- * 打开的会话要看得见，需要展开哪些（R6，4.8）：组键与「已完成」折叠的键，从外到里；
- * 置顶区单独显示的不在任何组里：在「已完成」里时只要展开置顶区的「已完成」。没找到为 null。
- */
-export function revealPathOf(model: SourceListModel, sessionId: string): string[] | null {
-  const inside = (group: SourceGroup): string[] | null => {
-    if (group.items.some((item) => item.id === sessionId)) return [group.key];
-    if (group.done.some((item) => item.id === sessionId)) return [group.key, doneFoldKey(groupContainer(group.key))];
-    return null;
-  };
-  for (const entry of model.pinned) {
-    if (entry.type === "group") {
-      const path = inside(entry.group);
-      if (path !== null) return path;
-    }
-  }
-  for (const entry of model.pinnedDone) {
-    if (entry.type === "session" && entry.item.id === sessionId) return [doneFoldKey(PINNED_CONTAINER)];
-    if (entry.type === "group") {
-      const path = inside(entry.group);
-      if (path !== null) return [doneFoldKey(PINNED_CONTAINER), ...path];
-    }
-  }
-  for (const group of model.groups) {
-    const path = inside(group);
-    if (path !== null) return path;
-  }
-  for (const group of model.groupsDone) {
-    const path = inside(group);
-    if (path !== null) return [doneFoldKey(GROUPS_CONTAINER), ...path];
-  }
-  return null;
-}
-
 /** 组里的会话按状态与标记的计数（组卡片，4.5）：只给不为 0 的。 */
 export interface GroupMarkCounts {
   total: number;
@@ -590,7 +580,26 @@ export function groupMarkCounts(
   return counts;
 }
 
-/** 「已完成」被自动取消多久之内提示（4.7）：之后不再提示（多半是很早之前、别的窗口里的事）。 */
+/**
+ * 批量结束的候选（会话列表已结束分栏 4.3、R6）：「普通会话」组里最后活动在 days 天前、没有标记、没置顶、
+ * 不在运行 / 等你确认 / 上一轮失败的会话。卡住 / 搁置记着原因、置顶是你特意放上面的、需要处理的还没完，都不动。
+ */
+export function staleGeneralSessions(
+  items: readonly SessionListItemDto[],
+  options: { days: number; now: number; marks: SessionMarks | undefined; pins: readonly SessionPinDto[]; statusOf(item: SessionListItemDto): SessionUiStatus },
+): SessionListItemDto[] {
+  const pinned = new Set(options.pins.map(pinKey));
+  const before = options.now - options.days * 24 * 60 * 60 * 1000;
+  return items.filter((item) => {
+    if (sourceGroupOf(item).kind !== "general" || lastActivity(item) > before) return false;
+    const key = sessionItemKey(item.id);
+    if (pinned.has(key) || (options.marks?.get(key)?.mark ?? null) !== null) return false;
+    const status = options.statusOf(item);
+    return status !== "running" && status !== "approval" && status !== "error";
+  });
+}
+
+/** 「已结束」被自动取消多久之内提示（4.7）：之后不再提示（多半是很早之前、别的窗口里的事）。 */
 export const DONE_CLEARED_NOTICE_WINDOW = 60_000;
 
 /** 要提示「已取消已完成标记」的（4.7）：刚被自动取消、还没提示过的；键里带取消时间，同一次只提示一回。 */
@@ -641,8 +650,8 @@ export function sessionPinsQuery() {
 /** 每个项目最多记多少个折叠的组（组没了的键不清理，靠上限兜住）。 */
 const COLLAPSED_MAX = 500;
 
-/** collapsed：折叠了的组（默认展开）；doneExpanded：展开了的「已完成」（默认折叠，会话列表标记与备注卡片 4.3）。 */
-export type RememberedFoldKind = "collapsed" | "doneExpanded";
+/** collapsed：「全部」等里折叠了的组（默认展开）；endedCollapsed：「已结束」里折叠了的组（分开记，会话列表已结束分栏 4.1）。 */
+export type RememberedFoldKind = "collapsed" | "endedCollapsed";
 
 function collapsedStorageKey(projectId: string, kind: RememberedFoldKind): string {
   return `suduo.sessions.${kind}.${projectId}`;

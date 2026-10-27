@@ -15,7 +15,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useT } from "../../i18n/provider.js";
-import { sessionSourceParam } from "../../features/sessions/session-list.js";
+import { sessionFilterParam, sessionSourceParam, type SessionFilter } from "../../features/sessions/session-list.js";
 import { rememberProjectId, useCurrentProject } from "../project-context.js";
 import { requestProjectAction } from "./shell-actions.js";
 
@@ -48,13 +48,13 @@ export function projectSectionOf(pathname: string): "requirements" | "overview" 
 
 /** 换项目时会话列表留下状态筛选与来源（会话列表按来源分组与置顶 R1），其余参数（打开的会话等）不带。 */
 function sessionsFilterOnly(search: { filter?: string; source?: string }): {
-  filter?: "running" | "needs-me" | "room-tasks" | "left-projects";
+  filter?: Exclude<SessionFilter, "all">;
   source?: "general" | "lark" | "suduo";
 } {
-  const filter = search.filter;
+  const filter = sessionFilterParam(search.filter);
   const source = sessionSourceParam(search.source);
   return {
-    ...(filter === "running" || filter === "needs-me" || filter === "room-tasks" || filter === "left-projects" ? { filter } : {}),
+    ...(filter === undefined ? {} : { filter }),
     ...(source === undefined ? {} : { source }),
   };
 }

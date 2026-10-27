@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 993,
+  "total": 999,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -757,6 +757,12 @@
       "cascade-stop-dialog",
       "cascade-stop-this"
     ],
+    "web/src/features/sessions/EndStaleDialog.tsx": [
+      "session-end-stale-confirm",
+      "session-end-stale-count",
+      "session-end-stale-days",
+      "session-end-stale-dialog"
+    ],
     "web/src/features/sessions/OpsToolCallCard.tsx": [
       "approval-accept",
       "approval-accept-session",
@@ -825,11 +831,13 @@
     ],
     "web/src/features/sessions/SessionList.tsx": [
       "new-session",
-      "session-done-attention",
-      "session-done-fold",
-      "session-done-toggle",
+      "session-end",
+      "session-ended-attention",
+      "session-ended-matches",
       "session-group",
       "session-group-attention",
+      "session-group-end",
+      "session-group-end-stale",
       "session-group-more",
       "session-group-new",
       "session-group-number",

@@ -20,7 +20,7 @@ vi.mock("../src/ui/message.js", async (importOriginal) => ({
   showMessage: vi.fn(),
 }));
 
-/** 会话列表标记与备注卡片：会话页的标记读写——先改界面，失败只撤这一条并提示；标成已完成、自动取消已完成时提示并可撤销。 */
+/** 会话列表标记与备注卡片：会话页的标记读写——先改界面，失败只撤这一条并提示；标成已结束、自动取消已结束时提示并可撤销；批量结束（会话列表已结束分栏 4.3）。 */
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -47,12 +47,17 @@ const flush = () =>
 
 async function mount() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const state: { marks: SessionMarks; update: ReturnType<typeof useSessionMarks>["update"] } = { marks: new Map(), update: async () => null };
+  const state: { marks: SessionMarks; update: ReturnType<typeof useSessionMarks>["update"]; endMany: ReturnType<typeof useSessionMarks>["endMany"] } = {
+    marks: new Map(),
+    update: async () => null,
+    endMany: async () => undefined,
+  };
   function Probe() {
     // 「other」是别的项目的：当前列表里没有，返回 null。
     const result = useSessionMarks((entry) => (entry.targetId === "other" ? null : entry.kind === "session" ? `会话 ${entry.targetId}` : `REQ-12 ${entry.targetId}`));
     state.marks = result.marks;
     state.update = result.update;
+    state.endMany = result.endMany;
     return null;
   }
   root = createRoot(document.body.appendChild(document.createElement("div")));
@@ -90,7 +95,7 @@ function fakeServer(initial: SessionMarkDto[]) {
 }
 
 describe("会话页的标记读写", () => {
-  it("先改界面再写；标成已完成提示并可撤销（回到原来的标记）", async () => {
+  it("先改界面再写；标成已结束提示并可撤销（回到原来的标记）", async () => {
     const server = fakeServer([mark("session", "a", { mark: "parked", markedAt: 1 })]);
     let release: () => void = () => undefined;
     server.update.mockImplementationOnce(async (kind, targetId) => {
@@ -108,14 +113,14 @@ describe("会话页的标记读写", () => {
       pending = state.update("session", "a", { mark: "done" }, "会话 a");
     });
     await flush();
-    // 还没写完：界面已经是已完成。
+    // 还没写完：界面已经是已结束。
     expect(state.marks.get("session:a")?.mark).toBe("done");
     await act(async () => {
       release();
       await pending;
     });
     await flush();
-    expect(showMessage).toHaveBeenCalledWith("已把「会话 a」标为已完成", "success", expect.objectContaining({ action: expect.objectContaining({ label: "撤销" }) }));
+    expect(showMessage).toHaveBeenCalledWith("已把「会话 a」标为已结束", "success", expect.objectContaining({ action: expect.objectContaining({ label: "撤销" }) }));
     const undo = vi.mocked(showMessage).mock.calls[0]?.[2]?.action?.onClick;
     await act(async () => undo?.());
     await flush();
@@ -143,7 +148,7 @@ describe("会话页的标记读写", () => {
     expect(showMessage).not.toHaveBeenCalled();
   });
 
-  it("本机服务自动取消了已完成：提示一次（再读到也不重复），可撤销；很早之前取消的不提示", async () => {
+  it("本机服务自动取消了已结束：提示一次（再读到也不重复），可撤销；很早之前取消的不提示", async () => {
     const now = Date.now();
     const server = fakeServer([
       mark("requirement", "r1", { doneClearedAt: now - 1_000, note: "交给测试了" }),
@@ -151,7 +156,7 @@ describe("会话页的标记读写", () => {
     ]);
     const { state, queryClient } = await mount();
     expect(showMessage).toHaveBeenCalledTimes(1);
-    expect(showMessage).toHaveBeenCalledWith("已取消「REQ-12 r1」的已完成标记", "info", expect.objectContaining({ action: expect.objectContaining({ label: "撤销" }) }));
+    expect(showMessage).toHaveBeenCalledWith("已取消「REQ-12 r1」的已结束标记", "info", expect.objectContaining({ action: expect.objectContaining({ label: "撤销" }) }));
     await act(async () => queryClient.invalidateQueries({ queryKey: sessionMarkKeys.list }));
     await flush();
     expect(showMessage).toHaveBeenCalledTimes(1);
@@ -167,7 +172,7 @@ describe("会话页的标记读写", () => {
     fakeServer([mark("session", "other", { doneClearedAt: now - 1_000 }), mark("session", "s9", { doneClearedAt: now - 2_000 })]);
     await mount();
     expect(showMessage).toHaveBeenCalledTimes(1);
-    expect(showMessage).toHaveBeenCalledWith("已取消「会话 s9」的已完成标记", "info", expect.anything());
+    expect(showMessage).toHaveBeenCalledWith("已取消「会话 s9」的已结束标记", "info", expect.anything());
     const remembered = JSON.parse(window.localStorage.getItem("suduo.sessions.doneClearsAnnounced") ?? "[]") as string[];
     expect(remembered).toEqual(expect.arrayContaining([`session:other@${String(now - 1_000)}`, `session:s9@${String(now - 2_000)}`]));
   });
@@ -197,7 +202,7 @@ describe("会话页的标记读写", () => {
     });
     await flush();
     expect(state.marks.get("session:a")?.mark).toBe("done");
-    // 第一次（搁置）失败回来：不回滚到「卡住」，界面仍是最后一次的「已完成」。
+    // 第一次（搁置）失败回来：不回滚到「卡住」，界面仍是最后一次的「已结束」。
     await act(async () => {
       releases[0]?.();
       await one;
@@ -210,5 +215,42 @@ describe("会话页的标记读写", () => {
     });
     await flush();
     expect(state.marks.get("session:a")?.mark).toBe("done");
+  });
+
+  it("批量结束：先一起改界面再逐条写；没写上的只撤那几条并告知；撤销把写上了的都去掉标记（会话列表已结束分栏 4.3）", async () => {
+    const server = fakeServer([mark("session", "keep", { mark: "blocked", markedAt: 1 })]);
+    const { update } = server;
+    const real = update.getMockImplementation();
+    update.mockImplementation(async (kind, targetId, change) => {
+      if (targetId === "bad") throw new Error("disk full");
+      if (real === undefined) throw new Error("no impl");
+      return real(kind, targetId, change);
+    });
+    const { state } = await mount();
+    const items = ["g1", "bad", "g2"].map((id) => ({ id }) as Parameters<typeof state.endMany>[0][number]);
+    await act(async () => {
+      await state.endMany(items);
+    });
+    await flush();
+    expect(update.mock.calls.map((call) => [call[1], call[2]])).toEqual([
+      ["g1", { mark: "done" }],
+      ["bad", { mark: "done" }],
+      ["g2", { mark: "done" }],
+    ]);
+    expect(state.marks.get("session:g1")?.mark).toBe("done");
+    expect(state.marks.get("session:g2")?.mark).toBe("done");
+    expect(state.marks.has("session:bad")).toBe(false);
+    expect(state.marks.get("session:keep")?.mark).toBe("blocked");
+    expect(reportFailure).toHaveBeenLastCalledWith(expect.any(Error), { surface: "action", title: "有 1 个会话没标上" });
+    expect(showMessage).toHaveBeenCalledWith("已把 2 个会话标为已结束", "success", expect.objectContaining({ action: expect.objectContaining({ label: "撤销" }) }));
+    const undo = vi.mocked(showMessage).mock.calls.at(-1)?.[2]?.action?.onClick;
+    await act(async () => undo?.());
+    await flush();
+    expect(update.mock.calls.slice(-2).map((call) => [call[1], call[2]])).toEqual([
+      ["g1", { mark: null }],
+      ["g2", { mark: null }],
+    ]);
+    expect(state.marks.has("session:g1")).toBe(false);
+    expect(state.marks.has("session:g2")).toBe(false);
   });
 });

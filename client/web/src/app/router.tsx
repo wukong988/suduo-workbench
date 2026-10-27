@@ -24,7 +24,7 @@ import { MyWorkPage, validateMyWorkSearch } from "../features/my-work/MyWorkPage
 import { OverviewPage, validateOverviewSearch } from "../features/overview/OverviewPage.js";
 import { RoomsPage, validateRoomsSearch, type RoomsSearch } from "../features/rooms/RoomsPage.js";
 import { SessionsPage } from "../features/sessions/SessionsPage.js";
-import { sessionSourceParam } from "../features/sessions/session-list.js";
+import { sessionFilterParam, sessionSourceParam, type SessionFilter } from "../features/sessions/session-list.js";
 import { TrialPage } from "../features/trials/TrialPage.js";
 import { SettingsPage } from "../features/settings/SettingsPage.js";
 import {
@@ -339,16 +339,16 @@ const legacyOverviewRoute = createRoute({
 type SessionsSearch = {
   sessionId?: string;
   remoteProjectId?: string;
-  filter?: "running" | "needs-me" | "room-tasks" | "left-projects";
+  filter?: Exclude<SessionFilter, "all">;
   source?: "general" | "lark" | "suduo";
 };
 
 /** 会话列表筛选与来源写在 URL 里（技术设计 §9.1；会话列表按来源分组与置顶 R1），可分享、可回退；「全部」不写。 */
 function sessionFilterSearch(search: Record<string, unknown>): Pick<SessionsSearch, "filter" | "source"> {
-  const filter = search["filter"];
+  const filter = sessionFilterParam(search["filter"]);
   const source = sessionSourceParam(search["source"]);
   return {
-    ...(filter === "running" || filter === "needs-me" || filter === "room-tasks" || filter === "left-projects" ? { filter } : {}),
+    ...(filter === undefined ? {} : { filter }),
     ...(source === undefined ? {} : { source }),
   };
 }

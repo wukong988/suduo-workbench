@@ -28,6 +28,7 @@ import {
   requirementsMissingSnapshot,
   sessionKeys,
   sessionListQuery,
+  sessionFilterParam,
   sessionMarkKeys,
   sessionPinKeys,
   sessionPinsQuery,
@@ -61,8 +62,8 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
   const leftProject = useLeftProjectCheck();
   const projectId = project?.id;
   // 状态筛选与来源写在 URL 的 filter / source 参数里（技术设计 §9.1；会话列表按来源分组与置顶 R1）：可分享、可回退，打开会话时保留。
-  const search = useSearch({ strict: false }) as { filter?: "running" | "needs-me" | "room-tasks" | "left-projects"; source?: string };
-  const filter: SessionFilter = search.filter ?? "all";
+  const search = useSearch({ strict: false }) as { filter?: string; source?: string };
+  const filter: SessionFilter = sessionFilterParam(search.filter) ?? "all";
   const source: SessionSource = sessionSourceParam(search.source) ?? "all";
   // 普通会话与房间任务是服务端按 kind 分开的两份列表：普通筛选里没有房间任务。
   // 普通会话一次取全（按来源分组要看到整份列表，需求 七）；房间任务照旧分页。
@@ -159,7 +160,7 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
     const code = number === null ? null : sourceGroupNumber({ kind: mark.kind, number });
     return [code, title].filter((part): part is string => part !== null && part !== "").join(" ") || t.conversation.list.group.untitled;
   };
-  const { marks, update: updateMark, ready: marksReady } = useSessionMarks(markTargetName);
+  const { marks, update: updateMark, endMany, ready: marksReady } = useSessionMarks(markTargetName);
 
   // 组头 [+]：组里的编号、标题已经按补来的填好（buildSourceList）；主题的写法同需求详情、Lark 行详情的「开工」。
   const startInGroup = (group: SourceGroup) => {
@@ -417,6 +418,7 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
               marks={marks}
               marksReady={marksReady}
               onUpdateMark={updateMark}
+              onEndMany={(targets) => void endMany(targets)}
               {...(project === null ? {} : { boardProjectId: project.id })}
               projectName={(item) => remoteProjectName(item.project.remoteProjectId, item.project.name) ?? item.project.name}
               leftProject={(item) => leftProject(item.project.remoteProjectId)}

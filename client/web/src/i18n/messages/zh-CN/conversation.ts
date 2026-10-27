@@ -75,6 +75,9 @@ export const conversation = {
       runningCount: (count: number) => `运行中 ${String(count)}`,
       needsMe: "需要我",
       needsMeCount: (count: number) => `需要我 ${String(count)}`,
+      /** 已结束（会话列表已结束分栏）：「全部」不含它们。 */
+      ended: "已结束",
+      allHint: "不含已结束的",
       roomTasks: "房间任务",
     },
     loading: "正在加载会话",
@@ -99,6 +102,16 @@ export const conversation = {
       suduo: {
         title: "还没有需求会话",
         description: "在需求页打开一条需求，点「开始会话」。",
+      },
+      /** 「已结束」里还没有（会话列表已结束分栏）。 */
+      ended: {
+        title: "还没有已结束的会话",
+        description: "在会话或需求组的「…」菜单里点「标为已结束」，它就会从「全部」挪到这里。",
+      },
+      /** 「全部」里的都结束了。 */
+      allEnded: {
+        title: "没有进行中的会话",
+        description: "这里的会话都已结束，在「已结束」里。",
       },
       noMatch: (keyword: string) => `没有找到「${keyword}」`,
       noMatchHint: "换个关键词，或按需求编号搜索，例如 REQ-12。",
@@ -127,25 +140,36 @@ export const conversation = {
       /** 「…」里打开卡片（会话列表标记与备注卡片 4.5，放在「置顶」下面）。 */
       openCard: "备注与标记…",
     },
-    /** 会话与需求组的标记（会话列表标记与备注卡片 R1）：卡住 / 搁置 / 已完成。 */
+    /** 会话与需求组的标记（会话列表标记与备注卡片 R1）：卡住 / 搁置 / 已结束（原「已完成」，会话列表已结束分栏 R1）。 */
     marks: {
       blocked: "卡住",
       parked: "搁置",
-      done: "已完成",
+      done: "已结束",
       /** 读屏与悬停：小标签的全称。 */
       badge: (label: string) => `标记：${label}`,
       hasNote: "有备注",
     },
-    /** 「已完成」折叠（4.3）：每一处底部默认折叠。 */
-    doneFold: {
-      sessions: "已完成",
-      groups: "已完成的需求",
-      count: (count: number) => `，${String(count)} 项`,
-      /** 折叠时头上的汇总状态（读屏与悬停）。 */
+    /** 已结束（会话列表已结束分栏）：「…」里一键标、分栏旁的状态点、搜索提示、批量。 */
+    ended: {
+      end: "标为已结束",
+      unend: "取消已结束",
+      endStale: "把一段时间没动的标为已结束…",
+      /** 「已结束」旁的状态点（读屏与悬停）。 */
       attention: {
-        approval: "里面有会话等你确认",
-        error: "里面有会话上一轮失败",
-        running: "里面有会话在运行",
+        approval: "已结束的会话里有等你确认的",
+        error: "已结束的会话里有上一轮失败的",
+        running: "已结束的会话里有在运行的",
+      },
+      moreMatches: (count: number) => `已结束里还有 ${String(count)} 个匹配 ·`,
+      view: "查看",
+      stale: {
+        title: "把一段时间没动的普通会话标为已结束",
+        description: "「普通会话」组里很久没动的挪进「已结束」，标完可以撤销。",
+        daysLabel: "多久没动",
+        days: (days: number) => `${String(days)} 天没动`,
+        count: (count: number) => `会标 ${String(count)} 个会话。卡住、搁置、置顶的，和运行中、等你确认、上一轮失败的不动。`,
+        none: "没有符合的会话（卡住、搁置、置顶的，和运行中、等你确认、上一轮失败的不动）。",
+        confirm: "标为已结束",
       },
     },
     /** 备注与标记卡片（4.5、4.6）。 */
@@ -185,7 +209,7 @@ export const conversation = {
         error: (count: number) => `${String(count)} 上一轮失败`,
         blocked: (count: number) => `${String(count)} 卡住`,
         parked: (count: number) => `${String(count)} 搁置`,
-        done: (count: number) => `${String(count)} 已完成`,
+        done: (count: number) => `${String(count)} 已结束`,
       },
       board: {
         value: (label: string) => `看板上：${label}`,
@@ -212,9 +236,13 @@ export const conversation = {
     /** 标记与备注（会话列表标记与备注卡片）：没写进本机服务时退回之前。 */
     markFailed: "标记没保存上",
     noteFailed: "备注没保存上",
-    markedDone: (name: string) => `已把「${name}」标为已完成`,
-    /** 你又在里面干活了，「已完成」自动取消（4.7）。 */
-    doneCleared: (name: string) => `已取消「${name}」的已完成标记`,
+    markedDone: (name: string) => `已把「${name}」标为已结束`,
+    /** 你又在里面干活了，「已结束」自动取消（会话列表标记与备注卡片 4.7）。 */
+    doneCleared: (name: string) => `已取消「${name}」的已结束标记`,
+    /** 批量结束（会话列表已结束分栏 4.3）。 */
+    endedMany: (count: number) => `已把 ${String(count)} 个会话标为已结束`,
+    endManyFailed: (count: number) => `有 ${String(count)} 个会话没标上`,
+    undoEndManyFailed: (count: number) => `有 ${String(count)} 个会话没取消掉已结束`,
     listFailed: (message: string) => `没能读取会话列表：${message}`,
     createDisabled: {
       noProject: "还没有项目：先在左上角新建一个项目",
