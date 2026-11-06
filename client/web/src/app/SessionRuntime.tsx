@@ -14,7 +14,7 @@ import {
   type ReactNode,
   type SetStateAction,
 } from "react";
-import { BACKFILL_OMITTED_EVENT_TYPES } from "@suduo/client-contracts";
+import { BACKFILL_OMITTED_EVENT_TYPES, opensAsFolder } from "@suduo/client-contracts";
 import type {
   AgentDto,
   SessionAiRulesDto,
@@ -59,6 +59,7 @@ import { ApprovalDock, type ApprovalDecisionInput } from "../features/sessions/A
 import { ConversationStream } from "../features/sessions/stream/ConversationStream.js";
 import type { FileChangeEntry, TurnTimeline } from "../event-projection/timeline.js";
 import { displayProjectPath, toProjectPath } from "../features/sessions/paths.js";
+import { isLocalPath } from "../ui/markdown-links.js";
 import { ApprovalModeSwitcher } from "../components/ApprovalModeSwitcher.js";
 import { Composer } from "../components/Composer.js";
 import {
@@ -69,7 +70,7 @@ import {
 } from "../components/RequirementMaterials.js";
 import { type SidePanelTab } from "../components/ChangesPanel.js";
 import { Banner } from "@/components/ui/banner";
-import { FileExistenceStore } from "../ui/file-existence.js";
+import { checkProjectAndLocal, FileExistenceStore } from "../ui/file-existence.js";
 import { MarkdownLinkContext, type MarkdownLinkHandlers } from "../ui/markdown-link-context.js";
 import { probeLocalAuth } from "../api/local-auth.js";
 import {
@@ -962,12 +963,17 @@ export function SessionRuntime(props: {
     }
   };
 
+  /** 项目外的路径（会话回答里生成文件与项目外路径可点击）走本机只读接口，面板里只给「文件管理器」。 */
   const openPreview = async (path: string, line: number | null = null) => {
     setDrawerLoading(true);
     try {
       setDrawer({
         mode: "preview",
-        content: fileScope === undefined ? await api.readFile(props.projectId, path) : await api.readFile(props.projectId, path, fileScope),
+        content: isLocalPath(path)
+          ? await api.readLocalFile(path)
+          : fileScope === undefined
+            ? await api.readFile(props.projectId, path)
+            : await api.readFile(props.projectId, path, fileScope),
         line,
       });
     } catch (cause) {
@@ -992,9 +998,13 @@ export function SessionRuntime(props: {
   };
 
   const systemOpen = (path: string, mode: SystemOpenTarget) => {
-    void (fileScope === undefined ? api.openFile(props.projectId, path, mode) : api.openFile(props.projectId, path, mode, null, fileScope)).catch((cause: unknown) =>
-      reportError(cause, "action"),
-    );
+    // 项目外的文件只读：只能在文件管理器里显示（R3），预览面板也只给这一项。
+    const opening = isLocalPath(path)
+      ? api.revealLocalPath(path)
+      : fileScope === undefined
+        ? api.openFile(props.projectId, path, mode)
+        : api.openFile(props.projectId, path, mode, null, fileScope);
+    void opening.catch((cause: unknown) => reportError(cause, "action"));
   };
 
   const decideApproval = async (
@@ -1060,6 +1070,8 @@ export function SessionRuntime(props: {
    * 回答里的项目文件链接（需求 4.6；会话回答里的文件路径可点击）：单击在右侧文件面板打开并定位到行；
    * ⌘ / Ctrl 单击用本机编辑器打开（有 VS Code 时跳到行，没有就用系统默认应用）。
    * 行内代码与正文里的路径先经本机确认文件存在再变成链接，确认结果按项目缓存。
+   * 项目外的路径与目录（会话回答里生成文件与项目外路径可点击）：项目外的文件单击只读预览、⌘ 点击在文件管理器里显示；
+   * 目录单击在文件管理器里打开（程序包只显示位置，R4）。
    */
   const openPreviewRef = useRef(openPreview);
   openPreviewRef.current = openPreview;
@@ -1067,8 +1079,16 @@ export function SessionRuntime(props: {
   openTargetsRef.current = openTargets;
   const fileExistence = useMemo(
     () =>
-      new FileExistenceStore(async (paths) =>
-        (fileScope === undefined ? await api.existingFiles(props.projectId, paths) : await api.existingFiles(props.projectId, paths, fileScope)).files,
+      new FileExistenceStore((paths) =>
+        checkProjectAndLocal(
+          paths,
+          isLocalPath,
+          (inside) =>
+            fileScope === undefined
+              ? api.existingFiles(props.projectId, inside)
+              : api.existingFiles(props.projectId, inside, fileScope),
+          (local) => api.existingLocalPaths(local),
+        ),
       ),
     [props.projectId, fileScope],
   );
@@ -1077,6 +1097,14 @@ export function SessionRuntime(props: {
       projectRoot: workRoot,
       files: fileExistence,
       onOpenPath: (path, line, options) => {
+        const local = isLocalPath(path);
+        if (options?.directory === true || (local && options?.external === true)) {
+          const opening = local
+            ? api.revealLocalPath(path)
+            : api.openFile(props.projectId, path, opensAsFolder(path) ? "open" : "reveal", null, fileScope);
+          void opening.catch((cause: unknown) => reportError(cause, "action"));
+          return;
+        }
         if (options?.external === true) {
           const mode = openTargetsRef.current.includes("vscode") ? "vscode" : "open";
           void (fileScope === undefined ? api.openFile(props.projectId, path, mode, line) : api.openFile(props.projectId, path, mode, line, fileScope)).catch(

@@ -1,3 +1,6 @@
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type {
   RuntimeRegistry,
@@ -30,6 +33,7 @@ function makeSupervisor(behavior: {
   createFails: boolean;
   calls: string[];
   seenInputs?: StartThreadInput[];
+  outputFiles?: boolean;
 }): RuntimeSupervisor {
   const registry = {
     get: () => ({
@@ -47,7 +51,7 @@ function makeSupervisor(behavior: {
       },
     }),
   } as unknown as RuntimeRegistry;
-  return new RuntimeSupervisor(registry);
+  return new RuntimeSupervisor(registry, process.env, null, { outputFiles: behavior.outputFiles === true });
 }
 
 const input = {
@@ -212,5 +216,33 @@ describe("RuntimeSupervisor.ensureReadyOrRebuild", () => {
       developerInstructions: "简报内容",
     });
     expect(seenInputs[0]?.developerInstructions).toBe("简报内容");
+  });
+
+  it("生成的文件放 .suduo/out/（会话回答里生成文件与项目外路径可点击）：建线程与重建都追加这条并先建 .suduo/；房间任务不加", async () => {
+    const root = mkdtempSync(join(tmpdir(), "suduo-output-files-"));
+    try {
+      const seenInputs: StartThreadInput[] = [];
+      const supervisor = makeSupervisor({ resumeFails: true, createFails: false, calls: [], seenInputs, outputFiles: true });
+      const session = { id: "s1", kind: "normal", locale: "zh-CN" } as SessionRecord;
+      const workspace = sharedWorkspace({ id: "p1", rootPath: root } as ProjectRecord, "s1");
+      await supervisor.createPrimaryThread({ runtimeId: "codex-local", session, workspace, developerInstructions: "简报内容" });
+      expect(seenInputs[0]?.developerInstructions).toMatch(/^简报内容\n\n.*\.suduo\/out\//);
+      expect(existsSync(join(root, ".suduo/.gitignore"))).toBe(true);
+
+      seenInputs.length = 0;
+      await supervisor.ensureReadyOrRebuild({ ...input, session, workspace, rebuildSetup: async () => null });
+      expect(seenInputs.find((item) => item.mode === "create")?.developerInstructions).toContain(".suduo/out/");
+
+      seenInputs.length = 0;
+      await supervisor.createPrimaryThread({
+        runtimeId: "codex-local",
+        session: { ...session, kind: "room_task" },
+        workspace,
+        developerInstructions: "房间",
+      });
+      expect(seenInputs[0]?.developerInstructions).toBe("房间");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

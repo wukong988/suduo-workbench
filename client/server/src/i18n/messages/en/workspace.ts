@@ -48,6 +48,7 @@ export const workspace = {
     outsideProject: "The path is outside the project folder",
     relativeRequired: "The path must be relative to the project folder",
     dotDot: "The path can't contain ..",
+    localAbsoluteRequired: "A path outside the project must be absolute or start with ~/",
   },
   localDirectory: {
     notFolder: "This location isn't a folder",

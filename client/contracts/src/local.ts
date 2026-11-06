@@ -100,3 +100,13 @@ export interface LocalPathInspectionDto {
    */
   linkedRemoteProjectIds: string[];
 }
+
+/**
+ * 目录在文件管理器里直接打开，还是只显示它所在的位置（会话回答里生成文件与项目外路径可点击 R4）：
+ * 名字带扩展名的目录多半是程序包（macOS 的 `.app`、`.bundle` 等），直接打开会运行它，只显示位置。
+ * 开头的一个点不算（`.config` 照常打开，`.evil.app` 仍按程序包）。只看名字；服务端另按真实路径与程序包结构再判断。
+ */
+export function opensAsFolder(path: string): boolean {
+  const name = (path.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) ?? "").replace(/^\./, "");
+  return !/.\.[A-Za-z][A-Za-z0-9]*$/.test(name);
+}

@@ -645,8 +645,23 @@ export interface ExistingFilesRequest {
 }
 
 export interface ExistingFilesResponse {
-  /** 请求里确实存在、且是项目目录内普通文件的那些路径（原样返回）。 */
+  /** 请求里确实存在、且是普通文件的那些路径（原样返回）。 */
   files: string[];
+  /** 请求里确实存在、且是目录的那些路径（原样返回；会话回答里生成文件与项目外路径可点击）。 */
+  directories: string[];
+}
+
+/**
+ * 项目外的路径（会话回答里生成文件与项目外路径可点击）：绝对路径（`/a/b`、`C:\a\b`）或 `~/` 开头。
+ * 存在确认一次最多 200 条，回 ExistingFilesResponse。
+ */
+export interface LocalPathsRequest {
+  paths: string[];
+}
+
+/** 在文件管理器里显示项目外的路径：目录直接打开，文件与程序包（名字带扩展名的目录）只定位、不打开。 */
+export interface RevealLocalPathRequest {
+  path: string;
 }
 
 /** 本机可用的打开目标（探测结果）。 */

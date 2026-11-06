@@ -12,6 +12,9 @@ export const prompt = {
     close: "</project-ai-rules>",
   },
 
+  outputFiles:
+    "Put files you generate for people to look at (mockups, screenshots, exported data, reports, etc.) in .suduo/out/ under the working directory (subfolders by topic are fine; this folder isn't tracked by git), not in /tmp or outside the project. In your answer, list each of these files by relative path (e.g. .suduo/out/profile/1-default.png) so the user can click to preview it.",
+
   rules: {
     replyLanguage:
       "Reply in the language the user writes in. The language of these instructions doesn't decide the language of your reply.",

@@ -50,6 +50,7 @@ export const workspace = {
     outsideProject: "路径越过项目根目录",
     relativeRequired: "路径必须是项目内相对路径",
     dotDot: "路径不允许包含 ..",
+    localAbsoluteRequired: "项目外的路径必须是绝对路径或以 ~/ 开头",
   },
   /** 本机目录浏览（选目录）。 */
   localDirectory: {

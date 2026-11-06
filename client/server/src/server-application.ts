@@ -125,6 +125,7 @@ import {
   linkedRemoteProjectIds,
   mappedWorkspaceRoots,
 } from "./application/local-directory-service.js";
+import { LocalFileService } from "./application/local-file-service.js";
 import { RequirementSessionRefRepository } from "./infrastructure/db/repositories/requirement-session-ref-repository.js";
 import { SessionReferenceRepository } from "./infrastructure/db/repositories/session-reference-repository.js";
 import { WorkspaceMappingRepository } from "./infrastructure/db/repositories/workspace-mapping-repository.js";
@@ -449,7 +450,7 @@ export function createSuDuoApplication(
       capabilityTools.warm(ids);
       return ids;
     },
-  });
+  }, { outputFiles: true });
   // Skills 按会话挂载（能力层 C1-3，D-T14）：建线程、续接时按能力库与项目启用组装，房间会话不挂（R7）。
   const skillMounts = new SkillMountService({
     capabilities: () => capabilityStore.list(),
@@ -1321,6 +1322,7 @@ export function createSuDuoApplication(
     systemActivity: { runningSessions: () => events.countRunningSessionsAfter(startupSeq) + claudeRuntime.backgroundOnlySessions() },
     ...(options.runMode === undefined ? {} : { runMode: options.runMode }),
     ...(options.instanceId === undefined ? {} : { instanceId: options.instanceId }),
+    localFiles: new LocalFileService(),
     localDirectories: new LocalDirectoryService({
       recentRoots: () => mappedWorkspaceRoots(currentServerMappings, projects),
       linkedRemoteProjectIds: (path) => linkedRemoteProjectIds(currentServerMappings, projects, path),

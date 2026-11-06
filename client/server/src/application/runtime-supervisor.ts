@@ -25,6 +25,7 @@ import {
   type SkillMountAssembler,
 } from "./capabilities/skill-mount.js";
 import type { WorkspaceContext } from "./workspace-context.js";
+import { prepareOutputDir, withOutputFilesRule } from "./output-files.js";
 
 export class RuntimeSupervisor {
   private readonly readyThreads = new Set<string>();
@@ -46,6 +47,11 @@ export class RuntimeSupervisor {
        */
       capabilities?: (session: SessionRecord) => readonly string[];
     } | null = null,
+    /**
+     * 生成给人看的文件放 `.suduo/out/`（会话回答里生成文件与项目外路径可点击）：建线程 / 重建时开场说明追加这条，
+     * 并先确保工作目录下有 `.suduo/`。不传时不加（测试与老调用方）。
+     */
+    private readonly options: { outputFiles?: boolean } = {},
   ) {}
 
   /**
@@ -115,6 +121,14 @@ export class RuntimeSupervisor {
     return { params: { toolServer }, mcpTools: toolNames };
   }
 
+  private withOutputFiles(instructions: string | undefined, session: SessionRecord): string | undefined {
+    return this.options.outputFiles === true ? withOutputFilesRule(instructions, session) : instructions;
+  }
+
+  private async prepareOutputFiles(workspace: WorkspaceContext, session: SessionRecord): Promise<void> {
+    if (this.options.outputFiles === true) await prepareOutputDir(workspace.executionRoot, session);
+  }
+
   /** 这个会话挂的「我的 MCP」（C1-2）：能力库读不出来不阻断开会话（技术设计 4.1），只是这次不挂。 */
   private capabilityIds(session: SessionRecord): readonly string[] {
     try {
@@ -168,7 +182,8 @@ export class RuntimeSupervisor {
     // Skills（C1-3）：Codex / Claude 原生挂；ACP 降级为 skill_list / skill_read 两个 SuDuo 工具 + 开场目录。
     const skills = this.assembleSkills(input.session);
     const tools = this.toolChannel(runtime, input.session, withSkillTools(input.dynamicTools, skills, input.session.locale));
-    const developerInstructions = withSkillCatalog(input.developerInstructions, skills, input.session.locale);
+    const developerInstructions = withSkillCatalog(this.withOutputFiles(input.developerInstructions, input.session), skills, input.session.locale);
+    await this.prepareOutputFiles(input.workspace, input.session);
     try {
       const started = await runtime.startThread({
         mode: "create",
@@ -261,7 +276,8 @@ export class RuntimeSupervisor {
         const runtime = this.getRuntime(input.binding.threadRef.runtimeId);
         const skills = this.assembleSkills(input.session);
         const tools = this.toolChannel(runtime, input.session, withSkillTools(setup?.dynamicTools, skills, input.session.locale));
-        const developerInstructions = withSkillCatalog(setup?.developerInstructions, skills, input.session.locale);
+        const developerInstructions = withSkillCatalog(this.withOutputFiles(setup?.developerInstructions, input.session), skills, input.session.locale);
+        await this.prepareOutputFiles(input.workspace, input.session);
         rebuilt = await runtime.startThread({
           mode: "create",
           sessionId: input.session.id,

@@ -35,6 +35,8 @@ export const feedback = {
   markdown: {
     pathAtLine: (path: string, line: number) => `${path}, line ${String(line)}`,
     pathHint: "Click to preview in the file panel; ⌘ / Ctrl-click to open in your editor",
+    localPathHint: "Outside the project. Click to preview read-only in the file panel; ⌘ / Ctrl-click to show in your file manager",
+    directoryHint: "Click to open in your file manager",
     code: "Code",
     copyCode: "Copy code",
     copy: "Copy",

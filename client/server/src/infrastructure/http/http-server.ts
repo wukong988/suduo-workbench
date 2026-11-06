@@ -124,6 +124,7 @@ import {
   registerLocalDirectoryRoutes,
   type LocalDirectoryRouteDependencies,
 } from "./routes/local-directory-routes.js";
+import { registerLocalFileRoutes, type LocalFileRouteDependencies } from "./routes/local-file-routes.js";
 import { registerSessionListRoutes } from "./routes/session-list-routes.js";
 import type { SessionPinRepository } from "../db/repositories/session-pin-repository.js";
 import type { SessionListOrderRepository } from "../db/repositories/session-list-order-repository.js";
@@ -159,6 +160,7 @@ export interface HttpServerDependencies
     CapabilitiesRouteDependencies,
     McpRouteDependencies,
     LocalDirectoryRouteDependencies,
+    LocalFileRouteDependencies,
     SystemActivityRouteDependencies {
   requestGuard: LoopbackGuard;
   /**
@@ -329,6 +331,7 @@ export function buildHttpServer(
   registerRequirementsV2Routes(server, dependencies);
   registerRequirementsSettingsRoutes(server, dependencies);
   registerLocalDirectoryRoutes(server, dependencies);
+  registerLocalFileRoutes(server, dependencies);
   registerSystemActivityRoutes(server, dependencies);
   registerCodexStatusRoutes(server, dependencies);
   registerModelProviderRoutes(server, dependencies);

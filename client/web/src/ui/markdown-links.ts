@@ -4,7 +4,8 @@ import { toProjectPath } from "../features/sessions/paths.js";
  * 回答里的链接怎么处理（需求 4.6）：
  * - http(s) / mailto：新标签页打开；
  * - `#xxx`：页内锚点（GFM 脚注之类），照旧；
- * - 其余当作文件路径：在项目目录里 → 交给文件面板打开（可带行号）；项目外或认不出 → 只显示文字。
+ * - 其余当作文件路径：在项目目录里 → 交给文件面板打开（可带行号）；项目外的绝对路径与 `~/` 开头的
+ *   → 也是文件路径（会话回答里生成文件与项目外路径可点击），由调用方确认存在后只读打开；认不出 → 只显示文字。
  *
  * 不再生成会被浏览器当成站内地址、落到兜底页的 `<a>`。
  */
@@ -36,7 +37,8 @@ const NON_FILE_SCHEMES = new Set([
 /**
  * 把 Markdown 链接的 href 分类。路径支持：`src/a.ts`、`./src/a.ts`、`src/a.ts:12`、`src/a.ts:12:5`、
  * `src/a.ts#L12`、`<projectRoot>/src/a.ts`、`file:///…`；URL 编码会先解码。
- * 返回的 `path` 是项目内相对路径（不以 ./ 开头、不含 ..），`line` 从 1 开始，没有则为 null。
+ * 返回的 `path` 是项目内相对路径（不以 ./ 开头、不含 ..）；项目外的是规整过的绝对路径或 `~/…`
+ * （用 isLocalPath 区分）。`line` 从 1 开始，没有则为 null。
  */
 export function resolveMarkdownLink(href: string | null | undefined, projectRoot: string): MarkdownLinkTarget {
   const raw = (href ?? "").trim();
@@ -71,13 +73,36 @@ export function resolveMarkdownLink(href: string | null | undefined, projectRoot
   }
 
   const normalized = value.replace(/\\/g, "/");
-  if (normalized === "" || normalized.startsWith("~")) return TEXT;
-  const absolute = normalized.startsWith("/") || /^[a-z]:\//i.test(normalized);
-  const relative = absolute ? toProjectPath(normalized, projectRoot) : normalized;
-  if (relative === null) return TEXT;
-  const clean = normalizeRelativePath(relative);
+  if (normalized === "") return TEXT;
+  if (normalized.startsWith("~")) {
+    // 主目录：只认 `~/`，`~user/` 不认（R1）。
+    const rest = normalized.startsWith("~/") ? normalizeRelativePath(normalized.slice(2)) : null;
+    return rest === null ? TEXT : { kind: "file", path: `~/${rest}`, line };
+  }
+  if (normalized.startsWith("/") || /^[a-z]:\//i.test(normalized)) {
+    // 先规整再比项目目录：`/proj/./src/a.ts`、`/proj/../proj/src/a.ts` 也认作项目内。
+    const local = normalizeLocalPath(normalized);
+    if (local === null) return TEXT;
+    const inside = toProjectPath(local, projectRoot);
+    const clean = inside === null ? null : normalizeRelativePath(inside);
+    return { kind: "file", path: clean ?? local, line };
+  }
+  const clean = normalizeRelativePath(normalized);
   if (clean === null) return TEXT;
   return { kind: "file", path: clean, line };
+}
+
+/** 项目外的路径（绝对路径或 `~/` 开头）；项目内的是相对路径。服务端回的 Windows 路径可能用反斜杠。 */
+export function isLocalPath(path: string): boolean {
+  return /^(?:[\\/]|~[\\/]|[a-z]:[\\/])/i.test(path);
+}
+
+/** 项目外的绝对路径：折叠 `.` 与 `..`，保留开头的 `/` 或盘符；越过根或只剩根时返回 null。 */
+export function normalizeLocalPath(path: string): string | null {
+  const root = /^[a-z]:\//i.exec(path)?.[0] ?? (path.startsWith("/") ? "/" : null);
+  if (root === null) return null;
+  const rest = normalizeRelativePath(path.slice(root.length));
+  return rest === null ? null : root + rest;
 }
 
 /** 去掉 `.`、折叠 `..`；越出项目目录或为空时返回 null。 */
@@ -133,15 +158,16 @@ export function markdownUrlTransform(url: string): string {
 // ───────────────────────── 行内代码与正文里的路径（会话回答里的文件路径可点击） ─────────────────────────
 
 export interface PathReference {
-  /** 项目内相对路径。 */
+  /** 项目内相对路径；项目外的是绝对路径或 `~/…`（isLocalPath）。 */
   path: string;
   /** 从 1 开始；没有行号时为 null。 */
   line: number | null;
 }
 
 /**
- * 行内代码 / 正文片段是不是「值得去问在不在」的文件路径：项目内、带 `/` 或有扩展名、没有空白。
- * 只是候选——最后要本机确认文件存在才变成链接（`receiverSnapshot` 不是候选，`order.total` 是候选但不存在）。
+ * 行内代码 / 正文片段是不是「值得去问在不在」的路径：带 `/` 或有扩展名、没有空白；项目外的绝对路径与 `~/`
+ * 开头的也算。只是候选——最后要本机确认文件或目录存在才变成链接（`receiverSnapshot` 不是候选，
+ * `order.total` 是候选但不存在）。
  */
 export function resolvePathText(text: string, projectRoot: string): PathReference | null {
   const value = text.trim();

@@ -927,13 +927,37 @@ export const api = {
       expectedStatus: 204,
     }),
 
-  /** 批量确认项目内文件是否存在（会话回答里的路径要不要变成链接）；一次最多 200 条。 */
+  /** 批量确认项目内的文件与目录是否存在（会话回答里的路径要不要变成链接）；一次最多 200 条。 */
   existingFiles: (projectId: string, paths: readonly string[], sessionId?: string) =>
     request<ExistingFilesResponse>(`/api/v1/projects/${encodeURIComponent(projectId)}/files/exists`, {
       method: "POST",
       body: { paths, ...(sessionId === undefined ? {} : { sessionId }) },
       // 只读查询：不带幂等键。
       idempotent: false,
+    }),
+
+  /**
+   * 项目外的路径（会话回答里生成文件与项目外路径可点击）：绝对路径或 `~/` 开头。
+   * 批量确认存在（一次最多 200 条）、只读预览、raw 地址、在文件管理器里显示（目录打开，文件只定位）。
+   */
+  existingLocalPaths: (paths: readonly string[]) =>
+    request<ExistingFilesResponse>("/api/v2/local/files/exists", {
+      method: "POST",
+      body: { paths },
+      // 只读查询：不带幂等键。
+      idempotent: false,
+    }),
+
+  readLocalFile: (path: string) =>
+    request<FileContentDto>(`/api/v2/local/files/content?path=${encodeURIComponent(path)}`),
+
+  localFileRawUrl: (path: string) => `/api/v2/local/files/raw?path=${encodeURIComponent(path)}`,
+
+  revealLocalPath: (path: string) =>
+    request("/api/v2/local/files/reveal", {
+      method: "POST",
+      body: { path },
+      expectedStatus: 204,
     }),
 
   openTargets: () =>

@@ -1,6 +1,5 @@
 import { cn } from "@/lib/utils";
 import { useEffect, useMemo, useState } from "react";
-import { api } from "../api/client.js";
 import { RegionError } from "../feedback/components/index.js";
 import { classifyFailure } from "../feedback/classify.js";
 import type { FailureKind } from "../feedback/types.js";
@@ -27,14 +26,8 @@ interface SheetData {
   truncated: boolean;
 }
 
-/** xlsx 预览：SheetJS 动态导入（独立 chunk），raw 流取数，多 sheet 切换。 */
-export function SheetPreview({
-  projectId,
-  path,
-}: {
-  projectId: string;
-  path: string;
-}) {
+/** xlsx 预览：SheetJS 动态导入（独立 chunk），raw 流取数（项目内或项目外的 raw 地址），多 sheet 切换。 */
+export function SheetPreview({ url }: { url: string }) {
   const t = useT();
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [sheets, setSheets] = useState<SheetData[]>([]);
@@ -51,7 +44,7 @@ export function SheetPreview({
       try {
         const [xlsx, response] = await Promise.all([
           import("xlsx"),
-          fetch(api.fileRawUrl(projectId, path)),
+          fetch(url),
         ]);
         if (!response.ok) {
           // 本机接口要口令（ADR-0026）：确认是口令的问题就整页切到「请从 SuDuo 启动入口打开」。
@@ -95,7 +88,7 @@ export function SheetPreview({
     return () => {
       cancelled = true;
     };
-  }, [projectId, path]);
+  }, [url]);
 
   if (status === "loading") {
     return <p className="m-0 text-small text-subtle-foreground" role="status">{t.workbench.table.parsing}</p>;

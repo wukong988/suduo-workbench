@@ -1,8 +1,9 @@
 import { execFile, spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { opensAsFolder } from "@suduo/client-contracts";
 import { ApiError } from "../../application/api-error.js";
 
 const execFileAsync = promisify(execFile);
@@ -131,6 +132,23 @@ async function commandExists(name: string): Promise<boolean> {
   return execFileAsync(probe, [name], { windowsHide: true })
     .then(() => true)
     .catch(() => false);
+}
+
+/**
+ * 「打开」一个目录前的把关（会话回答里生成文件与项目外路径可点击 R4）：普通文件夹照常打开；程序包
+ * （名字带扩展名，或有 macOS 程序包结构 `Contents/Info.plist`）改为只显示位置，免得点一下就运行。
+ * 传真实路径（符号链接已解析），换个链接名绕不过去。其余模式与文件原样返回。
+ */
+export async function safeOpenMode(realPath: string, mode: SystemOpenMode): Promise<SystemOpenMode> {
+  if (mode !== "open") return mode;
+  const info = await stat(realPath).catch(() => null);
+  if (info?.isDirectory() !== true) return mode;
+  if (!opensAsFolder(realPath)) return "reveal";
+  const bundle = await stat(join(realPath, "Contents", "Info.plist")).then(
+    () => true,
+    () => false,
+  );
+  return bundle ? "reveal" : mode;
 }
 
 /** 把绝对路径按当前平台交给对应目标（detached，不等待应用退出）。 */

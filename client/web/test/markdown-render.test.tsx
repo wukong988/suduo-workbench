@@ -94,14 +94,20 @@ describe("会话回答里的文件路径可点击：行内代码与正文", () =
     "Appreciation-admin/src/components/MerchantOrderDetailContent.vue",
     "src/cart.js",
     "docs/02_需求设计/订单.md",
+    ".suduo/out/profile/1-默认.png",
+    "/tmp/lk19-mockup/out/0-整页-输入hick.png",
+    "~/Downloads/design.pdf",
+    "C:/work/out/a.png",
+    "C:/work/out/b.png",
   ]);
+  const DIRECTORIES = new Set(["src/views", "/tmp/lk19-mockup/out"]);
 
   async function renderAnswer(text: string) {
     const onOpenPath = vi.fn();
     const asked: string[][] = [];
     const files = new FileExistenceStore(async (paths) => {
       asked.push([...paths]);
-      return paths.filter((path) => EXISTING.has(path));
+      return { files: paths.filter((path) => EXISTING.has(path)), directories: paths.filter((path) => DIRECTORIES.has(path)) };
     });
     const node = await render(
       <MarkdownLinkContext.Provider value={{ onOpenPath, projectRoot: "/code/shop", files }}>
@@ -146,10 +152,56 @@ describe("会话回答里的文件路径可点击：行内代码与正文", () =
     expect(onOpenPath).toHaveBeenCalledWith("src/cart.js", 16, { external: true });
   });
 
-  it("代码块里的路径不处理；项目外的绝对路径不是候选", async () => {
-    const { links, asked } = await renderAnswer("```\nsrc/cart.js:16\n```\n\n见 `/etc/hosts` 与 /Users/x/a.ts");
+  it("代码块里的路径不处理；项目外的路径不存在时不变成链接", async () => {
+    const { links, asked } = await renderAnswer("```\nsrc/cart.js:16\n```\n\n见 `/etc/nope` 与 /Users/x/a.ts");
     expect(links()).toHaveLength(0);
-    expect(asked.flat()).toEqual([]);
+    expect(asked.flat()).toEqual(["/etc/nope", "/Users/x/a.ts"]);
+  });
+
+  it("生成的文件放在 .suduo/out/ 时按项目内文件处理（会话回答里生成文件与项目外路径可点击）", async () => {
+    const { onOpenPath, links } = await renderAnswer("效果图：`.suduo/out/profile/1-默认.png`");
+    expect(links().map((link) => link.dataset["path"])).toEqual([".suduo/out/profile/1-默认.png"]);
+    await act(async () => links()[0]?.click());
+    expect(onOpenPath).toHaveBeenCalledWith(".suduo/out/profile/1-默认.png", null, { external: false });
+  });
+
+  it("项目外的文件与目录确认存在后变成链接：文件照常回调，目录带上 directory；正文里末尾带 / 的目录整段识别", async () => {
+    const { node, onOpenPath, links } = await renderAnswer(
+      "六张图在 `/tmp/lk19-mockup/out/` 里：`/tmp/lk19-mockup/out/0-整页-输入hick.png`。也可以运行 open /tmp/lk19-mockup/out/ 打开；" +
+        "附件见 [设计稿](~/Downloads/design.pdf)，组件在 src/views/ 下。",
+    );
+    expect(links().map((link) => [link.textContent, link.dataset["path"], link.dataset["directory"] ?? null])).toEqual([
+      ["/tmp/lk19-mockup/out/", "/tmp/lk19-mockup/out", "true"],
+      ["/tmp/lk19-mockup/out/0-整页-输入hick.png", "/tmp/lk19-mockup/out/0-整页-输入hick.png", null],
+      ["/tmp/lk19-mockup/out/", "/tmp/lk19-mockup/out", "true"],
+      ["设计稿", "~/Downloads/design.pdf", null],
+      ["src/views/", "src/views", "true"],
+    ]);
+    expect(node.textContent).toContain("打开；附件见");
+    await act(async () => links()[0]?.click());
+    await act(async () => links()[1]?.click());
+    await act(async () => {
+      links()[1]?.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }));
+    });
+    expect(onOpenPath).toHaveBeenNthCalledWith(1, "/tmp/lk19-mockup/out", null, { external: false, directory: true });
+    expect(onOpenPath).toHaveBeenNthCalledWith(2, "/tmp/lk19-mockup/out/0-整页-输入hick.png", null, { external: false });
+    expect(onOpenPath).toHaveBeenNthCalledWith(3, "/tmp/lk19-mockup/out/0-整页-输入hick.png", null, { external: true });
+    expect(links()[1]?.title).toContain("文件管理器");
+  });
+
+  it("正文里的 Windows 盘符路径连盘符一起识别（两种斜杠）；网址里的 s: 不当盘符", async () => {
+    const { node, links, asked } = await renderAnswer("效果图在 C:/work/out/a.png 和C:\\work\\out\\b.png，参考 https://x.dev/a/b.png。");
+    expect(links().map((link) => [link.textContent, link.dataset["path"]])).toEqual([
+      ["C:/work/out/a.png", "C:/work/out/a.png"],
+      ["C:\\work\\out\\b.png", "C:/work/out/b.png"],
+    ]);
+    expect(node.textContent).toContain("和C:\\work\\out\\b.png，参考");
+    expect(asked.flat()).not.toContain("/work/out/a.png");
+  });
+
+  it("项目外的 Markdown 链接不存在时只显示文字；项目内的照旧直接可点", async () => {
+    const { links } = await renderAnswer("[旧图](/tmp/gone.png) 与 [入口](src/missing.ts:3)");
+    expect(links().map((link) => link.dataset["path"])).toEqual(["src/missing.ts"]);
   });
 
   it("没有提供文件存在确认（需求页、房间）时，行内代码与正文都不识别", async () => {

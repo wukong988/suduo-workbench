@@ -3,6 +3,7 @@ import type { FileContentDto, SystemOpenTarget } from "@suduo/client-contracts";
 import { api, type WorkspaceDiff } from "../api/client.js";
 import { computeDiff } from "../ui/diff.js";
 import { Markdown } from "../ui/markdown.js";
+import { isLocalPath } from "../ui/markdown-links.js";
 import { MonacoView } from "./MonacoView.js";
 import { formatBytes } from "../ui/format.js";
 import { ArrowLeftIcon, FileIcon } from "lucide-react";
@@ -28,6 +29,7 @@ const TEXT_RENDER_CAP = 2_000_000;
 
 /**
  * 检查面板里的文件查看器：diff、文件预览、无法预览时的说明。头部「返回」回到面板标签页（也可按 Esc）。
+ * 项目外的文件（会话回答里生成文件与项目外路径可点击）只读：「打开方式」只有文件管理器（R3）。
  */
 export function Drawer({
   state,
@@ -57,6 +59,8 @@ export function Drawer({
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose]);
+  const local = (state.mode === "preview" && isLocalPath(state.content.path)) || (state.mode === "fallback" && isLocalPath(state.path));
+  const viewTargets: SystemOpenTarget[] = local ? ["reveal"] : targets;
 
   return (
     <section className="flex h-full min-h-0 flex-col" aria-label={t.workbench.viewer.label}>
@@ -65,9 +69,9 @@ export function Drawer({
       ) : state.mode === "patch" ? (
         <PatchView path={state.path} diff={state.diff} label={state.label} onClose={onClose} />
       ) : state.mode === "preview" ? (
-        <PreviewView content={state.content} line={state.line ?? null} projectId={projectId} targets={targets} onClose={onClose} onSystemOpen={onSystemOpen} />
+        <PreviewView content={state.content} line={state.line ?? null} projectId={projectId} targets={viewTargets} onClose={onClose} onSystemOpen={onSystemOpen} />
       ) : (
-        <FallbackView path={state.path} message={state.message} targets={targets} onClose={onClose} onSystemOpen={onSystemOpen} />
+        <FallbackView path={state.path} message={state.message} targets={viewTargets} onClose={onClose} onSystemOpen={onSystemOpen} />
       )}
     </section>
   );
@@ -214,12 +218,13 @@ function PreviewBody({
 }) {
   const t = useT();
   if (content.type === "binary") {
+    const rawUrl = isLocalPath(content.path) ? api.localFileRawUrl(content.path) : api.fileRawUrl(projectId, content.path);
     if (content.mediaType === "application/pdf") {
       // 浏览器原生 PDF 查看器，零依赖。
-      return <iframe className="h-full min-h-[480px] w-full flex-1 rounded-md border border-border" title={content.path} src={api.fileRawUrl(projectId, content.path)} />;
+      return <iframe className="h-full min-h-[480px] w-full flex-1 rounded-md border border-border" title={content.path} src={rawUrl} />;
     }
     if (/\.(xlsx|xls)$/i.test(content.path)) {
-      return <SheetPreview projectId={projectId} path={content.path} />;
+      return <SheetPreview url={rawUrl} />;
     }
     return (
       <Unpreviewable

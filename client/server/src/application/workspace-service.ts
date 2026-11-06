@@ -22,6 +22,7 @@ import type {
 import {
   detectOpenTargets,
   openWithSystemApp,
+  safeOpenMode,
   type SystemOpenMode,
 } from "../infrastructure/platform/system-open.js";
 import type { SkillRootsProvider } from "./skill-roots.js";
@@ -207,73 +208,7 @@ export class WorkspaceService {
   async readContent(projectId: string, path: string, sessionId?: string): Promise<FileContentDto> {
     const guarded = await guardExistingPath(this.rootFor(projectId, sessionId), path);
     await requireFile(guarded);
-    const info = await stat(guarded.absolutePath);
-    const mediaType = mediaTypeFor(path);
-    if (mediaType.startsWith("image/")) {
-      // 图片走 raw 流端点，不再 base64 内联（大图内存与传输都省）。
-      return {
-        type: "image",
-        path: guarded.relativePath,
-        mediaType,
-        url: rawFileUrl(projectId, guarded.relativePath, sessionId),
-        size: info.size,
-      };
-    }
-    if (BINARY_EXTENSIONS.has(extname(path).toLowerCase())) {
-      return {
-        type: "binary",
-        path: guarded.relativePath,
-        mediaType:
-          extname(path).toLowerCase() === ".pdf"
-            ? "application/pdf"
-            : "application/octet-stream",
-        size: info.size,
-      };
-    }
-    if (info.size > FULL_TEXT_BYTES) {
-      // 超大文件不再报错：返回头部预览并标记截断，完整内容走系统应用打开。
-      const handle = await open(guarded.absolutePath, "r");
-      try {
-        const buffer = Buffer.alloc(MAX_TEXT_BYTES);
-        const { bytesRead } = await handle.read(buffer, 0, MAX_TEXT_BYTES, 0);
-        const head = buffer.subarray(0, bytesRead);
-        if (looksBinary(head)) {
-          return {
-            type: "binary",
-            path: guarded.relativePath,
-            mediaType: "application/octet-stream",
-            size: info.size,
-          };
-        }
-        return {
-          type: "text",
-          path: guarded.relativePath,
-          mediaType,
-          text: head.toString("utf8"),
-          size: info.size,
-          truncated: true,
-        };
-      } finally {
-        await handle.close();
-      }
-    }
-    const bytes = await readFile(guarded.absolutePath);
-    if (looksBinary(bytes)) {
-      // 未知扩展名的二进制（含空字节）不当文本回传，避免巨型乱码卡死渲染。
-      return {
-        type: "binary",
-        path: guarded.relativePath,
-        mediaType: "application/octet-stream",
-        size: info.size,
-      };
-    }
-    return {
-      type: "text",
-      path: guarded.relativePath,
-      mediaType,
-      text: bytes.toString("utf8"),
-      size: info.size,
-    };
+    return readFileContent(guarded.absolutePath, guarded.relativePath, rawFileUrl(projectId, guarded.relativePath, sessionId));
   }
 
   /** 项目文件递归索引（@ 引用面板用），跳过 .git/.suduo/node_modules。 */
@@ -327,10 +262,7 @@ export class WorkspaceService {
     const guarded = await guardExistingPath(this.rootFor(projectId, sessionId), path);
     await requireFile(guarded);
     const info = await stat(guarded.absolutePath);
-    const extension = extname(path).toLowerCase();
-    const mediaType =
-      extension === ".pdf" ? "application/pdf" : mediaTypeFor(path);
-    return { absolutePath: guarded.absolutePath, mediaType, size: info.size };
+    return { absolutePath: guarded.absolutePath, mediaType: rawMediaTypeFor(path), size: info.size };
   }
 
   async listOpenTargets(): Promise<SystemOpenMode[]> {
@@ -353,27 +285,17 @@ export class WorkspaceService {
     );
   }
 
-  /** 按「打开位置」目标打开文件/目录（路径必须落在项目内）。 */
   /**
-   * 批量确认项目内的普通文件是否存在（会话回答里的路径要不要变成链接）。只读：不存在、不是文件、
-   * 越出项目目录（含符号链接）、路径不合法的一律当作不存在，不报错。
+   * 批量确认项目内的路径是否存在（会话回答里的路径要不要变成链接）：普通文件进 files，目录进 directories
+   * （会话回答里生成文件与项目外路径可点击 R5）。只读：不存在、越出项目目录（含符号链接）、路径不合法的
+   * 一律当作不存在，不报错。
    */
   async existingFiles(projectId: string, paths: readonly string[], sessionId?: string): Promise<ExistingFilesResponse> {
     const root = this.rootFor(projectId, sessionId);
-    const unique = [...new Set(paths)];
-    const checks = await Promise.all(
-      unique.map(async (path) => {
-        try {
-          const guarded = await guardExistingPath(root, path);
-          return (await stat(guarded.absolutePath)).isFile() ? path : null;
-        } catch {
-          return null;
-        }
-      }),
-    );
-    return { files: checks.filter((path): path is string => path !== null) };
+    return sortExisting(paths, async (path) => stat((await guardExistingPath(root, path)).absolutePath));
   }
 
+  /** 按「打开位置」目标打开文件/目录（路径必须落在项目内）。 */
   async openWithSystem(
     projectId: string,
     path: string,
@@ -382,8 +304,11 @@ export class WorkspaceService {
     sessionId?: string,
   ): Promise<void> {
     const guarded = await guardExistingPath(this.rootFor(projectId, sessionId), path);
+    // 守卫给的是真实路径：指向程序包的目录链接在这里降级为只显示位置（R4）。
+    // 项目根目录是用户自己选的，名字带点（foo.com）也照常打开。
+    const effective = guarded.relativePath === "" ? mode : await safeOpenMode(guarded.absolutePath, mode);
     try {
-      await openWithSystemApp(guarded.absolutePath, mode, mode === "vscode" ? line : undefined);
+      await openWithSystemApp(guarded.absolutePath, effective, effective === "vscode" ? line : undefined);
     } catch (cause) {
       throw new ApiError(
         400,
@@ -1282,6 +1207,110 @@ function parseSkillMetadata(text: string): {
       : {}),
     ...(values["version"] ? { version: values["version"] } : {}),
   };
+}
+
+/**
+ * 把一批路径按「普通文件 / 目录 / 不存在」分开，原样返回请求里的写法。`statOf` 抛错（不存在、越界、
+ * 路径不合法、没权限）的一律算不存在。
+ */
+export async function sortExisting(
+  paths: readonly string[],
+  statOf: (path: string) => Promise<Stats>,
+): Promise<ExistingFilesResponse> {
+  const unique = [...new Set(paths)];
+  const kinds = await Promise.all(
+    unique.map(async (path) => {
+      try {
+        const info = await statOf(path);
+        return info.isFile() ? "file" : info.isDirectory() ? "directory" : null;
+      } catch {
+        return null;
+      }
+    }),
+  );
+  return {
+    files: unique.filter((_, index) => kinds[index] === "file"),
+    directories: unique.filter((_, index) => kinds[index] === "directory"),
+  };
+}
+
+/**
+ * 读一个已确认存在的普通文件给预览面板：图片给 raw 地址，已知二进制只给元信息，文本超大时只给头部。
+ * `path` 是回给界面显示的路径（项目内是相对路径，项目外是绝对路径），`imageUrl` 是图片的 raw 地址。
+ */
+export async function readFileContent(absolutePath: string, path: string, imageUrl: string): Promise<FileContentDto> {
+  const info = await stat(absolutePath);
+  const mediaType = mediaTypeFor(path);
+  if (mediaType.startsWith("image/")) {
+    // 图片走 raw 流端点，不再 base64 内联（大图内存与传输都省）。
+    return {
+      type: "image",
+      path,
+      mediaType,
+      url: imageUrl,
+      size: info.size,
+    };
+  }
+  if (BINARY_EXTENSIONS.has(extname(path).toLowerCase())) {
+    return {
+      type: "binary",
+      path,
+      mediaType:
+        extname(path).toLowerCase() === ".pdf"
+          ? "application/pdf"
+          : "application/octet-stream",
+      size: info.size,
+    };
+  }
+  if (info.size > FULL_TEXT_BYTES) {
+    // 超大文件不再报错：返回头部预览并标记截断，完整内容走系统应用打开。
+    const handle = await open(absolutePath, "r");
+    try {
+      const buffer = Buffer.alloc(MAX_TEXT_BYTES);
+      const { bytesRead } = await handle.read(buffer, 0, MAX_TEXT_BYTES, 0);
+      const head = buffer.subarray(0, bytesRead);
+      if (looksBinary(head)) {
+        return {
+          type: "binary",
+          path,
+          mediaType: "application/octet-stream",
+          size: info.size,
+        };
+      }
+      return {
+        type: "text",
+        path,
+        mediaType,
+        text: head.toString("utf8"),
+        size: info.size,
+        truncated: true,
+      };
+    } finally {
+      await handle.close();
+    }
+  }
+  const bytes = await readFile(absolutePath);
+  if (looksBinary(bytes)) {
+    // 未知扩展名的二进制（含空字节）不当文本回传，避免巨型乱码卡死渲染。
+    return {
+      type: "binary",
+      path,
+      mediaType: "application/octet-stream",
+      size: info.size,
+    };
+  }
+  return {
+    type: "text",
+    path,
+    mediaType,
+    text: bytes.toString("utf8"),
+    size: info.size,
+  };
+}
+
+/** raw 流端点回的类型：PDF 单独认（预览要用浏览器的 PDF 查看器），其余同预览。 */
+export function rawMediaTypeFor(path: string): string {
+  return extname(path).toLowerCase() === ".pdf" ? "application/pdf" : mediaTypeFor(path);
 }
 
 function mediaTypeFor(path: string): string {
