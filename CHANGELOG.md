@@ -15,6 +15,11 @@
   - Agents now put files they generate for you to look at (mockups, screenshots, exports, reports) in `.suduo/out/` inside the project and list them by relative path; click one to preview it in the file panel. The folder isn't tracked by git and doesn't show up in Changes or the file tree. This applies to sessions started after upgrading.
   - Files outside the project (such as `/tmp/…/a.png` or `~/Downloads/a.pdf`) become links once SuDuo confirms they exist: click to preview read-only in the file panel, ⌘ / Ctrl-click to show in your file manager. The panel doesn't offer opening them in the default app or your editor, so clicking can't run a program or script.
   - Folders, inside or outside the project (such as `src/views/` or `/tmp/…/out/`), open in your file manager when clicked; folders whose names have an extension (like `.app` bundles) are only shown in their location, not opened.
+- **The Requirement tab beside a session shows everything**: in a session started from a requirement or a Lark row, the **Requirement** tab now shows the whole requirement or row, so you can read it while you chat instead of switching to the requirement page.
+  - SuDuo requirements: the full description, assignee, priority, created and updated, attachments, and the same activity timeline as the requirement page (filter to comments or changes). Change the status, assignee or priority right there; edit the description and post comments on the requirement page.
+  - Lark rows: the mapped fields, every text section in full (long ones fold and expand), links such as the PRD, all Lark comments and the SuDuo activity.
+  - It updates when someone changes the requirement on the board or an agent writes to the row with the Lark tools; for edits made directly in Lark, click ↻ in the tab's header to reload. The buttons next to it open the requirement page or row detail, and open the row in Lark.
+  - The side panel remembers the tab you picked, across sessions; project sessions have no linked requirement, so they open on **Changes**.
 
 ## 0.15.0 — 2026-10-26
 
