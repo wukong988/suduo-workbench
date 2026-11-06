@@ -63,12 +63,13 @@ import { isLocalPath } from "../ui/markdown-links.js";
 import { ApprovalModeSwitcher } from "../components/ApprovalModeSwitcher.js";
 import { Composer } from "../components/Composer.js";
 import {
+  hasLinkedItem,
   RequirementMaterials,
   requirementPageHref,
   type LinkedRequirement,
   type SessionContextState,
 } from "../components/RequirementMaterials.js";
-import { type SidePanelTab } from "../components/ChangesPanel.js";
+import { SIDE_PANEL_TABS, shownSidePanelTab, type SidePanelTab } from "../components/ChangesPanel.js";
 import { Banner } from "@/components/ui/banner";
 import { checkProjectAndLocal, FileExistenceStore } from "../ui/file-existence.js";
 import { MarkdownLinkContext, type MarkdownLinkHandlers } from "../ui/markdown-link-context.js";
@@ -111,7 +112,7 @@ import { ContinueSessionDialog, SessionLinksBar, takePendingDraft } from "../fea
 import { CascadeStopDialog } from "../features/sessions/CascadeStopDialog.js";
 import { ReviewDialog } from "../features/sessions/ReviewDialog.js";
 import { ChangesPanel } from "../components/ChangesPanel.js";
-import { usePersistentState } from "../ui/use-persistent-state.js";
+import { usePersistentChoice, usePersistentState } from "../ui/use-persistent-state.js";
 import { INSPECTOR_SIDE_BY_SIDE_QUERY, useMediaQuery } from "../ui/use-breakpoint.js";
 import { Drawer, type DrawerState } from "../components/Drawer.js";
 import { ConfirmDialog, RegionError } from "../feedback/components/index.js";
@@ -190,7 +191,6 @@ interface SessionRuntimeCarry {
   skillPath: string;
   timing: TimingState;
   stopping: StoppingState | null;
-  sideTab: SidePanelTab;
   /** 只带文件预览与 diff（内容是文件本身）；说明类的抽屉文字按旧语言生成，不带。 */
   drawer: DrawerState | null;
 }
@@ -420,7 +420,18 @@ export function SessionRuntime(props: {
       : linkedRequirement === null
         ? null
         : { title: linkedRequirement.title };
-  const [sideTab, setSideTab] = useState<SidePanelTab>(carried?.sideTab ?? "changes");
+  // 右栏标签记在浏览器里、跨会话沿用（会话右栏需求完整内容 4.4）：没有关联需求 / Lark 行的会话里，记的「需求」默认显示成「改动」；
+  // 在这个会话里点过的标签照点的显示（项目会话里点「需求」要看得到说明，独立复核 H1）。
+  const [storedSideTab, storeSideTab] = usePersistentChoice<SidePanelTab>("suduo.session.sideTab", SIDE_PANEL_TABS, "changes");
+  const [pickedSideTab, setPickedSideTab] = useState<SidePanelTab | null>(null);
+  const sideTab = pickedSideTab ?? shownSidePanelTab(storedSideTab, context.status === "ready" ? hasLinkedItem(context.value) : null);
+  const setSideTab = useCallback(
+    (tab: SidePanelTab) => {
+      setPickedSideTab(tab);
+      storeSideTab(tab);
+    },
+    [storeSideTab],
+  );
   useCarrySource(
     carryKey,
     (): SessionRuntimeCarry => ({
@@ -433,7 +444,6 @@ export function SessionRuntime(props: {
       // 停止请求还在路上（强制切换时）：它失败时解除「停止中」的那一步会落空，新的一份就一直显示「停止中」。
       // 这时不带，新的一份照常显示停止按钮（再点一次服务端按幂等处理）；队列的「你点了停止」暂停照样带过去。
       stopping: interruptingRef.current > 0 ? null : stopping,
-      sideTab,
       drawer,
     }),
   );

@@ -28,6 +28,8 @@ const SECTION_COLLAPSE_LINES = 8;
  * 链接（Lark 文档用文档图标，其余用链接图标，新标签页打开）；旧表的行按 Lark 原字段名逐个显示并注明；最后是「SuDuo 动态」。
  * 然后是这一行的 Lark 评论（Lark 行评论需求 4.3，只看）。SuDuo 的评论、附件、状态 / 负责人 / 优先级菜单不显示（SuDuo 里只看不改）。
  * `disconnected`：项目已断开 Lark 看板（需求 4.11）——注明「这个项目已不再接 Lark 看板」，而不是「来自之前接的表」（X7 复核 M5）。
+ * `variant`：peek 速览（评论、动态只显示最近 3 条）；page 详情页（宽屏时字段在右栏）；panel 会话右栏「需求」标签
+ * （会话右栏需求完整内容 4.2：标题小一号，字段、评论、动态全部显示）。
  */
 export function LarkRecordContent({
   projectId,
@@ -38,7 +40,7 @@ export function LarkRecordContent({
 }: {
   projectId: string;
   record: LarkRecordDto;
-  variant: "peek" | "page";
+  variant: "peek" | "page" | "panel";
   disconnected?: boolean;
   /** 速览里评论只显示最近 3 条，「查看全部」去详情页。 */
   onShowAllComments?: () => void;
@@ -48,7 +50,9 @@ export function LarkRecordContent({
   const title = record.title.trim() === "" ? t.larkBoard.card.untitled : record.title;
   return (
     <>
-      {variant === "peek" ? (
+      {variant === "panel" ? (
+        <h2 className="m-0 text-section font-semibold break-words" data-testid="lark-record-title">{title}</h2>
+      ) : variant === "peek" ? (
         <h2 className="m-0 text-page font-semibold break-words" data-testid="lark-record-title">{title}</h2>
       ) : (
         <h1 className="m-0 text-display font-semibold break-words" data-testid="lark-record-title">{title}</h1>

@@ -196,15 +196,11 @@ export const larkBoard: typeof zh = {
       goSetup: "Go to settings",
     },
     materials: {
-      fromLark: "From Lark",
       openDetail: "Open this row",
       openInLark: "Open in Lark",
       loading: "Reading this row from Lark…",
-      unreadable: (message: string) => `Couldn't read this Lark row: ${message}`,
-      boardDisconnected: "This project no longer connects a Lark board",
       oldTable: "This row is from a table connected earlier",
       snapshot: "Title SuDuo noted",
-      retry: "Retry",
     },
     rail: {
       label: "Row properties",

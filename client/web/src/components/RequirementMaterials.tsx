@@ -1,12 +1,30 @@
-import type { LarkRecordDto, SessionContextDto, SessionExternalItemDto } from "@suduo/client-contracts";
+import { QueryClientContext, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { SessionContextDto, SessionExternalItemDto } from "@suduo/client-contracts";
 import { formatExternalItemNumber } from "@suduo/cloud-contracts";
-import { DownloadIcon, ExternalLinkIcon, FileTextIcon, PaperclipIcon, RotateCwIcon } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { DownloadIcon, ExternalLinkIcon, FileTextIcon, Maximize2Icon, PaperclipIcon, RefreshCwIcon, RotateCwIcon } from "lucide-react";
+import { useCallback, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { api, type RequirementDetailItemDto, type RequirementsAttachmentDto } from "../api/client.js";
+import { PriorityIcon } from "@/components/ui/priority-icon";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { Skeleton } from "@/components/ui/skeleton";
+import { cn } from "@/lib/utils";
+import { api, type RequirementsAttachmentDto } from "../api/client.js";
+import { settingsQuery } from "../app/queries.js";
 import { classifyFailure } from "../feedback/classify.js";
 import { RegionError } from "../feedback/components/index.js";
+import { LarkOptionChip } from "../features/lark/board/LarkCard.js";
+import { LarkBoardDisconnectedNotice, LarkRecordContent } from "../features/lark/board/LarkRecordContent.js";
+import { LarkFailureState } from "../features/lark/board/LarkStates.js";
+import { externalBoardConfigQuery, larkBoardKeys, larkRecordCommentsQuery, larkRecordQuery } from "../features/lark/board/queries.js";
+import { larkKeys, useLarkConnection } from "../features/lark/connection.js";
+import { LarkGate } from "../features/lark/LarkGate.js";
+import { DepartedMark } from "../features/project-members/DepartedMark.js";
+import { useCloudFeature } from "../features/requirements/cloud-features.js";
+import { AssigneeMenu } from "../features/requirements/components/AssigneeMenu.js";
+import { PriorityMenu } from "../features/requirements/components/PriorityMenu.js";
+import { StatusMenu } from "../features/requirements/components/StatusMenu.js";
+import { UserAvatar } from "../features/requirements/components/UserAvatar.js";
 import {
   formatBytes,
   inlineUrl,
@@ -14,10 +32,14 @@ import {
   previewKind,
   requirementCode,
 } from "../features/requirements/format.js";
+import { requirementKeys } from "../features/requirements/keys.js";
+import { attachmentsQuery, useRequirement, useUpdateRequirement } from "../features/requirements/queries.js";
+import { useReadMarker } from "../features/requirements/read-marker.js";
+import { ActivityFeed, type ActivityFilter } from "../features/requirements/sections/ActivityFeed.js";
 import { formatDateTime, formatRelativeTime } from "../ui/format.js";
-import { requirementStatusLabel } from "../ui/requirement-status.js";
+import { Markdown } from "../ui/markdown.js";
+import { requirementPriorityLabel } from "../ui/requirement-priority.js";
 import { useT } from "../i18n/provider.js";
-import { LarkComments } from "../features/lark/board/LarkComments.js";
 
 /** 外壳（会话列表）知道的关联需求。 */
 export interface LinkedRequirement {
@@ -32,7 +54,7 @@ export type SessionContextState =
   | { status: "ready"; value: SessionContextDto }
   | { status: "error"; message: string };
 
-type Remote<T> = { status: "loading" } | { status: "ready"; value: T } | { status: "error"; message: string };
+type LinkedRequirementContext = NonNullable<SessionContextDto["requirement"]>;
 
 /** Lark 行的详情页地址（需求看板接入 Lark X4）：带上这一行所在的表（换表后旧表的行照样打得开）。 */
 export function larkRecordHref(remoteProjectId: string, item: Pick<SessionExternalItemDto, "recordId" | "baseToken" | "tableId">): string {
@@ -48,10 +70,25 @@ export function requirementPageHref(context: SessionContextDto): string | null {
   return `/p/${encodeURIComponent(context.remoteProjectId)}/requirements/${encodeURIComponent(String(ref))}`;
 }
 
+/** 从 Lark 行开的会话挂的那一行（连同远程项目）；不是时为 null。 */
+function linkedLarkRow(context: SessionContextDto): { item: SessionExternalItemDto; remoteProjectId: string } | null {
+  return context.kind === "external" && context.externalItem != null && context.remoteProjectId !== null
+    ? { item: context.externalItem, remoteProjectId: context.remoteProjectId }
+    : null;
+}
+
+/** 会话关联了 SuDuo 需求或 Lark 行（「需求」标签有内容可看）；项目会话、不属于项目的会话为 false。 */
+export function hasLinkedItem(context: SessionContextDto): boolean {
+  return linkedLarkRow(context) !== null || context.requirement !== null;
+}
+
 /**
- * 会话右栏「需求」标签：关联需求的概要——编号、标题、状态、开工时与现在的版本、附件，以及去需求页的入口。
- * 数据来自会话上下文接口 + 需求详情 / 附件接口；任何一项查不到都说「查不到：原因」并给重试，不显示成「没有」。
- * 评论等完整内容在需求页；模型在会话里用 suduo 工具按需查看（ADR-0008）。
+ * 会话右栏「需求」标签（会话右栏需求完整内容）：关联的 SuDuo 需求或 Lark 行的完整内容，边聊边看，不用切到需求页。
+ * - SuDuo 需求：编号与状态、开工时与现在的版本、负责人 / 优先级（与速览同款下拉，可改）、描述全文、附件、活动与评论（同需求页的时间线，不带评论框）；
+ * - Lark 行：短代号、分列，内容与 Lark 行详情同一套（对应字段、分段全文、链接、Lark 评论、SuDuo 动态）；读不到时显示开会话时记下的标题与原因。
+ * 与看板共用查询：看板的实时推送到了这里跟着变；头部 ↻ 重读（Lark 里直接改的没有推送），⤢ 去需求页 / 行详情。
+ * 任何一项查不到都说「查不到：原因」并给重试，不显示成「没有」（R2）。
+ * 会话页的部分外壳与测试不包 QueryClientProvider：没有时只显示会话记下的编号、标题与打开入口（同 LarkComments 的做法）。
  */
 export function RequirementMaterials({
   context,
@@ -65,6 +102,7 @@ export function RequirementMaterials({
 }) {
   const t = useT();
   const text = t.workbench.requirement;
+  const queryClient = useContext(QueryClientContext);
   if (context.status === "loading") {
     return (
       <div className="flex flex-col items-center gap-2 py-10 text-center" data-testid="requirement-materials" data-state="loading">
@@ -81,8 +119,21 @@ export function RequirementMaterials({
     );
   }
   const value = context.value;
-  if (value.kind === "external" && value.externalItem != null && value.remoteProjectId !== null) {
-    return <ExternalItemSummary key={value.externalItem.externalItemId} remoteProjectId={value.remoteProjectId} item={value.externalItem} onNavigate={onNavigate} />;
+  const lark = linkedLarkRow(value);
+  if (lark !== null) {
+    const { item, remoteProjectId } = lark;
+    return queryClient === undefined ? (
+      <LinkedFallback
+        source="lark"
+        code={item.number === null ? null : formatExternalItemNumber("lark", item.number)}
+        title={item.title ?? t.larkBoard.session.untitled}
+        href={larkRecordHref(remoteProjectId, item)}
+        openLabel={t.larkBoard.session.materials.openDetail}
+        onNavigate={onNavigate}
+      />
+    ) : (
+      <LarkRowPanel key={item.externalItemId} remoteProjectId={remoteProjectId} item={item} onNavigate={onNavigate} />
+    );
   }
   if (value.requirement === null) {
     return (
@@ -94,192 +145,453 @@ export function RequirementMaterials({
       </div>
     );
   }
-  return <RequirementSummary key={value.requirement.remoteRequirementId} context={value} onNavigate={onNavigate} />;
+  return queryClient === undefined ? (
+    <LinkedFallback
+      source="suduo"
+      code={requirementCode(value.requirement.number)}
+      title={value.requirement.title ?? text.titleFallback}
+      href={requirementPageHref(value)}
+      openLabel={text.openPage}
+      onNavigate={onNavigate}
+    />
+  ) : (
+    <RequirementPanel key={value.requirement.remoteRequirementId} context={value} linked={value.requirement} onNavigate={onNavigate} />
+  );
 }
 
-function RequirementSummary({ context, onNavigate }: { context: SessionContextDto; onNavigate(path: string): void }) {
+/** 站内链接的点击：普通左键在会话里跳转，带修饰键的交给浏览器（新标签页等）。 */
+function inAppClick(href: string, onNavigate: (path: string) => void) {
+  return (event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    event.preventDefault();
+    onNavigate(href);
+  };
+}
+
+/** 没有查询上下文时：只有会话记下的编号、标题与打开入口，不去读。 */
+function LinkedFallback({
+  source,
+  code,
+  title,
+  href,
+  openLabel,
+  onNavigate,
+}: {
+  source: "suduo" | "lark";
+  code: string | null;
+  title: string;
+  href: string | null;
+  openLabel: string;
+  onNavigate(path: string): void;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5" data-testid="requirement-materials" data-state="ready" data-linked="true" data-source={source}>
+      {code === null ? null : <span className="font-mono text-caption text-subtle-foreground">{code}</span>}
+      <h2 className="m-0 text-section font-semibold break-words" data-testid="requirement-material-title">{title}</h2>
+      {href === null ? null : (
+        <a
+          href={href}
+          className="inline-flex w-fit items-center gap-1 rounded-xs text-small text-primary-text underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+          data-testid="requirement-material-open"
+          onClick={inAppClick(href, onNavigate)}
+        >
+          {openLabel}
+          <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
+        </a>
+      )}
+    </div>
+  );
+}
+
+/** 标签顶部一行：左边编号、状态等，右边 ↻ 重读与打开入口（图标按钮，名字在悬停提示与读屏里）。 */
+function PanelHeader({
+  refreshing,
+  onRefresh,
+  actions,
+  children,
+}: {
+  refreshing: boolean;
+  onRefresh(): void;
+  actions: ReactNode;
+  children: ReactNode;
+}) {
+  const label = useT().workbench.requirement.refresh;
+  return (
+    <div className="flex min-h-7 items-center gap-1">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">{children}</div>
+      <Button size="icon-sm" variant="ghost" aria-label={label} title={label} loading={refreshing} onClick={onRefresh} data-testid="requirement-panel-refresh">
+        <RefreshCwIcon />
+      </Button>
+      {actions}
+    </div>
+  );
+}
+
+function OpenPageButton({ href, label, onNavigate }: { href: string; label: string; onNavigate(path: string): void }) {
+  return (
+    <Button asChild size="icon-sm" variant="ghost">
+      <a href={href} aria-label={label} title={label} data-testid="requirement-material-open" onClick={inAppClick(href, onNavigate)}>
+        <Maximize2Icon />
+      </a>
+    </Button>
+  );
+}
+
+/**
+ * SuDuo 需求（会话右栏需求完整内容 4.1）：状态、负责人、优先级与看板速览同款下拉（同一套写入）；描述、评论去需求页改 / 写。
+ * 活动与需求页同一条时间线（只看，不给「存为附件」）。已读：标签跨会话记住后会自动打开，活动区又在描述下面，
+ * 所以活动区滚进可视区域后才把显示出来的最新一条评论记为已读（独立复核 L4）。
+ */
+function RequirementPanel({
+  context,
+  linked,
+  onNavigate,
+}: {
+  context: SessionContextDto;
+  linked: LinkedRequirementContext;
+  onNavigate(path: string): void;
+}) {
   const t = useT();
   const text = t.workbench.requirement;
-  const linked = context.requirement;
-  const requirementId = linked?.remoteRequirementId ?? "";
-  const [detail, retryDetail] = useRemote<RequirementDetailItemDto>(requirementId, () => api.getRequirement(requirementId));
-  // 最新在前，与需求页附件区一致。
-  const [attachments, retryAttachments] = useRemote<RequirementsAttachmentDto[]>(requirementId, async () =>
-    newestFirst((await api.listRequirementAttachments(requirementId)).items),
+  const peek = t.requirements.peek;
+  const activity = t.requirementDetail.activity;
+  const queryClient = useQueryClient();
+  const requirementId = linked.remoteRequirementId;
+  const { requirement, detail } = useRequirement(requirementId);
+  const attachmentsResult = useQuery(attachmentsQuery(requirementId));
+  const update = useUpdateRequirement();
+  const priorityEnabled = useCloudFeature("requirement_priority");
+  const settings = useQuery(settingsQuery);
+  const currentUserId = settings.data?.session?.user?.id ?? null;
+  const [filter, setFilter] = useState<ActivityFilter>("all");
+  const [refreshing, setRefreshing] = useState(false);
+  const markRead = useReadMarker(requirementId, requirement?.projectId ?? context.remoteProjectId ?? "");
+  const activityRef = useRef<HTMLElement>(null);
+  const activityInView = useInView(activityRef);
+  // 回调随「在不在视口」换新：活动区滚进来时时间线重报一次显示出来的最新评论。
+  const onShownComments = useCallback(
+    (latestCommentAt: string | null) => {
+      if (activityInView) markRead(latestCommentAt);
+    },
+    [activityInView, markRead],
   );
-  if (linked === null) return null;
-
-  const current = detail.status === "ready" ? detail.value : null;
-  const number = current?.number ?? linked.number;
-  const title = current?.title ?? linked.title;
   const href = requirementPageHref(context);
 
+  const refresh = async () => {
+    setRefreshing(true);
+    try {
+      // 这条需求正在显示的详情、附件、活动重读（之前在需求页打开过的确认版等不在这里显示，不重读）。
+      await queryClient.refetchQueries({ queryKey: requirementKeys.item(requirementId), type: "active" });
+    } finally {
+      setRefreshing(false);
+    }
+  };
+  const pending = (field: "status" | "priority") =>
+    update.isPending && update.variables?.requirement.id === requirementId && update.variables.patch[field] !== undefined;
+  const number = requirement?.number ?? linked.number;
+  const title = requirement?.title ?? linked.title;
+  const attachments = attachmentsResult.data === undefined ? null : newestFirst(attachmentsResult.data.items);
+
   return (
-    <div className="flex flex-col gap-5" data-testid="requirement-materials" data-state="ready" data-linked="true">
+    <div className="flex flex-col gap-5" data-testid="requirement-materials" data-state="ready" data-linked="true" data-source="suduo">
       <section className="flex flex-col gap-1.5">
-        <div className="flex items-center gap-2">
+        <PanelHeader
+          refreshing={refreshing}
+          onRefresh={() => void refresh()}
+          actions={href === null ? null : <OpenPageButton href={href} label={text.openPage} onNavigate={onNavigate} />}
+        >
           <span className="shrink-0 font-mono text-caption text-subtle-foreground">{requirementCode(number)}</span>
-          {current === null ? null : (
-            <Badge variant="neutral" data-testid="requirement-material-status">{requirementStatusLabel(current.status)}</Badge>
+          {requirement === undefined ? null : (
+            <span className="-ml-1.5" data-testid="requirement-material-status">
+              <StatusMenu status={requirement.status} pending={pending("status")} onChange={(status) => update.mutate({ requirement, patch: { status } })} />
+            </span>
           )}
-        </div>
-        <h3 className="m-0 text-body font-semibold text-foreground" data-testid="requirement-material-title">
-          {title ?? (detail.status === "loading" ? text.titleLoading : text.titleFallback)}
-        </h3>
+        </PanelHeader>
+        <h2 className="m-0 text-section font-semibold break-words" data-testid="requirement-material-title">
+          {title ?? (detail.isPending ? text.titleLoading : text.titleFallback)}
+        </h2>
         <p className="m-0 text-caption text-subtle-foreground" data-testid="requirement-material-version">
           {text.startVersion(linked.startVersion)}
-          {current !== null
-            ? text.currentVersion(current.version)
-            : detail.status === "loading"
+          {requirement !== undefined
+            ? text.currentVersion(requirement.version)
+            : detail.isPending
               ? text.currentVersionLoading
               : text.currentVersionUnavailable}
-          {current !== null && current.version !== linked.startVersion ? <span className="text-warning">{text.changedSinceStart}</span> : null}
+          {requirement !== undefined && requirement.version !== linked.startVersion ? <span className="text-warning">{text.changedSinceStart}</span> : null}
         </p>
-        {detail.status === "error" ? (
-          <Unavailable message={text.detailFailed(detail.message)} onRetry={retryDetail} part="detail" />
+        {/* 读到过、这次重读失败（↻ 或推送触发）：照旧显示上次读到的，并说明（R2，独立复核 M1）。 */}
+        {detail.isError ? (
+          <Unavailable
+            message={(requirement === undefined ? text.detailFailed : text.reloadFailed)(classifyFailure(detail.error).message)}
+            onRetry={() => void detail.refetch()}
+            part="detail"
+          />
         ) : null}
-        {href === null ? null : (
-          <a
-            href={href}
-            className="inline-flex w-fit items-center gap-1 rounded-xs text-small text-primary-text underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-            data-testid="requirement-material-open"
-            onClick={(event) => {
-              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
-              event.preventDefault();
-              onNavigate(href);
-            }}
-          >
-            {text.openPage}
-            <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
-          </a>
-        )}
       </section>
 
+      {requirement === undefined ? (
+        detail.isPending ? (
+          <div className="flex flex-col gap-3" aria-busy="true" aria-label={peek.loading}>
+            <Skeleton className="h-4 w-3/5" />
+            <Skeleton className="h-4 w-2/5" />
+            <Skeleton className="h-20 w-full" />
+          </div>
+        ) : null
+      ) : (
+        <>
+          <dl className="m-0 grid grid-cols-[64px_minmax(0,1fr)] items-center gap-x-3 gap-y-2 text-small" data-testid="requirement-material-properties">
+            <dt className="text-subtle-foreground">{peek.field.assignee}</dt>
+            <dd className="m-0 min-w-0">
+              <AssigneeMenu
+                projectId={requirement.projectId}
+                assignee={requirement.assignee}
+                currentUserId={currentUserId}
+                onChange={(assignee) => update.mutate({ requirement, patch: { assigneeId: assignee?.id ?? null }, assignee })}
+              >
+                <button
+                  type="button"
+                  className="-mx-1.5 -my-0.5 inline-flex max-w-full items-center gap-1.5 rounded-sm px-1.5 py-0.5 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted"
+                  aria-label={peek.assigneeTrigger(requirement.assignee?.displayName ?? t.requirements.assignee.unassigned)}
+                >
+                  <UserAvatar user={requirement.assignee} />
+                  <span className={cn("truncate", requirement.assignee === null && "text-subtle-foreground")}>
+                    {requirement.assignee?.displayName ?? t.requirements.assignee.unassigned}
+                  </span>
+                  <DepartedMark projectId={requirement.projectId} userId={requirement.assignee?.id} />
+                </button>
+              </AssigneeMenu>
+            </dd>
+            {priorityEnabled ? (
+              <>
+                <dt className="text-subtle-foreground">{peek.field.priority}</dt>
+                <dd className="m-0 min-w-0">
+                  <PriorityMenu
+                    priority={requirement.priority ?? null}
+                    pending={pending("priority")}
+                    onChange={(priority) => update.mutate({ requirement, patch: { priority } })}
+                    trigger={
+                      <button
+                        type="button"
+                        className="-mx-1.5 -my-0.5 inline-flex items-center gap-1.5 rounded-sm px-1.5 py-0.5 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted"
+                        aria-label={t.requirements.priorityMenu.triggerLabel(requirementPriorityLabel(requirement.priority, t), false)}
+                      >
+                        <PriorityIcon priority={requirement.priority} aria-hidden="true" />
+                        <span className={requirement.priority == null ? "text-subtle-foreground" : undefined}>
+                          {requirementPriorityLabel(requirement.priority, t)}
+                        </span>
+                      </button>
+                    }
+                  />
+                </dd>
+              </>
+            ) : null}
+            <dt className="text-subtle-foreground">{peek.field.created}</dt>
+            <dd className="m-0 min-w-0 truncate">
+              {requirement.createdBy.displayName} ·{" "}
+              <time title={formatDateTime(requirement.createdAt)}>{formatRelativeTime(requirement.createdAt)}</time>
+            </dd>
+            <dt className="text-subtle-foreground">{peek.field.updated}</dt>
+            <dd className="m-0 min-w-0 truncate">
+              {requirement.updatedBy.displayName} ·{" "}
+              <time title={formatDateTime(requirement.updatedAt)}>{formatRelativeTime(requirement.updatedAt)}</time>
+            </dd>
+          </dl>
+          {requirement.summary.trim() === "" ? (
+            <p className="m-0 text-small text-subtle-foreground" data-testid="requirement-material-description" data-empty="true">
+              {peek.noDescription}
+              {href === null ? null : (
+                <a href={href} className="text-primary-text" onClick={inAppClick(href, onNavigate)}>
+                  {peek.addDescription}
+                </a>
+              )}
+            </p>
+          ) : (
+            <div className="min-w-0 text-body" data-testid="requirement-material-description">
+              <Markdown text={requirement.summary} />
+            </div>
+          )}
+        </>
+      )}
+
       <section className="flex flex-col gap-1.5" aria-labelledby="rm-attachments">
-        <h4 id="rm-attachments" className="m-0 text-small font-semibold text-foreground">
-          {text.attachments}{attachments.status === "ready" ? <span className="ml-1.5 font-normal text-subtle-foreground">{attachments.value.length}</span> : null}
-        </h4>
-        {attachments.status === "loading" ? <p className="m-0 text-small text-subtle-foreground">{text.attachmentsLoading}</p> : null}
-        {attachments.status === "error" ? (
-          <Unavailable message={text.attachmentsFailed(attachments.message)} onRetry={retryAttachments} part="attachments" />
+        <h3 id="rm-attachments" className="m-0 text-small font-semibold text-foreground">
+          {text.attachments}{attachments === null ? null : <span className="ml-1.5 font-normal text-subtle-foreground">{attachments.length}</span>}
+        </h3>
+        {attachmentsResult.isPending ? <p className="m-0 text-small text-subtle-foreground">{text.attachmentsLoading}</p> : null}
+        {attachmentsResult.isError ? (
+          <Unavailable
+            message={(attachments === null ? text.attachmentsFailed : text.reloadFailed)(classifyFailure(attachmentsResult.error).message)}
+            onRetry={() => void attachmentsResult.refetch()}
+            part="attachments"
+          />
         ) : null}
-        {attachments.status === "ready" && attachments.value.length === 0 ? (
-          <p className="m-0 text-small text-subtle-foreground">{text.noAttachments}</p>
-        ) : null}
-        {attachments.status === "ready" && attachments.value.length > 0 ? (
+        {attachments !== null && attachments.length === 0 ? <p className="m-0 text-small text-subtle-foreground">{text.noAttachments}</p> : null}
+        {attachments !== null && attachments.length > 0 ? (
           <ul className="m-0 flex list-none flex-col gap-1 p-0">
-            {attachments.value.map((attachment, index) => (
+            {attachments.map((attachment, index) => (
               <AttachmentRow key={attachment.id} attachment={attachment} index={index} />
             ))}
           </ul>
         ) : null}
+      </section>
+
+      <section ref={activityRef} className="flex flex-col gap-3" aria-labelledby="rm-activity">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <h3 id="rm-activity" className="m-0 text-small font-semibold text-foreground">{activity.heading}</h3>
+          <SegmentedControl<ActivityFilter>
+            size="sm"
+            aria-label={activity.filterLabel}
+            value={filter}
+            onValueChange={setFilter}
+            options={[
+              { value: "all", label: activity.filter.all },
+              {
+                value: "comments",
+                label:
+                  requirement !== undefined && requirement.commentCount > 0
+                    ? activity.filter.commentsWithCount(requirement.commentCount)
+                    : activity.filter.comments,
+              },
+              { value: "changes", label: activity.filter.changes },
+            ]}
+          />
+        </div>
+        <ActivityFeed requirementId={requirementId} mode="timeline" filter={filter} readOnly onShownComments={onShownComments} />
       </section>
     </div>
   );
 }
 
 /**
- * 从 Lark 行开的会话（X4）：右栏「需求」标签显示这一行——短代号与 Lark 标记、分列、标题、优先级与负责人，「打开这一行」（站内详情）
- * 与「在 Lark 打开」。以本人身份实时读；读不到时说明原因，显示开会话时记下的标题，可以重试（R2：查不到 ≠ 没有）。
- * 项目已断开 Lark 看板时注明「这个项目已不再接 Lark 看板」，这一行来自换表前的旧表时注明「来自之前接的表」（需求 4.11；X7 复核 M5）。
- * 看板配置在团队服务器上，没登录 Lark 也查得到；查不到就不说。
+ * 从 Lark 行开的会话（会话右栏需求完整内容 4.2）：头部短代号、Lark 标记、分列，右边 ↻、⤢ 打开这一行（站内详情）、↗ 在 Lark 打开；
+ * 内容与 Lark 行详情同一套（LarkRecordContent 的右栏版式）。以本人身份读：没登录等情况照行详情的说明（登录可就地完成），
+ * 上面显示开会话时记下的标题；读不到时说明原因、可重试。项目已断开 Lark 看板、这一行来自之前接的表时同行详情注明（需求看板接入 Lark 4.11）。
  */
-function ExternalItemSummary({ remoteProjectId, item, onNavigate }: { remoteProjectId: string; item: SessionExternalItemDto; onNavigate(path: string): void }) {
+function LarkRowPanel({ remoteProjectId, item, onNavigate }: { remoteProjectId: string; item: SessionExternalItemDto; onNavigate(path: string): void }) {
   const t = useT();
   const text = t.larkBoard.session.materials;
-  const key = `${item.baseToken}/${item.tableId}/${item.recordId}`;
-  const [record, retry] = useRemote<LarkRecordDto>(key, () => api.larkRecord(remoteProjectId, item.recordId, { baseToken: item.baseToken, tableId: item.tableId }));
-  const [config, retryConfig] = useRemote(remoteProjectId, () => api.externalBoard(remoteProjectId));
-  const current = record.status === "ready" ? record.value : null;
-  const board = config.status === "ready" ? config.value.board : undefined;
-  const disconnected = board === null;
+  const queryClient = useQueryClient();
+  const connection = useLarkConnection();
+  const ready = connection.data?.kind === "signed_in";
+  const at = { baseToken: item.baseToken, tableId: item.tableId };
+  const record = useQuery({ ...larkRecordQuery(remoteProjectId, item.recordId, at), enabled: ready });
+  // 看板配置在团队服务器上，没登录 Lark 也查得到；查不到就不说。
+  const config = useQuery(externalBoardConfigQuery(remoteProjectId));
+  const board = config.data?.board;
+  const disconnected = config.data !== undefined && board === null;
   const oldTable = board != null && (board.baseToken !== item.baseToken || board.tableId !== item.tableId);
-  const code = current?.externalItem != null ? formatExternalItemNumber(current.externalItem.source, current.externalItem.number) : item.number === null ? null : formatExternalItemNumber("lark", item.number);
-  const title = current?.title.trim() ? current.title : (item.title ?? t.larkBoard.session.untitled);
+  const current = record.data;
+  const code =
+    current?.externalItem != null
+      ? formatExternalItemNumber(current.externalItem.source, current.externalItem.number)
+      : item.number === null
+        ? null
+        : formatExternalItemNumber("lark", item.number);
   const href = larkRecordHref(remoteProjectId, item);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const refresh = async () => {
+    setRefreshing(true);
+    try {
+      const jobs: Promise<unknown>[] = [
+        queryClient.refetchQueries({ queryKey: larkBoardKeys.config(remoteProjectId) }),
+        queryClient.refetchQueries({ queryKey: larkBoardKeys.activity(item.externalItemId) }),
+      ];
+      if (ready) {
+        jobs.push(record.refetch());
+        // 评论跳过本机的短缓存直接重读（同评论区自己的刷新）；读不到时错误留在评论区。
+        jobs.push(
+          queryClient
+            .fetchQuery({
+              ...larkRecordCommentsQuery(remoteProjectId, item.recordId, at),
+              queryFn: () => api.larkRecordComments(remoteProjectId, item.recordId, { ...at, refresh: true }),
+              staleTime: 0,
+            })
+            .catch(() => undefined),
+        );
+      } else {
+        jobs.push(queryClient.refetchQueries({ queryKey: larkKeys.connection }));
+      }
+      await Promise.all(jobs);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-5" data-testid="requirement-materials" data-state="ready" data-linked="true" data-source="lark">
-      <section className="flex flex-col gap-1.5">
-        <div className="flex items-center gap-2">
-          {code === null ? null : <span className="shrink-0 font-mono text-caption text-subtle-foreground" data-testid="lark-material-code">{code}</span>}
-          <Badge variant="outline" data-testid="lark-material-mark">{t.larkBoard.session.mark}</Badge>
-          {current?.column == null ? null : <Badge variant="neutral">{current.column.name}</Badge>}
-        </div>
-        <h3 className="m-0 text-body font-semibold text-foreground" data-testid="requirement-material-title">{title}</h3>
-        {current === null ? null : (
-          <p className="m-0 text-caption text-subtle-foreground">
-            {[current.priority?.name ?? null, current.assignee.length === 0 ? null : current.assignee.join(t.lark.listSeparator)].filter((part) => part !== null).join(" · ") ||
-              text.fromLark}
-          </p>
+      <PanelHeader
+        refreshing={refreshing}
+        onRefresh={() => void refresh()}
+        actions={
+          <>
+            <OpenPageButton href={href} label={text.openDetail} onNavigate={onNavigate} />
+            {current?.sharedUrl == null ? null : (
+              <Button asChild size="icon-sm" variant="ghost">
+                <a href={current.sharedUrl} target="_blank" rel="noreferrer noopener" aria-label={text.openInLark} title={text.openInLark} data-testid="lark-material-open-in-lark">
+                  <ExternalLinkIcon />
+                </a>
+              </Button>
+            )}
+          </>
+        }
+      >
+        {code === null ? null : <span className="shrink-0 font-mono text-caption text-subtle-foreground" data-testid="lark-material-code">{code}</span>}
+        <Badge variant="outline" data-testid="lark-material-mark">{t.larkBoard.session.mark}</Badge>
+        {current?.column == null ? null : <LarkOptionChip option={current.column} className="max-w-[160px]" />}
+      </PanelHeader>
+      {/* 还没读到，或 Lark 现在用不了（没登录、要重新登录、应用有问题）：显示开会话时记下的标题，下面是说明（缓存里有也不显示，同行详情，独立复核 L1）。 */}
+      {current === undefined || !ready ? (
+        <>
+          <div className="flex flex-col gap-1">
+            <h2 className="m-0 text-section font-semibold break-words" data-testid="requirement-material-title">
+              {item.title ?? t.larkBoard.session.untitled}
+            </h2>
+            <p className="m-0 text-caption text-subtle-foreground">{text.snapshot}</p>
+          </div>
+          {disconnected ? (
+            <LarkBoardDisconnectedNotice />
+          ) : oldTable ? (
+            <p className="m-0 text-caption text-muted-foreground" role="note" data-testid="lark-material-board-note">{text.oldTable}</p>
+          ) : null}
+        </>
+      ) : null}
+      <LarkGate connection={connection.data} purpose="detail">
+        {current !== undefined ? (
+          <div className="flex flex-col gap-5">
+            {/* 读到过、这次重读失败：照旧显示上次读到的，并说明（R2，独立复核 M1）。 */}
+            {record.isError ? (
+              <Unavailable message={t.workbench.requirement.reloadFailed(classifyFailure(record.error).message)} onRetry={() => void record.refetch()} part="lark-record" />
+            ) : null}
+            <LarkRecordContent projectId={remoteProjectId} record={current} variant="panel" disconnected={disconnected} />
+          </div>
+        ) : record.isError ? (
+          // 已断开、又读不到这一行所在的表：上面已说明「不再接 Lark 看板」，不再重复说没接。
+          disconnected && classifyFailure(record.error).code === "LARK_BOARD_NOT_CONFIGURED" ? null : (
+            <LarkFailureState error={record.error} scope="record" openUrl={board?.url ?? null} busy={record.isFetching} onRetry={() => void record.refetch()} />
+          )
+        ) : (
+          <div className="flex flex-col gap-3" aria-busy="true" aria-label={text.loading}>
+            <Skeleton className="h-4 w-2/5" />
+            <Skeleton className="h-20 w-full" />
+          </div>
         )}
-        {disconnected || oldTable ? (
-          <p className="m-0 text-caption text-muted-foreground" role="note" data-testid="lark-material-board-note" data-state={disconnected ? "disconnected" : "old-table"}>
-            {disconnected ? text.boardDisconnected : text.oldTable}
-          </p>
-        ) : null}
-        {record.status === "loading" ? <p className="m-0 text-caption text-subtle-foreground">{text.loading}</p> : null}
-        {record.status === "error" ? (
-          <Unavailable
-            message={text.unreadable(record.message)}
-            onRetry={() => {
-              retry();
-              // 看板配置也重查一次（这期间可能有人断开或接回了看板）。
-              retryConfig();
-            }}
-            part="lark-record"
-          />
-        ) : null}
-        <div className="flex flex-wrap items-center gap-3">
-          <a
-            href={href}
-            className="inline-flex w-fit items-center gap-1 rounded-xs text-small text-primary-text underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-            data-testid="requirement-material-open"
-            onClick={(event) => {
-              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
-              event.preventDefault();
-              onNavigate(href);
-            }}
-          >
-            {text.openDetail}
-          </a>
-          {current?.sharedUrl == null ? null : (
-            <a
-              href={current.sharedUrl}
-              target="_blank"
-              rel="noreferrer noopener"
-              className="inline-flex w-fit items-center gap-1 rounded-xs text-small text-primary-text underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-              data-testid="lark-material-open-in-lark"
-            >
-              {text.openInLark}
-              <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
-            </a>
-          )}
-        </div>
-      </section>
-      {current === null || current.sections.length === 0 ? null : (
-        <section className="flex flex-col gap-3">
-          {current.sections.map((section) => (
-            <div key={section.fieldId} className="flex flex-col gap-1">
-              <h4 className="m-0 text-small font-semibold text-foreground">{section.name}</h4>
-              <p className="m-0 line-clamp-6 text-small whitespace-pre-wrap text-muted-foreground">{section.text}</p>
-            </div>
-          ))}
-        </section>
-      )}
-      {/* 这一行的 Lark 评论（Lark 行评论需求 4.3）：最近 3 条未解决的，「查看全部」去行详情页。读到这一行之后才显示（没登录时上面已说明）。 */}
-      {current === null ? null : (
-        <LarkComments
-          projectId={remoteProjectId}
-          recordId={item.recordId}
-          baseToken={item.baseToken}
-          tableId={item.tableId}
-          openUrl={current.sharedUrl}
-          limit={3}
-          onShowAll={() => onNavigate(href)}
-        />
-      )}
+      </LarkGate>
     </div>
   );
+}
+
+/** 元素是否在视口里（IntersectionObserver，会算上外层滚动容器的裁切）；环境不支持时当作在（测试环境、旧浏览器）。 */
+function useInView(ref: RefObject<HTMLElement | null>): boolean {
+  const [inView, setInView] = useState(typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    const element = ref.current;
+    if (element === null || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) => setInView(entries.some((entry) => entry.isIntersecting)));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref]);
+  return inView;
 }
 
 /** 附件一行：能在线看的（图片、PDF、文本）点名字在新标签页打开，其余点名字下载；右侧固定一个下载按钮。 */
@@ -329,27 +641,4 @@ function Unavailable({ message, onRetry, part }: { message: ReactNode; onRetry()
       </Button>
     </div>
   );
-}
-
-/** 按 key 读一次远程数据；key 变了重读，retry 再读一次。失败保留原因（不当成空）。 */
-function useRemote<T>(key: string, load: () => Promise<T>): [Remote<T>, () => void] {
-  const [state, setState] = useState<Remote<T>>({ status: "loading" });
-  const [attempt, setAttempt] = useState(0);
-  const loadRef = useRef(load);
-  loadRef.current = load;
-  useEffect(() => {
-    let cancelled = false;
-    setState({ status: "loading" });
-    loadRef.current()
-      .then((value) => {
-        if (!cancelled) setState({ status: "ready", value });
-      })
-      .catch((cause: unknown) => {
-        if (!cancelled) setState({ status: "error", message: classifyFailure(cause).message });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [key, attempt]);
-  return [state, () => setAttempt((value) => value + 1)];
 }

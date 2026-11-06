@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { FileContentDto, SessionContextDto, SessionDto } from "@suduo/client-contracts";
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -15,6 +16,7 @@ const apiMocks = vi.hoisted(() => ({
   gitRestore: vi.fn(),
   getRequirement: vi.fn(),
   listRequirementAttachments: vi.fn(),
+  listRequirementActivity: vi.fn(),
   requirementAttachmentDownloadUrl: (id: string) => `/api/v2/attachments/${id}/content`,
 }));
 
@@ -35,6 +37,8 @@ import { RequirementMaterials } from "../src/components/RequirementMaterials.js"
 import { applyLocalePreference } from "../src/i18n/locale.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const CJK = /[\u3000-\u303f\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]/;
 
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
@@ -413,18 +417,46 @@ describe("英文界面：需求标签", () => {
     requirement: { remoteRequirementId: UUID, number: 7, title: "Checkout", startVersion: 2, startedAt: 1 },
   };
 
-  it("版本一行、附件与打开需求页", async () => {
-    apiMocks.getRequirement.mockResolvedValue({ id: UUID, number: 7, title: "Checkout", status: "in_development", version: 4 });
+  it("版本一行、属性、附件、活动与头部的重读 / 打开需求页", async () => {
+    const user = { id: "u1", displayName: "Lina" };
+    apiMocks.getRequirement.mockResolvedValue({
+      id: UUID,
+      projectId: "proj-1",
+      number: 7,
+      title: "Checkout",
+      summary: "",
+      status: "in_development",
+      assignee: null,
+      priority: null,
+      commentCount: 0,
+      attachmentCount: 0,
+      createdBy: user,
+      updatedBy: user,
+      createdAt: "2026-09-27T01:00:00Z",
+      updatedAt: "2026-09-30T01:00:00Z",
+      version: 4,
+    });
     apiMocks.listRequirementAttachments.mockResolvedValue({ items: [], requirementVersion: 4 });
+    apiMocks.listRequirementActivity.mockResolvedValue({ items: [], nextCursor: null });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const node = await render(
-      <RequirementMaterials context={{ status: "ready", value: context }} onRetryContext={() => undefined} onNavigate={() => undefined} />,
+      <QueryClientProvider client={client}>
+        <RequirementMaterials context={{ status: "ready", value: context }} onRetryContext={() => undefined} onNavigate={() => undefined} />
+      </QueryClientProvider>,
     );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
     expect(q(node, "requirement-material-version")?.textContent).toBe(
       "Started on version 2, now version 4 · Changed since work started",
     );
-    expect(q(node, "requirement-material-open")?.textContent).toBe("Open requirement page");
+    expect(q(node, "requirement-material-open")?.getAttribute("aria-label")).toBe("Open requirement page");
+    expect(q(node, "requirement-panel-refresh")?.getAttribute("aria-label")).toBe("Reload");
+    expect(q(node, "requirement-material-properties")?.textContent).toContain("Unassigned");
     expect(node.querySelector("#rm-attachments")?.textContent).toBe("Attachments0");
     expect(node.textContent).toContain("This requirement has no attachments");
+    expect(node.querySelector("#rm-activity")?.textContent).toBe("Activity");
+    expect(CJK.test(node.textContent ?? "")).toBe(false);
   });
 
   it("查不到时说原因并给重试", async () => {

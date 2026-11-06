@@ -39,6 +39,7 @@ export function ActivityFeed({
   filter = "all",
   limit = 5,
   footer,
+  readOnly = false,
   onShownComments,
 }: {
   requirementId: string;
@@ -47,6 +48,8 @@ export function ActivityFeed({
   limit?: number;
   /** 时间线末尾追加的内容（发送中的评论）。 */
   footer?: ReactNode;
+  /** 只看（会话右栏「需求」标签，会话右栏需求完整内容 R3）：评论文件旁不给「存为附件」。 */
+  readOnly?: boolean;
   /**
    * 界面上实际显示出来的最新一条评论的时间（评论被筛掉或还没取到时为 null）。
    * 详情页据此记已读：只把「看到的」记为已读。
@@ -113,14 +116,14 @@ export function ActivityFeed({
         </li>
       ) : null}
       {entries.map((entry) => (
-        <ActivityEntry key={entry.id} entry={entry} compact={mode === "recent"} />
+        <ActivityEntry key={entry.id} entry={entry} compact={mode === "recent"} readOnly={readOnly} />
       ))}
       {footer}
     </ol>
   );
 }
 
-function ActivityEntry({ entry, compact }: { entry: RequirementActivityEntryDto; compact: boolean }) {
+function ActivityEntry({ entry, compact, readOnly }: { entry: RequirementActivityEntryDto; compact: boolean; readOnly: boolean }) {
   const t = useT();
   const view = presentActivity(entry, t);
   const time = (
@@ -150,7 +153,7 @@ function ActivityEntry({ entry, compact }: { entry: RequirementActivityEntryDto;
                 files={files}
                 urlFor={api.commentFileUrl}
                 previewDocuments
-                actions={(file) => <SaveAsAttachment requirementId={entry.requirementId} file={file} />}
+                {...(readOnly ? {} : { actions: (file: DisplayFile) => <SaveAsAttachment requirementId={entry.requirementId} file={file} /> })}
               />
             </div>
           )}

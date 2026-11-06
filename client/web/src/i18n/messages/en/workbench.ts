@@ -187,6 +187,8 @@ export const workbench = {
     changedSinceStart: " · Changed since work started",
     detailFailed: (message: string) => `Couldn't load requirement details: ${message}`,
     openPage: "Open requirement page",
+    refresh: "Reload",
+    reloadFailed: (message: string) => `Couldn't reload; showing what was last loaded: ${message}`,
     attachments: "Attachments",
     attachmentsLoading: "Loading attachments…",
     attachmentsFailed: (message: string) => `Couldn't load attachments: ${message}`,

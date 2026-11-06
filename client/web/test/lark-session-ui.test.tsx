@@ -19,6 +19,7 @@ const apiMocks = vi.hoisted(() => ({
   listLocalAgentsDetected: vi.fn(),
   larkConnection: vi.fn(),
   larkRecord: vi.fn(),
+  larkRecordComments: vi.fn(),
   externalBoard: vi.fn(),
   externalItems: vi.fn(),
   externalItemActivity: vi.fn(),
@@ -197,6 +198,7 @@ beforeEach(() => {
   apiMocks.createLarkRecordSession.mockResolvedValue(sessionDto("s-lark", "注册流程简化"));
   apiMocks.larkConnection.mockResolvedValue(connection("signed_in"));
   apiMocks.larkRecord.mockResolvedValue(larkRecord());
+  apiMocks.larkRecordComments.mockResolvedValue({ recordId: "rec1", comments: [], truncated: false, namesAvailable: true, unattributed: 0, fetchedAt: new Date().toISOString() });
   apiMocks.externalBoard.mockResolvedValue({ board: { id: "board-1", baseToken: "bascnBase1", tableId: "tblReq" } });
   apiMocks.externalItems.mockResolvedValue({ items: [anchor()] });
   apiMocks.externalItemActivity.mockResolvedValue({ items: [], nextCursor: null });
@@ -449,42 +451,134 @@ describe("会话里的 Lark（需求 4.5、4.6、11.2）", () => {
     externalItem: { externalItemId: "item-1", number: 12, title: "注册流程简化", site: "lark", baseToken: "bascnBase1", tableId: "tblReq", recordId: "rec1" },
   };
 
-  it("右栏「需求」标签：LK-n 与 Lark 标记、分列、标题，「打开这一行」去 Lark 详情（带表），「在 Lark 打开」", async () => {
+  /** 一条没解决的 Lark 评论（第一条回复就是正文）。 */
+  const comment = (id: string, text: string) => ({
+    id,
+    author: { openId: "ou_pm", name: "产品", isMe: false },
+    solved: false,
+    createdAt: new Date().toISOString(),
+    replies: [{ id: `${id}-r0`, author: { openId: "ou_pm", name: "产品", isMe: false }, createdAt: new Date().toISOString(), segments: [{ type: "text" as const, text }], hasImages: false }],
+  });
+  const longText = Array.from({ length: 12 }, (_, index) => `第 ${String(index + 1)} 行说明`).join("\n");
+
+  it("右栏「需求」标签：头部 LK-n、Lark 标记、分列，↻ / 打开这一行 / 在 Lark 打开；正文是这一行的完整内容（会话右栏需求完整内容 4.2）", async () => {
+    apiMocks.larkRecord.mockResolvedValue(
+      larkRecord({
+        sections: [{ fieldId: "fldProgress", name: "待你拍板", text: longText }],
+        links: [{ fieldName: "PRD", text: "个人主页简历卡 PRD", url: "https://acme.larksuite.com/docx/doc1", target: "lark_doc" }],
+      }),
+    );
+    apiMocks.larkRecordComments.mockResolvedValue({
+      recordId: "rec1",
+      comments: [comment("c1", "第一条"), comment("c2", "第二条"), comment("c3", "第三条"), comment("c4", "第四条"), comment("c5", "第五条")],
+      truncated: false,
+      namesAvailable: true,
+      unattributed: 0,
+      fetchedAt: new Date().toISOString(),
+    });
     const onNavigate = vi.fn();
     await render(<RequirementMaterials context={{ status: "ready", value: external }} onRetryContext={() => undefined} onNavigate={onNavigate} />);
     expect(apiMocks.larkRecord).toHaveBeenCalledWith("proj-1", "rec1", { baseToken: "bascnBase1", tableId: "tblReq" });
     expect($("requirement-materials")?.dataset["source"]).toBe("lark");
     expect($("lark-material-code")?.textContent).toBe("LK-12");
     expect($("lark-material-mark")?.textContent).toBe("Lark");
-    expect($("requirement-material-title")?.textContent).toBe("注册流程简化");
+    expect($("requirement-materials")?.textContent).toContain("开发中");
+    expect($("lark-record-title")?.textContent).toBe("注册流程简化");
+    // 对应字段、分段全文（太长先收起、可展开）、链接都在。
+    expect($("lark-mapped-fields")?.textContent).toContain("小李");
+    const section = $("lark-section")!;
+    expect(section.textContent).toContain("第 12 行说明");
+    expect(section.querySelector("p")?.className).toContain("line-clamp-6");
+    await act(async () => button("展开")?.click());
+    expect(section.querySelector("p")?.className).not.toContain("line-clamp-6");
+    expect($("lark-links")?.querySelector("a")?.getAttribute("href")).toBe("https://acme.larksuite.com/docx/doc1");
+    // 评论全部显示（速览只显示最近 3 条），没有「查看全部」。
+    expect(document.querySelectorAll("[data-testid='lark-comment']")).toHaveLength(5);
+    expect($("lark-comments")?.textContent).not.toContain("查看全部");
+    expect($("lark-activity-empty")).toBeNull();
     expect($("lark-material-open-in-lark")?.getAttribute("href")).toBe("https://acme.larksuite.com/record/rec1");
+    expect($("requirement-material-open")?.getAttribute("aria-label")).toBe("打开这一行");
     await act(async () => $("requirement-material-open")?.click());
     expect(onNavigate).toHaveBeenCalledWith("/p/proj-1/requirements/lark/rec1?base=bascnBase1&table=tblReq");
   });
 
-  it("项目已断开 Lark 看板：右栏注明「这个项目已不再接 Lark 看板」（没登录 Lark 也照样说明）；换表后旧表的行注明来自之前接的表（需求 4.11；X7 复核 M5）", async () => {
-    apiMocks.externalBoard.mockResolvedValue({ board: null });
-    apiMocks.larkRecord.mockRejectedValue(new Error("没登录 Lark"));
+  it("↻ 重读这一行、看板配置与 SuDuo 动态，评论跳过本机缓存重读", async () => {
     await render(<RequirementMaterials context={{ status: "ready", value: external }} onRetryContext={() => undefined} onNavigate={() => undefined} />);
-    expect($("lark-material-board-note")?.dataset["state"]).toBe("disconnected");
-    expect($("lark-material-board-note")?.textContent).toBe("这个项目已不再接 Lark 看板");
+    expect(apiMocks.larkRecord).toHaveBeenCalledTimes(1);
+    const boardCalls = apiMocks.externalBoard.mock.calls.length;
+    const activityCalls = apiMocks.externalItemActivity.mock.calls.length;
+    apiMocks.larkRecord.mockResolvedValue(larkRecord({ title: "注册流程简化（Lark 里改过）" }));
+    await act(async () => $("requirement-panel-refresh")?.click());
+    await flush();
+    expect(apiMocks.larkRecord).toHaveBeenCalledTimes(2);
+    expect(apiMocks.externalBoard.mock.calls.length).toBeGreaterThan(boardCalls);
+    expect(apiMocks.externalItemActivity.mock.calls.length).toBeGreaterThan(activityCalls);
+    expect(apiMocks.larkRecordComments).toHaveBeenLastCalledWith("proj-1", "rec1", { baseToken: "bascnBase1", tableId: "tblReq", refresh: true });
+    expect($("lark-record-title")?.textContent).toBe("注册流程简化（Lark 里改过）");
+  });
+
+  it("读到过、↻ 重读失败：照旧显示上次读到的，并说「重新读取失败」（独立复核 M1）", async () => {
+    await render(<RequirementMaterials context={{ status: "ready", value: external }} onRetryContext={() => undefined} onNavigate={() => undefined} />);
+    apiMocks.larkRecord.mockRejectedValue(new Error("Lark 连不上"));
+    await act(async () => $("requirement-panel-refresh")?.click());
+    await flush();
+    expect($("lark-record-title")?.textContent).toBe("注册流程简化");
+    expect(document.querySelector("[data-part='lark-record']")?.textContent).toContain("重新读取失败，显示的是上次读到的内容：Lark 连不上");
+  });
+
+  it("读到过、后来 Lark 登录失效：不再显示缓存的内容，换成登录说明（同行详情，独立复核 L1）", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(["lark", "project", "proj-1", "record", "rec1", "bascnBase1", "tblReq"], larkRecord());
+    apiMocks.larkConnection.mockResolvedValue(connection("needs_relogin"));
+    const rootRoute = createRootRoute({ component: () => <RequirementMaterials context={{ status: "ready", value: external }} onRetryContext={() => undefined} onNavigate={() => undefined} /> });
+    const settings = createRoute({ getParentRoute: () => rootRoute, path: "/settings/$section", component: () => null });
+    router = createRouter({ routeTree: rootRoute.addChildren([settings]), history: createMemoryHistory({ initialEntries: ["/"] }) });
+    await render(<RouterProvider router={router} />, client);
+    expect($("lark-record-title")).toBeNull();
+    expect($("requirement-material-title")?.textContent).toBe("注册流程简化");
+    expect(button("重新登录")).toBeDefined();
+    expect(apiMocks.larkRecord).not.toHaveBeenCalled();
+  });
+
+  it("项目已断开 Lark 看板：注明「这个项目已不再接 Lark 看板」（没登录 Lark 也照样说明）；换表后旧表的行注明来自之前接的表（需求 4.11；X7 复核 M5）", async () => {
+    apiMocks.externalBoard.mockResolvedValue({ board: null });
+    apiMocks.larkConnection.mockResolvedValue(connection("signed_out"));
+    await renderRouted(<RequirementMaterials context={{ status: "ready", value: external }} onRetryContext={() => undefined} onNavigate={() => undefined} />);
+    expect($("lark-board-disconnected")).not.toBeNull();
+    expect($("requirement-material-title")?.textContent).toBe("注册流程简化");
     await act(async () => root?.unmount());
+    apiMocks.larkConnection.mockResolvedValue(connection("signed_in"));
     apiMocks.externalBoard.mockResolvedValue({ board: { id: "board-2", baseToken: "bascnBase1", tableId: "tblNew" } });
     apiMocks.larkRecord.mockResolvedValue(larkRecord({ fromCurrentTable: false }));
     await render(<RequirementMaterials context={{ status: "ready", value: external }} onRetryContext={() => undefined} onNavigate={() => undefined} />);
-    expect($("lark-material-board-note")?.textContent).toBe("这一行来自之前接的表");
+    expect($("lark-old-table")).not.toBeNull();
     await act(async () => root?.unmount());
     // 还接着这张表：不说明。
     apiMocks.externalBoard.mockResolvedValue({ board: { id: "board-1", baseToken: "bascnBase1", tableId: "tblReq" } });
+    apiMocks.larkRecord.mockResolvedValue(larkRecord());
     await render(<RequirementMaterials context={{ status: "ready", value: external }} onRetryContext={() => undefined} onNavigate={() => undefined} />);
-    expect($("lark-material-board-note")).toBeNull();
+    expect($("lark-old-table")).toBeNull();
+    expect($("lark-board-disconnected")).toBeNull();
   });
 
-  it("读不到这一行：说明原因，仍显示开会话时记下的标题", async () => {
-    apiMocks.larkRecord.mockRejectedValue(new Error("没登录 Lark"));
+  it("没登录 Lark：显示开会话时记下的标题与登录说明，不去读这一行", async () => {
+    apiMocks.larkConnection.mockResolvedValue(connection("signed_out"));
+    await renderRouted(<RequirementMaterials context={{ status: "ready", value: external }} onRetryContext={() => undefined} onNavigate={() => undefined} />);
+    expect($("requirement-material-title")?.textContent).toBe("注册流程简化");
+    expect($("requirement-materials")?.textContent).toContain("SuDuo 记下的标题");
+    expect(apiMocks.larkRecord).not.toHaveBeenCalled();
+    expect(button("用 Lark 登录")).toBeDefined();
+  });
+
+  it("读不到这一行：说明原因、可重试，仍显示开会话时记下的标题", async () => {
+    apiMocks.larkRecord.mockRejectedValue(new Error("Lark 连不上"));
     await render(<RequirementMaterials context={{ status: "ready", value: external }} onRetryContext={() => undefined} onNavigate={() => undefined} />);
     expect($("requirement-material-title")?.textContent).toBe("注册流程简化");
-    expect($("requirement-material-error")?.textContent).toContain("读不到 Lark 这一行");
+    expect($("requirement-materials")?.textContent).toContain("Lark 连不上");
+    apiMocks.larkRecord.mockResolvedValue(larkRecord());
+    await act(async () => button("重试")?.click());
+    await flush();
+    expect($("lark-record-title")?.textContent).toBe("注册流程简化");
   });
 
   it("横幅（从 Lark 行开的会话）：没登录时「Lark 未登录」+ 登录；登录过期时重新登录；没设置去设置；已登录不显示", async () => {

@@ -356,7 +356,7 @@ describe("会话页：切换语言后输入与排队的消息都还在", () => {
   describe("兜底：快照里的队列拿不准时停下等人，不重发", () => {
     const waiting = { items: [{ id: "q2", text: "第三件事", attachmentIds: [] }], status: "waiting" as const, pausedReason: null, seenSeq: 3 };
     const carry = (queue: Record<string, unknown>, events: EventEnvelope<string, JsonValue>[]) => ({
-      session: session(), approvals: [], queue, events, skillPath: "", sideTab: "changes", drawer: null, stopping: null,
+      session: session(), approvals: [], queue, events, skillPath: "", drawer: null, stopping: null,
       timing: { liveBoundary: false, anchors: new Map() },
     });
     async function renderWith(snapshot: unknown): Promise<HTMLDivElement> {

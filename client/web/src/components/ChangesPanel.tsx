@@ -11,11 +11,23 @@ import { useT } from "../i18n/provider.js";
 /**
  * 会话检查面板（需求 §4.5）：改动 / 需求 / 环境 / 文件 四个标签。
  * - 改动：相对会话开始前新建、修改、删除的文件，点开看 diff；
- * - 需求：关联需求的开工基线、附件与评论（由调用方传入）；
+ * - 需求：关联需求 / Lark 行的完整内容（由调用方传入）；
  * - 环境：目录、分支、检查点时间线与恢复；
  * - 文件：项目文件树，点开预览。
  */
 export type SidePanelTab = "changes" | "requirement" | "env" | "files";
+
+export const SIDE_PANEL_TABS: readonly SidePanelTab[] = ["changes", "requirement", "env", "files"];
+
+/**
+ * 打开会话时默认显示哪个标签（会话右栏需求完整内容 4.4）：标签记在浏览器里、跨会话沿用。
+ * 记的是「需求」、而这个会话确定没有关联需求 / Lark 行（linked 为 false）时显示「改动」，记的值不变；
+ * 还不知道（会话上下文在读或读不到，linked 为 null）时照常显示「需求」——读不到要在那里说原因、给重试。
+ * 只管默认：在这个会话里点过的标签照点的显示（调用方负责）。
+ */
+export function shownSidePanelTab(stored: SidePanelTab, linked: boolean | null): SidePanelTab {
+  return stored === "requirement" && linked === false ? "changes" : stored;
+}
 
 const GROUPS = ["created", "modified", "deleted"] as const;
 

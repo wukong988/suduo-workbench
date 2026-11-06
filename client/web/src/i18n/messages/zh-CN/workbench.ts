@@ -181,7 +181,7 @@ export const workbench = {
       confirm: "还原",
     },
   },
-  /** 检查面板「需求」标签：关联需求的概要与附件。 */
+  /** 检查面板「需求」标签：关联需求 / Lark 行的完整内容（会话右栏需求完整内容）。 */
   requirement: {
     loading: "正在读取关联需求…",
     loadFailed: (message: string) => `查不到关联需求：${message}`,
@@ -197,6 +197,10 @@ export const workbench = {
     changedSinceStart: " · 开工后需求改过",
     detailFailed: (message: string) => `查不到需求详情：${message}`,
     openPage: "在需求页打开",
+    /** 「需求」标签头部的 ↻：重读这条需求 / 这一行（Lark 里直接改的没有推送）。 */
+    refresh: "重新读取",
+    /** 读到过、这次重读失败：照旧显示上次读到的内容。 */
+    reloadFailed: (message: string) => `重新读取失败，显示的是上次读到的内容：${message}`,
     attachments: "附件",
     attachmentsLoading: "正在读取附件…",
     attachmentsFailed: (message: string) => `查不到附件：${message}`,

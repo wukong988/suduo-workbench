@@ -210,6 +210,46 @@ describe("SessionRuntime 右栏「需求」标签", () => {
     expect(q(node, "requirement-material-title")?.textContent).toBe("关联的需求");
   });
 
+  it("右栏标签跨会话记住：需求会话停在「需求」；项目会话里记的「需求」显示「改动」，记的值不变（会话右栏需求完整内容 4.4）", async () => {
+    window.localStorage.setItem("suduo.session.sideOpen", "true");
+    apiMocks.backfillSessionEvents.mockReset();
+    apiMocks.backfillSessionEvents.mockResolvedValue([]);
+    cacheMocks.loadEventCacheStart.mockReturnValue(null);
+    const node = await render(<SessionRuntime projectId="p1" sessionId="s1" />);
+    await settle();
+    expect(q(node, "side-tab-changes")?.getAttribute("data-state")).toBe("active");
+    await act(async () => q(node, "side-tab-requirement")?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
+    expect(window.localStorage.getItem("suduo.session.sideTab")).toBe(JSON.stringify("requirement"));
+    await act(async () => root?.unmount());
+    container?.remove();
+
+    // 换到另一个需求会话：直接停在「需求」。
+    const next = await render(<SessionRuntime projectId="p1" sessionId="s2" />);
+    await settle();
+    expect(q(next, "side-tab-requirement")?.getAttribute("data-state")).toBe("active");
+    expect(q(next, "requirement-materials")?.getAttribute("data-linked")).toBe("true");
+    await act(async () => root?.unmount());
+    container?.remove();
+
+    // 项目会话：显示「改动」，记的仍是「需求」。
+    apiMocks.getSessionContext.mockResolvedValue({ sessionId: "s3", kind: "project", contextMode: "tools", remoteProjectId: "proj-1", requirement: null });
+    const project = await render(<SessionRuntime projectId="p1" sessionId="s3" />);
+    await settle();
+    expect(q(project, "side-tab-changes")?.getAttribute("data-state")).toBe("active");
+    expect(q(project, "requirement-materials")).toBeNull();
+    expect(window.localStorage.getItem("suduo.session.sideTab")).toBe(JSON.stringify("requirement"));
+
+    // 在项目会话里换到「环境」再点「需求」：照点的显示（项目会话的说明），不被拉回「改动」（独立复核 H1）。
+    await act(async () => q(project, "side-tab-env")?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
+    expect(q(project, "side-tab-env")?.getAttribute("data-state")).toBe("active");
+    await act(async () => q(project, "side-tab-requirement")?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
+    await settle();
+    expect(q(project, "side-tab-requirement")?.getAttribute("data-state")).toBe("active");
+    expect(q(project, "requirement-materials")?.getAttribute("data-linked")).toBe("false");
+    expect(project.textContent).toContain("这是项目会话，没有关联具体需求。");
+    expect(window.localStorage.getItem("suduo.session.sideTab")).toBe(JSON.stringify("requirement"));
+  });
+
   it("旧版需求会话：输入框上方一行提示，「回到需求」站内跳到需求页；头部入口由会话上下文兜底", async () => {
     apiMocks.getSessionContext.mockResolvedValue({ ...REQUIREMENT_CONTEXT, contextMode: "legacy" });
     apiMocks.backfillSessionEvents.mockReset();

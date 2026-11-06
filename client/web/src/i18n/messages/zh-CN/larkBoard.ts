@@ -210,15 +210,11 @@ export const larkBoard = {
     },
     /** 会话右栏「需求」标签里的 Lark 行。 */
     materials: {
-      fromLark: "来自 Lark",
       openDetail: "打开这一行",
       openInLark: "在 Lark 打开",
       loading: "正在从 Lark 读取这一行…",
-      unreadable: (message: string) => `读不到 Lark 这一行：${message}`,
-      boardDisconnected: "这个项目已不再接 Lark 看板",
       oldTable: "这一行来自之前接的表",
       snapshot: "SuDuo 记下的标题",
-      retry: "重试",
     },
     /** Lark 行详情页的右栏（与 SuDuo 需求详情页的属性栏同一样子）。 */
     rail: {

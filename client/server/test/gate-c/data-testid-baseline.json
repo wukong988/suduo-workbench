@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 999,
+  "total": 1002,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -128,12 +128,15 @@
       "lark-material-mark",
       "lark-material-open-in-lark",
       "requirement-material-attachment",
+      "requirement-material-description",
       "requirement-material-error",
       "requirement-material-open",
+      "requirement-material-properties",
       "requirement-material-status",
       "requirement-material-title",
       "requirement-material-version",
-      "requirement-materials"
+      "requirement-materials",
+      "requirement-panel-refresh"
     ],
     "web/src/components/TablePreview.tsx": [
       "sheet-table"
