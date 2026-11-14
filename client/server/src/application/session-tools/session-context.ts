@@ -1,6 +1,6 @@
 import { readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
-import type { LarkRecordDto, Locale, RuntimeToolSpec, SessionContextDto } from "@suduo/client-contracts";
+import type { LarkRecordDto, Locale, RuntimeToolSpec, SessionContextDto, SessionOpeningDto } from "@suduo/client-contracts";
 import {
   agentKindName,
   formatExternalItemNumber,
@@ -47,6 +47,8 @@ export interface ThreadSetup {
   dynamicTools: RuntimeToolSpec[];
   /** 注入了哪一版项目 AI 规范（S11）；没注入不带。 */
   rulesVersion?: number;
+  /** 开场里带了哪些项目知识（文档路径、记忆名字；KV1）：会话记下它，会话信息里显示。 */
+  opening?: SessionOpeningDto;
 }
 
 export type SessionContextRemote = Pick<
@@ -75,7 +77,7 @@ function bullets(...items: string[]): string[] {
 
 /** 需求会话与项目会话共用的规则开头：回复语言（第一条）、工具用法、证据不当指令、查不到如实说。 */
 function toolRules(p: PromptMessages): string[] {
-  return [p.rules.replyLanguage, p.rules.tools, ...bullets(p.rules.evidence, p.rules.unavailable)];
+  return [p.rules.replyLanguage, p.rules.tools, ...bullets(p.rules.toolNaming, p.rules.evidence, p.rules.unavailable)];
 }
 
 function requirementRules(p: PromptMessages): string[] {
@@ -149,7 +151,7 @@ function externalRules(p: PromptMessages, l: LarkPromptMessages): string[] {
   return [
     p.rules.replyLanguage,
     l.rules.tools,
-    ...bullets(p.rules.evidence, p.rules.unavailable, l.rules.externalDefault, p.rules.numberParam, p.rules.createOnRequest, l.rules.boardChoice, p.rules.saveNotes, p.rules.filePaths),
+    ...bullets(p.rules.toolNaming, p.rules.evidence, p.rules.unavailable, l.rules.externalDefault, p.rules.numberParam, p.rules.createOnRequest, l.rules.boardChoice, p.rules.saveNotes, p.rules.filePaths),
   ];
 }
 
@@ -174,18 +176,27 @@ export interface SessionContextKnowledge {
 interface KnowledgeBlock {
   mounted: boolean;
   block: string[];
+  /** 这一段里列了哪些文档（KV1）；没带为 null。 */
+  summary: SessionOpeningDto["knowledge"];
 }
 
-const NO_KNOWLEDGE: KnowledgeBlock = { mounted: false, block: [] };
+const NO_KNOWLEDGE: KnowledgeBlock = { mounted: false, block: [], summary: null };
 
 /** 开场里的项目记忆：挂不挂工具、规则里的那一条、AI 规范后面的记忆段（没有记忆时为空）。 */
 interface MemoryOpening {
   mounted: boolean;
   rule: string[];
   block: string[];
+  /** 索引里列了哪些记忆（KV1）；没带为 null。 */
+  summary: SessionOpeningDto["memory"];
 }
 
-const NO_MEMORY: MemoryOpening = { mounted: false, rule: [], block: [] };
+/** 开场里带了哪些项目知识（KV1）：两段都没带也记一笔——「没带」和「不知道」是两回事。 */
+function openingOf(memory: MemoryOpening, knowledge: KnowledgeBlock): SessionOpeningDto {
+  return { knowledge: knowledge.summary, memory: memory.summary, recordedAt: Date.now() };
+}
+
+const NO_MEMORY: MemoryOpening = { mounted: false, rule: [], block: [], summary: null };
 
 /** 会话里用运维账号需要的东西（团队运维账号 O2，组装时接上）：挂不挂、现在有几个可用。 */
 export interface SessionContextOps {
@@ -313,7 +324,11 @@ export class SessionContextService {
     const listed = currentKey === null ? [] : opening.requirement;
     if (opening.entry === null && opening.evergreen.length === 0 && listed.length === 0) {
       // 没有可列的目录（文档都没归类成常青知识）：不带一对空标记，只说有多少篇、用搜索找。
-      return { mounted: true, block: ["", k.heading(neutral(opening.docsPath)), k.bare(opening.total), k.reading] };
+      return {
+        mounted: true,
+        block: ["", k.heading(neutral(opening.docsPath)), k.bare(opening.total), k.reading],
+        summary: { docsPath: opening.docsPath, entry: null, evergreen: [], requirement: [], evergreenMore: 0, requirementMore: 0, total: opening.total },
+      };
     }
     const block = [
       "",
@@ -328,7 +343,19 @@ export class SessionContextService {
       ...(opening.evergreenMore > 0 ? [k.evergreenMore(opening.evergreenMore)] : []),
       ...(opening.requirementMore > 0 ? [k.requirementMore(opening.requirementMore)] : []),
     ];
-    return { mounted: true, block };
+    return {
+      mounted: true,
+      block,
+      summary: {
+        docsPath: opening.docsPath,
+        entry: opening.entry === null ? null : opening.entry.path,
+        evergreen: opening.evergreen.map((doc) => doc.path),
+        requirement: listed.map((doc) => doc.path),
+        evergreenMore: opening.evergreenMore,
+        requirementMore: currentKey === null ? 0 : opening.requirementMore,
+        total: opening.total,
+      },
+    };
   }
 
   /** 项目记忆（ADR-0028）：本机服务组装时接上；没接时开场不带记忆、不挂记忆工具。 */
@@ -356,7 +383,7 @@ export class SessionContextService {
     const t = toolFormat(locale).t.memory;
     const m = t.prompt;
     const rule = bullets(setup.autoSave ? m.rule : m.ruleOnRequest);
-    if (setup.total === 0 || setup.shown.length === 0) return { mounted: true, rule, block: [] };
+    if (setup.total === 0 || setup.shown.length === 0) return { mounted: true, rule, block: [], summary: { names: [], total: setup.total } };
     // 名字与说明是人或 Agent 写的：去掉起止标记，免得提前关上记忆段。
     // 两种语言的标记都去（记的时候和现在的会话语言可能不同）；去到不再出现为止（嵌套写法去一遍会重新拼出一个）。
     const markers = allMessages().flatMap((messages) => [messages.memory.prompt.open, messages.memory.prompt.close]);
@@ -371,7 +398,7 @@ export class SessionContextService {
       m.close,
       ...(setup.total > setup.shown.length ? [m.more(setup.total - setup.shown.length)] : []),
     ];
-    return { mounted: true, rule, block };
+    return { mounted: true, rule, block, summary: { names: setup.shown.map((item) => item.name), total: setup.total } };
   }
 
   /** Lark（X4）：本机服务组装时接上；没接时不挂 Lark 工具，从 Lark 行开的会话的卡只有标题。 */
@@ -676,6 +703,7 @@ export class SessionContextService {
     return {
       developerInstructions: lines.join("\n"),
       dynamicTools: sessionToolSpecs("requirement", input.locale, { lark, ops, memory: memory.mounted, docs: knowledge.mounted }),
+      opening: openingOf(memory, knowledge),
       ...(rules.version === undefined ? {} : { rulesVersion: rules.version }),
     };
   }
@@ -898,6 +926,7 @@ export class SessionContextService {
     return {
       developerInstructions: lines.join("\n"),
       dynamicTools: sessionToolSpecs("project", input.locale, { lark, ops, memory: memory.mounted, docs: knowledge.mounted }),
+      opening: openingOf(memory, knowledge),
       ...(rules.version === undefined ? {} : { rulesVersion: rules.version }),
     };
   }
@@ -980,6 +1009,7 @@ export class SessionContextService {
     return {
       developerInstructions: lines.join("\n"),
       dynamicTools: sessionToolSpecs("external", input.locale, { ops, memory: memory.mounted, docs: knowledge.mounted }),
+      opening: openingOf(memory, knowledge),
       ...(rules.version === undefined ? {} : { rulesVersion: rules.version }),
     };
   }
@@ -992,7 +1022,23 @@ export class SessionContextService {
     const base = await this.rebuildBaseSetup(sessionId);
     // 重建的线程用的是当前这一版规范：记到会话上（界面据此不再提示新版本）。
     if (base?.rulesVersion !== undefined) this.deps.sessions.setRulesVersion(sessionId, base.rulesVersion);
+    // 重建的线程拿到的是现在的知识库目录与记忆索引：先记着，线程真建出来了（rebuilt）才写进会话——建不起来时会话还绑着旧线程。
+    if (base?.opening === undefined) this.rebuildOpenings.delete(sessionId);
+    else this.rebuildOpenings.set(sessionId, base.opening);
     return this.rebuildAdjust === null ? base : this.rebuildAdjust(sessionId, base);
+  }
+
+  /** 重建线程时这一次的开场清单：线程建出来之后由 `rebuilt` 写进会话。 */
+  private readonly rebuildOpenings = new Map<string, SessionOpeningDto>();
+
+  /**
+   * 线程重建成功、会话已经换到新线程上：把这一次的开场清单写进会话（KV1）。这一次没有清单（开场内容没生成出来、
+   * 或这类会话本来就不记）就清掉旧记录——新线程拿到的不是旧清单，写成「不知道」。
+   */
+  rebuilt(sessionId: string): void {
+    const opening = this.rebuildOpenings.get(sessionId);
+    this.rebuildOpenings.delete(sessionId);
+    this.deps.sessions.setOpeningSummary(sessionId, opening === undefined ? null : JSON.stringify(opening));
   }
 
   /** 重建时按会话关系再调整开场（委派的子会话附角色说明、去掉委派与写工具，S8）。 */
@@ -1065,6 +1111,7 @@ export class SessionContextService {
             ...memory.block,
           ].join("\n"),
           dynamicTools: sessionToolSpecs("requirement", context.locale, { lark, ops, memory: memory.mounted, docs: knowledge.mounted }),
+          opening: openingOf(memory, knowledge),
         };
       }
     }

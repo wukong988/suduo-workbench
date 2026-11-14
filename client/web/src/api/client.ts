@@ -101,6 +101,7 @@ import type {
   UpdateProjectMemorySettingsRequest,
   KnowledgeDocContentResponse,
   KnowledgeHealthResponse,
+  KnowledgePendingWrapUpResponse,
   KnowledgeSyncDto,
   KnowledgeSyncFetchResponse,
   ProjectKnowledgeResponse,
@@ -786,6 +787,12 @@ export const api = {
     request<ProjectKnowledgeSettingsDto>(`/api/v1/project-knowledge/${encodeURIComponent(projectId)}/settings`, { method: "PUT", body }),
   /** 知识库体检（K2-4）：只读；人点了才算。 */
   getKnowledgeHealth: (projectId: string) => request<KnowledgeHealthResponse>(`/api/v1/project-knowledge/${encodeURIComponent(projectId)}/health`),
+  /** 该收尾的需求（概览页的知识库卡片）：看板上已结束而文档还没标结束的。 */
+  getKnowledgePendingWrapUp: (projectId: string, options: { signal?: AbortSignal } = {}) =>
+    request<KnowledgePendingWrapUpResponse>(
+      `/api/v1/project-knowledge/${encodeURIComponent(projectId)}/pending-wrap-up`,
+      options.signal === undefined ? {} : { signal: options.signal },
+    ),
   /** 知识库和远端差多少（K2-5）：读本机 git，不联网。 */
   getKnowledgeSync: (projectId: string, options: { signal?: AbortSignal } = {}) =>
     request<KnowledgeSyncDto>(`/api/v1/project-knowledge/${encodeURIComponent(projectId)}/sync`, options.signal === undefined ? {} : { signal: options.signal }),

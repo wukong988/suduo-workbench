@@ -27,6 +27,7 @@ import { StatusIcon } from "@/components/ui/status-icon";
 import { cn } from "@/lib/utils";
 import { requirementKeys } from "../requirements/keys.js";
 import { useRequirementsRealtimeState } from "../requirements/realtime.js";
+import { KnowledgeCard } from "../project-knowledge/KnowledgeCard.js";
 import { OverviewTimeline } from "./OverviewTimeline.js";
 import { requirementStatusLabel } from "../../ui/requirement-status.js";
 
@@ -126,6 +127,9 @@ export function OverviewPage({ projectId }: { projectId: string }) {
                 : text.header.realtime.connecting}
           </span>
         </header>
+
+        {/* 知识库的几个信号（KV3）：项目有知识库时才显示。 */}
+        <KnowledgeCard projectId={projectId} />
 
         {/* 统计接口失败时只在这里报一次（role=alert），下面两个区块给静默的重试入口，读屏不会连播三遍。 */}
         <Block title={text.status.title} subtitle={total > 0 ? text.status.total(total) : undefined}>

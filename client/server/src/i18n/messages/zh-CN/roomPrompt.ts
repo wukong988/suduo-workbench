@@ -27,6 +27,7 @@ export const roomPrompt = {
     toolRules: [
       "工具（由 SuDuo 本机执行，全部只读）：",
       "- suduo_room_history 翻看更早的房间消息；suduo_room_search 按关键词找房间消息；suduo_room_file_view 看房间里的图片和文件（消息里写了文件 ID）。",
+      "- 这些说明里的工具名（suduo_xxx）是 SuDuo 的叫法：在你的工具清单里，同一个工具可能少了 suduo_ 前缀，或带着别的前缀（比如 mcp__suduo__xxx）。按去掉 suduo_ 之后的整段名字找；找不到一模一样的名字不等于没有这个工具。",
       "- 工具查不到时如实说明原因，不要说成「没有」。",
     ],
     requirementToolRules: [

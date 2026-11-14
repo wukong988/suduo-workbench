@@ -20,7 +20,7 @@ vi.mock("@tanstack/react-router", () => ({
   },
 }));
 
-const { SessionCapabilities, SessionInfoButton } = await import("../src/features/sessions/SessionInfo.js");
+const { SessionCapabilities, SessionInfoButton, SessionOpening } = await import("../src/features/sessions/SessionInfo.js");
 const { applyLocalePreference } = await import("../src/i18n/locale.js");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -242,5 +242,71 @@ describe("会话信息按钮", () => {
     const panel = q(document.body, "session-info-panel");
     expect(q(panel!, "session-capability-mcp")?.dataset["toolCount"]).toBe("8");
     expect(q(panel!, "session-info-notices")).toBeNull();
+  });
+});
+
+describe("「开场带的项目知识」一节（KV1、KV2）", () => {
+  const opening = {
+    knowledge: {
+      docsPath: "docs",
+      entry: "docs/00_项目总览.md",
+      evergreen: ["docs/01_架构设计/总架构.md", "docs/06_经验沉淀/避坑.md"],
+      requirement: ["docs/02_需求设计/REQ-1-导出.md"],
+      evergreenMore: 3,
+      requirementMore: 0,
+      total: 40,
+    },
+    memory: { names: ["本机开发环境", "发版流程"], total: 5 },
+    recordedAt: Date.now() - 5 * 60_000,
+  };
+
+  it("列了几篇文档、几条记忆，点开看是哪几篇、哪几条；没列出的写明还有多少", async () => {
+    const node = await render(<SessionOpening opening={opening} />);
+    const section = q(node, "session-opening")!;
+    expect(section.dataset["known"]).toBe("true");
+    expect(q(section, "session-opening-knowledge")?.dataset["state"]).toBe("listed");
+    expect(q(section, "session-opening-knowledge")?.querySelector("summary")?.textContent).toBe("知识库：目录里列了 4 篇（当时一共 40 篇，其余靠搜索找）");
+    expect(q(section, "session-opening-memory")?.querySelector("summary")?.textContent).toBe("记忆：索引里列了 2 条（当时一共 5 条）");
+    expect(all(section, "session-opening-item").map((item) => item.textContent)).toEqual([
+      "docs/00_项目总览.md",
+      "docs/01_架构设计/总架构.md",
+      "docs/06_经验沉淀/避坑.md",
+      "docs/02_需求设计/REQ-1-导出.md",
+      "本机开发环境",
+      "发版流程",
+    ]);
+    expect(section.textContent).toContain("另有 3 项没列出");
+    expect(section.textContent).toContain("记于 5 分钟前");
+  });
+
+  it("没带的写明没带；没有列目录、当时还没有记忆各有各的说法", async () => {
+    const node = await render(<SessionOpening opening={{ knowledge: null, memory: null, recordedAt: Date.now() }} />);
+    expect(q(node, "session-opening-knowledge")?.dataset["state"]).toBe("none");
+    expect(q(node, "session-opening-knowledge")?.textContent).toContain("知识库：没带");
+    expect(q(node, "session-opening-memory")?.dataset["state"]).toBe("none");
+    expect(q(node, "session-opening-memory")?.textContent).toContain("记忆：没带");
+    await act(async () => root?.unmount());
+    container?.remove();
+
+    const bare = await render(
+      <SessionOpening opening={{ knowledge: { docsPath: "docs", entry: null, evergreen: [], requirement: [], evergreenMore: 0, requirementMore: 0, total: 2 }, memory: { names: [], total: 0 }, recordedAt: Date.now() }} />,
+    );
+    expect(q(bare, "session-opening-knowledge")?.dataset["state"]).toBe("bare");
+    expect(q(bare, "session-opening-knowledge")?.textContent).toBe("知识库：没有列目录（当时一共 2 篇，靠搜索找）");
+    expect(q(bare, "session-opening-memory")?.dataset["state"]).toBe("empty");
+  });
+
+  it("没有记录：写明不知道，不显示成没带", async () => {
+    const node = await render(<SessionOpening opening={undefined} />);
+    expect(q(node, "session-opening")?.dataset["known"]).toBe("false");
+    expect(q(node, "session-opening")?.textContent).toContain("没有记录：不知道这个会话开场时带了哪些项目知识");
+    expect(q(node, "session-opening-knowledge")).toBeNull();
+  });
+
+  it("英文界面没有中文（路径与记忆名字是人写的，除外）", async () => {
+    applyLocalePreference("en");
+    const node = await render(<SessionOpening opening={{ ...opening, knowledge: { ...opening.knowledge, entry: "docs/overview.md", evergreen: ["docs/arch.md"], requirement: [] }, memory: { names: ["dev setup"], total: 1 } }} />);
+    expect(q(node, "session-opening")?.textContent).not.toMatch(CJK);
+    expect(q(node, "session-opening-knowledge")?.querySelector("summary")?.textContent).toBe("Knowledge base: 2 documents listed (40 in total at the time; the rest are found by search)");
   });
 });

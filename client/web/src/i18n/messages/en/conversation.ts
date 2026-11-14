@@ -250,6 +250,23 @@ export const conversation = {
     buttonWithNotices: (count: number) =>
       plural("en", count, { one: "Session info (1 runtime notice)", other: `Session info (${String(count)} runtime notices)` }),
     title: "Session info",
+    opening: {
+      title: "Project knowledge given at the start",
+      hint: "The documents and memories listed to the agent in the opening instructions when this session's thread was created. Later edits or deletions don't change this list.",
+      unknown: "No record: it isn't known which project knowledge this session started with (sessions created before this was recorded, tasks in discussions, and sessions not linked to a project have no record).",
+      knowledge: (listed: number, total: number) =>
+        `Knowledge base: ${String(listed)} ${listed === 1 ? "document" : "documents"} listed (${String(total)} in total at the time; the rest are found by search)`,
+      knowledgeBare: (total: number) => `Knowledge base: no listing (${String(total)} ${total === 1 ? "document" : "documents"} at the time, found by search)`,
+      noKnowledge: "Knowledge base: not included (switched off, not found, empty, or unreadable at the time)",
+      entry: "Entry document",
+      evergreen: "Evergreen documents",
+      requirement: "This requirement's documents",
+      memory: (listed: number, total: number) => `Memory: ${String(listed)} ${listed === 1 ? "entry" : "entries"} in the index (${String(total)} in total at the time)`,
+      memoryEmpty: "Memory: there were no memories yet",
+      noMemory: "Memory: not included (switched off, or unreadable at the time)",
+      more: (count: number) => `${String(count)} more not listed`,
+      recordedAt: (time: string) => `Recorded ${time}`,
+    },
     capabilities: {
       title: "Capabilities",
       mcpTitle: "My MCP",

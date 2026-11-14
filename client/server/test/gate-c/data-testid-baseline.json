@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 1107,
+  "total": 1117,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -459,6 +459,14 @@
     "web/src/features/project-knowledge/DocPreviewDialog.tsx": [
       "knowledge-doc-content",
       "knowledge-doc-preview"
+    ],
+    "web/src/features/project-knowledge/KnowledgeCard.tsx": [
+      "overview-knowledge-card",
+      "overview-knowledge-docs",
+      "overview-knowledge-open",
+      "overview-knowledge-pending",
+      "overview-knowledge-pending-key",
+      "overview-knowledge-sync"
     ],
     "web/src/features/project-knowledge/KnowledgeHealth.tsx": [
       "project-knowledge-health",
@@ -951,6 +959,10 @@
       "session-info-button",
       "session-info-notices",
       "session-info-panel",
+      "session-opening",
+      "session-opening-item",
+      "session-opening-knowledge",
+      "session-opening-memory",
       "session-ops-accounts"
     ],
     "web/src/features/sessions/SessionList.tsx": [

@@ -15,7 +15,7 @@ import {
 import type { RequirementStatus } from "@suduo/cloud-contracts";
 import { extractLinks, localLinkPath } from "../src/application/knowledge/doc-links.js";
 import { declaredDate, isEndedStatus } from "../src/application/knowledge/doc-meta.js";
-import { larkRowStatusesOf, type BoardStatuses, type LarkRowStatuses } from "../src/application/knowledge/knowledge-health.js";
+import { LARK_ROW_READS, larkRowStatusesOf, readLarkRowStatuses, type BoardStatuses, type LarkRowStatuses } from "../src/application/knowledge/knowledge-health.js";
 import type { GitRunner } from "../src/application/knowledge/knowledge-sync.js";
 import { ProjectKnowledgeService } from "../src/application/knowledge/project-knowledge-service.js";
 import { mcpToolSpecsFor, sessionToolSpecs, suDuoToolRisk } from "../src/application/session-tools/catalog.js";
@@ -330,6 +330,16 @@ describe("体检工具与接口", () => {
     expect(missing.json()).toMatchObject({ state: "not_ready" });
   });
 
+  it("本机接口 GET …/pending-wrap-up（概览页的知识库卡片）", async () => {
+    const { knowledge } = setup();
+    const context = createMinimalHttpContext(new IdleRuntime(), { projectKnowledge: knowledge });
+    closers.push(() => context.close());
+    const response = await context.server.inject({ method: "GET", url: `/api/v1/project-knowledge/${PROJECT}/pending-wrap-up`, headers: { host: "127.0.0.1:8787", origin: "http://127.0.0.1:8787" } });
+    expect(response.statusCode).toBe(200);
+    // 看板上 REQ-4 已完成而文档还在交付中。LK-1 的文档已经标了结束，不可能该收尾，不用为它去读 Lark 表——所以不算没查全。
+    expect(response.json()).toEqual({ state: "ready", keys: ["REQ-4"], more: 0, incomplete: false, uncomparable: 0 });
+  });
+
   it("本机接口 GET /api/v1/project-knowledge/:projectId/health", async () => {
     const { knowledge } = setup();
     const context = createMinimalHttpContext(new IdleRuntime(), { projectKnowledge: knowledge });
@@ -606,6 +616,151 @@ describe("体检：Lark 行也认看板（K4，KB1、KB3、KB4）", () => {
     expect([...statuses.byNumber]).toEqual([[1, "已上线"], [2, null]]);
     expect(statuses.columns).toEqual(["开发中", "已上线"]);
     expect(statuses.complete).toBe(false);
+  });
+
+  it("看板里没有的行批量补读：团队的视图把已完成的行筛掉了也比得到；补读也读不到的留着算没比；不要的行不读（复核 3.1–3.3）", async () => {
+    const board = {
+      columns: [{ key: "opt:开发中", name: "开发中" }, { key: "opt:已上线", name: "已上线" }],
+      records: [{ recordId: "rec1", column: "opt:开发中" }],
+      truncated: false,
+    };
+    // 现在接的这张表上的外部条目（换表前的旧表上的行不在里面：读了也不知道它算不算结束，留着算没比）。
+    const items = [
+      { recordId: "rec1", number: 1 },
+      { recordId: "rec2", number: 2 },
+      { recordId: "rec3", number: 3 },
+      { recordId: "rec4", number: 4 },
+    ];
+    const asked: string[][] = [];
+    const statuses = await readLarkRowStatuses(
+      {
+        board: async () => board,
+        items: async () => items,
+        columns: async (recordIds) => {
+          asked.push([...recordIds]);
+          // rec3 已被删：不在结果里。
+          return new Map([["rec2", "已上线"]]);
+        },
+      },
+      // 要比的是 1、2、3、9：1 在看板上，2、3 不在（一次补读），9 连外部条目都没有（旧表上的或没建过）；4 没人要，不读。
+      [1, 2, 3, 9],
+    );
+    expect([...statuses.byNumber].sort(([left], [right]) => left - right)).toEqual([[1, "开发中"], [2, "已上线"]]);
+    expect(asked).toEqual([["rec2", "rec3"]]);
+
+    // 都在看板上：不补读。补读出错：看板上读到的照常给，没补上的算没比。
+    let calls = 0;
+    const none = await readLarkRowStatuses({ board: async () => board, items: async () => items, columns: async () => ((calls += 1), new Map()) }, [1]);
+    expect(calls).toBe(0);
+    expect([...none.byNumber]).toEqual([[1, "开发中"]]);
+    const failed = await readLarkRowStatuses({ board: async () => board, items: async () => items, columns: async () => Promise.reject(new Error("rate limited")) }, [1, 2]);
+    expect([...failed.byNumber]).toEqual([[1, "开发中"]]);
+
+    // 一次最多补读这么多行，按要比的先后（文档还没标结束的排在前面，见下一条）。
+    const many = Array.from({ length: LARK_ROW_READS + 10 }, (_, index) => ({ recordId: `r${String(index)}`, number: index + 1 }));
+    let requested = 0;
+    await readLarkRowStatuses(
+      {
+        board: async () => ({ columns: [], records: [], truncated: false }),
+        items: async () => many,
+        columns: async (recordIds) => {
+          requested = recordIds.length;
+          return new Map();
+        },
+      },
+      many.map((item) => item.number),
+    );
+    expect(requested).toBe(LARK_ROW_READS);
+  });
+
+  it("要比的 Lark 行里，文档还没标结束的排在前面（补读有上限，先读最可能该收尾的）", async () => {
+    const wanted: number[][] = [];
+    const { knowledge } = larkSetup(async () => rows({}));
+    // larkSetup 的假读取不看 wanted：这里直接看服务传给它的顺序。
+    const spy = new ProjectKnowledgeService({
+      settings: (knowledge as unknown as { deps: { settings: ProjectKnowledgeSettingsRepository } }).deps.settings,
+      rootOf: (knowledge as unknown as { deps: { rootOf(projectId: string): string | null } }).deps.rootOf,
+      larkStatuses: async (_projectId, numbers) => {
+        wanted.push([...numbers]);
+        return null;
+      },
+    });
+    await spy.health(PROJECT);
+    // LARK_FILES：LK-1、LK-4、LK-9 的文档在交付中，LK-2、LK-3 已交付。
+    expect(wanted).toEqual([[1, 4, 9, 2, 3]]);
+  });
+
+  it("该收尾的需求（KV3）：看板上已结束而文档没标结束的编号，SuDuo 需求与 Lark 行都算；只为文档没标结束的去问看板；没比上的照实说", async () => {
+    const files = {
+      ...LARK_FILES,
+      "docs/02_需求设计/REQ-2-缓存.md": requirement("REQ-2", "delivered", "2026-04-01"),
+      "docs/02_需求设计/REQ-4-报表.md": requirement("REQ-4", "delivering", "2026-05-02"),
+      "docs/02_需求设计/REQ-12-搜索.md": requirement("REQ-12", "delivering", "2026-05-02"),
+    };
+    const asked: { completedOnly: boolean[]; lark: number[][] } = { completedOnly: [], lark: [] };
+    const withBoard = (
+      lark: LarkRowStatuses | null,
+      board: Record<number, RequirementStatus> | null,
+      extra: Record<string, string> = {},
+      only: string[] | null = null,
+    ) => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), "suduo-kb-pending-")));
+      temporaryPaths.push(root);
+      const chosen = only === null ? { ...files, ...extra } : Object.fromEntries(Object.entries({ ...files, ...extra }).filter(([path]) => only.some((part) => path.includes(part))));
+      for (const [path, content] of Object.entries(chosen)) {
+        const target = join(root, ...path.split("/"));
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, content);
+      }
+      const database = openBetterSqlite3Database(":memory:");
+      closers.push(() => database.close());
+      runMigrations(database);
+      return new ProjectKnowledgeService({
+        settings: new ProjectKnowledgeSettingsRepository(database),
+        rootOf: (projectId) => (projectId === PROJECT ? root : null),
+        larkStatuses: async (_projectId, numbers) => {
+          asked.lark.push([...numbers]);
+          return lark;
+        },
+        boardStatuses: async (_projectId, options) => {
+          asked.completedOnly.push(options?.completedOnly === true);
+          if (board === null) throw new Error("offline");
+          return { byNumber: new Map(Object.entries(board).map(([number, status]) => [Number(number), status])), complete: true };
+        },
+      });
+    };
+    const table = rows({ 1: "9. 已上线 ✅", 4: "开发中", 9: "开发中" });
+
+    // 两边都读到了：REQ-4、REQ-12 看板已完成而文档还在交付中；LK-1 在「已上线」。按编号排（REQ-4 在 REQ-12 前）。
+    const all = await withBoard(table, { 4: "completed", 12: "completed" }).pendingWrapUp(PROJECT);
+    expect(all).toEqual({ state: "ready", keys: ["LK-1", "REQ-4", "REQ-12"], more: 0, incomplete: false, uncomparable: 0 });
+    // 只为文档还没标结束的去问：SuDuo 那边只要已完成的；Lark 只要 LK-1、LK-4、LK-9（LK-2、LK-3 的文档已交付，不可能该收尾）。
+    expect(asked.completedOnly).toEqual([true]);
+    expect(asked.lark).toEqual([[1, 4, 9]]);
+
+    // Lark 读不到：SuDuo 的照列，标成没查全。SuDuo 看板读不到：Lark 的照列，标成没查全。
+    expect(await withBoard(null, { 4: "completed" }).pendingWrapUp(PROJECT)).toMatchObject({ keys: ["REQ-4"], incomplete: true });
+    expect(await withBoard(table, null).pendingWrapUp(PROJECT)).toMatchObject({ keys: ["LK-1"], incomplete: true });
+    // 有行读不到（LK-9 不在表里）：标成没查全。
+    expect(await withBoard(rows({ 1: "开发中", 4: "开发中" }), { 4: "in_development" }).pendingWrapUp(PROJECT)).toMatchObject({ keys: [], incomplete: true });
+
+    // 只认出取消、归档这类的列（真正的完成列没认出）：待在那里的行列不出来——标成没查全，不写「没有」（复核 2.2）。
+    const oneWay = rows({ 1: "验收OK", 4: "开发中", 9: "开发中" }, ["开发中", "验收OK", "已取消"]);
+    expect(await withBoard(oneWay, { 4: "in_development", 12: "in_development" }).pendingWrapUp(PROJECT)).toEqual({ state: "ready", keys: [], more: 0, incomplete: true, uncomparable: 0 });
+
+    // 需求文档认不出编号（复核 2.1）：还没标结束的数出来；已经标结束的不算（它们不可能该收尾）。两边看板都不用问。
+    asked.completedOnly.length = 0;
+    asked.lark.length = 0;
+    const unnumbered = await withBoard(table, { 4: "completed" }, {
+      "docs/02_需求设计/分栏-需求.md": doc({ doc_type: "requirement", status: "delivering" }, "# 分栏\n"),
+      "docs/02_需求设计/置顶-需求.md": doc({ doc_type: "requirement", status: "planning" }, "# 置顶\n"),
+      "docs/02_需求设计/已做完的-需求.md": doc({ doc_type: "requirement", status: "delivered" }, "# 已做完\n"),
+    }, ["分栏", "置顶", "已做完的"]).pendingWrapUp(PROJECT);
+    expect(unnumbered).toEqual({ state: "ready", keys: [], more: 0, incomplete: false, uncomparable: 2 });
+    expect(asked).toEqual({ completedOnly: [], lark: [] });
+
+    // 没有知识库：不是错误。
+    expect(await withBoard(table, null).pendingWrapUp("none")).toEqual({ state: "unmapped", keys: [], more: 0, incomplete: false, uncomparable: 0 });
   });
 
   it("没有 Lark 行的需求文档：不去读 Lark 表", async () => {

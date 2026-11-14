@@ -4,6 +4,7 @@ import {
   isReasoningEffort,
   type CreateSessionRequest,
   type ListSessionsQuery,
+  type SessionOpeningDto,
   type Locale,
   type ReasoningEffort,
   type RuntimeApprovalMode,
@@ -66,6 +67,8 @@ export interface SessionThreadSetup {
   dynamicTools?: RuntimeToolSpec[];
   /** 开场说明里注入的项目 AI 规范版本（会话记下它，界面据此提示新版本）。 */
   rulesVersion?: number;
+  /** 开场说明里带了哪些项目知识（会话记下它，会话信息里显示，KV1）。 */
+  opening?: SessionOpeningDto;
 }
 
 export class SessionService {
@@ -166,6 +169,7 @@ export class SessionService {
       }
       // 开场说明里注入了哪一版项目 AI 规范（S11）：界面据此提示有新版本。
       if (setup.rulesVersion !== undefined) this.sessions.setRulesVersion(created.id, setup.rulesVersion);
+      if (setup.opening !== undefined) this.sessions.setOpeningSummary(created.id, JSON.stringify(setup.opening));
       return created;
     })();
     let started;
@@ -265,6 +269,7 @@ export class SessionService {
       ...(input.workspacePath === undefined ? {} : { workspacePath: input.workspacePath }),
     });
     if (input.setup.rulesVersion !== undefined) this.sessions.setRulesVersion(session.id, input.setup.rulesVersion);
+    if (input.setup.opening !== undefined) this.sessions.setOpeningSummary(session.id, JSON.stringify(input.setup.opening));
     const reference = {
       sessionId: session.id,
       remoteProjectId: input.remoteProjectId,
@@ -357,10 +362,12 @@ export class SessionService {
   get(id: string): SessionDto {
     const session = this.requireSession(id);
     const capabilities = this.capabilities?.(session);
+    const opening = parseOpening(this.sessions.openingSummary(id));
     return {
       ...sessionDto(session, this.threads.listBySession(id)),
       links: this.links(session),
       ...(capabilities === undefined ? {} : { capabilities }),
+      ...(opening === null ? {} : { opening }),
     };
   }
 
@@ -689,4 +696,34 @@ function requireRecord<T>(record: T | null, message: ErrorText): T {
 
 function isAgentNotReady(error: unknown): boolean {
   return error instanceof ApiError && error.code === "AGENT_NOT_READY";
+}
+
+/** 存下的开场清单（JSON）：读不出来、样子不对的按没有记录算（那是「不知道」，不能显示成没带）。 */
+export function parseOpening(raw: string | null): SessionOpeningDto | null {
+  if (raw === null) return null;
+  try {
+    const value = JSON.parse(raw) as Record<string, unknown> | null;
+    if (value === null || typeof value !== "object" || typeof value["recordedAt"] !== "number") return null;
+    if (!("knowledge" in value) || !("memory" in value)) return null;
+    const strings = (list: unknown): list is string[] => Array.isArray(list) && list.every((item) => typeof item === "string");
+    const knowledge = value["knowledge"] as Record<string, unknown> | null;
+    if (
+      knowledge !== null &&
+      (typeof knowledge !== "object" ||
+        typeof knowledge["docsPath"] !== "string" ||
+        !(knowledge["entry"] === null || typeof knowledge["entry"] === "string") ||
+        !strings(knowledge["evergreen"]) ||
+        !strings(knowledge["requirement"]) ||
+        typeof knowledge["evergreenMore"] !== "number" ||
+        typeof knowledge["requirementMore"] !== "number" ||
+        typeof knowledge["total"] !== "number")
+    ) {
+      return null;
+    }
+    const memory = value["memory"] as Record<string, unknown> | null;
+    if (memory !== null && (typeof memory !== "object" || !strings(memory["names"]) || typeof memory["total"] !== "number")) return null;
+    return { knowledge: knowledge as SessionOpeningDto["knowledge"], memory: memory as SessionOpeningDto["memory"], recordedAt: value["recordedAt"] };
+  } catch {
+    return null;
+  }
 }

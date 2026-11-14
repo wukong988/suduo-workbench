@@ -25,6 +25,7 @@ export const roomPrompt = {
     toolRules: [
       "Tools (SuDuo runs them locally; all are read-only):",
       "- suduo_room_history pages back through earlier room messages; suduo_room_search finds room messages by keyword; suduo_room_file_view views images and files in the room (messages give the file ID).",
+      "- Tool names in these instructions (suduo_xxx) are SuDuo's own names. In your tool list the same tool may appear without the suduo_ prefix, or with another prefix (for example mcp__suduo__xxx). Match on the whole name after suduo_; not finding the exact name doesn't mean the tool is missing.",
       "- When a tool can't look something up, state the reason truthfully. Don't describe it as “none”.",
     ],
     requirementToolRules: [

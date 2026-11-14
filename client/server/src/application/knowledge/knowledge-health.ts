@@ -80,16 +80,81 @@ export function larkRowStatusesOf(
   return { byNumber, columns: board.columns.flatMap((column) => (column.name === null ? [] : [column.name])), complete: !board.truncated };
 }
 
+/** 看板里没有的行一次最多补读这么多行。 */
+export const LARK_ROW_READS = 100;
+
+/**
+ * 读 Lark 表里各行所在的列（K4）：先读看板（按接入时选的视图）；要比的行里看板上没有的——团队的视图常把已完成、已归档的行筛掉，
+ * 这些恰恰最该比——再批量补读一次（最多 `LARK_ROW_READS` 行，按 `wanted` 的先后）。只认现在接的这张表上的行：换表前的旧表上的行
+ * 不套现在的分列，读了也不知道它算不算结束，留着算没比。补读也读不到的（已被删、没权限、补读本身出错）同样留着，体检数成没比。
+ */
+export async function readLarkRowStatuses<Board extends Parameters<typeof larkRowStatusesOf>[0], Item extends { recordId: string; number: number }>(
+  source: {
+    board(): Promise<Board>;
+    /** 现在接的这张表上的外部条目。 */
+    items(board: Board): Promise<readonly Item[]>;
+    /** 这几行各在哪一列（列名，没有分列值为 null）；读不到的行不在结果里。 */
+    columns(recordIds: readonly string[]): Promise<ReadonlyMap<string, string | null>>;
+  },
+  wanted: readonly number[],
+): Promise<LarkRowStatuses> {
+  const board = await source.board();
+  const items = await source.items(board);
+  const statuses = larkRowStatusesOf(board, items);
+  const byNumber = new Map(statuses.byNumber);
+  const itemOf = new Map(items.map((item) => [item.number, item]));
+  const missing = [...new Set(wanted)].filter((number) => !byNumber.has(number) && itemOf.has(number)).slice(0, LARK_ROW_READS);
+  if (missing.length === 0) return statuses;
+  // 补读出错不连累已经读到的：看板上的照常比，没补上的算没比。
+  const columns = await source.columns(missing.map((number) => itemOf.get(number)!.recordId)).catch(() => new Map<string, string | null>());
+  for (const number of missing) {
+    const column = columns.get(itemOf.get(number)!.recordId);
+    if (column !== undefined) byNumber.set(number, column);
+  }
+  return { ...statuses, byNumber };
+}
+
+/**
+ * 体检要比的 Lark 行的编号（需求文档里认出的 `LK-n`）：文档还没标结束的排在前面——补读有上限，先读最可能该收尾的。
+ */
+export function larkNumbersOf(docs: readonly KnowledgeDocDto[]): number[] {
+  const numbers = new Map<number, boolean>();
+  for (const doc of requirementDocs(docs)) {
+    const number = larkNumberOf(doc.requirementKey);
+    if (number === null) continue;
+    numbers.set(number, (numbers.get(number) ?? false) || !isEndedStatus(doc.status));
+  }
+  return [...numbers].sort(([, leftOpen], [, rightOpen]) => Number(rightOpen) - Number(leftOpen)).map(([number]) => number);
+}
+
+/**
+ * 可能该收尾的需求文档（概览页的卡片用，KV3）：这条需求用来判断的那几篇里还有没标结束的——文档都标了结束的需求不可能「该收尾」，
+ * 不用为它去问看板、读 Lark 行。认不出编号的需求文档只留没标结束的（它们没法和看板比，要如实说）。
+ * 一条需求的文档整组保留，「以哪几篇为准」的算法和体检一致。
+ */
+export function wrapUpCandidates(docs: readonly KnowledgeDocDto[], details: ReadonlyMap<string, DocDetails>): KnowledgeDocDto[] {
+  const groups = new Map<string, KnowledgeDocDto[]>();
+  const candidates: KnowledgeDocDto[] = [];
+  for (const doc of requirementDocs(docs)) {
+    if (requirementNumberOf(doc.requirementKey) === null && larkNumberOf(doc.requirementKey) === null) {
+      if (!isEndedStatus(doc.status)) candidates.push(doc);
+      continue;
+    }
+    const group = groups.get(doc.requirementKey!);
+    if (group === undefined) groups.set(doc.requirementKey!, [doc]);
+    else group.push(doc);
+  }
+  for (const group of groups.values()) {
+    if (basisOf(group, details).some((doc) => !isEndedStatus(doc.status))) candidates.push(...group);
+  }
+  return candidates;
+}
+
 /** `LK-12` → 12；不是 Lark 行的编号返回 null。 */
 function larkNumberOf(requirementKey: string | null): number | null {
   if (requirementKey === null || !requirementKey.startsWith("LK-")) return null;
   const digits = requirementKey.slice(3);
   return /^\d{1,9}$/u.test(digits) ? Number(digits) : null;
-}
-
-/** 有没有 Lark 行的需求文档：没有就不用去读 Lark 表。 */
-export function hasLarkRequirements(docs: readonly KnowledgeDocDto[]): boolean {
-  return requirementDocs(docs).some((doc) => larkNumberOf(doc.requirementKey) !== null);
 }
 
 /**

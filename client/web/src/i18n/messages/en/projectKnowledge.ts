@@ -111,6 +111,29 @@ export const projectKnowledge = {
       "After I confirm and you have made the changes: list the files you changed and remind me to commit and push the knowledge base changes (teammates' agents can read them only once they are pushed); don't commit or push yourself.\n" +
       "SuDuo gives you tools for the knowledge base, project memory and conclusion notes: look in your tool list for names containing suduo (there may be other prefixes around it); the ones with docs, memory and notes in the name are these. Use them to look things up first, and only if they really aren't there, read the files in the working directory directly. Stop after listing and wait for me.",
   },
+  card: {
+    title: "Knowledge base",
+    open: "Open knowledge base",
+    docs: (evergreen: number, active: number, ended: number, other: number) =>
+      `${String(evergreen)} evergreen ${plural("en", evergreen, { one: "document", other: "documents" })} · requirement documents: ${String(active)} in progress, ${String(ended)} ended${other > 0 ? ` · ${String(other)} other` : ""}`,
+    docsTruncated: " (too many documents; only part of them were counted)",
+    notVersioned: "Not under version control: no history, and teammates can't get it.",
+    ignored: "The knowledge base folder is ignored by its repository, which is as good as not under version control: teammates can't get it.",
+    differs: (items: readonly string[]) => `Differs from the remote: ${items.join(", ")}.`,
+    syncUnsure: "It isn't clear how far this is from the remote (never checked, or can't be compared). Click \"Open knowledge base\" to see.",
+    pending: (count: number) =>
+      `${String(count)} ${plural("en", count, { one: "requirement has", other: "requirements have" })} ended on the board while the documents aren't wrapped up:`,
+    pendingPartial: (count: number) =>
+      `${String(count)} ${plural("en", count, { one: "requirement has", other: "requirements have" })} ended on the board while the documents aren't wrapped up (some couldn't be compared, so there may be more):`,
+    pendingMore: (count: number) => `${String(count)} more`,
+    pendingNone: "No requirements are waiting to be wrapped up.",
+    pendingUnsure:
+      "It isn't clear whether any requirements are waiting to be wrapped up: the board or the Lark table couldn't be read or wasn't fully read, or some rows couldn't be read. A health check shows which ones weren't compared.",
+    pendingUncomparable: (count: number) =>
+      `${String(count)} requirement ${plural("en", count, { one: "document that isn't marked as ended has", other: "documents that aren't marked as ended have" })} no recognizable requirement number, so ${count === 1 ? "it" : "they"} can't be compared with the board; nothing else is waiting to be wrapped up.`,
+    pendingLoading: "Checking whether any requirements are waiting to be wrapped up…",
+    pendingFailed: "Couldn't find out which requirements are waiting to be wrapped up (the local service didn't answer).",
+  },
   sync: {
     title: "Sync",
     hint: "Teammates' agents can read the knowledge base only when it lives in a git repository the team shares.",

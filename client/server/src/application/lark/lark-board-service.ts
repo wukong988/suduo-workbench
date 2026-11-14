@@ -257,6 +257,30 @@ export class LarkBoardService {
     return result;
   }
 
+  /**
+   * 现在接的表里这几行各在哪一列（体检补读看板视图里没有的行用，K4）：按批 batch_get（一批 100 行），只取所在的列，
+   * 不更新锚点的标题快照（只读）。读不到的行（已被删、没权限）不在结果里。
+   */
+  async columnsOf(projectId: string, recordIds: readonly string[]): Promise<Map<string, string | null>> {
+    const config = await this.config(projectId);
+    const appSite = this.requireAppSite();
+    if (config.site !== appSite) throw siteMismatch(config.site, appSite);
+    const ids = [...new Set(recordIds)].filter((id) => ID_PATTERN.test(id));
+    const found = new Map<string, string | null>();
+    if (ids.length === 0) return found;
+    await this.lark(async () => {
+      const fields = await this.fields(config.baseToken, config.tableId, false);
+      for (let start = 0; start < ids.length; start += 100) {
+        const rows = await this.deps.bitable.batchGet(config.baseToken, config.tableId, ids.slice(start, start + 100));
+        for (const row of rows.records) {
+          const record = buildRecord({ row, fields, site: config.site, baseToken: config.baseToken, tableId: config.tableId, mapping: config.fieldMapping, fetchedAt: "" });
+          found.set(row.recordId, record.column?.name ?? null);
+        }
+      }
+    });
+    return found;
+  }
+
   // ── 内部 ──────────────────────────────────────────────────────────────────
 
   private async config(projectId: string): Promise<ProjectExternalBoardDto> {

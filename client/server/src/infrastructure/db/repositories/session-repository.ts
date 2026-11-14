@@ -413,6 +413,17 @@ export class SessionRepository {
     this.database.prepare("UPDATE sessions SET rules_version = @rulesVersion WHERE id = @sessionId").run({ sessionId, rulesVersion });
   }
 
+  /** 记下开场说明里带了哪些项目知识（JSON；建线程、重建线程时）。不改会话版本号与活动时间。 */
+  setOpeningSummary(sessionId: string, summary: string | null): void {
+    this.database.prepare("UPDATE sessions SET opening_summary = @summary WHERE id = @sessionId").run({ sessionId, summary });
+  }
+
+  /** 开场说明里带了哪些项目知识（JSON 原文，几 KB 之内）；没有记录为 null。接口上只有会话详情带它，会话列表的数据里没有。 */
+  openingSummary(sessionId: string): string | null {
+    const row = this.database.prepare("SELECT opening_summary FROM sessions WHERE id = @sessionId").get<{ opening_summary: string | null }>({ sessionId });
+    return row?.opening_summary ?? null;
+  }
+
   updateState(
     id: string,
     expectedVersion: number,

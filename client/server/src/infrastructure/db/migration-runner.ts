@@ -145,7 +145,12 @@ const PROJECT_KNOWLEDGE_URL = new URL(
   import.meta.url,
 );
 
-const V2_MIGRATION_VERSIONS = new Set([1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34]);
+const SESSION_OPENING_URL = new URL(
+  "./migrations/035_session_opening.sql",
+  import.meta.url,
+);
+
+const V2_MIGRATION_VERSIONS = new Set([1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35]);
 
 export function loadM1Migrations(): Migration[] {
   return [
@@ -283,6 +288,11 @@ export function loadM1Migrations(): Migration[] {
       version: 34,
       name: "project_knowledge",
       sql: readFileSync(PROJECT_KNOWLEDGE_URL, "utf8"),
+    },
+    {
+      version: 35,
+      name: "session_opening",
+      sql: readFileSync(SESSION_OPENING_URL, "utf8"),
     },
   ];
 }

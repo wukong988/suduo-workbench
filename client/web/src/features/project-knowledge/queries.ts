@@ -11,6 +11,7 @@ export const projectKnowledgeKeys = {
   doc: (projectId: string, path: string) => ["project-knowledge", projectId, "doc", path] as const,
   /** 在项目键之下：点页签右上角的刷新时一起重读。 */
   sync: (projectId: string) => ["project-knowledge", projectId, "sync"] as const,
+  pendingWrapUp: (projectId: string) => ["project-knowledge", projectId, "pending-wrap-up"] as const,
 };
 
 export function projectKnowledgeQuery(projectId: string) {
@@ -27,6 +28,17 @@ export function knowledgeSyncQuery(projectId: string) {
     queryKey: projectKnowledgeKeys.sync(projectId),
     queryFn: ({ signal }) => api.getKnowledgeSync(projectId, { signal }),
     staleTime: 10_000,
+  });
+}
+
+/** 该收尾的需求（概览页的卡片）：要问看板、可能读 Lark 表，留五分钟，窗口重新获得焦点时不重读；读不到不重试（卡片上照实说）。 */
+export function knowledgePendingWrapUpQuery(projectId: string) {
+  return queryOptions({
+    queryKey: projectKnowledgeKeys.pendingWrapUp(projectId),
+    queryFn: ({ signal }) => api.getKnowledgePendingWrapUp(projectId, { signal }),
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
+    retry: false,
   });
 }
 

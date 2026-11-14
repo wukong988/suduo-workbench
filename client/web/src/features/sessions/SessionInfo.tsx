@@ -1,10 +1,11 @@
-import type { SessionCapabilitiesDto, SessionContextDto, SessionDto } from "@suduo/client-contracts";
+import type { SessionCapabilitiesDto, SessionContextDto, SessionDto, SessionOpeningDto } from "@suduo/client-contracts";
 import { Link } from "@tanstack/react-router";
 import { DatabaseIcon, InfoIcon, PlugIcon, PuzzleIcon } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { api } from "../../api/client.js";
 import type { StreamNotice } from "../../event-projection/reducer.js";
 import { useT } from "../../i18n/provider.js";
+import { formatRelativeTime } from "../../ui/format.js";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -19,7 +20,7 @@ export function SessionInfoButton({ session, notices }: { session: SessionDto; n
   const text = t.conversation.sessionInfo;
   const [open, setOpen] = useState(false);
   const titleId = useId();
-  if (session.capabilities === undefined && notices.length === 0) return null;
+  if (session.capabilities === undefined && session.opening === undefined && notices.length === 0) return null;
   const label = notices.length === 0 ? text.button : text.buttonWithNotices(notices.length);
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -32,7 +33,7 @@ export function SessionInfoButton({ session, notices }: { session: SessionDto; n
       </PopoverTrigger>
       <PopoverContent align="end" className="max-h-[70vh] w-96 overflow-y-auto" aria-labelledby={titleId} data-testid="session-info-panel">
         <p id={titleId} className="m-0 mb-2 text-small font-medium text-foreground">{text.title}</p>
-        {open ? <LiveCapabilities sessionId={session.id} initial={session.capabilities} readonly={session.approvalMode === "readonly"} /> : null}
+        {open ? <LiveCapabilities sessionId={session.id} initial={session.capabilities} initialOpening={session.opening} readonly={session.approvalMode === "readonly"} /> : null}
         {open ? <LiveOpsAccounts sessionId={session.id} /> : null}
         {notices.length === 0 ? null : (
           <section className="mt-3 border-t border-border pt-3" data-testid="session-info-notices">
@@ -49,22 +50,108 @@ export function SessionInfoButton({ session, notices }: { session: SessionDto; n
   );
 }
 
-/** 打开时重取会话详情里的能力；取不到就用打开前的那份。 */
-function LiveCapabilities({ sessionId, initial, readonly }: { sessionId: string; initial: SessionCapabilitiesDto | undefined; readonly: boolean }) {
+/** 打开时重取会话详情里的能力与开场清单；取不到就用打开前的那份。 */
+function LiveCapabilities({
+  sessionId,
+  initial,
+  initialOpening,
+  readonly,
+}: {
+  sessionId: string;
+  initial: SessionCapabilitiesDto | undefined;
+  initialOpening: SessionOpeningDto | undefined;
+  readonly: boolean;
+}) {
   const [capabilities, setCapabilities] = useState(initial);
+  const [opening, setOpening] = useState(initialOpening);
   useEffect(() => {
     let cancelled = false;
     void api
       .getSession(sessionId)
       .then((session) => {
-        if (!cancelled && session.capabilities !== undefined) setCapabilities(session.capabilities);
+        if (cancelled) return;
+        if (session.capabilities !== undefined) setCapabilities(session.capabilities);
+        if (session.opening !== undefined) setOpening(session.opening);
       })
       .catch(() => undefined);
     return () => {
       cancelled = true;
     };
   }, [sessionId]);
-  return capabilities === undefined ? null : <SessionCapabilities capabilities={capabilities} readonly={readonly} />;
+  return (
+    <>
+      {capabilities === undefined ? null : <SessionCapabilities capabilities={capabilities} readonly={readonly} />}
+      <SessionOpening opening={opening} />
+    </>
+  );
+}
+
+/**
+ * 「开场带的项目知识」一节（需求「项目记忆、知识库与工作方式」4.5，KV1、KV2）：建线程那一刻开场说明里列给 Agent 的文档与记忆。
+ * Agent 答偏的时候，先看它开工时手里有什么。没有记录（记录这项信息之前建的会话、讨论里的任务）写明不知道，不显示成没带。
+ */
+export function SessionOpening({ opening }: { opening: SessionOpeningDto | undefined }) {
+  const text = useT().conversation.sessionInfo.opening;
+  const knowledge = opening?.knowledge ?? null;
+  const memory = opening?.memory ?? null;
+  const listed = knowledge === null ? 0 : (knowledge.entry === null ? 0 : 1) + knowledge.evergreen.length + knowledge.requirement.length;
+  return (
+    <section className="mt-3 flex flex-col gap-1.5 border-t border-border pt-3" data-testid="session-opening" data-known={opening === undefined ? "false" : "true"} aria-label={text.title}>
+      <p className="m-0 text-caption font-medium text-muted-foreground" title={text.hint}>
+        {text.title}
+      </p>
+      {opening === undefined ? (
+        <p className="m-0 text-small text-muted-foreground">{text.unknown}</p>
+      ) : (
+        <>
+          {knowledge === null ? (
+            <p className="m-0 text-small text-muted-foreground" data-testid="session-opening-knowledge" data-state="none">{text.noKnowledge}</p>
+          ) : listed === 0 ? (
+            <p className="m-0 text-small text-foreground" data-testid="session-opening-knowledge" data-state="bare">{text.knowledgeBare(knowledge.total)}</p>
+          ) : (
+            <details data-testid="session-opening-knowledge" data-state="listed">
+              <summary className="cursor-pointer text-small text-foreground">{text.knowledge(listed, knowledge.total)}</summary>
+              <div className="mt-1 flex flex-col gap-1 pl-4">
+                {knowledge.entry === null ? null : <OpeningList title={text.entry} items={[knowledge.entry]} more={0} />}
+                {knowledge.evergreen.length === 0 ? null : <OpeningList title={text.evergreen} items={knowledge.evergreen} more={knowledge.evergreenMore} />}
+                {knowledge.requirement.length === 0 ? null : <OpeningList title={text.requirement} items={knowledge.requirement} more={knowledge.requirementMore} />}
+              </div>
+            </details>
+          )}
+          {memory === null ? (
+            <p className="m-0 text-small text-muted-foreground" data-testid="session-opening-memory" data-state="none">{text.noMemory}</p>
+          ) : memory.names.length === 0 ? (
+            <p className="m-0 text-small text-foreground" data-testid="session-opening-memory" data-state="empty">{text.memoryEmpty}</p>
+          ) : (
+            <details data-testid="session-opening-memory" data-state="listed">
+              <summary className="cursor-pointer text-small text-foreground">{text.memory(memory.names.length, memory.total)}</summary>
+              <div className="mt-1 pl-4">
+                <OpeningList title={null} items={memory.names} more={Math.max(0, memory.total - memory.names.length)} />
+              </div>
+            </details>
+          )}
+          <p className="m-0 text-caption text-subtle-foreground">{text.recordedAt(formatRelativeTime(opening.recordedAt))}</p>
+        </>
+      )}
+    </section>
+  );
+}
+
+function OpeningList({ title, items, more }: { title: string | null; items: readonly string[]; more: number }) {
+  const text = useT().conversation.sessionInfo.opening;
+  return (
+    <div className="flex flex-col gap-0.5">
+      {title === null ? null : <span className="text-caption text-subtle-foreground">{title}</span>}
+      <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+        {items.map((item) => (
+          <li key={item} className="truncate text-caption text-muted-foreground" title={item} data-testid="session-opening-item">
+            {item}
+          </li>
+        ))}
+        {more > 0 ? <li className="text-caption text-subtle-foreground">{text.more(more)}</li> : null}
+      </ul>
+    </div>
+  );
 }
 
 /**

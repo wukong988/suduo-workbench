@@ -71,7 +71,7 @@ import { ProjectMemoryService } from "./application/memory/project-memory-servic
 import { MemoryImportService } from "./application/memory/memory-import-service.js";
 import { MemoryTools } from "./application/session-tools/memory-tools.js";
 import { DocsTools } from "./application/session-tools/docs-tools.js";
-import { larkRowStatusesOf } from "./application/knowledge/knowledge-health.js";
+import { readLarkRowStatuses } from "./application/knowledge/knowledge-health.js";
 import { ProjectKnowledgeService } from "./application/knowledge/project-knowledge-service.js";
 import { ProjectKnowledgeSettingsRepository } from "./infrastructure/db/repositories/project-knowledge-settings-repository.js";
 import { WorkspaceContextResolver } from "./application/workspace-context.js";
@@ -589,12 +589,14 @@ export function createSuDuoApplication(
     rootOf: mappedRootOf,
     // 体检的「状态对不上」（K2-4）：读这个项目全部需求的状态，一页 100 条、最多 20 页、总共最多等 20 秒（超了按没读全算）；
     // 读不到就抛出，体检记成没查。
-    boardStatuses: async (remoteProjectId) => {
+    boardStatuses: async (remoteProjectId, options) => {
       const byNumber = new Map<number, RequirementStatus>();
       const deadline = Date.now() + 20_000;
+      // 概览页的卡片只要已完成的（看板上没完成的不可能该收尾）：少读很多页。
+      const filter = options?.completedOnly === true ? { status: "completed" as const } : {};
       let cursor: string | undefined;
       for (let page = 0; page < 20 && Date.now() < deadline; page += 1) {
-        const response = await requirementsRemote.listRequirements(remoteProjectId, { limit: "100", ...(cursor === undefined ? {} : { cursor }) });
+        const response = await requirementsRemote.listRequirements(remoteProjectId, { limit: "100", ...filter, ...(cursor === undefined ? {} : { cursor }) });
         for (const item of response.items) byNumber.set(item.number, item.status);
         if (response.nextCursor === null || response.nextCursor === undefined) return { byNumber, complete: true };
         cursor = response.nextCursor;
@@ -603,15 +605,25 @@ export function createSuDuoApplication(
     },
     // Lark 行所在的列（K4）：以本人身份读看板（本机缓存 30 秒），按外部条目的编号对上。读不到（没接表、没登录 Lark、读取失败）就抛出，
     // 体检记成没比；最多等 20 秒。
-    larkStatuses: (remoteProjectId) =>
+    larkStatuses: (remoteProjectId, wanted) =>
       Promise.race([
-        (async () => {
-          const board = await larkBoard.board(remoteProjectId);
-          const { items } = await requirementsRemote.listExternalItems(remoteProjectId, { baseToken: board.source.baseToken, tableId: board.source.tableId });
-          return larkRowStatusesOf(board, items);
-        })(),
+        readLarkRowStatuses(
+          {
+            board: () => larkBoard.board(remoteProjectId),
+            items: async (board) => (await requirementsRemote.listExternalItems(remoteProjectId, { baseToken: board.source.baseToken, tableId: board.source.tableId })).items,
+            // 补读最多等 10 秒：到点就按没补上算，不连累看板上已经读到的。
+            columns: (recordIds) =>
+              Promise.race([
+                larkBoard.columnsOf(remoteProjectId, recordIds),
+                new Promise<Map<string, string | null>>((resolve) => {
+                  setTimeout(() => resolve(new Map()), 10_000).unref();
+                }),
+              ]),
+          },
+          wanted,
+        ),
         new Promise<null>((resolve) => {
-          setTimeout(() => resolve(null), 20_000).unref();
+          setTimeout(() => resolve(null), 30_000).unref();
         }),
       ]),
   });

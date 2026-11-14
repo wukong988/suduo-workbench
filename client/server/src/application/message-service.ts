@@ -43,7 +43,11 @@ export class MessageService {
     private readonly supervisor: RuntimeSupervisor,
     private readonly ledger: EventLedger,
     /** resume 失败、重建全新线程时重新生成需求卡与工具（ADR-0008）；不传则重建为普通线程。 */
-    private readonly threadSetup: { rebuildSetup(sessionId: string): Promise<{ developerInstructions?: string; dynamicTools?: RuntimeToolSpec[] } | null> } | null,
+    private readonly threadSetup: {
+      rebuildSetup(sessionId: string): Promise<{ developerInstructions?: string; dynamicTools?: RuntimeToolSpec[] } | null>;
+      /** 线程重建成功、会话已换到新线程之后：记下这一次的开场清单。 */
+      rebuilt?(sessionId: string): void;
+    } | null,
     private readonly skillRoots: SkillRootsProvider = { roots: () => [] },
     private readonly git: GitService | null = null,
     /** 发消息前把 skills 根目录同步进 runtime 注册表（否则 skill 引用被静默忽略）。 */
@@ -120,6 +124,7 @@ export class MessageService {
     });
     if (rebuilt) {
       binding = this.rebindPrimary(sessionId, binding, rebuilt, (session.lastMessageSeq ?? null) !== null);
+      threadSetup?.rebuilt?.(sessionId);
     }
     const runtimeInput = await mapContent(
       input.content,

@@ -9,6 +9,7 @@ import {
   type KnowledgeHealthBrokenLink,
   type KnowledgeHealthResponse,
   type KnowledgeLocationState,
+  type KnowledgePendingWrapUpResponse,
   type KnowledgeSyncDto,
   type KnowledgeSyncFetchResponse,
   type ProjectKnowledgeResponse,
@@ -19,7 +20,7 @@ import { ApiError } from "../api-error.js";
 import { extractLinks, localLinkPath } from "./doc-links.js";
 import { childSections, matchSection, sectionText, sliceWhole, type DocSection, type SectionMatch } from "./doc-sections.js";
 import { KnowledgeContentCache, searchable } from "./knowledge-content.js";
-import { capBrokenLinks, hasComparableRequirements, hasLarkRequirements, staleEvergreen, statusMismatches, type BoardStatuses, type LarkRowStatuses } from "./knowledge-health.js";
+import { capBrokenLinks, hasComparableRequirements, larkNumbersOf, staleEvergreen, statusMismatches, wrapUpCandidates, type BoardStatuses, type LarkRowStatuses } from "./knowledge-health.js";
 import { KnowledgeScanner, isKnowledgeDocFile, isSkippedKnowledgeDirectory } from "./knowledge-scanner.js";
 import { emptySync, fetchKnowledgeRemote, readKnowledgeSync, type GitRunner } from "./knowledge-sync.js";
 
@@ -167,12 +168,12 @@ export class ProjectKnowledgeService {
        * 看板上 SuDuo 需求的状态（体检的「状态对不上」用，K2-4）。读不到（没连上、没登录）抛错或回 null；
        * 不传时这一项按没查算。
        */
-      boardStatuses?(remoteProjectId: string): Promise<BoardStatuses | null>;
+      boardStatuses?(remoteProjectId: string, options?: { completedOnly?: boolean }): Promise<BoardStatuses | null>;
       /**
        * Lark 表里各行所在的列（体检把 Lark 行的需求文档也比上，K4）。读不到（没接表、没登录 Lark、读取失败）抛错或回 null；
        * 不传时 Lark 行按没比算。
        */
-      larkStatuses?(remoteProjectId: string): Promise<LarkRowStatuses | null>;
+      larkStatuses?(remoteProjectId: string, wanted: readonly number[]): Promise<LarkRowStatuses | null>;
       /** 跑 git 的方式（同步状态用，K2-5）；不传用这台机器的 git。 */
       git?: GitRunner;
     },
@@ -580,27 +581,11 @@ export class ProjectKnowledgeService {
     const links = capBrokenLinks(broken);
     const stale = staleEvergreen(live, details, references);
 
-    // 状态：有认得出 SuDuo 需求编号的需求文档才去问看板；有 Lark 行的需求文档才去读 Lark 表（K4）。两边各问各的，一边读不到不影响另一边。
-    const comparable = hasComparableRequirements(live);
-    const provider = this.deps.boardStatuses;
-    const larkProvider = this.deps.larkStatuses;
-    const [board, lark] = await Promise.all([
-      !comparable || provider === undefined
-        ? null
-        : Promise.resolve()
-            .then(() => provider(projectId))
-            .catch(() => null),
-      !hasLarkRequirements(live) || larkProvider === undefined
-        ? null
-        : Promise.resolve()
-            .then(() => larkProvider(projectId))
-            .catch(() => null),
-    ]);
-    const mismatches = statusMismatches(live, details, board ?? { byNumber: new Map(), complete: true }, lark);
+    const { mismatches, board: boardState } = await this.compareWithBoards(projectId, live, details);
     return {
       ...result,
       docs: live.length,
-      board: !comparable ? "checked" : board === null ? "unavailable" : board.complete ? "checked" : "partial",
+      board: boardState,
       statusMismatches: mismatches.items.slice(0, KNOWLEDGE_LIMITS.healthItems),
       statusMismatchMore: Math.max(0, mismatches.items.length - KNOWLEDGE_LIMITS.healthItems),
       statusCompared: mismatches.compared,
@@ -618,6 +603,69 @@ export class ProjectKnowledgeService {
       brokenLinkDocs: links.docs,
       scanTruncated: truncated,
       unreadable,
+    };
+  }
+
+  /**
+   * 和看板比状态（KH3、KB1）：有认得出 SuDuo 需求编号的需求文档才去问看板；有 Lark 行的需求文档才去读 Lark 表。
+   * 两边各问各的，一边读不到不影响另一边。
+   */
+  private async compareWithBoards(
+    projectId: string,
+    live: readonly KnowledgeDocDto[],
+    details: Parameters<typeof statusMismatches>[1],
+    completedOnly = false,
+  ): Promise<{ mismatches: ReturnType<typeof statusMismatches>; board: KnowledgeHealthResponse["board"] }> {
+    const comparable = hasComparableRequirements(live);
+    const provider = this.deps.boardStatuses;
+    const larkProvider = this.deps.larkStatuses;
+    const larkNumbers = larkNumbersOf(live);
+    const [board, lark] = await Promise.all([
+      !comparable || provider === undefined
+        ? null
+        : Promise.resolve()
+            .then(() => provider(projectId, { completedOnly }))
+            .catch(() => null),
+      larkNumbers.length === 0 || larkProvider === undefined
+        ? null
+        : Promise.resolve()
+            .then(() => larkProvider(projectId, larkNumbers))
+            .catch(() => null),
+    ]);
+    return {
+      mismatches: statusMismatches(live, details, board ?? { byNumber: new Map(), complete: true }, lark),
+      board: !comparable ? "checked" : board === null ? "unavailable" : board.complete ? "checked" : "partial",
+    };
+  }
+
+  /**
+   * 该收尾的需求（KV3）：看板上已结束、而它的需求文档还没标结束的。只用清点结果与看板状态，不读文档正文（概览页的卡片用）。
+   * 只为文档还没全标结束的需求去问看板（`completedOnly`：SuDuo 那边只要已完成的）、读 Lark 行——文档都标了结束的不可能该收尾。
+   */
+  async pendingWrapUp(projectId: string): Promise<KnowledgePendingWrapUpResponse> {
+    const settings = this.settings(projectId);
+    const location = await this.locate(projectId, settings.docsPath);
+    if (location.docsDir === null) return { state: location.state, keys: [], more: 0, incomplete: false, uncomparable: 0 };
+    const { docs, details, truncated } = await this.scanner.scan(location.docsDir, settings.docsPath);
+    const live = docs.filter((doc) => doc.lifecycle !== "template" && doc.lifecycle !== "archived");
+    const { mismatches, board } = await this.compareWithBoards(projectId, wrapUpCandidates(live, details), details, true);
+    const keys = [...new Set(mismatches.items.filter((item) => item.kind === "board_completed").map((item) => item.requirementKey))].sort(byRequirementKey);
+    const larkCompared = mismatches.lark === "checked" || mismatches.lark === "partial";
+    return {
+      state: "ready",
+      keys: keys.slice(0, KNOWLEDGE_LIMITS.healthItems),
+      more: Math.max(0, keys.length - KNOWLEDGE_LIMITS.healthItems),
+      // 没查全：清点没清完；SuDuo 看板没读到或没读全；Lark 表读不到、认不出结束列、没读全、有行读不到；
+      // 或 Lark 只认出取消、归档这类的列（真正的完成列没认出，待在那里的行列不出来）。
+      incomplete:
+        truncated ||
+        board !== "checked" ||
+        mismatches.larkSkipped > 0 ||
+        mismatches.lark === "partial" ||
+        mismatches.lark === "unavailable" ||
+        mismatches.lark === "unrecognized" ||
+        (larkCompared && !mismatches.larkDoneRecognized),
+      uncomparable: mismatches.uncomparable,
     };
   }
 
@@ -696,6 +744,17 @@ export class ProjectKnowledgeService {
       return missing;
     }
   }
+}
+
+/** 需求编号的先后：前缀相同按数字（`REQ-2` 在 `REQ-10` 前），不同按前缀。 */
+function byRequirementKey(left: string, right: string): number {
+  const split = (key: string): [string, number] => {
+    const dash = key.lastIndexOf("-");
+    return [key.slice(0, dash), Number(key.slice(dash + 1))];
+  };
+  const [leftPrefix, leftNumber] = split(left);
+  const [rightPrefix, rightNumber] = split(right);
+  return leftPrefix === rightPrefix ? leftNumber - rightNumber : leftPrefix < rightPrefix ? -1 : 1;
 }
 
 /** 一条需求的文档的先后：需求文档、技术设计、开发任务、计划、汇报，其余在后；同类按路径。 */

@@ -293,3 +293,21 @@ export interface KnowledgeSyncFetchResponse {
   /** git 的原话（截短、去掉网址里的凭据）；没有为 null。 */
   detail: string | null;
 }
+
+/**
+ * 该收尾的需求（需求「项目记忆、知识库与工作方式」4.5，KV3）：看板上已结束、而它的需求文档还没标结束的那些（SuDuo 需求与 Lark 行都算）。
+ * 概览页的知识库卡片用；只读、不读文档正文。读不到看板或 Lark 表时 `incomplete` 为真——这时「0 条」不能当真。
+ */
+export interface KnowledgePendingWrapUpResponse {
+  state: KnowledgeLocationState;
+  /** 需求编号（`REQ-12`、`LK-3`），按编号排，最多 `KNOWLEDGE_LIMITS.healthItems` 个。 */
+  keys: string[];
+  /** 没列出的还有几条。 */
+  more: number;
+  /**
+   * 没查全：清点没清完；SuDuo 看板没读到或没读全；Lark 表读不到、认不出结束列（或只认出取消、归档这类）、没读全、有行读不到。
+   */
+  incomplete: boolean;
+  /** 还没标结束、又认不出需求编号的需求文档有几篇：它们没法和看板比——这时「0 条」只代表认得出编号的那些。 */
+  uncomparable: number;
+}

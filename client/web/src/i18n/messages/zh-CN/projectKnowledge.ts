@@ -124,6 +124,26 @@ export const projectKnowledge = {
       "等我确认、你改完之后：列出这次改了哪些文件，提醒我把知识库的改动提交并推送（推上去同事的 Agent 才读得到）；你不要自己提交、推送。\n" +
       "SuDuo 给了你查知识库、项目记忆、结论笔记的工具：在你的工具清单里找名字里带 suduo 的（前后可能还有别的前缀），其中带 docs、memory、notes 的就是，先用它们查；确实没有就直接读工作目录里的文件。列完就停下等我。",
   },
+  /** 概览页的知识库卡片（4.5，KV3）：有多少文档、和远端差多少、哪些需求该收尾。 */
+  card: {
+    title: "知识库",
+    open: "打开知识库",
+    docs: (evergreen: number, active: number, ended: number, other: number) =>
+      `${String(evergreen)} 篇常青文档 · 需求过程文档进行中 ${String(active)} 篇、已结束 ${String(ended)} 篇${other > 0 ? ` · 其他 ${String(other)} 篇` : ""}`,
+    docsTruncated: "（文档太多，只清点了一部分）",
+    notVersioned: "不在版本管理里：文档没有版本历史，同事也拿不到。",
+    ignored: "知识库目录被所在的仓库忽略了，等于没进版本管理：同事拿不到。",
+    differs: (items: readonly string[]) => `和远端有出入：${items.join("，")}。`,
+    syncUnsure: "和远端差多少说不准（没核对过，或比不了），点「打开知识库」看。",
+    pending: (count: number) => `${String(count)} 条需求在看板上已结束，文档还没收尾：`,
+    pendingPartial: (count: number) => `${String(count)} 条需求在看板上已结束，文档还没收尾（有没比上的，可能还有）：`,
+    pendingMore: (count: number) => `还有 ${String(count)} 条`,
+    pendingNone: "没有该收尾的需求。",
+    pendingUnsure: "有没有该收尾的需求说不准：看板或 Lark 表没读到、没读全，或有的行读不到。做一次体检能看到是哪些没比上。",
+    pendingUncomparable: (count: number) => `有 ${String(count)} 篇还没标结束的需求文档认不出需求编号，没法和看板比；别的没有该收尾的。`,
+    pendingLoading: "正在看有没有该收尾的需求……",
+    pendingFailed: "该收尾的需求没查出来（本机服务没答复）。",
+  },
   /** 同步状态（K2-5）：知识库在团队共用的仓库里才是共享的。只告知，SuDuo 不替人同步。 */
   sync: {
     title: "同步",

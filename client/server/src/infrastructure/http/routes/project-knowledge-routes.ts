@@ -1,6 +1,7 @@
 import type {
   KnowledgeDocContentResponse,
   KnowledgeHealthResponse,
+  KnowledgePendingWrapUpResponse,
   KnowledgeSyncDto,
   KnowledgeSyncFetchResponse,
   ProjectKnowledgeResponse,
@@ -34,6 +35,11 @@ export function registerProjectKnowledgeRoutes(server: FastifyInstance, dependen
   // 体检（K2-4）：只读；人点了才算（读各篇正文、问看板上的需求状态）。
   server.get<{ Params: ProjectParams }>("/api/v1/project-knowledge/:projectId/health", async (request): Promise<KnowledgeHealthResponse> =>
     knowledge.health(projectIdOf(request.params)),
+  );
+
+  // 该收尾的需求（KV3，概览页的知识库卡片）：只读；要问看板上的需求状态，不读文档正文。
+  server.get<{ Params: ProjectParams }>("/api/v1/project-knowledge/:projectId/pending-wrap-up", async (request): Promise<KnowledgePendingWrapUpResponse> =>
+    knowledge.pendingWrapUp(projectIdOf(request.params)),
   );
 
   // 同步状态（K2-5）：读本机 git，不联网。

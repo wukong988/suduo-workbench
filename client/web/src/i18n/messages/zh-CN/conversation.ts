@@ -280,6 +280,23 @@ export const conversation = {
     /** 有运行提示时按钮的可访问名。 */
     buttonWithNotices: (count: number) => `会话信息（运行提示 ${String(count)} 条）`,
     title: "会话信息",
+    /** 开场带的项目知识（需求「项目记忆、知识库与工作方式」4.5）：建线程那一刻列给 Agent 的文档与记忆。 */
+    opening: {
+      title: "开场带的项目知识",
+      hint: "建这个会话的线程时，开场说明里列给 Agent 的文档与记忆。之后文档改了、记忆删了，这里不变。",
+      unknown: "没有记录：不知道这个会话开场时带了哪些项目知识（记录这项信息之前建的会话、讨论里的任务、没关联项目的会话都没有记录）。",
+      knowledge: (listed: number, total: number) => `知识库：目录里列了 ${String(listed)} 篇（当时一共 ${String(total)} 篇，其余靠搜索找）`,
+      knowledgeBare: (total: number) => `知识库：没有列目录（当时一共 ${String(total)} 篇，靠搜索找）`,
+      noKnowledge: "知识库：没带（开关关着、没找到知识库、里面没有文档，或当时读不出来）",
+      entry: "入口文档",
+      evergreen: "常青文档",
+      requirement: "这条需求的文档",
+      memory: (listed: number, total: number) => `记忆：索引里列了 ${String(listed)} 条（当时一共 ${String(total)} 条）`,
+      memoryEmpty: "记忆：当时还没有记忆",
+      noMemory: "记忆：没带（记忆关着，或当时读不出来）",
+      more: (count: number) => `另有 ${String(count)} 项没列出`,
+      recordedAt: (time: string) => `记于 ${time}`,
+    },
     capabilities: {
       title: "能力",
       mcpTitle: "我的 MCP",

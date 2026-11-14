@@ -718,6 +718,42 @@ describe("开场带知识库", () => {
     expect(child.dynamicTools?.filter((tool) => tool.name.startsWith("suduo_docs_"))).toHaveLength(SUDUO_DOCS_TOOL_NAMES.length);
   });
 
+  it("开场带了什么（KV1）：开场内容里带一份清单——入口文档、常青文档与当前需求的文档的路径；没带的记成 null，不是不记", async () => {
+    const { context, knowledge, root } = contextSetup();
+    const none = await context.projectSetup({ locale: "zh-CN", projectRoot: root!, remoteProjectId: PROJECT });
+    expect(none.opening).toMatchObject({ knowledge: null, memory: null });
+    expect(typeof none.opening?.recordedAt).toBe("number");
+
+    context.setKnowledge(knowledge);
+    const project = await context.projectSetup({ locale: "zh-CN", projectRoot: root!, remoteProjectId: PROJECT });
+    expect(project.opening?.knowledge).toMatchObject({
+      docsPath: "docs",
+      entry: "docs/00_项目总览.md",
+      evergreen: ["docs/01_架构设计/总架构.md", "docs/06_经验沉淀/避坑.md"],
+      requirement: [],
+      evergreenMore: 0,
+      requirementMore: 0,
+    });
+    expect(project.opening?.knowledge?.total).toBeGreaterThan(3);
+    // 清单里的路径就是开场说明里列的那些。
+    for (const path of project.opening?.knowledge?.evergreen ?? []) expect(project.developerInstructions).toContain(path);
+
+    // 没有可列的目录：记下「没列目录、一共多少篇」。
+    const bare = contextSetup({ "docs/guide/安装.md": "# 安装\n\n步骤。\n", "docs/guide/使用.md": "# 使用\n\n说明。\n" });
+    bare.context.setKnowledge(bare.knowledge);
+    const opening = (await bare.context.projectSetup({ locale: "zh-CN", projectRoot: bare.root!, remoteProjectId: PROJECT })).opening;
+    expect(opening?.knowledge).toEqual({ docsPath: "docs", entry: null, evergreen: [], requirement: [], evergreenMore: 0, requirementMore: 0, total: 2 });
+  });
+
+  it("开场规则里说明工具名的叫法：Agent 拿到的名字可能少了前缀或带着别的前缀，按去掉前缀之后的整段名字找", async () => {
+    const { context, root } = contextSetup();
+    const zh = (await context.projectSetup({ locale: "zh-CN", projectRoot: root!, remoteProjectId: PROJECT })).developerInstructions;
+    expect(zh).toContain("- 这些说明里的工具名（suduo_xxx）是 SuDuo 的叫法");
+    expect(zh).toContain("mcp__suduo__xxx");
+    const en = (await context.projectSetup({ locale: "en", projectRoot: root!, remoteProjectId: PROJECT })).developerInstructions;
+    expect(en).toContain("Match on the whole name after suduo_ (for example docs_search)");
+  });
+
   it("文档都没归类成常青知识：不带一对空标记，只说有多少篇、用搜索找；工具照挂（独立复核）", async () => {
     const { context, knowledge, root } = contextSetup({ "docs/guide/安装.md": "# 安装\n\n步骤。\n", "docs/guide/使用.md": "# 使用\n\n说明。\n" });
     context.setKnowledge(knowledge);

@@ -134,6 +134,11 @@ export interface SessionDto {
   workspacePath?: string;
   /** 开场说明里注入的项目 AI 规范版本（多 Agent 协作 S11）；没注入不带。界面据此提示有新版本。 */
   rulesVersion?: number;
+  /**
+   * 只有单个会话的详情带：这个会话的开场说明里带了哪些项目知识（需求「项目记忆、知识库与工作方式」4.5，KV1）。
+   * 没有记录（这个功能之前建的会话、旧服务端）时不带——那是「不知道」，不是「没带」。
+   */
+  opening?: SessionOpeningDto;
   /** 只有单个会话的详情带：接续自哪个会话、被哪些会话接着做（需求 4.2「两个会话互相显示」）。 */
   links?: SessionLinksDto;
   /** 只有单个会话的详情带：本会话挂了哪些能力（能力层一期，需求 4.4）。旧服务端不返回。 */
@@ -937,4 +942,30 @@ export interface McpServerStatusDto {
     | "oAuth"
     | "unknown";
   toolCount: number;
+}
+
+/**
+ * 这个会话的开场说明里带了哪些项目知识（KV1）：建线程（或重建线程）那一刻的清单，只有路径与名字，没有正文。
+ * 之后文档改了、记忆删了，这里不变——它回答的是「Agent 开工时手里有什么」。
+ */
+export interface SessionOpeningDto {
+  /** 知识库段；没带（开关关着、没有知识库、读不出来）为 null。 */
+  knowledge: {
+    /** 知识库位置（相对项目的本机目录）。 */
+    docsPath: string;
+    /** 入口文档的路径；没有为 null。 */
+    entry: string | null;
+    /** 列进目录的常青文档、当前需求的文档（路径）。 */
+    evergreen: string[];
+    requirement: string[];
+    /** 没列出的各还有几篇。 */
+    evergreenMore: number;
+    requirementMore: number;
+    /** 当时知识库里一共多少篇（不含模板与归档）。 */
+    total: number;
+  } | null;
+  /** 记忆索引；没带（记忆关着、读不出来）为 null。`names` 是列进索引的名字，`total` 是当时一共多少条。 */
+  memory: { names: string[]; total: number } | null;
+  /** 记下的时间（毫秒）。 */
+  recordedAt: number;
 }

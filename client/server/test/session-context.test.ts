@@ -239,6 +239,13 @@ describe("SessionContextService.requirementSetup：开场需求卡", () => {
     remote.aiRules = { version: 4, content: "- 新规范" };
     await service.rebuildSetup(session.id);
     expect(sessions.getById(session.id)?.rulesVersion).toBe(4);
+    // 开场清单要等线程真建出来才写进会话（建不起来时会话还绑着旧线程，复核 1.1）：重建开场内容时先不写。
+    expect(sessions.openingSummary(session.id)).toBeNull();
+    service.rebuilt(session.id);
+    expect(JSON.parse(sessions.openingSummary(session.id) ?? "null")).toMatchObject({ knowledge: null, memory: null });
+    // 这一次没有清单（开场内容没生成出来）：新线程拿到的不是旧清单，记录清掉（不知道）。
+    service.rebuilt(session.id);
+    expect(sessions.openingSummary(session.id)).toBeNull();
     remote.fail.getProjectAiRules = new Error("404");
     const failed = await service.requirementSetup({ locale: "zh-CN", projectRoot: root, requirement: requirementFixture() });
     expect(failed.rulesVersion).toBeUndefined();

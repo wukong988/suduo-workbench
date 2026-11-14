@@ -12,6 +12,7 @@ const apiMocks = vi.hoisted(() => ({
   getKnowledgeDoc: vi.fn(),
   getKnowledgeHealth: vi.fn(),
   getKnowledgeSync: vi.fn(),
+  getKnowledgePendingWrapUp: vi.fn(),
   fetchKnowledgeRemote: vi.fn(),
 }));
 const toastMocks = vi.hoisted(() => ({ toast: vi.fn(), success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }));
@@ -29,6 +30,16 @@ vi.mock("../src/api/client.js", () => {
   }
   return { api: apiMocks, ApiClientError };
 });
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ to, params, children, ...rest }: { to: string; params?: Record<string, string>; children?: ReactNode } & Record<string, unknown>) => {
+    const href = Object.entries(params ?? {}).reduce((path, [key, value]) => path.replace(`$${key}`, value), to);
+    return (
+      <a href={href} {...rest}>
+        {children}
+      </a>
+    );
+  },
+}));
 vi.mock("sonner", () => ({
   toast: Object.assign(toastMocks.toast, { success: toastMocks.success, error: toastMocks.error, warning: toastMocks.warning, info: toastMocks.info }),
   Toaster: () => null,
@@ -55,6 +66,7 @@ import {
   summarizeKnowledge,
 } from "../src/features/project-knowledge/logic.js";
 import { ProjectKnowledgeSetting } from "../src/features/project-knowledge/ProjectKnowledgeSetting.js";
+import { KnowledgeCard } from "../src/features/project-knowledge/KnowledgeCard.js";
 import { RelatedDocs } from "../src/features/project-knowledge/RelatedDocs.js";
 import { applyLocalePreference } from "../src/i18n/locale.js";
 import { messagesFor } from "../src/i18n/messages/index.js";
@@ -751,5 +763,100 @@ describe("项目设置 › 知识库 › 体检：Lark 行也认看板（K4）",
     const result = await run({ lark: "partial", larkEndedColumns: ["已上线"] });
     expect(result).toContain(zh.health.status.larkPartial);
     expect($("project-knowledge-health-clean")?.dataset["complete"]).toBe("false");
+  });
+});
+
+describe("概览页的知识库卡片（KV3）", () => {
+  const card = () => $("overview-knowledge-card");
+  const pendingKeys = () => $$("overview-knowledge-pending-key").map((item) => item.textContent);
+
+  it("有多少文档、和远端差多少、哪些需求该收尾；SuDuo 需求的编号点了去那条需求，Lark 行的只显示", async () => {
+    apiMocks.getProjectKnowledge.mockResolvedValue(overview({ location: { state: "ready", projectRoot: "/Users/me/code/shop", versionControlled: true } }));
+    apiMocks.getKnowledgeSync.mockResolvedValue(syncOf({ behind: 2, uncommitted: 1 }));
+    apiMocks.getKnowledgePendingWrapUp.mockResolvedValue({ state: "ready", keys: ["LK-12", "REQ-4"], more: 0, incomplete: false, uncomparable: 0 });
+    await render(<KnowledgeCard projectId="p1" />);
+    expect($("overview-knowledge-docs")?.textContent).toBe(zh.card.docs(2, 4, 2, 1));
+    expect($("overview-knowledge-sync")?.dataset["warn"]).toBe("true");
+    expect($("overview-knowledge-sync")?.textContent).toBe("和远端有出入：落后远端 2 个提交，1 个文件改了没提交。");
+    expect($("overview-knowledge-pending")?.dataset["state"]).toBe("pending");
+    expect($("overview-knowledge-pending")?.textContent).toContain(zh.card.pending(2));
+    expect(pendingKeys()).toEqual(["LK-12", "REQ-4"]);
+    const links = $$("overview-knowledge-pending-key").map((item) => item.querySelector("a")?.getAttribute("href") ?? null);
+    expect(links[0]).toBeNull();
+    expect(links[1]).toContain("/requirements/4");
+  });
+
+  it("确实一致才说一致、确实没有才说没有；说不准的照实说（没核对过远端、看板没读全）", async () => {
+    apiMocks.getProjectKnowledge.mockResolvedValue(overview({ location: { state: "ready", projectRoot: "/Users/me/code/shop", versionControlled: true } }));
+    apiMocks.getKnowledgeSync.mockResolvedValue(syncOf());
+    apiMocks.getKnowledgePendingWrapUp.mockResolvedValue({ state: "ready", keys: [], more: 0, incomplete: false, uncomparable: 0 });
+    await render(<KnowledgeCard projectId="p1" />);
+    expect($("overview-knowledge-sync")?.textContent).toBe(zh.sync.same);
+    expect($("overview-knowledge-sync")?.dataset["warn"]).toBe("false");
+    expect($("overview-knowledge-pending")?.dataset["state"]).toBe("none");
+    expect($("overview-knowledge-pending")?.textContent).toBe(zh.card.pendingNone);
+    await act(async () => root?.unmount());
+    node?.remove();
+
+    apiMocks.getKnowledgeSync.mockResolvedValue(syncOf({ checkedAt: null }));
+    apiMocks.getKnowledgePendingWrapUp.mockResolvedValue({ state: "ready", keys: [], more: 0, incomplete: true, uncomparable: 0 });
+    await render(<KnowledgeCard projectId="p1" />);
+    expect($("overview-knowledge-sync")?.textContent).toBe(zh.card.syncUnsure);
+    expect($("overview-knowledge-pending")?.dataset["state"]).toBe("unsure");
+    expect($("overview-knowledge-pending")?.textContent).toBe(zh.card.pendingUnsure);
+    await act(async () => root?.unmount());
+    node?.remove();
+
+    // 需求文档认不出编号、一条都没比（复核 2.1）：不写「没有」，写明没法和看板比。
+    apiMocks.getKnowledgePendingWrapUp.mockResolvedValue({ state: "ready", keys: [], more: 0, incomplete: false, uncomparable: 2 });
+    await render(<KnowledgeCard projectId="p1" />);
+    expect($("overview-knowledge-pending")?.dataset["state"]).toBe("uncomparable");
+    expect($("overview-knowledge-pending")?.textContent).toBe(zh.card.pendingUncomparable(2));
+    await act(async () => root?.unmount());
+    node?.remove();
+
+    // 目录里有文档被忽略：是确定的问题，用警示色说出来（和知识库页签一致），不归到「说不准」。
+    apiMocks.getKnowledgeSync.mockResolvedValue(syncOf({ ignoredDocs: 3 }));
+    await render(<KnowledgeCard projectId="p1" />);
+    expect($("overview-knowledge-sync")?.textContent).toBe(zh.sync.ignoredDocs(3));
+    expect($("overview-knowledge-sync")?.dataset["warn"]).toBe("true");
+    await act(async () => root?.unmount());
+    node?.remove();
+
+    // 两次读取之间知识库目录找不到了：不知道，不写成没有。
+    apiMocks.getKnowledgePendingWrapUp.mockResolvedValue({ state: "missing", keys: [], more: 0, incomplete: false, uncomparable: 0 });
+    await render(<KnowledgeCard projectId="p1" />);
+    expect($("overview-knowledge-pending")?.dataset["state"]).toBe("unsure");
+  });
+
+  it("不在版本管理里的写明同事拿不到；该收尾的太多时只列前几条；查不出来时说查不出来", async () => {
+    apiMocks.getProjectKnowledge.mockResolvedValue(overview({ location: { state: "ready", projectRoot: "/Users/me/code/shop", versionControlled: false } }));
+    apiMocks.getKnowledgePendingWrapUp.mockResolvedValue({ state: "ready", keys: Array.from({ length: 9 }, (_, index) => `REQ-${String(index + 1)}`), more: 3, incomplete: true, uncomparable: 0 });
+    await render(<KnowledgeCard projectId="p1" />);
+    expect($("overview-knowledge-sync")?.textContent).toBe(zh.card.notVersioned);
+    expect($("overview-knowledge-pending")?.textContent).toContain(zh.card.pendingPartial(12));
+    expect(pendingKeys()).toHaveLength(6);
+    expect($("overview-knowledge-pending")?.textContent).toContain(zh.card.pendingMore(6));
+    await act(async () => root?.unmount());
+    node?.remove();
+
+    apiMocks.getKnowledgePendingWrapUp.mockRejectedValue(new Error("boom"));
+    await render(<KnowledgeCard projectId="p1" />);
+    expect($("overview-knowledge-pending")?.dataset["state"]).toBe("failed");
+  });
+
+  it("项目没关联本机目录、没有知识库、里面没有文档：卡片不显示，也不去问同步与看板", async () => {
+    for (const data of [
+      overview({ location: { state: "unmapped", projectRoot: null, versionControlled: null }, docs: [] }),
+      overview({ location: { state: "missing", projectRoot: "/Users/me/code/shop", versionControlled: null }, docs: [] }),
+      overview({ location: { state: "ready", projectRoot: "/Users/me/code/shop", versionControlled: true }, docs: [] }),
+    ]) {
+      apiMocks.getProjectKnowledge.mockResolvedValue(data);
+      await render(<KnowledgeCard projectId="p1" />);
+      expect(card()).toBeNull();
+      await act(async () => root?.unmount());
+      node?.remove();
+    }
+    expect(apiMocks.getKnowledgePendingWrapUp).not.toHaveBeenCalled();
   });
 });
