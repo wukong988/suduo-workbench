@@ -6,6 +6,10 @@
 
 ### Added
 
+- **See what the agent started with, plus a few knowledge base signals**:
+  - **Session info › Project knowledge given at the start**: the knowledge base documents and project memories listed to the agent when the session started, with counts and the full lists one click away. When an agent gets something wrong, check what it was given first. The list is as of the moment the session was created; sessions created before this feature have no record, and the panel says so.
+  - **Knowledge base card on the Overview page**: how many documents there are, how far the knowledge base is from the remote, and which requirements have ended on the board while their documents aren't wrapped up. Anything uncertain (never checked against the remote, board not fully read) is said as such. **Open knowledge base** jumps to the Knowledge base tab in project settings.
+  - When the health check compares Lark rows, rows missing from the board's view (views often filter out finished rows) are now read one by one instead of being reported as not compared.
 - **A requirement's status comes from its board, Lark rows included**: the board tracks requirements and documents hold knowledge, so where a requirement stands is whatever the board that manages it says; the status written in a document is only a label.
   - The **health check**'s status mismatches now cover requirement documents of Lark rows too: a row sitting in a column that counts as ended while its document isn't marked as ended (or the other way round) is listed. Which columns count as ended is judged by name for now (Done, Closed, Released, 已上线, 已完成 and the like; in-between stages such as “Dev done” don't count), and the recognized columns are shown. When the Lark table can't be read, no column can be recognized as ended, or the row isn't in the board's view, it says so instead of reporting nothing.
   - In the **session side panel**, a Lark row that has reached a column meaning done (Done, Released and the like; cancelled or archived columns don't count) while its documents aren't wrapped up now gets the wrap-up reminder as well.
