@@ -1,7 +1,7 @@
 import type { KnowledgeDocDto } from "@suduo/client-contracts";
 import { useQuery } from "@tanstack/react-query";
 import { FileTextIcon, ListChecksIcon } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { classifyFailure } from "../../feedback/classify.js";
 import { useT } from "../../i18n/provider.js";
 import { Badge } from "@/components/ui/badge";
@@ -15,9 +15,11 @@ import { projectKnowledgeQuery } from "./queries.js";
  * （需求文档、技术设计……），点开在右侧预览。没有关联文档时整段不显示（它是辅助信息，不占地方）；知识库读不出来时
  * 说「查不到：原因」并给重试，不显示成「没有」（同这个面板其余部分的约定）。
  * `onOpenDoc` 收文档的绝对路径（会话的文件预览认绝对路径）；没给时用自带的只读预览。
+ * 需求详情页、Lark 行详情页的侧栏也用它（K4，KB5）：不给 `onOpenDoc` 与 `wrapUp`，`headingLevel` 给 2（侧栏各段是二级标题）。
  *
  * `wrapUp`（K2-4，KW1–KW4）：给了就在这里放「交付收尾」——人点了，由会话替人给 Agent 发一条预置的话（SuDuo 自己不改文档）。
- * `completed` 是这条需求在看板上是不是「已完成」（不知道为 null，如 Lark 行）：已完成而文档里还有没写成已结束的，提示「文档还没收尾」。
+ * `completed` 是这条需求在看板上是不是做完了（SuDuo 需求看状态，Lark 行按所在的列名认；不知道为 null）：做完了而文档里还有没写成已结束的，
+ * 提示「文档还没收尾」。
  * 项目没有可用的知识库（没找到目录、开关关着）时不放这个入口；有知识库而这条需求还没有文档时，照样放（常青文档、决策、记忆也要收尾）。
  */
 export function RelatedDocs({
@@ -25,23 +27,27 @@ export function RelatedDocs({
   requirementKey,
   onOpenDoc,
   wrapUp,
+  headingLevel = 3,
 }: {
   projectId: string;
   requirementKey: string | null;
   onOpenDoc?: ((path: string) => void) | undefined;
   wrapUp?: { completed: boolean | null; onRequest(): void } | undefined;
+  headingLevel?: 2 | 3;
 }) {
   const t = useT();
   const text = t.projectKnowledge;
   const knowledge = useQuery({ ...projectKnowledgeQuery(projectId), enabled: requirementKey !== null });
   const [previewing, setPreviewing] = useState<KnowledgeDocDto | null>(null);
+  const headingId = useId();
+  const Heading = headingLevel === 2 ? "h2" : "h3";
   const docs = docsForRequirement(knowledge.data?.docs ?? [], requirementKey);
   if (requirementKey !== null && knowledge.isError && knowledge.data === undefined) {
     return (
-      <section className="flex flex-col gap-1.5" aria-labelledby="rm-related-docs" data-testid="requirement-related-docs" data-state="error">
-        <h3 id="rm-related-docs" className="m-0 text-small font-semibold text-foreground">
+      <section className="flex flex-col gap-1.5" aria-labelledby={headingId} data-testid="requirement-related-docs" data-state="error">
+        <Heading id={headingId} className="m-0 text-small font-semibold text-foreground">
           {text.related.title}
-        </h3>
+        </Heading>
         <div className="flex items-center gap-2 rounded-sm bg-danger-soft px-2.5 py-1.5 text-small text-foreground" role="alert">
           <span className="min-w-0 flex-1">{text.related.failed(classifyFailure(knowledge.error).message)}</span>
           <Button size="sm" variant="ghost" loading={knowledge.isFetching} onClick={() => void knowledge.refetch()} data-testid="requirement-related-docs-retry">
@@ -61,12 +67,12 @@ export function RelatedDocs({
     else setPreviewing(doc);
   };
   return (
-    <section className="flex flex-col gap-1.5" aria-labelledby="rm-related-docs" data-testid="requirement-related-docs">
+    <section className="flex flex-col gap-1.5" aria-labelledby={headingId} data-testid="requirement-related-docs">
       <div className="flex items-center gap-2">
-        <h3 id="rm-related-docs" className="m-0 min-w-0 flex-1 text-small font-semibold text-foreground" title={text.related.hint}>
+        <Heading id={headingId} className="m-0 min-w-0 flex-1 text-small font-semibold text-foreground" title={onOpenDoc === undefined ? text.related.hintPreview : text.related.hint}>
           {text.related.title}
           <span className="ml-1.5 font-normal text-subtle-foreground">{docs.length}</span>
-        </h3>
+        </Heading>
         {canWrapUp ? (
           <Button size="sm" variant={pending ? "secondary" : "ghost"} title={text.wrapUp.hint} onClick={() => wrapUp.onRequest()} data-testid="requirement-wrap-up">
             <ListChecksIcon />

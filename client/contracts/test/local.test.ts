@@ -6,6 +6,8 @@ import {
   attachmentInlinePreviewType,
   attachmentInlinePreviewTypeForFileName,
   isAttachmentInlinePreviewType,
+  larkColumnEndKind,
+  larkColumnLooksEnded,
 } from "../src/index.js";
 import type {
   LocalDirectoryEntryDto,
@@ -80,6 +82,59 @@ describe("附件在线预览白名单", () => {
     expect(attachmentInlinePreviewTypeForFileName("需求.pdf")).toBe("application/pdf");
     for (const fileName of ["logo.svg", "page.html", "data.xml", "app.js", "README", ".png", "x."]) {
       expect(attachmentInlinePreviewTypeForFileName(fileName), fileName).toBeNull();
+    }
+  });
+});
+
+describe("按列名认 Lark 看板的结束列（K4，KB3）", () => {
+  it("做完了的一类：整个名字是结束的词，或以「已完成」这类开头；前后的序号、符号、表情不算；尾巴上的英文得也是结束的词", () => {
+    for (const name of ["已上线", "已完成", "已发布", "已交付", "已验收", "已解决", "完成", "上线", "关闭", "验收通过", "Done", "CLOSED", "Released", "Resolved", "Finished", "9. 已上线 ✅", "✅ Done", "【已交付】", "已完成 (Done)", "已上线 2026", "已上線", "已關閉"]) {
+      expect(larkColumnEndKind(name), name).toBe("done");
+      expect(larkColumnLooksEnded(name), name).toBe(true);
+    }
+  });
+
+  it("不做了的一类：取消、归档、废弃、不做", () => {
+    for (const name of ["已取消", "已归档", "已废弃", "已拒绝", "取消", "归档", "不做", "Cancelled", "canceled", "Archived", "Won't do", "Rejected", "🗑 已取消", "已歸檔"]) {
+      expect(larkColumnEndKind(name), name).toBe("cancelled");
+      expect(larkColumnLooksEnded(name), name).toBe(true);
+    }
+  });
+
+  it("宁可少认：过程中的阶段、带「完成」「上线」字样但没结束的都不算；空的不算", () => {
+    for (const name of ["开发完成", "测试完成", "待上线", "准备上线", "上线中", "完成度", "已完成设计", "已上线前检查", "未完成", "需求评审", "开发中", "In progress", "Done review", "Ready to release", "", "  ", "✅"]) {
+      expect(larkColumnLooksEnded(name), name).toBe(false);
+    }
+    expect(larkColumnEndKind(null)).toBeNull();
+    expect(larkColumnEndKind(undefined)).toBeNull();
+  });
+
+  it("带进度、问号、没做成的记号，或「已完成」后面还跟着待验收、灰度这类说明的：不认（复核 B-中1）", () => {
+    for (const name of [
+      "50% 完成",
+      "80%完成",
+      "90% Done",
+      "3/5 done",
+      "❌ 完成",
+      "🚫 上线",
+      "⏳ 上线",
+      "× 完成",
+      "完成？",
+      "Complete?",
+      "完成（50%）",
+      "已完成（待验收）",
+      "已完成，未验收",
+      "已完成-待验收",
+      "已上线（待验证）",
+      "已上线（观察中）",
+      "已上线-灰度",
+      "已上线 10%",
+      "已发布(灰度)",
+      "已交付 待客户验收",
+      "已发布 v2",
+      "已完成 pending QA",
+    ]) {
+      expect(larkColumnLooksEnded(name), name).toBe(false);
     }
   });
 });

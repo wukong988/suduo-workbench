@@ -81,12 +81,24 @@ export const knowledge = {
     statusBoardCompleted: (path: string, key: string, docStatus: string | null) =>
       `- ${path}: ${key} is Completed on the board, but the document ${docStatus === null ? "has no status" : `says ${docStatus}`}`,
     statusDocEnded: (path: string, key: string, docStatus: string, board: string) => `- ${path}: the document says ${docStatus}, but ${key} is still ${board} on the board`,
-    statusUnavailable: "Status mismatches: not checked (the requirement statuses on the board couldn't be read; the team server may be unreachable).",
+    statusUnavailable: "Status mismatches: SuDuo requirements (the REQ-12 kind) were not checked; the requirement statuses on the board couldn't be read (the team server may be unreachable).",
     statusPartial: "Note: the project has too many requirements (or the board was too slow to read), so not all statuses were read and the status mismatches may be incomplete.",
     statusUncomparable: (count: number) =>
       `Note: ${plural("en", count, { one: "1 requirement document has", other: `${String(count)} requirement documents have` })} no recognizable SuDuo requirement number (neither the id in the front matter nor the start of the file name looks like REQ-12), so ${count === 1 ? "its status wasn't" : "their statuses weren't"} compared with the board.`,
-    larkSkipped: (count: number) =>
-      `${plural("en", count, { one: "1 requirement document of a Lark row wasn't", other: `${String(count)} requirement documents of Lark rows weren't` })} compared (column names are defined by each team, so it isn't known which column means ended).`,
+    statusLarkEnded: (path: string, key: string, column: string, docStatus: string | null) =>
+      `- ${path}: ${key} is in the "${column}" column of the Lark table (counted as ended), but the document ${docStatus === null ? "has no status" : `says ${docStatus}`}`,
+    statusLarkOpen: (path: string, key: string, docStatus: string, column: string) =>
+      `- ${path}: the document says ${docStatus}, but ${key} ${column === "" ? "has no column yet" : `is still in the "${column}" column`} of the Lark table`,
+    larkColumns: (columns: readonly string[]) => `Columns of the Lark table counted as ended, judged by name: ${columns.join(", ")}.`,
+    larkUnavailable: (count: number) =>
+      `${plural("en", count, { one: "1 requirement document for a Lark row wasn't", other: `${String(count)} requirement documents for Lark rows weren't` })} compared: the Lark table couldn't be read (not signed in to Lark, no table connected, or the read failed or was too slow).`,
+    larkUnrecognized: (count: number) =>
+      `${plural("en", count, { one: "1 requirement document for a Lark row wasn't", other: `${String(count)} requirement documents for Lark rows weren't` })} compared: no column of the Lark table could be recognized as ended from its name.`,
+    larkRowMissing: (count: number) =>
+      `${plural("en", count, { one: "1 requirement document for a Lark row wasn't", other: `${String(count)} requirement documents for Lark rows weren't` })} compared: the row isn't on the board that was read (not in the view, deleted, from a table connected earlier, or beyond what was read of a very large table).`,
+    larkDoneUnrecognized:
+      "Note: no column of the Lark table was recognized as meaning done (only cancelled or archived kinds were), so documents marked as ended whose rows aren't ended in the Lark table were not compared.",
+    larkPartial: "Note: the Lark table has too many rows to read them all, so the status mismatches for Lark rows may be incomplete.",
     staleTitle: (count: number) => `Evergreen documents that may be stale (${String(count)}): requirements have ended since their last update (estimated from dates)`,
     staleUndated: (count: number) =>
       `Note: ${plural("en", count, { one: "1 ended requirement has", other: `${String(count)} ended requirements have` })} no update date (updated) in the front matter of ${count === 1 ? "its" : "their"} documents and ${count === 1 ? "wasn't" : "weren't"} counted as ended since.`,
@@ -98,6 +110,24 @@ export const knowledge = {
     more: (count: number) => `  …and ${String(count)} more not listed.`,
     linksTruncated: "Note: not all links were checked (there are too many, or some documents are very large or have very long lines).",
     scanTruncated: "Note: the knowledge base is too large to take stock of completely, so the check only covers the part that was counted.",
+    /** Sync (K2-5): the knowledge base is shared only through the team's repository; what the agent reads may not be the latest. */
+    syncBehind: (count: number, checkedOn: string | null) =>
+      `Sync: the knowledge base is ${String(count)} ${plural("en", count, { one: "commit", other: "commits" })} behind the remote (${checkedOn === null ? "unknown when it was last checked against the remote" : `last checked against the remote on ${checkedOn}`}); what you read may not be the latest. Remind the user to pull.`,
+    syncUncommitted: (count: number) =>
+      `Sync: ${String(count)} ${plural("en", count, { one: "file in the knowledge base has", other: "files in the knowledge base have" })} uncommitted changes that others cannot read yet.`,
+    syncUnpushed: (count: number) =>
+      `Sync: ${String(count)} ${plural("en", count, { one: "commit that touches the knowledge base has", other: "commits that touch the knowledge base have" })} not been pushed, so others cannot read them yet.`,
+    syncNoUpstream: "Sync: there is no remote branch to compare with, so there is no way to tell whether it is behind or has unpushed commits.",
+    syncNeverChecked: "Sync: it isn't known when this was last checked against the remote, so it may be behind.",
+    syncIgnoredDocs: (count: number) =>
+      `Sync: ${String(count)} ${plural("en", count, { one: "document or folder in the knowledge base is", other: "documents or folders in the knowledge base are" })} ignored by the repository (.gitignore), so ${count === 1 ? "it" : "they"} won't be version-controlled and others can't read ${count === 1 ? "it" : "them"}.`,
+    syncUncommittedUnknown: "Sync: uncommitted changes could not be counted (reading the repository timed out or failed).",
+    syncUncounted: "Sync: commits behind and commits not pushed could not be counted (reading the repository timed out or failed).",
+    syncStale: (checkedOn: string, days: number) =>
+      `Sync: this was last checked against the remote on ${checkedOn}, more than ${String(days)} days ago, so it may be behind. Remind the user to check.`,
+    syncUntracked: "Sync: the knowledge base is not under version control, so others cannot read these documents.",
+    syncIgnored: "Sync: the knowledge base folder is ignored by its repository (as good as not under version control), so others cannot read these documents.",
+    syncUnknown: "Sync: not checked (the repository state could not be read, or git is not installed on this machine).",
     unreadable: (count: number) => `Note: ${plural("en", count, { one: "1 document couldn't", other: `${String(count)} documents couldn't` })} be read and ${count === 1 ? "wasn't" : "weren't"} checked.`,
   },
 

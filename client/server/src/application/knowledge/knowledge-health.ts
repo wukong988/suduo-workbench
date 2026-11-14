@@ -1,4 +1,13 @@
-import { KNOWLEDGE_LIMITS, type KnowledgeDocDto, type KnowledgeHealthBrokenLink, type KnowledgeHealthStaleDoc, type KnowledgeHealthStatusMismatch } from "@suduo/client-contracts";
+import {
+  KNOWLEDGE_LIMITS,
+  larkColumnEndKind,
+  larkColumnLooksEnded,
+  type KnowledgeDocDto,
+  type KnowledgeHealthBrokenLink,
+  type KnowledgeHealthResponse,
+  type KnowledgeHealthStaleDoc,
+  type KnowledgeHealthStatusMismatch,
+} from "@suduo/client-contracts";
 import type { RequirementStatus } from "@suduo/cloud-contracts";
 import { isEndedStatus } from "./doc-meta.js";
 
@@ -44,28 +53,78 @@ export function hasComparableRequirements(docs: readonly KnowledgeDocDto[]): boo
   return requirementDocs(docs).some((doc) => requirementNumberOf(doc.requirementKey) !== null);
 }
 
+/** Lark 表里各行所在的列（K4，KB1）：按 LK 编号。`complete` 为假 = 行太多没读全。 */
+export interface LarkRowStatuses {
+  /** LK 编号 → 这一行所在的列名（没有分列值为 null）。读到的看板里没有这一行（不在视图里、已被删）的不在这里。 */
+  byNumber: ReadonlyMap<number, string | null>;
+  /** 看板的全部列名：认哪几列算结束用（KB3）。 */
+  columns: readonly string[];
+  complete: boolean;
+}
+
 /**
- * 状态对不上（KH3）：按需求比——这条需求的需求文档（有「自己的编号就是它」的只看那几篇）全部写成已结束才算文档已结束。
- * 看板只有「已完成」算结束、「暂缓」不参与；看板上找不到这个编号的不列。返回：对不上的（未截断）、比了几条需求、
- * 没比的 Lark 行需求文档数、认不出 SuDuo 需求编号所以没比的需求文档数。
+ * 把读到的 Lark 看板与外部条目（LK 编号 ↔ 行）对成 `LarkRowStatuses`。读到的看板里没有的行（不在视图里、已被删、属于换表前的旧表、
+ * 表太大没读到）不放进去——体检按「没比」数出来。
+ */
+export function larkRowStatusesOf(
+  board: { columns: ReadonlyArray<{ key: string; name: string | null }>; records: ReadonlyArray<{ recordId: string; column: string }>; truncated: boolean },
+  items: ReadonlyArray<{ recordId: string; number: number }>,
+): LarkRowStatuses {
+  const columnNames = new Map(board.columns.map((column) => [column.key, column.name]));
+  const columnOf = new Map(board.records.map((record) => [record.recordId, columnNames.get(record.column) ?? null]));
+  const byNumber = new Map<number, string | null>();
+  for (const item of items) {
+    const column = columnOf.get(item.recordId);
+    if (column !== undefined) byNumber.set(item.number, column);
+  }
+  return { byNumber, columns: board.columns.flatMap((column) => (column.name === null ? [] : [column.name])), complete: !board.truncated };
+}
+
+/** `LK-12` → 12；不是 Lark 行的编号返回 null。 */
+function larkNumberOf(requirementKey: string | null): number | null {
+  if (requirementKey === null || !requirementKey.startsWith("LK-")) return null;
+  const digits = requirementKey.slice(3);
+  return /^\d{1,9}$/u.test(digits) ? Number(digits) : null;
+}
+
+/** 有没有 Lark 行的需求文档：没有就不用去读 Lark 表。 */
+export function hasLarkRequirements(docs: readonly KnowledgeDocDto[]): boolean {
+  return requirementDocs(docs).some((doc) => larkNumberOf(doc.requirementKey) !== null);
+}
+
+/**
+ * 状态对不上（KH3、KB1）：按需求比——这条需求的需求文档（有「自己的编号就是它」的只看那几篇）全部写成已结束才算文档已结束。
+ * SuDuo 需求认 SuDuo 看板：只有「已完成」算结束、「暂缓」不参与；看板上找不到这个编号的不列。
+ * Lark 行认它在 Lark 表里所在的列：哪几列算结束按列名认（KB3）；读不到 Lark 表、一列都认不出、读到的看板里没有这一行的不比，
+ * 数出来（KB4）。返回：对不上的（未截断）、各比了几条、没比的各有几篇。
  */
 export function statusMismatches(
   docs: readonly KnowledgeDocDto[],
   details: ReadonlyMap<string, DocDetails>,
   board: BoardStatuses,
-): { items: KnowledgeHealthStatusMismatch[]; compared: number; larkSkipped: number; uncomparable: number } {
+  lark: LarkRowStatuses | null = null,
+): {
+  items: KnowledgeHealthStatusMismatch[];
+  compared: number;
+  larkSkipped: number;
+  uncomparable: number;
+  lark: NonNullable<KnowledgeHealthResponse["lark"]>;
+  larkEndedColumns: string[];
+  larkCompared: number;
+  larkDoneRecognized: boolean;
+} {
   const groups = new Map<string, KnowledgeDocDto[]>();
-  let larkSkipped = 0;
+  const larkGroups = new Map<string, KnowledgeDocDto[]>();
   let uncomparable = 0;
-  for (const doc of requirementDocs(docs)) {
-    if (requirementNumberOf(doc.requirementKey) === null) {
-      if (doc.requirementKey !== null && /^LK-\d{1,9}$/u.test(doc.requirementKey)) larkSkipped += 1;
-      else uncomparable += 1;
-      continue;
-    }
-    const group = groups.get(doc.requirementKey!);
-    if (group === undefined) groups.set(doc.requirementKey!, [doc]);
+  const add = (map: Map<string, KnowledgeDocDto[]>, key: string, doc: KnowledgeDocDto): void => {
+    const group = map.get(key);
+    if (group === undefined) map.set(key, [doc]);
     else group.push(doc);
+  };
+  for (const doc of requirementDocs(docs)) {
+    if (requirementNumberOf(doc.requirementKey) !== null) add(groups, doc.requirementKey!, doc);
+    else if (larkNumberOf(doc.requirementKey) !== null) add(larkGroups, doc.requirementKey!, doc);
+    else uncomparable += 1;
   }
   const items: KnowledgeHealthStatusMismatch[] = [];
   let compared = 0;
@@ -83,8 +142,37 @@ export function statusMismatches(
       items.push({ path: doc.path, title: doc.title, requirementKey: key, docStatus: doc.status, boardStatus: status, kind: "doc_ended" });
     }
   }
+
+  // Lark 行：一列都认不出时不比——不把所有行都当成没结束（KB3）。
+  const larkDocs = [...larkGroups.values()].reduce((sum, group) => sum + group.length, 0);
+  const larkEndedColumns = lark === null ? [] : lark.columns.filter((name) => larkColumnLooksEnded(name));
+  // 只认出取消、归档这类，没认出表示「做完了」的列：真正的完成列多半叫了个没认出的名字，这时「文档已结束而表里没结束」这一向不比。
+  const larkDoneRecognized = lark !== null && lark.columns.some((name) => larkColumnEndKind(name) === "done");
+  const larkState = larkGroups.size === 0 ? "none" : lark === null ? "unavailable" : larkEndedColumns.length === 0 ? "unrecognized" : lark.complete ? "checked" : "partial";
+  let larkSkipped = 0;
+  let larkCompared = 0;
+  if (larkState === "unavailable" || larkState === "unrecognized") {
+    larkSkipped = larkDocs;
+  } else if (lark !== null) {
+    for (const [key, group] of larkGroups) {
+      const column = lark.byNumber.get(larkNumberOf(key)!);
+      if (column === undefined) {
+        larkSkipped += group.length;
+        continue;
+      }
+      larkCompared += 1;
+      const basis = basisOf(group, details);
+      const open = basis.filter((doc) => !isEndedStatus(doc.status));
+      if (larkColumnLooksEnded(column)) {
+        for (const doc of open) items.push({ path: doc.path, title: doc.title, requirementKey: key, docStatus: doc.status, boardStatus: column ?? "", managedBy: "lark", kind: "board_completed" });
+      } else if (open.length === 0 && larkDoneRecognized) {
+        const doc = basis[0]!;
+        items.push({ path: doc.path, title: doc.title, requirementKey: key, docStatus: doc.status, boardStatus: column ?? "", managedBy: "lark", kind: "doc_ended" });
+      }
+    }
+  }
   items.sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
-  return { items, compared, larkSkipped, uncomparable };
+  return { items, compared, larkSkipped, uncomparable, lark: larkState, larkEndedColumns, larkCompared, larkDoneRecognized };
 }
 
 /**

@@ -19,6 +19,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { DocPreviewDialog } from "./DocPreviewDialog.js";
 import { KnowledgeHealth } from "./KnowledgeHealth.js";
+import { KnowledgeSync } from "./KnowledgeSync.js";
 import { groupDocsByRequirement, groupDocsByType, summarizeKnowledge, type DocTotals } from "./logic.js";
 import { projectKnowledgeKeys, projectKnowledgeQuery } from "./queries.js";
 
@@ -100,6 +101,7 @@ export function ProjectKnowledgeSetting({ projectId }: { projectId: string }) {
                   {text.notVersioned}
                 </Banner>
               ) : null}
+              <KnowledgeSync projectId={projectId} />
               {data.truncated ? <Banner tone="warning">{text.truncated(KNOWLEDGE_LIMITS.docs)}</Banner> : null}
               {data.docs.length === 0 ? (
                 <p className="m-0 rounded-md border border-dashed border-border px-3 py-6 text-center text-small text-muted-foreground" data-testid="project-knowledge-empty">

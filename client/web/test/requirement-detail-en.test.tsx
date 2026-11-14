@@ -34,6 +34,7 @@ const apiMocks = vi.hoisted(() => ({
   saveCommentFileAsAttachment: vi.fn(),
   getCommentFile: vi.fn(),
   uploadRequirementAttachment: vi.fn(),
+  getProjectKnowledge: vi.fn(),
   commentFileUrl: (id: string, disposition?: string) => `/api/v2/comment-files/${id}/content${disposition === "inline" ? "?disposition=inline" : ""}`,
   requirementAttachmentDownloadUrl: (id: string) => `/api/v2/attachments/${id}/content`,
   artifactVersionFileDownloadUrl: (versionId: string, fileId: string) => `/api/v2/artifact-versions/${versionId}/files/${fileId}`,
@@ -495,6 +496,49 @@ describe("中文界面照旧", () => {
     const addDescription = [...node.querySelectorAll("button")].find((button) => button.textContent === "添加描述：背景、目标、验收标准……支持 Markdown");
     await act(async () => addDescription?.click());
     expect(node.querySelector("[data-testid='description-editor']")?.textContent).toContain("支持 Markdown · ⌘⏎ 保存 · Esc 放弃");
+  });
+});
+
+describe("需求详情页的相关文档（K4，KB5）", () => {
+  const knowledgeDoc = (path: string, title: string, requirementKey: string) => ({
+    path,
+    title,
+    docType: "requirement",
+    typeInferred: false,
+    lifecycle: "process",
+    status: "delivering",
+    ended: false,
+    requirementKey,
+    chars: 1200,
+    lines: 30,
+    modifiedAt: Date.now(),
+    hasFrontmatter: true,
+  });
+
+  it("侧栏列出知识库里这条需求的文档（按编号对上），只读、没有交付收尾；别的需求的不列", async () => {
+    applyLocalePreference("zh-CN");
+    apiMocks.getProjectKnowledge.mockResolvedValue({
+      settings: { enabled: true, docsPath: "docs" },
+      location: { state: "ready", projectRoot: "/code/shop", versionControlled: true },
+      truncated: false,
+      docs: [knowledgeDoc("docs/02_需求设计/REQ-7-导出.md", "订单导出", "REQ-7"), knowledgeDoc("docs/02_需求设计/REQ-8-别的.md", "别的需求", "REQ-8")],
+    });
+    const node = await renderDetail();
+    const related = node.querySelector("aside[aria-label='需求属性'] [data-testid='requirement-related-docs']");
+    expect([...(related?.querySelectorAll("[data-testid='requirement-related-doc']") ?? [])].map((item) => item.getAttribute("data-path"))).toEqual(["docs/02_需求设计/REQ-7-导出.md"]);
+    expect(node.querySelector("[data-testid='requirement-wrap-up']")).toBeNull();
+  });
+
+  it("这条需求在知识库里没有文档时不占地方", async () => {
+    applyLocalePreference("zh-CN");
+    apiMocks.getProjectKnowledge.mockResolvedValue({
+      settings: { enabled: true, docsPath: "docs" },
+      location: { state: "ready", projectRoot: "/code/shop", versionControlled: true },
+      truncated: false,
+      docs: [],
+    });
+    const node = await renderDetail();
+    expect(node.querySelector("[data-testid='requirement-related-docs']")).toBeNull();
   });
 });
 

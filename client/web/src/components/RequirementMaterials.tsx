@@ -1,5 +1,5 @@
 import { QueryClientContext, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { SessionContextDto, SessionExternalItemDto } from "@suduo/client-contracts";
+import { larkColumnEndKind, type SessionContextDto, type SessionExternalItemDto } from "@suduo/client-contracts";
 import { formatExternalItemNumber } from "@suduo/cloud-contracts";
 import { DownloadIcon, ExternalLinkIcon, FileTextIcon, Maximize2Icon, PaperclipIcon, RefreshCwIcon, RotateCwIcon } from "lucide-react";
 import { useCallback, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
@@ -616,8 +616,9 @@ function LarkRowPanel({
         projectId={remoteProjectId}
         requirementKey={item.number === null ? null : formatExternalItemNumber("lark", item.number)}
         onOpenDoc={onOpenDoc}
-        // Lark 的分列是团队自己起的名字，SuDuo 不知道哪一列算做完：不提示，入口照给。
-        wrapUp={onWrapUp === undefined ? undefined : { completed: null, onRequest: onWrapUp }}
+        // 这一行是不是做完了：按它所在的列名认（K4，KB3），只认「做完了」那一类——取消、归档的列不提示「需求做完了」。
+        // 还没读到这一行、Lark 现在用不了时不知道（不提示，入口照给）。
+        wrapUp={onWrapUp === undefined ? undefined : { completed: current === undefined || !ready ? null : larkColumnEndKind(current.column?.name) === "done", onRequest: onWrapUp }}
       />
     </div>
   );

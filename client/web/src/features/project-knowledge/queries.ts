@@ -9,12 +9,23 @@ export const projectKnowledgeKeys = {
   all: ["project-knowledge"] as const,
   project: (projectId: string) => ["project-knowledge", projectId] as const,
   doc: (projectId: string, path: string) => ["project-knowledge", projectId, "doc", path] as const,
+  /** 在项目键之下：点页签右上角的刷新时一起重读。 */
+  sync: (projectId: string) => ["project-knowledge", projectId, "sync"] as const,
 };
 
 export function projectKnowledgeQuery(projectId: string) {
   return queryOptions({
     queryKey: projectKnowledgeKeys.project(projectId),
     queryFn: ({ signal }) => api.getProjectKnowledge(projectId, { signal }),
+    staleTime: 10_000,
+  });
+}
+
+/** 同步状态（K2-5）：每次读本机 git，不联网。 */
+export function knowledgeSyncQuery(projectId: string) {
+  return queryOptions({
+    queryKey: projectKnowledgeKeys.sync(projectId),
+    queryFn: ({ signal }) => api.getKnowledgeSync(projectId, { signal }),
     staleTime: 10_000,
   });
 }

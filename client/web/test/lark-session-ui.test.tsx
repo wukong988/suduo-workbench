@@ -20,6 +20,7 @@ const apiMocks = vi.hoisted(() => ({
   larkConnection: vi.fn(),
   larkRecord: vi.fn(),
   larkRecordComments: vi.fn(),
+  getProjectKnowledge: vi.fn(),
   externalBoard: vi.fn(),
   externalItems: vi.fn(),
   externalItemActivity: vi.fn(),
@@ -460,6 +461,63 @@ describe("会话里的 Lark（需求 4.5、4.6、11.2）", () => {
     replies: [{ id: `${id}-r0`, author: { openId: "ou_pm", name: "产品", isMe: false }, createdAt: new Date().toISOString(), segments: [{ type: "text" as const, text }], hasImages: false }],
   });
   const longText = Array.from({ length: 12 }, (_, index) => `第 ${String(index + 1)} 行说明`).join("\n");
+
+  it("这一行所在的列按列名算结束、它的文档还没标结束：提示交付收尾；没结束的列、读不到这一行时不提示（K4，KB3）", async () => {
+    const knowledge = {
+      settings: { enabled: true, docsPath: "docs" },
+      location: { state: "ready", projectRoot: "/code/shop", versionControlled: true },
+      truncated: false,
+      docs: [
+        {
+          path: "docs/02_需求设计/LK-12-注册流程.md",
+          title: "注册流程简化",
+          docType: "requirement",
+          typeInferred: false,
+          lifecycle: "process",
+          status: "delivering",
+          ended: false,
+          requirementKey: "LK-12",
+          chars: 1200,
+          lines: 30,
+          modifiedAt: Date.now(),
+          hasFrontmatter: true,
+        },
+      ],
+    };
+    apiMocks.getProjectKnowledge.mockResolvedValue(knowledge);
+    const unmount = async () => {
+      await act(async () => root?.unmount());
+      host?.remove();
+      root = null;
+      host = null;
+    };
+    const view = () => <RequirementMaterials context={{ status: "ready", value: external }} onRetryContext={() => undefined} onNavigate={() => undefined} onWrapUp={() => undefined} />;
+    apiMocks.larkRecord.mockResolvedValue(larkRecord({ column: { name: "9. 已上线 ✅", color: 3 } }));
+    await render(view());
+    expect($("requirement-wrap-up")).not.toBeNull();
+    expect($("requirement-wrap-up-pending")).not.toBeNull();
+    await unmount();
+
+    // 列名不算结束（「开发完成」只是过程中的一步）：入口在，不提示。
+    apiMocks.larkRecord.mockResolvedValue(larkRecord({ column: { name: "开发完成", color: 5 } }));
+    await render(view());
+    expect($("requirement-wrap-up")).not.toBeNull();
+    expect($("requirement-wrap-up-pending")).toBeNull();
+    await unmount();
+
+    // 走到「已取消」这类的列：不是做完了，不提示「需求做完了，去收尾」。
+    apiMocks.larkRecord.mockResolvedValue(larkRecord({ column: { name: "已取消", color: 1 } }));
+    await render(view());
+    expect($("requirement-wrap-up")).not.toBeNull();
+    expect($("requirement-wrap-up-pending")).toBeNull();
+    await unmount();
+
+    // 读不到这一行（Lark 报错）：不知道在哪一列，不提示。
+    apiMocks.larkRecord.mockRejectedValue(new Error("boom"));
+    await render(view());
+    expect($("requirement-wrap-up")).not.toBeNull();
+    expect($("requirement-wrap-up-pending")).toBeNull();
+  });
 
   it("右栏「需求」标签：头部 LK-n、Lark 标记、分列，↻ / 打开这一行 / 在 Lark 打开；正文是这一行的完整内容（会话右栏需求完整内容 4.2）", async () => {
     apiMocks.larkRecord.mockResolvedValue(

@@ -1,4 +1,4 @@
-import { KNOWLEDGE_LIMITS, isKnowledgeDocType, normalizeRequirementKey, type KnowledgeDocDto } from "@suduo/client-contracts";
+import { KNOWLEDGE_LIMITS, KNOWLEDGE_SYNC_STALE_DAYS, isKnowledgeDocType, normalizeRequirementKey, type KnowledgeDocDto, type KnowledgeSyncDto } from "@suduo/client-contracts";
 import type { RequirementStatus } from "@suduo/cloud-contracts";
 import { ApiError } from "../api-error.js";
 import type { DocSection } from "../knowledge/doc-sections.js";
@@ -24,23 +24,31 @@ export class DocsTools {
     const c = t.check;
     return this.guard(f, async () => {
       if (this.deps.knowledge.check === undefined) return failure(t.reply.unavailable);
-      const { state, health } = await this.deps.knowledge.check(ctx.remoteProjectId);
+      const { state, health, sync } = await this.deps.knowledge.check(ctx.remoteProjectId);
       if (state === "disabled") return failure(t.reply.disabled);
       if (health === null) return failure(t.reply.unavailable);
       const statusTotal = health.statusMismatches.length + health.statusMismatchMore;
       const staleTotal = health.stale.length + health.staleMore;
+      // Lark 行比了没有（K4）：较早的结果里没有这一项，有没比的就按读不到算。
+      const larkState = health.lark ?? (health.larkSkipped > 0 ? "unavailable" : "none");
+      const larkColumns = (larkState === "checked" || larkState === "partial") && (health.larkEndedColumns ?? []).length > 0 ? [c.larkColumns(health.larkEndedColumns ?? [])] : [];
       // 没查、没查全的先说（放在标题后面：回包整体有长度上限，放在最后会被截掉）。没查不等于没问题。
       const notes = [
         ...(health.board === "unavailable" ? [c.statusUnavailable] : []),
         ...(health.board === "partial" ? [c.statusPartial] : []),
         ...(health.statusUncomparable > 0 ? [c.statusUncomparable(health.statusUncomparable)] : []),
-        ...(health.larkSkipped > 0 ? [c.larkSkipped(health.larkSkipped)] : []),
+        ...(larkState === "partial" ? [c.larkPartial] : []),
+        ...((larkState === "checked" || larkState === "partial") && health.larkDoneRecognized === false ? [c.larkDoneUnrecognized] : []),
+        ...(health.larkSkipped > 0
+          ? [larkState === "unavailable" ? c.larkUnavailable(health.larkSkipped) : larkState === "unrecognized" ? c.larkUnrecognized(health.larkSkipped) : c.larkRowMissing(health.larkSkipped)]
+          : []),
         ...(health.staleUndated > 0 ? [c.staleUndated(health.staleUndated)] : []),
         ...(health.linksTruncated ? [c.linksTruncated] : []),
         ...(health.scanTruncated ? [c.scanTruncated] : []),
         ...(health.unreadable > 0 ? [c.unreadable(health.unreadable)] : []),
       ];
-      const lines = [c.header(health.docs), ...notes];
+      // 同步情况（KG6）：和「查没查全」无关，单独一组放在说明前面；核对过、数字都是 0 时不占篇幅。
+      const lines = [c.header(health.docs), ...syncLines(sync, c), ...larkColumns, ...notes];
       let used = lines.reduce((sum, line) => sum + line.length + 1, 0);
       // 一类发现：标题 + 各条；整体快到上限时这一类只列前面的，写明还有多少。
       const group = (title: string, items: readonly string[], more: number): void => {
@@ -64,7 +72,11 @@ export class DocsTools {
         group(
           c.statusTitle(statusTotal),
           health.statusMismatches.map((item) =>
-            item.kind === "board_completed"
+            item.managedBy === "lark"
+              ? item.kind === "board_completed"
+                ? c.statusLarkEnded(item.path, item.requirementKey, item.boardStatus, item.docStatus)
+                : c.statusLarkOpen(item.path, item.requirementKey, item.docStatus ?? "", item.boardStatus)
+              : item.kind === "board_completed"
               ? c.statusBoardCompleted(item.path, item.requirementKey, item.docStatus)
               : c.statusDocEnded(item.path, item.requirementKey, item.docStatus ?? "", statusLabel(item.boardStatus as RequirementStatus, ctx.locale)),
           ),
@@ -269,6 +281,34 @@ function childLines(f: ToolFormat, children: readonly DocSection[]): string[] {
     lines.push(line);
   }
   return lines.length < children.length ? [...lines, t.reply.readChildrenMore(children.length - lines.length)] : lines;
+}
+
+/**
+ * 体检回包里的同步情况（KG6）：落后、没提交、没推送、被忽略的文档各一句；比不了、数不出来的照实说（KG3）。
+ * 最近核对过、数字都是 0 时一句都不写。`undefined` = 调用方没给这一项（不写）；`null` = 读同步情况时出错了（写明没查）。
+ */
+function syncLines(sync: KnowledgeSyncDto | null | undefined, c: ToolFormat["t"]["knowledge"]["check"]): string[] {
+  if (sync === undefined) return [];
+  if (sync === null) return [c.syncUnknown];
+  if (sync.state === "not_ready") return [];
+  if (sync.state === "untracked") return [c.syncUntracked];
+  if (sync.state === "ignored") return [c.syncIgnored];
+  if (sync.state !== "ready") return [c.syncUnknown];
+  const checkedOn = sync.checkedAt === null ? null : dayText(Date.parse(sync.checkedAt));
+  const stale = sync.checkedAt !== null && Date.now() - Date.parse(sync.checkedAt) > KNOWLEDGE_SYNC_STALE_DAYS * 86_400_000;
+  const tracked = sync.upstream !== null;
+  return [
+    ...(sync.behind !== null && sync.behind > 0 ? [c.syncBehind(sync.behind, checkedOn)] : []),
+    ...(sync.uncommitted !== null && sync.uncommitted > 0 ? [c.syncUncommitted(sync.uncommitted)] : []),
+    ...(sync.unpushed !== null && sync.unpushed > 0 ? [c.syncUnpushed(sync.unpushed)] : []),
+    ...(sync.ignoredDocs !== null && sync.ignoredDocs > 0 ? [c.syncIgnoredDocs(sync.ignoredDocs)] : []),
+    ...(sync.uncommitted === null ? [c.syncUncommittedUnknown] : []),
+    ...(tracked ? [] : [c.syncNoUpstream]),
+    ...(tracked && (sync.behind === null || sync.unpushed === null) ? [c.syncUncounted] : []),
+    // 落后是 0 但不知道什么时候核对的、或者核对已经是很久以前：不能当成没落后。
+    ...(tracked && sync.behind === 0 && checkedOn === null ? [c.syncNeverChecked] : []),
+    ...(tracked && sync.behind === 0 && checkedOn !== null && stale ? [c.syncStale(checkedOn, KNOWLEDGE_SYNC_STALE_DAYS)] : []),
+  ];
 }
 
 /** 本机时区的「2026-11-13」。 */

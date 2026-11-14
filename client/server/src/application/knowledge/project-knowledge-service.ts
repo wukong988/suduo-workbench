@@ -9,6 +9,8 @@ import {
   type KnowledgeHealthBrokenLink,
   type KnowledgeHealthResponse,
   type KnowledgeLocationState,
+  type KnowledgeSyncDto,
+  type KnowledgeSyncFetchResponse,
   type ProjectKnowledgeResponse,
   type ProjectKnowledgeSettingsDto,
 } from "@suduo/client-contracts";
@@ -17,8 +19,9 @@ import { ApiError } from "../api-error.js";
 import { extractLinks, localLinkPath } from "./doc-links.js";
 import { childSections, matchSection, sectionText, sliceWhole, type DocSection, type SectionMatch } from "./doc-sections.js";
 import { KnowledgeContentCache, searchable } from "./knowledge-content.js";
-import { capBrokenLinks, hasComparableRequirements, staleEvergreen, statusMismatches, type BoardStatuses } from "./knowledge-health.js";
+import { capBrokenLinks, hasComparableRequirements, hasLarkRequirements, staleEvergreen, statusMismatches, type BoardStatuses, type LarkRowStatuses } from "./knowledge-health.js";
 import { KnowledgeScanner, isKnowledgeDocFile, isSkippedKnowledgeDirectory } from "./knowledge-scanner.js";
+import { emptySync, fetchKnowledgeRemote, readKnowledgeSync, type GitRunner } from "./knowledge-sync.js";
 
 /** 知识库目录找到了没有、在哪。 */
 interface KnowledgeLocation {
@@ -165,6 +168,13 @@ export class ProjectKnowledgeService {
        * 不传时这一项按没查算。
        */
       boardStatuses?(remoteProjectId: string): Promise<BoardStatuses | null>;
+      /**
+       * Lark 表里各行所在的列（体检把 Lark 行的需求文档也比上，K4）。读不到（没接表、没登录 Lark、读取失败）抛错或回 null；
+       * 不传时 Lark 行按没比算。
+       */
+      larkStatuses?(remoteProjectId: string): Promise<LarkRowStatuses | null>;
+      /** 跑 git 的方式（同步状态用，K2-5）；不传用这台机器的 git。 */
+      git?: GitRunner;
     },
   ) {
     this.scanner = deps.scanner ?? new KnowledgeScanner();
@@ -570,11 +580,23 @@ export class ProjectKnowledgeService {
     const links = capBrokenLinks(broken);
     const stale = staleEvergreen(live, details, references);
 
-    // 状态：有认得出 SuDuo 需求编号的需求文档才去问看板。
+    // 状态：有认得出 SuDuo 需求编号的需求文档才去问看板；有 Lark 行的需求文档才去读 Lark 表（K4）。两边各问各的，一边读不到不影响另一边。
     const comparable = hasComparableRequirements(live);
     const provider = this.deps.boardStatuses;
-    const board = !comparable || provider === undefined ? null : await Promise.resolve().then(() => provider(projectId)).catch(() => null);
-    const mismatches = statusMismatches(live, details, board ?? { byNumber: new Map(), complete: true });
+    const larkProvider = this.deps.larkStatuses;
+    const [board, lark] = await Promise.all([
+      !comparable || provider === undefined
+        ? null
+        : Promise.resolve()
+            .then(() => provider(projectId))
+            .catch(() => null),
+      !hasLarkRequirements(live) || larkProvider === undefined
+        ? null
+        : Promise.resolve()
+            .then(() => larkProvider(projectId))
+            .catch(() => null),
+    ]);
+    const mismatches = statusMismatches(live, details, board ?? { byNumber: new Map(), complete: true }, lark);
     return {
       ...result,
       docs: live.length,
@@ -583,6 +605,10 @@ export class ProjectKnowledgeService {
       statusMismatchMore: Math.max(0, mismatches.items.length - KNOWLEDGE_LIMITS.healthItems),
       statusCompared: mismatches.compared,
       larkSkipped: mismatches.larkSkipped,
+      lark: mismatches.lark,
+      larkEndedColumns: mismatches.larkEndedColumns,
+      larkCompared: mismatches.larkCompared,
+      larkDoneRecognized: mismatches.larkDoneRecognized,
       statusUncomparable: mismatches.uncomparable,
       stale: stale.items.slice(0, KNOWLEDGE_LIMITS.healthStale),
       staleMore: Math.max(0, stale.items.length - KNOWLEDGE_LIMITS.healthStale),
@@ -595,11 +621,29 @@ export class ProjectKnowledgeService {
     };
   }
 
-  /** 体检工具用：开关关着、没有知识库各回各的状态（KS8）。 */
-  async check(projectId: string): Promise<{ state: KnowledgeToolState; health: KnowledgeHealthResponse | null }> {
-    if (!this.settings(projectId).enabled) return { state: "disabled", health: null };
-    const health = await this.health(projectId);
-    return health.state === "ready" ? { state: "ready", health } : { state: "unavailable", health: null };
+  /** 体检工具用：开关关着、没有知识库各回各的状态（KS8）。同步情况一并带上（KG6）；读不出来为 null。 */
+  async check(projectId: string): Promise<{ state: KnowledgeToolState; health: KnowledgeHealthResponse | null; sync: KnowledgeSyncDto | null }> {
+    if (!this.settings(projectId).enabled) return { state: "disabled", health: null, sync: null };
+    const [health, sync] = await Promise.all([this.health(projectId), this.sync(projectId).catch(() => null)]);
+    return health.state === "ready" ? { state: "ready", health, sync } : { state: "unavailable", health: null, sync: null };
+  }
+
+  /** 知识库和远端差多少（K2-5，KG1–KG3）：只读本机 git，不联网。 */
+  async sync(projectId: string): Promise<KnowledgeSyncDto> {
+    const location = await this.locate(projectId, this.settings(projectId).docsPath);
+    if (location.docsDir === null) return emptySync("not_ready");
+    return readKnowledgeSync(location.docsDir, location.versionControlled === true, this.deps.git);
+  }
+
+  /** 核对远端（KG4）：人点了才联网取一次远端的最新情况；没核对上只回原因，本机的情况照常给。 */
+  async syncFetch(projectId: string): Promise<KnowledgeSyncFetchResponse> {
+    const location = await this.locate(projectId, this.settings(projectId).docsPath);
+    if (location.docsDir === null) return { sync: emptySync("not_ready"), failure: null, detail: null };
+    const inRepository = location.versionControlled === true;
+    const before = await readKnowledgeSync(location.docsDir, inRepository, this.deps.git);
+    if (before.state !== "ready") return { sync: before, failure: null, detail: null };
+    const outcome = await fetchKnowledgeRemote(location.docsDir, this.deps.git);
+    return { sync: await readKnowledgeSync(location.docsDir, inRepository, this.deps.git), failure: outcome.failure, detail: outcome.detail };
   }
 
   /** 工具用：开关、位置、路径校验、清点信息、正文，一次取齐。 */

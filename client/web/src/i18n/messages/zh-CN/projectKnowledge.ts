@@ -99,6 +99,8 @@ export const projectKnowledge = {
     title: "相关文档",
     count: (count: number) => `${String(count)} 篇`,
     hint: "知识库里关联到这条需求的文档，点开在右侧预览。",
+    /** 不在会话里（需求详情页、Lark 行详情页）：点开是弹出的只读预览。 */
+    hintPreview: "知识库里关联到这条需求的文档，点开预览。",
     failed: (reason: string) => `相关文档查不到：${reason}`,
     retry: "重试",
     none: "知识库里还没有关联到这条需求的文档。",
@@ -119,7 +121,37 @@ export const projectKnowledge = {
       "2. 常青文档：这条需求改动了什么；项目总览、架构、模块规格、接口文档里哪些段落要跟着更新（写出文档与章节）。\n" +
       "3. 决策：过程中定下的、以后还要遵守的决定，哪些值得写成决策记录，各用一句话说明。\n" +
       "4. 记忆与结论：这条需求的项目记忆里，哪些已经过时可以删、哪些并进结论笔记、哪些其实跨需求都用得上（去掉需求标签留着）；结论笔记要不要补上最终结论。\n" +
+      "等我确认、你改完之后：列出这次改了哪些文件，提醒我把知识库的改动提交并推送（推上去同事的 Agent 才读得到）；你不要自己提交、推送。\n" +
       "SuDuo 给了你查知识库、项目记忆、结论笔记的工具：在你的工具清单里找名字里带 suduo 的（前后可能还有别的前缀），其中带 docs、memory、notes 的就是，先用它们查；确实没有就直接读工作目录里的文件。列完就停下等我。",
+  },
+  /** 同步状态（K2-5）：知识库在团队共用的仓库里才是共享的。只告知，SuDuo 不替人同步。 */
+  sync: {
+    title: "同步",
+    hint: "知识库放在团队共用的 git 仓库里，同事的 Agent 才读得到。",
+    where: (branch: string | null, upstream: string | null) =>
+      branch === null ? "现在没在任何分支上" : upstream === null ? `分支 ${branch}` : `分支 ${branch}，对应远端的 ${upstream}`,
+    behind: (count: number) => `落后远端 ${String(count)} 个提交`,
+    uncommitted: (count: number) => `${String(count)} 个文件改了没提交`,
+    unpushed: (count: number) => `${String(count)} 个提交没推送`,
+    same: "和远端一致。",
+    localClean: "本机没有没提交的改动。",
+    uncommittedUnknown: "没提交的改动没数出来。",
+    noUpstream: "没有对应的远端分支：有没有落后、有没有没推送的，比不了。",
+    uncounted: "落后、没推送的提交数没数出来（读仓库超时或出错）。",
+    ignoredDocs: (count: number) => `知识库目录里有 ${String(count)} 处文档被仓库忽略（.gitignore），不会进版本管理，同事拿不到。`,
+    checkedAt: (time: string) => `上次和远端核对：${time}（「落后」是按那时远端的样子算的）`,
+    neverChecked: "不知道上次什么时候和远端核对的：有没有落后说不准，点「核对远端」看一下。",
+    checkedStale: (time: string) => `上次和远端核对：${time}，已经过了很久，有没有落后说不准，点「核对远端」看一下。`,
+    fetched: "已和远端核对。",
+    fetch: "核对远端",
+    fetchHint: "联网取一次远端的最新情况（git fetch）。不改你的文件，不拉取、不推送。",
+    fetchTimeout: "没核对上：30 秒内没取完（远端没回应，或要取的太多）。可以在终端里自己跑一次 git fetch。",
+    fetchNoRemote: "这个仓库没有设置远端，没有可核对的。",
+    fetchFailed: (detail: string | null) => `没核对上：${detail ?? "git 没说原因（可能没网，或者需要登录）"}`,
+    noGit: "这台机器上没有 git，看不了同步情况。",
+    ignored: "知识库目录被所在的仓库忽略了（.gitignore），等于没进版本管理：文档没有版本历史，同事也拿不到。",
+    unknown: "读不了这个仓库的状态，同步情况没查。",
+    failed: (reason: string) => `同步情况没读出来：${reason}`,
   },
   /** 体检（K2-4）：只读，人点了才跑。 */
   health: {
@@ -137,10 +169,18 @@ export const projectKnowledge = {
       title: (count: number) => `状态对不上（${String(count)}）`,
       boardCompleted: (key: string, docStatus: string | null) => `看板上 ${key} 是「已完成」，文档${docStatus === null ? "没写状态" : `写的是 ${docStatus}`}`,
       docEnded: (key: string, docStatus: string, board: string) => `文档写的是 ${docStatus}，看板上 ${key} 还是「${board}」`,
-      unavailable: "状态对不上：没查。读不到看板上的需求状态，可能没连上团队服务器。",
+      unavailable: "状态对不上：SuDuo 需求（REQ-12 这样的）没查。读不到看板上的需求状态，可能没连上团队服务器。",
       partial: "项目的需求太多（或看板读得太慢），看板状态没读全，「状态对不上」可能不全。",
       uncomparable: (count: number) => `有 ${String(count)} 篇需求文档认不出 SuDuo 需求编号（头部的 id、文件名开头都不是 REQ-12 这样的），它们的状态没和看板比。`,
-      larkSkipped: (count: number) => `另有 ${String(count)} 篇 Lark 行的需求文档没比：分列的名字是团队自己定的，不知道哪一列算结束。`,
+      /** Lark 行（K4）：认它在 Lark 表里所在的列；哪几列算结束是按列名认的。 */
+      larkEnded: (key: string, column: string, docStatus: string | null) => `Lark 表里 ${key} 在「${column}」这一列（算结束），文档${docStatus === null ? "没写状态" : `写的是 ${docStatus}`}`,
+      larkOpen: (key: string, docStatus: string, column: string) => `文档写的是 ${docStatus}，Lark 表里 ${key} ${column === "" ? "还没有分列" : `还在「${column}」这一列`}`,
+      larkColumns: (columns: readonly string[]) => `Lark 表里按列名认这几列算结束：${columns.join("、")}。`,
+      larkUnavailable: (count: number) => `另有 ${String(count)} 篇 Lark 行的需求文档没比：读不到 Lark 表（没登录 Lark、项目没接表、读取失败或太慢）。`,
+      larkUnrecognized: (count: number) => `另有 ${String(count)} 篇 Lark 行的需求文档没比：从列名认不出 Lark 表的哪一列算结束。`,
+      larkRowMissing: (count: number) => `另有 ${String(count)} 篇 Lark 行的需求文档没比：对应的行不在读到的看板里（不在视图里、已被删、属于换表前的旧表，或表太大没读到）。`,
+      larkDoneUnrecognized: "Lark 表里没认出表示「做完了」的列（只认出了取消、归档这类），「文档标了结束而 Lark 表里还没结束」这一向没比。",
+      larkPartial: "Lark 表的行太多没读全，Lark 行的「状态对不上」可能不全。",
     },
     stale: {
       title: (count: number) => `常青文档可能过时（${String(count)}）`,

@@ -43,10 +43,16 @@ export function KnowledgeHealth({ projectId, docs, onPreview }: { projectId: str
   const statusTotal = result === null ? 0 : result.statusMismatches.length + result.statusMismatchMore;
   const staleTotal = result === null ? 0 : result.stale.length + result.staleMore;
   const nothingFound = result !== null && statusTotal === 0 && staleTotal === 0 && result.brokenLinkTotal === 0;
+  // Lark 行比了没有（K4）：较早的本机服务不给这一项，有没比的就按读不到算。
+  const larkState = result === null ? "none" : (result.lark ?? (result.larkSkipped > 0 ? "unavailable" : "none"));
+  const larkCompared = larkState === "checked" || larkState === "partial";
+  const larkColumns = result === null || !larkCompared ? [] : (result.larkEndedColumns ?? []);
+  // 只认出取消、归档这类的列：「文档标了结束而表里没结束」这一向没比。
+  const larkOneWay = result !== null && larkCompared && result.larkDoneRecognized === false;
   // 有没查、没查全的：只能说「查到的部分没有发现问题」，不说成没问题（三态表达）。
   const incomplete =
     result !== null &&
-    (result.board !== "checked" || result.statusUncomparable > 0 || result.larkSkipped > 0 || result.staleUndated > 0 || result.linksTruncated || result.scanTruncated || result.unreadable > 0);
+    (result.board !== "checked" || result.statusUncomparable > 0 || result.larkSkipped > 0 || larkState === "partial" || larkOneWay || result.staleUndated > 0 || result.linksTruncated || result.scanTruncated || result.unreadable > 0);
   return (
     <section className="flex shrink-0 flex-col gap-2 rounded-md border border-border px-3 py-2.5" data-testid="project-knowledge-health">
       <div className="flex items-center gap-2">
@@ -76,20 +82,44 @@ export function KnowledgeHealth({ projectId, docs, onPreview }: { projectId: str
             <p className="m-0 text-warning" data-testid="project-knowledge-health-board-unavailable">
               {text.status.unavailable}
             </p>
-          ) : statusTotal === 0 ? null : (
+          ) : null}
+          {statusTotal === 0 ? null : (
             <Group title={text.status.title(statusTotal)} kind="status" more={result.statusMismatchMore}>
               {result.statusMismatches.map((item) => (
                 <Finding key={item.path} path={item.path} title={item.title} onOpen={open}>
-                  {item.kind === "board_completed"
-                    ? text.status.boardCompleted(item.requirementKey, item.docStatus)
-                    : text.status.docEnded(item.requirementKey, item.docStatus ?? "", boardLabel(item.boardStatus))}
+                  {item.managedBy === "lark"
+                    ? item.kind === "board_completed"
+                      ? text.status.larkEnded(item.requirementKey, item.boardStatus, item.docStatus)
+                      : text.status.larkOpen(item.requirementKey, item.docStatus ?? "", item.boardStatus)
+                    : item.kind === "board_completed"
+                      ? text.status.boardCompleted(item.requirementKey, item.docStatus)
+                      : text.status.docEnded(item.requirementKey, item.docStatus ?? "", boardLabel(item.boardStatus))}
                 </Finding>
               ))}
             </Group>
           )}
           {result.board === "partial" ? <p className="m-0 text-warning">{text.status.partial}</p> : null}
           {result.statusUncomparable > 0 ? <p className="m-0 text-warning">{text.status.uncomparable(result.statusUncomparable)}</p> : null}
-          {result.larkSkipped > 0 ? <p className="m-0 text-subtle-foreground">{text.status.larkSkipped(result.larkSkipped)}</p> : null}
+          {larkState === "partial" ? <p className="m-0 text-warning">{text.status.larkPartial}</p> : null}
+          {larkOneWay ? (
+            <p className="m-0 text-warning" data-testid="project-knowledge-health-lark-one-way">
+              {text.status.larkDoneUnrecognized}
+            </p>
+          ) : null}
+          {result.larkSkipped > 0 ? (
+            <p className="m-0 text-warning" data-testid="project-knowledge-health-lark-skipped" data-reason={larkState}>
+              {larkState === "unavailable"
+                ? text.status.larkUnavailable(result.larkSkipped)
+                : larkState === "unrecognized"
+                  ? text.status.larkUnrecognized(result.larkSkipped)
+                  : text.status.larkRowMissing(result.larkSkipped)}
+            </p>
+          ) : null}
+          {larkColumns.length > 0 ? (
+            <p className="m-0 text-subtle-foreground" data-testid="project-knowledge-health-lark-columns">
+              {text.status.larkColumns(larkColumns)}
+            </p>
+          ) : null}
           {staleTotal === 0 ? null : (
             <Group title={text.stale.title(staleTotal)} kind="stale" more={result.staleMore}>
               {result.stale.map((item) => (

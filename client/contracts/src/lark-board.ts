@@ -326,3 +326,46 @@ export interface LarkRecordCommentsDto {
   unattributed: number;
   fetchedAt: string;
 }
+
+/**
+ * 按列名认 Lark 看板的这一列算不算「结束」（需求「项目记忆、知识库与工作方式」K4，KB3）：分列是团队自己起的名字，
+ * 先按名字认、宁可少认。两类：done 做完了（已上线、已完成、Done……），cancelled 不做了（已取消、归档、Won't do……）。
+ *
+ * 规则：去掉前后的序号、符号、表情之后，整个名字是词表里的词；或以「已完成」这类开头，后面不再有中文字、
+ * 英文词也都是结束的词（「已完成 (Done)」算，「已完成设计」「已上线（待验证）」「已上线-灰度」不算）。
+ * 名字里带进度（`50%`、`3/5`）、问号、没做成或还在等的记号（❌、⏳……）的一律不认。
+ * 认错的最坏结果是多一条或少一条提示；认出了哪几列，界面与回包都写明。
+ */
+export type LarkColumnEndKind = "done" | "cancelled";
+
+/* eslint-disable no-restricted-syntax -- 这里的中文是用来认团队在 Lark 里起的列名的（团队的列名多半是中文），不是界面文字 */
+const DONE_COLUMN_NAMES = new Set(["完成", "上线", "结束", "关闭", "验收通过", "done", "completed", "complete", "closed", "released", "shipped", "launched", "delivered", "resolved", "fixed", "finished"]);
+const CANCELLED_COLUMN_NAMES = new Set(["取消", "归档", "废弃", "不做", "cancelled", "canceled", "archived", "rejected", "wontfix", "won't do", "wont do"]);
+/* eslint-enable no-restricted-syntax */
+const DONE_COLUMN_PREFIX = /^(已完成|已上线|已上線|已发布|已發布|已發佈|已交付|已结束|已結束|已关闭|已關閉|已验收|已驗收|已解决|已解決|已修复|已修復|已结项|已結項)/u;
+const CANCELLED_COLUMN_PREFIX = /^(已取消|已归档|已歸檔|已废弃|已廢棄|已下线|已下線|已拒绝|已拒絕)/u;
+const NOT_ENDED_MARK = /[%/?❌🚫⏳⌛×✗✘⛔🚧🔜]/u;
+const EAST_ASIAN_LETTER = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+
+export function larkColumnEndKind(name: string | null | undefined): LarkColumnEndKind | null {
+  if (name === null || name === undefined) return null;
+  // 全角的 ％、？、（ 等先变成半角。
+  const text = name.normalize("NFKC").toLowerCase();
+  if (NOT_ENDED_MARK.test(text)) return null;
+  const core = text.replace(/^[^\p{L}]+/u, "").replace(/[^\p{L}]+$/u, "");
+  if (core === "") return null;
+  if (DONE_COLUMN_NAMES.has(core)) return "done";
+  if (CANCELLED_COLUMN_NAMES.has(core)) return "cancelled";
+  const done = DONE_COLUMN_PREFIX.exec(core);
+  const prefix = done ?? CANCELLED_COLUMN_PREFIX.exec(core);
+  if (prefix === null) return null;
+  const tail = core.slice(prefix[0].length);
+  if (EAST_ASIAN_LETTER.test(tail)) return null;
+  const words = tail.split(/[^a-z']+/u).filter((word) => word !== "");
+  if (!words.every((word) => DONE_COLUMN_NAMES.has(word) || CANCELLED_COLUMN_NAMES.has(word))) return null;
+  return done === null ? "cancelled" : "done";
+}
+
+export function larkColumnLooksEnded(name: string | null | undefined): boolean {
+  return larkColumnEndKind(name) !== null;
+}

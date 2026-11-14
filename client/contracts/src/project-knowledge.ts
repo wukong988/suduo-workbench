@@ -173,9 +173,11 @@ export interface KnowledgeHealthStatusMismatch {
   requirementKey: string;
   /** 文档头部写的状态，原样；没写为 null。 */
   docStatus: string | null;
-  /** 看板上的状态（SuDuo 需求状态的取值，如 `completed`、`in_development`）。 */
+  /** 看板上的状态：SuDuo 需求是状态的取值（如 `completed`、`in_development`）；Lark 行是它所在的列名（没有分列值为空串）。 */
   boardStatus: string;
-  /** board_completed 看板已完成、文档没写成已结束；doc_ended 文档写着已结束、看板不是已完成。 */
+  /** 这条需求由哪边管（K4，KB1）：缺省是 SuDuo 看板；`lark` 是 Lark 表里的一行。 */
+  managedBy?: "lark";
+  /** board_completed 看板上已结束、文档没写成已结束；doc_ended 文档写着已结束、看板上还没结束。 */
   kind: "board_completed" | "doc_ended";
 }
 
@@ -218,8 +220,22 @@ export interface KnowledgeHealthResponse {
   statusMismatchMore: number;
   /** 和看板比了几条需求（看板上有、不是暂缓的）。 */
   statusCompared: number;
-  /** Lark 行的需求文档有几篇没比（不知道哪一列算结束）。 */
+  /** Lark 行的需求文档有几篇没比：原因看 `lark`（unavailable、unrecognized 时是全部；checked、partial 时是读到的看板里没有这一行的）。 */
   larkSkipped: number;
+  /**
+   * Lark 行的状态比了没有（K4，KB3、KB4）：none 没有 Lark 行的需求文档；checked 比了；partial 行太多没读全；
+   * unavailable 读不到 Lark 表（没登录、没接表、读取失败）；unrecognized 读到了但从列名认不出哪一列算结束——后两种是没比。
+   */
+  lark?: "none" | "checked" | "partial" | "unavailable" | "unrecognized";
+  /** 按列名认出来算结束的列（给人核对认得对不对）。 */
+  larkEndedColumns?: string[];
+  /** 和 Lark 表比了几条。 */
+  larkCompared?: number;
+  /**
+   * 认出了表示「做完了」的列没有（只认出取消、归档这类时为 false）：没认出时「文档标了结束而 Lark 表里没结束」这一向不比
+   * ——不然真正的完成列没被认出，所有已交付的文档都会被列出来（KB3）。
+   */
+  larkDoneRecognized?: boolean;
   /** 认不出 SuDuo 需求编号（头部的 id、文件名开头都不是 `REQ-12` 这样的）所以没比的需求文档有几篇。 */
   statusUncomparable: number;
   stale: KnowledgeHealthStaleDoc[];
@@ -236,4 +252,44 @@ export interface KnowledgeHealthResponse {
   /** 知识库太大没清点完；有几篇读不了（都没查到）。 */
   scanTruncated: boolean;
   unreadable: number;
+}
+
+/**
+ * 知识库和远端差多少（需求「项目记忆、知识库与工作方式」K2-5 同步状态，KG1–KG6）。
+ * - not_ready 没有可用的知识库目录；no_git 这台机器没有 git；untracked 不在任何 git 仓库里；
+ *   ignored 在仓库里但目录被忽略了（等于没进版本管理）；unknown 在仓库里但读不了它的状态；ready 读到了。
+ */
+export type KnowledgeSyncState = "not_ready" | "no_git" | "untracked" | "ignored" | "unknown" | "ready";
+
+/** 上次和远端核对超过这么多天：「落后 0」不再当真，界面与体检回包都要说一句（KG3、KG6）。 */
+export const KNOWLEDGE_SYNC_STALE_DAYS = 7;
+
+/** 数字都只算改到知识库目录的（KG2）；比不了、数不出来的为 null，不是 0（KG3）。 */
+export interface KnowledgeSyncDto {
+  state: KnowledgeSyncState;
+  /** 当前分支；没在分支上为 null。 */
+  branch: string | null;
+  /** 对应的远端分支（`origin/main`）；没有为 null——落后与没推送都比不了。跟踪的是本机另一条分支不算。 */
+  upstream: string | null;
+  /** 知识库目录里改了没提交的文件数（含新文件）。 */
+  uncommitted: number | null;
+  /** 知识库目录里被仓库忽略（.gitignore）的文档有几处（一篇 Markdown 或一个目录算一处）：它们不会进版本管理。 */
+  ignoredDocs: number | null;
+  /** 本地有、远端没有的提交里改到知识库的。 */
+  unpushed: number | null;
+  /** 远端有、本地没有的提交里改到知识库的——按上次核对时远端的样子算。 */
+  behind: number | null;
+  /** 上次与远端核对成功的时间；不知道为 null（核对失败不算）。 */
+  checkedAt: string | null;
+}
+
+/** 核对远端没成的原因：timeout 超过时限；no_remote 这个仓库没有远端；failed 其他（没网、要输密码等）。 */
+export type KnowledgeSyncFetchFailure = "timeout" | "no_remote" | "failed";
+
+/** 核对远端（KG4）：没核对上不是错误，`failure` 给原因，`sync` 照常是本机当前的情况。 */
+export interface KnowledgeSyncFetchResponse {
+  sync: KnowledgeSyncDto;
+  failure: KnowledgeSyncFetchFailure | null;
+  /** git 的原话（截短、去掉网址里的凭据）；没有为 null。 */
+  detail: string | null;
 }

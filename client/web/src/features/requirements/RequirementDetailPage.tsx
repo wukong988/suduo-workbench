@@ -42,6 +42,7 @@ import { AiCollabSection } from "./sections/AiCollab.js";
 import { PendingCommentFiles, useCommentFiles, type SentBatch } from "./sections/CommentFiles.js";
 import { MaterialsPanel, renamePastedImage } from "./sections/Materials.js";
 import { RequirementRooms } from "../rooms/sections/RequirementRooms.js";
+import { RelatedDocs } from "../project-knowledge/RelatedDocs.js";
 import { formatDateTime, formatRelativeTime } from "../../ui/format.js";
 
 /**
@@ -769,6 +770,8 @@ function PropertiesRail({
         </dd>
       </dl>
       <LocalDirectory projectId={projectId} />
+      {/* 知识库里这条需求的文档（K4，KB5）：按编号在本机对上，只读；交付收尾在会话里。 */}
+      <RelatedDocs projectId={projectId} requirementKey={requirement.number > 0 ? requirementCode(requirement.number) : null} headingLevel={2} />
       <section className="flex flex-col gap-2">
         <h2 className="m-0 flex items-center gap-2 text-small font-semibold">
           {t.requirementDetail.localSessions.heading}

@@ -13,6 +13,7 @@ import { useOptionalSessionLauncher } from "../../../app/shell/SessionLauncher.j
 import { LocalDirectory } from "../../requirements/RequirementDetailPage.js";
 import { LocalSessions } from "../../requirements/sections/LocalSessions.js";
 import { AiCollabSection } from "../../requirements/sections/AiCollab.js";
+import { RelatedDocs } from "../../project-knowledge/RelatedDocs.js";
 import { LarkRoomButton, LarkRooms, type LarkRowRef } from "../../rooms/sections/LarkRooms.js";
 import { LarkOptionChip, PriorityBadge } from "./LarkCard.js";
 import { useLarkConnection } from "../connection.js";
@@ -236,6 +237,8 @@ function LarkPropertiesRail({
         </dd>
       </dl>
       <LocalDirectory projectId={projectId} />
+      {/* 知识库里这一行的文档（K4，KB5）：按 LK 编号在本机对上，只读；还没有编号时没有。 */}
+      {anchor === null ? null : <RelatedDocs projectId={projectId} requirementKey={anchorCode(anchor)} headingLevel={2} />}
       <section className="flex flex-col gap-2">
         <h2 className="m-0 text-small font-semibold">{text.sessions}</h2>
         <LocalSessions projectId={projectId} larkRow={{ recordId, tableId }} />

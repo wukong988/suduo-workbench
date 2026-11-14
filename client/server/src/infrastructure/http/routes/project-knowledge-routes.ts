@@ -1,4 +1,11 @@
-import type { KnowledgeDocContentResponse, KnowledgeHealthResponse, ProjectKnowledgeResponse, ProjectKnowledgeSettingsDto } from "@suduo/client-contracts";
+import type {
+  KnowledgeDocContentResponse,
+  KnowledgeHealthResponse,
+  KnowledgeSyncDto,
+  KnowledgeSyncFetchResponse,
+  ProjectKnowledgeResponse,
+  ProjectKnowledgeSettingsDto,
+} from "@suduo/client-contracts";
 import type { FastifyInstance } from "fastify";
 import { ApiError } from "../../../application/api-error.js";
 import type { ProjectKnowledgeService } from "../../../application/knowledge/project-knowledge-service.js";
@@ -27,6 +34,16 @@ export function registerProjectKnowledgeRoutes(server: FastifyInstance, dependen
   // 体检（K2-4）：只读；人点了才算（读各篇正文、问看板上的需求状态）。
   server.get<{ Params: ProjectParams }>("/api/v1/project-knowledge/:projectId/health", async (request): Promise<KnowledgeHealthResponse> =>
     knowledge.health(projectIdOf(request.params)),
+  );
+
+  // 同步状态（K2-5）：读本机 git，不联网。
+  server.get<{ Params: ProjectParams }>("/api/v1/project-knowledge/:projectId/sync", async (request): Promise<KnowledgeSyncDto> =>
+    knowledge.sync(projectIdOf(request.params)),
+  );
+
+  // 核对远端：人点了才联网（git fetch）。没核对上回 200 带原因，不当成错误。
+  server.post<{ Params: ProjectParams }>("/api/v1/project-knowledge/:projectId/sync/fetch", async (request): Promise<KnowledgeSyncFetchResponse> =>
+    knowledge.syncFetch(projectIdOf(request.params)),
   );
 
   server.get<{ Params: ProjectParams; Querystring: { path?: string } }>(

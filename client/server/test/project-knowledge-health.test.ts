@@ -15,7 +15,8 @@ import {
 import type { RequirementStatus } from "@suduo/cloud-contracts";
 import { extractLinks, localLinkPath } from "../src/application/knowledge/doc-links.js";
 import { declaredDate, isEndedStatus } from "../src/application/knowledge/doc-meta.js";
-import type { BoardStatuses } from "../src/application/knowledge/knowledge-health.js";
+import { larkRowStatusesOf, type BoardStatuses, type LarkRowStatuses } from "../src/application/knowledge/knowledge-health.js";
+import type { GitRunner } from "../src/application/knowledge/knowledge-sync.js";
 import { ProjectKnowledgeService } from "../src/application/knowledge/project-knowledge-service.js";
 import { mcpToolSpecsFor, sessionToolSpecs, suDuoToolRisk } from "../src/application/session-tools/catalog.js";
 import { DocsTools } from "../src/application/session-tools/docs-tools.js";
@@ -60,9 +61,29 @@ const FILES: Record<string, string> = {
 
 const BOARD: Record<number, RequirementStatus> = { 1: "completed", 2: "completed", 3: "in_development", 4: "completed", 5: "on_hold" };
 
+/** 体检的用例不关心同步情况（另有测试）：给一个「在仓库里、和远端一致、核对过」的 git，回包里就没有同步那几句。 */
+const syncedGit = (root: string): GitRunner => {
+  const fetchHead = join(root, "FETCH_HEAD.fake");
+  writeFileSync(fetchHead, "0000000\t\tbranch 'main' of example.invalid:team/repo\n");
+  return async (_cwd, args) => {
+    const command = args.join(" ");
+    const ok = (stdout: string) => ({ ok: true as const, stdout });
+    if (command === "rev-parse --show-toplevel") return ok(`${root}\n`);
+    if (command.endsWith("FETCH_HEAD")) return ok(`${fetchHead}\n`);
+    if (command.startsWith("symbolic-ref")) return ok("main\n");
+    if (command.startsWith("status")) return ok("");
+    if (command.startsWith("for-each-ref")) return ok("refs/remotes/origin/main\torigin\trefs/heads/main\n");
+    if (command.startsWith("rev-parse -q --verify")) return ok("0000000\n");
+    if (command === "remote get-url origin") return ok("git@example.invalid:team/repo.git\n");
+    if (command.startsWith("rev-list")) return ok("0\n");
+    return { ok: false, reason: "failed", exitCode: 1, stderr: "" };
+  };
+};
+
 function setup(files: Record<string, string> = FILES, board: (() => Promise<BoardStatuses | null>) | null = async () => ({ byNumber: new Map(Object.entries(BOARD).map(([number, status]) => [Number(number), status])), complete: true })) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "suduo-kb-health-")));
   temporaryPaths.push(root);
+  const git = syncedGit(root);
   for (const [path, content] of Object.entries(files)) {
     const target = join(root, ...path.split("/"));
     mkdirSync(dirname(target), { recursive: true });
@@ -75,6 +96,7 @@ function setup(files: Record<string, string> = FILES, board: (() => Promise<Boar
   const knowledge = new ProjectKnowledgeService({
     settings: new ProjectKnowledgeSettingsRepository(database),
     rootOf: (projectId) => (projectId === PROJECT ? root : null),
+    git,
     ...(board === null
       ? {}
       : {
@@ -242,7 +264,7 @@ describe("体检工具与接口", () => {
     expect(result.contentItems[0]).toMatchObject({ verbatim: true });
     expect(text(result).split("\n")).toEqual([
       "知识库体检（查了 10 篇文档）。这只是检查结果，没有改任何东西。",
-      "另有 1 篇 Lark 行的需求文档没比（分列的名字是团队自己定的，不知道哪一列算结束）。",
+      "另有 1 篇 Lark 行的需求文档没比：读不到 Lark 表（没登录 Lark、项目没接表、读取失败或太慢）。",
       "",
       "状态对不上（2）：需求文档写的状态和看板上的不一致",
       "- docs/02_需求设计/REQ-3-登录.md：文档写的是 delivered，看板上 REQ-3 还是「开发中」",
@@ -269,7 +291,7 @@ describe("体检工具与接口", () => {
     const reply = text(await offline.tools.check(offline.ctx()));
     expect(reply.split("\n")).toEqual([
       "知识库体检（查了 1 篇文档）。这只是检查结果，没有改任何东西。",
-      "状态对不上：没查（读不到看板上的需求状态，可能没连上团队服务器）。",
+      "状态对不上：SuDuo 需求（REQ-12 这样的）没查——读不到看板上的需求状态，可能没连上团队服务器。",
       "",
       // 没查的时候不说成没问题：只说查到的部分。
       "查到的部分没有发现问题（没查、没查全的见上）。",
@@ -290,6 +312,22 @@ describe("体检工具与接口", () => {
     expect(spec?.inputSchema).toEqual({ type: "object", properties: {}, additionalProperties: false });
     expect(mcpToolSpecsFor(["suduo_docs_check"], "en").map((tool) => tool.name)).toEqual(["docs_check"]);
     expect(sessionToolSpecs("room", "zh-CN", { docs: true }).some((tool) => tool.name === "suduo_docs_check")).toBe(false);
+  });
+
+  it("本机接口 GET …/sync 与 POST …/sync/fetch（K2-5）：读同步情况；没核对上回 200 带原因", async () => {
+    const { knowledge } = setup();
+    const context = createMinimalHttpContext(new IdleRuntime(), { projectKnowledge: knowledge });
+    closers.push(() => context.close());
+    const headers = { host: "127.0.0.1:8787", origin: "http://127.0.0.1:8787" };
+    const read = await context.server.inject({ method: "GET", url: `/api/v1/project-knowledge/${PROJECT}/sync`, headers });
+    expect(read.statusCode).toBe(200);
+    expect(read.json()).toMatchObject({ state: "ready", branch: "main", upstream: "origin/main", uncommitted: 0, ignoredDocs: 0, unpushed: 0, behind: 0 });
+    // 假 git 不认识 fetch（回失败）：接口照样回 200，原因在 failure 里，本机的数字还在。
+    const fetched = await context.server.inject({ method: "POST", url: `/api/v1/project-knowledge/${PROJECT}/sync/fetch`, headers });
+    expect(fetched.statusCode).toBe(200);
+    expect(fetched.json()).toMatchObject({ failure: "failed", sync: { state: "ready", behind: 0 } });
+    const missing = await context.server.inject({ method: "GET", url: "/api/v1/project-knowledge/none/sync", headers });
+    expect(missing.json()).toMatchObject({ state: "not_ready" });
   });
 
   it("本机接口 GET /api/v1/project-knowledge/:projectId/health", async () => {
@@ -409,7 +447,7 @@ describe("体检：独立复核指出的情况", () => {
         search: async () => { throw new Error("unused"); },
         outline: async () => { throw new Error("unused"); },
         readSection: async () => { throw new Error("unused"); },
-        check: async () => ({ state: "ready" as const, health }),
+        check: async () => ({ state: "ready" as const, health, sync: { state: "not_ready" as const, branch: null, upstream: null, uncommitted: null, ignoredDocs: null, unpushed: null, behind: null, checkedAt: null } }),
       },
     });
     const { ctx } = setup({});
@@ -450,3 +488,137 @@ class IdleRuntime implements AgentRuntime {
     yield* [];
   }
 }
+
+describe("体检：Lark 行也认看板（K4，KB1、KB3、KB4）", () => {
+  const LARK_FILES: Record<string, string> = {
+    "docs/02_需求设计/LK-1-首页.md": requirement("LK-1", "delivering", "2026-05-01"),
+    "docs/02_需求设计/LK-2-登录.md": requirement("LK-2", "delivered", "2026-05-01"),
+    "docs/02_需求设计/LK-3-导出.md": requirement("LK-3", "delivered", "2026-05-01"),
+    "docs/02_需求设计/LK-4-报表.md": requirement("LK-4", "delivering", "2026-05-01"),
+    "docs/02_需求设计/LK-9-不在看板里.md": requirement("LK-9", "delivering", "2026-05-01"),
+  };
+  const COLUMNS = ["需求评审", "开发中", "开发完成", "9. 已上线 ✅", "已取消"];
+  const rows = (entries: Record<number, string | null>, columns: readonly string[] = COLUMNS, complete = true): LarkRowStatuses => ({
+    byNumber: new Map(Object.entries(entries).map(([number, column]) => [Number(number), column])),
+    columns,
+    complete,
+  });
+
+  function larkSetup(lark: (() => Promise<LarkRowStatuses | null>) | null, files: Record<string, string> = LARK_FILES) {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "suduo-kb-lark-")));
+    temporaryPaths.push(root);
+    for (const [path, content] of Object.entries(files)) {
+      const target = join(root, ...path.split("/"));
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, content);
+    }
+    const database = openBetterSqlite3Database(":memory:");
+    closers.push(() => database.close());
+    runMigrations(database);
+    let asked = 0;
+    const knowledge = new ProjectKnowledgeService({
+      settings: new ProjectKnowledgeSettingsRepository(database),
+      rootOf: (projectId) => (projectId === PROJECT ? root : null),
+      git: syncedGit(root),
+      ...(lark === null
+        ? {}
+        : {
+            larkStatuses: () => {
+              asked += 1;
+              return lark();
+            },
+          }),
+    });
+    const tools = new DocsTools({ knowledge });
+    const ctx = (locale: "zh-CN" | "en" = "zh-CN"): ToolSessionContext => ({ sessionId: "s1", locale, projectRoot: root, remoteProjectId: PROJECT, requirement: null, targetKey: null });
+    return { knowledge, tools, ctx, asked: () => asked };
+  }
+
+  it("按行所在的列比：列算结束而文档没标结束、文档标了结束而列没结束都列出来；「开发完成」不算结束；不在看板里的行数出来", async () => {
+    const { knowledge, tools, ctx } = larkSetup(async () => rows({ 1: "9. 已上线 ✅", 2: "开发完成", 3: "已取消", 4: "开发中" }));
+    const health = await knowledge.health(PROJECT);
+    expect(health).toMatchObject({ lark: "checked", larkCompared: 4, larkSkipped: 1, larkEndedColumns: ["9. 已上线 ✅", "已取消"], board: "checked", statusCompared: 0 });
+    expect(health.statusMismatches).toEqual([
+      { path: "docs/02_需求设计/LK-1-首页.md", title: "LK-1 的需求", requirementKey: "LK-1", docStatus: "delivering", boardStatus: "9. 已上线 ✅", managedBy: "lark", kind: "board_completed" },
+      { path: "docs/02_需求设计/LK-2-登录.md", title: "LK-2 的需求", requirementKey: "LK-2", docStatus: "delivered", boardStatus: "开发完成", managedBy: "lark", kind: "doc_ended" },
+    ]);
+    const reply = text(await tools.check(ctx())).split("\n");
+    expect(reply).toContain("Lark 表里按列名认这几列算结束：9. 已上线 ✅、已取消。");
+    expect(reply).toContain("另有 1 篇 Lark 行的需求文档没比：对应的行不在读到的看板里（不在视图里、已被删、属于换表前的旧表，或表太大没读到）。");
+    expect(reply).toContain("- docs/02_需求设计/LK-1-首页.md：Lark 表里 LK-1 在「9. 已上线 ✅」这一列（算结束），文档写的是 delivering");
+    expect(reply).toContain("- docs/02_需求设计/LK-2-登录.md：文档写的是 delivered，Lark 表里 LK-2 还在「开发完成」这一列");
+    const english = text(await tools.check(ctx("en")));
+    expect(english).toContain('LK-1 is in the "9. 已上线 ✅" column of the Lark table (counted as ended)');
+    expect(english).toContain("Columns of the Lark table counted as ended, judged by name");
+  });
+
+  it("这一行没有分列值：不算结束；文档标了结束就列出来", async () => {
+    const { knowledge } = larkSetup(async () => rows({ 2: null }), { "docs/02_需求设计/LK-2-登录.md": requirement("LK-2", "delivered", "2026-05-01") });
+    const health = await knowledge.health(PROJECT);
+    expect(health.statusMismatches).toMatchObject([{ requirementKey: "LK-2", boardStatus: "", managedBy: "lark", kind: "doc_ended" }]);
+  });
+
+  it("一列都认不出算结束：不比、写明，不把所有行都当成没结束（KB3）", async () => {
+    const { knowledge, tools, ctx } = larkSetup(async () => rows({ 1: "阶段三", 2: "阶段一", 3: "阶段三", 4: "阶段二" }, ["阶段一", "阶段二", "阶段三"]));
+    const health = await knowledge.health(PROJECT);
+    expect(health).toMatchObject({ lark: "unrecognized", larkCompared: 0, larkSkipped: 5, larkEndedColumns: [], statusMismatches: [] });
+    const reply = text(await tools.check(ctx())).split("\n");
+    expect(reply).toContain("另有 5 篇 Lark 行的需求文档没比：从列名认不出 Lark 表的哪一列算结束。");
+    expect(reply.at(-1)).toBe("查到的部分没有发现问题（没查、没查全的见上）。");
+  });
+
+  it("读不到 Lark 表（抛错、回 null、没接这个能力）：都按没比算；行太多没读全写明可能不全（KB4）", async () => {
+    for (const lark of [async () => Promise.reject(new Error("not signed in")), async () => null, null] as const) {
+      const { knowledge } = larkSetup(lark);
+      expect(await knowledge.health(PROJECT)).toMatchObject({ lark: "unavailable", larkSkipped: 5, larkCompared: 0, statusMismatches: [] });
+    }
+    const partial = larkSetup(async () => rows({ 1: "已取消" }, COLUMNS, false));
+    expect(await partial.knowledge.health(PROJECT)).toMatchObject({ lark: "partial", larkCompared: 1, larkSkipped: 4 });
+    expect(text(await partial.tools.check(partial.ctx()))).toContain("注意：Lark 表的行太多没读全，Lark 行的「状态对不上」可能不全。");
+  });
+
+  it("只认出取消、归档这类的列，没认出表示做完了的列：只比「表里已结束而文档没结束」这一向，另一向写明没比（复核 B-中2）", async () => {
+    // 团队真正的完成列叫「已验收入库」，没被认出；只认出了「已取消」。
+    const columns = ["开发中", "已验收入库", "已取消"];
+    const { knowledge, tools, ctx } = larkSetup(async () => rows({ 1: "已取消", 2: "已验收入库", 3: "已验收入库", 4: "开发中" }, columns));
+    const health = await knowledge.health(PROJECT);
+    expect(health).toMatchObject({ lark: "checked", larkDoneRecognized: false, larkEndedColumns: ["已取消"] });
+    // LK-2、LK-3 的文档标了已交付、行在没认出的完成列：不列（不然全表已交付的文档都会被列出来）。LK-1 在「已取消」而文档没标结束：照列。
+    expect(health.statusMismatches.map((item) => [item.requirementKey, item.kind])).toEqual([["LK-1", "board_completed"]]);
+    expect(text(await tools.check(ctx()))).toContain("注意：Lark 表里没认出表示「做完了」的列（只认出了取消、归档这类），「文档标了结束而 Lark 表里还没结束」这一向没比。");
+  });
+
+  it("把读到的看板与外部条目对成各行所在的列：不在读到的看板里的行不放进去；没有分列值的是 null；没读全如实带上", () => {
+    const board = {
+      columns: [{ key: "opt:开发中", name: "开发中" }, { key: "opt:已上线", name: "已上线" }, { key: "__empty__", name: null }],
+      records: [
+        { recordId: "rec1", column: "opt:已上线" },
+        { recordId: "rec2", column: "__empty__" },
+        { recordId: "rec3", column: "opt:开发中" },
+      ],
+      truncated: true,
+    };
+    const statuses = larkRowStatusesOf(board, [
+      { recordId: "rec1", number: 1 },
+      { recordId: "rec2", number: 2 },
+      { recordId: "recGone", number: 9 },
+    ]);
+    expect([...statuses.byNumber]).toEqual([[1, "已上线"], [2, null]]);
+    expect(statuses.columns).toEqual(["开发中", "已上线"]);
+    expect(statuses.complete).toBe(false);
+  });
+
+  it("没有 Lark 行的需求文档：不去读 Lark 表", async () => {
+    const { knowledge, asked } = larkSetup(async () => rows({}), { "docs/02_需求设计/REQ-1-导出.md": requirement("REQ-1", "delivered", "2026-02-01") });
+    expect(await knowledge.health(PROJECT)).toMatchObject({ lark: "none", larkSkipped: 0 });
+    expect(asked()).toBe(0);
+  });
+
+  it("两边各问各的：SuDuo 看板读不到不影响 Lark 行的比对", async () => {
+    const files = { ...LARK_FILES, "docs/02_需求设计/REQ-1-导出.md": requirement("REQ-1", "delivering", "2026-02-01") };
+    const { knowledge } = larkSetup(async () => rows({ 1: "已取消" }), files);
+    const health = await knowledge.health(PROJECT);
+    expect(health).toMatchObject({ board: "unavailable", lark: "checked", larkCompared: 1 });
+    expect(health.statusMismatches).toMatchObject([{ requirementKey: "LK-1", managedBy: "lark", kind: "board_completed" }]);
+  });
+});

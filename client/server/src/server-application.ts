@@ -71,6 +71,7 @@ import { ProjectMemoryService } from "./application/memory/project-memory-servic
 import { MemoryImportService } from "./application/memory/memory-import-service.js";
 import { MemoryTools } from "./application/session-tools/memory-tools.js";
 import { DocsTools } from "./application/session-tools/docs-tools.js";
+import { larkRowStatusesOf } from "./application/knowledge/knowledge-health.js";
 import { ProjectKnowledgeService } from "./application/knowledge/project-knowledge-service.js";
 import { ProjectKnowledgeSettingsRepository } from "./infrastructure/db/repositories/project-knowledge-settings-repository.js";
 import { WorkspaceContextResolver } from "./application/workspace-context.js";
@@ -600,6 +601,19 @@ export function createSuDuoApplication(
       }
       return { byNumber, complete: false };
     },
+    // Lark 行所在的列（K4）：以本人身份读看板（本机缓存 30 秒），按外部条目的编号对上。读不到（没接表、没登录 Lark、读取失败）就抛出，
+    // 体检记成没比；最多等 20 秒。
+    larkStatuses: (remoteProjectId) =>
+      Promise.race([
+        (async () => {
+          const board = await larkBoard.board(remoteProjectId);
+          const { items } = await requirementsRemote.listExternalItems(remoteProjectId, { baseToken: board.source.baseToken, tableId: board.source.tableId });
+          return larkRowStatusesOf(board, items);
+        })(),
+        new Promise<null>((resolve) => {
+          setTimeout(() => resolve(null), 20_000).unref();
+        }),
+      ]),
   });
   // 从 Claude Code 自带的项目记忆导入（K2-3）：由人在项目设置里触发，只读来源。
   const memoryImport = new MemoryImportService({ memory: projectMemory, rootOf: mappedRootOf, knowledge: projectKnowledge });

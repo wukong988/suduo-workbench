@@ -101,6 +101,8 @@ import type {
   UpdateProjectMemorySettingsRequest,
   KnowledgeDocContentResponse,
   KnowledgeHealthResponse,
+  KnowledgeSyncDto,
+  KnowledgeSyncFetchResponse,
   ProjectKnowledgeResponse,
   ProjectKnowledgeSettingsDto,
   UpdateProjectKnowledgeSettingsRequest,
@@ -784,6 +786,12 @@ export const api = {
     request<ProjectKnowledgeSettingsDto>(`/api/v1/project-knowledge/${encodeURIComponent(projectId)}/settings`, { method: "PUT", body }),
   /** 知识库体检（K2-4）：只读；人点了才算。 */
   getKnowledgeHealth: (projectId: string) => request<KnowledgeHealthResponse>(`/api/v1/project-knowledge/${encodeURIComponent(projectId)}/health`),
+  /** 知识库和远端差多少（K2-5）：读本机 git，不联网。 */
+  getKnowledgeSync: (projectId: string, options: { signal?: AbortSignal } = {}) =>
+    request<KnowledgeSyncDto>(`/api/v1/project-knowledge/${encodeURIComponent(projectId)}/sync`, options.signal === undefined ? {} : { signal: options.signal }),
+  /** 核对远端：联网取一次远端的最新情况（git fetch）。没核对上也回 200，原因在 failure 里。 */
+  fetchKnowledgeRemote: (projectId: string) =>
+    request<KnowledgeSyncFetchResponse>(`/api/v1/project-knowledge/${encodeURIComponent(projectId)}/sync/fetch`, { method: "POST" }),
   getKnowledgeDoc: (projectId: string, path: string, options: { signal?: AbortSignal } = {}) =>
     request<KnowledgeDocContentResponse>(
       `/api/v1/project-knowledge/${encodeURIComponent(projectId)}/doc?path=${encodeURIComponent(path)}`,

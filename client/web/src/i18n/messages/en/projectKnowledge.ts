@@ -1,3 +1,4 @@
+import { plural } from "@suduo/client-contracts";
 import type { Messages } from "../zh-CN/index.js";
 
 export const projectKnowledge = {
@@ -91,6 +92,7 @@ export const projectKnowledge = {
     title: "Related documents",
     count: (count: number) => (count === 1 ? "1 document" : `${String(count)} documents`),
     hint: "Documents in the knowledge base linked to this requirement. Click one to preview it on the right.",
+    hintPreview: "Documents in the knowledge base linked to this requirement. Click one to preview it.",
     failed: (reason: string) => `Couldn't look up related documents: ${reason}`,
     retry: "Retry",
     none: "No documents in the knowledge base are linked to this requirement yet.",
@@ -106,7 +108,37 @@ export const projectKnowledge = {
       "2. Evergreen documents: what this requirement changed, and which sections of the project overview, architecture, module specs and API docs need to be updated to match (name the document and section).\n" +
       "3. Decisions: which decisions made along the way still have to be followed later and are worth writing down as decision records, with one sentence each.\n" +
       "4. Memories and conclusions: among this requirement's project memories, which are outdated and can be deleted, which should be merged into the conclusion notes, and which are useful across requirements (keep them and drop the requirement tag); and whether the conclusion notes need a final conclusion.\n" +
+      "After I confirm and you have made the changes: list the files you changed and remind me to commit and push the knowledge base changes (teammates' agents can read them only once they are pushed); don't commit or push yourself.\n" +
       "SuDuo gives you tools for the knowledge base, project memory and conclusion notes: look in your tool list for names containing suduo (there may be other prefixes around it); the ones with docs, memory and notes in the name are these. Use them to look things up first, and only if they really aren't there, read the files in the working directory directly. Stop after listing and wait for me.",
+  },
+  sync: {
+    title: "Sync",
+    hint: "Teammates' agents can read the knowledge base only when it lives in a git repository the team shares.",
+    where: (branch: string | null, upstream: string | null) =>
+      branch === null ? "Not on any branch right now" : upstream === null ? `Branch ${branch}` : `Branch ${branch}, tracking ${upstream}`,
+    behind: (count: number) => `${String(count)} ${plural("en", count, { one: "commit", other: "commits" })} behind the remote`,
+    uncommitted: (count: number) => `${String(count)} ${plural("en", count, { one: "file", other: "files" })} with uncommitted changes`,
+    unpushed: (count: number) => `${String(count)} ${plural("en", count, { one: "commit", other: "commits" })} not pushed`,
+    same: "In sync with the remote.",
+    localClean: "No uncommitted changes on this machine.",
+    uncommittedUnknown: "Uncommitted changes could not be counted.",
+    noUpstream: "There is no remote branch to compare with, so there is no way to tell whether it is behind or has unpushed commits.",
+    uncounted: "Commits behind and commits not pushed could not be counted (reading the repository timed out or failed).",
+    ignoredDocs: (count: number) =>
+      `${String(count)} ${plural("en", count, { one: "document or folder in the knowledge base is", other: "documents or folders in the knowledge base are" })} ignored by the repository (.gitignore), so ${count === 1 ? "it" : "they"} won't be version-controlled and teammates can't get ${count === 1 ? "it" : "them"}.`,
+    checkedAt: (time: string) => `Last checked against the remote: ${time} ("behind" is as of then)`,
+    neverChecked: "It isn't known when this was last checked against the remote, so it may be behind. Click \"Check remote\" to find out.",
+    checkedStale: (time: string) => `Last checked against the remote: ${time}. That was a while ago, so it may be behind. Click "Check remote" to find out.`,
+    fetched: "Checked against the remote.",
+    fetch: "Check remote",
+    fetchHint: "Goes online once to get the remote's latest state (git fetch). Doesn't change your files; no pull, no push.",
+    fetchTimeout: "Couldn't check: the fetch didn't finish within 30 seconds (the remote didn't respond, or there was too much to fetch). You can run git fetch yourself in a terminal.",
+    fetchNoRemote: "This repository has no remote, so there is nothing to check against.",
+    fetchFailed: (detail: string | null) => `Couldn't check: ${detail ?? "git gave no reason (possibly offline, or sign-in needed)"}`,
+    noGit: "git is not installed on this machine, so sync can't be shown.",
+    ignored: "The knowledge base folder is ignored by its repository (.gitignore), which is as good as not under version control: no history, and teammates can't get it.",
+    unknown: "The repository state couldn't be read, so sync wasn't checked.",
+    failed: (reason: string) => `Couldn't read the sync state: ${reason}`,
   },
   health: {
     title: "Health check",
@@ -123,12 +155,24 @@ export const projectKnowledge = {
       title: (count: number) => `Status mismatches (${String(count)})`,
       boardCompleted: (key: string, docStatus: string | null) => `${key} is Completed on the board, but the document ${docStatus === null ? "has no status" : `says ${docStatus}`}`,
       docEnded: (key: string, docStatus: string, board: string) => `The document says ${docStatus}, but ${key} is still ${board} on the board`,
-      unavailable: "Status mismatches: not checked. The requirement statuses on the board couldn't be read; the team server may be unreachable.",
+      unavailable: "Status mismatches: SuDuo requirements (the REQ-12 kind) were not checked. The requirement statuses on the board couldn't be read; the team server may be unreachable.",
       partial: "The project has too many requirements (or the board was too slow to read), so not all statuses were read and the status mismatches may be incomplete.",
       uncomparable: (count: number) =>
         `${count === 1 ? "1 requirement document has" : `${String(count)} requirement documents have`} no recognizable SuDuo requirement number (neither the id in the front matter nor the start of the file name looks like REQ-12), so ${count === 1 ? "its status wasn't" : "their statuses weren't"} compared with the board.`,
-      larkSkipped: (count: number) =>
-        `${count === 1 ? "1 requirement document of a Lark row wasn't" : `${String(count)} requirement documents of Lark rows weren't`} compared: column names are defined by each team, so it isn't known which column means ended.`,
+      larkEnded: (key: string, column: string, docStatus: string | null) =>
+        `${key} is in the "${column}" column of the Lark table (counted as ended), but the document ${docStatus === null ? "has no status" : `says ${docStatus}`}`,
+      larkOpen: (key: string, docStatus: string, column: string) =>
+        `The document says ${docStatus}, but ${key} ${column === "" ? "has no column yet" : `is still in the "${column}" column`} of the Lark table`,
+      larkColumns: (columns: readonly string[]) => `Columns of the Lark table counted as ended, judged by name: ${columns.join(", ")}.`,
+      larkUnavailable: (count: number) =>
+        `${count === 1 ? "1 requirement document for a Lark row wasn't" : `${String(count)} requirement documents for Lark rows weren't`} compared: the Lark table couldn't be read (not signed in to Lark, no table connected, or the read failed or was too slow).`,
+      larkUnrecognized: (count: number) =>
+        `${count === 1 ? "1 requirement document for a Lark row wasn't" : `${String(count)} requirement documents for Lark rows weren't`} compared: no column of the Lark table could be recognized as ended from its name.`,
+      larkRowMissing: (count: number) =>
+        `${count === 1 ? "1 requirement document for a Lark row wasn't" : `${String(count)} requirement documents for Lark rows weren't`} compared: the row isn't on the board that was read (not in the view, deleted, from a table connected earlier, or beyond what was read of a very large table).`,
+      larkDoneUnrecognized:
+        "No column of the Lark table was recognized as meaning done (only cancelled or archived kinds were), so documents marked as ended whose rows aren't ended in the Lark table were not compared.",
+      larkPartial: "The Lark table has too many rows to read them all, so the status mismatches for Lark rows may be incomplete.",
     },
     stale: {
       title: (count: number) => `Evergreen documents that may be stale (${String(count)})`,

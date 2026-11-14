@@ -91,11 +91,21 @@ export const knowledge = {
     statusBoardCompleted: (path: string, key: string, docStatus: string | null) =>
       `- ${path}：看板上 ${key} 是「已完成」，文档${docStatus === null ? "没写状态" : `写的是 ${docStatus}`}`,
     statusDocEnded: (path: string, key: string, docStatus: string, board: string) => `- ${path}：文档写的是 ${docStatus}，看板上 ${key} 还是「${board}」`,
-    statusUnavailable: "状态对不上：没查（读不到看板上的需求状态，可能没连上团队服务器）。",
+    statusUnavailable: "状态对不上：SuDuo 需求（REQ-12 这样的）没查——读不到看板上的需求状态，可能没连上团队服务器。",
     statusPartial: "注意：项目的需求太多（或看板读得太慢），看板状态没读全，「状态对不上」可能不全。",
     statusUncomparable: (count: number) =>
       `注意：有 ${String(count)} 篇需求文档认不出 SuDuo 需求编号（头部的 id、文件名开头都不是 REQ-12 这样的），它们的状态没和看板比。`,
-    larkSkipped: (count: number) => `另有 ${String(count)} 篇 Lark 行的需求文档没比（分列的名字是团队自己定的，不知道哪一列算结束）。`,
+    /** Lark 行（K4）：认它在 Lark 表里所在的列；哪几列算结束是按列名认的，认出了哪几列要写明。 */
+    statusLarkEnded: (path: string, key: string, column: string, docStatus: string | null) =>
+      `- ${path}：Lark 表里 ${key} 在「${column}」这一列（算结束），文档${docStatus === null ? "没写状态" : `写的是 ${docStatus}`}`,
+    statusLarkOpen: (path: string, key: string, docStatus: string, column: string) =>
+      `- ${path}：文档写的是 ${docStatus}，Lark 表里 ${key} ${column === "" ? "还没有分列" : `还在「${column}」这一列`}`,
+    larkColumns: (columns: readonly string[]) => `Lark 表里按列名认这几列算结束：${columns.join("、")}。`,
+    larkUnavailable: (count: number) => `另有 ${String(count)} 篇 Lark 行的需求文档没比：读不到 Lark 表（没登录 Lark、项目没接表、读取失败或太慢）。`,
+    larkUnrecognized: (count: number) => `另有 ${String(count)} 篇 Lark 行的需求文档没比：从列名认不出 Lark 表的哪一列算结束。`,
+    larkRowMissing: (count: number) => `另有 ${String(count)} 篇 Lark 行的需求文档没比：对应的行不在读到的看板里（不在视图里、已被删、属于换表前的旧表，或表太大没读到）。`,
+    larkDoneUnrecognized: "注意：Lark 表里没认出表示「做完了」的列（只认出了取消、归档这类），「文档标了结束而 Lark 表里还没结束」这一向没比。",
+    larkPartial: "注意：Lark 表的行太多没读全，Lark 行的「状态对不上」可能不全。",
     staleTitle: (count: number) => `常青文档可能过时（${String(count)}）：上次更新之后又有需求结束了（按日期估的）`,
     staleUndated: (count: number) => `注意：有 ${String(count)} 条已结束的需求，它的文档头部没写更新日期（updated），没算进「之后结束」。`,
     /** `declared`：日期是文档头部自己写的；否则是文件的修改时间（换机器、重新拉仓库后不准）。 */
@@ -107,6 +117,20 @@ export const knowledge = {
     linksTruncated: "注意：链接没查全（链接太多，或有的文档特别大、有特别长的行）。",
     scanTruncated: "注意：知识库太大，没有清点完，体检只覆盖了清点到的那部分。",
     unreadable: (count: number) => `注意：有 ${String(count)} 篇文档读不了，没查。`,
+    /** 同步情况（K2-5）：知识库在团队共用的仓库里才是共享的，Agent 读到的可能不是最新的。 */
+    syncBehind: (count: number, checkedOn: string | null) =>
+      `同步：知识库落后远端 ${String(count)} 个提交（${checkedOn === null ? "不知道上次什么时候和远端核对的" : `上次和远端核对是 ${checkedOn}`}），你读到的可能不是最新的；请提醒用户拉取。`,
+    syncUncommitted: (count: number) => `同步：知识库里有 ${String(count)} 个文件改了没提交，别人还读不到这些改动。`,
+    syncUnpushed: (count: number) => `同步：有 ${String(count)} 个改到知识库的提交还没推送，别人还读不到。`,
+    syncNoUpstream: "同步：没有对应的远端分支，有没有落后、有没有没推送的比不了。",
+    syncIgnoredDocs: (count: number) => `同步：知识库目录里有 ${String(count)} 处文档被仓库忽略（.gitignore），不会进版本管理，别人读不到。`,
+    syncUncommittedUnknown: "同步：没提交的改动没数出来（读仓库超时或出错）。",
+    syncUncounted: "同步：落后、没推送的提交数没数出来（读仓库超时或出错）。",
+    syncStale: (checkedOn: string, days: number) => `同步：上次和远端核对是 ${checkedOn}，已经过了 ${String(days)} 天以上，有没有落后说不准；请提醒用户核对。`,
+    syncNeverChecked: "同步：不知道上次什么时候和远端核对的，有没有落后说不准。",
+    syncUntracked: "同步：知识库不在版本管理里，别人读不到这里的文档。",
+    syncIgnored: "同步：知识库目录被所在的仓库忽略了（等于没进版本管理），别人读不到这里的文档。",
+    syncUnknown: "同步：没查（读不了这个仓库的状态，或这台机器没有 git）。",
   },
 
   /** 工具回包（整段原样交回，不写工具名）。 */

@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 1093,
+  "total": 1107,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -466,9 +466,25 @@
       "project-knowledge-health-clean",
       "project-knowledge-health-group",
       "project-knowledge-health-item",
+      "project-knowledge-health-lark-columns",
+      "project-knowledge-health-lark-one-way",
+      "project-knowledge-health-lark-skipped",
       "project-knowledge-health-not-ready",
       "project-knowledge-health-result",
       "project-knowledge-health-run"
+    ],
+    "web/src/features/project-knowledge/KnowledgeSync.tsx": [
+      "project-knowledge-sync",
+      "project-knowledge-sync-checked",
+      "project-knowledge-sync-differs",
+      "project-knowledge-sync-fetch",
+      "project-knowledge-sync-ignored-docs",
+      "project-knowledge-sync-local-clean",
+      "project-knowledge-sync-no-upstream",
+      "project-knowledge-sync-notice",
+      "project-knowledge-sync-same",
+      "project-knowledge-sync-unavailable",
+      "project-knowledge-sync-uncounted"
     ],
     "web/src/features/project-knowledge/ProjectKnowledgeSetting.tsx": [
       "project-knowledge",

@@ -4,13 +4,15 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { KnowledgeDocDto, KnowledgeHealthResponse, ProjectKnowledgeResponse, SessionContextDto } from "@suduo/client-contracts";
+import type { KnowledgeDocDto, KnowledgeHealthResponse, KnowledgeSyncDto, ProjectKnowledgeResponse, SessionContextDto } from "@suduo/client-contracts";
 
 const apiMocks = vi.hoisted(() => ({
   getProjectKnowledge: vi.fn(),
   updateProjectKnowledgeSettings: vi.fn(),
   getKnowledgeDoc: vi.fn(),
   getKnowledgeHealth: vi.fn(),
+  getKnowledgeSync: vi.fn(),
+  fetchKnowledgeRemote: vi.fn(),
 }));
 const toastMocks = vi.hoisted(() => ({ toast: vi.fn(), success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }));
 
@@ -116,7 +118,13 @@ let queryClient: QueryClient | null = null;
 beforeEach(() => {
   applyLocalePreference("zh-CN");
   for (const mock of [...Object.values(apiMocks), ...Object.values(toastMocks)]) mock.mockReset();
+  // 同步状态另有一组用例；别的用例里按「不在仓库里」算（同步块不显示）。
+  apiMocks.getKnowledgeSync.mockResolvedValue(syncOf({ state: "untracked" }));
 });
+
+function syncOf(overrides: Partial<KnowledgeSyncDto> = {}): KnowledgeSyncDto {
+  return { state: "ready", branch: "main", upstream: "origin/main", uncommitted: 0, ignoredDocs: 0, unpushed: 0, behind: 0, checkedAt: new Date(Date.now() - 5 * 60_000).toISOString(), ...overrides };
+}
 
 afterEach(async () => {
   await act(async () => root?.unmount());
@@ -446,7 +454,8 @@ describe("项目设置 › 知识库 › 体检（K2-4）", () => {
     expect(groups[2]?.textContent).toContain(zh.health.links.item(12, "../旧架构.md"));
     // 只列了一处，还有 6 处。
     expect(groups[2]?.textContent).toContain(zh.health.more(6));
-    expect($("project-knowledge-health-result")?.textContent).toContain(zh.health.status.larkSkipped(2));
+    expect($("project-knowledge-health-lark-skipped")?.dataset["reason"]).toBe("unavailable");
+    expect($("project-knowledge-health-result")?.textContent).toContain(zh.health.status.larkUnavailable(2));
     // 有发现时不说「没有发现问题」。
     expect($("project-knowledge-health-clean")).toBeNull();
     // 点文档名：打开这一篇的只读预览。
@@ -559,10 +568,188 @@ describe("会话右栏的相关文档 › 交付收尾（K2-4）", () => {
   it("发给 Agent 的话：四件事、先列后做，不写工具名；中英都有", () => {
     for (const locale of ["zh-CN", "en"] as const) {
       const message = messagesFor(locale).projectKnowledge.wrapUp.message;
-      expect(message.split("\n")).toHaveLength(6);
+      expect(message.split("\n")).toHaveLength(7);
       expect(message).not.toMatch(/suduo_|docs_search|memory_list/u);
     }
     expect(zh.wrapUp.message).toContain("等我逐项确认后再动手");
   });
 });
 
+
+describe("项目设置 › 知识库 › 同步（K2-5）", () => {
+  const ready = () => apiMocks.getProjectKnowledge.mockResolvedValue(overview({ location: { state: "ready", projectRoot: "/Users/me/code/shop", versionControlled: true } }));
+  const differs = () => Array.from($("project-knowledge-sync-differs")?.querySelectorAll("li") ?? []).map((item) => [item.dataset["kind"], item.textContent]);
+
+  it("和远端有出入：落后、没提交、没推送各说各的，带分支与上次核对的时间", async () => {
+    ready();
+    apiMocks.getKnowledgeSync.mockResolvedValue(syncOf({ behind: 2, uncommitted: 3, unpushed: 1 }));
+    await render(<ProjectKnowledgeSetting projectId="p1" />);
+    const block = $("project-knowledge-sync");
+    expect(block?.dataset["state"]).toBe("ready");
+    expect(block?.textContent).toContain(zh.sync.where("main", "origin/main"));
+    expect(differs()).toEqual([
+      ["behind", "落后远端 2 个提交"],
+      ["uncommitted", "3 个文件改了没提交"],
+      ["unpushed", "1 个提交没推送"],
+    ]);
+    expect($("project-knowledge-sync-checked")?.dataset["known"]).toBe("true");
+    expect($("project-knowledge-sync-checked")?.textContent).toContain("上次和远端核对：5 分钟前");
+    expect($("project-knowledge-sync-same")).toBeNull();
+  });
+
+  it("「和远端一致」只在都数得出来、都是 0、知道上次什么时候核对时才说（KG3）", async () => {
+    ready();
+    apiMocks.getKnowledgeSync.mockResolvedValue(syncOf());
+    await render(<ProjectKnowledgeSetting projectId="p1" />);
+    expect($("project-knowledge-sync-same")?.textContent).toBe(zh.sync.same);
+
+    apiMocks.getKnowledgeSync.mockResolvedValue(syncOf({ checkedAt: null }));
+    await click($("project-knowledge-refresh"));
+    expect($("project-knowledge-sync-same")).toBeNull();
+    expect($("project-knowledge-sync-local-clean")?.textContent).toBe(zh.sync.localClean);
+    expect($("project-knowledge-sync-checked")?.dataset["known"]).toBe("false");
+    expect($("project-knowledge-sync-checked")?.textContent).toBe(zh.sync.neverChecked);
+
+    apiMocks.getKnowledgeSync.mockResolvedValue(syncOf({ branch: "feature", upstream: null, unpushed: null, behind: null, checkedAt: null }));
+    await click($("project-knowledge-refresh"));
+    expect($("project-knowledge-sync-same")).toBeNull();
+    expect($("project-knowledge-sync-no-upstream")?.textContent).toBe(zh.sync.noUpstream);
+    expect($("project-knowledge-sync-checked")).toBeNull();
+  });
+
+  it("核对远端：核对上了数字更新；没核对上只说原因，本机的数字照常显示（KG4）", async () => {
+    ready();
+    apiMocks.getKnowledgeSync.mockResolvedValue(syncOf());
+    apiMocks.fetchKnowledgeRemote.mockResolvedValueOnce({ sync: syncOf({ behind: 4 }), failure: null, detail: null });
+    await render(<ProjectKnowledgeSetting projectId="p1" />);
+    await click($("project-knowledge-sync-fetch"));
+    expect(apiMocks.fetchKnowledgeRemote).toHaveBeenCalledWith("p1");
+    expect(differs()).toEqual([["behind", "落后远端 4 个提交"]]);
+    // 核对上了也有一句（没有对应的远端分支时数字不会变，不说就像没反应）。
+    expect($("project-knowledge-sync-notice")?.dataset["tone"]).toBe("info");
+    expect($("project-knowledge-sync-notice")?.textContent).toBe(zh.sync.fetched);
+
+    apiMocks.fetchKnowledgeRemote.mockResolvedValueOnce({ sync: syncOf({ uncommitted: 1 }), failure: "failed", detail: "fatal: Could not resolve host" });
+    await click($("project-knowledge-sync-fetch"));
+    expect($("project-knowledge-sync-notice")?.textContent).toBe("没核对上：fatal: Could not resolve host");
+    expect(differs()).toEqual([["uncommitted", "1 个文件改了没提交"]]);
+
+    apiMocks.fetchKnowledgeRemote.mockResolvedValueOnce({ sync: syncOf(), failure: "timeout", detail: null });
+    await click($("project-knowledge-sync-fetch"));
+    expect($("project-knowledge-sync-notice")?.textContent).toBe(zh.sync.fetchTimeout);
+
+    apiMocks.fetchKnowledgeRemote.mockRejectedValueOnce(new Error("boom"));
+    await click($("project-knowledge-sync-fetch"));
+    expect($("project-knowledge-sync-notice")?.textContent).toContain("没核对上");
+    expect($("project-knowledge-sync-notice")?.dataset["tone"]).toBe("warning");
+
+    // 之后点刷新重读：上一次核对的那句话不再留着。
+    await click($("project-knowledge-refresh"));
+    expect($("project-knowledge-sync-notice")).toBeNull();
+  });
+
+  it.each([
+    ["no_git", zh.sync.noGit],
+    ["ignored", zh.sync.ignored],
+    ["unknown", zh.sync.unknown],
+  ] as const)("比不了的各说各的，没有核对按钮：%s", async (state, expected) => {
+    ready();
+    apiMocks.getKnowledgeSync.mockResolvedValue(syncOf({ state, branch: null, upstream: null, uncommitted: null, unpushed: null, behind: null, checkedAt: null }));
+    await render(<ProjectKnowledgeSetting projectId="p1" />);
+    expect($("project-knowledge-sync")?.dataset["state"]).toBe(state);
+    expect($("project-knowledge-sync-unavailable")?.textContent).toBe(expected);
+    expect($("project-knowledge-sync-fetch")).toBeNull();
+  });
+
+  it("数不出来的、很久以前核对的、有文档被忽略的：都不显示成「和远端一致」（KG3，复核 M3、L2）", async () => {
+    ready();
+    apiMocks.getKnowledgeSync.mockResolvedValue(syncOf({ behind: null, unpushed: null }));
+    await render(<ProjectKnowledgeSetting projectId="p1" />);
+    expect($("project-knowledge-sync-same")).toBeNull();
+    expect($("project-knowledge-sync-uncounted")?.textContent).toBe(zh.sync.uncounted);
+
+    apiMocks.getKnowledgeSync.mockResolvedValue(syncOf({ checkedAt: new Date(Date.now() - 10 * 86_400_000).toISOString() }));
+    await click($("project-knowledge-refresh"));
+    expect($("project-knowledge-sync-same")).toBeNull();
+    expect($("project-knowledge-sync-uncounted")).toBeNull();
+    expect($("project-knowledge-sync-checked")?.dataset["known"]).toBe("stale");
+    expect($("project-knowledge-sync-checked")?.textContent).toContain("已经过了很久");
+
+    apiMocks.getKnowledgeSync.mockResolvedValue(syncOf({ ignoredDocs: 2 }));
+    await click($("project-knowledge-refresh"));
+    expect($("project-knowledge-sync-same")).toBeNull();
+    expect($("project-knowledge-sync-ignored-docs")?.textContent).toBe(zh.sync.ignoredDocs(2));
+  });
+
+  it("不在仓库里的由原有的提醒说，同步块不重复", async () => {
+    apiMocks.getProjectKnowledge.mockResolvedValue(overview({ location: { state: "ready", projectRoot: "/Users/me/code/shop", versionControlled: false } }));
+    await render(<ProjectKnowledgeSetting projectId="p1" />);
+    expect($("project-knowledge-not-versioned")).not.toBeNull();
+    expect($("project-knowledge-sync")).toBeNull();
+  });
+
+  it("交付收尾的预置话提醒提交推送，并说明 Agent 不自己提交推送（KG5）", () => {
+    expect(zh.wrapUp.message).toContain("提醒我把知识库的改动提交并推送");
+    expect(zh.wrapUp.message).toContain("你不要自己提交、推送");
+    expect(messagesFor("en").projectKnowledge.wrapUp.message).toContain("don't commit or push yourself");
+  });
+});
+
+describe("项目设置 › 知识库 › 体检：Lark 行也认看板（K4）", () => {
+  const mismatch = (overrides: Partial<KnowledgeHealthResponse["statusMismatches"][number]>): KnowledgeHealthResponse["statusMismatches"][number] => ({
+    path: "docs/02_需求设计/LK-12-接口安全.md",
+    title: "接口安全收敛",
+    requirementKey: "LK-12",
+    docStatus: "delivering",
+    boardStatus: "已上线",
+    managedBy: "lark",
+    kind: "board_completed",
+    ...overrides,
+  });
+  const run = async (overrides: Partial<KnowledgeHealthResponse>) => {
+    apiMocks.getProjectKnowledge.mockResolvedValue(overview());
+    apiMocks.getKnowledgeHealth.mockResolvedValue(health(overrides));
+    await render(<ProjectKnowledgeSetting projectId="p1" />);
+    await click($("project-knowledge-health-run"));
+    return $("project-knowledge-health-result")?.textContent ?? "";
+  };
+
+  it("Lark 行的发现按列名说；认出了哪几列算结束写明；SuDuo 看板读不到时 Lark 行的发现照样列", async () => {
+    const result = await run({
+      board: "unavailable",
+      lark: "checked",
+      larkEndedColumns: ["已上线", "已取消"],
+      larkCompared: 2,
+      statusMismatches: [mismatch({}), mismatch({ path: "docs/02_需求设计/LK-1-发信.md", title: "发信机制加固", requirementKey: "LK-1", docStatus: "delivered", boardStatus: "开发中", kind: "doc_ended" })],
+    });
+    expect(result).toContain(zh.health.status.larkEnded("LK-12", "已上线", "delivering"));
+    expect(result).toContain(zh.health.status.larkOpen("LK-1", "delivered", "开发中"));
+    expect($("project-knowledge-health-lark-columns")?.textContent).toBe(zh.health.status.larkColumns(["已上线", "已取消"]));
+    expect($("project-knowledge-health-board-unavailable")).not.toBeNull();
+    expect($("project-knowledge-health-lark-skipped")).toBeNull();
+  });
+
+  it.each([
+    ["unrecognized", zh.health.status.larkUnrecognized(3)],
+    ["unavailable", zh.health.status.larkUnavailable(3)],
+    ["checked", zh.health.status.larkRowMissing(3)],
+  ] as const)("没比的按原因说，不显示成没问题：%s", async (lark, expected) => {
+    await run({ lark, larkSkipped: 3 });
+    expect($("project-knowledge-health-lark-skipped")?.dataset["reason"]).toBe(lark);
+    expect($("project-knowledge-health-lark-skipped")?.textContent).toBe(expected);
+    expect($("project-knowledge-health-clean")?.dataset["complete"]).toBe("false");
+  });
+
+  it("只认出取消、归档这类的列：写明另一向没比，不说成没问题（复核 B-中2）", async () => {
+    const result = await run({ lark: "checked", larkEndedColumns: ["已取消"], larkDoneRecognized: false });
+    expect($("project-knowledge-health-lark-one-way")?.textContent).toBe(zh.health.status.larkDoneUnrecognized);
+    expect(result).toContain(zh.health.status.larkColumns(["已取消"]));
+    expect($("project-knowledge-health-clean")?.dataset["complete"]).toBe("false");
+  });
+
+  it("Lark 表没读全：写明可能不全，「没有发现问题」降成「查到的部分」", async () => {
+    const result = await run({ lark: "partial", larkEndedColumns: ["已上线"] });
+    expect(result).toContain(zh.health.status.larkPartial);
+    expect($("project-knowledge-health-clean")?.dataset["complete"]).toBe("false");
+  });
+});
