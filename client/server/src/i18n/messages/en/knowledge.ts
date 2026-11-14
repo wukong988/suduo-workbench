@@ -89,15 +89,26 @@ export const knowledge = {
       `- ${path}: ${key} is in the "${column}" column of the Lark table (counted as ended), but the document ${docStatus === null ? "has no status" : `says ${docStatus}`}`,
     statusLarkOpen: (path: string, key: string, docStatus: string, column: string) =>
       `- ${path}: the document says ${docStatus}, but ${key} ${column === "" ? "has no column yet" : `is still in the "${column}" column`} of the Lark table`,
-    larkColumns: (columns: readonly string[]) => `Columns of the Lark table counted as ended, judged by name: ${columns.join(", ")}.`,
+    larkColumns: (columns: readonly string[], configured: boolean) =>
+      `Columns of the Lark table counted as ended (${configured ? "set by the team" : "judged by name"}): ${columns.join(", ")}.`,
     larkUnavailable: (count: number) =>
       `${plural("en", count, { one: "1 requirement document for a Lark row wasn't", other: `${String(count)} requirement documents for Lark rows weren't` })} compared: the Lark table couldn't be read (not signed in to Lark, no table connected, or the read failed or was too slow).`,
-    larkUnrecognized: (count: number) =>
-      `${plural("en", count, { one: "1 requirement document for a Lark row wasn't", other: `${String(count)} requirement documents for Lark rows weren't` })} compared: no column of the Lark table could be recognized as ended from its name.`,
+    larkUnrecognized: (count: number, why: "guessed" | "none" | "missing") =>
+      `${plural("en", count, { one: "1 requirement document for a Lark row wasn't", other: `${String(count)} requirement documents for Lark rows weren't` })} compared: ${
+        why === "guessed"
+          ? "it isn't known which column of the Lark table means ended (none could be recognized by name; a project admin can set this under External board in project settings)"
+          : why === "none"
+            ? "the team set that no column of the Lark table counts as ended"
+            : "none of the ended columns set by the team can be found in the Lark table any more"
+      }.`,
+    larkEndedMissing: (names: readonly string[]) =>
+      `Note: these ended columns set by the team can't be found in the Lark table any more (they may have been renamed or removed in Lark): ${names.map((name) => `"${name}"`).join(", ")}. Rows that were in them count as not ended for now, and documents marked as ended whose rows aren't ended in the Lark table were not compared this time. Ask a project admin to set them again under External board in project settings.`,
     larkRowMissing: (count: number) =>
       `${plural("en", count, { one: "1 requirement document for a Lark row wasn't", other: `${String(count)} requirement documents for Lark rows weren't` })} compared: the row isn't on the board that was read (not in the view, deleted, from a table connected earlier, or beyond what was read of a very large table).`,
-    larkDoneUnrecognized:
-      "Note: no column of the Lark table was recognized as meaning done (only cancelled or archived kinds were), so documents marked as ended whose rows aren't ended in the Lark table were not compared.",
+    larkDoneUnrecognized: (configured: boolean) =>
+      configured
+        ? "Note: none of the ended columns set by the team currently matches a column meaning done (none was set, or the ones set can't be found in the table), so documents marked as ended whose rows aren't ended in the Lark table were not compared."
+        : "Note: no column of the Lark table was recognized as meaning done (only cancelled or archived kinds were), so documents marked as ended whose rows aren't ended in the Lark table were not compared.",
     larkPartial: "Note: the Lark table has too many rows to read them all, so the status mismatches for Lark rows may be incomplete.",
     staleTitle: (count: number) => `Evergreen documents that may be stale (${String(count)}): requirements have ended since their last update (estimated from dates)`,
     staleUndated: (count: number) =>

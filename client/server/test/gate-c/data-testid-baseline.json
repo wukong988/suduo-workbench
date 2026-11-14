@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 1117,
+  "total": 1146,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -270,6 +270,15 @@
       "lark-rail-code",
       "lark-rail-column"
     ],
+    "web/src/features/lark/board/LarkEndedColumns.tsx": [
+      "lark-ended-column",
+      "lark-ended-columns",
+      "lark-ended-columns-blocked",
+      "lark-ended-columns-edit",
+      "lark-ended-columns-missing",
+      "lark-ended-columns-save",
+      "lark-ended-columns-summary"
+    ],
     "web/src/features/lark/board/LarkPeek.tsx": [
       "lark-peek",
       "lark-peek-column",
@@ -475,6 +484,7 @@
       "project-knowledge-health-group",
       "project-knowledge-health-item",
       "project-knowledge-health-lark-columns",
+      "project-knowledge-health-lark-missing",
       "project-knowledge-health-lark-one-way",
       "project-knowledge-health-lark-skipped",
       "project-knowledge-health-not-ready",
@@ -513,6 +523,7 @@
       "project-knowledge-path-save",
       "project-knowledge-refresh",
       "project-knowledge-requirement-group",
+      "project-knowledge-scaffold",
       "project-knowledge-summary",
       "project-knowledge-tile",
       "project-knowledge-type-group",
@@ -520,12 +531,35 @@
       "project-knowledge-unmapped",
       "project-knowledge-view"
     ],
+    "web/src/features/project-knowledge/ProjectPlaybookSetting.tsx": [
+      "project-playbook",
+      "project-playbook-admin-only",
+      "project-playbook-choice",
+      "project-playbook-current",
+      "project-playbook-rule",
+      "project-playbook-rules",
+      "project-playbook-skill",
+      "project-playbook-unsupported"
+    ],
     "web/src/features/project-knowledge/RelatedDocs.tsx": [
       "requirement-related-doc",
       "requirement-related-docs",
       "requirement-related-docs-retry",
       "requirement-wrap-up",
       "requirement-wrap-up-pending"
+    ],
+    "web/src/features/project-knowledge/ScaffoldDialog.tsx": [
+      "knowledge-scaffold-apply",
+      "knowledge-scaffold-blocked",
+      "knowledge-scaffold-close",
+      "knowledge-scaffold-dialog",
+      "knowledge-scaffold-failed",
+      "knowledge-scaffold-item",
+      "knowledge-scaffold-optional",
+      "knowledge-scaffold-plan",
+      "knowledge-scaffold-result",
+      "knowledge-scaffold-summary",
+      "knowledge-scaffold-unmapped"
     ],
     "web/src/features/project-members/DepartedMark.tsx": [
       "assignee-left-project"
@@ -963,6 +997,7 @@
       "session-opening-item",
       "session-opening-knowledge",
       "session-opening-memory",
+      "session-opening-playbook",
       "session-ops-accounts"
     ],
     "web/src/features/sessions/SessionList.tsx": [

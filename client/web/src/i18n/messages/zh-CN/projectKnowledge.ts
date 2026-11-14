@@ -124,6 +124,60 @@ export const projectKnowledge = {
       "等我确认、你改完之后：列出这次改了哪些文件，提醒我把知识库的改动提交并推送（推上去同事的 Agent 才读得到）；你不要自己提交、推送。\n" +
       "SuDuo 给了你查知识库、项目记忆、结论笔记的工具：在你的工具清单里找名字里带 suduo 的（前后可能还有别的前缀），其中带 docs、memory、notes 的就是，先用它们查；确实没有就直接读工作目录里的文件。列完就停下等我。",
   },
+  /** 生成文档结构（4.3.3）：人点了才生成；先看要建什么，确认后才写；已有的不动。 */
+  scaffold: {
+    action: "生成文档结构",
+    hint: "按一套常用的目录建好文档结构与模板。先给你看要建什么，确认后才写；已经有的文件不会动。",
+    title: "生成文档结构",
+    description: "在知识库位置下建一套目录与模板。下面列的是要建的东西：已经有的不会动，只建没有的。",
+    optionalTitle: "核心目录之外，还要哪些",
+    sections: {
+      architecture: { label: "架构设计", hint: "系统总架构与子系统架构" },
+      modules: { label: "模块规格", hint: "模块级的细节规格" },
+      api: { label: "接口文档", hint: "对外与模块之间的接口" },
+      lessons: { label: "经验沉淀", hint: "踩过的坑与经验" },
+    },
+    planning: "正在看要建哪些……",
+    planFailed: (reason: string) => `没看出来要建哪些：${reason}`,
+    unmapped: "这个项目还没有关联本机目录，没处可建。先在「常规」里关联本机目录。",
+    summary: (fresh: number, existing: number) => `会新建 ${String(fresh)} 项${existing > 0 ? `；${String(existing)} 项已经有了，不会动` : ""}。`,
+    nothingNew: "这些都已经有了，没有要建的。",
+    willCreate: "新建",
+    exists: "已有，不动",
+    blockedSummary: (count: number) => `有 ${String(count)} 项照现在的样子建不了（下面标出来了），其余照建。`,
+    blockedOutside: "建不了：指到了项目目录之外",
+    blockedNotDirectory: "建不了：被同名的文件占着",
+    cancel: "取消",
+    apply: (count: number) => (count === 0 ? "生成" : `生成 ${String(count)} 项`),
+    applyFailed: (reason: string) => `没有生成：${reason}`,
+    done: (created: number, skipped: number) => `建好了 ${String(created)} 项${skipped > 0 ? `，${String(skipped)} 项已经有了、没动` : ""}。`,
+    failedTitle: (count: number) => `${String(count)} 项没建成：`,
+    reasonSeparator: "：",
+    reasons: {
+      outsideProject: "这个位置实际指到了项目目录之外（符号链接），没有写",
+      notDirectory: "这个位置（或它的上一级）已经有一个同名的文件，不是目录，建不了",
+      writeFailed: "写不进去（没有权限，或磁盘出错）",
+    },
+    close: "关闭",
+  },
+  /** 项目的工作方式（K3）：团队的约定，项目里设一次、全员的会话都按这一档。 */
+  playbook: {
+    title: "工作方式",
+    hint: "团队的约定：这里设一次，所有成员在这个项目里新开的会话都按这一档。已经开着的会话不变。",
+    light: "轻量",
+    docs: "文档驱动",
+    lightHint: "轻量：会话开场带项目记忆与知识库目录，Agent 按需查。",
+    docsHint: "文档驱动：在轻量之上，开场再加一段工作规则（先分级、先写文档再实施、做完要验证、提交先问人），并挂上四个流程 Skill。",
+    savedDocs: "已改成文档驱动：之后新开的会话按它来。",
+    savedLight: "已改成轻量：之后新开的会话按它来。",
+    unsupported: "团队服务器的版本比较早，还没有「工作方式」这一项：现在都按轻量走。升级团队服务器后可以在这里改。",
+    showRules: "看「文档驱动」会加进开场的规则全文",
+    rulesLoading: "正在读……",
+    rulesFailed: "规则没读出来（本机服务没答复）。",
+    skillsTitle: "会挂上的四个流程 Skill",
+    skillSeparator: "：",
+    rulesNote: "这是内置的一份，不能在这里改。团队自己的补充写在「AI 规范」里；两边冲突时以 AI 规范为准。",
+  },
   /** 概览页的知识库卡片（4.5，KV3）：有多少文档、和远端差多少、哪些需求该收尾。 */
   card: {
     title: "知识库",
@@ -195,11 +249,27 @@ export const projectKnowledge = {
       /** Lark 行（K4）：认它在 Lark 表里所在的列；哪几列算结束是按列名认的。 */
       larkEnded: (key: string, column: string, docStatus: string | null) => `Lark 表里 ${key} 在「${column}」这一列（算结束），文档${docStatus === null ? "没写状态" : `写的是 ${docStatus}`}`,
       larkOpen: (key: string, docStatus: string, column: string) => `文档写的是 ${docStatus}，Lark 表里 ${key} ${column === "" ? "还没有分列" : `还在「${column}」这一列`}`,
-      larkColumns: (columns: readonly string[]) => `Lark 表里按列名认这几列算结束：${columns.join("、")}。`,
+      /** `configured`：团队在外部看板设置里指定的；否则是按列名认的。 */
+      larkColumns: (columns: readonly string[], configured: boolean) =>
+        `Lark 表里${configured ? "团队指定" : "按列名认"}这几列算结束：${columns.join("、")}。${configured ? "" : "认得不对的话，项目管理员可以在「外部看板」里指定。"}`,
       larkUnavailable: (count: number) => `另有 ${String(count)} 篇 Lark 行的需求文档没比：读不到 Lark 表（没登录 Lark、项目没接表、读取失败或太慢）。`,
-      larkUnrecognized: (count: number) => `另有 ${String(count)} 篇 Lark 行的需求文档没比：从列名认不出 Lark 表的哪一列算结束。`,
+      /** `why`：guessed 没指定过、从列名也认不出；none 团队指定了一列都不算；missing 团队指定的列在表里都找不到了。 */
+      larkUnrecognized: (count: number, why: "guessed" | "none" | "missing") =>
+        `另有 ${String(count)} 篇 Lark 行的需求文档没比：${
+          why === "guessed"
+            ? "不知道 Lark 表的哪一列算结束（从列名认不出来；项目管理员可以在「外部看板」里指定）"
+            : why === "none"
+              ? "团队指定了 Lark 表里没有哪一列算结束"
+              : "团队指定的结束列在 Lark 表里一列都找不到了"
+        }。`,
+      larkEndedMissing: (names: readonly string[]) =>
+        `团队指定的结束列${names.map((name) => `「${name}」`).join("")}在 Lark 表里找不到了（可能在 Lark 里改了名或删了），原来在这些列的行现在按没结束算，「文档标了结束而 Lark 表里还没结束」这一向这次没比。请项目管理员在「外部看板」里重新指定。`,
       larkRowMissing: (count: number) => `另有 ${String(count)} 篇 Lark 行的需求文档没比：对应的行不在读到的看板里（不在视图里、已被删、属于换表前的旧表，或表太大没读到）。`,
-      larkDoneUnrecognized: "Lark 表里没认出表示「做完了」的列（只认出了取消、归档这类），「文档标了结束而 Lark 表里还没结束」这一向没比。",
+      /** `configured`：团队指定过结束列（这时不是「没认出」，是没指定或指定的找不到了）。 */
+      larkDoneUnrecognized: (configured: boolean): string =>
+        configured
+          ? "团队指定的结束列里，现在没有对得上的「做完了」的列（没指定，或指定的在表里找不到了），「文档标了结束而 Lark 表里还没结束」这一向没比。"
+          : "Lark 表里没认出表示「做完了」的列（只认出了取消、归档这类），「文档标了结束而 Lark 表里还没结束」这一向没比。",
       larkPartial: "Lark 表的行太多没读全，Lark 行的「状态对不上」可能不全。",
     },
     stale: {

@@ -25,6 +25,7 @@ import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { queryKeys, settingsQuery } from "../queries.js";
+import { ProjectPlaybookSetting } from "../../features/project-knowledge/ProjectPlaybookSetting.js";
 
 /** 项目设置的分页签（项目成员与角色 4.1；需求十一节草图：常规 / 成员 / 运维账号 / 外部看板 / AI 规范）。 */
 export type ProjectSettingsTabId = "general" | "members" | "ops" | "board" | "rules" | "knowledge" | "memory";
@@ -213,6 +214,8 @@ function GeneralSettings({
       {failure === null ? null : <InlineError kind={failure.kind}>{failure.message}</InlineError>}
       <Separator />
       <LocalDirectorySetting projectId={project.id} />
+      <Separator />
+      <ProjectPlaybookSetting project={project} canManage={canManage} />
       <Separator />
       <section className="flex items-start gap-3">
         <div className="flex flex-1 flex-col gap-0.5">

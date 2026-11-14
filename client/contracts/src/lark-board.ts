@@ -131,7 +131,8 @@ export interface LarkBoardRecordDto {
   summary: string;
 }
 
-export type LarkMappingSlot = keyof ExternalFieldMapping;
+/** 字段对应里可以选字段的位置。`endedColumns`（哪几列算结束）不是「选一个字段」，不算在内。 */
+export type LarkMappingSlot = Exclude<keyof ExternalFieldMapping, "endedColumns">;
 
 /** 负责人字段是人员字段（人员、创建人、修改人：显示头像与名字）还是文本等其他字段（原样显示文字）。 */
 export type LarkAssigneeKind = "people" | "text";
@@ -347,8 +348,16 @@ const CANCELLED_COLUMN_PREFIX = /^(已取消|已归档|已歸檔|已废弃|已�
 const NOT_ENDED_MARK = /[%/?❌🚫⏳⌛×✗✘⛔🚧🔜]/u;
 const EAST_ASIAN_LETTER = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 
-export function larkColumnEndKind(name: string | null | undefined): LarkColumnEndKind | null {
+export function larkColumnEndKind(
+  name: string | null | undefined,
+  /** 团队在外部看板设置里指定的（K3）：给了就只认指定的，不再按列名认；没指定过不传。 */
+  configured?: { readonly done: readonly string[]; readonly cancelled: readonly string[] } | null,
+): LarkColumnEndKind | null {
   if (name === null || name === undefined) return null;
+  if (configured !== undefined && configured !== null) {
+    const exact = name.trim();
+    return configured.done.includes(exact) ? "done" : configured.cancelled.includes(exact) ? "cancelled" : null;
+  }
   // 全角的 ％、？、（ 等先变成半角。
   const text = name.normalize("NFKC").toLowerCase();
   if (NOT_ENDED_MARK.test(text)) return null;
@@ -366,6 +375,6 @@ export function larkColumnEndKind(name: string | null | undefined): LarkColumnEn
   return done === null ? "cancelled" : "done";
 }
 
-export function larkColumnLooksEnded(name: string | null | undefined): boolean {
-  return larkColumnEndKind(name) !== null;
+export function larkColumnLooksEnded(name: string | null | undefined, configured?: { readonly done: readonly string[]; readonly cancelled: readonly string[] } | null): boolean {
+  return larkColumnEndKind(name, configured) !== null;
 }

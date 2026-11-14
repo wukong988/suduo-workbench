@@ -109,6 +109,21 @@ describe("按列名认 Lark 看板的结束列（K4，KB3）", () => {
     expect(larkColumnEndKind(undefined)).toBeNull();
   });
 
+  it("团队指定过哪几列算结束（K3）：只认指定的，不再按列名认；没指定过（不传）才按列名认", () => {
+    const configured = { done: ["验收OK", "开发完成"], cancelled: ["搁置"] };
+    expect(larkColumnEndKind("验收OK", configured)).toBe("done");
+    expect(larkColumnEndKind(" 开发完成 ", configured)).toBe("done");
+    expect(larkColumnEndKind("搁置", configured)).toBe("cancelled");
+    // 列名看着像结束、但团队没指定：不算。
+    expect(larkColumnEndKind("已上线", configured)).toBeNull();
+    expect(larkColumnLooksEnded("Done", configured)).toBe(false);
+    // 团队指定了「一列都不算」。
+    expect(larkColumnEndKind("已上线", { done: [], cancelled: [] })).toBeNull();
+    // 没指定过。
+    expect(larkColumnEndKind("已上线", undefined)).toBe("done");
+    expect(larkColumnEndKind("已上线", null)).toBe("done");
+  });
+
   it("带进度、问号、没做成的记号，或「已完成」后面还跟着待验收、灰度这类说明的：不认（复核 B-中1）", () => {
     for (const name of [
       "50% 完成",

@@ -14,6 +14,7 @@ import {
 } from "./priority.js";
 import { AI_ACTIVITY_VALUE_PATTERN, PROJECT_AI_RULES_MAX_BYTES, SHARED_ITEM_KINDS, SHARED_ITEM_TITLE_MAX } from "./ai-collab.js";
 import {
+  EXTERNAL_COLUMN_NAME_MAX,
   EXTERNAL_FIELD_MAPPING_LIST_MAX,
   EXTERNAL_ITEM_TITLE_INPUT_MAX,
   EXTERNAL_SITES,
@@ -37,7 +38,7 @@ import {
   OPS_USAGE_FINAL_STATUSES,
   OPS_USAGE_UNEXECUTED_STATUSES,
 } from "./ops-accounts.js";
-import { PROJECT_ROLES } from "./projects.js";
+import { PROJECT_PLAYBOOKS, PROJECT_ROLES } from "./projects.js";
 import { AGENT_KIND_PATTERN } from "./rooms.js";
 import { PROJECT_STATS_WINDOWS } from "./stats.js";
 import { REQUIREMENT_STATUSES } from "./status.js";
@@ -73,6 +74,13 @@ const nullableExternalToken = { type: ["string", "null"], pattern: EXTERNAL_TOKE
 
 /** 外部表 / 行的链接：只收 http(s)。链接域名与站点是否相符由本机解析链接时说明（技术设计 K14）。 */
 const externalUrl = { type: "string", minLength: 1, maxLength: EXTERNAL_URL_MAX, pattern: "^https?://" } as const;
+
+/** 分列的选项名（团队自己起的，原样存）：只挡空的与明显太长的。 */
+const externalColumnNameList = {
+  type: "array",
+  maxItems: EXTERNAL_FIELD_MAPPING_LIST_MAX,
+  items: { type: "string", minLength: 1, maxLength: EXTERNAL_COLUMN_NAME_MAX },
+} as const;
 
 const externalFieldList = {
   type: "array",
@@ -152,10 +160,11 @@ export const REQUIREMENTS_V2_SCHEMAS = {
   updateProject: {
     type: "object",
     additionalProperties: false,
-    anyOf: [{ required: ["name"] }, { required: ["isArchived"] }],
+    anyOf: [{ required: ["name"] }, { required: ["isArchived"] }, { required: ["playbook"] }],
     properties: {
       name: { type: "string", minLength: 1, maxLength: 120 },
       isArchived: { type: "boolean" },
+      playbook: { type: "string", enum: PROJECT_PLAYBOOKS },
     },
   },
   createRequirement: {
@@ -470,6 +479,12 @@ export const REQUIREMENTS_V2_SCHEMAS = {
           tags: externalFieldList,
           links: externalFieldList,
           sections: externalFieldList,
+          endedColumns: {
+            type: "object",
+            additionalProperties: false,
+            required: ["done", "cancelled"],
+            properties: { done: externalColumnNameList, cancelled: externalColumnNameList },
+          },
         },
       },
     },

@@ -20,6 +20,7 @@ import { Switch } from "@/components/ui/switch";
 import { DocPreviewDialog } from "./DocPreviewDialog.js";
 import { KnowledgeHealth } from "./KnowledgeHealth.js";
 import { KnowledgeSync } from "./KnowledgeSync.js";
+import { ScaffoldDialog } from "./ScaffoldDialog.js";
 import { groupDocsByRequirement, groupDocsByType, summarizeKnowledge, type DocTotals } from "./logic.js";
 import { projectKnowledgeKeys, projectKnowledgeQuery } from "./queries.js";
 
@@ -143,6 +144,7 @@ function LocationRow({ projectId, data, onSaved }: { projectId: string; data: Pr
   const text = t.projectKnowledge.location;
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [scaffolding, setScaffolding] = useState(false);
   if (data.location.projectRoot === null) return null;
   const save = async () => {
     if (draft === null) return;
@@ -175,6 +177,11 @@ function LocationRow({ projectId, data, onSaved }: { projectId: string; data: Pr
             <Button size="sm" variant="ghost" onClick={() => setDraft(data.settings.docsPath)} data-testid="project-knowledge-change">
               {text.change}
             </Button>
+            {/* 生成文档结构（4.3.3）：人点了才生成；先列出要建的，确认后才写，已有的不动。 */}
+            <Button size="sm" variant="ghost" onClick={() => setScaffolding(true)} title={t.projectKnowledge.scaffold.hint} data-testid="project-knowledge-scaffold">
+              {t.projectKnowledge.scaffold.action}
+            </Button>
+            <ScaffoldDialog projectId={projectId} open={scaffolding} onOpenChange={setScaffolding} onDone={onSaved} />
           </>
         ) : (
           <form

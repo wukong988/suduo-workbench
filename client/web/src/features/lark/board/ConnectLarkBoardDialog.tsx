@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { useT } from "../../../i18n/provider.js";
+import { showMessage } from "../../../ui/message.js";
 import { invalidateLarkData, larkKeys, useLarkConnection } from "../connection.js";
 import { LarkGate } from "../LarkGate.js";
 import { LarkCard, LarkOptionChip } from "./LarkCard.js";
@@ -147,7 +148,7 @@ export function ConnectLarkBoardDialog({
     setSaving(true);
     setSaveError(null);
     try {
-      await api.putExternalBoard(projectId, {
+      const saved = await api.putExternalBoard(projectId, {
         source: "lark",
         site: result.site,
         baseToken: result.baseToken,
@@ -161,6 +162,8 @@ export function ConnectLarkBoardDialog({
       await invalidateLarkData(queryClient);
       onOpenChange(false);
       onSaved(mode);
+      // 分列字段或表换了：团队原来指定的「哪几列算结束」不再作数、被清掉了——告诉人一声（ADR-0004：改了什么要告知）。
+      if (current?.fieldMapping.endedColumns !== undefined && saved.fieldMapping.endedColumns === undefined) showMessage(text.endedCleared, "warning");
     } catch (cause) {
       setSaveError(classifyFailure(cause));
     } finally {

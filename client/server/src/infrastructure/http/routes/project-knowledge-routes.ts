@@ -2,14 +2,18 @@ import type {
   KnowledgeDocContentResponse,
   KnowledgeHealthResponse,
   KnowledgePendingWrapUpResponse,
+  KnowledgeScaffoldPlanResponse,
+  KnowledgeScaffoldResult,
   KnowledgeSyncDto,
   KnowledgeSyncFetchResponse,
+  PlaybookInfoResponse,
   ProjectKnowledgeResponse,
   ProjectKnowledgeSettingsDto,
 } from "@suduo/client-contracts";
 import type { FastifyInstance } from "fastify";
 import { ApiError } from "../../../application/api-error.js";
 import type { ProjectKnowledgeService } from "../../../application/knowledge/project-knowledge-service.js";
+import { messagesFor } from "../../../i18n/messages/index.js";
 
 export interface ProjectKnowledgeRouteDependencies {
   projectKnowledge: ProjectKnowledgeService;
@@ -36,6 +40,21 @@ export function registerProjectKnowledgeRoutes(server: FastifyInstance, dependen
   server.get<{ Params: ProjectParams }>("/api/v1/project-knowledge/:projectId/health", async (request): Promise<KnowledgeHealthResponse> =>
     knowledge.health(projectIdOf(request.params)),
   );
+
+  // 文档结构脚手架（K3，4.3.3）：先看要建什么（不写任何东西），人确认后才生成；只新建、不覆盖。
+  server.post<{ Params: ProjectParams }>("/api/v1/project-knowledge/:projectId/scaffold/plan", async (request): Promise<KnowledgeScaffoldPlanResponse> =>
+    knowledge.scaffoldPlan(projectIdOf(request.params), request.body),
+  );
+
+  server.post<{ Params: ProjectParams }>("/api/v1/project-knowledge/:projectId/scaffold", async (request): Promise<KnowledgeScaffoldResult> =>
+    knowledge.scaffoldApply(projectIdOf(request.params), request.body),
+  );
+
+  // 内置的工作方式（K3）给人看的说明：「文档驱动」会加进开场的规则全文、会挂上的内置 Skill（按请求的语言）。
+  server.get("/api/v1/playbook", async (request): Promise<PlaybookInfoResponse> => {
+    const text = messagesFor(request.locale).playbook;
+    return { rules: [...text.prompt.rules], skills: text.skills.map((skill) => ({ ...skill })) };
+  });
 
   // 该收尾的需求（KV3，概览页的知识库卡片）：只读；要问看板上的需求状态，不读文档正文。
   server.get<{ Params: ProjectParams }>("/api/v1/project-knowledge/:projectId/pending-wrap-up", async (request): Promise<KnowledgePendingWrapUpResponse> =>

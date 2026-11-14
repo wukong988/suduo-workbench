@@ -241,7 +241,7 @@ export function inferDocType(directories: readonly string[], fileName: string): 
 }
 
 /** 目录是不是归档目录：去掉开头的序号与分隔符后，名字就是「归档」「archive」之类。 */
-function isArchiveDirectory(directory: string): boolean {
+export function isArchiveDirectory(directory: string): boolean {
   return ARCHIVE_NAMES.has(directory.replace(/^\d+[-_.\s]*/u, "").toLowerCase());
 }
 

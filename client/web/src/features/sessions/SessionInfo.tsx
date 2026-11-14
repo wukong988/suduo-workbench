@@ -33,7 +33,16 @@ export function SessionInfoButton({ session, notices }: { session: SessionDto; n
       </PopoverTrigger>
       <PopoverContent align="end" className="max-h-[70vh] w-96 overflow-y-auto" aria-labelledby={titleId} data-testid="session-info-panel">
         <p id={titleId} className="m-0 mb-2 text-small font-medium text-foreground">{text.title}</p>
-        {open ? <LiveCapabilities sessionId={session.id} initial={session.capabilities} initialOpening={session.opening} readonly={session.approvalMode === "readonly"} /> : null}
+        {open ? (
+          <LiveCapabilities
+            sessionId={session.id}
+            initial={session.capabilities}
+            initialOpening={session.opening}
+            readonly={session.approvalMode === "readonly"}
+            // 委派的子会话、评审、并行试做：不带项目的工作规则（K3）。会话的关系建了就不变，直接用手里的，不等重取。
+            subordinate={session.relation === "delegate" || session.relation === "review" || session.relation === "trial"}
+          />
+        ) : null}
         {open ? <LiveOpsAccounts sessionId={session.id} /> : null}
         {notices.length === 0 ? null : (
           <section className="mt-3 border-t border-border pt-3" data-testid="session-info-notices">
@@ -56,11 +65,13 @@ function LiveCapabilities({
   initial,
   initialOpening,
   readonly,
+  subordinate,
 }: {
   sessionId: string;
   initial: SessionCapabilitiesDto | undefined;
   initialOpening: SessionOpeningDto | undefined;
   readonly: boolean;
+  subordinate: boolean;
 }) {
   const [capabilities, setCapabilities] = useState(initial);
   const [opening, setOpening] = useState(initialOpening);
@@ -81,7 +92,7 @@ function LiveCapabilities({
   return (
     <>
       {capabilities === undefined ? null : <SessionCapabilities capabilities={capabilities} readonly={readonly} />}
-      <SessionOpening opening={opening} />
+      <SessionOpening opening={opening} subordinate={subordinate} />
     </>
   );
 }
@@ -90,7 +101,7 @@ function LiveCapabilities({
  * 「开场带的项目知识」一节（需求「项目记忆、知识库与工作方式」4.5，KV1、KV2）：建线程那一刻开场说明里列给 Agent 的文档与记忆。
  * Agent 答偏的时候，先看它开工时手里有什么。没有记录（记录这项信息之前建的会话、讨论里的任务）写明不知道，不显示成没带。
  */
-export function SessionOpening({ opening }: { opening: SessionOpeningDto | undefined }) {
+export function SessionOpening({ opening, subordinate = false }: { opening: SessionOpeningDto | undefined; subordinate?: boolean }) {
   const text = useT().conversation.sessionInfo.opening;
   const knowledge = opening?.knowledge ?? null;
   const memory = opening?.memory ?? null;
@@ -129,6 +140,23 @@ export function SessionOpening({ opening }: { opening: SessionOpeningDto | undef
                 <OpeningList title={null} items={memory.names} more={Math.max(0, memory.total - memory.names.length)} />
               </div>
             </details>
+          )}
+          {opening.playbook === undefined ? null : subordinate ? (
+            // 委派的子会话、评审、并行试做不带工作规则（项目是哪一档都一样）：照实写，不显示成「轻量」。
+            <p className="m-0 text-small text-foreground" data-testid="session-opening-playbook" data-value="subordinate">
+              {text.playbookSubordinate}
+            </p>
+          ) : (
+            <p
+              className={opening.playbook === null || opening.playbookCarried === true ? "m-0 text-small text-warning" : "m-0 text-small text-foreground"}
+              data-testid="session-opening-playbook"
+              data-value={opening.playbook ?? "unknown"}
+              data-carried={opening.playbookCarried === true ? "true" : "false"}
+            >
+              {opening.playbook === "docs" ? text.playbookDocs : opening.playbook === "light" ? text.playbookLight : text.playbookUnknown}
+              {/* 不是这一次读到的，是沿用上一次记下的：照实写（项目的档位这期间可能已经改了）。 */}
+              {opening.playbookCarried === true ? text.playbookCarried : null}
+            </p>
           )}
           <p className="m-0 text-caption text-subtle-foreground">{text.recordedAt(formatRelativeTime(opening.recordedAt))}</p>
         </>

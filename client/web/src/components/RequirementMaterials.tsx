@@ -616,9 +616,10 @@ function LarkRowPanel({
         projectId={remoteProjectId}
         requirementKey={item.number === null ? null : formatExternalItemNumber("lark", item.number)}
         onOpenDoc={onOpenDoc}
-        // 这一行是不是做完了：按它所在的列名认（K4，KB3），只认「做完了」那一类——取消、归档的列不提示「需求做完了」。
+        // 这一行是不是做完了：团队在外部看板设置里指定过哪几列算结束就按指定的，没指定过按列名认（KB3）；只认「做完了」那一类——
+        // 取消、归档的列不提示「需求做完了」。
         // 还没读到这一行、Lark 现在用不了时不知道（不提示，入口照给）。
-        wrapUp={onWrapUp === undefined ? undefined : { completed: current === undefined || !ready ? null : larkColumnEndKind(current.column?.name) === "done", onRequest: onWrapUp }}
+        wrapUp={onWrapUp === undefined ? undefined : { completed: current === undefined || !ready ? null : larkColumnEndKind(current.column?.name, board?.fieldMapping?.endedColumns) === "done", onRequest: onWrapUp }}
       />
     </div>
   );

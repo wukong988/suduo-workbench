@@ -67,6 +67,17 @@ export class ExternalBoardRepository {
     return this.database.transaction(async (client) => {
       await lockProject(client, projectId);
       const before = await this.find(projectId, client);
+      // 这次没带「哪几列算结束」（旧客户端保存字段对应时不会带）：还是同一张表、分列字段也没换就保留团队原来指定的；
+      // 换了表（哪怕分列字段的 id 恰好一样，比如复制出来的表）或换了分列字段，原来的列名就不再作数。
+      if (
+        config.fieldMapping.endedColumns === undefined &&
+        before?.fieldMapping.endedColumns !== undefined &&
+        before.fieldMapping.column === config.fieldMapping.column &&
+        before.baseToken === config.baseToken &&
+        before.tableId === config.tableId
+      ) {
+        config = { ...config, fieldMapping: { ...config.fieldMapping, endedColumns: before.fieldMapping.endedColumns } };
+      }
       if (before === null) {
         const id = randomUUID();
         await client.query(

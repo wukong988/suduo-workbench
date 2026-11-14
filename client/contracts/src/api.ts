@@ -1,3 +1,4 @@
+import type { ProjectPlaybook } from "@suduo/cloud-contracts";
 import type { ApprovalDecision } from "./runtime.js";
 import type {
   EventEnvelope,
@@ -966,6 +967,16 @@ export interface SessionOpeningDto {
   } | null;
   /** 记忆索引；没带（记忆关着、读不出来）为 null。`names` 是列进索引的名字，`total` 是当时一共多少条。 */
   memory: { names: string[]; total: number } | null;
+  /**
+   * 这个会话按项目的哪一档工作方式开的（K3）：docs 时开场带了工作规则、挂了内置 Skill。null = 当时没读到项目的设置
+   *（没连上团队服务器），按轻量走。这个功能之前的记录里没有这一项。
+   */
+  playbook?: ProjectPlaybook | null;
+  /**
+   * 档位不是这一次读到的，是沿用会话上一次记下的：线程重建时没读到项目的设置（没连上团队服务器）。项目的档位这期间可能已经改了，
+   * 界面要照实写，不显示成读到的。
+   */
+  playbookCarried?: boolean;
   /** 记下的时间（毫秒）。 */
   recordedAt: number;
 }

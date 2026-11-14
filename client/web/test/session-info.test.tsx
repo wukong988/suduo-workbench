@@ -296,6 +296,35 @@ describe("「开场带的项目知识」一节（KV1、KV2）", () => {
     expect(q(bare, "session-opening-memory")?.dataset["state"]).toBe("empty");
   });
 
+  it("这个会话按哪一档工作方式开的（K3）：文档驱动、轻量、当时没读到各有各的说法；较早的记录里没有这一项就不显示", async () => {
+    const base = { knowledge: null, memory: null, recordedAt: Date.now() };
+    for (const [playbook, value, expected] of [
+      ["docs", "docs", "工作方式：文档驱动"],
+      ["light", "light", "工作方式：轻量"],
+      [null, "unknown", "当时没读到项目的设置"],
+    ] as const) {
+      const node = await render(<SessionOpening opening={{ ...base, playbook }} />);
+      expect(q(node, "session-opening-playbook")?.dataset["value"]).toBe(value);
+      expect(q(node, "session-opening-playbook")?.textContent).toContain(expected);
+      await act(async () => root?.unmount());
+      container?.remove();
+    }
+    // 委派的子会话、评审、并行试做：不带工作规则——照实写，不显示成「轻量」（第四轮复核 中 1）。
+    const subordinate = await render(<SessionOpening opening={{ ...base, playbook: "light" }} subordinate />);
+    expect(q(subordinate, "session-opening-playbook")?.dataset["value"]).toBe("subordinate");
+    expect(q(subordinate, "session-opening-playbook")?.textContent).toContain("委派、评审、并行试做的会话不带项目的工作规则");
+    await act(async () => root?.unmount());
+    container?.remove();
+    // 沿用上一次记下的档位（线程重建时没读到项目的设置）：照实写，不显示成这一次读到的（第五轮复核）。
+    const carried = await render(<SessionOpening opening={{ ...base, playbook: "docs", playbookCarried: true }} />);
+    expect(q(carried, "session-opening-playbook")?.dataset["carried"]).toBe("true");
+    expect(q(carried, "session-opening-playbook")?.textContent).toContain("沿用的是这个会话上一次的");
+    await act(async () => root?.unmount());
+    container?.remove();
+    const older = await render(<SessionOpening opening={base} />);
+    expect(q(older, "session-opening-playbook")).toBeNull();
+  });
+
   it("没有记录：写明不知道，不显示成没带", async () => {
     const node = await render(<SessionOpening opening={undefined} />);
     expect(q(node, "session-opening")?.dataset["known"]).toBe("false");

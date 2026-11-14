@@ -330,6 +330,18 @@ describe("体检工具与接口", () => {
     expect(missing.json()).toMatchObject({ state: "not_ready" });
   });
 
+  it("本机接口 GET /api/v1/playbook：内置工作方式的规则全文与四个内置 Skill 的说明", async () => {
+    const { knowledge } = setup();
+    const context = createMinimalHttpContext(new IdleRuntime(), { projectKnowledge: knowledge });
+    closers.push(() => context.close());
+    const response = await context.server.inject({ method: "GET", url: "/api/v1/playbook", headers: { host: "127.0.0.1:8787", origin: "http://127.0.0.1:8787" } });
+    expect(response.statusCode).toBe(200);
+    const info = response.json() as { rules: string[]; skills: Array<{ name: string; description: string }> };
+    expect(info.rules).toHaveLength(6);
+    expect(info.skills).toHaveLength(4);
+    expect(info.skills.every((skill) => skill.name !== "" && skill.description !== "")).toBe(true);
+  });
+
   it("本机接口 GET …/pending-wrap-up（概览页的知识库卡片）", async () => {
     const { knowledge } = setup();
     const context = createMinimalHttpContext(new IdleRuntime(), { projectKnowledge: knowledge });
@@ -559,7 +571,7 @@ describe("体检：Lark 行也认看板（K4，KB1、KB3、KB4）", () => {
     expect(reply).toContain("- docs/02_需求设计/LK-2-登录.md：文档写的是 delivered，Lark 表里 LK-2 还在「开发完成」这一列");
     const english = text(await tools.check(ctx("en")));
     expect(english).toContain('LK-1 is in the "9. 已上线 ✅" column of the Lark table (counted as ended)');
-    expect(english).toContain("Columns of the Lark table counted as ended, judged by name");
+    expect(english).toContain("Columns of the Lark table counted as ended (judged by name)");
   });
 
   it("这一行没有分列值：不算结束；文档标了结束就列出来", async () => {
@@ -573,7 +585,7 @@ describe("体检：Lark 行也认看板（K4，KB1、KB3、KB4）", () => {
     const health = await knowledge.health(PROJECT);
     expect(health).toMatchObject({ lark: "unrecognized", larkCompared: 0, larkSkipped: 5, larkEndedColumns: [], statusMismatches: [] });
     const reply = text(await tools.check(ctx())).split("\n");
-    expect(reply).toContain("另有 5 篇 Lark 行的需求文档没比：从列名认不出 Lark 表的哪一列算结束。");
+    expect(reply).toContain("另有 5 篇 Lark 行的需求文档没比：不知道 Lark 表的哪一列算结束（从列名认不出来；项目管理员可以在项目设置的「外部看板」里指定）。");
     expect(reply.at(-1)).toBe("查到的部分没有发现问题（没查、没查全的见上）。");
   });
 
@@ -596,6 +608,73 @@ describe("体检：Lark 行也认看板（K4，KB1、KB3、KB4）", () => {
     // LK-2、LK-3 的文档标了已交付、行在没认出的完成列：不列（不然全表已交付的文档都会被列出来）。LK-1 在「已取消」而文档没标结束：照列。
     expect(health.statusMismatches.map((item) => [item.requirementKey, item.kind])).toEqual([["LK-1", "board_completed"]]);
     expect(text(await tools.check(ctx()))).toContain("注意：Lark 表里没认出表示「做完了」的列（只认出了取消、归档这类），「文档标了结束而 Lark 表里还没结束」这一向没比。");
+  });
+
+  it("团队在外部看板设置里指定过哪几列算结束（K3）：按指定的算，不再按列名认；回包写明是团队指定的", async () => {
+    // 完成列叫「验收OK」（按列名认不出来），团队指定它是做完了；「已取消」这个名字团队没指定，就不算。
+    const columns = ["开发中", "验收OK", "已取消"];
+    const configured: LarkRowStatuses = { ...rows({ 1: "验收OK", 2: "已取消", 3: "验收OK", 4: "开发中" }, columns), endedColumns: { done: ["验收OK"], cancelled: [] } };
+    const { knowledge, tools, ctx } = larkSetup(async () => configured);
+    const health = await knowledge.health(PROJECT);
+    expect(health).toMatchObject({ lark: "checked", larkEndedColumns: ["验收OK"], larkEndedConfigured: true, larkDoneRecognized: true });
+    expect(health.statusMismatches.map((item) => [item.requirementKey, item.kind, item.boardStatus])).toEqual([
+      // LK-1 在「验收OK」而文档还在交付中；LK-2 的文档已交付而行在「已取消」（团队没把它算作结束）。
+      ["LK-1", "board_completed", "验收OK"],
+      ["LK-2", "doc_ended", "已取消"],
+    ]);
+    expect(text(await tools.check(ctx()))).toContain("Lark 表里团队指定这几列算结束：验收OK。");
+
+    // 看板数据里带着团队指定的：对成各行所在的列时一并带上。
+    const board = { columns: [{ key: "opt:验收OK", name: "验收OK" }], records: [], truncated: false, mapping: { endedColumns: { done: ["验收OK"], cancelled: [] } } };
+    expect(larkRowStatusesOf(board, []).endedColumns).toEqual({ done: ["验收OK"], cancelled: [] });
+    expect(larkRowStatusesOf({ columns: [], records: [], truncated: false }, []).endedColumns).toBeUndefined();
+  });
+
+  it("团队指定的结束列在表里找不到了（多半在 Lark 里改了名）：单独带出来、写明；团队指定过时不说「从列名认不出」（第四轮复核 中 2）", async () => {
+    // 团队指定「已验收」算做完了、「已取消」算不做了；之后有人在 Lark 里把「已验收」改名成「验收通过」。
+    const renamed: LarkRowStatuses = { ...rows({ 1: "验收通过", 2: "已取消", 3: "验收通过", 4: "开发中" }, ["开发中", "验收通过", "已取消"]), endedColumns: { done: ["已验收"], cancelled: ["已取消"] } };
+    const one = larkSetup(async () => renamed);
+    expect(await one.knowledge.health(PROJECT)).toMatchObject({ lark: "checked", larkEndedColumns: ["已取消"], larkEndedConfigured: true, larkEndedMissing: ["已验收"], larkDoneRecognized: false });
+    const reply = text(await one.tools.check(one.ctx()));
+    expect(reply).toContain("注意：团队指定的结束列「已验收」在 Lark 表里找不到了（可能在 Lark 里改了名或删了），原来在这些列的行现在按没结束算，「文档标了结束而 Lark 表里还没结束」这一向这次没比。请项目管理员在项目设置的「外部看板」里重新指定。");
+    expect(reply).toContain("注意：团队指定的结束列里，现在没有对得上的「做完了」的列");
+    expect(reply).not.toContain("没认出表示「做完了」的列");
+    expect(text(await one.tools.check(one.ctx("en")))).toContain('these ended columns set by the team can\'t be found in the Lark table any more (they may have been renamed or removed in Lark): "已验收".');
+    // 概览页的卡片：有列对不上，说不准。
+    expect((await one.knowledge.pendingWrapUp(PROJECT)).incomplete).toBe(true);
+
+    // 「做完了」的列只改名了一部分（另一个还对得上）：改了名的那一列里已交付的需求不能全被报成「表里还没结束」——
+    // 有找不到的列时这一向不比，写明没比（第五轮复核 中 1）。
+    const partial: LarkRowStatuses = {
+      ...rows({ 1: "Done", 2: "已发布", 3: "已发布", 4: "开发中" }, ["开发中", "已发布", "Done"]),
+      endedColumns: { done: ["已上线", "Done"], cancelled: [] },
+    };
+    const half = larkSetup(async () => partial);
+    const halfHealth = await half.knowledge.health(PROJECT);
+    expect(halfHealth).toMatchObject({ lark: "checked", larkEndedMissing: ["已上线"], larkDoneRecognized: true });
+    // LK-1 在「Done」而文档还在交付中：照报。LK-2、LK-3 的文档已交付、行在改了名的「已发布」：不报。
+    expect(halfHealth.statusMismatches.map((item) => [item.requirementKey, item.kind])).toEqual([["LK-1", "board_completed"]]);
+    expect(text(await half.tools.check(half.ctx()))).toContain("「文档标了结束而 Lark 表里还没结束」这一向这次没比");
+
+    // 指定的全都找不到了：没比，原因是找不到，不是「从列名认不出」。
+    const gone: LarkRowStatuses = { ...rows({ 1: "验收通过" }, ["开发中", "验收通过"]), endedColumns: { done: ["已验收"], cancelled: [] } };
+    const two = larkSetup(async () => gone);
+    expect(await two.knowledge.health(PROJECT)).toMatchObject({ lark: "unrecognized", larkEndedConfigured: true, larkEndedMissing: ["已验收"] });
+    const goneReply = text(await two.tools.check(two.ctx()));
+    expect(goneReply).toContain("团队指定的结束列在 Lark 表里一列都找不到了。");
+    expect(goneReply).not.toContain("从列名认不出来");
+
+    // 团队指定了一列都不算：没比，照实说；没有找不到的名字。
+    const none: LarkRowStatuses = { ...rows({ 1: "已上线" }, ["开发中", "已上线"]), endedColumns: { done: [], cancelled: [] } };
+    const three = larkSetup(async () => none);
+    expect(await three.knowledge.health(PROJECT)).toMatchObject({ lark: "unrecognized", larkEndedConfigured: true, larkEndedMissing: [] });
+    const noneReply = text(await three.tools.check(three.ctx()));
+    expect(noneReply).toContain("团队指定了 Lark 表里没有哪一列算结束。");
+    expect(noneReply).not.toContain("从列名认不出来");
+
+    // 没指定过、按列名认的：没有「找不到」这回事。
+    const guessed = larkSetup(async () => rows({ 1: "9. 已上线 ✅" }));
+    expect((await guessed.knowledge.health(PROJECT)).larkEndedMissing).toEqual([]);
   });
 
   it("把读到的看板与外部条目对成各行所在的列：不在读到的看板里的行不放进去；没有分列值的是 null；没读全如实带上", () => {

@@ -22,3 +22,4 @@ export * from "./local-auth.js";
 export * from "./ops.js";
 export * from "./project-memory.js";
 export * from "./project-knowledge.js";
+export * from "./project-playbook.js";

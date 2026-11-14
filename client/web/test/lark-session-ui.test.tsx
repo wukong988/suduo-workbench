@@ -512,6 +512,18 @@ describe("会话里的 Lark（需求 4.5、4.6、11.2）", () => {
     expect($("requirement-wrap-up-pending")).toBeNull();
     await unmount();
 
+    // 团队在外部看板设置里指定过哪几列算结束：按指定的算——「开发完成」被指定成做完了就提示，名字像结束而没被指定的不提示。
+    apiMocks.externalBoard.mockResolvedValue({ board: { id: "board-1", baseToken: "bascnBase1", tableId: "tblReq", fieldMapping: { endedColumns: { done: ["开发完成"], cancelled: [] } } } });
+    apiMocks.larkRecord.mockResolvedValue(larkRecord({ column: { name: "开发完成", color: 5 } }));
+    await render(view());
+    expect($("requirement-wrap-up-pending")).not.toBeNull();
+    await unmount();
+    apiMocks.larkRecord.mockResolvedValue(larkRecord({ column: { name: "已上线", color: 3 } }));
+    await render(view());
+    expect($("requirement-wrap-up-pending")).toBeNull();
+    await unmount();
+    apiMocks.externalBoard.mockResolvedValue({ board: { id: "board-1", baseToken: "bascnBase1", tableId: "tblReq" } });
+
     // 读不到这一行（Lark 报错）：不知道在哪一列，不提示。
     apiMocks.larkRecord.mockRejectedValue(new Error("boom"));
     await render(view());

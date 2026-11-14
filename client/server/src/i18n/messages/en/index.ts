@@ -28,5 +28,6 @@ import { larkTools } from "./larkTools.js";
 import { opsTools } from "./opsTools.js";
 import { memory } from "./memory.js";
 import { knowledge } from "./knowledge.js";
+import { playbook } from "./playbook.js";
 
-export const en = { common, checkpoint, session, activity, remote, workspace, config, doctor, http, room, toolText, prompt, toolSpec, roomPrompt, toolReply, cli, sessionContext, delegation, review, trial, sharedDraft, codexAccount, capability, skillMount, lark, larkTools, opsTools, memory, knowledge } satisfies ServerMessages;
+export const en = { common, checkpoint, session, activity, remote, workspace, config, doctor, http, room, toolText, prompt, toolSpec, roomPrompt, toolReply, cli, sessionContext, delegation, review, trial, sharedDraft, codexAccount, capability, skillMount, lark, larkTools, opsTools, memory, knowledge, playbook } satisfies ServerMessages;

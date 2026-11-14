@@ -111,6 +111,62 @@ export const projectKnowledge = {
       "After I confirm and you have made the changes: list the files you changed and remind me to commit and push the knowledge base changes (teammates' agents can read them only once they are pushed); don't commit or push yourself.\n" +
       "SuDuo gives you tools for the knowledge base, project memory and conclusion notes: look in your tool list for names containing suduo (there may be other prefixes around it); the ones with docs, memory and notes in the name are these. Use them to look things up first, and only if they really aren't there, read the files in the working directory directly. Stop after listing and wait for me.",
   },
+  scaffold: {
+    action: "Create document structure",
+    hint: "Create a commonly used set of folders and templates. You see what will be created first and it is written only after you confirm; existing files are left alone.",
+    title: "Create document structure",
+    description: "Creates a set of folders and templates under the knowledge base location. The list below is what would be created: what already exists is left alone, and only what's missing is created.",
+    optionalTitle: "Beyond the core folders, also create",
+    sections: {
+      architecture: { label: "Architecture", hint: "System and subsystem architecture" },
+      modules: { label: "Module specs", hint: "Module-level detailed specs" },
+      api: { label: "API docs", hint: "External and inter-module interfaces" },
+      lessons: { label: "Lessons learned", hint: "Pitfalls and lessons" },
+    },
+    planning: "Working out what to create…",
+    planFailed: (reason: string) => `Couldn't work out what to create: ${reason}`,
+    unmapped: "This project isn't linked to a local folder yet, so there is nowhere to create it. Link a local folder under General first.",
+    summary: (fresh: number, existing: number) =>
+      `${String(fresh)} ${plural("en", fresh, { one: "item", other: "items" })} will be created${existing > 0 ? `; ${String(existing)} already ${plural("en", existing, { one: "exists", other: "exist" })} and won't be touched` : ""}.`,
+    nothingNew: "All of these already exist; there is nothing to create.",
+    willCreate: "New",
+    exists: "Exists, untouched",
+    blockedSummary: (count: number) =>
+      `${String(count)} ${plural("en", count, { one: "item", other: "items" })} can't be created as things stand (marked below); the rest will be.`,
+    blockedOutside: "Can't create: points outside the project",
+    blockedNotDirectory: "Can't create: a file is in the way",
+    cancel: "Cancel",
+    apply: (count: number) => (count === 0 ? "Create" : `Create ${String(count)} ${plural("en", count, { one: "item", other: "items" })}`),
+    applyFailed: (reason: string) => `Nothing was created: ${reason}`,
+    done: (created: number, skipped: number) =>
+      `Created ${String(created)} ${plural("en", created, { one: "item", other: "items" })}${skipped > 0 ? `; ${String(skipped)} already existed and ${plural("en", skipped, { one: "was", other: "were" })} left alone` : ""}.`,
+    failedTitle: (count: number) => `${String(count)} ${plural("en", count, { one: "item wasn't", other: "items weren't" })} created:`,
+    reasonSeparator: ": ",
+    reasons: {
+      outsideProject: "this location actually points outside the project folder (a symbolic link), so nothing was written",
+      notDirectory: "a file with the same name is already at this location (or one level up) where a folder is needed, so it couldn't be created",
+      writeFailed: "couldn't be written (no permission, or a disk error)",
+    },
+    close: "Close",
+  },
+  playbook: {
+    title: "Way of working",
+    hint: "A team agreement: set it once here, and every member's new sessions in this project follow it. Sessions that are already open don't change.",
+    light: "Light",
+    docs: "Document-driven",
+    lightHint: "Light: sessions start with project memory and the knowledge base listing, and the agent looks things up as needed.",
+    docsHint:
+      "Document-driven: on top of Light, sessions start with a set of working rules (size the work first, write documents before implementing, verify what was done, ask before committing) and get four workflow skills.",
+    savedDocs: "Changed to Document-driven. New sessions will follow it.",
+    savedLight: "Changed to Light. New sessions will follow it.",
+    unsupported: "The team server is on an earlier version that doesn't have this setting yet, so everything runs as Light for now. You can change it here after the team server is upgraded.",
+    showRules: "See the full rules that Document-driven adds to the start of a session",
+    rulesLoading: "Loading…",
+    rulesFailed: "Couldn't load the rules (the local service didn't answer).",
+    skillsTitle: "The four workflow skills that get mounted",
+    skillSeparator: ": ",
+    rulesNote: "These are built in and can't be edited here. Put your team's own additions in AI rules; where the two conflict, AI rules win.",
+  },
   card: {
     title: "Knowledge base",
     open: "Open knowledge base",
@@ -186,15 +242,26 @@ export const projectKnowledge = {
         `${key} is in the "${column}" column of the Lark table (counted as ended), but the document ${docStatus === null ? "has no status" : `says ${docStatus}`}`,
       larkOpen: (key: string, docStatus: string, column: string) =>
         `The document says ${docStatus}, but ${key} ${column === "" ? "has no column yet" : `is still in the "${column}" column`} of the Lark table`,
-      larkColumns: (columns: readonly string[]) => `Columns of the Lark table counted as ended, judged by name: ${columns.join(", ")}.`,
+      larkColumns: (columns: readonly string[], configured: boolean) =>
+        `Columns of the Lark table counted as ended (${configured ? "set by the team" : "judged by name"}): ${columns.join(", ")}.${configured ? "" : " If that's wrong, a project admin can set it under External board."}`,
       larkUnavailable: (count: number) =>
         `${count === 1 ? "1 requirement document for a Lark row wasn't" : `${String(count)} requirement documents for Lark rows weren't`} compared: the Lark table couldn't be read (not signed in to Lark, no table connected, or the read failed or was too slow).`,
-      larkUnrecognized: (count: number) =>
-        `${count === 1 ? "1 requirement document for a Lark row wasn't" : `${String(count)} requirement documents for Lark rows weren't`} compared: no column of the Lark table could be recognized as ended from its name.`,
+      larkUnrecognized: (count: number, why: "guessed" | "none" | "missing") =>
+        `${count === 1 ? "1 requirement document for a Lark row wasn't" : `${String(count)} requirement documents for Lark rows weren't`} compared: ${
+          why === "guessed"
+            ? "it isn't known which column of the Lark table means ended (none could be recognized by name; a project admin can set this under External board)"
+            : why === "none"
+              ? "the team set that no column of the Lark table counts as ended"
+              : "none of the ended columns set by the team can be found in the Lark table any more"
+        }.`,
+      larkEndedMissing: (names: readonly string[]) =>
+        `These ended columns set by the team can't be found in the Lark table any more (they may have been renamed or removed in Lark): ${names.map((name) => `“${name}”`).join(", ")}. Rows that were in them count as not ended for now, and documents marked as ended whose rows aren't ended in the Lark table were not compared this time. Ask a project admin to set them again under External board.`,
       larkRowMissing: (count: number) =>
         `${count === 1 ? "1 requirement document for a Lark row wasn't" : `${String(count)} requirement documents for Lark rows weren't`} compared: the row isn't on the board that was read (not in the view, deleted, from a table connected earlier, or beyond what was read of a very large table).`,
-      larkDoneUnrecognized:
-        "No column of the Lark table was recognized as meaning done (only cancelled or archived kinds were), so documents marked as ended whose rows aren't ended in the Lark table were not compared.",
+      larkDoneUnrecognized: (configured: boolean) =>
+        configured
+          ? "None of the ended columns set by the team currently matches a column meaning done (none was set, or the ones set can't be found in the table), so documents marked as ended whose rows aren't ended in the Lark table were not compared."
+          : "No column of the Lark table was recognized as meaning done (only cancelled or archived kinds were), so documents marked as ended whose rows aren't ended in the Lark table were not compared.",
       larkPartial: "The Lark table has too many rows to read them all, so the status mismatches for Lark rows may be incomplete.",
     },
     stale: {

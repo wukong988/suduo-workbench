@@ -44,6 +44,7 @@ export const remote = {
   validation: {
     baseUrlNotString: "baseUrl must be a string",
     baseUrlInvalid: "The server address isn't valid",
+    playbookInvalid: "The way of working must be light or docs",
     patchEmpty: "PATCH must include at least one field",
     loginNameInvalid: "That username isn't valid",
     passwordLengthInvalid: "The password length isn't valid",

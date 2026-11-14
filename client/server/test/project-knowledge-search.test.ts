@@ -6,6 +6,7 @@ import { KNOWLEDGE_LIMITS, SUDUO_DOCS_TOOL_NAMES } from "@suduo/client-contracts
 import { ApiError } from "../src/application/api-error.js";
 import { childSections, matchSection, sectionText, sliceWhole, splitSections } from "../src/application/knowledge/doc-sections.js";
 import { KnowledgeContentCache, searchable } from "../src/application/knowledge/knowledge-content.js";
+import { parseOpening } from "../src/application/session-service.js";
 import { ProjectKnowledgeService } from "../src/application/knowledge/project-knowledge-service.js";
 import { adjustThreadSetup } from "../src/application/requirements-v2-service.js";
 import { delegateChildDropsTool, mcpToolSpecsFor, reviewerDropsTool, sessionToolNames, sessionToolSpecs, suDuoToolRisk, trialDropsTool } from "../src/application/session-tools/catalog.js";
@@ -743,6 +744,50 @@ describe("开场带知识库", () => {
     bare.context.setKnowledge(bare.knowledge);
     const opening = (await bare.context.projectSetup({ locale: "zh-CN", projectRoot: bare.root!, remoteProjectId: PROJECT })).opening;
     expect(opening?.knowledge).toEqual({ docsPath: "docs", entry: null, evergreen: [], requirement: [], evergreenMore: 0, requirementMore: 0, total: 2 });
+  });
+
+  it("工作方式（K3）：项目是「文档驱动」时在 AI 规范之后、知识库之前加工作规则，清单里记下档位；轻量不加；读不到项目的设置按轻量走、记成不知道", async () => {
+    const { context, knowledge, root, remote } = contextSetup();
+    context.setKnowledge(knowledge);
+    remote.aiRules = { version: 3, content: "- 先写测试" };
+    const setup = (locale: "zh-CN" | "en" = "zh-CN") => context.projectSetup({ locale, projectRoot: root!, remoteProjectId: PROJECT });
+
+    // 团队服务器比较早、项目信息里没有这一项：就是轻量。
+    const light = await setup();
+    expect(light.developerInstructions).not.toContain("工作方式：文档驱动");
+    expect(light.opening?.playbook).toBe("light");
+
+    remote.project = { ...remote.project, playbook: "docs" };
+    const docs = await setup();
+    const instructions = docs.developerInstructions;
+    expect(instructions).toContain("## 工作方式：文档驱动（项目管理员开启）");
+    expect(instructions).toContain("- 提交、合并、推送之前先问用户。");
+    expect(instructions.indexOf("先写测试")).toBeLessThan(instructions.indexOf("## 工作方式"));
+    expect(instructions.indexOf("## 工作方式")).toBeLessThan(instructions.indexOf("## 项目知识库"));
+    expect(docs.opening?.playbook).toBe("docs");
+    const english = (await setup("en")).developerInstructions;
+    expect(english).toContain("## Way of working: document-driven (turned on by a project admin)");
+    expect(english).toContain("- Ask the user before committing, merging or pushing.");
+
+    remote.project = { ...remote.project, playbook: "light" };
+    expect((await setup()).developerInstructions).not.toContain("工作方式：文档驱动");
+
+    // 读不到项目的设置（没连上团队服务器）：不拦着开会话，按轻量走，清单里记成不知道。
+    remote.fail.getProject = new Error("offline");
+    const unknown = await setup();
+    expect(unknown.developerInstructions).not.toContain("工作方式：文档驱动");
+    expect(unknown.opening?.playbook).toBeNull();
+  });
+
+  it("存下的开场清单：样子不对的按没有记录算（不知道），不显示成没带；档位取值不认识的当没有这一项", () => {
+    const good = { knowledge: null, memory: { names: ["a"], total: 1 }, playbook: "docs", recordedAt: 1 };
+    expect(parseOpening(JSON.stringify(good))).toEqual(good);
+    expect(parseOpening(JSON.stringify({ knowledge: null, memory: null, recordedAt: 1 }))).toEqual({ knowledge: null, memory: null, recordedAt: 1 });
+    expect(parseOpening(JSON.stringify({ ...good, playbook: null }))).toMatchObject({ playbook: null });
+    expect(parseOpening(JSON.stringify({ ...good, playbook: "strict" }))).toEqual({ knowledge: null, memory: { names: ["a"], total: 1 }, recordedAt: 1 });
+    for (const bad of [null, "", "{", "[]", "null", JSON.stringify({ knowledge: null, memory: null }), JSON.stringify({ recordedAt: 1 }), JSON.stringify({ knowledge: { docsPath: "docs" }, memory: null, recordedAt: 1 }), JSON.stringify({ knowledge: null, memory: { names: [1], total: 1 }, recordedAt: 1 })]) {
+      expect(parseOpening(bad), String(bad)).toBeNull();
+    }
   });
 
   it("开场规则里说明工具名的叫法：Agent 拿到的名字可能少了前缀或带着别的前缀，按去掉前缀之后的整段名字找", async () => {

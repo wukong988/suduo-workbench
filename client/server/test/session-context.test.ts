@@ -7,7 +7,8 @@ import { ApiError } from "../src/application/api-error.js";
 import { delegateChildDropsTool, trialDropsTool, isDelegationToolName, isWriteTool, reviewerDropsTool, reviewSubmitSpec, sessionToolNames, sessionToolSpecs } from "../src/application/session-tools/catalog.js";
 import { adjustThreadSetup } from "../src/application/requirements-v2-service.js";
 import { formatTime } from "../src/application/session-tools/format.js";
-import { SessionContextService } from "../src/application/session-tools/session-context.js";
+import { SessionContextService, playbookLines } from "../src/application/session-tools/session-context.js";
+import { messagesFor } from "../src/i18n/messages/index.js";
 import { openBetterSqlite3Database } from "../src/infrastructure/db/better-sqlite3-database.js";
 import { runMigrations } from "../src/infrastructure/db/migration-runner.js";
 import { ProjectRepository } from "../src/infrastructure/db/repositories/project-repository.js";
@@ -217,6 +218,63 @@ describe("SessionContextService.requirementSetup：开场需求卡", () => {
     expect(old).not.toContain("查不到（");
   });
 
+  it("工作方式（K3，第四轮复核）：委派、评审、并行试做的会话不带工作规则、记成轻量；重建线程时读不到项目的设置沿用会话上一次记下的档位（记一笔是沿用的）；开场清单随这一次重建带回，不按会话暂存", async () => {
+    const { root, remote, service, sessions, requirementSession } = setup();
+    remote.aiRules = { version: 3, content: "- 先写测试" };
+    remote.project = { ...remote.project, playbook: "docs" };
+    for (const locale of ["zh-CN", "en"] as const) {
+      const base = await service.requirementSetup({ locale, projectRoot: root, requirement: requirementFixture() });
+      const heading = locale === "zh-CN" ? "## 工作方式：文档驱动" : "## Way of working: document-driven";
+      expect(base.developerInstructions).toContain(heading);
+      expect(base.opening?.playbook).toBe("docs");
+      // 接着做（人换一个 Agent 继续）照带。
+      const kept = adjustThreadSetup(base, { role: "ROLE" });
+      expect(kept.developerInstructions).toContain(heading);
+      expect(kept.opening?.playbook).toBe("docs");
+      // 委派的子会话、评审、试做：去掉的正好是那一段，其余原样；记成轻量（挂 Skill 时按它，不挂内置的）。
+      const dropped = adjustThreadSetup(base, { role: "ROLE", dropPlaybook: true });
+      expect(dropped.developerInstructions).not.toContain(heading);
+      expect(dropped.developerInstructions).not.toContain("suduo-playbook-");
+      expect(dropped.developerInstructions).toBe(kept.developerInstructions!.replace(`\n${playbookLines(messagesFor(locale)).join("\n")}`, ""));
+      expect(dropped.developerInstructions).toContain("- 先写测试");
+      expect(dropped.opening?.playbook).toBe("light");
+      expect(dropped.opening?.knowledge).toEqual(base.opening?.knowledge);
+    }
+    // 项目本来就是轻量：没有东西可去，记录不变。
+    remote.project = { ...remote.project, playbook: "light" };
+    const light = await service.requirementSetup({ locale: "zh-CN", projectRoot: root, requirement: requirementFixture() });
+    expect(adjustThreadSetup(light, { dropPlaybook: true }).developerInstructions).toBe(light.developerInstructions);
+    expect(adjustThreadSetup(light, { dropPlaybook: true }).opening?.playbook).toBe("light");
+
+    // 重建线程：读得到项目的设置按现在的。
+    remote.project = { ...remote.project, playbook: "docs" };
+    const session = requirementSession({ anchor: "known" });
+    const online = await service.rebuildSetup(session.id);
+    expect(online?.opening).toMatchObject({ playbook: "docs" });
+    expect(online?.opening?.playbookCarried).toBeUndefined();
+    // 这一次的清单随结果带回来；线程真建出来之前不写进会话，建出来了由调用方交回来才写（第五轮复核：不按会话暂存）。
+    expect(sessions.openingSummary(session.id)).toBeNull();
+    service.rebuilt(session.id, online?.opening);
+    expect(JSON.parse(sessions.openingSummary(session.id) ?? "null")).toMatchObject({ playbook: "docs" });
+    // 读不到（没连上团队服务器）：沿用会话上一次记下的——已经开着的文档驱动会话不因此丢了工作规则；记一笔是沿用的。
+    remote.fail.getProject = new Error("offline");
+    const offline = await service.rebuildSetup(session.id);
+    expect(offline?.developerInstructions).toContain("## 工作方式：文档驱动");
+    expect(offline?.opening).toMatchObject({ playbook: "docs", playbookCarried: true });
+    // 这一次没重建成（调用方没交回来）：会话上的记录还是上一次的。
+    expect(JSON.parse(sessions.openingSummary(session.id) ?? "null").playbookCarried).toBeUndefined();
+    // 从没记过档位的会话读不到时：不知道，按轻量走。
+    const fresh = requirementSession({ anchor: "known" });
+    const unknown = await service.rebuildSetup(fresh.id);
+    expect(unknown?.developerInstructions).not.toContain("## 工作方式：文档驱动");
+    expect(unknown?.opening?.playbook).toBeNull();
+    expect(unknown?.opening?.playbookCarried).toBeUndefined();
+    // 委派的子会话离线重建：沿用的是它自己记下的「不带」，照样不带。
+    const child = adjustThreadSetup(offline!, { dropPlaybook: true });
+    expect(child.developerInstructions).not.toContain("## 工作方式：文档驱动");
+    expect(child.opening?.playbook).toBe("light");
+  });
+
   it("项目 AI 规范（S11）：跟在 SuDuo 的规则后、需求证据前注入，带版本；没写过、读不到就不注入；线程重建时记下所用版本", async () => {
     const { root, remote, service, sessions, requirementSession } = setup();
     const none = await service.requirementSetup({ locale: "zh-CN", projectRoot: root, requirement: requirementFixture() });
@@ -237,14 +295,14 @@ describe("SessionContextService.requirementSetup：开场需求卡", () => {
     expect(project.developerInstructions).toContain("## Project AI rules (v3, maintained by the project's members)");
     const session = requirementSession({ anchor: "known" });
     remote.aiRules = { version: 4, content: "- 新规范" };
-    await service.rebuildSetup(session.id);
+    const rebuiltSetup = await service.rebuildSetup(session.id);
     expect(sessions.getById(session.id)?.rulesVersion).toBe(4);
     // 开场清单要等线程真建出来才写进会话（建不起来时会话还绑着旧线程，复核 1.1）：重建开场内容时先不写。
     expect(sessions.openingSummary(session.id)).toBeNull();
-    service.rebuilt(session.id);
+    service.rebuilt(session.id, rebuiltSetup?.opening);
     expect(JSON.parse(sessions.openingSummary(session.id) ?? "null")).toMatchObject({ knowledge: null, memory: null });
     // 这一次没有清单（开场内容没生成出来）：新线程拿到的不是旧清单，记录清掉（不知道）。
-    service.rebuilt(session.id);
+    service.rebuilt(session.id, undefined);
     expect(sessions.openingSummary(session.id)).toBeNull();
     remote.fail.getProjectAiRules = new Error("404");
     const failed = await service.requirementSetup({ locale: "zh-CN", projectRoot: root, requirement: requirementFixture() });

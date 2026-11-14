@@ -11,6 +11,7 @@ import { showMessage } from "../../../ui/message.js";
 import { useCloudFeature } from "../../requirements/cloud-features.js";
 import { invalidateLarkData, useLarkConnection } from "../connection.js";
 import { ConnectLarkBoardDialog, type ConnectLarkBoardMode } from "./ConnectLarkBoardDialog.js";
+import { LarkEndedColumns } from "./LarkEndedColumns.js";
 import { mappingSummary, writeBoardChoice } from "./model.js";
 import { allSessionsQuery, flattenSessions } from "../../sessions/session-list.js";
 import { externalBoardConfigQuery, externalItemsQuery, larkBoardQuery } from "./queries.js";
@@ -166,6 +167,15 @@ export function LarkBoardSetting({
           )}
         </div>
       </div>
+      {/* 哪几列算结束（K3 / KB3）：需求的状态只认看板，Lark 的列名是团队自己起的，由管理员逐列指定。 */}
+      {board === null ? null : (
+        <LarkEndedColumns
+          projectId={projectId}
+          board={board}
+          columns={data.data === undefined ? null : data.data.columns.flatMap((column) => (column.name === null ? [] : [column.name]))}
+          canManage={canManage}
+        />
+      )}
       <ConnectLarkBoardDialog
         open={dialog !== null}
         onOpenChange={(open) => !open && setDialog(null)}

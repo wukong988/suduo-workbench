@@ -11,6 +11,7 @@ import {
   type RuntimeToolSpec,
   type SendMessageAccepted,
   type SendMessageRequest,
+  type SessionOpeningDto,
   type StartThreadResult,
   type ThreadRef,
 } from "@suduo/client-contracts";
@@ -44,9 +45,9 @@ export class MessageService {
     private readonly ledger: EventLedger,
     /** resume 失败、重建全新线程时重新生成需求卡与工具（ADR-0008）；不传则重建为普通线程。 */
     private readonly threadSetup: {
-      rebuildSetup(sessionId: string): Promise<{ developerInstructions?: string; dynamicTools?: RuntimeToolSpec[] } | null>;
-      /** 线程重建成功、会话已换到新线程之后：记下这一次的开场清单。 */
-      rebuilt?(sessionId: string): void;
+      rebuildSetup(sessionId: string): Promise<{ developerInstructions?: string; dynamicTools?: RuntimeToolSpec[]; opening?: SessionOpeningDto } | null>;
+      /** 线程重建成功、会话已换到新线程之后：记下这一次重建的开场清单（`rebuildSetup` 的结果里带的；没有就是不知道）。 */
+      rebuilt?(sessionId: string, opening: SessionOpeningDto | undefined): void;
     } | null,
     private readonly skillRoots: SkillRootsProvider = { roots: () => [] },
     private readonly git: GitService | null = null,
@@ -114,17 +115,25 @@ export class MessageService {
     let binding = this.route(sessionId, input);
     // resume 失败时自动重建 thread（F3 承诺：会话必须能继续新回合）。
     const threadSetup = this.threadSetup;
+    // 这一次重建生成的开场清单：只属于这一条消息的这一次重建（同一个会话并发的另一条消息有它自己的），线程真建出来才写进会话。
+    let rebuiltOpening: SessionOpeningDto | undefined;
     const rebuilt = await this.supervisor.ensureReadyOrRebuild({
       session,
       workspace,
       binding,
       ...(threadSetup === null
         ? {}
-        : { rebuildSetup: () => threadSetup.rebuildSetup(sessionId) }),
+        : {
+            rebuildSetup: async () => {
+              const setup = await threadSetup.rebuildSetup(sessionId);
+              rebuiltOpening = setup?.opening;
+              return setup;
+            },
+          }),
     });
     if (rebuilt) {
       binding = this.rebindPrimary(sessionId, binding, rebuilt, (session.lastMessageSeq ?? null) !== null);
-      threadSetup?.rebuilt?.(sessionId);
+      threadSetup?.rebuilt?.(sessionId, rebuiltOpening);
     }
     const runtimeInput = await mapContent(
       input.content,

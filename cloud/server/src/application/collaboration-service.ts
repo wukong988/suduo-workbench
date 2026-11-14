@@ -60,6 +60,7 @@ export class CollaborationService {
       ...(request.isArchived === undefined
         ? {}
         : { isArchived: request.isArchived }),
+      ...(request.playbook === undefined ? {} : { playbook: request.playbook }),
     });
   }
 

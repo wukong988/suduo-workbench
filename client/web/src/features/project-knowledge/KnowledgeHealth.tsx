@@ -49,10 +49,13 @@ export function KnowledgeHealth({ projectId, docs, onPreview }: { projectId: str
   const larkColumns = result === null || !larkCompared ? [] : (result.larkEndedColumns ?? []);
   // 只认出取消、归档这类的列：「文档标了结束而表里没结束」这一向没比。
   const larkOneWay = result !== null && larkCompared && result.larkDoneRecognized === false;
+  // 团队指定的结束列在表里找不到了（多半改了名）：那一列的行按没结束算，结果不全。
+  const larkMissing = result?.larkEndedMissing ?? [];
+  const larkConfigured = result?.larkEndedConfigured === true;
   // 有没查、没查全的：只能说「查到的部分没有发现问题」，不说成没问题（三态表达）。
   const incomplete =
     result !== null &&
-    (result.board !== "checked" || result.statusUncomparable > 0 || result.larkSkipped > 0 || larkState === "partial" || larkOneWay || result.staleUndated > 0 || result.linksTruncated || result.scanTruncated || result.unreadable > 0);
+    (result.board !== "checked" || result.statusUncomparable > 0 || result.larkSkipped > 0 || larkState === "partial" || larkOneWay || larkMissing.length > 0 || result.staleUndated > 0 || result.linksTruncated || result.scanTruncated || result.unreadable > 0);
   return (
     <section className="flex shrink-0 flex-col gap-2 rounded-md border border-border px-3 py-2.5" data-testid="project-knowledge-health">
       <div className="flex items-center gap-2">
@@ -101,9 +104,14 @@ export function KnowledgeHealth({ projectId, docs, onPreview }: { projectId: str
           {result.board === "partial" ? <p className="m-0 text-warning">{text.status.partial}</p> : null}
           {result.statusUncomparable > 0 ? <p className="m-0 text-warning">{text.status.uncomparable(result.statusUncomparable)}</p> : null}
           {larkState === "partial" ? <p className="m-0 text-warning">{text.status.larkPartial}</p> : null}
+          {larkMissing.length > 0 ? (
+            <p className="m-0 text-warning" data-testid="project-knowledge-health-lark-missing">
+              {text.status.larkEndedMissing(larkMissing)}
+            </p>
+          ) : null}
           {larkOneWay ? (
             <p className="m-0 text-warning" data-testid="project-knowledge-health-lark-one-way">
-              {text.status.larkDoneUnrecognized}
+              {text.status.larkDoneUnrecognized(larkConfigured)}
             </p>
           ) : null}
           {result.larkSkipped > 0 ? (
@@ -111,13 +119,13 @@ export function KnowledgeHealth({ projectId, docs, onPreview }: { projectId: str
               {larkState === "unavailable"
                 ? text.status.larkUnavailable(result.larkSkipped)
                 : larkState === "unrecognized"
-                  ? text.status.larkUnrecognized(result.larkSkipped)
+                  ? text.status.larkUnrecognized(result.larkSkipped, !larkConfigured ? "guessed" : larkMissing.length > 0 ? "missing" : "none")
                   : text.status.larkRowMissing(result.larkSkipped)}
             </p>
           ) : null}
           {larkColumns.length > 0 ? (
             <p className="m-0 text-subtle-foreground" data-testid="project-knowledge-health-lark-columns">
-              {text.status.larkColumns(larkColumns)}
+              {text.status.larkColumns(larkColumns, larkConfigured)}
             </p>
           ) : null}
           {staleTotal === 0 ? null : (

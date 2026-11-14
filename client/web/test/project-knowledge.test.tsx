@@ -13,6 +13,10 @@ const apiMocks = vi.hoisted(() => ({
   getKnowledgeHealth: vi.fn(),
   getKnowledgeSync: vi.fn(),
   getKnowledgePendingWrapUp: vi.fn(),
+  getPlaybookInfo: vi.fn(),
+  planKnowledgeScaffold: vi.fn(),
+  applyKnowledgeScaffold: vi.fn(),
+  updateRequirementsProject: vi.fn(),
   fetchKnowledgeRemote: vi.fn(),
 }));
 const toastMocks = vi.hoisted(() => ({ toast: vi.fn(), success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }));
@@ -67,6 +71,8 @@ import {
 } from "../src/features/project-knowledge/logic.js";
 import { ProjectKnowledgeSetting } from "../src/features/project-knowledge/ProjectKnowledgeSetting.js";
 import { KnowledgeCard } from "../src/features/project-knowledge/KnowledgeCard.js";
+import { ProjectPlaybookSetting } from "../src/features/project-knowledge/ProjectPlaybookSetting.js";
+import { ScaffoldDialog } from "../src/features/project-knowledge/ScaffoldDialog.js";
 import { RelatedDocs } from "../src/features/project-knowledge/RelatedDocs.js";
 import { applyLocalePreference } from "../src/i18n/locale.js";
 import { messagesFor } from "../src/i18n/messages/index.js";
@@ -742,7 +748,7 @@ describe("项目设置 › 知识库 › 体检：Lark 行也认看板（K4）",
   });
 
   it.each([
-    ["unrecognized", zh.health.status.larkUnrecognized(3)],
+    ["unrecognized", zh.health.status.larkUnrecognized(3, "guessed")],
     ["unavailable", zh.health.status.larkUnavailable(3)],
     ["checked", zh.health.status.larkRowMissing(3)],
   ] as const)("没比的按原因说，不显示成没问题：%s", async (lark, expected) => {
@@ -754,9 +760,35 @@ describe("项目设置 › 知识库 › 体检：Lark 行也认看板（K4）",
 
   it("只认出取消、归档这类的列：写明另一向没比，不说成没问题（复核 B-中2）", async () => {
     const result = await run({ lark: "checked", larkEndedColumns: ["已取消"], larkDoneRecognized: false });
-    expect($("project-knowledge-health-lark-one-way")?.textContent).toBe(zh.health.status.larkDoneUnrecognized);
+    expect($("project-knowledge-health-lark-one-way")?.textContent).toBe(zh.health.status.larkDoneUnrecognized(false));
     expect(result).toContain(zh.health.status.larkColumns(["已取消"]));
     expect($("project-knowledge-health-clean")?.dataset["complete"]).toBe("false");
+  });
+
+  it("团队指定的结束列在表里找不到了：单独写明、结果算不全；团队指定过时不说「从列名认不出」（第四轮复核 中 2）", async () => {
+    await run({ lark: "checked", larkEndedColumns: ["已取消"], larkEndedConfigured: true, larkEndedMissing: ["已验收"], larkDoneRecognized: false });
+    expect($("project-knowledge-health-lark-missing")?.textContent).toBe(zh.health.status.larkEndedMissing(["已验收"]));
+    expect($("project-knowledge-health-lark-missing")?.textContent).toContain("「已验收」在 Lark 表里找不到了");
+    expect($("project-knowledge-health-lark-one-way")?.textContent).toBe(zh.health.status.larkDoneUnrecognized(true));
+    expect($("project-knowledge-health-clean")?.dataset["complete"]).toBe("false");
+    await act(async () => root?.unmount());
+    root = null;
+
+    // 只有「找不到」这一条、别的都比了：也不能说成没问题。
+    await run({ lark: "checked", larkEndedColumns: ["已上线"], larkEndedConfigured: true, larkEndedMissing: ["已归档"] });
+    expect($("project-knowledge-health-clean")?.dataset["complete"]).toBe("false");
+    await act(async () => root?.unmount());
+    root = null;
+
+    // 一列都对不上：指定的找不到了 / 团队指定了一列都不算，各说各的。
+    await run({ lark: "unrecognized", larkSkipped: 2, larkEndedConfigured: true, larkEndedMissing: ["已验收"] });
+    expect($("project-knowledge-health-lark-skipped")?.textContent).toBe(zh.health.status.larkUnrecognized(2, "missing"));
+    await act(async () => root?.unmount());
+    root = null;
+    await run({ lark: "unrecognized", larkSkipped: 2, larkEndedConfigured: true, larkEndedMissing: [] });
+    expect($("project-knowledge-health-lark-skipped")?.textContent).toBe(zh.health.status.larkUnrecognized(2, "none"));
+    expect($("project-knowledge-health-lark-skipped")?.textContent).toContain("团队指定了 Lark 表里没有哪一列算结束");
+    expect($("project-knowledge-health-lark-missing")).toBeNull();
   });
 
   it("Lark 表没读全：写明可能不全，「没有发现问题」降成「查到的部分」", async () => {
@@ -858,5 +890,176 @@ describe("概览页的知识库卡片（KV3）", () => {
       node?.remove();
     }
     expect(apiMocks.getKnowledgePendingWrapUp).not.toHaveBeenCalled();
+  });
+});
+
+describe("项目设置 › 工作方式（K3）", () => {
+  const project = (overrides: Record<string, unknown> = {}) =>
+    ({
+      id: "p1",
+      name: "电商后台",
+      isArchived: false,
+      createdBy: { id: "u1", displayName: "小苏" },
+      updatedBy: { id: "u1", displayName: "小苏" },
+      createdAt: "2026-11-01T00:00:00.000Z",
+      updatedAt: "2026-11-01T00:00:00.000Z",
+      version: 1,
+      myRole: "admin",
+      playbook: "light",
+      ...overrides,
+    }) as Parameters<typeof ProjectPlaybookSetting>[0]["project"];
+  // 分段选择的一项：按显示的文字找（禁用的也找得到，点了不该有反应）。
+  const choice = (value: "light" | "docs") =>
+    Array.from($("project-playbook-choice")?.querySelectorAll("button") ?? []).find((button) => button.textContent === (value === "docs" ? zh.playbook.docs : zh.playbook.light));
+  const info = {
+    rules: ["先分级", "先澄清", "文档放哪", "做完要验证", "提交先问", "做完提醒收尾"],
+    skills: [
+      { name: "写需求文档", description: "把一件需求写成文档" },
+      { name: "写技术方案", description: "复杂需求的技术设计" },
+      { name: "写决策记录", description: "把决定写下来" },
+      { name: "交付收尾", description: "把文档收尾" },
+    ],
+  };
+  beforeEach(() => {
+    apiMocks.getPlaybookInfo.mockResolvedValue(info);
+  });
+
+  it("管理员能改：点「文档驱动」保存到团队服务器；规则全文与四个内置 Skill 点开能看", async () => {
+    apiMocks.updateRequirementsProject.mockResolvedValue(project({ playbook: "docs" }));
+    await render(<ProjectPlaybookSetting project={project()} canManage />);
+    expect($("project-playbook")?.dataset["value"]).toBe("light");
+    expect($("project-playbook-current")?.textContent).toBe(zh.playbook.lightHint);
+    await click(choice("docs"));
+    expect(apiMocks.updateRequirementsProject).toHaveBeenCalledWith("p1", { playbook: "docs" });
+    expect($$("project-playbook-rule").map((item) => item.textContent)).toEqual(info.rules);
+    expect($$("project-playbook-skill")).toHaveLength(4);
+    expect($("project-playbook-rules")?.textContent).toContain(zh.playbook.rulesNote);
+  });
+
+  it("成员不能改（写明只有管理员能改）；团队服务器比较早、没有这一项时不给改并提示升级", async () => {
+    await render(<ProjectPlaybookSetting project={project({ playbook: "docs" })} canManage={false} />);
+    expect($("project-playbook-current")?.textContent).toBe(zh.playbook.docsHint);
+    expect($("project-playbook-admin-only")).not.toBeNull();
+    await click(choice("light"));
+    expect(apiMocks.updateRequirementsProject).not.toHaveBeenCalled();
+    await act(async () => root?.unmount());
+    node?.remove();
+
+    const old = project();
+    delete (old as { playbook?: string }).playbook;
+    await render(<ProjectPlaybookSetting project={old} canManage />);
+    expect($("project-playbook")?.dataset["value"]).toBe("light");
+    expect($("project-playbook-unsupported")?.textContent).toBe(zh.playbook.unsupported);
+    await click(choice("docs"));
+    expect(apiMocks.updateRequirementsProject).not.toHaveBeenCalled();
+  });
+
+  it("没改成：说明原因，不显示成已保存", async () => {
+    apiMocks.updateRequirementsProject.mockRejectedValue(new Error("boom"));
+    await render(<ProjectPlaybookSetting project={project()} canManage />);
+    await click(choice("docs"));
+    expect($("inline-error")).not.toBeNull();
+    expect(toastMocks.success).not.toHaveBeenCalled();
+  });
+});
+
+describe("项目设置 › 知识库 › 生成文档结构（K3，4.3.3）", () => {
+  const item = (path: string, exists = false, kind: "directory" | "file" = path.endsWith(".md") ? "file" : "directory") => ({ path, kind, exists });
+  const core = [item("docs/00_项目总览.md", true), item("docs/01_需求设计"), item("docs/01_需求设计/_模板_需求.md"), item("docs/99_归档")];
+  const items = () => $$("knowledge-scaffold-item").map((node) => [node.textContent, node.dataset["exists"]]);
+  const optionalBox = (section: string) => document.querySelector<HTMLElement>(`[data-testid="knowledge-scaffold-optional"][data-section="${section}"]`);
+
+  it("先看要建什么：已经有的标出来、不会动；勾了别的目录重新看；确认后才生成，结果里说建了几项", async () => {
+    apiMocks.planKnowledgeScaffold.mockImplementation(async (_projectId: string, body: { optional: string[] }) => ({
+      state: "ready",
+      docsPath: "docs",
+      items: body.optional.includes("api") ? [...core, item("docs/02_接口文档")] : core,
+    }));
+    apiMocks.applyKnowledgeScaffold.mockResolvedValue({ state: "ready", created: ["docs/01_需求设计", "docs/01_需求设计/_模板_需求.md", "docs/99_归档", "docs/02_接口文档"], skipped: ["docs/00_项目总览.md"], failed: [] });
+    const onDone = vi.fn();
+    await render(<ScaffoldDialog projectId="p1" open onOpenChange={() => undefined} onDone={onDone} />);
+    expect(apiMocks.planKnowledgeScaffold).toHaveBeenLastCalledWith("p1", { locale: "zh-CN", optional: [] });
+    expect(items()).toEqual([
+      ["docs/00_项目总览.md" + zh.scaffold.exists, "true"],
+      ["docs/01_需求设计/" + zh.scaffold.willCreate, "false"],
+      ["docs/01_需求设计/_模板_需求.md" + zh.scaffold.willCreate, "false"],
+      ["docs/99_归档/" + zh.scaffold.willCreate, "false"],
+    ]);
+    expect($("knowledge-scaffold-summary")?.textContent).toBe(zh.scaffold.summary(3, 1));
+    expect(apiMocks.applyKnowledgeScaffold).not.toHaveBeenCalled();
+
+    await click(optionalBox("api"));
+    expect(apiMocks.planKnowledgeScaffold).toHaveBeenLastCalledWith("p1", { locale: "zh-CN", optional: ["api"] });
+    expect(items()).toHaveLength(5);
+    expect($("knowledge-scaffold-apply")?.textContent).toBe(zh.scaffold.apply(4));
+
+    await click($("knowledge-scaffold-apply"));
+    expect(apiMocks.applyKnowledgeScaffold).toHaveBeenCalledWith("p1", { locale: "zh-CN", optional: ["api"] });
+    expect($("knowledge-scaffold-result")?.textContent).toContain(zh.scaffold.done(4, 1));
+    expect($("knowledge-scaffold-failed")).toBeNull();
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it("先看的时候就把建不了的标出来（位置被文件占着、指到了项目目录之外）：不算进会新建、也不算已有（第五轮复核 低 8）", async () => {
+    apiMocks.planKnowledgeScaffold.mockResolvedValue({
+      state: "ready",
+      docsPath: "docs",
+      items: [
+        item("docs/00_项目总览.md", true),
+        { ...item("docs/01_需求设计", true), blocked: "not_directory" },
+        { ...item("docs/01_需求设计/_模板_需求.md"), blocked: "not_directory" },
+        { ...item("docs/02_开发计划", true), blocked: "outside_project" },
+        item("docs/99_归档"),
+      ],
+    });
+    await render(<ScaffoldDialog projectId="p1" open onOpenChange={() => undefined} onDone={() => undefined} />);
+    expect($("knowledge-scaffold-summary")?.textContent).toBe(zh.scaffold.summary(1, 1));
+    expect($("knowledge-scaffold-blocked")?.textContent).toBe(zh.scaffold.blockedSummary(3));
+    expect($$("knowledge-scaffold-item").map((entry) => entry.dataset["blocked"])).toEqual(["", "not_directory", "not_directory", "outside_project", ""]);
+    expect($$("knowledge-scaffold-item")[1]?.textContent).toContain(zh.scaffold.blockedNotDirectory);
+    expect($$("knowledge-scaffold-item")[3]?.textContent).toContain(zh.scaffold.blockedOutside);
+    expect($("knowledge-scaffold-apply")?.textContent).toBe(zh.scaffold.apply(1));
+  });
+
+  it("都已经有了：说明没有要建的，不给生成；项目没关联本机目录：说明没处可建", async () => {
+    apiMocks.planKnowledgeScaffold.mockResolvedValue({ state: "ready", docsPath: "docs", items: core.map((entry) => ({ ...entry, exists: true })) });
+    await render(<ScaffoldDialog projectId="p1" open onOpenChange={() => undefined} onDone={() => undefined} />);
+    expect($("knowledge-scaffold-summary")?.textContent).toBe(zh.scaffold.nothingNew);
+    expect(($("knowledge-scaffold-apply") as HTMLButtonElement | null)?.disabled).toBe(true);
+    await act(async () => root?.unmount());
+    node?.remove();
+
+    apiMocks.planKnowledgeScaffold.mockResolvedValue({ state: "unmapped", docsPath: "docs", items: [] });
+    await render(<ScaffoldDialog projectId="p1" open onOpenChange={() => undefined} onDone={() => undefined} />);
+    expect($("knowledge-scaffold-unmapped")?.textContent).toBe(zh.scaffold.unmapped);
+    expect(($("knowledge-scaffold-apply") as HTMLButtonElement | null)?.disabled).toBe(true);
+  });
+
+  it("有几项没建成：逐项说明原因；生成的请求本身失败：说明没有生成，还停在预览上", async () => {
+    apiMocks.planKnowledgeScaffold.mockResolvedValue({ state: "ready", docsPath: "docs", items: core });
+    apiMocks.applyKnowledgeScaffold.mockResolvedValueOnce({
+      state: "ready",
+      created: ["docs/99_归档"],
+      skipped: ["docs/00_项目总览.md"],
+      failed: [
+        { path: "docs/01_需求设计", reason: "outside_project" },
+        { path: "docs/01_需求设计/_模板_需求.md", reason: "write_failed" },
+      ],
+    });
+    await render(<ScaffoldDialog projectId="p1" open onOpenChange={() => undefined} onDone={() => undefined} />);
+    await click($("knowledge-scaffold-apply"));
+    const failed = $("knowledge-scaffold-failed")?.textContent ?? "";
+    expect(failed).toContain(zh.scaffold.failedTitle(2));
+    expect(failed).toContain(zh.scaffold.reasons.outsideProject);
+    expect(failed).toContain(zh.scaffold.reasons.writeFailed);
+    await act(async () => root?.unmount());
+    node?.remove();
+
+    apiMocks.applyKnowledgeScaffold.mockRejectedValueOnce(new Error("boom"));
+    await render(<ScaffoldDialog projectId="p1" open onOpenChange={() => undefined} onDone={() => undefined} />);
+    await click($("knowledge-scaffold-apply"));
+    expect($("knowledge-scaffold-result")).toBeNull();
+    expect($("inline-error")?.textContent).toContain("没有生成");
+    expect($("knowledge-scaffold-plan")).not.toBeNull();
   });
 });

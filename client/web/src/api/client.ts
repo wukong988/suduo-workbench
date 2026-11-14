@@ -102,8 +102,12 @@ import type {
   KnowledgeDocContentResponse,
   KnowledgeHealthResponse,
   KnowledgePendingWrapUpResponse,
+  KnowledgeScaffoldPlanResponse,
+  KnowledgeScaffoldRequest,
+  KnowledgeScaffoldResult,
   KnowledgeSyncDto,
   KnowledgeSyncFetchResponse,
+  PlaybookInfoResponse,
   ProjectKnowledgeResponse,
   ProjectKnowledgeSettingsDto,
   UpdateProjectKnowledgeSettingsRequest,
@@ -787,6 +791,14 @@ export const api = {
     request<ProjectKnowledgeSettingsDto>(`/api/v1/project-knowledge/${encodeURIComponent(projectId)}/settings`, { method: "PUT", body }),
   /** 知识库体检（K2-4）：只读；人点了才算。 */
   getKnowledgeHealth: (projectId: string) => request<KnowledgeHealthResponse>(`/api/v1/project-knowledge/${encodeURIComponent(projectId)}/health`),
+  /** 文档结构脚手架：先看要建什么（不写任何东西）。 */
+  planKnowledgeScaffold: (projectId: string, body: KnowledgeScaffoldRequest) =>
+    request<KnowledgeScaffoldPlanResponse>(`/api/v1/project-knowledge/${encodeURIComponent(projectId)}/scaffold/plan`, { method: "POST", body }),
+  /** 生成文档结构：只新建、不覆盖。 */
+  applyKnowledgeScaffold: (projectId: string, body: KnowledgeScaffoldRequest) =>
+    request<KnowledgeScaffoldResult>(`/api/v1/project-knowledge/${encodeURIComponent(projectId)}/scaffold`, { method: "POST", body }),
+  /** 内置的工作方式（K3）给人看的说明：规则全文与内置 Skill（按界面语言）。 */
+  getPlaybookInfo: () => request<PlaybookInfoResponse>("/api/v1/playbook"),
   /** 该收尾的需求（概览页的知识库卡片）：看板上已结束而文档还没标结束的。 */
   getKnowledgePendingWrapUp: (projectId: string, options: { signal?: AbortSignal } = {}) =>
     request<KnowledgePendingWrapUpResponse>(

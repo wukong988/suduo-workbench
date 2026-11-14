@@ -28,7 +28,7 @@ import type {
   CreateExternalItemRoomRequest,
   RoomDto,
 } from "@suduo/cloud-contracts";
-import { formatExternalItemNumber, PROJECT_ROLES, REQUIREMENT_COMMENT_MAX_FILES, REQUIREMENT_PRIORITIES, type ProjectRole } from "@suduo/cloud-contracts";
+import { formatExternalItemNumber, PROJECT_PLAYBOOKS, PROJECT_ROLES, REQUIREMENT_COMMENT_MAX_FILES, REQUIREMENT_PRIORITIES, type ProjectRole } from "@suduo/cloud-contracts";
 import { isSuDuoMemoryWriteToolName, type Locale, type RuntimeToolSpec } from "@suduo/client-contracts";
 import { ApiError } from "./api-error.js";
 import { pathKey } from "./project-service.js";
@@ -41,7 +41,7 @@ import type { SessionGraphInput, SessionRecord } from "../infrastructure/db/repo
 import type { WorkspaceMappingRecord, WorkspaceMappingRepository } from "../infrastructure/db/repositories/workspace-mapping-repository.js";
 import type { RequirementsCredentialStore } from "../infrastructure/requirements-v2/credential-store.js";
 import type { RequirementsRemoteClient } from "../infrastructure/requirements-v2/remote-client.js";
-import type { SessionContextService } from "./session-tools/session-context.js";
+import { playbookLines, type SessionContextService } from "./session-tools/session-context.js";
 import type { ExternalToolTarget } from "./session-tools/lark-tools.js";
 import type { ExternalSessionRefRepository } from "../infrastructure/db/repositories/external-session-ref-repository.js";
 import {
@@ -201,7 +201,11 @@ export class RequirementsV2Service {
 
   updateProject(projectId: string, input: UpdateProjectRequest) {
     if (input.name !== undefined) validateNonBlank(input.name, (t) => t.remote.validation.fields.projectName, 120);
-    if (input.name === undefined && input.isArchived === undefined) {
+    // 工作方式的档位（K3）：取值不认识是输入校验；谁能改由团队服务器管（项目管理员）。
+    if (input.playbook !== undefined && !(PROJECT_PLAYBOOKS as readonly unknown[]).includes(input.playbook)) {
+      throw new ApiError(400, "VALIDATION_ERROR", (t) => t.remote.validation.playbookInvalid);
+    }
+    if (input.name === undefined && input.isArchived === undefined && input.playbook === undefined) {
       throw new ApiError(400, "VALIDATION_ERROR", (t) => t.remote.validation.patchEmpty);
     }
     return this.remote.updateProject(projectId, input);
@@ -776,7 +780,8 @@ export class RequirementsV2Service {
     options: { title?: string; role?: string; dropTools?: (name: string) => boolean; addTools?: RuntimeToolSpec[] } = {},
   ) {
     const graph: SessionGraphInput = { parentSessionId: source.id, rootSessionId: source.rootSessionId ?? source.id, relation };
-    const adjustSetup = (setup: SessionThreadSetup): SessionThreadSetup => adjustThreadSetup(setup, options);
+    // 委派的子会话、评审不带「工作方式」的规则（分级与确认由发起的会话负责）；接着做是人换一个 Agent 继续，照带。
+    const adjustSetup = (setup: SessionThreadSetup): SessionThreadSetup => adjustThreadSetup(setup, { ...options, dropPlaybook: relation !== "continue" });
     // 接着做沿用原会话的名字；原会话还是默认名或第一条消息的占位名时不抄（抄了就定死、跟不上原会话之后起好的名），
     // 新会话按自己的第一条消息起名（需求「会话自动命名」4.1）。
     const title = options.title ?? (source.titleSource === "default" || source.titleSource === "first_message" ? undefined : source.title);
@@ -1066,25 +1071,44 @@ function requirementNumberOf(requirement: object): number | null {
 /**
  * 有关系的会话的开场：在开场说明后附角色说明，去掉不给它的工具、加上只给它的工具（委派的子会话 S8、评审会话 S9；
  * 线程重建时同样套用）。没有 SuDuo 工具的会话（没关联项目）不加工具。
+ *
+ * `dropPlaybook`（K3）：委派的子会话、评审、并行试做不带项目「工作方式」的规则，也不挂内置的流程 Skill——那几条
+ *（先写文档等人确认、拿不准就问人）是说给和人对话的会话听的：子会话的对话方是发起的 Agent，会停下来等一个不会来的确认；
+ * 评审只读；试做的每一版都先写一份文档再停下就比不了实现。记下的档位跟着改成轻量（挂 Skill 时按它）。
  */
 export function adjustThreadSetup(
   setup: SessionThreadSetup,
-  options: { role?: string; dropTools?: (name: string) => boolean; addTools?: RuntimeToolSpec[] },
+  options: { role?: string; dropTools?: (name: string) => boolean; addTools?: RuntimeToolSpec[]; dropPlaybook?: boolean },
 ): SessionThreadSetup {
   const kept = setup.dynamicTools === undefined || options.dropTools === undefined ? setup.dynamicTools : setup.dynamicTools.filter((tool) => !options.dropTools!(tool.name));
   const tools = kept === undefined || options.addTools === undefined ? kept : [...kept, ...options.addTools.filter((tool) => !kept.some((existing) => existing.name === tool.name))];
   // 项目记忆的写工具被去掉的会话（委派子会话、评审、试做，ADR-0028 R7）：开场里「什么时候记」那条换成「这里只能读」。
   const hadMemoryWrite = (setup.dynamicTools ?? []).some((tool) => isSuDuoMemoryWriteToolName(tool.name));
   const keepsMemoryWrite = (kept ?? []).some((tool) => isSuDuoMemoryWriteToolName(tool.name));
-  const instructions = hadMemoryWrite && !keepsMemoryWrite ? memoryRuleReadOnly(setup.developerInstructions ?? "") : (setup.developerInstructions ?? "");
+  const original = setup.developerInstructions ?? "";
+  const withoutRules = options.dropPlaybook === true ? withoutPlaybookRules(original) : original;
+  const instructions = hadMemoryWrite && !keepsMemoryWrite ? memoryRuleReadOnly(withoutRules) : withoutRules;
+  const opening = options.dropPlaybook === true && setup.opening?.playbook === "docs" ? { ...setup.opening, playbook: "light" as const } : setup.opening;
   return {
     ...setup,
+    ...(opening === undefined ? {} : { opening }),
     ...(instructions === (setup.developerInstructions ?? "") ? {} : { developerInstructions: instructions }),
     ...(options.role === undefined
       ? {}
       : { developerInstructions: [instructions, options.role].filter((text) => text !== "").join("\n\n") }),
     ...(tools === undefined ? {} : { dynamicTools: tools }),
   };
+}
+
+/** 把开场里「工作方式」一段去掉（哪种语言写的就去掉哪种语言的）。 */
+function withoutPlaybookRules(instructions: string): string {
+  for (const t of allMessages()) {
+    const block = playbookLines(t).join("\n");
+    // 取最后一处：内置的这一段在项目 AI 规范之后；团队自己的规范里就算逐字抄了一份，去掉的也不该是它。
+    const at = instructions.lastIndexOf(`\n${block}`);
+    if (at >= 0) return instructions.slice(0, at) + instructions.slice(at + block.length + 1);
+  }
+  return instructions;
 }
 
 /** 把开场里项目记忆的「什么时候记」换成「这个会话里只能读」（哪种语言写的就换成哪种语言的）。 */

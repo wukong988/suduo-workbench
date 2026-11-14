@@ -227,8 +227,15 @@ export interface KnowledgeHealthResponse {
    * unavailable 读不到 Lark 表（没登录、没接表、读取失败）；unrecognized 读到了但从列名认不出哪一列算结束——后两种是没比。
    */
   lark?: "none" | "checked" | "partial" | "unavailable" | "unrecognized";
-  /** 按列名认出来算结束的列（给人核对认得对不对）。 */
+  /** 算结束的列：团队指定的，或按列名认出来的（给人核对）。 */
   larkEndedColumns?: string[];
+  /** 这些列是团队在外部看板设置里指定的（否则是按列名认的）。 */
+  larkEndedConfigured?: boolean;
+  /**
+   * 团队指定的结束列里，表里现在找不到的名字（多半是在 Lark 里改了名或删了）：原来在这些列的行现在按没结束算，要告诉人去重新指定。
+   * 有找不到的时候「文档标了结束而表里没结束」这一向不比——改了名的那一列里已交付的需求会全被误报。没指定过、读不到 Lark 表时为空。
+   */
+  larkEndedMissing?: string[];
   /** 和 Lark 表比了几条。 */
   larkCompared?: number;
   /**

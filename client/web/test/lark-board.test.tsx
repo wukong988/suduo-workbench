@@ -357,6 +357,150 @@ describe("项目设置 › Lark 看板（X7 复核 L4）", () => {
   });
 });
 
+describe("项目设置 › Lark 看板 › 哪几列算结束（K3 / KB3）", () => {
+  const withColumns = () =>
+    apiMocks.larkBoard.mockResolvedValue(
+      boardData({
+        columns: [
+          { key: "opt:开发中", name: "开发中", color: 5 },
+          { key: "opt:验收OK", name: "验收OK", color: 3 },
+          { key: "opt:已取消", name: "已取消", color: 1 },
+          { key: "empty", name: null, color: null },
+        ],
+      }),
+    );
+  const choose = async (name: string, label: string) => {
+    const row = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="lark-ended-column"]')).find((item) => item.dataset["name"] === name);
+    await click(Array.from(row?.querySelectorAll("button") ?? []).find((button) => button.textContent === label));
+  };
+
+  it("没指定过：写明是按列名认的；管理员逐列指定后保存到团队服务器（字段对应的其余部分原样带上）", async () => {
+    withColumns();
+    apiMocks.testRequirementsSettings.mockResolvedValue({ ok: true, features: ["external_board_v1", "project_playbook_v1"] });
+    apiMocks.putExternalBoard.mockResolvedValue(config());
+    await renderPlain(<LarkBoardSetting projectId="proj-1" onLeave={() => undefined} />);
+    expect($("lark-ended-columns")?.dataset["configured"]).toBe("false");
+    expect($("lark-ended-columns-summary")?.textContent).toBe("按列名认的（还没指定过）：不做了 = 已取消");
+
+    await click($("lark-ended-columns-edit"));
+    // 打开时每一列先按现在的结果选好。
+    expect(Array.from(document.querySelectorAll<HTMLElement>('[data-testid="lark-ended-column"]')).map((item) => [item.dataset["name"], item.dataset["kind"]])).toEqual([
+      ["开发中", "open"],
+      ["验收OK", "open"],
+      ["已取消", "cancelled"],
+    ]);
+    await choose("验收OK", "做完了");
+    await click($("lark-ended-columns-save"));
+    expect(apiMocks.putExternalBoard).toHaveBeenCalledWith("proj-1", {
+      source: "lark",
+      site: config().site,
+      baseToken: config().baseToken,
+      tableId: config().tableId,
+      viewId: config().viewId,
+      url: config().url,
+      tableName: config().tableName,
+      fieldMapping: { ...config().fieldMapping, endedColumns: { done: ["验收OK"], cancelled: ["已取消"] } },
+    });
+  });
+
+  it("团队指定过：写明是团队指定的，只认指定的那几列", async () => {
+    withColumns();
+    apiMocks.testRequirementsSettings.mockResolvedValue({ ok: true, features: ["external_board_v1", "project_playbook_v1"] });
+    apiMocks.externalBoard.mockResolvedValue({ board: config({ fieldMapping: { ...config().fieldMapping, endedColumns: { done: ["验收OK"], cancelled: [] } } }) });
+    await renderPlain(<LarkBoardSetting projectId="proj-1" onLeave={() => undefined} />);
+    expect($("lark-ended-columns")?.dataset["configured"]).toBe("true");
+    expect($("lark-ended-columns-summary")?.textContent).toBe("团队指定的：做完了 = 验收OK");
+  });
+
+  it("团队指定的列在表里找不到了（多半在 Lark 里改了名）：写出来，不只显示还对得上的；全找不到时不说成「没有哪一列算结束」（第四轮复核 中 2）", async () => {
+    withColumns();
+    apiMocks.testRequirementsSettings.mockResolvedValue({ ok: true, features: ["external_board_v1", "project_playbook_v1"] });
+    apiMocks.externalBoard.mockResolvedValue({ board: config({ fieldMapping: { ...config().fieldMapping, endedColumns: { done: ["已验收"], cancelled: ["已取消"] } } }) });
+    await renderPlain(<LarkBoardSetting projectId="proj-1" onLeave={() => undefined} />);
+    expect($("lark-ended-columns-summary")?.textContent).toBe("团队指定的：不做了 = 已取消");
+    expect($("lark-ended-columns-missing")?.textContent).toContain("团队指定的「已验收」在表里找不到了");
+    await act(async () => root!.unmount());
+    root = null;
+
+    apiMocks.externalBoard.mockResolvedValue({ board: config({ fieldMapping: { ...config().fieldMapping, endedColumns: { done: ["已验收"], cancelled: [] } } }) });
+    await renderPlain(<LarkBoardSetting projectId="proj-1" onLeave={() => undefined} />);
+    expect($("lark-ended-columns-summary")?.textContent).toBe("团队指定过，但指定的列现在在表里一列都找不到了。");
+    expect($("lark-ended-columns-missing")?.textContent).toContain("「已验收」");
+    await act(async () => root!.unmount());
+    root = null;
+
+    // 团队真的指定了一列都不算：没有找不到的名字。
+    apiMocks.externalBoard.mockResolvedValue({ board: config({ fieldMapping: { ...config().fieldMapping, endedColumns: { done: [], cancelled: [] } } }) });
+    await renderPlain(<LarkBoardSetting projectId="proj-1" onLeave={() => undefined} />);
+    expect($("lark-ended-columns-summary")?.textContent).toBe("团队指定的：没有哪一列算结束。");
+    expect($("lark-ended-columns-missing")).toBeNull();
+  });
+
+  it("保存前先取团队服务器上最新的看板配置再合并：不拿手里那份（别人改表之前的）盖回去（第四轮复核）", async () => {
+    withColumns();
+    apiMocks.testRequirementsSettings.mockResolvedValue({ ok: true, features: ["external_board_v1", "project_playbook_v1"] });
+    apiMocks.putExternalBoard.mockResolvedValue(config());
+    await renderPlain(<LarkBoardSetting projectId="proj-1" onLeave={() => undefined} />);
+    await click($("lark-ended-columns-edit"));
+    await choose("验收OK", "做完了");
+    // 这期间同事把表名和视图改了（推送还没到这个界面）。
+    const latest = config({ tableName: "Pipeline 2027", viewId: "vewNew" });
+    apiMocks.externalBoard.mockResolvedValue({ board: latest });
+    await click($("lark-ended-columns-save"));
+    expect(apiMocks.putExternalBoard).toHaveBeenCalledWith("proj-1", expect.objectContaining({ tableName: "Pipeline 2027", viewId: "vewNew", fieldMapping: { ...latest.fieldMapping, endedColumns: { done: ["验收OK"], cancelled: ["已取消"] } } }));
+  });
+
+  it("保存时发现看板刚被别人换了表（或断开了）：手里的列名是旧表的，不存，告诉人并刷新（第五轮复核 低 5）", async () => {
+    withColumns();
+    apiMocks.testRequirementsSettings.mockResolvedValue({ ok: true, features: ["external_board_v1", "project_playbook_v1"] });
+    await renderPlain(<LarkBoardSetting projectId="proj-1" onLeave={() => undefined} />);
+    await click($("lark-ended-columns-edit"));
+    await choose("验收OK", "做完了");
+    apiMocks.putExternalBoard.mockClear();
+    apiMocks.externalBoard.mockResolvedValue({ board: config({ tableId: "tblOther" }) });
+    await click($("lark-ended-columns-save"));
+    expect(apiMocks.putExternalBoard).not.toHaveBeenCalled();
+    // 退回只显示结果，可以重新点「设置」（提示走全局的消息条，这里的测试环境没有挂它）。
+    expect($("lark-ended-columns-save")).toBeNull();
+    await act(async () => root!.unmount());
+    root = null;
+
+    // 别人把看板断开了：不能用手里的旧配置把它接回去。
+    apiMocks.externalBoard.mockResolvedValue({ board: config() });
+    await renderPlain(<LarkBoardSetting projectId="proj-1" onLeave={() => undefined} />);
+    await click($("lark-ended-columns-edit"));
+    await choose("验收OK", "做完了");
+    apiMocks.putExternalBoard.mockClear();
+    apiMocks.externalBoard.mockResolvedValue({ board: null });
+    await click($("lark-ended-columns-save"));
+    expect(apiMocks.putExternalBoard).not.toHaveBeenCalled();
+  });
+
+  it("不给改的三种情况各说各的：成员、团队服务器比较早、还没读到看板的列", async () => {
+    withColumns();
+    // 团队服务器比较早（没有声明支持）。
+    await renderPlain(<LarkBoardSetting projectId="proj-1" onLeave={() => undefined} />);
+    expect(($("lark-ended-columns-edit") as HTMLButtonElement | null)?.disabled).toBe(true);
+    expect($("lark-ended-columns-blocked")?.textContent).toContain("团队服务器的版本比较早");
+    await act(async () => root!.unmount());
+    root = null;
+
+    // 成员：置灰（页头已经写了只有管理员能改，这里不重复）。
+    apiMocks.testRequirementsSettings.mockResolvedValue({ ok: true, features: ["external_board_v1", "project_playbook_v1"] });
+    await renderPlain(<LarkBoardSetting projectId="proj-1" onLeave={() => undefined} canManage={false} />);
+    expect(($("lark-ended-columns-edit") as HTMLButtonElement | null)?.disabled).toBe(true);
+    expect($("lark-ended-columns-blocked")).toBeNull();
+    await act(async () => root!.unmount());
+    root = null;
+
+    // 没登录 Lark：读不到看板的列。
+    apiMocks.larkConnection.mockResolvedValue(connection({ kind: "signed_out" }));
+    await renderPlain(<LarkBoardSetting projectId="proj-1" onLeave={() => undefined} />);
+    expect(($("lark-ended-columns-edit") as HTMLButtonElement | null)?.disabled).toBe(true);
+    expect($("lark-ended-columns-blocked")?.textContent).toContain("登录 Lark");
+  });
+});
+
 describe("看板切换", () => {
   it("项目没接 Lark 看板、或云端不支持外部看板时不显示切换，一律是 SuDuo 看板", async () => {
     apiMocks.externalBoard.mockResolvedValue({ board: null });

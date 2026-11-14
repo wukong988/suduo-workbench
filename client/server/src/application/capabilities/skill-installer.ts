@@ -1,3 +1,4 @@
+import { isBuiltinSkillName } from "../playbook/builtin-skills.js";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
@@ -145,7 +146,8 @@ export class SkillInstaller {
     for (let suffix = 1; ; suffix += 1) {
       const name = suffix === 1 ? base : `${base}-${String(suffix)}`;
       const installDir = join(skillsDir, name);
-      if (existsSync(installDir)) continue;
+      // 内置流程 Skill 的保留目录名（K3）：让开，换个后缀——不然之后内置的那份会写到同一个目录里。
+      if (existsSync(installDir) || isBuiltinSkillName(name)) continue;
       try {
         await rename(content, installDir);
         return { name, installDir };

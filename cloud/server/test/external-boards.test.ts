@@ -6,6 +6,7 @@ import type {
   GetProjectExternalBoardResponse,
   ListExternalItemActivityResponse,
   ListExternalItemsResponse,
+  ProjectDto,
   ProjectExternalBoardDto,
   RequirementsEventDto,
   RequirementsHealthDto,
@@ -499,4 +500,105 @@ describe("审计约束（数据库层）", () => {
 it("健康检查声明 external_board_v1", async () => {
   const health = (await context.server.inject({ method: "GET", url: "/v2/health" })).json<RequirementsHealthDto>();
   expect(health.features).toContain("external_board_v1");
+});
+
+describe("项目的工作方式档位（迁移 023；需求「项目记忆、知识库与工作方式」K3）", () => {
+  it("缺省是轻量；管理员能改，后写生效、内容没变不写审计不推送；成员不能改；取值不对 400", async () => {
+    const project = await createProject(context, alice, "订单中心", [bob]);
+    const url = `/v2/projects/${project.id}`;
+    const changes: RequirementsEventDto[] = [];
+    context.events.subscribe((event) => {
+      if (event.type === "project.changed") changes.push(event);
+    });
+    expect((await inject(alice, "GET", url)).json<ProjectDto>().playbook).toBe("light");
+
+    const switched = await inject(alice, "PATCH", url, { playbook: "docs" });
+    expect(switched.statusCode, switched.body).toBe(200);
+    expect(switched.json<ProjectDto>()).toMatchObject({ playbook: "docs", name: "订单中心", isArchived: false });
+    expect(changes).toHaveLength(1);
+    const audit = await auditRows(project.id, "project.updated");
+    expect(audit).toHaveLength(1);
+    expect(audit[0]!.before_json).toMatchObject({ playbook: "light" });
+    expect(audit[0]!.after_json).toMatchObject({ playbook: "docs" });
+
+    // 同样的值再存：不算改动。
+    expect((await inject(alice, "PATCH", url, { playbook: "docs" })).statusCode).toBe(200);
+    expect(changes).toHaveLength(1);
+    expect(await auditRows(project.id, "project.updated")).toHaveLength(1);
+
+    // 只改名不动档位。
+    expect((await inject(alice, "PATCH", url, { name: "订单中心 2" })).json<ProjectDto>()).toMatchObject({ playbook: "docs", name: "订单中心 2" });
+    // 名字和档位一起改：一次改动、一条审计，两样都生效。
+    expect((await inject(alice, "PATCH", url, { name: "订单中心 3", playbook: "light" })).json<ProjectDto>()).toMatchObject({ playbook: "light", name: "订单中心 3" });
+    const both = await auditRows(project.id, "project.updated");
+    expect(both).toHaveLength(3);
+    expect(both.some((row) => (row.after_json as { playbook?: string; name?: string }).playbook === "light" && (row.after_json as { name?: string }).name === "订单中心 3")).toBe(true);
+    expect((await inject(alice, "PATCH", url, { playbook: "docs" })).statusCode).toBe(200);
+
+    // 成员不能改（管理类操作）；取值不认识是输入校验。
+    expect((await inject(bob, "PATCH", url, { playbook: "light" })).statusCode).toBe(403);
+    expect((await inject(alice, "PATCH", url, { playbook: "strict" })).statusCode).toBe(400);
+    // 项目列表里也带。
+    const list = (await inject(bob, "GET", "/v2/projects")).json<{ items: ProjectDto[] }>();
+    expect(list.items.find((item) => item.id === project.id)?.playbook).toBe("docs");
+  });
+
+  it("健康检查声明 project_playbook_v1", async () => {
+    const health = (await context.server.inject({ method: "GET", url: "/v2/health" })).json<RequirementsHealthDto>();
+    expect(health.features).toContain("project_playbook_v1");
+  });
+});
+
+describe("外部看板里由团队指定哪几列算结束（K3 / KB3）", () => {
+  it("带了就存（去空白、去重）；没带时分列字段没换就保留、换了就清掉；可以清成一列都不算", async () => {
+    const project = await createProject(context, alice, "订单中心", []);
+    const url = `/v2/projects/${project.id}/external-board`;
+    const ended = { done: ["已上线", " 已上线 ", "已验收入库"], cancelled: ["已取消"] };
+    const saved = await inject(alice, "PUT", url, { ...board, fieldMapping: { ...board.fieldMapping, endedColumns: ended } });
+    expect(saved.statusCode, saved.body).toBe(200);
+    expect(saved.json<ProjectExternalBoardDto>().fieldMapping.endedColumns).toEqual({ done: ["已上线", "已验收入库"], cancelled: ["已取消"] });
+
+    // 旧客户端保存字段对应时不会带这一项：分列字段没换，团队指定的不能因此丢掉。
+    const kept = await inject(alice, "PUT", url, { ...board, tableName: "Pipeline v2" });
+    expect(kept.json<ProjectExternalBoardDto>().fieldMapping.endedColumns).toEqual({ done: ["已上线", "已验收入库"], cancelled: ["已取消"] });
+
+    // 清成一列都不算：带一个空的。
+    const cleared = await inject(alice, "PUT", url, { ...board, fieldMapping: { ...board.fieldMapping, endedColumns: { done: [], cancelled: [] } } });
+    expect(cleared.json<ProjectExternalBoardDto>().fieldMapping.endedColumns).toEqual({ done: [], cancelled: [] });
+
+    // 换了分列字段：原来的选项名不再作数。
+    await inject(alice, "PUT", url, { ...board, fieldMapping: { ...board.fieldMapping, endedColumns: ended } });
+    const moved = await inject(alice, "PUT", url, { ...board, fieldMapping: { ...board.fieldMapping, column: "fldStatus" } });
+    expect(moved.json<ProjectExternalBoardDto>().fieldMapping.endedColumns).toBeUndefined();
+    expect((await inject(alice, "GET", url)).json<GetProjectExternalBoardResponse>().board?.fieldMapping.endedColumns).toBeUndefined();
+
+    // 换分列字段的同时带着新的结束列：按带的存。
+    const together = await inject(alice, "PUT", url, { ...board, fieldMapping: { ...board.fieldMapping, column: "fldStage", endedColumns: { done: ["Released"], cancelled: [] } } });
+    expect(together.json<ProjectExternalBoardDto>().fieldMapping.endedColumns).toEqual({ done: ["Released"], cancelled: [] });
+
+    // 换了一张表（分列字段的 id 恰好一样，比如复制出来的表）：原来表上的列名也不再作数。
+    const copied = await inject(alice, "PUT", url, { ...board, tableId: "tblCopied", fieldMapping: { ...board.fieldMapping, column: "fldStage" } });
+    expect(copied.statusCode, copied.body).toBe(200);
+    expect(copied.json<ProjectExternalBoardDto>().fieldMapping.endedColumns).toBeUndefined();
+  });
+
+  it("同一个名字两类都写了只算做完了；名字里存不进库的字符去掉，不报 500", async () => {
+    const project = await createProject(context, alice, "订单中心", []);
+    const url = `/v2/projects/${project.id}/external-board`;
+    const saved = await inject(alice, "PUT", url, {
+      ...board,
+      fieldMapping: { ...board.fieldMapping, endedColumns: { done: ["已上线", "已\u0000验收"], cancelled: ["已上线", "已取消"] } },
+    });
+    expect(saved.statusCode, saved.body).toBe(200);
+    expect(saved.json<ProjectExternalBoardDto>().fieldMapping.endedColumns).toEqual({ done: ["已上线", "已验收"], cancelled: ["已取消"] });
+  });
+
+  it("样子不对报 400：缺一类、名字是空的、名字太长", async () => {
+    const project = await createProject(context, alice, "订单中心", []);
+    const url = `/v2/projects/${project.id}/external-board`;
+    const put = (endedColumns: unknown) => inject(alice, "PUT", url, { ...board, fieldMapping: { ...board.fieldMapping, endedColumns } });
+    expect((await put({ done: ["已上线"] })).statusCode).toBe(400);
+    expect((await put({ done: [""], cancelled: [] })).statusCode).toBe(400);
+    expect((await put({ done: ["x".repeat(201)], cancelled: [] })).statusCode).toBe(400);
+  });
 });

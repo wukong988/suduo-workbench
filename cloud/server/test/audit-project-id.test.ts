@@ -1427,7 +1427,7 @@ function roomAudit(room: RoomDto, archived: boolean): Record<string, unknown> {
 }
 
 function projectAudit(project: ProjectDto): Record<string, unknown> {
-  return { name: project.name, isArchived: project.isArchived, version: project.version };
+  return { name: project.name, isArchived: project.isArchived, playbook: project.playbook, version: project.version };
 }
 
 function requirementAudit(requirement: RequirementDto): Record<string, unknown> {

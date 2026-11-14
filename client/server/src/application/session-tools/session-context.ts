@@ -6,6 +6,7 @@ import {
   formatExternalItemNumber,
   formatRequirementNumber,
   type ProjectExternalBoardDto,
+  type ProjectPlaybook,
   type AttachmentDto,
   type RequirementActivityEntryDto,
   type RequirementDetailDto,
@@ -39,7 +40,7 @@ import { CARD_SECTIONS_TOTAL, CARD_SECTION_LIMIT, type ExternalToolTarget } from
 import { larkTableFallbackUrl } from "../../infrastructure/lark/lark-url.js";
 import type { ProjectMemorySetup } from "../memory/project-memory-service.js";
 import type { KnowledgeOpening, KnowledgeOpeningDoc } from "../knowledge/project-knowledge-service.js";
-import { allMessages } from "../../i18n/messages/index.js";
+import { allMessages, type ServerMessages } from "../../i18n/messages/index.js";
 
 /** 新建线程时下发给 Codex 的开场内容：需求卡（developerInstructions）与工具清单。 */
 export interface ThreadSetup {
@@ -70,6 +71,12 @@ const AGENTS_LIMIT = 10;
 const SKIPPED_DIRECTORIES = new Set([".git", ".suduo", ".ccb", "node_modules", "dist", "build", "target", ".idea", ".vscode"]);
 
 type PromptMessages = ToolFormat["t"]["prompt"];
+
+/** 开场里「工作方式」一段的样子（K3）：拼装和去掉它（委派、评审、试做的会话不带）用同一份。 */
+export function playbookLines(t: ServerMessages): string[] {
+  const k = t.playbook.prompt;
+  return ["", k.heading, k.intro, ...bullets(...k.rules, k.skills)];
+}
 
 function bullets(...items: string[]): string[] {
   return items.map((item) => "- " + item);
@@ -192,8 +199,8 @@ interface MemoryOpening {
 }
 
 /** 开场里带了哪些项目知识（KV1）：两段都没带也记一笔——「没带」和「不知道」是两回事。 */
-function openingOf(memory: MemoryOpening, knowledge: KnowledgeBlock): SessionOpeningDto {
-  return { knowledge: knowledge.summary, memory: memory.summary, recordedAt: Date.now() };
+function openingOf(memory: MemoryOpening, knowledge: KnowledgeBlock, playbook: { value: ProjectPlaybook | null; carried: boolean }): SessionOpeningDto {
+  return { knowledge: knowledge.summary, memory: memory.summary, playbook: playbook.value, ...(playbook.carried ? { playbookCarried: true } : {}), recordedAt: Date.now() };
 }
 
 const NO_MEMORY: MemoryOpening = { mounted: false, rule: [], block: [], summary: null };
@@ -230,6 +237,8 @@ export interface ExternalSetupInput {
   readError: unknown;
   /** 在 Lark 打开的链接（这一行的 shared_url，没有时锚点或表的链接）。 */
   url: string | null;
+  /** 重建线程时：读不到项目的工作方式就沿用它（会话上一次记下的）。 */
+  playbookFallback?: ProjectPlaybook | null;
 }
 
 /**
@@ -356,6 +365,24 @@ export class SessionContextService {
         total: opening.total,
       },
     };
+  }
+
+  /**
+   * 项目的工作方式（K3）：档位是「文档驱动」时，在项目 AI 规范之后加一段工作规则。读不到项目的设置（没连上团队服务器）
+   * 按轻量走、记成不知道（null）；老云端的项目信息里没有这一项，就是轻量。
+   * `project`：调用方已经读过项目信息就用它，不再读一次。`fallback`：重建线程时读不到，沿用会话上一次记下的档位。
+   */
+  private async playbookBlock(
+    remoteProjectId: string,
+    locale: Locale,
+    extra: { project?: Settled<{ playbook?: ProjectPlaybook }>; fallback?: ProjectPlaybook | null | undefined } = {},
+  ): Promise<{ value: ProjectPlaybook | null; lines: string[]; carried: boolean }> {
+    const project = extra.project ?? (await settle(this.deps.remote.getProject(remoteProjectId)));
+    const value: ProjectPlaybook | null = project.ok ? (project.value.playbook ?? "light") : (extra.fallback ?? null);
+    // 沿用的要记一笔：项目的档位这期间可能已经改了，不能显示成这一次读到的。
+    const carried = !project.ok && value !== null;
+    if (value !== "docs") return { value, lines: [], carried };
+    return { value, lines: playbookLines(toolFormat(locale).t), carried };
   }
 
   /** 项目记忆（ADR-0028）：本机服务组装时接上；没接时开场不带记忆、不挂记忆工具。 */
@@ -675,6 +702,8 @@ export class SessionContextService {
     requirement: RequirementDetailDto;
     /** 重建线程时排除会话自己，找「上一次」会话。 */
     sessionId?: string;
+    /** 重建线程时：读不到项目的工作方式就沿用它（会话上一次记下的）。 */
+    playbookFallback?: ProjectPlaybook | null;
   }): Promise<ThreadSetup> {
     const t = toolFormat(input.locale).t;
     const p = t.prompt;
@@ -685,7 +714,10 @@ export class SessionContextService {
       this.opsMounted(input.requirement.projectId),
     ]);
     const memory = this.memoryOpening(input.requirement.projectId, input.locale, formatRequirementNumber(input.requirement.number));
-    const knowledge = await this.knowledgeBlock(input.requirement.projectId, input.locale, formatRequirementNumber(input.requirement.number));
+    const [knowledge, playbook] = await Promise.all([
+      this.knowledgeBlock(input.requirement.projectId, input.locale, formatRequirementNumber(input.requirement.number)),
+      this.playbookBlock(input.requirement.projectId, input.locale, { fallback: input.playbookFallback }),
+    ]);
     // 规则在前（SuDuo 的规则、项目 AI 规范、项目记忆）、需求证据在后，免得证据里的文字被当成规则的一部分。
     const lines = [
       card[0] ?? p.requirementTitle,
@@ -695,6 +727,7 @@ export class SessionContextService {
       ...(ops ? opsRules(t) : []),
       ...memory.rule,
       ...rules.lines,
+      ...playbook.lines,
       ...knowledge.block,
       ...memory.block,
       "",
@@ -703,7 +736,7 @@ export class SessionContextService {
     return {
       developerInstructions: lines.join("\n"),
       dynamicTools: sessionToolSpecs("requirement", input.locale, { lark, ops, memory: memory.mounted, docs: knowledge.mounted }),
-      opening: openingOf(memory, knowledge),
+      opening: openingOf(memory, knowledge, playbook),
       ...(rules.version === undefined ? {} : { rulesVersion: rules.version }),
     };
   }
@@ -905,7 +938,7 @@ export class SessionContextService {
   }
 
   /** 项目会话（关联了远程项目、不关联需求）的开场：项目卡 + 只读与笔记工具。 */
-  async projectSetup(input: { locale: Locale; projectRoot: string; remoteProjectId: string }): Promise<ThreadSetup> {
+  async projectSetup(input: { locale: Locale; projectRoot: string; remoteProjectId: string; playbookFallback?: ProjectPlaybook | null }): Promise<ThreadSetup> {
     const f = toolFormat(input.locale);
     const p = f.t.prompt;
     const project = await settle(this.deps.remote.getProject(input.remoteProjectId));
@@ -921,12 +954,16 @@ export class SessionContextService {
     const memory = this.memoryOpening(input.remoteProjectId, input.locale, null);
     lines.push("", ...projectRules(p), ...(lark ? larkRules(f.t.larkTools) : []), ...(ops ? opsRules(f.t) : []), ...memory.rule);
     const rules = await this.projectAiRules(input.remoteProjectId, input.locale);
-    const knowledge = await this.knowledgeBlock(input.remoteProjectId, input.locale, null);
-    lines.push(...rules.lines, ...knowledge.block, ...memory.block);
+    const [knowledge, playbook] = await Promise.all([
+      this.knowledgeBlock(input.remoteProjectId, input.locale, null),
+      // 项目信息上面已经读过一次：直接用，不再问一遍团队服务器。
+      this.playbookBlock(input.remoteProjectId, input.locale, { project, fallback: input.playbookFallback }),
+    ]);
+    lines.push(...rules.lines, ...playbook.lines, ...knowledge.block, ...memory.block);
     return {
       developerInstructions: lines.join("\n"),
       dynamicTools: sessionToolSpecs("project", input.locale, { lark, ops, memory: memory.mounted, docs: knowledge.mounted }),
-      opening: openingOf(memory, knowledge),
+      opening: openingOf(memory, knowledge, playbook),
       ...(rules.version === undefined ? {} : { rulesVersion: rules.version }),
     };
   }
@@ -976,7 +1013,10 @@ export class SessionContextService {
       evidence.push(p.card.handoffs(handoffs.slice(0, 10).map((item) => `- ${item.id} · ${neutral(item.title)} · ${neutral(item.publishedBy.displayName)} · ${formatTime(item.publishedAt)}`)));
     }
     const memory = this.memoryOpening(input.remoteProjectId, input.locale, code);
-    const knowledge = await this.knowledgeBlock(input.remoteProjectId, input.locale, code);
+    const [knowledge, playbook] = await Promise.all([
+      this.knowledgeBlock(input.remoteProjectId, input.locale, code),
+      this.playbookBlock(input.remoteProjectId, input.locale, { fallback: input.playbookFallback }),
+    ]);
     const lines = [
       card.title,
       card.workingOn(heading),
@@ -985,6 +1025,7 @@ export class SessionContextService {
       ...(ops ? opsRules(f.t) : []),
       ...memory.rule,
       ...rules.lines,
+      ...playbook.lines,
       ...knowledge.block,
       ...memory.block,
       "",
@@ -1009,7 +1050,7 @@ export class SessionContextService {
     return {
       developerInstructions: lines.join("\n"),
       dynamicTools: sessionToolSpecs("external", input.locale, { ops, memory: memory.mounted, docs: knowledge.mounted }),
-      opening: openingOf(memory, knowledge),
+      opening: openingOf(memory, knowledge, playbook),
       ...(rules.version === undefined ? {} : { rulesVersion: rules.version }),
     };
   }
@@ -1022,28 +1063,35 @@ export class SessionContextService {
     const base = await this.rebuildBaseSetup(sessionId);
     // 重建的线程用的是当前这一版规范：记到会话上（界面据此不再提示新版本）。
     if (base?.rulesVersion !== undefined) this.deps.sessions.setRulesVersion(sessionId, base.rulesVersion);
-    // 重建的线程拿到的是现在的知识库目录与记忆索引：先记着，线程真建出来了（rebuilt）才写进会话——建不起来时会话还绑着旧线程。
-    if (base?.opening === undefined) this.rebuildOpenings.delete(sessionId);
-    else this.rebuildOpenings.set(sessionId, base.opening);
-    return this.rebuildAdjust === null ? base : this.rebuildAdjust(sessionId, base);
+    const adjusted = this.rebuildAdjust === null ? base : this.rebuildAdjust(sessionId, base);
+    // 重建的线程拿到的是现在的知识库目录与记忆索引：这一次的开场清单随结果带回去，调用方等线程真建出来了才交给 `rebuilt` 写进会话
+    //（建不起来时会话还绑着旧线程）。不在这里按会话暂存——同一个会话并发的两条消息各拿各的，互不影响。
+    // 带的是按会话关系调整之后的（委派、评审、试做的会话不带工作规则）。
+    const opening = adjusted?.opening ?? base?.opening;
+    return adjusted === null || opening === undefined ? adjusted : { ...adjusted, opening };
   }
 
-  /** 重建线程时这一次的开场清单：线程建出来之后由 `rebuilt` 写进会话。 */
-  private readonly rebuildOpenings = new Map<string, SessionOpeningDto>();
-
   /**
-   * 线程重建成功、会话已经换到新线程上：把这一次的开场清单写进会话（KV1）。这一次没有清单（开场内容没生成出来、
-   * 或这类会话本来就不记）就清掉旧记录——新线程拿到的不是旧清单，写成「不知道」。
+   * 线程重建成功、会话已经换到新线程上：把这一次重建的开场清单（`rebuildSetup` 的结果里带的）写进会话（KV1）。这一次没有清单
+   *（开场内容没生成出来、或这类会话本来就不记）就清掉旧记录——新线程拿到的不是旧清单，写成「不知道」。
    */
-  rebuilt(sessionId: string): void {
-    const opening = this.rebuildOpenings.get(sessionId);
-    this.rebuildOpenings.delete(sessionId);
+  rebuilt(sessionId: string, opening: SessionOpeningDto | undefined): void {
     this.deps.sessions.setOpeningSummary(sessionId, opening === undefined ? null : JSON.stringify(opening));
   }
 
   /** 重建时按会话关系再调整开场（委派的子会话附角色说明、去掉委派与写工具，S8）。 */
   setRebuildAdjust(adjust: (sessionId: string, setup: ThreadSetup | null) => ThreadSetup | null): void {
     this.rebuildAdjust = adjust;
+  }
+
+  /** 这个会话上一次记下的档位：重建线程时读不到项目的设置就沿用它——已经开着的会话不因为一时连不上团队服务器就丢了工作规则。 */
+  private recordedPlaybook(sessionId: string): ProjectPlaybook | null {
+    try {
+      const value = (JSON.parse(this.deps.sessions.openingSummary(sessionId) ?? "null") as { playbook?: unknown } | null)?.playbook;
+      return value === "docs" || value === "light" ? value : null;
+    } catch {
+      return null;
+    }
   }
 
   private async rebuildBaseSetup(sessionId: string): Promise<ThreadSetup | null> {
@@ -1085,6 +1133,7 @@ export class SessionContextService {
           ...(context.notesRoot === undefined ? {} : { notesRoot: context.notesRoot }),
           requirement,
           sessionId,
+          playbookFallback: this.recordedPlaybook(sessionId),
         });
       } catch (error) {
         // 需求查不到也要能继续对话：给一张最小的卡，工具照挂（项目接了 Lark 看板时 Lark 工具也照挂，K13），模型可以自己再查。
@@ -1093,7 +1142,10 @@ export class SessionContextService {
         const [lark, ops] = await Promise.all([this.larkMounted(ref.remoteProjectId), this.opsMounted(ref.remoteProjectId)]);
         const currentKey = ref.requirementNumber === null ? null : formatRequirementNumber(ref.requirementNumber);
         const memory = this.memoryOpening(ref.remoteProjectId, context.locale, currentKey);
-        const knowledge = await this.knowledgeBlock(ref.remoteProjectId, context.locale, currentKey);
+        const [knowledge, playbook] = await Promise.all([
+          this.knowledgeBlock(ref.remoteProjectId, context.locale, currentKey),
+          this.playbookBlock(ref.remoteProjectId, context.locale, { fallback: this.recordedPlaybook(sessionId) }),
+        ]);
         return {
           developerInstructions: [
             p.requirementTitle,
@@ -1107,11 +1159,12 @@ export class SessionContextService {
             ...(lark ? larkRules(f.t.larkTools) : []),
             ...(ops ? opsRules(f.t) : []),
             ...memory.rule,
+            ...playbook.lines,
             ...knowledge.block,
             ...memory.block,
           ].join("\n"),
           dynamicTools: sessionToolSpecs("requirement", context.locale, { lark, ops, memory: memory.mounted, docs: knowledge.mounted }),
-          opening: openingOf(memory, knowledge),
+          opening: openingOf(memory, knowledge, playbook),
         };
       }
     }
@@ -1140,9 +1193,15 @@ export class SessionContextService {
         record,
         readError,
         url,
+        playbookFallback: this.recordedPlaybook(sessionId),
       });
     }
-    return this.projectSetup({ locale: context.locale, projectRoot: context.projectRoot, remoteProjectId: context.remoteProjectId });
+    return this.projectSetup({
+      locale: context.locale,
+      projectRoot: context.projectRoot,
+      remoteProjectId: context.remoteProjectId,
+      playbookFallback: this.recordedPlaybook(sessionId),
+    });
   }
 
   /** 同一需求上一次会话以来的变化，一行概括 + 最多几条明细；没有上一次会话时为 null。 */

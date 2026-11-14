@@ -60,6 +60,8 @@ export interface LarkRowStatuses {
   /** 看板的全部列名：认哪几列算结束用（KB3）。 */
   columns: readonly string[];
   complete: boolean;
+  /** 团队在外部看板设置里指定的结束列（K3）：有就只认它，没有按列名认。 */
+  endedColumns?: { readonly done: readonly string[]; readonly cancelled: readonly string[] } | undefined;
 }
 
 /**
@@ -67,7 +69,12 @@ export interface LarkRowStatuses {
  * 表太大没读到）不放进去——体检按「没比」数出来。
  */
 export function larkRowStatusesOf(
-  board: { columns: ReadonlyArray<{ key: string; name: string | null }>; records: ReadonlyArray<{ recordId: string; column: string }>; truncated: boolean },
+  board: {
+    columns: ReadonlyArray<{ key: string; name: string | null }>;
+    records: ReadonlyArray<{ recordId: string; column: string }>;
+    truncated: boolean;
+    mapping?: { endedColumns?: { done: string[]; cancelled: string[] } | undefined } | undefined;
+  },
   items: ReadonlyArray<{ recordId: string; number: number }>,
 ): LarkRowStatuses {
   const columnNames = new Map(board.columns.map((column) => [column.key, column.name]));
@@ -77,7 +84,12 @@ export function larkRowStatusesOf(
     const column = columnOf.get(item.recordId);
     if (column !== undefined) byNumber.set(item.number, column);
   }
-  return { byNumber, columns: board.columns.flatMap((column) => (column.name === null ? [] : [column.name])), complete: !board.truncated };
+  return {
+    byNumber,
+    columns: board.columns.flatMap((column) => (column.name === null ? [] : [column.name])),
+    complete: !board.truncated,
+    ...(board.mapping?.endedColumns === undefined ? {} : { endedColumns: board.mapping.endedColumns }),
+  };
 }
 
 /** 看板里没有的行一次最多补读这么多行。 */
@@ -177,6 +189,8 @@ export function statusMismatches(
   larkEndedColumns: string[];
   larkCompared: number;
   larkDoneRecognized: boolean;
+  larkEndedConfigured: boolean;
+  larkEndedMissing: string[];
 } {
   const groups = new Map<string, KnowledgeDocDto[]>();
   const larkGroups = new Map<string, KnowledgeDocDto[]>();
@@ -210,9 +224,14 @@ export function statusMismatches(
 
   // Lark 行：一列都认不出时不比——不把所有行都当成没结束（KB3）。
   const larkDocs = [...larkGroups.values()].reduce((sum, group) => sum + group.length, 0);
-  const larkEndedColumns = lark === null ? [] : lark.columns.filter((name) => larkColumnLooksEnded(name));
+  // 团队指定过哪几列算结束就只认指定的；没指定过按列名认（KB3）。
+  const configured = lark?.endedColumns;
+  const larkEndedColumns = lark === null ? [] : lark.columns.filter((name) => larkColumnLooksEnded(name, configured));
+  // 团队指定的名字在表里找不到了（多半是在 Lark 里改了名）：那一列的行会按没结束算，单独带出来告诉人。
+  const present = new Set((lark?.columns ?? []).map((name) => name.trim()));
+  const larkEndedMissing = lark === null || configured === undefined ? [] : [...configured.done, ...configured.cancelled].filter((name) => !present.has(name));
   // 只认出取消、归档这类，没认出表示「做完了」的列：真正的完成列多半叫了个没认出的名字，这时「文档已结束而表里没结束」这一向不比。
-  const larkDoneRecognized = lark !== null && lark.columns.some((name) => larkColumnEndKind(name) === "done");
+  const larkDoneRecognized = lark !== null && lark.columns.some((name) => larkColumnEndKind(name, configured) === "done");
   const larkState = larkGroups.size === 0 ? "none" : lark === null ? "unavailable" : larkEndedColumns.length === 0 ? "unrecognized" : lark.complete ? "checked" : "partial";
   let larkSkipped = 0;
   let larkCompared = 0;
@@ -228,16 +247,28 @@ export function statusMismatches(
       larkCompared += 1;
       const basis = basisOf(group, details);
       const open = basis.filter((doc) => !isEndedStatus(doc.status));
-      if (larkColumnLooksEnded(column)) {
+      if (larkColumnLooksEnded(column, configured)) {
         for (const doc of open) items.push({ path: doc.path, title: doc.title, requirementKey: key, docStatus: doc.status, boardStatus: column ?? "", managedBy: "lark", kind: "board_completed" });
-      } else if (open.length === 0 && larkDoneRecognized) {
+      } else if (open.length === 0 && larkDoneRecognized && larkEndedMissing.length === 0) {
+        // 团队指定的列有找不到的（改了名）时这一向不比：改了名的那一列里已交付的需求会全被报成「表里还没结束」。
         const doc = basis[0]!;
         items.push({ path: doc.path, title: doc.title, requirementKey: key, docStatus: doc.status, boardStatus: column ?? "", managedBy: "lark", kind: "doc_ended" });
       }
     }
   }
   items.sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
-  return { items, compared, larkSkipped, uncomparable, lark: larkState, larkEndedColumns, larkCompared, larkDoneRecognized };
+  return {
+    items,
+    compared,
+    larkSkipped,
+    uncomparable,
+    lark: larkState,
+    larkEndedColumns,
+    larkCompared,
+    larkDoneRecognized,
+    larkEndedConfigured: configured !== undefined,
+    larkEndedMissing,
+  };
 }
 
 /**

@@ -31,16 +31,20 @@ export class DocsTools {
       const staleTotal = health.stale.length + health.staleMore;
       // Lark 行比了没有（K4）：较早的结果里没有这一项，有没比的就按读不到算。
       const larkState = health.lark ?? (health.larkSkipped > 0 ? "unavailable" : "none");
-      const larkColumns = (larkState === "checked" || larkState === "partial") && (health.larkEndedColumns ?? []).length > 0 ? [c.larkColumns(health.larkEndedColumns ?? [])] : [];
+      const larkColumns = (larkState === "checked" || larkState === "partial") && (health.larkEndedColumns ?? []).length > 0 ? [c.larkColumns(health.larkEndedColumns ?? [], health.larkEndedConfigured === true)] : [];
+      // 团队指定过结束列时，说不上「从列名认不出」：要么指定了一列都不算，要么指定的名字在表里找不到了。
+      const larkMissing = health.larkEndedMissing ?? [];
+      const larkWhy = health.larkEndedConfigured !== true ? "guessed" : larkMissing.length > 0 ? "missing" : "none";
       // 没查、没查全的先说（放在标题后面：回包整体有长度上限，放在最后会被截掉）。没查不等于没问题。
       const notes = [
         ...(health.board === "unavailable" ? [c.statusUnavailable] : []),
         ...(health.board === "partial" ? [c.statusPartial] : []),
         ...(health.statusUncomparable > 0 ? [c.statusUncomparable(health.statusUncomparable)] : []),
         ...(larkState === "partial" ? [c.larkPartial] : []),
-        ...((larkState === "checked" || larkState === "partial") && health.larkDoneRecognized === false ? [c.larkDoneUnrecognized] : []),
+        ...(larkMissing.length > 0 ? [c.larkEndedMissing(larkMissing)] : []),
+        ...((larkState === "checked" || larkState === "partial") && health.larkDoneRecognized === false ? [c.larkDoneUnrecognized(health.larkEndedConfigured === true)] : []),
         ...(health.larkSkipped > 0
-          ? [larkState === "unavailable" ? c.larkUnavailable(health.larkSkipped) : larkState === "unrecognized" ? c.larkUnrecognized(health.larkSkipped) : c.larkRowMissing(health.larkSkipped)]
+          ? [larkState === "unavailable" ? c.larkUnavailable(health.larkSkipped) : larkState === "unrecognized" ? c.larkUnrecognized(health.larkSkipped, larkWhy) : c.larkRowMissing(health.larkSkipped)]
           : []),
         ...(health.staleUndated > 0 ? [c.staleUndated(health.staleUndated)] : []),
         ...(health.linksTruncated ? [c.linksTruncated] : []),

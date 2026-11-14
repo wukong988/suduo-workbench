@@ -60,6 +60,10 @@ export class ExternalBoardService {
         tags: [...request.fieldMapping.tags],
         links: [...request.fieldMapping.links],
         sections: [...request.fieldMapping.sections],
+        // 带了就按带的存（去重、去空白）；没带由数据层决定保留还是清掉（见 ExternalFieldMapping.endedColumns）。
+        ...(request.fieldMapping.endedColumns === undefined
+          ? {}
+          : { endedColumns: endedColumns(request.fieldMapping.endedColumns) }),
       },
     });
   }
@@ -158,4 +162,15 @@ function clip(value: string, max: number): string {
 
 function invalid(field: string): never {
   throw new ApplicationError(400, "VALIDATION_ERROR", `Invalid ${field}`, { field });
+}
+
+/** 结束列的选项名：去掉存不进库的字符（同别的字符串）、首尾空白与空的、重复的，保持顺序。 */
+function columnNames(names: readonly string[]): string[] {
+  return [...new Set(names.map((name) => clean(name).trim()).filter((name) => name !== ""))];
+}
+
+/** 同一个名字两类都写了：算「做完了」（客户端也是这么认的），不在「不做了」里再留一份。 */
+function endedColumns(input: { done: readonly string[]; cancelled: readonly string[] }): { done: string[]; cancelled: string[] } {
+  const done = columnNames(input.done);
+  return { done, cancelled: columnNames(input.cancelled).filter((name) => !done.includes(name)) };
 }

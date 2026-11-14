@@ -49,6 +49,18 @@ export const EXTERNAL_FIELD_MAPPING_LIST_MAX = 50;
  * 字段对应：看板上的每个位置取 Lark 的哪个字段，存字段 id（不存字段名：字段改名后对应关系不坏，技术设计 K5）。
  * 读取时发现字段 id 不存在了，由本机在设置里标出来让人重选（检测并告知）。
  */
+/** 分列的一个选项名最长这么多字符（结束列的清单里存的是选项名）。 */
+export const EXTERNAL_COLUMN_NAME_MAX = 200;
+
+/**
+ * 哪几列算结束（需求「项目记忆、知识库与工作方式」K3 / KB3）：分列是团队自己起的名字，由项目管理员在外部看板设置里指定。
+ * done 做完了（已上线、Done……）；cancelled 不做了（已取消、归档……）。存的是选项名（看板的列按名字认）。
+ */
+export interface ExternalEndedColumns {
+  done: string[];
+  cancelled: string[];
+}
+
 export interface ExternalFieldMapping {
   /** 标题（通常是主字段）。 */
   title: string;
@@ -62,6 +74,11 @@ export interface ExternalFieldMapping {
   links: string[];
   /** 分段文字（多行文本）。 */
   sections: string[];
+  /**
+   * 哪几列算结束。没指定过时没有这一项——客户端按列名认。保存时不带这一项：分列字段没换就保留原来的，换了就清掉
+   *（旧客户端保存字段对应时不会带它，不能因此把团队指定的清掉；选项名属于原来的分列字段，换了字段就不再作数）。
+   */
+  endedColumns?: ExternalEndedColumns;
 }
 
 /** 项目的外部看板（一个项目一张表）。 */

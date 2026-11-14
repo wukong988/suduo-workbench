@@ -58,7 +58,7 @@ import { ProjectService } from "./application/project-service.js";
 import { consumeRuntimeUntilAborted } from "./application/runtime-consumer.js";
 import { RuntimeEventIngestor } from "./application/runtime-event-ingestor.js";
 import { RuntimeSupervisor, toolServerTools } from "./application/runtime-supervisor.js";
-import { SessionService, type SessionThreadSetup } from "./application/session-service.js";
+import { parseOpening, SessionService, type SessionThreadSetup } from "./application/session-service.js";
 import { SessionTitleService } from "./application/session-title-service.js";
 import { SessionRunStatusService } from "./application/session-run-status-service.js";
 import { SessionListService } from "./application/session-list-service.js";
@@ -642,6 +642,9 @@ export function createSuDuoApplication(
       return binding === null || binding === undefined ? null : toolServerTools(binding.metadata);
     },
   });
+  // 内置的流程 Skill（K3）：会话按「文档驱动」开的才挂。档位记在会话的开场清单里；线程重建时这一次的清单还没落库，
+  // 由监督器把这一次的档位直接交给挂载（不走这里）。
+  skillMounts.setPlaybookOf((sessionId) => parseOpening(sessions.openingSummary(sessionId))?.playbook ?? null);
   // 会话里的 Lark（X4）：有 Lark 看板的项目里所有会话都挂 Lark 工具（K13）；从 Lark 行开的会话的需求卡以本人身份读。
   const larkTools = new LarkTools({
     bitable: larkBitable,
@@ -969,15 +972,20 @@ export function createSuDuoApplication(
     const base = setup ?? { developerInstructions: "", dynamicTools: [] };
     const adjusted =
       relation === "delegate"
-        ? adjustThreadSetup(base, { role: delegateRole(session), dropTools: delegateDropsTool })
+        ? adjustThreadSetup(base, { role: delegateRole(session), dropTools: delegateDropsTool, dropPlaybook: true })
         : relation === "trial"
-          ? adjustThreadSetup(base, { role: messagesFor(session.locale).trial.role([]), dropTools: trialDropsTool })
+          ? adjustThreadSetup(base, { role: messagesFor(session.locale).trial.role([]), dropTools: trialDropsTool, dropPlaybook: true })
           : adjustThreadSetup(base, {
               role: reviewerRole(session),
               dropTools: reviewerDropsTool,
+              dropPlaybook: true,
               ...(setup === null ? {} : { addTools: [reviewSubmitSpec(session.locale)] }),
             });
-    return { developerInstructions: adjusted.developerInstructions ?? "", dynamicTools: adjusted.dynamicTools ?? [] };
+    return {
+      developerInstructions: adjusted.developerInstructions ?? "",
+      dynamicTools: adjusted.dynamicTools ?? [],
+      ...(adjusted.opening === undefined ? {} : { opening: adjusted.opening }),
+    };
   });
   const delegationService = new DelegationService({
     delegations: new DelegationRepository(database),
@@ -1068,7 +1076,7 @@ export function createSuDuoApplication(
     localProject: (projectId) => projects.getById(projectId),
     createSession: ({ target, agentId, start, locale, workspacePath, title, role }) => {
       const graph = { parentSessionId: null, rootSessionId: null, relation: "trial" as const };
-      const adjustSetup = (setup: SessionThreadSetup) => adjustThreadSetup(setup, { role, dropTools: trialDropsTool });
+      const adjustSetup = (setup: SessionThreadSetup) => adjustThreadSetup(setup, { role, dropTools: trialDropsTool, dropPlaybook: true });
       const options = { agentId, ...start } as SessionStartOptions;
       if ("larkRecordId" in target) {
         // 从 Lark 的一行发起的试做（X4）：各版挂同一行，不挂 Lark 的写工具（R17，trialDropsTool）。

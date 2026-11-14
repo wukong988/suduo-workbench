@@ -51,6 +51,7 @@ export const remote = {
   validation: {
     baseUrlNotString: "baseUrl 必须是字符串",
     baseUrlInvalid: "远程服务地址无效",
+    playbookInvalid: "工作方式只能是 light（轻量）或 docs（文档驱动）",
     patchEmpty: "PATCH 至少提供一个字段",
     loginNameInvalid: "登录名格式无效",
     passwordLengthInvalid: "密码长度无效",

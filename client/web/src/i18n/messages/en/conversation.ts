@@ -265,6 +265,12 @@ export const conversation = {
       memoryEmpty: "Memory: there were no memories yet",
       noMemory: "Memory: not included (switched off, or unreadable at the time)",
       more: (count: number) => `${String(count)} more not listed`,
+      playbookDocs: "Way of working: Document-driven (working rules were given at the start; see the capability list above for whether the built-in workflow skills were mounted)",
+      playbookLight: "Way of working: Light",
+      playbookUnknown: "Way of working: the project's setting couldn't be read at the time (for example the team server was unreachable), so the session started as Light",
+      playbookCarried: " (the project's setting couldn't be read when the thread was rebuilt, so this session kept its previous level; the project's level may have changed since)",
+      playbookSubordinate:
+        "Way of working: delegated, review and parallel-trial sessions don't get the project's working rules or the built-in workflow skills. Sizing the work and confirming it stay with the session that started them",
       recordedAt: (time: string) => `Recorded ${time}`,
     },
     capabilities: {

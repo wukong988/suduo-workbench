@@ -236,6 +236,26 @@ export const larkBoard = {
   },
   /** 项目设置 › Lark 看板（需求 4.2、4.11）。 */
   settings: {
+    /** 哪几列算结束（K3 / KB3）：由项目管理员逐列指定；没指定过按列名认。 */
+    ended: {
+      title: "哪几列算结束",
+      hint: "需求走到哪一步只认看板。体检、交付收尾的提示、概览页的卡片都按这里的结果。",
+      summary: (done: readonly string[], cancelled: readonly string[], configured: boolean) =>
+        `${configured ? "团队指定的" : "按列名认的（还没指定过）"}：${[done.length > 0 ? `做完了 = ${done.join("、")}` : "", cancelled.length > 0 ? `不做了 = ${cancelled.join("、")}` : ""].filter((part) => part !== "").join("；")}`,
+      noneGuessed: "还没指定过，从列名也认不出哪一列算结束：Lark 行的状态现在比不了。",
+      noneConfigured: "团队指定的：没有哪一列算结束。",
+      allMissing: "团队指定过，但指定的列现在在表里一列都找不到了。",
+      missing: (names: readonly string[]) =>
+        `团队指定的${names.map((name) => `「${name}」`).join("")}在表里找不到了（可能在 Lark 里改了名或删了）：原来在这些列的行现在按没结束算。点「设置」重新指定。`,
+      edit: "设置",
+      kinds: { open: "没结束", done: "做完了", cancelled: "不做了" },
+      save: "保存",
+      cancel: "取消",
+      saved: "已保存：之后按这里指定的算。",
+      changedElsewhere: "看板的配置刚被别人改过（断开了，或换了表、换了分列字段），这里的选择没有保存。已刷新，请按现在的列重新指定。",
+      needColumns: "登录 Lark、读到看板之后才能设置（要先知道有哪些列）。",
+      unsupported: "团队服务器的版本比较早，还存不了这一项：现在按列名认。升级团队服务器后可以在这里指定。",
+    },
     heading: "Lark 看板",
     notConnected: "还没接 Lark 看板。接入后，需求页可以在 SuDuo 看板和 Lark 看板之间切换，两边数据不互通。",
     connected: (table: string, site: string) => `表「${table}」· ${site}`,
@@ -320,6 +340,7 @@ export const larkBoard = {
     cancel: "取消",
     connected: "已接入 Lark 看板",
     saved: "已保存字段对应",
+    endedCleared: "分列字段或表换了，原来指定的「哪几列算结束」不再适用，已清掉：现在按列名认，需要的话在下面重新指定。",
     goLook: "去看看",
     failed: "没能接入 Lark 看板",
     inspectFailed: (message: string) => `没能识别：${message}`,

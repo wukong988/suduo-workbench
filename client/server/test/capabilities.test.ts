@@ -455,6 +455,16 @@ describe("能力存储", () => {
 });
 
 describe("Skill 安装", () => {
+  it("内置流程 Skill 的保留目录名让开：装一个同名的，目录带上序号（不然之后内置的那份会写到同一个目录里）", async () => {
+    const { installer, dir, rootDir } = setup();
+    const source = writeSkill(join(dir, "mine-src"), ["---", "name: suduo-playbook-design-en", "description: mine", "---", "", "# mine"].join("\n"));
+    const installed = await installer.install({ source: "folder", path: source });
+    expect(installed).toMatchObject({ name: "suduo-playbook-design-en-2", skillName: "suduo-playbook-design-en", installDir: join(rootDir, "skills", "suduo-playbook-design-en-2") });
+    // 只是名字像的不受影响。
+    const other = writeSkill(join(dir, "other-src"), ["---", "name: suduo-playbook-notes", "description: other", "---", "", "# other"].join("\n"));
+    expect((await installer.install({ source: "folder", path: other })).name).toBe("suduo-playbook-notes");
+  });
+
   it("本地目录：复制到 capabilities/skills/<名>/（不带 .git、不跟符号链接），校验 frontmatter，返回正文预览；同名加序号", async () => {
     const { installer, dir, rootDir, store } = setup();
     const source = writeSkill(join(dir, "commit-style-src"));

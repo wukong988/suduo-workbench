@@ -92,9 +92,10 @@ export class RuntimeSupervisor {
   }
 
   /** 这次建线程 / 续接要挂的 Skills（按当时的能力库与项目启用组装；房间会话不挂）。 */
-  private assembleSkills(session: SessionRecord): SessionSkillAssembly | null {
+  /** `playbook`：重建线程时这一次开场按的档位（还没写进会话）；不给就按会话上记下的。 */
+  private assembleSkills(session: SessionRecord, playbook?: string | null): SessionSkillAssembly | null {
     if (this.skillMounts === null || typeof session.projectId !== "string") return null;
-    return this.skillMounts.assemble(session);
+    return this.skillMounts.assemble(session, playbook);
   }
 
   /**
@@ -248,7 +249,7 @@ export class RuntimeSupervisor {
      * 重建是全新 thread（历史丢失），需求会话要重新给需求卡与工具。只在真的要重建时
      * 才调用（生成需求卡要查远程）。
      */
-    rebuildSetup?: () => Promise<{ developerInstructions?: string; dynamicTools?: RuntimeToolSpec[] } | null>;
+    rebuildSetup?: () => Promise<{ developerInstructions?: string; dynamicTools?: RuntimeToolSpec[]; opening?: { playbook?: string | null } } | null>;
   }): Promise<StartThreadResult | null> {
     // 先让运行时换掉过期的连接，再做就绪检查：换下来的线程在这里续接，续接失败（如从没跑过回合、Codex 没有会话记录）
     // 就走下面的重建，而不是到开回合时才失败。换连接出错不在这里报，留给续接与开回合。
@@ -274,7 +275,8 @@ export class RuntimeSupervisor {
       try {
         const setup = (await input.rebuildSetup?.().catch(() => null)) ?? null;
         const runtime = this.getRuntime(input.binding.threadRef.runtimeId);
-        const skills = this.assembleSkills(input.session);
+        // 内置的流程 Skill 按这一次重建的开场来挂（工作方式的档位随这一次的开场清单带着，还没写进会话）。
+        const skills = this.assembleSkills(input.session, setup?.opening?.playbook);
         const tools = this.toolChannel(runtime, input.session, withSkillTools(setup?.dynamicTools, skills, input.session.locale));
         const developerInstructions = withSkillCatalog(this.withOutputFiles(setup?.developerInstructions, input.session), skills, input.session.locale);
         await this.prepareOutputFiles(input.workspace, input.session);

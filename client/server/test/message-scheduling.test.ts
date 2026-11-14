@@ -19,7 +19,10 @@ afterEach(() => {
   for (const close of closers.splice(0)) close();
 });
 
-function setup(rebuild: () => Promise<StartThreadResult | null> = async () => null) {
+type RebuildInput = { rebuildSetup?: () => Promise<unknown> };
+type ThreadSetupFake = NonNullable<ConstructorParameters<typeof MessageService>[6]>;
+
+function setup(rebuild: (input: RebuildInput) => Promise<StartThreadResult | null> = async () => null, threadSetup: ThreadSetupFake | null = null) {
   const database = openBetterSqlite3Database(":memory:");
   runMigrations(database);
   closers.push(() => database.close());
@@ -65,7 +68,7 @@ function setup(rebuild: () => Promise<StartThreadResult | null> = async () => nu
         return { seq: events.length };
       },
     } as unknown as EventLedger,
-    null,
+    threadSetup,
   );
   const scheduler = new TurnScheduler({});
   service.setScheduler(scheduler);
@@ -96,6 +99,74 @@ describe("续接失败重建线程后的提示", () => {
     await context.send(old.id, "再一条");
     expect(context.events.filter((event) => event.sessionId === old.id && event.type === "runtime.warning").map((event) => event.payload)).toEqual([
       expect.objectContaining({ code: "thread-rebuilt" }),
+    ]);
+  });
+});
+
+describe("线程重建后记下这一次的开场清单（需求「项目记忆、知识库与工作方式」KV1；第五轮复核）", () => {
+  let rebuilds = 0;
+  const rebuilt = (): StartThreadResult => {
+    const thread = { threadRef: { runtimeId: "codex-local", runtimeKind: "codex", threadId: "t-rebuilt-" + String((rebuilds += 1)) }, role: "primary", metadata: {} };
+    return { primaryThread: thread, threads: [thread] };
+  };
+  const openingOf = (playbook: "docs" | "light") => ({ knowledge: null, memory: null, playbook, recordedAt: 1 });
+
+  it("重建成了：把这一次重建生成的清单交回去；没重建：不动记录；开场内容没生成出来：交回「没有」", async () => {
+    const recorded: Array<[string, unknown]> = [];
+    let mode: "rebuild" | "resume" | "no-setup" = "rebuild";
+    const context = setup(
+      async (input) => {
+        if (mode === "resume") return null;
+        if (mode === "rebuild") await input.rebuildSetup?.();
+        return rebuilt();
+      },
+      {
+        rebuildSetup: async () => ({ developerInstructions: "卡", dynamicTools: [], opening: openingOf("docs") }),
+        rebuilt: (sessionId, opening) => void recorded.push([sessionId, opening]),
+      },
+    );
+    const session = context.newSession("会话");
+    await context.send(session.id, "一");
+    expect(recorded).toEqual([[session.id, openingOf("docs")]]);
+    mode = "resume";
+    await context.send(session.id, "二");
+    expect(recorded).toHaveLength(1);
+    mode = "no-setup";
+    await context.send(session.id, "三");
+    expect(recorded[1]).toEqual([session.id, undefined]);
+  });
+
+  it("两个会话同时在重建：各记各的清单，互不串（清单随这一次重建传递，不按会话暂存一份共享的）", async () => {
+    const recorded: Array<[string, unknown]> = [];
+    const gates = new Map<string, () => void>();
+    const levels = new Map<string, "docs" | "light">();
+    const context = setup(
+      async (input) => {
+        const setup = (await input.rebuildSetup?.()) as { developerInstructions: string };
+        await new Promise<void>((resolve) => gates.set(setup.developerInstructions, resolve));
+        return rebuilt();
+      },
+      {
+        rebuildSetup: async (sessionId) => ({ developerInstructions: sessionId, dynamicTools: [], opening: openingOf(levels.get(sessionId)!) }),
+        rebuilt: (sessionId, opening) => void recorded.push([sessionId, opening]),
+      },
+    );
+    const a = context.newSession("A");
+    const b = context.newSession("B");
+    levels.set(a.id, "docs");
+    levels.set(b.id, "light");
+    const first = context.send(a.id, "一");
+    const second = context.send(b.id, "二");
+    for (let index = 0; index < 20 && gates.size < 2; index += 1) await context.flush();
+    expect(gates.size).toBe(2);
+    // 后发的先建好。
+    gates.get(b.id)!();
+    await second;
+    gates.get(a.id)!();
+    await first;
+    expect(recorded).toEqual([
+      [b.id, openingOf("light")],
+      [a.id, openingOf("docs")],
     ]);
   });
 });

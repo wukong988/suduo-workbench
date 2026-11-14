@@ -722,7 +722,16 @@ export function parseOpening(raw: string | null): SessionOpeningDto | null {
     }
     const memory = value["memory"] as Record<string, unknown> | null;
     if (memory !== null && (typeof memory !== "object" || !strings(memory["names"]) || typeof memory["total"] !== "number")) return null;
-    return { knowledge: knowledge as SessionOpeningDto["knowledge"], memory: memory as SessionOpeningDto["memory"], recordedAt: value["recordedAt"] };
+    const playbook = value["playbook"];
+    return {
+      knowledge: knowledge as SessionOpeningDto["knowledge"],
+      memory: memory as SessionOpeningDto["memory"],
+      // 档位：这个功能之前的记录里没有这一项；取值不认识的也当没有。
+      ...(playbook === null || playbook === "light" || playbook === "docs" ? { playbook } : {}),
+      ...(value["playbookCarried"] === true ? { playbookCarried: true } : {}),
+      ...(value["playbookCarried"] === true ? { playbookCarried: true } : {}),
+      recordedAt: value["recordedAt"],
+    };
   } catch {
     return null;
   }

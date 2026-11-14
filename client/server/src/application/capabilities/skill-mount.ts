@@ -11,6 +11,7 @@ import type {
 } from "@suduo/client-contracts";
 import { messagesFor } from "../../i18n/messages/index.js";
 import { findAgentDescriptor } from "../agents/catalog.js";
+import { builtinSkills, ensureBuiltinSkills, ownsBuiltinDir } from "../playbook/builtin-skills.js";
 import { capabilitySupport } from "./capability-rules.js";
 import type { CapabilityRecord } from "./capability-store.js";
 
@@ -58,7 +59,8 @@ export interface SessionSkillAssembly {
 /** 监督器建线程 / 续接时用的组装入口。 */
 export interface SkillMountAssembler {
   /** 读不了能力库、也没有上一次读到的时返回 null（不挂、不拦开会话，技术设计 4.1「能力挂载单项失败不阻断开会话」）。 */
-  assemble(session: SkillMountSession): SessionSkillAssembly | null;
+  /** `playbook`：重建线程时这一次开场按的档位（还没写进会话）；不给就按会话上记下的。 */
+  assemble(session: SkillMountSession, playbook?: string | null): SessionSkillAssembly | null;
   /** 这个会话现在该挂的（发消息前与线程现有的比对，C1-3 复核）；读不了能力库、能力库里没有 Skill 时 undefined。 */
   mountFor?(session: SkillMountSession): RuntimeSkillMount | undefined;
 }
@@ -70,6 +72,11 @@ export interface SkillMountServiceOptions {
   skillsRoot: string;
   /** Agent → 通道；默认查 Agent 描述表。 */
   channelOf?: (agentId: string) => AgentChannel | null;
+  /**
+   * 这个会话按项目的哪一档工作方式开的（K3）：`docs` 时挂上内置的流程 Skill。不接、不知道都按不挂算。
+   * 也可以之后用 `setPlaybookOf` 接上（会话的开场清单在别处装配）。
+   */
+  playbookOf?: (sessionId: string) => string | null | undefined;
   log?: (line: Record<string, unknown>) => void;
 }
 
@@ -79,14 +86,57 @@ export class SkillMountService implements SkillMountAssembler {
   /** 上一次读到的能力库（读不了时兜底：房间线程照样带上全部关闭的清单，C1-3 复核）。 */
   private lastRecords: readonly CapabilityRecord[] | null = null;
 
-  constructor(private readonly options: SkillMountServiceOptions) {}
+  private playbookOf: ((sessionId: string) => string | null | undefined) | null;
+
+  constructor(private readonly options: SkillMountServiceOptions) {
+    this.playbookOf = options.playbookOf ?? null;
+  }
+
+  /** 已经记过日志的「保留目录被占着」。 */
+  private readonly takenLogged = new Set<string>();
+
+  setPlaybookOf(playbookOf: (sessionId: string) => string | null | undefined): void {
+    this.playbookOf = playbookOf;
+  }
+
+  /**
+   * 内置的流程 Skill（K3，4.3.2）：会话按「文档驱动」开的才启用（按会话语言挑中文或英文那一份）。第一次要用时才写到能力库的
+   * Skill 根目录下；写出来之后它们就在根目录里了——Codex 的根目录是连接级登记的，别的会话要把它们逐个关掉，所以只要目录在
+   * 就都算进清单。从没用过「文档驱动」的机器上什么都不写，清单和以前一样。
+   *
+   * 保留的目录被别的东西占着（早先装的同名 Skill、只差大小写的目录）：那是用户的东西，不覆盖、也不当成内置的列出来——
+   * 只认带着 SuDuo 标记的目录（见 `ownsBuiltinDir`）。
+   */
+  private builtins(session: SkillMountSession, playbook: string | null | undefined): { all: RuntimeManagedSkill[]; enabledIds: Set<string> } {
+    let wanted: boolean;
+    try {
+      wanted = session.kind !== "room_task" && (playbook !== undefined ? playbook : this.playbookOf?.(session.id)) === "docs";
+      if (wanted) {
+        for (const name of ensureBuiltinSkills(this.options.skillsRoot)) {
+          if (this.takenLogged.has(name)) continue;
+          this.takenLogged.add(name);
+          this.log({ event: "skills.builtin_name_taken", name });
+        }
+      }
+    } catch (error) {
+      // 写不进去、读不到会话的档位：不挂内置 Skill，不拦开会话。
+      wanted = false;
+      this.log({ event: "skills.builtin_failed", sessionId: session.id, message: error instanceof Error ? error.message : String(error) });
+    }
+    const present = builtinSkills(this.options.skillsRoot).filter((skill) => ownsBuiltinDir(skill.dir) && existsSync(join(skill.dir, "SKILL.md")));
+    const locale = session.locale ?? "zh-CN";
+    return {
+      all: present.map((skill) => ({ id: skill.id, name: skill.name, skillName: skill.name, description: skill.description, dir: skill.dir })),
+      enabledIds: new Set(wanted ? present.filter((skill) => skill.locale === locale).map((skill) => skill.id) : []),
+    };
+  }
 
   get skillsRoot(): string {
     return this.options.skillsRoot;
   }
 
-  assemble(session: SkillMountSession): SessionSkillAssembly | null {
-    const assembly = this.compute(session);
+  assemble(session: SkillMountSession, playbook?: string | null): SessionSkillAssembly | null {
+    const assembly = this.compute(session, playbook);
     if (assembly === null) return null;
     this.mounted.set(session.id, assembly);
     if (assembly.mount !== null) {
@@ -142,18 +192,19 @@ export class SkillMountService implements SkillMountAssembler {
     }
   }
 
-  private compute(session: SkillMountSession): SessionSkillAssembly | null {
+  private compute(session: SkillMountSession, playbook?: string | null): SessionSkillAssembly | null {
     const records = this.read(true);
     if (records === null) return null;
-    const library = records
-      .filter((record) => record.kind === "skill" && record.installDir !== null && existsSync(join(record.installDir, "SKILL.md")))
-      .map(managedSkill)
-      .sort((left, right) => left.name.localeCompare(right.name));
+    const builtin = this.builtins(session, playbook);
+    const library = [
+      ...records.filter((record) => record.kind === "skill" && record.installDir !== null && existsSync(join(record.installDir, "SKILL.md"))).map(managedSkill),
+      ...builtin.all,
+    ].sort((left, right) => left.name.localeCompare(right.name));
     const room = session.kind === "room_task";
     const channel = this.channelOf(session.agentId ?? "codex");
     const support = room || channel === null ? null : capabilitySupport("skill", channel);
     const enabledIds = new Set(
-      support === null ? [] : records.filter((record) => enabledInProject(record, session.projectId)).map((record) => record.id),
+      support === null ? [] : [...records.filter((record) => enabledInProject(record, session.projectId)).map((record) => record.id), ...builtin.enabledIds],
     );
     const enabled = library.filter((skill) => enabledIds.has(skill.id));
     const disabled = library.filter((skill) => !enabledIds.has(skill.id));

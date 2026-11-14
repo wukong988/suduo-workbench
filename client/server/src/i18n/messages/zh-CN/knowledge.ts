@@ -100,11 +100,26 @@ export const knowledge = {
       `- ${path}：Lark 表里 ${key} 在「${column}」这一列（算结束），文档${docStatus === null ? "没写状态" : `写的是 ${docStatus}`}`,
     statusLarkOpen: (path: string, key: string, docStatus: string, column: string) =>
       `- ${path}：文档写的是 ${docStatus}，Lark 表里 ${key} ${column === "" ? "还没有分列" : `还在「${column}」这一列`}`,
-    larkColumns: (columns: readonly string[]) => `Lark 表里按列名认这几列算结束：${columns.join("、")}。`,
+    /** `configured`：团队在外部看板设置里指定的；否则是按列名认的。 */
+    larkColumns: (columns: readonly string[], configured: boolean) => `Lark 表里${configured ? "团队指定" : "按列名认"}这几列算结束：${columns.join("、")}。`,
     larkUnavailable: (count: number) => `另有 ${String(count)} 篇 Lark 行的需求文档没比：读不到 Lark 表（没登录 Lark、项目没接表、读取失败或太慢）。`,
-    larkUnrecognized: (count: number) => `另有 ${String(count)} 篇 Lark 行的需求文档没比：从列名认不出 Lark 表的哪一列算结束。`,
+    /** `why`：guessed 没指定过、从列名也认不出；none 团队指定了一列都不算；missing 团队指定的列在表里都找不到了。 */
+    larkUnrecognized: (count: number, why: "guessed" | "none" | "missing") =>
+      `另有 ${String(count)} 篇 Lark 行的需求文档没比：${
+        why === "guessed"
+          ? "不知道 Lark 表的哪一列算结束（从列名认不出来；项目管理员可以在项目设置的「外部看板」里指定）"
+          : why === "none"
+            ? "团队指定了 Lark 表里没有哪一列算结束"
+            : "团队指定的结束列在 Lark 表里一列都找不到了"
+      }。`,
+    larkEndedMissing: (names: readonly string[]) =>
+      `注意：团队指定的结束列${names.map((name) => `「${name}」`).join("")}在 Lark 表里找不到了（可能在 Lark 里改了名或删了），原来在这些列的行现在按没结束算，「文档标了结束而 Lark 表里还没结束」这一向这次没比。请项目管理员在项目设置的「外部看板」里重新指定。`,
     larkRowMissing: (count: number) => `另有 ${String(count)} 篇 Lark 行的需求文档没比：对应的行不在读到的看板里（不在视图里、已被删、属于换表前的旧表，或表太大没读到）。`,
-    larkDoneUnrecognized: "注意：Lark 表里没认出表示「做完了」的列（只认出了取消、归档这类），「文档标了结束而 Lark 表里还没结束」这一向没比。",
+    /** `configured`：团队指定过结束列（这时不是「没认出」，是没指定或指定的找不到了）。 */
+    larkDoneUnrecognized: (configured: boolean): string =>
+      configured
+        ? "注意：团队指定的结束列里，现在没有对得上的「做完了」的列（没指定，或指定的在表里找不到了），「文档标了结束而 Lark 表里还没结束」这一向没比。"
+        : "注意：Lark 表里没认出表示「做完了」的列（只认出了取消、归档这类），「文档标了结束而 Lark 表里还没结束」这一向没比。",
     larkPartial: "注意：Lark 表的行太多没读全，Lark 行的「状态对不上」可能不全。",
     staleTitle: (count: number) => `常青文档可能过时（${String(count)}）：上次更新之后又有需求结束了（按日期估的）`,
     staleUndated: (count: number) => `注意：有 ${String(count)} 条已结束的需求，它的文档头部没写更新日期（updated），没算进「之后结束」。`,

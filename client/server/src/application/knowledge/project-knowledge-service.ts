@@ -1,8 +1,9 @@
-import { open, realpath, stat } from "node:fs/promises";
+import { open, readdir, realpath, stat } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import {
   KNOWLEDGE_DOC_TYPES,
   KNOWLEDGE_LIMITS,
+  isKnowledgeScaffoldOptional,
   type KnowledgeDocContentResponse,
   type KnowledgeDocDto,
   type KnowledgeDocType,
@@ -10,17 +11,22 @@ import {
   type KnowledgeHealthResponse,
   type KnowledgeLocationState,
   type KnowledgePendingWrapUpResponse,
+  type KnowledgeScaffoldOptional,
+  type KnowledgeScaffoldPlanResponse,
+  type KnowledgeScaffoldResult,
   type KnowledgeSyncDto,
   type KnowledgeSyncFetchResponse,
   type ProjectKnowledgeResponse,
   type ProjectKnowledgeSettingsDto,
 } from "@suduo/client-contracts";
+import { isLocale, type Locale } from "@suduo/cloud-contracts";
 import type { ProjectKnowledgeSettingsRepository } from "../../infrastructure/db/repositories/project-knowledge-settings-repository.js";
 import { ApiError } from "../api-error.js";
 import { extractLinks, localLinkPath } from "./doc-links.js";
 import { childSections, matchSection, sectionText, sliceWhole, type DocSection, type SectionMatch } from "./doc-sections.js";
 import { KnowledgeContentCache, searchable } from "./knowledge-content.js";
 import { capBrokenLinks, hasComparableRequirements, larkNumbersOf, staleEvergreen, statusMismatches, wrapUpCandidates, type BoardStatuses, type LarkRowStatuses } from "./knowledge-health.js";
+import { applyScaffold, planScaffold, scaffoldEntries, type ScaffoldExisting } from "./knowledge-scaffold.js";
 import { KnowledgeScanner, isKnowledgeDocFile, isSkippedKnowledgeDirectory } from "./knowledge-scanner.js";
 import { emptySync, fetchKnowledgeRemote, readKnowledgeSync, type GitRunner } from "./knowledge-sync.js";
 
@@ -594,6 +600,8 @@ export class ProjectKnowledgeService {
       larkEndedColumns: mismatches.larkEndedColumns,
       larkCompared: mismatches.larkCompared,
       larkDoneRecognized: mismatches.larkDoneRecognized,
+      larkEndedConfigured: mismatches.larkEndedConfigured,
+      larkEndedMissing: mismatches.larkEndedMissing,
       statusUncomparable: mismatches.uncomparable,
       stale: stale.items.slice(0, KNOWLEDGE_LIMITS.healthStale),
       staleMore: Math.max(0, stale.items.length - KNOWLEDGE_LIMITS.healthStale),
@@ -604,6 +612,26 @@ export class ProjectKnowledgeService {
       scanTruncated: truncated,
       unreadable,
     };
+  }
+
+  /**
+   * 文档结构脚手架（需求 4.3.3）：先看要建什么——不写任何东西。知识库目录还不存在也可以（生成时一起建出来）。
+   */
+  async scaffoldPlan(projectId: string, request: unknown): Promise<KnowledgeScaffoldPlanResponse> {
+    const { locale, optional } = scaffoldRequest(request);
+    const docsPath = this.settings(projectId).docsPath;
+    const projectRoot = this.deps.rootOf(projectId);
+    if (projectRoot === null) return { state: "unmapped", docsPath, items: [] };
+    return { state: "ready", docsPath, items: await planScaffold(projectRoot, scaffoldEntries(locale, docsPath, optional, await scaffoldExisting(projectRoot, docsPath))) };
+  }
+
+  /** 生成文档结构：人确认之后才调。只新建、不覆盖——已经有的原样留着（记在 `skipped` 里）。 */
+  async scaffoldApply(projectId: string, request: unknown): Promise<KnowledgeScaffoldResult> {
+    const { locale, optional } = scaffoldRequest(request);
+    const docsPath = this.settings(projectId).docsPath;
+    const projectRoot = this.deps.rootOf(projectId);
+    if (projectRoot === null) return { state: "unmapped", created: [], skipped: [], failed: [] };
+    return { state: "ready", ...(await applyScaffold(projectRoot, scaffoldEntries(locale, docsPath, optional, await scaffoldExisting(projectRoot, docsPath)))) };
   }
 
   /**
@@ -656,7 +684,7 @@ export class ProjectKnowledgeService {
       keys: keys.slice(0, KNOWLEDGE_LIMITS.healthItems),
       more: Math.max(0, keys.length - KNOWLEDGE_LIMITS.healthItems),
       // 没查全：清点没清完；SuDuo 看板没读到或没读全；Lark 表读不到、认不出结束列、没读全、有行读不到；
-      // 或 Lark 只认出取消、归档这类的列（真正的完成列没认出，待在那里的行列不出来）。
+      // 或 Lark 只认出取消、归档这类的列（真正的完成列没认出，待在那里的行列不出来）；或团队指定的结束列在表里找不到了。
       incomplete:
         truncated ||
         board !== "checked" ||
@@ -664,7 +692,8 @@ export class ProjectKnowledgeService {
         mismatches.lark === "partial" ||
         mismatches.lark === "unavailable" ||
         mismatches.lark === "unrecognized" ||
-        (larkCompared && !mismatches.larkDoneRecognized),
+        (larkCompared && !mismatches.larkDoneRecognized) ||
+        mismatches.larkEndedMissing.length > 0,
       uncomparable: mismatches.uncomparable,
     };
   }
@@ -744,6 +773,23 @@ export class ProjectKnowledgeService {
       return missing;
     }
   }
+}
+
+/** 知识库根下现在有的目录与文件（只看这一层；目录不存在、读不了就是空的）：脚手架据此沿用已有的目录。 */
+async function scaffoldExisting(projectRoot: string, docsPath: string): Promise<ScaffoldExisting> {
+  const entries = await readdir(docsPath === "." ? projectRoot : join(projectRoot, ...docsPath.split("/")), { withFileTypes: true }).catch(() => []);
+  return {
+    directories: entries.filter((entry) => entry.isDirectory() && !isSkippedKnowledgeDirectory(entry.name)).map((entry) => entry.name),
+    files: entries.filter((entry) => entry.isFile() && isKnowledgeDocFile(entry.name)).map((entry) => entry.name),
+  };
+}
+
+/** 脚手架的请求：模板的语言与勾选的目录（不认识的不收；重复的去掉）。 */
+function scaffoldRequest(request: unknown): { locale: Locale; optional: KnowledgeScaffoldOptional[] } {
+  if (typeof request !== "object" || request === null || Array.isArray(request)) throw invalid((t) => t.knowledge.validation.settingsInvalid);
+  const { locale, optional } = request as Record<string, unknown>;
+  if (!isLocale(locale) || !Array.isArray(optional) || !optional.every(isKnowledgeScaffoldOptional)) throw invalid((t) => t.knowledge.validation.settingsInvalid);
+  return { locale, optional: [...new Set(optional)] };
 }
 
 /** 需求编号的先后：前缀相同按数字（`REQ-2` 在 `REQ-10` 前），不同按前缀。 */

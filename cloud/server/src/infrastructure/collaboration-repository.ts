@@ -5,6 +5,7 @@ import type {
   AuditResourceType,
   CommentDto,
   ProjectDto,
+  ProjectPlaybook,
   ProjectRole,
   RequirementActivityAction,
   RequirementActivityChangeDto,
@@ -49,6 +50,7 @@ interface ProjectRow {
   id: string;
   name: string;
   is_archived: boolean;
+  playbook: ProjectPlaybook;
   created_by_user: UserSummaryDto;
   updated_by_user: UserSummaryDto;
   created_at: Date;
@@ -162,6 +164,7 @@ const PROJECT_COLUMNS = `
     p.id,
     p.name,
     p.is_archived,
+    p.playbook,
     json_build_object('id', creator.id, 'displayName', creator.display_name) AS created_by_user,
     json_build_object('id', updater.id, 'displayName', updater.display_name) AS updated_by_user,
     p.created_at,
@@ -315,6 +318,7 @@ export class CollaborationRepository {
     projectId: string;
     name?: string;
     isArchived?: boolean;
+    playbook?: ProjectPlaybook;
   }): Promise<{ project: ProjectDto; changed: boolean }> {
     return this.database.transaction(async (client) => {
       const before = await this.getProject(input.projectId, client);
@@ -323,13 +327,15 @@ export class CollaborationRepository {
           UPDATE projects
           SET name = COALESCE($1, name),
               is_archived = COALESCE($2, is_archived),
+              playbook = COALESCE($5, playbook),
               updated_by = $3,
               updated_at = now(),
               version = version + 1
           WHERE id = $4
-            AND (name, is_archived) IS DISTINCT FROM (
+            AND (name, is_archived, playbook) IS DISTINCT FROM (
               COALESCE($1, name),
-              COALESCE($2, is_archived)
+              COALESCE($2, is_archived),
+              COALESCE($5, playbook)
             )
         `,
         [
@@ -337,6 +343,7 @@ export class CollaborationRepository {
           input.isArchived ?? null,
           input.actorId,
           input.projectId,
+          input.playbook ?? null,
         ],
       );
       if ((result.rowCount ?? 0) === 0) return { project: before, changed: false };
@@ -1176,6 +1183,7 @@ function mapProject(row: ProjectRow): ProjectDto {
     id: row.id,
     name: row.name,
     isArchived: row.is_archived,
+    playbook: row.playbook,
     createdBy: row.created_by_user,
     updatedBy: row.updated_by_user,
     createdAt: row.created_at.toISOString(),
@@ -1435,6 +1443,7 @@ function projectAudit(project: ProjectDto): Record<string, unknown> {
   return {
     name: project.name,
     isArchived: project.isArchived,
+    playbook: project.playbook,
     version: project.version,
   };
 }

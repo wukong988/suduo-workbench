@@ -219,6 +219,26 @@ export const larkBoard: typeof zh = {
     },
   },
   settings: {
+    ended: {
+      title: "Which columns count as ended",
+      hint: "Where a requirement stands is whatever the board says. The health check, the wrap-up reminder and the Overview card all follow what is set here.",
+      summary: (done: readonly string[], cancelled: readonly string[], configured: boolean) =>
+        `${configured ? "Set by the team" : "Judged by name (not set yet)"}: ${[done.length > 0 ? `done = ${done.join(", ")}` : "", cancelled.length > 0 ? `dropped = ${cancelled.join(", ")}` : ""].filter((part) => part !== "").join("; ")}`,
+      noneGuessed: "Not set yet, and no column could be recognized as ended from its name, so the status of Lark rows can't be compared for now.",
+      noneConfigured: "Set by the team: no column counts as ended.",
+      allMissing: "The team set this, but none of the columns it named can be found in the table any more.",
+      missing: (names: readonly string[]) =>
+        `Set by the team but no longer in the table (they may have been renamed or removed in Lark): ${names.map((name) => `“${name}”`).join(", ")}. Rows that were in them count as not ended for now. Click Set to pick again.`,
+      edit: "Set",
+      kinds: { open: "Not ended", done: "Done", cancelled: "Dropped" },
+      save: "Save",
+      cancel: "Cancel",
+      saved: "Saved. From now on these are what count.",
+      changedElsewhere:
+        "The board's configuration was just changed by someone else (disconnected, or a different table or column field), so your choices weren't saved. It has been refreshed; set the columns again based on what's there now.",
+      needColumns: "Sign in to Lark and load the board first (the columns have to be known).",
+      unsupported: "The team server is on an earlier version that can't store this yet, so columns are judged by name for now. You can set it here after the team server is upgraded.",
+    },
     heading: "Lark board",
     notConnected: "No Lark board yet. Once connected, the Requirements page can switch between the SuDuo board and the Lark board; their data stays separate.",
     connected: (table: string, site: string) => `Table “${table}” · ${site}`,
@@ -301,6 +321,8 @@ export const larkBoard: typeof zh = {
     cancel: "Cancel",
     connected: "Lark board connected",
     saved: "Field mapping saved",
+    endedCleared:
+      "The column field or the table changed, so the columns that were set as ended no longer apply and have been cleared. Columns are judged by name for now; set them again below if needed.",
     goLook: "Take a look",
     failed: "Couldn't connect the Lark board",
     inspectFailed: (message: string) => `Couldn't recognize the link: ${message}`,

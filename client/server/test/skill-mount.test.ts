@@ -1,8 +1,9 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Options, Query, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { parse as parseYaml } from "yaml";
 import type {
   AgentRuntime,
   ApproveResult,
@@ -24,6 +25,7 @@ import { CapabilityStore } from "../src/application/capabilities/capability-stor
 import { ClaudeSkillPlugins, claudeSkillSetKey } from "../src/application/capabilities/claude-skill-plugins.js";
 import { sessionCapabilitiesProvider } from "../src/application/capabilities/session-capabilities.js";
 import { SkillMountService, withSkillCatalog, withSkillToolNames, withSkillTools } from "../src/application/capabilities/skill-mount.js";
+import { isBuiltinSkillName } from "../src/application/playbook/builtin-skills.js";
 import { withSkillTools as withSkillToolHost } from "../src/application/capabilities/skill-tools.js";
 import { RuntimeSupervisor, toolServerTools } from "../src/application/runtime-supervisor.js";
 import { SessionService } from "../src/application/session-service.js";
@@ -234,6 +236,157 @@ function sessionsStack() {
   const setup = { developerInstructions: "需求卡", dynamicTools: [{ name: "suduo_requirement_get", description: "读需求", inputSchema: { type: "object" } }] };
   return { ...lib, sessions, threads, codex, acp, supervisor, service, setup, tokens };
 }
+
+describe("内置的流程 Skill（工作方式「文档驱动」，K3）", () => {
+  const builtin = (skills: readonly RuntimeManagedSkill[] | undefined) => names(skills).filter((name) => name.startsWith("suduo-playbook-"));
+
+  it("没有会话按「文档驱动」开过：什么都不写，清单和以前一样", () => {
+    const lib = library();
+    lib.mounts.setPlaybookOf(() => "light");
+    const assembly = lib.mounts.assemble(session());
+    expect(names(assembly?.enabled)).toEqual(["alpha", "gamma"]);
+    expect(names(assembly?.mount?.disabled)).toEqual(["beta"]);
+    expect(existsSync(join(lib.skillsRoot, "suduo-playbook-requirement-zh"))).toBe(false);
+  });
+
+  it("会话按「文档驱动」开的：挂上四个内置 Skill（按会话语言挑一份），另一种语言的那四个按没启用关掉", () => {
+    const lib = library();
+    const playbooks = new Map([["s-docs", "docs"], ["s-en", "docs"]]);
+    lib.mounts.setPlaybookOf((sessionId) => playbooks.get(sessionId) ?? "light");
+
+    const zh = lib.mounts.assemble(session({ id: "s-docs" }));
+    expect(builtin(zh?.enabled)).toEqual(["suduo-playbook-decision-zh", "suduo-playbook-design-zh", "suduo-playbook-requirement-zh", "suduo-playbook-wrap-up-zh"]);
+    expect(builtin(zh?.mount?.disabled)).toEqual(["suduo-playbook-decision-en", "suduo-playbook-design-en", "suduo-playbook-requirement-en", "suduo-playbook-wrap-up-en"]);
+    // 装的 Skill 照旧。
+    expect(names(zh?.enabled).filter((name) => !name.startsWith("suduo-playbook-"))).toEqual(["alpha", "gamma"]);
+
+    const en = lib.mounts.assemble(session({ id: "s-en", locale: "en" }));
+    expect(builtin(en?.enabled)).toEqual(["suduo-playbook-decision-en", "suduo-playbook-design-en", "suduo-playbook-requirement-en", "suduo-playbook-wrap-up-en"]);
+
+    // 正文写在能力库的 Skill 根目录下：有头部（名字与说明）、有做法、文档模板附在后面（四个反引号围着，模板里的代码块关不上它）。
+    const requirement = readFileSync(join(lib.skillsRoot, "suduo-playbook-requirement-zh", "SKILL.md"), "utf8");
+    expect(requirement.startsWith("---\nname: suduo-playbook-requirement-zh\ndescription: ")).toBe(true);
+    expect(requirement).toContain("「原话」一节把用户的原话照录");
+    expect(requirement).toContain("````markdown\n---\n");
+    expect(requirement).toContain("doc_type: requirement");
+    expect(requirement.trimEnd().endsWith("````")).toBe(true);
+    const wrapUp = readFileSync(join(lib.skillsRoot, "suduo-playbook-wrap-up-en", "SKILL.md"), "utf8");
+    expect(wrapUp).toContain("Don't commit or push yourself.");
+    expect(wrapUp).not.toMatch(/[\u4e00-\u9fff]/u);
+    expect(wrapUp).not.toContain("````");
+  });
+
+  it("写出来之后它们就在根目录里：轻量的会话、讨论里的任务要把八个都关掉，一个都不启用", () => {
+    const lib = library();
+    const playbooks = new Map([["s-docs", "docs"], ["s-room", "docs"]]);
+    lib.mounts.setPlaybookOf((sessionId) => playbooks.get(sessionId) ?? null);
+    lib.mounts.assemble(session({ id: "s-docs" }));
+
+    const light = lib.mounts.assemble(session({ id: "s-light" }));
+    expect(builtin(light?.enabled)).toEqual([]);
+    expect(builtin(light?.mount?.disabled)).toHaveLength(8);
+    const room = lib.mounts.assemble(session({ id: "s-room", kind: "room_task" }));
+    expect(room?.enabled).toEqual([]);
+    expect(builtin(room?.mount?.disabled)).toHaveLength(8);
+  });
+
+  it("八个内置 Skill 的头部都是合法的 YAML，名字与说明读得出来（英文说明里有「冒号 + 空格」，第四轮复核 中 3）", () => {
+    const lib = library();
+    lib.mounts.setPlaybookOf(() => "docs");
+    lib.mounts.assemble(session());
+    const found = readdirSync(lib.skillsRoot).filter((name) => name.startsWith("suduo-playbook-")).sort();
+    expect(found).toHaveLength(8);
+    for (const name of found) {
+      const text = readFileSync(join(lib.skillsRoot, name, "SKILL.md"), "utf8");
+      const head = parseYaml(text.slice(4, text.indexOf("\n---\n", 4))) as { name: unknown; description: unknown };
+      expect(head.name, name).toBe(name);
+      expect(typeof head.description, name).toBe("string");
+      expect(String(head.description).length, name).toBeGreaterThan(10);
+      expect(isBuiltinSkillName(name)).toBe(true);
+    }
+    const english = readFileSync(join(lib.skillsRoot, "suduo-playbook-requirement-en", "SKILL.md"), "utf8");
+    expect((parseYaml(english.slice(4, english.indexOf("\n---\n", 4))) as { description: string }).description).toContain(": ");
+    expect(isBuiltinSkillName("suduo-playbook-notes")).toBe(false);
+  });
+
+  it("保留的目录名已经被用户早先装的 Skill 占着：不覆盖它的文件、不把它当内置的再列一遍，其余的照挂（第四轮复核）", () => {
+    const lib = library();
+    const dir = writeSkill(lib.skillsRoot, "suduo-playbook-requirement-zh");
+    const mine = lib.store.addSkill({
+      name: "suduo-playbook-requirement-zh",
+      skillName: "suduo-playbook-requirement-zh",
+      description: "我自己写的",
+      preview: "",
+      installDir: dir,
+      source: { type: "folder" as const, location: "/src", ref: null, subdir: null },
+    });
+    const before = readFileSync(join(dir, "SKILL.md"), "utf8");
+    lib.mounts.setPlaybookOf(() => "docs");
+    const assembly = lib.mounts.assemble(session());
+    expect(readFileSync(join(dir, "SKILL.md"), "utf8")).toBe(before);
+    const same = [...(assembly?.enabled ?? []), ...(assembly?.mount?.disabled ?? [])].filter((skill) => skill.name === "suduo-playbook-requirement-zh");
+    expect(same.map((skill) => skill.id)).toEqual([mine.id]);
+    // 另外三个中文的内置 Skill 照挂。
+    expect((assembly?.enabled ?? []).filter((skill) => skill.id.startsWith("builtin:")).map((skill) => skill.name)).toEqual(["suduo-playbook-decision-zh", "suduo-playbook-design-zh", "suduo-playbook-wrap-up-zh"]);
+    expect(lib.logs.filter((line) => line["event"] === "skills.builtin_name_taken")).toEqual([{ event: "skills.builtin_name_taken", name: "suduo-playbook-requirement-zh" }]);
+    // 再挂一次不重复记日志。
+    lib.mounts.assemble(session());
+    expect(lib.logs.filter((line) => line["event"] === "skills.builtin_name_taken")).toHaveLength(1);
+  });
+
+  it("内置的目录靠 SuDuo 自己写的标记认，不靠名字：不带标记的同名目录（哪怕不在能力库里、哪怕只差大小写）一个字节都不动（第五轮复核 低 2，红线）", () => {
+    const lib = library();
+    // 一个不在能力库里的同名目录（比如条目删了、目录没删掉），和一个只差大小写的目录（大小写不敏感的文件系统上它和保留名是同一个目录）。
+    const orphan = writeSkill(lib.skillsRoot, "suduo-playbook-design-zh");
+    const upper = writeSkill(lib.skillsRoot, "SUDUO-PLAYBOOK-DECISION-ZH");
+    const before = [orphan, upper].map((dir) => readFileSync(join(dir, "SKILL.md"), "utf8"));
+    lib.mounts.setPlaybookOf(() => "docs");
+    const assembly = lib.mounts.assemble(session());
+    expect([orphan, upper].map((dir) => readFileSync(join(dir, "SKILL.md"), "utf8"))).toEqual(before);
+    expect(existsSync(join(orphan, ".suduo-builtin"))).toBe(false);
+    const enabled = (assembly?.enabled ?? []).filter((skill) => skill.id.startsWith("builtin:")).map((skill) => skill.name);
+    expect(enabled).not.toContain("suduo-playbook-design-zh");
+    expect(enabled).toContain("suduo-playbook-requirement-zh");
+    expect(enabled).toContain("suduo-playbook-wrap-up-zh");
+    // 自己写的带标记；空目录（上一次建到一半）接着用。
+    expect(existsSync(join(lib.skillsRoot, "suduo-playbook-requirement-zh", ".suduo-builtin"))).toBe(true);
+    const fresh = library();
+    mkdirSync(join(fresh.skillsRoot, "suduo-playbook-wrap-up-en"), { recursive: true });
+    fresh.mounts.setPlaybookOf(() => "docs");
+    fresh.mounts.assemble(session({ locale: "en" }));
+    expect(readFileSync(join(fresh.skillsRoot, "suduo-playbook-wrap-up-en", "SKILL.md"), "utf8")).toContain("Don't commit or push yourself.");
+  });
+
+  it("重建线程时按这一次开场的档位挂（还没写进会话）：给了就按给的，没给按会话上记下的（第五轮复核）", () => {
+    const lib = library();
+    lib.mounts.setPlaybookOf(() => "light");
+    expect(builtin(lib.mounts.assemble(session(), "docs")?.enabled)).toHaveLength(4);
+    expect(builtin(lib.mounts.assemble(session())?.enabled)).toEqual([]);
+    lib.mounts.setPlaybookOf(() => "docs");
+    expect(builtin(lib.mounts.assemble(session(), "light")?.enabled)).toEqual([]);
+    expect(builtin(lib.mounts.assemble(session(), null)?.enabled)).toEqual([]);
+    expect(builtin(lib.mounts.assemble(session())?.enabled)).toHaveLength(4);
+  });
+
+  it("内置 Skill 的文件被改过、或这一版内容变了：下次要用时按这一版写回去；读不到会话的档位不拦开会话", () => {
+    const lib = library();
+    lib.mounts.setPlaybookOf(() => "docs");
+    lib.mounts.assemble(session());
+    const file = join(lib.skillsRoot, "suduo-playbook-design-zh", "SKILL.md");
+    const original = readFileSync(file, "utf8");
+    writeFileSync(file, "被人改过的内容\n");
+    lib.mounts.assemble(session());
+    expect(readFileSync(file, "utf8")).toBe(original);
+
+    lib.mounts.setPlaybookOf(() => {
+      throw new Error("db closed");
+    });
+    const assembly = lib.mounts.assemble(session());
+    expect(builtin(assembly?.enabled)).toEqual([]);
+    expect(names(assembly?.enabled).filter((name) => !name.startsWith("suduo-playbook-"))).toEqual(["alpha", "gamma"]);
+    expect(lib.logs.some((line) => line["event"] === "skills.builtin_failed")).toBe(true);
+  });
+});
 
 describe("监督器：建线程、续接时组装并交给运行时", () => {
   it("Codex：带 skills（启用 / 没启用的）；不加降级工具、不改开场说明；会话详情列出本会话的 Skill", async () => {

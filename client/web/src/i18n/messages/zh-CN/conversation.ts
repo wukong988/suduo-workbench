@@ -295,6 +295,12 @@ export const conversation = {
       memoryEmpty: "记忆：当时还没有记忆",
       noMemory: "记忆：没带（记忆关着，或当时读不出来）",
       more: (count: number) => `另有 ${String(count)} 项没列出`,
+      /** 这个会话按项目的哪一档工作方式开的（K3）。 */
+      playbookDocs: "工作方式：文档驱动（开场带了工作规则；内置的流程 Skill 挂上没有，看上面的能力清单）",
+      playbookLight: "工作方式：轻量",
+      playbookUnknown: "工作方式：当时没读到项目的设置（比如没连上团队服务器），按轻量走的",
+      playbookCarried: "（线程重建时没读到项目的设置，沿用的是这个会话上一次的；项目的档位这期间可能已经改了）",
+      playbookSubordinate: "工作方式：委派、评审、并行试做的会话不带项目的工作规则和内置的流程 Skill——分级与确认由发起的会话负责",
       recordedAt: (time: string) => `记于 ${time}`,
     },
     capabilities: {
