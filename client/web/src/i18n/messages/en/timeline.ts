@@ -193,6 +193,19 @@ export const timeline = {
       suduo_lark_comment_list: "Read a Lark row's comments",
       suduo_lark_comment_create: "Comment in Lark",
     },
+    memoryLabels: {
+      suduo_memory_list: "List memories",
+      suduo_memory_read: "Read a memory",
+      suduo_memory_save: "Save a memory",
+      suduo_memory_delete: "Delete a memory",
+    },
+    memoryNamed: (label: string, name: string) => `${label} · ${name}`,
+    docsLabels: {
+      suduo_docs_search: "Search the knowledge base",
+      suduo_docs_outline: "View a document's outline",
+      suduo_docs_read: "Read a document",
+      suduo_docs_check: "Check the knowledge base",
+    },
     roomLabels: {
       suduo_room_history: "Browse room messages",
       suduo_room_search: "Search room messages",

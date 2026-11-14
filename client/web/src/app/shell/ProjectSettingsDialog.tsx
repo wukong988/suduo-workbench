@@ -11,6 +11,8 @@ import { ProjectAiRulesSetting } from "../../features/collab/ProjectAiRules.js";
 import { LarkBoardSetting } from "../../features/lark/board/LarkBoardSetting.js";
 import { projectAccessOf } from "../../features/project-members/access.js";
 import { ProjectMembersTab } from "../../features/project-members/MembersTab.js";
+import { ProjectMemorySetting } from "../../features/project-memory/ProjectMemorySetting.js";
+import { ProjectKnowledgeSetting } from "../../features/project-knowledge/ProjectKnowledgeSetting.js";
 import { OpsAccountsTab } from "../../features/ops-accounts/OpsAccountsTab.js";
 import { useCloudFeature } from "../../features/requirements/cloud-features.js";
 import { requirementKeys } from "../../features/requirements/keys.js";
@@ -25,7 +27,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { queryKeys, settingsQuery } from "../queries.js";
 
 /** 项目设置的分页签（项目成员与角色 4.1；需求十一节草图：常规 / 成员 / 运维账号 / 外部看板 / AI 规范）。 */
-export type ProjectSettingsTabId = "general" | "members" | "ops" | "board" | "rules";
+export type ProjectSettingsTabId = "general" | "members" | "ops" | "board" | "rules" | "knowledge" | "memory";
 
 /**
  * 一个页签：加页签（如团队运维账号的「运维账号」，排在「成员」之后）就往 `projectSettingsTabs` 的数组里加一项，
@@ -45,6 +47,8 @@ interface ProjectSettingsTab {
  * - 运维账号：登记、分配、查看密码、使用记录（团队运维账号）；较早的云端只提示升级；
  * - 外部看板：Lark 看板（接入 / 改对应 / 换表 / 断开）；云端不支持时不显示这个页签；
  * - AI 规范：项目 AI 规范；云端不支持时不显示。
+ * - 知识库：项目本机目录里的文档（只读清点：位置、体量、按类型 / 按需求看、预览）。
+ * - 记忆：这个项目在本机的记忆（只存本机，不共享）与两个开关。
  * 管理类操作（改名、归档 / 恢复、外部看板）只给管理员：成员视角置灰，旁边写「只有项目管理员可以修改」；较早的云端不区分，不置灰（K11）。
  * 名称后写生效：不带版本号直接保存；打开对话框后有别人改过名，照常保存，只在保存后说明覆盖了谁的修改（ADR-0004）。
  */
@@ -83,6 +87,10 @@ export function ProjectSettingsDialog({
       ? [{ id: "board", label: text.tabs.board, content: <LarkBoardSetting projectId={project.id} onLeave={close} canManage={access.canManage} /> }]
       : []),
     ...(rulesSupported ? [{ id: "rules", label: text.tabs.rules, content: <ProjectAiRulesSetting projectId={project.id} /> }] : []),
+    // 项目知识库（ADR-0028 修订注记）：只读地清点本机目录里的文档；与云端版本无关，始终显示。
+    { id: "knowledge", label: text.tabs.knowledge, content: <ProjectKnowledgeSetting projectId={project.id} /> },
+    // 项目记忆（ADR-0028）：只存本机，与云端版本无关，始终显示。
+    { id: "memory", label: text.tabs.memory, content: <ProjectMemorySetting projectId={project.id} onLeave={close} /> },
   ];
   const active = tabs.some((item) => item.id === tab) ? tab : "general";
 

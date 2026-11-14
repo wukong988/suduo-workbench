@@ -49,7 +49,14 @@ import {
   isHandoffToolName,
   isChangeProposeToolName,
   isLarkToolName,
+  isDocsToolName,
+  docsScope,
+  DOCS_TOOL_NAMES,
+  isMemoryToolName,
+  isMemoryWriteTool,
   isOpsToolName,
+  memoryScope,
+  MEMORY_TOOL_NAMES,
   opsScope,
   OPS_TOOL_NAMES,
   isLarkCommentCreateTool,
@@ -70,6 +77,8 @@ import type { RequirementBoardTools } from "./requirement-board-tools.js";
 import type { RequirementTools, ToolSessionContext } from "./requirement-tools.js";
 import type { ChangeProposalTools } from "./change-proposal-tools.js";
 import type { LarkTools } from "./lark-tools.js";
+import type { MemoryTools } from "./memory-tools.js";
+import type { DocsTools } from "./docs-tools.js";
 import type { RoomTools } from "./room-tools.js";
 import type { SessionContextService } from "./session-context.js";
 
@@ -107,6 +116,11 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
   private readonly notesReads = new Map<string, string | null>();
   /** 准备阶段就被 Codex 撤回的调用：准备完成后不再建确认卡（否则会留下点了也回不到模型的孤儿卡）。 */
   private readonly cancelledCalls = new Set<string>();
+  /**
+   * 只动本机数据的工具（项目记忆、知识库）的结果：失败的原因在本机（找不到这一节、字段不对），
+   * 不用去云端确认成员身份（`explainMembership`）——那一问离线时要白等几秒。
+   */
+  private readonly localResults = new WeakSet<ToolResult>();
   /**
    * 经 MCP 发起、正挂起等用户确认的写工具调用（ADR-0015）：callRef → 回包。用户的决定开始执行后
    * 记 executing：之后到点或 Agent 断开都不再回「已存为草稿」，等执行结果（免得告诉 Agent 没发、其实发了）。
@@ -146,6 +160,10 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
       larkTools?: LarkTools;
       /** 讨论里的改动提案（需求看板接入 Lark X6）；不传时 suduo_change_propose 回「不可用」。 */
       proposalTools?: Pick<ChangeProposalTools, "propose">;
+      /** 知识库工具（K2-2）；不传时知识库工具一律回「不可用」。 */
+      docsTools?: Pick<DocsTools, "search" | "outline" | "read" | "check">;
+      /** 项目记忆工具（ADR-0028）；不传时记忆工具一律回「不可用」。 */
+      memoryTools?: Pick<MemoryTools, "list" | "read" | "save" | "remove">;
       /** 运维工具（团队运维账号 O2）；不传时运维工具一律回「不可用」。 */
       opsTools?: Pick<OpsTools, "listAccounts" | "cardExtras" | "call" | "approved" | "recordDeclined">;
       /**
@@ -197,6 +215,16 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
   /** 改动提案工具同理（依赖 Lark 工具与执行器，X6）。 */
   setProposalTools(tools: Pick<ChangeProposalTools, "propose">): void {
     this.deps.proposalTools = tools;
+  }
+
+  /** 知识库工具（知识库服务建好后接上）。 */
+  setDocsTools(tools: NonNullable<SessionToolService["deps"]["docsTools"]>): void {
+    this.deps.docsTools = tools;
+  }
+
+  /** 项目记忆工具（本机库建好后接上）。 */
+  setMemoryTools(tools: NonNullable<SessionToolService["deps"]["memoryTools"]>): void {
+    this.deps.memoryTools = tools;
   }
 
   /** 运维工具同理（依赖远程与确认状态）。 */
@@ -369,7 +397,7 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
    */
   private async explainMembership(context: ToolSessionContext | null, result: ToolResult): Promise<ToolResult> {
     const membership = this.deps.membership;
-    if (result.success || context === null || membership === undefined) return result;
+    if (result.success || context === null || membership === undefined || this.localResults.has(result)) return result;
     const left = await membership.hasLeft(context.remoteProjectId).catch(() => false);
     if (!left) return result;
     this.log({ event: "suduo.tool.not_in_project", sessionId: context.sessionId });
@@ -1272,6 +1300,33 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
           return delegation.cancel(context, args);
       }
     }
+    if (isDocsToolName(tool)) {
+      // 知识库（K2-2 的搜 / 看大纲 / 读，K2-4 的体检）：都只读，直接执行；只读档里照常可用。
+      const docs = this.deps.docsTools;
+      if (docs === undefined) return Promise.resolve(failure(text.dispatch.unknownTool(tool)));
+      return this.local(
+        tool === "suduo_docs_search" ? docs.search(context, args) : tool === "suduo_docs_outline" ? docs.outline(context, args) : tool === "suduo_docs_check" ? docs.check(context) : docs.read(context, args),
+      );
+    }
+    if (isMemoryToolName(tool)) {
+      // 项目记忆（ADR-0028）：只动本机的记忆，直接执行（R2）；只读档里也能记（它不动工作目录）。
+      const memory = this.deps.memoryTools;
+      if (memory === undefined) return Promise.resolve(failure(text.dispatch.unknownTool(tool)));
+      // 委派子会话、评审会话、试做版本只读（R7）：建线程时已经不挂写的两个，这里再拦一次。
+      if (isMemoryWriteTool(tool) && (context.delegateChild === true || context.reviewer === true || context.trial === true)) {
+        return this.local(failure(toolFormat(context.locale).t.memory.prompt.ruleReadOnly));
+      }
+      switch (tool) {
+        case "suduo_memory_list":
+          return this.local(memory.list(context, args));
+        case "suduo_memory_read":
+          return this.local(memory.read(context, args));
+        case "suduo_memory_save":
+          return this.local(memory.save(context, args));
+        case "suduo_memory_delete":
+          return this.local(memory.remove(context, args));
+      }
+    }
     if (isChangeProposeToolName(tool)) {
       // 讨论里的改动提案（X6）：只存 SuDuo 自己的提案，不写 Lark（只读档里照常可用）。
       const proposals = this.deps.proposalTools;
@@ -1448,7 +1503,9 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
       return { delivered: false };
     }
     try {
-      const outcome = await this.deps.runtimes.get(runtimeId).respondToolCall?.({ callRef, ...result });
+      // 交给运行时的只有协议认识的字段（去掉 SuDuo 内部的 verbatim 标记）。
+      const contentItems = result.contentItems.map((item) => (item.type === "inputText" ? { type: item.type, text: item.text } : item));
+      const outcome = await this.deps.runtimes.get(runtimeId).respondToolCall?.({ callRef, success: result.success, contentItems });
       return outcome ?? { delivered: false };
     } catch (error) {
       this.log({ event: "suduo.tool.respond_failed", message: logReason(error) });
@@ -1505,6 +1562,13 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
     } catch {
       return null;
     }
+  }
+
+  /** 记下这是只动本机数据的工具的结果（见 `localResults`）。 */
+  private async local(run: ToolResult | Promise<ToolResult>): Promise<ToolResult> {
+    const result = await run;
+    this.localResults.add(result);
+    return result;
   }
 
   private log(line: Record<string, unknown>): void {
@@ -1606,7 +1670,11 @@ function scopeTools(context: ToolSessionContext): string[] {
   const scope = scopeOf(context);
   const base = scope === "requirement" || scope === "project" ? [...sessionToolNames(scope), ...LARK_TOOL_NAMES] : sessionToolNames(scope);
   // 运维工具（K16）：只在有分配时挂，这里一律认得，实际挂没挂以令牌授予的为准；房间不挂。
-  const names = opsScope(scope) ? [...base, ...OPS_TOOL_NAMES] : base;
+  const withOps = opsScope(scope) ? [...base, ...OPS_TOOL_NAMES] : base;
+  // 项目记忆工具（ADR-0028）同运维工具：这里一律认得，实际挂没挂（开关、子会话只读）以令牌授予的为准；房间不挂。
+  const withMemory = memoryScope(scope) ? [...withOps, ...MEMORY_TOOL_NAMES] : withOps;
+  // 知识库工具（K2-2）同理：实际挂没挂（有没有知识库、开关）以令牌授予的为准；房间不挂。
+  const names = docsScope(scope) ? [...withMemory, ...DOCS_TOOL_NAMES] : withMemory;
   return context.reviewer === true ? [...names, "suduo_review_submit"] : names;
 }
 
@@ -1631,7 +1699,8 @@ function hasNumber(args: Record<string, unknown>): boolean {
 function toMcpResult(result: ToolResult): McpToolCallResult {
   const content: McpToolContent[] = result.contentItems.map((item) => {
     if (item.type === "inputText") {
-      return { type: "text", text: mcpToolText(item.text) };
+      // 用户数据原样（见 ToolOutputItem.verbatim）；SuDuo 自己的说明文字里的工具名换成 MCP 名。
+      return { type: "text", text: item.verbatim === true ? item.text : mcpToolText(item.text) };
     }
     const match = /^data:([^;,]+);base64,(.*)$/s.exec(item.imageUrl);
     return match ? { type: "image", mimeType: match[1]!, data: match[2]! } : { type: "text", text: item.imageUrl };

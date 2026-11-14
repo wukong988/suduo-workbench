@@ -4,6 +4,7 @@ import { join } from "node:path";
 import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  SUDUO_DOCS_TOOL_NAMES,
   SUDUO_MCP_CONNECTION_ID,
   type AgentRuntime,
   type ApproveResult,
@@ -18,6 +19,7 @@ import { ApprovalService } from "../src/application/approval-service.js";
 import { EventLedger } from "../src/application/event-ledger.js";
 import { RuntimeSupervisor, toolServerTools, usesToolServer } from "../src/application/runtime-supervisor.js";
 import { mcpToolSpecs, sessionToolNames } from "../src/application/session-tools/catalog.js";
+import { DocsTools } from "../src/application/session-tools/docs-tools.js";
 import { RequirementTools } from "../src/application/session-tools/requirement-tools.js";
 import { SessionContextService } from "../src/application/session-tools/session-context.js";
 import { SessionToolService } from "../src/application/session-tools/session-tool-service.js";
@@ -63,7 +65,7 @@ class IdleRuntime implements AgentRuntime {
   async *subscribe(): AsyncIterable<RuntimeEventDraft> {}
 }
 
-function setup(options: { draftAfterMs?: number } = {}) {
+function setup(options: { draftAfterMs?: number; extra?: Partial<ConstructorParameters<typeof SessionToolService>[0]> } = {}) {
   const root = mkdtempSync(join(tmpdir(), "suduo-mcp-tools-"));
   paths.push(root);
   const database = openBetterSqlite3Database(":memory:");
@@ -103,6 +105,7 @@ function setup(options: { draftAfterMs?: number } = {}) {
     tools: new RequirementTools(remote),
     log: () => undefined,
     ...(options.draftAfterMs === undefined ? {} : { mcpDraftAfterMs: options.draftAfterMs }),
+    ...(options.extra ?? {}),
   });
   const approvalService = new ApprovalService(approvals, threads, registry, ledger);
   approvalService.setToolConfirmationHandler(service);
@@ -185,6 +188,30 @@ describe("会话工具服务的 MCP 一侧", () => {
     const narrow = { sessionId: session.id, toolNames: ["suduo_requirement_get"], toolTimeoutSec: 600 };
     expect((await service.listTools(narrow)).map((tool) => tool.name)).toEqual(["requirement_get"]);
     expect((await service.callTool(narrow, "notes_read", {}, live())).isError).toBe(true);
+  });
+
+  it("只动本机数据的工具（知识库）失败时不去云端确认成员身份；别的工具失败照常确认（K2-2 独立复核）", async () => {
+    let asked = 0;
+    const unavailable = { state: "unavailable" as const };
+    const docsTools = new DocsTools({
+      knowledge: {
+        search: async () => ({ ...unavailable, hits: [], partial: false, searched: 0, excluded: 0, total: 0, scanTruncated: false, unreadable: 0, clipped: 0 }),
+        outline: async () => ({ ...unavailable, path: "", doc: null, sections: [], totalSections: 0, chars: 0, truncated: false }),
+        readSection: async () => { throw new Error("unused"); },
+      },
+    });
+    const { session, service, text, remote } = setup({
+      extra: { docsTools, membership: { hasLeft: async () => { asked += 1; return true; }, projectName: () => "商家端" } },
+    });
+    const withDocs = { ...grant(session.id), toolNames: [...sessionToolNames("requirement"), ...SUDUO_DOCS_TOOL_NAMES] };
+    const local = await service.callTool(withDocs, "docs_outline", { path: "docs/a.md" }, live());
+    expect(text(local)).toContain("没有可用的知识库");
+    expect(asked).toBe(0);
+    // 走云端的工具失败：问一次；云端说项目不存在 = 已不在项目里。
+    remote.fail.getRequirement = new Error("boom");
+    const cloud = await service.callTool(withDocs, "requirement_get", {}, live());
+    expect(asked).toBe(1);
+    expect(text(cloud)).toContain("商家端");
   });
 
   it("评审会话（S9）：按角色加的提交评审意见经 MCP 照样执行（不当成没有的工具）；主会话调它不执行", async () => {

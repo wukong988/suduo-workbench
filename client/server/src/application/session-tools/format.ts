@@ -22,10 +22,16 @@ export function formatTargetCode(target: TargetCodeInput): string {
 /** 单次工具结果的文本上限：代码模式下整串都会进模型上下文，太长就让模型翻页或看文件。 */
 export const TOOL_TEXT_LIMIT = 12_000;
 
+/**
+ * 回包里的一项。`verbatim`：里面是用户数据（如项目记忆的正文），经 MCP 下发时不改写其中的工具名
+ * （`mcpToolText` 只该动 SuDuo 自己的说明文字；用户数据被改写后再「读出、整理、写回」就会把改写的结果存进去）。
+ */
+export type ToolOutputItem = RuntimeToolOutputItem & { verbatim?: true };
+
 /** 工具执行结果：成功与否 + 交回给模型的内容。 */
 export interface ToolResult {
   success: boolean;
-  contentItems: RuntimeToolOutputItem[];
+  contentItems: ToolOutputItem[];
 }
 
 /** 工具结果的文字。超过 `TOOL_TEXT_LIMIT` 的部分在回包时按会话语言截断（`limitToolResult`）。 */
@@ -41,9 +47,25 @@ export function limitToolResult(result: ToolResult, f: ToolFormat, limit: number
   return {
     ...result,
     contentItems: result.contentItems.map((item) =>
-      item.type === "inputText" ? { ...item, text: f.truncate(item.text, limit) } : item,
+      item.type === "inputText" ? { ...item, text: wellFormed(f.truncate(item.text, limit)) } : item,
     ),
   };
+}
+
+/** 只有一半的代理对（截取时把一个字切开留下的）。 */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/gu;
+
+/**
+ * 交给 Agent 的文字里不留半个代理对：文档、评论等用户内容被按位置截取时可能把一个表情切成两半，下游按 JSON 解析或转成
+ * UTF-8 时会报错或变成乱码。换成替换符（U+FFFD）。
+ */
+export function wellFormed(text: string): string {
+  return text.replace(LONE_SURROGATE, "\uFFFD");
+}
+
+/** 整段是用户数据的文字结果：原样交回，不改写里面的工具名。 */
+export function verbatimResult(text: string, success = true): ToolResult {
+  return { success, contentItems: [{ type: "inputText", text, verbatim: true }] };
 }
 
 export function failure(text: string): ToolResult {
@@ -112,8 +134,12 @@ export function toolFormat(locale: Locale) {
     locale,
     /** 本机服务字典（工具文字之外的条目，如需求状态名）。 */
     t,
-    truncate: (value: string, limit: number): string =>
-      value.length > limit ? value.slice(0, limit) + text.truncatedSuffix : value,
+    /** 截到 `limit` 个位置；切点落在一个字（代理对）中间时少取一位，不留半个。 */
+    truncate: (value: string, limit: number): string => {
+      if (value.length <= limit) return value;
+      const end = limit > 0 && (value.charCodeAt(limit - 1) & 0xfc00) === 0xd800 ? limit - 1 : limit;
+      return value.slice(0, end) + text.truncatedSuffix;
+    },
     /** 三态里的「查不到」：`what` 由调用方按同一语言给出。 */
     unavailable: (what: string, error: unknown): ToolResult => failure(text.unavailable(what, reason(error))),
     reasonOf: reason,

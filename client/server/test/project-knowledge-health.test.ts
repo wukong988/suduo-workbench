@@ -1,0 +1,452 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  KNOWLEDGE_LIMITS,
+  SUDUO_DOCS_TOOL_NAMES,
+  type AgentRuntime,
+  type ApproveResult,
+  type KnowledgeHealthResponse,
+  type RuntimeEventDraft,
+  type StartThreadResult,
+  type StartTurnResult,
+} from "@suduo/client-contracts";
+import type { RequirementStatus } from "@suduo/cloud-contracts";
+import { extractLinks, localLinkPath } from "../src/application/knowledge/doc-links.js";
+import { declaredDate, isEndedStatus } from "../src/application/knowledge/doc-meta.js";
+import type { BoardStatuses } from "../src/application/knowledge/knowledge-health.js";
+import { ProjectKnowledgeService } from "../src/application/knowledge/project-knowledge-service.js";
+import { mcpToolSpecsFor, sessionToolSpecs, suDuoToolRisk } from "../src/application/session-tools/catalog.js";
+import { DocsTools } from "../src/application/session-tools/docs-tools.js";
+import { TOOL_TEXT_LIMIT, limitToolResult, toolFormat } from "../src/application/session-tools/format.js";
+import type { ToolSessionContext } from "../src/application/session-tools/requirement-tools.js";
+import { openBetterSqlite3Database } from "../src/infrastructure/db/better-sqlite3-database.js";
+import { runMigrations } from "../src/infrastructure/db/migration-runner.js";
+import { ProjectKnowledgeSettingsRepository } from "../src/infrastructure/db/repositories/project-knowledge-settings-repository.js";
+import { createMinimalHttpContext } from "./helpers/minimal-http-context.js";
+
+/** 知识库体检（需求「项目记忆、知识库与工作方式」K2-4，KH1–KH7）。 */
+
+const PROJECT = "proj-1";
+const temporaryPaths: string[] = [];
+const closers: Array<() => void | Promise<void>> = [];
+afterEach(async () => {
+  for (const close of closers.splice(0)) await close();
+  for (const path of temporaryPaths.splice(0)) rmSync(path, { recursive: true, force: true });
+});
+
+const doc = (fields: Record<string, string>, body: string) =>
+  `---\n${Object.entries(fields)
+    .map(([key, value]) => `${key}: ${value}`)
+    .join("\n")}\n---\n\n${body}`;
+
+const requirement = (key: string, status: string, updated: string, body = "正文。\n") => doc({ id: key, doc_type: "requirement", status, updated }, `# ${key} 的需求\n\n${body}`);
+
+/** 一个有代表性的知识库：总览与架构是常青文档；五条 SuDuo 需求、一条 Lark 行的需求。 */
+const FILES: Record<string, string> = {
+  "docs/00_项目总览.md": doc({ doc_type: "project_overview", updated: "2026-01-01" }, "# 总览\n\n见 [架构](01_架构设计/总架构.md) 与 [已经挪走的文档](01_架构设计/旧架构.md)。\n"),
+  "docs/01_架构设计/总架构.md": doc({ doc_type: "architecture", updated: "2026-03-01" }, "# 总架构\n\n入口在 [main.ts](../../src/main.ts:12)，官网 [SuDuo](https://suduo.dev)，页内 [小节](#小节)。\n"),
+  "docs/01_架构设计/新写的.md": doc({ doc_type: "architecture" }, "# 新写的\n\n没写更新日期，按文件的修改时间算。\n"),
+  "docs/02_需求设计/REQ-1-导出.md": requirement("REQ-1", "delivered", "2026-02-01"),
+  "docs/02_需求设计/REQ-2-缓存.md": requirement("REQ-2", "delivered", "2026-04-01", "改了 [总架构](../01_架构设计/总架构.md) 里的缓存一节。\n"),
+  "docs/02_需求设计/REQ-3-登录.md": requirement("REQ-3", "delivered", "2026-05-01"),
+  "docs/02_需求设计/REQ-4-报表.md": requirement("REQ-4", "delivering", "2026-05-02"),
+  "docs/02_需求设计/REQ-5-暂缓的.md": requirement("REQ-5", "delivered", "2025-12-01"),
+  "docs/02_需求设计/LK-1-首页.md": requirement("LK-1", "delivered", "2025-11-01"),
+  "docs/03_开发计划/REQ-2-缓存-技术设计.md": doc({ doc_type: "technical_design", requirement_id: "REQ-2" }, "# 缓存 技术设计\n\n```md\n[代码块里的](不存在.md)\n```\n\n行内代码 `[x](也不存在.md)` 不算；[项目外](../../../outside.md) 不查。\n"),
+  "src/main.ts": "export {};\n",
+};
+
+const BOARD: Record<number, RequirementStatus> = { 1: "completed", 2: "completed", 3: "in_development", 4: "completed", 5: "on_hold" };
+
+function setup(files: Record<string, string> = FILES, board: (() => Promise<BoardStatuses | null>) | null = async () => ({ byNumber: new Map(Object.entries(BOARD).map(([number, status]) => [Number(number), status])), complete: true })) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "suduo-kb-health-")));
+  temporaryPaths.push(root);
+  for (const [path, content] of Object.entries(files)) {
+    const target = join(root, ...path.split("/"));
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, content);
+  }
+  const database = openBetterSqlite3Database(":memory:");
+  closers.push(() => database.close());
+  runMigrations(database);
+  let asked = 0;
+  const knowledge = new ProjectKnowledgeService({
+    settings: new ProjectKnowledgeSettingsRepository(database),
+    rootOf: (projectId) => (projectId === PROJECT ? root : null),
+    ...(board === null
+      ? {}
+      : {
+          boardStatuses: () => {
+            asked += 1;
+            return board();
+          },
+        }),
+  });
+  const tools = new DocsTools({ knowledge });
+  const ctx = (locale: "zh-CN" | "en" = "zh-CN"): ToolSessionContext => ({ sessionId: "s1", locale, projectRoot: root, remoteProjectId: PROJECT, requirement: null, targetKey: null });
+  return { root, knowledge, tools, ctx, asked: () => asked };
+}
+
+const text = (result: { contentItems: Array<{ type: string; text?: string }> }) => result.contentItems.map((item) => item.text ?? "").join("\n");
+
+describe("找链接", () => {
+  it("行内链接、图片、引用写法的定义；带标题、尖括号、成对括号的目标；代码块与行内代码里的不算", () => {
+    const lines = [
+      "见 [架构](docs/a.md) 和 ![图](img/b.png \"标题\")，还有 [带括号](docs/c(1).md)。",
+      "[尖括号](<docs/d e.md>) 与 `[行内代码](x.md)` 之后的 [真的](docs/f.md)。",
+      "[ref]: docs/g.md \"标题\"",
+      "[^1]: 这是脚注，不是链接",
+      "```",
+      "[代码块](h.md)",
+      "```",
+      "没有右括号的 [半截](docs/h.md 之后还有 [完整的](docs/i.md)",
+    ];
+    expect(extractLinks(lines)).toEqual({
+      truncated: false,
+      links: [
+      { line: 1, target: "docs/a.md" },
+      { line: 1, target: "img/b.png" },
+      { line: 1, target: "docs/c(1).md" },
+      { line: 2, target: "docs/d e.md" },
+      { line: 2, target: "docs/f.md" },
+      { line: 3, target: "docs/g.md" },
+      { line: 8, target: "docs/i.md" },
+      ],
+    });
+    // 有上限；特别长的行不看——两种情况都标成没找全。
+    expect(extractLinks(Array.from({ length: 50 }, () => "[a](b.md)"), 7)).toMatchObject({ truncated: true, links: { length: 7 } });
+    expect(extractLinks([`${"x".repeat(5000)} [a](b.md)`])).toEqual({ links: [], truncated: true });
+    expect(extractLinks([`${"x".repeat(5000)} 没有链接`])).toEqual({ links: [], truncated: false });
+  });
+
+  it("目标里指向本机文件的那一段：网址与页内锚点不算；去掉锚点、查询、行号；转义还原", () => {
+    expect(["https://suduo.dev/a.md", "mailto:a@b.c", "#小节", "//cdn/x.js", "custom://x", "", "vscode:open"].map((target) => localLinkPath(target))).toEqual([null, null, null, null, null, null, null]);
+    expect(localLinkPath("docs/a.md#小节")).toBe("docs/a.md");
+    expect(localLinkPath("docs/a.md?raw=1#x")).toBe("docs/a.md");
+    expect(localLinkPath("src/main.ts:12")).toBe("src/main.ts");
+    expect(localLinkPath("main.ts:12-20")).toBe("main.ts");
+    expect(localLinkPath("docs/%E6%9E%B6%E6%9E%84%20v2.md")).toBe("docs/架构 v2.md");
+    expect(localLinkPath("docs/100%.md")).toBe("docs/100%.md");
+    expect(localLinkPath("/docs/a.md")).toBe("/docs/a.md");
+    // 后面不是行号的冒号留着。
+    expect(localLinkPath("notes/a:b.md")).toBe("notes/a:b.md");
+  });
+
+  it("少误报：不像路径的定义行、双反引号的行内代码、引用块里的代码块、孤立的反引号、带空格的目标（独立复核 L4）", () => {
+    const targets = (lines: string[]) => extractLinks(lines).links.map((link) => link.target);
+    // 方括号加冒号的正文不是链接定义；像路径的才是。
+    expect(targets(["[注意]: 不要改这里", "[TODO]: 以后再补", "[1]: 作者. 书名", "[设计](design.md) 里的 [注意]: 不要改", "[a]: ./x", "[b]: notes.md#top", "[c]: #anchor"])).toEqual([
+      "design.md",
+      "./x",
+      "notes.md#top",
+      "#anchor",
+    ]);
+    // 行内代码：成对的反引号之间（几个反引号都行）不算；孤立的一个反引号只是普通字符。
+    expect(targets(["``[x](a.md)`` 和 `[y](b.md)` 之后的 [z](c.md)", "一个孤立的 ` 后面的 [w](d.md)"])).toEqual(["c.md", "d.md"]);
+    // 引用块里的代码块同样不算。
+    expect(targets(["> ```", "> [代码](x.md)", "> ```", "> [引用里的链接](y.md)"])).toEqual(["y.md"]);
+    // 带空格的路径整段当目标；后面跟标题的去掉标题。
+    expect(targets(["[a](my file.md) [b](docs/x.md 'title') [c](docs/y.md (title))"])).toEqual(["my file.md", "docs/x.md", "docs/y.md"]);
+    // 路径里明摆着在项目之外的、像主机加端口的，不当成项目里的文件；行号带列号的去两段；反斜杠当分隔符。
+    expect(["~/notes.md", "C:\\Users\\a\\b.md", "D:/x/y.md", "localhost:8080"].map((target) => localLinkPath(target))).toEqual([null, null, null, null]);
+    expect(localLinkPath("../src/main.ts:12:5")).toBe("../src/main.ts");
+    expect(localLinkPath("..\\src\\main.ts")).toBe("../src/main.ts");
+    expect(localLinkPath("Makefile")).toBe("Makefile");
+  });
+
+  it("头部里的更新日期：认 `2026-11-13` 开头的值（分隔符也认 / 与 .），认不出为空", () => {
+    const day = (year: number, month: number, date: number) => new Date(year, month - 1, date).getTime();
+    expect(declaredDate("2026-11-13")).toBe(day(2026, 11, 13));
+    expect(declaredDate("2026-1-3T08:00:00Z")).toBe(day(2026, 1, 3));
+    expect(declaredDate("2026/11/13 10:00")).toBe(day(2026, 11, 13));
+    expect(declaredDate("2026.11.13")).toBe(day(2026, 11, 13));
+    for (const value of [undefined, "", "昨天", "13-11-2026", "2026-13-01", "2026-11-131", "0026-11-13", "2026-02-31"]) expect(declaredDate(value)).toBeNull();
+    // 「完成度 80%」「取消中」不是已结束（独立复核）。
+    expect(["完成", "已完成", "完成（2026-11）", "取消", "done"].map((status) => isEndedStatus(status))).toEqual([true, true, true, true, true]);
+    expect(["完成度 80%", "取消中", "完成一半"].map((status) => isEndedStatus(status))).toEqual([false, false, false]);
+  });
+});
+
+describe("体检", () => {
+  it("三项都给：状态对不上、常青文档可能过时、失效的相对链接（KH3–KH5）", async () => {
+    const { knowledge, asked } = setup();
+    const health = await knowledge.health(PROJECT);
+    expect(health).toMatchObject({ state: "ready", docs: 10, board: "checked", statusCompared: 4, larkSkipped: 1, statusUncomparable: 0, staleUndated: 0, scanTruncated: false, unreadable: 0, linksTruncated: false });
+    expect(asked()).toBe(1);
+    // 状态：看板已完成而文档还在交付中（REQ-4）；文档写着已交付而看板还在开发中（REQ-3）。暂缓的（REQ-5）不比，Lark 行不比。
+    expect(health.statusMismatches.map((item) => [item.requirementKey, item.kind, item.docStatus, item.boardStatus])).toEqual([
+      ["REQ-3", "doc_ended", "delivered", "in_development"],
+      ["REQ-4", "board_completed", "delivering", "completed"],
+    ]);
+    // 过时：架构（之后结束了 2 条、其中 1 条的文档引用过它）排在总览（之后结束了 3 条、没有引用）前面；没写日期、刚改过的不列。
+    expect(health.stale.map((item) => [item.path, item.declared, item.endedAfter, item.referencedBy])).toEqual([
+      ["docs/01_架构设计/总架构.md", true, 2, 1],
+      ["docs/00_项目总览.md", true, 3, 0],
+    ]);
+    // 链接：只有总览里那一处是失效的。带行号的源码路径、网址、页内锚点、代码块与行内代码里的、指到项目外的都不算。
+    expect(health.brokenLinks).toEqual([{ path: "docs/00_项目总览.md", title: "总览", line: 8, target: "01_架构设计/旧架构.md" }]);
+    expect(health).toMatchObject({ brokenLinkTotal: 1, brokenLinkDocs: 1, linksChecked: 4, statusMismatchMore: 0, staleMore: 0 });
+  });
+
+  it("看板读不到：这一项记成没查，别的照常给；没读全时标出来；没有可比的需求文档就不去问看板（KH2）", async () => {
+    const failing = setup(FILES, async () => {
+      throw new Error("offline");
+    });
+    const offline = await failing.knowledge.health(PROJECT);
+    expect(offline).toMatchObject({ board: "unavailable", statusMismatches: [], brokenLinkTotal: 1 });
+    expect(offline.stale).toHaveLength(2);
+    expect((await setup(FILES, null).knowledge.health(PROJECT)).board).toBe("unavailable");
+
+    const partial = setup(FILES, async () => ({ byNumber: new Map([[4, "completed" as RequirementStatus]]), complete: false }));
+    expect(await partial.knowledge.health(PROJECT)).toMatchObject({ board: "partial", statusMismatches: [{ requirementKey: "REQ-4" }] });
+
+    const nothing = setup({ "docs/01_架构设计/总架构.md": "# 总架构\n", "docs/02_需求设计/LK-1-首页.md": requirement("LK-1", "delivered", "2025-11-01") });
+    expect(await nothing.knowledge.health(PROJECT)).toMatchObject({ board: "checked", statusMismatches: [], larkSkipped: 1 });
+    expect(nothing.asked()).toBe(0);
+  });
+
+  it("没关联本机目录、目录里没有知识库：回状态，什么都不查", async () => {
+    const { knowledge, asked } = setup({ "src/main.ts": "" });
+    expect(await knowledge.health(PROJECT)).toMatchObject({ state: "missing", docs: 0, statusMismatches: [], stale: [], brokenLinks: [] });
+    expect(await knowledge.health("other")).toMatchObject({ state: "unmapped", docs: 0 });
+    expect(asked()).toBe(0);
+  });
+
+  it("结果有上限：一篇里失效的链接最多列几处，总数照实给（KH6）", async () => {
+    const many = Array.from({ length: 9 }, (_, index) => `- [第 ${String(index)} 个](missing-${String(index)}.md)`).join("\n");
+    const { knowledge } = setup({ "docs/a.md": `# A\n\n${many}\n`, "docs/b.md": "# B\n\n[坏的](nope.md) 与 [好的](a.md)、[相对项目目录的](docs/a.md)。\n" });
+    const health = await knowledge.health(PROJECT);
+    expect(health).toMatchObject({ brokenLinkTotal: 10, brokenLinkDocs: 2, linksChecked: 12 });
+    expect(health.brokenLinks.filter((link) => link.path === "docs/a.md")).toHaveLength(KNOWLEDGE_LIMITS.healthLinksPerDoc);
+    expect(health.brokenLinks.at(-1)).toMatchObject({ path: "docs/b.md", target: "nope.md", line: 3 });
+  });
+
+  it("认需求编号用的前缀：只收需求文档自己的编号", async () => {
+    const { knowledge } = setup({
+      "docs/02_需求设计/TK-7-工单.md": requirement("TK-7", "delivering", "2026-01-01"),
+      "docs/03_开发计划/UTF-8-编码-技术设计.md": doc({ doc_type: "technical_design" }, "# 编码\n"),
+      "docs/02_需求设计/REQ-1-导出.md": requirement("REQ-1", "delivering", "2026-01-01"),
+    });
+    expect((await knowledge.requirementPrefixes(PROJECT)).sort()).toEqual(["REQ", "TK"]);
+    expect(await knowledge.requirementPrefixes("other")).toEqual([]);
+  });
+});
+
+describe("体检工具与接口", () => {
+  it("回的是同一份结果的文字：三项分组、没比的 Lark 行；整段原样交回、不写工具名（KH7）", async () => {
+    const { tools, ctx } = setup();
+    const result = await tools.check(ctx());
+    expect(result.success).toBe(true);
+    expect(result.contentItems[0]).toMatchObject({ verbatim: true });
+    expect(text(result).split("\n")).toEqual([
+      "知识库体检（查了 10 篇文档）。这只是检查结果，没有改任何东西。",
+      "另有 1 篇 Lark 行的需求文档没比（分列的名字是团队自己定的，不知道哪一列算结束）。",
+      "",
+      "状态对不上（2）：需求文档写的状态和看板上的不一致",
+      "- docs/02_需求设计/REQ-3-登录.md：文档写的是 delivered，看板上 REQ-3 还是「开发中」",
+      "- docs/02_需求设计/REQ-4-报表.md：看板上 REQ-4 是「已完成」，文档写的是 delivering",
+      "",
+      "常青文档可能过时（2）：上次更新之后又有需求结束了（按日期估的）",
+      "- docs/01_架构设计/总架构.md（上次更新 2026-03-01）：之后结束了 2 条需求，其中 1 条的文档引用过它",
+      "- docs/00_项目总览.md（上次更新 2026-01-01）：之后结束了 3 条需求",
+      "",
+      "失效的相对链接（1 处，在 1 篇里）：目标文件不存在",
+      "- docs/00_项目总览.md 第 8 行 → 01_架构设计/旧架构.md",
+    ]);
+    expect(text(result)).not.toContain("suduo_");
+    const english = text(await tools.check(ctx("en")));
+    expect(english).toContain("- docs/02_需求设计/REQ-3-登录.md: the document says delivered, but REQ-3 is still In development on the board");
+    expect(english).toContain("Broken relative links (1 in 1 document): the target file doesn't exist");
+  });
+
+  it("没问题就说没问题；看板读不到写明没查；开关关着、没有知识库各回各的说明", async () => {
+    const clean = setup({ "docs/01_架构设计/总架构.md": "# 总架构\n" });
+    expect(text(await clean.tools.check(clean.ctx())).split("\n")).toEqual(["知识库体检（查了 1 篇文档）。这只是检查结果，没有改任何东西。", "", "没有发现问题。"]);
+
+    const offline = setup({ "docs/02_需求设计/REQ-1-导出.md": requirement("REQ-1", "delivering", "2026-01-01") }, async () => null);
+    const reply = text(await offline.tools.check(offline.ctx()));
+    expect(reply.split("\n")).toEqual([
+      "知识库体检（查了 1 篇文档）。这只是检查结果，没有改任何东西。",
+      "状态对不上：没查（读不到看板上的需求状态，可能没连上团队服务器）。",
+      "",
+      // 没查的时候不说成没问题：只说查到的部分。
+      "查到的部分没有发现问题（没查、没查全的见上）。",
+    ]);
+
+    clean.knowledge.saveSettings(PROJECT, { enabled: false });
+    const disabled = await clean.tools.check(clean.ctx());
+    expect(disabled.success).toBe(false);
+    expect(text(disabled)).toContain("知识库已关闭");
+    const none = setup({ "src/main.ts": "" });
+    expect(text(await none.tools.check(none.ctx()))).toContain("没有可用的知识库");
+  });
+
+  it("工具清单里有体检：只读、没有参数；经 MCP 叫 docs_check", () => {
+    expect(SUDUO_DOCS_TOOL_NAMES).toContain("suduo_docs_check");
+    expect(suDuoToolRisk("suduo_docs_check")).toBe("read");
+    const spec = sessionToolSpecs("project", "zh-CN", { docs: true }).find((tool) => tool.name === "suduo_docs_check");
+    expect(spec?.inputSchema).toEqual({ type: "object", properties: {}, additionalProperties: false });
+    expect(mcpToolSpecsFor(["suduo_docs_check"], "en").map((tool) => tool.name)).toEqual(["docs_check"]);
+    expect(sessionToolSpecs("room", "zh-CN", { docs: true }).some((tool) => tool.name === "suduo_docs_check")).toBe(false);
+  });
+
+  it("本机接口 GET /api/v1/project-knowledge/:projectId/health", async () => {
+    const { knowledge } = setup();
+    const context = createMinimalHttpContext(new IdleRuntime(), { projectKnowledge: knowledge });
+    closers.push(() => context.close());
+    const response = await context.server.inject({ method: "GET", url: `/api/v1/project-knowledge/${PROJECT}/health`, headers: { host: "127.0.0.1:8787", origin: "http://127.0.0.1:8787" } });
+    expect(response.statusCode).toBe(200);
+    const health = response.json() as KnowledgeHealthResponse;
+    expect(health).toMatchObject({ state: "ready", board: "checked", brokenLinkTotal: 1 });
+    expect(health.statusMismatches).toHaveLength(2);
+  });
+});
+
+describe("体检：独立复核指出的情况", () => {
+  it("按需求比：靠文件名认出编号的需求文档也比；同一条需求有两篇时全部已结束才算结束；认不出编号的数出来（复核 M2、L6）", async () => {
+    const { knowledge, tools, ctx } = setup(
+      {
+        // 没写 id，编号在文件名开头。
+        "docs/02_需求设计/REQ-1-导出.md": doc({ doc_type: "requirement", status: "delivering" }, "# 导出\n"),
+        // 同一条需求两篇：主需求已交付、补充需求还在做——看板开发中，不算对不上。
+        "docs/02_需求设计/REQ-2-主需求.md": requirement("REQ-2", "delivered", "2026-01-01"),
+        "docs/02_需求设计/REQ-2-补充.md": doc({ id: "REQ-2", doc_type: "requirement", status: "delivering" }, "# 补充\n"),
+        // 有「自己的编号就是它」的只看那一篇：它已交付，看板还在开发中 → 对不上。
+        "docs/02_需求设计/REQ-3-主需求.md": requirement("REQ-3", "delivered", "2026-01-01"),
+        // 认不出 SuDuo 需求编号的。
+        "docs/02_需求设计/会话列表分栏-需求.md": doc({ id: "suduo-session-list-001", doc_type: "requirement", status: "delivered" }, "# 分栏\n"),
+        "docs/02_需求设计/没有编号-需求.md": doc({ doc_type: "requirement", status: "delivering" }, "# 没有编号\n"),
+      },
+      async () => ({ byNumber: new Map<number, RequirementStatus>([[1, "completed"], [2, "in_development"], [3, "in_development"]]), complete: true }),
+    );
+    const health = await knowledge.health(PROJECT);
+    expect(health.statusMismatches.map((item) => [item.path, item.kind])).toEqual([
+      ["docs/02_需求设计/REQ-1-导出.md", "board_completed"],
+      ["docs/02_需求设计/REQ-3-主需求.md", "doc_ended"],
+    ]);
+    expect(health).toMatchObject({ statusCompared: 3, statusUncomparable: 2, larkSkipped: 0 });
+    const reply = text(await tools.check(ctx()));
+    expect(reply).toContain("注意：有 2 篇需求文档认不出 SuDuo 需求编号（头部的 id、文件名开头都不是 REQ-12 这样的），它们的状态没和看板比。");
+  });
+
+  it("只有认不出编号的需求文档：不去问看板，回包不说成没问题（复核 M2）", async () => {
+    const { tools, ctx, asked } = setup({ "docs/02_需求设计/分栏-需求.md": doc({ id: "suduo-x-001", doc_type: "requirement", status: "delivering" }, "# 分栏\n") });
+    expect(text(await tools.check(ctx())).split("\n")).toEqual([
+      "知识库体检（查了 1 篇文档）。这只是检查结果，没有改任何东西。",
+      "注意：有 1 篇需求文档认不出 SuDuo 需求编号（头部的 id、文件名开头都不是 REQ-12 这样的），它们的状态没和看板比。",
+      "",
+      "查到的部分没有发现问题（没查、没查全的见上）。",
+    ]);
+    expect(asked()).toBe(0);
+  });
+
+  it("过时只在同一种时间之间比：常青文档写了日期、需求文档没写的不比，并说有几条没算；都没写的比文件时间（复核 M3）", async () => {
+    const ended = (key: string) => doc({ id: key, doc_type: "requirement", status: "delivered" }, `# ${key}\n`);
+    const { knowledge, root, tools, ctx } = setup({
+      // 写了日期的常青文档：四条已结束的需求都没写日期（文件时间是现在）——不比，不列。
+      "docs/00_项目总览.md": doc({ doc_type: "project_overview", updated: "2020-01-01" }, "# 总览\n"),
+      // 没写日期的常青文档：按文件时间比，它比那四条需求的文档旧 → 列，并标明是文件的修改时间。
+      "docs/01_架构设计/老架构.md": doc({ doc_type: "architecture" }, "# 老架构\n"),
+      "docs/02_需求设计/REQ-1-a.md": ended("REQ-1"),
+      "docs/02_需求设计/REQ-2-b.md": ended("REQ-2"),
+      "docs/02_需求设计/REQ-3-c.md": ended("REQ-3"),
+      "docs/02_需求设计/REQ-4-d.md": ended("REQ-4"),
+    }, null);
+    const old = new Date(2024, 0, 1);
+    utimesSync(join(root, "docs/01_架构设计/老架构.md"), old, old);
+    const health = await knowledge.health(PROJECT);
+    expect(health.stale.map((item) => [item.path, item.declared, item.endedAfter])).toEqual([["docs/01_架构设计/老架构.md", false, 4]]);
+    expect(health.staleUndated).toBe(4);
+    const reply = text(await tools.check(ctx()));
+    expect(reply).toContain("- docs/01_架构设计/老架构.md（文件修改于 2024-01-01）：之后结束了 4 条需求");
+    expect(reply).toContain("注意：有 4 条已结束的需求，它的文档头部没写更新日期（updated），没算进「之后结束」。");
+  });
+
+  it("项目里的符号链接指到项目外：不查、不列，结果不透露外面有什么；单篇没查全也标出来（复核 L2、L3）", async () => {
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), "suduo-kb-outside-")));
+    temporaryPaths.push(outside);
+    writeFileSync(join(outside, "secret.txt"), "x");
+    const { knowledge, root } = setup({
+      "docs/a.md": "# A\n\n[有的](out/secret.txt) [没有的](out/nope.txt) [链到外面的文件](hosts-link) [真失效](gone.md)\n",
+      "docs/b.md": `# B\n\n${"x".repeat(5000)} [长行里的](gone.md)\n`,
+    });
+    symlinkSync(outside, join(root, "docs", "out"));
+    symlinkSync(join(outside, "secret.txt"), join(root, "docs", "hosts-link"));
+    const health = await knowledge.health(PROJECT);
+    // 指到外面的三处：有没有都不报；只有项目里真失效的那一处。
+    expect(health.brokenLinks.map((link) => link.target)).toEqual(["gone.md"]);
+    // b.md 里有一行特别长、没看：标成没查全。
+    expect(health.linksTruncated).toBe(true);
+  });
+
+  it("发现很多、回包要超过上限时：没查全的说明在最前面留得住，各类只列放得下的并写明还有多少（复核 M1）", async () => {
+    const long = (index: number) => `docs/02_需求设计/一个名字相当长的目录/${"很长的文件名".repeat(6)}-${String(index)}.md`;
+    const health: KnowledgeHealthResponse = {
+      state: "ready",
+      checkedAt: Date.now(),
+      docs: 900,
+      board: "partial",
+      statusMismatches: Array.from({ length: 50 }, (_, index) => ({ path: long(index), title: "t", requirementKey: `REQ-${String(index)}`, docStatus: "delivering", boardStatus: "completed", kind: "board_completed" as const })),
+      statusMismatchMore: 7,
+      statusCompared: 60,
+      larkSkipped: 3,
+      statusUncomparable: 2,
+      stale: Array.from({ length: 10 }, (_, index) => ({ path: long(100 + index), title: "t", docType: "architecture" as const, updatedAt: Date.now(), declared: true, endedAfter: 5, referencedBy: 1 })),
+      staleMore: 4,
+      staleUndated: 6,
+      brokenLinks: Array.from({ length: 50 }, (_, index) => ({ path: long(200 + index), title: "t", line: index + 1, target: `../${"目标".repeat(40)}-${String(index)}.md` })),
+      brokenLinkTotal: 72,
+      brokenLinkDocs: 30,
+      linksChecked: 20_000,
+      linksTruncated: true,
+      scanTruncated: true,
+      unreadable: 4,
+    };
+    const tools = new DocsTools({
+      knowledge: {
+        search: async () => { throw new Error("unused"); },
+        outline: async () => { throw new Error("unused"); },
+        readSection: async () => { throw new Error("unused"); },
+        check: async () => ({ state: "ready" as const, health }),
+      },
+    });
+    const { ctx } = setup({});
+    const result = await tools.check(ctx());
+    const raw = text(result);
+    expect(raw.length).toBeLessThanOrEqual(TOOL_TEXT_LIMIT);
+    // 经过通用的截断之后一个字不少。
+    expect(text(limitToolResult(result, toolFormat("zh-CN")))).toBe(raw);
+    const lines = raw.split("\n");
+    // 没查、没查全的都在标题后面。
+    const notes = ["注意：项目的需求太多", "注意：有 2 篇需求文档认不出", "另有 3 篇 Lark 行的需求文档没比", "注意：有 6 条已结束的需求", "注意：链接没查全", "注意：知识库太大", "注意：有 4 篇文档读不了"];
+    expect(lines.slice(1, 8).map((line, index) => line.startsWith(notes[index]!))).toEqual(notes.map(() => true));
+    expect(lines[8]).toBe("");
+    // 三类的标题都在（总数照实给），每类后面写明还有多少没列。
+    expect(raw).toContain("状态对不上（57）");
+    expect(raw).toContain("常青文档可能过时（14）");
+    expect(raw).toContain("失效的相对链接（72 处，在 30 篇里）");
+    expect(raw.match(/……还有 \d+ 条没列出。/gu)?.length).toBe(3);
+  });
+});
+
+class IdleRuntime implements AgentRuntime {
+  readonly runtimeId = "codex-local";
+  readonly runtimeKind = "codex";
+  async startThread(): Promise<StartThreadResult> {
+    throw new Error("unused");
+  }
+  async startTurn(): Promise<StartTurnResult> {
+    throw new Error("unused");
+  }
+  async approve(): Promise<ApproveResult> {
+    return { acknowledged: true };
+  }
+  async interrupt(): Promise<void> {
+    return undefined;
+  }
+  async *subscribe(): AsyncIterable<RuntimeEventDraft> {
+    yield* [];
+  }
+}

@@ -96,6 +96,11 @@ export interface ToolSessionContext {
    * 需求工具不带编号时指这一行，suduo_lark_* 工具缺省也是这一行。
    */
   external?: ExternalToolTarget | null;
+  /**
+   * 会话所属需求的编号（`REQ-n` / `LK-n`）；项目会话、房间任务、编号不知道时缺省或为 null。
+   * 知识库搜索据此把这条需求的文档排在前面（需求「项目记忆、知识库与工作方式」KS3）。
+   */
+  targetKey?: string | null;
   /** 委派出来的子会话（多 Agent 协作 S8）：不能再委派（深度 1，R2）。 */
   delegateChild?: boolean;
   /** 只读评审会话（多 Agent 协作 S9）：只有它能提交评审意见，不能再请别人评审。 */

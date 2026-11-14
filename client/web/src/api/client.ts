@@ -90,6 +90,20 @@ import type {
   SessionMarkKind,
   UpdateSessionMarkRequest,
   UpdateSessionMarkResponse,
+  ListProjectMemoryRevisionsResponse,
+  MemoryImportPreviewResponse,
+  MemoryImportRequest,
+  MemoryImportResponse,
+  ProjectMemoryResponse,
+  ProjectMemorySettingsDto,
+  SaveProjectMemoryRequest,
+  SaveProjectMemoryResponse,
+  UpdateProjectMemorySettingsRequest,
+  KnowledgeDocContentResponse,
+  KnowledgeHealthResponse,
+  ProjectKnowledgeResponse,
+  ProjectKnowledgeSettingsDto,
+  UpdateProjectKnowledgeSettingsRequest,
   ListSessionListOrderResponse,
   SessionListOrderDto,
   PutSessionListOrderRequest,
@@ -733,6 +747,48 @@ export const api = {
   /** 改标记 / 备注：不传的字段不改；备注被别处改过时照样保存，返回被盖掉的那一版。 */
   updateSessionMark: (kind: SessionMarkKind, targetId: string, body: UpdateSessionMarkRequest) =>
     request<UpdateSessionMarkResponse>(`/api/v1/session-marks/${encodeURIComponent(kind)}/${encodeURIComponent(targetId)}`, { method: "PUT", body }),
+
+  /**
+   * 项目记忆（ADR-0028）：只存本机、按远程项目分。个人数据，以最后一次写为准；重名不拒绝（回包里 renamedFrom 带回原名）。
+   */
+  getProjectMemory: (projectId: string, options: { signal?: AbortSignal } = {}) =>
+    request<ProjectMemoryResponse>(`/api/v1/project-memory/${encodeURIComponent(projectId)}`, options.signal === undefined ? {} : { signal: options.signal }),
+  updateProjectMemorySettings: (projectId: string, body: UpdateProjectMemorySettingsRequest) =>
+    request<ProjectMemorySettingsDto>(`/api/v1/project-memory/${encodeURIComponent(projectId)}/settings`, { method: "PUT", body }),
+  createProjectMemory: (projectId: string, body: SaveProjectMemoryRequest) =>
+    request<SaveProjectMemoryResponse>(`/api/v1/project-memory/${encodeURIComponent(projectId)}/items`, { method: "POST", body }),
+  updateProjectMemory: (projectId: string, id: string, body: SaveProjectMemoryRequest) =>
+    request<SaveProjectMemoryResponse>(`/api/v1/project-memory/${encodeURIComponent(projectId)}/items/${encodeURIComponent(id)}`, { method: "PATCH", body }),
+  /** 删除（可恢复）；`purge` 为 true 时永久清除一条已删除的。 */
+  deleteProjectMemory: (projectId: string, id: string, options: { purge?: boolean } = {}) =>
+    request<void>(`/api/v1/project-memory/${encodeURIComponent(projectId)}/items/${encodeURIComponent(id)}${options.purge === true ? "?purge=1" : ""}`, { method: "DELETE", expectedStatus: 204 }),
+  restoreProjectMemory: (projectId: string, id: string) =>
+    request<SaveProjectMemoryResponse>(`/api/v1/project-memory/${encodeURIComponent(projectId)}/items/${encodeURIComponent(id)}/restore`, { method: "POST" }),
+  /** 从 Claude Code 自带的项目记忆导入（K2-3）：预览只读来源；执行按人定的去向逐条导入。 */
+  previewMemoryImport: (projectId: string, options: { signal?: AbortSignal } = {}) =>
+    request<MemoryImportPreviewResponse>(
+      `/api/v1/project-memory/${encodeURIComponent(projectId)}/import/claude-code`,
+      options.signal === undefined ? {} : { signal: options.signal },
+    ),
+  runMemoryImport: (projectId: string, body: MemoryImportRequest) =>
+    request<MemoryImportResponse>(`/api/v1/project-memory/${encodeURIComponent(projectId)}/import/claude-code`, { method: "POST", body }),
+  listProjectMemoryRevisions: (projectId: string, id: string) =>
+    request<ListProjectMemoryRevisionsResponse>(`/api/v1/project-memory/${encodeURIComponent(projectId)}/items/${encodeURIComponent(id)}/revisions`),
+
+  /**
+   * 项目知识库（ADR-0028 修订注记）：只读地清点项目本机目录里的文档、按需求编号关联；设置只存本机。
+   */
+  getProjectKnowledge: (projectId: string, options: { signal?: AbortSignal } = {}) =>
+    request<ProjectKnowledgeResponse>(`/api/v1/project-knowledge/${encodeURIComponent(projectId)}`, options.signal === undefined ? {} : { signal: options.signal }),
+  updateProjectKnowledgeSettings: (projectId: string, body: UpdateProjectKnowledgeSettingsRequest) =>
+    request<ProjectKnowledgeSettingsDto>(`/api/v1/project-knowledge/${encodeURIComponent(projectId)}/settings`, { method: "PUT", body }),
+  /** 知识库体检（K2-4）：只读；人点了才算。 */
+  getKnowledgeHealth: (projectId: string) => request<KnowledgeHealthResponse>(`/api/v1/project-knowledge/${encodeURIComponent(projectId)}/health`),
+  getKnowledgeDoc: (projectId: string, path: string, options: { signal?: AbortSignal } = {}) =>
+    request<KnowledgeDocContentResponse>(
+      `/api/v1/project-knowledge/${encodeURIComponent(projectId)}/doc?path=${encodeURIComponent(path)}`,
+      options.signal === undefined ? {} : { signal: options.signal },
+    ),
 
   /** 会话列表的拖动排序（会话列表拖动排序）：按项目记每一处人排的顺序；只存本机，以最后一次写为准。 */
   listSessionListOrder: (projectId: string, options: { signal?: AbortSignal } = {}) =>

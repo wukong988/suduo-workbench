@@ -169,6 +169,8 @@ export const shell = {
       ops: "Ops accounts",
       board: "External board",
       rules: "AI rules",
+      knowledge: "Knowledge base",
+      memory: "Memory",
     },
     nameLabel: "Project name",
     nameEmpty: "Project name can't be empty",

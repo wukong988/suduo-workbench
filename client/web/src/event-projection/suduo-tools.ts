@@ -92,10 +92,17 @@ export function duplicateNotice(
  * 时间线上工具步骤的标题：认识的 suduo 工具用动作名；「我的 MCP」的工具（`suduo_<短名>__<工具名>`，能力层一期）说成
  * 「调用 我的 MCP <名> · <工具名>」——来源取条目上的 `source`，没有时（旧事件）用短名；其它显示「调用 原名」。
  */
-export function dynamicToolTitle(tool: string, t: Messages = messagesFor(currentLocale()), source?: JsonValue): string {
+export function dynamicToolTitle(tool: string, t: Messages = messagesFor(currentLocale()), source?: JsonValue, args?: JsonValue): string {
   const internal = currentSuDuoToolName(tool);
   const label = suDuoToolTitle(internal, t);
-  if (label !== null) return label;
+  if (label !== null) {
+    // 项目记忆工具（ADR-0028）：动作名后接是哪一条（「记一条记忆 · 本机跑测试先设 TMPDIR」）。
+    const memory = Object.hasOwn(t.timeline.suDuoTool.memoryLabels, internal) ? memoryNameOf(args) : null;
+    if (memory !== null) return t.timeline.suDuoTool.memoryNamed(label, memory);
+    // 知识库工具（K2-2）：动作名后接搜的是什么、看的是哪篇（「搜知识库 · nginx」「读文档 · 总架构.md」）。
+    const docs = Object.hasOwn(t.timeline.suDuoTool.docsLabels, internal) ? docsTargetOf(args) : null;
+    return docs === null ? label : t.timeline.suDuoTool.memoryNamed(label, docs);
+  }
   const capability = capabilityToolParts(internal, toolCallSourceOf(source));
   if (capability !== null) return t.timeline.suDuoTool.capabilityTool(capability.name, capability.tool);
   return tool === "" ? t.timeline.step.callUnnamedTool : t.timeline.step.callTool(tool);
@@ -127,8 +134,10 @@ export function toolCallSubject(card: ToolCallConfirmationDto, t: Messages = mes
 
 /** 任一 SuDuo 工具（需求、房间、会话工具）的动作名；不认识的返回 null。 */
 function suDuoToolTitle(tool: string, t: Messages): string | null {
-  const { labels, roomLabels, sessionLabels, larkLabels } = t.timeline.suDuoTool;
+  const { labels, roomLabels, sessionLabels, larkLabels, memoryLabels, docsLabels } = t.timeline.suDuoTool;
   if (Object.hasOwn(labels, tool)) return labels[tool as keyof typeof labels];
+  if (Object.hasOwn(memoryLabels, tool)) return memoryLabels[tool as keyof typeof memoryLabels];
+  if (Object.hasOwn(docsLabels, tool)) return docsLabels[tool as keyof typeof docsLabels];
   if (Object.hasOwn(larkLabels, tool)) return larkLabels[tool as keyof typeof larkLabels];
   if (Object.hasOwn(roomLabels, tool)) return roomLabels[tool as keyof typeof roomLabels];
   if (Object.hasOwn(sessionLabels, tool)) return sessionLabels[tool as keyof typeof sessionLabels];
@@ -270,4 +279,28 @@ function requirementNumberArg(value: JsonValue | undefined): number | null {
   if (typeof value !== "string") return null;
   const match = /^(?:req[-\s]?|#)?(\d{1,9})$/iu.exec(value.trim());
   return match ? Number(match[1]) : null;
+}
+
+/** 知识库工具参数里的对象：搜索是关键字，看大纲 / 读文档是文件名（带章节时接在后面）；没有返回 null。 */
+function docsTargetOf(args: JsonValue | undefined): string | null {
+  if (args === null || typeof args !== "object" || Array.isArray(args)) return null;
+  const clip = (value: string) => (value.length > 60 ? value.slice(0, 60) + "…" : value);
+  const query = args["query"];
+  if (typeof query === "string" && query.trim() !== "") return clip(query.replace(/\s+/gu, " ").trim());
+  const path = args["path"];
+  if (typeof path !== "string" || path.trim() === "") return null;
+  const file = path.trim().split(/[\\/]/u).at(-1) ?? path;
+  const section = args["section"];
+  const suffix = typeof section === "number" ? ` §${String(section)}` : typeof section === "string" && section.trim() !== "" ? ` §${section.trim()}` : "";
+  return clip(file + suffix);
+}
+
+/** 记忆工具参数里的名字（压成一行、太长截断）；没有返回 null。 */
+function memoryNameOf(args: JsonValue | undefined): string | null {
+  if (args === null || typeof args !== "object" || Array.isArray(args)) return null;
+  const name = args["name"];
+  if (typeof name !== "string") return null;
+  const line = name.replace(/\s+/gu, " ").trim();
+  if (line === "") return null;
+  return line.length > 60 ? line.slice(0, 60) + "…" : line;
 }

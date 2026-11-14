@@ -6,10 +6,17 @@ import {
 import {
   REVIEW_FOCUSES,
   REVIEW_SEVERITIES,
+  KNOWLEDGE_DOC_TYPES,
+  PROJECT_MEMORY_TYPES,
+  SUDUO_DOCS_TOOL_NAMES,
   SUDUO_LARK_TOOL_NAMES,
+  SUDUO_MEMORY_TOOL_NAMES,
   SUDUO_OPS_TOOL_NAMES,
   SUDUO_WRITE_TOOL_NAMES,
   isSuDuoLarkToolName,
+  isSuDuoDocsToolName,
+  isSuDuoMemoryToolName,
+  isSuDuoMemoryWriteToolName,
   isSuDuoOpsExecToolName,
   isSuDuoOpsToolName,
   isSuDuoOpsWriteToolName,
@@ -19,6 +26,8 @@ import {
   type Locale,
   type RuntimeToolSpec,
   type SuDuoLarkToolName,
+  type SuDuoDocsToolName,
+  type SuDuoMemoryToolName,
   type SuDuoOpsToolName,
 } from "@suduo/client-contracts";
 import { messagesFor, type ServerMessages } from "../../i18n/messages/index.js";
@@ -623,6 +632,125 @@ function handoffSpecs(locale: Locale, d: ServerMessages["toolSpec"]): Record<Han
 }
 
 /**
+ * 项目记忆工具（ADR-0028；需求「项目记忆、知识库与工作方式」4.1.2）：项目的「使用记忆」开着时，需求会话、项目会话、
+ * 从 Lark 行开的会话挂四个（列、读、记、删）；它们的委派子会话、评审会话、并行试做的版本只留读的两个（R7）；讨论里的任务不挂。
+ * 只动本机的记忆，不确认、直接执行（R2）。
+ */
+export const MEMORY_TOOL_NAMES: readonly SuDuoMemoryToolName[] = SUDUO_MEMORY_TOOL_NAMES;
+
+export function isMemoryToolName(name: string): name is SuDuoMemoryToolName {
+  return isSuDuoMemoryToolName(name);
+}
+
+/** 改记忆的两个（记一条、删一条）：只有主线会话挂。 */
+export function isMemoryWriteTool(name: string): boolean {
+  return isSuDuoMemoryWriteToolName(name);
+}
+
+function memorySpecs(locale: Locale): Record<SuDuoMemoryToolName, RuntimeToolSpec> {
+  const d = messagesFor(locale).toolSpec;
+  const spec = messagesFor(locale).memory.spec;
+  const type = (description: string) => ({ type: "string", enum: [...PROJECT_MEMORY_TYPES], description });
+  return {
+    suduo_memory_list: {
+      name: "suduo_memory_list",
+      description: spec.list.description + d.textReturn("suduo_memory_list"),
+      inputSchema: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: spec.list.query },
+          type: type(spec.list.type),
+          requirement: { type: "string", description: spec.list.requirement },
+          limit: { type: "integer", minimum: 1, maximum: 100, description: spec.list.limit },
+        },
+        additionalProperties: false,
+      },
+    },
+    suduo_memory_read: {
+      name: "suduo_memory_read",
+      description: spec.read.description + d.textReturn("suduo_memory_read"),
+      inputSchema: { type: "object", properties: { name: { type: "string", description: spec.read.name } }, required: ["name"], additionalProperties: false },
+    },
+    suduo_memory_save: {
+      name: "suduo_memory_save",
+      description: spec.save.description + d.textReturn("suduo_memory_save"),
+      inputSchema: {
+        type: "object",
+        properties: {
+          name: { type: "string", description: spec.save.name },
+          description: { type: "string", description: spec.save.memoryDescription },
+          type: type(spec.save.type),
+          content: { type: "string", description: spec.save.content },
+          requirement: { type: "string", description: spec.save.requirement },
+        },
+        required: ["name", "description", "type", "content"],
+        additionalProperties: false,
+      },
+    },
+    suduo_memory_delete: {
+      name: "suduo_memory_delete",
+      description: spec.remove.description + d.textReturn("suduo_memory_delete"),
+      inputSchema: { type: "object", properties: { name: { type: "string", description: spec.remove.name } }, required: ["name"], additionalProperties: false },
+    },
+  };
+}
+
+/**
+ * 知识库工具（需求「项目记忆、知识库与工作方式」K2-2，KS1–KS9）：项目有知识库且「使用知识库」开着时，需求会话、项目会话、
+ * 从 Lark 行开的会话挂三个（搜、看大纲、按章节读）；都只读，所以委派子会话、评审会话、并行试做的版本照样有；讨论里的任务不挂。
+ */
+export const DOCS_TOOL_NAMES: readonly SuDuoDocsToolName[] = SUDUO_DOCS_TOOL_NAMES;
+
+export function isDocsToolName(name: string): name is SuDuoDocsToolName {
+  return isSuDuoDocsToolName(name);
+}
+
+function docsSpecs(locale: Locale): Record<SuDuoDocsToolName, RuntimeToolSpec> {
+  const d = messagesFor(locale).toolSpec;
+  const spec = messagesFor(locale).knowledge.spec;
+  const path = (description: string) => ({ type: "string", description });
+  return {
+    suduo_docs_search: {
+      name: "suduo_docs_search",
+      description: spec.search.description + d.textReturn("suduo_docs_search"),
+      inputSchema: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: spec.search.query },
+          scope: { type: "string", enum: ["active", "all"], description: spec.search.scope },
+          type: { type: "string", enum: KNOWLEDGE_DOC_TYPES.filter((type) => type !== "other"), description: spec.search.type },
+          requirement: { type: "string", description: spec.search.requirement },
+          limit: { type: "integer", minimum: 1, maximum: 20, description: spec.search.limit },
+        },
+        required: ["query"],
+        additionalProperties: false,
+      },
+    },
+    suduo_docs_outline: {
+      name: "suduo_docs_outline",
+      description: spec.outline.description + d.textReturn("suduo_docs_outline"),
+      inputSchema: { type: "object", properties: { path: path(spec.outline.path) }, required: ["path"], additionalProperties: false },
+    },
+    suduo_docs_check: {
+      name: "suduo_docs_check",
+      description: messagesFor(locale).knowledge.check.description + d.textReturn("suduo_docs_check"),
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    },
+    suduo_docs_read: {
+      name: "suduo_docs_read",
+      description: spec.read.description + d.textReturn("suduo_docs_read"),
+      inputSchema: {
+        type: "object",
+        // section 只声明成字符串（序号也写成字符串）：有的 Agent 后端不支持联合类型，整份工具清单会被拒。服务端数字也照收。
+        properties: { path: path(spec.read.path), section: { type: "string", description: spec.read.section } },
+        required: ["path"],
+        additionalProperties: false,
+      },
+    },
+  };
+}
+
+/**
  * 委派出来的子会话不挂的工具（技术设计 2.9）：委派与请求评审（深度 1，R2）、发评论（评论由发起会话去发）、建需求（同发评论，
  * 「会话里查需求与建需求」R3）、提交交接包（交接由主线做）。Lark 写工具保留（技术设计 K13：权限不高于发起会话，写照样确认）。
  * 建子会话与线程重建时都用它。
@@ -633,14 +761,16 @@ export function delegateChildDropsTool(name: string): boolean {
     isReviewToolName(name) ||
     name === "suduo_comment_submit" ||
     name === REQUIREMENT_CREATE_TOOL_NAME ||
-    name === "suduo_handoff_submit"
+    name === "suduo_handoff_submit" ||
+    // 项目记忆只读（R7）：子任务里值得记的事写在结论里，由发起的会话去记。
+    isMemoryWriteTool(name)
   );
 }
 
 /** 评审会话不挂的工具（技术设计 2.9）：结论笔记、对外写、委派与请求评审、提交交接包；另加 `review_submit`。 */
 export function reviewerDropsTool(name: string): boolean {
   // 运维工具只留列账号与查询（团队运维账号 4.4：评审会话只读，K16）。
-  return isDelegationToolName(name) || isReviewToolName(name) || isWriteTool(name) || isOpsWriteTool(name) || name === "suduo_notes_save" || name === "suduo_handoff_submit";
+  return isDelegationToolName(name) || isReviewToolName(name) || isWriteTool(name) || isOpsWriteTool(name) || name === "suduo_notes_save" || name === "suduo_handoff_submit" || isMemoryWriteTool(name);
 }
 
 /**
@@ -649,7 +779,7 @@ export function reviewerDropsTool(name: string): boolean {
  */
 export function trialDropsTool(name: string): boolean {
   // 运维的写（MySQL 执行、SSH 命令）同对外写：多版并行不应同时改同一个库、同一台服务器（R17 的同一理由）。
-  return isDelegationToolName(name) || isReviewToolName(name) || isWriteTool(name) || isOpsWriteTool(name) || name === "suduo_notes_save" || name === "suduo_handoff_submit";
+  return isDelegationToolName(name) || isReviewToolName(name) || isWriteTool(name) || isOpsWriteTool(name) || name === "suduo_notes_save" || name === "suduo_handoff_submit" || isMemoryWriteTool(name);
 }
 
 /** 评审会话的工具（建评审会话时加在 scope 的工具之外）。 */
@@ -705,9 +835,14 @@ export type SessionToolScope = "requirement" | "project" | "external" | "room" |
 /**
  * 工具定义按会话的语言给出（建线程时下发，之后不变）。`lark`：项目接了 Lark 看板时在需求会话、项目会话上加 Lark 工具
  * （K13；从 Lark 行开的会话本来就有）。`ops`：本会话项目里有分配给我的运维账号时在需求会话、项目会话、从 Lark 行开的会话上加
- * 运维工具（团队运维账号 K16）；房间三种 scope 不加。
+ * 运维工具（团队运维账号 K16）；房间三种 scope 不加。`memory`：项目的「使用记忆」开着时在这三种会话上加项目记忆工具
+ * （ADR-0028，R7、R10）；房间不加。`docs`：项目有知识库且「使用知识库」开着时在这三种会话上加知识库工具（K2-2，KS8）；房间不加。
  */
-export function sessionToolSpecs(scope: SessionToolScope, locale: Locale, options: { lark?: boolean; ops?: boolean } = {}): RuntimeToolSpec[] {
+export function sessionToolSpecs(
+  scope: SessionToolScope,
+  locale: Locale,
+  options: { lark?: boolean; ops?: boolean; memory?: boolean; docs?: boolean } = {},
+): RuntimeToolSpec[] {
   const d = messagesFor(locale).toolSpec;
   const larks = larkSpecs(locale);
   const specs = requirementSpecs(d);
@@ -718,10 +853,18 @@ export function sessionToolSpecs(scope: SessionToolScope, locale: Locale, option
   const handoffs = handoffSpecs(locale, d);
   const ops = opsSpecs(locale);
   const base = options.lark === true && (scope === "requirement" || scope === "project") ? [...sessionToolNames(scope), ...LARK_TOOL_NAMES] : sessionToolNames(scope);
-  const names = options.ops === true && opsScope(scope) ? [...base, ...OPS_TOOL_NAMES] : base;
+  const withOps = options.ops === true && opsScope(scope) ? [...base, ...OPS_TOOL_NAMES] : base;
+  const withMemory = options.memory === true && memoryScope(scope) ? [...withOps, ...MEMORY_TOOL_NAMES] : withOps;
+  const names = options.docs === true && docsScope(scope) ? [...withMemory, ...DOCS_TOOL_NAMES] : withMemory;
+  const memories = memorySpecs(locale);
+  const documents = docsSpecs(locale);
   return names.map((name) =>
     isChangeProposeToolName(name)
       ? changeProposeSpec(locale)
+      : isDocsToolName(name)
+      ? documents[name]
+      : isMemoryToolName(name)
+      ? memories[name]
       : isOpsToolName(name)
       ? ops[name]
       : isLarkToolName(name)
@@ -756,6 +899,16 @@ export function sessionToolNames(scope: SessionToolScope): string[] {
     case "room_external":
       return [...ROOM_TOOL_NAMES, ...ROOM_EXTERNAL_TOOLS];
   }
+}
+
+/** 能挂知识库工具的 scope（K2-2）：需求会话、项目会话、从 Lark 行开的会话（含它们的委派子会话、评审会话、试做版本）。 */
+export function docsScope(scope: SessionToolScope): boolean {
+  return scope === "requirement" || scope === "project" || scope === "external";
+}
+
+/** 能挂项目记忆工具的 scope（R7）：需求会话、项目会话、从 Lark 行开的会话（含它们的委派子会话、评审会话、试做版本，只读）。 */
+export function memoryScope(scope: SessionToolScope): boolean {
+  return scope === "requirement" || scope === "project" || scope === "external";
 }
 
 /** 能挂运维工具的 scope（K16）：需求会话、项目会话、从 Lark 行开的会话（含它们的委派子会话、评审会话）。 */
@@ -820,6 +973,8 @@ const KNOWN_TOOL_NAMES = new Set<string>([
   ...HANDOFF_TOOL_NAMES,
   ...LARK_TOOL_NAMES,
   ...OPS_TOOL_NAMES,
+  ...MEMORY_TOOL_NAMES,
+  ...DOCS_TOOL_NAMES,
   CHANGE_PROPOSE_TOOL_NAME,
 ]);
 
@@ -843,9 +998,15 @@ export function mcpToolSpecsFor(toolNames: readonly string[], locale: Locale): R
   const handoffs = handoffSpecs(locale, d);
   const larks = larkSpecs(locale);
   const ops = opsSpecs(locale);
+  const memories = memorySpecs(locale);
+  const documents = docsSpecs(locale);
   return toolNames.flatMap((name): RuntimeToolSpec[] => {
     const spec = isChangeProposeToolName(name)
       ? changeProposeSpec(locale)
+      : isDocsToolName(name)
+      ? documents[name]
+      : isMemoryToolName(name)
+      ? memories[name]
       : isOpsToolName(name)
       ? ops[name]
       : isLarkToolName(name)

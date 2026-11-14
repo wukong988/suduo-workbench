@@ -755,7 +755,7 @@ function describeItem(step: TimelineStep, item: Record<string, JsonValue>, type:
       // SuDuo 工具（ADR-0008）：动作名 + 关键参数 + 返回的文字；未知工具显示原名。
       const tool = typeof item["tool"] === "string" ? item["tool"] : "";
       step.kind = "tool";
-      step.title = dynamicToolTitle(tool, t, item["source"]);
+      step.title = dynamicToolTitle(tool, t, item["source"], item["arguments"] as JsonValue | undefined);
       if (item["consent"] === "full") step.note = t.timeline.suDuoTool.fullConsent;
       step.detail = dynamicToolDetail(tool, item["arguments"], t);
       const read = sessionReadRef(tool, item["arguments"]);

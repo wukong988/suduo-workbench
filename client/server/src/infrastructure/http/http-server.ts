@@ -126,6 +126,8 @@ import {
 } from "./routes/local-directory-routes.js";
 import { registerLocalFileRoutes, type LocalFileRouteDependencies } from "./routes/local-file-routes.js";
 import { registerSessionListRoutes } from "./routes/session-list-routes.js";
+import { registerProjectMemoryRoutes } from "./routes/project-memory-routes.js";
+import { registerProjectKnowledgeRoutes } from "./routes/project-knowledge-routes.js";
 import type { SessionPinRepository } from "../db/repositories/session-pin-repository.js";
 import type { SessionListOrderRepository } from "../db/repositories/session-list-order-repository.js";
 import { afterUserActivity, type SessionMarkActivity, type SessionMarkRepository } from "../db/repositories/session-mark-repository.js";
@@ -139,6 +141,9 @@ import {
   registerRoomsRoutes,
   type RoomsRouteDependencies,
 } from "./routes/rooms-routes.js";
+import type { ProjectMemoryService } from "../../application/memory/project-memory-service.js";
+import type { MemoryImportService } from "../../application/memory/memory-import-service.js";
+import type { ProjectKnowledgeService } from "../../application/knowledge/project-knowledge-service.js";
 import type { SessionListService } from "../../application/session-list-service.js";
 import { registerRequestLocale, requestLocaleOf } from "../../i18n/locale.js";
 
@@ -197,6 +202,12 @@ export interface HttpServerDependencies
    * optional 保持旧 HTTP 测试工厂兼容。
    */
   sessionMarks?: SessionMarkActivity & Pick<SessionMarkRepository, "list" | "update">;
+  /** 项目记忆 /api/v1/project-memory（迁移 033，ADR-0028）；optional 保持旧 HTTP 测试工厂兼容。 */
+  projectMemory?: ProjectMemoryService;
+  /** 从别的 Agent 自带的记忆导入（K2-3）；optional 保持旧 HTTP 测试工厂兼容。 */
+  memoryImport?: MemoryImportService;
+  /** 项目知识库 /api/v1/project-knowledge（迁移 034）；optional 保持旧 HTTP 测试工厂兼容。 */
+  projectKnowledge?: ProjectKnowledgeService;
   /** 项目聊天房间与共享 Agent 的本机端点（一比一转发 + agents/self）；optional 保持旧测试兼容。 */
   rooms?: RoomsRouteDependencies;
   /**
@@ -359,6 +370,15 @@ export function buildHttpServer(
       ...(dependencies.sessionListOrder === undefined ? {} : { order: dependencies.sessionListOrder }),
       ...(dependencies.sessionMarks === undefined ? {} : { marks: dependencies.sessionMarks }),
     });
+  }
+  if (dependencies.projectMemory) {
+    registerProjectMemoryRoutes(server, {
+      projectMemory: dependencies.projectMemory,
+      ...(dependencies.memoryImport === undefined ? {} : { memoryImport: dependencies.memoryImport }),
+    });
+  }
+  if (dependencies.projectKnowledge) {
+    registerProjectKnowledgeRoutes(server, { projectKnowledge: dependencies.projectKnowledge });
   }
   if (dependencies.rooms) {
     registerRoomsRoutes(server, dependencies.rooms);

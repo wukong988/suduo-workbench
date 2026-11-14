@@ -47,7 +47,7 @@ import { TrialRepository } from "./infrastructure/db/repositories/trial-reposito
 import { ReviewService } from "./application/collab/review-service.js";
 import { ReviewTools } from "./application/collab/review-tools.js";
 import { ReviewRepository } from "./infrastructure/db/repositories/review-repository.js";
-import { formatRequirementNumber } from "@suduo/cloud-contracts";
+import { formatRequirementNumber, type RequirementStatus } from "@suduo/cloud-contracts";
 import { formatTargetCode } from "./application/session-tools/format.js";
 import { DelegationRepository } from "./infrastructure/db/repositories/delegation-repository.js";
 import { TurnScheduler } from "./application/scheduler/turn-scheduler.js";
@@ -66,6 +66,13 @@ import { SessionListRepository } from "./infrastructure/db/repositories/session-
 import { SessionPinRepository } from "./infrastructure/db/repositories/session-pin-repository.js";
 import { SessionListOrderRepository } from "./infrastructure/db/repositories/session-list-order-repository.js";
 import { SessionMarkRepository } from "./infrastructure/db/repositories/session-mark-repository.js";
+import { ProjectMemoryRepository } from "./infrastructure/db/repositories/project-memory-repository.js";
+import { ProjectMemoryService } from "./application/memory/project-memory-service.js";
+import { MemoryImportService } from "./application/memory/memory-import-service.js";
+import { MemoryTools } from "./application/session-tools/memory-tools.js";
+import { DocsTools } from "./application/session-tools/docs-tools.js";
+import { ProjectKnowledgeService } from "./application/knowledge/project-knowledge-service.js";
+import { ProjectKnowledgeSettingsRepository } from "./infrastructure/db/repositories/project-knowledge-settings-repository.js";
 import { WorkspaceContextResolver } from "./application/workspace-context.js";
 import { WorkspaceService } from "./application/workspace-service.js";
 import { openBetterSqlite3Database } from "./infrastructure/db/better-sqlite3-database.js";
@@ -568,6 +575,34 @@ export function createSuDuoApplication(
   const sessionPins = new SessionPinRepository(database);
   const sessionListOrder = new SessionListOrderRepository(database);
   const sessionMarks = new SessionMarkRepository(database);
+  // 项目记忆（迁移 033，ADR-0028）：只存本机、按远程项目分；开场带索引、会话里四个工具、项目设置「记忆」。
+  const projectMemory = new ProjectMemoryService({ memories: new ProjectMemoryRepository(database), sessions });
+  const memoryTools = new MemoryTools({ memory: projectMemory, sessions });
+  // 项目知识库（迁移 034，ADR-0028 修订注记）：只读地清点项目本机目录里的文档、按需求编号关联；位置按项目存本机。
+  const mappedRootOf = (remoteProjectId: string): string | null => {
+    const mapping = workspaceMappings.getByRemoteProjectId(remoteProjectId);
+    return mapping === null ? null : (projects.getById(mapping.localProjectId)?.rootPath ?? null);
+  };
+  const projectKnowledge = new ProjectKnowledgeService({
+    settings: new ProjectKnowledgeSettingsRepository(database),
+    rootOf: mappedRootOf,
+    // 体检的「状态对不上」（K2-4）：读这个项目全部需求的状态，一页 100 条、最多 20 页、总共最多等 20 秒（超了按没读全算）；
+    // 读不到就抛出，体检记成没查。
+    boardStatuses: async (remoteProjectId) => {
+      const byNumber = new Map<number, RequirementStatus>();
+      const deadline = Date.now() + 20_000;
+      let cursor: string | undefined;
+      for (let page = 0; page < 20 && Date.now() < deadline; page += 1) {
+        const response = await requirementsRemote.listRequirements(remoteProjectId, { limit: "100", ...(cursor === undefined ? {} : { cursor }) });
+        for (const item of response.items) byNumber.set(item.number, item.status);
+        if (response.nextCursor === null || response.nextCursor === undefined) return { byNumber, complete: true };
+        cursor = response.nextCursor;
+      }
+      return { byNumber, complete: false };
+    },
+  });
+  // 从 Claude Code 自带的项目记忆导入（K2-3）：由人在项目设置里触发，只读来源。
+  const memoryImport = new MemoryImportService({ memory: projectMemory, rootOf: mappedRootOf, knowledge: projectKnowledge });
   const sessionContext = new SessionContextService({
     sessions,
     projects,
@@ -648,6 +683,7 @@ export function createSuDuoApplication(
           } catch (error) {
             console.warn(JSON.stringify({ event: "session_marks.remove_failed", sessionId: session.id, message: error instanceof Error ? error.message : String(error) }));
           }
+          memoryTools.forgetSession(session.id);
         }
         // 删除或归档的会话不再开回合：撤掉它在本机队列里排着的（多 Agent 协作 S8）。
         if (session.state === "deleted" || session.state === "archived") {
@@ -706,6 +742,8 @@ export function createSuDuoApplication(
       };
     },
   });
+  sessionContext.setMemory(projectMemory);
+  sessionContext.setKnowledge(projectKnowledge);
   sessionContext.setOps({
     mountable: (remoteProjectId) => opsTools.mountable(remoteProjectId),
     availableCount: (remoteProjectId) => opsTools.availableCount(remoteProjectId),
@@ -735,6 +773,8 @@ export function createSuDuoApplication(
       knownProjectName: (remoteProjectId) => requirementsRemote.knownProjectName(remoteProjectId),
     }),
     opsTools,
+    memoryTools,
+    docsTools: new DocsTools({ knowledge: projectKnowledge }),
   });
   // 登录 / 退出 / 改服务地址后：上游推送重连、本机 Agent 重新登记、续期重新排期（下方组装后绑定）。
   let remoteConnectionChanged: () => void = () => undefined;
@@ -1276,6 +1316,9 @@ export function createSuDuoApplication(
     sessionPins,
     sessionListOrder,
     sessionMarks,
+    projectMemory,
+    memoryImport,
+    projectKnowledge,
     sessionContext,
     messages: messageService,
     approvals: approvalService,

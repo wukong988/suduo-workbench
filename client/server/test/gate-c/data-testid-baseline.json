@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 1002,
+  "total": 1093,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -456,6 +456,53 @@
     "web/src/features/overview/OverviewTimeline.tsx": [
       "overview-timeline"
     ],
+    "web/src/features/project-knowledge/DocPreviewDialog.tsx": [
+      "knowledge-doc-content",
+      "knowledge-doc-preview"
+    ],
+    "web/src/features/project-knowledge/KnowledgeHealth.tsx": [
+      "project-knowledge-health",
+      "project-knowledge-health-board-unavailable",
+      "project-knowledge-health-clean",
+      "project-knowledge-health-group",
+      "project-knowledge-health-item",
+      "project-knowledge-health-not-ready",
+      "project-knowledge-health-result",
+      "project-knowledge-health-run"
+    ],
+    "web/src/features/project-knowledge/ProjectKnowledgeSetting.tsx": [
+      "project-knowledge",
+      "project-knowledge-attention",
+      "project-knowledge-attention-list",
+      "project-knowledge-attention-toggle",
+      "project-knowledge-change",
+      "project-knowledge-doc",
+      "project-knowledge-empty",
+      "project-knowledge-enabled",
+      "project-knowledge-group",
+      "project-knowledge-list",
+      "project-knowledge-location",
+      "project-knowledge-missing",
+      "project-knowledge-not-versioned",
+      "project-knowledge-path",
+      "project-knowledge-path-input",
+      "project-knowledge-path-save",
+      "project-knowledge-refresh",
+      "project-knowledge-requirement-group",
+      "project-knowledge-summary",
+      "project-knowledge-tile",
+      "project-knowledge-type-group",
+      "project-knowledge-unlinked-group",
+      "project-knowledge-unmapped",
+      "project-knowledge-view"
+    ],
+    "web/src/features/project-knowledge/RelatedDocs.tsx": [
+      "requirement-related-doc",
+      "requirement-related-docs",
+      "requirement-related-docs-retry",
+      "requirement-wrap-up",
+      "requirement-wrap-up-pending"
+    ],
     "web/src/features/project-members/DepartedMark.tsx": [
       "assignee-left-project"
     ],
@@ -487,6 +534,64 @@
     "web/src/features/project-members/NoProjectsNotice.tsx": [
       "no-projects-create",
       "no-projects-notice"
+    ],
+    "web/src/features/project-memory/MemoryEditDialog.tsx": [
+      "project-memory-content",
+      "project-memory-description",
+      "project-memory-dialog",
+      "project-memory-history",
+      "project-memory-name",
+      "project-memory-requirement",
+      "project-memory-revision",
+      "project-memory-revisions",
+      "project-memory-save",
+      "project-memory-type"
+    ],
+    "web/src/features/project-memory/MemoryImportDialog.tsx": [
+      "memory-import-already",
+      "memory-import-cancel",
+      "memory-import-close",
+      "memory-import-destination",
+      "memory-import-dialog",
+      "memory-import-duplicate",
+      "memory-import-empty",
+      "memory-import-error",
+      "memory-import-existing",
+      "memory-import-failed",
+      "memory-import-filter",
+      "memory-import-found",
+      "memory-import-invalid",
+      "memory-import-item",
+      "memory-import-list",
+      "memory-import-missing",
+      "memory-import-note-files",
+      "memory-import-notices",
+      "memory-import-outcome",
+      "memory-import-overwrite",
+      "memory-import-requirement",
+      "memory-import-reset",
+      "memory-import-run",
+      "memory-import-skip-all",
+      "memory-import-unmapped"
+    ],
+    "web/src/features/project-memory/ProjectMemorySetting.tsx": [
+      "project-memory",
+      "project-memory-add",
+      "project-memory-auto-save",
+      "project-memory-deleted-item",
+      "project-memory-deleted-toggle",
+      "project-memory-edit",
+      "project-memory-empty",
+      "project-memory-enabled",
+      "project-memory-import",
+      "project-memory-item",
+      "project-memory-list",
+      "project-memory-purge",
+      "project-memory-remove",
+      "project-memory-requirement-tag",
+      "project-memory-restore",
+      "project-memory-secret-hint",
+      "project-memory-source-session"
     ],
     "web/src/features/requirements/components/AssigneeMenu.tsx": [
       "assignee-departed"

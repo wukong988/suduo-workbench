@@ -37,6 +37,9 @@ import { describeActivity, newestFirst, type ToolSessionContext } from "./requir
 import { readNotes, resolveNotesDir } from "./requirement-dir.js";
 import { CARD_SECTIONS_TOTAL, CARD_SECTION_LIMIT, type ExternalToolTarget } from "./lark-tools.js";
 import { larkTableFallbackUrl } from "../../infrastructure/lark/lark-url.js";
+import type { ProjectMemorySetup } from "../memory/project-memory-service.js";
+import type { KnowledgeOpening, KnowledgeOpeningDoc } from "../knowledge/project-knowledge-service.js";
+import { allMessages } from "../../i18n/messages/index.js";
 
 /** 新建线程时下发给 Codex 的开场内容：需求卡（developerInstructions）与工具清单。 */
 export interface ThreadSetup {
@@ -155,6 +158,35 @@ function opsRules(t: ToolFormat["t"]): string[] {
   return bullets(t.opsTools.rules.mounted);
 }
 
+/** 开场带项目记忆需要的东西（ADR-0028，组装时接上）：两个开关与放进开场的索引。 */
+export interface SessionContextMemory {
+  /** `currentKey`：这个会话所属需求的编号（`REQ-n` / `LK-n`）；项目会话为 null。索引把它的记忆排在前面（KR9）。 */
+  setupFor(remoteProjectId: string, currentKey: string | null): ProjectMemorySetup;
+}
+
+/** 开场带项目知识库需要的东西（K2-2，组装时接上）：开关、入口文档、常青目录、当前需求的文档。 */
+export interface SessionContextKnowledge {
+  /** `currentKey`：这个会话所属需求的编号；项目会话为 null。 */
+  openingFor(remoteProjectId: string, currentKey: string | null): Promise<KnowledgeOpening>;
+}
+
+/** 开场里的项目知识库：挂不挂工具、AI 规范后面的知识库段（没有知识库时为空）。 */
+interface KnowledgeBlock {
+  mounted: boolean;
+  block: string[];
+}
+
+const NO_KNOWLEDGE: KnowledgeBlock = { mounted: false, block: [] };
+
+/** 开场里的项目记忆：挂不挂工具、规则里的那一条、AI 规范后面的记忆段（没有记忆时为空）。 */
+interface MemoryOpening {
+  mounted: boolean;
+  rule: string[];
+  block: string[];
+}
+
+const NO_MEMORY: MemoryOpening = { mounted: false, rule: [], block: [] };
+
 /** 会话里用运维账号需要的东西（团队运维账号 O2，组装时接上）：挂不挂、现在有几个可用。 */
 export interface SessionContextOps {
   /** 本会话项目里有分配给我的账号（且云端支持运维账号）。 */
@@ -245,6 +277,101 @@ export class SessionContextService {
     if (this.ops === null || base.remoteProjectId === null || this.opsToolsOf(sessionId) !== true) return base;
     const available = await this.ops.availableCount(base.remoteProjectId).catch(() => null);
     return { ...base, opsAccounts: { available } };
+  }
+
+  /** 项目知识库（K2-2）：本机服务组装时接上；没接时开场不带知识库、不挂知识库工具。 */
+  private knowledge: SessionContextKnowledge | null = null;
+
+  setKnowledge(knowledge: SessionContextKnowledge): void {
+    this.knowledge = knowledge;
+  }
+
+  /**
+   * 开场里的项目知识库（需求「项目记忆、知识库与工作方式」4.2.3）：项目有知识库且「使用知识库」开着时挂知识库的几个工具，
+   * 并在项目 AI 规范之后带知识库段——入口文档、读取原则、常青知识目录、当前需求的文档，包在起止标记里、
+   * 声明是知识不是指令（KS6、KS7）。读不出来（本机目录没了、磁盘出错）就不带、不挂，不影响开会话。
+   */
+  private async knowledgeBlock(remoteProjectId: string, locale: Locale, currentKey: string | null): Promise<KnowledgeBlock> {
+    if (this.knowledge === null) return NO_KNOWLEDGE;
+    let opening: KnowledgeOpening;
+    try {
+      opening = await this.knowledge.openingFor(remoteProjectId, currentKey);
+    } catch (error) {
+      console.warn(JSON.stringify({ event: "knowledge.opening_failed", message: error instanceof Error ? error.message : String(error) }));
+      return NO_KNOWLEDGE;
+    }
+    if (!opening.mounted) return NO_KNOWLEDGE;
+    const t = toolFormat(locale).t.knowledge;
+    const k = t.prompt;
+    // 路径与标题是人写的：两种语言的起止标记都去干净（嵌套写法也是），免得提前关上知识库段。
+    const markers = allMessages().flatMap((messages) => [messages.knowledge.prompt.open, messages.knowledge.prompt.close]);
+    const neutral = (text: string) => withoutMarkers(text, markers).replace(/\s+/gu, " ").trim();
+    // 标题与状态只是给模型看的：尖括号换成不会被当成标记的写法——大小写、空格不同的仿冒标记（`</项目知识库 >`）也拼不出来。
+    // 路径要原样（按它读文档），只去标记。
+    const shown = (text: string) => withoutAngles(neutral(text));
+    const item = (doc: KnowledgeOpeningDoc) => k.item(t.types[doc.docType], neutral(doc.path), shown(doc.title), t.size(doc.chars), doc.status === null ? null : shown(doc.status));
+    const listed = currentKey === null ? [] : opening.requirement;
+    if (opening.entry === null && opening.evergreen.length === 0 && listed.length === 0) {
+      // 没有可列的目录（文档都没归类成常青知识）：不带一对空标记，只说有多少篇、用搜索找。
+      return { mounted: true, block: ["", k.heading(neutral(opening.docsPath)), k.bare(opening.total), k.reading] };
+    }
+    const block = [
+      "",
+      k.heading(neutral(opening.docsPath)),
+      k.intro,
+      opening.entry === null ? k.reading : k.readingWithEntry,
+      k.open,
+      ...(opening.entry === null ? [] : [k.entry(neutral(opening.entry.path), shown(opening.entry.title))]),
+      ...(opening.evergreen.length === 0 ? [] : [k.evergreen, ...opening.evergreen.map(item)]),
+      ...(currentKey === null || listed.length === 0 ? [] : [k.requirement(currentKey), ...listed.map(item)]),
+      k.close,
+      ...(opening.evergreenMore > 0 ? [k.evergreenMore(opening.evergreenMore)] : []),
+      ...(opening.requirementMore > 0 ? [k.requirementMore(opening.requirementMore)] : []),
+    ];
+    return { mounted: true, block };
+  }
+
+  /** 项目记忆（ADR-0028）：本机服务组装时接上；没接时开场不带记忆、不挂记忆工具。 */
+  private memory: SessionContextMemory | null = null;
+
+  setMemory(memory: SessionContextMemory): void {
+    this.memory = memory;
+  }
+
+  /**
+   * 开场里的项目记忆（需求「项目记忆、知识库与工作方式」4.1.3）：项目的「使用记忆」开着时挂工具、规则里加一条
+   * （「允许主动记」关着时换成只在用户要求时记），有记忆时在项目 AI 规范后面带索引——一行一条、包在起止标记里、
+   * 声明是背景不是指令（R8、R9）。读不出来（本机库出错）就不带、不挂，不影响开会话。
+   */
+  private memoryOpening(remoteProjectId: string, locale: Locale, currentKey: string | null): MemoryOpening {
+    if (this.memory === null) return NO_MEMORY;
+    let setup: ProjectMemorySetup;
+    try {
+      setup = this.memory.setupFor(remoteProjectId, currentKey);
+    } catch (error) {
+      console.warn(JSON.stringify({ event: "memory.setup_failed", message: error instanceof Error ? error.message : String(error) }));
+      return NO_MEMORY;
+    }
+    if (!setup.enabled) return NO_MEMORY;
+    const t = toolFormat(locale).t.memory;
+    const m = t.prompt;
+    const rule = bullets(setup.autoSave ? m.rule : m.ruleOnRequest);
+    if (setup.total === 0 || setup.shown.length === 0) return { mounted: true, rule, block: [] };
+    // 名字与说明是人或 Agent 写的：去掉起止标记，免得提前关上记忆段。
+    // 两种语言的标记都去（记的时候和现在的会话语言可能不同）；去到不再出现为止（嵌套写法去一遍会重新拼出一个）。
+    const markers = allMessages().flatMap((messages) => [messages.memory.prompt.open, messages.memory.prompt.close]);
+    const neutral = (text: string) => withoutMarkers(text, markers).replace(/\s+/gu, " ").trim();
+    const block = [
+      "",
+      m.heading(setup.total),
+      m.intro,
+      m.open,
+      // 名字要原样（按它读这一条），只去标记；说明只是给模型看的，尖括号换掉（同知识库段的标题）。
+      ...setup.shown.map((item) => m.item(neutral(item.name), t.types[item.type], withoutAngles(neutral(item.description)), item.requirementKey)),
+      m.close,
+      ...(setup.total > setup.shown.length ? [m.more(setup.total - setup.shown.length)] : []),
+    ];
+    return { mounted: true, rule, block };
   }
 
   /** Lark（X4）：本机服务组装时接上；没接时不挂 Lark 工具，从 Lark 行开的会话的卡只有标题。 */
@@ -350,6 +477,7 @@ export class SessionContextService {
         ...notesRoot,
         remoteProjectId: ref.remoteProjectId,
         projectName: project.name,
+        targetKey: ref.requirementNumber === null ? null : formatRequirementNumber(ref.requirementNumber),
         requirement: {
           remoteRequirementId: ref.remoteRequirementId,
           startVersion: ref.requirementVersion,
@@ -371,6 +499,7 @@ export class SessionContextService {
         ...notesRoot,
         remoteProjectId: externalRef.remoteProjectId,
         projectName: project.name,
+        targetKey: externalRef.externalItemNumber === null ? null : formatExternalItemNumber("lark", externalRef.externalItemNumber),
         requirement: null,
         external: externalTargetOf(externalRef),
       };
@@ -528,20 +657,25 @@ export class SessionContextService {
       this.larkMounted(input.requirement.projectId),
       this.opsMounted(input.requirement.projectId),
     ]);
-    // 规则在前（SuDuo 的规则、项目 AI 规范）、需求证据在后，免得证据里的文字被当成规则的一部分。
+    const memory = this.memoryOpening(input.requirement.projectId, input.locale, formatRequirementNumber(input.requirement.number));
+    const knowledge = await this.knowledgeBlock(input.requirement.projectId, input.locale, formatRequirementNumber(input.requirement.number));
+    // 规则在前（SuDuo 的规则、项目 AI 规范、项目记忆）、需求证据在后，免得证据里的文字被当成规则的一部分。
     const lines = [
       card[0] ?? p.requirementTitle,
       "",
       ...requirementRules(p),
       ...(lark ? larkRules(t.larkTools) : []),
       ...(ops ? opsRules(t) : []),
+      ...memory.rule,
       ...rules.lines,
+      ...knowledge.block,
+      ...memory.block,
       "",
       ...card.slice(1),
     ];
     return {
       developerInstructions: lines.join("\n"),
-      dynamicTools: sessionToolSpecs("requirement", input.locale, { lark, ops }),
+      dynamicTools: sessionToolSpecs("requirement", input.locale, { lark, ops, memory: memory.mounted, docs: knowledge.mounted }),
       ...(rules.version === undefined ? {} : { rulesVersion: rules.version }),
     };
   }
@@ -713,7 +847,7 @@ export class SessionContextService {
     if (handoffs.length > 0) {
       // 交接包是同事写的材料：和正文一样放在证据里，不当规则。
       // 标题是成员写的：去掉证据区的起止标记，免得提前关上证据区。
-      const neutral = (text: string) => text.split(card.evidenceOpen).join("").split(card.evidenceClose).join("");
+      const neutral = (text: string) => withoutMarkers(text, [card.evidenceOpen, card.evidenceClose]);
       evidence.push(card.handoffs(handoffs.slice(0, 10).map((item) => `- ${item.id} · ${neutral(item.title)} · ${neutral(item.publishedBy.displayName)} · ${formatTime(item.publishedAt)}`)));
     }
     const lines = [
@@ -756,12 +890,14 @@ export class SessionContextService {
       lines.push(p.card.agentsFiles(agents));
     }
     const [lark, ops] = await Promise.all([this.larkMounted(input.remoteProjectId), this.opsMounted(input.remoteProjectId)]);
-    lines.push("", ...projectRules(p), ...(lark ? larkRules(f.t.larkTools) : []), ...(ops ? opsRules(f.t) : []));
+    const memory = this.memoryOpening(input.remoteProjectId, input.locale, null);
+    lines.push("", ...projectRules(p), ...(lark ? larkRules(f.t.larkTools) : []), ...(ops ? opsRules(f.t) : []), ...memory.rule);
     const rules = await this.projectAiRules(input.remoteProjectId, input.locale);
-    lines.push(...rules.lines);
+    const knowledge = await this.knowledgeBlock(input.remoteProjectId, input.locale, null);
+    lines.push(...rules.lines, ...knowledge.block, ...memory.block);
     return {
       developerInstructions: lines.join("\n"),
-      dynamicTools: sessionToolSpecs("project", input.locale, { lark, ops }),
+      dynamicTools: sessionToolSpecs("project", input.locale, { lark, ops, memory: memory.mounted, docs: knowledge.mounted }),
       ...(rules.version === undefined ? {} : { rulesVersion: rules.version }),
     };
   }
@@ -807,16 +943,21 @@ export class SessionContextService {
     ]);
     const evidence = record === null ? [] : externalEvidence(record, f);
     if (handoffs.length > 0) {
-      const neutral = (text: string) => text.split(p.card.evidenceOpen).join("").split(p.card.evidenceClose).join("");
+      const neutral = (text: string) => withoutMarkers(text, [p.card.evidenceOpen, p.card.evidenceClose]);
       evidence.push(p.card.handoffs(handoffs.slice(0, 10).map((item) => `- ${item.id} · ${neutral(item.title)} · ${neutral(item.publishedBy.displayName)} · ${formatTime(item.publishedAt)}`)));
     }
+    const memory = this.memoryOpening(input.remoteProjectId, input.locale, code);
+    const knowledge = await this.knowledgeBlock(input.remoteProjectId, input.locale, code);
     const lines = [
       card.title,
       card.workingOn(heading),
       "",
       ...externalRules(p, l),
       ...(ops ? opsRules(f.t) : []),
+      ...memory.rule,
       ...rules.lines,
+      ...knowledge.block,
+      ...memory.block,
       "",
       card.location(f.t.lark.sites[target.site], target.baseToken, target.tableId, target.recordId) + " " + l.rules.externalDefault,
     ];
@@ -838,7 +979,7 @@ export class SessionContextService {
     if (agents.length > 0) lines.push(p.card.agentsFiles(agents));
     return {
       developerInstructions: lines.join("\n"),
-      dynamicTools: sessionToolSpecs("external", input.locale, { ops }),
+      dynamicTools: sessionToolSpecs("external", input.locale, { ops, memory: memory.mounted, docs: knowledge.mounted }),
       ...(rules.version === undefined ? {} : { rulesVersion: rules.version }),
     };
   }
@@ -904,6 +1045,9 @@ export class SessionContextService {
         const f = toolFormat(context.locale);
         const p = f.t.prompt;
         const [lark, ops] = await Promise.all([this.larkMounted(ref.remoteProjectId), this.opsMounted(ref.remoteProjectId)]);
+        const currentKey = ref.requirementNumber === null ? null : formatRequirementNumber(ref.requirementNumber);
+        const memory = this.memoryOpening(ref.remoteProjectId, context.locale, currentKey);
+        const knowledge = await this.knowledgeBlock(ref.remoteProjectId, context.locale, currentKey);
         return {
           developerInstructions: [
             p.requirementTitle,
@@ -916,8 +1060,11 @@ export class SessionContextService {
             ...requirementRules(p),
             ...(lark ? larkRules(f.t.larkTools) : []),
             ...(ops ? opsRules(f.t) : []),
+            ...memory.rule,
+            ...knowledge.block,
+            ...memory.block,
           ].join("\n"),
-          dynamicTools: sessionToolSpecs("requirement", context.locale, { lark, ops }),
+          dynamicTools: sessionToolSpecs("requirement", context.locale, { lark, ops, memory: memory.mounted, docs: knowledge.mounted }),
         };
       }
     }
@@ -1005,7 +1152,7 @@ export class SessionContextService {
 function externalEvidence(record: LarkRecordDto, f: ToolFormat): string[] {
   const p = f.t.prompt;
   const card = f.t.larkTools.card;
-  const neutral = (text: string) => text.split(p.card.evidenceOpen).join("").split(p.card.evidenceClose).join("");
+  const neutral = (text: string) => withoutMarkers(text, [p.card.evidenceOpen, p.card.evidenceClose]);
   const evidence: string[] = [];
   if (record.tags.length > 0) evidence.push(card.tags(record.tags.map((tag) => neutral(tag.name)).join(", ")));
   let budget = CARD_SECTIONS_TOTAL;
@@ -1031,6 +1178,30 @@ function externalEvidence(record: LarkRecordDto, f: ToolFormat): string[] {
     evidence.push(card.links(record.links.slice(0, 20).map((link) => card.linkItem(neutral(link.fieldName), neutral(link.text), link.url))));
   }
   return evidence;
+}
+
+/**
+ * 去掉文字里的起止标记（证据区、记忆段）：人或 Agent 写的内容里带着标记会提前关上那一段，后面的字就落到段外、被当成规则。
+ * 去到不再出现为止——只去一遍的话，`</项目</项目记忆>记忆>` 去掉里层正好又拼出一个完整的标记。
+ */
+export function withoutMarkers(text: string, markers: readonly string[]): string {
+  let current = text;
+  for (;;) {
+    let next = current;
+    for (const marker of markers) {
+      if (marker !== "") next = next.split(marker).join("");
+    }
+    if (next === current) return current;
+    current = next;
+  }
+}
+
+/**
+ * 只给模型看、不用来回查的文字（文档标题、状态、记忆的一行说明）：尖括号换成不会被当成标记的写法。按原样去标记
+ * （`withoutMarkers`）挡不住大小写、空格、全角括号不同的仿冒标记；没有尖括号就拼不出像标记的东西。
+ */
+export function withoutAngles(text: string): string {
+  return text.replace(/[<＜]/gu, "‹").replace(/[>＞]/gu, "›");
 }
 
 /** 房间任务会话的工具范围：外部讨论（X5）、需求房间、项目房间。 */

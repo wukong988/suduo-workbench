@@ -40,6 +40,8 @@ import { formatDateTime, formatRelativeTime } from "../ui/format.js";
 import { Markdown } from "../ui/markdown.js";
 import { requirementPriorityLabel } from "../ui/requirement-priority.js";
 import { useT } from "../i18n/provider.js";
+import { RelatedDocs } from "../features/project-knowledge/RelatedDocs.js";
+import { sessionRequirementTarget } from "../features/project-knowledge/logic.js";
 
 /** 外壳（会话列表）知道的关联需求。 */
 export interface LinkedRequirement {
@@ -94,11 +96,17 @@ export function RequirementMaterials({
   context,
   onRetryContext,
   onNavigate,
+  onOpenDoc,
+  onWrapUp,
 }: {
   context: SessionContextState;
   onRetryContext(): void;
   /** 站内跳转（会话画布不依赖路由上下文）。 */
   onNavigate(path: string): void;
+  /** 打开「相关文档」里的一篇（收绝对路径，交给会话的文件预览）；不给时用自带的只读预览。 */
+  onOpenDoc?: (path: string) => void;
+  /** 交付收尾（K2-4）：替人给这个会话的 Agent 发一条预置的话。不给时不放入口（子会话、评审、试做）。 */
+  onWrapUp?: (() => void) | undefined;
 }) {
   const t = useT();
   const text = t.workbench.requirement;
@@ -132,7 +140,7 @@ export function RequirementMaterials({
         onNavigate={onNavigate}
       />
     ) : (
-      <LarkRowPanel key={item.externalItemId} remoteProjectId={remoteProjectId} item={item} onNavigate={onNavigate} />
+      <LarkRowPanel key={item.externalItemId} remoteProjectId={remoteProjectId} item={item} onNavigate={onNavigate} onOpenDoc={onOpenDoc} onWrapUp={onWrapUp} />
     );
   }
   if (value.requirement === null) {
@@ -155,7 +163,7 @@ export function RequirementMaterials({
       onNavigate={onNavigate}
     />
   ) : (
-    <RequirementPanel key={value.requirement.remoteRequirementId} context={value} linked={value.requirement} onNavigate={onNavigate} />
+    <RequirementPanel key={value.requirement.remoteRequirementId} context={value} linked={value.requirement} onNavigate={onNavigate} onOpenDoc={onOpenDoc} onWrapUp={onWrapUp} />
   );
 }
 
@@ -246,10 +254,14 @@ function RequirementPanel({
   context,
   linked,
   onNavigate,
+  onOpenDoc,
+  onWrapUp,
 }: {
   context: SessionContextDto;
   linked: LinkedRequirementContext;
   onNavigate(path: string): void;
+  onOpenDoc?: ((path: string) => void) | undefined;
+  onWrapUp?: (() => void) | undefined;
 }) {
   const t = useT();
   const text = t.workbench.requirement;
@@ -413,6 +425,16 @@ function RequirementPanel({
         </>
       )}
 
+      {/* 知识库里关联到这条需求的文档（需求文档、技术设计……）；没有就不显示。 */}
+      {context.remoteProjectId === null ? null : (
+        <RelatedDocs
+          projectId={context.remoteProjectId}
+          requirementKey={sessionRequirementTarget(context)?.key ?? null}
+          onOpenDoc={onOpenDoc}
+          wrapUp={onWrapUp === undefined ? undefined : { completed: requirement === undefined ? null : requirement.status === "completed", onRequest: onWrapUp }}
+        />
+      )}
+
       <section className="flex flex-col gap-1.5" aria-labelledby="rm-attachments">
         <h3 id="rm-attachments" className="m-0 text-small font-semibold text-foreground">
           {text.attachments}{attachments === null ? null : <span className="ml-1.5 font-normal text-subtle-foreground">{attachments.length}</span>}
@@ -467,7 +489,19 @@ function RequirementPanel({
  * 内容与 Lark 行详情同一套（LarkRecordContent 的右栏版式）。以本人身份读：没登录等情况照行详情的说明（登录可就地完成），
  * 上面显示开会话时记下的标题；读不到时说明原因、可重试。项目已断开 Lark 看板、这一行来自之前接的表时同行详情注明（需求看板接入 Lark 4.11）。
  */
-function LarkRowPanel({ remoteProjectId, item, onNavigate }: { remoteProjectId: string; item: SessionExternalItemDto; onNavigate(path: string): void }) {
+function LarkRowPanel({
+  remoteProjectId,
+  item,
+  onNavigate,
+  onOpenDoc,
+  onWrapUp,
+}: {
+  remoteProjectId: string;
+  item: SessionExternalItemDto;
+  onNavigate(path: string): void;
+  onOpenDoc?: ((path: string) => void) | undefined;
+  onWrapUp?: (() => void) | undefined;
+}) {
   const t = useT();
   const text = t.larkBoard.session.materials;
   const queryClient = useQueryClient();
@@ -577,6 +611,14 @@ function LarkRowPanel({ remoteProjectId, item, onNavigate }: { remoteProjectId: 
           </div>
         )}
       </LarkGate>
+      {/* 知识库里关联到这一行的文档（按 LK-n 对上）：在本机，和 Lark 登录与否无关。 */}
+      <RelatedDocs
+        projectId={remoteProjectId}
+        requirementKey={item.number === null ? null : formatExternalItemNumber("lark", item.number)}
+        onOpenDoc={onOpenDoc}
+        // Lark 的分列是团队自己起的名字，SuDuo 不知道哪一列算做完：不提示，入口照给。
+        wrapUp={onWrapUp === undefined ? undefined : { completed: null, onRequest: onWrapUp }}
+      />
     </div>
   );
 }

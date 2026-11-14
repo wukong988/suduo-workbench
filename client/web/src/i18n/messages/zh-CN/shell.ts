@@ -174,6 +174,8 @@ export const shell = {
       ops: "运维账号",
       board: "外部看板",
       rules: "AI 规范",
+      knowledge: "知识库",
+      memory: "记忆",
     },
     nameLabel: "项目名称",
     nameEmpty: "项目名称不能为空",

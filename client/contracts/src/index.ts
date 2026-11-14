@@ -20,3 +20,5 @@ export * from "./lark.js";
 export * from "./lark-board.js";
 export * from "./local-auth.js";
 export * from "./ops.js";
+export * from "./project-memory.js";
+export * from "./project-knowledge.js";

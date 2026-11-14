@@ -206,6 +206,21 @@ export const timeline = {
       suduo_lark_comment_list: "读取 Lark 行的评论",
       suduo_lark_comment_create: "在 Lark 里发评论",
     },
+    /** 项目记忆工具（ADR-0028）的动作名；有名字时写成「记一条记忆 · ‹名字›」。 */
+    memoryLabels: {
+      suduo_memory_list: "列记忆",
+      suduo_memory_read: "读记忆",
+      suduo_memory_save: "记一条记忆",
+      suduo_memory_delete: "删一条记忆",
+    },
+    memoryNamed: (label: string, name: string) => `${label} · ${name}`,
+    /** 知识库工具（K2-2）的动作名；后面接关键字或文件名（「搜知识库 · nginx」「读文档 · 总架构.md」）。 */
+    docsLabels: {
+      suduo_docs_search: "搜知识库",
+      suduo_docs_outline: "看文档大纲",
+      suduo_docs_read: "读文档",
+      suduo_docs_check: "知识库体检",
+    },
     roomLabels: {
       suduo_room_history: "翻看房间消息",
       suduo_room_search: "搜索房间消息",

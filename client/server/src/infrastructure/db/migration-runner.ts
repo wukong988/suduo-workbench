@@ -135,7 +135,17 @@ const SESSION_LIST_MARKS_URL = new URL(
   import.meta.url,
 );
 
-const V2_MIGRATION_VERSIONS = new Set([1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]);
+const PROJECT_MEMORIES_URL = new URL(
+  "./migrations/033_project_memories.sql",
+  import.meta.url,
+);
+
+const PROJECT_KNOWLEDGE_URL = new URL(
+  "./migrations/034_project_knowledge.sql",
+  import.meta.url,
+);
+
+const V2_MIGRATION_VERSIONS = new Set([1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34]);
 
 export function loadM1Migrations(): Migration[] {
   return [
@@ -263,6 +273,16 @@ export function loadM1Migrations(): Migration[] {
       version: 32,
       name: "session_list_marks",
       sql: readFileSync(SESSION_LIST_MARKS_URL, "utf8"),
+    },
+    {
+      version: 33,
+      name: "project_memories",
+      sql: readFileSync(PROJECT_MEMORIES_URL, "utf8"),
+    },
+    {
+      version: 34,
+      name: "project_knowledge",
+      sql: readFileSync(PROJECT_KNOWLEDGE_URL, "utf8"),
     },
   ];
 }

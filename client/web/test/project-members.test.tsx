@@ -209,7 +209,7 @@ describe("我在项目里的角色（K11）", () => {
 describe("项目设置 › 成员（管理员视角）", () => {
   it("分页签：常规 / 成员 / 运维账号（云端不支持外部看板、AI 规范时不显示那两个）；常规页不置灰", async () => {
     await render(<ProjectSettingsDialog project={project()} open onOpenChange={() => undefined} />);
-    expect($$("project-settings-tab").map((item) => item.dataset["tab"])).toEqual(["general", "members", "ops"]);
+    expect($$("project-settings-tab").map((item) => item.dataset["tab"])).toEqual(["general", "members", "ops", "knowledge", "memory"]);
     expect($("project-settings-admin-only")).toBeNull();
     expect(($("project-settings-name") as HTMLInputElement).disabled).toBe(false);
     expect(($("project-settings-archive") as HTMLButtonElement).disabled).toBe(false);
@@ -379,7 +379,7 @@ describe("项目设置（成员视角）", () => {
   it("云端支持外部看板时有「外部看板」页签，里面按角色置灰", async () => {
     apiMocks.testRequirementsSettings.mockResolvedValue({ reachable: true, features: ["external_board_v1"], version: null });
     await render(<ProjectSettingsDialog project={project({ myRole: "member" })} open onOpenChange={() => undefined} />);
-    expect($$("project-settings-tab").map((item) => item.dataset["tab"])).toEqual(["general", "members", "ops", "board"]);
+    expect($$("project-settings-tab").map((item) => item.dataset["tab"])).toEqual(["general", "members", "ops", "board", "knowledge", "memory"]);
     await press(tab("board"));
     expect(($("lark-board-connect") as HTMLButtonElement).disabled).toBe(true);
   });

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { formatRequirementNumber } from "@suduo/cloud-contracts";
@@ -133,6 +133,8 @@ export interface NotesSnapshot {
 
 export async function readNotes(dir: RequirementDir): Promise<NotesSnapshot> {
   const path = join(dir.relativePath, NOTES_FILE);
+  // 笔记文件本身是指到项目外的符号链接时不读（外面的内容会被当成笔记抄进项目里）。
+  await assertWritableInsideProject(dir.projectRoot, join(dir.absolutePath, NOTES_FILE));
   try {
     const content = await readFile(join(dir.absolutePath, NOTES_FILE), "utf8");
     return { path, content, sha256: sha256(content) };
@@ -168,6 +170,8 @@ export async function saveNotes(
   let backupPath: string | null = null;
   if (current.content !== null && current.content !== content) {
     const historyDir = join(dir.absolutePath, NOTES_HISTORY_DIR);
+    // 存档目录也可能是仓库里提交的、指到项目外的符号链接：写之前同样确认。
+    await assertWritableInsideProject(dir.projectRoot, historyDir);
     await mkdir(historyDir, { recursive: true, mode: 0o700 });
     const stamp = new Date().toISOString().replace(/[:.]/gu, "-");
     const backupName = `${stamp}.md`;
@@ -175,7 +179,8 @@ export async function saveNotes(
     backupPath = join(dir.relativePath, NOTES_HISTORY_DIR, backupName);
   }
   const target = join(dir.absolutePath, NOTES_FILE);
-  const staging = `${target}.${process.pid}.${Date.now()}.tmp`;
+  // 暂存文件名带一段随机数：同一毫秒里两次写（两处同时追加）不会抢同一个暂存文件。
+  const staging = `${target}.${process.pid}.${Date.now()}.${randomBytes(4).toString("hex")}.tmp`;
   await writeFile(staging, content, { mode: 0o600 });
   await rename(staging, target);
   return {

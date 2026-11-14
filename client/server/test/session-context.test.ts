@@ -507,6 +507,8 @@ describe("SessionContextService.describe / toolContext / rebuildSetup", () => {
       projectRoot: root,
       remoteProjectId: "proj-1",
       projectName: "商家端",
+      // 会话所属需求的编号：知识库搜索据此把这条需求的文档排在前面（K2-2）。
+      targetKey: "REQ-1",
       requirement: { remoteRequirementId: "req-1", startVersion: 2, startedAt: "2026-09-26T00:00:00.000Z", anchorKnown: true },
     });
     const createdAt = Date.parse("2026-09-27T05:00:00.000Z");

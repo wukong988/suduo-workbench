@@ -29,10 +29,10 @@ import type {
   RoomDto,
 } from "@suduo/cloud-contracts";
 import { formatExternalItemNumber, PROJECT_ROLES, REQUIREMENT_COMMENT_MAX_FILES, REQUIREMENT_PRIORITIES, type ProjectRole } from "@suduo/cloud-contracts";
-import type { Locale, RuntimeToolSpec } from "@suduo/client-contracts";
+import { isSuDuoMemoryWriteToolName, type Locale, type RuntimeToolSpec } from "@suduo/client-contracts";
 import { ApiError } from "./api-error.js";
 import { pathKey } from "./project-service.js";
-import { messagesFor, type ServerMessages } from "../i18n/messages/index.js";
+import { allMessages, messagesFor, type ServerMessages } from "../i18n/messages/index.js";
 import type { SessionService, SessionThreadSetup } from "./session-service.js";
 import type { DatabasePort } from "../infrastructure/db/database-port.js";
 import type { ProjectRepository } from "../infrastructure/db/repositories/project-repository.js";
@@ -1073,11 +1073,26 @@ export function adjustThreadSetup(
 ): SessionThreadSetup {
   const kept = setup.dynamicTools === undefined || options.dropTools === undefined ? setup.dynamicTools : setup.dynamicTools.filter((tool) => !options.dropTools!(tool.name));
   const tools = kept === undefined || options.addTools === undefined ? kept : [...kept, ...options.addTools.filter((tool) => !kept.some((existing) => existing.name === tool.name))];
+  // 项目记忆的写工具被去掉的会话（委派子会话、评审、试做，ADR-0028 R7）：开场里「什么时候记」那条换成「这里只能读」。
+  const hadMemoryWrite = (setup.dynamicTools ?? []).some((tool) => isSuDuoMemoryWriteToolName(tool.name));
+  const keepsMemoryWrite = (kept ?? []).some((tool) => isSuDuoMemoryWriteToolName(tool.name));
+  const instructions = hadMemoryWrite && !keepsMemoryWrite ? memoryRuleReadOnly(setup.developerInstructions ?? "") : (setup.developerInstructions ?? "");
   return {
     ...setup,
+    ...(instructions === (setup.developerInstructions ?? "") ? {} : { developerInstructions: instructions }),
     ...(options.role === undefined
       ? {}
-      : { developerInstructions: [setup.developerInstructions ?? "", options.role].filter((text) => text !== "").join("\n\n") }),
+      : { developerInstructions: [instructions, options.role].filter((text) => text !== "").join("\n\n") }),
     ...(tools === undefined ? {} : { dynamicTools: tools }),
   };
+}
+
+/** 把开场里项目记忆的「什么时候记」换成「这个会话里只能读」（哪种语言写的就换成哪种语言的）。 */
+function memoryRuleReadOnly(instructions: string): string {
+  for (const t of allMessages()) {
+    for (const rule of [t.memory.prompt.rule, t.memory.prompt.ruleOnRequest]) {
+      if (instructions.includes(rule)) return instructions.replace(rule, t.memory.prompt.ruleReadOnly);
+    }
+  }
+  return instructions;
 }

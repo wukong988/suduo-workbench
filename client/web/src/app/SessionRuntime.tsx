@@ -672,6 +672,15 @@ export function SessionRuntime(props: {
     if (queue.status === "paused") showMessage(t.collab.share.handoffQueuedPaused, "info");
   };
   /**
+   * 交付收尾（知识库 K2-4，KW1–KW4）：替用户发一条请 Agent 做收尾的话——先查清楚、列出打算做的事，等人逐项确认再动手。
+   * 和交接包同一种做法：只入队（经调度，时间线可见），SuDuo 自己不改文档。委派子会话、评审、试做没有这个入口。
+   */
+  const canWrapUp = canShare && context.status === "ready" && session.relation !== "delegate" && session.relation !== "review" && session.relation !== "trial";
+  const requestWrapUp = () => {
+    setQueue((current) => enqueueItem(current, { id: crypto.randomUUID(), text: t.projectKnowledge.wrapUp.message, attachmentIds: [] }));
+    showMessage(queue.status === "paused" ? t.collab.share.handoffQueuedPaused : t.projectKnowledge.wrapUp.queued, "info");
+  };
+  /**
    * 项目 AI 规范（S11）：会话用的版本与项目当前版本，有新版本时提示、一键应用；协作记录上报的开关。
    * 不用 useQuery（会话页的部分外壳不包 QueryClientProvider），进会话时取一次。
    */
@@ -1210,6 +1219,8 @@ export function SessionRuntime(props: {
             context={context}
             onRetryContext={retryContext}
             onNavigate={navigateInApp}
+            onOpenDoc={(path) => void openPreview(path)}
+            onWrapUp={canWrapUp ? requestWrapUp : undefined}
           />
         }
         fileTree={
