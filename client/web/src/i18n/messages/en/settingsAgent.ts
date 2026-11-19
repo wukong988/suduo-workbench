@@ -239,8 +239,8 @@ export const settingsAgent = {
         ask: { files: "Asks before editing", commands: "Asks before running", network: "Asks before going online" },
         auto: {
           files: "Edits in the project folder without asking, asks outside it",
-          commands: "Common file commands (like mkdir, mv) without asking, asks for others",
-          network: "Asks before going online",
+          commands: "Runs in a sandbox without asking (can write only inside the project folder), asks when it needs to leave the sandbox",
+          network: "Asks per address inside the sandbox",
         },
         full: { files: "Unrestricted", commands: "Unrestricted", network: "Allowed" },
       },
@@ -255,7 +255,7 @@ export const settingsAgent = {
       codex:
         "Codex runs in a sandbox; “beyond it” means writing outside the local folder, going online, or anything else the sandbox blocks.",
       claude:
-        "Except in Read-only, actions you've already allowed in Claude Code's own settings aren't asked about either. Read-only keeps only reading files, searching, looking things up online, and SuDuo's own tools.",
+        "Except in Read-only, actions you've already allowed in Claude Code's own settings aren't asked about either. Read-only keeps only reading files, searching, looking things up online, and SuDuo's own tools. In “Ask when out of bounds”, commands run in Claude Code's sandbox (built in on macOS; needs bubblewrap on Linux); where the sandbox isn't available, every command is still asked about.",
       opencode:
         "SuDuo passes these permission rules to OpenCode when it starts. Read-only keeps only reading files, searching, looking things up online, and SuDuo's own tools.",
     },

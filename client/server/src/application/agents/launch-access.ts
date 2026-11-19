@@ -42,10 +42,10 @@ const CLAUDE_PROVIDER_SWITCHES = [
  * `claude-launch-<接入指纹>-readonly.json`（多关 hooks）。按指纹命名：接入变了写新文件，写好后再清理旧的，
  * 不会出现「刚生成给查询用、就被设置监听删掉」的竞态（A2 第二轮复核）。
  */
-const CLAUDE_LAUNCH_FILE = /^claude-launch(-[0-9a-f]{12})?(-readonly)?\.json$/;
+const CLAUDE_LAUNCH_FILE = /^claude-launch(-[0-9a-f]{12})?(-readonly|-sandbox-[0-9a-f]{12})?\.json$/;
 
-function claudeLaunchFileName(fingerprint: string, readonly: boolean): string {
-  return `claude-launch-${fingerprint}${readonly ? "-readonly" : ""}.json`;
+function claudeLaunchFileName(fingerprint: string, readonly: boolean, sandbox: string | null = null): string {
+  return `claude-launch-${fingerprint}${readonly ? "-readonly" : sandbox === null ? "" : `-sandbox-${sandbox}`}.json`;
 }
 
 export interface LaunchAccessDeps {
@@ -116,7 +116,7 @@ export class LaunchAccess {
    * 用 Claude 自己的时删掉所有设置文件、返回 null（行为与没有 A2 时一样）。只读档的文件里另有 `disableAllHooks`（S0）。
    * `fingerprint` 是 env 的 JSON（只在内存里比较，不进日志），开回合时据此判断要不要重启查询。
    */
-  claudeLaunch(readonly: boolean): ClaudeLaunch | null {
+  claudeLaunch(readonly: boolean, sandbox?: JsonValue): ClaudeLaunch | null {
     const env = this.claudeLaunchEnv();
     const dir = this.deps.secretsDir;
     if (env === null || dir === null) {
@@ -125,8 +125,10 @@ export class LaunchAccess {
     }
     const fingerprint = JSON.stringify(env);
     const hash = shortHash(fingerprint);
-    const path = join(dir, claudeLaunchFileName(hash, readonly));
-    writeIfChanged(path, claudeLaunchSettings(env, readonly));
+    // 自动档的沙箱配置（ADR-0031）也写进这份文件：SDK 不允许「设置是文件路径」的同时另传 sandbox 选项，
+    // 而 Key 又不能改成内联设置（那样会出现在命令行参数里）。沙箱配置不同就是不同的文件。
+    const path = join(dir, claudeLaunchFileName(hash, readonly, sandbox === undefined ? null : shortHash(JSON.stringify(sandbox))));
+    writeIfChanged(path, sandbox === undefined ? claudeLaunchSettings(env, readonly) : { ...claudeLaunchSettings(env, readonly), sandbox });
     this.removeClaudeLaunchFiles(hash);
     return { settingsPath: path, fingerprint };
   }
@@ -152,7 +154,8 @@ export class LaunchAccess {
     }
     for (const name of names) {
       if (!CLAUDE_LAUNCH_FILE.test(name)) continue;
-      if (keepHash !== null && (name === claudeLaunchFileName(keepHash, false) || name === claudeLaunchFileName(keepHash, true))) continue;
+      // 当前接入的几份（普通、只读、带沙箱配置的）都留着。
+      if (keepHash !== null && name.startsWith(`claude-launch-${keepHash}`)) continue;
       try {
         removeSecretFile(join(dir, name));
       } catch {

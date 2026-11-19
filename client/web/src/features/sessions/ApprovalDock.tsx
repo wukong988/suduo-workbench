@@ -1228,6 +1228,8 @@ function requestOf(payload: JsonValue): Record<string, JsonValue> {
 export function approvalQuestion(kind: ApprovalKind, payload: JsonValue, t: Messages = messagesFor(currentLocale()), agent: string | null = null): string {
   const question = t.conversation.approval.question;
   if (kind === "command" && requestOf(payload)["kind"] === "writeStdin") return question.stdin(agent);
+  // Claude Code 自动档的沙箱里，命令要联网（按主机问，ADR-0031）。
+  if (requestOf(payload)["toolName"] === "SandboxNetworkAccess" && typeof requestOf(payload)["host"] === "string") return question.network(agent);
   switch (kind) {
     case "command":
       return question.command(agent);

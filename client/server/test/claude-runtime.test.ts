@@ -179,6 +179,22 @@ describe("权限档位与审批卡", () => {
     expect(claudePermissionOptions("ask")).toMatchObject({ permissionMode: "default", settingSources: ["user", "project", "local"], strictMcpConfig: false, allowedTools: [] });
     expect(claudePermissionOptions("full").allowedTools).not.toContain("mcp__suduo");
     expect(claudePermissionOptions("auto")).toMatchObject({ permissionMode: "acceptEdits" });
+    // 自动档：命令在沙箱里跑、不再逐条问；SuDuo 的密钥目录、受保护目录配成沙箱的拒读 / 拒写（只靠 Read / Edit 拒绝规则挡不住命令行，实测）。
+    expect(claudePermissionOptions("auto", { dirs: ["/data/secrets"], files: ["/data/cloud-token.json"] }, ["/data/capabilities/skills"]).sandbox).toEqual({
+      enabled: true,
+      autoAllowBashIfSandboxed: true,
+      failIfUnavailable: false,
+      allowUnsandboxedCommands: true,
+      filesystem: { denyRead: ["/data/secrets", "/data/cloud-token.json"], denyWrite: ["/data/capabilities/skills"] },
+      // 接入用的 Key 在 Claude 进程的环境里：沙箱里的命令看不到。
+      credentials: { envVars: [{ name: "ANTHROPIC_API_KEY", mode: "deny" }, { name: "ANTHROPIC_AUTH_TOKEN", mode: "deny" }] },
+    });
+    // 路径里的通配字符换成「?」：沙箱按通配解释，原样传进去拒读不生效（实测）。
+    expect(claudePermissionOptions("auto", ["/Users/me/data [1]/secrets"]).sandbox?.filesystem.denyRead).toEqual(["/Users/me/data ?1?/secrets"]);
+    // 别的档位不带沙箱：询问档照旧逐条问，完全访问档照旧都不问。
+    expect(claudePermissionOptions("ask").sandbox).toBeUndefined();
+    expect(claudePermissionOptions("full").sandbox).toBeUndefined();
+    expect(claudePermissionOptions("readonly").sandbox).toBeUndefined();
     expect(claudePermissionOptions("full")).toMatchObject({ permissionMode: "bypassPermissions", allowDangerouslySkipPermissions: true });
     const readonly = claudePermissionOptions("readonly");
     // 用户级设置里的 Key / 网关要生效（否则评审、讨论报 Not logged in）；项目设置不加载，hooks 关掉（技术设计 D-T4）。
@@ -213,6 +229,17 @@ describe("权限档位与审批卡", () => {
     });
     expect(describePermission("mcp__github__create_issue", {}, { cwd: "/repo", toolUseId: "tu" })).toMatchObject({ kind: "other", subject: "tool", request: { command: "github · create_issue" } });
     expect(describePermission("WebFetch", { url: "https://x.test" }, { cwd: "/repo", toolUseId: "tu" })).toMatchObject({ request: { command: "WebFetch https://x.test" } });
+    // 自动档的沙箱里命令要联网：按主机问。
+    expect(describePermission("SandboxNetworkAccess", { host: "registry.npmjs.org" }, { cwd: "/repo", toolUseId: "tu" })).toMatchObject({
+      kind: "other",
+      subject: "permission",
+      request: { toolName: "SandboxNetworkAccess", host: "registry.npmjs.org", command: "registry.npmjs.org" },
+      display: { command: "registry.npmjs.org" },
+    });
+    // 带端口的显示端口；带了被拦路径也仍是联网确认；认不出地址时退回通用的确认卡（不弹没有地址的联网确认）。
+    expect(describePermission("SandboxNetworkAccess", { host: "db.internal", port: 5432 }, { cwd: "/repo", toolUseId: "tu", blockedPath: "/x" })).toMatchObject({ request: { host: "db.internal", command: "db.internal:5432" } });
+    expect(describePermission("SandboxNetworkAccess", {}, { cwd: "/repo", toolUseId: "tu" })).toMatchObject({ subject: "tool", request: { toolName: "SandboxNetworkAccess" } });
+    expect(describePermission("SandboxNetworkAccess", {}, { cwd: "/repo", toolUseId: "tu" }).request).not.toHaveProperty("host");
   });
 
   it("片段 diff：首尾相同的行作上下文，只标改动行", () => {
@@ -495,7 +522,7 @@ describe("Claude 运行时", () => {
     expect(context.queries[0]!.received).toHaveLength(2);
   });
 
-  it("档位：同类之间直接切换；跨只读要重启查询；改模型；续接时令牌换到活着的查询上；登录失效回调", async () => {
+  it("档位：询问 → 自动要重启查询（自动档带沙箱，启动时定）；跨只读也重启；改模型；续接时令牌换到活着的查询上；登录失效回调", async () => {
     const context = setup();
     const threadRef = await started(context);
     await context.runtime.startTurn(turnInput(threadRef, "一"));
@@ -503,22 +530,29 @@ describe("Claude 运行时", () => {
     context.queries[0]!.emit(success);
     await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(1));
     await context.runtime.startTurn({ ...turnInput(threadRef, "二", "auto"), model: "claude-opus-x" });
-    // 档位与模型在回合开始时生效
-    await vi.waitFor(() => expect(context.queries[0]!.calls).toEqual(expect.arrayContaining(["setPermissionMode:acceptEdits", "setModel:claude-opus-x"])));
-    context.queries[0]!.emit(assistant("m", [{ type: "text", text: "Please run /login" }], { error: "authentication_failed" }));
-    context.queries[0]!.emit({ ...success, is_error: true, result: "Please run /login" });
-    await vi.waitFor(() => expect(context.authRequired()).toBe(1));
-
-    await context.runtime.startThread({ mode: "resume", sessionId: "s-1", threadRef, projectRoot: "/repo", workspaceRoots: ["/repo"], approvalMode: "auto", toolServer: { ...toolServer, token: "tok-2" } });
-    expect(context.queries[0]!.calls).toContain("setMcpServers");
-
-    // 完全访问要在启动时允许跳过权限检查：也重启查询
-    expect(sameQueryShape("auto", "full")).toBe(false);
-    expect(sameQueryShape("ask", "auto")).toBe(true);
-    await context.runtime.startTurn(turnInput(threadRef, "三", "readonly"));
+    // 自动档：命令在沙箱里跑、不再逐条问（ADR-0031）。沙箱是启动参数，所以换一条查询（续接，历史不丢），模型随新查询生效。
     await vi.waitFor(() => expect(context.queries).toHaveLength(2));
     expect(context.queries[0]!.calls).toContain("close");
     expect(context.queries[1]!.options).toMatchObject({
+      permissionMode: "acceptEdits",
+      model: "claude-opus-x",
+      sandbox: { enabled: true, autoAllowBashIfSandboxed: true, failIfUnavailable: false, allowUnsandboxedCommands: true },
+    });
+    context.queries[1]!.emit(assistant("m", [{ type: "text", text: "Please run /login" }], { error: "authentication_failed" }));
+    context.queries[1]!.emit({ ...success, is_error: true, result: "Please run /login" });
+    await vi.waitFor(() => expect(context.authRequired()).toBe(1));
+
+    await context.runtime.startThread({ mode: "resume", sessionId: "s-1", threadRef, projectRoot: "/repo", workspaceRoots: ["/repo"], approvalMode: "auto", toolServer: { ...toolServer, token: "tok-2" } });
+    expect(context.queries[1]!.calls).toContain("setMcpServers");
+
+    // 完全访问要在启动时允许跳过权限检查：也重启查询
+    expect(sameQueryShape("auto", "full")).toBe(false);
+    expect(sameQueryShape("ask", "auto")).toBe(false);
+    expect(sameQueryShape("auto", "auto")).toBe(true);
+    await context.runtime.startTurn(turnInput(threadRef, "三", "readonly"));
+    await vi.waitFor(() => expect(context.queries).toHaveLength(3));
+    expect(context.queries[1]!.calls).toContain("close");
+    expect(context.queries[2]!.options).toMatchObject({
       permissionMode: "dontAsk",
       strictMcpConfig: true,
       settingSources: ["user"],

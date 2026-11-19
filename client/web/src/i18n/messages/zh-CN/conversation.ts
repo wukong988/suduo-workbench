@@ -335,6 +335,8 @@ export const conversation = {
       other: (agent: string | null) => `${agent ?? "Agent"} 请你确认后继续`,
       /** 命令审批里向已在运行的命令（终端）输入内容。 */
       stdin: (agent: string | null) => `${agent ?? "Agent"} 想向正在运行的命令输入内容`,
+      /** Claude Code 自动档：命令在沙箱里跑，要联网时按主机问。 */
+      network: (agent: string | null) => `${agent ?? "Agent"} 的命令要联网，访问这个地址`,
     },
     editFiles: (count: number, agent: string | null) => `${agent ?? "Agent"} 想修改 ${String(count)} 个文件`,
     /** 多个待确认时：眼下处理的总是第 1 个。 */

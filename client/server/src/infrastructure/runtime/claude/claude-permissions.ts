@@ -28,6 +28,9 @@ export const CLAUDE_WRITE_TOOLS = [
   "Skill",
 ] as const;
 
+/** Claude 接入用的 Key 所在的环境变量：自动档的沙箱里对命令隐藏（ADR-0031）。 */
+export const CLAUDE_KEY_ENV_VARS = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"] as const;
+
 /** 一条查询启动时定下的权限相关参数（只读档的几项改了要重启查询）。 */
 export interface ClaudePermissionOptions {
   permissionMode: "default" | "acceptEdits" | "bypassPermissions" | "dontAsk";
@@ -51,6 +54,20 @@ export interface ClaudePermissionOptions {
   env?: Record<string, string>;
   allowedTools: string[];
   disallowedTools: string[];
+  /**
+   * 自动档在沙箱里跑命令（ADR-0031）：沙箱里的命令不再逐条问人，写只能落在会话目录里，联网、要出沙箱的命令照旧来问。
+   * 平台不支持或缺依赖时不报错、照没有沙箱的样子跑——那时命令仍然逐条问（autoAllowBashIfSandboxed 只在真进了沙箱时生效）。
+   * 拒读 / 拒写的目录另外配在这里：实测只靠 disallowedTools 里的 Read / Edit 规则，沙箱里的 `cat`、`echo >` 挡不住。
+   */
+  sandbox?: {
+    enabled: true;
+    autoAllowBashIfSandboxed: true;
+    failIfUnavailable: false;
+    allowUnsandboxedCommands: true;
+    filesystem: { denyRead: string[]; denyWrite: string[] };
+    /** 沙箱里的命令看不到接入用的 Key（用 SuDuo 保管的 Key 时它在 Claude 进程的环境里；原来 `env` 这类命令要逐条确认）。 */
+    credentials: { envVars: Array<{ name: string; mode: "deny" }> };
+  };
 }
 
 /**
@@ -63,6 +80,8 @@ export interface ClaudePermissionOptions {
 export function claudePermissionOptions(
   mode: RuntimeApprovalMode,
   protectedPaths: readonly string[] | { dirs: readonly string[]; files: readonly string[] } = [],
+  /** 所有档位都拒写的目录（SuDuo 能力库的 Skill 与 Claude 插件目录）：自动档的沙箱里也要挡住命令行去写。 */
+  writeProtectedDirs: readonly string[] = [],
 ): ClaudePermissionOptions {
   const suDuoTools = "mcp__" + SUDUO_MCP_SERVER_NAME;
   const protectedDirs = "dirs" in protectedPaths ? protectedPaths.dirs : protectedPaths;
@@ -95,7 +114,19 @@ export function claudePermissionOptions(
     case "ask":
       return { ...common, permissionMode: "default" };
     case "auto":
-      return { ...common, permissionMode: "acceptEdits" };
+      // 改文件不问（acceptEdits），命令在沙箱里跑、不再逐条问（与 Codex 的自动档对齐，ADR-0031）。
+      return {
+        ...common,
+        permissionMode: "acceptEdits",
+        sandbox: {
+          enabled: true,
+          autoAllowBashIfSandboxed: true,
+          failIfUnavailable: false,
+          allowUnsandboxedCommands: true,
+          filesystem: { denyRead: [...protectedDirs, ...protectedFiles].map(sandboxPath), denyWrite: writeProtectedDirs.map(sandboxPath) },
+          credentials: { envVars: CLAUDE_KEY_ENV_VARS.map((name) => ({ name, mode: "deny" as const })) },
+        },
+      };
     case "full":
       return { ...common, permissionMode: "bypassPermissions", allowDangerouslySkipPermissions: true };
   }
@@ -132,6 +163,14 @@ export function claudeAbsoluteFileRule(tool: "Read" | ClaudeFileWriteTool, file:
   return `${tool}(//${claudeRulePath(file)})`;
 }
 
+/**
+ * 沙箱拒读 / 拒写清单里的路径：沙箱按通配解释，路径里的 `[ ] { } ( ) * ? ! #` 换成 `?`（各匹配一个字符）。
+ * 实测（2026-11-18）：数据目录叫 `data [1]` 时原样传进去拒读不生效，换成 `data ?1?` 才挡得住——和上面 Read 规则是同一个坑。
+ */
+function sandboxPath(target: string): string {
+  return target.replace(/[[\]{}()*?!#]/g, "?");
+}
+
 function claudeRulePath(target: string): string {
   const posix = target.replace(/\\/g, "/").replace(/\/+$/, "");
   const drive = /^([A-Za-z]):\//.exec(posix);
@@ -142,14 +181,14 @@ function claudeRulePath(target: string): string {
 /**
  * 档位之间能不能在同一条查询里切换。只读的启动参数不同；完全访问要在启动时就允许跳过权限检查
  * （实测：没带 allowDangerouslySkipPermissions 启动的查询切不到 bypassPermissions）。这两种都要重启查询
- * （续接，历史不丢）；询问与自动之间直接切换。
+ * （续接，历史不丢）。自动档的沙箱也是启动时定的（ADR-0031），所以询问与自动之间也要重启查询。
  */
 export function sameQueryShape(a: RuntimeApprovalMode, b: RuntimeApprovalMode): boolean {
   return queryShape(a) === queryShape(b);
 }
 
-function queryShape(mode: RuntimeApprovalMode): "readonly" | "bypass" | "normal" {
-  return mode === "readonly" ? "readonly" : mode === "full" ? "bypass" : "normal";
+function queryShape(mode: RuntimeApprovalMode): "readonly" | "bypass" | "sandboxed" | "normal" {
+  return mode === "readonly" ? "readonly" : mode === "full" ? "bypass" : mode === "auto" ? "sandboxed" : "normal";
 }
 
 /** 改文件的内置工具（拒写规则用）。 */

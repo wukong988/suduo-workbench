@@ -218,11 +218,11 @@ export const settingsAgent = {
         auto: { files: "代码目录内可写", commands: "在代码目录内运行，越界前问你", network: "沙箱内不可联网，需要时问你" },
         full: { files: "不受限制", commands: "不受限制", network: "允许" },
       },
-      /** Claude Code：只读 = 只留看文件、搜索、联网；每步确认 = default；越界时确认 = acceptEdits；完全访问 = 跳过权限检查。 */
+      /** Claude Code：只读 = 只留看文件、搜索、联网；每步确认 = default；越界时确认 = acceptEdits + 沙箱（ADR-0031）；完全访问 = 跳过权限检查。 */
       claude: {
         readonly: { files: "只读", commands: "不运行", network: "允许（搜索、读网页）" },
         ask: { files: "改文件前问你", commands: "运行命令前问你", network: "联网前问你" },
-        auto: { files: "项目目录内直接改，目录外问你", commands: "常见文件命令（如 mkdir、mv）不问，其他问你", network: "联网前问你" },
+        auto: { files: "项目目录内直接改，目录外问你", commands: "在沙箱里运行不问你（只能写项目目录内），要出沙箱时问你", network: "沙箱内按地址问你" },
         full: { files: "不受限制", commands: "不受限制", network: "允许" },
       },
       /** OpenCode：SuDuo 启动时按档位注入权限规则（edit / bash / webfetch）。 */
@@ -235,7 +235,8 @@ export const settingsAgent = {
     },
     notes: {
       codex: "Codex 在沙箱里执行；「越界」指要写代码目录以外的地方、联网或做沙箱不允许的事。",
-      claude: "除只读外，你在 Claude Code 自己设置里放行过的操作也不再询问。只读只留看文件、搜索和联网查资料，以及 SuDuo 自己的工具。",
+      claude:
+        "除只读外，你在 Claude Code 自己设置里放行过的操作也不再询问。只读只留看文件、搜索和联网查资料，以及 SuDuo 自己的工具。「越界时确认」下命令在 Claude Code 的沙箱里执行（macOS 自带，Linux 要装 bubblewrap）；系统用不了沙箱时，命令仍然逐条问你。",
       opencode: "SuDuo 启动 OpenCode 时按这一档注入权限规则。只读只留看文件、搜索和联网查资料，以及 SuDuo 自己的工具。",
     },
     /** 其他 ACP Agent：按它自己的模式名换算，只给通用说明。 */
