@@ -39,6 +39,11 @@ const SESSION_TOOLS = [
   "suduo_delegate_wait",
   "suduo_delegate_send",
   "suduo_delegate_cancel",
+  "suduo_delegate_verdict",
+  "suduo_agent_profile_read",
+  "suduo_agent_profile_update",
+  "suduo_delegate_list",
+  "suduo_delegate_diff",
   // 交叉评审（多 Agent 协作 S9）：主会话可以请别人评审。
   "suduo_review_request",
   // 交接包（多 Agent 协作 S11）：只有需求会话有。
@@ -344,17 +349,17 @@ describe("SessionContextService.requirementSetup：开场需求卡", () => {
     expect(card).not.toContain("没有附件");
     expect(card).not.toContain("暂无确认版");
     expect(card).not.toContain("需求没有变化");
-    expect(result.dynamicTools).toHaveLength(19);
+    expect(result.dynamicTools).toHaveLength(24);
   });
 });
 
 describe("工具清单", () => {
-  it("需求会话 19 个（含交接包）；项目会话 16 个（不含发评论与交接包，有建需求）；确认版的三个工具已撤下；说明与参数形状", () => {
+  it("需求会话 24 个（含交接包）；项目会话 21 个（不含发评论与交接包，有建需求）；确认版的三个工具已撤下；说明与参数形状", () => {
     const requirementTools = sessionToolSpecs("requirement", "zh-CN");
     const projectTools = sessionToolSpecs("project", "zh-CN");
     expect(requirementTools.map((tool) => tool.name)).toEqual(ALL_TOOLS);
     expect(projectTools.map((tool) => tool.name)).toEqual(PROJECT_TOOLS);
-    expect(projectTools).toHaveLength(16);
+    expect(projectTools).toHaveLength(21);
     expect(requirementTools.map((tool) => tool.name).filter((name) => name.startsWith("suduo_artifact"))).toEqual([]);
     // 房间任务不读私人会话（R10）：两种房间范围都没有会话工具（MCP 与 dynamicTools 的清单都从这里来，调用时也按它拒绝）。
     for (const scope of ["room", "room_requirement"] as const) {
@@ -376,7 +381,7 @@ describe("工具清单", () => {
     }
   });
 
-  it("projectSetup：项目卡 + 16 个工具；项目名查不到时照样给卡", async () => {
+  it("projectSetup：项目卡 + 21 个工具；项目名查不到时照样给卡", async () => {
     const { root, remote, service } = setup();
     const result = await service.projectSetup({ locale: "zh-CN",  projectRoot: root, remoteProjectId: "proj-1" });
     expect(lines(result.developerInstructions).slice(0, 2)).toEqual([
@@ -389,7 +394,7 @@ describe("工具清单", () => {
     remote.fail.getProject = new ApiError(503, "DEPENDENCY_UNAVAILABLE", "down");
     const degraded = await service.projectSetup({ locale: "zh-CN",  projectRoot: root, remoteProjectId: "proj-1" });
     expect(degraded.developerInstructions).toContain("项目名查不到：需求服务暂时连不上（down）");
-    expect(degraded.dynamicTools).toHaveLength(16);
+    expect(degraded.dynamicTools).toHaveLength(21);
   });
 });
 
@@ -536,25 +541,25 @@ describe("SessionContextService.describe / toolContext / rebuildSetup", () => {
     expect(rebuilt?.developerInstructions.startsWith("# SuDuo 需求会话\n")).toBe(true);
     expect(rebuilt?.developerInstructions).toContain("你在处理需求 REQ-1「商家端-订单详情优化」");
     expect(rebuilt?.developerInstructions).not.toContain("自上次会话");
-    expect(rebuilt?.dynamicTools).toHaveLength(19);
+    expect(rebuilt?.dynamicTools).toHaveLength(24);
 
     // 旧版会话的线程续接失败要重建：新线程没有历史，也给需求卡与工具，并改成新版（审查第 6 条）。
     const legacy = requirementSession({ contextMode: "legacy" });
     const legacyRebuilt = await service.rebuildSetup(legacy.id);
-    expect(legacyRebuilt?.dynamicTools).toHaveLength(19);
+    expect(legacyRebuilt?.dynamicTools).toHaveLength(24);
     expect(refs.getBySessionId(legacy.id)?.contextMode).toBe("tools");
 
     remote.fail.getRequirement = new ApiError(503, "DEPENDENCY_UNAVAILABLE", "down");
     const minimal = await service.rebuildSetup(current.id);
     expect(minimal?.developerInstructions).toContain("你在处理需求 REQ-1「商家端-订单详情优化」。需求详情暂时查不到（需求服务暂时连不上（down））");
-    expect(minimal?.dynamicTools).toHaveLength(19);
+    expect(minimal?.dynamicTools).toHaveLength(24);
 
     const plain = sessions.create({ projectId: project.id, title: "普通会话" });
     expect(await service.rebuildSetup(plain.id)).toBeNull();
     projectRefs.create({ sessionId: plain.id, remoteProjectId: "proj-1" });
     const projectCard = await service.rebuildSetup(plain.id);
     expect(projectCard?.developerInstructions.startsWith("# SuDuo 项目会话")).toBe(true);
-    expect(projectCard?.dynamicTools).toHaveLength(16);
+    expect(projectCard?.dynamicTools).toHaveLength(21);
   });
 
   it("需求查不到时的最小卡照样挂 Lark 工具（项目接了 Lark 看板，X4 复核）；describe 按建会话时挂的工具给 larkTools", async () => {

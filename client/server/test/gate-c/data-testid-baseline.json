@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 1002,
+  "total": 1076,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -163,12 +163,22 @@
       "start-options",
       "start-permission"
     ],
+    "web/src/features/collab/DelegatedBar.tsx": [
+      "delegated-back",
+      "delegated-bar",
+      "delegated-workspace"
+    ],
     "web/src/features/collab/ProjectAiRules.tsx": [
       "project-ai-rules",
       "project-ai-rules-content",
       "project-ai-rules-history",
       "project-ai-rules-save",
       "project-ai-rules-version"
+    ],
+    "web/src/features/collab/RedoDialog.tsx": [
+      "redo-agent",
+      "redo-confirm",
+      "redo-dialog"
     ],
     "web/src/features/collab/RulesNotice.tsx": [
       "rules-apply",
@@ -205,6 +215,26 @@
     ],
     "web/src/features/collab/StallNote.tsx": [
       "stall-note"
+    ],
+    "web/src/features/collab/VerdictSheet.tsx": [
+      "verdict-add-issue",
+      "verdict-choice",
+      "verdict-confirm",
+      "verdict-diff",
+      "verdict-file",
+      "verdict-issue",
+      "verdict-issue-problem",
+      "verdict-sheet"
+    ],
+    "web/src/features/collab/WorkModeChoice.tsx": [
+      "work-mode",
+      "work-mode-apply",
+      "work-mode-button",
+      "work-mode-chip",
+      "work-mode-default",
+      "work-mode-lead",
+      "work-mode-solo",
+      "work-mode-worker"
     ],
     "web/src/features/lark/board/BoardSourceSwitch.tsx": [
       "board-source-switch"
@@ -904,13 +934,33 @@
       "stream-notice"
     ],
     "web/src/features/sessions/stream/DelegationCard.tsx": [
+      "delegation-ask-lead",
+      "delegation-ask-submit",
+      "delegation-attention",
+      "delegation-body",
+      "delegation-brief",
       "delegation-card",
+      "delegation-decide",
+      "delegation-facts",
       "delegation-handback",
+      "delegation-merge",
       "delegation-open",
+      "delegation-record",
+      "delegation-redo",
       "delegation-result",
+      "delegation-resume",
+      "delegation-revert-merge",
+      "delegation-review",
+      "delegation-stat",
       "delegation-status",
+      "delegation-steps",
       "delegation-stop",
+      "delegation-takeover",
+      "delegation-toggle",
+      "delegation-trial",
+      "delegation-verdict",
       "delegation-waiting",
+      "delegation-workspace",
       "queued-cancel",
       "stream-queued"
     ],
@@ -1035,6 +1085,26 @@
       "execution-permission-matrix",
       "permission-readonly-note"
     ],
+    "web/src/features/settings/sections/agents/AgentProfileBlock.tsx": [
+      "agent-profile",
+      "profile-entries",
+      "profile-entry",
+      "profile-entry-add",
+      "profile-entry-input",
+      "profile-entry-retire",
+      "profile-export",
+      "profile-inherited",
+      "profile-issues",
+      "profile-model",
+      "profile-record",
+      "profile-record-add-issue",
+      "profile-record-exclude",
+      "profile-records",
+      "profile-stats",
+      "profile-tier",
+      "profile-tier-row",
+      "profile-tiers"
+    ],
     "web/src/features/settings/sections/agents/AgentsOverview.tsx": [
       "agent-access-alert",
       "agent-enabled-switch",
@@ -1043,6 +1113,24 @@
       "agents-default",
       "agents-list",
       "agents-recheck-all"
+    ],
+    "web/src/features/settings/sections/agents/DelegationBranchesBlock.tsx": [
+      "delegation-branch",
+      "delegation-branches",
+      "delegation-branches-delete"
+    ],
+    "web/src/features/settings/sections/agents/ProfileEntryExtras.tsx": [
+      "profile-entry-history",
+      "profile-entry-history-list",
+      "profile-entry-history-row",
+      "profile-entry-restore",
+      "profile-entry-status",
+      "profile-entry-trial",
+      "profile-entry-trial-cancel",
+      "profile-entry-trial-pending",
+      "profile-suggestion",
+      "profile-suggestion-accept",
+      "profile-suggestion-ignore"
     ],
     "web/src/features/settings/sections/AgentsSection.tsx": [
       "agent-unverified"

@@ -34,6 +34,7 @@ import { probe, STATUS_ICON, useCodexModelHealth } from "../DiagnosticsSection.j
 import { AccessPanel, AgentLoginRow } from "./AccessPanel.js";
 import { AgentModelBlock } from "./AgentModelBlock.js";
 import { AgentPermissionTable } from "./AgentPermissionTable.js";
+import { AgentProfileBlock } from "./AgentProfileBlock.js";
 
 const CODE_CLASS = "min-w-0 flex-1 truncate rounded-sm bg-code-bg px-2.5 py-1.5 font-mono text-small text-foreground";
 
@@ -138,6 +139,9 @@ export function AgentDetail({ agentId }: { agentId: string }) {
             <AgentPermissionTable profile={permissionProfileOf({ id: agentId, channel: agent?.channel ?? null })} agentName={name} />
           </div>
         </SettingsBlock>
+
+        {/* 画像（主理与执行 4.7）：对这家 Agent 各个模型的认识与委派记录，只存本机。 */}
+        <AgentProfileBlock agentId={agentId} />
 
         <DiagnosticsBlock agentId={agentId} />
 

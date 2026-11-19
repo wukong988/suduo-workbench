@@ -1,3 +1,4 @@
+import { DelegatedBar } from "../features/collab/DelegatedBar.js";
 import { RulesNotice } from "../features/collab/RulesNotice.js";
 import { ShareContext } from "../features/collab/share-context.js";
 import { formatExternalItemNumber } from "@suduo/cloud-contracts";
@@ -1311,6 +1312,14 @@ export function SessionRuntime(props: {
             {...(session.kind === "normal" && session.state !== "deleted" && referencesSessions ? { onContinue: () => setContinueOpen(true) } : {})}
             {...(session.kind === "normal" && session.state !== "deleted" && session.relation !== "review" && referencesSessions ? { onReview: () => setReviewOpen(true) } : {})}
             {...(trialId === null ? {} : { trialId })}
+            {...(session.kind === "normal" && session.state !== "deleted" && session.relation !== "delegate" && session.relation !== "review" && session.relation !== "trial"
+              ? {
+                  onWorkMode: (saved: SessionDto) => {
+                    setSession(saved);
+                    props.onSessionChanged?.(saved);
+                  },
+                }
+              : {})}
             {...(canShare
               ? {
                   onShare: {
@@ -1323,6 +1332,7 @@ export function SessionRuntime(props: {
               : {})}
           />
         ) : null}
+        {session?.relation === "delegate" ? <DelegatedBar sessionId={session.id} /> : null}
         {session ? <SessionLinksBar links={session.links} /> : null}
         <RulesNotice status={rulesStatus} onApply={applyRules} />
         {session ? (

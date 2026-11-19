@@ -4,6 +4,9 @@ import {
   REQUIREMENT_STATUSES,
 } from "@suduo/cloud-contracts";
 import {
+  DELEGATION_ISSUE_CATEGORIES,
+  DELEGATION_TASK_TYPES,
+  DELEGATION_VERDICTS,
   REVIEW_FOCUSES,
   REVIEW_SEVERITIES,
   SUDUO_LARK_TOOL_NAMES,
@@ -458,8 +461,20 @@ export const DELEGATION_TOOL_NAMES = [
   "suduo_delegate_wait",
   "suduo_delegate_send",
   "suduo_delegate_cancel",
+  // 主理与执行（ADR-0029）：下验收结论、读画像。
+  "suduo_delegate_verdict",
+  "suduo_agent_profile_read",
+  // 主理 Agent 更新画像（第三步，需求 4.9）。
+  "suduo_agent_profile_update",
+  // 统筹多个委派（7.1 D13）。
+  "suduo_delegate_list",
+  // 读一次委派实际改了什么（ADR-0030：独立目录的改动不在发起会话的目录里）。
+  "suduo_delegate_diff",
 ] as const;
 export type DelegationToolName = (typeof DELEGATION_TOOL_NAMES)[number];
+
+/** 交回（主理与执行 4.2）：只挂在委派的子会话上（建子会话与重建线程时加，不属于任何 scope）。 */
+export const DELEGATE_SUBMIT_TOOL_NAME = "suduo_delegate_submit";
 
 export function isDelegationToolName(name: string): name is DelegationToolName {
   return (DELEGATION_TOOL_NAMES as readonly string[]).includes(name);
@@ -467,7 +482,9 @@ export function isDelegationToolName(name: string): name is DelegationToolName {
 
 function delegationSpecs(locale: Locale, d: ServerMessages["toolSpec"]): Record<DelegationToolName, RuntimeToolSpec> {
   const spec = messagesFor(locale).delegation.spec;
+  const more = messagesFor(locale).acceptance.spec;
   const id = { type: "string", description: spec.wait.delegationId };
+  const strings = (description: string) => ({ type: "array", items: { type: "string" }, description });
   return {
     suduo_agent_list: {
       name: "suduo_agent_list",
@@ -485,6 +502,17 @@ function delegationSpecs(locale: Locale, d: ServerMessages["toolSpec"]): Record<
           files: { type: "array", items: { type: "string" }, description: spec.start.files },
           autoHandback: { type: "boolean", description: spec.start.autoHandback },
           approvalMode: { type: "string", enum: ["readonly", "ask", "auto", "full"], description: spec.start.approvalMode },
+          taskType: { type: "string", enum: [...DELEGATION_TASK_TYPES], description: more.start.taskType },
+          scope: strings(more.start.scope),
+          notDo: strings(more.start.notDo),
+          acceptance: strings(more.start.acceptance),
+          verify: strings(more.start.verify),
+          references: strings(more.start.references),
+          redoOf: { type: "string", description: more.start.redoOf },
+          trial: { type: "boolean", description: more.start.trial },
+          workspace: { type: "string", enum: ["isolated", "shared"], description: more.startWorkspace },
+          model: { type: "string", description: more.startModel },
+          reasoningEffort: { type: "string", description: more.startEffort },
         },
         required: ["agentId", "task"],
         additionalProperties: false,
@@ -509,6 +537,79 @@ function delegationSpecs(locale: Locale, d: ServerMessages["toolSpec"]): Record<
         required: ["delegationId", "message"],
         additionalProperties: false,
       },
+    },
+    suduo_delegate_verdict: {
+      name: "suduo_delegate_verdict",
+      description: more.verdict.description + d.textReturn("suduo_delegate_verdict"),
+      inputSchema: {
+        type: "object",
+        properties: {
+          delegationId: { type: "string", description: more.verdict.delegationId },
+          verdict: { type: "string", enum: [...DELEGATION_VERDICTS], description: more.verdict.verdict },
+          issues: {
+            type: "array",
+            description: more.verdict.issues,
+            items: {
+              type: "object",
+              properties: {
+                category: { type: "string", enum: [...DELEGATION_ISSUE_CATEGORIES], description: more.verdict.category },
+                file: { type: "string", description: more.verdict.file },
+                line: { type: "string", description: more.verdict.line },
+                problem: { type: "string", description: more.verdict.problem },
+                suggestion: { type: "string", description: more.verdict.suggestion },
+              },
+              required: ["category", "problem"],
+              additionalProperties: false,
+            },
+          },
+          note: { type: "string", description: more.verdict.note },
+          merge: { type: "boolean", description: more.verdictMerge },
+        },
+        required: ["delegationId", "verdict"],
+        additionalProperties: false,
+      },
+    },
+    suduo_agent_profile_read: {
+      name: "suduo_agent_profile_read",
+      description: more.profileRead.description + d.textReturn("suduo_agent_profile_read"),
+      inputSchema: { type: "object", properties: { agentId: { type: "string", description: more.profileRead.agentId } }, required: ["agentId"], additionalProperties: false },
+    },
+    suduo_agent_profile_update: {
+      name: "suduo_agent_profile_update",
+      description: more.profileUpdate.description + d.textReturn("suduo_agent_profile_update"),
+      inputSchema: {
+        type: "object",
+        properties: {
+          agentId: { type: "string", description: more.profileUpdate.agentId },
+          action: { type: "string", enum: ["add", "update", "retire", "set_tier"], description: more.profileUpdate.action },
+          entryId: { type: "string", description: more.profileUpdate.entryId },
+          kind: { type: "string", enum: ["notice", "observation"], description: more.profileUpdate.kind },
+          content: { type: "string", description: more.profileUpdate.content },
+          taskType: { type: "string", enum: [...DELEGATION_TASK_TYPES], description: more.profileUpdate.taskType },
+          tier: { type: "string", enum: ["none", "strict", "normal", "free"], description: more.profileUpdate.tier },
+          evidence: { type: "array", items: { type: "string" }, description: more.profileUpdate.evidence },
+          categories: { type: "array", items: { type: "string", enum: [...DELEGATION_ISSUE_CATEGORIES] }, description: more.profileUpdate.categories },
+          scope: { type: "string", enum: ["all", "project"], description: more.profileUpdate.scope },
+          reason: { type: "string", description: more.profileUpdate.reason },
+        },
+        required: ["agentId", "action"],
+        additionalProperties: false,
+      },
+    },
+    suduo_delegate_diff: {
+      name: "suduo_delegate_diff",
+      description: more.diff.description + d.textReturn("suduo_delegate_diff"),
+      inputSchema: {
+        type: "object",
+        properties: { delegationId: { type: "string", description: more.diff.delegationId }, file: { type: "string", description: more.diff.file } },
+        required: ["delegationId"],
+        additionalProperties: false,
+      },
+    },
+    suduo_delegate_list: {
+      name: "suduo_delegate_list",
+      description: more.list + d.textReturn("suduo_delegate_list"),
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
     },
     suduo_delegate_cancel: {
       name: "suduo_delegate_cancel",
@@ -541,6 +642,7 @@ function reviewSpecs(locale: Locale, d: ServerMessages["toolSpec"]): Record<Revi
           agentId: { type: "string", description: spec.request.agentId },
           focus: { type: "array", items: { type: "string", enum: [...REVIEW_FOCUSES] }, description: spec.request.focus },
           note: { type: "string", description: spec.request.note },
+          delegationId: { type: "string", description: spec.request.delegationId },
         },
         required: ["agentId"],
         additionalProperties: false,
@@ -650,6 +752,52 @@ export function reviewerDropsTool(name: string): boolean {
 export function trialDropsTool(name: string): boolean {
   // 运维的写（MySQL 执行、SSH 命令）同对外写：多版并行不应同时改同一个库、同一台服务器（R17 的同一理由）。
   return isDelegationToolName(name) || isReviewToolName(name) || isWriteTool(name) || isOpsWriteTool(name) || name === "suduo_notes_save" || name === "suduo_handoff_submit";
+}
+
+/** 委派的子会话的工具（建子会话时加在 scope 的工具之外）：交回单（主理与执行 4.2）。 */
+export function delegateSubmitSpec(locale: Locale): RuntimeToolSpec {
+  const t = messagesFor(locale);
+  const spec = t.acceptance.spec.submit;
+  const strings = (description: string) => ({ type: "array", items: { type: "string" }, description });
+  return {
+    name: DELEGATE_SUBMIT_TOOL_NAME,
+    description: spec.description + t.toolSpec.textReturn(DELEGATE_SUBMIT_TOOL_NAME),
+    inputSchema: {
+      type: "object",
+      properties: {
+        summary: { type: "string", description: spec.summary },
+        criteria: {
+          type: "array",
+          description: spec.criteria,
+          items: {
+            type: "object",
+            properties: {
+              index: { type: "integer", minimum: 1, description: spec.index },
+              status: { type: "string", enum: ["done", "partial", "not_done"], description: spec.status },
+              evidence: { type: "string", description: spec.evidence },
+            },
+            required: ["index", "status"],
+            additionalProperties: false,
+          },
+        },
+        notDone: strings(spec.notDone),
+        deviations: strings(spec.deviations),
+        assumptions: strings(spec.assumptions),
+        commands: {
+          type: "array",
+          description: spec.commands,
+          items: {
+            type: "object",
+            properties: { command: { type: "string", description: spec.command }, passed: { type: "boolean", description: spec.passed } },
+            required: ["command", "passed"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["summary"],
+      additionalProperties: false,
+    },
+  };
 }
 
 /** 评审会话的工具（建评审会话时加在 scope 的工具之外）。 */
@@ -821,6 +969,7 @@ const KNOWN_TOOL_NAMES = new Set<string>([
   ...LARK_TOOL_NAMES,
   ...OPS_TOOL_NAMES,
   CHANGE_PROPOSE_TOOL_NAME,
+  DELEGATE_SUBMIT_TOOL_NAME,
 ]);
 
 /** 说明与回复文字里提到的 SuDuo 工具名换成 MCP 名（只换认识的工具名，其余原样）。 */
@@ -846,6 +995,9 @@ export function mcpToolSpecsFor(toolNames: readonly string[], locale: Locale): R
   return toolNames.flatMap((name): RuntimeToolSpec[] => {
     const spec = isChangeProposeToolName(name)
       ? changeProposeSpec(locale)
+      : name === DELEGATE_SUBMIT_TOOL_NAME
+      ? // 委派的子会话另加的交回工具（主理与执行 4.2）：不属于任何 scope，这里要单独认（真实链路测出：授予了却没下发）。
+        delegateSubmitSpec(locale)
       : isOpsToolName(name)
       ? ops[name]
       : isLarkToolName(name)

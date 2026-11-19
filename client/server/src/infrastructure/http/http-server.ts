@@ -731,9 +731,11 @@ export function buildHttpServer(
 
   server.get<{ Params: { sessionId: string } }>(
     "/api/v1/sessions/:sessionId/changes",
-    async (request) => ({
-      ...(await dependencies.workspace.listChanges(request.params.sessionId)),
-    }),
+    async (request) =>
+      // 委派的子会话、工作目录已经收进分支：按 git 给它改了什么（照常比目录会把所有文件都算成「已删除」）。
+      (await dependencies.delegations?.stowedChanges(request.params.sessionId)) ?? {
+        ...(await dependencies.workspace.listChanges(request.params.sessionId)),
+      },
   );
 
   server.get<{ Params: { sessionId: string } }>(
@@ -743,7 +745,7 @@ export function buildHttpServer(
       if (!path) {
         throw validation((t) => t.http.diffPathRequired);
       }
-      return dependencies.workspace.diff(request.params.sessionId, path);
+      return (await dependencies.delegations?.stowedDiff(request.params.sessionId, path)) ?? dependencies.workspace.diff(request.params.sessionId, path);
     },
   );
 
@@ -1913,10 +1915,13 @@ function requireObject<T>(value: unknown): T {
   return value as T;
 }
 
-/** 开会话的请求体（多 Agent，ADR-0014）：Agent、审批档、模型、推理强度，都可不传；取值由会话服务校验。 */
+/**
+ * 开会话的请求体（多 Agent，ADR-0014）：Agent、审批档、模型、推理强度，都可不传；取值由会话服务校验。
+ * 分工（主理与执行 4.12）：workMode、workerAgentIds；写得不对或一个执行 Agent 都没有就按单独做，不报错。
+ */
 function sessionStartOptions(value: unknown): SessionStartOptions {
   const body = requireObject<Record<string, unknown>>(value === undefined || value === null ? {} : value);
-  const { agentId, approvalMode, model, reasoningEffort, ...rest } = body;
+  const { agentId, approvalMode, model, reasoningEffort, workMode, workerAgentIds, ...rest } = body;
   if (Object.keys(rest).length > 0) {
     throw validation((t) => t.http.sessionStartFieldsOnly);
   }
@@ -1928,6 +1933,9 @@ function sessionStartOptions(value: unknown): SessionStartOptions {
     ...(approvalMode === undefined ? {} : { approvalMode: approvalMode as NonNullable<SessionStartOptions["approvalMode"]> }),
     ...(model === undefined ? {} : { model: model as NonNullable<SessionStartOptions["model"]> | null }),
     ...(reasoningEffort === undefined ? {} : { reasoningEffort: reasoningEffort as NonNullable<SessionStartOptions["reasoningEffort"]> | null }),
+    ...(workMode === "lead" && Array.isArray(workerAgentIds)
+      ? { workMode: "lead" as const, workerAgentIds: workerAgentIds.filter((id): id is string => typeof id === "string") }
+      : {}),
   };
 }
 

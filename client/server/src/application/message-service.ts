@@ -28,6 +28,7 @@ import type { RuntimeSupervisor } from "./runtime-supervisor.js";
 import { WorkspaceContextResolver } from "./workspace-context.js";
 import { roomTaskParam, sessionRuntimeApprovalMode } from "./approval-mode-cap.js";
 import { sessionHandles } from "./context/session-handles.js";
+import { leadBrief, leadOffNote } from "./collab/lead-brief.js";
 import { SchedulerCancelledError, type SchedulerSource, type TurnScheduler, type TurnTicket } from "./scheduler/turn-scheduler.js";
 import { toolServerTools } from "./runtime-supervisor.js";
 import { messagesFor } from "../i18n/messages/index.js";
@@ -67,6 +68,16 @@ export class MessageService {
 
   setTurnModelResolver(resolve: TurnModelResolver): void {
     this.turnModel = resolve;
+  }
+
+  /**
+   * 发消息时顺带给 Agent 的一句提示（只加给 Agent，账本里的消息照原样）：目前只有「还有没交到你手上的委派结果」
+   * （主理与执行 7.1 D12）。`delivered` 在回合开起来之后调。
+   */
+  private turnNotes: ((sessionId: string, locale: Locale) => { text: string; delivered(): void } | null) | null = null;
+
+  setTurnNotes(provider: (sessionId: string, locale: Locale) => { text: string; delivered(): void } | null): void {
+    this.turnNotes = provider;
   }
 
   async send(
@@ -131,6 +142,14 @@ export class MessageService {
     if (sessionHandles(input.content).length > 0 && toolServerTools(binding.metadata)?.includes("suduo_session_read") === true) {
       runtimeInput.push({ type: "text", text: messagesFor(session.locale).sessionContext.handleHint });
     }
+    // 中途改了分工（主理与执行 R26）：这一条后面附上主理说明，或一句「已改为单独做」。只加给 Agent，账本里的消息照原样；
+    // 回合开起来后清掉标记（没开起来的下一条再附）。
+    const leadNote = session.kind === "normal" ? (session.leadBriefState ?? null) : null;
+    if (leadNote !== null) {
+      runtimeInput.push({ type: "text", text: leadNote === "pending_on" ? leadBrief(session.locale, session.workerAgentIds ?? []) : leadOffNote(session.locale) });
+    }
+    const pendingNote = session.kind === "normal" ? (this.turnNotes?.(sessionId, session.locale) ?? null) : null;
+    if (pendingNote !== null) runtimeInput.push({ type: "text", text: pendingNote.text });
     if (runtimeInput.some((item) => item.type === "skill")) {
       // 失败不阻塞发送：至少让消息发出去，而不是整条消息卡住。
       await this.syncSkillRoots?.(project.rootPath).catch(() => undefined);
@@ -203,6 +222,8 @@ export class MessageService {
         });
       }
       ticket?.started(turn.turnRef.turnId);
+      if (leadNote !== null) this.sessions.clearLeadBriefState(sessionId);
+      pendingNote?.delivered();
       if (queuedEarlier && ticket !== null) {
         // 排队的这一条开起来了：界面据此撤掉排队提示（按 clientTurnId 对上，不靠回合开始事件猜）。
         this.appendQueueEvent(sessionId, threadBinding, "turn.dequeued", { clientTurnId, queueItemId: ticket.id, reason: "started", turnId: turn.turnRef.turnId });

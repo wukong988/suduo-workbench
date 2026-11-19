@@ -2,10 +2,22 @@
 
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AgentProfileDto, AgentProfileEntryDto, DelegationRecordDto } from "@suduo/client-contracts";
 import type { AgentDto, AgentListDto, AgentModelDefaultsDto, AgentModelsResponse, AgentSettingDto, AgentSettingsDto, CodexModelOptionDto } from "@suduo/client-contracts";
 
 const apiMocks = vi.hoisted(() => ({
   agentModels: vi.fn(),
+  agentProfile: vi.fn(),
+  profileEntryHistory: vi.fn(),
+  restoreProfileEntry: vi.fn(),
+  setProfileEntryTrial: vi.fn(),
+  decideProfileSuggestion: vi.fn(),
+  createProfileEntry: vi.fn(),
+  listDelegationRecords: vi.fn(),
+  listDelegationBranches: vi.fn(),
+  deleteDelegationBranches: vi.fn(),
+  setProfileTier: vi.fn(),
+  updateDelegationRecord: vi.fn(),
   agentSettings: vi.fn(),
   checkAgentAccess: vi.fn(),
   codexAccount: vi.fn(),
@@ -155,6 +167,13 @@ const CLAUDE_FALLBACK: AgentModelsResponse = {
 
 let harness: SettingsHarness | null = null;
 
+/** 等查询与弹层渲染完。 */
+async function flush(): Promise<void> {
+  await act(async () => {
+    for (let index = 0; index < 5; index += 1) await Promise.resolve();
+  });
+}
+
 async function open(path: string): Promise<SettingsHarness> {
   harness = await renderSettings(path);
   return harness;
@@ -196,6 +215,9 @@ beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   localStorage.clear();
   apiMocks.agentSettings.mockResolvedValue(agentSettings());
+  apiMocks.agentProfile.mockImplementation(async (agentId: string) => agentProfile(agentId));
+  apiMocks.listDelegationRecords.mockResolvedValue({ items: [] });
+  apiMocks.listDelegationBranches.mockResolvedValue({ items: [] });
   apiMocks.agentModels.mockImplementation(async (id: string) => (id === "claude-code" ? CLAUDE_FALLBACK : { models: [], items: [], source: "none", updatedAt: null }));
   apiMocks.codexAccount.mockResolvedValue({ mode: "none", email: null, plan: null, requiresOpenaiAuth: true });
   apiMocks.codexModels.mockResolvedValue({ models: ["gpt-5"], items: [] });
@@ -231,6 +253,47 @@ afterEach(async () => {
   document.body.innerHTML = "";
   applyLocalePreference("system");
 });
+
+/** 画像（主理与执行 4.7）：没有记录、没有条目、各类任务都是常规。 */
+function agentProfile(agentId: string, patch: Partial<AgentProfileDto> = {}): AgentProfileDto {
+  return {
+    agentId,
+    agentName: agentId,
+    modelKey: "model-b",
+    currentModelKey: "model-b",
+    models: [{ modelKey: "model-b", total: 0, current: true }],
+    tiers: { implement: "normal", investigate: "normal", bulk: "normal", review: "normal", ui: "normal", docs: "normal", other: "normal" },
+    tierEntries: [],
+    entries: [],
+    stats: { total: 0, verdicts: { adopt: 0, rework: 0, discard: 0, takeover: 0 }, averageRework: 0, issues: {}, byTaskType: {}, lastAt: null },
+    inheritedFrom: null,
+    ...patch,
+  };
+}
+
+/** 画像条目（第三步的字段都带上）。 */
+function profileEntry(patch: Partial<AgentProfileEntryDto> = {}): AgentProfileEntryDto {
+  return {
+    id: "e1",
+    kind: "notice",
+    taskType: null,
+    tier: null,
+    content: "只在系统边界校验输入。",
+    projectId: null,
+    projectName: null,
+    source: "user",
+    status: "active",
+    pinned: false,
+    evidence: [],
+    owner: "user",
+    categories: [],
+    trialAt: null,
+    suggestions: [],
+    createdAt: 1,
+    updatedAt: 1,
+    ...patch,
+  };
+}
 
 describe("AI Agent 总览", () => {
   it("每家一行：名称、版本、状态与原因、启用开关、默认标记；点一行进详情", async () => {
@@ -413,7 +476,7 @@ describe("Agent 详情页", () => {
     expect(table?.dataset["profile"]).toBe("claude");
     const rows = [...(table?.querySelectorAll("tbody tr") ?? [])].map((row) => [...row.querySelectorAll("td")].map((cell) => cell.textContent));
     expect(rows.map((row) => row[0])).toEqual(["只读", "每步确认", "越界时确认", "完全访问"]);
-    expect(rows[2]).toEqual(["越界时确认", "项目目录内直接改，目录外问你", "常见文件命令（如 mkdir、mv）不问，其他问你", "联网前问你"]);
+    expect(rows[2]).toEqual(["越界时确认", "项目目录内直接改，目录外问你", "在沙箱里运行不问你（只能写项目目录内），要出沙箱时问你", "沙箱内按地址问你"]);
     expect(rows[0]?.[2]).toBe("不运行");
 
     const health = [...node.querySelectorAll<HTMLElement>('[data-testid="agent-health-item"]')];
@@ -567,6 +630,7 @@ describe("Agent 详情页", () => {
       "Access",
       "Model",
       "Permissions",
+      "Profile",
       "Diagnostics",
     ]);
     expect(detail?.textContent).not.toMatch(/[㐀-鿿]/);
@@ -620,5 +684,236 @@ describe("设置搜索落到 Agent 详情页", () => {
     // 用的是 Codex 自己的登录，这一行不显示：落到「接入方式」一行（它替没选到的那种方式下的行）。
     await vi.waitFor(() => expect(h.node.querySelector<HTMLElement>('[data-setting-row="access-mode"]')?.dataset["flash"]).toBe("true"));
     expect(h.node.querySelector('[data-setting-row="access-mode"]')?.getAttribute("data-setting-aliases")).toContain("model-url");
+  });
+});
+
+/** 主理与执行（ADR-0029）：Agent 详情页的「画像」块。 */
+describe("Agent 详情页 · 画像", () => {
+  const record = (patch: Partial<DelegationRecordDto> = {}): DelegationRecordDto => ({
+    id: "d1",
+    agentId: "codex",
+    agentName: "Codex",
+    modelKey: "model-b",
+    reasoningEffort: null,
+    agentVersion: null,
+    projectId: "p1",
+    projectName: "订单中心",
+    requirementLabel: "REQ-120 导出对账单",
+    sessionTitle: "导出对账单",
+    task: "实现导出接口",
+    taskType: "implement",
+    dirMode: "shared",
+    verdict: "takeover",
+    verdictBy: "agent",
+    reworkRounds: 1,
+    issues: [{ id: "i1", category: "over_defensive", file: null, line: null, problem: "多余的校验", suggestion: null, round: 0, by: "agent", phase: "verdict", addressed: true }],
+    facts: { outOfScope: 1, dependencyChanged: false, commands: "passed", structuredSubmission: true, mismatch: false },
+    durationMs: 1000,
+    additions: 10,
+    deletions: 2,
+    excluded: false,
+    redoOf: null,
+    createdAt: 1,
+    decidedAt: 2,
+    ...patch,
+  });
+
+  it("没有记录时：各类任务都是常规，条目为空；改档位、写派工须知立即保存", async () => {
+    apiMocks.setProfileTier.mockResolvedValue(agentProfile("codex"));
+    apiMocks.createProfileEntry.mockResolvedValue({});
+    const { node } = await open("/settings/agents/codex");
+    const block = q(node, "agent-profile");
+    expect(block?.textContent).toContain("画像");
+    expect(q(node, "profile-stats")?.textContent).toBe("还没有委派记录。");
+    expect(node.querySelectorAll('[data-testid="profile-tier"]')).toHaveLength(7);
+    const ui = node.querySelector<HTMLElement>('[data-testid="profile-tier"][data-task-type="ui"]');
+    await act(async () => [...(ui?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "不派")?.click());
+    expect(apiMocks.setProfileTier).toHaveBeenCalledWith("codex", { modelKey: "model-b", taskType: "ui", tier: "none" });
+    const input = node.querySelector<HTMLInputElement>('[data-testid="profile-entry-input"][data-kind="notice"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "不加没要求的兜底。");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => node.querySelector<HTMLElement>('[data-testid="profile-entry-add"][data-kind="notice"]')?.click());
+    expect(apiMocks.createProfileEntry).toHaveBeenCalledWith("codex", { modelKey: "model-b", kind: "notice", content: "不加没要求的兜底。" });
+  });
+
+  it("有记录时：数字、问题类别、委派记录；可以标「不计入画像」", async () => {
+    apiMocks.agentProfile.mockResolvedValue(
+      agentProfile("codex", {
+        tiers: { implement: "normal", investigate: "normal", bulk: "free", review: "normal", ui: "none", docs: "none", other: "normal" },
+        entries: [profileEntry()],
+        stats: { total: 23, verdicts: { adopt: 18, rework: 0, discard: 2, takeover: 3 }, averageRework: 0.6, issues: { over_defensive: 6, brief_unclear: 2 }, byTaskType: { implement: { total: 15, adopted: 12 } }, lastAt: 2 },
+      }),
+    );
+    apiMocks.listDelegationRecords.mockResolvedValue({ items: [record()] });
+    apiMocks.updateDelegationRecord.mockResolvedValue(record({ excluded: true }));
+    const { node } = await open("/settings/agents/codex");
+    expect(q(node, "profile-stats")?.textContent).toBe("23 次委派 · 采用 18 · 接手 3 · 丢弃 2 · 平均返工 0.6 轮");
+    expect(q(node, "profile-tiers")?.textContent).toContain("15 次，采用 12");
+    expect(q(node, "profile-entry")?.textContent).toContain("只在系统边界校验输入。");
+    expect(q(node, "profile-issues")?.textContent).toContain("过度防御 6");
+    expect(q(node, "profile-issues")?.textContent).toContain("另有 2 条「派工单没写清」，算主理方的。");
+    const row = q(node, "profile-record");
+    expect(row?.textContent).toContain("实现导出接口");
+    expect(row?.textContent).toContain("REQ-120 导出对账单 · 订单中心");
+    expect(row?.textContent).toContain("已接手");
+    expect(row?.textContent).toContain("超范围 1");
+    await act(async () => q(node, "profile-record-exclude")?.click());
+    expect(apiMocks.updateDelegationRecord).toHaveBeenCalledWith("d1", { excluded: true });
+  });
+});
+
+/** 主理与执行第三步（技术设计 8b）：画像页上的状态标记、主理 Agent 的修改建议、历史与恢复、让它试一次。 */
+describe("AI Agent 详情 · 画像自己跟上", () => {
+  it("带过来的条目标「未验证」并说明从哪个模型来；可能已不成立的有标记；依据次数；主理 Agent 写的标来源", async () => {
+    apiMocks.agentProfile.mockResolvedValue(
+      agentProfile("codex", {
+        inheritedFrom: "model-a",
+        tiers: { implement: "normal", investigate: "normal", bulk: "normal", review: "normal", ui: "none", docs: "normal", other: "normal" },
+        tierEntries: [profileEntry({ id: "t1", kind: "tier", taskType: "ui", tier: "none", content: "", source: "inherited", status: "unverified", owner: "lead", evidence: ["d1"] })],
+        entries: [
+          profileEntry({ id: "e1", source: "inherited", status: "unverified" }),
+          profileEntry({ id: "e2", content: "不要过度设计", source: "lead", owner: "lead", status: "stale", evidence: ["d1", "d2"] }),
+        ],
+      }),
+    );
+    const { node } = await open("/settings/agents/codex");
+    expect(q(node, "profile-inherited")?.textContent).toBe("这个模型下的条目是从 model-a 带过来的；标着「未验证」的还没在这个模型上验证过。");
+    const tier = node.querySelector<HTMLElement>('[data-testid="profile-tier-row"][data-task-type="ui"]')!;
+    expect(tier.textContent).toContain("带过来的");
+    expect(tier.querySelector('[data-testid="profile-entry-status"]')?.textContent).toBe("未验证");
+    expect(tier.textContent).toContain("依据 1 次委派");
+    const rows = [...node.querySelectorAll<HTMLElement>('[data-testid="profile-entry"]')];
+    expect(rows[0]?.textContent).toContain("从上一个模型带过来的");
+    expect(rows[0]?.querySelector('[data-testid="profile-entry-status"]')?.getAttribute("data-status")).toBe("unverified");
+    expect(rows[1]?.textContent).toContain("主理 Agent 总结的");
+    expect(rows[1]?.querySelector('[data-testid="profile-entry-status"]')?.textContent).toBe("可能已不成立");
+    expect(rows[1]?.textContent).toContain("依据 2 次委派");
+    // 没设过档位的那几行没有这些标记。
+    expect(node.querySelector('[data-testid="profile-tier-row"][data-task-type="docs"] [data-testid="profile-entry-status"]')).toBeNull();
+  });
+
+  it("主理 Agent 的修改建议显示在那一条下面：接受、忽略各调一次接口；没有建议的不显示", async () => {
+    apiMocks.agentProfile.mockResolvedValue(
+      agentProfile("codex", {
+        tiers: { implement: "normal", investigate: "normal", bulk: "normal", review: "normal", ui: "strict", docs: "normal", other: "normal" },
+        tierEntries: [
+          profileEntry({ id: "t1", kind: "tier", taskType: "ui", tier: "strict", content: "", suggestions: [{ id: "s2", entryId: "t1", action: "update", content: null, tier: "free", reason: "连续 6 次干净", evidence: ["d1"], createdAt: 2 }] }),
+        ],
+        entries: [
+          profileEntry({ suggestions: [{ id: "s1", entryId: "e1", action: "update", content: "只在入口处校验，内部不重复校验。", tier: null, reason: "原来的说法太宽", evidence: ["d1", "d2"], createdAt: 2 }] }),
+          profileEntry({ id: "e2", content: "没有建议的" }),
+        ],
+      }),
+    );
+    apiMocks.decideProfileSuggestion.mockResolvedValue(profileEntry());
+    const { node } = await open("/settings/agents/codex");
+    const boxes = [...node.querySelectorAll<HTMLElement>('[data-testid="profile-suggestion"]')];
+    expect(boxes).toHaveLength(2);
+    expect(boxes[0]?.textContent).toContain("主理 Agent 建议改为「放手」");
+    expect(boxes[0]?.textContent).toContain("理由：连续 6 次干净 · 依据 1 次委派");
+    expect(boxes[1]?.textContent).toContain("主理 Agent 建议改成：只在入口处校验，内部不重复校验。");
+    await act(async () => boxes[1]?.querySelector<HTMLElement>('[data-testid="profile-suggestion-accept"]')?.click());
+    expect(apiMocks.decideProfileSuggestion).toHaveBeenCalledWith("s1", true);
+    await act(async () => boxes[0]?.querySelector<HTMLElement>('[data-testid="profile-suggestion-ignore"]')?.click());
+    expect(apiMocks.decideProfileSuggestion).toHaveBeenCalledWith("s2", false);
+  });
+
+  it("让它试一次：只在「不派」的档位、未验证的条目上出现；点了之后显示在等、可以取消", async () => {
+    apiMocks.agentProfile.mockResolvedValue(
+      agentProfile("codex", {
+        tiers: { implement: "normal", investigate: "normal", bulk: "normal", review: "normal", ui: "none", docs: "strict", other: "normal" },
+        tierEntries: [
+          profileEntry({ id: "t1", kind: "tier", taskType: "ui", tier: "none", content: "" }),
+          profileEntry({ id: "t2", kind: "tier", taskType: "docs", tier: "strict", content: "", trialAt: null }),
+        ],
+        entries: [profileEntry({ id: "e1" }), profileEntry({ id: "e2", content: "带过来的", source: "inherited", status: "unverified", trialAt: 5 })],
+      }),
+    );
+    apiMocks.setProfileEntryTrial.mockResolvedValue(profileEntry());
+    const { node } = await open("/settings/agents/codex");
+    const ui = node.querySelector<HTMLElement>('[data-testid="profile-tier-row"][data-task-type="ui"]')!;
+    const docs = node.querySelector<HTMLElement>('[data-testid="profile-tier-row"][data-task-type="docs"]')!;
+    expect(docs.querySelector('[data-testid="profile-entry-trial"]')).toBeNull();
+    await act(async () => ui.querySelector<HTMLElement>('[data-testid="profile-entry-trial"]')?.click());
+    expect(apiMocks.setProfileEntryTrial).toHaveBeenCalledWith("t1", true);
+    const rows = [...node.querySelectorAll<HTMLElement>('[data-testid="profile-entry"]')];
+    expect(rows[0]?.querySelector('[data-testid="profile-entry-trial"]')).toBeNull();
+    expect(rows[1]?.querySelector('[data-testid="profile-entry-trial-pending"]')?.textContent).toBe("等主理 Agent 试");
+    await act(async () => rows[1]?.querySelector<HTMLElement>('[data-testid="profile-entry-trial-cancel"]')?.click());
+    expect(apiMocks.setProfileEntryTrial).toHaveBeenCalledWith("e2", false);
+  });
+
+  it("历史：点开才读；列出谁在什么时候改成了什么；可以恢复到之前的一版", async () => {
+    apiMocks.agentProfile.mockResolvedValue(agentProfile("codex", { entries: [profileEntry({ content: "第二版", source: "lead", owner: "lead" })] }));
+    const version = (content: string) => ({ content, tier: null, status: "active", source: "lead", pinned: false, projectId: null, evidence: [] });
+    apiMocks.profileEntryHistory.mockResolvedValue({
+      items: [
+        { id: "h2", action: "update", actor: "lead", before: version("第一版"), after: version("第二版"), note: "说得更具体", createdAt: 20 },
+        { id: "h1", action: "create", actor: "lead", before: null, after: version("第一版"), note: null, createdAt: 10 },
+      ],
+    });
+    apiMocks.restoreProfileEntry.mockResolvedValue(profileEntry());
+    const { node } = await open("/settings/agents/codex");
+    expect(apiMocks.profileEntryHistory).not.toHaveBeenCalled();
+    await act(async () => q(node, "profile-entry")?.querySelector<HTMLElement>('[data-testid="profile-entry-history"]')?.click());
+    await flush();
+    expect(apiMocks.profileEntryHistory).toHaveBeenCalledWith("e1");
+    const rows = [...document.querySelectorAll<HTMLElement>('[data-testid="profile-entry-history-row"]')];
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.textContent).toContain("主理 Agent · 修改");
+    expect(rows[0]?.textContent).toContain("第二版");
+    expect(rows[0]?.textContent).toContain("说得更具体");
+    expect(rows[0]?.querySelector('[data-testid="profile-entry-restore"]')).toBeNull();
+    expect(rows[1]?.textContent).toContain("主理 Agent · 新增");
+    await act(async () => rows[1]?.querySelector<HTMLElement>('[data-testid="profile-entry-restore"]')?.click());
+    expect(apiMocks.restoreProfileEntry).toHaveBeenCalledWith("e1", "h1");
+  });
+});
+
+/** 主理与执行第二步（ADR-0030）：AI Agent 总览里的「委派留下的分支」。 */
+describe("AI Agent 总览 · 委派留下的分支", () => {
+  const branch = (patch: Record<string, unknown> = {}) => ({
+    id: "d1",
+    projectId: "p1",
+    projectName: "订单中心",
+    branch: "suduo/REQ-120-codex",
+    agentId: "codex",
+    agentName: "Codex",
+    task: "实现导出接口",
+    merged: false,
+    active: false,
+    createdAt: 1,
+    updatedAt: 2,
+    ...patch,
+  });
+
+  it("一条都没有时不显示这一块", async () => {
+    const { node } = await open("/settings/agents");
+    expect(q(node, "delegation-branches")).toBeNull();
+  });
+
+  it("列出分支；还在用的不能选；删没合回的要确认并说明会丢", async () => {
+    apiMocks.listDelegationBranches.mockResolvedValue({
+      items: [branch(), branch({ id: "d2", branch: "suduo/REQ-121-codex", merged: true }), branch({ id: "d3", branch: "suduo/REQ-122-codex", active: true })],
+    });
+    apiMocks.deleteDelegationBranches.mockResolvedValue({ items: [branch({ id: "d3", branch: "suduo/REQ-122-codex", active: true })] });
+    const { node } = await open("/settings/agents");
+    const rows = [...node.querySelectorAll<HTMLElement>('[data-testid="delegation-branch"]')];
+    expect(rows.map((row) => row.getAttribute("data-branch"))).toEqual(["suduo/REQ-120-codex", "suduo/REQ-121-codex", "suduo/REQ-122-codex"]);
+    expect(rows[0]!.textContent).toContain("没合回");
+    expect(rows[1]!.textContent).toContain("已合回");
+    expect(rows[2]!.textContent).toContain("还在用");
+    expect(rows[2]!.querySelector("button")?.hasAttribute("disabled")).toBe(true);
+    expect(q(node, "delegation-branches-delete")?.hasAttribute("disabled")).toBe(true);
+    await act(async () => rows[0]!.querySelector<HTMLElement>("button")?.click());
+    await act(async () => rows[1]!.querySelector<HTMLElement>("button")?.click());
+    await act(async () => q(node, "delegation-branches-delete")?.click());
+    expect(document.body.textContent).toContain("删除 2 个分支？");
+    expect(document.body.textContent).toContain("其中 1 个的改动没有合回，删除后找不回来。");
+    const confirm = [...document.querySelectorAll<HTMLElement>('[role="alertdialog"] button, [role="dialog"] button')].find((button) => button.textContent === "删除");
+    await act(async () => confirm?.click());
+    expect(apiMocks.deleteDelegationBranches).toHaveBeenCalledWith(["d1", "d2"]);
   });
 });

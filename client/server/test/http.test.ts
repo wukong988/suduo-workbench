@@ -1295,6 +1295,15 @@ describe("Gate B HTTP", () => {
       expect((await post({ agentId: "claude-code" })).statusCode).toBe(400);
       expect((await post({ agentId: 1 })).statusCode).toBe(400);
       expect((await post({ title: "x" })).statusCode).toBe(400);
+      // 分工（主理与执行 4.12）：执行 Agent 只认配置表里有的、不含主理自己；一个都不剩、或写得不对就按单独做，不报错。
+      const lead = await post({ agentId: "codex", workMode: "lead", workerAgentIds: ["claude-code", "codex", "nobody", 3] });
+      expect(lead.statusCode).toBe(201);
+      expect(lead.json<{ workMode?: string; workerAgentIds?: string[] }>()).toMatchObject({ workMode: "lead", workerAgentIds: ["claude-code"] });
+      for (const payload of [{ workMode: "lead", workerAgentIds: ["codex"] }, { workMode: "lead" }, { workMode: "whatever", workerAgentIds: ["claude-code"] }, { workMode: "solo", workerAgentIds: ["claude-code"] }]) {
+        const solo = await post({ agentId: "codex", ...payload });
+        expect(solo.statusCode).toBe(201);
+        expect(solo.json<{ workMode?: string }>().workMode).toBeUndefined();
+      }
     } finally {
       await context.server.close();
       context.database.close();

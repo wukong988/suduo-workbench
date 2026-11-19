@@ -64,6 +64,7 @@ export function sessionDto(
     relation: session.relation ?? null,
     ...(session.workspacePath === null || session.workspacePath === undefined ? {} : { workspacePath: session.workspacePath }),
     ...(session.rulesVersion === null || session.rulesVersion === undefined ? {} : { rulesVersion: session.rulesVersion }),
+    ...(session.workMode === "lead" ? { workMode: "lead" as const, workerAgentIds: session.workerAgentIds ?? [] } : {}),
   };
 }
 

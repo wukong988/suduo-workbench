@@ -4,7 +4,7 @@ export const http = {
   bodyMustBeObject: "请求体必须是 JSON object",
   bodyTooLarge: "请求体超过上限（Skill 的 zip 最大 30 MiB）",
   bodyMustBeEmpty: "此接口不接受请求体字段",
-  sessionStartFieldsOnly: "开会话只接受 agentId、approvalMode、model、reasoningEffort 这几项",
+  sessionStartFieldsOnly: "开会话只接受 agentId、approvalMode、model、reasoningEffort、workMode、workerAgentIds 这几项",
   idempotencyKeyRequired: "写请求必须携带 Idempotency-Key",
   ifMatchRequired: "PATCH 必须携带 If-Match",
   ifMatchFormat: 'If-Match 格式必须为 "<version>"',

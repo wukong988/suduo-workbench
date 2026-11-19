@@ -13,6 +13,7 @@ import { MODEL_SERVICE_TARGET } from "../../sections.js";
 import { useQueryFailure } from "../../use-query-failure.js";
 import { agentStatusDetail, STATUS_TONE, useAgentControls } from "../AgentsSection.js";
 import { useCodexAccessAlert } from "../DiagnosticsSection.js";
+import { DelegationBranchesBlock } from "./DelegationBranchesBlock.js";
 
 /**
  * 设置 › AI Agent 总览（需求 4.2，Agent 接入整合 A1）：顶部是新会话默认用哪家（同时运行上限 2026-10-23 去掉了）；
@@ -75,6 +76,8 @@ export function AgentsOverview() {
         <p className="m-0 text-caption text-subtle-foreground">{text.termsNote}</p>
       </SettingsRow>
 
+      {/* 委派留下的分支（主理与执行 4.17）：有才显示。 */}
+      <DelegationBranchesBlock />
     </SettingsSection>
   );
 }

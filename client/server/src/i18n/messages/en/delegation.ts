@@ -9,7 +9,9 @@ export const delegation = {
       description:
         "Hand a subtask to another agent on this computer (in a new child session). Returns a delegation ID right away without waiting for it to finish. " +
         "The child session works in the same folder with permissions no higher than this session's. It can't see your conversation, so spell out what to do, when it's done, and the relevant files. " +
-        "Then use suduo_delegate_wait for the result; you can do other work in the meantime. The child session's approvals show up in the user's UI.",
+        "Then use suduo_delegate_wait for the result; you can do other work in the meantime. The child session's approvals show up in the user's UI. " +
+        "Write a brief when you can: scope (what it may change), notDo, acceptance (checkable criteria), verify (commands). " +
+        "The child session answers the criteria one by one, SuDuo checks the actual changes separately, and you then give a verdict with suduo_delegate_verdict.",
       agentId: "Which agent to delegate to (an id from suduo_agent_list, such as claude-code or codex).",
       task: "The task: what to do, how to tell it's done, and anything to watch out for.",
       files: "Relevant files (paths relative to the project), optional.",
@@ -19,7 +21,8 @@ export const delegation = {
     },
     wait: {
       description:
-        "Wait for a delegated subtask. When it's done, returns the result (final answer, changed files, child session ID); otherwise returns progress after maxSeconds so you can wait again or do something else.",
+        "Wait for a delegated subtask. When it's done, returns the facts SuDuo measured (actual changes, anything out of scope, whether the verification commands ran), the child session's own submission, its final answer and the child session ID; " +
+        "otherwise returns progress after maxSeconds so you can wait again or do something else. Once you have the result, give a verdict with suduo_delegate_verdict.",
       delegationId: "The delegation ID from suduo_delegate_start.",
       maxSeconds: "How many seconds to wait at most. Defaults to 240 (can't exceed the tool timeout).",
     },
@@ -82,19 +85,19 @@ export const delegation = {
     [
       "# Delegated subtask",
       `You're running a subtask delegated by ${parentAgent} (the delegating session: suduo://session/${parentSessionId}; read it with suduo_session_read when you need background).`,
-      "- Do only what the task asks. When you're done, sum up in one paragraph what you did, which files you changed, and what's left.",
+      "- Do only what the task asks and add nothing that wasn't asked for. When you're done, call suduo_delegate_submit (answer each acceptance criterion; say honestly what you didn't do, where you departed from the brief, and what you assumed), then sum up the result in one paragraph.",
       "- You can't delegate to other agents.",
     ].join("\n"),
   firstMessage: (task: string, files: readonly string[]) =>
     files.length === 0 ? task : `${task}\n\nRelevant files:\n${files.map((file) => `- ${file}`).join("\n")}`,
-  handback: (agent: string, task: string, status: string, body: string, childSessionId: string | null) =>
+  handback: (agent: string, task: string, status: string, body: string, childSessionId: string | null, closing: string | null = null) =>
     [
       `Delegation result (${agent}: “${task}” · ${status}):`,
       "",
       body,
       ...(childSessionId === null ? [] : ["", `Child session: suduo://session/${childSessionId}`]),
       "",
-      "Please continue based on this result.",
+      closing ?? "Please continue based on this result.",
     ].join("\n"),
   restartInterrupted: "The local service restarted before it finished",
 } satisfies ServerMessages["delegation"];

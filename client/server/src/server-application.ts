@@ -15,8 +15,10 @@ import {
   SUDUO_DEFAULTS,
   type CodexTransportFactory,
   type Locale,
+  type ReasoningEffort,
   type SessionStartOptions,
   type SuDuoRunMode,
+  type ReviewDto,
 } from "@suduo/client-contracts";
 import { ApprovalService } from "./application/approval-service.js";
 import { EventBroker } from "./application/event-broker.js";
@@ -40,7 +42,11 @@ import { SchedulerService } from "./application/scheduler/scheduler-service.js";
 import { DelegationService, oneLine } from "./application/collab/delegation-service.js";
 import { DelegationTools } from "./application/collab/delegation-tools.js";
 import { messagesFor } from "./i18n/messages/index.js";
-import { delegateChildDropsTool, reviewerDropsTool, reviewSubmitSpec, trialDropsTool } from "./application/session-tools/catalog.js";
+import { delegateChildDropsTool, delegateSubmitSpec, reviewerDropsTool, reviewSubmitSpec, trialDropsTool } from "./application/session-tools/catalog.js";
+import { AgentProfileService } from "./application/collab/agent-profile-service.js";
+import { DelegationWorkspaces } from "./application/collab/delegation-workspaces.js";
+import { leadBrief } from "./application/collab/lead-brief.js";
+import { AgentProfileRepository } from "./infrastructure/db/repositories/agent-profile-repository.js";
 import { TrialService } from "./application/collab/trial-service.js";
 import { WorktreeManager } from "./application/collab/worktree-manager.js";
 import { TrialRepository } from "./infrastructure/db/repositories/trial-repository.js";
@@ -381,7 +387,7 @@ export function createSuDuoApplication(
     env: () => agentChildEnv(agentEnvironment) as Record<string, string>,
     // 用 SuDuo 保管的 Key 时走 flag 层设置文件（A2）；每次启动查询时取。所有档位都拒读 SuDuo 的密钥目录与云端登录令牌（ADR-0026），
     // 房间任务拒读整个数据目录。
-    launch: (readonly) => launchAccess.claudeLaunch(readonly),
+    launch: (readonly, sandbox) => launchAccess.claudeLaunch(readonly, sandbox),
     protectedDirs: [secretsDir, v2DataDirectory],
     roomDenyList: roomDenyPaths,
     onAuthRequired: () => agentCatalog.markAuthRequired(CLAUDE_AGENT_ID),
@@ -899,11 +905,22 @@ export function createSuDuoApplication(
   sessionContext.setRebuildAdjust((sessionId, setup) => {
     const session = sessions.getById(sessionId);
     const relation = session?.relation;
-    if (session === null || session === undefined || (relation !== "delegate" && relation !== "review" && relation !== "trial")) return setup;
+    if (session === null || session === undefined) return setup;
+    if (relation !== "delegate" && relation !== "review" && relation !== "trial") {
+      // 主理 + 执行的会话（主理与执行 4.13）：重建线程时主理说明照样进开场。
+      if (session.workMode !== "lead" || (session.workerAgentIds ?? []).length === 0) return setup;
+      const withBrief = adjustThreadSetup(setup ?? { developerInstructions: "", dynamicTools: [] }, { role: leadBrief(session.locale, session.workerAgentIds ?? []) });
+      return { developerInstructions: withBrief.developerInstructions ?? "", dynamicTools: withBrief.dynamicTools ?? [] };
+    }
     const base = setup ?? { developerInstructions: "", dynamicTools: [] };
     const adjusted =
       relation === "delegate"
-        ? adjustThreadSetup(base, { role: delegateRole(session), dropTools: delegateDropsTool })
+        ? adjustThreadSetup(base, {
+            role: delegateRole(session),
+            dropTools: delegateDropsTool,
+            // 交回单（主理与执行 4.2）：没有 SuDuo 工具的会话（没关联项目）不加。
+            ...(setup === null ? {} : { addTools: [delegateSubmitSpec(session.locale)] }),
+          })
         : relation === "trial"
           ? adjustThreadSetup(base, { role: messagesFor(session.locale).trial.role([]), dropTools: trialDropsTool })
           : adjustThreadSetup(base, {
@@ -913,8 +930,32 @@ export function createSuDuoApplication(
             });
     return { developerInstructions: adjusted.developerInstructions ?? "", dynamicTools: adjusted.dynamicTools ?? [] };
   });
+  // 会话挂的需求（「REQ-12 标题」）或 Lark 行（「LK-n 标题」）：评审标题、委派记录的快照都用它。
+  const requirementLabelOf = (sessionId: string): string | null => {
+    const ref = requirementSessionRefs.getBySessionId(sessionId);
+    if (ref === null) {
+      const external = externalSessionRefs.getBySessionId(sessionId);
+      if (external === null) return null;
+      return [external.externalItemNumber === null ? null : formatTargetCode({ kind: "external", source: "lark", number: external.externalItemNumber }), external.titleSnapshot].filter((part) => part !== null && part !== "").join(" ") || null;
+    }
+    return [ref.requirementNumber === null ? null : formatRequirementNumber(ref.requirementNumber), ref.requirementTitle].filter((part) => part !== null && part !== "").join(" ") || null;
+  };
+  // Agent 画像与委派记录（主理与执行，ADR-0029）：只在本机；模型按发回合时同一套解析（会话跟随默认 → 这家的默认模型）。
+  const resolveAgentModel = turnModelResolver({ defaults: (agentId) => agentCatalog.modelDefaults(agentId), cache: agentModels });
+  const agentProfiles = new AgentProfileService({
+    repository: new AgentProfileRepository(database),
+    agents: () => agentCatalog.listNow().agents.map((agent) => ({ id: agent.id, displayName: agent.displayName, version: agent.version })),
+    resolveModel: (agentId) => resolveAgentModel(agentId, { model: null, effort: null }),
+    projectName: (projectId) => projects.getById(projectId)?.name ?? null,
+  });
+  // 委派的独立工作目录（主理与执行第二步，ADR-0030）：与并行试做同一个根（<数据目录>/worktrees），各在自己的子目录里。
+  const worktreeManager = new WorktreeManager();
+  const worktreeRoot = resolve(dirname(options.databasePath), "worktrees");
+  // 评审服务在后面才建：委派卡要的「指向它的评审」先留个口子，建好再接上（启动时恢复委派那一步还用不到）。
+  let reviewsOfDelegation: ((delegationId: string) => ReviewDto[]) | null = null;
   const delegationService = new DelegationService({
     delegations: new DelegationRepository(database),
+    reviews: { listByDelegation: (delegationId) => reviewsOfDelegation?.(delegationId) ?? [] },
     sessions,
     threads,
     approvals,
@@ -931,15 +972,34 @@ export function createSuDuoApplication(
       queuePosition: (sessionId) => turnScheduler.sessionPosition(sessionId),
     },
     rounds: (sessionId) => sessionReader.rounds(sessionId),
-    createChild: ({ parent, agentId, approvalMode, locale, task }) =>
-      requirementsV2.createRelatedSession(parent, locale, { agentId, approvalMode }, "delegate", {
+    createChild: ({ parent, agentId, approvalMode, locale, task, model, reasoningEffort, workspacePath }) =>
+      requirementsV2.createRelatedSession(parent, locale, { agentId, approvalMode, ...(model === undefined ? {} : { model }), ...(reasoningEffort === undefined ? {} : { reasoningEffort: reasoningEffort as ReasoningEffort }) }, "delegate", {
         title: oneLine(task, 60),
         role: delegateRole({ locale, parentSessionId: parent.id }),
         dropTools: delegateDropsTool,
+        addTools: [delegateSubmitSpec(locale)],
+        ...(workspacePath === undefined ? {} : { workspacePath }),
       }),
     agentProblem: (agentId) => agentCatalog.delegationProblem(agentId),
     agentName: agentDisplayName,
+    profiles: agentProfiles,
+    workspaceRoot: (sessionId) => {
+      const session = sessions.getById(sessionId);
+      const project = session === null ? null : projects.getById(session.projectId);
+      return project === null ? null : workspaces.forSession(project, sessionId).executionRoot;
+    },
+    recordContext: (parent) => ({ projectName: projects.getById(parent.projectId)?.name ?? null, requirementLabel: requirementLabelOf(parent.id) }),
+    workspaces: new DelegationWorkspaces({ worktrees: worktreeManager, root: worktreeRoot }),
+    // 合回前存检查点（R18）：照项目「回合前自动存档」的设置来，没开就不存；发起会话自己在独立目录里（并行试做的一版）时不存。
+    checkpointBeforeMerge: async (parent) => {
+      const project = projects.getById(parent.projectId);
+      if (project === null || workspaces.forSession(project, parent.id).mode !== "shared") return;
+      await gitService.autoCheckpoint(project.id, project.rootPath, parent.locale);
+    },
+    projectName: (projectId) => projects.getById(projectId)?.name ?? null,
   });
+  // 人在发起会话里说话时，顺带告诉 Agent 还有哪些委派结果没交到它手上（重启打断的、交回没发出去的）。
+  messageService.setTurnNotes((sessionId, locale) => delegationService.pendingResults(sessionId, locale));
   // 重启前没收尾的回合：Agent 进程随本机服务一起结束了，记为已停止（不然一直显示在跑、一直计时）。
   const closedTurns = closeRunningTurnsAfterRestart(events, ledger, startupSeq);
   if (closedTurns > 0) console.info(JSON.stringify({ event: "suduo.turns_closed_after_restart", count: closedTurns }));
@@ -970,17 +1030,12 @@ export function createSuDuoApplication(
       }),
     agentProblem: (agentId) => agentCatalog.reviewProblem(agentId),
     agentName: agentDisplayName,
-    requirementOf: (sessionId) => {
-      const ref = requirementSessionRefs.getBySessionId(sessionId);
-      if (ref === null) {
-        // 从 Lark 行开的会话（X4）：「LK-n 标题」。
-        const external = externalSessionRefs.getBySessionId(sessionId);
-        if (external === null) return null;
-        return [external.externalItemNumber === null ? null : formatTargetCode({ kind: "external", source: "lark", number: external.externalItemNumber }), external.titleSnapshot].filter((part) => part !== null && part !== "").join(" ") || null;
-      }
-      return [ref.requirementNumber === null ? null : formatRequirementNumber(ref.requirementNumber), ref.requirementTitle].filter((part) => part !== null && part !== "").join(" ") || null;
-    },
+    requirementOf: requirementLabelOf,
+    // 评审指向一次委派（主理与执行 4.14）：材料从委派服务取；评审有变化时刷新委派卡。
+    delegationMaterial: (targetSessionId, delegationId, locale) => delegationService.reviewMaterial(targetSessionId, delegationId, locale),
+    delegationChanged: (delegationId) => delegationService.reviewChanged(delegationId),
   });
+  reviewsOfDelegation = (delegationId) => reviewService.listByDelegation(delegationId);
   reviewService.recoverAfterRestart();
   // 委派、评审的卡住提醒（S12）：每分钟看一遍，等确认太久或很久没动静时刷新卡片（只提醒）。
   const stallCheck = setInterval(() => {
@@ -996,8 +1051,8 @@ export function createSuDuoApplication(
   // 并行试做（多 Agent 协作 S10，需求 4.5）：各版在 SuDuo 数据目录下的 git worktree 里，会话按 workspace_path 干活。
   const trialService = new TrialService({
     trials: new TrialRepository(database),
-    worktrees: new WorktreeManager(),
-    worktreeRoot: resolve(dirname(options.databasePath), "worktrees"),
+    worktrees: worktreeManager,
+    worktreeRoot,
     resolveTarget: (target) => requirementsV2.localProjectFor(target),
     localProject: (projectId) => projects.getById(projectId),
     createSession: ({ target, agentId, start, locale, workspacePath, title, role }) => {
@@ -1071,6 +1126,8 @@ export function createSuDuoApplication(
           queued: snapshot.queued.filter((item) => item.agentId === agentId).length,
         };
       },
+      profiles: agentProfiles,
+      projectOf: (sessionId) => sessions.getById(sessionId)?.projectId ?? null,
     }),
   );
   const eventStream = new SessionEventStream(
@@ -1291,6 +1348,7 @@ export function createSuDuoApplication(
     agentModels,
     scheduler: schedulerService,
     delegations: delegationService,
+    agentProfiles,
     reviews: reviewService,
     trials: trialService,
     sharedDrafts: sharedDraftService,
@@ -1369,6 +1427,7 @@ export function createSuDuoApplication(
     void restoration
       .catch(() => undefined)
       .then(() => delegationService.requeueAfterRestart())
+      .then(() => reviewService.handBackAfterRestart())
       .catch((error: unknown) => options.onBackgroundError?.(error));
     done();
   });

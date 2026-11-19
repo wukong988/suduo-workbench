@@ -45,6 +45,7 @@ import { toolGateLabel, type ToolCardExtras } from "../../infrastructure/mcp/too
 import type { ToolGrant } from "../../infrastructure/mcp/tool-tokens.js";
 import {
   internalToolName,
+  DELEGATE_SUBMIT_TOOL_NAME,
   isDelegationToolName,
   isHandoffToolName,
   isChangeProposeToolName,
@@ -1254,6 +1255,12 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
       if (!reviews) return Promise.resolve(failure(text.dispatch.reviewToolsUnavailable));
       return tool === "suduo_review_submit" ? Promise.resolve(reviews.submit(context, args)) : reviews.request(context, args);
     }
+    if (tool === DELEGATE_SUBMIT_TOOL_NAME) {
+      // 交回单（主理与执行 4.2）：只有委派的子会话有。
+      const delegation = this.deps.delegationTools;
+      if (!delegation) return Promise.resolve(failure(text.dispatch.delegationToolsUnavailable));
+      return Promise.resolve(delegation.submit(context, args));
+    }
     if (isDelegationToolName(tool)) {
       // 深度 1（R2）：委派出来的子会话、评审会话不能再委派（建线程时已经不挂，这里再拦一次）。
       if (context.delegateChild === true || context.reviewer === true || context.trial === true) return Promise.resolve(failure(toolFormat(context.locale).t.delegation.reply.notMain));
@@ -1270,6 +1277,16 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
           return delegation.send(context, args);
         case "suduo_delegate_cancel":
           return delegation.cancel(context, args);
+        case "suduo_delegate_verdict":
+          return delegation.verdict(context, args);
+        case "suduo_agent_profile_read":
+          return Promise.resolve(delegation.profileRead(context, args));
+        case "suduo_agent_profile_update":
+          return Promise.resolve(delegation.profileUpdate(context, args));
+        case "suduo_delegate_list":
+          return Promise.resolve(delegation.list(context));
+        case "suduo_delegate_diff":
+          return delegation.diff(context, args);
       }
     }
     if (isChangeProposeToolName(tool)) {
@@ -1599,7 +1616,7 @@ function isRecord(value: unknown): value is Record<string, JsonValue> {
 }
 
 /**
- * 这个会话能用的工具：scope 的工具，加上按会话角色另加的（评审会话的提交评审意见，S9）。需求会话、项目会话的 Lark 工具
+ * 这个会话能用的工具：scope 的工具，加上按会话角色另加的（评审会话的提交评审意见，S9；委派子会话的交回单，主理与执行 4.2）。需求会话、项目会话的 Lark 工具
  * 只在项目有 Lark 看板时挂（建会话时定下，K13）：这里一律认得，实际挂没挂以令牌授予的为准。
  */
 function scopeTools(context: ToolSessionContext): string[] {
@@ -1607,6 +1624,7 @@ function scopeTools(context: ToolSessionContext): string[] {
   const base = scope === "requirement" || scope === "project" ? [...sessionToolNames(scope), ...LARK_TOOL_NAMES] : sessionToolNames(scope);
   // 运维工具（K16）：只在有分配时挂，这里一律认得，实际挂没挂以令牌授予的为准；房间不挂。
   const names = opsScope(scope) ? [...base, ...OPS_TOOL_NAMES] : base;
+  if (context.delegateChild === true) return [...names, DELEGATE_SUBMIT_TOOL_NAME];
   return context.reviewer === true ? [...names, "suduo_review_submit"] : names;
 }
 

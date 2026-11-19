@@ -138,6 +138,10 @@ export interface SessionDto {
   links?: SessionLinksDto;
   /** 只有单个会话的详情带：本会话挂了哪些能力（能力层一期，需求 4.4）。旧服务端不返回。 */
   capabilities?: SessionCapabilitiesDto;
+  /** 分工（主理与执行 4.12）：lead = 主理 + 执行；单独做不带。 */
+  workMode?: "lead";
+  /** 执行 Agent（workMode = lead 时带）。 */
+  workerAgentIds?: string[];
 }
 
 /** 与父会话的关系：委派、接着做、评审、试做。 */
@@ -185,6 +189,9 @@ export interface SessionStartOptions {
   approvalMode?: RuntimeApprovalMode;
   model?: string | null;
   reasoningEffort?: ReasoningEffort | null;
+  /** 分工（主理与执行 4.12）：lead 且至少一个执行 Agent 才算数，否则按单独做。 */
+  workMode?: "solo" | "lead";
+  workerAgentIds?: string[];
 }
 
 export interface CreateSessionRequest extends SessionStartOptions {
@@ -213,6 +220,12 @@ export interface UpdateSessionRequest {
   model?: string | null;
   /** 显式推理强度（REASONING_EFFORTS 之一）；null = 恢复跟随全局默认。 */
   reasoningEffort?: ReasoningEffort | null;
+}
+
+/** PUT /api/v1/sessions/:sessionId/work-mode：中途改分工（主理与执行 R26），从下一轮生效，进行中的委派照常跑完。 */
+export interface SetSessionWorkModeRequest {
+  workMode: "solo" | "lead";
+  workerAgentIds?: string[];
 }
 
 /**

@@ -1,6 +1,29 @@
 import type { FastifyInstance } from "fastify";
-import type { DelegationDto } from "@suduo/client-contracts";
+import type {
+  AgentProfileDto,
+  AgentProfileEntryDto,
+  CreateProfileEntryRequest,
+  ProfileEntryHistoryDto,
+  ProfileTrialRequest,
+  DelegatedByDto,
+  DelegationBranchListDto,
+  DelegationChangesDto,
+  DeleteDelegationBranchesRequest,
+  DelegationDto,
+  DelegationRecordDto,
+  DelegationRecordListDto,
+  DelegationVerdictRequest,
+  ProjectWorkModeDto,
+  RedoDelegationRequest,
+  SessionDto,
+  SetProfileTierRequest,
+  SetSessionWorkModeRequest,
+  UpdateDelegationRecordRequest,
+  UpdateProfileEntryRequest,
+} from "@suduo/client-contracts";
+import type { AgentProfileService } from "../../../application/collab/agent-profile-service.js";
 import type { DelegationService } from "../../../application/collab/delegation-service.js";
+import { requestLocaleOf } from "../../../i18n/locale.js";
 import { ApiError } from "../../../application/api-error.js";
 import { afterUserActivity, type SessionMarkActivity } from "../../db/repositories/session-mark-repository.js";
 
@@ -9,6 +32,11 @@ export interface DelegationsRouteDependencies {
   delegations?: DelegationService;
   /** 你点的委派、你回给子会话的话：所在需求的「已完成」取消（会话列表标记与备注卡片 4.7）。 */
   sessionMarks?: SessionMarkActivity;
+  /** Agent 画像与委派记录（主理与执行，ADR-0029）；optional 保持旧 HTTP 测试工厂兼容。 */
+  agentProfiles?: AgentProfileService;
+  /** 会话的分工（主理与执行 4.12）。 */
+  sessions?: { setWorkMode(sessionId: string, input: { workMode?: unknown; workerAgentIds?: unknown }): SessionDto };
+  settings?: Parameters<typeof requestLocaleOf>[1];
 }
 
 /**
@@ -37,7 +65,8 @@ export function registerDelegationsRoutes(server: FastifyInstance, dependencies:
         parentSessionId: request.params.sessionId,
         agentId: body.agentId.trim(),
         task: body.task,
-        autoHandback: body.autoHandback === true,
+        // 没说就按会话的分工：主理 + 执行的会话默认自动交回（需求 4.4）。
+        ...(typeof body.autoHandback === "boolean" ? { autoHandback: body.autoHandback } : {}),
         origin: "user",
       });
       // 子会话跟父会话在同一条需求下。
@@ -64,4 +93,131 @@ export function registerDelegationsRoutes(server: FastifyInstance, dependencies:
     if (child !== null) afterUserActivity(dependencies.sessionMarks, (marks) => marks.afterUserMessage(child));
     return delegation;
   });
+
+  // 以下为主理与执行（ADR-0029）：人下结论、重新派、让它补交回单 / 接着做、验收面板的改动。后写生效，不比版本（ADR-0004）。
+  server.post<{ Params: { delegationId: string }; Body: DelegationVerdictRequest }>(
+    "/api/v1/delegations/:delegationId/verdict",
+    async (request): Promise<DelegationDto> => {
+      const body = request.body ?? ({} as DelegationVerdictRequest);
+      const delegation = await delegations.verdict(request.params.delegationId, {
+        verdict: body.verdict,
+        issues: Array.isArray(body.issues) ? body.issues : [],
+        note: typeof body.note === "string" ? body.note : null,
+        by: "user",
+        ...(body.merge === false ? { merge: false } : {}),
+      });
+      afterUserActivity(dependencies.sessionMarks, (marks) => marks.afterUserMessage(delegation.parentSessionId));
+      return delegation;
+    },
+  );
+  server.post<{ Params: { delegationId: string }; Body: RedoDelegationRequest }>(
+    "/api/v1/delegations/:delegationId/redo",
+    async (request, reply): Promise<DelegationDto> => {
+      const body = request.body ?? {};
+      const delegation = await delegations.redo(request.params.delegationId, {
+        ...(typeof body.agentId === "string" && body.agentId.trim() !== "" ? { agentId: body.agentId.trim() } : {}),
+        reuseBrief: body.reuseBrief !== false,
+        attachIssues: body.attachIssues !== false,
+        note: typeof body.note === "string" ? body.note : null,
+      });
+      afterUserActivity(dependencies.sessionMarks, (marks) => marks.afterUserStartedSession(delegation.parentSessionId));
+      return reply.code(201).send(delegation);
+    },
+  );
+  server.post<{ Params: { delegationId: string }; Body: { kind?: unknown } }>("/api/v1/delegations/:delegationId/nudge", async (request) =>
+    delegations.nudge(request.params.delegationId, request.body?.kind === "continue" ? "continue" : "submit"),
+  );
+  // 独立工作目录（ADR-0030）：撤回一次合回；SuDuo 为委派建的分支的清单与清理（清理会丢没合回的改动，界面先确认，R7）。
+  server.post<{ Params: { delegationId: string } }>("/api/v1/delegations/:delegationId/revert-merge", async (request): Promise<DelegationDto> =>
+    delegations.revertMerge(request.params.delegationId),
+  );
+  server.get("/api/v1/delegation-branches", async (): Promise<DelegationBranchListDto> => ({ items: delegations.branches() }));
+  server.post<{ Body: DeleteDelegationBranchesRequest }>("/api/v1/delegation-branches/delete", async (request): Promise<DelegationBranchListDto> => {
+    const ids = Array.isArray(request.body?.ids) ? request.body.ids.filter((id): id is string => typeof id === "string") : [];
+    return { items: await delegations.deleteBranches(ids) };
+  });
+  server.get<{ Params: { sessionId: string } }>("/api/v1/sessions/:sessionId/delegated-by", async (request): Promise<{ item: DelegatedByDto | null }> => ({
+    item: delegations.delegatedBy(request.params.sessionId),
+  }));
+  server.get<{ Params: { delegationId: string } }>("/api/v1/delegations/:delegationId/changes", async (request): Promise<DelegationChangesDto> =>
+    delegations.changes(request.params.delegationId),
+  );
+
+  const sessions = dependencies.sessions;
+  if (sessions) {
+    server.put<{ Params: { sessionId: string }; Body: SetSessionWorkModeRequest }>("/api/v1/sessions/:sessionId/work-mode", async (request): Promise<SessionDto> =>
+      sessions.setWorkMode(request.params.sessionId, request.body ?? {}),
+    );
+  }
+
+  const profiles = dependencies.agentProfiles;
+  if (!profiles) {
+    return;
+  }
+  server.get<{ Querystring: { agentId?: string; model?: string; taskType?: string; verdict?: string; limit?: string } }>(
+    "/api/v1/delegation-records",
+    async (request): Promise<DelegationRecordListDto> => {
+      const query = request.query;
+      const limit = Number(query.limit);
+      return {
+        items: profiles.records({
+          ...(query.agentId ? { agentId: query.agentId } : {}),
+          ...(query.model ? { modelKey: query.model } : {}),
+          ...(query.taskType ? { taskType: query.taskType } : {}),
+          ...(query.verdict ? { verdict: query.verdict } : {}),
+          ...(Number.isInteger(limit) && limit > 0 ? { limit } : {}),
+        }),
+      };
+    },
+  );
+  server.patch<{ Params: { recordId: string }; Body: UpdateDelegationRecordRequest }>(
+    "/api/v1/delegation-records/:recordId",
+    async (request): Promise<DelegationRecordDto> => profiles.updateRecord(request.params.recordId, request.body ?? {}),
+  );
+  server.get<{ Params: { agentId: string }; Querystring: { model?: string } }>("/api/v1/agents/:agentId/profile", async (request): Promise<AgentProfileDto> =>
+    profiles.profile(request.params.agentId, request.query.model),
+  );
+  server.put<{ Params: { agentId: string }; Body: SetProfileTierRequest }>("/api/v1/agents/:agentId/profile/tiers", async (request): Promise<AgentProfileDto> =>
+    profiles.setTier(request.params.agentId, request.body ?? ({} as SetProfileTierRequest)),
+  );
+  server.post<{ Params: { agentId: string }; Body: CreateProfileEntryRequest }>(
+    "/api/v1/agents/:agentId/profile/entries",
+    async (request, reply): Promise<AgentProfileEntryDto> =>
+      reply.code(201).send(profiles.createEntry(request.params.agentId, request.body ?? ({} as CreateProfileEntryRequest))),
+  );
+  server.patch<{ Params: { entryId: string }; Body: UpdateProfileEntryRequest }>(
+    "/api/v1/agent-profile-entries/:entryId",
+    async (request): Promise<AgentProfileEntryDto> => profiles.updateEntry(request.params.entryId, request.body ?? {}),
+  );
+  // 第三步（需求 4.9、4.11）：条目的历史与恢复、主理 Agent 留的修改建议、让它试一次。
+  server.get<{ Params: { entryId: string } }>("/api/v1/agent-profile-entries/:entryId/history", async (request): Promise<{ items: ProfileEntryHistoryDto[] }> => ({
+    items: profiles.entryHistory(request.params.entryId),
+  }));
+  server.post<{ Params: { entryId: string }; Body: { historyId?: string } }>(
+    "/api/v1/agent-profile-entries/:entryId/restore",
+    async (request): Promise<AgentProfileEntryDto> => profiles.restoreEntry(request.params.entryId, typeof request.body?.historyId === "string" ? request.body.historyId : ""),
+  );
+  server.put<{ Params: { entryId: string }; Body: ProfileTrialRequest }>(
+    "/api/v1/agent-profile-entries/:entryId/trial",
+    async (request): Promise<AgentProfileEntryDto> => profiles.setTrial(request.params.entryId, request.body?.on === true),
+  );
+  server.post<{ Params: { suggestionId: string } }>(
+    "/api/v1/agent-profile-suggestions/:suggestionId/accept",
+    async (request): Promise<AgentProfileEntryDto> => profiles.decideSuggestion(request.params.suggestionId, true),
+  );
+  server.post<{ Params: { suggestionId: string } }>(
+    "/api/v1/agent-profile-suggestions/:suggestionId/ignore",
+    async (request): Promise<AgentProfileEntryDto> => profiles.decideSuggestion(request.params.suggestionId, false),
+  );
+  // 导出 Markdown（需求 4.7）：按界面的语言。
+  server.get<{ Params: { agentId: string }; Querystring: { model?: string } }>("/api/v1/agents/:agentId/profile/export", async (request): Promise<{ markdown: string }> => ({
+    markdown: profiles.fullText(request.params.agentId, requestLocaleOf(request, dependencies.settings ?? { locale: () => null }), request.query.model ? { modelKey: request.query.model } : {}),
+  }));
+  // 本机项目的默认分工（需求 4.12，只存本机）。
+  server.get<{ Params: { projectId: string } }>("/api/v1/projects/:projectId/work-mode", async (request): Promise<ProjectWorkModeDto> =>
+    profiles.projectWorkMode(request.params.projectId),
+  );
+  server.put<{ Params: { projectId: string }; Body: ProjectWorkModeDto }>("/api/v1/projects/:projectId/work-mode", async (request): Promise<ProjectWorkModeDto> =>
+    profiles.setProjectWorkMode(request.params.projectId, request.body ?? { workMode: "solo", workerAgentIds: [] }),
+  );
 }
