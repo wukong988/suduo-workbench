@@ -21,6 +21,13 @@
   - The lead agent can ask another agent for a **read-only review of one delegation** (its brief and its changes); the review comes back to the lead automatically, which then gives its verdict. The delegation card shows a line with the review status.
   - An isolated folder is a clean checkout without ignored folders such as `node_modules`: a worker that needs to run tests installs the dependencies itself, or the lead asks for the shared folder when delegating. Git-ignored files the worker produces in the isolated folder are not merged back; SuDuo lists them for the lead, which copies what it needs before giving its verdict. If the worker created a nested git repository in there (a scaffolding tool that ran `git init`, for example), the files inside it are not merged back either; the working folder is then kept and only removed after you confirm in Settings. Verification commands show only what the worker ran itself — SuDuo doesn't run them. Delegations you start yourself by mentioning an agent, and delegations in a session that works alone, still run in the shared folder.
 - **Claude Code no longer asks about every command in “Ask when out of bounds”**: in this mode Claude Code's commands now run in its built-in sandbox, and sandboxed commands just run — tests and builds don't need a click from you. Commands can write only inside the session's folder; when one needs the network you're asked once per address (you can allow it for the session); when one needs to leave the sandbox (a global install, `git commit`) you're asked as before. SuDuo's secrets folder can't be read from inside the sandbox. Sandboxed commands can read files outside the project folder without asking (as Codex does in this mode) — use “Ask every step” if you don't want that. The sandbox is built in on macOS and needs bubblewrap on Linux; where it isn't available, behaviour is unchanged. “Ask every step”, “Full access” and “Read-only” are unchanged.
+
+## 0.16.0 — 2026-11-13
+
+In the session list you can now mark sessions and requirement groups as **Blocked**, **Parked** or **Ended** and write a note that shows up when you hover over the name; ended ones move to their own **Ended** view, and general sessions that haven't been touched in a while can be ended in one go. Files generated in answers, paths outside the project and folders are all clickable. In a session started from a requirement or a Lark row, the **Requirement** tab beside it shows the whole requirement. Only the client changed.
+
+### Added
+
 - **Status and notes in the session list**:
   - Mark a session or a requirement group as **Blocked**, **Parked** or **Ended**, and write a note (why it stopped, what it's waiting for, where to pick up). Status and notes are stored on your computer only: your team doesn't see them, and they don't change the requirement's status on the board.
   - A new **Ended** status filter: sessions marked ended (and every session in a group marked ended) move there from **All**, still grouped by general sessions and by requirement, most recently ended first. **Running** and **Needs me** still include them, and **Ended** shows a status dot when a session in there needs your confirmation. Use **Mark as ended** / **Reopen** in the … menu of a row or requirement group header, or **Mark inactive ones as ended…** in the General group's ⋯ menu to end every general session with no activity for 7 or 30 days in one go (blocked, parked, pinned and ones that need you are left alone), with Undo. Searching in **All** tells you when Ended has matches too. Reopening puts the item back where it was. Sending a message in it, or starting a new session under that requirement, reopens it automatically (with Undo); Blocked and Parked never change on their own.
@@ -35,6 +42,23 @@
   - Lark rows: the mapped fields, every text section in full (long ones fold and expand), links such as the PRD, all Lark comments and the SuDuo activity.
   - It updates when someone changes the requirement on the board or an agent writes to the row with the Lark tools; for edits made directly in Lark, click ↻ in the tab's header to reload. The buttons next to it open the requirement page or row detail, and open the row in Lark.
   - The side panel remembers the tab you picked, across sessions; project sessions have no linked requirement, so they open on **Changes**.
+
+### Upgrading
+
+- No server upgrade needed: this release changes only the client. The server's version number moves to 0.16.0, but its code is the same as 0.15.0.
+- Desktop app: 0.11.0 and later tell you about this version. On Windows, install it in the app. On macOS, download it from the Releases page, quit SuDuo from the menu bar, then replace SuDuo in Applications. Your data is kept.
+- Client run from source: `git fetch --tags && git checkout v0.16.0`, `pnpm install`, then `pnpm start`. The local database gets one new migration (`032_session_list_marks`, for status and notes in the session list), which runs automatically on start and only adds a table. Once upgraded, the data folder can't be used with earlier versions.
+- Putting generated files in `.suduo/out/` applies to sessions started after the upgrade.
+
+### Known limitations
+
+- Status and notes are stored only on your computer; they don't move with you to another computer or data folder.
+- Paths with spaces inside inline code in answers aren't recognized yet, so they aren't clickable.
+- Showing a file in the file manager and opening folders haven't been tested on a real Windows or Linux machine yet.
+- The full Lark row in the **Requirement** tab has been checked only against a simulated Lark API, not on a real table.
+- In English, at the narrowest session list width, the row of status filters gets clipped slightly at both ends.
+- The Windows installer hasn't been tested on a real machine for this release.
+- The other known limitations of 0.15.0 still apply.
 
 ## 0.15.0 — 2026-10-26
 
