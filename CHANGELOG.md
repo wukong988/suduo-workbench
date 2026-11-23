@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+## 0.16.0 — 2026-11-13
+
+In the session list you can now mark sessions and requirement groups as **Blocked**, **Parked** or **Ended** and write a note that shows up when you hover over the name; ended ones move to their own **Ended** view, and general sessions that haven't been touched in a while can be ended in one go. Files generated in answers, paths outside the project and folders are all clickable. In a session started from a requirement or a Lark row, the **Requirement** tab beside it shows the whole requirement. Only the client changed.
+
 ### Added
 
 - **Status and notes in the session list**:
@@ -20,6 +24,23 @@
   - Lark rows: the mapped fields, every text section in full (long ones fold and expand), links such as the PRD, all Lark comments and the SuDuo activity.
   - It updates when someone changes the requirement on the board or an agent writes to the row with the Lark tools; for edits made directly in Lark, click ↻ in the tab's header to reload. The buttons next to it open the requirement page or row detail, and open the row in Lark.
   - The side panel remembers the tab you picked, across sessions; project sessions have no linked requirement, so they open on **Changes**.
+
+### Upgrading
+
+- No server upgrade needed: this release changes only the client. The server's version number moves to 0.16.0, but its code is the same as 0.15.0.
+- Desktop app: 0.11.0 and later tell you about this version. On Windows, install it in the app. On macOS, download it from the Releases page, quit SuDuo from the menu bar, then replace SuDuo in Applications. Your data is kept.
+- Client run from source: `git fetch --tags && git checkout v0.16.0`, `pnpm install`, then `pnpm start`. The local database gets one new migration (`032_session_list_marks`, for status and notes in the session list), which runs automatically on start and only adds a table. Once upgraded, the data folder can't be used with earlier versions.
+- Putting generated files in `.suduo/out/` applies to sessions started after the upgrade.
+
+### Known limitations
+
+- Status and notes are stored only on your computer; they don't move with you to another computer or data folder.
+- Paths with spaces inside inline code in answers aren't recognized yet, so they aren't clickable.
+- Showing a file in the file manager and opening folders haven't been tested on a real Windows or Linux machine yet.
+- The full Lark row in the **Requirement** tab has been checked only against a simulated Lark API, not on a real table.
+- In English, at the narrowest session list width, the row of status filters gets clipped slightly at both ends.
+- The Windows installer hasn't been tested on a real machine for this release.
+- The other known limitations of 0.15.0 still apply.
 
 ## 0.15.0 — 2026-10-26
 
