@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+## 0.17.0 — 2026-11-23
+
+This release gives projects a **memory** and a **knowledge base**. Agents in sessions can save what later sessions will need, and the next session picks it up, whichever agent it uses. The documents in the project folder are its knowledge base: agents start each session knowing which documents there are and read just the part they need, and they can run a health check and help wrap up a requirement's documents when it's done. A project can be set to a **document-driven** way of working, and the team decides which Lark board columns count as ended. New **lead + workers**: one agent briefs, checks and judges another agent's work, the way it manages its own subagents. In “Ask when out of bounds”, Claude Code now runs commands in its sandbox instead of asking about each one. The way of working and the ended columns need the server upgraded too, so upgrade the server first; everything else changes only the client.
+
 ### Added
 
 - **Way of working: make a project document-driven**: set how the team works once in the project, and every member's sessions follow it.
@@ -69,6 +73,27 @@
   - The lead agent can ask another agent for a **read-only review of one delegation** (its brief and its changes); the review comes back to the lead automatically, which then gives its verdict. The delegation card shows a line with the review status.
   - An isolated folder is a clean checkout without ignored folders such as `node_modules`: a worker that needs to run tests installs the dependencies itself, or the lead asks for the shared folder when delegating. Git-ignored files the worker produces in the isolated folder are not merged back; SuDuo lists them for the lead, which copies what it needs before giving its verdict. If the worker created a nested git repository in there (a scaffolding tool that ran `git init`, for example), the files inside it are not merged back either; the working folder is then kept and only removed after you confirm in Settings. Verification commands show only what the worker ran itself — SuDuo doesn't run them. Delegations you start yourself by mentioning an agent, and delegations in a session that works alone, still run in the shared folder.
 - **Claude Code no longer asks about every command in “Ask when out of bounds”**: in this mode Claude Code's commands now run in its built-in sandbox, and sandboxed commands just run — tests and builds don't need a click from you. Commands can write only inside the session's folder; when one needs the network you're asked once per address (you can allow it for the session); when one needs to leave the sandbox (a global install, `git commit`) you're asked as before. SuDuo's secrets folder can't be read from inside the sandbox. Sandboxed commands can read files outside the project folder without asking (as Codex does in this mode) — use “Ask every step” if you don't want that. The sandbox is built in on macOS and needs bubblewrap on Linux; where it isn't available, behaviour is unchanged. “Ask every step”, “Full access” and “Read-only” are unchanged.
+
+### Upgrading
+
+- Upgrade the server first: `sudo ./scripts/suduo-cloud.sh upgrade` backs up, then runs the new migration `023_project_playbook` (a project's way of working). It only adds a column to projects, defaulting to “Light”, so existing projects behave as before. Until the server is upgraded, the way of working and the ended columns can't be changed in settings, sessions use Light, and the Lark board keeps going by column names; everything else works.
+- Then upgrade the clients:
+  - Desktop app: 0.11.0 and later tell you about this version. On Windows, install it in the app. On macOS, download it from the Releases page, quit SuDuo from the menu bar, then replace SuDuo in Applications. Your data is kept.
+  - Client run from source: `git fetch --tags && git checkout v0.17.0`, `pnpm install`, then `pnpm start`.
+- The local database gets six new migrations, which run automatically on start and only add tables and columns: `033_project_memories` (project memory), `034_project_knowledge` (knowledge base settings), `035_session_opening` (the project knowledge a session started with), `036_delegation_acceptance` (briefs, hand-backs, verdicts and agent profiles), `037_delegation_workspaces` (separate folders for delegations) and `038_agent_profile_updates` (profile history and suggested changes). Once upgraded, the data folder can't be used with earlier versions.
+- What memory, the knowledge base and the way of working add to a session's opening, their tools, and lead + workers apply to sessions started after the upgrade.
+- On Linux, Claude Code's “Ask when out of bounds” needs bubblewrap (for example `sudo apt install bubblewrap` on Ubuntu). Where the sandbox can't be used, it behaves as before.
+
+### Known limitations
+
+- Project memory is stored only on your computer; it doesn't move with you to another computer or data folder.
+- Comparing status with the Lark board and the ended columns have been checked only against simulated Lark data, not on a real table.
+- The knowledge base's **Check remote** has been tested only against a git repository on the same computer.
+- The four built-in skills of the document-driven way of working haven't been tried on their own with Claude Code or ACP agents.
+- In lead + workers, rework, discarding, taking over, merge-back conflicts, undoing a merge-back, suggested changes, “Let it try once” and carrying a profile to a new model are covered only by automated tests, not yet tried with real agents.
+- Claude Code running commands in its sandbox hasn't been tried on Linux yet.
+- The Windows installer hasn't been tested on a real machine for this release.
+- The other known limitations of 0.16.0 still apply.
 
 ## 0.16.0 — 2026-11-13
 
