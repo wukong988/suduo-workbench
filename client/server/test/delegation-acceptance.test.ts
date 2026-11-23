@@ -859,4 +859,38 @@ describe("第三步：画像自己跟上", () => {
     const plain = await delegated(context);
     expect(context.service.get(plain.id).reviews).toBeUndefined();
   });
+
+  it("下了最终结论、这次出过问题：回包末尾提醒值得记就更新画像（带委派 ID 作依据）；顺利采用、返工不提；「试一次」总是提", async () => {
+    const context = setup({ lead: true });
+    const lead = context.ctx(context.parent.id);
+    const hint = "suduo_agent_profile_update";
+    // 顺利采用：不提。
+    const clean = await delegated(context);
+    expect(context.textOf(await context.tools.verdict(lead, { delegationId: clean.id, verdict: "adopt" }))).not.toContain(hint);
+
+    // 返工：还没完，不提；返工一轮后采用：提，说清返工了几轮、列了几个问题，带 ID。
+    const reworked = await delegated(context);
+    const sent = context.textOf(await context.tools.verdict(lead, { delegationId: reworked.id, verdict: "rework", issues: [{ category: "over_defensive", problem: "加了没要求的兜底" }] }));
+    expect(sent).not.toContain(hint);
+    context.finish(reworked.child);
+    const adopted = context.textOf(await context.tools.verdict(lead, { delegationId: reworked.id, verdict: "adopt" }));
+    expect(adopted).toContain("已记为采用。");
+    expect(adopted).toContain(`这次委派返工了 1 轮、列了 1 个问题。如果是 Codex 反复会出的问题、下次派工值得多交代一句，用 suduo_agent_profile_update 记进它的画像（evidence 填 ${reworked.id}）；一次性的不用记。`);
+
+    // 丢弃、接手：提。只有「派工单没写清」的问题算主理方的，不算进「列了几个问题」。
+    const discarded = await delegated(context);
+    const discardReply = context.textOf(await context.tools.verdict(lead, { delegationId: discarded.id, verdict: "discard", issues: [{ category: "defect", problem: "导出的金额错了" }] }));
+    expect(discardReply).toContain("这次委派列了 1 个问题、被丢弃。");
+    const takenOver = await delegated(context);
+    const takeoverReply = context.textOf(await context.tools.verdict(lead, { delegationId: takenOver.id, verdict: "takeover", issues: [{ category: "brief_unclear", problem: "我没写清账期格式" }] }));
+    expect(takeoverReply).toContain("这次委派由你接手。");
+    expect(takeoverReply).not.toContain("列了");
+
+    // 「试一次」：顺利采用也提，说的是记下试的结果。
+    const trial = await context.service.start({ parentSessionId: context.parent.id, agentId: "codex", task: "做个设置页", origin: "agent", brief: { taskType: "ui", trial: true } });
+    context.rounds.set(trial.childSessionId!, [round({ answer: "做完了" })]);
+    context.finish(trial.childSessionId!);
+    const trialReply = context.textOf(await context.tools.verdict(lead, { delegationId: trial.id, verdict: "adopt" }));
+    expect(trialReply).toContain(`这次是「试一次」：用 suduo_agent_profile_update 把结果记进 Codex 的画像（evidence 填 ${trial.id}）`);
+  });
 });

@@ -275,6 +275,18 @@ export const acceptance = {
     process: (sessionId: string) => `它干活的过程在会话 suduo://session/${sessionId} 里，需要时用 suduo_session_read 读。`,
   },
 
+  /** 下了最终结论、这次出过问题时，回包末尾提醒更新画像的一句（需求 4.9）。 */
+  profileHint: {
+    hint: (agent: string, reasons: readonly string[], id: string) =>
+      `这次委派${reasons.join("、")}。如果是 ${agent} 反复会出的问题、下次派工值得多交代一句，用 suduo_agent_profile_update 记进它的画像（evidence 填 ${id}）；一次性的不用记。`,
+    reworked: (rounds: number) => `返工了 ${rounds} 轮`,
+    issues: (count: number) => `列了 ${count} 个问题`,
+    discarded: "被丢弃",
+    takenOver: "由你接手",
+    trial: (agent: string, id: string) =>
+      `这次是「试一次」：用 suduo_agent_profile_update 把结果记进 ${agent} 的画像（evidence 填 ${id}）——做得好就把对应的档位或条目改松、撤掉；还是不行就留着，记下这次的问题。`,
+  },
+
   /** `suduo_agent_profile_update` 的回包（技术设计 8b.2）。 */
   profileUpdate: {
     actionInvalid: "action 只能是 add、update、retire、set_tier。",

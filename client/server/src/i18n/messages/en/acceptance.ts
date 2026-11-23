@@ -262,6 +262,18 @@ export const acceptance = {
     updateHint: "Update the profile with suduo_agent_profile_update (with evidence). For entries marked “may no longer hold”, the issue hasn't shown up for several delegations in a row — consider retiring them.",
   },
 
+  /** Appended to the reply of a final verdict when this delegation had problems. */
+  profileHint: {
+    hint: (agent: string, reasons: readonly string[], id: string) =>
+      `This delegation ${reasons.join(", ")}. If it's something ${agent} keeps getting wrong, or worth spelling out the next time you delegate, record it in its profile with suduo_agent_profile_update (evidence: ${id}); one-offs don't need recording.`,
+    reworked: (rounds: number) => `went through ${rounds} rework round(s)`,
+    issues: (count: number) => `had ${count} issue(s) listed`,
+    discarded: "was discarded",
+    takenOver: "was taken over by you",
+    trial: (agent: string, id: string) =>
+      `This was a “try once” delegation: record the outcome in ${agent}'s profile with suduo_agent_profile_update (evidence: ${id}) — if it did well, loosen or retire the matching level or entry; if not, keep it and note this time's issues.`,
+  },
+
   /** Material for the reviewer when a review targets one delegation. */
   reviewMaterial: {
     header: (agent: string, id: string) => `# Delegation ${id} (done by ${agent})`,

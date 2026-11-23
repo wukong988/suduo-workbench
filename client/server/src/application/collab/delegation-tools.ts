@@ -1,5 +1,5 @@
-import type { AgentDto, CriterionStatus, DelegationVerdict, RuntimeApprovalMode } from "@suduo/client-contracts";
-import { messagesFor } from "../../i18n/messages/index.js";
+import type { AgentDto, CriterionStatus, DelegationDto, DelegationVerdict, RuntimeApprovalMode } from "@suduo/client-contracts";
+import { messagesFor, type ServerMessages } from "../../i18n/messages/index.js";
 import type { DelegationRecord } from "../../infrastructure/db/repositories/delegation-repository.js";
 import { ApiError } from "../api-error.js";
 import { failure, textResult, type ToolResult } from "../session-tools/format.js";
@@ -184,24 +184,29 @@ export class DelegationTools {
               : args["merge"] === false
                 ? a.mergeSkipped
                 : a.mergeManual(merge.files, merge.patchPath);
+      // 最终的结论（不是返工）而这次出过问题：顺带提醒它值得记就更新画像——问题刚发生、依据就在手边（需求 4.9）。
+      const reminder = (lines: string[]): string => {
+        const hint = verdict === "rework" ? null : profileHint(delegation, verdict as DelegationVerdict, t);
+        return [...lines, ...(hint === null ? [] : ["", hint])].join("\n");
+      };
       if ((verdict === "adopt" || verdict === "takeover") && mergeLine !== null) {
         const done = verdict === "adopt" ? a.adopted : a.takenOver;
-        return textResult([header, done, mergeLine].join("\n"), merge?.state !== "conflict");
+        return textResult(reminder([header, done, mergeLine]), merge?.state !== "conflict");
       }
-      if (verdict === "discard" && apart) return textResult([header, a.discarded, a.discardedIsolated(delegation.workspace?.branch ?? "")].join("\n"));
+      if (verdict === "discard" && apart) return textResult(reminder([header, a.discarded, a.discardedIsolated(delegation.workspace?.branch ?? "")]));
       switch (verdict) {
         case "adopt":
-          return textResult([header, a.adopted].join("\n"));
+          return textResult(reminder([header, a.adopted]));
         case "rework":
           // 子会话的 Agent 没就绪之类：问题清单没发出去，照实说。
           if (delegation.status === "failed") return failure([header, a.reworkNotSent(delegation.error ?? "")].join("\n"));
           return textResult([header, a.reworked(delegation.reworkRounds)].join("\n"));
         case "takeover":
-          return textResult([header, a.takenOver].join("\n"));
+          return textResult(reminder([header, a.takenOver]));
         default: {
           // 同目录：子会话的改动已经在这个目录里，丢弃只是记录，要不要改回由主理 Agent 自己做。
           const files = delegation.facts?.files.map((file) => file.path) ?? [];
-          return textResult([header, a.discarded, ...(files.length === 0 ? [] : [a.discardFiles(files.slice(0, 50))])].join("\n"));
+          return textResult(reminder([header, a.discarded, ...(files.length === 0 ? [] : [a.discardFiles(files.slice(0, 50))])]));
         }
       }
     } catch (error) {
@@ -328,4 +333,22 @@ function briefFrom(args: Record<string, unknown>): DelegationBriefInput {
   }
   if (args["trial"] === true) brief.trial = true;
   return brief;
+}
+
+/**
+ * 下了最终结论之后提醒主理 Agent 更新画像的那一句（需求 4.9；用户 2026-11-23 要的）。只在这次出过问题时说：
+ * 返工过、列过执行方的问题、被丢弃或接手；「试一次」的委派总是说（试的目的就是更新画像）。顺利采用的不提，免得每次都多一段。
+ * 只是提醒：记不记、记什么由它判断（一次性的不用记）。
+ */
+function profileHint(delegation: DelegationDto, verdict: DelegationVerdict, t: ServerMessages): string | null {
+  const p = t.acceptance.profileHint;
+  if (delegation.brief?.trial === true) return p.trial(delegation.agentName, delegation.id);
+  // 「派工单没写清」算主理方的，不算执行方的问题。
+  const issues = delegation.issues.filter((issue) => issue.category !== "brief_unclear");
+  const reasons = [
+    ...(delegation.reworkRounds > 0 ? [p.reworked(delegation.reworkRounds)] : []),
+    ...(issues.length > 0 ? [p.issues(issues.length)] : []),
+    ...(verdict === "discard" ? [p.discarded] : verdict === "takeover" ? [p.takenOver] : []),
+  ];
+  return reasons.length === 0 ? null : p.hint(delegation.agentName, reasons, delegation.id);
 }
