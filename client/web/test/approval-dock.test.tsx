@@ -113,6 +113,10 @@ describe("审批卡标题", () => {
     );
     expect(approvalQuestion("command", { request: { kind: "command", command: "npm test" } })).toBe("Agent 想运行命令");
     expect(approvalQuestion("command", { request: { command: "npm test" } })).toBe("Agent 想运行命令");
+    // Claude Code 自动档的沙箱里命令要联网：标题说清是联网，主题是主机。
+    const network = { request: { toolName: "SandboxNetworkAccess", host: "registry.npmjs.org", command: "registry.npmjs.org" } };
+    expect(approvalQuestion("other", network, undefined, "Claude Code")).toBe("Claude Code 的命令要联网，访问这个地址");
+    expect(approvalSubject(network)).toBe("registry.npmjs.org");
     expect(approvalQuestion("permissions", { request: {} })).toBe("Agent 想变更权限");
     // 多 Agent S12：写 Agent 的名字。
     expect(approvalQuestion("command", { request: { command: "npm test" } }, undefined, "Claude Code")).toBe("Claude Code 想运行命令");

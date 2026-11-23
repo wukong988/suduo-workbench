@@ -10,6 +10,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Kbd } from "@/components/ui/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { WorkModeButton } from "../collab/WorkModeChoice.js";
 import { SessionInfoButton } from "./SessionInfo.js";
 import { SessionStatusDot } from "./SessionStatusDot.js";
 
@@ -31,6 +32,7 @@ export function SessionHeader({
   onReview,
   onShare,
   trialId,
+  onWorkMode,
 }: {
   session: SessionDto;
   status: SessionUiStatus;
@@ -51,6 +53,8 @@ export function SessionHeader({
   onShare?: { handoff?: () => void; writeHandoff(): void; snapshot(): void; reporting?: { enabled: boolean; toggle(): void } };
   /** 并行试做的一版：比较视图的链接（多 Agent 协作 S10）。 */
   trialId?: string;
+  /** 分工（主理与执行 4.12）：只有主线会话能改；不传时不显示（子会话、评审、试做、房间任务、已删除的会话）。 */
+  onWorkMode?(session: SessionDto): void;
 }) {
   const t = useT();
   const text = t.conversation.header;
@@ -130,6 +134,7 @@ export function SessionHeader({
           <span className="truncate">{requirement.title ?? text.requirementFallback}</span>
         </button>
       )}
+      {onWorkMode !== undefined && session.workMode === "lead" ? <WorkModeButton session={session} onChanged={onWorkMode} /> : null}
       <div className="flex-1" />
       {projectRoot === "" ? null : (
         <span className="hidden min-w-0 items-center gap-1 font-mono text-caption text-subtle-foreground lg:inline-flex" title={projectRoot}>
@@ -174,6 +179,7 @@ export function SessionHeader({
           </DropdownMenuContent>
         </DropdownMenu>
       )}
+      {onWorkMode !== undefined && session.workMode !== "lead" ? <WorkModeButton session={session} onChanged={onWorkMode} /> : null}
       {onReview === undefined ? null : (
         <Button
           size="icon-sm"

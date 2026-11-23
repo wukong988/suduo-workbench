@@ -18,7 +18,7 @@ import {
 import { ApprovalService } from "../src/application/approval-service.js";
 import { EventLedger } from "../src/application/event-ledger.js";
 import { RuntimeSupervisor, toolServerTools, usesToolServer } from "../src/application/runtime-supervisor.js";
-import { mcpToolSpecs, sessionToolNames } from "../src/application/session-tools/catalog.js";
+import { mcpToolSpecs, mcpToolSpecsFor, sessionToolNames } from "../src/application/session-tools/catalog.js";
 import { DocsTools } from "../src/application/session-tools/docs-tools.js";
 import { RequirementTools } from "../src/application/session-tools/requirement-tools.js";
 import { SessionContextService } from "../src/application/session-tools/session-context.js";
@@ -142,6 +142,11 @@ describe("MCP 下发的工具定义", () => {
         "delegate_wait",
         "delegate_send",
         "delegate_cancel",
+        "delegate_verdict",
+        "agent_profile_read",
+        "agent_profile_update",
+        "delegate_list",
+        "delegate_diff",
         "review_request",
         "handoff_submit",
         "handoff_read",
@@ -151,6 +156,15 @@ describe("MCP 下发的工具定义", () => {
       expect(all).not.toMatch(/\bexec\b|text\(\)|image\(\)|tools\./);
     }
     expect(mcpToolSpecs("room", "zh-CN").map((spec) => spec.name)).toEqual(["room_history", "room_search", "room_file_view"]);
+  });
+
+  it("委派子会话另加的交回工具也下发（不属于任何 scope；真实链路测出过授予了却没下发）", () => {
+    for (const locale of ["zh-CN", "en"] as const) {
+      const [spec] = mcpToolSpecsFor(["suduo_delegate_submit"], locale);
+      expect(spec?.name).toBe("delegate_submit");
+      expect(spec?.description).not.toContain("suduo_");
+      expect(Object.keys((spec?.inputSchema as { properties: Record<string, unknown> }).properties)).toEqual(["summary", "criteria", "notDone", "deviations", "assumptions", "commands"]);
+    }
   });
 });
 
@@ -174,6 +188,11 @@ describe("会话工具服务的 MCP 一侧", () => {
       "delegate_wait",
       "delegate_send",
       "delegate_cancel",
+      "delegate_verdict",
+      "agent_profile_read",
+      "agent_profile_update",
+      "delegate_list",
+      "delegate_diff",
       "review_request",
       "handoff_submit",
       "handoff_read",
@@ -231,7 +250,7 @@ describe("会话工具服务的 MCP 一侧", () => {
     const { service, sessionWithoutRef } = setup();
     const names = (await service.listTools(grant(sessionWithoutRef.id))).map((tool) => tool.name);
     expect(names).toContain("comment_submit");
-    expect(names).toHaveLength(19);
+    expect(names).toHaveLength(24);
   });
 
   it("发评论：建确认卡（不属于任何运行时连接），确认后发出并回给这次调用", async () => {

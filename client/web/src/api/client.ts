@@ -12,7 +12,23 @@ import type {
   ApprovalDecision,
   SessionStartOptions,
   SchedulerSnapshotDto,
+  AgentProfileDto,
+  AgentProfileEntryDto,
+  CreateProfileEntryRequest,
+  ProfileEntryHistoryDto,
+  DelegatedByDto,
+  DelegationBranchListDto,
+  DelegationChangesDto,
   DelegationDto,
+  DelegationRecordDto,
+  DelegationRecordListDto,
+  DelegationVerdictRequest,
+  ProjectWorkModeDto,
+  RedoDelegationRequest,
+  SetProfileTierRequest,
+  SetSessionWorkModeRequest,
+  UpdateDelegationRecordRequest,
+  UpdateProfileEntryRequest,
   ReviewDto,
   StartDelegationRequest,
   StartReviewRequest,
@@ -929,6 +945,48 @@ export const api = {
     request<ReviewDto>(`/api/v1/reviews/${encodeURIComponent(reviewId)}/cancel`, { method: "POST", body: {} }),
   handbackDelegation: (delegationId: string) =>
     request<DelegationDto>(`/api/v1/delegations/${encodeURIComponent(delegationId)}/handback`, { method: "POST", body: {} }),
+
+  // 主理与执行（ADR-0029）：人下结论、重新派、让它补交回单 / 接着做、验收面板的改动、委派记录、画像、分工。
+  verdictDelegation: (delegationId: string, body: DelegationVerdictRequest) =>
+    request<DelegationDto>(`/api/v1/delegations/${encodeURIComponent(delegationId)}/verdict`, { method: "POST", body }),
+  redoDelegation: (delegationId: string, body: RedoDelegationRequest) =>
+    request<DelegationDto>(`/api/v1/delegations/${encodeURIComponent(delegationId)}/redo`, { method: "POST", body }),
+  nudgeDelegation: (delegationId: string, kind: "submit" | "continue") =>
+    request<DelegationDto>(`/api/v1/delegations/${encodeURIComponent(delegationId)}/nudge`, { method: "POST", body: { kind } }),
+  revertDelegationMerge: (delegationId: string) =>
+    request<DelegationDto>(`/api/v1/delegations/${encodeURIComponent(delegationId)}/revert-merge`, { method: "POST", body: {} }),
+  listDelegationBranches: () => request<DelegationBranchListDto>("/api/v1/delegation-branches"),
+  deleteDelegationBranches: (ids: string[]) => request<DelegationBranchListDto>("/api/v1/delegation-branches/delete", { method: "POST", body: { ids } }),
+  delegatedBy: (sessionId: string) => request<{ item: DelegatedByDto | null }>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/delegated-by`),
+  delegationChanges: (delegationId: string) =>
+    request<DelegationChangesDto>(`/api/v1/delegations/${encodeURIComponent(delegationId)}/changes`),
+  listDelegationRecords: (query: { agentId: string; model: string }) =>
+    request<DelegationRecordListDto>(`/api/v1/delegation-records?agentId=${encodeURIComponent(query.agentId)}&model=${encodeURIComponent(query.model)}`),
+  updateDelegationRecord: (recordId: string, body: UpdateDelegationRecordRequest) =>
+    request<DelegationRecordDto>(`/api/v1/delegation-records/${encodeURIComponent(recordId)}`, { method: "PATCH", body }),
+  agentProfile: (agentId: string, model?: string) =>
+    request<AgentProfileDto>(`/api/v1/agents/${encodeURIComponent(agentId)}/profile${model === undefined ? "" : `?model=${encodeURIComponent(model)}`}`),
+  setProfileTier: (agentId: string, body: SetProfileTierRequest) =>
+    request<AgentProfileDto>(`/api/v1/agents/${encodeURIComponent(agentId)}/profile/tiers`, { method: "PUT", body }),
+  createProfileEntry: (agentId: string, body: CreateProfileEntryRequest) =>
+    request<AgentProfileEntryDto>(`/api/v1/agents/${encodeURIComponent(agentId)}/profile/entries`, { method: "POST", body }),
+  updateProfileEntry: (entryId: string, body: UpdateProfileEntryRequest) =>
+    request<AgentProfileEntryDto>(`/api/v1/agent-profile-entries/${encodeURIComponent(entryId)}`, { method: "PATCH", body }),
+  profileEntryHistory: (entryId: string) => request<{ items: ProfileEntryHistoryDto[] }>(`/api/v1/agent-profile-entries/${encodeURIComponent(entryId)}/history`),
+  restoreProfileEntry: (entryId: string, historyId: string) =>
+    request<AgentProfileEntryDto>(`/api/v1/agent-profile-entries/${encodeURIComponent(entryId)}/restore`, { method: "POST", body: { historyId } }),
+  setProfileEntryTrial: (entryId: string, on: boolean) =>
+    request<AgentProfileEntryDto>(`/api/v1/agent-profile-entries/${encodeURIComponent(entryId)}/trial`, { method: "PUT", body: { on } }),
+  decideProfileSuggestion: (suggestionId: string, accept: boolean) =>
+    request<AgentProfileEntryDto>(`/api/v1/agent-profile-suggestions/${encodeURIComponent(suggestionId)}/${accept ? "accept" : "ignore"}`, { method: "POST" }),
+  exportAgentProfile: (agentId: string, model: string) =>
+    request<{ markdown: string }>(`/api/v1/agents/${encodeURIComponent(agentId)}/profile/export?model=${encodeURIComponent(model)}`),
+  setSessionWorkMode: (sessionId: string, body: SetSessionWorkModeRequest) =>
+    request<SessionDto>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/work-mode`, { method: "PUT", body }),
+  /** 项目的默认分工：按 SuDuo 项目记，只存本机。 */
+  projectWorkMode: (projectId: string) => request<ProjectWorkModeDto>(`/api/v1/projects/${encodeURIComponent(projectId)}/work-mode`),
+  setProjectWorkMode: (projectId: string, body: ProjectWorkModeDto) =>
+    request<ProjectWorkModeDto>(`/api/v1/projects/${encodeURIComponent(projectId)}/work-mode`, { method: "PUT", body }),
 
   /** 交给另一个 Agent 接着做（多 Agent 协作 S7）：同一需求 / 项目下开新会话并记下接续关系。 */
   continueSession: (sessionId: string, body: SessionStartOptions) =>

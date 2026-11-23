@@ -77,7 +77,7 @@ export interface ClaudeRuntimeOptions {
    * 接入（Agent 接入整合 A2）：用 SuDuo 保管的 Key 时，这一档（只读 / 其他）的 flag 层设置文件路径（`settings: <路径>`，
    * 压过用户自己的 Claude 设置）；用 Claude 自己的登录或配置时为 null。每次启动查询时取；开回合时发现变了就重启查询（续接不丢历史）。
    */
-  launch?(readonly: boolean): ClaudeLaunch | null;
+  launch?(readonly: boolean, sandbox?: JsonValue): ClaudeLaunch | null;
   /**
    * 所有档位都拒读的目录（SuDuo 的密钥目录 `secrets/` 与云端登录令牌所在的 `requirements-v2/`，ADR-0026）：
    * Read 规则 Claude 也套到 Grep、Glob 上（2026-10-12 实测）。原路径与真实路径都拒。
@@ -592,12 +592,14 @@ export class ClaudeRuntime implements AgentRuntime {
         } satisfies RuntimeNoticePayload,
       });
     }
-    const permissions = claudePermissionOptions(session.approvalMode, this.protectedPathsFor(session));
+    const writeProtected = pathForms(this.options.writeProtectedDirs ?? []);
+    const permissions = claudePermissionOptions(session.approvalMode, this.protectedPathsFor(session), writeProtected);
     const connectionId = randomUUID();
     const input = new InputQueue();
     session.stderr = [];
     // 接入（A2）：用 SuDuo 保管的 Key 时走 flag 层设置文件（Key 不进进程环境，也不在命令行参数里）；只读档的文件另关 hooks（R11）。
-    const launch = this.options.launch?.(session.approvalMode === "readonly") ?? null;
+    // 自动档的沙箱配置：用 SuDuo 保管的 Key 时写进那份设置文件（SDK 不允许设置文件路径与 sandbox 选项并用），否则作为选项传。
+    const launch = this.options.launch?.(session.approvalMode === "readonly", permissions.sandbox as JsonValue | undefined) ?? null;
     if (launch !== null) {
       this.log({ event: "launch.assembled", agent: CLAUDE_AGENT_ID, access: "suduo_key", sessionId: session.sessionId });
     }
@@ -622,7 +624,8 @@ export class ClaudeRuntime implements AgentRuntime {
       ...(permissions.tools === undefined ? {} : { tools: permissions.tools }),
       strictMcpConfig: permissions.strictMcpConfig,
       allowedTools: permissions.allowedTools,
-      disallowedTools: [...permissions.disallowedTools, ...claudeWriteProtectRules(pathForms(this.options.writeProtectedDirs ?? []))],
+      disallowedTools: [...permissions.disallowedTools, ...claudeWriteProtectRules(writeProtected)],
+      ...(permissions.sandbox === undefined || launch !== null ? {} : { sandbox: permissions.sandbox }),
       includePartialMessages: true,
       systemPrompt:
         session.developerInstructions === undefined
@@ -1097,6 +1100,13 @@ export function describePermission(
       request: { command, cwd: context.cwd, ...(description === undefined ? {} : { reason: description }) },
       display: { command, cwd: context.cwd, ...paths, ...(description === undefined ? {} : { reason: description }) },
     };
+  }
+  // 自动档的沙箱里，命令要联网（ADR-0031）：沙箱按地址来问，不是按命令。界面按 toolName 认出它、用自己的语言写标题。
+  // 认不出地址时不走这里（退回通用的确认卡），免得弹一张没有地址的联网确认。
+  const host = toolName === "SandboxNetworkAccess" && typeof input["host"] === "string" ? input["host"].trim() : "";
+  if (host !== "") {
+    const address = typeof input["port"] === "number" ? `${host}:${String(input["port"])}` : host;
+    return { kind: "other", subject: "permission", request: { toolName, host, command: address }, display: { toolName, command: address } };
   }
   if (context.blockedPath !== undefined && !FILE_TOOLS.has(toolName)) {
     return {

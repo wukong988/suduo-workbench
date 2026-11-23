@@ -764,7 +764,10 @@ export class RequirementsV2Service {
     if (source.kind !== "normal") {
       throw new ApiError(400, "VALIDATION_ERROR", (t) => t.session.roomTaskNotContinuable);
     }
-    return this.createRelatedSession(source, locale, start, "continue");
+    // 接着做沿用原会话的分工（主理与执行 4.12），请求里另选了就按请求的。
+    const inherited: SessionStartOptions =
+      start.workMode === undefined && source.workMode === "lead" ? { ...start, workMode: "lead", workerAgentIds: source.workerAgentIds ?? [] } : start;
+    return this.createRelatedSession(source, locale, inherited, "continue");
   }
 
   /**
@@ -777,7 +780,14 @@ export class RequirementsV2Service {
     locale: Locale,
     start: SessionStartOptions,
     relation: "continue" | "delegate" | "review",
-    options: { title?: string; role?: string; dropTools?: (name: string) => boolean; addTools?: RuntimeToolSpec[] } = {},
+    options: {
+      title?: string;
+      role?: string;
+      dropTools?: (name: string) => boolean;
+      addTools?: RuntimeToolSpec[];
+      /** 新会话在这个目录干活（委派的独立工作目录，主理与执行 ADR-0030）；不给就跟原会话同一个目录。 */
+      workspacePath?: string;
+    } = {},
   ) {
     const graph: SessionGraphInput = { parentSessionId: source.id, rootSessionId: source.rootSessionId ?? source.id, relation };
     // 委派的子会话、评审不带「工作方式」的规则（分级与确认由发起的会话负责）；接着做是人换一个 Agent 继续，照带。
@@ -785,7 +795,7 @@ export class RequirementsV2Service {
     // 接着做沿用原会话的名字；原会话还是默认名或第一条消息的占位名时不抄（抄了就定死、跟不上原会话之后起好的名），
     // 新会话按自己的第一条消息起名（需求「会话自动命名」4.1）。
     const title = options.title ?? (source.titleSource === "default" || source.titleSource === "first_message" ? undefined : source.title);
-    const workspacePath = source.workspacePath ?? undefined;
+    const workspacePath = options.workspacePath ?? source.workspacePath ?? undefined;
     // 工作目录删了（并行试做清理过）：新会话没有目录可用，开线程会失败，先说清楚。
     if (workspacePath !== undefined && !existsSync(workspacePath)) throw new ApiError(400, "VALIDATION_ERROR", (t) => t.session.workspaceGone);
     const context = this.sessionContext?.toolContext(source.id) ?? null;

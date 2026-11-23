@@ -433,7 +433,18 @@ export function toolServerTools(metadata: JsonValue): string[] | null {
     return null;
   }
   const names = metadata[TOOL_NAMES_KEY];
-  return Array.isArray(names) ? names.filter((name): name is string => typeof name === "string") : null;
+  return Array.isArray(names) ? withAcceptanceTools(names.filter((name): name is string => typeof name === "string")) : null;
+}
+
+/**
+ * 升级前建的主会话，记下的工具清单里有委派、没有验收（主理与执行 4.4）：续接时补上，不然委派做完叫它下结论、它却没有这个工具。
+ */
+function withAcceptanceTools(names: string[]): string[] {
+  if (!names.includes("suduo_delegate_start")) return names;
+  return [
+    ...names,
+    ...["suduo_delegate_verdict", "suduo_agent_profile_read", "suduo_agent_profile_update", "suduo_delegate_list", "suduo_delegate_diff"].filter((name) => !names.includes(name)),
+  ];
 }
 
 /** 运行时记在线程元数据里的 SuDuo 说明（Claude 运行时用 suDuoInstructions 键）。 */

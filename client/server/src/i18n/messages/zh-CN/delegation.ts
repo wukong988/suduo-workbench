@@ -9,7 +9,9 @@ export const delegation = {
       description:
         "把一个子任务交给本机另一个 Agent（开一个子会话）去做，立即返回委派 ID，不等它完成。" +
         "子会话在同一个代码目录工作，权限不高于当前会话；它看不到你的对话，任务说明要写清楚要做什么、做到什么程度、相关文件。" +
-        "之后用 suduo_delegate_wait 等结果，可以先做别的。子会话的审批会出现在用户的界面上。",
+        "之后用 suduo_delegate_wait 等结果，可以先做别的。子会话的审批会出现在用户的界面上。" +
+        "建议写派工单：scope（允许改动的范围）、notDo（不做的事）、acceptance（逐条验收标准）、verify（核实命令）——" +
+        "子会话做完会逐条交回，SuDuo 另外核对实际改动；拿到结果后用 suduo_delegate_verdict 下结论。",
       agentId: "要委派给哪个 Agent（suduo_agent_list 返回的 id，如 claude-code、codex）。",
       task: "任务说明：要做什么、验收标准、注意事项。",
       files: "相关文件（项目内相对路径），可选。",
@@ -18,7 +20,8 @@ export const delegation = {
     },
     wait: {
       description:
-        "等委派的子任务：完成了返回结果（最终回答、改动的文件、子会话 ID），没完成就在 maxSeconds 秒后返回进度，可以再等或先做别的。",
+        "等委派的子任务：完成了返回核实结果（SuDuo 量的实际改动、有没有超出范围、核实命令跑过没有）、交回单（子会话自述）、最终回答与子会话 ID，" +
+        "没完成就在 maxSeconds 秒后返回进度，可以再等或先做别的。拿到结果后用 suduo_delegate_verdict 下结论。",
       delegationId: "suduo_delegate_start 返回的委派 ID。",
       maxSeconds: "最多等几秒，默认 240（不能超过工具超时）。",
     },
@@ -78,21 +81,21 @@ export const delegation = {
     [
       "# 委派的子任务",
       `你是被 ${parentAgent} 委派的子任务执行者（发起会话：suduo://session/${parentSessionId}，需要背景时可以用 suduo_session_read 读它）。`,
-      "- 只做任务说明里的事；做完用一段话说明结果、改了哪些文件、还有什么没做。",
+      "- 只做任务说明里的事，不加没要求的东西；做完调用 suduo_delegate_submit 交回（逐条答复验收标准，如实写没做的、偏离的、假设），再用一段话说明结果。",
       "- 你不能再把任务委派给别的 Agent。",
     ].join("\n"),
   /** 交给子会话的第一条消息。 */
   firstMessage: (task: string, files: readonly string[]) =>
     files.length === 0 ? task : `${task}\n\n相关文件：\n${files.map((file) => `- ${file}`).join("\n")}`,
   /** 把结果交回发起会话的消息（自动交回或用户点「让原 Agent 继续」）。 */
-  handback: (agent: string, task: string, status: string, body: string, childSessionId: string | null) =>
+  handback: (agent: string, task: string, status: string, body: string, childSessionId: string | null, closing: string | null = null) =>
     [
       `委派结果（${agent}：「${task}」· ${status}）：`,
       "",
       body,
       ...(childSessionId === null ? [] : ["", `子会话：suduo://session/${childSessionId}`]),
       "",
-      "请根据这个结果继续。",
+      closing ?? "请根据这个结果继续。",
     ].join("\n"),
   /** 本机服务重启前没做完的委派。 */
   restartInterrupted: "本机服务重启前没完成",

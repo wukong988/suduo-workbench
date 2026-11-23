@@ -19,6 +19,8 @@ export interface ReviewRecord {
   finalMessage: string | null;
   appliedFindingIds: string[];
   error: string | null;
+  /** 指向哪次委派（迁移 038）；评整个会话的为 null。 */
+  delegationId: string | null;
   createdAt: number;
   updatedAt: number;
   finishedAt: number | null;
@@ -38,6 +40,7 @@ interface ReviewRow {
   final_message: string | null;
   applied_json: string;
   error: string | null;
+  delegation_id: string | null;
   created_at: number;
   updated_at: number;
   finished_at: number | null;
@@ -50,18 +53,35 @@ type ReviewPatch = Partial<
 export class ReviewRepository {
   constructor(private readonly database: DatabasePort) {}
 
-  create(input: { targetSessionId: string; agentId: string; origin: "agent" | "user"; focus: ReviewFocus[]; note: string | null; now?: number }): ReviewRecord {
+  create(input: { targetSessionId: string; agentId: string; origin: "agent" | "user"; focus: ReviewFocus[]; note: string | null; delegationId?: string | null; now?: number }): ReviewRecord {
     const id = randomUUID();
     const now = input.now ?? Date.now();
     this.database
       .prepare(
         [
-          "INSERT INTO review_reports (id, target_session_id, agent_id, origin, focus_json, note, status, created_at, updated_at)",
-          "VALUES (@id, @targetSessionId, @agentId, @origin, @focus, @note, 'queued', @now, @now)",
+          "INSERT INTO review_reports (id, target_session_id, agent_id, origin, focus_json, note, delegation_id, status, created_at, updated_at)",
+          "VALUES (@id, @targetSessionId, @agentId, @origin, @focus, @note, @delegationId, 'queued', @now, @now)",
         ].join(" "),
       )
-      .run({ id, targetSessionId: input.targetSessionId, agentId: input.agentId, origin: input.origin, focus: serializeJson(input.focus as never), note: input.note, now });
+      .run({
+        id,
+        targetSessionId: input.targetSessionId,
+        agentId: input.agentId,
+        origin: input.origin,
+        focus: serializeJson(input.focus as never),
+        note: input.note,
+        delegationId: input.delegationId ?? null,
+        now,
+      });
     return this.require(id);
+  }
+
+  /** 指向这次委派的评审（需求 4.14），旧的在前。 */
+  listByDelegation(delegationId: string): ReviewRecord[] {
+    return this.database
+      .prepare("SELECT * FROM review_reports WHERE delegation_id = @delegationId ORDER BY created_at ASC")
+      .all<ReviewRow>({ delegationId })
+      .map(mapRow);
   }
 
   getById(id: string): ReviewRecord | null {
@@ -150,6 +170,7 @@ function mapRow(row: ReviewRow): ReviewRecord {
     finalMessage: row.final_message,
     appliedFindingIds: parseJson(row.applied_json) as unknown as string[],
     error: row.error,
+    delegationId: row.delegation_id,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     finishedAt: row.finished_at,

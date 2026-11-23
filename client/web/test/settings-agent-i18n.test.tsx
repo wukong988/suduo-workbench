@@ -132,7 +132,7 @@ describe("英文界面：MCP、Skills、执行、通知、外观", () => {
     const table = node.querySelector('table[aria-label="What each mode allows in each agent"]');
     expect([...(table?.querySelectorAll("thead th") ?? [])].map((cell) => cell.textContent)).toEqual(["Mode", "Codex", "Claude Code", "OpenCode"]);
     expect(table?.textContent).toContain("Full access");
-    expect(table?.textContent).toContain("Common file commands (like mkdir, mv) without asking, asks for others");
+    expect(table?.textContent).toContain("Runs in a sandbox without asking (can write only inside the project folder), asks when it needs to leave the sandbox");
     const matrix = node.querySelector('[data-testid="execution-permission-matrix"]');
     expect(matrix?.textContent).toContain("Other agents");
     expect(matrix?.textContent).not.toMatch(/[\u3400-\u9fff]/);

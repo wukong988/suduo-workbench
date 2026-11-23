@@ -26,6 +26,7 @@ import { DirectoryPicker } from "./DirectoryPicker.js";
 import { localAgentsKey, localAgentsQuery, preferredAgent } from "../../agents/queries.js";
 import { needsAgentChoice, StartOptions } from "../../agents/StartOptions.js";
 import { TrialForm } from "../../trials/TrialForm.js";
+import { sanitizeWorkMode, SOLO, WorkModeChoice, type WorkModeValue } from "../../collab/WorkModeChoice.js";
 import { formatRelativeTime } from "../../../ui/format.js";
 import { larkConnectionQuery } from "../../lark/connection.js";
 import { LarkLoginDialog } from "../../lark/LarkLoginDialog.js";
@@ -118,6 +119,26 @@ export function StartSessionDialog({
   // 开工选项：选项步里随选随更新；不用选时为 null（按默认开工）。
   const [startOptions, setStartOptions] = useState<(SessionStartOptions & { agentId: string }) | null>(null);
   const chosen = useRef<SessionStartOptions | null>(null);
+  // 分工（主理与执行 4.12）：先按这个项目的默认分工，人改过就按人选的；勾了「设为默认」开工时存下来。
+  const projectWorkMode = useQuery({
+    queryKey: ["project-work-mode", request.remoteProjectId],
+    queryFn: () => api.projectWorkMode(request.remoteProjectId),
+    retry: false,
+  });
+  const agentList = useQuery(localAgentsQuery);
+  const [pickedWorkMode, setPickedWorkMode] = useState<WorkModeValue | null>(null);
+  const [workModeAsDefault, setWorkModeAsDefault] = useState(false);
+  const workModeFor = (agentId: string): WorkModeValue =>
+    pickedWorkMode ?? (projectWorkMode.data === undefined ? SOLO : sanitizeWorkMode(projectWorkMode.data, agentList.data?.agents ?? [], agentId));
+  /** 开工选项加上分工；勾了「设为这个项目的默认分工」就存下来（存不上不挡开工）。 */
+  const withWorkMode = (options: SessionStartOptions & { agentId: string }): SessionStartOptions => {
+    const workMode = sanitizeWorkMode(workModeFor(options.agentId), agentList.data?.agents ?? [], options.agentId);
+    // 项目的默认分工还没读回来、人也没自己选过：这时显示的「单独做」不是人选的，不拿它去盖已有的默认。
+    if (workModeAsDefault && (pickedWorkMode !== null || projectWorkMode.data !== undefined)) {
+      void api.setProjectWorkMode(request.remoteProjectId, workMode).catch(() => undefined);
+    }
+    return workMode.workMode === "lead" ? { ...options, workMode: "lead", workerAgentIds: workMode.workerAgentIds } : options;
+  };
   /** 从 Lark 的一行开工：看过 Lark 的连接状态（登录了，或选了「仍然开工」）就不再拦这一步。 */
   const larkChecked = useRef(request.kind !== "external");
 
@@ -340,10 +361,20 @@ export function StartSessionDialog({
               projectPath={rootPath.current}
               initialAgentId={chosen.current?.agentId ?? null}
               onStartAnyway={(options) => {
-                chosen.current = options;
+                chosen.current = withWorkMode(options);
                 void create();
               }}
             />
+            {startOptions === null ? null : (
+              <WorkModeChoice
+                leadAgentId={startOptions.agentId}
+                leadName={agentList.data?.agents.find((agent) => agent.id === startOptions.agentId)?.displayName ?? startOptions.agentId}
+                value={workModeFor(startOptions.agentId)}
+                onChange={setPickedWorkMode}
+                asDefault={workModeAsDefault}
+                onAsDefault={setWorkModeAsDefault}
+              />
+            )}
             <DialogFooter>
               {onTrialStarted === undefined ? null : (
                 <Button variant="ghost" className="mr-auto" title={t.collab.trial.entryHint} data-testid="start-trial" onClick={() => update({ name: "trial" })}>
@@ -357,7 +388,7 @@ export function StartSessionDialog({
                 disabled={startOptions === null}
                 data-testid="start-options-confirm"
                 onClick={() => {
-                  chosen.current = startOptions;
+                  chosen.current = startOptions === null ? null : withWorkMode(startOptions);
                   void create();
                 }}
               >

@@ -150,7 +150,22 @@ const SESSION_OPENING_URL = new URL(
   import.meta.url,
 );
 
-const V2_MIGRATION_VERSIONS = new Set([1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35]);
+const DELEGATION_ACCEPTANCE_URL = new URL(
+  "./migrations/036_delegation_acceptance.sql",
+  import.meta.url,
+);
+
+const DELEGATION_WORKSPACES_URL = new URL(
+  "./migrations/037_delegation_workspaces.sql",
+  import.meta.url,
+);
+
+const AGENT_PROFILE_UPDATES_URL = new URL(
+  "./migrations/038_agent_profile_updates.sql",
+  import.meta.url,
+);
+
+const V2_MIGRATION_VERSIONS = new Set([1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38]);
 
 export function loadM1Migrations(): Migration[] {
   return [
@@ -293,6 +308,21 @@ export function loadM1Migrations(): Migration[] {
       version: 35,
       name: "session_opening",
       sql: readFileSync(SESSION_OPENING_URL, "utf8"),
+    },
+    {
+      version: 36,
+      name: "delegation_acceptance",
+      sql: readFileSync(DELEGATION_ACCEPTANCE_URL, "utf8"),
+    },
+    {
+      version: 37,
+      name: "delegation_workspaces",
+      sql: readFileSync(DELEGATION_WORKSPACES_URL, "utf8"),
+    },
+    {
+      version: 38,
+      name: "agent_profile_updates",
+      sql: readFileSync(AGENT_PROFILE_UPDATES_URL, "utf8"),
     },
   ];
 }

@@ -63,6 +63,13 @@ export interface ReviewDependencies {
   agentName(agentId: string): string;
   /** 被评会话关联的需求（「REQ-12 标题」）；不是需求会话为 null。 */
   requirementOf(sessionId: string): string | null;
+  /**
+   * 评审指向一次委派时给评审者的材料（需求 4.14）：那次委派的派工单、核实结果与改动。
+   * 不是这个会话派的、或还没做完的返回 null。
+   */
+  delegationMaterial?(targetSessionId: string, delegationId: string, locale: Locale): Promise<string | null>;
+  /** 指向委派的评审有了变化（开始、做完）：让委派卡刷新。 */
+  delegationChanged?(delegationId: string): void;
   now?: () => number;
   log?: (line: Record<string, unknown>) => void;
 }
@@ -89,6 +96,11 @@ export class ReviewService {
     oldestApprovalAt: (sessionId) => this.deps.approvals?.oldestPendingAt(sessionId) ?? null,
   });
 
+  /** 重启时收尾的评审（等能发消息了再把指向委派的交回）。 */
+  private readonly recovered: ReviewRecord[] = [];
+  /** 已经交回过的评审（一次评审只交一次）。 */
+  private readonly handedBack = new Set<string>();
+
   constructor(private readonly deps: ReviewDependencies) {}
 
   /** 定时看一遍没结束的评审：卡住与否变了就刷新卡片（本机服务每分钟调一次）。 */
@@ -108,15 +120,23 @@ export class ReviewService {
   recoverAfterRestart(): void {
     for (const record of this.deps.reviews.listUnfinished()) {
       if (record.findings !== null) {
-        this.update(record.id, { status: "submitted", finishedAt: this.now() });
+        this.recovered.push(this.update(record.id, { status: "submitted", finishedAt: this.now() }));
         continue;
       }
       const target = this.deps.sessions.getById(record.targetSessionId);
-      this.update(record.id, { status: "interrupted", error: messagesFor(target?.locale ?? "zh-CN").review.restartInterrupted, finishedAt: this.now() });
+      this.recovered.push(this.update(record.id, { status: "interrupted", error: messagesFor(target?.locale ?? "zh-CN").review.restartInterrupted, finishedAt: this.now() }));
     }
   }
 
-  async start(input: { targetSessionId: string; agentId: string; focus?: readonly string[]; note?: string | null; origin: "agent" | "user" }): Promise<ReviewDto> {
+  /**
+   * 本机服务开始监听、线程续接之后：重启时收尾的那些指向委派的评审，结果补交给主理 Agent（它还在等）。
+   * 启动那一刻不能发消息，所以放到这里；交回按评审 ID 去重，重复调用不会多发。
+   */
+  handBackAfterRestart(): void {
+    for (const record of this.recovered.splice(0)) this.handBack(record);
+  }
+
+  async start(input: { targetSessionId: string; agentId: string; focus?: readonly string[]; note?: string | null; origin: "agent" | "user"; delegationId?: string | null }): Promise<ReviewDto> {
     const target = this.deps.sessions.getById(input.targetSessionId);
     if (target === null || target.state === "deleted") throw new ApiError(404, "NOT_FOUND", (t) => t.session.notFound);
     if (target.kind !== "normal" || target.relation === "review") throw new ApiError(400, "VALIDATION_ERROR", (t) => t.review.reply.notMain);
@@ -125,7 +145,11 @@ export class ReviewService {
     const focus = parseFocus(input.focus);
     if (typeof focus === "string") throw new ApiError(400, "VALIDATION_ERROR", (t) => t.review.reply.focusInvalid(focus));
     const note = typeof input.note === "string" && input.note.trim() !== "" ? input.note.trim() : null;
-    const record = this.deps.reviews.create({ targetSessionId: target.id, agentId: input.agentId, origin: input.origin, focus, note, now: this.now() });
+    // 指向一次委派（需求 4.14）：评的是那次委派的改动与派工单，不是整个会话的改动。
+    const delegationId = typeof input.delegationId === "string" && input.delegationId.trim() !== "" ? input.delegationId.trim() : null;
+    const material = delegationId === null ? null : ((await this.deps.delegationMaterial?.(target.id, delegationId, target.locale)) ?? null);
+    if (delegationId !== null && material === null) throw new ApiError(400, "VALIDATION_ERROR", (t) => t.review.reply.delegationNotReviewable(delegationId));
+    const record = this.deps.reviews.create({ targetSessionId: target.id, agentId: input.agentId, origin: input.origin, focus, note, delegationId, now: this.now() });
     this.emit(record);
     let reviewer: SessionDto;
     try {
@@ -139,13 +163,16 @@ export class ReviewService {
     const created = this.deps.reviews.update(record.id, { reviewerSessionId: reviewer.id }, this.now());
     if (created.finishedAt !== null) return this.dto(created);
     const t = messagesFor(target.locale).review;
-    const text = t.firstMessage({
-      targetSessionId: target.id,
-      focus: focus.map((item) => t.focusLabel[item] ?? item),
-      note,
-      changes: this.changeSummary(target.id, target.locale),
-      requirement: this.deps.requirementOf(target.id),
-    });
+    const text =
+      material !== null
+        ? t.firstMessageDelegation({ focus: focus.map((item) => t.focusLabel[item] ?? item), note, material, requirement: this.deps.requirementOf(target.id) })
+        : t.firstMessage({
+            targetSessionId: target.id,
+            focus: focus.map((item) => t.focusLabel[item] ?? item),
+            note,
+            changes: this.changeSummary(target.id, target.locale),
+            requirement: this.deps.requirementOf(target.id),
+          });
     return this.dispatch(record.id, reviewer.id, [{ type: "text", text }], `review:${record.id}:start`, target.locale, oneLine(target.title || text, 80));
   }
 
@@ -155,6 +182,11 @@ export class ReviewService {
 
   listByTarget(targetSessionId: string): ReviewDto[] {
     return this.deps.reviews.listByTarget(targetSessionId).map((record) => this.dto(record));
+  }
+
+  /** 指向这次委派的评审（委派卡上的一行；有没有还在进行的）。 */
+  listByDelegation(delegationId: string): ReviewDto[] {
+    return this.deps.reviews.listByDelegation(delegationId).map((record) => this.dto(record));
   }
 
   /**
@@ -210,6 +242,7 @@ export class ReviewService {
     const record = this.require(id);
     if (record.finishedAt !== null) return this.dto(record);
     const updated = this.update(id, { status: record.status === "submitted" ? "submitted" : "cancelled", finishedAt: this.now() });
+    this.handBack(updated);
     const entry = this.tracked.get(id);
     if (entry !== undefined && record.reviewerSessionId !== null) {
       if (entry.queueItemId !== null) this.deps.scheduler.cancel(entry.queueItemId);
@@ -253,6 +286,7 @@ export class ReviewService {
       appliedFindingIds: record.appliedFindingIds,
       error: record.error,
       stalled: this.stallOf(record),
+      delegationId: record.delegationId,
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
       finishedAt: record.finishedAt,
@@ -395,12 +429,52 @@ export class ReviewService {
           : outcome.status === "failed"
             ? "failed"
             : "unstructured";
-    this.update(id, {
+    const ended = this.update(id, {
       status,
       finalMessage: record.findings !== null ? record.finalMessage : answer,
       error: status === "failed" ? outcome.error : record.error,
       finishedAt: record.finishedAt ?? this.now(),
     });
+    this.handBack(ended);
+  }
+
+  /**
+   * 主理 Agent 请的、指向一次委派的评审做完了：结果自动交回给它，由它据此下结论（需求 4.14，7.1 的原则——
+   * 这是它自己发起的复核，不等人来点）。被叫停、被重启打断的也说一声——它在等这份结果，不说它就一直挂着。
+   * 评整个会话的评审照旧由人决定交回哪些。同一次评审只交一次（消息按评审 ID 去重）。
+   */
+  private handBack(record: ReviewRecord): void {
+    if (record.delegationId === null || record.origin !== "agent" || record.finishedAt === null || this.handedBack.has(record.id)) return;
+    const target = this.deps.sessions.getById(record.targetSessionId);
+    if (target === null || target.state !== "active") return;
+    this.handedBack.add(record.id);
+    const t = messagesFor(target.locale).review;
+    const findings = record.findings ?? [];
+    const indent = (text: string) => text.replace(/\n/gu, "\n   ");
+    const lines = findings.map((finding, index) =>
+      t.applyLine(
+        index + 1,
+        t.severityLabel[finding.severity] ?? finding.severity,
+        where(finding),
+        finding.title.replace(/\s+/gu, " "),
+        indent(finding.detail),
+        finding.suggestion === null ? null : indent(finding.suggestion),
+      ),
+    );
+    const text = t.delegationReviewResult({
+      agent: this.deps.agentName(record.agentId),
+      delegationId: record.delegationId,
+      status: t.reply.status[record.status] ?? record.status,
+      summary: record.summary,
+      lines,
+      finalMessage: record.findings === null ? record.finalMessage : null,
+      error: record.error,
+      // 没做完（被取消、被重启打断、失败）：没有意见可看。
+      incomplete: record.findings === null && record.status !== "unstructured",
+    });
+    void this.deps.messages
+      .send(target.id, { content: [{ type: "text", text }] }, `review:${record.id}:handback`, { locale: target.locale, source: "user", label: oneLine(record.summary ?? text, 80) })
+      .catch((error: unknown) => this.log({ event: "suduo.review.handback_failed", id: record.id, message: String(error) }));
   }
 
   private remember(id: string, turnId: string, ended: Outcome | null): void {
@@ -445,6 +519,7 @@ export class ReviewService {
 
   /** 被评会话的时间线上记一条：评审卡片取同一评审最新的一条。 */
   private emit(record: ReviewRecord): void {
+    if (record.delegationId !== null) this.deps.delegationChanged?.(record.delegationId);
     const binding = this.deps.threads.getPrimary(record.targetSessionId);
     if (binding === null || binding === undefined) return;
     const dto = this.dto(record);

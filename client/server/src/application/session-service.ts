@@ -62,6 +62,8 @@ export interface SessionStateObserver {
 }
 
 /** 新建线程时的开场内容：需求卡 / 项目卡与 SuDuo 工具（ADR-0008）。 */
+import { leadWorkers, withLeadBrief } from "./collab/lead-brief.js";
+
 export interface SessionThreadSetup {
   developerInstructions?: string;
   dynamicTools?: RuntimeToolSpec[];
@@ -141,6 +143,8 @@ export class SessionService {
     const agentId = input.agentId ?? DEFAULT_AGENT_ID;
     const runtimeId = this.supervisor.runtimeIdForAgent(agentId);
     const start = this.startOptions(agentId, input);
+    // 分工（主理与执行 4.12）：只有主线会话能当主理（委派、评审、试做出来的会话不能再派工，R14）。
+    const workers = options.kind === "room_task" || isSubordinate(options.graph) ? [] : leadWorkers(input, agentId);
     const projectSessionRefs = this.projectSessionRefs;
     const remoteProjectId = options.remoteProjectId;
     if (remoteProjectId !== undefined && projectSessionRefs === null) {
@@ -170,6 +174,7 @@ export class SessionService {
       // 开场说明里注入了哪一版项目 AI 规范（S11）：界面据此提示有新版本。
       if (setup.rulesVersion !== undefined) this.sessions.setRulesVersion(created.id, setup.rulesVersion);
       if (setup.opening !== undefined) this.sessions.setOpeningSummary(created.id, JSON.stringify(setup.opening));
+      if (workers.length > 0) this.sessions.setWorkMode(created.id, "lead", workers);
       return created;
     })();
     let started;
@@ -178,7 +183,7 @@ export class SessionService {
         runtimeId,
         session,
         workspace: this.workspaces.forSession(project, session.id),
-        ...setup,
+        ...withLeadBrief(setup, options.locale, workers),
       });
     } catch (error) {
       // Agent 没装或没登录：会话根本没开始，不留一条出错的会话（用户修好后重开即可）。
@@ -258,6 +263,7 @@ export class SessionService {
     const agentId = input.start?.agentId ?? DEFAULT_AGENT_ID;
     const runtimeId = this.supervisor.runtimeIdForAgent(agentId);
     const start = this.startOptions(agentId, input.start ?? {});
+    const workers = isSubordinate(input.graph) ? [] : leadWorkers(input.start ?? {}, agentId);
     const session = this.sessions.create({
       projectId,
       title: normalizeTitle(input.title),
@@ -270,6 +276,7 @@ export class SessionService {
     });
     if (input.setup.rulesVersion !== undefined) this.sessions.setRulesVersion(session.id, input.setup.rulesVersion);
     if (input.setup.opening !== undefined) this.sessions.setOpeningSummary(session.id, JSON.stringify(input.setup.opening));
+    if (workers.length > 0) this.sessions.setWorkMode(session.id, "lead", workers);
     const reference = {
       sessionId: session.id,
       remoteProjectId: input.remoteProjectId,
@@ -284,7 +291,7 @@ export class SessionService {
         runtimeId,
         session,
         workspace: this.workspaces.forSession(project, session.id),
-        ...input.setup,
+        ...withLeadBrief(input.setup, input.locale, workers),
       });
     } catch (error) {
       // Agent 没装或没登录：会话根本没开始，不留一条出错的会话（用户修好后重开即可）。
@@ -402,6 +409,20 @@ export class SessionService {
   /**
    * 路由层固定传 null：后写生效，不做版本比对（ADR-0004）。保留参数只为内部调用方显式比对的可能。
    */
+  /**
+   * 中途改分工（主理与执行 4.12，R26）：从下一轮生效——下一条消息后面附上主理说明，或一句「已改为单独做」。
+   * 进行中的委派不受影响。后写生效（ADR-0004）。
+   */
+  setWorkMode(id: string, input: { workMode?: unknown; workerAgentIds?: unknown }): SessionDto {
+    const session = this.requireSession(id);
+    const workers = session.kind !== "normal" || isSubordinate({ relation: session.relation ?? null }) ? [] : leadWorkers(input, session.agentId);
+    const was = session.workMode === "lead";
+    const now = workers.length > 0;
+    // 开着改执行 Agent 的名单也重新附一次说明（名单在说明里）；本来就关着又关一次不用附。
+    this.sessions.setWorkMode(id, now ? "lead" : "solo", workers, now ? "pending_on" : was ? "pending_off" : null);
+    return sessionDto(this.requireSession(id), this.threads.listBySession(id));
+  }
+
   async update(
     id: string,
     expectedVersion: number | null,
@@ -729,10 +750,14 @@ export function parseOpening(raw: string | null): SessionOpeningDto | null {
       // 档位：这个功能之前的记录里没有这一项；取值不认识的也当没有。
       ...(playbook === null || playbook === "light" || playbook === "docs" ? { playbook } : {}),
       ...(value["playbookCarried"] === true ? { playbookCarried: true } : {}),
-      ...(value["playbookCarried"] === true ? { playbookCarried: true } : {}),
       recordedAt: value["recordedAt"],
     };
   } catch {
     return null;
   }
+}
+
+/** 委派、评审、试做出来的会话：不能当主理（R14）。 */
+function isSubordinate(graph: { relation?: string | null } | undefined): boolean {
+  return graph?.relation === "delegate" || graph?.relation === "review" || graph?.relation === "trial";
 }

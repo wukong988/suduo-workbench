@@ -280,6 +280,13 @@ describe("启动注入（launch-access.ts）", () => {
     expect(JSON.parse(readFileSync(readonly.settingsPath, "utf8"))).toEqual({ env: launch.claudeLaunchEnv(), disableAllHooks: true });
     expect(readonly.fingerprint).toBe(normal.fingerprint);
     expect(existsSync(normal.settingsPath)).toBe(true);
+    // 自动档的沙箱配置（ADR-0031）写进这份文件——SDK 不允许设置文件路径与 sandbox 选项并用；配置不同是不同的文件，三份并存。
+    const sandboxed = launch.claudeLaunch(false, { enabled: true, filesystem: { denyRead: ["/x"] } })!;
+    expect(sandboxed.settingsPath).toMatch(/claude-launch-[0-9a-f]{12}-sandbox-[0-9a-f]{12}\.json$/);
+    expect(JSON.parse(readFileSync(sandboxed.settingsPath, "utf8"))).toEqual({ env: launch.claudeLaunchEnv(), sandbox: { enabled: true, filesystem: { denyRead: ["/x"] } } });
+    expect(sandboxed.fingerprint).toBe(normal.fingerprint);
+    if (process.platform !== "win32") expect(statSync(sandboxed.settingsPath).mode & 0o777).toBe(0o600);
+    expect(existsSync(normal.settingsPath) && existsSync(readonly.settingsPath)).toBe(true);
 
     settings.update({ agents: [{ id: "claude-code", baseUrl: "https://gw.example.com" }] });
     expect(launch.claudeLaunchEnv()).toEqual({ ANTHROPIC_BASE_URL: "https://gw.example.com", ANTHROPIC_AUTH_TOKEN: KEY, ANTHROPIC_API_KEY: "", ...blanks });
@@ -289,6 +296,7 @@ describe("启动注入（launch-access.ts）", () => {
     expect(changed.fingerprint).not.toBe(normal.fingerprint);
     expect(existsSync(normal.settingsPath)).toBe(false);
     expect(existsSync(readonly.settingsPath)).toBe(false);
+    expect(existsSync(sandboxed.settingsPath)).toBe(false);
     launch.syncClaudeLaunchFiles();
     expect(existsSync(changed.settingsPath)).toBe(true);
     // 切回 Claude 自己的：全清。
@@ -707,7 +715,7 @@ const RESULT = { type: "result", subtype: "success", is_error: false, result: "o
 
 describe("Claude 查询参数", () => {
   const setup = (
-    launch: (readonly: boolean) => ClaudeLaunch | null,
+    launch: (readonly: boolean, sandbox?: JsonValue) => ClaudeLaunch | null,
     protectedDirs: readonly string[] = [],
     roomDeny: { dirs: readonly string[]; files: readonly string[] } = { dirs: [], files: [] },
   ) => {
@@ -776,13 +784,18 @@ describe("Claude 查询参数", () => {
     secrets.set("agent:claude-code", KEY);
     const expected = { readonly: "dontAsk", ask: "default", auto: "acceptEdits", full: "bypassPermissions" } as const;
     for (const mode of ["readonly", "ask", "auto", "full"] as const) {
-      const context = setup((readonly) => launch.claudeLaunch(readonly));
+      const context = setup((readonly, sandbox) => launch.claudeLaunch(readonly, sandbox));
       const threadRef = (await context.runtime.startThread({ mode: "create", sessionId: "s-1", projectRoot: "/repo", workspaceRoots: ["/repo"], approvalMode: mode })).primaryThread.threadRef;
       await context.runtime.startTurn(turn(threadRef, mode));
       await vi.waitFor(() => expect(context.queries).toHaveLength(1));
       const options = context.queries[0]!.options;
       expect(options.permissionMode).toBe(expected[mode]);
-      expect(JSON.parse(readFileSync(String(options.settings), "utf8")).env).not.toHaveProperty("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB");
+      const file = JSON.parse(readFileSync(String(options.settings), "utf8"));
+      expect(file.env).not.toHaveProperty("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB");
+      // 设置是文件路径时 SDK 不允许再传 sandbox 选项（会直接报错、会话起不来）：自动档的沙箱配置在文件里。
+      expect(options.sandbox).toBeUndefined();
+      if (mode === "auto") expect(file.sandbox).toMatchObject({ enabled: true, autoAllowBashIfSandboxed: true, credentials: { envVars: [{ name: "ANTHROPIC_API_KEY", mode: "deny" }, { name: "ANTHROPIC_AUTH_TOKEN", mode: "deny" }] } });
+      else expect(file).not.toHaveProperty("sandbox");
     }
   });
 

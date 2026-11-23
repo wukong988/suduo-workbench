@@ -4,7 +4,7 @@ export const http = {
   bodyMustBeObject: "Request body must be a JSON object",
   bodyTooLarge: "The request body is too large (a Skill zip can be at most 30 MiB)",
   bodyMustBeEmpty: "This endpoint doesn't accept fields in the request body",
-  sessionStartFieldsOnly: "Starting a session accepts only agentId, approvalMode, model, and reasoningEffort",
+  sessionStartFieldsOnly: "Starting a session accepts only agentId, approvalMode, model, reasoningEffort, workMode, and workerAgentIds",
   idempotencyKeyRequired: "Write requests must include an Idempotency-Key header",
   ifMatchRequired: "PATCH requests must include an If-Match header",
   ifMatchFormat: 'If-Match must be in the form "<version>"',

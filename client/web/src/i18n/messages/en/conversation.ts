@@ -319,6 +319,8 @@ export const conversation = {
       permissions: (agent: string | null) => `${agent ?? "The agent"} wants to change permissions`,
       other: (agent: string | null) => `${agent ?? "The agent"} needs your approval to continue`,
       stdin: (agent: string | null) => `${agent ?? "The agent"} wants to send input to a running command`,
+      /** Claude Code in Auto: commands run in a sandbox and ask per host when they need the network. */
+      network: (agent: string | null) => `A command from ${agent ?? "the agent"} wants to reach this address`,
     },
     editFiles: (count: number, agent: string | null) => `${agent ?? "The agent"} wants to edit ${files(count)}`,
     position: (total: number) => `1 of ${String(total)}`,

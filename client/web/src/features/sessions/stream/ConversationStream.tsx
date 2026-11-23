@@ -104,6 +104,9 @@ export function ConversationStream({
     if (atBottom.current) setShowPill(false);
   };
 
+  // 这个会话现在有没有回合在跑：委派卡据此分「发起 Agent 正在验收」与「它没下结论就结束了」（主理与执行 4.16）。
+  const leadRunning = timeline.some((entry) => entry.kind === "turn" && entry.turn.status === "running");
+
   const renderEntry = (entry: TimelineEntry) => {
     switch (entry.kind) {
       case "user":
@@ -120,7 +123,7 @@ export function ConversationStream({
       case "notice":
         return <NoticeRow notice={entry.notice} />;
       case "delegation":
-        return <DelegationCard delegation={entry.delegation} />;
+        return <DelegationCard delegation={entry.delegation} leadRunning={leadRunning} />;
       case "review":
         return <ReviewCard review={entry.review} />;
       case "sharedDraft":

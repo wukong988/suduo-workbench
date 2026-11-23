@@ -71,6 +71,12 @@ export interface SessionRecord {
   titleSource?: SessionTitleSource;
   /** 向 Agent 要名字的次数（迁移 029，R3）。 */
   titleAttempts?: number;
+  /** 分工（迁移 036，主理与执行 4.12）：lead = 主理 + 执行；null = 单独做。 */
+  workMode?: "lead" | null;
+  /** 执行 Agent 的 id（workMode = lead 时有）。 */
+  workerAgentIds?: string[];
+  /** 中途改了分工、下一条消息要附的说明（R26）；附过为 null。 */
+  leadBriefState?: "pending_on" | "pending_off" | null;
 }
 
 /** 与父会话的关系：委派、接着做、评审、试做（迁移 019 的 CHECK）。 */
@@ -131,6 +137,10 @@ export interface SessionRow {
   /** 迁移 029 之前的库没有这两列。 */
   title_source?: string;
   title_attempts?: number;
+  /** 迁移 036 之前的库没有这三列。 */
+  work_mode?: string | null;
+  worker_agents_json?: string | null;
+  lead_brief_state?: string | null;
   model: string | null;
   reasoning_effort: string | null;
   created_at: number;
@@ -424,6 +434,31 @@ export class SessionRepository {
     return row?.opening_summary ?? null;
   }
 
+  /**
+   * 分工（主理与执行 4.12）：lead 且有执行 Agent 才算主理 + 执行，否则存为单独做。
+   * briefState：中途切换时下一条消息要附的说明（undefined = 不动）。不改会话版本号与活动时间。
+   */
+  setWorkMode(sessionId: string, workMode: "solo" | "lead", workerAgentIds: readonly string[], briefState?: "pending_on" | "pending_off" | null): void {
+    const lead = workMode === "lead" && workerAgentIds.length > 0;
+    this.database
+      .prepare(
+        briefState === undefined
+          ? "UPDATE sessions SET work_mode = @workMode, worker_agents_json = @workers WHERE id = @sessionId"
+          : "UPDATE sessions SET work_mode = @workMode, worker_agents_json = @workers, lead_brief_state = @briefState WHERE id = @sessionId",
+      )
+      .run({
+        sessionId,
+        workMode: lead ? "lead" : null,
+        workers: lead ? JSON.stringify([...new Set(workerAgentIds)]) : null,
+        ...(briefState === undefined ? {} : { briefState }),
+      });
+  }
+
+  /** 主理说明附给 Agent 之后清掉标记（R26）。 */
+  clearLeadBriefState(sessionId: string): void {
+    this.database.prepare("UPDATE sessions SET lead_brief_state = NULL WHERE id = @sessionId").run({ sessionId });
+  }
+
   updateState(
     id: string,
     expectedVersion: number,
@@ -536,7 +571,16 @@ export function mapSession(row: SessionRow): SessionRecord {
     lastMessageSeq: row.last_message_seq ?? null,
     titleSource: isTitleSource(row.title_source) ? row.title_source : "given",
     titleAttempts: row.title_attempts ?? 0,
+    workMode: row.work_mode === "lead" ? "lead" : null,
+    workerAgentIds: workerAgents(row.worker_agents_json),
+    leadBriefState: row.lead_brief_state === "pending_on" || row.lead_brief_state === "pending_off" ? row.lead_brief_state : null,
   };
+}
+
+function workerAgents(json: string | null | undefined): string[] {
+  if (json === null || json === undefined) return [];
+  const value = parseJson(json);
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
 
 function isTitleSource(value: string | undefined): value is SessionTitleSource {

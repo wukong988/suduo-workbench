@@ -13,6 +13,10 @@ const apiMocks = vi.hoisted(() => ({
   cancelAllDelegations: vi.fn(),
   listDelegations: vi.fn(),
   handbackDelegation: vi.fn(),
+  verdictDelegation: vi.fn(),
+  nudgeDelegation: vi.fn(),
+  revertDelegationMerge: vi.fn(),
+  delegationChanges: vi.fn(),
   cancelSchedulerItem: vi.fn(),
   promoteSchedulerItem: vi.fn(),
   schedulerSnapshot: vi.fn(),
@@ -36,6 +40,7 @@ vi.mock("@tanstack/react-router", () => ({
 const { buildTimeline } = await import("../src/event-projection/timeline.js");
 const { messagesFor } = await import("../src/i18n/messages/index.js");
 const { DelegationCard } = await import("../src/features/sessions/stream/DelegationCard.js");
+const { delegationPhase, opensByDefault } = await import("../src/features/sessions/stream/delegation-phase.js");
 const { RunPanel } = await import("../src/features/scheduler/RunPanel.js");
 const { Composer } = await import("../src/components/Composer.js");
 const { CascadeStopDialog } = await import("../src/features/sessions/CascadeStopDialog.js");
@@ -194,6 +199,224 @@ describe("委派卡片", () => {
     expect(q("delegation-card")?.textContent).toContain("子会话已删除");
     await act(async () => q("delegation-handback")?.click());
     expect(apiMocks.handbackDelegation).toHaveBeenCalledWith("d1");
+  });
+});
+
+/** 主理与执行（ADR-0029）：委派卡默认一行，要人出手时才展开；人在验收面板下结论。 */
+describe("委派卡片 · 验收", () => {
+  const facts = (patch: Partial<NonNullable<DelegationDto["facts"]>> = {}): NonNullable<DelegationDto["facts"]> => ({
+    files: [{ path: "server/src/export/statement.ts", kind: "add", additions: 120, deletions: 0, outOfScope: false, dependency: false }],
+    additions: 120,
+    deletions: 0,
+    scopeChecked: true,
+    outOfScope: 0,
+    newFiles: 1,
+    dependencyChanged: false,
+    commands: [{ command: "pnpm test export", result: "passed", exitCode: 0 }],
+    structuredSubmission: true,
+    mismatches: [],
+    ...patch,
+  });
+  /** 这个功能之后的委派：带派工单、核实结果等字段。 */
+  const accepted = (patch: Partial<DelegationDto> = {}): DelegationDto =>
+    delegation({
+      status: "completed",
+      delivered: true,
+      result: { finalMessage: "做完了", changedFiles: [{ path: "server/src/export/statement.ts", kind: "add" }], additions: 120, deletions: 0 },
+      brief: { taskType: "implement", scope: ["server/src/export/**"], notDo: ["不加新依赖"], acceptance: ["按账期导出 CSV"], verify: ["pnpm test export"], references: [] },
+      notice: ["只在系统边界校验输入。"],
+      modelKey: "model-b",
+      submission: { summary: "实现了导出", criteria: [{ index: 1, status: "done", evidence: "statement.ts" }], notDone: [], deviations: [], assumptions: [], commands: [], submittedAt: 1 },
+      facts: facts(),
+      verdict: null,
+      verdictBy: null,
+      verdictAt: null,
+      verdictNote: null,
+      issues: [],
+      reworkRounds: 0,
+      redoOf: null,
+      ...patch,
+    });
+
+  it("状态：发起会话在跑是待验收，结束了没结论是还没验收；老卡片不追着要结论", () => {
+    expect(delegationPhase(accepted(), true)).toBe("awaiting");
+    expect(delegationPhase(accepted(), false)).toBe("unverdicted");
+    expect(delegationPhase(accepted({ delivered: false, autoHandback: true }), false)).toBe("awaiting");
+    expect(delegationPhase(accepted({ delivered: false }), false)).toBe("done");
+    expect(delegationPhase(accepted({ status: "running", reworkRounds: 1, verdict: "rework" }), true)).toBe("rework");
+    expect(delegationPhase(accepted({ verdict: "adopt" }), false)).toBe("adopt");
+    expect(delegationPhase(accepted({ status: "cancelled", verdict: "takeover" }), false)).toBe("takeover");
+    expect(delegationPhase(delegation({ status: "completed", delivered: true }), false)).toBe("done");
+    // 老委派之后又发了一次事件（比如子会话被删），别的新字段带上了默认值：仍按老卡片认（看它没记模型）。
+    expect(delegationPhase(delegation({ status: "completed", delivered: true, reworkRounds: 0, issues: [], verdict: null, modelKey: null }), false)).toBe("done");
+    // 卡片不自己展开、不叫人（R28）：采用、有要留意的、没有结论、失败，都是一行。
+    expect(opensByDefault(accepted({ verdict: "adopt", verdictBy: "agent" }), "adopt")).toBe(false);
+    expect(opensByDefault(accepted({ verdict: "adopt", verdictBy: "agent", facts: facts({ outOfScope: 1 }) }), "adopt")).toBe(false);
+    expect(opensByDefault(accepted(), "unverdicted")).toBe(false);
+    expect(opensByDefault(accepted(), "awaiting")).toBe(false);
+    expect(opensByDefault(accepted({ status: "failed", delivered: false, autoHandback: true }), "failed")).toBe(false);
+    // 例外：人自己派、没开自动交回，结果在等人点「让原 Agent 继续」。
+    expect(opensByDefault(accepted({ delivered: false, autoHandback: false }), "done")).toBe(true);
+    expect(opensByDefault(accepted({ status: "failed", delivered: false, autoHandback: false }), "failed")).toBe(true);
+  });
+
+  it("主理 Agent 采用、核实结果干净：只有一行（改动量与「已采用」），点开才有细节", async () => {
+    await render(<DelegationCard delegation={accepted({ verdict: "adopt", verdictBy: "agent" })} />);
+    expect(q("delegation-card")?.getAttribute("data-phase")).toBe("adopt");
+    expect(q("delegation-status")?.textContent).toBe("已采用");
+    expect(q("delegation-stat")?.textContent).toContain("+120");
+    expect(q("delegation-body")).toBeNull();
+    expect(q("delegation-attention")).toBeNull();
+    await act(async () => q("delegation-toggle")?.click());
+    expect(q("delegation-brief")?.textContent).toContain("server/src/export/**");
+    expect(q("delegation-facts")?.textContent).toContain("SuDuo 量的");
+    expect(q("delegation-facts")?.textContent).toContain("都在范围内");
+    expect(q("delegation-result")?.textContent).toContain("自述");
+    expect(q("delegation-result")?.textContent).toContain("1. 做到");
+    expect(q("delegation-verdict")?.textContent).toContain("发起 Agent 下的结论");
+  });
+
+  it("主理 Agent 采用了、但改了范围外的文件：还是一行，只多一个标记；点开看得到是哪些", async () => {
+    await render(
+      <DelegationCard
+        delegation={accepted({
+          verdict: "adopt",
+          verdictBy: "agent",
+          facts: facts({ outOfScope: 1, files: [{ path: "server/src/http/retry.ts", kind: "add", additions: 30, deletions: 0, outOfScope: true, dependency: false }] }),
+        })}
+      />,
+    );
+    expect(q("delegation-attention")).not.toBeNull();
+    expect(q("delegation-body")).toBeNull();
+    await act(async () => q("delegation-toggle")?.click());
+    expect(q("delegation-facts")?.textContent).toContain("超出范围 1 个");
+    expect(q("delegation-facts")?.textContent).toContain("server/src/http/retry.ts");
+  });
+
+  it("发起 Agent 正在验收：一行「待验收」，不叫人", async () => {
+    await render(<DelegationCard delegation={accepted()} leadRunning />);
+    expect(q("delegation-status")?.textContent).toBe("待验收");
+    expect(q("delegation-body")).toBeNull();
+  });
+
+  it("没有结论：一行、不催人；点开可以让原 Agent 验收，也可以自己在验收面板下结论", async () => {
+    apiMocks.delegationChanges.mockResolvedValue({
+      files: [{ path: "server/src/export/statement.ts", kind: "add", additions: 120, deletions: 0, outOfScope: false, dependency: false, diff: "export const a = 1;\n", issues: [] }],
+    });
+    apiMocks.verdictDelegation.mockResolvedValue(accepted({ verdict: "discard", verdictBy: "user" }));
+    await render(<DelegationCard delegation={accepted()} />);
+    expect(q("delegation-status")?.textContent).toBe("没有结论");
+    expect(q("delegation-body")).toBeNull();
+    await act(async () => q("delegation-toggle")?.click());
+    await act(async () => q("delegation-ask-lead")?.click());
+    expect(apiMocks.handbackDelegation).toHaveBeenCalledWith("d1");
+    await act(async () => q("delegation-decide")?.click());
+    for (let index = 0; index < 4; index += 1) await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(q("verdict-sheet")?.textContent).toContain("你的结论会盖过主理 Agent 的");
+    expect(q("verdict-diff")?.textContent).toContain("export const a = 1;");
+    // 返工要有问题或补充说明。
+    const choice = (label: string) => [...(q("verdict-choice")?.querySelectorAll("button") ?? [])].find((button) => button.textContent === label);
+    await act(async () => choice("返工")?.click());
+    await act(async () => q("verdict-confirm")?.click());
+    expect(apiMocks.verdictDelegation).not.toHaveBeenCalled();
+    expect(q("verdict-sheet")?.textContent).toContain("返工要写至少一个问题或补充说明");
+    await act(async () => choice("丢弃")?.click());
+    await act(async () => q("verdict-confirm")?.click());
+    expect(apiMocks.verdictDelegation).toHaveBeenCalledWith("d1", { verdict: "discard", issues: [], note: null });
+  });
+
+  it("返工满 2 轮：卡片上多一个「接手」；核实命令和别的命令连在一起时写明不一定是它的", async () => {
+    apiMocks.verdictDelegation.mockResolvedValue(accepted({ verdict: "takeover", verdictBy: "user" }));
+    await render(<DelegationCard delegation={accepted({ status: "running", verdict: "rework", verdictBy: "agent", reworkRounds: 2 })} />);
+    expect(q("delegation-status")?.textContent).toBe("返工中 · 第 2 轮");
+    await act(async () => q("delegation-toggle")?.click());
+    await act(async () => q("delegation-takeover")?.click());
+    expect(apiMocks.verdictDelegation).toHaveBeenCalledWith("d1", { verdict: "takeover" });
+    await act(async () => root?.unmount());
+    document.body.innerHTML = "";
+    await render(<DelegationCard delegation={accepted({ verdict: "adopt", verdictBy: "agent", facts: facts({ commands: [{ command: "pnpm test export", result: "unclear", exitCode: 0 }] }) })} />);
+    expect(q("delegation-attention")).not.toBeNull();
+    await act(async () => q("delegation-toggle")?.click());
+    expect(q("delegation-facts")?.textContent).toContain("退出码不一定是它的");
+  });
+
+  it("独立目录的委派：点开看得到在哪个分支、合没合回；合回了可以撤回；对不上时一行上有标记", async () => {
+    apiMocks.revertDelegationMerge.mockResolvedValue(accepted());
+    const isolatedWorkspace = { mode: "isolated" as const, branch: "suduo/REQ-120-codex", present: false, note: null };
+    await render(
+      <DelegationCard
+        delegation={accepted({ verdict: "adopt", verdictBy: "agent", workspace: isolatedWorkspace, merge: { state: "merged", at: 1, files: 3, conflicts: [], message: null } })}
+      />,
+    );
+    expect(q("delegation-body")).toBeNull();
+    expect(q("delegation-attention")).toBeNull();
+    await act(async () => q("delegation-toggle")?.click());
+    expect(q("delegation-workspace")?.textContent).toBe("独立目录 · suduo/REQ-120-codex · 工作目录已收起，改动在分支里");
+    expect(q("delegation-steps")?.textContent).toContain("合回");
+    expect(q("delegation-merge")?.textContent).toContain("已把 3 个文件的改动合进项目目录");
+    await act(async () => q("delegation-revert-merge")?.click());
+    expect(apiMocks.revertDelegationMerge).toHaveBeenCalledWith("d1");
+    await act(async () => root?.unmount());
+    document.body.innerHTML = "";
+    await render(
+      <DelegationCard
+        delegation={accepted({
+          verdict: "adopt",
+          verdictBy: "agent",
+          workspace: { ...isolatedWorkspace, present: true },
+          merge: { state: "conflict", at: 1, files: 3, conflicts: ["a.txt"], message: "patch does not apply" },
+        })}
+      />,
+    );
+    expect(q("delegation-attention")).not.toBeNull();
+    expect(q("delegation-body")).toBeNull();
+    await act(async () => q("delegation-toggle")?.click());
+    expect(q("delegation-merge")?.textContent).toContain("合回对不上，项目目录没动");
+    expect(q("delegation-merge")?.textContent).toContain("a.txt");
+    expect(q("delegation-revert-merge")).toBeNull();
+  });
+
+  it("指向这次委派的评审显示在卡片里（谁评的、到哪一步、几条意见）；「试一次」的委派写明；合回到一半失败不说「没动」", async () => {
+    await render(
+      <DelegationCard
+        delegation={accepted({
+          brief: { taskType: "ui", scope: [], notDo: [], acceptance: [], verify: [], references: [], trial: true },
+          workspace: { mode: "isolated", branch: "suduo/REQ-120-codex", present: true, note: null },
+          merge: { state: "conflict", at: 1, files: 3, conflicts: [], message: "permission denied", partial: true },
+          reviews: [
+            { id: "r1", agentName: "OpenCode", status: "running", findings: 0, highest: null },
+            { id: "r2", agentName: "Claude Code", status: "submitted", findings: 3, highest: "high" },
+            { id: "r3", agentName: "Codex", status: "submitted", findings: 0, highest: null },
+          ],
+        })}
+      />,
+    );
+    // 卡片照旧一行，点开才看得到。
+    expect(q("delegation-body")).toBeNull();
+    await act(async () => q("delegation-toggle")?.click());
+    const reviews = [...document.querySelectorAll<HTMLElement>('[data-testid="delegation-review"]')].map((node) => node.textContent);
+    expect(reviews).toEqual(["OpenCode 的评审：评审中", "Claude Code 的评审：已提交 · 3 条意见，最高「高」", "Codex 的评审：已提交 · 没有提出问题"]);
+    expect(q("delegation-trial")?.textContent).toBe("这次是「试一次」：只用来更新画像，收不收都行。");
+    expect(q("delegation-merge")?.textContent).toContain("合回到一半失败，项目目录可能已经改了一部分");
+  });
+
+  it("失败：展开，可以让它接着做、重新派；没有结构化交回时可以让它补交", async () => {
+    apiMocks.nudgeDelegation.mockResolvedValue(accepted({ status: "running" }));
+    await render(<DelegationCard delegation={accepted({ status: "failed", delivered: false, error: "网络断了", submission: null, facts: facts({ structuredSubmission: false }) })} />);
+    expect(q("delegation-status")?.textContent).toBe("失败");
+    expect(q("delegation-redo")).not.toBeNull();
+    // 结果还没交给发起 Agent（失败、重启打断不走自动交回）：能手动交回。
+    await act(async () => q("delegation-handback")?.click());
+    expect(apiMocks.handbackDelegation).toHaveBeenCalledWith("d1");
+    await act(async () => q("delegation-resume")?.click());
+    expect(apiMocks.nudgeDelegation).toHaveBeenCalledWith("d1", "continue");
+    await act(async () => root?.unmount());
+    document.body.innerHTML = "";
+    await render(<DelegationCard delegation={accepted({ submission: null, facts: facts({ structuredSubmission: false }) })} />);
+    await act(async () => q("delegation-toggle")?.click());
+    expect(q("delegation-result")?.textContent).toContain("没有结构化交回");
+    await act(async () => q("delegation-ask-submit")?.click());
+    expect(apiMocks.nudgeDelegation).toHaveBeenLastCalledWith("d1", "submit");
   });
 });
 

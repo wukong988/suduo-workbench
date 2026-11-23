@@ -26,8 +26,10 @@ export class ReviewTools {
         ...(focus === undefined ? {} : { focus }),
         note: typeof args["note"] === "string" ? args["note"] : null,
         origin: "agent",
+        ...(typeof args["delegationId"] === "string" && args["delegationId"].trim() !== "" ? { delegationId: args["delegationId"].trim() } : {}),
       });
-      return textResult(r.started(review.id, review.agentName, r.status[review.status] ?? review.status));
+      const status = r.status[review.status] ?? review.status;
+      return textResult(review.delegationId === null ? r.started(review.id, review.agentName, status) : r.startedDelegation(review.id, review.agentName, status));
     } catch (error) {
       return failure(error instanceof ApiError ? error.render(t) : String(error));
     }

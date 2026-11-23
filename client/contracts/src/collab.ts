@@ -49,6 +49,175 @@ export interface StallDto {
   since: number;
 }
 
+/** 委派的任务类型（主理与执行 4.1）：角色跟着每次委派走，不给 Agent 固定角色（R1）。 */
+export type DelegationTaskType = "implement" | "investigate" | "bulk" | "review" | "ui" | "docs" | "other";
+export const DELEGATION_TASK_TYPES: readonly DelegationTaskType[] = ["implement", "investigate", "bulk", "review", "ui", "docs", "other"];
+
+/** 派工单（主理与执行 4.1）：都可以不填（R3），没填的少了对应的核对。 */
+export interface DelegationBriefDto {
+  taskType: DelegationTaskType;
+  /** 允许改动的范围（项目内相对路径或通配，如 `server/src/export/**`）；空 = 没写范围，不查超范围。 */
+  scope: string[];
+  /** 不做的事。 */
+  notDo: string[];
+  /** 逐条验收标准。 */
+  acceptance: string[];
+  /** 核实命令。 */
+  verify: string[];
+  /** 参照文件。 */
+  references: string[];
+  /**
+   * 这次是「试一次」（需求 4.11）：用户想让这家 Agent 在这类任务上试一次，主理 Agent 额外派出去的那一次。
+   * 只用来更新画像，收不收都行；下了结论后对应条目上的「待试」清掉。
+   */
+  trial?: boolean;
+}
+
+/** 交回单里对一条验收标准的答复。 */
+export type CriterionStatus = "done" | "partial" | "not_done";
+
+/** 交回单（主理与执行 4.2）：子会话自己说的，界面与回包里都标「自述」。 */
+export interface DelegationSubmissionDto {
+  summary: string;
+  /** 逐条答复；index 从 1 开始，对应派工单的验收标准。 */
+  criteria: Array<{ index: number; status: CriterionStatus; evidence: string }>;
+  notDone: string[];
+  deviations: string[];
+  assumptions: string[];
+  /** 它说自己跑过的命令。 */
+  commands: Array<{ command: string; passed: boolean }>;
+  submittedAt: number;
+}
+
+/**
+ * 核实命令看到的结果：第一步 SuDuo 不另外执行，只看子会话自己跑过没有（运行时上报的退出码）。
+ * unclear = 跑过，但和别的命令连在一起（管道、`||`、`;`），退出码不一定是它的。
+ */
+export type VerifyCommandResult = "passed" | "failed" | "unclear" | "not_seen";
+
+/** 核实结果（主理与执行 4.3）：SuDuo 自己量的，不问子会话。 */
+export interface DelegationFactsDto {
+  files: Array<{
+    path: string;
+    kind: "add" | "delete" | "update";
+    additions: number;
+    deletions: number;
+    /** 派工单写了范围、这个文件不在范围里。 */
+    outOfScope: boolean;
+    /** 依赖清单或锁文件。 */
+    dependency: boolean;
+  }>;
+  additions: number;
+  deletions: number;
+  /** 派工单写了范围（没写就没查超范围）。 */
+  scopeChecked: boolean;
+  outOfScope: number;
+  newFiles: number;
+  dependencyChanged: boolean;
+  commands: Array<{ command: string; result: VerifyCommandResult; exitCode: number | null }>;
+  /** 子会话调用了交回工具。 */
+  structuredSubmission: boolean;
+  /** 自述与看到的对不上的地方（文字，按发起会话的语言）。 */
+  mismatches: string[];
+  /**
+   * 独立目录里不算改动、不会合回的东西（没有就不带这个字段）：
+   * - ignored：被 .gitignore 忽略的文件与目录（目录收成一项）——多半是执行方装的依赖、构建产物，也可能正是它该交的东西；
+   *   工作目录收起时随它删掉。
+   * - nested：嵌套的 git 仓库 / 子模块，里面有只在这里才有的内容——分支存不下，有这种东西时工作目录不删。
+   * - dir：它们所在的目录（主理 Agent 要留哪样时从这里搬）。
+   */
+  left?: { dir: string; ignored: string[]; nested: string[] };
+}
+
+/**
+ * 委派在哪个目录做（主理与执行 4.5，ADR-0030）。shared = 与发起会话同一个目录；isolated = SuDuo 建的独立工作目录
+ * （git worktree），做完的改动不会自己进发起会话的目录，采用了才合回。
+ */
+export interface DelegationWorkspaceDto {
+  mode: "shared" | "isolated";
+  /** 独立目录的分支（SuDuo 建的）；同目录为 null。 */
+  branch: string | null;
+  /** 工作目录还在不在：下了结论后改动存进分支、目录自动清掉；要它接着做时再从分支建回来。 */
+  present: boolean;
+  /** 要了独立目录却没建成时的说明（不是 git 仓库、建目录失败），这时按同目录做。 */
+  note: string | null;
+}
+
+/**
+ * 合回的情况（主理与执行 4.5）。merged = 已合进发起会话的目录；conflict = 对不上、发起会话的目录没动；
+ * manual = 没自动合（询问档、只读档，或主理 Agent 说不用合）；reverted = 合回后又撤回了。
+ */
+export interface DelegationMergeDto {
+  state: "merged" | "conflict" | "manual" | "reverted";
+  at: number;
+  /** 合回 / 待合回的文件数。 */
+  files: number;
+  /** 对不上的文件（conflict）。 */
+  conflicts: string[];
+  message: string | null;
+  /** conflict 里的一种：检查通过了、应用到一半才失败——项目目录可能已经改了一部分（不是「没动」）。 */
+  partial?: boolean;
+}
+
+/** 验收结论（主理与执行 4.4）：采用 / 返工 / 丢弃 / 接手。 */
+export type DelegationVerdict = "adopt" | "rework" | "discard" | "takeover";
+export const DELEGATION_VERDICTS: readonly DelegationVerdict[] = ["adopt", "rework", "discard", "takeover"];
+
+/** 问题类别（主理与执行 4.4）。`brief_unclear`（派工单没写清）记在主理方头上，不算执行方的。 */
+export type DelegationIssueCategory =
+  | "out_of_scope"
+  | "over_design"
+  | "over_defensive"
+  | "criteria_unmet"
+  | "defect"
+  | "ui_look"
+  | "hard_to_read"
+  | "project_rules"
+  | "claim_mismatch"
+  | "brief_unclear"
+  | "other";
+export const DELEGATION_ISSUE_CATEGORIES: readonly DelegationIssueCategory[] = [
+  "out_of_scope",
+  "over_design",
+  "over_defensive",
+  "criteria_unmet",
+  "defect",
+  "ui_look",
+  "hard_to_read",
+  "project_rules",
+  "claim_mismatch",
+  "brief_unclear",
+  "other",
+];
+
+/** 下结论时列的一个问题。 */
+export interface DelegationIssueDto {
+  id: string;
+  category: DelegationIssueCategory;
+  file: string | null;
+  line: string | null;
+  problem: string;
+  suggestion: string | null;
+  /** 提出时的返工轮数（0 = 第一次交回）。 */
+  round: number;
+  by: "agent" | "user";
+  /**
+   * verdict = 下结论时列的；unresolved = 人采用时还没改的（「采用时未改」）；late = 采用之后补记的（「采用后发现」）。
+   */
+  phase: "verdict" | "unresolved" | "late";
+  /** 随后的返工已经处理过（之后没再提就当改了）。 */
+  addressed: boolean;
+}
+
+/** 下结论、补记问题时传的问题（服务端补 id、轮数等）。 */
+export interface DelegationIssueInput {
+  category: DelegationIssueCategory;
+  file?: string | null;
+  line?: string | null;
+  problem: string;
+  suggestion?: string | null;
+}
+
 /** 一次委派（发起会话里的委派卡片、运行面板、委派工具的回包都用它）。 */
 export interface DelegationDto {
   id: string;
@@ -73,6 +242,39 @@ export interface DelegationDto {
   createdAt: number;
   updatedAt: number;
   finishedAt: number | null;
+  /** 派工单（主理与执行 4.1）；老委派为 null。 */
+  brief: DelegationBriefDto | null;
+  /** 派工时附带的派工须知（当时的快照）。 */
+  notice: string[];
+  /** 派工那一刻解析出来的模型；拿不到时是 `cli:<版本>` 或 `unknown`；老委派为 null。 */
+  modelKey: string | null;
+  submission: DelegationSubmissionDto | null;
+  facts: DelegationFactsDto | null;
+  verdict: DelegationVerdict | null;
+  verdictBy: "agent" | "user" | null;
+  verdictAt: number | null;
+  verdictNote: string | null;
+  issues: DelegationIssueDto[];
+  reworkRounds: number;
+  /** 重派自哪一次委派。 */
+  redoOf: string | null;
+  /** 在哪个目录做；这个功能之前的委派为 null（同目录）。 */
+  workspace?: DelegationWorkspaceDto | null;
+  /** 合回的情况；没合回过为 null。 */
+  merge?: DelegationMergeDto | null;
+  /** 指向这次委派的评审（需求 4.14），旧的在前；没有就不带。 */
+  reviews?: DelegationReviewDto[];
+}
+
+/** 委派卡上的一行评审状态。 */
+export interface DelegationReviewDto {
+  id: string;
+  agentName: string;
+  status: ReviewStatus;
+  /** 意见条数。 */
+  findings: number;
+  /** 最高的严重程度；没有意见为 null。 */
+  highest: ReviewSeverity | null;
 }
 
 /** POST /api/v1/sessions/:id/delegations（用户在输入框 @ Agent 委派）。 */
@@ -80,6 +282,258 @@ export interface StartDelegationRequest {
   agentId: string;
   task: string;
   autoHandback?: boolean;
+}
+
+/** GET /api/v1/sessions/:id/delegated-by（子会话顶部条，主理与执行 4.15）：这个子会话是哪次委派、谁派的；不是委派的子会话为 null。 */
+export interface DelegatedByDto {
+  delegation: DelegationDto;
+  /** 发起会话；已删除为 null。 */
+  parent: { id: string; title: string; agentName: string } | null;
+}
+
+/** POST /api/v1/delegations/:id/verdict（人下结论，盖过主理 Agent 的，R6）。 */
+export interface DelegationVerdictRequest {
+  verdict: DelegationVerdict;
+  issues?: DelegationIssueInput[];
+  note?: string | null;
+  /** 采用、接手时不合回（独立目录的委派；默认合回）。 */
+  merge?: boolean;
+}
+
+/** SuDuo 为委派建的分支（设置里统一看、统一清，R22）。 */
+export interface DelegationBranchDto {
+  /** 委派 ID。 */
+  id: string;
+  projectId: string;
+  projectName: string | null;
+  branch: string;
+  agentId: string;
+  agentName: string;
+  task: string;
+  /** 改动合没合回过发起会话的目录。 */
+  merged: boolean;
+  /** 工作目录还在不在（还在用的不能在这里删）。 */
+  active: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** GET /api/v1/delegation-branches。 */
+export interface DelegationBranchListDto {
+  items: DelegationBranchDto[];
+}
+
+/** POST /api/v1/delegation-branches/delete：删掉勾选的分支（没合回的改动会丢，界面先确认，R7）。 */
+export interface DeleteDelegationBranchesRequest {
+  ids: string[];
+}
+
+/** POST /api/v1/delegations/:id/redo（重新派，主理与执行 4.17）。 */
+export interface RedoDelegationRequest {
+  /** 换一家 Agent；不传 = 原来那家。 */
+  agentId?: string;
+  /** 沿用原派工单（默认是）。 */
+  reuseBrief?: boolean;
+  /** 把上次的问题附上（默认是）。 */
+  attachIssues?: boolean;
+  note?: string | null;
+}
+
+/** GET /api/v1/delegations/:id/changes（验收面板）：逐文件的 diff 与标记。 */
+export interface DelegationChangesDto {
+  files: Array<DelegationFactsDto["files"][number] & { diff: string; issues: DelegationIssueDto[] }>;
+}
+
+/** 监督档位（主理与执行 4.8）：按任务类型定。none = 不派，strict = 严管，normal = 常规，free = 放手。 */
+export type SupervisionTier = "none" | "strict" | "normal" | "free";
+export const SUPERVISION_TIERS: readonly SupervisionTier[] = ["none", "strict", "normal", "free"];
+
+/** 委派记录的核实摘要。 */
+export interface DelegationRecordFactsDto {
+  outOfScope: number;
+  dependencyChanged: boolean;
+  /** passed = 核实命令都看到通过；failed = 有没过的；not_seen = 没看到跑；none = 派工单没写命令。 */
+  commands: "passed" | "failed" | "not_seen" | "none";
+  structuredSubmission: boolean;
+  mismatch: boolean;
+}
+
+/** 委派记录（主理与执行 4.6）：每次下结论时 SuDuo 直接写，不经 AI（R9）；不随会话删除。 */
+export interface DelegationRecordDto {
+  id: string;
+  agentId: string;
+  agentName: string;
+  modelKey: string;
+  reasoningEffort: string | null;
+  agentVersion: string | null;
+  projectId: string | null;
+  projectName: string | null;
+  requirementLabel: string | null;
+  sessionTitle: string | null;
+  task: string;
+  taskType: DelegationTaskType;
+  dirMode: "shared" | "worktree";
+  verdict: DelegationVerdict;
+  verdictBy: "agent" | "user";
+  reworkRounds: number;
+  issues: DelegationIssueDto[];
+  facts: DelegationRecordFactsDto | null;
+  durationMs: number | null;
+  additions: number;
+  deletions: number;
+  /** 不计入画像（R24）。 */
+  excluded: boolean;
+  redoOf: string | null;
+  createdAt: number;
+  decidedAt: number;
+}
+
+/** GET /api/v1/delegation-records。 */
+export interface DelegationRecordListDto {
+  items: DelegationRecordDto[];
+}
+
+/** PATCH /api/v1/delegation-records/:id：标「不计入画像」、补记问题（「采用后发现」）。 */
+export interface UpdateDelegationRecordRequest {
+  excluded?: boolean;
+  addIssue?: DelegationIssueInput;
+}
+
+export type ProfileEntryKind = "tier" | "notice" | "observation";
+export type ProfileEntrySource = "user" | "lead" | "inherited";
+export type ProfileEntryStatus = "active" | "unverified" | "stale" | "retired";
+
+/** 画像条目（主理与执行 4.7）。 */
+export interface AgentProfileEntryDto {
+  id: string;
+  kind: ProfileEntryKind;
+  /** 监督档位用。 */
+  taskType: DelegationTaskType | null;
+  tier: SupervisionTier | null;
+  content: string;
+  /** 只在这个本机项目里适用；null = 所有项目。 */
+  projectId: string | null;
+  projectName: string | null;
+  source: ProfileEntrySource;
+  status: ProfileEntryStatus;
+  pinned: boolean;
+  /** 依据的委派记录。 */
+  evidence: string[];
+  /** 内容是谁写的：`user` 的条目（以及钉住的）主理 Agent 只能提建议（R11 / R25）。 */
+  owner: "user" | "lead";
+  /** 这条针对哪几类问题。 */
+  categories: DelegationIssueCategory[];
+  /** 人点了「让它试一次」的时间；没点为 null。 */
+  trialAt: number | null;
+  /** 主理 Agent 对这条留的、还没处理的修改建议。 */
+  suggestions: ProfileSuggestionDto[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** 主理 Agent 对人写的、钉住的条目留的修改建议（人点「接受」才生效）。 */
+export interface ProfileSuggestionDto {
+  id: string;
+  entryId: string;
+  /** update = 改内容或档位；retire = 撤掉。 */
+  action: "update" | "retire";
+  content: string | null;
+  tier: SupervisionTier | null;
+  reason: string;
+  evidence: string[];
+  createdAt: number;
+}
+
+/** 条目在某一刻的样子（历史里记的）。 */
+export interface ProfileEntrySnapshotDto {
+  content: string;
+  tier: SupervisionTier | null;
+  status: ProfileEntryStatus;
+  source: ProfileEntrySource;
+  pinned: boolean;
+  projectId: string | null;
+  evidence: string[];
+}
+
+/** 条目历史的一行：before 为 null 表示这次是新建。 */
+export interface ProfileEntryHistoryDto {
+  id: string;
+  action: "create" | "update" | "retire" | "restore" | "status" | "inherit";
+  /** 谁改的：我 / 主理 Agent / SuDuo（按委派记录自动改的状态、模型更替时带过来）。 */
+  actor: "user" | "lead" | "system";
+  before: ProfileEntrySnapshotDto | null;
+  after: ProfileEntrySnapshotDto;
+  note: string | null;
+  createdAt: number;
+}
+
+/** PUT /api/v1/agent-profile-entries/:id/trial：让它试一次 / 取消。 */
+export interface ProfileTrialRequest {
+  on: boolean;
+}
+
+/** 画像上的数字：从委派记录现算（不计入画像的不算）。 */
+export interface AgentProfileStatsDto {
+  total: number;
+  verdicts: Record<DelegationVerdict, number>;
+  /** 平均返工轮数（一位小数）。 */
+  averageRework: number;
+  /** 各问题类别的条数（含 brief_unclear，界面单列）。 */
+  issues: Partial<Record<DelegationIssueCategory, number>>;
+  byTaskType: Partial<Record<DelegationTaskType, { total: number; adopted: number }>>;
+  lastAt: number | null;
+}
+
+/** GET /api/v1/agents/:agentId/profile?model=：某个模型的画像。 */
+export interface AgentProfileDto {
+  agentId: string;
+  agentName: string;
+  modelKey: string;
+  /** 这家 Agent 现在派工会用的模型。 */
+  currentModelKey: string;
+  /** 有记录或有条目的模型（含当前的）。 */
+  models: Array<{ modelKey: string; total: number; current: boolean }>;
+  /** 每类任务的档位；没设的是 normal。 */
+  tiers: Record<DelegationTaskType, SupervisionTier>;
+  /** 档位背后的条目（设过的才有）：来源、状态、待试、修改建议都在上面。 */
+  tierEntries: AgentProfileEntryDto[];
+  entries: AgentProfileEntryDto[];
+  stats: AgentProfileStatsDto;
+  /** 这份画像的条目是从哪个模型带过来的（模型更替）；不是带过来的为 null。 */
+  inheritedFrom: string | null;
+}
+
+/** PUT /api/v1/agents/:agentId/profile/tiers。 */
+export interface SetProfileTierRequest {
+  modelKey: string;
+  taskType: DelegationTaskType;
+  tier: SupervisionTier;
+}
+
+/** POST /api/v1/agents/:agentId/profile/entries。 */
+export interface CreateProfileEntryRequest {
+  modelKey: string;
+  kind: "notice" | "observation";
+  content: string;
+  projectId?: string | null;
+}
+
+/** PATCH /api/v1/agent-profile-entries/:id。 */
+export interface UpdateProfileEntryRequest {
+  content?: string;
+  projectId?: string | null;
+  pinned?: boolean;
+  /** retired = 撤掉；active = 恢复。 */
+  status?: "active" | "retired";
+}
+
+/** 分工（主理与执行 4.12）：solo = 单独做；lead = 主理 + 执行。并行试做是另一个入口，不存在会话上。 */
+export type WorkMode = "solo" | "lead";
+
+/** GET / PUT /api/v1/projects/:projectId/work-mode：项目的默认分工（按 SuDuo 项目记，只存本机）。 */
+export interface ProjectWorkModeDto {
+  workMode: WorkMode;
+  workerAgentIds: string[];
 }
 
 /** 评审的关注点（需求 4.4）：正确性 / 安全 / 测试 / 是否满足需求。 */
@@ -132,6 +586,8 @@ export interface ReviewDto {
   error: string | null;
   /** 卡住提醒（评审会话只读，实际只会是很久没动静）；没卡住为 null。 */
   stalled: StallDto | null;
+  /** 这次评审指向哪次委派（需求 4.14）；评整个会话的为 null。 */
+  delegationId: string | null;
   createdAt: number;
   updatedAt: number;
   finishedAt: number | null;
