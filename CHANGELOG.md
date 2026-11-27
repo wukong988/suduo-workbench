@@ -4,6 +4,38 @@
 
 ## Unreleased
 
+## 0.18.0 — 2026-11-27
+
+This release adds Google **Antigravity CLI (`agy`)** and brings **`Claude + agy`** (as well as **`Claude + agy + Codex`** multi-worker setups and cross-reviews) to **lead + workers**. Personal sessions now accept common documents, code files, spreadsheets, patches and archives, and images in chat open in a full-size lightbox; discussion rooms, requirement attachments and comments also accept common engineering file formats with inline preview. When Claude Code, Codex or Antigravity CLI runs background subagents, session status, approvals, queued messages and delegation hand-backs wait until all background work wraps up. Upgrade both the server and the clients, starting with the server (neither side has new database migrations).
+
+### Added
+
+- **Google Antigravity CLI (`agy`) support**:
+  - Once Antigravity CLI is installed and signed in on your computer (including the CLI bundled inside the macOS app), you can start sessions with it, ask it for read-only reviews, or tick it as a worker.
+  - Runs with `--sandbox` by default (commands can write only inside the working folder and have no network access, asking when they need to leave the sandbox); Read-only starts the built-in read-only `research` agent with global customizations disabled. Supports the `off` thinking level, and **Settings → AI agents → Antigravity CLI** and **Execution & safety** spell out what all four modes allow for files, commands and network access.
+- **Lead + workers with `Claude + agy` and multiple workers**:
+  - Tick **Antigravity CLI** alone for **`Claude + agy`**, or tick **Codex** alongside it for **`Claude + agy + Codex`** parallel delegations and cross-reviews. When listing agents, the lead sees this session's chosen workers separately from other agents available for read-only review, together with each worker's cached model list.
+  - Adapts `agy`'s commands, real exit codes and file paths so edits inside an isolated worktree or working folder run without prompts in “Ask when out of bounds”, and verification commands are checked against their real exit codes.
+  - When a delegated child session spawns its own background subagents, the delegation stays running until those subagents and the follow-up summary turn finish before measuring changes and handing back; cancelling the delegation stops the child session's background tasks too.
+- **Files and full-size images in personal sessions, plus broader engineering formats in rooms and requirements**:
+  - Images sent in personal sessions show thumbnails and open in a lightbox on click. Drag or pick common office and engineering files in the composer (PDF, Word / Excel / CSV, Markdown, JSON / YAML / TOML / JSONL, source code, SQL, shell scripts, `.patch` / `.diff`, logs, archives and more, up to 300 MiB per file); text files are passed straight to the agent and can be previewed in the file panel.
+  - Discussion rooms, requirement attachments and comments now accept the same engineering file formats, and documents or code files in rooms open in an inline preview.
+- **Consistent background subagent tracking across Claude Code, Codex and Antigravity CLI**:
+  - While background subagents or background commands are still running after a turn ends, the session stays **Running**, **Stop** ends the background work in one click, and queued messages wait until the background work and its summary turn finish. Permission prompts from Codex sub-threads appear in the current session's approval dock instead of hanging or mixing into the main timeline.
+
+### Upgrading
+
+- Upgrade the server first: `sudo ./scripts/suduo-cloud.sh upgrade` backs up, then rebuilds and restarts. There are no new server database migrations in this release (schema stays `023_project_playbook.sql`); until the server is upgraded, the newly added engineering file formats in rooms and requirements and the `Antigravity CLI` label in collaboration records won't take effect.
+- Then upgrade the clients:
+  - Desktop app: 0.11.0 and later tell you about this version. On Windows, install it in the app. On macOS, download it from the Releases page, quit SuDuo from the menu bar, then replace SuDuo in Applications. Your data is kept.
+  - Client run from source: `git fetch --tags && git checkout v0.18.0`, `pnpm install`, then `pnpm start`. There are no new local database migrations (stays at `038`).
+
+### Known limitations
+
+- Antigravity CLI has been tested end to end on macOS (`agy 1.5.18`), not yet on Linux or Windows; multi-round rework and merge-conflict paths in `Claude Code + Antigravity CLI` are covered by automated tests.
+- The Windows installer hasn't been tested on a real machine for this release.
+- The other known limitations of 0.17.0 still apply.
+
 ## 0.17.0 — 2026-11-23
 
 This release gives projects a **memory** and a **knowledge base**. Agents in sessions can save what later sessions will need, and the next session picks it up, whichever agent it uses. The documents in the project folder are its knowledge base: agents start each session knowing which documents there are and read just the part they need, and they can run a health check and help wrap up a requirement's documents when it's done. A project can be set to a **document-driven** way of working, and the team decides which Lark board columns count as ended. New **lead + workers**: one agent briefs, checks and judges another agent's work, the way it manages its own subagents. In “Ask when out of bounds”, Claude Code now runs commands in its sandbox instead of asking about each one. The way of working and the ended columns need the server upgraded too, so upgrade the server first; everything else changes only the client.

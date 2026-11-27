@@ -79,7 +79,7 @@
 
 **本机 AI 工作台**
 
-- Agent：Codex 随 SuDuo 自带；Claude Code（经 Anthropic 的 Claude Agent SDK）和走 Agent Client Protocol 的 Agent（OpenCode、Gemini CLI、Qwen Code、GitHub Copilot CLI、Cursor CLI、Kimi Code）用你自己的安装和登录。Codex、Claude Code、OpenCode 做过完整的端到端测试；其余几家按官方说明配置：Gemini CLI、Qwen Code、GitHub Copilot CLI 测到登录这一步，Cursor CLI、Kimi Code 还没实测
+- Agent：Codex 随 SuDuo 自带；Claude Code（经 Anthropic 的 Claude Agent SDK）和走 Agent Client Protocol 的 Agent（Antigravity CLI、OpenCode、Gemini CLI、Qwen Code、GitHub Copilot CLI、Cursor CLI、Kimi Code）用你自己的安装和登录。Codex、Claude Code、Antigravity CLI、OpenCode 做过完整的端到端测试；其余几家按官方说明配置：Gemini CLI、Qwen Code、GitHub Copilot CLI 测到登录这一步，Cursor CLI、Kimi Code 还没实测
 - 会话和需求关联，Agent 可以用工具读取需求、记录结论，还能查需求、建需求（每条新需求都先由你确认）；会话在第一条消息后自动起名
 - 我的能力：MCP 和 Skills 交给 SuDuo 装一次，每家 Agent 开会话时都自动挂上，不改各家 Agent 自己的配置；MCP 工具要写东西之前先问你：同意、完全同意（本会话之后的写操作不再问）或拒绝
 - 多 Agent 协作：引用别的会话、把事情委派给另一个 Agent、请另一个 Agent 只读交叉评审、在 git worktree 里并行试做；不限同时运行的 Agent 数量，同一个会话一轮结束再开下一轮
@@ -158,7 +158,7 @@ AI Agent 接入细节、更新、数据位置和常见问题见[客户端指南]
 
 ## 当前状态
 
-速舵处于早期版本，最新版本是 0.17.0：项目有了记忆和知识库，会话里的 Agent 能记下以后用得上的事、换一家 Agent 也接着用，开场就知道项目有哪些文档、只读要的那一段，还能做体检、收尾文档；项目可以选「文档驱动」的工作方式；新增「主理 + 执行」，一个 Agent 派工、核实、验收另一个 Agent 的工作；Claude Code 的「越界时确认」改在沙箱里执行命令。0.16.0 起会话列表里可以给会话和需求组标卡住、搁置、已结束并写备注，已结束的单独一栏；回答里生成的文件、项目外的路径和目录都能点开；需求会话的右栏能看到需求的完整内容。0.15.0 起项目有了管理员和成员，管理员可以把团队的 MySQL、SSH 账号分配给成员，会话里的 Agent 直接用、看不到密码；会话列表按来源分组，可以置顶、拖动排序；Lark 行能看评论；不再限制 Agent 同时运行的数量；Claude Code 的后台任务不再被中途掐断。0.14.0 起项目可以接一张 Lark 多维表格，SuDuo 看板和 Lark 看板并存；你用自己的 Lark 账号登录，从 Lark 的一行开会话、建讨论；Agent 改 Lark 之前先问你，讨论里提出的改动由确认的人写入。0.13.0 起有「我的能力」：MCP 和 Skills 每家 AI Agent 都能用。macOS 与 Windows 桌面应用（0.9.0 起）为试用版。
+速舵处于早期版本，最新版本是 0.18.0：接入 Google Antigravity CLI（`agy`）并打通 `Claude + agy`（及 `Claude + agy + Codex`）主理与执行协作；个人会话支持发常见文档、代码、补丁与压缩包并点击图片看大图，讨论与需求放开常用研发文件格式并支持在线预览；Claude Code、Codex 与 Antigravity CLI 的后台子代理状态统一跟到底。0.17.0 起项目有了记忆和知识库，项目可选「文档驱动」的工作方式，新增「主理 + 执行」与按模型的 Agent 画像，Claude Code 的「越界时确认」改在沙箱里执行命令。0.16.0 起会话列表里可以给会话和需求组标卡住、搁置、已结束并写备注，已结束的单独一栏；回答里生成的文件、项目外的路径和目录都能点开；需求会话的右栏能看到需求的完整内容。0.15.0 起项目有了管理员和成员，管理员可以把团队的 MySQL、SSH 账号分配给成员，会话里的 Agent 直接用、看不到密码；会话列表按来源分组，可以置顶、拖动排序；Lark 行能看评论；不再限制 Agent 同时运行的数量；Claude Code 的后台任务不再被中途掐断。0.14.0 起项目可以接一张 Lark 多维表格，SuDuo 看板和 Lark 看板并存；你用自己的 Lark 账号登录，从 Lark 的一行开会话、建讨论；Agent 改 Lark 之前先问你，讨论里提出的改动由确认的人写入。0.13.0 起有「我的能力」：MCP 和 Skills 每家 AI Agent 都能用。macOS 与 Windows 桌面应用（0.9.0 起）为试用版。
 
 - 桌面应用还没有签名。0.11.0 起会提示新版本：Windows 上可以在应用里安装更新；macOS 需要到 Releases 页面下载。从源码运行照常可用。
 - 项目有了管理员和成员，但服务器还没有邀请和注册开关：能访问到它的人都能注册（注册后不在任何项目里，看不到任何项目）。请只在内网或 VPN 内开放，或放在带访问控制的反向代理后面。
@@ -190,7 +190,7 @@ AI Agent 接入细节、更新、数据位置和常见问题见[客户端指南]
 <summary><b>需要另外安装 Codex 吗？</b></summary>
 <br>
 
-不需要。桌面应用自带这个 SuDuo 版本测试过的 Codex CLI（SuDuo 0.17.0 对应 0.159.2），从源码运行时 `pnpm install` 也会装同一个版本。两种方式都和你可能已经装好的 Codex CLI 共用 `~/.codex`，SuDuo 不改它。其他 Agent 可选，需要你自己安装；用 Claude Code 时，使用受 Anthropic 条款约束。
+不需要。桌面应用自带这个 SuDuo 版本测试过的 Codex CLI（SuDuo 0.18.0 对应 0.159.2），从源码运行时 `pnpm install` 也会装同一个版本。两种方式都和你可能已经装好的 Codex CLI 共用 `~/.codex`，SuDuo 不改它。其他 Agent 可选，需要你自己安装；用 Claude Code 时，使用受 Anthropic 条款约束。
 
 </details>
 
