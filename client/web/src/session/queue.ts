@@ -16,12 +16,22 @@ import { isTerminalStatus } from "./run-state.js";
  * - 只承诺当前标签页：队列文本进 sessionStorage，关页即失效，不外发（设计 §六 隐私说明）。
  */
 
+export interface QueueAttachmentMeta {
+  id: string;
+  kind?: "image" | "file";
+  fileName?: string;
+  mediaType?: string;
+  size?: number;
+}
+
 export interface QueueItem {
   id: string;
   text: string;
   /** 入队时选中的 skill：连 name 一起存，出队组装不依赖当时的 skills 列表是否已加载。 */
   skill?: { name: string; path: string };
   attachmentIds: string[];
+  /** 附件元信息（图片 / 非图片文件区分、文件名与大小）；缺省时按 attachmentIds 推断兼容老数据。 */
+  attachments?: QueueAttachmentMeta[];
   /**
    * 「待核对」：发送结果不确定（断网 / 超时 / 5xx / 启动 turn 的结果不确定）时留在队列区，
    * 可取回输入框或删除，**永不自动出队**——HTTP 失败不等于未发送，气泡可能稍后出现。
@@ -144,6 +154,8 @@ export function canDispatch(state: QueueState, projection: ConversationProjectio
     state.status === "waiting" &&
     state.inflight === null &&
     projection.runningTurnIds.length === 0 &&
+    (projection.backgroundTasks?.length ?? 0) === 0 &&
+    projection.awaitingFollowup !== true &&
     hasSendable(state.items)
   );
 }
@@ -349,20 +361,74 @@ function defaultStorage(): Storage | null {
   }
 }
 
-/** 队列出队与 Composer 发送共用同一套内容组装：skill → 文本 → 图片（高清）。 */
+const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".avif"]);
+
+export function inferAttachmentKind(
+  attachmentId: string,
+  explicitKind?: "image" | "file",
+  mediaType?: string,
+): "image" | "file" {
+  if (explicitKind === "image" || explicitKind === "file") {
+    return explicitKind;
+  }
+  if (typeof mediaType === "string" && mediaType !== "") {
+    const lower = mediaType.toLowerCase();
+    if (lower.startsWith("image/") && lower !== "image/svg+xml" && lower !== "image/heic") {
+      return "image";
+    }
+    return "file";
+  }
+  const normalized = attachmentId.replaceAll("\\", "/");
+  const leaf = normalized.slice(normalized.lastIndexOf("/") + 1);
+  const dot = leaf.lastIndexOf(".");
+  if (dot <= 0) {
+    // 无扩展名的历史测试 id（如 "att-1"）保持按图片兼容。
+    return "image";
+  }
+  const ext = leaf.slice(dot).toLowerCase();
+  return IMAGE_EXTENSIONS.has(ext) ? "image" : "file";
+}
+
+function attachmentLeafName(attachmentId: string): string {
+  const normalized = attachmentId.replaceAll("\\", "/");
+  return normalized.slice(normalized.lastIndexOf("/") + 1);
+}
+
+/** 队列出队与 Composer 发送共用同一套内容组装：skill → 文本 → 附件（图片走 local-image，其余文件走 local-file）。 */
 export function buildMessageContent(input: {
   text: string;
   skill: { name: string; path: string } | undefined;
   attachmentIds: readonly string[];
+  attachments?: readonly QueueAttachmentMeta[];
 }): MessageContent[] {
   const text = input.text.trim();
+  const metaById = new Map<string, QueueAttachmentMeta>();
+  for (const meta of input.attachments ?? []) {
+    metaById.set(meta.id, meta);
+  }
+  const attachmentItems: MessageContent[] = input.attachmentIds.map((attachmentId) => {
+    const meta = metaById.get(attachmentId);
+    const kind = inferAttachmentKind(attachmentId, meta?.kind, meta?.mediaType);
+    if (kind === "file") {
+      const fileName = meta?.fileName ?? attachmentLeafName(attachmentId);
+      return {
+        type: "local-file" as const,
+        attachmentId,
+        ...(fileName ? { fileName } : {}),
+        ...(meta?.mediaType ? { mediaType: meta.mediaType } : {}),
+        ...(meta?.size === undefined ? {} : { size: meta.size }),
+      };
+    }
+    return {
+      type: "local-image" as const,
+      attachmentId,
+      ...(meta?.fileName ? { fileName: meta.fileName } : {}),
+      detail: "high" as const,
+    };
+  });
   return [
     ...(input.skill ? [{ type: "skill" as const, name: input.skill.name, path: input.skill.path }] : []),
     ...(text ? [{ type: "text" as const, text }] : []),
-    ...input.attachmentIds.map((attachmentId) => ({
-      type: "local-image" as const,
-      attachmentId,
-      detail: "high" as const,
-    })),
+    ...attachmentItems,
   ];
 }

@@ -76,13 +76,17 @@ export function isTerminalStatus(status: TurnStatus | undefined): boolean {
   return status !== undefined && TERMINAL.has(status);
 }
 
-/** 目标回合已终态 → 收口（返回 null）；否则保持。 */
+/** 目标回合已终态 → 收口（返回 null）；turnId 为空串表示停止后台任务，后台任务清零后收口。 */
 export function reconcileStopping(
   stopping: StoppingState | null,
   projection: ConversationProjection,
 ): StoppingState | null {
   if (stopping === null) {
     return null;
+  }
+  if (stopping.turnId === "") {
+    const bgActive = (projection.backgroundTasks?.length ?? 0) > 0 || projection.awaitingFollowup === true;
+    return bgActive ? stopping : null;
   }
   return isTerminalStatus(projection.turnMeta.get(stopping.turnId)?.status) ? null : stopping;
 }

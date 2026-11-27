@@ -43,6 +43,12 @@ import { UserBubble } from "./UserBubble.js";
  * 文件改动是卡片，点开在检查面板看 diff；结束时一行摘要；失败时错误卡带「重试」。
  */
 export interface TurnViewActions {
+  /** 当前本机项目 ID：供用户气泡加载 `.suduo/attachments/` 缩略图与原图。 */
+  projectId?: string;
+  /** 单击非图片附件卡片时在右侧检查面板打开预览。 */
+  onOpenAttachment?(path: string): void;
+  /** 在系统文件管理器中定位附件。 */
+  onRevealAttachment?(path: string): void;
   onOpenChange?(path: string): void;
   onViewChanges?(): void;
   onRetry?(turn: TurnTimeline): void;
@@ -144,7 +150,7 @@ function Block({ block, live, now, actions }: { block: TurnBlock; live: boolean;
         />
       );
     case "user":
-      return <UserBubble message={block.message} inline />;
+      return <UserBubble message={block.message} inline actions={actions} />;
   }
 }
 
@@ -155,9 +161,9 @@ function StepGroup({ steps, live, now }: { steps: TimelineStep[]; live: boolean;
   const running = steps.find((step) => step.status === "running");
   const waiting = steps.some((step) => step.status === "waiting");
   const failed = steps.some((step) => step.status === "failed" || (step.exitCode !== null && step.exitCode !== 0));
-  // 进行中默认展开最后一组，结束后收起成一行；用户手动开合后以用户为准。
+  // 进行中默认展开最后一组，或本组仍有后台步骤在跑时保持展开；结束后收起成一行；用户手动开合后以用户为准。
   const [toggled, setToggled] = useState<boolean | null>(null);
-  const open = toggled ?? (live && (running !== undefined || waiting));
+  const open = toggled ?? ((live || running?.background === true) && (running !== undefined || waiting));
   const started = Math.min(...steps.map((step) => step.startedTs));
 
   return (

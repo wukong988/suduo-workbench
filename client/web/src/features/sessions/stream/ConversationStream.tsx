@@ -110,7 +110,7 @@ export function ConversationStream({
   const renderEntry = (entry: TimelineEntry) => {
     switch (entry.kind) {
       case "user":
-        return <UserBubble message={entry.message} />;
+        return <UserBubble message={entry.message} actions={actions} />;
       case "turn":
         return (
           <TurnView

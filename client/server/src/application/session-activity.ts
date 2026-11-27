@@ -40,6 +40,10 @@ function describeItem(item: JsonValue | null, t: ServerMessages): string | null 
     const tool = typeof item["tool"] === "string" ? item["tool"] : null;
     return tool === null ? text.callTool : text.callToolWith(tool);
   }
+  if (type === "collabAgentToolCall") {
+    const prompt = typeof item["prompt"] === "string" && item["prompt"].trim() !== "" ? shorten(item["prompt"], 48) : null;
+    return prompt === null ? text.collabAgent : text.collabAgentWith(prompt);
+  }
   if (type === "webSearch") return text.webSearch;
   if (type === "reasoning") return text.thinking;
   if (type === "agentMessage") return text.replying;

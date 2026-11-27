@@ -127,8 +127,8 @@ export const settingsShellStep: GateCStep = {
       .getByTestId("execution-permission-matrix")
       .locator("thead th")
       .evaluateAll((cells) => cells.map((cell) => (cell.textContent ?? "").trim()));
-    if (columns.slice(1).join(",") !== "Codex,Claude Code,OpenCode") {
-      throw new Error(`执行与安全的权限表应按 Agent 分列（Codex、Claude Code、OpenCode），实际列头为：${columns.join(",")}`);
+    if (columns.slice(1).join(",") !== "Codex,Claude Code,Antigravity CLI,OpenCode") {
+      throw new Error(`执行与安全的权限表应按 Agent 分列（Codex、Claude Code、Antigravity CLI、OpenCode），实际列头为：${columns.join(",")}`);
     }
     await capture(context, "10-settings-shell.png");
 

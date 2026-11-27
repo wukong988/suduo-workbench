@@ -11,10 +11,10 @@ export const workbench = {
       withSkill: (skill: string) => `${skill} selected. Add details, then send…`,
       running: "The agent is working: Enter adds to this turn, Tab queues for later",
     },
-    imagesOnly: "Only images can be dropped or pasted for now. To include other files, reference them with @.",
+    imagesOnly: "Only common files and images can be attached; executables aren't supported.",
     maybeSent: "This message was being sent when the language changed and may already have gone through. Check the conversation before sending it again.",
     maybeSentDismiss: "Got it",
-    dropImages: "Drop to add images to this message",
+    dropImages: "Drop to add files or images to this message",
     palette: {
       label: "Suggestions",
       skillTitle: "Choose a Skill",
@@ -29,9 +29,12 @@ export const workbench = {
     globalSkill: "Global",
     removeSkill: "Remove Skill",
     image: "Image",
+    attach: "Attach",
     imageWithSize: (size: string) => `Image · ${size}`,
+    fileWithSize: (name: string, size: string) => `${name} · ${size}`,
     removeImage: "Remove image",
-    attachImage: "Add images (you can also paste or drag them in)",
+    removeAttachment: (name: string) => `Remove ${name}`,
+    attachImage: "Add files or images (you can also paste or drag them in)",
     queue: "Queue",
     queueTitle: "Queue it to send automatically after this turn (Tab)",
     stop: "Stop",
@@ -49,6 +52,8 @@ export const workbench = {
     },
     run: {
       working: "The agent is working",
+      backgroundWorking: (count: number) =>
+        plural("en", count, { one: "Running in background", other: `Running in background (${String(count)} tasks)` }),
       running: "Running",
       waiting: (count: number) =>
         plural("en", count, { one: "Waiting for you · 1 approval", other: `Waiting for you · ${String(count)} approvals` }),

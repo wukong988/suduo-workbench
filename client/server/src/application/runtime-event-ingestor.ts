@@ -46,14 +46,40 @@ export class RuntimeEventIngestor {
       );
     }
 
+    if (event.type === "thread.subagent-attached") {
+      if (!event.threadRef) {
+        return undefined;
+      }
+      const subagentBinding = this.threads.attachSubagent({
+        sessionId,
+        threadRef: event.threadRef,
+        metadata: event.payload,
+        now: event.ts,
+      });
+      return this.ledger.append({
+        sessionId,
+        sessionThreadId: subagentBinding.id,
+        event,
+      });
+    }
+
     if (event.type === "approval.requested") {
-      if (!binding) {
+      const effectiveBinding =
+        binding ??
+        (event.threadRef
+          ? this.threads.attachSubagent({
+              sessionId,
+              threadRef: event.threadRef,
+              now: event.ts,
+            })
+          : null);
+      if (!effectiveBinding) {
         throw new Error("approval event requires a persisted thread binding");
       }
       const payload = requireObject(event.payload, "approval payload");
       return this.ledger.appendApprovalRequested({
         sessionId,
-        sessionThreadId: binding.id,
+        sessionThreadId: effectiveBinding.id,
         kind: requireApprovalKind(payload["kind"]),
         runtimeConnectionId: requireString(
           payload["connectionId"],

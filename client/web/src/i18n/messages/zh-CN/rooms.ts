@@ -207,6 +207,7 @@ export const rooms = {
   },
   files: {
     video: (name: string) => `视频 ${name}`,
+    audio: (name: string) => `音频 ${name}`,
     imagePreview: "图片预览",
     viewImage: (name: string) => `查看图片 ${name}`,
     download: (name: string) => `下载 ${name}`,
@@ -370,7 +371,9 @@ export const rooms = {
       notShareable: (agent: string) => `${agent} · 不能共享进讨论`,
       /** 已登记的这类 Agent 行下的说明。 */
       notShareableNote: (agent: string) =>
-        `${agent} 不能共享进讨论：它挡不住讨论里的任务读你的 SuDuo 数据目录与 Agent 登录文件（项目里的软链接、项目所在的 git 仓库都能绕过）。讨论里 @ 它不会执行，请改用 Codex 或 Claude Code。`,
+        agent === "OpenCode"
+          ? `${agent} 不能共享进讨论：它挡不住讨论里的任务读你的 SuDuo 数据目录与 Agent 登录文件（项目里的软链接、项目所在的 git 仓库都能绕过）。讨论里 @ 它不会执行，请改用 Codex 或 Claude Code。`
+          : `${agent} 不能共享进讨论：它还不能保证讨论里的任务读不到你的 SuDuo 数据目录与 Agent 登录文件。讨论里 @ 它不会执行，请改用 Codex 或 Claude Code。`,
       /** 没有任何房间共享着时，可以不再在讨论里提供它（停止登记，以后可以再添加）。 */
       removeLabel: (agent: string) => `不再在讨论里提供 ${agent}（以后可以再添加）`,
       /** ADR-0016 第 7 条：共享开关旁的说明，只告知、不限制。 */

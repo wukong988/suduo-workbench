@@ -225,6 +225,13 @@ export const settingsAgent = {
         auto: { files: "项目目录内直接改，目录外问你", commands: "在沙箱里运行不问你（只能写项目目录内），要出沙箱时问你", network: "沙箱内按地址问你" },
         full: { files: "不受限制", commands: "不受限制", network: "允许" },
       },
+      /** Antigravity CLI：默认带 --sandbox 启动；只读附加 --agent research 并关闭全局扩展；四档对应 plan / default / accept-edits / auto。 */
+      agy: {
+        readonly: { files: "只读", commands: "不运行", network: "允许（搜索、读网页）" },
+        ask: { files: "改文件前问你", commands: "运行命令前问你（沙箱内只能写工作目录）", network: "沙箱内不可联网，越界前问你" },
+        auto: { files: "工作目录内直接改，目录外问你", commands: "在沙箱里运行不问你（只能写工作目录内），要出沙箱时问你", network: "沙箱内不可联网，要出沙箱时问你" },
+        full: { files: "不受限制", commands: "不受限制", network: "允许" },
+      },
       /** OpenCode：SuDuo 启动时按档位注入权限规则（edit / bash / webfetch）。 */
       opencode: {
         readonly: { files: "只读", commands: "不运行", network: "允许（读网页）" },
@@ -237,6 +244,8 @@ export const settingsAgent = {
       codex: "Codex 在沙箱里执行；「越界」指要写代码目录以外的地方、联网或做沙箱不允许的事。",
       claude:
         "除只读外，你在 Claude Code 自己设置里放行过的操作也不再询问。只读只留看文件、搜索和联网查资料，以及 SuDuo 自己的工具。「越界时确认」下命令在 Claude Code 的沙箱里执行（macOS 自带，Linux 要装 bubblewrap）；系统用不了沙箱时，命令仍然逐条问你。",
+      agy:
+        "SuDuo 默认带 --sandbox 启动 Antigravity CLI：沙箱内命令只能写当前工作目录且不能联网，需要出沙箱时向你确认。只读档以内置 research 只读代理启动并关闭用户全局扩展，只留看文件、搜索、读网页与 SuDuo 自己的只读工具。",
       opencode: "SuDuo 启动 OpenCode 时按这一档注入权限规则。只读只留看文件、搜索和联网查资料，以及 SuDuo 自己的工具。",
     },
     /** 其他 ACP Agent：按它自己的模式名换算，只给通用说明。 */
@@ -252,7 +261,7 @@ export const settingsAgent = {
     },
     otherAgentsTitle: "其他 Agent",
     otherAgents:
-      "Gemini CLI、GitHub Copilot CLI、Cursor CLI、Qwen Code、Kimi Code 等：SuDuo 按档位选它们自己最接近的模式（只读 → plan 一类，每步确认 → default 一类，越界时确认 → auto-edit 一类，完全访问 → yolo 一类），实际效果以各家为准。",
+      "Gemini CLI、GitHub Copilot CLI、Cursor CLI、Qwen Code、Kimi Code 等：SuDuo 按档位选它们自己最接近的模式（只读 → plan 一类，每步确认 → default 一类，越界时确认 → auto-edit / accept-edits 一类，完全访问 → yolo / auto 一类），实际效果以各家为准。",
   },
   /** 设置 → 桌面应用（桌面应用 D2）。 */
   desktop: {

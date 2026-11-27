@@ -12,7 +12,7 @@ export const delegation = {
         "之后用 suduo_delegate_wait 等结果，可以先做别的。子会话的审批会出现在用户的界面上。" +
         "建议写派工单：scope（允许改动的范围）、notDo（不做的事）、acceptance（逐条验收标准）、verify（核实命令）——" +
         "子会话做完会逐条交回，SuDuo 另外核对实际改动；拿到结果后用 suduo_delegate_verdict 下结论。",
-      agentId: "要委派给哪个 Agent（suduo_agent_list 返回的 id，如 claude-code、codex）。",
+      agentId: "要委派给哪个 Agent（suduo_agent_list 返回的 id，如 claude-code、codex、agy）。",
       task: "任务说明：要做什么、验收标准、注意事项。",
       files: "相关文件（项目内相对路径），可选。",
       autoHandback: "子任务完成时如果你已经结束了这一轮，是否自动开新一轮把结果交给你（默认否：用户在界面上决定）。",

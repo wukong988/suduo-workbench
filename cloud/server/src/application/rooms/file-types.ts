@@ -18,12 +18,18 @@ const EXTENSION_CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".avif": "image/avif",
   ".heic": "image/heic",
   ".svg": "image/svg+xml",
+  ".ico": "image/x-icon",
   // 视频
   ".mp4": "video/mp4",
   ".m4v": "video/x-m4v",
   ".mov": "video/quicktime",
   ".webm": "video/webm",
-  // 文档
+  // 音频
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".m4a": "audio/mp4",
+  ".ogg": "audio/ogg",
+  // 文档与数据
   ".pdf": "application/pdf",
   ".doc": "application/msword",
   ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -31,16 +37,75 @@ const EXTENSION_CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   ".ppt": "application/vnd.ms-powerpoint",
   ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  ".rtf": "application/rtf",
   ".txt": "text/plain",
   ".log": "text/plain",
   ".md": "text/markdown",
+  ".markdown": "text/markdown",
   ".csv": "text/csv",
+  ".tsv": "text/tab-separated-values",
   ".json": "application/json",
+  ".jsonl": "application/x-ndjson",
+  ".ndjson": "application/x-ndjson",
+  ".har": "application/json",
   ".yaml": "text/yaml",
   ".yml": "text/yaml",
+  ".toml": "text/plain",
+  ".ini": "text/plain",
+  ".cfg": "text/plain",
+  ".conf": "text/plain",
+  ".properties": "text/plain",
   ".xml": "application/xml",
   ".html": "text/html",
   ".htm": "text/html",
+  // 源码、脚本与补丁（内联时一律按 text/plain; charset=utf-8 返回，防止浏览器当脚本或页面执行）
+  ".ts": "text/typescript",
+  ".tsx": "text/typescript",
+  ".mts": "text/typescript",
+  ".cts": "text/typescript",
+  ".js": "text/javascript",
+  ".jsx": "text/javascript",
+  ".mjs": "text/javascript",
+  ".cjs": "text/javascript",
+  ".py": "text/plain",
+  ".go": "text/plain",
+  ".rs": "text/plain",
+  ".java": "text/plain",
+  ".kt": "text/plain",
+  ".kts": "text/plain",
+  ".swift": "text/plain",
+  ".c": "text/plain",
+  ".cpp": "text/plain",
+  ".cc": "text/plain",
+  ".cxx": "text/plain",
+  ".h": "text/plain",
+  ".hpp": "text/plain",
+  ".cs": "text/plain",
+  ".php": "text/plain",
+  ".rb": "text/plain",
+  ".lua": "text/plain",
+  ".r": "text/plain",
+  ".scala": "text/plain",
+  ".dart": "text/plain",
+  ".vue": "text/plain",
+  ".svelte": "text/plain",
+  ".astro": "text/plain",
+  ".css": "text/css",
+  ".scss": "text/plain",
+  ".less": "text/plain",
+  ".sql": "text/plain",
+  ".sh": "text/plain",
+  ".bash": "text/plain",
+  ".zsh": "text/plain",
+  ".ps1": "text/plain",
+  ".dockerfile": "text/plain",
+  ".cmake": "text/plain",
+  ".gradle": "text/plain",
+  ".patch": "text/plain",
+  ".diff": "text/plain",
+  ".proto": "text/plain",
+  ".graphql": "text/plain",
+  ".gql": "text/plain",
   // 压缩包
   ".zip": "application/zip",
   ".rar": "application/vnd.rar",
@@ -48,15 +113,18 @@ const EXTENSION_CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".tar": "application/x-tar",
   ".gz": "application/gzip",
   ".tgz": "application/gzip",
+  ".bz2": "application/x-bzip2",
+  ".xz": "application/x-xz",
 };
 
 /** 缺省允许的扩展名（`REQUIREMENTS_ALLOWED_ROOM_FILE_EXTENSIONS` 可覆盖）。 */
 export const DEFAULT_ROOM_FILE_EXTENSIONS: readonly string[] = Object.keys(EXTENSION_CONTENT_TYPES);
 
-/** 内联时原样给出内容类型的种类（图片 / 视频 / pdf）。svg 能带脚本，不内联。 */
-const INLINE_AS_IS = /^(image\/(png|jpeg|gif|webp|bmp|avif|heic)|video\/(mp4|x-m4v|quicktime|webm)|application\/pdf)$/u;
-/** 内联时一律按纯文本给出的种类（不让浏览器当 HTML 渲染）。 */
-const INLINE_AS_TEXT = /^(text\/(plain|markdown|csv|yaml)|application\/json)$/u;
+/** 内联时原样给出内容类型的种类（图片 / 视频 / 音频 / pdf）。svg 能带脚本，不内联。 */
+const INLINE_AS_IS =
+  /^(image\/(png|jpeg|gif|webp|bmp|avif|heic)|video\/(mp4|x-m4v|quicktime|webm)|audio\/(mpeg|wav|mp4|ogg)|application\/pdf)$/u;
+/** 内联时一律按纯文本给出的种类（不让浏览器当 HTML 或脚本执行）。 */
+const INLINE_AS_TEXT = /^(text\/(?!html\b)[a-z0-9.+-]+|application\/(json|x-ndjson|xml))$/u;
 
 export interface NormalizedRoomFile {
   fileName: string;

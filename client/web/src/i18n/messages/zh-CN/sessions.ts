@@ -1,6 +1,7 @@
 export const sessions = {
   /** 推理强度的用户词表（需求 §5.1）：不显示档位原值。 */
   effort: {
+    off: "不推理",
     none: "不推理",
     minimal: "最快",
     low: "快速",

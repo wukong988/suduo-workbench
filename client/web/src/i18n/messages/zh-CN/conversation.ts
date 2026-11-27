@@ -264,6 +264,7 @@ export const conversation = {
   header: {
     titleLabel: "会话标题",
     rename: "重命名会话",
+    backgroundRunning: (count: number) => (count > 1 ? `后台运行中（${String(count)}）` : "后台运行中"),
     requirementHint: "关联需求：在检查面板查看",
     requirementFallback: "关联需求",
     noticesTitle: "运行提示",

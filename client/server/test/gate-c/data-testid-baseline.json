@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 1220,
+  "total": 1226,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -115,6 +115,12 @@
       "checkpoint-timeline",
       "restore-checkpoint",
       "save-checkpoint"
+    ],
+    "web/src/components/ImageLightbox.tsx": [
+      "image-lightbox",
+      "image-lightbox-img",
+      "lightbox-download",
+      "lightbox-reveal"
     ],
     "web/src/components/MonacoImpl.tsx": [
       "monaco-surface"
@@ -808,6 +814,7 @@
       "room-send-error"
     ],
     "web/src/features/rooms/components/RoomFile.tsx": [
+      "room-audio",
       "room-file-card",
       "room-files",
       "room-video"
@@ -1166,6 +1173,7 @@
     ],
     "web/src/features/sessions/stream/UserBubble.tsx": [
       "attachment-chip",
+      "attachment-file-card",
       "message-attribution",
       "message-interrupted-note",
       "user-message"

@@ -207,6 +207,7 @@ function collectItem(round: ProjectedRound, item: Record<string, JsonValue>): vo
       return;
     }
     case "fileChange": {
+      if (item["status"] === "failed" || item["status"] === "declined") return;
       const changes = Array.isArray(item["changes"]) ? item["changes"].map(objectOf) : [];
       for (const change of changes) {
         const kind = objectOf(change["kind"])["type"];

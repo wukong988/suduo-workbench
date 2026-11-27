@@ -13,6 +13,7 @@ export const KNOWN_AGENTS: readonly KnownAgent[] = [
   { id: "claude-code", name: "Claude Code" },
   { id: "opencode", name: "OpenCode" },
   { id: "gemini", name: "Gemini CLI" },
+  { id: "agy", name: "Antigravity CLI" },
   { id: "copilot", name: "GitHub Copilot CLI" },
   { id: "cursor", name: "Cursor CLI" },
   { id: "qwen-code", name: "Qwen Code" },

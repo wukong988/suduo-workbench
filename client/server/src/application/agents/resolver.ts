@@ -65,6 +65,12 @@ function fallbackDirs(platform: NodeJS.Platform, home: string, env: NodeJS.Proce
     path.posix.join(home, ".local", "share", "mise", "shims"),
     path.posix.join(home, ".asdf", "shims"),
     path.posix.join(home, ".opencode", "bin"),
+    ...(platform === "darwin"
+      ? [
+          "/Applications/Antigravity.app/Contents/Resources/app/bin",
+          path.posix.join(home, "Applications", "Antigravity.app", "Contents", "Resources", "app", "bin"),
+        ]
+      : []),
     "/opt/homebrew/bin",
     "/usr/local/bin",
     "/usr/bin",

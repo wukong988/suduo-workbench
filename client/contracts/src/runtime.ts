@@ -18,6 +18,14 @@ export interface RuntimeSecurityPolicy {
 export type RuntimeInput =
   | { type: "text"; text: string }
   | { type: "local-image"; path: string; detail?: "low" | "high" }
+  | {
+      type: "local-file";
+      path: string;
+      relativePath: string;
+      fileName: string;
+      mediaType: string;
+      size: number;
+    }
   | { type: "image-url"; url: string; detail?: "low" | "high" }
   | { type: "skill"; name: string; path: string };
 
@@ -282,6 +290,10 @@ export interface AgentRuntime {
   startTurn(input: StartTurnInput): Promise<StartTurnResult>;
   approve(input: ApproveInput): Promise<ApproveResult>;
   interrupt(input: InterruptInput): Promise<void>;
+  /** 停止该会话在前台回合外仍在运行的后台子 Agent / 子线程 / 后台命令。 */
+  stopBackgroundTasks?(input: { sessionId: string; threadRef: ThreadRef }): Promise<void>;
+  /** 当前只有后台任务在跑（无活跃前台回合）的会话数，供桌面应用退出/更新前提示。 */
+  backgroundOnlySessions?(): number;
   subscribe(options: RuntimeSubscribeOptions): AsyncIterable<RuntimeEventDraft>;
   /**
    * 回复一次客户端自定义工具调用。调用引用已失效（连接换代、Codex 已撤回）时返回

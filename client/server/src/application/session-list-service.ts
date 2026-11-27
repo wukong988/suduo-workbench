@@ -72,14 +72,19 @@ export class SessionListService {
             : { role: entry.lastMessage.role, text: previewText },
         runStatus: {
           running: run?.running ?? false,
+          ...(run !== undefined && run.backgroundTaskCount > 0 ? { backgroundTaskCount: run.backgroundTaskCount } : {}),
           pendingApprovals: pending.get(entry.session.id) ?? 0,
           lastTurnOutcome: run?.lastTurnOutcome ?? null,
           runningSince: run?.runningSince ?? null,
-          // 只对在跑的会话读一条最近步骤（通常没几个），空闲会话不查。
+          // 只对在跑的会话读一条最近步骤（通常没几个），空闲会话不查；无前台回合时显示后台子 Agent / 后台任务说明。
           activity:
             run?.running === true && run.runningFromSeq !== null
               ? describeActivity(this.dependencies.events.latestStep(entry.session.id, run.runningFromSeq), t)
-              : null,
+              : run !== undefined && run.backgroundTaskCount > 0
+                ? run.backgroundTaskCount > 1
+                  ? t.activity.step.backgroundMany(run.backgroundTaskCount, run.backgroundTitle)
+                  : t.activity.step.backgroundSingle(run.backgroundTitle)
+                : null,
         },
       };
     });

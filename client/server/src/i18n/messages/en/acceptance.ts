@@ -57,7 +57,7 @@ export const acceptance = {
     },
     list: "Read-only: list every delegation this session has started (ID, agent, task, status, verdict, rework rounds, size of the change), for coordinating several at once.",
     startModel: "The model the worker should use (a model name this agent knows); leave it out for the agent's default. Choose by difficulty: a cheap one for simple bulk edits, a strong one for hard work.",
-    startEffort: "The worker's reasoning effort (one of low / medium / high / xhigh / max that the model supports); leave it out for the default.",
+    startEffort: "The worker's reasoning effort (one of off / low / medium / high / xhigh / max that the model supports); leave it out for the default.",
     profileRead: {
       description:
         "Read-only: read the full profile of an agent's current model (supervision level per task type, standing instructions, observations, recent issues), with each entry's ID and the recent delegation records (cite them when updating the profile).",
@@ -312,8 +312,8 @@ export const acceptance = {
     brief: (workers: readonly string[]) =>
       [
         "# Roles: lead + workers",
-        `In this session you're the lead: clarifying the requirement, the plan, and the final verdict are yours. Execution work can go to the worker agents on this computer: ${workers.join(", ")}.`,
-        "- Whether and to whom: check suduo_agent_list first for each agent's current profile (supervision level per task type, standing instructions, recent issues). Do the “don't delegate” task types yourself.",
+        `In this session you're the lead: clarifying the requirement, the plan, and the final verdict are yours. Execution work goes to the worker agents selected for this session: ${workers.join(", ")} (delegate on your own initiative only to these unless the user explicitly names another agent in the conversation).`,
+        "- Whether and to whom: check suduo_agent_list first for each agent's current profile (supervision level per task type, standing instructions, recent issues) and available models. Do the “don't delegate” task types yourself.",
         "- The bar: if writing the brief and checking the result costs more than doing it, do it yourself.",
         "- The brief (suduo_delegate_start): keep tasks small, one thing at a time; state the scope, what not to do (notDo), checkable acceptance criteria, and verification commands (verify).",
         "- These are your calls; don't ask the user: whether to delegate, to whom, with which model, how many at once (suduo_delegate_list shows them all), whether to accept, rework or stop (suduo_delegate_cancel).",
@@ -327,6 +327,14 @@ export const acceptance = {
       ].join("\n"),
     off: "Roles changed to working alone: stop delegating on your own initiative; delegations in progress still get a verdict when they finish.",
     worker: (name: string, id: string) => `${name} (${id})`,
+    selectedWorkersHeader: "Selected worker agents for this session (delegate on your own initiative only to these):",
+    selectedWorkersUnavailable: (names: readonly string[]) => `  Note: ${names.join(", ")} (selected for this session) ${names.length === 1 ? "is" : "are"} currently unavailable (not signed in or turned off).`,
+    otherAgentsHeader: "Other available agents on this computer (not selected as workers for this session; use only for suduo_review_request read-only reviews or when the user explicitly names one):",
+    otherAgentLine: (id: string, name: string, status: string, readOnly: boolean) =>
+      `- ${id} (${name}) · ${status}${readOnly ? " · read-only review capable" : ""}`,
+    modelsLine: (models: readonly string[]) => `  Available models: ${models.join(", ")}`,
+    outsideSelectedWorkers: (chosen: string, selected: readonly string[]) =>
+      `[Note: ${chosen} isn't among the worker agents selected for this session (${selected.join(", ")}); unless the user explicitly named it, delegate only to the selected worker agents.]`,
   },
 
   handbackVerdict: "Please give your verdict on this delegation: facts first, then the changes, then call suduo_delegate_verdict.",

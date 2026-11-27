@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { createReadStream } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -85,6 +86,7 @@ import type {
 import type { LoopbackGuard } from "./loopback-guard.js";
 import { localAuthSetCookie, type LocalAuth } from "./local-auth.js";
 import { prepareInlinePreview } from "./attachment-inline-preview.js";
+import { ATTACHMENT_BODY_LIMIT } from "../workspace/attachment-store.js";
 import type { DoctorResult } from "../doctor/doctor-service.js";
 import { DOCTOR_PAGE_SCRIPT, renderDoctorPage } from "./doctor-page.js";
 import {
@@ -261,6 +263,15 @@ export function buildHttpServer(
     server.addContentTypeParser(/^multipart\/form-data(?:;.*)?$/iu, (_request, payload, done) => {
       done(null, payload);
     });
+  }
+  if (!server.hasContentTypeParser("application/octet-stream")) {
+    server.addContentTypeParser(
+      /^application\/octet-stream(?:;.*)?$/iu,
+      { parseAs: "buffer", bodyLimit: ATTACHMENT_BODY_LIMIT },
+      (_request, body, done) => {
+        done(null, body);
+      },
+    );
   }
 
   server.addHook("onRequest", async (request) => {
@@ -727,21 +738,42 @@ export function buildHttpServer(
 
   server.post<{ Params: { projectId: string } }>(
     "/api/v1/projects/:projectId/attachments",
-    async (request, reply) =>
-      idempotent(
+    { bodyLimit: ATTACHMENT_BODY_LIMIT },
+    async (request, reply) => {
+      const isBinary = Buffer.isBuffer(request.body);
+      const rawFileNameHeader = headerString(request.headers["x-suduo-file-name"]);
+      const decodedFileName = decodeHeaderFileName(rawFileNameHeader);
+      const rawMediaTypeHeader =
+        headerString(request.headers["x-suduo-media-type"]) ?? "application/octet-stream";
+      const idempotencyPayload = isBinary
+        ? {
+            sha256: createHash("sha256").update(request.body as Buffer).digest("hex"),
+            size: (request.body as Buffer).length,
+            mediaType: rawMediaTypeHeader,
+            fileName: decodedFileName ?? null,
+          }
+        : request.body;
+      return idempotent(
         request,
         reply,
         dependencies.idempotency,
         "attachments:" + request.params.projectId,
-        request.body,
+        idempotencyPayload,
         async () => ({
           statusCode: 201,
-          body: await dependencies.workspace.saveAttachment(
-            request.params.projectId,
-            requireObject<{ mediaType: string; dataBase64: string }>(request.body),
-          ),
+          body: isBinary
+            ? await dependencies.workspace.saveAttachment(request.params.projectId, {
+                mediaType: rawMediaTypeHeader,
+                bytes: request.body as Buffer,
+                ...(decodedFileName === undefined ? {} : { fileName: decodedFileName }),
+              })
+            : await dependencies.workspace.saveAttachment(
+                request.params.projectId,
+                requireObject<{ mediaType: string; dataBase64: string; fileName?: string }>(request.body),
+              ),
         }),
-      ),
+      );
+    },
   );
 
   server.get<{ Params: { projectId: string } }>(
@@ -2120,6 +2152,29 @@ function jsonValue(value: unknown): JsonValue {
     return null;
   }
   return JSON.parse(JSON.stringify(value)) as JsonValue;
+}
+
+function headerString(value: string | string[] | undefined): string | undefined {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed === "" ? undefined : trimmed;
+  }
+  if (Array.isArray(value) && typeof value[0] === "string") {
+    const trimmed = value[0].trim();
+    return trimmed === "" ? undefined : trimmed;
+  }
+  return undefined;
+}
+
+function decodeHeaderFileName(value: string | undefined): string | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
 }
 
 function validation(message: ErrorText): ApiError {

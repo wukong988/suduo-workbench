@@ -147,9 +147,11 @@ interface Tracked {
   merging: boolean;
   /** 还在本机队列里时的队列项。 */
   queueItemId: string | null;
+  /** 子会话内部后台任务结束后自动开起的延续汇总回合（trigger: "agent"）。 */
+  wakeup?: boolean;
 }
 
-type Outcome = { status: DelegationStatus; error: string | null };
+type Outcome = { status: DelegationStatus; error: string | null; authoritative?: boolean };
 
 const FINISHED: ReadonlySet<DelegationStatus> = new Set(["completed", "failed", "cancelled", "interrupted"]);
 /** 收掉结论（等新的）。 */
@@ -178,6 +180,8 @@ export class DelegationService {
   private readonly unclaimed = new Map<string, Map<string, { ended: Outcome | null }>>();
   /** 委派这一轮已经结束的消息的结局（都结束时汇总：有做完的就算做完）。 */
   private readonly outcomes = new Map<string, Outcome[]>();
+  /** 子会话当前仍有未收口的内部后台子 Agent / 后台任务（或正在等待唤醒汇总回合）：期间不提前结算。 */
+  private readonly childBackground = new Map<string, boolean>();
   /** 已经为哪一轮安排过「再请它下一次结论」（委派 ID + 这一轮结束的时间）：每轮只请一次。 */
   private readonly reminders = new Set<string>();
   /** 正在处置独立目录的委派（合回、收目录）：同一个委派一个一个来。 */
@@ -462,8 +466,8 @@ export class DelegationService {
         if (left === 0) this.unwatch(id);
         return this.dto(current);
       }
-      // 委派还有别的消息在做：状态不变，但要让调用方知道这条没发出去。
-      if (left > 0) throw error;
+      // 委派还有别的消息或后台子任务在做：状态不变，但要让调用方知道这条没发出去。
+      if (left > 0 || this.childBackground.get(id) === true) throw error;
       this.unwatch(id);
       return this.dto(this.update(id, { status: "failed", error: this.reason(error, locale), finishedAt: this.now() }));
     }
@@ -640,9 +644,15 @@ export class DelegationService {
     // 只撤 / 停委派自己的消息；还在开、回合 ID 没对上的，对上时再停（`bind` → `turnStarted`）；
     // 并入了用户在子会话里那一轮的不中断用户的回合，直接不再等。
     if (record.childSessionId !== null) {
+      const hadBackground = this.childBackground.get(id) === true;
+      const pendingEntries = [...(this.pending.get(id) ?? [])];
       const detached: Tracked[] = [];
-      for (const entry of [...(this.pending.get(id) ?? [])]) if (await this.stopEntry(id, record.childSessionId, entry)) detached.push(entry);
+      for (const entry of pendingEntries) if (await this.stopEntry(id, record.childSessionId, entry)) detached.push(entry);
+      if (hadBackground) {
+        await this.deps.interrupt(record.childSessionId, "").catch(() => undefined);
+      }
       if (detached.length > 0) this.settle(id, detached, { status: "cancelled", error: null });
+      else if (pendingEntries.length === 0 && hadBackground) this.finish(id, "cancelled", null);
     }
     this.resolveWaiters(id);
     return this.dto(updated);
@@ -1429,23 +1439,49 @@ export class DelegationService {
     this.pending.delete(id);
     this.unclaimed.delete(id);
     this.outcomes.delete(id);
+    this.childBackground.delete(id);
   }
 
   /**
-   * 只认委派自己发的消息（`pending`）：用户在子会话里直接接着聊（需求 4.3）的回合不改委派的状态与结果，也不触发交回。
-   * 委派的消息全部结束（含排着的补充、会话内排着的下一轮、并入进行中一轮的）才算做完。停止子回合（卡片、运行面板、
-   * 子会话页）记为已取消；叫停时还在开的回合，开起来就停掉。
+   * 只认委派自己发的消息（`pending`）以及子会话内部后台任务唤醒的延续回合（`trigger: "agent"`）：用户在子会话里直接接着聊
+   * （需求 4.3）的回合不改委派的状态与结果，也不触发交回。委派的消息与子会话内部后台任务全部结束才算做完。
+   * 停止子回合（卡片、运行面板、子会话页）记为已取消；叫停时还在开的回合，开起来就停掉。
    */
   private onChildEvent(id: string, event: EventEnvelope<string, JsonValue>): void {
     this.stalls.touch(id);
     const record = this.deps.delegations.getById(id);
     const list = this.pending.get(id) ?? [];
-    if (record === null || list.length === 0) return;
+    const waitingBackground = this.childBackground.get(id) === true;
+    if (record === null || (list.length === 0 && !waitingBackground)) return;
     const payload = objectOf(event.payload);
     const clientTurnId = typeof payload["clientTurnId"] === "string" ? payload["clientTurnId"] : null;
     const turnId = event.turnRef?.turnId ?? null;
     const byClient = clientTurnId === null ? undefined : list.find((entry) => entry.clientTurnId === clientTurnId);
     switch (event.type) {
+      case "runtime.warning": {
+        if (payload["code"] === "agent-background-tasks-ended") {
+          const message = typeof payload["message"] === "string" ? payload["message"] : null;
+          const outcomes = [...(this.outcomes.get(id) ?? []), { status: "failed" as const, error: message, authoritative: true }];
+          this.outcomes.set(id, outcomes);
+          if (!this.childBackground.get(id) && (this.pending.get(id) ?? []).length === 0) {
+            this.finalizeOutcomes(id);
+          }
+        }
+        return;
+      }
+      case "background.tasks-updated": {
+        const tasks = Array.isArray(payload["tasks"]) ? payload["tasks"] : [];
+        const open = tasks.length > 0 || payload["awaitingFollowup"] === true;
+        this.childBackground.set(id, open);
+        if (!open && waitingBackground && event.source === "suduo:api") {
+          const outcomes = [...(this.outcomes.get(id) ?? []), { status: "cancelled" as const, error: null, authoritative: true }];
+          this.outcomes.set(id, outcomes);
+        }
+        if (!open && (this.pending.get(id) ?? []).length === 0 && (this.outcomes.get(id) ?? []).length > 0) {
+          this.finalizeOutcomes(id);
+        }
+        return;
+      }
       case "turn.queued":
         if (byClient === undefined) return;
         if (typeof payload["queueItemId"] === "string" && byClient.turnId === null) byClient.queueItemId = payload["queueItemId"];
@@ -1479,11 +1515,27 @@ export class DelegationService {
         if (mine !== undefined) this.bind(id, mine, turnId, true);
         return;
       }
-      case "turn.started":
+      case "turn.started": {
         if (turnId === null) return;
+        const turn = objectOf(payload["turn"]);
+        if (turn["trigger"] === "agent" && !list.some((entry) => entry.turnId === turnId)) {
+          const wakeupEntry: Tracked = {
+            clientTurnId: `agent:${turnId}`,
+            turnId,
+            confirmed: true,
+            openedTurnId: turnId,
+            merging: false,
+            queueItemId: null,
+            wakeup: true,
+          };
+          this.pending.set(id, [...list, wakeupEntry]);
+          this.turnStarted(id, turnId);
+          return;
+        }
         if (list.some((entry) => entry.turnId === turnId)) this.turnStarted(id, turnId);
         else this.remember(id, turnId, null);
         return;
+      }
       case "approval.requested":
       case "approval.resolved":
         if (!FINISHED.has(record.status)) this.emit(record);
@@ -1533,11 +1585,24 @@ export class DelegationService {
     if (orphans.length > 0) this.settle(id, orphans, outcome);
   }
 
-  /** 这几条结束了：记下结局；委派的消息都结束了就汇总——有做完的算做完，否则有失败的算失败，否则已取消。 */
+  /** 这几条结束了：记下结局；委派的消息与子会话内部后台任务都结束了就汇总——有做完的算做完，否则有失败的算失败，否则已取消。 */
   private settle(id: string, entries: readonly Tracked[], outcome: Outcome): void {
-    const outcomes = [...(this.outcomes.get(id) ?? []), outcome];
+    const isWakeupAbort = entries.some((entry) => entry.wakeup === true) && outcome.status !== "completed";
+    const recorded: Outcome = isWakeupAbort ? { ...outcome, authoritative: true } : outcome;
+    const outcomes = [...(this.outcomes.get(id) ?? []), recorded];
     this.outcomes.set(id, outcomes);
     if (this.drop(id, entries) > 0) return;
+    if (this.childBackground.get(id) === true) return;
+    this.finalizeOutcomes(id);
+  }
+
+  private finalizeOutcomes(id: string): void {
+    const outcomes = this.outcomes.get(id) ?? [];
+    const authoritative = [...outcomes].reverse().find((item) => item.authoritative === true);
+    if (authoritative !== undefined) {
+      this.finish(id, authoritative.status, authoritative.error);
+      return;
+    }
     const completed = outcomes.find((item) => item.status === "completed");
     const failed = [...outcomes].reverse().find((item) => item.status === "failed");
     const final = completed ?? failed ?? { status: "cancelled" as const, error: null };

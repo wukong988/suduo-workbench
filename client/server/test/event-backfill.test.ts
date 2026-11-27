@@ -34,7 +34,7 @@ function createContext() {
 }
 
 describe("历史回填过滤（P3a）", () => {
-  it("回填常量覆盖所有流式增量，快照类只有 usage.updated", () => {
+  it("回填常量覆盖所有流式增量，快照类只有 usage.updated 与 background.tasks-updated", () => {
     expect([...BACKFILL_OMITTED_EVENT_TYPES].sort()).toEqual([
       "command.output-delta",
       "message.delta",
@@ -44,7 +44,7 @@ describe("历史回填过滤（P3a）", () => {
       "reasoning.text-delta",
       "tool.progress",
     ]);
-    expect([...BACKFILL_LATEST_ONLY_EVENT_TYPES]).toEqual(["usage.updated"]);
+    expect([...BACKFILL_LATEST_ONLY_EVENT_TYPES]).toEqual(["usage.updated", "background.tasks-updated"]);
   });
 
   it("过滤增量类事件，usage.updated 只保留区间内最后一条，且分页推进只出现一次", () => {

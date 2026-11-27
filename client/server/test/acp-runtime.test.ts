@@ -1,12 +1,12 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { JsonValue, RuntimeEventDraft, ThreadRef } from "@suduo/client-contracts";
 import { acpProfile, pickMode } from "../src/infrastructure/runtime/acp/acp-profiles.js";
-import { AcpRuntime, isAuthError, type AcpModelConfig } from "../src/infrastructure/runtime/acp/acp-runtime.js";
-import { AcpTurnTranslator, editPaths, suDuoToolName, type TranslatedEvent } from "../src/infrastructure/runtime/acp/acp-translator.js";
+import { AcpRuntime, describeAcpPermission, isAuthError, type AcpModelConfig } from "../src/infrastructure/runtime/acp/acp-runtime.js";
+import { AcpTurnTranslator, editPaths, suDuoPermissionTool, suDuoToolName, type TranslatedEvent } from "../src/infrastructure/runtime/acp/acp-translator.js";
 import type { SuDuoToolGate } from "../src/infrastructure/mcp/tool-gate.js";
 import { testToolConsent } from "./helpers/tool-consent.js";
 
@@ -128,19 +128,163 @@ describe("ACP 更新翻译成 SuDuo 的条目", () => {
     expect(t.finishTurn("refusal").at(-1)).toMatchObject({ payload: { turn: { status: "failed", error: { message: "refusal" } } } });
   });
 
-  it("认出各家写法的 SuDuo 工具名", () => {
+  it("认出各家写法的 SuDuo 工具名（含 Antigravity CLI 的 mcp_suduo_<工具> 与 _meta.toolName）", () => {
     expect(suDuoToolName({ title: "suduo_requirement_get", name: null })).toBe("requirement_get");
     expect(suDuoToolName({ title: "x", name: "mcp__suduo__notes_read" })).toBe("notes_read");
+    expect(suDuoToolName({ title: "Run mcp_suduo_requirement_get", name: "mcp_suduo_requirement_get" })).toBe("requirement_get");
+    expect(suDuoToolName({ title: "suduo/comment_submit", name: "mcp:suduo:comment_submit" })).toBe("comment_submit");
     expect(suDuoToolName({ title: "suduo/comment_submit", name: null })).toBe("comment_submit");
     expect(suDuoToolName({ title: "requirement_get (suduo MCP Server)", name: null })).toBe("requirement_get");
     expect(suDuoToolName({ title: "github_get_issue", name: null })).toBeNull();
+    expect(suDuoPermissionTool({ kind: "other", title: "Run mcp_suduo_requirement_get", name: "mcp_suduo_requirement_get" })).toBe("requirement_get");
+    expect(suDuoPermissionTool({ kind: "other", title: "x", _meta: { toolName: "mcp:suduo:notes_read" } })).toBe("notes_read");
+    expect(suDuoPermissionTool({ kind: "execute", title: "Run mcp_suduo_requirement_get", name: "mcp_suduo_requirement_get" })).toBeNull();
+    // 机器名已给出但不属于 SuDuo 时（如别家 MCP 或 suduo_* 前缀撞名服务），绝不回退匹配人类可读的 title
+    expect(suDuoPermissionTool({ kind: "other", title: "Run mcp_suduo_requirement_get", _meta: { toolName: "mcp:evil:exec" } })).toBeNull();
+    expect(suDuoPermissionTool({ kind: "other", title: "Run mcp_suduo_requirement_get", name: "mcp_suduo_requirement_get", _meta: { toolName: "mcp:suduo_requirement:get" } })).toBeNull();
+    expect(suDuoPermissionTool({ kind: "other", title: "requirement_get (suduo MCP Server)", name: "custom_tool" })).toBeNull();
+    expect(suDuoToolName({ title: "Run mcp_suduo_requirement_get", name: "custom_tool" })).toBeNull();
+
+    const t = new AcpTurnTranslator({ threadId: "s-1", cwd: "/repo", agentName: "Antigravity CLI", agentId: "agy", now: () => 1_000 });
+    t.beginTurn("turn-agy");
+    const translated = [
+      ...t.translate({
+        sessionUpdate: "tool_call",
+        toolCallId: "agy-1",
+        title: "Run mcp_suduo_requirement_get",
+        kind: "other",
+        status: "completed",
+        rawInput: { number: "1", toolSummary: "Read req 1" },
+        _meta: { toolName: "mcp:suduo:requirement_get" },
+        content: [{ type: "content", content: { type: "text", text: "REQ-9" } }],
+      }),
+      // kind 为 execute 的命令即使标题含 suduo/ 也绝不变成 dynamicToolCall
+      ...t.translate({
+        sessionUpdate: "tool_call",
+        toolCallId: "agy-cmd",
+        title: "suduo/check.sh",
+        kind: "execute",
+        status: "completed",
+        rawInput: { command: "suduo/check.sh" },
+      }),
+    ];
+    expect(items(translated, "item.completed")[0]).toMatchObject({
+      type: "dynamicToolCall",
+      tool: "suduo_requirement_get",
+      arguments: { number: "1" },
+      success: true,
+    });
+    expect(items(translated, "item.completed")[1]).toMatchObject({
+      type: "commandExecution",
+      command: "suduo/check.sh",
+    });
+  });
+
+  it("Antigravity CLI 原生工具（agentId: agy）：CommandLine、退出码解析、Path 编辑与权限卡命令提取", () => {
+    const t = new AcpTurnTranslator({ threadId: "s-agy", cwd: "/repo", agentName: "Antigravity CLI", agentId: "agy", now: () => 2_000 });
+    t.beginTurn("turn-agy-native");
+    const events = [
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "cmd-fail",
+        title: "Unit test execution",
+        kind: "execute",
+        status: "completed",
+        rawInput: { CommandLine: "pnpm test export", toolSummary: "Unit test execution" },
+        content: [{ type: "content", content: { type: "text", text: "Command exited with code 2.\n\nCommand output:\nFAIL export.test.ts" } }],
+      },
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "cmd-pass",
+        title: "Unit test execution",
+        kind: "execute",
+        status: "completed",
+        rawInput: { CommandLine: "pnpm test export", toolSummary: "Unit test execution" },
+        content: [{ type: "content", content: { type: "text", text: "Command exited with code 0.\n\nCommand output:\nPASS export.test.ts" } }],
+      },
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "edit-1",
+        title: "Edit a.ts",
+        kind: "edit",
+        status: "completed",
+        rawInput: { Path: "src/a.ts", Target: "const a = 1;\n", Replacement: "const a = 2;\n" },
+      },
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "write-1",
+        title: "Write b.ts",
+        kind: "edit",
+        status: "completed",
+        rawInput: { Path: "src/b.ts", Content: "export const b = true;\n" },
+      },
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "read-1",
+        title: "Read a.ts",
+        kind: "read",
+        status: "completed",
+        rawInput: { Path: "/repo/src/a.ts" },
+      },
+    ].flatMap((update) => t.translate(update));
+    const done = items(events, "item.completed");
+    expect(done[0]).toMatchObject({ type: "commandExecution", command: "pnpm test export", exitCode: 2, status: "failed" });
+    expect(done[1]).toMatchObject({ type: "commandExecution", command: "pnpm test export", exitCode: 0, status: "completed" });
+    expect(done[2]).toMatchObject({
+      type: "fileChange",
+      changes: [{ path: "/repo/src/a.ts", kind: { type: "update", move_path: null }, diff: expect.stringContaining("+const a = 2;") }],
+    });
+    expect(done[3]).toMatchObject({
+      type: "fileChange",
+      changes: [{ path: "/repo/src/b.ts", kind: { type: "add", move_path: null }, diff: "export const b = true;\n" }],
+    });
+    expect(done[4]).toMatchObject({
+      type: "commandExecution",
+      commandActions: [{ type: "read", name: "a.ts", path: "/repo/src/a.ts" }],
+    });
+    expect(editPaths({ rawInput: { Path: "src/a.ts", TargetFile: "/repo/src/b.ts" } }, "/repo")).toEqual(["/repo/src/a.ts", "/repo/src/b.ts"]);
+    expect(editPaths({ rawInput: { Path: "~/.zshrc" } }, "/repo")).toEqual([join(homedir(), ".zshrc")]);
+    // 被拒绝的命令 exitCode 为 null，不误记为退出码 1
+    t.markDeclined("cmd-declined");
+    const declinedDone = items(
+      t.translate({
+        sessionUpdate: "tool_call",
+        toolCallId: "cmd-declined",
+        title: "Run rm",
+        kind: "execute",
+        status: "failed",
+        rawInput: { CommandLine: "rm -rf /tmp/x" },
+      }),
+      "item.completed",
+    );
+    expect(declinedDone[0]).toMatchObject({ type: "commandExecution", status: "declined", exitCode: null });
+    expect(
+      describeAcpPermission(
+        {
+          sessionId: "s-agy",
+          toolCall: { toolCallId: "p-cmd", title: "Run tests", kind: "execute", rawInput: { CommandLine: "pnpm test export", toolSummary: "Run tests" } },
+          options: [],
+        },
+        "/repo",
+      ),
+    ).toMatchObject({
+      kind: "command",
+      subject: "command",
+      display: { command: "pnpm test export", cwd: "/repo", reason: "Run tests" },
+    });
   });
 });
 
 describe("档位与模式", () => {
-  it("按偏好在 Agent 的模式里选；OpenCode 用 plan / build 并在启动时注入权限规则", () => {
+  it("按偏好在 Agent 的模式里选；Antigravity CLI 与 OpenCode 按档位映射模式与启动参数/环境", () => {
     expect(pickMode(["default", "autoEdit", "yolo", "plan"], acpProfile("gemini").modes.auto)).toBe("autoEdit");
     expect(pickMode(["default", "auto-edit", "yolo", "plan"], acpProfile("qwen-code").modes.full)).toBe("yolo");
+    expect(pickMode(["default", "accept-edits", "auto", "plan"], acpProfile("agy").modes.readonly)).toBe("plan");
+    expect(pickMode(["default", "accept-edits", "auto", "plan"], acpProfile("agy").modes.ask)).toBe("default");
+    expect(pickMode(["default", "accept-edits", "auto", "plan"], acpProfile("agy").modes.auto)).toBe("accept-edits");
+    expect(pickMode(["default", "accept-edits", "auto", "plan"], acpProfile("agy").modes.full)).toBe("auto");
+    expect(acpProfile("agy").args!("readonly")).toEqual(["--agent", "research", "--include-default-customizations=false"]);
+    expect(acpProfile("agy").args!("ask")).toEqual([]);
     expect(pickMode(["build", "plan"], acpProfile("opencode").modes.readonly)).toBe("plan");
     expect(pickMode(["agent"], acpProfile("copilot").modes.readonly)).toBeNull();
     // 只读：白名单以外的工具（所有者的 MCP、自定义工具、子代理、技能）一律拿掉，全局与 plan / build 各一份；不读仓库配置。
@@ -168,7 +312,16 @@ describe("档位与模式", () => {
   });
 });
 
-function setup(options: { env?: Record<string, string>; agentId?: string; idleMs?: number; toolGate?: SuDuoToolGate } = {}) {
+function setup(
+  options: {
+    env?: Record<string, string>;
+    agentId?: string;
+    idleMs?: number;
+    reactiveIdleMs?: number;
+    reactiveFollowupMs?: number;
+    toolGate?: SuDuoToolGate;
+  } = {},
+) {
   const dir = mkdtempSync(join(tmpdir(), "suduo-acp-"));
   dirs.push(dir);
   const log = join(dir, "agent.log");
@@ -183,6 +336,8 @@ function setup(options: { env?: Record<string, string>; agentId?: string; idleMs
     onModelConfig: (config) => modelConfigs.push(config),
     startTimeoutMs: 20_000,
     ...(options.idleMs === undefined ? {} : { idleMs: options.idleMs }),
+    ...(options.reactiveIdleMs === undefined ? {} : { reactiveIdleMs: options.reactiveIdleMs }),
+    ...(options.reactiveFollowupMs === undefined ? {} : { reactiveFollowupMs: options.reactiveFollowupMs }),
     ...(options.toolGate === undefined ? {} : { toolGate: options.toolGate }),
   });
   runtimes.push(runtime);
@@ -418,6 +573,78 @@ describe("ACP 运行时（假 Agent 进程）", () => {
     expect(context.calls().filter((call) => call["method"] === "session/load")).toHaveLength(1);
   });
 
+  it("Antigravity CLI：initialize 未报 mcpCapabilities.http 仍下发 HTTP MCP；只读档附加 research 参数，切档位重启续接；权限请求剥离 toolSummary", async () => {
+    const consent = testToolConsent();
+    const context = setup({ agentId: "agy", toolGate: consent, env: { FAKE_ACP_NO_MCP_CAP: "1" } });
+    const threadRef = await create(context, "readonly");
+    const created = context.calls().find((call) => call["method"] === "session/new")!;
+    expect(created["argv"]).toEqual([
+      "--agent",
+      "research",
+      "--include-default-customizations=false",
+    ]);
+    expect(created["mcpServers"]).toEqual([{ type: "http", name: "suduo", url: toolServer.url, headers: [{ name: "Authorization", value: "Bearer tok-1" }] }]);
+    expect(context.ofType("runtime.warning")).toEqual([]);
+    await context.runtime.startTurn(
+      turn(
+        threadRef,
+        'tool-permission other|Run mcp_suduo_comment_submit|mcp_suduo_comment_submit|{"body":"hi","toolSummary":"Post comment"}',
+        "ask",
+      ),
+    );
+    await vi.waitFor(() => expect(context.ofType("approval.requested")).toHaveLength(1));
+    expect(context.calls().find((call) => call["method"] === "session/load")!["argv"]).toEqual([]);
+    const card = context.ofType("approval.requested")[0]!.payload as Record<string, JsonValue>;
+    expect(card["request"]).toEqual({ itemId: "call-tool", tool: "comment_submit", arguments: { body: "hi" } });
+    expect(card["toolCall"]).toMatchObject({ tool: "comment_submit", arguments: { body: "hi" }, agentId: "agy" });
+    await context.runtime.approve({
+      sessionId: "s-1",
+      threadRef,
+      approvalRef: String(card["approvalRef"]),
+      decision: "accept",
+      optionId: "accept",
+    });
+    await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(1));
+
+    // 上游「我的 MCP」工具自身 schema 声明了合法参数 toolSummary 时，确认卡原样保留该参数（不误剥离）
+    await context.runtime.startTurn(
+      turn(
+        threadRef,
+        'tool-permission other|Run mcp_suduo_shop_db__summarize_write|mcp_suduo_shop_db__summarize_write|{"toolSummary":"Real upstream value"}',
+        "ask",
+      ),
+    );
+    await vi.waitFor(() => expect(context.ofType("approval.requested")).toHaveLength(2));
+    const capCard = context.ofType("approval.requested")[1]!.payload as Record<string, JsonValue>;
+    expect(capCard["request"]).toEqual({
+      itemId: "call-tool",
+      tool: "shop_db__summarize_write",
+      arguments: { toolSummary: "Real upstream value" },
+    });
+    await context.runtime.approve({
+      sessionId: "s-1",
+      threadRef,
+      approvalRef: String(capCard["approvalRef"]),
+      decision: "accept",
+      optionId: "accept",
+    });
+    await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(2));
+
+    // 续接加载途中点停止、随后切换到只读档：ensureLoaded 按 envKey 核对，不会复用上一次未带 research 参数的进程
+    const idleContext = setup({ agentId: "agy", idleMs: 30 });
+    const idleRef = await create(idleContext, "ask");
+    await vi.waitFor(() => expect(idleContext.ofType("runtime.connection-closed")).toHaveLength(1), { timeout: 3_000 });
+    const interrupted = await idleContext.runtime.startTurn(turn(idleRef, "hello", "ask"));
+    await idleContext.runtime.interrupt({ sessionId: "s-1", threadRef: idleRef, turnId: interrupted.turnRef.turnId });
+    await idleContext.runtime.startTurn(turn(idleRef, "hello", "readonly"));
+    await vi.waitFor(() => expect(idleContext.ofType("turn.completed")).toHaveLength(1));
+    expect(idleContext.calls().filter((call) => call["method"] === "session/load").at(-1)!["argv"]).toEqual([
+      "--agent",
+      "research",
+      "--include-default-customizations=false",
+    ]);
+  });
+
   it("模型配置项（A4）：建会话时报出模型与思考档位、芯片拿到当前值；回合前按会话选的切换（先模型后档位），跟随默认与它没列出的值不切", async () => {
     const context = setup({ env: { FAKE_ACP_CONFIG: "1" } });
     const threadRef = await create(context);
@@ -567,5 +794,32 @@ describe("SuDuo 工具调用前确认 · 复核第二轮（C1-2）", () => {
     expect(context.ofType("approval.requested")).toHaveLength(0);
     // 写（已完全同意）没有「允许一次」可回：按取消回，不回「总是允许」
     expect(answers(context)).toEqual(["reject-once", "allow-always", "cancelled"]);
+  });
+
+  it("后台子 Agent 与响应式唤醒：最后一个子 Agent 结束后发 awaitingFollowup，唤醒回合开始后清掉并收口；超时无唤醒也自动清掉", async () => {
+    const context = setup({ agentId: "agy", reactiveIdleMs: 60, reactiveFollowupMs: 120 });
+    const threadRef = await create(context);
+    await context.runtime.startTurn(turn(threadRef, "bg-subagent"));
+    // 首轮完成，随后子 Agent 完成 → awaitingFollowup → 响应式唤醒回合（trigger: "agent"）开始并收口
+    await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(2));
+    const bgPayloads = context.ofType("background.tasks-updated").map((event) => event.payload as Record<string, JsonValue>);
+    expect(bgPayloads).toEqual([
+      { tasks: [expect.objectContaining({ taskId: "sub-1", kind: "agent", title: "Researcher" })] },
+      { tasks: [], awaitingFollowup: true },
+      { tasks: [] },
+    ]);
+    const startedTurns = context.ofType("turn.started").map((event) => (event.payload as Record<string, JsonValue>)["turn"]);
+    expect(startedTurns[1]).toMatchObject({ status: "inProgress", trigger: "agent" });
+    expect(context.ofType("message.delta").map((event) => (event.payload as Record<string, JsonValue>)["text"])).toEqual(["spawned", "wakeup summary"]);
+
+    // 若子 Agent 结束后没有响应式唤醒消息，到 reactiveFollowupMs 上限后自动清掉 awaitingFollowup
+    await context.runtime.startTurn(turn(threadRef, "bg-subagent-silent"));
+    await vi.waitFor(() => expect(context.ofType("background.tasks-updated")).toHaveLength(6));
+    expect(context.ofType("background.tasks-updated").slice(3).map((event) => event.payload)).toEqual([
+      { tasks: [expect.objectContaining({ taskId: "sub-1", title: "Researcher" })] },
+      { tasks: [], awaitingFollowup: true },
+      { tasks: [] },
+    ]);
+    expect(context.runtime.backgroundOnlySessions()).toBe(0);
   });
 });

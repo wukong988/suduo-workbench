@@ -70,7 +70,11 @@ export type KnownEventType =
   /** thread/settings/updated：线程当前生效的模型、推理强度、审批与沙箱设置。 */
   | "thread.settings-updated"
   /** model/rerouted：本回合被服务端改派到另一个模型。 */
-  | "model.rerouted";
+  | "model.rerouted"
+  /** 会话后台任务（后台子 Agent、后台命令等）的完整活跃快照。 */
+  | "background.tasks-updated"
+  /** 运行时派生了归属本会话的子 Agent 线程（Codex CollabAgent 等），供账本入库前绑定子线程。 */
+  | "thread.subagent-attached";
 
 /**
  * 历史回填（`/events/backfill`）不返回的过程性事件。它们照常入账，SSE 实时与断线重放
@@ -94,7 +98,25 @@ export const BACKFILL_OMITTED_EVENT_TYPES = [
  */
 export const BACKFILL_LATEST_ONLY_EVENT_TYPES = [
   "usage.updated",
+  "background.tasks-updated",
 ] as const satisfies readonly KnownEventType[];
+
+export type BackgroundTaskKind = "agent" | "command" | "other";
+
+export interface BackgroundTaskItem {
+  taskId: string;
+  kind: BackgroundTaskKind;
+  title: string;
+  detail?: string;
+  startedAt?: number;
+}
+
+/** `background.tasks-updated` 的 payload：当前仍在跑的后台任务完整快照。 */
+export interface BackgroundTasksUpdatedPayload {
+  tasks: BackgroundTaskItem[];
+  /** 最后一个后台任务刚结束、Agent 正在准备开启汇总回合首字时的短暂衔接标记。 */
+  awaitingFollowup?: boolean;
+}
 
 /** Codex `TurnPlanStepStatus`，原样透传。 */
 export type PlanStepStatus = "pending" | "inProgress" | "completed";

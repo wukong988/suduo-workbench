@@ -244,6 +244,20 @@ export const settingsAgent = {
         },
         full: { files: "Unrestricted", commands: "Unrestricted", network: "Allowed" },
       },
+      agy: {
+        readonly: { files: "Read-only", commands: "Doesn't run any", network: "Allowed (search, read web pages)" },
+        ask: {
+          files: "Asks before editing",
+          commands: "Asks before running (sandbox can write only inside the working folder)",
+          network: "Not allowed in the sandbox, asks before leaving it",
+        },
+        auto: {
+          files: "Edits in the working folder without asking, asks outside it",
+          commands: "Runs in a sandbox without asking (can write only inside the working folder), asks when it needs to leave the sandbox",
+          network: "Not allowed in the sandbox, asks when it needs to leave the sandbox",
+        },
+        full: { files: "Unrestricted", commands: "Unrestricted", network: "Allowed" },
+      },
       opencode: {
         readonly: { files: "Read-only", commands: "Doesn't run any", network: "Allowed (read web pages)" },
         ask: { files: "Asks before editing", commands: "Asks before running", network: "Asks before going online" },
@@ -256,6 +270,8 @@ export const settingsAgent = {
         "Codex runs in a sandbox; “beyond it” means writing outside the local folder, going online, or anything else the sandbox blocks.",
       claude:
         "Except in Read-only, actions you've already allowed in Claude Code's own settings aren't asked about either. Read-only keeps only reading files, searching, looking things up online, and SuDuo's own tools. In “Ask when out of bounds”, commands run in Claude Code's sandbox (built in on macOS; needs bubblewrap on Linux); where the sandbox isn't available, every command is still asked about.",
+      agy:
+        "SuDuo starts Antigravity CLI with --sandbox by default: sandboxed commands can write only inside the working folder and have no network access, asking you whenever a command needs to leave the sandbox. Read-only starts the built-in read-only research agent with global customizations disabled, keeping only file reading, search, web lookup, and SuDuo's own read-only tools.",
       opencode:
         "SuDuo passes these permission rules to OpenCode when it starts. Read-only keeps only reading files, searching, looking things up online, and SuDuo's own tools.",
     },
@@ -271,7 +287,7 @@ export const settingsAgent = {
     },
     otherAgentsTitle: "Other agents",
     otherAgents:
-      "Gemini CLI, GitHub Copilot CLI, Cursor CLI, Qwen Code, Kimi Code, and others: SuDuo picks each agent's own closest mode (Read-only → a plan-like mode, Ask every step → default, Ask when out of bounds → auto-edit, Full access → yolo), and each agent decides what that mode allows.",
+      "Gemini CLI, GitHub Copilot CLI, Cursor CLI, Qwen Code, Kimi Code, and others: SuDuo picks each agent's own closest mode (Read-only → a plan-like mode, Ask every step → default, Ask when out of bounds → auto-edit / accept-edits, Full access → yolo / auto), and each agent decides what that mode allows.",
   },
   desktop: {
     description: "Settings for the SuDuo desktop app itself.",

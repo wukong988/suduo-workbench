@@ -35,6 +35,13 @@ interface OpenTool {
   startedAt: number;
 }
 
+interface BackgroundToolEntry {
+  tool: OpenTool;
+  turnId: string | null;
+  taskId: string | null;
+  launchText: string;
+}
+
 interface ToolOutcome {
   text: string;
   /** SuDuo 工具与其他 MCP 工具的原始内容块（文字与图片）。 */
@@ -54,6 +61,7 @@ export class ClaudeTurnTranslator {
   private readonly blocks = new Map<number, OpenBlock>();
   private readonly streamedMessages = new Set<string>();
   private readonly tools = new Map<string, OpenTool>();
+  private readonly backgroundTools = new Map<string, BackgroundToolEntry>();
   private readonly declinedTools = new Set<string>();
   private lastCallTokens = { input: 0, cached: 0, output: 0 };
   private readonly totals = { input: 0, cached: 0, output: 0 };
@@ -241,6 +249,22 @@ export class ClaudeTurnTranslator {
       if (tool === undefined) continue;
       this.tools.delete(tool.id);
       const outcome = toolOutcome(block);
+      if (isBackgroundTool(tool) && !outcome.isError && !this.declinedTools.has(tool.id)) {
+        const taskId = extractClaudeTaskId(outcome.text, block);
+        this.backgroundTools.set(tool.id, {
+          tool,
+          turnId: this.turnId,
+          taskId,
+          launchText: outcome.text,
+        });
+        if (outcome.text.trim() !== "") {
+          events.push({
+            type: "tool.progress",
+            payload: { threadId: this.context.threadId, turnId: this.turnId, itemId: tool.id, message: clip(outcome.text) },
+          });
+        }
+        continue;
+      }
       const item = this.toolItem(tool, outcome);
       if (item !== null) events.push(this.item("item.completed", item));
     }
@@ -310,7 +334,94 @@ export class ClaudeTurnTranslator {
       const id = typeof m["uuid"] === "string" ? m["uuid"] : `compact:${String(this.now())}`;
       return [this.item("item.completed", { type: "contextCompaction", id })];
     }
+    if (m["subtype"] === "task_started") {
+      const taskId = typeof m["task_id"] === "string" ? m["task_id"] : null;
+      const toolUseId = typeof m["tool_use_id"] === "string" ? m["tool_use_id"] : null;
+      if (taskId !== null) {
+        const byTool = toolUseId !== null ? this.backgroundTools.get(toolUseId) : undefined;
+        if (byTool !== undefined) {
+          byTool.taskId = taskId;
+        } else {
+          const unlinked = [...this.backgroundTools.values()].find((entry) => entry.taskId === null);
+          if (unlinked !== undefined) unlinked.taskId = taskId;
+        }
+      }
+      return [];
+    }
+    if (m["subtype"] === "task_progress") {
+      const entry = this.findBackgroundTool(m);
+      const progress = stringOr(m["summary"], stringOr(m["description"], "")).trim();
+      if (entry !== undefined && progress !== "") {
+        return [
+          {
+            type: "tool.progress",
+            payload: { threadId: this.context.threadId, turnId: entry.turnId, itemId: entry.tool.id, message: progress },
+          },
+        ];
+      }
+      return [];
+    }
+    if (m["subtype"] === "task_notification") {
+      const entry = this.findBackgroundTool(m);
+      if (entry === undefined) return [];
+      this.backgroundTools.delete(entry.tool.id);
+      const status = stringOr(m["status"], "completed");
+      const summary = stringOr(m["summary"], entry.launchText);
+      const outcome: ToolOutcome = {
+        text: summary,
+        content: [],
+        isError: status === "failed" || status === "stopped",
+      };
+      const item = this.toolItem(entry.tool, outcome);
+      if (item === null) return [];
+      return [
+        {
+          type: "item.completed",
+          payload: { threadId: this.context.threadId, turnId: entry.turnId, item },
+        },
+      ];
+    }
     return [];
+  }
+
+  /** 进程关闭或用户点击停止后台任务时，把挂着的后台工具步骤收口。 */
+  closeBackgroundTools(): TranslatedEvent[] {
+    if (this.backgroundTools.size === 0) return [];
+    const events: TranslatedEvent[] = [];
+    for (const entry of this.backgroundTools.values()) {
+      const item = this.toolItem(entry.tool, {
+        text: entry.launchText,
+        content: [],
+        isError: true,
+      });
+      if (item !== null) {
+        item["status"] = "failed";
+        events.push({
+          type: "item.completed",
+          payload: { threadId: this.context.threadId, turnId: entry.turnId, item },
+        });
+      }
+    }
+    this.backgroundTools.clear();
+    return events;
+  }
+
+  private findBackgroundTool(m: Record<string, JsonValue>): BackgroundToolEntry | undefined {
+    const toolUseId = typeof m["tool_use_id"] === "string" ? m["tool_use_id"] : null;
+    if (toolUseId !== null) {
+      const direct = this.backgroundTools.get(toolUseId);
+      if (direct !== undefined) return direct;
+    }
+    const taskId = typeof m["task_id"] === "string" ? m["task_id"] : null;
+    if (taskId !== null) {
+      const matched = [...this.backgroundTools.values()].find((entry) => entry.taskId === taskId);
+      if (matched !== undefined) return matched;
+    }
+    if (this.backgroundTools.size === 1) {
+      const only = this.backgroundTools.values().next().value;
+      if (only !== undefined && only.taskId === null) return only;
+    }
+    return undefined;
   }
 
   /**
@@ -368,6 +479,7 @@ export class ClaudeTurnTranslator {
           command: stringOr(input["command"], ""),
           cwd: this.context.cwd,
           status,
+          ...(input["run_in_background"] === true ? { background: true } : {}),
           aggregatedOutput: outcome === null ? null : clip(outcome.text),
           exitCode: outcome === null ? null : outcome.isError ? 1 : 0,
           durationMs,
@@ -402,7 +514,18 @@ export class ClaudeTurnTranslator {
         return { type: "webSearch", id: tool.id, query: stringOr(input["url"], "") };
       case "Task":
       case "Agent":
-        return { type: "collabAgentToolCall", id: tool.id, tool: "spawnAgent", status, prompt: stringOr(input["description"], stringOr(input["prompt"], "")) };
+        return {
+          type: "collabAgentToolCall",
+          id: tool.id,
+          tool: "spawnAgent",
+          status,
+          prompt: stringOr(input["description"], stringOr(input["prompt"], "")),
+          ...(typeof input["subagent_type"] === "string" && input["subagent_type"] !== ""
+            ? { agentRole: input["subagent_type"] }
+            : {}),
+          ...(input["run_in_background"] === true ? { background: true } : {}),
+          ...(outcome === null || outcome.text.trim() === "" ? {} : { summary: clip(outcome.text) }),
+        };
       case "ExitPlanMode":
         return { type: "plan", id: tool.id, text: stringOr(input["plan"], "") };
       case "TodoWrite":
@@ -553,6 +676,19 @@ function tokenBreakdown(tokens: { input: number; cached: number; output: number 
 
 function isSubagent(m: Record<string, JsonValue>): boolean {
   return typeof m["parent_tool_use_id"] === "string";
+}
+
+function isBackgroundTool(tool: OpenTool): boolean {
+  return (tool.name === "Agent" || tool.name === "Task" || tool.name === "Bash") && tool.input["run_in_background"] === true;
+}
+
+function extractClaudeTaskId(text: string, block: Record<string, JsonValue>): string | null {
+  if (typeof block["task_id"] === "string" && block["task_id"] !== "") return block["task_id"];
+  const agentMatch = /\b(?:agentId|task_id|taskId)["':\s=]+([A-Za-z0-9_-]+)/u.exec(text);
+  if (agentMatch?.[1]) return agentMatch[1];
+  const bashMatch = /\bbackground\b[^\n]*?\bID:\s*([A-Za-z0-9_-]+)/iu.exec(text);
+  if (bashMatch?.[1]) return bashMatch[1];
+  return null;
 }
 
 function clip(text: string): string {

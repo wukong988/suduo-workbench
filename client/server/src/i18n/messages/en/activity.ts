@@ -19,6 +19,14 @@ export const activity = {
     callTool: "Calling a tool",
     callToolWith: (tool: string) => `Calling ${tool}`,
     webSearch: "Searching the web",
+    collabAgent: "Subagent",
+    collabAgentWith: (detail: string) => `Subagent: ${detail}`,
+    backgroundSingle: (title: string | null) =>
+      title === null || title === "" ? "Background task running" : `Running in background: ${title}`,
+    backgroundMany: (count: number, title: string | null) =>
+      title === null || title === ""
+        ? `${String(count)} background tasks running`
+        : `${String(count)} background tasks: ${title}`,
   },
   agent: {
     notSignedIn: "Not signed in to the requirements service yet",

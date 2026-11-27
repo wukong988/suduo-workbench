@@ -64,12 +64,12 @@ export const workspace = {
     unsupportedQuery: (key: string) => `不支持的查询参数: ${key}`,
     repeatedQuery: (key: string) => `查询参数 ${key} 只能出现一次`,
   },
-  /** 会话输入框贴图（存进项目的 .suduo/attachments）。 */
+  /** 会话输入框附件（存进项目的 .suduo/attachments）。 */
   attachment: {
     fieldsInvalid: "附件请求字段无效",
-    typeUnsupported: "附件仅支持 PNG/JPEG/GIF/WebP 图片",
-    base64Invalid: "图片 base64 无效",
-    sizeInvalid: "图片大小必须在 1 byte 到 10 MiB 之间",
+    typeUnsupported: "不支持该附件文件类型（可执行程序与安装包不可上传）",
+    base64Invalid: "附件 base64 数据无效",
+    sizeInvalid: "附件大小必须在 1 byte 到 50 MiB 之间",
     contentMismatch: "图片内容与 mediaType 不匹配",
     /** 预览需求附件时读远程内容失败。 */
     remoteReadFailed: "读取远程文件内容失败",

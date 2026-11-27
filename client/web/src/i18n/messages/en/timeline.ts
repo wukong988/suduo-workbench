@@ -26,6 +26,10 @@ export const timeline = {
     sleep: "Wait",
     generateImage: "Generate image",
     collabAgent: "Agent collaboration",
+    collabSpawn: (prompt: string) => `Start subagent: ${prompt}`,
+    collabSpawnBackground: (prompt: string) => (prompt === "" ? "Background subagent" : `Background subagent: ${prompt}`),
+    collabWait: "Wait for subagents",
+    collabClose: "Close subagent",
     toolCall: "Tool call",
   },
   process: {

@@ -86,7 +86,8 @@ export function agentConfigPaths(options: { codexHome: string; platform: NodeJS.
  * SuDuo 接入的其他各家 Agent（AGENT_CATALOG）的配置 / 数据目录，按各家的实现与文档（2026-10-25 核对，本机实际也看过）：
  * - GitHub Copilot CLI：`COPILOT_HOME`，默认 `~/.copilot`（包内实现）；`$XDG_CONFIG_HOME/.copilot`（文档里的覆盖方式）；
  *   旧的 Copilot 登录 `~/.config/github-copilot`（XDG_CONFIG_HOME 下）。
- * - Gemini CLI：`<GEMINI_CLI_HOME 或主目录>/.gemini`（包内实现：GEMINI_CLI_HOME 换的是主目录）。
+ * - Gemini CLI / Antigravity CLI：`<GEMINI_CLI_HOME 或主目录>/.gemini`（Gemini CLI 包内实现：GEMINI_CLI_HOME 换的是主目录；
+ *   Antigravity CLI 的数据与凭据在 `~/.gemini/antigravity`、`~/.gemini/antigravity-cli`，随 `~/.gemini` 整目录覆盖）。
  * - Cursor CLI：`~/.cursor`、`CURSOR_CONFIG_DIR`、`$XDG_CONFIG_HOME/cursor`（文档：Linux 认 XDG）。
  * - OpenCode：XDG 的 data / config / state / cache 下的 `opencode`（各平台同一规则，本机即 `~/.local/share/opencode` 等）。
  * - Qwen Code：`QWEN_HOME`，默认 `~/.qwen`（包内实现：QWEN_HOME 就是这个目录本身）。

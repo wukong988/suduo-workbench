@@ -1393,10 +1393,29 @@ export const api = {
     projectId: string,
     mediaType: string,
     dataBase64: string,
+    fileName?: string,
   ) =>
     request<AttachmentDto>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/attachments`,
-      { method: "POST", body: { mediaType, dataBase64 } },
+      {
+        method: "POST",
+        body: {
+          mediaType,
+          dataBase64,
+          ...(fileName === undefined ? {} : { fileName }),
+        },
+      },
+    ),
+
+  uploadFileAttachment: (projectId: string, file: File) =>
+    requestBinary<AttachmentDto>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/attachments`,
+      file,
+      {
+        "Content-Type": "application/octet-stream",
+        "X-SuDuo-Media-Type": file.type || "application/octet-stream",
+        ...(file.name ? { "X-SuDuo-File-Name": encodeURIComponent(file.name) } : {}),
+      },
     ),
 
   listSkills: (projectId: string) =>
@@ -1879,6 +1898,47 @@ async function request<T = unknown>(
   }
   if (response.status === 204) {
     return undefined as T;
+  }
+  return response.json() as Promise<T>;
+}
+
+async function requestBinary<T = unknown>(
+  path: string,
+  body: Blob,
+  extraHeaders: Record<string, string>,
+): Promise<T> {
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    [LOCALE_HEADER]: currentLocale(),
+    "Idempotency-Key": crypto.randomUUID(),
+    ...extraHeaders,
+  };
+  trackInflight(1);
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method: "POST",
+      headers,
+      body,
+    });
+    markRequestReachedServer();
+  } catch (cause) {
+    markRequestNetworkFailure(cause);
+    throw cause;
+  } finally {
+    trackInflight(-1);
+  }
+  if (!response.ok) {
+    const payload = (await response.json().catch(() => null)) as {
+      error?: { code?: string; message?: string; details?: Record<string, unknown> };
+    } | null;
+    noteUnauthorized(response.status, payload?.error?.code);
+    throw new ApiClientError(
+      response.status,
+      payload?.error?.code ?? "HTTP_ERROR",
+      payload?.error?.message ?? `HTTP ${String(response.status)}`,
+      payload?.error?.details,
+    );
   }
   return response.json() as Promise<T>;
 }

@@ -12,7 +12,7 @@ export const delegation = {
         "Then use suduo_delegate_wait for the result; you can do other work in the meantime. The child session's approvals show up in the user's UI. " +
         "Write a brief when you can: scope (what it may change), notDo, acceptance (checkable criteria), verify (commands). " +
         "The child session answers the criteria one by one, SuDuo checks the actual changes separately, and you then give a verdict with suduo_delegate_verdict.",
-      agentId: "Which agent to delegate to (an id from suduo_agent_list, such as claude-code or codex).",
+      agentId: "Which agent to delegate to (an id from suduo_agent_list, such as claude-code, codex or agy).",
       task: "The task: what to do, how to tell it's done, and anything to watch out for.",
       files: "Relevant files (paths relative to the project), optional.",
       autoHandback:

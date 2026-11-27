@@ -41,9 +41,14 @@ const INLINE_TEXT_BYTES = 64 * 1024;
 const INLINE_TEXT_CHARS = 10_000;
 const INLINE_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 const TEXT_EXTENSIONS = new Set([
-  ".md", ".markdown", ".txt", ".log", ".csv", ".tsv", ".json", ".yaml", ".yml", ".xml",
-  ".html", ".htm", ".css", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".java",
-  ".kt", ".py", ".go", ".rs", ".sql", ".sh", ".properties", ".ini", ".toml",
+  ".md", ".markdown", ".txt", ".log", ".csv", ".tsv", ".json", ".jsonl", ".ndjson", ".har",
+  ".yaml", ".yml", ".xml", ".html", ".htm", ".css", ".scss", ".less",
+  ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts",
+  ".vue", ".svelte", ".astro", ".java", ".kt", ".kts", ".swift",
+  ".c", ".cpp", ".cc", ".cxx", ".h", ".hpp", ".cs", ".php", ".rb", ".lua", ".r", ".scala", ".dart",
+  ".py", ".go", ".rs", ".sql", ".sh", ".bash", ".zsh", ".ps1",
+  ".dockerfile", ".cmake", ".gradle", ".patch", ".diff",
+  ".properties", ".ini", ".cfg", ".conf", ".toml", ".proto", ".graphql", ".gql",
 ]);
 
 export class RoomTools {

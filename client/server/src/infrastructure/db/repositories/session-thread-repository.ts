@@ -75,6 +75,43 @@ export class SessionThreadRepository {
     return requireThread(this.getById(id), id);
   }
 
+  nextOrdinal(sessionId: string): number {
+    const row = this.database
+      .prepare(
+        "SELECT COALESCE(MAX(ordinal), -1) + 1 AS next_ordinal FROM session_threads WHERE session_id = @sessionId",
+      )
+      .get<{ next_ordinal: number }>({ sessionId });
+    return row?.next_ordinal ?? 0;
+  }
+
+  /**
+   * 幂等挂载归属同一会话的子 Agent 线程（`is_primary = 0, role = 'subagent'`），
+   * 自动分配该会话下一个递增 `ordinal`，满足 `UNIQUE(session_id, ordinal)`。
+   */
+  attachSubagent(input: {
+    sessionId: string;
+    threadRef: ThreadRef;
+    metadata?: JsonValue;
+    now?: number;
+  }): SessionThreadRecord {
+    const existing = this.getByRuntimeThread(
+      input.threadRef.runtimeId,
+      input.threadRef.threadId,
+    );
+    if (existing) {
+      return existing;
+    }
+    return this.attach({
+      sessionId: input.sessionId,
+      threadRef: input.threadRef,
+      role: "subagent",
+      ordinal: this.nextOrdinal(input.sessionId),
+      primary: false,
+      ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
+      ...(input.now === undefined ? {} : { now: input.now }),
+    });
+  }
+
   getById(id: string): SessionThreadRecord | null {
     const row = this.database
       .prepare("SELECT * FROM session_threads WHERE id = @id")

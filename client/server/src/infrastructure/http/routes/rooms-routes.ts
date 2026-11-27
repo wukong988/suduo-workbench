@@ -1,5 +1,6 @@
 import { Readable } from "node:stream";
 import type { ReadableStream as NodeWebReadableStream } from "node:stream/web";
+import { verifyPdfStream } from "../attachment-inline-preview.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { renderAgentState, type LocalAgentState } from "../../../application/agent-presence.js";
 import type { AgentDto } from "@suduo/cloud-contracts";
@@ -183,15 +184,28 @@ export function registerRoomsRoutes(server: FastifyInstance, dependencies: Rooms
         const value = response.headers.get(name);
         if (value !== null) reply.header(name, value);
       }
-      // 远程内容在本机源下打开：不嗅探类型，脚本一律不跑（视频 / 图片播放不受影响）。
+      // 远程内容在本机源下打开：不嗅探类型，默认脚本与沙箱严格收紧；
+      // 例外：Chromium / Electron 内置 PDF 查看器在 CSP sandbox 下不渲染，仅在全量响应（200）且首包验明 %PDF- 签名时放宽为 default-src 'none'。
       reply.header("X-Content-Type-Options", "nosniff");
-      reply.header("Content-Security-Policy", "sandbox");
-      // 远程给的是 ETag = sha256 + immutable，原样透传；没有时不缓存。
       reply.header("Cache-Control", response.headers.get("cache-control") ?? "private, no-cache");
       if (!response.body || response.status === 304) {
+        reply.header("Content-Security-Policy", "sandbox");
         await response.body?.cancel().catch(() => undefined);
         return reply.send();
       }
+      const upstreamType = (response.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
+      if (disposition === "inline" && response.status === 200 && upstreamType === "application/pdf") {
+        const verified = await verifyPdfStream(response.body as NodeWebReadableStream<Uint8Array>);
+        if (verified.validPdf) {
+          reply.header("Content-Security-Policy", "default-src 'none'");
+        } else {
+          reply.header("Content-Type", "application/octet-stream");
+          reply.header("Content-Disposition", "attachment");
+          reply.header("Content-Security-Policy", "sandbox");
+        }
+        return reply.send(verified.stream);
+      }
+      reply.header("Content-Security-Policy", "sandbox");
       return reply.send(Readable.fromWeb(response.body as NodeWebReadableStream<Uint8Array>));
     },
   );

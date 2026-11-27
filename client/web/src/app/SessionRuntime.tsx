@@ -106,6 +106,7 @@ import {
   saveQueue,
   takeItem as takeQueueItem,
   updateItem as updateQueueItem,
+  type QueueAttachmentMeta,
   type QueueState,
 } from "../session/queue.js";
 import { codexDefaults, SessionModelSwitcher, type CodexDefaults } from "../features/sessions/SessionModelSwitcher.js";
@@ -162,6 +163,7 @@ const EVENT_TYPES = [
   "shared_draft.updated",
   // 会话自动命名：第一条消息占位、Agent 起的名字。
   "session.title-updated",
+  "background.tasks-updated",
   ...BACKFILL_OMITTED_EVENT_TYPES,
 ] as const;
 
@@ -405,7 +407,10 @@ export function SessionRuntime(props: {
   useLossCheck(
     () => dispatchingRef.current || interruptingRef.current > 0 || queueBusy(queueLatest.current, projectionRef.current),
   );
-  const running = projection.runningTurnIds.length;
+  const foregroundRunning = projection.runningTurnIds.length;
+  const backgroundCount = projection.backgroundTasks.length > 0 ? projection.backgroundTasks.length : projection.awaitingFollowup ? 1 : 0;
+  const backgroundOnlyCount = foregroundRunning === 0 ? backgroundCount : 0;
+  const running = foregroundRunning + backgroundCount;
   const contextRequirement = context.status === "ready" ? context.value.requirement : null;
   // 会话头的需求入口：优先用外壳给的（标题随列表更新），没有时用会话上下文兜底。
   const linkedRequirement: LinkedRequirement | null =
@@ -469,14 +474,14 @@ export function SessionRuntime(props: {
 
   const queueInflight = queue.inflight !== null;
   useEffect(() => {
-    // 时长要每秒走字（消息流里步骤计时也用它）；队列在途项要按秒核对归属期限。两者都没有时不起 interval。
-    if (activeTurnId === null && !queueInflight) {
+    // 时长要每秒走字（消息流里步骤与后台子 Agent 计时也用它）；队列在途项要按秒核对归属期限。都没有时不起 interval。
+    if (activeTurnId === null && backgroundCount === 0 && !queueInflight) {
       return;
     }
     setNow(Date.now());
     const timer = window.setInterval(() => setNow(Date.now()), ELAPSED_TICK_MS);
     return () => window.clearInterval(timer);
-  }, [activeTurnId, timing, queueInflight]);
+  }, [activeTurnId, backgroundCount, timing, queueInflight]);
 
   useEffect(() => {
     saveQueue(props.sessionId, queue);
@@ -486,9 +491,14 @@ export function SessionRuntime(props: {
     setQueue((current) => reconcileQueue(current, projection, Date.now()));
   }, [projection, now]);
 
-  const sendQueued = useCallback(async (item: { text: string; skill?: { name: string; path: string }; attachmentIds: string[] }) => {
+  const sendQueued = useCallback(async (item: { text: string; skill?: { name: string; path: string }; attachmentIds: string[]; attachments?: QueueAttachmentMeta[] }) => {
     // skill 连 name 一起存在队列项里：出队不依赖 skills 列表是否已加载，内容与入队时等价。
-    const content = buildMessageContent({ text: item.text, skill: item.skill, attachmentIds: item.attachmentIds });
+    const content = buildMessageContent({
+      text: item.text,
+      skill: item.skill,
+      attachmentIds: item.attachmentIds,
+      ...(item.attachments === undefined ? {} : { attachments: item.attachments }),
+    });
     if (content.length === 0) {
       // 不该发生（入队时已校验非空）；真发生了也不发空消息，放回队首等人看。
       setQueue((current) => onSendRejected(current));
@@ -549,6 +559,22 @@ export function SessionRuntime(props: {
       .catch((cause: unknown) => {
         // 请求本身失败：解除中间态并如实报错，绝不无限等终态。目标已非活跃（F5/F6）服务端按幂等返回，不会走到这里。
         setStopping((current) => (current?.turnId === intent.turnId ? null : current));
+        reportError(cause, "action");
+      })
+      .finally(() => {
+        interruptingRef.current -= 1;
+      });
+  }, [props.sessionId, reportError]);
+
+  const stopBackground = useCallback(() => {
+    setStopMismatch(null);
+    setStopping({ turnId: "" });
+    setQueue((current) => pauseQueue(current, "user_stop"));
+    interruptingRef.current += 1;
+    void api
+      .interrupt(props.sessionId, { turnId: "" })
+      .catch((cause: unknown) => {
+        setStopping((current) => (current?.turnId === "" ? null : current));
         reportError(cause, "action");
       })
       .finally(() => {
@@ -983,17 +1009,18 @@ export function SessionRuntime(props: {
     }
   };
 
-  /** 项目外的路径（会话回答里生成文件与项目外路径可点击）走本机只读接口，面板里只给「文件管理器」。 */
+  /** 项目外的路径（会话回答里生成文件与项目外路径可点击）走本机只读接口，面板里只给「文件管理器」。会话附件始终落在主项目根目录。 */
   const openPreview = async (path: string, line: number | null = null) => {
     setDrawerLoading(true);
+    const scope = path.startsWith(".suduo/attachments/") ? undefined : fileScope;
     try {
       setDrawer({
         mode: "preview",
         content: isLocalPath(path)
           ? await api.readLocalFile(path)
-          : fileScope === undefined
+          : scope === undefined
             ? await api.readFile(props.projectId, path)
-            : await api.readFile(props.projectId, path, fileScope),
+            : await api.readFile(props.projectId, path, scope),
         line,
       });
     } catch (cause) {
@@ -1018,12 +1045,13 @@ export function SessionRuntime(props: {
   };
 
   const systemOpen = (path: string, mode: SystemOpenTarget) => {
-    // 项目外的文件只读：只能在文件管理器里显示（R3），预览面板也只给这一项。
+    // 项目外的文件只读：只能在文件管理器里显示（R3），预览面板也只给这一项。会话附件始终落在主项目根目录。
+    const scope = path.startsWith(".suduo/attachments/") ? undefined : fileScope;
     const opening = isLocalPath(path)
       ? api.revealLocalPath(path)
-      : fileScope === undefined
+      : scope === undefined
         ? api.openFile(props.projectId, path, mode)
-        : api.openFile(props.projectId, path, mode, null, fileScope);
+        : api.openFile(props.projectId, path, mode, null, scope);
     void opening.catch((cause: unknown) => reportError(cause, "action"));
   };
 
@@ -1103,10 +1131,26 @@ export function SessionRuntime(props: {
         checkProjectAndLocal(
           paths,
           isLocalPath,
-          (inside) =>
-            fileScope === undefined
-              ? api.existingFiles(props.projectId, inside)
-              : api.existingFiles(props.projectId, inside, fileScope),
+          (inside) => {
+            if (fileScope === undefined) {
+              return api.existingFiles(props.projectId, inside);
+            }
+            const attachmentPaths = inside.filter((entry) => entry.startsWith(".suduo/attachments/"));
+            const scopedPaths = inside.filter((entry) => !entry.startsWith(".suduo/attachments/"));
+            if (attachmentPaths.length === 0) {
+              return api.existingFiles(props.projectId, scopedPaths, fileScope);
+            }
+            if (scopedPaths.length === 0) {
+              return api.existingFiles(props.projectId, attachmentPaths);
+            }
+            return Promise.all([
+              api.existingFiles(props.projectId, attachmentPaths),
+              api.existingFiles(props.projectId, scopedPaths, fileScope),
+            ]).then(([att, scoped]) => ({
+              files: [...att.files, ...scoped.files],
+              directories: [...att.directories, ...scoped.directories],
+            }));
+          },
           (local) => api.existingLocalPaths(local),
         ),
       ),
@@ -1118,16 +1162,17 @@ export function SessionRuntime(props: {
       files: fileExistence,
       onOpenPath: (path, line, options) => {
         const local = isLocalPath(path);
+        const scope = path.startsWith(".suduo/attachments/") ? undefined : fileScope;
         if (options?.directory === true || (local && options?.external === true)) {
           const opening = local
             ? api.revealLocalPath(path)
-            : api.openFile(props.projectId, path, opensAsFolder(path) ? "open" : "reveal", null, fileScope);
+            : api.openFile(props.projectId, path, opensAsFolder(path) ? "open" : "reveal", null, scope);
           void opening.catch((cause: unknown) => reportError(cause, "action"));
           return;
         }
         if (options?.external === true) {
           const mode = openTargetsRef.current.includes("vscode") ? "vscode" : "open";
-          void (fileScope === undefined ? api.openFile(props.projectId, path, mode, line) : api.openFile(props.projectId, path, mode, line, fileScope)).catch(
+          void (scope === undefined ? api.openFile(props.projectId, path, mode, line) : api.openFile(props.projectId, path, mode, line, scope)).catch(
             (cause: unknown) => reportError(cause, "action"),
           );
           return;
@@ -1159,12 +1204,35 @@ export function SessionRuntime(props: {
     const message = projection.messages.find(
       (candidate) => candidate.role === "user" && candidate.turnId !== null && candidate.turnId === turn.turnId && candidate.attribution !== "merged",
     );
-    if (message === undefined || message.text.trim() === "") {
+    if (message === undefined || (message.text.trim() === "" && message.attachments.length === 0)) {
       setPersistentError(text.retryMissing, "stale_state");
       return;
     }
     const skillName = message.skills[0];
     const skill = skillName === undefined ? undefined : skills.find((candidate) => candidate.name === skillName);
+    const retryAttachments: QueueAttachmentMeta[] = (message.attachmentItems ?? []).flatMap((item): QueueAttachmentMeta[] => {
+      if (item.kind === "local-file") {
+        return [
+          {
+            id: item.attachmentId,
+            kind: "file",
+            fileName: item.fileName,
+            mediaType: item.mediaType,
+            ...(item.size === undefined ? {} : { size: item.size }),
+          },
+        ];
+      }
+      if (item.kind === "local-image") {
+        return [
+          {
+            id: item.attachmentId,
+            kind: "image",
+            ...(item.fileName ? { fileName: item.fileName } : {}),
+          },
+        ];
+      }
+      return [];
+    });
     setQueue((current) =>
       resumeQueue(
         enqueueItem(current, {
@@ -1172,6 +1240,7 @@ export function SessionRuntime(props: {
           text: message.text,
           ...(skill === undefined ? {} : { skill: { name: skill.name, path: skill.path } }),
           attachmentIds: message.attachments,
+          ...(retryAttachments.length === 0 ? {} : { attachments: retryAttachments }),
         }),
       ),
     );
@@ -1309,6 +1378,7 @@ export function SessionRuntime(props: {
           <SessionHeader
             session={session}
             status={headStatus}
+            {...(backgroundOnlyCount > 0 ? { backgroundTaskCount: backgroundOnlyCount } : {})}
             requirement={headerRequirement}
             projectRoot={session.workspacePath ?? projectRoot}
             notices={infoNotices}
@@ -1377,6 +1447,12 @@ export function SessionRuntime(props: {
                     historyLoading={historyLoading}
                     now={now}
                     actions={{
+                      projectId: props.projectId,
+                      onOpenAttachment: (path) => {
+                        setSideOpen(true);
+                        void openPreview(path);
+                      },
+                      onRevealAttachment: (path) => systemOpen(path, "reveal"),
                       onOpenChange: openChange,
                       displayPath,
                       onViewChanges: () => {
@@ -1494,12 +1570,23 @@ export function SessionRuntime(props: {
                     {...(prefill === null || prefill.sessionId !== props.sessionId ? {} : { initialDraft: prefill.text, draftKey: prefill.sessionId })}
                     runState={{
                       status: headStatus,
-                      stepText: stepText(activeMeta?.currentStep ?? null, t),
+                      ...(backgroundOnlyCount > 0 ? { backgroundCount: backgroundOnlyCount } : {}),
+                      stepText:
+                        activeMeta !== undefined
+                          ? stepText(activeMeta.currentStep ?? null, t)
+                          : projection.backgroundTasks[0] !== undefined
+                            ? [projection.backgroundTasks[0].title, projection.backgroundTasks[0].detail].filter(Boolean).join(" · ")
+                            : null,
                       elapsedMs,
                       pendingApprovals: approvals.length,
-                      stopping: stopping !== null && activeTurnId === stopping.turnId,
+                      stopping:
+                        stopping !== null &&
+                        (stopping.turnId === "" ? backgroundOnlyCount > 0 : activeTurnId === stopping.turnId),
                       onStop: () => {
-                        if (activeTurnId === null) return;
+                        if (activeTurnId === null) {
+                          if (backgroundOnlyCount > 0) stopBackground();
+                          return;
+                        }
                         // 还有没做完的委派：问一句是否一并停止（需求 4.11 停止级联）。
                         if (activeDelegations > 0) setCascadeTurn(activeTurnId);
                         else stopTurn(activeTurnId);
@@ -1519,6 +1606,7 @@ export function SessionRuntime(props: {
                             text: draft.text,
                             ...(draft.skill === undefined ? {} : { skill: draft.skill }),
                             attachmentIds: draft.attachmentIds,
+                            ...(draft.attachments === undefined ? {} : { attachments: draft.attachments }),
                           })),
                       onRemove: (id) => setQueue((current) => removeQueueItem(current, id)),
                       onUpdate: (id, text) => setQueue((current) => updateQueueItem(current, id, text)),
@@ -1565,6 +1653,7 @@ export function SessionRuntime(props: {
                     }
                     onSkillPath={setSkillPath}
                     onError={setPersistentError}
+                    onOpenAttachment={(relativePath) => void openPreview(relativePath)}
                   />
                   </>
                 )}

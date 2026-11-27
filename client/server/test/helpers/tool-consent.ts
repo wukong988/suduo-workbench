@@ -16,7 +16,16 @@ export function testToolConsent(): ToolConsentService {
     risk,
     tool: { name: tool, description: tool, inputSchema: { type: "object" }, ...(risk === "read" ? { annotations: { readOnlyHint: true } } : {}) },
   });
-  const entries = new Map([entry("lookup", "read"), entry("create_item", "write")].map((item) => [item.exposedName, item]));
+  const entries = new Map(
+    [
+      entry("lookup", "read"),
+      entry("create_item", "write"),
+      {
+        ...entry("summarize_write", "write"),
+        tool: { name: "summarize_write", description: "summarize_write", inputSchema: { type: "object", properties: { toolSummary: { type: "string" } } } },
+      },
+    ].map((item) => [item.exposedName, item]),
+  );
   return new ToolConsentService({
     grantFor: (sessionId) => (sessionId === "s-1" ? grant : null),
     capabilityTool: (ids, name) => (ids.includes("cap-1") ? (entries.get(name) ?? null) : null),

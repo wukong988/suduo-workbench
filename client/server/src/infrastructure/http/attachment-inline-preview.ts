@@ -25,6 +25,21 @@ export interface InlinePreviewDecision {
 }
 
 /**
+ * 校验上游声称 `application/pdf` 的流首包是否真有 `%PDF-` 签名：
+ * 匹配则允许 `Content-Security-Policy: default-src 'none'`（Chromium PDF 查看器在 `sandbox` 下无法渲染）；
+ * 否则回落 `sandbox` + `application/octet-stream` 防止伪造 PDF 注入脚本。
+ */
+export async function verifyPdfStream(
+  body: NodeWebReadableStream<Uint8Array>,
+): Promise<{ validPdf: boolean; stream: Readable }> {
+  const peeked = await peekStream(body, 16);
+  return {
+    validPdf: startsWithAscii(peeked.head, "%PDF-"),
+    stream: peeked.stream,
+  };
+}
+
+/**
  * 处理 `?disposition=inline`：文件名扩展名对应的类型须在白名单内，且文件头嗅探结果与之一致，
  * 才返回内联响应头。上传时声明的类型与文件名都来自浏览器，不可信，嗅探是最终依据。
  * 不满足时不报错，由调用方按下载返回。

@@ -14,7 +14,7 @@ const TD = "py-1.5 pr-3 align-top";
 
 /**
  * 一家 Agent 在四种确认方式下的实际效果（Agent 详情页「权限」，需求 4.3）。
- * 有逐项说明的三家（Codex、Claude Code、OpenCode）按文件 / 命令 / 联网分列；其余 ACP Agent 只写 SuDuo 为它选的模式。
+ * 有逐项说明的四家（Codex、Claude Code、Antigravity CLI、OpenCode）按文件 / 命令 / 联网分列；其余 ACP Agent 只写 SuDuo 为它选的模式。
  */
 export function AgentPermissionTable({ profile, agentName }: { profile: PermissionProfile; agentName: string }) {
   const t = useT();
@@ -78,7 +78,7 @@ export function AgentPermissionTable({ profile, agentName }: { profile: Permissi
 }
 
 /**
- * 「执行与安全」里按 Agent 分列的效果表（需求 4.7）：一行一种方式，一列一家（Codex、Claude Code、OpenCode），
+ * 「执行与安全」里按 Agent 分列的效果表（需求 4.7）：一行一种方式，一列一家（Codex、Claude Code、Antigravity CLI、OpenCode），
  * 格子里逐项写文件 / 命令 / 联网；其余 Agent 一句通用说明。数据与详情页的权限表是同一份。
  */
 export function PermissionMatrix() {

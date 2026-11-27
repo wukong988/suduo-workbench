@@ -1,0 +1,112 @@
+import { DownloadIcon, FolderOpenIcon } from "lucide-react";
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useT } from "../i18n/provider.js";
+
+export function ImageLightboxDialog({
+  open,
+  onOpenChange,
+  title,
+  src,
+  downloadUrl,
+  downloadName,
+  onReveal,
+}: {
+  open: boolean;
+  onOpenChange(open: boolean): void;
+  title: string;
+  src: string;
+  downloadUrl?: string;
+  downloadName?: string;
+  onReveal?: () => void;
+}) {
+  const t = useT();
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent size="lg" className="max-w-[min(1100px,calc(100vw-32px))]" data-testid="image-lightbox">
+        <DialogHeader>
+          <DialogTitle className="truncate">{title}</DialogTitle>
+          <DialogDescription className="sr-only">{t.rooms.files.imagePreview}</DialogDescription>
+        </DialogHeader>
+        {open ? (
+          <ImageLightboxBody
+            key={src}
+            title={title}
+            src={src}
+            {...(downloadUrl === undefined ? {} : { downloadUrl })}
+            {...(downloadName === undefined ? {} : { downloadName })}
+            {...(onReveal === undefined ? {} : { onReveal })}
+          />
+        ) : null}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ImageLightboxBody({
+  title,
+  src,
+  downloadUrl,
+  downloadName,
+  onReveal,
+}: {
+  title: string;
+  src: string;
+  downloadUrl?: string;
+  downloadName?: string;
+  onReveal?: () => void;
+}) {
+  const t = useT();
+  const [broken, setBroken] = useState(false);
+  const href = downloadUrl ?? src;
+  const fileName = downloadName ?? title;
+
+  if (broken) {
+    return (
+      <div className="flex flex-col items-center gap-3 rounded-md bg-muted px-6 py-10 text-center">
+        <p className="m-0 text-small text-muted-foreground">{t.rooms.files.previewUnavailable}</p>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          {onReveal === undefined ? null : (
+            <Button size="sm" variant="secondary" onClick={onReveal} data-testid="lightbox-reveal">
+              <FolderOpenIcon />
+              {t.workbench.openMenu.targets.reveal}
+            </Button>
+          )}
+          <Button asChild variant="secondary">
+            <a href={href} download={fileName} target="_blank" rel="noreferrer">
+              <DownloadIcon />
+              {t.rooms.files.downloadAction}
+            </a>
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-3">
+      <img
+        src={src}
+        alt={title}
+        className="max-h-[72vh] w-full rounded-md bg-muted object-contain"
+        data-testid="image-lightbox-img"
+        onError={() => setBroken(true)}
+      />
+      <div className="flex flex-wrap justify-end gap-2">
+        {onReveal === undefined ? null : (
+          <Button size="sm" variant="secondary" onClick={onReveal} data-testid="lightbox-reveal">
+            <FolderOpenIcon />
+            {t.workbench.openMenu.targets.reveal}
+          </Button>
+        )}
+        <Button asChild size="sm" variant="secondary">
+          <a href={href} download={fileName} target="_blank" rel="noreferrer" data-testid="lightbox-download">
+            <DownloadIcon />
+            {t.rooms.files.downloadOriginal}
+          </a>
+        </Button>
+      </div>
+    </div>
+  );
+}

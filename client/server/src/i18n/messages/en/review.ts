@@ -7,7 +7,7 @@ export const review: typeof zhReview = {
       description:
         "Ask another agent on this computer to review this session's changes read-only (opens a read-only review session). Returns a review ID right away without waiting. " +
         "The findings show up on a review card in the user's interface, and the user decides which ones to hand back to you.",
-      agentId: "Which agent reviews (an id from suduo_agent_list; it must be able to work read-only, such as codex, claude-code or opencode).",
+      agentId: "Which agent reviews (an id from suduo_agent_list; it must be able to work read-only, such as codex, claude-code, agy or opencode).",
       focus: "What to focus on, any of: correctness, security, tests, requirement (whether it meets the requirement). Defaults to all.",
       note: "Extra notes for the reviewer, optional.",
       delegationId:
@@ -46,7 +46,7 @@ export const review: typeof zhReview = {
     notMain: "Review sessions and delegated child sessions can't ask for another review.",
     notReviewer: "Only a review session can submit review findings.",
     agentIdMissing: "Missing agentId (an id from suduo_agent_list).",
-    notReadOnly: (name: string) => `${name} can't work read-only, so it can't review. Pick an agent that can, such as Codex, Claude Code or OpenCode.`,
+    notReadOnly: (name: string) => `${name} can't work read-only, so it can't review. Pick an agent that can, such as Codex, Claude Code, Antigravity CLI or OpenCode.`,
     focusInvalid: (value: string) => `Unknown focus: ${value} (use correctness, security, tests or requirement).`,
     findingsMissing: "Missing findings (the list of findings; give an empty list if there are no problems).",
     findingInvalid: (index: number, problem: string) => `Finding ${index} is invalid: ${problem}`,

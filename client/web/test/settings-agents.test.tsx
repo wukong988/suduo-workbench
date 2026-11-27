@@ -592,18 +592,41 @@ describe("Agent 详情页", () => {
     expect(q(node, "agent-health-none")).not.toBeNull();
   });
 
-  it("OpenCode 的权限按 SuDuo 注入的规则写", async () => {
-    const { node } = await open("/settings/agents/opencode");
-    const table = q(node, "agent-permission-table");
+  it("OpenCode 与 Antigravity CLI 的权限按各自与 SuDuo 配合的规则写", async () => {
+    const openView = await open("/settings/agents/opencode");
+    const table = q(openView.node, "agent-permission-table");
     expect(table?.dataset["profile"]).toBe("opencode");
     const auto = [...(table?.querySelectorAll("tbody tr") ?? [])][2];
     expect([...(auto?.querySelectorAll("td") ?? [])].map((cell) => cell.textContent)).toEqual(["越界时确认", "直接改", "运行命令前问你", "允许"]);
+    await openView.unmount();
+
+    apiMocks.listLocalAgents.mockResolvedValue(
+      agentList([CODEX, CLAUDE, OPENCODE, GEMINI, agent({ id: "agy", displayName: "Antigravity CLI", vendor: "Google", status: "ready", readOnlyCapable: true })]),
+    );
+    const agyView = await open("/settings/agents/agy");
+    const agyTable = q(agyView.node, "agent-permission-table");
+    expect(agyTable?.dataset["profile"]).toBe("agy");
+    const agyRows = [...(agyTable?.querySelectorAll("tbody tr") ?? [])];
+    expect([...(agyRows[0]?.querySelectorAll("td") ?? [])].map((cell) => cell.textContent)).toEqual(["只读", "只读", "不运行", "允许（搜索、读网页）"]);
+    expect([...(agyRows[1]?.querySelectorAll("td") ?? [])].map((cell) => cell.textContent)).toEqual([
+      "每步确认",
+      "改文件前问你",
+      "运行命令前问你（沙箱内只能写工作目录）",
+      "沙箱内不可联网，越界前问你",
+    ]);
+    expect([...(agyRows[2]?.querySelectorAll("td") ?? [])].map((cell) => cell.textContent)).toEqual([
+      "越界时确认",
+      "工作目录内直接改，目录外问你",
+      "在沙箱里运行不问你（只能写工作目录内），要出沙箱时问你",
+      "沙箱内不可联网，要出沙箱时问你",
+    ]);
+    expect(agyView.node.textContent).toContain("默认带 --sandbox 启动 Antigravity CLI");
   });
 
   it("执行与安全：分列表的列头来自 known-agents；「只读」一行注明用在哪里；「越界时确认」的说明不偏向某一家", async () => {
     const { node } = await open("/settings/execution");
     const matrix = q(node, "execution-permission-matrix");
-    expect([...(matrix?.querySelectorAll("thead th[data-profile]") ?? [])].map((cell) => cell.textContent)).toEqual(["Codex", "Claude Code", "OpenCode"]);
+    expect([...(matrix?.querySelectorAll("thead th[data-profile]") ?? [])].map((cell) => cell.textContent)).toEqual(["Codex", "Claude Code", "Antigravity CLI", "OpenCode"]);
     const readonly = matrix?.querySelector("tbody tr");
     expect(readonly?.querySelector("td")?.textContent).toBe("只读用于评审、讨论、房间任务；新会话默认不能选");
     expect(q(node, "permission-readonly-note")?.textContent).toBe("用于评审、讨论、房间任务；新会话默认不能选");

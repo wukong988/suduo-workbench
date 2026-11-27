@@ -58,7 +58,7 @@ const COMMON_ACP: Pick<AgentDescriptor, "channel" | "bundled" | "runtimeAvailabl
 /**
  * 首批 Agent（母需求 D2，2026-10-08 用户确认）。启动参数、握手能力、登录方式来自 S0 实测
  * （技术设计第十二节）；Cursor、Kimi 本机未装，按官方说明填写。readOnlyCapable 只给实测过只读拦截的
- * （Codex、Claude Code、OpenCode），其余登录后实测再标。
+ * （Codex、Claude Code、Antigravity CLI、OpenCode），其余登录后实测再标。
  */
 export const AGENT_CATALOG: readonly AgentDescriptor[] = [
   {
@@ -136,6 +136,24 @@ export const AGENT_CATALOG: readonly AgentDescriptor[] = [
     termsUrl: "https://github.com/google-gemini/gemini-cli/blob/main/docs/resources/tos-privacy.md",
     capabilities: ["image_input", "session_resume", "mcp_http"],
     readOnlyCapable: false,
+  },
+  {
+    ...COMMON_ACP,
+    id: "agy",
+    displayName: "Antigravity CLI",
+    vendor: "Google",
+    binaryNames: ["agy"],
+    launchArgs: ["acp", "--sandbox"],
+    minVersion: null,
+    verifiedVersions: ["1.5.18"],
+    loginCommand: "agy auth login",
+    install: { unix: null, windows: null },
+    homepageUrl: "https://antigravity.google",
+    termsUrl: "https://antigravity.google/terms",
+    capabilities: ["image_input", "plan", "reasoning_summary", "model_switch", "reasoning_effort", "session_resume", "mcp_http"],
+    // 只读实测（1.5.18）：只读档启动附加 `--agent research --include-default-customizations=false`（acp-profiles.ts），
+    // 去掉文件改写与命令工具、排除用户全局 MCP 与自定义扩展，同时保留 SuDuo 会话级 HTTP MCP 并配合 plan 模式与权限拦截。
+    readOnlyCapable: true,
   },
   {
     ...COMMON_ACP,

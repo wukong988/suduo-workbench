@@ -40,6 +40,48 @@ export class InterruptService {
       throw new ApiError(404, "NOT_FOUND", (t) => t.session.projectNotFound);
     }
     const binding = this.route(sessionId, input);
+    const runningTurns = this.events
+      .listRunningTurnRefs(sessionId)
+      .filter((turn) => turn.threadId === binding.threadRef.threadId);
+    const backgroundCount = this.events.activeBackgroundTaskCount?.(sessionId) ?? 0;
+    if (input.turnId === "" || (input.turnId === undefined && runningTurns.length === 0 && backgroundCount > 0)) {
+      const runtime = this.runtimes.get(binding.threadRef.runtimeId);
+      if (runtime.stopBackgroundTasks !== undefined) {
+        try {
+          await runtime.stopBackgroundTasks({
+            sessionId,
+            threadRef: binding.threadRef,
+          });
+        } catch (error) {
+          if (!isTurnGoneError(error)) {
+            const cause = errorTextOf(error);
+            throw new IndeterminateOperationError(
+              (t) => t.session.interruptIndeterminate(cause(t).slice(0, 200)),
+              { cause: error },
+            );
+          }
+        }
+      }
+      const acceptedAt = Date.now();
+      this.ledger.append({
+        sessionId,
+        sessionThreadId: binding.id,
+        event: {
+          source: "suduo:api",
+          type: "background.tasks-updated",
+          payload: { tasks: [], awaitingFollowup: false },
+          threadRef: binding.threadRef,
+          turnRef: null,
+          ts: acceptedAt,
+        },
+      });
+      return {
+        sessionId,
+        threadRef: binding.threadRef,
+        turnId: "",
+        acceptedAt,
+      };
+    }
     const turnId = input.turnId ?? this.uniqueRunningTurn(sessionId, binding);
     await this.supervisor.ensureReady({
       session,

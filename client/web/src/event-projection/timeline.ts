@@ -53,6 +53,8 @@ export interface TimelineStep {
   /** 工具进度（mcp progress 等），完成后清空。 */
   progress: string | null;
   status: StepStatus;
+  /** 随 `run_in_background: true` 在后台异步执行的步骤：主回合结束时不提前打勾，等后台通知或后台任务清零后收口。 */
+  background?: boolean;
   exitCode: number | null;
   durationMs: number | null;
   startedTs: number;
@@ -352,6 +354,22 @@ export function buildTimeline(
       continue;
     }
 
+    if (event.type === "background.tasks-updated") {
+      const tasks = Array.isArray(payload["tasks"]) ? payload["tasks"] : [];
+      if (tasks.length === 0 && payload["awaitingFollowup"] !== true) {
+        for (const candidate of turns.values()) {
+          for (const step of candidate.steps.values()) {
+            if (step.background === true && step.status === "running") {
+              step.status = "completed";
+              step.progress = null;
+              step.endedTs = event.ts;
+            }
+          }
+        }
+      }
+      continue;
+    }
+
     if (event.type === "usage.updated") {
       const tokenUsage = objectValue(payload["tokenUsage"]);
       const last = objectValue(tokenUsage["last"]);
@@ -449,6 +467,7 @@ export function buildTimeline(
       }
       for (const step of turn.steps.values()) {
         if (step.status === "running" || step.status === "waiting") {
+          if (step.background === true && step.status === "running" && closedAs === "completed") continue;
           if (step.status === "waiting") step.title = approvalTitle(approvals.get(step.id.slice("approval:".length))?.kind ?? "other", step.detail, "orphaned", t);
           step.status = step.status === "waiting" ? "aborted" : closedAs;
           step.endedTs = event.ts;
@@ -733,6 +752,7 @@ function describeItem(step: TimelineStep, item: Record<string, JsonValue>, type:
       }
       if (typeof item["exitCode"] === "number") step.exitCode = item["exitCode"];
       if (typeof item["durationMs"] === "number") step.durationMs = item["durationMs"];
+      if (item["background"] === true) step.background = true;
       if (step.output === "" && typeof item["aggregatedOutput"] === "string") step.output = item["aggregatedOutput"];
       return;
     }
@@ -791,10 +811,36 @@ function describeItem(step: TimelineStep, item: Record<string, JsonValue>, type:
       step.title = text.generateImage;
       return;
     case "collabAgentToolCall":
-    case "subAgentActivity":
+    case "subAgentActivity": {
       step.kind = "tool";
-      step.title = text.collabAgent;
+      if (item["background"] === true) step.background = true;
+      const tool = typeof item["tool"] === "string" ? item["tool"] : "";
+      const rawPrompt = typeof item["prompt"] === "string" ? item["prompt"].trim() : "";
+      const shortPrompt = rawPrompt === "" ? "" : firstLine(rawPrompt);
+      if (tool === "wait") {
+        step.title = text.collabWait;
+      } else if (tool === "closeAgent") {
+        step.title = text.collabClose;
+      } else if (step.background === true) {
+        step.title = text.collabSpawnBackground(shortPrompt);
+      } else if (shortPrompt !== "") {
+        step.title = text.collabSpawn(shortPrompt);
+      } else {
+        step.title = text.collabAgent;
+      }
+      const role = typeof item["agentRole"] === "string" && item["agentRole"].trim() !== "" ? item["agentRole"].trim() : "";
+      if (role !== "") step.detail = role;
+      const summary = typeof item["summary"] === "string" ? item["summary"].trim() : "";
+      if (summary !== "") {
+        step.output = summary;
+      } else if (item["agentsStates"] !== undefined && item["agentsStates"] !== null) {
+        step.output = compactJson(item["agentsStates"]);
+      } else if (rawPrompt.includes("\n")) {
+        step.output = rawPrompt;
+      }
+      if (item["status"] !== "inProgress") step.progress = null;
       return;
+    }
     default:
       if (step.title === "") step.title = type === "" ? text.toolCall : String(item["name"] ?? type);
   }

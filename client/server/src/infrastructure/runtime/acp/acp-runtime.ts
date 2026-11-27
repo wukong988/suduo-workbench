@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { Readable, Writable } from "node:stream";
+import { pathToFileURL } from "node:url";
 import type * as acp from "@agentclientprotocol/sdk";
 import {
   SUDUO_MCP_SERVER_NAME,
@@ -12,6 +13,8 @@ import {
   type ApprovalOption,
   type ApproveInput,
   type ApproveResult,
+  type BackgroundTaskItem,
+  type BackgroundTasksUpdatedPayload,
   type InterruptInput,
   type JsonValue,
   type RuntimeApprovalMode,
@@ -31,6 +34,7 @@ import { withLoopbackNoProxy } from "../../mcp/loopback-no-proxy.js";
 import { toolCardExtras, toolCardPreviews, toolGateLabel, toolVerdictAsync, type SuDuoToolGate, type ToolCardExtras, type ToolGateEntry } from "../../mcp/tool-gate.js";
 import { AgentNotReadyError } from "../agent-not-ready.js";
 import { EventChannel } from "../event-channel.js";
+import { formatAttachedPathHint, formatAttachedTextBlock, tryReadInlineUtf8 } from "../file-input-helper.js";
 import { acpProfile, pickMode, type AcpProfile } from "./acp-profiles.js";
 import { AcpTurnTranslator, editPaths, suDuoPermissionTool, type TranslatedEvent } from "./acp-translator.js";
 
@@ -60,6 +64,12 @@ export interface AcpRuntimeOptions {
   onModelConfig?(config: AcpModelConfig): void;
   /** 没有回合在跑多久后关掉进程（下次用到时再启动并续接）；默认 10 分钟。 */
   idleMs?: number;
+  /** 有后台子 Agent / 后台任务在跑时的闲置上限；默认 6 小时（与 Claude 对齐）。 */
+  backgroundIdleMaxMs?: number;
+  /** 回合外收到响应式唤醒更新后，静默多久自动收口该唤醒回合；默认 12000ms（覆盖多工具间模型思考首包延迟）。 */
+  reactiveIdleMs?: number;
+  /** 最后一个后台子 Agent 结束到响应式唤醒首包到达之间的保活等待上限；默认 20000ms（与 Claude 对齐）。 */
+  reactiveFollowupMs?: number;
   /** 启动、建会话的超时；默认 90 秒（Node 写的 CLI 首次启动慢）。 */
   startTimeoutMs?: number;
   /**
@@ -139,6 +149,12 @@ interface AcpSession {
   loading: Promise<AgentProcess> | null;
   restartBeforeNextTurn: boolean;
   idleTimer: NodeJS.Timeout | null;
+  reactiveTimer: NodeJS.Timeout | null;
+  followupTimer: NodeJS.Timeout | null;
+  reactiveTurn: boolean;
+  replayingHistory: boolean;
+  liveSubagents: Map<string, BackgroundTaskItem>;
+  lastBackgroundJson: string;
   /** Agent 经 session_info_update 发来的会话名（会话自动命名）；没发过为 null。只在内存里。 */
   title: string | null;
 }
@@ -166,6 +182,8 @@ export class AcpRuntime implements AgentRuntime {
   readonly supportsToolServer = true;
 
   private readonly sessions = new Map<string, AcpSession>();
+  /** ACP `subagent_update` 宣告的子会话 ID → 所属父 AcpSession，使子会话权限请求与状态归入原会话。 */
+  private readonly childSessions = new Map<string, AcpSession>();
   private readonly channel = new EventChannel<RuntimeEventDraft>();
   private readonly instanceId = randomUUID().slice(0, 8);
   private readonly profile: AcpProfile;
@@ -182,6 +200,10 @@ export class AcpRuntime implements AgentRuntime {
     if (input.mode === "resume") {
       const existing = this.sessions.get(input.threadRef.threadId);
       if (existing !== undefined) {
+        if (input.approvalMode !== existing.approvalMode) {
+          existing.approvalMode = input.approvalMode;
+          existing.appliedMode = null;
+        }
         if (input.toolServer !== undefined && input.toolServer.token !== existing.toolServer?.token) {
           // 令牌重签了：ACP 只在建会话 / 续接时收 MCP 配置，下个回合重启进程续接。
           existing.toolServer = input.toolServer;
@@ -220,6 +242,10 @@ export class AcpRuntime implements AgentRuntime {
   async startTurn(input: StartTurnInput): Promise<StartTurnResult> {
     const session = this.sessionOf(input.threadRef);
     const turn: QueuedTurn = { turnId: randomUUID(), input: input.input, approvalMode: input.approvalMode, model: input.model, effort: input.reasoningEffort };
+    if (session.activeTurnId !== null && session.reactiveTurn && session.reactiveTimer !== null) {
+      // 用户发来新消息时，若当前是后台唤醒的自动回合且已空闲等待防抖收口，先收口再跑用户消息；若唤醒回合仍在跑工具则自然入队。
+      this.closeReactiveTurnIfOpen(session);
+    }
     if (session.activeTurnId === null) {
       this.dispatch(session, turn);
     } else {
@@ -241,6 +267,7 @@ export class AcpRuntime implements AgentRuntime {
       const option = pending.options.find((candidate) => candidate.kind === (accepted ? "allow_once" : "reject_once"));
       if (!accepted) session.translator.markDeclined(pending.toolCallId);
       pending.resolve(option === undefined ? { outcome: { outcome: "cancelled" } } : { outcome: { outcome: "selected", optionId: option.optionId } });
+      if (session.reactiveTurn) this.armReactiveClose(session);
       return { acknowledged: true };
     }
     if (input.decision === "cancel") {
@@ -258,6 +285,7 @@ export class AcpRuntime implements AgentRuntime {
       session.translator.markDeclined(pending.toolCallId);
     }
     pending.resolve({ outcome: { outcome: "selected", optionId: option.optionId } });
+    if (session.reactiveTurn) this.armReactiveClose(session);
     return { acknowledged: true };
   }
 
@@ -277,6 +305,27 @@ export class AcpRuntime implements AgentRuntime {
     await this.cancel(session);
   }
 
+  async stopBackgroundTasks(input: { sessionId: string; threadRef: ThreadRef }): Promise<void> {
+    const session = this.sessions.get(input.threadRef.threadId);
+    if (session === undefined) return;
+    this.clearFollowup(session);
+    this.closeReactiveTurnIfOpen(session, true);
+    if (session.process !== null) {
+      this.kill(session.process);
+    } else {
+      this.backgroundEnded(session);
+    }
+  }
+
+  backgroundOnlySessions(): number {
+    let count = 0;
+    for (const session of this.sessions.values()) {
+      if (session.process === null || session.process.closed) continue;
+      if (session.activeTurnId === null && (session.liveSubagents.size > 0 || session.followupTimer !== null)) count += 1;
+    }
+    return count;
+  }
+
   subscribe(options: RuntimeSubscribeOptions): AsyncIterable<RuntimeEventDraft> {
     return this.channel.iterate(options.signal);
   }
@@ -284,6 +333,8 @@ export class AcpRuntime implements AgentRuntime {
   close(): void {
     for (const session of this.sessions.values()) {
       if (session.idleTimer !== null) clearTimeout(session.idleTimer);
+      if (session.reactiveTimer !== null) clearTimeout(session.reactiveTimer);
+      this.clearFollowup(session);
       if (session.process !== null) this.kill(session.process);
     }
   }
@@ -293,9 +344,11 @@ export class AcpRuntime implements AgentRuntime {
       clearTimeout(session.idleTimer);
       session.idleTimer = null;
     }
+    this.clearFollowup(session);
     const turnId = turn.turnId;
     const current = () => session.activeTurnId === turnId;
     session.activeTurnId = turnId;
+    this.emitBackgroundState(session);
     this.emit(session, session.translator.beginTurn(turnId));
     void (async () => {
       if (turn.approvalMode !== session.approvalMode) {
@@ -316,6 +369,8 @@ export class AcpRuntime implements AgentRuntime {
       if (!current()) return;
       session.instructions = null;
       const response = await agent.connection.prompt({ sessionId: session.threadId, prompt });
+      // 排空与 prompt 回包同一轮到达的尾帧 session/update 通知，避免最后一段消息或工具完成事件落在 finishTurn 之后。
+      await new Promise<void>((resolve) => setImmediate(resolve));
       if (!current()) return;
       this.finishTurn(session, session.translator.finishTurn(response.stopReason, (response.usage ?? null) as JsonValue));
     })().catch((error: unknown) => {
@@ -325,8 +380,15 @@ export class AcpRuntime implements AgentRuntime {
   }
 
   private finishTurn(session: AcpSession, events: TranslatedEvent[]): void {
+    if (session.reactiveTimer !== null) {
+      clearTimeout(session.reactiveTimer);
+      session.reactiveTimer = null;
+    }
+    session.reactiveTurn = false;
+    this.emitBackgroundState(session, true);
     this.emit(session, events);
     session.activeTurnId = null;
+    this.emitBackgroundState(session);
     if (session.restartBeforeNextTurn) {
       session.restartBeforeNextTurn = false;
       if (session.process !== null) this.kill(session.process);
@@ -339,15 +401,26 @@ export class AcpRuntime implements AgentRuntime {
     }
   }
 
-  /** 进程没在跑就启动并续接这个会话（闲置关掉后、本机服务重启后、改了启动环境后）；同一会话只启动一个。 */
-  private ensureLoaded(session: AcpSession): Promise<AgentProcess> {
-    if (session.process !== null && !session.process.closed) {
-      return Promise.resolve(session.process);
+  /**
+   * 进程没在跑、或当前进程的启动参数/环境与本回合档位不符时，启动（或重启）并续接这个会话；
+   * 即使上一回合在续接途中被中断并切换了档位，也会核对 `loaded.envKey` 后重起正确配置的进程。
+   */
+  private async ensureLoaded(session: AcpSession): Promise<AgentProcess> {
+    for (;;) {
+      const wantedKey = this.envKey(session.approvalMode, session.roomTask);
+      if (session.process !== null && !session.process.closed) {
+        if (session.process.envKey === wantedKey) return session.process;
+        this.kill(session.process);
+      }
+      session.loading ??= this.load(session).finally(() => {
+        session.loading = null;
+      });
+      const loaded = await session.loading;
+      if (!loaded.closed && loaded.envKey === this.envKey(session.approvalMode, session.roomTask)) {
+        return loaded;
+      }
+      if (!loaded.closed) this.kill(loaded);
     }
-    session.loading ??= this.load(session).finally(() => {
-      session.loading = null;
-    });
-    return session.loading;
   }
 
   private async load(session: AcpSession): Promise<AgentProcess> {
@@ -356,13 +429,19 @@ export class AcpRuntime implements AgentRuntime {
       const capabilities = agent.init.agentCapabilities;
       const mcpServers = this.mcpServers(agent, session.toolServer);
       let response: { modes?: acp.SessionModeState | null; configOptions?: acp.SessionConfigOption[] | null };
-      if (capabilities?.loadSession === true) {
-        // 续接时 Agent 会把历史回放成 session/update：回合外的更新翻译器不处理，不会重复进账本。
-        response = (await this.timed(agent.connection.loadSession({ sessionId: session.threadId, cwd: session.cwd, mcpServers }), "session/load")) ?? {};
-      } else if (capabilities?.sessionCapabilities?.resume !== undefined && capabilities.sessionCapabilities.resume !== null) {
-        response = await this.timed(agent.connection.resumeSession({ sessionId: session.threadId, cwd: session.cwd, mcpServers }), "session/resume");
-      } else {
-        throw new Error(`${this.options.agentName} can't resume a previous session`);
+      session.replayingHistory = true;
+      try {
+        if (capabilities?.loadSession === true) {
+          // 续接时 Agent 会把历史回放成 session/update：先排空回放尾帧再挂上 session.process，回放不会串入当前回合账本。
+          response = (await this.timed(agent.connection.loadSession({ sessionId: session.threadId, cwd: session.cwd, mcpServers }), "session/load")) ?? {};
+        } else if (capabilities?.sessionCapabilities?.resume !== undefined && capabilities.sessionCapabilities.resume !== null) {
+          response = await this.timed(agent.connection.resumeSession({ sessionId: session.threadId, cwd: session.cwd, mcpServers }), "session/resume");
+        } else {
+          throw new Error(`${this.options.agentName} can't resume a previous session`);
+        }
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      } finally {
+        session.replayingHistory = false;
       }
       this.options.onReady?.();
       session.process = agent;
@@ -383,13 +462,15 @@ export class AcpRuntime implements AgentRuntime {
       throw new AgentNotReadyError(this.agentId, this.options.agentName, "not_installed", "not on PATH");
     }
     const sdk = await this.sdk();
+    const extraArgs = this.profile.args?.(mode, { roomTask }) ?? [];
+    const launchArgs = [...launch.args, ...extraArgs];
     const extraEnv = this.profile.env?.(mode, { roomTask }) ?? {};
     const env = { ...withLoopbackNoProxy(this.options.env()), ...extraEnv };
     const windowsScript = process.platform === "win32" && /\.(cmd|bat)$/i.test(launch.file);
     // cmd.exe 的 /s 会去掉整行首尾各一个引号：整行外面再包一层，路径里有空格也不会被拆开。
     const child = windowsScript
-      ? spawn("cmd.exe", ["/d", "/s", "/c", `"${[launch.file, ...launch.args].map(quoteWindows).join(" ")}"`], { cwd, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: true })
-      : spawn(launch.file, launch.args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+      ? spawn("cmd.exe", ["/d", "/s", "/c", `"${[launch.file, ...launchArgs].map(quoteWindows).join(" ")}"`], { cwd, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: true })
+      : spawn(launch.file, launchArgs, { cwd, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     const connectionId = randomUUID();
     const stderr: string[] = [];
     child.stderr?.setEncoding("utf8");
@@ -427,28 +508,62 @@ export class AcpRuntime implements AgentRuntime {
 
   /** Agent 不支持经 HTTP 接 MCP：这个会话用不了 SuDuo 的需求工具，说一声（原因写英文，只给诊断）。 */
   private warnIfNoTools(session: AcpSession, agent: AgentProcess): void {
-    if (session.toolServer === null || agent.init.agentCapabilities?.mcpCapabilities?.http === true) return;
+    if (session.toolServer === null || this.supportsMcpHttp(agent)) return;
     this.emitRaw(session, { type: "runtime.warning", payload: { message: `SuDuo tools unavailable: ${this.options.agentName} does not support MCP over HTTP`, code: "suduo-tools-unavailable" } });
   }
 
   private client(connectionId: string): acp.Client {
     return {
       sessionUpdate: async (notification) => {
-        const session = this.sessions.get(notification.sessionId);
+        const session = this.resolveSession(notification.sessionId);
         if (session === undefined || session.process?.connectionId !== connectionId) return;
-        if (notification.update.sessionUpdate === "config_option_update") {
+        const rawUpdate = notification.update as unknown as Record<string, unknown>;
+        const updateKind = rawUpdate["sessionUpdate"];
+        if (updateKind === "config_option_update") {
           // Agent 自己改了配置（例如换模型后思考档位跟着变）：更新当前值。
-          this.updateModelConfig(session, notification.update.configOptions);
+          if (notification.sessionId === session.threadId) {
+            this.updateModelConfig(session, (notification.update as { configOptions?: acp.SessionConfigOption[] }).configOptions);
+          }
           return;
         }
-        if (notification.update.sessionUpdate === "session_info_update") {
-          // Agent 给会话起的名（会话自动命名）：记下，回合结束后 SuDuo 来取；null 是清掉。不进时间线。
-          const title = notification.update.title;
-          if (typeof title === "string") session.title = title.trim() === "" ? null : title;
-          else if (title === null) session.title = null;
+        if (updateKind === "session_info_update") {
+          if (notification.sessionId === session.threadId) {
+            // Agent 给会话起的名（会话自动命名）：记下，回合结束后 SuDuo 来取；null 是清掉。不进时间线。
+            const title = rawUpdate["title"];
+            if (typeof title === "string") session.title = title.trim() === "" ? null : title;
+            else if (title === null) session.title = null;
+          }
           return;
+        }
+        if (session.replayingHistory) return;
+        if (updateKind === "subagent_update") {
+          this.onSubagentUpdate(session, rawUpdate);
+          return;
+        }
+        if (updateKind === "state_update" && notification.sessionId !== session.threadId) {
+          this.onSubagentUpdate(session, { sessionId: notification.sessionId, state: rawUpdate });
+          return;
+        }
+        if (notification.sessionId !== session.threadId) return;
+        const wakeupUpdate = isReactiveWakeupUpdate(rawUpdate);
+        if (wakeupUpdate) {
+          this.clearFollowup(session);
+        }
+        if (session.activeTurnId === null && wakeupUpdate) {
+          if (session.idleTimer !== null) {
+            clearTimeout(session.idleTimer);
+            session.idleTimer = null;
+          }
+          const wakeupTurnId = randomUUID();
+          session.activeTurnId = wakeupTurnId;
+          session.reactiveTurn = true;
+          this.emit(session, session.translator.beginTurn(wakeupTurnId, "agent"));
+          this.emitBackgroundState(session);
         }
         this.emit(session, session.translator.translate(notification.update as unknown as JsonValue));
+        if (session.reactiveTurn) {
+          this.armReactiveClose(session);
+        }
       },
       requestPermission: (request) => this.requestPermission(connectionId, request),
     };
@@ -456,11 +571,20 @@ export class AcpRuntime implements AgentRuntime {
 
   /** 档位策略能直接答的就答（只读拒写、完全访问放行、自动档放行编辑）；其余交给用户。 */
   private async requestPermission(connectionId: string, request: acp.RequestPermissionRequest): Promise<acp.RequestPermissionResponse> {
-    const session = this.sessions.get(request.sessionId);
+    const session = this.resolveSession(request.sessionId);
     const cancelled: acp.RequestPermissionResponse = { outcome: { outcome: "cancelled" } };
     if (session === undefined || session.process?.connectionId !== connectionId) {
       return Promise.resolve(cancelled);
     }
+    if (session.reactiveTimer !== null) {
+      clearTimeout(session.reactiveTimer);
+      session.reactiveTimer = null;
+    }
+    const rearmReactiveIfIdle = () => {
+      if (session.reactiveTurn && session.approvals.size === 0 && session.preparing.size === 0) {
+        this.armReactiveClose(session);
+      }
+    };
     const kind = request.toolCall.kind ?? "other";
     const readKinds = new Set(["read", "search", "fetch", "think"]);
     // 自动档只放行工作目录里的编辑（越界照样问；看不出改哪些文件也问）。
@@ -468,12 +592,18 @@ export class AcpRuntime implements AgentRuntime {
     const insideCwd = touched.length > 0 && touched.every((target) => isInside(session.cwd, target));
     const allow = optionFor(request.options, "accept") ?? request.options.find((option) => option.kind === "allow_always");
     const reject = optionFor(request.options, "decline") ?? request.options.find((option) => option.kind === "reject_always");
-    const answer = (option: acp.PermissionOption | undefined) => Promise.resolve(option === undefined ? cancelled : { outcome: { outcome: "selected" as const, optionId: option.optionId } });
+    const answer = (option: acp.PermissionOption | undefined) => {
+      rearmReactiveIfIdle();
+      return Promise.resolve(option === undefined ? cancelled : { outcome: { outcome: "selected" as const, optionId: option.optionId } });
+    };
     // SuDuo 工具服务的工具（C1-2，ADR-0020；严格认：工具类型为 other、标题是 SuDuo 的写法、且在这个会话被授予的工具里）。
     const suDuoTool = suDuoPermissionTool(request.toolCall);
     if (suDuoTool !== null) {
       const handled = await this.suDuoPermission(session, connectionId, request, suDuoTool);
-      if (handled !== null) return handled;
+      if (handled !== null) {
+        rearmReactiveIfIdle();
+        return handled;
+      }
     }
     switch (session.approvalMode) {
       case "readonly":
@@ -548,13 +678,16 @@ export class AcpRuntime implements AgentRuntime {
       wake = () => resolve("cancelled");
       session.preparing.add(wake);
     });
-    const extras = await Promise.race([toolCardExtras(this.options.toolGate, session.sessionId, verdict.entry.tool, request.toolCall.rawInput ?? null), cancelled]);
+    const rawInput = this.suDuoToolRawInput(request.toolCall.rawInput ?? null, verdict.entry);
+    const extras = await Promise.race([toolCardExtras(this.options.toolGate, session.sessionId, verdict.entry.tool, rawInput), cancelled]);
     session.preparing.delete(wake);
-    // 备卡期间回合已取消或结束（X4 复核）：不出卡，答成取消（取消时等着的权限请求都要答 cancelled）。
-    // 备卡前就不在回合里（turnId 为 null）时不据此取消，照常出卡（独立复核：不新加拒绝条件）。
-    if (extras === "cancelled" || (turnId !== null && session.activeTurnId !== turnId)) return { outcome: { outcome: "cancelled" } };
+    // 备卡期间回合已取消、结束或当前子进程已断开（X4 复核）：不出卡，答成取消。
+    // 备卡前就不在回合里（turnId 为 null）时不按 turnId 取消，但连接已换或断开时仍不出孤儿卡。
+    if (extras === "cancelled" || session.process?.connectionId !== connectionId || (turnId !== null && session.activeTurnId !== turnId)) {
+      return { outcome: { outcome: "cancelled" } };
+    }
     if (extras.skip === true) return select(option("allow_once"));
-    return this.suDuoToolCard(session, connectionId, request, verdict.entry, extras);
+    return this.suDuoToolCard(session, connectionId, request, verdict.entry, extras, rawInput);
   }
 
   /** SuDuo 写工具的调用前确认卡（C1-2）：与 Codex、Claude 同一种卡；决定后在 approve 里回「允许一次」/「拒绝一次」。 */
@@ -564,9 +697,10 @@ export class AcpRuntime implements AgentRuntime {
     request: acp.RequestPermissionRequest,
     entry: ToolGateEntry,
     extras: Exclude<ToolCardExtras, { skip: true }>,
+    rawInput: unknown,
   ): Promise<acp.RequestPermissionResponse> {
     const approvalRef = randomUUID();
-    const args = toolCallArguments(request.toolCall.rawInput ?? null);
+    const args = toolCallArguments(rawInput);
     return new Promise<acp.RequestPermissionResponse>((resolve) => {
       session.approvals.set(approvalRef, { resolve, options: request.options, toolCallId: request.toolCall.toolCallId, connectionId, toolCall: true });
       this.emit(session, [
@@ -602,6 +736,7 @@ export class AcpRuntime implements AgentRuntime {
 
   /** 取消当前回合：ACP 要求先把还在等的权限请求都答成 cancelled。 */
   private async cancel(session: AcpSession): Promise<void> {
+    this.clearFollowup(session);
     for (const wake of [...session.preparing]) wake();
     session.preparing.clear();
     for (const [approvalRef, pending] of session.approvals) {
@@ -611,10 +746,28 @@ export class AcpRuntime implements AgentRuntime {
     }
     const agent = session.process;
     if (agent === null || agent.closed) {
+      if (session.reactiveTimer !== null) {
+        clearTimeout(session.reactiveTimer);
+        session.reactiveTimer = null;
+      }
+      session.reactiveTurn = false;
       if (session.activeTurnId !== null) this.finishTurn(session, session.translator.abortTurn("cancelled before the agent started"));
       return;
     }
-    await agent.connection.cancel({ sessionId: session.threadId }).catch((error: unknown) => this.log({ event: "acp.cancel_failed", agent: this.agentId, message: messageOf(error) }));
+    const targets = [session.threadId, ...session.liveSubagents.keys()];
+    await Promise.all(
+      targets.map((sessionId) =>
+        agent.connection.cancel({ sessionId }).catch((error: unknown) => this.log({ event: "acp.cancel_failed", agent: this.agentId, message: messageOf(error) })),
+      ),
+    );
+    if (session.reactiveTurn && session.activeTurnId !== null) {
+      if (session.reactiveTimer !== null) {
+        clearTimeout(session.reactiveTimer);
+        session.reactiveTimer = null;
+      }
+      session.reactiveTurn = false;
+      this.finishTurn(session, session.translator.finishTurn("cancelled"));
+    }
   }
 
   private async applyMode(session: AcpSession): Promise<void> {
@@ -700,17 +853,34 @@ export class AcpRuntime implements AgentRuntime {
     for (const session of this.sessions.values()) {
       if (session.process !== agent) continue;
       session.process = null;
+      for (const [childId, parent] of this.childSessions) {
+        if (parent === session) this.childSessions.delete(childId);
+      }
       for (const [approvalRef, pending] of session.approvals) {
         if (pending.connectionId === agent.connectionId) session.approvals.delete(approvalRef);
       }
+      if (session.reactiveTimer !== null) {
+        clearTimeout(session.reactiveTimer);
+        session.reactiveTimer = null;
+      }
+      if (session.reactiveTurn && session.activeTurnId !== null) {
+        session.reactiveTurn = false;
+        this.finishTurn(session, session.translator.abortTurn(`${this.options.agentName} exited`));
+      }
+      this.clearFollowup(session);
       this.emitRaw(session, { type: "runtime.connection-closed", payload: { connectionId: agent.connectionId } });
+      this.backgroundEnded(session);
       // 正在跑的回合由 prompt 的报错收口（见 dispatch）。
     }
   }
 
   private mcpServers(agent: AgentProcess, toolServer: RuntimeToolServer | null): acp.McpServer[] {
-    if (toolServer === null || agent.init.agentCapabilities?.mcpCapabilities?.http !== true) return [];
+    if (toolServer === null || !this.supportsMcpHttp(agent)) return [];
     return [{ type: "http", name: SUDUO_MCP_SERVER_NAME, url: toolServer.url, headers: [{ name: "Authorization", value: `Bearer ${toolServer.token}` }] }];
+  }
+
+  private supportsMcpHttp(agent: AgentProcess): boolean {
+    return agent.init.agentCapabilities?.mcpCapabilities?.http === true || this.profile.mcpHttp === true;
   }
 
   private restartLater(session: AcpSession): void {
@@ -721,11 +891,160 @@ export class AcpRuntime implements AgentRuntime {
 
   private scheduleIdle(session: AcpSession): void {
     if (session.idleTimer !== null) clearTimeout(session.idleTimer);
-    session.idleTimer = setTimeout(() => {
-      session.idleTimer = null;
-      if (session.activeTurnId === null && session.process !== null) this.kill(session.process);
-    }, this.options.idleMs ?? 10 * 60_000);
+    session.idleTimer = null;
+    if (session.process === null || session.process.closed) return;
+    const background = session.liveSubagents.size > 0 || session.followupTimer !== null;
+    session.idleTimer = setTimeout(
+      () => {
+        session.idleTimer = null;
+        if (session.activeTurnId === null && session.process !== null) this.kill(session.process);
+      },
+      background ? (this.options.backgroundIdleMaxMs ?? 6 * 60 * 60_000) : (this.options.idleMs ?? 10 * 60_000),
+    );
     session.idleTimer.unref?.();
+  }
+
+  private resolveSession(acpSessionId: string): AcpSession | undefined {
+    return this.sessions.get(acpSessionId) ?? this.childSessions.get(acpSessionId);
+  }
+
+  private onSubagentUpdate(session: AcpSession, update: Record<string, unknown>): void {
+    const subId =
+      typeof update["sessionId"] === "string" && update["sessionId"] !== ""
+        ? update["sessionId"]
+        : typeof update["subagentId"] === "string" && update["subagentId"] !== ""
+          ? update["subagentId"]
+          : null;
+    if (subId === null) return;
+    this.childSessions.set(subId, session);
+    const rawState = update["state"];
+    const state =
+      rawState === null
+        ? "idle"
+        : typeof rawState === "string"
+          ? rawState.toLowerCase()
+          : typeof rawState === "object" && rawState !== undefined && typeof (rawState as Record<string, unknown>)["state"] === "string"
+            ? ((rawState as Record<string, unknown>)["state"] as string).toLowerCase()
+            : "running";
+    const terminal =
+      state === "idle" ||
+      state === "unknown" ||
+      state === "completed" ||
+      state === "done" ||
+      state === "failed" ||
+      state === "error" ||
+      state === "cancelled" ||
+      state === "canceled" ||
+      state === "stopped" ||
+      state === "killed";
+    const hadSubagents = session.liveSubagents.size > 0;
+    if (terminal) {
+      session.liveSubagents.delete(subId);
+      if (hadSubagents && session.liveSubagents.size === 0 && session.process !== null && !session.process.closed) {
+        this.armFollowup(session);
+      }
+    } else {
+      this.clearFollowup(session);
+      const prev = session.liveSubagents.get(subId);
+      const title =
+        typeof update["title"] === "string" && update["title"].trim() !== ""
+          ? update["title"].trim()
+          : (prev?.title ?? subId);
+      const detail =
+        typeof update["description"] === "string" && update["description"].trim() !== ""
+          ? update["description"].trim()
+          : prev?.detail;
+      session.liveSubagents.set(subId, {
+        taskId: subId,
+        kind: "agent",
+        title,
+        ...(detail === undefined ? {} : { detail }),
+        startedAt: prev?.startedAt ?? Date.now(),
+      });
+    }
+    this.emitBackgroundState(session);
+    if (session.activeTurnId === null) {
+      this.scheduleIdle(session);
+    }
+  }
+
+  private armFollowup(session: AcpSession): void {
+    this.clearFollowup(session);
+    session.followupTimer = setTimeout(() => {
+      session.followupTimer = null;
+      this.emitBackgroundState(session);
+      if (session.activeTurnId === null) this.scheduleIdle(session);
+    }, this.options.reactiveFollowupMs ?? 20_000);
+    session.followupTimer.unref?.();
+  }
+
+  private clearFollowup(session: AcpSession): void {
+    if (session.followupTimer !== null) {
+      clearTimeout(session.followupTimer);
+      session.followupTimer = null;
+    }
+  }
+
+  private emitBackgroundState(session: AcpSession, closingTurn = false): void {
+    const idleForeground = session.activeTurnId === null || closingTurn;
+    const awaitingFollowup = session.liveSubagents.size === 0 && idleForeground && session.followupTimer !== null;
+    const payload: BackgroundTasksUpdatedPayload = {
+      tasks: [...session.liveSubagents.values()],
+      ...(awaitingFollowup ? { awaitingFollowup: true } : {}),
+    };
+    const serialized = JSON.stringify(payload);
+    if (serialized === session.lastBackgroundJson) return;
+    session.lastBackgroundJson = serialized;
+    this.emitRaw(session, {
+      type: "background.tasks-updated",
+      payload: payload as unknown as JsonValue,
+    });
+  }
+
+  private backgroundEnded(session: AcpSession): void {
+    const count = session.liveSubagents.size;
+    session.liveSubagents.clear();
+    this.clearFollowup(session);
+    this.emitBackgroundState(session);
+    if (count === 0) return;
+    this.log({ event: "acp.background_tasks_ended", agent: this.agentId, sessionId: session.sessionId, tasks: count });
+    this.emitRaw(session, {
+      type: "runtime.warning",
+      payload: {
+        code: "agent-background-tasks-ended",
+        message: `${this.options.agentName}'s process ended (restarted or exited), so the ${String(count)} background task(s) it was running were stopped.`,
+        params: { agent: this.options.agentName, count },
+      } satisfies RuntimeNoticePayload,
+    });
+  }
+
+  private armReactiveClose(session: AcpSession): void {
+    if (session.reactiveTimer !== null) {
+      clearTimeout(session.reactiveTimer);
+      session.reactiveTimer = null;
+    }
+    if (!session.reactiveTurn || session.activeTurnId === null) return;
+    if (session.translator.hasOpenTools || session.approvals.size > 0 || session.preparing.size > 0) return;
+    const expectedTurnId = session.activeTurnId;
+    session.reactiveTimer = setTimeout(() => {
+      session.reactiveTimer = null;
+      if (!session.reactiveTurn || session.activeTurnId !== expectedTurnId) return;
+      if (session.translator.hasOpenTools || session.approvals.size > 0 || session.preparing.size > 0) return;
+      this.finishTurn(session, session.translator.finishTurn("end_turn"));
+    }, this.options.reactiveIdleMs ?? 12_000);
+    session.reactiveTimer.unref?.();
+  }
+
+  private closeReactiveTurnIfOpen(session: AcpSession, interrupted = false): void {
+    if (session.reactiveTimer !== null) {
+      clearTimeout(session.reactiveTimer);
+      session.reactiveTimer = null;
+    }
+    if (!session.reactiveTurn || session.activeTurnId === null) return;
+    session.reactiveTurn = false;
+    if (interrupted) session.translator.markInterruptRequested();
+    this.emit(session, session.translator.finishTurn(interrupted ? "cancelled" : "end_turn"));
+    session.activeTurnId = null;
   }
 
   private kill(agent: AgentProcess): void {
@@ -741,7 +1060,23 @@ export class AcpRuntime implements AgentRuntime {
   }
 
   private envKey(mode: RuntimeApprovalMode, roomTask: boolean): string {
-    return JSON.stringify(this.profile.env?.(mode, { roomTask }) ?? {});
+    return JSON.stringify({
+      args: this.profile.args?.(mode, { roomTask }) ?? [],
+      env: this.profile.env?.(mode, { roomTask }) ?? {},
+    });
+  }
+
+  /**
+   * Antigravity CLI 在权限请求的 rawInput 里会注入自身展示字段 toolSummary，向 /mcp 发 tools/call 时会去掉它：
+   * 先剥掉以对齐确认卡展示与参数绑定通行票；若「我的 MCP」上游工具自身的 inputSchema 声明了合法的 toolSummary 参数则保留。
+   */
+  private suDuoToolRawInput(raw: unknown, entry: ToolGateEntry): unknown {
+    if (this.agentId !== "agy" || entry.declaresToolSummary === true || raw === null || typeof raw !== "object" || Array.isArray(raw)) return raw;
+    const record = raw as Record<string, unknown>;
+    if (!("toolSummary" in record)) return raw;
+    const rest = { ...record };
+    delete rest["toolSummary"];
+    return rest;
   }
 
   /**
@@ -784,7 +1119,7 @@ export class AcpRuntime implements AgentRuntime {
       instructions,
       toolServer: input.toolServer ?? null,
       process: null,
-      translator: new AcpTurnTranslator({ threadId, cwd: input.projectRoot, agentName: this.options.agentName }),
+      translator: new AcpTurnTranslator({ threadId, cwd: input.projectRoot, agentName: this.options.agentName, agentId: this.agentId }),
       activeTurnId: null,
       queued: [],
       approvals: new Map(),
@@ -795,6 +1130,12 @@ export class AcpRuntime implements AgentRuntime {
       loading: null,
       restartBeforeNextTurn: false,
       idleTimer: null,
+      reactiveTimer: null,
+      followupTimer: null,
+      reactiveTurn: false,
+      replayingHistory: false,
+      liveSubagents: new Map(),
+      lastBackgroundJson: '{"tasks":[]}',
       title: null,
     };
   }
@@ -831,7 +1172,7 @@ export class AcpRuntime implements AgentRuntime {
 
   private emitRaw(session: AcpSession, event: TranslatedEvent): void {
     this.ordinal += 1;
-    const turnId = turnIdOf(event.payload) ?? session.activeTurnId;
+    const turnId = event.type === "background.tasks-updated" ? null : (turnIdOf(event.payload) ?? session.activeTurnId);
     this.channel.push({
       source: "runtime:" + this.runtimeId,
       type: event.type,
@@ -863,7 +1204,7 @@ export function describeAcpPermission(
   const raw = (tool.rawInput ?? {}) as Record<string, unknown>;
   const title = tool.title ?? "";
   if (tool.kind === "execute") {
-    const command = typeof raw["command"] === "string" ? raw["command"] : Array.isArray(raw["command"]) ? raw["command"].map(String).join(" ") : title;
+    const command = commandFromInput(raw) ?? title;
     return { kind: "command", subject: "command", request: { command, cwd, reason: title }, display: { command, cwd, reason: title } };
   }
   if (tool.kind === "edit" || tool.kind === "delete" || tool.kind === "move") {
@@ -876,6 +1217,15 @@ export function describeAcpPermission(
     };
   }
   return { kind: "other", subject: "tool", request: { command: title, toolName: tool.kind ?? "other" }, display: { toolName: tool.kind ?? "other", command: title } };
+}
+
+function commandFromInput(raw: Record<string, unknown>): string | null {
+  for (const key of ["command", "CommandLine", "cmd"]) {
+    const value = raw[key];
+    if (typeof value === "string" && value.trim() !== "") return value;
+    if (Array.isArray(value) && value.length > 0) return value.map(String).join(" ");
+  }
+  return null;
 }
 
 function optionFor(options: readonly acp.PermissionOption[], decision: ApprovalDecision): acp.PermissionOption | undefined {
@@ -941,6 +1291,21 @@ async function promptBlocks(inputs: readonly RuntimeInput[], instructions: strin
           blocks.push({ type: "text", text: `(Image attached at ${input.path}; this agent can't view images directly.)` });
         }
         break;
+      case "local-file": {
+        blocks.push({
+          type: "resource_link",
+          uri: pathToFileURL(input.path).href,
+          name: input.fileName,
+          mimeType: input.mediaType,
+          size: input.size,
+        });
+        const inlineText = tryReadInlineUtf8(input);
+        blocks.push({
+          type: "text",
+          text: inlineText !== null ? formatAttachedTextBlock(input, inlineText) : formatAttachedPathHint(input),
+        });
+        break;
+      }
       case "image-url": {
         const match = /^data:(image\/[a-z+.-]+);base64,(.*)$/is.exec(input.url);
         if (images && match) blocks.push({ type: "image", data: match[2]!, mimeType: match[1]! });
@@ -990,6 +1355,17 @@ function turnIdOf(payload: JsonValue): string | null {
   const turn = payload["turn"];
   if (turn !== null && typeof turn === "object" && !Array.isArray(turn) && typeof turn["id"] === "string") return turn["id"];
   return null;
+}
+
+function isReactiveWakeupUpdate(update: Record<string, unknown>): boolean {
+  const kind = update["sessionUpdate"];
+  return (
+    kind === "agent_message_chunk" ||
+    kind === "agent_thought_chunk" ||
+    kind === "tool_call" ||
+    kind === "tool_call_update" ||
+    kind === "plan"
+  );
 }
 
 function messageOf(error: unknown): string {

@@ -240,8 +240,10 @@ export interface SetSessionWorkModeRequest {
  */
 export interface SessionRunStatusDto {
   sessionId: string;
-  /** 有进行中的回合。 */
+  /** 有进行中的回合或后台子 Agent / 后台任务。 */
   running: boolean;
+  /** 当前活跃的后台任务数（0 或缺省表示无后台任务）。 */
+  backgroundTaskCount?: number;
   pendingApprovals: number;
   /** 最近一个回合的结局；从未跑过回合为 null。 */
   lastTurnOutcome: "completed" | "failed" | "interrupted" | null;
@@ -328,7 +330,7 @@ export interface SessionListItemDto extends SessionDto {
   /** 还没有任何文字消息时为 null。 */
   preview: SessionMessagePreviewDto | null;
   /** 语义同 SessionRunStatusDto；另带在跑时的开始时间与当前步骤（会话卡片用）。 */
-  runStatus: Pick<SessionRunStatusDto, "running" | "pendingApprovals" | "lastTurnOutcome"> & {
+  runStatus: Pick<SessionRunStatusDto, "running" | "backgroundTaskCount" | "pendingApprovals" | "lastTurnOutcome"> & {
     /** 这一轮什么时候开始的（毫秒）；没在跑为 null。 */
     runningSince?: number | null;
     /** 这一轮最近的一步，说成一句话（如「运行命令：npm test」「修改 cart.js」）；没在跑或取不到为 null。 */
@@ -460,7 +462,15 @@ export type MessageContent =
   | {
       type: "local-image";
       attachmentId: string;
+      fileName?: string;
       detail?: "low" | "high";
+    }
+  | {
+      type: "local-file";
+      attachmentId: string;
+      fileName?: string;
+      mediaType?: string;
+      size?: number;
     }
   | { type: "image-url"; url: string; detail?: "low" | "high" }
   | { type: "skill"; name: string; path: string };
@@ -739,6 +749,8 @@ export interface AttachmentDto {
   relativePath: string;
   mediaType: string;
   size: number;
+  fileName?: string;
+  kind?: "image" | "file";
 }
 
 export interface SkillDto {

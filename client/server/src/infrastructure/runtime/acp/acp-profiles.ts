@@ -7,8 +7,12 @@ import { SUDUO_MCP_TOOL_TIMEOUT_SEC, type RuntimeApprovalMode } from "@suduo/cli
 export interface AcpProfile {
   /** 各档位优先选的会话模式（ACP `modes` 或 category 为 mode 的配置项），按顺序找第一个有的。 */
   modes: Record<RuntimeApprovalMode, string[]>;
+  /** 按档位给进程追加的启动参数（改档位导致参数变化时会重启进程）。 */
+  args?(mode: RuntimeApprovalMode, context?: AcpLaunchContext): string[];
   /** 按档位给进程加的环境变量（改档位会重启进程）。roomTask：房间任务（ADR-0026，读不到 SuDuo 数据目录）。 */
   env?(mode: RuntimeApprovalMode, context?: AcpLaunchContext): Record<string, string>;
+  /** 实测支持 `session/new` 与 `session/load` 的 HTTP MCP，但 `initialize` 回包未声明 `mcpCapabilities.http: true`。 */
+  mcpHttp?: boolean;
 }
 
 /** 启动 Agent 进程时除档位以外的上下文。 */
@@ -61,6 +65,18 @@ function openCodeEnv(mode: RuntimeApprovalMode, context?: AcpLaunchContext): Rec
 }
 
 const PROFILES: Record<string, AcpProfile> = {
+  // Antigravity CLI（1.5.18 实测）：模式为 default（每步询问）/ accept-edits（自动改文件）/ auto（完全放行）/ plan（只读规划）；
+  // 只读档另以内置只读 research 子代理启动并关掉用户全局扩展（MCP / Skills / 子代理），保留会话级 SuDuo HTTP MCP。
+  agy: {
+    modes: {
+      readonly: ["plan"],
+      ask: ["default"],
+      auto: ["accept-edits"],
+      full: ["auto"],
+    },
+    args: (mode) => (mode === "readonly" ? ["--agent", "research", "--include-default-customizations=false"] : []),
+    mcpHttp: true,
+  },
   opencode: {
     modes: { ...GENERIC_MODES, ask: ["build"], auto: ["build"], full: ["build"], readonly: ["plan"] },
     env: openCodeEnv,

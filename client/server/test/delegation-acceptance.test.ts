@@ -894,3 +894,187 @@ describe("第三步：画像自己跟上", () => {
     expect(trialReply).toContain(`这次是「试一次」：用 suduo_agent_profile_update 把结果记进 Codex 的画像（evidence 填 ${trial.id}）`);
   });
 });
+
+describe("主理与执行支持 Antigravity CLI（Claude + agy 协作）", () => {
+  it("主理会话列 Agent 时区分本会话选定的执行 Agent 与其他 Agent、展示可选模型；派给未选 Agent 时按 ADR-0004 放行并附非阻塞提醒", async () => {
+    const context = setup();
+    context.sessions.setWorkMode(context.parent.id, "lead", ["agy"]);
+    const profiles = new AgentProfileService({
+      repository: context.profileRepository,
+      agents: () => [
+        { id: "agy", displayName: "Antigravity CLI", version: "1.2.0" },
+        { id: "codex", displayName: "Codex", version: "0.159.2" },
+      ],
+      resolveModel: (agentId) => ({
+        model: agentId === "agy" ? "gemini-2.5-pro" : "model-b",
+        effort: agentId === "agy" ? "high" : "high",
+      }),
+      projectName: () => "订单中心",
+    });
+    const tools = new DelegationTools({
+      service: context.service,
+      agents: () => [
+        { id: "agy", displayName: "Antigravity CLI", runtimeAvailable: true, enabled: true, status: "ready", readOnlyCapable: true } as never,
+        { id: "codex", displayName: "Codex", runtimeAvailable: true, enabled: true, status: "ready", readOnlyCapable: true } as never,
+      ],
+      usage: () => ({ running: 0, queued: 0 }),
+      profiles,
+      projectOf: () => context.project.id,
+      sessionWorkMode: (sessionId) => {
+        const s = context.sessions.getById(sessionId);
+        return s === null ? null : { workMode: s.workMode ?? "solo", workerAgentIds: s.workerAgentIds ?? [] };
+      },
+      modelsOf: (agentId) => (agentId === "agy" ? ["gemini-2.5-pro", "claude-sonnet-4-5"] : []),
+    });
+    const lead = context.ctx(context.parent.id);
+    const listed = context.textOf(tools.agentList(lead));
+    expect(listed).toContain("本会话选定的执行 Agent（自主派工只从这里选）：");
+    expect(listed).toContain("- agy（Antigravity CLI）· 就绪");
+    expect(listed).toContain("可选模型：gemini-2.5-pro、claude-sonnet-4-5");
+    expect(listed).toContain("本机其他可用 Agent（未纳入本会话执行分工");
+    expect(listed).toContain("- codex（Codex）· 就绪 · 可做只读评审");
+
+    const toSelected = context.textOf(
+      await tools.start(lead, {
+        agentId: "agy",
+        task: "快速修文案",
+        model: "gemini-2.5-pro",
+        reasoningEffort: "off",
+      }),
+    );
+    expect(toSelected).not.toContain("[注：");
+    expect(context.childModels.at(-1)).toEqual({ model: "gemini-2.5-pro", reasoningEffort: "off" });
+
+    const toOther = context.textOf(await tools.start(lead, { agentId: "codex", task: "用户口头让 Codex 顺便查一下" }));
+    expect(toOther).toContain("[注：Codex 不在本会话选定的执行 Agent（Antigravity CLI）里");
+  });
+
+  it("子会话有后台子 Agent 与响应式唤醒回合时不提前结算；等唤醒回合交回并结束才量核实结果，取消时一并停后台任务", async () => {
+    const database = openBetterSqlite3Database(":memory:");
+    runMigrations(database);
+    closers.push(() => database.close());
+    const projects = new ProjectRepository(database);
+    const sessions = new SessionRepository(database);
+    const delegations = new DelegationRepository(database);
+    const project = projects.create({ name: "订单中心", rootPath: ROOT, rootPathKey: ROOT });
+    const parent = sessions.create({ projectId: project.id, title: "导出对账单", state: "active", agentId: "claude-code", approvalMode: "auto" });
+    sessions.setWorkMode(parent.id, "lead", ["agy"]);
+    const broker = new EventBroker();
+    const rounds = new Map<string, ProjectedRound[]>();
+    const interrupted: Array<{ sessionId: string; turnId: string }> = [];
+    const service = new DelegationService({
+      delegations,
+      sessions,
+      threads: { getPrimary: (sessionId) => ({ id: "binding-" + sessionId, threadRef: { runtimeId: "acp-agy", runtimeKind: "acp", threadId: "t-" + sessionId } }) as never },
+      approvals: { countPendingBySession: () => 0 },
+      ledger: { append: () => ({ seq: 1 }) as never } as never,
+      broker,
+      messages: { send: async () => ({ turnRef: { turnId: "turn-init" } }) },
+      clientTurnId: stableClientTurnId,
+      mergesIntoRunningTurn: () => false,
+      interrupt: async (sessionId, turnId) => {
+        interrupted.push({ sessionId, turnId });
+      },
+      scheduler: { sessionRunning: () => false, cancel: () => true, queuePosition: () => null },
+      rounds: (sessionId) => rounds.get(sessionId) ?? [],
+      createChild: async ({ parent: source, agentId, task }) => {
+        const child = sessions.create({
+          projectId: source.projectId,
+          title: task,
+          state: "active",
+          agentId,
+          graph: { parentSessionId: source.id, rootSessionId: source.id, relation: "delegate" },
+        });
+        return { id: child.id } as SessionDto;
+      },
+      agentProblem: () => null,
+      agentName: (agentId) => (agentId === "agy" ? "Antigravity CLI" : agentId),
+      workspaceRoot: () => ROOT,
+      now: () => 5_000,
+    });
+    const emitChild = (childId: string, type: string, payload: JsonValue, turnId: string | null = null) =>
+      broker.publish({
+        seq: 1,
+        eventId: "ev",
+        sessionId: childId,
+        source: "test",
+        type,
+        payload,
+        threadRef: { runtimeId: "acp-agy", runtimeKind: "acp", threadId: "t-" + childId },
+        turnRef: turnId === null ? null : { threadId: "t-" + childId, turnId },
+        ts: 5_000,
+      } as unknown as EventEnvelope<string, JsonValue>);
+
+    const d1 = await service.start({ parentSessionId: parent.id, agentId: "agy", task: "实现导出接口", origin: "agent", brief: BRIEF, autoHandback: false });
+    const child1 = d1.childSessionId!;
+    // 1. 首轮里起了后台子 Agent，首轮结束后委派仍应保持 running
+    emitChild(child1, "background.tasks-updated", { tasks: [{ taskId: "sub-1", kind: "agent", title: "Subworker" }] });
+    rounds.set(child1, [round({ answer: "已启动后台子 Agent 处理中…" })]);
+    emitChild(child1, "turn.completed", { turn: { id: "turn-init", status: "completed" } }, "turn-init");
+    expect(service.get(d1.id).status).toBe("running");
+
+    // 2. 子 Agent 刚结束、等待响应式唤醒（awaitingFollowup: true）：仍保持 running
+    emitChild(child1, "background.tasks-updated", { tasks: [], awaitingFollowup: true });
+    expect(service.get(d1.id).status).toBe("running");
+
+    // 3. 响应式唤醒回合（trigger: "agent"）开始并清掉 awaitingFollowup：继续等该唤醒回合结束
+    emitChild(child1, "turn.started", { turn: { id: "turn-wakeup", status: "inProgress", trigger: "agent" } }, "turn-wakeup");
+    emitChild(child1, "background.tasks-updated", { tasks: [] });
+    expect(service.get(d1.id).status).toBe("running");
+
+    // 4. 唤醒回合里跑过验证命令、改了文件、调了交回单并收口：此时委派才完成，核实结果完整包含唤醒回合产物
+    rounds.set(child1, [
+      round({ answer: "已启动后台子 Agent 处理中…" }),
+      round({
+        index: 2,
+        seq: 2,
+        answer: "子 Agent 已完成并核实通过",
+        commands: [{ command: "pnpm test export", exitCode: 0, output: "PASS" }],
+        files: [{ path: `${ROOT}/server/src/export/statement.ts`, kind: "add", diff: "export const ok = true;\n" }],
+      }),
+    ]);
+    service.submit(child1, {
+      summary: "完成了对账单导出",
+      criteria: [
+        { index: 1, status: "done", evidence: "statement.ts" },
+        { index: 2, status: "done", evidence: "empty csv" },
+      ],
+      notDone: [],
+      deviations: [],
+      assumptions: [],
+      commands: [{ command: "pnpm test export", passed: true }],
+    });
+    emitChild(child1, "turn.completed", { turn: { id: "turn-wakeup", status: "completed" } }, "turn-wakeup");
+
+    const finished = service.get(d1.id);
+    expect(finished.status).toBe("completed");
+    expect(finished.result?.finalMessage).toBe("子 Agent 已完成并核实通过");
+    expect(finished.submission?.summary).toBe("完成了对账单导出");
+    expect(finished.facts?.commands).toEqual([{ command: "pnpm test export", result: "passed", exitCode: 0 }]);
+    expect(finished.facts?.outOfScope).toBe(0);
+
+    // 5. 前台回合已结束但后台子 Agent 仍在跑时取消委派（含返工轮）：发出 turnId: "" 停后台任务并清掉返工结论
+    const d2 = await service.start({ parentSessionId: parent.id, agentId: "agy", task: "另一项后台任务", origin: "agent", autoHandback: false });
+    const child2 = d2.childSessionId!;
+    rounds.set(child2, [round({ answer: "第一轮先交了" })]);
+    emitChild(child2, "turn.completed", { turn: { id: "turn-init", status: "completed" } }, "turn-init");
+    await service.verdict(d2.id, { verdict: "rework", by: "agent", issues: [{ category: "defect", problem: "漏了空行处理" }] });
+    emitChild(child2, "background.tasks-updated", { tasks: [{ taskId: "sub-2", kind: "agent", title: "Long runner" }] });
+    emitChild(child2, "turn.completed", { turn: { id: "turn-init", status: "completed" } }, "turn-init");
+    expect(service.get(d2.id).status).toBe("running");
+    const cancelled = await service.cancel(d2.id);
+    expect(cancelled.status).toBe("cancelled");
+    expect(service.get(d2.id).verdict).toBeNull();
+    expect(interrupted).toContainEqual({ sessionId: child2, turnId: "" });
+
+    // 6. 后台子 Agent 运行期间子进程崩溃（agent-background-tasks-ended）：记为 failed，不被首轮 completed 掩盖
+    const d3 = await service.start({ parentSessionId: parent.id, agentId: "agy", task: "后台崩溃任务", origin: "agent", autoHandback: false });
+    const child3 = d3.childSessionId!;
+    emitChild(child3, "background.tasks-updated", { tasks: [{ taskId: "sub-3", kind: "agent", title: "Crasher" }] });
+    emitChild(child3, "turn.completed", { turn: { id: "turn-init", status: "completed" } }, "turn-init");
+    expect(service.get(d3.id).status).toBe("running");
+    emitChild(child3, "runtime.warning", { code: "agent-background-tasks-ended", message: "Antigravity CLI exited" });
+    emitChild(child3, "background.tasks-updated", { tasks: [] });
+    expect(service.get(d3.id)).toMatchObject({ status: "failed", error: "Antigravity CLI exited" });
+  });
+});

@@ -28,23 +28,74 @@ export class DelegationTools {
       profiles?: Pick<AgentProfileService, "summaryLines" | "fullText" | "leadUpdate" | "modelLabel">;
       /** 会话所属的本机项目（画像里「只在本项目」的条目据此取）。 */
       projectOf?(sessionId: string): string | null;
+      /** 当前会话的分工（主理 + 执行时区分本会话选定的执行 Agent 与其他可用 Agent）。 */
+      sessionWorkMode?(sessionId: string): { workMode: "solo" | "lead"; workerAgentIds: string[] } | null;
+      /** 这家 Agent 已缓存的可选模型 ID 列表（供主理按难度选模型）。 */
+      modelsOf?(agentId: string): string[];
     },
   ) {}
 
   agentList(ctx: ToolSessionContext): ToolResult {
-    const r = messagesFor(ctx.locale).delegation.reply;
-    const usable = this.deps
-      .agents()
-      .filter((agent) => agent.runtimeAvailable && agent.enabled && (agent.status === "ready" || agent.status === "installed" || agent.status === "checking"));
-    if (usable.length === 0) return textResult(r.noAgents);
+    const t = messagesFor(ctx.locale);
+    const r = t.delegation.reply;
+    const allAgents = this.deps.agents();
+    const usable = allAgents.filter(
+      (agent) => agent.runtimeAvailable && agent.enabled && (agent.status === "ready" || agent.status === "installed" || agent.status === "checking"),
+    );
+    const modeInfo = this.deps.sessionWorkMode?.(ctx.sessionId) ?? null;
+    const leadWorkerIds = modeInfo?.workMode === "lead" && modeInfo.workerAgentIds.length > 0 ? modeInfo.workerAgentIds : null;
+    if (usable.length === 0 && leadWorkerIds === null) return textResult(r.noAgents);
+
+    const projectId = this.deps.projectOf?.(ctx.sessionId) ?? null;
+    const renderAgentDetail = (agent: AgentDto): string[] => {
+      const usage = this.deps.usage(agent.id);
+      const statusText = r.agentStatus[agent.status] ?? r.agentStatus["unknown"]!;
+      const out = [r.agentLine(agent.id, agent.displayName, statusText, usage.running, usage.queued)];
+      const models = (this.deps.modelsOf?.(agent.id) ?? []).slice(0, 12);
+      if (models.length > 0) out.push(t.acceptance.lead.modelsLine(models));
+      // 画像摘要（每次给最新的，不写进开场）：统计、档位、派工须知条数、近期问题。
+      if (this.deps.profiles !== undefined) out.push(...this.deps.profiles.summaryLines(agent.id, ctx.locale, projectId));
+      return out;
+    };
+
+    if (leadWorkerIds !== null) {
+      const selectedSet = new Set(leadWorkerIds);
+      const usableById = new Map(usable.map((agent) => [agent.id, agent]));
+      const selectedUsable = leadWorkerIds.flatMap((id) => {
+        const found = usableById.get(id);
+        return found === undefined ? [] : [found];
+      });
+      const unavailableNames = leadWorkerIds
+        .filter((id) => !usableById.has(id))
+        .map((id) => allAgents.find((agent) => agent.id === id)?.displayName ?? id);
+      const others = usable.filter((agent) => !selectedSet.has(agent.id));
+      const lines: string[] = [t.acceptance.lead.selectedWorkersHeader];
+      if (selectedUsable.length === 0) {
+        if (unavailableNames.length === 0) lines.push(r.noAgents);
+      } else {
+        for (const agent of selectedUsable) lines.push(...renderAgentDetail(agent));
+      }
+      if (unavailableNames.length > 0) {
+        lines.push(t.acceptance.lead.selectedWorkersUnavailable(unavailableNames));
+      }
+      if (others.length > 0) {
+        lines.push("", t.acceptance.lead.otherAgentsHeader);
+        for (const agent of others) {
+          const statusText = r.agentStatus[agent.status] ?? r.agentStatus["unknown"]!;
+          lines.push(t.acceptance.lead.otherAgentLine(agent.id, agent.displayName, statusText, agent.readOnlyCapable));
+        }
+      }
+      if (this.deps.profiles !== undefined && selectedUsable.length > 0) {
+        lines.push("", t.acceptance.profile.listHint);
+      }
+      return textResult(lines.join("\n"));
+    }
+
     const lines = [r.agentsHeader];
     for (const agent of usable) {
-      const usage = this.deps.usage(agent.id);
-      lines.push(r.agentLine(agent.id, agent.displayName, r.agentStatus[agent.status] ?? r.agentStatus["unknown"]!, usage.running, usage.queued));
-      // 画像摘要（每次给最新的，不写进开场）：统计、档位、派工须知条数、近期问题。
-      if (this.deps.profiles !== undefined) lines.push(...this.deps.profiles.summaryLines(agent.id, ctx.locale, this.deps.projectOf?.(ctx.sessionId) ?? null));
+      lines.push(...renderAgentDetail(agent));
     }
-    if (this.deps.profiles !== undefined) lines.push("", messagesFor(ctx.locale).acceptance.profile.listHint);
+    if (this.deps.profiles !== undefined) lines.push("", t.acceptance.profile.listHint);
     return textResult(lines.join("\n"));
   }
 
@@ -76,6 +127,12 @@ export class DelegationTools {
       const lines = [r.started(delegation.id, delegation.agentName, r.status[delegation.status] ?? delegation.status)];
       if (delegation.error !== null) lines.push(r.error(delegation.error));
       if (delegation.childSessionId !== null) lines.push(r.childSession(delegation.childSessionId));
+      const modeInfo = this.deps.sessionWorkMode?.(ctx.sessionId) ?? null;
+      if (modeInfo?.workMode === "lead" && modeInfo.workerAgentIds.length > 0 && !modeInfo.workerAgentIds.includes(agentId)) {
+        const allAgents = this.deps.agents();
+        const selectedNames = modeInfo.workerAgentIds.map((id) => allAgents.find((item) => item.id === id)?.displayName ?? id);
+        lines.push(t.acceptance.lead.outsideSelectedWorkers(delegation.agentName, selectedNames));
+      }
       return textResult(lines.join("\n"), delegation.status !== "failed");
     } catch (error) {
       return failure(error instanceof ApiError ? error.render(t) : String(error));

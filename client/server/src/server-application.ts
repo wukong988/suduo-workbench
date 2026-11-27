@@ -1203,6 +1203,18 @@ export function createSuDuoApplication(
       },
       profiles: agentProfiles,
       projectOf: (sessionId) => sessions.getById(sessionId)?.projectId ?? null,
+      sessionWorkMode: (sessionId) => {
+        const current = sessions.getById(sessionId);
+        if (current === null) return null;
+        return current.workMode === "lead" && (current.workerAgentIds?.length ?? 0) > 0
+          ? { workMode: "lead", workerAgentIds: current.workerAgentIds ?? [] }
+          : { workMode: "solo", workerAgentIds: [] };
+      },
+      modelsOf: (agentId) => {
+        const cached = agentModels.get(agentId);
+        if (cached !== null) return cached.items.map((item) => item.model);
+        return agentId === "claude-code" ? ["opus", "sonnet", "haiku"] : [];
+      },
     }),
   );
   const eventStream = new SessionEventStream(
@@ -1454,8 +1466,12 @@ export function createSuDuoApplication(
       removeAgentKind: (kind) => presence.removeKind(kind),
     },
     remoteEvents,
-    // 只有后台任务在跑（回合已结束）的 Claude 会话也算：退出、更新会把这些任务一起结束。
-    systemActivity: { runningSessions: () => events.countRunningSessionsAfter(startupSeq) + claudeRuntime.backgroundOnlySessions() },
+    // 只有后台任务在跑（回合已结束）的各家 Agent 会话也算：退出、更新会把这些任务一起结束。
+    systemActivity: {
+      runningSessions: () =>
+        events.countRunningSessionsAfter(startupSeq) +
+        registry.list().reduce((sum, registered) => sum + (registered.backgroundOnlySessions?.() ?? 0), 0),
+    },
     ...(options.runMode === undefined ? {} : { runMode: options.runMode }),
     ...(options.instanceId === undefined ? {} : { instanceId: options.instanceId }),
     localFiles: new LocalFileService(),
@@ -1594,6 +1610,9 @@ async function restoreAttachedThreads(input: {
   for (const binding of input.threads.listAttached()) {
     if (input.signal.aborted) {
       return;
+    }
+    if (!binding.primary) {
+      continue;
     }
     if (input.runtimeId !== undefined && binding.threadRef.runtimeId !== input.runtimeId) {
       continue;

@@ -2,8 +2,8 @@ import type { RoomFileDto, RoomFileKind } from "@suduo/cloud-contracts";
 import { DownloadIcon, EyeIcon, FileIcon, FileTextIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { api } from "../../../api/client.js";
+import { ImageLightboxDialog } from "../../../components/ImageLightbox.js";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatBytes } from "../../requirements/format.js";
 import { useT } from "../../../i18n/provider.js";
 
@@ -38,7 +38,7 @@ export function RoomFiles({ files }: { files: readonly RoomFileDto[] }) {
   if (files.length === 0) return null;
   return (
     <div className="mt-1.5" data-testid="room-files">
-      <FileGallery files={files} urlFor={api.roomFileUrl} />
+      <FileGallery files={files} urlFor={api.roomFileUrl} previewDocuments />
     </div>
   );
 }
@@ -94,17 +94,29 @@ export function FileGallery({
             />,
           );
         }
+        if (file.contentType.startsWith("audio/")) {
+          return withActions(
+            file,
+            <audio
+              key={file.id}
+              controls
+              preload="metadata"
+              src={urlFor(file.id, "inline")}
+              aria-label={t.rooms.files.audio(file.fileName)}
+              className="h-10 max-w-[min(360px,100%)]"
+              data-testid="room-audio"
+            />,
+          );
+        }
         return <FileCard key={file.id} file={file} urlFor={urlFor} extra={actions?.(file)} previewDocuments={previewDocuments} />;
       })}
-      <Dialog open={preview !== null} onOpenChange={(open) => !open && setPreview(null)}>
-        <DialogContent size="lg" className="max-w-[min(1100px,calc(100vw-32px))]">
-          <DialogHeader>
-            <DialogTitle className="truncate">{preview?.fileName}</DialogTitle>
-            <DialogDescription className="sr-only">{t.rooms.files.imagePreview}</DialogDescription>
-          </DialogHeader>
-          {preview === null ? null : <Lightbox key={preview.id} file={preview} urlFor={urlFor} />}
-        </DialogContent>
-      </Dialog>
+      <ImageLightboxDialog
+        open={preview !== null}
+        onOpenChange={(open) => !open && setPreview(null)}
+        title={preview?.fileName ?? ""}
+        src={preview === null ? "" : urlFor(preview.id, "inline")}
+        {...(preview === null ? {} : { downloadUrl: urlFor(preview.id), downloadName: preview.fileName })}
+      />
     </div>
   );
 }
@@ -153,7 +165,13 @@ function FileCard({
   previewDocuments?: boolean;
 }) {
   const t = useT();
-  const document = file.contentType.startsWith("text/") || file.contentType === "application/pdf";
+  const contentType = file.contentType.split(";")[0]?.trim().toLowerCase() ?? "";
+  const document =
+    (contentType.startsWith("text/") && contentType !== "text/html") ||
+    contentType === "application/pdf" ||
+    contentType === "application/json" ||
+    contentType === "application/x-ndjson" ||
+    contentType === "application/xml";
   const Icon = document ? FileTextIcon : FileIcon;
   return (
     <div className="flex h-12 max-w-[360px] min-w-[220px] items-center gap-2.5 rounded-md border border-border bg-card pr-1.5 pl-3" data-testid="room-file-card">
@@ -163,8 +181,8 @@ function FileCard({
         <span className="text-caption text-subtle-foreground">{formatBytes(file.sizeBytes)}</span>
       </div>
       {extra}
-      {/* 文本按纯文本内联、html 与 svg 不内联（云端规则），这里只给 PDF 与 text/*（不含 html）开预览。 */}
-      {previewDocuments && document && file.contentType !== "text/html" ? (
+      {/* 文本/代码/JSON 按纯文本内联、html 与 svg 不内联（云端规则），这里给可安全内联的文档开预览。 */}
+      {previewDocuments && document ? (
         <Button asChild size="icon-sm" variant="ghost">
           <a href={urlFor(file.id, "inline")} target="_blank" rel="noreferrer" aria-label={t.rooms.files.preview(file.fileName)}>
             <EyeIcon />
@@ -176,42 +194,6 @@ function FileCard({
           <DownloadIcon />
         </a>
       </Button>
-    </div>
-  );
-}
-
-function Lightbox({ file, urlFor }: { file: DisplayFile; urlFor: FileUrl }) {
-  const t = useT();
-  const [broken, setBroken] = useState(false);
-  if (broken) {
-    return (
-      <div className="flex flex-col items-center gap-3 rounded-md bg-muted px-6 py-10 text-center">
-        <p className="m-0 text-small text-muted-foreground">{t.rooms.files.previewUnavailable}</p>
-        <Button asChild variant="secondary">
-          <a href={urlFor(file.id)} download={file.fileName}>
-            <DownloadIcon />
-            {t.rooms.files.downloadAction}
-          </a>
-        </Button>
-      </div>
-    );
-  }
-  return (
-    <div className="flex flex-col gap-3">
-      <img
-        src={urlFor(file.id, "inline")}
-        alt={file.fileName}
-        className="max-h-[70vh] w-full rounded-md bg-muted object-contain"
-        onError={() => setBroken(true)}
-      />
-      <div className="flex justify-end">
-        <Button asChild size="sm" variant="secondary">
-          <a href={urlFor(file.id)} download={file.fileName}>
-            <DownloadIcon />
-            {t.rooms.files.downloadOriginal}
-          </a>
-        </Button>
-      </div>
     </div>
   );
 }

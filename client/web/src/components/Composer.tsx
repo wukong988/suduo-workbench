@@ -10,27 +10,33 @@ import {
 import type { SendMessageAccepted, SessionListItemDto, SkillDto } from "@suduo/client-contracts";
 import { api } from "../api/client.js";
 import { formatBytes, formatDuration, isSubPath, messageOf } from "../ui/format.js";
-import { ArrowUpIcon, FileIcon, ImageIcon, MessagesSquareIcon, SplitIcon, SquareIcon, XIcon, ZapIcon } from "lucide-react";
+import { ArrowUpIcon, FileIcon, FileTextIcon, ImageIcon, MessagesSquareIcon, PaperclipIcon, SplitIcon, SquareIcon, XIcon, ZapIcon } from "lucide-react";
 import { sessionLinkText } from "../features/sessions/session-links.js";
 import type { SessionUiStatus } from "../ui/session-status.js";
 import type { ContextUsage } from "../event-projection/timeline.js";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
+import { ImageLightboxDialog } from "./ImageLightbox.js";
 import { useCarried, useCarrySource, useLossCheck, useT } from "../i18n/provider.js";
 import {
   buildMessageContent,
+  inferAttachmentKind,
   type PausedReason,
+  type QueueAttachmentMeta,
   type QueueItem,
   type QueueStatus,
 } from "../session/queue.js";
 
 /**
- * 输入框里的附件草稿：只需要 id 就能发送；size 只用于 chip 显示，
- * 从队列取回时可能没有（不伪造 AttachmentDto，它的 size 必填）。
+ * 输入框里的附件草稿：只需要 id 就能发送；size / fileName / kind 用于 chip 显示与区分图片/文件，
+ * 从队列取回时可能只有 id（不伪造 AttachmentDto，它的 size 必填）。
  */
 export interface DraftAttachment {
   id: string;
   size?: number;
+  fileName?: string;
+  mediaType?: string;
+  kind?: "image" | "file";
 }
 
 /** 排队的一份草稿（PR5）：与发送用同一套内容组装；skill 连 name 一起交出去。 */
@@ -38,6 +44,7 @@ export interface QueueDraft {
   text: string;
   skill: { name: string; path: string } | undefined;
   attachmentIds: string[];
+  attachments?: QueueAttachmentMeta[];
 }
 
 /**
@@ -62,6 +69,8 @@ export interface ComposerQueue {
  */
 export interface ComposerRunState {
   status: SessionUiStatus;
+  /** 前台回合已结束、仅剩后台任务在跑时的任务数量。 */
+  backgroundCount?: number;
   /** 「正在执行 pnpm test」；没有步骤时为 null。 */
   stepText: string | null;
   /** 本页实时见过该回合开始时才有；null 表示只显示「运行中」，不显示时长。 */
@@ -138,6 +147,8 @@ export function Composer(props: {
   delegateAgents?: ReadonlyArray<{ id: string; name: string }>;
   /** 消息里 @ 了 Agent：不发给本会话的 Agent，而是开一个委派。 */
   onDelegate?(agentId: string, task: string): Promise<void>;
+  /** 点击草稿里的非图片附件 chip 时在右侧预览面板打开。 */
+  onOpenAttachment?(relativePath: string): void;
 }) {
   const t = useT();
   const copy = t.workbench.composer;
@@ -163,6 +174,7 @@ export function Composer(props: {
    */
   const sessionRef = useRef(props.sessionId);
   const [palette, setPalette] = useState<PaletteState | null>(null);
+  const [previewImage, setPreviewImage] = useState<{ title: string; src: string } | null>(null);
   const [fileIndex, setFileIndex] = useState<FileIndexCache | null>(null);
   /** 「@」面板里可以引用的本机会话（多 Agent 协作 S7）：第一次打开面板时取一次。 */
   const [referable, setReferable] = useState<SessionListItemDto[] | null>(null);
@@ -473,6 +485,7 @@ export function Composer(props: {
       text,
       skill,
       attachmentIds: attachments.map((attachment) => attachment.id),
+      attachments,
     });
     if (content.length === 0) {
       return;
@@ -522,6 +535,7 @@ export function Composer(props: {
       text: text.trim(),
       skill: skill === undefined ? undefined : { name: skill.name, path: skill.path },
       attachmentIds: attachments.map((attachment) => attachment.id),
+      ...(attachments.length === 0 ? {} : { attachments: attachments.map((attachment) => ({ ...attachment })) }),
     };
     if (draft.text === "" && draft.skill === undefined && draft.attachmentIds.length === 0) {
       return;
@@ -548,11 +562,15 @@ export function Composer(props: {
     if (item.skill !== undefined) {
       props.onSkillPath(item.skill.path);
     }
+    const metaById = new Map((item.attachments ?? []).map((meta) => [meta.id, meta] as const));
     setAttachments((current) => [
       ...current,
       ...item.attachmentIds
         .filter((attachmentId) => !current.some((entry) => entry.id === attachmentId))
-        .map((attachmentId) => ({ id: attachmentId })),
+        .map((attachmentId): DraftAttachment => {
+          const meta = metaById.get(attachmentId);
+          return meta === undefined ? { id: attachmentId } : { ...meta };
+        }),
     ]);
     pendingCaret.current = null;
     textareaRef.current?.focus();
@@ -561,28 +579,35 @@ export function Composer(props: {
   const queueActive = props.runState !== undefined && isActiveRun(props.runState.status);
 
   const uploadFiles = async (files: File[]) => {
-    const images = files.filter((file) => file.type.startsWith("image/"));
-    if (files.length > 0 && images.length === 0) {
-      props.onError(copy.imagesOnly);
-      return;
-    }
-    if (images.length === 0 || !props.projectId) {
+    if (files.length === 0 || !props.projectId) {
       return;
     }
     setUploading(true);
     try {
       const uploaded = await Promise.all(
-        images.map(async (file) =>
-          api.uploadAttachment(
+        files.map(async (rawFile) => {
+          const normalizedFile = ensureFileName(rawFile);
+          if (typeof api.uploadFileAttachment === "function") {
+            return api.uploadFileAttachment(props.projectId, normalizedFile);
+          }
+          return api.uploadAttachment(
             props.projectId,
-            file.type,
-            arrayBufferToBase64(await file.arrayBuffer()),
-          ),
-        ),
+            normalizedFile.type || "application/octet-stream",
+            arrayBufferToBase64(await normalizedFile.arrayBuffer()),
+          );
+        }),
       );
       setAttachments((current) => [
         ...current,
-        ...uploaded.map((attachment) => ({ id: attachment.id, size: attachment.size })),
+        ...uploaded.map(
+          (attachment): DraftAttachment => ({
+            id: attachment.id,
+            size: attachment.size,
+            ...(attachment.fileName ? { fileName: attachment.fileName } : {}),
+            ...(attachment.mediaType ? { mediaType: attachment.mediaType } : {}),
+            ...(attachment.kind ? { kind: attachment.kind } : {}),
+          }),
+        ),
       ]);
     } catch (cause) {
       props.onError(messageOf(cause));
@@ -592,14 +617,12 @@ export function Composer(props: {
   };
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-    const images = [...event.clipboardData.files].filter((file) =>
-      file.type.startsWith("image/"),
-    );
-    if (images.length === 0) {
+    const pastedFiles = [...event.clipboardData.files];
+    if (pastedFiles.length === 0) {
       return;
     }
     event.preventDefault();
-    void uploadFiles(images);
+    void uploadFiles(pastedFiles);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -776,19 +799,15 @@ export function Composer(props: {
               </span>
             )}
             {attachments.map((attachment) => (
-              <span
-                className="inline-flex h-6 items-center gap-1 rounded-sm bg-muted pr-1 pl-2 text-caption text-muted-foreground"
-                data-testid="attachment-chip"
-                data-attachment-id={attachment.id}
+              <DraftAttachmentChip
                 key={attachment.id}
-              >
-                <ImageIcon size={12} />
-                {attachment.size === undefined ? copy.image : copy.imageWithSize(formatBytes(attachment.size))}
-                <ChipRemove
-                  label={copy.removeImage}
-                  onClick={() => setAttachments((current) => current.filter((item) => item.id !== attachment.id))}
-                />
-              </span>
+                attachment={attachment}
+                projectId={props.projectId}
+                copy={copy}
+                onPreviewImage={(target) => setPreviewImage(target)}
+                onOpenFile={props.onOpenAttachment}
+                onRemove={() => setAttachments((current) => current.filter((item) => item.id !== attachment.id))}
+              />
             ))}
           </div>
         )}
@@ -822,10 +841,10 @@ export function Composer(props: {
             title={copy.attachImage}
             onClick={() => fileInputRef.current?.click()}
           >
-            {uploading ? <Spinner size="sm" /> : <ImageIcon size={15} />}
-            {copy.image}
+            {uploading ? <Spinner size="sm" /> : <PaperclipIcon size={15} />}
+            {copy.attach}
           </button>
-          <input ref={fileInputRef} type="file" accept="image/*" multiple hidden onChange={onPickFiles} />
+          <input ref={fileInputRef} type="file" multiple hidden onChange={onPickFiles} />
           {props.settingsSlot}
           {props.modelSlot}
           <div className="flex-1" />
@@ -870,8 +889,129 @@ export function Composer(props: {
           </button>
         </div>
       </div>
+      <ImageLightboxDialog
+        open={previewImage !== null}
+        onOpenChange={(open) => !open && setPreviewImage(null)}
+        title={previewImage?.title ?? ""}
+        src={previewImage?.src ?? ""}
+      />
     </div>
   );
+}
+
+function DraftAttachmentChip({
+  attachment,
+  projectId,
+  copy,
+  onPreviewImage,
+  onOpenFile,
+  onRemove,
+}: {
+  attachment: DraftAttachment;
+  projectId: string;
+  copy: ReturnType<typeof useT>["workbench"]["composer"];
+  onPreviewImage(target: { title: string; src: string }): void;
+  onOpenFile: ((relativePath: string) => void) | undefined;
+  onRemove(): void;
+}) {
+  const [thumbBroken, setThumbBroken] = useState(false);
+  const kind = inferAttachmentKind(attachment.id, attachment.kind, attachment.mediaType);
+  const relativePath = `.suduo/attachments/${attachment.id}`;
+
+  if (kind === "file") {
+    const leaf = attachment.fileName ?? attachment.id.slice(attachment.id.lastIndexOf("/") + 1);
+    const label = attachment.size === undefined ? leaf : copy.fileWithSize(leaf, formatBytes(attachment.size));
+    const canOpen = projectId !== "" && onOpenFile !== undefined;
+    const isTextOrPdf =
+      attachment.mediaType !== undefined &&
+      (attachment.mediaType.startsWith("text/") || attachment.mediaType === "application/pdf");
+    const Icon = isTextOrPdf ? FileTextIcon : FileIcon;
+    return (
+      <span
+        className="inline-flex h-7 max-w-[260px] items-center gap-1 rounded-sm bg-muted pr-1 pl-2 text-caption text-muted-foreground"
+        data-testid="attachment-chip"
+        data-attachment-id={attachment.id}
+        data-attachment-kind="file"
+      >
+        <button
+          type="button"
+          disabled={!canOpen}
+          className={cn(
+            "inline-flex min-w-0 items-center gap-1.5 rounded-xs outline-none",
+            canOpen && "cursor-pointer hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+          )}
+          title={leaf}
+          onClick={() => canOpen && onOpenFile(relativePath)}
+        >
+          <Icon size={12} className="shrink-0" />
+          <span className="truncate">{label}</span>
+        </button>
+        <ChipRemove label={copy.removeAttachment(leaf)} onClick={onRemove} />
+      </span>
+    );
+  }
+
+  const hasCustomName =
+    attachment.fileName !== undefined &&
+    attachment.fileName !== "" &&
+    attachment.fileName !== attachment.id;
+  const displayTitle = hasCustomName ? attachment.fileName! : copy.image;
+  const label =
+    attachment.size === undefined
+      ? displayTitle
+      : hasCustomName
+        ? copy.fileWithSize(attachment.fileName!, formatBytes(attachment.size))
+        : copy.imageWithSize(formatBytes(attachment.size));
+  const canPreview = projectId !== "" && typeof api.fileRawUrl === "function";
+  const src = canPreview ? api.fileRawUrl(projectId, relativePath) : "";
+  return (
+    <span
+      className="inline-flex h-7 max-w-[260px] items-center gap-1 rounded-sm bg-muted pr-1 pl-1.5 text-caption text-muted-foreground"
+      data-testid="attachment-chip"
+      data-attachment-id={attachment.id}
+      data-attachment-kind="image"
+    >
+      <button
+        type="button"
+        disabled={!canPreview}
+        className={cn(
+          "inline-flex min-w-0 items-center gap-1.5 rounded-xs outline-none",
+          canPreview && "cursor-pointer hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+        )}
+        onClick={() => canPreview && onPreviewImage({ title: displayTitle, src })}
+      >
+        {canPreview && !thumbBroken ? (
+          <img
+            src={src}
+            alt=""
+            className="size-4.5 shrink-0 rounded-xs object-cover"
+            onError={() => setThumbBroken(true)}
+          />
+        ) : (
+          <ImageIcon size={12} className="shrink-0" />
+        )}
+        <span className="truncate">{label}</span>
+      </button>
+      <ChipRemove label={hasCustomName ? copy.removeAttachment(displayTitle) : copy.removeImage} onClick={onRemove} />
+    </span>
+  );
+}
+
+function ensureFileName(file: File): File {
+  if (file.name && file.name.trim() !== "") {
+    return file;
+  }
+  const ext =
+    file.type === "image/jpeg"
+      ? ".jpg"
+      : file.type === "image/gif"
+        ? ".gif"
+        : file.type === "image/webp"
+          ? ".webp"
+          : file.type.startsWith("image/")
+            ? ".png"
+            : ".bin";
+  return new File([file], `pasted${ext}`, { type: file.type });
 }
 
 function PaletteNote({ children }: { children: ReactNode }) {
@@ -1075,7 +1215,13 @@ function RunStatusLine({ runState }: { runState: ComposerRunState | undefined })
         <span className="absolute inline-flex size-full animate-ping rounded-full bg-primary opacity-50 motion-reduce:animate-none" />
         <span className="relative inline-flex size-2 rounded-full bg-primary" />
       </span>
-      <span className="shrink-0 font-medium text-foreground">{runState.stopping ? copy.stopping : copy.run.working}</span>
+      <span className="shrink-0 font-medium text-foreground">
+        {runState.stopping
+          ? copy.stopping
+          : runState.backgroundCount !== undefined && runState.backgroundCount > 0
+            ? copy.run.backgroundWorking(runState.backgroundCount)
+            : copy.run.working}
+      </span>
       <span aria-hidden="true">·</span>
       <span className="min-w-0 truncate" data-testid="run-status-step">{runState.stepText ?? copy.run.running}</span>
       {runState.elapsedMs !== null && (

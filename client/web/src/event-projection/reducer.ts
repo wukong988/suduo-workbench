@@ -1,4 +1,4 @@
-import type { EventEnvelope, JsonValue } from "@suduo/client-contracts";
+import type { BackgroundTaskItem, EventEnvelope, JsonValue } from "@suduo/client-contracts";
 import {
   completedAgentMessageText,
   localizeTurnError,
@@ -21,6 +21,11 @@ import { messagesFor, type Messages } from "../i18n/messages/index.js";
 
 /** 用户消息的归属三态（需求 R3）：只表达能证实的一种，证实不了就退回「已提交」。 */
 export type MessageAttribution = "submitted" | "merged" | "new-turn";
+
+export type ConversationAttachment =
+  | { kind: "local-image"; attachmentId: string; fileName: string }
+  | { kind: "image-url"; url: string; fileName: string }
+  | { kind: "local-file"; attachmentId: string; fileName: string; mediaType: string; size?: number };
 
 export interface ConversationMessage {
   id: string;
@@ -45,6 +50,8 @@ export interface ConversationMessage {
   /** 归属到的回合以 interrupted 终止且本条是插入型（merged）：Codex 会清掉未消费的插入输入，这条可能没被处理到。 */
   interruptedNote: boolean;
   attachments: string[];
+  /** 结构化附件清单（含图片 URL 与非图片本地文件）；测试夹具只给 attachments 时组件自动按图片回退。 */
+  attachmentItems?: ConversationAttachment[];
   /** 随消息发送的 skill 名称（气泡上显示标记，用户能确认已带上）。 */
   skills: string[];
 }
@@ -55,6 +62,7 @@ export interface ToolStep {
   title: string;
   kind: "command" | "file" | "thinking" | "tool";
   status: "running" | "completed" | "aborted";
+  background?: boolean;
   detail: string;
   output: string;
   ts: number;
@@ -138,6 +146,10 @@ export interface ConversationProjection {
    * 没报过为 null。模型芯片据此显示当前实际模型。
    */
   threadSettings: ThreadSettings | null;
+  /** 当前仍在运行的后台任务（子 Agent、后台命令等）。 */
+  backgroundTasks: BackgroundTaskItem[];
+  /** 最后一个后台任务刚结束、Agent 正准备启动自动汇总轮首字时的衔接态。 */
+  awaitingFollowup: boolean;
 }
 
 export interface ThreadSettings {
@@ -233,8 +245,46 @@ export function projectEvents(
         .join("\n");
       const attachments = content
         .map((item) => objectValue(item))
-        .filter((item) => item["type"] === "local-image")
+        .filter((item) => item["type"] === "local-image" || item["type"] === "local-file")
         .map((item) => String(item["attachmentId"] ?? t.timeline.imageAttachment));
+      const attachmentItems: ConversationAttachment[] = [];
+      for (const rawItem of content) {
+        const item = objectValue(rawItem);
+        if (item["type"] === "local-image") {
+          const attachmentId = String(item["attachmentId"] ?? "");
+          if (attachmentId !== "") {
+            const explicitName = typeof item["fileName"] === "string" && item["fileName"] !== "" ? item["fileName"] : null;
+            attachmentItems.push({
+              kind: "local-image",
+              attachmentId,
+              fileName: explicitName ?? attachmentBaseName(attachmentId) ?? t.timeline.imageAttachment,
+            });
+          }
+        } else if (item["type"] === "image-url") {
+          const url = String(item["url"] ?? "");
+          if (url !== "") {
+            attachmentItems.push({
+              kind: "image-url",
+              url,
+              fileName: urlBaseName(url) ?? t.timeline.imageAttachment,
+            });
+          }
+        } else if (item["type"] === "local-file") {
+          const attachmentId = String(item["attachmentId"] ?? "");
+          if (attachmentId !== "") {
+            const explicitName = typeof item["fileName"] === "string" && item["fileName"] !== "" ? item["fileName"] : null;
+            const mediaType = typeof item["mediaType"] === "string" && item["mediaType"] !== "" ? item["mediaType"] : "application/octet-stream";
+            const size = typeof item["size"] === "number" && Number.isFinite(item["size"]) ? item["size"] : undefined;
+            attachmentItems.push({
+              kind: "local-file",
+              attachmentId,
+              fileName: explicitName ?? attachmentBaseName(attachmentId) ?? attachmentId,
+              mediaType,
+              ...(size === undefined ? {} : { size }),
+            });
+          }
+        }
+      }
       const skills = content
         .map((item) => objectValue(item))
         .filter((item) => item["type"] === "skill")
@@ -251,6 +301,7 @@ export function projectEvents(
         attribution: "submitted",
         interruptedNote: false,
         attachments,
+        attachmentItems,
         skills,
       });
       continue;
@@ -317,9 +368,10 @@ export function projectEvents(
       }
       turn.endedTs = event.ts;
       turn.endedSeq = event.seq;
-      // 终态收口：未完成的 step 不再等待 item.completed。
+      // 终态收口：未完成的普通 step 不再等待 item.completed；已放入后台（background=true）的步骤只在回合中断/失败时中止，正常完成时继续等后台通知。
       for (const step of turn.steps.values()) {
         if (step.status === "running") {
+          if (step.background === true && turn.terminal === "completed") continue;
           step.status = turn.terminal === "completed" ? "completed" : "aborted";
         }
       }
@@ -378,12 +430,14 @@ export function projectEvents(
       const kind = toolKind(rawType);
       const turn = turnOf(turnId, event.ts);
       const existing = turn.steps.get(itemId);
+      const isBackground = item["background"] === true || existing?.background === true;
       turn.steps.set(itemId, {
         id: itemId,
         turnId,
         title: toolTitle(item, kind, t),
         kind,
         status: event.type === "item.completed" ? "completed" : "running",
+        ...(isBackground ? { background: true } : {}),
         detail: toolDetail(item),
         output: existing?.output ?? "",
         ts: existing?.ts ?? event.ts,
@@ -442,6 +496,17 @@ export function projectEvents(
       message.attribution === "merged" && state.terminal === "interrupted";
   }
 
+  const bgState = latestBackgroundState(sorted);
+  if (bgState.sawUpdate && bgState.tasks.length === 0 && !bgState.awaitingFollowup) {
+    for (const state of turnStates.values()) {
+      for (const step of state.steps.values()) {
+        if (step.background === true && step.status === "running") {
+          step.status = "completed";
+        }
+      }
+    }
+  }
+
   const turns: TurnGroup[] = [];
   const runningTurnIds: string[] = [];
   const turnMeta = new Map<string, TurnMeta>();
@@ -494,7 +559,52 @@ export function projectEvents(
     turnMeta,
     ...buildTimeline(sorted, messages, turnMeta, t),
     threadSettings: latestThreadSettings(sorted),
+    backgroundTasks: bgState.tasks,
+    awaitingFollowup: bgState.awaitingFollowup,
   };
+}
+
+function latestBackgroundState(sorted: readonly EventEnvelope<string, JsonValue>[]): {
+  sawUpdate: boolean;
+  tasks: BackgroundTaskItem[];
+  awaitingFollowup: boolean;
+} {
+  let sawTurnStartedAfter = false;
+  for (let index = sorted.length - 1; index >= 0; index -= 1) {
+    const event = sorted[index]!;
+    if (event.type === "turn.started") {
+      sawTurnStartedAfter = true;
+      continue;
+    }
+    if (event.type !== "background.tasks-updated") continue;
+    const payload = objectValue(event.payload);
+    const rawTasks = Array.isArray(payload["tasks"]) ? payload["tasks"] : [];
+    const tasks: BackgroundTaskItem[] = [];
+    for (const raw of rawTasks) {
+      const item = objectValue(raw);
+      const taskId = typeof item["taskId"] === "string" ? item["taskId"] : "";
+      if (taskId === "") continue;
+      const kindRaw = item["kind"];
+      const kind: BackgroundTaskItem["kind"] =
+        kindRaw === "agent" || kindRaw === "command" ? kindRaw : "other";
+      const title = typeof item["title"] === "string" && item["title"].trim() !== "" ? item["title"].trim() : taskId;
+      const detail = typeof item["detail"] === "string" && item["detail"].trim() !== "" ? item["detail"].trim() : undefined;
+      const startedAt = typeof item["startedAt"] === "number" && Number.isFinite(item["startedAt"]) ? item["startedAt"] : undefined;
+      tasks.push({
+        taskId,
+        kind,
+        title,
+        ...(detail === undefined ? {} : { detail }),
+        ...(startedAt === undefined ? {} : { startedAt }),
+      });
+    }
+    return {
+      sawUpdate: true,
+      tasks,
+      awaitingFollowup: payload["awaitingFollowup"] === true && !sawTurnStartedAfter,
+    };
+  }
+  return { sawUpdate: false, tasks: [], awaitingFollowup: false };
 }
 
 /** 最新一条线程设置（Codex 的 thread/settings/updated 与 Claude / ACP 报的同形：payload.threadSettings）。 */
@@ -571,4 +681,20 @@ function toolDetail(item: Record<string, JsonValue>): string {
     return command.map(String).join(" ");
   }
   return String(item["path"] ?? item["status"] ?? "");
+}
+
+function attachmentBaseName(value: string): string | null {
+  const normalized = value.replaceAll("\\", "/");
+  const base = normalized.slice(normalized.lastIndexOf("/") + 1).trim();
+  return base === "" ? null : base;
+}
+
+function urlBaseName(value: string): string | null {
+  try {
+    const pathname = new URL(value).pathname;
+    const base = decodeURIComponent(pathname.slice(pathname.lastIndexOf("/") + 1)).trim();
+    return base === "" ? null : base;
+  } catch {
+    return null;
+  }
 }

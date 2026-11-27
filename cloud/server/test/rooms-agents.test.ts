@@ -127,6 +127,9 @@ describe("Agent 登记与心跳", () => {
     expect(claude.statusCode).toBe(201);
     expect(claude.json<AgentDto>().id).not.toBe(codex.json<AgentDto>().id);
     expect(claude.json<AgentDto>()).toMatchObject({ kind: "claude-code", label: "多家's Claude Code · Mac" });
+    const agy = await context.server.inject({ method: "POST", url: "/v2/agents", headers: owner.headers, payload: { deviceKey, deviceName: "Mac", kind: "agy" } });
+    expect(agy.statusCode).toBe(201);
+    expect(agy.json<AgentDto>()).toMatchObject({ kind: "agy", label: "多家's Antigravity CLI · Mac" });
     const unknown = await context.server.inject({ method: "POST", url: "/v2/agents", headers: owner.headers, payload: { deviceKey, deviceName: "Mac", kind: "future-agent" } });
     expect(unknown.json<AgentDto>()).toMatchObject({ kind: "future-agent", label: "多家's future-agent · Mac" });
     const bad = await context.server.inject({ method: "POST", url: "/v2/agents", headers: owner.headers, payload: { deviceKey, deviceName: "Mac", kind: "Bad Kind" } });

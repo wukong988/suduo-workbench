@@ -21,6 +21,7 @@ import { SessionStatusDot } from "./SessionStatusDot.js";
 export function SessionHeader({
   session,
   status,
+  backgroundTaskCount,
   requirement,
   projectRoot,
   notices,
@@ -36,6 +37,8 @@ export function SessionHeader({
 }: {
   session: SessionDto;
   status: SessionUiStatus;
+  /** 前台回合已结束、仅剩后台子 Agent / 后台任务在跑时的任务数。 */
+  backgroundTaskCount?: number;
   requirement: { title: string | null } | null;
   projectRoot: string;
   notices: readonly StreamNotice[];
@@ -120,7 +123,9 @@ export function SessionHeader({
         </div>
       )}
       <span className="shrink-0 text-caption text-subtle-foreground" data-testid="session-status" data-status={status}>
-        {sessionStatusLabel(status)}
+        {status === "running" && backgroundTaskCount !== undefined && backgroundTaskCount > 0
+          ? text.backgroundRunning(backgroundTaskCount)
+          : sessionStatusLabel(status)}
       </span>
       {requirement === null ? null : (
         <button

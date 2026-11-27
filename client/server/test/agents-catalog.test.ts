@@ -71,13 +71,14 @@ function service(options: {
 const byId = (agents: AgentDto[], id: string) => agents.find((agent) => agent.id === id)!;
 
 describe("Agent 配置表", () => {
-  it("内置配置表通过校验，首批八家都在，只有 Codex 是捆绑的；八家都已可驱动（S3 Claude、S4 ACP）", () => {
+  it("内置配置表通过校验，全部已接入的 Agent 都在，只有 Codex 是捆绑的；全部已可驱动（S3 Claude、S4 ACP）", () => {
     expect(() => validateAgentCatalog(AGENT_CATALOG)).not.toThrow();
     expect(AGENT_CATALOG.map((agent) => agent.id)).toEqual([
       "claude-code",
       "codex",
       "copilot",
       "gemini",
+      "agy",
       "cursor",
       "opencode",
       "qwen-code",
@@ -171,6 +172,17 @@ describe("可执行文件解析", () => {
       isExecutable: (candidate) => existing.has(candidate),
     });
     expect(found).toBe("C:\\npm\\copilot.cmd");
+  });
+
+  it("macOS 额外查找 Antigravity.app 自带的 bin 目录", () => {
+    const appBin = "/Applications/Antigravity.app/Contents/Resources/app/bin/agy";
+    const found = resolveExecutable(["agy"], {
+      env: { PATH: "/usr/bin" },
+      platform: "darwin",
+      home: "/Users/u",
+      isExecutable: (candidate) => candidate === appBin,
+    });
+    expect(found).toBe(appBin);
   });
 });
 
@@ -309,7 +321,16 @@ describe("Agent 状态检测", () => {
       "OpenCode 做不到「讨论里的任务读不到 SuDuo 数据目录与 Agent 的登录文件」（项目里的软链接、项目所在的 git 仓库都能绕过），不能共享进讨论、不执行讨论里的任务。请改用 Codex 或 Claude Code",
     );
     const listed = await agents.list();
-    expect(Object.fromEntries(listed.agents.map((agent) => [agent.id, agent.roomShareable]))).toMatchObject({ codex: true, "claude-code": true, opencode: false, gemini: false });
+    expect(Object.fromEntries(listed.agents.map((agent) => [agent.id, agent.roomShareable]))).toMatchObject({
+      codex: true,
+      "claude-code": true,
+      opencode: false,
+      agy: false,
+      gemini: false,
+    });
+    expect(text("agy")).toBe(
+      "Antigravity CLI 还不能保证「讨论里的任务读不到 SuDuo 数据目录与 Agent 的登录文件」，不能共享进讨论、不执行讨论里的任务。请改用 Codex 或 Claude Code",
+    );
     expect(text("gemini")).toBe("Gemini CLI 做不到只读（可能不经询问就写文件），不能共享进讨论、不执行讨论里的任务");
     expect(text("nope")).toBe("这个版本的 SuDuo 不能在讨论里使用 nope");
     agents.updateSettings({ agents: [{ id: "claude-code", enabled: false }] });
@@ -354,7 +375,7 @@ describe("Agent 接口", () => {
     contexts.push(context);
     const list = await context.server.inject({ method: "GET", url: "/api/v1/agents", headers: { host: HOST } });
     expect(list.statusCode).toBe(200);
-    expect((list.json() as { agents: AgentDto[] }).agents).toHaveLength(8);
+    expect((list.json() as { agents: AgentDto[] }).agents).toHaveLength(AGENT_CATALOG.length);
 
     const recheck = await context.server.inject({ method: "POST", url: "/api/v1/agents/codex/recheck", headers: writeHeaders, payload: {} });
     expect(recheck.statusCode, recheck.body).toBe(200);

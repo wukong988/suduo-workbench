@@ -1,3 +1,4 @@
+import os from "node:os";
 import path from "node:path";
 import { SUDUO_MCP_SERVER_NAME, type JsonValue } from "@suduo/client-contracts";
 import { snippetDiff } from "../snippet-diff.js";
@@ -57,6 +58,7 @@ export class AcpTurnTranslator {
       cwd: string;
       /** 这家 Agent 的名字：不认识的工具显示成「调用 <名字> · 工具」。 */
       agentName: string;
+      agentId?: string;
       now?: () => number;
     },
   ) {}
@@ -65,10 +67,19 @@ export class AcpTurnTranslator {
     return this.turnId;
   }
 
-  beginTurn(turnId: string): TranslatedEvent[] {
+  get hasOpenTools(): boolean {
+    return this.tools.size > 0;
+  }
+
+  beginTurn(turnId: string, trigger?: "agent"): TranslatedEvent[] {
     this.turnId = turnId;
     this.interruptRequested = false;
-    return [{ type: "turn.started", payload: { threadId: this.context.threadId, turn: { id: turnId, status: "inProgress" } } }];
+    return [
+      {
+        type: "turn.started",
+        payload: { threadId: this.context.threadId, turn: { id: turnId, status: "inProgress", ...(trigger === undefined ? {} : { trigger }) } },
+      },
+    ];
   }
 
   markInterruptRequested(): void {
@@ -182,7 +193,7 @@ export class AcpTurnTranslator {
       id,
       kind: stringOr(u["kind"], "other"),
       title: stringOr(u["title"], ""),
-      name: typeof u["name"] === "string" ? u["name"] : null,
+      name: toolNameField(u),
       status: stringOr(u["status"], "pending"),
       rawInput: u["rawInput"] ?? null,
       rawOutput: u["rawOutput"] ?? null,
@@ -204,7 +215,8 @@ export class AcpTurnTranslator {
     }
     if (typeof u["kind"] === "string") tool.kind = u["kind"];
     if (typeof u["title"] === "string") tool.title = u["title"];
-    if (typeof u["name"] === "string") tool.name = u["name"];
+    const nextName = toolNameField(u);
+    if (nextName !== null) tool.name = nextName;
     if (typeof u["status"] === "string") tool.status = u["status"];
     if (u["rawInput"] !== undefined && u["rawInput"] !== null) tool.rawInput = u["rawInput"];
     if (u["rawOutput"] !== undefined && u["rawOutput"] !== null) tool.rawOutput = u["rawOutput"];
@@ -238,34 +250,45 @@ export class AcpTurnTranslator {
     const input = asObject(tool.rawInput);
     const output = outputText(tool);
     const failed = finished === "failed";
-    const suDuoTool = suDuoToolName(tool);
+    const suDuoTool = tool.kind === "other" || tool.kind === "" ? suDuoToolName(tool) : null;
     if (suDuoTool !== null) {
       return {
         type: "dynamicToolCall",
         id: tool.id,
         namespace: null,
         tool: suDuoInternalToolName(suDuoTool),
-        arguments: tool.rawInput,
+        arguments: this.context.agentId === "agy" ? stripAgyToolSummary(tool.rawInput) : tool.rawInput,
         status: finished === null ? "inProgress" : failed ? "failed" : "completed",
         contentItems: finished === null ? null : slimToolContentItems(contentItems(tool)),
         success: finished === null ? null : !failed,
         durationMs,
       };
     }
-    const where = tool.locations[0] ?? stringOr(input["path"], stringOr(input["file_path"], stringOr(input["filePath"], "")));
+    const where = tool.locations[0] ?? firstInputPath(input);
     switch (tool.kind) {
-      case "execute":
+      case "execute": {
+        const parsedCode = finished === null || declined ? null : commandExitCode(tool, output, this.context.agentId);
+        const exitCode = finished === null || declined ? null : (parsedCode ?? (failed ? 1 : 0));
+        const execStatus =
+          finished === null
+            ? "inProgress"
+            : declined
+              ? "declined"
+              : failed || (exitCode !== null && exitCode !== 0)
+                ? "failed"
+                : "completed";
         return {
           type: "commandExecution",
           id: tool.id,
           command: commandOf(tool),
           cwd: this.context.cwd,
-          status,
+          status: execStatus,
           aggregatedOutput: finished === null ? null : clip(output),
-          exitCode: finished === null ? null : failed ? 1 : 0,
+          exitCode,
           durationMs,
           commandActions: [],
         };
+      }
       case "read":
         return this.lookup(tool, status, durationMs, failed, finished, { type: "read", command: tool.title || where, name: path.basename(where || tool.title), path: where }, null);
       case "search":
@@ -276,7 +299,20 @@ export class AcpTurnTranslator {
         return { type: "fileChange", id: tool.id, status, changes: fileChanges(tool, this.context.cwd) };
       case "fetch":
         return { type: "webSearch", id: tool.id, query: stringOr(input["url"], stringOr(input["query"], tool.title)) };
-      default:
+      default: {
+        const subagentPrompt = subagentCallPrompt(tool, input);
+        if (subagentPrompt !== null) {
+          const role = stringOr(input["Role"], stringOr(input["subagent_type"], stringOr(input["TypeName"], "")));
+          return {
+            type: "collabAgentToolCall",
+            id: tool.id,
+            tool: "spawnAgent",
+            status,
+            prompt: subagentPrompt,
+            ...(role === "" ? {} : { agentRole: role }),
+            ...(finished === null || output.trim() === "" ? {} : { summary: clip(output) }),
+          };
+        }
         return {
           type: "mcpToolCall",
           id: tool.id,
@@ -288,6 +324,7 @@ export class AcpTurnTranslator {
           error: failed ? { message: clip(output) } : null,
           durationMs,
         };
+      }
     }
   }
 
@@ -368,44 +405,118 @@ export class AcpTurnTranslator {
   }
 }
 
-/**
- * 认出 SuDuo 工具服务的调用，返回 MCP 工具名（不带前缀）。各家的写法不同（S0：OpenCode 记为 `suduo_<工具>`，
- * Claude 式为 `mcp__suduo__<工具>`，也有写成 `suduo/<工具>`、`suduo.<工具>`、`<工具> (suduo MCP Server)` 的）。
- */
-export function suDuoToolName(tool: { title: string; name: string | null }): string | null {
-  for (const candidate of [tool.name, tool.title]) {
-    if (candidate === null || candidate === "") continue;
-    const text = candidate.trim();
-    // 名字里可以有数字与连字符：「我的 MCP」的工具是 `<短名>__<工具名>`（C1-2）。
-    const prefixed = new RegExp(`^(?:mcp__)?${SUDUO_MCP_SERVER_NAME}(?:__|[_./:])([a-z0-9][a-z0-9_-]*)\\b`, "i").exec(text);
-    if (prefixed) return prefixed[1]!.toLowerCase();
-    const suffixed = new RegExp(`^([a-z0-9][a-z0-9_-]*)\\s*\\(${SUDUO_MCP_SERVER_NAME}(?: MCP Server)?\\)`, "i").exec(text);
-    if (suffixed) return suffixed[1]!.toLowerCase();
+function toolNameField(u: Record<string, JsonValue>): string | null {
+  const metaName = asObject(u["_meta"])["toolName"];
+  if (typeof metaName === "string" && metaName.trim() !== "") return metaName.trim();
+  if (typeof u["name"] === "string" && u["name"].trim() !== "") return u["name"].trim();
+  return null;
+}
+
+function stripAgyToolSummary(raw: JsonValue): JsonValue {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw) || !("toolSummary" in raw)) return raw;
+  const copy = { ...raw };
+  delete copy["toolSummary"];
+  return copy;
+}
+
+function matchMachineSuDuoTool(text: string): string | null {
+  for (const pattern of [
+    `^mcp__${SUDUO_MCP_SERVER_NAME}__([a-z0-9][a-z0-9_-]*)$`,
+    `^mcp_${SUDUO_MCP_SERVER_NAME}_([a-z0-9][a-z0-9_-]*)$`,
+    `^mcp:${SUDUO_MCP_SERVER_NAME}:([a-z0-9][a-z0-9_-]*)$`,
+  ]) {
+    const match = new RegExp(pattern, "i").exec(text);
+    if (match) return match[1]!.toLowerCase();
   }
   return null;
 }
 
 /**
- * 权限请求里认 SuDuo 工具服务的调用，比 suDuoToolName 严格：只认工具类型为 other（或没报）、标题正好是
- * `<工具> (suduo MCP Server)`（Gemini 的写法）或 `mcp__suduo__<工具>` 的；返回 MCP 工具名。
- * 用于放行，宁缺毋滥——别家 MCP、改文件、跑命令的标题里带 suduo 字样都不算（独立复核的反例）。
+ * 认出 SuDuo 工具服务的调用，返回 MCP 工具名（不带前缀）。各家的写法不同（S0：OpenCode 记为 `suduo_<工具>`，
+ * Claude 式为 `mcp__suduo__<工具>`，Antigravity CLI 为 `mcp_suduo_<工具>` / `Run mcp_suduo_<工具>` / `mcp:suduo:<工具>`，
+ * 也有写成 `suduo/<工具>`、`suduo.<工具>`、`<工具> (suduo MCP Server)` 的）。
+ * 给了机器工具名（`name` / `_meta.toolName`）时只认机器名，失配即返回 null，不回退匹配人类可读的 `title`（独立复核）。
  */
-export function suDuoPermissionTool(toolCall: { title?: string | null; kind?: string | null }): string | null {
+export function suDuoToolName(tool: { title: string; name: string | null }): string | null {
+  const name = tool.name?.trim() ?? "";
+  if (name !== "") {
+    const direct = matchMachineSuDuoTool(name) ?? new RegExp(`^${SUDUO_MCP_SERVER_NAME}[_./:]([a-z0-9][a-z0-9_-]*)$`, "i").exec(name)?.[1]?.toLowerCase() ?? null;
+    return direct;
+  }
+  const title = tool.title.trim();
+  if (title === "") return null;
+  const machine = matchMachineSuDuoTool(title);
+  if (machine !== null) return machine;
+  for (const pattern of [
+    `^${SUDUO_MCP_SERVER_NAME}[_./:]([a-z0-9][a-z0-9_-]*)$`,
+    `^run\\s+mcp_${SUDUO_MCP_SERVER_NAME}_([a-z0-9][a-z0-9_-]*)$`,
+    `^([a-z0-9][a-z0-9_-]*)\\s*\\(${SUDUO_MCP_SERVER_NAME}(?: MCP Server)?\\)$`,
+  ]) {
+    const match = new RegExp(pattern, "i").exec(title);
+    if (match) return match[1]!.toLowerCase();
+  }
+  return null;
+}
+
+/**
+ * 权限请求里认 SuDuo 工具服务的调用，比 suDuoToolName 严格：只认工具类型为 other（或没报）；
+ * 若有 `_meta.toolName`（如 `mcp:<服务>:<工具>`）或 `name`，只按该机器字段严格匹配（分隔符成对一致），失配即返回 null，
+ * 绝不回退匹配可能受参数或第三方 MCP 服务名影响的 `title`（防止 `mcp:suduo_other:get` 或伪造标题绕过询问 / 只读拦截）；
+ * 仅在机器字段都缺省时才按精确标题匹配 `<工具> (suduo MCP Server)`、`mcp__suduo__<工具>` 或 `Run mcp_suduo_<工具>`。
+ */
+export function suDuoPermissionTool(toolCall: { title?: string | null; name?: string | null; kind?: string | null; _meta?: unknown }): string | null {
   if (toolCall.kind !== undefined && toolCall.kind !== null && toolCall.kind !== "other") return null;
+  const metaRaw =
+    toolCall._meta !== null && typeof toolCall._meta === "object" && !Array.isArray(toolCall._meta)
+      ? (toolCall._meta as Record<string, unknown>)["toolName"]
+      : null;
+  const metaName = typeof metaRaw === "string" ? metaRaw.trim() : "";
+  if (metaName !== "") return matchMachineSuDuoTool(metaName);
+  const name = (toolCall.name ?? "").trim();
+  if (name !== "") return matchMachineSuDuoTool(name);
   const title = (toolCall.title ?? "").trim();
+  if (title === "") return null;
   const suffixed = new RegExp(`^([a-z0-9][a-z0-9_-]*) \\(${SUDUO_MCP_SERVER_NAME} MCP Server\\)$`, "i").exec(title);
   if (suffixed) return suffixed[1]!.toLowerCase();
-  const prefixed = new RegExp(`^mcp__${SUDUO_MCP_SERVER_NAME}__([a-z0-9][a-z0-9_-]*)$`, "i").exec(title);
-  if (prefixed) return prefixed[1]!.toLowerCase();
-  return null;
+  const runAgy = new RegExp(`^run mcp_${SUDUO_MCP_SERVER_NAME}_([a-z0-9][a-z0-9_-]*)$`, "i").exec(title);
+  if (runAgy) return runAgy[1]!.toLowerCase();
+  return matchMachineSuDuoTool(title);
+}
+
+function firstInputPath(input: Record<string, JsonValue>): string {
+  for (const key of ["path", "file_path", "filePath", "Path", "TargetFile", "SearchPath", "SearchDirectory", "DirectoryPath"]) {
+    const value = input[key];
+    if (typeof value === "string" && value.trim() !== "") return value;
+  }
+  return "";
 }
 
 function commandOf(tool: OpenTool): string {
   const input = asObject(tool.rawInput);
-  const command = input["command"];
-  if (typeof command === "string") return command;
-  if (Array.isArray(command)) return command.map(String).join(" ");
+  for (const key of ["command", "CommandLine", "cmd"]) {
+    const command = input[key];
+    if (typeof command === "string" && command.trim() !== "") return command;
+    if (Array.isArray(command) && command.length > 0) return command.map(String).join(" ");
+  }
   return tool.title;
+}
+
+/**
+ * 提取命令真实退出码：优先读结构化 rawOutput.exitCode / exit_code；
+ * Antigravity CLI 的 run_command 在命令非 0 退出时工具状态仍可能为 completed，退出码写在输出头 `Command exited with code N.`。
+ */
+function commandExitCode(tool: OpenTool, output: string, agentId?: string): number | null {
+  const raw = asObject(tool.rawOutput);
+  for (const key of ["exitCode", "exit_code"]) {
+    const code = raw[key];
+    if (typeof code === "number" && Number.isInteger(code)) return code;
+  }
+  if (agentId === "agy" && output !== "") {
+    const header = output.split("\nCommand output:\n")[0]!.slice(0, 1200);
+    const match = /^Command exited with code (-?\d+)\.\s*$/mu.exec(header);
+    if (match) return Number.parseInt(match[1]!, 10);
+  }
+  return null;
 }
 
 /** 工具结果的文字：内容块里的文字，没有时用 rawOutput。 */
@@ -455,7 +566,24 @@ function fileChanges(tool: OpenTool, cwd: string): JsonValue[] {
   const reported = patchFiles(tool, cwd);
   if (reported.length > 0) return reported;
   const kind = tool.kind === "delete" ? "delete" : "update";
-  return tool.locations.map((location) => ({ path: location, kind: { type: kind, move_path: null }, diff: "" }));
+  const input = asObject(tool.rawInput);
+  const rawPath = firstInputPath(input);
+  const resolvedInputPath = rawPath === "" ? null : resolveAgentPath(cwd, rawPath);
+  const primaryPath = tool.locations[0] ?? resolvedInputPath;
+  if (primaryPath !== null) {
+    if (typeof input["Target"] === "string" && typeof input["Replacement"] === "string") {
+      return [{ path: primaryPath, kind: { type: "update", move_path: null }, diff: snippetDiff(relative(cwd, primaryPath), input["Target"], input["Replacement"]) }];
+    }
+    if (typeof input["Content"] === "string" && input["Append"] !== true) {
+      const writeKind = input["Overwrite"] === true ? "update" : "add";
+      return [{ path: primaryPath, kind: { type: writeKind, move_path: null }, diff: input["Content"] }];
+    }
+  }
+  if (tool.locations.length > 0) {
+    return tool.locations.map((location) => ({ path: location, kind: { type: kind, move_path: null }, diff: "" }));
+  }
+  if (resolvedInputPath === null) return [];
+  return [{ path: resolvedInputPath, kind: { type: kind, move_path: null }, diff: "" }];
 }
 
 /**
@@ -496,18 +624,46 @@ export function editPaths(
 ): string[] {
   const paths = new Set<string>();
   const add = (value: unknown) => {
-    if (typeof value === "string" && value.trim() !== "") paths.add(path.resolve(cwd, value.trim()));
+    if (typeof value === "string" && value.trim() !== "") paths.add(resolveAgentPath(cwd, value));
   };
   for (const location of tool.locations ?? []) add(location.path);
   for (const content of tool.content ?? []) if (content.type === "diff") add(content.path);
   const input = tool.rawInput !== null && typeof tool.rawInput === "object" && !Array.isArray(tool.rawInput) ? (tool.rawInput as Record<string, unknown>) : {};
-  for (const key of ["filePath", "file_path", "path"]) add(input[key]);
+  for (const key of ["filePath", "file_path", "path", "Path", "TargetFile"]) add(input[key]);
   for (const key of ["patchText", "patch", "input"]) {
     const patch = input[key];
     if (typeof patch !== "string") continue;
     for (const match of patch.matchAll(/^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/gmu)) add(match[1]);
   }
   return [...paths];
+}
+
+function resolveAgentPath(cwd: string, rawPath: string): string {
+  const trimmed = rawPath.trim();
+  if (trimmed === "~") return os.homedir();
+  if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
+    return path.resolve(os.homedir(), trimmed.slice(2));
+  }
+  return path.resolve(cwd, trimmed);
+}
+
+function subagentCallPrompt(tool: OpenTool, input: Record<string, JsonValue>): string | null {
+  const rawName = (tool.name ?? tool.title ?? "").trim();
+  const normalized = rawName.replace(/^Run\s+/iu, "").toLowerCase();
+  const isSubagentTool =
+    normalized === "invoke_subagent" ||
+    normalized === "task" ||
+    normalized === "spawn_agent" ||
+    normalized === "delegate_task";
+  if (!isSubagentTool) return null;
+  const prompt =
+    stringOr(input["description"], "") ||
+    stringOr(input["toolSummary"], "") ||
+    stringOr(input["Role"], "") ||
+    stringOr(input["Prompt"], "") ||
+    stringOr(input["prompt"], "") ||
+    rawName;
+  return prompt.trim();
 }
 
 function locationsOf(value: JsonValue | undefined): string[] {

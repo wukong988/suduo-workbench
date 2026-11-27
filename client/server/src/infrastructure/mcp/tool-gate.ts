@@ -32,6 +32,8 @@ export interface ToolGateEntry {
    * 按参数决定（生产账号首次使用仍会出卡）。
    */
   readonlyAllowed?: boolean;
+  /** 我的 MCP 上游工具自身的 inputSchema.properties 声明了 `toolSummary` 字段（此时不按 agy 内部展示字段剥离）。 */
+  declaresToolSummary?: boolean;
 }
 
 export type ToolGateVerdict =

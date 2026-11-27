@@ -16,6 +16,14 @@ export const activity = {
     callTool: "调用工具",
     callToolWith: (tool: string) => `调用工具：${tool}`,
     webSearch: "搜索网页",
+    collabAgent: "协作子 Agent",
+    collabAgentWith: (detail: string) => `协作子 Agent：${detail}`,
+    backgroundSingle: (title: string | null) =>
+      title === null || title === "" ? "后台任务运行中" : `后台运行中：${title}`,
+    backgroundMany: (count: number, title: string | null) =>
+      title === null || title === ""
+        ? `${String(count)} 个后台任务运行中`
+        : `${String(count)} 个后台任务运行中：${title}`,
   },
   /**
    * 本机 Agent 的登记状态说明（GET /api/v2/agents/self 的 message）；

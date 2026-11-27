@@ -182,6 +182,7 @@ export const rooms = {
   },
   files: {
     video: (name: string) => `Video ${name}`,
+    audio: (name: string) => `Audio ${name}`,
     imagePreview: "Image preview",
     viewImage: (name: string) => `View image ${name}`,
     download: (name: string) => `Download ${name}`,
@@ -343,7 +344,9 @@ export const rooms = {
       anotherNotReady: (agent: string, status: string) => `${agent} · ${status}`,
       notShareable: (agent: string) => `${agent} · can't be shared in rooms`,
       notShareableNote: (agent: string) =>
-        `${agent} can't be shared in rooms: it can't keep room tasks out of your SuDuo data folder and agent sign-in files (a symlink in the project or the project's Git repository can get around it). @-mentions of it in rooms won't run. Use Codex or Claude Code instead.`,
+        agent === "OpenCode"
+          ? `${agent} can't be shared in rooms: it can't keep room tasks out of your SuDuo data folder and agent sign-in files (a symlink in the project or the project's Git repository can get around it). @-mentions of it in rooms won't run. Use Codex or Claude Code instead.`
+          : `${agent} can't be shared in rooms: it can't yet guarantee that room tasks stay out of your SuDuo data folder and agent sign-in files. @-mentions of it in rooms won't run. Use Codex or Claude Code instead.`,
       removeLabel: (agent: string) => `Stop offering ${agent} in rooms (you can add it again later)`,
       subscriptionNote:
         "Personal subscriptions (like Claude Pro / Max or ChatGPT Plus / Pro) are designed for individual use. For long-term team use, consider the vendor's team or enterprise plans (like Claude Team / Enterprise or ChatGPT Business) or an API key.",

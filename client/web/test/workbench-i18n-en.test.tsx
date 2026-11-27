@@ -139,7 +139,7 @@ describe("英文界面：会话输入框", () => {
     expect(node.querySelector("label.sr-only")?.textContent).toBe("Message to the agent");
     expect(q(node, "send-message")?.getAttribute("aria-label")).toBe("Send");
     expect(q(node, "send-message")?.title).toBe("Send (Enter)");
-    expect(q(node, "attach-image")?.textContent).toBe("Image");
+    expect(q(node, "attach-image")?.textContent).toBe("Attach");
     expect(q(node, "context-ring")?.title).toBe(
       "25% of context used (50k / 200k). The agent automatically compacts earlier conversation as it nears the limit.",
     );

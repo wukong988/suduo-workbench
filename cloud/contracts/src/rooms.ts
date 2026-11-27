@@ -278,7 +278,7 @@ export type SearchRoomMessagesResponse = ListRoomMessagesResponse;
  * 可共享的 Agent 种类（多 Agent，ADR-0014）：已知的几家有显示名；新客户端可能带来不认识的种类（格式对就收），
  * 显示时用原文。`agent_kinds_v2` 之前的云端只认 codex。
  */
-export const AGENT_KINDS = ["codex", "claude-code", "copilot", "gemini", "cursor", "opencode", "qwen-code", "kimi-code"] as const;
+export const AGENT_KINDS = ["codex", "claude-code", "copilot", "gemini", "agy", "cursor", "opencode", "qwen-code", "kimi-code"] as const;
 export type KnownAgentKind = (typeof AGENT_KINDS)[number];
 export type AgentKind = string;
 export const AGENT_KIND_PATTERN = "^[a-z][a-z0-9-]{0,31}$";
@@ -288,6 +288,7 @@ const AGENT_KIND_NAMES: Record<KnownAgentKind, string> = {
   "claude-code": "Claude Code",
   copilot: "GitHub Copilot CLI",
   gemini: "Gemini CLI",
+  agy: "Antigravity CLI",
   cursor: "Cursor CLI",
   opencode: "OpenCode",
   "qwen-code": "Qwen Code",

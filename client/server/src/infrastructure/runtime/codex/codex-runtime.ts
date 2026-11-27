@@ -6,6 +6,8 @@ import type {
   AgentRuntime,
   ApproveInput,
   ApproveResult,
+  BackgroundTaskItem,
+  BackgroundTasksUpdatedPayload,
   CodexModelOptionDto,
   CodexTransportFactory,
   InterruptInput,
@@ -146,6 +148,22 @@ export class CodexRuntime implements AgentRuntime {
   private readonly platform: NodeJS.Platform;
   private readonly access: () => CodexThreadAccess | null;
   private readonly threadSessions = new Map<string, string>();
+  /**
+   * Codex `CollabAgent`（`spawnAgent`）在同一 app-server 连接上派生的子线程：
+   * 子线程 ID → 父线程与会话归属，用于绑定子线程审批、汇总后台运行态并避免子线程流式消息串入主对话。
+   */
+  private readonly childThreads = new Map<
+    string,
+    {
+      parentThreadId: string;
+      sessionId: string;
+      nickname: string | null;
+      role: string | null;
+      activeTurnId: string | null;
+      startedAt: number;
+    }
+  >();
+  private readonly lastSessionBackground = new Map<string, string>();
   /**
    * 这条连接上已加载的线程，与它们建线程 / 续接时的参数（多 Agent S5）。Codex 对已加载的线程再 resume
    * 不会套用新的线程级配置（实测：令牌、关掉 MCP 都不生效），要先 thread/unsubscribe 让它卸载再 resume。
@@ -611,6 +629,48 @@ export class CodexRuntime implements AgentRuntime {
     );
   }
 
+  async stopBackgroundTasks(input: { sessionId: string; threadRef: ThreadRef }): Promise<void> {
+    const connection = this.connection;
+    if (connection !== null) {
+      await connection
+        .request("thread/backgroundTerminals/clean", { threadId: input.threadRef.threadId }, { timeoutMs: 10_000 })
+        .catch(() => undefined);
+      const childInterrupts: Promise<unknown>[] = [];
+      for (const [childId, child] of this.childThreads) {
+        if (child.sessionId !== input.sessionId) continue;
+        this.busyThreads.delete(childId);
+        if (child.activeTurnId !== null) {
+          const turnId = child.activeTurnId;
+          child.activeTurnId = null;
+          childInterrupts.push(
+            connection.request("turn/interrupt", { threadId: childId, turnId }, { timeoutMs: 10_000 }).catch(() => undefined),
+          );
+        }
+      }
+      await Promise.all(childInterrupts);
+    }
+    this.lastSessionBackground.set(input.sessionId, '{"tasks":[]}');
+  }
+
+  backgroundOnlySessions(): number {
+    const activeSessions = new Set<string>();
+    const foregroundBusySessions = new Set<string>();
+    for (const threadId of this.busyThreads) {
+      const child = this.childThreads.get(threadId);
+      if (child !== undefined) {
+        activeSessions.add(child.sessionId);
+        continue;
+      }
+      const sessionId = this.threadSessions.get(threadId);
+      if (sessionId !== undefined) foregroundBusySessions.add(sessionId);
+    }
+    let count = 0;
+    for (const sessionId of activeSessions) {
+      if (!foregroundBusySessions.has(sessionId)) count += 1;
+    }
+    return count;
+  }
+
   async *subscribe(
     options: RuntimeSubscribeOptions,
   ): AsyncIterable<RuntimeEventDraft> {
@@ -642,8 +702,14 @@ export class CodexRuntime implements AgentRuntime {
           continue;
         }
         if (message.kind === "notification") {
+          for (const attached of this.trackChildThreads(connection, message.method, message.params)) {
+            yield attached;
+          }
           this.trackTurn(connection, message.method, message.params);
           this.trackSuDuoCall(message.method, message.params);
+          for (const bgEvent of this.flushBackgroundDiff(connection, message.params)) {
+            yield bgEvent;
+          }
         }
         if (message.kind === "server-request" && message.method === ELICITATION_METHOD && isSuDuoToolElicitation(message.params)) {
           // 不在这里等（X4 复核）：出卡前的补充（Lark 写入的预览）要访问 Lark 与云端，所有 Codex 会话共用这一条消息循环。
@@ -854,6 +920,10 @@ export class CodexRuntime implements AgentRuntime {
             effort: settings["effort"],
           });
         }
+        if (threadRef !== null && this.childThreads.has(threadRef.threadId)) {
+          // 子线程内部的回合与流式消息不混进主会话顶层时间线；其运行状态已由上方 background.tasks-updated 投影，审批请求已在上方 server-request 分支发出。
+          continue;
+        }
         yield normalizeCodexNotification({
           runtimeId: this.runtimeId,
           connectionId: connection.connectionId,
@@ -873,10 +943,25 @@ export class CodexRuntime implements AgentRuntime {
           connection.connectionId,
           error instanceof Error ? error.message : String(error),
         );
-        // 连接异常断开（如 codex 进程被杀）：对每个受影响会话补发恢复事件。
-        // 「会话已恢复」横幅只认 recovery-required——普通模型错误（429 等）
-        // 不再触发横幅（2026-07-21 试点误报教训），因此这里必须显式发。
+        // 连接异常断开（如 codex 进程被杀）：对每个受影响会话补发恢复事件（跳过子线程，避免同一会话重复横幅），并清零子线程后台状态。
+        const notifiedSessions = new Set<string>();
         for (const [threadId, sessionId] of this.threadSessions) {
+          if (this.childThreads.has(threadId) || notifiedSessions.has(sessionId)) continue;
+          notifiedSessions.add(sessionId);
+          if (this.lastSessionBackground.get(sessionId) !== undefined && this.lastSessionBackground.get(sessionId) !== '{"tasks":[]}') {
+            this.lastSessionBackground.set(sessionId, '{"tasks":[]}');
+            this.inboundOrdinal += 1;
+            yield {
+              source: "runtime:" + this.runtimeId,
+              type: "background.tasks-updated",
+              payload: { tasks: [] },
+              threadRef: this.threadRef(threadId),
+              turnRef: null,
+              ts: Date.now(),
+              dedupeKey: connection.connectionId + ":" + String(this.inboundOrdinal) + ":bg-reset",
+              sessionHint: sessionId,
+            };
+          }
           this.inboundOrdinal += 1;
           yield {
             source: "runtime:" + this.runtimeId,
@@ -943,10 +1028,13 @@ export class CodexRuntime implements AgentRuntime {
     const located = this.locateSuDuoCall(threadRef.threadId, turnId, meta["tool_params"]);
     const toolName = located?.tool ?? toolNameFromMessage(params["message"]) ?? "";
     const sessionId = this.threadSessions.get(threadRef.threadId) ?? null;
+    const loadedThread =
+      this.loadedThreads.get(threadRef.threadId) ??
+      (sessionId === null ? undefined : this.loadedPrimaryForSession(sessionId));
     const verdict =
       sessionId === null
         ? ({ verdict: "ask", entry: null } as const)
-        : toolVerdict(this.toolGate, sessionId, this.loadedThreads.get(threadRef.threadId)?.input.toolServer ?? null, toolName, this.loadedThreads.get(threadRef.threadId)?.readonly === true);
+        : toolVerdict(this.toolGate, sessionId, loadedThread?.input.toolServer ?? null, toolName, loadedThread?.readonly === true);
     if (verdict.verdict === "allow" || verdict.verdict === "deny") {
       // 只读档的写（Codex 在 never 档本来就自动拒，不会来问；万一来了）直接拒，不出卡。
       await connection.respond(id, { action: verdict.verdict === "allow" ? "accept" : "decline" }).catch(() => undefined);
@@ -1017,25 +1105,178 @@ export class CodexRuntime implements AgentRuntime {
     if (threadId === undefined) return;
     if (method === "thread/closed") {
       this.busyThreads.delete(threadId);
+      const child = this.childThreads.get(threadId);
+      if (child !== undefined) child.activeTurnId = null;
       return;
     }
     if (method === "thread/status/changed") {
       const status = params !== null && typeof params === "object" && !Array.isArray(params) ? params["status"] : null;
       const type = status !== null && typeof status === "object" && !Array.isArray(status) ? status["type"] : null;
       if (type === "active") this.busyThreads.add(threadId);
-      else if (typeof type === "string") this.busyThreads.delete(threadId);
+      else if (typeof type === "string") {
+        this.busyThreads.delete(threadId);
+        const child = this.childThreads.get(threadId);
+        if (child !== undefined) child.activeTurnId = null;
+      }
       return;
     }
     const turnId = extractTurnRef(params)?.turnId;
     if (turnId === undefined) return;
     if (method === "turn/started") {
-      if (!this.finishedTurns.has(turnId)) this.busyThreads.add(threadId);
+      if (!this.finishedTurns.has(turnId)) {
+        this.busyThreads.add(threadId);
+        const child = this.childThreads.get(threadId);
+        if (child !== undefined) child.activeTurnId = turnId;
+      }
     } else if (method === "turn/completed") {
       this.busyThreads.delete(threadId);
+      const child = this.childThreads.get(threadId);
+      if (child !== undefined && child.activeTurnId === turnId) child.activeTurnId = null;
       this.finishedTurns.add(turnId);
       // 只留最近一些，够防「结束通知比回包先到」就行。
       if (this.finishedTurns.size > 500) this.finishedTurns.delete(this.finishedTurns.values().next().value!);
     }
+  }
+
+  /** 识别 Codex `CollabAgent` 派生出的子线程，记录会话归属并发出 `thread.subagent-attached` 以便绑定审批。 */
+  private trackChildThreads(connection: RpcConnection, method: string, params: JsonValue | undefined): RuntimeEventDraft[] {
+    if (connection !== this.connection) return [];
+    const record = asRecord(params);
+    const attached: RuntimeEventDraft[] = [];
+    const register = (childId: string, parentId: string, nickname: string | null, role: string | null) => {
+      if (childId === "" || parentId === "" || childId === parentId || this.childThreads.has(childId)) return;
+      const sessionId = this.threadSessions.get(parentId) ?? this.childThreads.get(parentId)?.sessionId;
+      if (sessionId === undefined) return;
+      this.childThreads.set(childId, {
+        parentThreadId: parentId,
+        sessionId,
+        nickname,
+        role,
+        activeTurnId: null,
+        startedAt: Date.now(),
+      });
+      this.threadSessions.set(childId, sessionId);
+      this.inboundOrdinal += 1;
+      attached.push({
+        source: "runtime:" + this.runtimeId,
+        type: "thread.subagent-attached",
+        payload: {
+          parentThreadId: parentId,
+          agentNickname: nickname,
+          agentRole: role,
+        },
+        threadRef: this.threadRef(childId),
+        turnRef: null,
+        ts: Date.now(),
+        dedupeKey: `${connection.connectionId}:subagent:${childId}`,
+        sessionHint: sessionId,
+      });
+    };
+
+    if (method === "thread/started") {
+      const thread = asRecord(record["thread"]);
+      const childId = typeof thread["id"] === "string" ? thread["id"] : "";
+      const spawnSource = asRecord(asRecord(thread["source"])["subAgent"]);
+      const threadSpawn = asRecord(spawnSource["threadSpawn"] ?? spawnSource["thread_spawn"]);
+      const parentId =
+        typeof thread["parentThreadId"] === "string"
+          ? thread["parentThreadId"]
+          : typeof thread["parent_thread_id"] === "string"
+            ? thread["parent_thread_id"]
+            : typeof threadSpawn["parentThreadId"] === "string"
+              ? threadSpawn["parentThreadId"]
+              : typeof threadSpawn["parent_thread_id"] === "string"
+                ? threadSpawn["parent_thread_id"]
+                : "";
+      const nickname =
+        typeof thread["agentNickname"] === "string"
+          ? thread["agentNickname"]
+          : typeof threadSpawn["agentNickname"] === "string"
+            ? threadSpawn["agentNickname"]
+            : typeof threadSpawn["agent_nickname"] === "string"
+              ? threadSpawn["agent_nickname"]
+              : null;
+      const role =
+        typeof thread["agentRole"] === "string"
+          ? thread["agentRole"]
+          : typeof threadSpawn["agentRole"] === "string"
+            ? threadSpawn["agentRole"]
+            : typeof threadSpawn["agent_role"] === "string"
+              ? threadSpawn["agent_role"]
+              : null;
+      register(childId, parentId, nickname, role);
+    } else if (method === "item/started" || method === "item/completed") {
+      const item = asRecord(record["item"]);
+      if (item["type"] === "collabAgentToolCall") {
+        const sender =
+          typeof item["senderThreadId"] === "string"
+            ? item["senderThreadId"]
+            : (extractThreadRef(this.runtimeId, params)?.threadId ?? "");
+        const receivers = Array.isArray(item["receiverThreadIds"])
+          ? item["receiverThreadIds"]
+          : Array.isArray(item["receiver_thread_ids"])
+            ? item["receiver_thread_ids"]
+            : [];
+        const role = typeof item["agentRole"] === "string" ? item["agentRole"] : null;
+        for (const rawReceiver of receivers) {
+          if (typeof rawReceiver === "string") register(rawReceiver, sender, null, role);
+        }
+      }
+    }
+    return attached;
+  }
+
+  private flushBackgroundDiff(connection: RpcConnection, params: JsonValue | undefined): RuntimeEventDraft[] {
+    const threadId = extractThreadRef(this.runtimeId, params)?.threadId;
+    if (threadId === undefined) return [];
+    const sessionId = this.threadSessions.get(threadId);
+    if (sessionId === undefined) return [];
+    const primaryThreadId = this.primaryThreadForSession(sessionId);
+    if (primaryThreadId === null) return [];
+    const tasks: BackgroundTaskItem[] = [];
+    for (const [childId, child] of this.childThreads) {
+      if (child.sessionId !== sessionId || !this.busyThreads.has(childId)) continue;
+      const labelParts = [child.nickname, child.role].filter((part): part is string => typeof part === "string" && part.trim() !== "");
+      tasks.push({
+        taskId: childId,
+        kind: "agent",
+        title: labelParts.length > 0 ? labelParts.join(" · ") : childId,
+        startedAt: child.startedAt,
+      });
+    }
+    const payload: BackgroundTasksUpdatedPayload = { tasks };
+    const serialized = JSON.stringify(payload);
+    const previous = this.lastSessionBackground.get(sessionId) ?? '{"tasks":[]}';
+    if (serialized === previous) return [];
+    this.lastSessionBackground.set(sessionId, serialized);
+    this.inboundOrdinal += 1;
+    return [
+      {
+        source: "runtime:" + this.runtimeId,
+        type: "background.tasks-updated",
+        payload: payload as unknown as JsonValue,
+        threadRef: this.threadRef(primaryThreadId),
+        turnRef: null,
+        ts: Date.now(),
+        dedupeKey: `${connection.connectionId}:${String(this.inboundOrdinal)}:bg`,
+        sessionHint: sessionId,
+      },
+    ];
+  }
+
+  private primaryThreadForSession(sessionId: string): string | null {
+    let fallback: string | null = null;
+    for (const [threadId, mapped] of this.threadSessions) {
+      if (mapped !== sessionId || this.childThreads.has(threadId)) continue;
+      if (this.loadedThreads.has(threadId)) return threadId;
+      fallback = threadId;
+    }
+    return fallback;
+  }
+
+  private loadedPrimaryForSession(sessionId: string) {
+    const primary = this.primaryThreadForSession(sessionId);
+    return primary === null ? undefined : this.loadedThreads.get(primary);
   }
 
   private async enter(): Promise<void> {
@@ -1061,6 +1302,10 @@ export class CodexRuntime implements AgentRuntime {
   private clearTurns(): void {
     this.busyThreads.clear();
     this.finishedTurns.clear();
+    for (const [childId] of this.childThreads) {
+      this.threadSessions.delete(childId);
+    }
+    this.childThreads.clear();
   }
 
   private accessChanged(): boolean {
@@ -1771,8 +2016,11 @@ export class CodexRuntime implements AgentRuntime {
     sessionHint?: string;
   } {
     const sessionHint =
-      (threadId ? this.threadSessions.get(threadId) : undefined) ??
-      (allowFallback ? (this.pendingSessionId ?? onlyValue(this.threadSessions.values())) : undefined);
+      threadId !== undefined && threadId !== ""
+        ? this.threadSessions.get(threadId)
+        : allowFallback
+          ? (this.pendingSessionId ?? onlyValue(new Set(this.threadSessions.values())))
+          : undefined;
     return sessionHint === undefined ? {} : { sessionHint };
   }
 

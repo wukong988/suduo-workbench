@@ -238,6 +238,8 @@ export const conversation = {
   header: {
     titleLabel: "Session title",
     rename: "Rename session",
+    backgroundRunning: (count: number) =>
+      count > 1 ? `Running in background (${String(count)})` : "Running in background",
     requirementHint: "Linked requirement: view in the inspector panel",
     requirementFallback: "Linked requirement",
     noticesTitle: "Runtime notices",

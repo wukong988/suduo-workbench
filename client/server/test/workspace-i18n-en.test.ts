@@ -125,14 +125,14 @@ describe("项目、路径与本机目录的报错按请求语言", () => {
     const root = temporaryDirectory("suduo-workspace-i18n-project-");
     const project = await send("POST", "/api/v1/projects", null, { rootPath: root });
     const projectId = String(project.json().id);
-    const attachment = { mediaType: "text/plain", dataBase64: "aGk=" };
+    const attachment = { mediaType: "application/x-msdownload", dataBase64: "TVo=", fileName: "setup.exe" };
     expect((await send("POST", `/api/v1/projects/${projectId}/attachments`, null, attachment)).json().error.message)
-      .toBe("附件仅支持 PNG/JPEG/GIF/WebP 图片");
+      .toBe("不支持该附件文件类型（可执行程序与安装包不可上传）");
 
     expect((await send("POST", "/api/v1/projects", "en", missing)).json().error.message)
       .toBe("rootPath must be an existing local folder you can read");
     expect((await send("POST", `/api/v1/projects/${projectId}/attachments`, "en", attachment)).json().error.message)
-      .toBe("Attachments must be PNG, JPEG, GIF, or WebP images");
+      .toBe("This file type isn't supported for attachments (executables and installers aren't allowed)");
     expect((await send("GET", "/api/v1/projects/no-such-project", "en")).json().error.message).toBe("Project not found");
   });
 

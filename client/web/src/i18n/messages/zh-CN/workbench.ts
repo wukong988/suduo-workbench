@@ -9,12 +9,12 @@ export const workbench = {
       withSkill: (skill: string) => `已选 ${skill}，补充说明后发送…`,
       running: "正在工作：Enter 并入这一轮，Tab 排到之后",
     },
-    /** 拖入、粘贴了图片以外的文件。 */
-    imagesOnly: "目前仅支持拖入/粘贴图片；其他文件请用 @ 引用项目内路径。",
+    /** 拖入、粘贴了不支持的文件时的兜底提示。 */
+    imagesOnly: "目前仅支持常见文件与图片；可执行程序请勿直接作为附件发送。",
     /** 切换语言时这条消息正在发送、结果没等到（重建后输入框里还留着它）。 */
     maybeSent: "切换语言时这条消息正在发送，可能已经发出。请先在对话里核对，再决定要不要重发。",
     maybeSentDismiss: "知道了",
-    dropImages: "松开以把图片加入本条消息",
+    dropImages: "松开以把文件或图片加入本条消息",
     /** 「/」与「@」触发的选择面板。 */
     palette: {
       label: "选择候选",
@@ -31,9 +31,12 @@ export const workbench = {
     globalSkill: "全局",
     removeSkill: "移除 skill",
     image: "图片",
+    attach: "文件",
     imageWithSize: (size: string) => `图片 · ${size}`,
+    fileWithSize: (name: string, size: string) => `${name} · ${size}`,
     removeImage: "移除图片",
-    attachImage: "添加图片（也可以直接粘贴或拖进来）",
+    removeAttachment: (name: string) => `移除 ${name}`,
+    attachImage: "添加文件或图片（也可以直接粘贴或拖进来）",
     queue: "排队",
     queueTitle: "排进队列，这一轮结束后自动发出（Tab）",
     stop: "停止",
@@ -53,6 +56,7 @@ export const workbench = {
     /** 输入框上方的运行状态行。 */
     run: {
       working: "Agent 正在工作",
+      backgroundWorking: (count: number) => (count > 1 ? `后台运行中（${String(count)} 个任务）` : "后台运行中"),
       running: "运行中",
       waiting: (count: number) => `等你确认 · ${String(count)} 项`,
       review: "去看看",

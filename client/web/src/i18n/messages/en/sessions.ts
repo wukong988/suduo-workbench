@@ -2,6 +2,7 @@ import type { Messages } from "../zh-CN/index.js";
 
 export const sessions = {
   effort: {
+    off: "No reasoning",
     none: "No reasoning",
     minimal: "Fastest",
     low: "Fast",

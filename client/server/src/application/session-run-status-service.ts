@@ -27,13 +27,18 @@ export class SessionRunStatusService {
         (session) =>
           session.kind !== "room_task" && session.state !== "archived" && session.state !== "deleted",
       )
-      .map((session) => ({
-        sessionId: session.id,
-        running: this.events.listRunningTurnRefs(session.id).length > 0,
-        pendingApprovals: this.approvals.countPendingBySession(session.id),
-        lastTurnOutcome: this.events.lastTurnOutcome(session.id),
-        lastActivityAt: session.lastActivityAt,
-      }));
+      .map((session) => {
+        const bgCount = this.events.activeBackgroundTaskCount?.(session.id) ?? 0;
+        const turnRunning = this.events.listRunningTurnRefs(session.id).length > 0;
+        return {
+          sessionId: session.id,
+          running: turnRunning || bgCount > 0,
+          ...(bgCount > 0 ? { backgroundTaskCount: bgCount } : {}),
+          pendingApprovals: this.approvals.countPendingBySession(session.id),
+          lastTurnOutcome: this.events.lastTurnOutcome(session.id),
+          lastActivityAt: session.lastActivityAt,
+        };
+      });
     return { items };
   }
 }

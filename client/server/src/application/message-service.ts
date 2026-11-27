@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
-import { isAbsolute, relative, resolve } from "node:path";
+import { basename, isAbsolute, relative, resolve } from "node:path";
+import { attachmentMediaTypeForPath, sanitizeAttachmentFileName } from "../infrastructure/workspace/attachment-store.js";
 import {
   type JsonValue,
   type Locale,
@@ -346,6 +347,7 @@ export class MessageService {
     hadHistory: boolean,
   ): SessionThreadRecord {
     this.threads.markDetached(oldBinding.id);
+    const baseOrdinal = this.threads.nextOrdinal(sessionId);
     let primaryRecord: SessionThreadRecord | null = null;
     for (const [offset, runtimeThread] of started.threads.entries()) {
       const isPrimary =
@@ -357,7 +359,7 @@ export class MessageService {
         sessionId,
         threadRef: runtimeThread.threadRef,
         role: runtimeThread.role,
-        ordinal: oldBinding.ordinal + offset + 1,
+        ordinal: baseOrdinal + offset,
         primary: isPrimary,
         metadata: runtimeThread.metadata,
       });
@@ -486,17 +488,51 @@ async function mapContent(
       if (typeof item.attachmentId !== "string") {
         throw new ApiError(400, "VALIDATION_ERROR", (t) => t.session.attachmentIdNotString);
       }
-      if (!/^[A-Za-z0-9._-]{1,200}$/.test(item.attachmentId)) {
+      if (!isValidAttachmentId(item.attachmentId)) {
         throw new ApiError(400, "VALIDATION_ERROR", (t) => t.session.attachmentIdInvalid);
       }
+      const attachmentsRoot = resolve(projectRoot, ".suduo", "attachments");
       const path = await requireContainedFile(
-        resolve(projectRoot, ".suduo", "attachments", item.attachmentId),
-        projectRoot,
+        resolve(attachmentsRoot, item.attachmentId),
+        attachmentsRoot,
       );
+      await requireContainedFile(path, projectRoot);
       result.push({
         type: "local-image",
         path,
         ...(item.detail === undefined ? {} : { detail: item.detail }),
+      });
+      continue;
+    }
+    if (item.type === "local-file") {
+      if (typeof item.attachmentId !== "string") {
+        throw new ApiError(400, "VALIDATION_ERROR", (t) => t.session.attachmentIdNotString);
+      }
+      if (!isValidAttachmentId(item.attachmentId)) {
+        throw new ApiError(400, "VALIDATION_ERROR", (t) => t.session.attachmentIdInvalid);
+      }
+      const attachmentsRoot = resolve(projectRoot, ".suduo", "attachments");
+      const path = await requireContainedFile(
+        resolve(attachmentsRoot, item.attachmentId),
+        attachmentsRoot,
+      );
+      await requireContainedFile(path, projectRoot);
+      const info = await stat(path);
+      const fileName =
+        typeof item.fileName === "string" && item.fileName.trim() !== ""
+          ? sanitizeAttachmentFileName(item.fileName)
+          : basename(path);
+      const mediaType =
+        typeof item.mediaType === "string" && item.mediaType.trim() !== ""
+          ? item.mediaType.trim()
+          : attachmentMediaTypeForPath(path);
+      result.push({
+        type: "local-file",
+        path,
+        relativePath: ".suduo/attachments/" + item.attachmentId,
+        fileName,
+        mediaType,
+        size: info.size,
       });
       continue;
     }
@@ -555,6 +591,31 @@ async function requireSkillFile(
       { cause: error },
     );
   }
+}
+
+function isValidAttachmentId(id: string): boolean {
+  if (id.length === 0 || id.length > 240 || id.includes("\\")) {
+    return false;
+  }
+  for (const ch of id) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code <= 31 || code === 127) {
+      return false;
+    }
+  }
+  const parts = id.split("/");
+  if (parts.length === 1) {
+    const leaf = parts[0]!;
+    return leaf !== "" && leaf !== "." && leaf !== ".." && /^[A-Za-z0-9._-]{1,200}$/.test(leaf);
+  }
+  if (parts.length === 2) {
+    const [bucket, leaf] = parts as [string, string];
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(bucket)) {
+      return false;
+    }
+    return leaf !== "" && leaf !== "." && leaf !== ".." && leaf.length <= 180;
+  }
+  return false;
 }
 
 async function requireContainedFile(path: string, root: string): Promise<string> {
@@ -668,12 +729,13 @@ export function closeQueuedAfterRestart(
  * 只看 throughSeq（启动时记下的序号）及以前的，不碰本次启动以来的回合。
  */
 export function closeRunningTurnsAfterRestart(
-  events: Pick<EventRepository, "listRunningTurnsThrough">,
+  events: Pick<EventRepository, "listRunningTurnsThrough"> &
+    Partial<Pick<EventRepository, "listOpenBackgroundTasksThrough">>,
   ledger: Pick<EventLedger, "append">,
   throughSeq: number,
 ): number {
   const turns = events.listRunningTurnsThrough(throughSeq);
-  const perSession = new Map<string, { sessionThreadId: string | null; threadRef: ThreadRef; ts: number }>();
+  const perSession = new Map<string, { sessionThreadId: string | null; threadRef: ThreadRef | null; ts: number }>();
   for (const turn of turns) {
     ledger.append({
       sessionId: turn.sessionId,
@@ -689,6 +751,29 @@ export function closeRunningTurnsAfterRestart(
       },
     });
     if (!turn.laterTurn) perSession.set(turn.sessionId, { sessionThreadId: turn.sessionThreadId, threadRef: turn.threadRef, ts: turn.lastTs });
+  }
+  const openBackground = events.listOpenBackgroundTasksThrough?.(throughSeq) ?? [];
+  for (const bg of openBackground) {
+    ledger.append({
+      sessionId: bg.sessionId,
+      sessionThreadId: bg.sessionThreadId,
+      event: {
+        source: "suduo:recovery",
+        type: "background.tasks-updated",
+        payload: { tasks: [], awaitingFollowup: false },
+        threadRef: bg.threadRef,
+        turnRef: null,
+        ts: bg.lastTs,
+        dedupeKey: "bg-restart:" + bg.sessionId + ":" + String(throughSeq),
+      },
+    });
+    if (!bg.laterTurn && !perSession.has(bg.sessionId)) {
+      perSession.set(bg.sessionId, {
+        sessionThreadId: bg.sessionThreadId,
+        threadRef: bg.threadRef,
+        ts: bg.lastTs,
+      });
+    }
   }
   for (const [sessionId, entry] of perSession) {
     ledger.append({
@@ -708,5 +793,5 @@ export function closeRunningTurnsAfterRestart(
       },
     });
   }
-  return turns.length;
+  return turns.length + openBackground.length;
 }

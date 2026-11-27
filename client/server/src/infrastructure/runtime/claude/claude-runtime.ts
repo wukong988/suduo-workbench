@@ -21,6 +21,8 @@ import {
   type ApprovalOption,
   type ApproveInput,
   type ApproveResult,
+  type BackgroundTaskItem,
+  type BackgroundTasksUpdatedPayload,
   type InterruptInput,
   type JsonValue,
   type RuntimeApprovalMode,
@@ -41,6 +43,12 @@ import {
 import { withLoopbackNoProxy } from "../../mcp/loopback-no-proxy.js";
 import { staticToolEntry, toolCardExtras, toolCardPreviews, toolGateLabel, toolVerdictAsync, type SuDuoToolGate } from "../../mcp/tool-gate.js";
 import { AgentNotReadyError } from "../agent-not-ready.js";
+import {
+  MAX_CLAUDE_INLINE_PDF_BYTES,
+  formatAttachedPathHint,
+  formatAttachedTextBlock,
+  tryReadInlineUtf8,
+} from "../file-input-helper.js";
 import { EventChannel } from "../event-channel.js";
 import { denyPathForms } from "../../platform/real-path.js";
 import { SUDUO_TOOL_HOOK_MATCHER, claudePermissionOptions, claudeWriteProtectRules, sameQueryShape, suDuoHookDecision } from "./claude-permissions.js";
@@ -208,6 +216,8 @@ interface ClaudeSession {
    * （CLI 对每个登记的任务成对发）自己记。进程（重）启动时清空。
    */
   liveTasks: Set<string>;
+  taskMeta: Map<string, BackgroundTaskItem>;
+  lastBackgroundJson: string;
   tasksLevelSeen: boolean;
   /**
    * Claude 自己的会话记录应当已经存在：续接来的线程，或本进程里跑完过回合。这时还找不到记录
@@ -282,6 +292,8 @@ export class ClaudeRuntime implements AgentRuntime {
       reserveTimer: null,
       turnSeen: false,
       liveTasks: new Set(),
+      taskMeta: new Map(),
+      lastBackgroundJson: '{"tasks":[]}',
       tasksLevelSeen: false,
       historyExpected: input.mode === "resume" && input.hasHistory === true,
     };
@@ -387,6 +399,22 @@ export class ClaudeRuntime implements AgentRuntime {
     await session.query.interrupt();
   }
 
+  async stopBackgroundTasks(input: { sessionId: string; threadRef: ThreadRef }): Promise<void> {
+    const session = this.sessions.get(input.threadRef.threadId);
+    if (session === undefined) return;
+    if (session.activeTurnId !== null && (!session.agentTurn || session.agentAnnounced)) {
+      session.translator.markInterruptRequested();
+      this.finishTurn(session, session.translator.abortTurn("interrupted"));
+    }
+    const stoppable = session.query as (Query & { stopTask?: (taskId: string) => Promise<void> }) | null;
+    if (stoppable !== null && typeof stoppable.stopTask === "function") {
+      await Promise.all(
+        [...session.liveTasks].map((taskId) => stoppable.stopTask!(taskId).catch(() => undefined)),
+      );
+    }
+    this.closeQuery(session);
+  }
+
   subscribe(options: RuntimeSubscribeOptions): AsyncIterable<RuntimeEventDraft> {
     return this.channel.iterate(options.signal);
   }
@@ -468,6 +496,7 @@ export class ClaudeRuntime implements AgentRuntime {
     session.agentAnnounced = false;
     if (session.reserveTimer !== null) clearTimeout(session.reserveTimer);
     session.reserveTimer = null;
+    this.emitBackgroundState(session);
     const next = session.queued.shift();
     if (next !== undefined) {
       this.dispatch(session, next);
@@ -514,6 +543,7 @@ export class ClaudeRuntime implements AgentRuntime {
     session.agentTurn = true;
     session.agentAnnounced = false;
     session.turnSeen = true;
+    this.emitBackgroundState(session);
     this.log({ event: "claude.agent_turn_reserved", sessionId: session.sessionId, turnId });
     session.reserveTimer = setTimeout(() => {
       session.reserveTimer = null;
@@ -537,9 +567,10 @@ export class ClaudeRuntime implements AgentRuntime {
     session.agentAnnounced = true;
     this.log({ event: "claude.agent_turn_started", sessionId: session.sessionId, turnId: session.activeTurnId });
     this.emit(session, session.translator.beginTurn(session.activeTurnId, "agent"));
+    this.emitBackgroundState(session);
   }
 
-  /** 记后台任务的增减（见 ClaudeSession.liveTasks）；有变化返回 true。 */
+  /** 记后台任务的增减与摘要变化（见 ClaudeSession.liveTasks）；集合或详情有变化返回 true。 */
   private trackBackground(session: ClaudeSession, message: unknown): boolean {
     const m = message !== null && typeof message === "object" ? (message as Record<string, unknown>) : {};
     const before = session.liveTasks.size;
@@ -547,19 +578,68 @@ export class ClaudeRuntime implements AgentRuntime {
       const subtype = m["subtype"];
       if (subtype === "background_tasks_changed" && Array.isArray(m["tasks"])) {
         session.tasksLevelSeen = true;
-        const next = new Set(
-          (m["tasks"] as Array<Record<string, unknown>>).filter((task) => task["ambient"] !== true && typeof task["task_id"] === "string").map((task) => task["task_id"] as string),
-        );
-        const changed = next.size !== before || [...next].some((id) => !session.liveTasks.has(id));
+        const next = new Set<string>();
+        let metaChanged = false;
+        for (const raw of m["tasks"] as Array<Record<string, unknown>>) {
+          if (raw["ambient"] === true || typeof raw["task_id"] !== "string") continue;
+          const id = raw["task_id"];
+          next.add(id);
+          const prev = session.taskMeta.get(id);
+          const item = describeClaudeTask(id, raw, prev);
+          if (prev === undefined || prev.title !== item.title || prev.detail !== item.detail || prev.kind !== item.kind) {
+            session.taskMeta.set(id, item);
+            metaChanged = true;
+          }
+        }
+        for (const id of [...session.taskMeta.keys()]) {
+          if (!next.has(id)) session.taskMeta.delete(id);
+        }
+        const changed = next.size !== before || [...next].some((id) => !session.liveTasks.has(id)) || metaChanged;
         session.liveTasks = next;
         return changed;
       }
-      if (session.tasksLevelSeen) return false;
-      if (subtype === "task_started" && typeof m["task_id"] === "string" && m["ambient"] !== true) session.liveTasks.add(m["task_id"]);
-      if (subtype === "task_notification" && typeof m["task_id"] === "string") session.liveTasks.delete(m["task_id"]);
-      return session.liveTasks.size !== before;
+      if (subtype === "task_started" && typeof m["task_id"] === "string" && m["ambient"] !== true) {
+        const id = m["task_id"];
+        const prev = session.taskMeta.get(id);
+        session.taskMeta.set(id, describeClaudeTask(id, m, prev));
+        if (!session.tasksLevelSeen) session.liveTasks.add(id);
+        return true;
+      }
+      if (subtype === "task_progress" && typeof m["task_id"] === "string") {
+        const id = m["task_id"];
+        if (!session.liveTasks.has(id) && !session.taskMeta.has(id)) return false;
+        const prev = session.taskMeta.get(id);
+        const updated = describeClaudeTask(id, m, prev);
+        if (prev?.title === updated.title && prev?.detail === updated.detail) return false;
+        session.taskMeta.set(id, updated);
+        return true;
+      }
+      if (subtype === "task_notification" && typeof m["task_id"] === "string") {
+        const id = m["task_id"];
+        session.taskMeta.delete(id);
+        if (!session.tasksLevelSeen) session.liveTasks.delete(id);
+        return session.liveTasks.size !== before;
+      }
     }
     return false;
+  }
+
+  private emitBackgroundState(session: ClaudeSession): void {
+    const tasks: BackgroundTaskItem[] = [...session.liveTasks].map(
+      (id) => session.taskMeta.get(id) ?? { taskId: id, kind: "other", title: id },
+    );
+    const awaitingFollowup = session.agentTurn && !session.agentAnnounced;
+    const payload: BackgroundTasksUpdatedPayload = {
+      tasks,
+      ...(awaitingFollowup ? { awaitingFollowup: true } : {}),
+    };
+    const serialized = JSON.stringify(payload);
+    if (serialized === session.lastBackgroundJson) return;
+    session.lastBackgroundJson = serialized;
+    this.emitRaw(session, {
+      type: "background.tasks-updated",
+      payload: payload as unknown as JsonValue,
+    });
   }
 
   /** 同一会话只启动一条查询：并发的回合（启动中被中断后紧接着的下一条）等同一个。 */
@@ -646,6 +726,7 @@ export class ClaudeRuntime implements AgentRuntime {
     const query = sdk.query({ prompt: input, options });
     // 新进程：上一个进程的后台任务已经随它结束（level 信号按进程算，从空开始）。
     session.liveTasks = new Set();
+    session.taskMeta.clear();
     session.tasksLevelSeen = false;
     session.query = query;
     session.input = input;
@@ -679,6 +760,7 @@ export class ClaudeRuntime implements AgentRuntime {
       for await (const message of query) {
         if (session.connectionId !== connectionId) break;
         const tasksChanged = this.trackBackground(session, message);
+        if (tasksChanged) this.emitBackgroundState(session);
         // 没有回合在跑、Claude 却说开始干活了（后台任务结束后自动继续）：先占住一个回合，模型真开始回话时报出去，
         // 这一段的条目归到它下面；老版本 CLI 不报状态，直接按模型回话补。
         if (session.activeTurnId === null && session.queued.length === 0 && (isSessionRunning(message) || startsAgentWork(message))) this.reserveAgentTurn(session);
@@ -918,6 +1000,7 @@ export class ClaudeRuntime implements AgentRuntime {
 
   private closeQuery(session: ClaudeSession): void {
     const query = session.query;
+    const oldConnectionId = session.connectionId;
     if (session.idleTimer !== null) clearTimeout(session.idleTimer);
     session.idleTimer = null;
     // 占住还没报出的那段随进程一起没了：放掉（这条查询的 pump 不再收口它）。
@@ -926,6 +1009,15 @@ export class ClaudeRuntime implements AgentRuntime {
     if (session.agentTurn && !session.agentAnnounced) {
       session.activeTurnId = null;
       session.agentTurn = false;
+    }
+    if (query !== null && oldConnectionId !== "") {
+      for (const [approvalRef, pending] of session.approvals) {
+        if (pending.connectionId === oldConnectionId) {
+          session.approvals.delete(approvalRef);
+          pending.resolve({ behavior: "deny", message: "The session query was closed." });
+        }
+      }
+      this.emitRaw(session, { type: "runtime.connection-closed", payload: { connectionId: oldConnectionId } });
     }
     // 关掉进程会把 Claude 起的后台任务一起结束（换权限档、换 Skill、改接入要重启，或后台任务等太久）：在时间线上说一声。
     if (query !== null) this.backgroundEnded(session);
@@ -942,7 +1034,10 @@ export class ClaudeRuntime implements AgentRuntime {
   private backgroundEnded(session: ClaudeSession): void {
     const count = session.liveTasks.size;
     session.liveTasks = new Set();
+    session.taskMeta.clear();
     session.tasksLevelSeen = false;
+    this.emit(session, session.translator.closeBackgroundTools());
+    this.emitBackgroundState(session);
     if (count === 0) return;
     this.log({ event: "claude.background_tasks_ended", sessionId: session.sessionId, tasks: count });
     this.emitRaw(session, {
@@ -1051,8 +1146,11 @@ export class ClaudeRuntime implements AgentRuntime {
 
   private emitRaw(session: ClaudeSession, event: TranslatedEvent): void {
     this.ordinal += 1;
-    // 占住还没报出去的回合不当归属（账本里没有它的开始）。
-    const turnId = turnIdOf(event.payload) ?? (session.agentTurn && !session.agentAnnounced ? null : session.activeTurnId);
+    // 占住还没报出去的回合不当归属（账本里没有它的开始）；后台快照是会话级事件，不挂具体回合。
+    const turnId =
+      event.type === "background.tasks-updated"
+        ? null
+        : (turnIdOf(event.payload) ?? (session.agentTurn && !session.agentAnnounced ? null : session.activeTurnId));
     this.channel.push({
       source: "runtime:" + this.runtimeId,
       type: event.type,
@@ -1198,6 +1296,25 @@ async function contentBlocks(inputs: readonly RuntimeInput[]): Promise<Exclude<S
       case "local-image": {
         const data = await readFile(input.path);
         blocks.push({ type: "image", source: { type: "base64", media_type: imageMediaType(input.path), data: data.toString("base64") } });
+        break;
+      }
+      case "local-file": {
+        const normalizedMime = input.mediaType.split(";")[0]?.trim().toLowerCase() ?? "";
+        if (normalizedMime === "application/pdf" && input.size > 0 && input.size <= MAX_CLAUDE_INLINE_PDF_BYTES) {
+          const data = await readFile(input.path);
+          blocks.push({
+            type: "document",
+            source: { type: "base64", media_type: "application/pdf", data: data.toString("base64") },
+            title: input.fileName,
+          });
+          blocks.push({ type: "text", text: formatAttachedPathHint(input) });
+        } else {
+          const inlineText = tryReadInlineUtf8(input);
+          blocks.push({
+            type: "text",
+            text: inlineText !== null ? formatAttachedTextBlock(input, inlineText) : formatAttachedPathHint(input),
+          });
+        }
         break;
       }
       case "image-url": {
@@ -1385,4 +1502,30 @@ function startsAgentWork(message: unknown): boolean {
   if (m["type"] === "stream_event") return (m["event"] as Record<string, unknown> | undefined)?.["type"] === "message_start";
   if (m["type"] === "system") return m["subtype"] === "compact_boundary" || (m["subtype"] === "status" && m["status"] === "compacting");
   return false;
+}
+
+function describeClaudeTask(
+  id: string,
+  raw: Record<string, unknown>,
+  prev: BackgroundTaskItem | undefined,
+): BackgroundTaskItem {
+  const rawType = typeof raw["task_type"] === "string" ? raw["task_type"].toLowerCase() : "";
+  const kind: BackgroundTaskItem["kind"] =
+    rawType.includes("agent") || typeof raw["subagent_type"] === "string"
+      ? "agent"
+      : rawType.includes("bash") || rawType.includes("command") || typeof raw["command"] === "string"
+        ? "command"
+        : (prev?.kind ?? "other");
+  const description = typeof raw["description"] === "string" && raw["description"].trim() !== "" ? raw["description"].trim() : null;
+  const command = typeof raw["command"] === "string" && raw["command"].trim() !== "" ? raw["command"].trim() : null;
+  const summary = typeof raw["summary"] === "string" && raw["summary"].trim() !== "" ? raw["summary"].trim() : null;
+  const title = description ?? command ?? prev?.title ?? id;
+  const detail = summary ?? prev?.detail;
+  return {
+    taskId: id,
+    kind,
+    title,
+    ...(detail === undefined ? {} : { detail }),
+    startedAt: prev?.startedAt ?? Date.now(),
+  };
 }

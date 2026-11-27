@@ -37,22 +37,23 @@ class FakeAgent {
 
   async initialize(params) {
     record({ method: "initialize", clientCapabilities: params.clientCapabilities });
+    const mcpCapabilities = process.env.FAKE_ACP_NO_MCP_CAP === "1" ? {} : { http: true };
     return {
       protocolVersion: PROTOCOL_VERSION,
-      agentCapabilities: { loadSession: true, promptCapabilities: { image: true }, mcpCapabilities: { http: true } },
+      agentCapabilities: { loadSession: true, promptCapabilities: { image: true }, mcpCapabilities },
       authMethods: [],
     };
   }
 
   async newSession(params) {
-    record({ method: "session/new", cwd: params.cwd, mcpServers: params.mcpServers, env: { OPENCODE_CONFIG_CONTENT: process.env.OPENCODE_CONFIG_CONTENT ?? null, NO_PROXY: process.env.NO_PROXY ?? null } });
+    record({ method: "session/new", cwd: params.cwd, argv: process.argv.slice(2), mcpServers: params.mcpServers, env: { OPENCODE_CONFIG_CONTENT: process.env.OPENCODE_CONFIG_CONTENT ?? null, NO_PROXY: process.env.NO_PROXY ?? null } });
     if (process.env.FAKE_ACP_AUTH_REQUIRED === "1") throw RequestError.authRequired();
     sessionCount += 1;
     return { sessionId: `fake-${String(process.pid)}-${String(sessionCount)}`, modes, ...(withConfig ? { configOptions: configOptions() } : {}) };
   }
 
   async loadSession(params) {
-    record({ method: "session/load", sessionId: params.sessionId, mcpServers: params.mcpServers, env: { OPENCODE_CONFIG_CONTENT: process.env.OPENCODE_CONFIG_CONTENT ?? null } });
+    record({ method: "session/load", sessionId: params.sessionId, argv: process.argv.slice(2), mcpServers: params.mcpServers, env: { OPENCODE_CONFIG_CONTENT: process.env.OPENCODE_CONFIG_CONTENT ?? null } });
     // 回放历史：这些更新不该进账本。
     await this.update(params.sessionId, { sessionUpdate: "user_message_chunk", content: { type: "text", text: "old question" } });
     await this.update(params.sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "old answer" } });
@@ -136,12 +137,13 @@ class FakeAgent {
       return { stopReason: response.outcome.outcome === "cancelled" ? "cancelled" : "end_turn" };
     }
     if (text.includes("tool-permission ")) {
-      // 工具的权限请求：「tool-permission <kind>|<标题>」，kind 为 other 时即 Gemini 报 MCP 工具的写法。
+      // 工具的权限请求：「tool-permission <kind>|<标题>[|<name>|<jsonRawInput>]」，kind 为 other 时即 Gemini / Antigravity 报 MCP 工具的写法。
       const spec = text.slice(text.indexOf("tool-permission ") + "tool-permission ".length).trim();
-      const [kind, title] = spec.split("|");
+      const [kind, title, name, rawJson] = spec.split("|");
+      const rawInput = rawJson ? JSON.parse(rawJson) : {};
       const response = await this.connection.requestPermission({
         sessionId,
-        toolCall: { toolCallId: "call-tool", title, kind, rawInput: {} },
+        toolCall: { toolCallId: "call-tool", title, ...(name ? { name } : {}), kind, rawInput },
         options: [
           { optionId: "allow-once", name: "Allow once", kind: "allow_once" },
           { optionId: "reject-once", name: "Reject", kind: "reject_once" },
@@ -182,6 +184,21 @@ class FakeAgent {
         locations: [{ path: `${process.cwd()}/src/a.ts` }],
         content: [{ type: "diff", path: `${process.cwd()}/src/a.ts`, oldText: "a\nb\n", newText: "a\nB\n" }],
       });
+      return { stopReason: "end_turn" };
+    }
+    if (text.includes("bg-subagent")) {
+      await this.update(sessionId, { sessionUpdate: "subagent_update", sessionId: "sub-1", state: { state: "running" }, title: "Researcher" });
+      await this.update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "spawned" } });
+      setTimeout(() => {
+        void (async () => {
+          if (cancelled.has(sessionId)) return;
+          await this.update(sessionId, { sessionUpdate: "subagent_update", sessionId: "sub-1", state: { state: "idle" }, title: "Researcher" });
+          if (text.includes("bg-subagent-silent")) return;
+          await sleep(30);
+          if (cancelled.has(sessionId)) return;
+          await this.update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "wakeup summary" } });
+        })();
+      }, 30);
       return { stopReason: "end_turn" };
     }
     if (text.includes("suduo")) {

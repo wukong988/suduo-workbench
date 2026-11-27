@@ -63,9 +63,9 @@ export const workspace = {
   },
   attachment: {
     fieldsInvalid: "The attachment request has invalid fields",
-    typeUnsupported: "Attachments must be PNG, JPEG, GIF, or WebP images",
-    base64Invalid: "The image's base64 data isn't valid",
-    sizeInvalid: "Images must be between 1 byte and 10 MiB",
+    typeUnsupported: "This file type isn't supported for attachments (executables and installers aren't allowed)",
+    base64Invalid: "The attachment's base64 data isn't valid",
+    sizeInvalid: "Attachments must be between 1 byte and 50 MiB",
     contentMismatch: "The image content doesn't match its mediaType",
     remoteReadFailed: "Couldn't read the file from the server",
   },

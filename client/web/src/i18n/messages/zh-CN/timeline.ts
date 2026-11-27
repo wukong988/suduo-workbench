@@ -28,6 +28,10 @@ export const timeline = {
     sleep: "等待",
     generateImage: "生成图片",
     collabAgent: "协作代理",
+    collabSpawn: (prompt: string) => `启动子 Agent：${prompt}`,
+    collabSpawnBackground: (prompt: string) => (prompt === "" ? "后台子 Agent" : `后台子 Agent：${prompt}`),
+    collabWait: "等待子 Agent 完成",
+    collabClose: "关闭子 Agent",
     toolCall: "工具调用",
   },
   /** 过程卡（reducer.ts 的 TurnGroup）上的步骤：思考与其他工具沿用 step 的说法。 */

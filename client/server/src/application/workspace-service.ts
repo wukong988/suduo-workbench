@@ -28,7 +28,7 @@ import {
 import type { SkillRootsProvider } from "./skill-roots.js";
 import type { ProjectRepository } from "../infrastructure/db/repositories/project-repository.js";
 import type { SessionRepository } from "../infrastructure/db/repositories/session-repository.js";
-import { saveImageAttachment } from "../infrastructure/workspace/attachment-store.js";
+import { saveAttachment } from "../infrastructure/workspace/attachment-store.js";
 import {
   BaselineStore,
   type BaselineFileEntry,
@@ -49,11 +49,11 @@ const MAX_INDEX_ENTRIES = 8000;
 /** 已知二进制扩展名：读成 utf8 会得到巨型乱码（曾导致渲染卡死），一律走 binary 变体。 */
 const BINARY_EXTENSIONS = new Set([
   ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".pdf",
-  ".zip", ".rar", ".7z", ".gz", ".tar", ".bz2", ".xz",
+  ".zip", ".rar", ".7z", ".gz", ".tgz", ".tar", ".bz2", ".xz",
   ".exe", ".dll", ".so", ".dylib", ".node", ".bin", ".dat",
   ".sqlite", ".db", ".mdb",
   ".woff", ".woff2", ".ttf", ".otf", ".eot",
-  ".mp3", ".mp4", ".avi", ".mov", ".wav", ".mkv", ".flac",
+  ".mp3", ".m4a", ".ogg", ".mp4", ".m4v", ".avi", ".mov", ".webm", ".wav", ".mkv", ".flac",
   ".jar", ".class", ".o", ".a", ".lib", ".pyc", ".wasm",
 ]);
 /** 快照文件数上限（按目录检查，单个目录内可略超）。 */
@@ -321,20 +321,28 @@ export class WorkspaceService {
 
   async saveAttachment(
     projectId: string,
-    input: { mediaType: string; dataBase64: string },
+    input: {
+      mediaType: string;
+      dataBase64?: string;
+      bytes?: Buffer;
+      fileName?: string;
+    },
   ): Promise<AttachmentDto> {
     const project = this.requireProject(projectId);
     if (
       typeof input.mediaType !== "string" ||
-      typeof input.dataBase64 !== "string"
+      (input.bytes === undefined && typeof input.dataBase64 !== "string") ||
+      (input.fileName !== undefined && typeof input.fileName !== "string")
     ) {
       throw new ApiError(400, "VALIDATION_ERROR", (t) => t.workspace.attachment.fieldsInvalid);
     }
-    return saveImageAttachment({
+    return saveAttachment({
       projectId,
       projectRoot: project.rootPath,
       mediaType: input.mediaType,
-      dataBase64: input.dataBase64,
+      ...(input.dataBase64 === undefined ? {} : { dataBase64: input.dataBase64 }),
+      ...(input.bytes === undefined ? {} : { bytes: input.bytes }),
+      ...(input.fileName === undefined ? {} : { fileName: input.fileName }),
     });
   }
 
@@ -1320,20 +1328,35 @@ function mediaTypeFor(path: string): string {
       ".md": "text/markdown",
       ".markdown": "text/markdown",
       ".txt": "text/plain",
+      ".log": "text/plain",
       ".json": "application/json",
+      ".jsonl": "application/x-ndjson",
+      ".ndjson": "application/x-ndjson",
+      ".har": "application/json",
       ".ts": "text/typescript",
       ".tsx": "text/typescript",
+      ".mts": "text/typescript",
+      ".cts": "text/typescript",
       ".js": "text/javascript",
+      ".jsx": "text/javascript",
+      ".mjs": "text/javascript",
+      ".cjs": "text/javascript",
       ".css": "text/css",
       ".html": "text/html",
+      ".htm": "text/html",
+      ".xml": "application/xml",
       ".yaml": "text/yaml",
       ".yml": "text/yaml",
       ".csv": "text/csv",
+      ".tsv": "text/tab-separated-values",
       ".png": "image/png",
       ".jpg": "image/jpeg",
       ".jpeg": "image/jpeg",
       ".gif": "image/gif",
       ".webp": "image/webp",
+      ".bmp": "image/bmp",
+      ".avif": "image/avif",
+      ".ico": "image/x-icon",
       ".svg": "image/svg+xml",
     } as Record<string, string>
   )[extension] ?? "text/plain";

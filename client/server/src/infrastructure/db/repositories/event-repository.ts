@@ -269,28 +269,81 @@ export class EventRepository {
     return this.database
       .prepare(
         [
-          "SELECT r.session_id, r.session_thread_id, r.thread_ref_json, r.turn_ref, r.ts,",
-          // 这个回合最后一条事件的时间（补的终态记在这时，不记成今天）；之后同一会话有没有开过别的回合（有就不另发提示）。
-          "(SELECT MAX(e.ts) FROM events e WHERE e.session_id = r.session_id AND e.turn_ref = r.turn_ref AND e.seq <= @throughSeq) AS last_ts,",
-          "EXISTS (SELECT 1 FROM events l WHERE l.session_id = r.session_id AND l.type = 'turn.started' AND l.seq > r.seq AND l.seq <= @throughSeq) AS later_turn",
+      "SELECT r.session_id, r.session_thread_id, r.thread_ref_json, r.turn_ref, r.ts,",
+      // 这个回合最后一条事件的时间（补的终态记在这时，不记成今天）；之后同一会话有没有开过别的回合（有就不另发提示）。
+      "(SELECT MAX(e.ts) FROM events e WHERE e.session_id = r.session_id AND e.turn_ref = r.turn_ref AND e.seq <= @throughSeq) AS last_ts,",
+      "EXISTS (SELECT 1 FROM events l WHERE l.session_id = r.session_id AND l.type = 'turn.started' AND l.seq > r.seq AND l.seq <= @throughSeq) AS later_turn",
+      "FROM (",
+      "SELECT session_id, session_thread_id, thread_ref_json, turn_ref, type, seq, ts, ROW_NUMBER() OVER (",
+      "PARTITION BY session_id, json_extract(thread_ref_json, '$.threadId'), turn_ref ORDER BY seq DESC",
+      ") AS rn FROM events",
+      "WHERE seq <= @throughSeq AND turn_ref IS NOT NULL AND thread_ref_json IS NOT NULL",
+      "AND type IN ('turn.started', 'turn.completed', 'turn.interrupted', 'turn.start-failed')",
+      ") r WHERE r.rn = 1 AND r.type = 'turn.started' ORDER BY r.seq ASC",
+    ].join(" "),
+  )
+  .all<Pick<EventRow, "session_id" | "session_thread_id" | "thread_ref_json" | "turn_ref" | "ts"> & { last_ts: number | null; later_turn: number }>({ throughSeq })
+  .map((row) => ({
+    sessionId: row.session_id,
+    sessionThreadId: row.session_thread_id,
+    threadRef: parseJson(row.thread_ref_json!) as unknown as ThreadRef,
+    turnId: row.turn_ref!,
+    lastTs: row.last_ts ?? row.ts,
+    laterTurn: row.later_turn === 1,
+  }));
+  }
+
+  /**
+   * 序号不大于 throughSeq 的事件里，最后一条 `background.tasks-updated` 仍非空的会话。
+   * 服务重启后子进程已退出，据此补写一条空快照收尾，避免永久显示「后台运行中」。
+   */
+  listOpenBackgroundTasksThrough(
+    throughSeq: number,
+  ): Array<{ sessionId: string; sessionThreadId: string | null; threadRef: ThreadRef | null; lastTs: number; laterTurn: boolean }> {
+    const rows = this.database
+      .prepare(
+        [
+          "SELECT b.session_id, b.session_thread_id, b.thread_ref_json, b.payload_json, b.ts,",
+          "EXISTS (SELECT 1 FROM events l WHERE l.session_id = b.session_id AND l.type = 'turn.started' AND l.seq > b.seq AND l.seq <= @throughSeq) AS later_turn",
           "FROM (",
-          "SELECT session_id, session_thread_id, thread_ref_json, turn_ref, type, seq, ts, ROW_NUMBER() OVER (",
-          "PARTITION BY session_id, json_extract(thread_ref_json, '$.threadId'), turn_ref ORDER BY seq DESC",
+          "SELECT session_id, session_thread_id, thread_ref_json, payload_json, seq, ts, ROW_NUMBER() OVER (",
+          "PARTITION BY session_id ORDER BY seq DESC",
           ") AS rn FROM events",
-          "WHERE seq <= @throughSeq AND turn_ref IS NOT NULL AND thread_ref_json IS NOT NULL",
-          "AND type IN ('turn.started', 'turn.completed', 'turn.interrupted', 'turn.start-failed')",
-          ") r WHERE r.rn = 1 AND r.type = 'turn.started' ORDER BY r.seq ASC",
+          "WHERE seq <= @throughSeq AND type = 'background.tasks-updated'",
+          ") b WHERE b.rn = 1 ORDER BY b.seq ASC",
         ].join(" "),
       )
-      .all<Pick<EventRow, "session_id" | "session_thread_id" | "thread_ref_json" | "turn_ref" | "ts"> & { last_ts: number | null; later_turn: number }>({ throughSeq })
-      .map((row) => ({
+      .all<Pick<EventRow, "session_id" | "session_thread_id" | "thread_ref_json" | "payload_json" | "ts"> & { later_turn: number }>({ throughSeq });
+    const result: Array<{ sessionId: string; sessionThreadId: string | null; threadRef: ThreadRef | null; lastTs: number; laterTurn: boolean }> = [];
+    for (const row of rows) {
+      const parsed = parseBackgroundSummary(row.payload_json);
+      if (parsed.count === 0 && (!parsed.awaitingFollowup || row.later_turn === 1)) continue;
+      result.push({
         sessionId: row.session_id,
         sessionThreadId: row.session_thread_id,
-        threadRef: parseJson(row.thread_ref_json!) as unknown as ThreadRef,
-        turnId: row.turn_ref!,
-        lastTs: row.last_ts ?? row.ts,
+        threadRef: row.thread_ref_json ? (parseJson(row.thread_ref_json) as unknown as ThreadRef) : null,
+        lastTs: row.ts,
         laterTurn: row.later_turn === 1,
-      }));
+      });
+    }
+    return result;
+  }
+
+  /** 当前会话最新一条 `background.tasks-updated` 是否仍有未结束任务。 */
+  activeBackgroundTaskCount(sessionId: string): number {
+    const row = this.database
+      .prepare(
+        "SELECT seq, payload_json FROM events WHERE session_id = @sessionId AND type = 'background.tasks-updated' ORDER BY seq DESC LIMIT 1",
+      )
+      .get<{ seq: number; payload_json: string }>({ sessionId });
+    if (!row) return 0;
+    const parsed = parseBackgroundSummary(row.payload_json);
+    if (parsed.count > 0) return parsed.count;
+    if (!parsed.awaitingFollowup) return 0;
+    const startedAfter = this.database
+      .prepare("SELECT 1 AS found FROM events WHERE session_id = @sessionId AND type = 'turn.started' AND seq > @seq LIMIT 1")
+      .get<{ found: number }>({ sessionId, seq: row.seq });
+    return startedAfter ? 0 : 1;
   }
 
   /** 当前最大的事件序号（没有事件时为 0）。本机服务启动时记下，之后据此只看本次启动以来的事件。 */
@@ -333,11 +386,11 @@ export class EventRepository {
     const rows = this.database
       .prepare(
         [
-          "SELECT session_id, seq, type, turn_ref, thread_ref_json, ts,",
+          "SELECT session_id, seq, type, turn_ref, thread_ref_json, payload_json, ts,",
           "json_extract(payload_json, '$.turn.status') AS turn_status",
           "FROM events",
           `WHERE session_id IN (${placeholders.join(", ")})`,
-          "AND type IN ('turn.started', 'turn.completed', 'turn.interrupted', 'turn.start-failed')",
+          "AND type IN ('turn.started', 'turn.completed', 'turn.interrupted', 'turn.start-failed', 'background.tasks-updated')",
           "ORDER BY session_id ASC, seq ASC",
         ].join(" "),
       )
@@ -347,6 +400,7 @@ export class EventRepository {
         type: SessionRunStatusEvent["type"];
         turn_ref: string | null;
         thread_ref_json: string | null;
+        payload_json: string;
         turn_status: string | null;
         ts: number;
       }>(parameters);
@@ -354,6 +408,7 @@ export class EventRepository {
       const threadRef = row.thread_ref_json
         ? (parseJson(row.thread_ref_json) as unknown as ThreadRef)
         : null;
+      const bg = row.type === "background.tasks-updated" ? parseBackgroundSummary(row.payload_json) : null;
       return {
         sessionId: row.session_id,
         seq: row.seq,
@@ -364,6 +419,13 @@ export class EventRepository {
             : null,
         turnStatus: row.turn_status,
         ts: row.ts,
+        ...(bg === null
+          ? {}
+          : {
+              backgroundTaskCount: bg.count,
+              backgroundTitle: bg.firstTitle,
+              awaitingFollowup: bg.awaitingFollowup,
+            }),
       };
     });
   }
@@ -492,4 +554,26 @@ function requireEvent(
     throw new Error("event was not persisted: " + String(seq));
   }
   return event;
+}
+
+function parseBackgroundSummary(payloadJson: string): {
+  count: number;
+  firstTitle: string | null;
+  awaitingFollowup: boolean;
+} {
+  const payload = parseJson(payloadJson);
+  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
+    return { count: 0, firstTitle: null, awaitingFollowup: false };
+  }
+  const tasks = Array.isArray(payload["tasks"]) ? payload["tasks"] : [];
+  const first = tasks[0];
+  const firstTitle =
+    first !== null && typeof first === "object" && !Array.isArray(first) && typeof first["title"] === "string" && first["title"].trim() !== ""
+      ? first["title"].trim()
+      : null;
+  return {
+    count: tasks.length,
+    firstTitle,
+    awaitingFollowup: payload["awaitingFollowup"] === true,
+  };
 }

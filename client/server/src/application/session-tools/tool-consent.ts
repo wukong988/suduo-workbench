@@ -52,11 +52,13 @@ export class ToolConsentService implements SuDuoToolGate {
     }
     const entry = this.options.capabilityTool?.(grant.capabilityIds ?? [], mcpName) ?? null;
     if (entry === null) return null;
+    const declaresToolSummary = schemaDeclaresProperty(entry.tool.inputSchema, "toolSummary");
     return {
       tool: entry.exposedName,
       risk: entry.risk,
       source: { kind: "capability", capabilityId: entry.capabilityId, name: entry.capabilityName },
       upstreamTool: entry.upstreamName,
+      ...(declaresToolSummary ? { declaresToolSummary } : {}),
     };
   }
 
@@ -206,6 +208,12 @@ function alwaysAsks(entry: ToolGateEntry): boolean {
 
 function keyOf(sessionId: string, tool: string): string {
   return sessionId + "\u0000" + tool;
+}
+
+function schemaDeclaresProperty(schema: unknown, prop: string): boolean {
+  if (schema === null || typeof schema !== "object" || Array.isArray(schema)) return false;
+  const props = (schema as Record<string, unknown>)["properties"];
+  return props !== null && typeof props === "object" && !Array.isArray(props) && prop in (props as Record<string, unknown>);
 }
 
 /**

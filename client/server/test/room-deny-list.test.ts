@@ -83,6 +83,8 @@ describe("房间任务的拒读清单", () => {
       // SuDuo 接入的其他各家（运维工具也挂给它们的会话）。
       "/Users/me/.copilot/session-state/s.jsonl",
       "/Users/me/.gemini/oauth_creds.json",
+      "/Users/me/.gemini/antigravity/mcp_config.json",
+      "/Users/me/.gemini/antigravity-cli/brain/session/transcript.jsonl",
       "/Users/me/.gemini/tmp/chats/c.json",
       "/Users/me/.cursor/chats/c.json",
       "/Users/me/.local/share/opencode/auth.json",

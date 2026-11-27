@@ -60,7 +60,7 @@ export const acceptance = {
     },
     list: "只读：列出当前会话派出去的全部委派（ID、Agent、任务、状态、结论、返工轮数、改动量），用来统筹多个委派。",
     startModel: "指定执行方用的模型（这家 Agent 认得的模型名）；不给就用它的默认模型。按任务的难度选：简单的批量改动可以用便宜的，难的用强的。",
-    startEffort: "指定执行方的推理强度（low / medium / high / xhigh / max 里这个模型支持的）；不给就用默认。",
+    startEffort: "指定执行方的推理强度（off / low / medium / high / xhigh / max 里这个模型支持的）；不给就用默认。",
     profileRead: {
       description: "只读：读一家 Agent 当前模型的画像全文（各类任务的监督档位、派工须知、观察、近期的问题），带每条的 ID 与最近的委派记录（更新画像时引用）。",
       agentId: "Agent 的 id（suduo_agent_list 返回的）。",
@@ -318,8 +318,8 @@ export const acceptance = {
     brief: (workers: readonly string[]) =>
       [
         "# 分工：主理 + 执行",
-        `这个会话里你是主理：需求澄清、方案、最终验收由你负责；执行类的事可以派给本机的执行 Agent：${workers.join("、")}。`,
-        "- 派不派、派给谁：先用 suduo_agent_list 看各家当前的画像（每类任务的监督档位、派工须知、近期问题）。档位是「不派」的那类任务自己做。",
+        `这个会话里你是主理：需求澄清、方案、最终验收由你负责；执行类的事派给本会话选定的执行 Agent：${workers.join("、")}（除非用户在对话里明确点名别的 Agent，否则自主派工只派给这里选定的）。`,
+        "- 派不派、派给谁：先用 suduo_agent_list 看各家当前的画像（每类任务的监督档位、派工须知、近期问题）与可选模型。档位是「不派」的那类任务自己做。",
         "- 门槛：写派工单加验收比自己做还费事时，自己做。",
         "- 派工单（suduo_delegate_start）：任务切小，一次只交一件事；写清范围（scope）、不做的事（notDo）、可以核对的验收标准（acceptance）、核实命令（verify）。",
         "- 这些都由你自己决定，不用问用户：派不派、派给谁、用什么模型、同时派几个（用 suduo_delegate_list 看全部）、收不收、返不返工、停不停（suduo_delegate_cancel）。",
@@ -333,6 +333,14 @@ export const acceptance = {
       ].join("\n"),
     off: "分工已改为单独做：不再主动派工；进行中的委派做完后照常验收。",
     worker: (name: string, id: string) => `${name}（${id}）`,
+    selectedWorkersHeader: "本会话选定的执行 Agent（自主派工只从这里选）：",
+    selectedWorkersUnavailable: (names: readonly string[]) => `  注：本会话勾选的 ${names.join("、")} 当前不可用（可能未登录或已停用）。`,
+    otherAgentsHeader: "本机其他可用 Agent（未纳入本会话执行分工；仅用于 suduo_review_request 只读评审或用户明确点名）：",
+    otherAgentLine: (id: string, name: string, status: string, readOnly: boolean) =>
+      `- ${id}（${name}）· ${status}${readOnly ? " · 可做只读评审" : ""}`,
+    modelsLine: (models: readonly string[]) => `  可选模型：${models.join("、")}`,
+    outsideSelectedWorkers: (chosen: string, selected: readonly string[]) =>
+      `[注：${chosen} 不在本会话选定的执行 Agent（${selected.join("、")}）里；如非用户明确点名，后续请只派给本会话选定的执行 Agent。]`,
   },
 
   /** 交回发起会话的消息末尾（「主理 + 执行」的会话里自动交回，或人点了「让主理 Agent 验收」）。 */
