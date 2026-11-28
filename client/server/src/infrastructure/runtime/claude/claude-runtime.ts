@@ -51,7 +51,7 @@ import {
 } from "../file-input-helper.js";
 import { EventChannel } from "../event-channel.js";
 import { denyPathForms } from "../../platform/real-path.js";
-import { SUDUO_TOOL_HOOK_MATCHER, claudePermissionOptions, claudeWriteProtectRules, sameQueryShape, suDuoHookDecision } from "./claude-permissions.js";
+import { CLAUDE_READ_ONLY_TOOLS, SUDUO_TOOL_HOOK_MATCHER, claudePermissionOptions, claudeWriteProtectRules, sameQueryShape, suDuoHookDecision } from "./claude-permissions.js";
 import { skillReadAllowed, skillReadRoots } from "./claude-skill-access.js";
 import { ClaudeTurnTranslator, type TranslatedEvent } from "./claude-translator.js";
 
@@ -338,6 +338,24 @@ export class ClaudeRuntime implements AgentRuntime {
       session.queued.push(turn);
     }
     return { turnRef: { threadId: session.threadId, turnId: turn.turnId }, acceptedAt: Date.now() };
+  }
+
+  async setApprovalMode(input: { threadRef: ThreadRef; approvalMode: RuntimeApprovalMode }): Promise<void> {
+    const session = this.sessions.get(input.threadRef.threadId);
+    if (session === undefined || session.approvalMode === input.approvalMode) return;
+    session.approvalMode = input.approvalMode;
+    for (const queued of session.queued) queued.approvalMode = input.approvalMode;
+    // 不提前改写 session.queryMode（下一回合 applyTurnSettings 据此判断是否要按新沙箱/bypass 形态重启查询），
+    // 也不调失败会强关查询的 this.control；当前回合内的实时放行/拒写由 canUseTool 读取最新 session.approvalMode 裁决。
+    if (
+      session.query !== null &&
+      (session.queryMode === "ask" || session.queryMode === "auto") &&
+      (input.approvalMode === "ask" || input.approvalMode === "auto")
+    ) {
+      await session.query
+        .setPermissionMode(input.approvalMode === "auto" ? "acceptEdits" : "default")
+        .catch((error: unknown) => this.log({ event: "claude.set_permission_mode_failed", message: messageOf(error) }));
+    }
   }
 
   async approve(input: ApproveInput): Promise<ApproveResult> {
@@ -824,6 +842,29 @@ export class ClaudeRuntime implements AgentRuntime {
       }
       const suDuoTool = suDuoMcpToolName(toolName, options.mcpServer);
       if (suDuoTool !== null) return this.suDuoToolPermission(session, connectionId, suDuoTool, input, options);
+      // 运行中切换了确认方式（§4.3 / R5）：按实时 session.approvalMode 立即裁决（受保护目录已在启动 disallowedTools 兜底，blockedPath 命中受保护路径时不自动放行）。
+      if (session.approvalMode === "readonly") {
+        if ((CLAUDE_READ_ONLY_TOOLS as readonly string[]).includes(toolName) && options.blockedPath === undefined) {
+          return Promise.resolve({ behavior: "allow", updatedInput: input });
+        }
+        return Promise.resolve({ behavior: "deny", message: "This session is read-only, so SuDuo doesn't run write tools." });
+      }
+      if (session.approvalMode === "full") {
+        return Promise.resolve({ behavior: "allow", updatedInput: input });
+      }
+      if (
+        session.approvalMode === "auto" &&
+        options.blockedPath === undefined &&
+        (toolName === "Edit" || toolName === "Write" || toolName === "MultiEdit" || toolName === "NotebookEdit")
+      ) {
+        const rawTarget = input["file_path"] ?? input["notebook_path"] ?? input["path"];
+        if (typeof rawTarget === "string" && rawTarget.trim() !== "") {
+          const rel = path.relative(session.cwd, path.resolve(session.cwd, rawTarget));
+          if (rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel))) {
+            return Promise.resolve({ behavior: "allow", updatedInput: input });
+          }
+        }
+      }
       const approvalRef = randomUUID();
       const suggestions = options.suggestions ?? [];
       const described = describePermission(toolName, input, {

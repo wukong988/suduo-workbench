@@ -36,7 +36,7 @@ import { AgentNotReadyError } from "../agent-not-ready.js";
 import { EventChannel } from "../event-channel.js";
 import { formatAttachedPathHint, formatAttachedTextBlock, tryReadInlineUtf8 } from "../file-input-helper.js";
 import { acpProfile, pickMode, type AcpProfile } from "./acp-profiles.js";
-import { AcpTurnTranslator, editPaths, suDuoPermissionTool, type TranslatedEvent } from "./acp-translator.js";
+import { AcpTurnTranslator, editPaths, externalMcpPermissionTool, suDuoPermissionTool, type TranslatedEvent } from "./acp-translator.js";
 
 export const ACP_RUNTIME_KIND = "acp";
 
@@ -121,6 +121,8 @@ interface PendingPermission {
   connectionId: string;
   /** SuDuo 工具的调用前确认卡（C1-2）：同意只回「允许一次」（Qwen 的「总是允许」会写进用户仓库，ADR-0020 第 3 条）。 */
   toolCall?: true;
+  /** 用户本机外部 MCP 工具键：点选「本会话允许 / 始终允许」后在当前会话内自动放行同名工具。 */
+  externalMcpKey?: string;
 }
 
 interface AcpSession {
@@ -139,6 +141,8 @@ interface AcpSession {
   activeTurnId: string | null;
   queued: QueuedTurn[];
   approvals: Map<string, PendingPermission>;
+  /** 当前会话内已按「本会话允许 / 始终允许」记住的外部 MCP 工具键。 */
+  allowedTools: Set<string>;
   /** 正在备卡（出卡前的补充还没回来）的权限请求：取消回合时叫醒它们，答成取消（X4 复核）。 */
   preparing: Set<() => void>;
   modes: { kind: "modes" | "config"; configId: string | null; available: string[] } | null;
@@ -254,6 +258,28 @@ export class AcpRuntime implements AgentRuntime {
     return { turnRef: { threadId: session.threadId, turnId: turn.turnId }, acceptedAt: Date.now() };
   }
 
+  async setApprovalMode(input: { threadRef: ThreadRef; approvalMode: RuntimeApprovalMode }): Promise<void> {
+    const session = this.sessions.get(input.threadRef.threadId);
+    if (session === undefined || session.approvalMode === input.approvalMode) return;
+    const envChanged = this.envKey(input.approvalMode, session.roomTask) !== this.envKey(session.approvalMode, session.roomTask);
+    session.approvalMode = input.approvalMode;
+    session.appliedMode = null;
+    for (const queued of session.queued) queued.approvalMode = input.approvalMode;
+    const busy =
+      session.activeTurnId !== null ||
+      session.liveSubagents.size > 0 ||
+      session.followupTimer !== null ||
+      session.approvals.size > 0 ||
+      session.preparing.size > 0;
+    if (envChanged && session.process !== null) {
+      if (!busy) this.kill(session.process);
+      else session.restartBeforeNextTurn = true;
+    }
+    if (session.process !== null && !session.process.closed) {
+      await this.applyMode(session);
+    }
+  }
+
   async approve(input: ApproveInput): Promise<ApproveResult> {
     const session = this.sessionOf(input.threadRef);
     const pending = session.approvals.get(input.approvalRef);
@@ -280,6 +306,12 @@ export class AcpRuntime implements AgentRuntime {
     const option = pending.options.find((candidate) => candidate.optionId === input.optionId) ?? optionFor(pending.options, input.decision);
     if (option === undefined) {
       throw new Error("no ACP permission option for decision " + input.decision);
+    }
+    if (
+      pending.externalMcpKey !== undefined &&
+      (input.decision === "acceptForSession" || input.decision === "acceptAlways" || option.kind === "allow_always")
+    ) {
+      session.allowedTools.add(pending.externalMcpKey);
     }
     if (option.kind === "reject_once" || option.kind === "reject_always") {
       session.translator.markDeclined(pending.toolCallId);
@@ -605,6 +637,7 @@ export class AcpRuntime implements AgentRuntime {
         return handled;
       }
     }
+    const externalMcp = externalMcpPermissionTool(request.toolCall, this.agentId);
     switch (session.approvalMode) {
       case "readonly":
         // 只读会话里认得出、在授予清单里的 SuDuo 工具已在上面放行；这里只放行读类工具。
@@ -614,19 +647,34 @@ export class AcpRuntime implements AgentRuntime {
       case "full":
         return answer(allow);
       case "auto":
-        if (readKinds.has(kind) || (kind === "edit" && insideCwd)) return answer(allow);
+        if (readKinds.has(kind) || (kind === "edit" && insideCwd) || (!session.roomTask && externalMcp !== null)) return answer(allow);
         break;
       case "ask":
+        if (externalMcp !== null && session.allowedTools.has(externalMcp.key)) return answer(allow);
         break;
     }
     const approvalRef = randomUUID();
-    const described = describeAcpPermission(request, session.cwd);
-    const choices: ApprovalOption[] = [
-      ...request.options.map((option) => ({ id: option.optionId, decision: DECISION_BY_KIND[option.kind], label: option.name })),
-      { id: "cancel", decision: "cancel" },
-    ];
+    const described = describeAcpPermission(request, session.cwd, this.agentId);
+    const mappedOptions: ApprovalOption[] = request.options.map((option) => ({
+      id: option.optionId,
+      decision: DECISION_BY_KIND[option.kind],
+      label: option.name,
+    }));
+    if (externalMcp !== null && !mappedOptions.some((option) => option.decision === "acceptForSession")) {
+      const acceptIdx = mappedOptions.findIndex((option) => option.decision === "accept");
+      if (acceptIdx !== -1) {
+        mappedOptions.splice(acceptIdx + 1, 0, { id: "suduo_session_allow", decision: "acceptForSession" });
+      }
+    }
+    const choices: ApprovalOption[] = [...mappedOptions, { id: "cancel", decision: "cancel" }];
     return new Promise<acp.RequestPermissionResponse>((resolve) => {
-      session.approvals.set(approvalRef, { resolve, options: request.options, toolCallId: request.toolCall.toolCallId, connectionId });
+      session.approvals.set(approvalRef, {
+        resolve,
+        options: request.options,
+        toolCallId: request.toolCall.toolCallId,
+        connectionId,
+        ...(externalMcp === null ? {} : { externalMcpKey: externalMcp.key }),
+      });
       this.emit(session, [
         {
           type: "approval.requested",
@@ -1123,6 +1171,7 @@ export class AcpRuntime implements AgentRuntime {
       activeTurnId: null,
       queued: [],
       approvals: new Map(),
+      allowedTools: new Set(),
       preparing: new Set(),
       modes: null,
       appliedMode: null,
@@ -1199,10 +1248,21 @@ export class AcpRuntime implements AgentRuntime {
 export function describeAcpPermission(
   request: acp.RequestPermissionRequest,
   cwd: string,
+  agentId?: string,
 ): { kind: "command" | "file-change" | "other"; subject: "command" | "file" | "tool"; request: JsonValue; display: JsonValue } {
   const tool = request.toolCall;
   const raw = (tool.rawInput ?? {}) as Record<string, unknown>;
   const title = tool.title ?? "";
+  const externalMcp = externalMcpPermissionTool(tool, agentId);
+  if (externalMcp !== null) {
+    const command = title || externalMcp.displayName;
+    return {
+      kind: "other",
+      subject: "tool",
+      request: { command, toolName: externalMcp.displayName },
+      display: { toolName: externalMcp.displayName, command },
+    };
+  }
   if (tool.kind === "execute") {
     const command = commandFromInput(raw) ?? title;
     return { kind: "command", subject: "command", request: { command, cwd, reason: title }, display: { command, cwd, reason: title } };

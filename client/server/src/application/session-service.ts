@@ -515,6 +515,16 @@ export class SessionService {
         actualVersion: session.version,
       });
     }
+    if (input.approvalMode !== undefined) {
+      const updated = this.sessions.getById(id);
+      const primary =
+        this.threads
+          .listBySession(id)
+          .find((binding) => binding.primary && binding.state === "attached") ?? null;
+      if (updated !== null) {
+        void this.supervisor.syncApprovalMode?.(updated, primary);
+      }
+    }
     if (input.state !== undefined) {
       this.notifyStateChanged(session.state, id);
     }

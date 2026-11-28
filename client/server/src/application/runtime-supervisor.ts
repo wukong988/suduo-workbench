@@ -323,6 +323,28 @@ export class RuntimeSupervisor {
     }
   }
 
+  /** 会话在运行中或空闲时改了确认方式：立即通知对应运行时同步内存档位与在线会话模式。 */
+  async syncApprovalMode(session: SessionRecord, binding: SessionThreadRecord | null): Promise<void> {
+    if (binding === null || session.kind === "room_task") return;
+    let runtime: AgentRuntime;
+    try {
+      runtime = this.runtimes.get(binding.threadRef.runtimeId);
+    } catch {
+      return;
+    }
+    if (runtime.setApprovalMode === undefined) return;
+    const approvalMode = sessionRuntimeApprovalMode(session, this.approvalModeEnvironment);
+    await Promise.resolve(runtime.setApprovalMode({ threadRef: binding.threadRef, approvalMode })).catch((error: unknown) => {
+      console.warn(
+        JSON.stringify({
+          event: "runtime.approval_mode_sync_failed",
+          sessionId: session.id,
+          message: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    });
+  }
+
   private async prepareTurn(threadRef: ThreadRef): Promise<void> {
     let runtime: AgentRuntime;
     try {

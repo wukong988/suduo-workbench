@@ -91,8 +91,8 @@ export const workbench = {
   },
   /** 输入框底栏的审批档切换器；档位名用设置里的词表 `settingsAgent.execution.modes`。 */
   approvalMode: {
-    title: "审批档（本会话，切换后下个回合生效）",
-    menuLabel: "审批档 · 本会话 · 下个回合生效",
+    title: "审批档（本会话，切换后立即生效）",
+    menuLabel: "审批档 · 本会话 · 立即生效",
     descriptions: {
       readonly: "只看不改：读文件、搜索、联网查资料，不改这台电脑上的文件",
       ask: "每一步写文件、执行命令都需要你批准（最稳）",
@@ -103,7 +103,7 @@ export const workbench = {
     locked: "已被部署上限锁定，请联系管理员",
     fullConfirm: {
       title: "切换到完全访问？",
-      description: "这个会话将不再弹出任何审批，Agent 可以不受限制地访问本机文件与网络。下个回合生效。",
+      description: "这个会话将不再弹出任何审批，Agent 可以不受限制地访问本机文件与网络。切换后立即生效。",
       confirm: "切换到完全访问",
     },
   },

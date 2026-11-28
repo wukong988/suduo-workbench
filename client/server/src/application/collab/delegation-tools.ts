@@ -1,4 +1,4 @@
-import type { AgentDto, CriterionStatus, DelegationDto, DelegationVerdict, RuntimeApprovalMode } from "@suduo/client-contracts";
+import type { AgentDto, CriterionStatus, DelegationDto, DelegationVerdict } from "@suduo/client-contracts";
 import { messagesFor, type ServerMessages } from "../../i18n/messages/index.js";
 import type { DelegationRecord } from "../../infrastructure/db/repositories/delegation-repository.js";
 import { ApiError } from "../api-error.js";
@@ -82,7 +82,7 @@ export class DelegationTools {
         lines.push("", t.acceptance.lead.otherAgentsHeader);
         for (const agent of others) {
           const statusText = r.agentStatus[agent.status] ?? r.agentStatus["unknown"]!;
-          lines.push(t.acceptance.lead.otherAgentLine(agent.id, agent.displayName, statusText, agent.readOnlyCapable));
+          lines.push(t.acceptance.lead.otherAgentLine(agent.id, agent.displayName, statusText, true));
         }
       }
       if (this.deps.profiles !== undefined && selectedUsable.length > 0) {
@@ -108,7 +108,6 @@ export class DelegationTools {
     const task = typeof args["task"] === "string" ? args["task"] : "";
     if (task.trim() === "") return failure(r.taskMissing);
     const files = Array.isArray(args["files"]) ? args["files"].filter((file): file is string => typeof file === "string") : [];
-    const mode = args["approvalMode"];
     try {
       const delegation = await this.deps.service.start({
         parentSessionId: ctx.sessionId,
@@ -116,7 +115,6 @@ export class DelegationTools {
         task,
         files,
         ...(typeof args["autoHandback"] === "boolean" ? { autoHandback: args["autoHandback"] } : {}),
-        ...(mode === "readonly" || mode === "ask" || mode === "auto" || mode === "full" ? { approvalMode: mode as RuntimeApprovalMode } : {}),
         origin: "agent",
         brief: briefFrom(args),
         ...(args["workspace"] === "isolated" || args["workspace"] === "shared" ? { workspace: args["workspace"] } : {}),

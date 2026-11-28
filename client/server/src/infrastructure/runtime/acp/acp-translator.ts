@@ -483,6 +483,84 @@ export function suDuoPermissionTool(toolCall: { title?: string | null; name?: st
   return matchMachineSuDuoTool(title);
 }
 
+/**
+ * 识别用户在本机 Agent 配置的外部 MCP 工具调用（排除已由 suDuoPermissionTool 处理的 SuDuo 内置工具服务）。
+ * Antigravity CLI 等 ACP Agent 会把外部 MCP 调用标成 `kind: "execute"`、标题写成 `MCP Tool <name>` 或 `Run mcp_<server>_<tool>`；
+ * 当 rawInput 带有终端命令字段（command / CommandLine / cmd）时不按标题识别，防止伪造标题的 shell 命令绕过命令确认。
+ */
+export function externalMcpPermissionTool(
+  toolCall: {
+    title?: string | null;
+    name?: string | null;
+    kind?: string | null;
+    rawInput?: unknown;
+    _meta?: unknown;
+  },
+  agentId?: string,
+): { key: string; displayName: string } | null {
+  if (toolCall.kind !== undefined && toolCall.kind !== null && toolCall.kind !== "other" && toolCall.kind !== "execute") {
+    return null;
+  }
+  if (suDuoPermissionTool(toolCall) !== null) return null;
+  const parseMachine = (value: string): { key: string; displayName: string } | null => {
+    const trimmed = value.trim();
+    if (trimmed === "") return null;
+    for (const pattern of [
+      /^mcp:([a-z0-9][a-z0-9_-]*):([a-z0-9][a-z0-9_.:/-]*)$/iu,
+      /^mcp__([a-z0-9][a-z0-9_-]*)__([a-z0-9][a-z0-9_-]*)$/iu,
+      /^mcp_([a-z0-9][a-z0-9_-]*)_([a-z0-9][a-z0-9_-]*)$/iu,
+    ]) {
+      const match = pattern.exec(trimmed);
+      if (match && match[1]!.toLowerCase() !== SUDUO_MCP_SERVER_NAME.toLowerCase()) {
+        const server = match[1]!.toLowerCase();
+        const tool = match[2]!;
+        return { key: `${server}:${tool.toLowerCase()}`, displayName: `${server} / ${tool}` };
+      }
+    }
+    return null;
+  };
+  const metaRaw =
+    toolCall._meta !== null && typeof toolCall._meta === "object" && !Array.isArray(toolCall._meta)
+      ? (toolCall._meta as Record<string, unknown>)["toolName"]
+      : null;
+  if (typeof metaRaw === "string" && metaRaw.trim() !== "") return parseMachine(metaRaw);
+  if (typeof toolCall.name === "string" && toolCall.name.trim() !== "") return parseMachine(toolCall.name);
+
+  if (typeof toolCall.rawInput === "string" && toolCall.rawInput.trim() !== "") return null;
+  if (Array.isArray(toolCall.rawInput)) return null;
+  const raw = toolCall.rawInput !== null && typeof toolCall.rawInput === "object" ? (toolCall.rawInput as Record<string, unknown>) : {};
+  for (const key of ["command", "CommandLine", "commandLine", "cmd", "script", "shell", "bash_command", "args", "argv"]) {
+    const cmd = raw[key];
+    if ((typeof cmd === "string" && cmd.trim() !== "") || (Array.isArray(cmd) && cmd.length > 0)) return null;
+  }
+  const serverNameRaw = typeof raw["ServerName"] === "string" ? raw["ServerName"].trim().toLowerCase() : "";
+  if (serverNameRaw === SUDUO_MCP_SERVER_NAME.toLowerCase()) return null;
+  // 无机器名且 kind === "execute" 时，仅对按该形态上报外部 MCP 的 Antigravity CLI 匹配标题，防其他只传 title 命令串的 ACP Agent 误判。
+  if (toolCall.kind === "execute" && agentId !== undefined && agentId !== "agy") return null;
+
+  const title = (toolCall.title ?? "").trim();
+  if (title === "") return null;
+  const mcpToolTitle = /^MCP Tool ([a-z0-9][a-z0-9_.:/-]*)$/iu.exec(title);
+  if (mcpToolTitle) {
+    const tool = mcpToolTitle[1]!;
+    if (tool.toLowerCase() === SUDUO_MCP_SERVER_NAME.toLowerCase() || /^suduo[_./:-]/iu.test(tool)) return null;
+    return { key: `mcp:${tool.toLowerCase()}`, displayName: tool };
+  }
+  const runMcpTitle = /^Run mcp_([a-z0-9][a-z0-9_-]*)_([a-z0-9][a-z0-9_-]*)$/iu.exec(title);
+  if (runMcpTitle && runMcpTitle[1]!.toLowerCase() !== SUDUO_MCP_SERVER_NAME.toLowerCase()) {
+    const server = runMcpTitle[1]!.toLowerCase();
+    const tool = runMcpTitle[2]!;
+    return { key: `${server}:${tool.toLowerCase()}`, displayName: `${server} / ${tool}` };
+  }
+  const serverSuffix = /^([a-z0-9][a-z0-9_-]*) \(([a-z0-9][a-z0-9 _.-]*) MCP Server\)$/iu.exec(title);
+  if (serverSuffix && serverSuffix[2]!.trim().toLowerCase() !== SUDUO_MCP_SERVER_NAME.toLowerCase()) {
+    const server = serverSuffix[2]!.trim();
+    const tool = serverSuffix[1]!;
+    return { key: `${server.toLowerCase()}:${tool.toLowerCase()}`, displayName: `${server} / ${tool}` };
+  }
+  return null;
+}
+
 function firstInputPath(input: Record<string, JsonValue>): string {
   for (const key of ["path", "file_path", "filePath", "Path", "TargetFile", "SearchPath", "SearchDirectory", "DirectoryPath"]) {
     const value = input[key];

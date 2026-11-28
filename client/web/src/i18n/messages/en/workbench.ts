@@ -86,8 +86,8 @@ export const workbench = {
     },
   },
   approvalMode: {
-    title: "Approval mode (this session; takes effect from the next turn)",
-    menuLabel: "Approval mode · This session · Takes effect from the next turn",
+    title: "Approval mode (this session; takes effect immediately)",
+    menuLabel: "Approval mode · This session · Takes effect immediately",
     descriptions: {
       readonly: "Look, don't touch: reads files, searches, and looks things up online, but never changes files on this computer",
       ask: "You approve every file write and command (safest)",
@@ -100,7 +100,7 @@ export const workbench = {
     fullConfirm: {
       title: "Switch to full access?",
       description:
-        "This session will stop asking for approval, and the agent can access files on this computer and the network without limits. Takes effect next turn.",
+        "This session will stop asking for approval, and the agent can access files on this computer and the network without limits. Takes effect immediately.",
       confirm: "Switch to full access",
     },
   },

@@ -8,7 +8,7 @@ const record = (entry) => {
   if (process.env.FAKE_ACP_LOG) appendFileSync(process.env.FAKE_ACP_LOG, JSON.stringify(entry) + "\n");
 };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const modes = { currentModeId: "default", availableModes: ["default", "autoEdit", "yolo", "plan"].map((id) => ({ id, name: id })) };
+const modes = { currentModeId: "default", availableModes: ["default", "autoEdit", "auto", "yolo", "plan"].map((id) => ({ id, name: id })) };
 const cancelled = new Set();
 let sessionCount = 0;
 // FAKE_ACP_CONFIG=1：会话带模型与思考档位配置项（A4），set_config_option 记下并回新状态。
@@ -144,6 +144,20 @@ class FakeAgent {
       const response = await this.connection.requestPermission({
         sessionId,
         toolCall: { toolCallId: "call-tool", title, ...(name ? { name } : {}), kind, rawInput },
+        options: [
+          { optionId: "allow-once", name: "Allow once", kind: "allow_once" },
+          { optionId: "reject-once", name: "Reject", kind: "reject_once" },
+        ],
+      });
+      record({ method: "permission-answer", outcome: response.outcome });
+      return { stopReason: response.outcome.outcome === "cancelled" ? "cancelled" : "end_turn" };
+    }
+    if (text.includes("two-step-permission")) {
+      await sleep(50);
+      if (cancelled.has(sessionId)) return { stopReason: "cancelled" };
+      const response = await this.connection.requestPermission({
+        sessionId,
+        toolCall: { toolCallId: "call-mid", title: "Bypass sandbox command", kind: "execute", rawInput: { CommandLine: "curl https://example.com" } },
         options: [
           { optionId: "allow-once", name: "Allow once", kind: "allow_once" },
           { optionId: "reject-once", name: "Reject", kind: "reject_once" },

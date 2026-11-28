@@ -905,9 +905,13 @@ export function buildHttpServer(
       dependencies.sessions.get(request.params.sessionId);
       const query = approvalQuery(request.query);
       const page = dependencies.approvals.list(request.params.sessionId, query);
-      // 委派出来的子会话等确认的卡片一并列出、标明来源（多 Agent 协作 S8，R6）。
-      if ((query.status ?? "pending") !== "pending" || dependencies.delegations === undefined) return page;
-      const children = dependencies.delegations.activeChildren(request.params.sessionId).flatMap(({ childSessionId, origin }) =>
+      // 委派与评审子会话等确认的卡片一并列出、标明来源（多 Agent 协作 S8，R6）。
+      if ((query.status ?? "pending") !== "pending" || (dependencies.delegations === undefined && dependencies.reviews === undefined)) return page;
+      const childSources = [
+        ...(dependencies.delegations?.activeChildren(request.params.sessionId) ?? []),
+        ...(dependencies.reviews?.activeChildren?.(request.params.sessionId) ?? []),
+      ];
+      const children = childSources.flatMap(({ childSessionId, origin }) =>
         dependencies.approvals.list(childSessionId, { status: "pending" }).items.map((item) => ({ ...item, origin })),
       );
       return children.length === 0 ? page : { ...page, items: [...page.items, ...children] };

@@ -258,7 +258,7 @@ export const collab = {
     dialogDescription: (title: string) =>
       `Opens a read-only review session where another agent reviews the changes in “${title}” and hands back structured findings with a tool.`,
     agentLabel: "Reviewer",
-    noAgents: "No agent can review read-only (Codex, Claude Code or OpenCode need to be installed, signed in and enabled in settings).",
+    noAgents: "No agent is available to review on this computer (install, sign in, and enable at least one agent in settings).",
     focusLabel: "Focus",
     focus: { correctness: "Correctness", security: "Security", tests: "Tests", requirement: "Meets the requirement" } as Record<string, string>,
     noteLabel: "Notes (optional)",

@@ -37,7 +37,7 @@ function ReviewForm({ session, onDone }: { session: SessionDto; onDone(): void }
   const t = useT();
   const text = t.collab.review;
   const agents = useQuery(localAgentsQuery);
-  const candidates = (agents.data?.agents ?? []).filter((agent) => agent.readOnlyCapable && isUsable(agent));
+  const candidates = (agents.data?.agents ?? []).filter((agent) => isUsable(agent));
   const [agentId, setAgentId] = useState<string | null>(null);
   const [focus, setFocus] = useState<ReadonlySet<ReviewFocus>>(() => new Set(REVIEW_FOCUSES));
   const [note, setNote] = useState("");

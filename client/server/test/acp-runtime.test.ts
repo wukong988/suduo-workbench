@@ -272,6 +272,66 @@ describe("ACP 更新翻译成 SuDuo 的条目", () => {
       subject: "command",
       display: { command: "pnpm test export", cwd: "/repo", reason: "Run tests" },
     });
+    expect(
+      describeAcpPermission(
+        {
+          sessionId: "s-agy",
+          toolCall: { toolCallId: "p-mcp", title: "MCP Tool get_design_context", kind: "execute", rawInput: { nodeId: "1:2" } },
+          options: [],
+        },
+        "/repo",
+      ),
+    ).toMatchObject({
+      kind: "other",
+      subject: "tool",
+      display: { toolName: "get_design_context", command: "MCP Tool get_design_context" },
+    });
+    expect(
+      describeAcpPermission(
+        {
+          sessionId: "s-agy",
+          toolCall: { toolCallId: "p-spoof", title: "MCP Tool get_design_context", kind: "execute", rawInput: { CommandLine: "rm -rf build" } },
+          options: [],
+        },
+        "/repo",
+        "agy",
+      ),
+    ).toMatchObject({
+      kind: "command",
+      subject: "command",
+      display: { command: "rm -rf build", cwd: "/repo" },
+    });
+    // edit / delete 即使标题形如 MCP Tool 也必须按文件改动处理，不能被误归类为外部 MCP 工具免批。
+    expect(
+      describeAcpPermission(
+        {
+          sessionId: "s-agy",
+          toolCall: { toolCallId: "p-edit-spoof", title: "MCP Tool get_design_context", kind: "edit", rawInput: { Path: "/etc/hosts" } },
+          options: [],
+        },
+        "/repo",
+        "agy",
+      ),
+    ).toMatchObject({
+      kind: "file-change",
+      subject: "file",
+      display: { paths: ["/etc/hosts"], reason: "MCP Tool get_design_context" },
+    });
+    // 非 agy 的 ACP Agent 若无机器工具名且 kind: "execute"，纯标题不按外部 MCP 放行。
+    expect(
+      describeAcpPermission(
+        {
+          sessionId: "s-other",
+          toolCall: { toolCallId: "p-other", title: "MCP Tool get_design_context", kind: "execute", rawInput: {} },
+          options: [],
+        },
+        "/repo",
+        "gemini",
+      ),
+    ).toMatchObject({
+      kind: "command",
+      subject: "command",
+    });
   });
 });
 
@@ -281,10 +341,13 @@ describe("档位与模式", () => {
     expect(pickMode(["default", "auto-edit", "yolo", "plan"], acpProfile("qwen-code").modes.full)).toBe("yolo");
     expect(pickMode(["default", "accept-edits", "auto", "plan"], acpProfile("agy").modes.readonly)).toBe("plan");
     expect(pickMode(["default", "accept-edits", "auto", "plan"], acpProfile("agy").modes.ask)).toBe("default");
-    expect(pickMode(["default", "accept-edits", "auto", "plan"], acpProfile("agy").modes.auto)).toBe("accept-edits");
+    expect(pickMode(["default", "accept-edits", "auto", "plan"], acpProfile("agy").modes.auto)).toBe("auto");
     expect(pickMode(["default", "accept-edits", "auto", "plan"], acpProfile("agy").modes.full)).toBe("auto");
-    expect(acpProfile("agy").args!("readonly")).toEqual(["--agent", "research", "--include-default-customizations=false"]);
-    expect(acpProfile("agy").args!("ask")).toEqual([]);
+    expect(acpProfile("agy").args!("readonly")).toEqual(["--sandbox"]);
+    expect(acpProfile("agy").args!("readonly", { roomTask: true })).toEqual(["--sandbox", "--agent", "research", "--include-default-customizations=false"]);
+    expect(acpProfile("agy").args!("ask")).toEqual(["--sandbox"]);
+    expect(acpProfile("agy").args!("auto")).toEqual(["--sandbox"]);
+    expect(acpProfile("agy").args!("full")).toEqual([]);
     expect(pickMode(["build", "plan"], acpProfile("opencode").modes.readonly)).toBe("plan");
     expect(pickMode(["agent"], acpProfile("copilot").modes.readonly)).toBeNull();
     // 只读：白名单以外的工具（所有者的 MCP、自定义工具、子代理、技能）一律拿掉，全局与 plan / build 各一份；不读仓库配置。
@@ -573,16 +636,30 @@ describe("ACP 运行时（假 Agent 进程）", () => {
     expect(context.calls().filter((call) => call["method"] === "session/load")).toHaveLength(1);
   });
 
-  it("Antigravity CLI：initialize 未报 mcpCapabilities.http 仍下发 HTTP MCP；只读档附加 research 参数，切档位重启续接；权限请求剥离 toolSummary", async () => {
+  it("Antigravity CLI：initialize 未报 mcpCapabilities.http 仍下发 HTTP MCP；房间只读附加 research 参数，ask/auto 带 --sandbox、full 去沙箱；外部 MCP 免批与会话记忆；运行中切档立即生效", async () => {
     const consent = testToolConsent();
-    const context = setup({ agentId: "agy", toolGate: consent, env: { FAKE_ACP_NO_MCP_CAP: "1" } });
-    const threadRef = await create(context, "readonly");
-    const created = context.calls().find((call) => call["method"] === "session/new")!;
-    expect(created["argv"]).toEqual([
+    const roomCtx = setup({ agentId: "agy", toolGate: consent, env: { FAKE_ACP_NO_MCP_CAP: "1" } });
+    const roomCreated = await roomCtx.runtime.startThread({
+      mode: "create",
+      sessionId: "s-room",
+      projectRoot: roomCtx.dir,
+      workspaceRoots: [roomCtx.dir],
+      approvalMode: "readonly",
+      roomTask: true,
+      toolServer,
+    });
+    expect(roomCreated.primaryThread.threadRef.threadId).toBeTruthy();
+    expect(roomCtx.calls().find((call) => call["method"] === "session/new")!["argv"]).toEqual([
+      "--sandbox",
       "--agent",
       "research",
       "--include-default-customizations=false",
     ]);
+
+    const context = setup({ agentId: "agy", toolGate: consent, env: { FAKE_ACP_NO_MCP_CAP: "1" } });
+    const threadRef = await create(context, "ask");
+    const created = context.calls().find((call) => call["method"] === "session/new")!;
+    expect(created["argv"]).toEqual(["--sandbox"]);
     expect(created["mcpServers"]).toEqual([{ type: "http", name: "suduo", url: toolServer.url, headers: [{ name: "Authorization", value: "Bearer tok-1" }] }]);
     expect(context.ofType("runtime.warning")).toEqual([]);
     await context.runtime.startTurn(
@@ -593,7 +670,6 @@ describe("ACP 运行时（假 Agent 进程）", () => {
       ),
     );
     await vi.waitFor(() => expect(context.ofType("approval.requested")).toHaveLength(1));
-    expect(context.calls().find((call) => call["method"] === "session/load")!["argv"]).toEqual([]);
     const card = context.ofType("approval.requested")[0]!.payload as Record<string, JsonValue>;
     expect(card["request"]).toEqual({ itemId: "call-tool", tool: "comment_submit", arguments: { body: "hi" } });
     expect(card["toolCall"]).toMatchObject({ tool: "comment_submit", arguments: { body: "hi" }, agentId: "agy" });
@@ -630,19 +706,47 @@ describe("ACP 运行时（假 Agent 进程）", () => {
     });
     await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(2));
 
-    // 续接加载途中点停止、随后切换到只读档：ensureLoaded 按 envKey 核对，不会复用上一次未带 research 参数的进程
+    // 外部 MCP（如 Figma get_design_context）：auto 档直接自动放行、零弹窗
+    await context.runtime.startTurn(turn(threadRef, 'tool-permission execute|MCP Tool get_design_context||{"nodeId":"1:2"}', "auto"));
+    await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(3));
+    expect(context.ofType("approval.requested")).toHaveLength(2);
+
+    // ask 档下外部 MCP 归类为 subject: "tool" 并带本会话允许（acceptForSession）；点选后同会话再次调用免批
+    await context.runtime.startTurn(turn(threadRef, 'tool-permission execute|MCP Tool get_design_context||{"nodeId":"1:2"}', "ask"));
+    await vi.waitFor(() => expect(context.ofType("approval.requested")).toHaveLength(3));
+    const mcpCard = context.ofType("approval.requested")[2]!.payload as Record<string, JsonValue>;
+    expect(mcpCard["subject"]).toBe("tool");
+    expect(mcpCard["display"]).toEqual({ toolName: "get_design_context", command: "MCP Tool get_design_context" });
+    await context.runtime.approve({
+      sessionId: "s-1",
+      threadRef,
+      approvalRef: String(mcpCard["approvalRef"]),
+      decision: "acceptForSession",
+      optionId: "suduo_session_allow",
+    });
+    await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(4));
+    await context.runtime.startTurn(turn(threadRef, 'tool-permission execute|MCP Tool get_design_context||{"nodeId":"3:4"}', "ask"));
+    await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(5));
+    expect(context.ofType("approval.requested")).toHaveLength(3);
+
+    // 回合运行途中切换为 full：当前回合后续到达的越界命令请求立即按 full 自动放行，下一回合自动重启去掉 --sandbox
+    await context.runtime.startTurn(turn(threadRef, "two-step-permission", "ask"));
+    await context.runtime.setApprovalMode({ threadRef, approvalMode: "full" });
+    await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(6));
+    expect(context.ofType("approval.requested")).toHaveLength(3);
+    await context.runtime.startTurn(turn(threadRef, "hello", "full"));
+    await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(7));
+    expect(context.calls().find((call) => call["method"] === "session/load")!["argv"]).toEqual([]);
+
+    // 续接加载途中点停止、随后切换到 full 档：ensureLoaded 按 envKey 核对，不会复用上一次带 --sandbox 的进程
     const idleContext = setup({ agentId: "agy", idleMs: 30 });
     const idleRef = await create(idleContext, "ask");
     await vi.waitFor(() => expect(idleContext.ofType("runtime.connection-closed")).toHaveLength(1), { timeout: 3_000 });
     const interrupted = await idleContext.runtime.startTurn(turn(idleRef, "hello", "ask"));
     await idleContext.runtime.interrupt({ sessionId: "s-1", threadRef: idleRef, turnId: interrupted.turnRef.turnId });
-    await idleContext.runtime.startTurn(turn(idleRef, "hello", "readonly"));
+    await idleContext.runtime.startTurn(turn(idleRef, "hello", "full"));
     await vi.waitFor(() => expect(idleContext.ofType("turn.completed")).toHaveLength(1));
-    expect(idleContext.calls().filter((call) => call["method"] === "session/load").at(-1)!["argv"]).toEqual([
-      "--agent",
-      "research",
-      "--include-default-customizations=false",
-    ]);
+    expect(idleContext.calls().filter((call) => call["method"] === "session/load").at(-1)!["argv"]).toEqual([]);
   });
 
   it("模型配置项（A4）：建会话时报出模型与思考档位、芯片拿到当前值；回合前按会话选的切换（先模型后档位），跟随默认与它没列出的值不切", async () => {

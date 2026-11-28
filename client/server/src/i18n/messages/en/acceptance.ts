@@ -101,6 +101,8 @@ export const acceptance = {
 
   brief: {
     taskType: (name: string) => `Task type: ${name}`,
+    readOnlyTask:
+      "Read-only constraint: this task is for read-only investigation, design comparison, or review only — read code, docs, or external design/search resources and run non-mutating check commands if needed, but strictly do NOT create, edit, or delete any project files or run commands with write side effects.",
     scope: "What you may change (leave everything else alone):",
     notDo: "Don't:",
     acceptance: "Acceptance criteria (answer each one when you submit):",

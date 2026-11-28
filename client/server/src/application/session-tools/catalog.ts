@@ -510,7 +510,6 @@ function delegationSpecs(locale: Locale, d: ServerMessages["toolSpec"]): Record<
           task: { type: "string", description: spec.start.task },
           files: { type: "array", items: { type: "string" }, description: spec.start.files },
           autoHandback: { type: "boolean", description: spec.start.autoHandback },
-          approvalMode: { type: "string", enum: ["readonly", "ask", "auto", "full"], description: spec.start.approvalMode },
           taskType: { type: "string", enum: [...DELEGATION_TASK_TYPES], description: more.start.taskType },
           scope: strings(more.start.scope),
           notDo: strings(more.start.notDo),

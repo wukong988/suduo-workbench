@@ -65,16 +65,22 @@ function openCodeEnv(mode: RuntimeApprovalMode, context?: AcpLaunchContext): Rec
 }
 
 const PROFILES: Record<string, AcpProfile> = {
-  // Antigravity CLI（1.5.18 实测）：模式为 default（每步询问）/ accept-edits（自动改文件）/ auto（完全放行）/ plan（只读规划）；
-  // 只读档另以内置只读 research 子代理启动并关掉用户全局扩展（MCP / Skills / 子代理），保留会话级 SuDuo HTTP MCP。
+  // Antigravity CLI（1.5.18 实测）：模式为 default（每步询问）/ auto（沙箱内命令与编辑放行，越界或出沙箱询问）/ plan（只读规划）；
+  // ask / auto / readonly 挂载 `--sandbox`，full 摘除 `--sandbox` 完全放行；多人房间任务（roomTask）另以内置 research 代理启动并关闭用户全局扩展。
   agy: {
     modes: {
       readonly: ["plan"],
       ask: ["default"],
-      auto: ["accept-edits"],
+      auto: ["auto"],
       full: ["auto"],
     },
-    args: (mode) => (mode === "readonly" ? ["--agent", "research", "--include-default-customizations=false"] : []),
+    args: (mode, context) => {
+      if (mode === "full") return [];
+      if (mode === "readonly" && context?.roomTask === true) {
+        return ["--sandbox", "--agent", "research", "--include-default-customizations=false"];
+      }
+      return ["--sandbox"];
+    },
     mcpHttp: true,
   },
   opencode: {

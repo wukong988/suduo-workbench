@@ -897,8 +897,8 @@ export function SessionRuntime(props: {
       setEvents((current) => mergeSessionEvents(current, [event]));
       // 只有经这条实时入口、且已过回放边界收到的 turn.started 才建本地计时锚点。
       setTiming((current) => onLiveEvent(current, event, Date.now()));
-      // 委派出来的子会话的审批也列在这里（多 Agent 协作 S8），它们的变化经 delegation.updated 告知。
-      if (event.type.startsWith("approval.") || event.type === "delegation.updated") {
+      // 委派与评审子会话的审批也列在这里（多 Agent 协作 S8/S9），它们的变化经 delegation.updated / review.updated 告知。
+      if (event.type.startsWith("approval.") || event.type === "delegation.updated" || event.type === "review.updated") {
         void refreshApprovals(props.sessionId, setApprovals);
       }
       if (
@@ -1624,7 +1624,6 @@ export function SessionRuntime(props: {
                         <ApprovalModeSwitcher
                           approvalModeLocked={approvalLock.locked}
                           {...(approvalLock.max === undefined ? {} : { maxApprovalMode: approvalLock.max })}
-                          {...(session.relation === "review" ? { fixedReason: t.collab.review.fixedReadOnly } : {})}
                           session={session}
                           onChange={async (approvalMode) => {
                             try {

@@ -21,6 +21,7 @@ import {
   type ReviewDto,
 } from "@suduo/client-contracts";
 import { ApprovalService } from "./application/approval-service.js";
+import { effectiveApprovalMode, sessionRuntimeApprovalMode } from "./application/approval-mode-cap.js";
 import { EventBroker } from "./application/event-broker.js";
 import { CodexGlobalState } from "./application/codex-global-state.js";
 import { EventLedger } from "./application/event-ledger.js";
@@ -1096,13 +1097,19 @@ export function createSuDuoApplication(
     interrupt: (sessionId, turnId) => interruptService.interrupt(sessionId, { turnId }),
     scheduler: { cancel: (itemId) => turnScheduler.cancel(itemId) },
     rounds: (sessionId) => sessionReader.rounds(sessionId),
-    createReviewer: ({ target, agentId, locale }) =>
-      requirementsV2.createRelatedSession(target, locale, { agentId, approvalMode: "readonly" }, "review", {
+    createReviewer: ({ target, agentId, locale }) => {
+      const targetMode = sessionRuntimeApprovalMode(target);
+      const approvalMode =
+        targetMode === "readonly"
+          ? effectiveApprovalMode({ approvalMode: settingsService.defaultApprovalMode() })
+          : targetMode;
+      return requirementsV2.createRelatedSession(target, locale, { agentId, approvalMode }, "review", {
         title: messagesFor(locale).review.title(target.title),
         role: reviewerRole({ locale, parentSessionId: target.id }),
         dropTools: reviewerDropsTool,
         addTools: [reviewSubmitSpec(locale)],
-      }),
+      });
+    },
     agentProblem: (agentId) => agentCatalog.reviewProblem(agentId),
     agentName: agentDisplayName,
     requirementOf: requirementLabelOf,

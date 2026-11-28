@@ -8,7 +8,7 @@ export const delegation = {
     start: {
       description:
         "Hand a subtask to another agent on this computer (in a new child session). Returns a delegation ID right away without waiting for it to finish. " +
-        "The child session works in the same folder with permissions no higher than this session's. It can't see your conversation, so spell out what to do, when it's done, and the relevant files. " +
+        "The child session inherits this session's approval mode. It can't see your conversation, so spell out what to do, when it's done, and the relevant files (for read-only investigation or design/code checks, state read-only in the task and taskType rather than downgrading permissions). " +
         "Then use suduo_delegate_wait for the result; you can do other work in the meantime. The child session's approvals show up in the user's UI. " +
         "Write a brief when you can: scope (what it may change), notDo, acceptance (checkable criteria), verify (commands). " +
         "The child session answers the criteria one by one, SuDuo checks the actual changes separately, and you then give a verdict with suduo_delegate_verdict.",
@@ -17,7 +17,6 @@ export const delegation = {
       files: "Relevant files (paths relative to the project), optional.",
       autoHandback:
         "If you've already ended this turn when the subtask finishes, whether to start a new turn automatically to hand you the result (default no: the user decides in the UI).",
-      approvalMode: "The child session's permission: readonly / ask / auto / full, no higher than this session's. Defaults to this session's.",
     },
     wait: {
       description:

@@ -207,6 +207,10 @@ export class MessageService {
         if (checkpoints) {
           await this.git?.autoCheckpoint(project.id, project.rootPath, options.locale);
         }
+      } else {
+        // 准备阶段（autoCheckpoint / ensureReadyOrRebuild）耗时期间若用户刚改过审批档或模型，取最新会话状态，避免旧快照反盖回旧档位。
+        const latest = this.sessions.getById(sessionId);
+        if (latest !== null && latest.state === "active") current = latest;
       }
       const chosen = this.turnModel?.(current.agentId, { model: current.model, effort: current.reasoningEffort }) ?? {
         model: current.model,

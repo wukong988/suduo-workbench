@@ -620,7 +620,8 @@ describe("Agent 详情页", () => {
       "在沙箱里运行不问你（只能写工作目录内），要出沙箱时问你",
       "沙箱内不可联网，要出沙箱时问你",
     ]);
-    expect(agyView.node.textContent).toContain("默认带 --sandbox 启动 Antigravity CLI");
+    expect(agyView.node.textContent).toContain("SuDuo 带 --sandbox 启动 Antigravity CLI");
+    expect(agyView.node.textContent).toContain("「完全访问」不挂沙箱且不再询问");
   });
 
   it("执行与安全：分列表的列头来自 known-agents；「只读」一行注明用在哪里；「越界时确认」的说明不偏向某一家", async () => {
@@ -628,8 +629,8 @@ describe("Agent 详情页", () => {
     const matrix = q(node, "execution-permission-matrix");
     expect([...(matrix?.querySelectorAll("thead th[data-profile]") ?? [])].map((cell) => cell.textContent)).toEqual(["Codex", "Claude Code", "Antigravity CLI", "OpenCode"]);
     const readonly = matrix?.querySelector("tbody tr");
-    expect(readonly?.querySelector("td")?.textContent).toBe("只读用于评审、讨论、房间任务；新会话默认不能选");
-    expect(q(node, "permission-readonly-note")?.textContent).toBe("用于评审、讨论、房间任务；新会话默认不能选");
+    expect(readonly?.querySelector("td")?.textContent).toBe("只读用于讨论与房间任务（会话内也可单独选）；新会话默认不能选");
+    expect(q(node, "permission-readonly-note")?.textContent).toBe("用于讨论与房间任务（会话内也可单独选）；新会话默认不能选");
     expect(q(node, "settings-approval-auto")?.textContent).toContain("按各家 Agent 的方式放行项目内的常规操作，越界才问你；具体见下表。");
   });
 

@@ -143,7 +143,7 @@ export const AGENT_CATALOG: readonly AgentDescriptor[] = [
     displayName: "Antigravity CLI",
     vendor: "Google",
     binaryNames: ["agy"],
-    launchArgs: ["acp", "--sandbox"],
+    launchArgs: ["acp"],
     minVersion: null,
     verifiedVersions: ["1.5.18"],
     loginCommand: "agy auth login",
@@ -151,8 +151,8 @@ export const AGENT_CATALOG: readonly AgentDescriptor[] = [
     homepageUrl: "https://antigravity.google",
     termsUrl: "https://antigravity.google/terms",
     capabilities: ["image_input", "plan", "reasoning_summary", "model_switch", "reasoning_effort", "session_resume", "mcp_http"],
-    // 只读实测（1.5.18）：只读档启动附加 `--agent research --include-default-customizations=false`（acp-profiles.ts），
-    // 去掉文件改写与命令工具、排除用户全局 MCP 与自定义扩展，同时保留 SuDuo 会话级 HTTP MCP 并配合 plan 模式与权限拦截。
+    // 权限换算见 acp-profiles.ts：ask / auto / readonly 带 `--sandbox` 启动（其中 auto 切 ACP auto 模式，full 摘除 `--sandbox`）；
+    // 多人房间任务（roomTask）另附加 `--agent research --include-default-customizations=false` 做硬只读隔离。
     readOnlyCapable: true,
   },
   {

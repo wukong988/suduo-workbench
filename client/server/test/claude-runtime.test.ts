@@ -365,7 +365,7 @@ async function started(context: ReturnType<typeof setup>, approvalMode: "ask" | 
   return result.primaryThread.threadRef;
 }
 
-const turnInput = (threadRef: ThreadRef, text: string, approvalMode: "ask" | "auto" | "readonly" = "ask") => ({
+const turnInput = (threadRef: ThreadRef, text: string, approvalMode: "ask" | "auto" | "full" | "readonly" = "ask") => ({
   sessionId: "s-1",
   threadRef,
   clientTurnId: "c",
@@ -473,6 +473,36 @@ describe("Claude 运行时", () => {
     expect(decline).toMatchObject({ behavior: "deny" });
     expect(cancel).toMatchObject({ behavior: "deny", interrupt: true });
     await expect(context.runtime.approve({ sessionId: "s-1", threadRef, approvalRef: refs[0]!, decision: "accept" })).rejects.toThrow(/not pending/);
+  });
+
+  it("回合运行途中 setApprovalMode：当前回合后续 canUseTool 立即按新档位放行或拒写，且不漏掉下一回合查询重启", async () => {
+    const context = setup();
+    const threadRef = await started(context);
+    await context.runtime.startTurn(turnInput(threadRef, "跑长任务", "ask"));
+    await vi.waitFor(() => expect(context.queries).toHaveLength(1));
+    const canUseTool = context.queries[0]!.options.canUseTool!;
+    const opts = { signal: new AbortController().signal, toolUseID: "tu-live", requestId: "req-live" } as never;
+
+    await context.runtime.setApprovalMode({ threadRef, approvalMode: "full" });
+    expect(await canUseTool("Bash", { command: "curl https://example.com" }, opts)).toEqual({
+      behavior: "allow",
+      updatedInput: { command: "curl https://example.com" },
+    });
+    expect(context.ofType("approval.requested")).toHaveLength(0);
+
+    await context.runtime.setApprovalMode({ threadRef, approvalMode: "readonly" });
+    expect(await canUseTool("Bash", { command: "rm -rf dist" }, opts)).toMatchObject({ behavior: "deny" });
+    expect(await canUseTool("Read", { file_path: "/repo/a.ts" }, opts)).toEqual({
+      behavior: "allow",
+      updatedInput: { file_path: "/repo/a.ts" },
+    });
+
+    await context.runtime.setApprovalMode({ threadRef, approvalMode: "full" });
+    context.queries[0]!.emit(success);
+    await vi.waitFor(() => expect(context.ofType("turn.completed")).toHaveLength(1));
+    await context.runtime.startTurn(turnInput(threadRef, "第二轮", "full"));
+    await vi.waitFor(() => expect(context.queries).toHaveLength(2));
+    expect(context.queries[1]!.options).toMatchObject({ permissionMode: "bypassPermissions", allowDangerouslySkipPermissions: true });
   });
 
   it("Claude 撤回请求时卡片作废；查询断开时这条连接上的卡作废、回合失败，下个回合重新启动", async () => {

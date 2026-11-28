@@ -288,6 +288,8 @@ export interface AgentRuntime {
   /** 线程还加载在运行时里吗；false 时监督器丢掉「就绪」记号重新续接。不实现视为加载着。 */
   isThreadLoaded?(threadRef: ThreadRef): boolean;
   startTurn(input: StartTurnInput): Promise<StartTurnResult>;
+  /** 会话运行中或空闲时同步更新确认方式，使当前回合后续权限请求立即按新档位裁决。 */
+  setApprovalMode?(input: { threadRef: ThreadRef; approvalMode: RuntimeApprovalMode }): Promise<void> | void;
   approve(input: ApproveInput): Promise<ApproveResult>;
   interrupt(input: InterruptInput): Promise<void>;
   /** 停止该会话在前台回合外仍在运行的后台子 Agent / 子线程 / 后台命令。 */

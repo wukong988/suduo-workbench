@@ -949,6 +949,38 @@ describe("主理与执行支持 Antigravity CLI（Claude + agy 协作）", () =>
     expect(toOther).toContain("[注：Codex 不在本会话选定的执行 Agent（Antigravity CLI）里");
   });
 
+  it("本机派工忽略模型传入的降权 approvalMode（直接继承主会话档位），排查与只读复核任务在派工消息中注入只读提示词约束", async () => {
+    const context = setup();
+    context.sessions.update(context.parent.id, null, { approvalMode: "full" });
+    const childModes: string[] = [];
+    const origCreate = context.service["deps"].createChild.bind(context.service["deps"]);
+    context.service["deps"].createChild = async (input) => {
+      childModes.push(input.approvalMode);
+      return origCreate(input);
+    };
+    await context.tools.start(context.ctx(context.parent.id), {
+      agentId: "codex",
+      task: "用 Figma 逐帧对稿，对照前端实现列差异",
+      taskType: "review",
+      approvalMode: "readonly",
+    });
+    expect(childModes).toEqual(["full"]);
+    const firstMsg = context.sent.at(-1)?.text ?? "";
+    expect(firstMsg).toContain("任务类型：只读复核");
+    expect(firstMsg).toContain("只读约束：本次任务仅做只读排查、对稿或复核");
+
+    // 父会话本身为手动 readonly 且派给不支持硬只读的 gemini 时：回退为常规最低档 ask，不抛 400
+    context.sessions.update(context.parent.id, null, { approvalMode: "readonly" });
+    await context.service.start({
+      parentSessionId: context.parent.id,
+      agentId: "gemini",
+      task: "读一下前端结构",
+      origin: "agent",
+      brief: { taskType: "investigate" },
+    });
+    expect(childModes).toEqual(["full", "ask"]);
+  });
+
   it("子会话有后台子 Agent 与响应式唤醒回合时不提前结算；等唤醒回合交回并结束才量核实结果，取消时一并停后台任务", async () => {
     const database = openBetterSqlite3Database(":memory:");
     runMigrations(database);

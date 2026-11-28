@@ -254,7 +254,7 @@ export const collab = {
     dialogTitle: "请另一个 Agent 评审",
     dialogDescription: (title: string) => `开一个只读评审会话，让另一个 Agent 评审「${title}」的改动，用工具交回结构化意见。`,
     agentLabel: "评审 Agent",
-    noAgents: "没有能只读评审的 Agent（Codex、Claude Code、OpenCode 要装好、登录并在设置里启用）。",
+    noAgents: "这台电脑上没有可用的评审 Agent（需要先安装、登录并在设置里启用至少一个 Agent）。",
     focusLabel: "关注点",
     focus: { correctness: "正确性", security: "安全", tests: "测试", requirement: "是否满足需求" } as Record<string, string>,
     noteLabel: "补充说明（可选）",

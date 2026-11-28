@@ -163,7 +163,7 @@ describe("请另一个 Agent 评审", () => {
   const agent = (id: string, displayName: string, patch: Partial<AgentDto> = {}) =>
     ({ id, displayName, runtimeAvailable: true, enabled: true, status: "ready", readOnlyCapable: true, ...patch }) as AgentDto;
 
-  it("只列做得到只读、能用的 Agent，默认避开这个会话的那一家；按选的关注点发起", async () => {
+  it("列出所有可用且未停用的 Agent（不限硬只读白名单），默认避开这个会话的那一家；按选的关注点发起", async () => {
     apiMocks.listLocalAgents.mockResolvedValue({
       defaultAgentId: "claude-code",
       agents: [agent("claude-code", "Claude Code"), agent("codex", "Codex"), agent("gemini", "Gemini CLI", { readOnlyCapable: false }), agent("opencode", "OpenCode", { enabled: false })],
@@ -172,7 +172,7 @@ describe("请另一个 Agent 评审", () => {
     const onOpenChange = vi.fn();
     await render(<ReviewDialog session={{ id: "s1", title: "导出接口", agentId: "claude-code" } as SessionDto} open onOpenChange={onOpenChange} />);
     const options = all("review-agent");
-    expect(options.map((option) => option.getAttribute("data-agent-id"))).toEqual(["claude-code", "codex"]);
+    expect(options.map((option) => option.getAttribute("data-agent-id"))).toEqual(["claude-code", "codex", "gemini"]);
     expect(options.find((option) => option.getAttribute("data-state") === "checked")?.getAttribute("data-agent-id")).toBe("codex");
     // 去掉「安全」「是否满足需求」两个关注点。
     for (const focus of ["security", "requirement"]) {
@@ -183,8 +183,8 @@ describe("请另一个 Agent 评审", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
-  it("没有能只读评审的 Agent：说明一句，不能开始", async () => {
-    apiMocks.listLocalAgents.mockResolvedValue({ defaultAgentId: "codex", agents: [agent("gemini", "Gemini CLI", { readOnlyCapable: false })] });
+  it("没有可用的评审 Agent（全部停用或未安装）：说明一句，不能开始", async () => {
+    apiMocks.listLocalAgents.mockResolvedValue({ defaultAgentId: "codex", agents: [agent("gemini", "Gemini CLI", { enabled: false })] });
     await render(<ReviewDialog session={{ id: "s1", title: "导出接口", agentId: "codex" } as SessionDto} open onOpenChange={() => undefined} />);
     expect(q("review-no-agents")).not.toBeNull();
     expect(q("review-start")?.hasAttribute("disabled")).toBe(true);

@@ -180,6 +180,30 @@ export class ReviewService {
     return this.dto(this.require(id));
   }
 
+  /** 被评会话下仍在进行中的评审子会话（供被评会话审批坞一并展示待确认卡）。 */
+  activeChildren(targetSessionId: string): Array<{
+    childSessionId: string;
+    origin: { sessionId: string; sessionTitle: string; agentName: string; delegationId: string; task: string };
+  }> {
+    return this.deps.reviews
+      .listByTarget(targetSessionId)
+      .filter((record) => record.reviewerSessionId !== null && (record.status === "queued" || record.status === "running"))
+      .map((record) => {
+        const reviewerSession = this.deps.sessions.getById(record.reviewerSessionId!);
+        const title = reviewerSession?.title ?? "";
+        return {
+          childSessionId: record.reviewerSessionId!,
+          origin: {
+            sessionId: record.reviewerSessionId!,
+            sessionTitle: title,
+            agentName: this.deps.agentName(record.agentId),
+            delegationId: record.id,
+            task: oneLine(title || (record.note ?? ""), 80),
+          },
+        };
+      });
+  }
+
   listByTarget(targetSessionId: string): ReviewDto[] {
     return this.deps.reviews.listByTarget(targetSessionId).map((record) => this.dto(record));
   }
@@ -401,6 +425,13 @@ export class ReviewService {
             : { status: status === "failed" ? "failed" : "completed", error: typeof error === "string" ? error : null };
         if (entry.turnId === turnId) this.end(id, outcome);
         else this.remember(id, turnId, outcome);
+        return;
+      }
+      case "approval.requested":
+      case "approval.decided":
+      case "approval.withdrawn": {
+        const current = this.deps.reviews.getById(id);
+        if (current !== null && (current.status === "queued" || current.status === "running")) this.emit(current);
         return;
       }
       default:

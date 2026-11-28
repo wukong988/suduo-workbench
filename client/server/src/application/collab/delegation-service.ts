@@ -29,6 +29,7 @@ import type { DelegationMergeRecord, DelegationRecord, DelegationRepository, Del
 import type { SessionRecord, SessionRepository } from "../../infrastructure/db/repositories/session-repository.js";
 import type { SessionThreadRepository } from "../../infrastructure/db/repositories/session-thread-repository.js";
 import { ApiError, type ErrorText } from "../api-error.js";
+import { findAgentDescriptor } from "../agents/catalog.js";
 import { sessionRuntimeApprovalMode } from "../approval-mode-cap.js";
 import { changedPaths, type ProjectedRound } from "../context/session-projection.js";
 import type { EventBroker } from "../event-broker.js";
@@ -294,9 +295,12 @@ export class DelegationService {
     if (problem !== null) throw new ApiError(400, "AGENT_NOT_READY", problem, { agentId: input.agentId });
     const task = input.task.trim();
     if (task === "") throw new ApiError(400, "VALIDATION_ERROR", (t) => t.delegation.reply.taskMissing);
-    // 子权限不高于父（R3）：取发起会话当前生效的档与要求的档里低的那个。
+    // 子权限不高于父（R3）：Agent 发起的委派直接继承父会话档位（不再由模型降权）；父会话若为手动只读且目标 Agent 不支持硬只读，回退 ask。
     const parentMode = sessionRuntimeApprovalMode(parent);
-    const approvalMode = input.approvalMode !== undefined && MODE_RANK[input.approvalMode] < MODE_RANK[parentMode] ? input.approvalMode : parentMode;
+    const requestedMode = input.origin === "agent" ? undefined : input.approvalMode;
+    const rawApprovalMode = requestedMode !== undefined && MODE_RANK[requestedMode] < MODE_RANK[parentMode] ? requestedMode : parentMode;
+    const approvalMode: RuntimeApprovalMode =
+      rawApprovalMode === "readonly" && findAgentDescriptor(input.agentId)?.readOnlyCapable === false ? "ask" : rawApprovalMode;
     const written = normalizeBrief(input.brief);
     // 派工那一刻这家 Agent 用的模型，与它的派工须知（适用所有项目的 + 适用本项目的）。
     const usual = this.deps.profiles?.modelKey(input.agentId) ?? null;
@@ -1807,6 +1811,7 @@ function firstMessage(
   };
   if (brief !== null) {
     if (brief.taskType !== "other") sections.push(b.taskType(t.acceptance.taskType[brief.taskType] ?? brief.taskType));
+    if (brief.taskType === "investigate" || brief.taskType === "review") sections.push(b.readOnlyTask);
     bullets(b.scope, brief.scope);
     bullets(b.notDo, brief.notDo);
     if (brief.acceptance.length > 0) sections.push([b.acceptance, ...brief.acceptance.map((item, index) => `${index + 1}. ${item}`)].join("\n"));

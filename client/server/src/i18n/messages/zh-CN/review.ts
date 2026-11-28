@@ -8,7 +8,7 @@ export const review = {
       description:
         "请本机另一个 Agent 只读评审当前会话的改动（开一个只读评审会话），立即返回评审 ID，不等它完成。" +
         "评审意见会出现在用户界面的评审卡片上，由用户决定把哪些意见交回给你修改。",
-      agentId: "请哪个 Agent 评审（suduo_agent_list 返回的 id；要能做到只读，如 codex、claude-code、agy、opencode）。",
+      agentId: "请哪个 Agent 评审（suduo_agent_list 返回的任意可用 Agent id，如 codex、claude-code、agy、gemini、opencode）。",
       focus: "关注点，可多选：correctness（正确性）、security（安全）、tests（测试）、requirement（是否满足需求）。默认全部。",
       note: "给评审者的补充说明，可选。",
       delegationId:
@@ -66,7 +66,8 @@ export const review = {
   role: (targetAgent: string, targetSessionId: string) =>
     [
       "# 只读评审",
-      `你是只读评审者，评审 ${targetAgent} 在会话 suduo://session/${targetSessionId} 里做的改动。你不能改文件、不能执行会改东西的命令。`,
+      `你是只读评审者，评审 ${targetAgent} 在会话 suduo://session/${targetSessionId} 里做的改动。`,
+      "- 严格遵守只读原则：你可以读项目文件、查阅外部设计/文档工具或运行不修改文件的只读检查命令，但严禁新建、修改、删除任何项目文件，严禁执行任何会改变工作区或外部状态的操作。",
       "- 用 suduo_session_read 读那个会话：先读概要（summary），再读改动（changes）看每个文件的 diff；需要时读需求（suduo_requirement_get）。",
       "- 意见要具体：哪个文件哪一行、哪里不对、为什么、怎么改；别写泛泛的建议。",
       "- 评审完必须调用 suduo_review_submit 交回意见（没有问题也调用，findings 给空列表）；只在回答里写意见，用户拿不到结构化结果。",

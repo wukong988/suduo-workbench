@@ -218,7 +218,7 @@ export const settingsAgent = {
     aspects: { files: "Files", commands: "Commands", network: "Network" },
     tableLabel: (agent: string) => `What each mode allows in ${agent}`,
     matrixLabel: "What each mode allows in each agent",
-    readonlyNote: "Used for reviews, discussions, and room tasks; can't be the default for new sessions",
+    readonlyNote: "Used for discussions and room tasks (also selectable per session); can't be the default for new sessions",
     effects: {
       codex: {
         readonly: { files: "Read-only", commands: "Runs only in a read-only sandbox, never asks", network: "Allowed" },
@@ -271,7 +271,7 @@ export const settingsAgent = {
       claude:
         "Except in Read-only, actions you've already allowed in Claude Code's own settings aren't asked about either. Read-only keeps only reading files, searching, looking things up online, and SuDuo's own tools. In “Ask when out of bounds”, commands run in Claude Code's sandbox (built in on macOS; needs bubblewrap on Linux); where the sandbox isn't available, every command is still asked about.",
       agy:
-        "SuDuo starts Antigravity CLI with --sandbox by default: sandboxed commands can write only inside the working folder and have no network access, asking you whenever a command needs to leave the sandbox. Read-only starts the built-in read-only research agent with global customizations disabled, keeping only file reading, search, web lookup, and SuDuo's own read-only tools.",
+        "In “Ask every step”, “Ask when out of bounds”, and “Read-only”, SuDuo starts Antigravity CLI with --sandbox: sandboxed commands can write only inside the working folder and have no network access, asking you before leaving the sandbox; in “Ask when out of bounds”, sandboxed commands, edits inside the working folder, and external MCP tools configured on this computer run without asking; “Full access” runs without the sandbox and never asks. Room tasks also start the built-in read-only research agent with global customizations disabled.",
       opencode:
         "SuDuo passes these permission rules to OpenCode when it starts. Read-only keeps only reading files, searching, looking things up online, and SuDuo's own tools.",
     },

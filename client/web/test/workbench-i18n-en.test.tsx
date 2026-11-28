@@ -209,13 +209,13 @@ describe("英文界面：审批档切换", () => {
     const node = await render(<ApprovalModeSwitcher session={session} onChange={onChange} />);
     const trigger = q(node, "approval-mode");
     expect(trigger?.textContent).toBe("Ask when out of bounds");
-    expect(trigger?.title).toBe("Approval mode (this session; takes effect from the next turn)");
+    expect(trigger?.title).toBe("Approval mode (this session; takes effect immediately)");
     // 输入框底栏放不下时（运行中多了排队与停止）档名截断，而不是把发送按钮挤出去（S9 走查）。
     expect(trigger?.className).toContain("min-w-0");
     expect(trigger?.querySelector("span.truncate")?.textContent).toBe("Ask when out of bounds");
 
     await openMenu(trigger);
-    expect(document.querySelector('[role="menu"]')?.textContent).toContain("Approval mode · This session · Takes effect from the next turn");
+    expect(document.querySelector('[role="menu"]')?.textContent).toContain("Approval mode · This session · Takes effect immediately");
     expect(menuItems().map((item) => item.querySelector("span > span")?.textContent)).toEqual([
       "Ask every step",
       "Ask when out of bounds",

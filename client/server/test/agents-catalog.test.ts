@@ -333,8 +333,12 @@ describe("Agent 状态检测", () => {
     );
     expect(text("gemini")).toBe("Gemini CLI 做不到只读（可能不经询问就写文件），不能共享进讨论、不执行讨论里的任务");
     expect(text("nope")).toBe("这个版本的 SuDuo 不能在讨论里使用 nope");
+    // 本机交叉评审不再受房间硬只读白名单限制：所有启用且已接入的 Agent 都能参与评审，停用的仍拦截。
+    expect(agents.reviewProblem("gemini")).toBeNull();
+    expect(agents.reviewProblem("agy")).toBeNull();
     agents.updateSettings({ agents: [{ id: "claude-code", enabled: false }] });
     expect(text("claude-code")).toBe("Claude Code 在这台电脑的 AI Agent 设置里停用了，不执行讨论里的任务");
+    expect(agents.reviewProblem("claude-code")).not.toBeNull();
   });
 });
 

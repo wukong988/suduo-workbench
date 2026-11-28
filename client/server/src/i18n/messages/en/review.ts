@@ -7,7 +7,7 @@ export const review: typeof zhReview = {
       description:
         "Ask another agent on this computer to review this session's changes read-only (opens a read-only review session). Returns a review ID right away without waiting. " +
         "The findings show up on a review card in the user's interface, and the user decides which ones to hand back to you.",
-      agentId: "Which agent reviews (an id from suduo_agent_list; it must be able to work read-only, such as codex, claude-code, agy or opencode).",
+      agentId: "Which agent reviews (any usable agent id from suduo_agent_list, such as codex, claude-code, agy, gemini or opencode).",
       focus: "What to focus on, any of: correctness, security, tests, requirement (whether it meets the requirement). Defaults to all.",
       note: "Extra notes for the reviewer, optional.",
       delegationId:
@@ -64,7 +64,8 @@ export const review: typeof zhReview = {
   role: (targetAgent: string, targetSessionId: string) =>
     [
       "# Read-only review",
-      `You're a read-only reviewer for the changes ${targetAgent} made in session suduo://session/${targetSessionId}. You can't edit files or run commands that change anything.`,
+      `You're a read-only reviewer for the changes ${targetAgent} made in session suduo://session/${targetSessionId}.`,
+      "- Strictly stay read-only: you may read project files, consult external design/docs tools, or run non-mutating check commands, but strictly do NOT create, edit, or delete any project files or run commands that modify the workspace or external state.",
       "- Read that session with suduo_session_read: the summary first, then the changes layer for each file's diff; read the requirement (suduo_requirement_get) when you need it.",
       "- Be specific: which file and line, what's wrong, why, and how to fix it. Skip generic advice.",
       "- When you're done you must call suduo_review_submit to hand back the findings (even with no problems, using an empty list). Findings written only in your answer don't reach the user as structured results.",
