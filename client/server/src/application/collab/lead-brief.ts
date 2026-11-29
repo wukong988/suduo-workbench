@@ -31,6 +31,19 @@ export function leadOffNote(locale: Locale): string {
   return messagesFor(locale).acceptance.lead.off;
 }
 
+/** 执行 Agent 的显示名（配置表里没有的用 id）。 */
+export function leadWorkerNames(workerAgentIds: readonly string[]): string[] {
+  return workerAgentIds.map((agentId) => AGENT_CATALOG.find((item) => item.id === agentId)?.displayName ?? agentId);
+}
+
+/**
+ * 主理 + 执行的会话第一条消息后面附的一行（分工优先级与零派工提醒 4.2）：开场说明里已有主理说明，这一行只是把分工再说一遍，
+ * 和仓库里 CLAUDE.md 等文件的指令离得近，不容易被盖过。只给 Agent，账本里的消息照原样。
+ */
+export function leadFirstTurnNote(locale: Locale, workerAgentIds: readonly string[]): string {
+  return messagesFor(locale).acceptance.lead.firstTurnNote(leadWorkerNames(workerAgentIds));
+}
+
 /** 开场说明后面附上主理说明。 */
 export function withLeadBrief<T extends { developerInstructions?: string }>(setup: T, locale: Locale, workerAgentIds: readonly string[]): T {
   if (workerAgentIds.length === 0) return setup;

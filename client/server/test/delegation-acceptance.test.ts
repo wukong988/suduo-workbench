@@ -4,7 +4,7 @@ import { AgentProfileService } from "../src/application/collab/agent-profile-ser
 import { inScope, isDependencyFile, measureFacts } from "../src/application/collab/delegation-facts.js";
 import { DelegationService } from "../src/application/collab/delegation-service.js";
 import { DelegationTools } from "../src/application/collab/delegation-tools.js";
-import { leadBrief, leadWorkers, withLeadBrief } from "../src/application/collab/lead-brief.js";
+import { leadBrief, leadFirstTurnNote, leadWorkers, withLeadBrief } from "../src/application/collab/lead-brief.js";
 import type { ProjectedRound } from "../src/application/context/session-projection.js";
 import { EventBroker } from "../src/application/event-broker.js";
 import { stableClientTurnId } from "../src/application/message-service.js";
@@ -756,6 +756,25 @@ describe("分工", () => {
     expect(setupWithBrief.developerInstructions).toContain("Codex（codex）");
     expect(leadBrief("en", ["codex"])).toContain("# Roles: lead + workers");
     expect(withLeadBrief({ developerInstructions: "x" }, "zh-CN", [])).toEqual({ developerInstructions: "x" });
+  });
+
+  it("主理说明讲清三件事：会话里选的分工优先于仓库的指令文件、执行活默认派、没派要说明且复核走评审工具（分工优先级与零派工提醒 4.1）", () => {
+    const zh = leadBrief("zh-CN", ["codex"]);
+    expect(zh).toContain("CLAUDE.md、AGENTS.md 等若写了「由你独立完成」「不派工」之类，以这里的分工为准");
+    expect(zh).toContain("- 默认派：");
+    expect(zh).not.toContain("- 门槛：");
+    expect(zh).toContain("这一轮一次都没派时，说明原因");
+    expect(zh).toContain("只读评审走这个工具而不是你自带的子代理");
+    const en = leadBrief("en", ["codex"]);
+    expect(en).toContain("the roles here take precedence");
+    expect(en).toContain("- Delegate by default:");
+    expect(en).toContain("If nothing was delegated this round, say why.");
+    expect(en).toContain("rather than your built-in subagents");
+  });
+
+  it("第一条消息后面附的分工提醒带执行 Agent 的名字（4.2）", () => {
+    expect(leadFirstTurnNote("zh-CN", ["codex", "nobody"])).toBe("[SuDuo：本会话的分工是主理 + 执行，执行 Agent：Codex、nobody。执行类的活派给他们；分工细则见开场说明，它优先于仓库里 CLAUDE.md 等文件里「独立完成」「不派工」之类的话。]");
+    expect(leadFirstTurnNote("en", ["codex"])).toContain("worker agents: Codex.");
   });
 
   it("会话记着分工与下一条消息要附的说明", () => {

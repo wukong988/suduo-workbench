@@ -30,7 +30,7 @@ import type { RuntimeSupervisor } from "./runtime-supervisor.js";
 import { WorkspaceContextResolver } from "./workspace-context.js";
 import { roomTaskParam, sessionRuntimeApprovalMode } from "./approval-mode-cap.js";
 import { sessionHandles } from "./context/session-handles.js";
-import { leadBrief, leadOffNote } from "./collab/lead-brief.js";
+import { leadBrief, leadFirstTurnNote, leadOffNote, leadWorkers } from "./collab/lead-brief.js";
 import { SchedulerCancelledError, type SchedulerSource, type TurnScheduler, type TurnTicket } from "./scheduler/turn-scheduler.js";
 import { toolServerTools } from "./runtime-supervisor.js";
 import { messagesFor } from "../i18n/messages/index.js";
@@ -77,12 +77,12 @@ export class MessageService {
   }
 
   /**
-   * 发消息时顺带给 Agent 的一句提示（只加给 Agent，账本里的消息照原样）：目前只有「还有没交到你手上的委派结果」
-   * （主理与执行 7.1 D12）。`delivered` 在回合开起来之后调。
+   * 发消息时顺带给 Agent 的提示（只加给 Agent，账本里的消息照原样）：「还有没交到你手上的委派结果」（主理与执行 7.1 D12）、
+   * 「主理 + 执行的会话一次都没派过工」（分工优先级与零派工提醒 4.3）；几条合成一段见 combineTurnNotes。`delivered` 在回合开起来之后调。
    */
-  private turnNotes: ((sessionId: string, locale: Locale) => { text: string; delivered(): void } | null) | null = null;
+  private turnNotes: ((sessionId: string, locale: Locale) => TurnNote | null) | null = null;
 
-  setTurnNotes(provider: (sessionId: string, locale: Locale) => { text: string; delivered(): void } | null): void {
+  setTurnNotes(provider: (sessionId: string, locale: Locale) => TurnNote | null): void {
     this.turnNotes = provider;
   }
 
@@ -162,6 +162,12 @@ export class MessageService {
     const leadNote = session.kind === "normal" ? (session.leadBriefState ?? null) : null;
     if (leadNote !== null) {
       runtimeInput.push({ type: "text", text: leadNote === "pending_on" ? leadBrief(session.locale, session.workerAgentIds ?? []) : leadOffNote(session.locale) });
+    }
+    // 主理 + 执行的会话的第一条消息（分工优先级与零派工提醒 4.2）：再附一行分工提醒。Claude Code 把仓库的 CLAUDE.md 当成
+    // 「覆盖默认行为」的指令放在对话里，开场说明里的主理说明离得远；这一行和它们放在一起。只加给 Agent，账本里的消息照原样。
+    if (leadNote === null && session.kind === "normal" && (session.lastMessageSeq ?? null) === null) {
+      const workers = leadWorkers(session, session.agentId);
+      if (workers.length > 0) runtimeInput.push({ type: "text", text: leadFirstTurnNote(session.locale, workers) });
     }
     const pendingNote = session.kind === "normal" ? (this.turnNotes?.(sessionId, session.locale) ?? null) : null;
     if (pendingNote !== null) runtimeInput.push({ type: "text", text: pendingNote.text });
@@ -648,6 +654,25 @@ async function requireContainedFile(path: string, root: string): Promise<string>
 }
 
 /** 发消息时生成的关联键（幂等键稳定映射；委派据此认出自己发给子会话的消息）。 */
+/** 发消息时附给 Agent 的一句提示；`delivered` 在回合开起来之后调。 */
+export interface TurnNote {
+  text: string;
+  delivered(): void;
+}
+
+/** 几处的提示合成一段（空行分开），回合开起来后各自记「已送达」。 */
+export function combineTurnNotes(notes: ReadonlyArray<TurnNote | null>): TurnNote | null {
+  const present = notes.filter((note): note is TurnNote => note !== null);
+  if (present.length === 0) return null;
+  if (present.length === 1) return present[0]!;
+  return {
+    text: present.map((note) => note.text).join("\n\n"),
+    delivered: () => {
+      for (const note of present) note.delivered();
+    },
+  };
+}
+
 export function stableClientTurnId(sessionId: string, key: string): string {
   return createHash("sha256")
     .update("suduo-turn\0" + sessionId + "\0" + key)

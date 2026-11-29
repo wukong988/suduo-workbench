@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+### Changed
+
+- **Lead + workers: the lead now actually delegates execution work.** The lead instructions state that the roles chosen in the session take precedence over "do it yourself" / "don't delegate" wording in the repository's `CLAUDE.md` / `AGENTS.md` (the lead mentions the conflict once in its first report and suggests updating the file); execution work — code, styling, matching design files, tests, checks — is delegated by default, and only a fix that takes minutes is done in place; every report says how the work was split, and a round with no delegation must say why; read-only reviews go through `suduo_review_request` rather than the agent's built-in subagents. The first message of a lead + workers session carries a one-line roles reminder, and when a round ends with the lead editing files itself without ever delegating, SuDuo nudges the agent once on your next message (agent-only, once per session). Client only; no database migration.
+
 ## 0.18.0 — 2026-11-27
 
 This release adds Google **Antigravity CLI (`agy`)** and brings **`Claude + agy`** (as well as **`Claude + agy + Codex`** multi-worker setups and cross-reviews) to **lead + workers**. Personal sessions now accept common documents, code files, spreadsheets, patches and archives, and images in chat open in a full-size lightbox; discussion rooms, requirement attachments and comments also accept common engineering file formats with inline preview. When Claude Code, Codex or Antigravity CLI runs background subagents, session status, approvals, queued messages and delegation hand-backs wait until all background work wraps up. Upgrade both the server and the clients, starting with the server (neither side has new database migrations).

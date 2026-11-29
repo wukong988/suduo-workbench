@@ -30,7 +30,7 @@ import { SessionEventStream } from "./application/event-stream.js";
 import { IdempotencyService } from "./application/idempotency-service.js";
 import { InterruptService } from "./application/interrupt-service.js";
 import { GitService } from "./application/git-service.js";
-import { closeQueuedAfterRestart, closeRunningTurnsAfterRestart, MessageService, stableClientTurnId } from "./application/message-service.js";
+import { closeQueuedAfterRestart, closeRunningTurnsAfterRestart, combineTurnNotes, MessageService, stableClientTurnId } from "./application/message-service.js";
 import { SettingsService } from "./application/settings-service.js";
 import { ModelProviderService } from "./application/model-provider-service.js";
 import { CodexAccountService } from "./application/codex-account-service.js";
@@ -41,6 +41,7 @@ import { AGENT_CATALOG } from "./application/agents/catalog.js";
 import { SessionReaderService } from "./application/context/session-reader.js";
 import { SchedulerService } from "./application/scheduler/scheduler-service.js";
 import { DelegationService, oneLine } from "./application/collab/delegation-service.js";
+import { LeadNudge } from "./application/collab/lead-nudge.js";
 import { DelegationTools } from "./application/collab/delegation-tools.js";
 import { messagesFor } from "./i18n/messages/index.js";
 import { delegateChildDropsTool, delegateSubmitSpec, reviewerDropsTool, reviewSubmitSpec, trialDropsTool } from "./application/session-tools/catalog.js";
@@ -1074,8 +1075,11 @@ export function createSuDuoApplication(
     },
     projectName: (projectId) => projects.getById(projectId)?.name ?? null,
   });
-  // 人在发起会话里说话时，顺带告诉 Agent 还有哪些委派结果没交到它手上（重启打断的、交回没发出去的）。
-  messageService.setTurnNotes((sessionId, locale) => delegationService.pendingResults(sessionId, locale));
+  // 主理 + 执行的会话一轮结束、主理自己改了文件却一次都没派过工：人下次说话时提醒 Agent 一句（只一次、不开新回合、不叫人）。
+  const leadNudge = new LeadNudge({ sessions, delegations: { listByParent: (parentSessionId) => delegationService.listByParent(parentSessionId) }, rounds: (sessionId) => sessionReader.rounds(sessionId) });
+  const releaseLeadNudge = broker.subscribeAll((event) => leadNudge.onEvent(event));
+  // 人在发起会话里说话时，顺带告诉 Agent 还有哪些委派结果没交到它手上（重启打断的、交回没发出去的），以及上面那句。
+  messageService.setTurnNotes((sessionId, locale) => combineTurnNotes([delegationService.pendingResults(sessionId, locale), leadNudge.pendingNote(sessionId, locale)]));
   // 重启前没收尾的回合：Agent 进程随本机服务一起结束了，记为已停止（不然一直显示在跑、一直计时）。
   const closedTurns = closeRunningTurnsAfterRestart(events, ledger, startupSeq);
   if (closedTurns > 0) console.info(JSON.stringify({ event: "suduo.turns_closed_after_restart", count: closedTurns }));
@@ -1564,6 +1568,7 @@ export function createSuDuoApplication(
       await larkDispatchers.close();
       releaseOnTurnEnd();
       releaseSessionTitles();
+      releaseLeadNudge();
       sessionTitles.close();
       claudeRuntime.close();
       for (const acpRuntime of acpRuntimes) acpRuntime.close();

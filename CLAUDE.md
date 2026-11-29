@@ -1,6 +1,6 @@
-## 协作方式（ADR-0005）
+## 协作方式（ADR-0005、ADR-0032）
 
-本项目所有需求的规划与实施由 Claude 独立完成：需求分析、方案设计、任务拆分、编码、验证、文档一并负责。**不派工或咨询 Codex**（用户 2026-09-29 决策，见 `docs/06_决策记录/ADR-0005-停用CCB与Codex协作-需求规划与实施由Claude独立执行.md`）。
+本项目的需求规划与实施由 Claude 负责：需求分析、方案设计、任务拆分、验证、文档一并负责；不再使用 CCB 机制（用户 2026-09-29 决策，见 `docs/06_决策记录/ADR-0005-停用CCB与Codex协作-需求规划与实施由Claude独立执行.md`）。**多 Agent 分工以 SuDuo 会话里用户选的分工为准**：选了「主理 + 执行」时，执行类的活派给会话选定的执行 Agent，Claude 负责方案与验收；没选时自己做（见 `docs/06_决策记录/ADR-0032-会话里选的分工优先于仓库里的Agent指令文件.md`）。
 
 ### 硬规则
 - 永远中文回答
@@ -17,7 +17,7 @@
 
 ### 质量门
 - 实施后在改动所在的端（`client/` 或 `cloud/`，各是独立工作区）跑 `pnpm typecheck` / `pnpm lint` / `pnpm test`；改了 `cloud/contracts` 两端都跑；涉及端到端链路时在 `client/` 跑对应 gate 脚本
-- 高影响改动提交前用独立 subagent 或 `/code-review` 复核一遍
+- 高影响改动提交前复核一遍：在 SuDuo 的「主理 + 执行」会话里用 `suduo_review_request` 请另一个 Agent 只读评审，否则用独立 subagent 或 `/code-review`
 - 未验证的项在回复中显式说明
 
 ### 读取原则
