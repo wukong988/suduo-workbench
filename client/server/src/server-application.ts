@@ -1084,6 +1084,7 @@ export function createSuDuoApplication(
     events,
     approvals,
     agentName: agentDisplayName,
+    profiles: agentProfiles,
   });
   // 主理 + 执行的会话一轮结束、主理自己改了文件却一次都没派过工：人下次说话时提醒 Agent 一句（只一次、不开新回合、不叫人）。
   const leadNudge = new LeadNudge({ sessions, delegations: { listByParent: (parentSessionId) => delegationService.listByParent(parentSessionId) }, rounds: (sessionId) => sessionReader.rounds(sessionId) });

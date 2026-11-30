@@ -17,7 +17,7 @@
 
 ### 质量门
 - 实施后在改动所在的端（`client/` 或 `cloud/`，各是独立工作区）跑 `pnpm typecheck` / `pnpm lint` / `pnpm test`；改了 `cloud/contracts` 两端都跑；涉及端到端链路时在 `client/` 跑对应 gate 脚本
-- 高影响改动提交前复核一遍：在 SuDuo 的「主理 + 执行」会话里用 `suduo_review_request` 请另一个 Agent 只读评审，否则用独立 subagent 或 `/code-review`
+- 高影响改动提交前复核一遍：在 SuDuo 的「主理 + 执行」会话里用 `suduo_review_request` 从会话勾选的执行 Agent 里请一个只读评审（没勾选的 Agent 不参与，评审也不行；用户想用别的 Agent，请用户在分工里勾上），否则用独立 subagent 或 `/code-review`
 - 未验证的项在回复中显式说明
 
 ### 读取原则

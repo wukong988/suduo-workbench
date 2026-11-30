@@ -1140,6 +1140,7 @@ export function SessionList({
           aria-label={text.filtersLabel}
           value={filter}
           onValueChange={onFilterChange}
+          className="w-full max-w-full gap-px overflow-x-auto [scrollbar-width:none]! [&::-webkit-scrollbar]:hidden! [&>*]:shrink-0 [&>*]:grow [&>*]:px-1 [&>*]:text-[11px]"
           options={[
             {
               value: "all",

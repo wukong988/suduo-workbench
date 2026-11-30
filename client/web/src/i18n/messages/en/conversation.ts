@@ -11,7 +11,7 @@ export const conversation = {
     title: "Sessions",
     create: "New",
     searchLabel: "Search sessions",
-    searchPlaceholder: "Search titles, IDs, content, or member tasks",
+    searchPlaceholder: "Search sessions, IDs, or tasks",
     clearSearch: "Clear search",
     filtersLabel: "Filter sessions",
     sourceLabel: "Filter sessions by source",

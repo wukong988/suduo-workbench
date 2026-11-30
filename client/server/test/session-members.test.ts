@@ -294,6 +294,58 @@ describe("SessionMembersService", () => {
     expect(members.workers).toEqual([]);
     expect(members.delegationCount).toBe(0);
   });
+
+  it("没派过任务的执行 Agent 用 profiles 当前在用模型兜底；取不到或为 unknown / cli: 时照旧返回 null", () => {
+    const context = setup();
+    const lead = context.sessions.create({
+      projectId: context.project.id,
+      title: "空闲成员兜底模型",
+      state: "active",
+      agentId: "claude-code",
+      model: "claude-opus-4-6",
+    });
+    context.sessions.setWorkMode(lead.id, "lead", ["agy", "codex", "gemini"]);
+
+    const d1 = context.delegations.create({
+      parentSessionId: lead.id,
+      agentId: "agy",
+      task: "已派任务",
+      origin: "agent",
+      autoHandback: true,
+      modelKey: "gemini-4-neon",
+      now: 100,
+    });
+    context.delegations.update(d1.id, { status: "running" }, 105);
+
+    const modelByAgent: Record<string, { modelKey: string; effort: string | null; version: string | null }> = {
+      agy: { modelKey: "gemini-other", effort: null, version: null },
+      codex: { modelKey: "gpt-5.3-codex", effort: "high", version: "0.159.2" },
+      gemini: { modelKey: "cli:1.2.3", effort: null, version: "1.2.3" },
+    };
+    const membersWithProfiles = new SessionMembersService({
+      sessions: context.sessions,
+      delegations: context.delegationService,
+      events: context.events,
+      approvals: context.approvals,
+      agentName: (agentId) => AGENT_NAMES[agentId] ?? agentId,
+      profiles: {
+        modelKey: (agentId) => modelByAgent[agentId] ?? { modelKey: "unknown", effort: null, version: null },
+      },
+    });
+
+    const result = membersWithProfiles.get(lead.id, "zh-CN");
+    // 有委派记录的 agy 以委派模型为准，不被 profiles 覆盖。
+    expect(result.workers[0]).toMatchObject({ agentId: "agy", modelKey: "gemini-4-neon" });
+    // 没派过任务的 codex 用 profiles 当前模型兜底。
+    expect(result.workers[1]).toEqual({ agentId: "codex", agentName: "Codex", modelKey: "gpt-5.3-codex", tasks: [] });
+    // profiles 返回 cli: 版本占位时视为未取到，返回 null。
+    expect(result.workers[2]).toEqual({ agentId: "gemini", agentName: "Gemini CLI", modelKey: null, tasks: [] });
+
+    // profiles 返回 unknown 时也返回 null。
+    modelByAgent["codex"] = { modelKey: "unknown", effort: null, version: null };
+    const resultUnknown = membersWithProfiles.get(lead.id, "zh-CN");
+    expect(resultUnknown.workers[1]).toEqual({ agentId: "codex", agentName: "Codex", modelKey: null, tasks: [] });
+  });
 });
 
 class DummyRuntime implements AgentRuntime {

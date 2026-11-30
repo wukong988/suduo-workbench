@@ -293,19 +293,30 @@ describe("委派卡片 · 验收", () => {
     expect(q("delegation-facts")?.textContent).toContain("server/src/http/retry.ts");
   });
 
-  it("发起 Agent 正在验收：一行「待验收」，不叫人", async () => {
+  it("发起 Agent 正在验收：一行「待验收」，warning 色静态时钟，不转圈、不叫人", async () => {
     await render(<DelegationCard delegation={accepted()} leadRunning />);
-    expect(q("delegation-status")?.textContent).toBe("待验收");
+    const badge = q("delegation-status");
+    expect(badge?.textContent).toBe("待验收");
+    expect(badge?.className).toContain("bg-warning-soft");
+    expect(badge?.className).toContain("text-warning");
+    expect(badge?.querySelector('[role="status"]')).toBeNull();
+    expect(badge?.querySelector("svg")).not.toBeNull();
+    expect(badge?.querySelector("svg")?.getAttribute("class") ?? "").not.toContain("animate-spin");
     expect(q("delegation-body")).toBeNull();
   });
 
-  it("没有结论：一行、不催人；点开可以让原 Agent 验收，也可以自己在验收面板下结论", async () => {
+  it("没有结论：一行、warning 色静态时钟、不催人；点开可以让原 Agent 验收，也可以自己在验收面板下结论", async () => {
     apiMocks.delegationChanges.mockResolvedValue({
       files: [{ path: "server/src/export/statement.ts", kind: "add", additions: 120, deletions: 0, outOfScope: false, dependency: false, diff: "export const a = 1;\n", issues: [] }],
     });
     apiMocks.verdictDelegation.mockResolvedValue(accepted({ verdict: "discard", verdictBy: "user" }));
     await render(<DelegationCard delegation={accepted()} />);
-    expect(q("delegation-status")?.textContent).toBe("没有结论");
+    const badge = q("delegation-status");
+    expect(badge?.textContent).toBe("没有结论");
+    expect(badge?.className).toContain("bg-warning-soft");
+    expect(badge?.className).toContain("text-warning");
+    expect(badge?.querySelector("svg")).not.toBeNull();
+    expect(badge?.querySelector("svg")?.getAttribute("class") ?? "").not.toContain("animate-spin");
     expect(q("delegation-body")).toBeNull();
     await act(async () => q("delegation-toggle")?.click());
     await act(async () => q("delegation-ask-lead")?.click());

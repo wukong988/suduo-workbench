@@ -187,7 +187,7 @@ describe("会话区英文界面", () => {
     const node = await render(sessionList({ items: items.slice(0, 3), source: "general", onSourceChange: vi.fn() }));
     expect(node.querySelector("h2")?.textContent).toBe("Sessions");
     expect(q(node, "new-session")?.textContent).toBe("New");
-    expect(q(node, "session-search")?.getAttribute("placeholder")).toBe("Search titles, IDs, content, or member tasks");
+    expect(q(node, "session-search")?.getAttribute("placeholder")).toBe("Search sessions, IDs, or tasks");
     expect(node.querySelector("nav")?.getAttribute("aria-label")).toBe("Session list");
     const filters = node.querySelector('[aria-label="Filter sessions"]')?.textContent;
     expect(filters).toContain("All");

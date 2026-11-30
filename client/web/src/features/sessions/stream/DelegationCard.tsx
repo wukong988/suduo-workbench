@@ -287,9 +287,10 @@ function PhaseBadge({ delegation, phase }: { delegation: DelegationDto; phase: D
           : t.collab.delegation.status[phase];
   const good = phase === "adopt" || phase === "takeover" || phase === "done";
   const bad = phase === "failed" || phase === "interrupted";
-  const spinning = phase === "running" || phase === "rework" || phase === "awaiting";
-  const variant = good ? "success" : bad ? "danger" : spinning ? "primary" : "neutral";
-  const Icon = good ? CheckIcon : phase === "queued" ? ClockIcon : bad ? TriangleAlertIcon : null;
+  const pendingVerdict = phase === "awaiting" || phase === "unverdicted";
+  const spinning = phase === "running" || phase === "rework";
+  const variant = good ? "success" : bad ? "danger" : pendingVerdict ? "warning" : spinning ? "primary" : "neutral";
+  const Icon = good ? CheckIcon : phase === "queued" || pendingVerdict ? ClockIcon : bad ? TriangleAlertIcon : null;
   return (
     <Badge variant={variant} data-testid="delegation-status">
       {spinning ? <Spinner size="sm" /> : Icon === null ? null : <Icon aria-hidden="true" />}

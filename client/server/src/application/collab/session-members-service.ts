@@ -18,6 +18,10 @@ export interface SessionMembersDependencies {
   events: Pick<EventRepository, "listRunStatusEventsForSessions" | "latestStep" | "latestUsage">;
   approvals: Pick<ApprovalRepository, "countPendingBySession">;
   agentName(agentId: string): string;
+  /** 没派过任务的执行 Agent 兜底取当前在用的模型（与委派派工同一套解析）。 */
+  profiles?: {
+    modelKey(agentId: string): { modelKey: string; effort: string | null; version: string | null };
+  };
 }
 
 /**
@@ -90,13 +94,19 @@ export class SessionMembersService {
       else list.push(task);
     }
 
+    const fallbackModelKey = (agentId: string): string | null => {
+      const resolved = this.deps.profiles?.modelKey(agentId)?.modelKey?.trim() ?? "";
+      if (resolved === "" || resolved === "unknown" || resolved.startsWith("cli:")) return null;
+      return resolved;
+    };
+
     const workers = workerOrder.map((agentId) => {
       // listByParent 按创建时间升序，成员栏里每个 Agent 的任务按新的在前。
       const tasks = (tasksByAgent.get(agentId) ?? []).reverse();
       return {
         agentId,
         agentName: this.deps.agentName(agentId),
-        modelKey: tasks[0]?.delegation.modelKey ?? null,
+        modelKey: tasks[0]?.delegation.modelKey ?? fallbackModelKey(agentId),
         tasks,
       };
     });
