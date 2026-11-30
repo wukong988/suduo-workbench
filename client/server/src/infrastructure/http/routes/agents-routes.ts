@@ -24,6 +24,8 @@ export interface AgentsRouteDependencies {
   agentAccessCheck?: AgentAccessChecker;
   /** 各家 Agent 上一次报的模型列表（A4）；没有时 Claude 给兜底、ACP 先不给。 */
   agentModels?: AgentModelCache;
+  /** Claude Code 跟随默认时实际会用的模型（它自己的设置）；模型列表据此标「默认」。 */
+  claudeDefaultModel?: () => Promise<string | null>;
 }
 
 export function registerAgentsRoutes(server: FastifyInstance, dependencies: AgentsRouteDependencies): void {
@@ -60,6 +62,7 @@ export function registerAgentsRoutes(server: FastifyInstance, dependencies: Agen
     const list = await agentModelList(request.params.agentId, {
       codexModels: dependencies.codexModelOptions ?? (async () => []),
       cache: dependencies.agentModels,
+      claudeDefaultModel: dependencies.claudeDefaultModel,
     });
     return { models: list.items.map((item) => item.id), items: list.items, source: list.source, updatedAt: list.updatedAt };
   });

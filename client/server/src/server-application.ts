@@ -1459,6 +1459,7 @@ export function createSuDuoApplication(
     agents: agentCatalog,
     agentAccessCheck,
     agentModels,
+    claudeDefaultModel: () => claudeRuntime.defaultModel(),
     scheduler: schedulerService,
     delegations: delegationService,
     sessionMembers: sessionMembersService,

@@ -870,6 +870,47 @@ describe("会话自动命名", () => {
   });
 });
 
+describe("Claude Code 跟随默认时实际会用的模型", () => {
+  const runtimeWith = (settings: { model?: string; env?: Record<string, string> } | Error | null, env: Record<string, string> = {}) => {
+    const calls: unknown[] = [];
+    const sdk: ClaudeSdk = {
+      query: () => {
+        throw new Error("不该起查询");
+      },
+      sessionExists: async () => false,
+      ...(settings === null
+        ? {}
+        : {
+            resolveSettings: async (options: unknown) => {
+              calls.push(options);
+              if (settings instanceof Error) throw settings;
+              return { effective: settings };
+            },
+          }),
+    };
+    return { runtime: new ClaudeRuntime({ resolveExecutable: () => "/usr/local/bin/claude", env: () => env, sdk }), calls };
+  };
+
+  it("设置里的 model（终端 /model 写的）；只读用户级设置，不起进程", async () => {
+    const { runtime, calls } = runtimeWith({ model: " opus " });
+    expect(await runtime.defaultModel()).toBe("opus");
+    expect(calls).toEqual([{ settingSources: ["user"] }]);
+  });
+
+  it("先后：设置 env 的 ANTHROPIC_MODEL > 启动环境的 ANTHROPIC_MODEL > 设置的 model", async () => {
+    expect(await runtimeWith({ model: "opus", env: { ANTHROPIC_MODEL: "claude-fable-5-1" } }, { ANTHROPIC_MODEL: "sonnet" }).runtime.defaultModel()).toBe("claude-fable-5-1");
+    expect(await runtimeWith({ model: "opus" }, { ANTHROPIC_MODEL: "sonnet" }).runtime.defaultModel()).toBe("sonnet");
+    expect(await runtimeWith(null, { ANTHROPIC_MODEL: "sonnet" }).runtime.defaultModel()).toBe("sonnet");
+  });
+
+  it("没设、读不到、SDK 没有这个函数：null（界面照 Claude 报的账号推荐默认）", async () => {
+    expect(await runtimeWith({}).runtime.defaultModel()).toBeNull();
+    expect(await runtimeWith({ model: "  " }).runtime.defaultModel()).toBeNull();
+    expect(await runtimeWith(new Error("坏的设置文件")).runtime.defaultModel()).toBeNull();
+    expect(await runtimeWith(null).runtime.defaultModel()).toBeNull();
+  });
+});
+
 describe("后台任务与 Agent 自己继续（会话莫名中断、一直显示在跑）", () => {
   const taskNotification = (taskId: string) => ({
     type: "user",

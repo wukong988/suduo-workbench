@@ -69,6 +69,8 @@ export interface ClaudeSdk {
   sessionExists(sessionId: string, cwd: string): Promise<boolean>;
   /** 会话记录里的标题信息（SDK getSessionInfo，会话自动命名用）；没有记录为 undefined。 */
   sessionInfo?(sessionId: string, cwd: string): Promise<ClaudeSessionTitleInfo | undefined>;
+  /** Claude Code 合并后的设置（SDK resolveSettings，与 CLI 同一套合并规则，不起进程）；只用到 model 与 env。 */
+  resolveSettings?(options: { settingSources: Array<"user" | "project" | "local"> }): Promise<{ effective: { model?: string; env?: Record<string, string> } }>;
 }
 
 /** SDK getSessionInfo 里与标题有关的字段：customTitle = 人在 Claude 里改的名，否则 Claude 起的名（ai-title）。 */
@@ -1211,8 +1213,26 @@ export class ClaudeRuntime implements AgentRuntime {
       query: (params) => module.query(params),
       sessionExists: async (sessionId, cwd) => (await module.getSessionInfo(sessionId, { dir: cwd })) !== undefined,
       sessionInfo: (sessionId, cwd) => module.getSessionInfo(sessionId, { dir: cwd }),
+      resolveSettings: (options) => module.resolveSettings(options),
     }));
     return this.sdkPromise;
+  }
+
+  /**
+   * 跟随默认（不传 model）时 Claude Code 实际会用的模型：按它自己的先后，设置里 env 的 ANTHROPIC_MODEL、启动环境的
+   * ANTHROPIC_MODEL、设置里的 `model`（终端里 /model 写的就是它）。只看用户级与管理级设置（项目级的因工作目录而异，
+   * 开工后以 Claude 报的实际模型为准）。没设（用账号推荐的默认）或读不到为 null。
+   */
+  async defaultModel(): Promise<string | null> {
+    try {
+      const sdk = await this.sdk();
+      const settings = sdk.resolveSettings === undefined ? null : (await sdk.resolveSettings({ settingSources: ["user"] })).effective;
+      const value = settings?.env?.["ANTHROPIC_MODEL"] || this.options.env()["ANTHROPIC_MODEL"] || settings?.model;
+      return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
+    } catch (error) {
+      this.log({ event: "claude.default_model_failed", message: messageOf(error) });
+      return null;
+    }
   }
 
   private log(line: Record<string, unknown>): void {

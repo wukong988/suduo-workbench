@@ -35,6 +35,7 @@ export interface ClaudeModelInfo {
 /**
  * Claude 的 `supportedModels()` → SuDuo 的模型选项（技术设计 D-T5）。
  * - `default` 一行就是「跟随默认」，选择器里已有，不再单列；它解析到的模型标成默认（推理强度据此只列它支持的档位）。
+ *   这一行是账号推荐的默认，不管 Claude Code 设置里的 `model`；列表给界面时再按 Claude Code 实际会用的改标（withClaudeDefault）。
  * - 推理强度：Claude 的档位（low / medium / high / xhigh / max）与 SuDuo 的同名；不认识的丢掉。
  * - 模型名不合 SuDuo 的规则（会话里存不下）的丢掉。
  */
@@ -55,6 +56,28 @@ export function claudeModelOptions(infos: readonly ClaudeModelInfo[]): CodexMode
         defaultReasoningEffort: null,
       };
     });
+}
+
+/**
+ * 按 Claude Code 跟随默认时实际会用的模型（它自己设置里的 `model` 或 ANTHROPIC_MODEL）改标默认：
+ * 没设（null / `default`）时它用账号推荐的默认，列表原样；设了就只标那一项。列表里没有的（如 `opus[1m]`、手写的完整版本号）
+ * 补一项放最前，显示名与推理强度借去掉方括号后的同名项，借不到就用原名、不给推理强度。
+ */
+export function withClaudeDefault(items: readonly CodexModelOptionDto[], configured: string | null): CodexModelOptionDto[] {
+  if (configured === null || configured === "default" || !isModelName(configured)) return [...items];
+  const hit = items.find((item) => item.model === configured || item.id === configured);
+  if (hit !== undefined) return items.map((item) => ({ ...item, isDefault: item === hit }));
+  const variant = /^(.+)\[([^\]]+)\]$/u.exec(configured);
+  const base = variant === null ? undefined : items.find((item) => item.model === variant[1]);
+  const extra: CodexModelOptionDto = {
+    id: configured,
+    model: configured,
+    displayName: base === undefined || variant === null ? configured : `${base.displayName} (${variant[2]!.toUpperCase()})`,
+    isDefault: true,
+    supportedReasoningEfforts: [...(base?.supportedReasoningEfforts ?? [])],
+    defaultReasoningEffort: null,
+  };
+  return [extra, ...items.map((item) => ({ ...item, isDefault: false }))];
 }
 
 const CLAUDE_EFFORTS: ReadonlySet<string> = new Set(["low", "medium", "high", "xhigh", "max"]);
@@ -92,26 +115,35 @@ export interface AgentModelList {
 /**
  * 某家 Agent 可选的模型（开工对话框、会话里的模型菜单、详情页的「模型」块），一律问 Agent 本身（需求 D5）：
  * Codex 从 model/list 取；Claude 与 ACP 用「这家上一次报的列表」，没有时 Claude 给兜底别名、ACP 先不给（开工后可选）。
+ * Claude 的「默认」每次现读它自己的设置（claudeDefaultModel），在终端里 /model 换了也跟得上。
  */
 export async function agentModelList(
   agentId: string,
-  dependencies: { codexModels: () => Promise<CodexModelOptionDto[]>; cache?: AgentModelCache | undefined },
+  dependencies: {
+    codexModels: () => Promise<CodexModelOptionDto[]>;
+    cache?: AgentModelCache | undefined;
+    /** Claude Code 跟随默认时实际会用的模型；没设或读不到为 null。 */
+    claudeDefaultModel?: (() => Promise<string | null>) | undefined;
+  },
 ): Promise<AgentModelList> {
   if (agentId === "codex") {
     return { items: await dependencies.codexModels(), source: "agent", updatedAt: null };
   }
   const cached = dependencies.cache?.get(agentId) ?? null;
+  let list: AgentModelList;
   if (cached !== null) {
-    return { items: cached.items, source: cached.fresh ? "agent" : "cached", updatedAt: cached.updatedAt };
-  }
-  if (agentId === "claude-code") {
-    return {
+    list = { items: cached.items, source: cached.fresh ? "agent" : "cached", updatedAt: cached.updatedAt };
+  } else if (agentId === "claude-code") {
+    list = {
       items: CLAUDE_FALLBACK_MODELS.map((item) => ({ ...item, supportedReasoningEfforts: [...item.supportedReasoningEfforts] })),
       source: "fallback",
       updatedAt: null,
     };
+  } else {
+    return { items: [], source: "none", updatedAt: null };
   }
-  return { items: [], source: "none", updatedAt: null };
+  if (agentId !== "claude-code" || dependencies.claudeDefaultModel === undefined) return list;
+  return { ...list, items: withClaudeDefault(list.items, await dependencies.claudeDefaultModel()) };
 }
 
 /** 一个回合用的模型与推理强度；null = 交给 Agent 自己的默认。 */

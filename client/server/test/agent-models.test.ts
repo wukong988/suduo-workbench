@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { AgentRuntime, AgentSettingsDto, CodexModelOptionDto, StartThreadResult, StartTurnResult } from "@suduo/client-contracts";
 import { AgentCatalogService } from "../src/application/agents/agent-catalog-service.js";
 import { AgentModelCache, agentModelsPathFor } from "../src/application/agents/agent-model-cache.js";
-import { acpModelOptions, agentModelList, claudeModelOptions, isModelName } from "../src/application/agents/agent-models.js";
+import { acpModelOptions, agentModelList, claudeModelOptions, isModelName, withClaudeDefault } from "../src/application/agents/agent-models.js";
 import { AgentSettingsStore } from "../src/application/agents/agent-settings-store.js";
 import { AGENT_CATALOG } from "../src/application/agents/catalog.js";
 import { modelConfigOf } from "../src/infrastructure/runtime/acp/acp-runtime.js";
@@ -183,6 +183,64 @@ describe("模型列表的来源", () => {
         source: "agent",
         updatedAt: 99,
       });
+    } finally {
+      await context.close();
+    }
+  });
+});
+
+describe("Claude 的「默认」按它自己设置里实际会用的标（跟随默认时 SuDuo 不传模型）", () => {
+  const listed = [
+    option("opus", { displayName: "Opus 5.5", isDefault: true, supportedReasoningEfforts: ["low", "high", "max"] }),
+    option("sonnet", { displayName: "Sonnet 5.5" }),
+    option("claude-fable-5-1", { displayName: "Fable 5.1" }),
+  ];
+
+  it("没设（null / default / 不合规的名字）：照 Claude 报的账号推荐默认", () => {
+    for (const configured of [null, "default", "bad model"]) expect(withClaudeDefault(listed, configured)).toEqual(listed);
+  });
+
+  it("设了列表里有的：只标那一项", () => {
+    const items = withClaudeDefault(listed, "claude-fable-5-1");
+    expect(items.map((item) => [item.id, item.isDefault])).toEqual([["opus", false], ["sonnet", false], ["claude-fable-5-1", true]]);
+    expect(listed[0]!.isDefault).toBe(true);
+  });
+
+  it("设了列表里没有的：补一项放最前；带方括号的借同名项的显示名与推理强度，借不到用原名、不给推理强度", () => {
+    expect(withClaudeDefault(listed, "opus[1m]")).toEqual([
+      option("opus[1m]", { displayName: "Opus 5.5 (1M)", isDefault: true, supportedReasoningEfforts: ["low", "high", "max"] }),
+      { ...listed[0]!, isDefault: false },
+      listed[1],
+      listed[2],
+    ]);
+    expect(withClaudeDefault(listed, "claude-opus-5-5")[0]).toEqual(option("claude-opus-5-5", { displayName: "claude-opus-5-5", isDefault: true, supportedReasoningEfforts: [] }));
+  });
+
+  it("列表接口：Claude 现读它的设置（缓存与兜底都改标），别家不受影响", async () => {
+    const cache = new AgentModelCache(join(tempDir(), "agent-models.json"), { now: () => 7 });
+    const codexModels = async () => [option("gpt-x", { isDefault: true })];
+    let configured: string | null = "sonnet";
+    const claudeDefaultModel = async () => configured;
+    const defaultOf = async (agentId: string) => (await agentModelList(agentId, { codexModels, cache, claudeDefaultModel })).items.filter((item) => item.isDefault).map((item) => item.id);
+    expect(await defaultOf("claude-code")).toEqual(["sonnet"]);
+    cache.set("claude-code", listed);
+    expect(await defaultOf("claude-code")).toEqual(["sonnet"]);
+    configured = "claude-fable-5-1";
+    expect(await defaultOf("claude-code")).toEqual(["claude-fable-5-1"]);
+    configured = null;
+    expect(await defaultOf("claude-code")).toEqual(["opus"]);
+    expect(await defaultOf("codex")).toEqual(["gpt-x"]);
+  });
+
+  it("接口接上了：GET /agents/claude-code/models 按 Claude Code 的设置标默认", async () => {
+    const dir = tempDir();
+    const agentModels = new AgentModelCache(join(dir, "agent-models.json"));
+    agentModels.set("claude-code", listed);
+    const agents = new AgentCatalogService({ store: new AgentSettingsStore(join(dir, "agent-settings.json")), codexBin: "/bundled/codex", catalog: AGENT_CATALOG });
+    const context = createMinimalHttpContext(new IdleRuntime(), { agents, agentModels, claudeDefaultModel: async () => "claude-fable-5-1" });
+    try {
+      const body = (await context.server.inject({ method: "GET", url: "/api/v1/agents/claude-code/models", headers: { host: HOST } })).json() as { items: CodexModelOptionDto[] };
+      expect(body.items.filter((item) => item.isDefault).map((item) => item.id)).toEqual(["claude-fable-5-1"]);
     } finally {
       await context.close();
     }
