@@ -2,6 +2,7 @@
  * 多 Agent 协作（ADR-0017，技术设计 7.3）：本机调度、委派等的契约。
  */
 import type { SharedItemContent, SharedItemKind } from "@suduo/cloud-contracts";
+import type { SessionContextUsageDto } from "./api.js";
 
 /** 回合从哪来：主会话的用户消息、委派、房间任务、评审、试做。 */
 export type SchedulerSource = "user" | "delegate" | "room" | "review" | "trial";
@@ -289,6 +290,41 @@ export interface DelegatedByDto {
   delegation: DelegationDto;
   /** 发起会话；已删除为 null。 */
   parent: { id: string; title: string; agentName: string } | null;
+}
+
+/** GET /api/v1/sessions/:sessionId/members（主理会话成员栏 R4）：一组的主理与各执行 Agent 及其任务。 */
+export interface SessionMembersDto {
+  /** 这一组的上级会话（总对话）。 */
+  lead: {
+    sessionId: string;
+    title: string;
+    agentId: string;
+    agentName: string;
+    model: string | null;
+    workMode: "solo" | "lead";
+    running: boolean;
+    pendingApprovals: number;
+    activity: string | null;
+    contextUsage: SessionContextUsageDto | null;
+  };
+  /** 执行 Agent：先是会话设置里的 workerAgentIds，再是派过任务但不在里面的，按第一次委派的先后。 */
+  workers: Array<{
+    agentId: string;
+    agentName: string;
+    /** 最近一次委派记下的模型；没派过为 null。 */
+    modelKey: string | null;
+    /** 新的在前。 */
+    tasks: SessionMemberTaskDto[];
+  }>;
+  delegationCount: number;
+}
+
+/** 成员栏里执行 Agent 的一次任务（附子会话的运行态与上下文用量）。 */
+export interface SessionMemberTaskDto {
+  delegation: DelegationDto;
+  /** 子会话这会儿有没有回合在跑；子会话没了为 false。 */
+  running: boolean;
+  contextUsage: SessionContextUsageDto | null;
 }
 
 /** POST /api/v1/delegations/:id/verdict（人下结论，盖过主理 Agent 的，R6）。 */

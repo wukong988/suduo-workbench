@@ -149,6 +149,8 @@ export function Composer(props: {
   onDelegate?(agentId: string, task: string): Promise<void>;
   /** 点击草稿里的非图片附件 chip 时在右侧预览面板打开。 */
   onOpenAttachment?(relativePath: string): void;
+  /** 覆盖默认占位提示（如空闲成员空状态）。 */
+  placeholder?: string;
 }) {
   const t = useT();
   const copy = t.workbench.composer;
@@ -214,6 +216,14 @@ export function Composer(props: {
     const frame = window.requestAnimationFrame(() => textareaRef.current?.focus());
     return () => window.cancelAnimationFrame(frame);
   }, [props.draftKey, props.initialDraft]);
+
+  useEffect(() => {
+    if (props.disabled) {
+      dragDepth.current = 0;
+      setDragActive(false);
+      setPalette(null);
+    }
+  }, [props.disabled]);
 
   const ensureFileIndex = () => {
     if (indexProject.current === props.projectId && fileIndex) {
@@ -579,7 +589,7 @@ export function Composer(props: {
   const queueActive = props.runState !== undefined && isActiveRun(props.runState.status);
 
   const uploadFiles = async (files: File[]) => {
-    if (files.length === 0 || !props.projectId) {
+    if (props.disabled || files.length === 0 || !props.projectId) {
       return;
     }
     setUploading(true);
@@ -617,6 +627,9 @@ export function Composer(props: {
   };
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (props.disabled) {
+      return;
+    }
     const pastedFiles = [...event.clipboardData.files];
     if (pastedFiles.length === 0) {
       return;
@@ -626,6 +639,9 @@ export function Composer(props: {
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (props.disabled) {
+      return;
+    }
     const composing = event.nativeEvent.isComposing || event.keyCode === 229;
     if (palette && !composing) {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -688,6 +704,9 @@ export function Composer(props: {
   const onPickFiles = (event: ChangeEvent<HTMLInputElement>) => {
     const files = [...(event.target.files ?? [])];
     event.target.value = "";
+    if (props.disabled) {
+      return;
+    }
     void uploadFiles(files);
   };
 
@@ -699,6 +718,9 @@ export function Composer(props: {
     <div
       className="relative mx-auto w-full max-w-[760px]"
       onDragOver={(event) => {
+        if (props.disabled) {
+          return;
+        }
         if (event.dataTransfer.types.includes("Files")) {
           event.preventDefault();
           dragDepth.current += 1;
@@ -706,6 +728,11 @@ export function Composer(props: {
         }
       }}
       onDragLeave={() => {
+        if (props.disabled) {
+          dragDepth.current = 0;
+          setDragActive(false);
+          return;
+        }
         dragDepth.current = Math.max(0, dragDepth.current - 1);
         if (dragDepth.current === 0) {
           setDragActive(false);
@@ -715,6 +742,9 @@ export function Composer(props: {
         event.preventDefault();
         dragDepth.current = 0;
         setDragActive(false);
+        if (props.disabled) {
+          return;
+        }
         void uploadFiles([...event.dataTransfer.files]);
       }}
     >
@@ -795,7 +825,7 @@ export function Composer(props: {
                 <ZapIcon size={12} />
                 {selectedSkill.name}
                 {!isSubPath(selectedSkill.path, props.projectRoot) && <span className="font-normal opacity-80">{copy.globalSkill}</span>}
-                <ChipRemove label={copy.removeSkill} onClick={() => props.onSkillPath("")} />
+                <ChipRemove label={copy.removeSkill} disabled={props.disabled} onClick={() => props.onSkillPath("")} />
               </span>
             )}
             {attachments.map((attachment) => (
@@ -804,6 +834,7 @@ export function Composer(props: {
                 attachment={attachment}
                 projectId={props.projectId}
                 copy={copy}
+                disabled={props.disabled}
                 onPreviewImage={(target) => setPreviewImage(target)}
                 onOpenFile={props.onOpenAttachment}
                 onRemove={() => setAttachments((current) => current.filter((item) => item.id !== attachment.id))}
@@ -823,13 +854,15 @@ export function Composer(props: {
           onPaste={onPaste}
           onKeyDown={onKeyDown}
           onBlur={() => setPalette(null)}
-          className="block max-h-[220px] min-h-11 w-full resize-none overflow-y-auto border-0 bg-transparent px-3.5 pt-2.5 pb-1 text-body text-foreground outline-none placeholder:text-subtle-foreground"
+          className="block max-h-[220px] min-h-11 w-full resize-none overflow-y-auto border-0 bg-transparent px-3.5 pt-2.5 pb-1 text-body text-foreground outline-none placeholder:text-subtle-foreground disabled:cursor-not-allowed disabled:opacity-60"
           placeholder={
-            selectedSkill
-              ? copy.placeholder.withSkill(selectedSkill.name)
-              : queueActive
-                ? copy.placeholder.running
-                : copy.placeholder.default
+            props.placeholder !== undefined
+              ? props.placeholder
+              : selectedSkill
+                ? copy.placeholder.withSkill(selectedSkill.name)
+                : queueActive
+                  ? copy.placeholder.running
+                  : copy.placeholder.default
           }
         />
         <div className="flex items-center gap-1 px-2 pt-1 pb-2">
@@ -844,7 +877,7 @@ export function Composer(props: {
             {uploading ? <Spinner size="sm" /> : <PaperclipIcon size={15} />}
             {copy.attach}
           </button>
-          <input ref={fileInputRef} type="file" multiple hidden onChange={onPickFiles} />
+          <input ref={fileInputRef} type="file" multiple hidden disabled={props.disabled} onChange={onPickFiles} />
           {props.settingsSlot}
           {props.modelSlot}
           <div className="flex-1" />
@@ -903,6 +936,7 @@ function DraftAttachmentChip({
   attachment,
   projectId,
   copy,
+  disabled,
   onPreviewImage,
   onOpenFile,
   onRemove,
@@ -910,6 +944,7 @@ function DraftAttachmentChip({
   attachment: DraftAttachment;
   projectId: string;
   copy: ReturnType<typeof useT>["workbench"]["composer"];
+  disabled: boolean;
   onPreviewImage(target: { title: string; src: string }): void;
   onOpenFile: ((relativePath: string) => void) | undefined;
   onRemove(): void;
@@ -946,7 +981,7 @@ function DraftAttachmentChip({
           <Icon size={12} className="shrink-0" />
           <span className="truncate">{label}</span>
         </button>
-        <ChipRemove label={copy.removeAttachment(leaf)} onClick={onRemove} />
+        <ChipRemove label={copy.removeAttachment(leaf)} disabled={disabled} onClick={onRemove} />
       </span>
     );
   }
@@ -992,7 +1027,7 @@ function DraftAttachmentChip({
         )}
         <span className="truncate">{label}</span>
       </button>
-      <ChipRemove label={hasCustomName ? copy.removeAttachment(displayTitle) : copy.removeImage} onClick={onRemove} />
+      <ChipRemove label={hasCustomName ? copy.removeAttachment(displayTitle) : copy.removeImage} disabled={disabled} onClick={onRemove} />
     </span>
   );
 }
@@ -1018,11 +1053,12 @@ function PaletteNote({ children }: { children: ReactNode }) {
   return <div className="px-2 py-2 text-small text-subtle-foreground">{children}</div>;
 }
 
-function ChipRemove({ label, onClick }: { label: string; onClick(): void }) {
+function ChipRemove({ label, disabled, onClick }: { label: string; disabled: boolean; onClick(): void }) {
   return (
     <button
       type="button"
-      className="inline-flex size-4 items-center justify-center rounded-xs opacity-70 outline-none hover:bg-black/10 hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-white/10"
+      disabled={disabled}
+      className="inline-flex size-4 items-center justify-center rounded-xs opacity-70 outline-none hover:bg-black/10 hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40 dark:hover:bg-white/10"
       title={label}
       aria-label={label}
       onClick={onClick}

@@ -280,6 +280,52 @@ describe("交叉评审", () => {
     const reviewer = context.service.listByTarget(context.target.id)[0]!.reviewerSessionId!;
     expect(text(tools.submit({ ...base, sessionId: reviewer, reviewer: true }, { findings: context.findings, summary: "s" }))).toContain("已提交 2 条意见");
   });
+
+  it("主理会话的评审工具只能请勾选的执行 Agent；未勾选直接失败不建记录；勾选的、solo 和空 workerAgentIds 的 lead 照常放行", async () => {
+    const context = setup();
+    let mode: { workMode: "solo" | "lead"; workerAgentIds: string[] } = { workMode: "lead", workerAgentIds: ["agy", "gemini"] };
+    const tools = new ReviewTools({
+      service: context.service,
+      sessionWorkMode: () => mode,
+      agentName: (id) => ({ codex: "Codex", agy: "Antigravity CLI", gemini: "Gemini CLI" })[id] ?? id,
+    });
+    const base = { sessionId: context.target.id, locale: "zh-CN" as const, projectRoot: "/tmp", remoteProjectId: "p", requirement: null };
+    const text = (result: { contentItems: ReadonlyArray<{ type: string; text?: string }> }) => result.contentItems.map((item) => item.text ?? "").join("\n");
+
+    // 1. lead 会话请未勾选的 Codex 评审 → failure，且没有创建评审记录和评审会话。
+    const blocked = await tools.request(base, { agentId: "codex" });
+    expect(blocked.success).toBe(false);
+    expect(text(blocked)).toContain("Codex 不在本会话勾选的执行 Agent 里");
+    expect(text(blocked)).toContain("Antigravity CLI、Gemini CLI");
+    expect(text(blocked)).toContain("分工");
+    expect(context.service.listByTarget(context.target.id)).toHaveLength(0);
+    expect(context.reviewers).toHaveLength(0);
+
+    // 英文文案同样包含拒绝原因、可用执行 Agent 和 Roles。
+    const blockedEn = await tools.request({ ...base, locale: "en" }, { agentId: "codex" });
+    expect(blockedEn.success).toBe(false);
+    expect(text(blockedEn)).toContain("Codex is not among the worker agents selected for this session");
+    expect(text(blockedEn)).toContain("Antigravity CLI, Gemini CLI");
+    expect(text(blockedEn)).toContain("Roles");
+    expect(context.service.listByTarget(context.target.id)).toHaveLength(0);
+
+    // 2. lead 会话请勾选的执行 Agent → 正常发起。
+    const allowed = await tools.request(base, { agentId: "agy" });
+    expect(allowed.success).toBe(true);
+    expect(context.service.listByTarget(context.target.id)).toHaveLength(1);
+
+    // 3. solo 会话不受限制。
+    mode = { workMode: "solo", workerAgentIds: [] };
+    const soloAllowed = await tools.request(base, { agentId: "codex" });
+    expect(soloAllowed.success).toBe(true);
+    expect(context.service.listByTarget(context.target.id)).toHaveLength(2);
+
+    // 4. lead 但 workerAgentIds 为空时不受限制。
+    mode = { workMode: "lead", workerAgentIds: [] };
+    const emptyLeadAllowed = await tools.request(base, { agentId: "codex" });
+    expect(emptyLeadAllowed.success).toBe(true);
+    expect(context.service.listByTarget(context.target.id)).toHaveLength(3);
+  });
 });
 
 describe("评审指向一次委派（主理与执行 4.14）", () => {

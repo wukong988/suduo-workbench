@@ -16,6 +16,7 @@ import type {
   ProjectWorkModeDto,
   RedoDelegationRequest,
   SessionDto,
+  SessionMembersDto,
   SetProfileTierRequest,
   SetSessionWorkModeRequest,
   UpdateDelegationRecordRequest,
@@ -23,6 +24,7 @@ import type {
 } from "@suduo/client-contracts";
 import type { AgentProfileService } from "../../../application/collab/agent-profile-service.js";
 import type { DelegationService } from "../../../application/collab/delegation-service.js";
+import type { SessionMembersService } from "../../../application/collab/session-members-service.js";
 import { requestLocaleOf } from "../../../i18n/locale.js";
 import { ApiError } from "../../../application/api-error.js";
 import { afterUserActivity, type SessionMarkActivity } from "../../db/repositories/session-mark-repository.js";
@@ -30,6 +32,8 @@ import { afterUserActivity, type SessionMarkActivity } from "../../db/repositori
 export interface DelegationsRouteDependencies {
   /** 委派（多 Agent 协作 S8）；optional 保持旧 HTTP 测试工厂兼容。 */
   delegations?: DelegationService;
+  /** 主理会话成员栏聚合（主理会话成员栏 R4）；optional 保持旧 HTTP 测试工厂兼容。 */
+  sessionMembers?: SessionMembersService;
   /** 你点的委派、你回给子会话的话：所在需求的「已完成」取消（会话列表标记与备注卡片 4.7）。 */
   sessionMarks?: SessionMarkActivity;
   /** Agent 画像与委派记录（主理与执行，ADR-0029）；optional 保持旧 HTTP 测试工厂兼容。 */
@@ -44,6 +48,12 @@ export interface DelegationsRouteDependencies {
  * 以及停止级联（停止发起回合时一并取消它的委派）。
  */
 export function registerDelegationsRoutes(server: FastifyInstance, dependencies: DelegationsRouteDependencies): void {
+  const sessionMembers = dependencies.sessionMembers;
+  if (sessionMembers) {
+    server.get<{ Params: { sessionId: string } }>("/api/v1/sessions/:sessionId/members", async (request): Promise<SessionMembersDto> =>
+      sessionMembers.get(request.params.sessionId, requestLocaleOf(request, dependencies.settings ?? { locale: () => null })),
+    );
+  }
   const delegations = dependencies.delegations;
   if (!delegations) {
     return;

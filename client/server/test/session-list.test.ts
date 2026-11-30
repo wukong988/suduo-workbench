@@ -16,6 +16,7 @@ import { SessionService } from "../src/application/session-service.js";
 import { openBetterSqlite3Database } from "../src/infrastructure/db/better-sqlite3-database.js";
 import { runMigrations } from "../src/infrastructure/db/migration-runner.js";
 import { ApprovalRepository } from "../src/infrastructure/db/repositories/approval-repository.js";
+import { DelegationRepository } from "../src/infrastructure/db/repositories/delegation-repository.js";
 import { EventRepository } from "../src/infrastructure/db/repositories/event-repository.js";
 import { ProjectRepository } from "../src/infrastructure/db/repositories/project-repository.js";
 import { RequirementSessionRefRepository } from "../src/infrastructure/db/repositories/requirement-session-ref-repository.js";
@@ -38,11 +39,12 @@ function createContext() {
   const threads = new SessionThreadRepository(database);
   const events = new EventRepository(database);
   const approvals = new ApprovalRepository(database);
+  const delegations = new DelegationRepository(database);
   const refs = new RequirementSessionRefRepository(database);
   const mappings = new WorkspaceMappingRepository(database);
   const projectRefs = new ProjectSessionRefRepository(database);
   const ledger = new EventLedger(database, events, approvals, { publish: () => undefined });
-  const service = new SessionListService({ list: new SessionListRepository(database), threads, events, approvals });
+  const service = new SessionListService({ list: new SessionListRepository(database), threads, events, approvals, delegations });
   let ordinal = 0;
   const append = (sessionId: string, type: string, payload: JsonValue, options: { turnId?: string; ts?: number } = {}) => {
     ordinal += 1;
@@ -60,7 +62,7 @@ function createContext() {
       },
     });
   };
-  return { database, projects, sessions, threads, events, approvals, refs, mappings, projectRefs, ledger, service, append };
+  return { database, projects, sessions, threads, events, approvals, delegations, refs, mappings, projectRefs, ledger, service, append };
 }
 
 function collectAll(service: SessionListService, state: "active" | "archived" | "all", limit: number): SessionListItemDto[] {
@@ -379,6 +381,45 @@ describe("跨项目会话列表", () => {
       expect(() => context.service.list({ cursor: "not-a-cursor" }, "zh-CN")).toThrow("cursor");
       expect(() => context.service.list({ cursor: Buffer.from(JSON.stringify(["x", 1])).toString("base64url") }, "zh-CN")).toThrow("cursor");
       expect(context.service.list({}, "zh-CN")).toEqual({ items: [], nextCursor: null });
+    } finally {
+      context.database.close();
+    }
+  });
+
+  it("列表行委派摘要（R2）：统计执行中 / 待验收与去重执行方顺序，老委派不算待验收，没委派的不带该字段", () => {
+    const context = createContext();
+    try {
+      const project = context.projects.create({ name: "p", rootPath: "/tmp/deleg-summary", rootPathKey: "/tmp/deleg-summary" });
+      const withDelegations = context.sessions.create({ id: "s-lead", projectId: project.id, title: "主理会话", state: "active", now: 100 });
+      const plain = context.sessions.create({ id: "s-plain", projectId: project.id, title: "普通会话", state: "active", now: 90 });
+
+      // 1. queued（算 running，第一次出现 agy）
+      context.delegations.create({ parentSessionId: withDelegations.id, agentId: "agy", task: "排队任务", origin: "agent", autoHandback: true, modelKey: "gemini-2.5", now: 10 });
+      // 2. running（算 running，第一次出现 codex）
+      const d2 = context.delegations.create({ parentSessionId: withDelegations.id, agentId: "codex", task: "运行任务", origin: "agent", autoHandback: true, modelKey: "gpt-5", now: 20 });
+      context.delegations.update(d2.id, { status: "running" }, 21);
+      // 3. completed + 无 verdict + 有 modelKey（算 awaiting，重复 agy 不再追加）
+      const d3 = context.delegations.create({ parentSessionId: withDelegations.id, agentId: "agy", task: "待验收新委派", origin: "agent", autoHandback: true, modelKey: "gemini-2.5", now: 30 });
+      context.delegations.update(d3.id, { status: "completed", finishedAt: 31 }, 31);
+      // 4. completed + 无 verdict + 老委派（modelKey 为空，不算 awaiting，但计入 agentIds）
+      const d4 = context.delegations.create({ parentSessionId: withDelegations.id, agentId: "gemini", task: "老委派", origin: "agent", autoHandback: false, modelKey: null, now: 40 });
+      context.delegations.update(d4.id, { status: "completed", finishedAt: 41 }, 41);
+      // 5. completed + 已有 verdict（不算 awaiting）
+      const d5 = context.delegations.create({ parentSessionId: withDelegations.id, agentId: "codex", task: "已采用", origin: "agent", autoHandback: true, modelKey: "gpt-5", now: 50 });
+      context.delegations.update(d5.id, { status: "completed", verdict: "adopt", verdictBy: "agent", verdictAt: 51, finishedAt: 51 }, 51);
+      // 6. failed / cancelled（不算 running 也不算 awaiting）
+      const d6 = context.delegations.create({ parentSessionId: withDelegations.id, agentId: "agy", task: "失败", origin: "agent", autoHandback: true, modelKey: "gemini-2.5", now: 60 });
+      context.delegations.update(d6.id, { status: "failed", finishedAt: 61 }, 61);
+
+      const items = new Map(context.service.list({}, "zh-CN").items.map((item) => [item.id, item]));
+      expect(items.get(withDelegations.id)?.delegationSummary).toEqual({
+        agentIds: ["agy", "codex", "gemini"],
+        running: 2,
+        awaiting: 1,
+      });
+      const plainItem = items.get(plain.id)!;
+      expect("delegationSummary" in plainItem).toBe(false);
+      expect(plainItem.delegationSummary).toBeUndefined();
     } finally {
       context.database.close();
     }

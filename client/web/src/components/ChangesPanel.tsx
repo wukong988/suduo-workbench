@@ -7,31 +7,40 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EnvPanel } from "./EnvPanel.js";
 import { useT } from "../i18n/provider.js";
+import { cn } from "@/lib/utils";
 
 /**
- * 会话检查面板（需求 §4.5）：改动 / 需求 / 环境 / 文件 四个标签。
+ * 会话检查面板（需求 §4.5；主理会话成员栏 R4）：成员 / 改动 / 需求 / 环境 / 文件 五个标签。
+ * - 成员：组内会话的主理与执行 Agent 及其任务（由调用方按组内会话条件传入）；
  * - 改动：相对会话开始前新建、修改、删除的文件，点开看 diff；
  * - 需求：关联需求 / Lark 行的完整内容（由调用方传入）；
  * - 环境：目录、分支、检查点时间线与恢复；
  * - 文件：项目文件树，点开预览。
  */
-export type SidePanelTab = "changes" | "requirement" | "env" | "files";
+export type SidePanelTab = "members" | "changes" | "requirement" | "env" | "files";
 
-export const SIDE_PANEL_TABS: readonly SidePanelTab[] = ["changes", "requirement", "env", "files"];
+export const SIDE_PANEL_TABS: readonly SidePanelTab[] = ["members", "changes", "requirement", "env", "files"];
 
 /**
- * 打开会话时默认显示哪个标签（会话右栏需求完整内容 4.4）：标签记在浏览器里、跨会话沿用。
- * 记的是「需求」、而这个会话确定没有关联需求 / Lark 行（linked 为 false）时显示「改动」，记的值不变；
- * 还不知道（会话上下文在读或读不到，linked 为 null）时照常显示「需求」——读不到要在那里说原因、给重试。
+ * 打开会话时默认显示哪个标签（会话右栏需求完整内容 4.4；主理会话成员栏 R4.2）：标签记在浏览器里、跨会话沿用。
+ * - 组内会话（groupSession 为 true）在这个会话里没点过别的标签时，默认显示「成员」；
+ * - 不是组内会话时，记下的「成员」退回「改动」；
+ * - 记的是「需求」、而这个会话确定没有关联需求 / Lark 行（linked 为 false）时显示「改动」，记的值不变；
+ * - 还不知道（会话上下文在读或读不到，linked 为 null）时照常显示「需求」——读不到要在那里说原因、给重试。
  * 只管默认：在这个会话里点过的标签照点的显示（调用方负责）。
  */
-export function shownSidePanelTab(stored: SidePanelTab, linked: boolean | null): SidePanelTab {
+export function shownSidePanelTab(stored: SidePanelTab, linked: boolean | null, groupSession = false): SidePanelTab {
+  if (groupSession) return "members";
+  if (stored === "members") return "changes";
   return stored === "requirement" && linked === false ? "changes" : stored;
 }
 
 const GROUPS = ["created", "modified", "deleted"] as const;
 
 export function ChangesPanel(props: {
+  membersPanel?: ReactNode;
+  /** 成员数（主理 1 + 执行 Agent 数）；未给或为 0 时不显示数字。 */
+  membersCount?: number;
   fileTree?: ReactNode;
   requirementPanel?: ReactNode;
   tab?: SidePanelTab;
@@ -57,16 +66,28 @@ export function ChangesPanel(props: {
     setInnerTab(next);
     props.onTabChange?.(next);
   };
+  const showingMembers = tab === "members" && props.membersPanel !== undefined;
 
   return (
     <aside className="flex h-full min-h-0 flex-col" aria-label={t.workbench.inspector.label}>
       <Tabs value={tab} onValueChange={(value) => setTab(value as SidePanelTab)} className="flex min-h-0 flex-1 flex-col gap-0">
         <div className="flex h-[52px] shrink-0 items-center gap-1 border-b border-border pr-2 pl-3">
           {/*
-            面板最窄 320px：英文四个标签放不下默认间距。标签之间用可收缩的间隔代替固定 gap（宽度够时仍是 20px），
+            面板最窄 320px：英文多个标签放不下默认间距。标签之间用可收缩的间隔代替固定 gap（宽度够时仍是 20px），
             间隔收到最小后，只让「需求」「环境」两个长标签截断，短标签与收起按钮始终完整。
           */}
           <TabsList className="h-full min-w-0 gap-0 border-0">
+            {props.membersPanel === undefined ? null : (
+              <>
+                <TabsTrigger value="members" data-testid="side-tab-members" className="shrink-0">
+                  {t.collab.members.tab}
+                  {props.membersCount !== undefined && props.membersCount > 0 ? (
+                    <span className="ml-1 text-subtle-foreground" data-testid="side-tab-members-count">{props.membersCount}</span>
+                  ) : null}
+                </TabsTrigger>
+                <TabGap />
+              </>
+            )}
             <TabsTrigger value="changes" data-testid="side-tab-changes" className="shrink-0">
               {t.workbench.inspector.tabs.changes}{props.changes.length > 0 ? <span className="ml-1 text-subtle-foreground">{props.changes.length}</span> : null}
             </TabsTrigger>
@@ -95,8 +116,10 @@ export function ChangesPanel(props: {
           </Button>
         </div>
         {/* 只渲染当前标签的面板；面板与标签按钮互相关联（aria-controls / aria-labelledby）。 */}
-        <TabsContent value={tab} className="mt-0 min-h-0 flex-1 overflow-y-auto">
-          {tab === "requirement" && props.requirementPanel !== undefined ? (
+        <TabsContent value={tab} className={cn("mt-0 min-h-0 flex-1", showingMembers ? "flex flex-col overflow-hidden" : "overflow-y-auto")}>
+          {showingMembers ? (
+            props.membersPanel
+          ) : tab === "requirement" && props.requirementPanel !== undefined ? (
             <div className="p-4">{props.requirementPanel}</div>
           ) : tab === "files" && props.fileTree !== undefined ? (
             <div className="p-1.5" data-testid="side-file-tree">{props.fileTree}</div>

@@ -231,6 +231,46 @@ describe("Composer 输入解禁（PR1 · R1）", () => {
         ?.disabled,
     ).toBe(false);
   });
+
+  it("disabled 时拖放、粘贴与文件选择均不发上传请求，恢复后草稿与附件原样保留", async () => {
+    apiMocks.uploadAttachment.mockResolvedValueOnce(attachment("att-keep"));
+    const node = await render(composer());
+
+    await type(node, "写了一半的草稿");
+    await upload(node, "keep.png");
+    expect(textareaOf(node).value).toBe("写了一半的草稿");
+    expect(attachmentIds(node)).toEqual(["att-keep"]);
+
+    // 切到禁用态：草稿保留，拖放 / 粘贴 / 选文件都不能触发上传，附件删除按钮也禁用。
+    await rerender(composer({ disabled: true }));
+    expect(textareaOf(node).disabled).toBe(true);
+    const chipRemove = node.querySelector<HTMLButtonElement>("[data-testid='attachment-chip'] button[aria-label]");
+    expect(chipRemove?.disabled).toBe(true);
+
+    const file = new File([new Uint8Array([4, 5, 6])], "blocked.png", { type: "image/png" });
+    const dropEvent = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(dropEvent, "dataTransfer", { value: { files: [file], types: ["Files"] } });
+    await act(async () => {
+      node.firstElementChild?.dispatchEvent(dropEvent);
+    });
+
+    const pasteEvent = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(pasteEvent, "clipboardData", { value: { files: [file] } });
+    await act(async () => {
+      textareaOf(node).dispatchEvent(pasteEvent);
+    });
+
+    await upload(node, "blocked-pick.png");
+
+    expect(apiMocks.uploadAttachment).toHaveBeenCalledTimes(1);
+    expect(attachmentIds(node)).toEqual(["att-keep"]);
+
+    // 解除禁用后，原来写的字和附件都在。
+    await rerender(composer({ disabled: false }));
+    expect(textareaOf(node).disabled).toBe(false);
+    expect(textareaOf(node).value).toBe("写了一半的草稿");
+    expect(attachmentIds(node)).toEqual(["att-keep"]);
+  });
 });
 
 describe("Composer「@」引用会话（多 Agent 协作 S7）", () => {

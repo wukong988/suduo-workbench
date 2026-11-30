@@ -1,4 +1,11 @@
-import type { SessionKind, SessionListExternalItemDto, SessionListItemDto, SessionMarkDto, SessionPinDto } from "@suduo/client-contracts";
+import type {
+  SessionDelegationSummaryDto,
+  SessionKind,
+  SessionListExternalItemDto,
+  SessionListItemDto,
+  SessionMarkDto,
+  SessionPinDto,
+} from "@suduo/client-contracts";
 import { formatExternalItemNumber, formatRequirementNumber } from "@suduo/cloud-contracts";
 import { infiniteQueryOptions, queryOptions, type InfiniteData } from "@tanstack/react-query";
 import { isToday, isYesterday } from "date-fns";
@@ -188,11 +195,156 @@ export function lastActivity(item: SessionListItemDto): number {
   return item.lastActivityAt ?? item.updatedAt ?? item.createdAt;
 }
 
-export function groupByDay(items: readonly SessionListItemDto[], t: Messages = messagesFor(currentLocale())): SessionGroup[] {
+/**
+ * 收拢结果（主理会话成员栏 R1）：委派 / 评审子会话从可见列表里拿掉，挂到最上层的可见祖先下；
+ * ancestorOf 记录每个被收起的子会话对应的可见祖先，供打开子会话时高亮祖先行（R5.4）。
+ */
+export interface FoldedSessions {
+  visible: SessionListItemDto[];
+  folded: Map<string, SessionListItemDto[]>;
+  ancestorOf: Map<string, string>;
+}
+
+function isFoldableRelation(relation: SessionListItemDto["relation"]): boolean {
+  return relation === "delegate" || relation === "review";
+}
+
+/**
+ * 会话列表收拢（主理会话成员栏 R1）：
+ * - relation 为 "delegate" 或 "review"，并且顺着 parentSessionId 往上能在 items 里找到祖先的会话，
+ *   从显示里拿掉，挂到最上层的可见祖先下面（孙辈委派 / 评审一并收到最上层）。
+ * - 祖先不在 items 里的照旧显示（R1.2）；"continue" 不收（R1.3），由 nestByParent 照旧处理。
+ */
+export function foldDelegated(items: readonly SessionListItemDto[]): FoldedSessions {
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const visible: SessionListItemDto[] = [];
+  const folded = new Map<string, SessionListItemDto[]>();
+  const ancestorOf = new Map<string, string>();
+
+  const findAncestor = (item: SessionListItemDto): SessionListItemDto | null => {
+    if (!isFoldableRelation(item.relation)) return null;
+    const seen = new Set([item.id]);
+    let current = item;
+    let ancestor: SessionListItemDto | null = null;
+    while (current.parentSessionId != null) {
+      const parent = byId.get(current.parentSessionId);
+      if (parent === undefined) break;
+      // 环（不该出现）兜底：不收拢，避免把会话弄丢。
+      if (seen.has(parent.id)) return null;
+      seen.add(parent.id);
+      ancestor = parent;
+      // 父会话本身不是要收拢的类型（普通会话或「接着做」），它就是最上层的可见祖先。
+      if (!isFoldableRelation(parent.relation)) break;
+      current = parent;
+    }
+    return ancestor;
+  };
+
+  for (const item of items) {
+    const ancestor = findAncestor(item);
+    if (ancestor === null) {
+      visible.push(item);
+      continue;
+    }
+    ancestorOf.set(item.id, ancestor.id);
+    const list = folded.get(ancestor.id);
+    if (list === undefined) folded.set(ancestor.id, [item]);
+    else list.push(item);
+  }
+
+  return { visible, folded, ancestorOf };
+}
+
+/** 状态筛选含被收起的子会话：祖先自己命中，或者任一被收起的子会话命中，祖先行就出现。 */
+export function matchesStatusWithFolded(
+  item: SessionListItemDto,
+  folded: ReadonlyMap<string, readonly SessionListItemDto[]> | undefined,
+  statusMatches: (entry: SessionListItemDto) => boolean,
+): boolean {
+  if (statusMatches(item)) return true;
+  const children = folded?.get(item.id);
+  return children !== undefined && children.some(statusMatches);
+}
+
+/**
+ * 搜索被收起的子会话（主理会话成员栏 R3）：关键字不为空时返回第一条标题或预览命中的子会话；
+ * 不看共同的项目名、需求名，避免搜组标题或项目名时误占提示。没搜或都没命中返回 null。
+ */
+export function findMatchedFoldedChild(
+  item: SessionListItemDto,
+  folded: ReadonlyMap<string, readonly SessionListItemDto[]> | undefined,
+  keyword: string,
+): SessionListItemDto | null {
+  const query = keyword.trim().toLowerCase();
+  if (query === "") return null;
+  const children = folded?.get(item.id);
+  if (children === undefined) return null;
+  for (const child of children) {
+    const haystack = `${child.title}\n${child.preview?.text ?? ""}`.toLowerCase();
+    if (haystack.includes(query)) return child;
+  }
+  return null;
+}
+
+/** 会话是否属于指定来源切换项（「全部」包含所有来源）。 */
+export function matchesSource(item: Pick<SessionListItemDto, "requirement" | "externalItem">, source: SessionSource): boolean {
+  return source === "all" || sourceOfGroup(sourceGroupOf(item).kind) === source;
+}
+
+/** 会话是否属于指定分栏（active = 未结束，ended = 已结束，both = 全部）。 */
+export function matchesView(item: Pick<SessionListItemDto, "id" | "requirement" | "externalItem">, view: SessionListView, marks: SessionMarks | undefined): boolean {
+  if (view === "both") return true;
+  return (view === "ended") === (endedAtOf(item, marks) !== null);
+}
+
+/**
+ * 先按当前来源与分栏筛出有资格显示的会话，再做委派 / 评审收拢（主理会话成员栏 R1.2）：
+ * 上级不在当前来源或分栏里时，子会话照旧单独显示，不会凭空消失。
+ */
+export function foldEligibleSessions(
+  items: readonly SessionListItemDto[],
+  options: { source?: SessionSource; view?: SessionListView; marks?: SessionMarks } = {},
+): FoldedSessions {
+  const source = options.source ?? "all";
+  const view = options.view ?? "both";
+  const eligible = items.filter((item) => matchesSource(item, source) && matchesView(item, view, options.marks));
+  return foldDelegated(eligible);
+}
+
+/** 列表行成员徽标的参与 Agent 顺序（R2）：发起会话自己的 Agent 在前，然后是 delegationSummary.agentIds 里不同的。 */
+export function memberAgentIds(item: Pick<SessionListItemDto, "agentId" | "delegationSummary">): string[] {
+  const summary = item.delegationSummary;
+  if (summary === undefined) return [];
+  const result: string[] = [];
+  const seen = new Set<string>();
+  const push = (id: string | undefined) => {
+    if (id === undefined || id === "" || seen.has(id)) return;
+    seen.add(id);
+    result.push(id);
+  };
+  push(item.agentId);
+  for (const id of summary.agentIds) push(id);
+  return result;
+}
+
+/** 列表行成员徽标的摘要文字（R2）：「执行中 N · 待验收 N」，为 0 的项不写，两项都为 0 返回空串。 */
+export function formatDelegationSummary(summary: SessionDelegationSummaryDto, t: Messages = messagesFor(currentLocale())): string {
+  const parts: string[] = [];
+  if (summary.running > 0) parts.push(t.sessions.delegation.running(summary.running));
+  if (summary.awaiting > 0) parts.push(t.sessions.delegation.awaiting(summary.awaiting));
+  return parts.join(t.sessions.delegation.separator);
+}
+
+export function groupByDay(
+  items: readonly SessionListItemDto[],
+  t: Messages = messagesFor(currentLocale()),
+  options?: { source?: SessionSource; view?: SessionListView; marks?: SessionMarks },
+): SessionGroup[] {
+  const { visible } = foldEligibleSessions(items, options);
   const today: SessionListItemDto[] = [];
   const yesterday: SessionListItemDto[] = [];
   const earlier: SessionListItemDto[] = [];
-  for (const item of items) {
+  for (const item of visible) {
     const at = new Date(lastActivity(item));
     if (isToday(at)) today.push(item);
     else if (isYesterday(at)) yesterday.push(item);
@@ -236,9 +388,10 @@ export function nestByParent(items: readonly SessionListItemDto[]): Array<{ item
   return result;
 }
 
-/** 侧栏「会话」旁的数字：需要你处理的会话数（等你确认或上一轮失败）。 */
+/** 侧栏「会话」旁的数字：需要你处理的会话数（等你确认或上一轮失败）；被收起的子会话归到可见祖先上只算一次。 */
 export function attentionCount(items: readonly SessionListItemDto[], live: SessionLiveRunState | null): number {
-  return items.filter((item) => matchesFilter(rowStatus(item, live), "needs-me")).length;
+  const { visible, folded } = foldDelegated(items);
+  return visible.filter((item) => matchesStatusWithFolded(item, folded, (entry) => matchesFilter(rowStatus(entry, live), "needs-me"))).length;
 }
 
 /** 等你确认的数量（行上「等你确认（n 项）」）：选中会话用实时通道的值。 */
@@ -314,6 +467,8 @@ export interface SourceListModel {
   pinned: PinnedEntry[];
   /** 其余的组；默认按组内最近活动倒序，拖过按人排的顺序；「已结束」里按组里最近一次结束，后结束的在上。 */
   groups: SourceGroup[];
+  /** 搜索命中被收起的子会话时：祖先 id → 第一条命中的子会话（主理会话成员栏 R3）。 */
+  searchHits: Map<string, SessionListItemDto>;
 }
 
 /**
@@ -386,12 +541,43 @@ export function buildSourceList(
     marks?: SessionMarks;
     /** 分栏（会话列表已结束分栏）；缺省 both（不按是否结束分）。 */
     view?: SessionListView;
+    /** 已在当前来源与分栏集合上算好的收拢结果；缺省时内部按 source + view + marks 先筛再收拢。 */
+    folded?: FoldedSessions;
   },
 ): SourceListModel {
-  const groups = new Map<string, SourceGroup>();
-  for (const item of items) {
+  const marks = options.marks;
+  const view = options.view ?? "both";
+  const { visible: eligibleVisible, folded } =
+    options.folded ?? foldEligibleSessions(items, { source: options.source, view, ...(marks === undefined ? {} : { marks }) });
+  // 组卡片计数与编号 / 标题快照看同一来源下不分栏的全部会话（避免因部分会话已结束丢掉组计数或快照）。
+  const sourceMembers =
+    view === "both" ? eligibleVisible : foldDelegated(items.filter((item) => matchesSource(item, options.source))).visible;
+  const membersByGroup = new Map<string, SessionListItemDto[]>();
+  const metaByGroup = new Map<string, { number: number | null; title: string | null; externalItem: SessionListExternalItemDto | null }>();
+  const recordMeta = (key: string, item: SessionListItemDto) => {
+    let meta = metaByGroup.get(key);
+    if (meta === undefined) {
+      meta = { number: null, title: null, externalItem: null };
+      metaByGroup.set(key, meta);
+    }
+    // 编号、标题取组里最近一个记了的会话（老会话可能没有快照）。
+    const snapshot = item.externalItem ?? item.requirement;
+    if (meta.number === null && snapshot?.number != null) meta.number = snapshot.number;
+    if (meta.title === null && snapshot?.title != null && snapshot.title !== "") meta.title = snapshot.title;
+    if (meta.externalItem === null && item.externalItem != null) meta.externalItem = item.externalItem;
+  };
+  for (const item of sourceMembers) {
     const { kind, targetId } = sourceGroupOf(item);
-    if (options.source !== "all" && sourceOfGroup(kind) !== options.source) continue;
+    const key = sourceGroupKey(kind, targetId);
+    const list = membersByGroup.get(key);
+    if (list === undefined) membersByGroup.set(key, [item]);
+    else list.push(item);
+    recordMeta(key, item);
+  }
+
+  const groups = new Map<string, SourceGroup>();
+  for (const item of eligibleVisible) {
+    const { kind, targetId } = sourceGroupOf(item);
     const key = sourceGroupKey(kind, targetId);
     let group = groups.get(key);
     if (group === undefined) {
@@ -399,15 +585,18 @@ export function buildSourceList(
       groups.set(key, group);
     }
     group.items.push(item);
-    // 编号、标题取组里最近一个记了的会话（老会话可能没有快照）。
-    const snapshot = item.externalItem ?? item.requirement;
-    if (group.number === null && snapshot?.number != null) group.number = snapshot.number;
-    if (group.title === null && snapshot?.title != null && snapshot.title !== "") group.title = snapshot.title;
-    if (group.externalItem === null && item.externalItem != null) group.externalItem = item.externalItem;
+    recordMeta(key, item);
   }
 
   for (const group of groups.values()) {
-    group.items = orderGroupSessions(group.items, options.order?.get(groupContainer(group.key)));
+    const meta = metaByGroup.get(group.key);
+    if (meta !== undefined) {
+      group.number = meta.number;
+      group.title = meta.title;
+      group.externalItem = meta.externalItem;
+    }
+    group.members = membersByGroup.get(group.key) ?? group.items;
+    group.items = orderGroupSessions(group.items, options.order?.get(groupContainer(group.key)), items);
     const fallback = group.targetId === null ? undefined : options.fallbacks?.get(group.targetId);
     if (fallback === undefined) continue;
     if (group.number === null) group.number = fallback.number;
@@ -415,26 +604,33 @@ export function buildSourceList(
   }
 
   const pinnedAt = new Map(options.pins.map((pin) => [pinKey(pin), pin.pinnedAt]));
-  const marks = options.marks;
-  const view = options.view ?? "both";
   const noteOf = (key: string) => marks?.get(key)?.note ?? null;
   const endedAt = new Map<string, number>();
-  for (const item of items) {
-    const at = endedAtOf(item, marks);
-    if (at !== null) endedAt.set(item.id, at);
+  if (view === "ended") {
+    for (const item of eligibleVisible) {
+      const at = endedAtOf(item, marks);
+      if (at !== null) endedAt.set(item.id, at);
+    }
   }
-  const inView = (item: SessionListItemDto) => view === "both" || (view === "ended") === endedAt.has(item.id);
   const pinned: PinnedEntry[] = [];
   const result: SourceGroup[] = [];
+  const searchHits = new Map<string, SessionListItemDto>();
   for (const group of groups.values()) {
     const wholeGroup = groupMatchesSearch(group, options.keyword, noteOf(group.key));
-    const visible = group.items.filter(
-      (item) => inView(item) && options.statusMatches(item) && (wholeGroup || matchesSearch(item, options.keyword, noteOf(sessionItemKey(item.id)))),
-    );
+    const visible: SessionListItemDto[] = [];
+    for (const item of group.items) {
+      if (!matchesStatusWithFolded(item, folded, options.statusMatches)) continue;
+      // 「整组显示」与「子任务命中提示」分开算：命中组标题时照常检查被收起的子会话标题与预览（R3）。
+      const hitChild = findMatchedFoldedChild(item, folded, options.keyword);
+      const included = wholeGroup || hitChild !== null || matchesSearch(item, options.keyword, noteOf(sessionItemKey(item.id)));
+      if (!included) continue;
+      if (hitChild !== null) searchHits.set(item.id, hitChild);
+      visible.push(item);
+    }
     if (view === "ended") {
       // 「已结束」（R4）：后结束的在上，同一时间结束的（整组一起）按最近活动；没有置顶区、不套记下的顺序。
       visible.sort((a, b) => (endedAt.get(b.id) ?? 0) - (endedAt.get(a.id) ?? 0) || lastActivity(b) - lastActivity(a) || a.id.localeCompare(b.id));
-      if (visible.length > 0) result.push({ ...group, items: visible, members: group.items, lastActivity: Math.max(...visible.map(lastActivity)) });
+      if (visible.length > 0) result.push({ ...group, items: visible, lastActivity: Math.max(...visible.map(lastActivity)) });
       continue;
     }
     if (group.kind === "general") {
@@ -444,18 +640,18 @@ export function buildSourceList(
         if (at === undefined) rest.push(item);
         else pinned.push({ type: "session", key: `session:${item.id}`, item, pinnedAt: at });
       }
-      if (rest.length > 0) result.push({ ...group, items: rest, members: group.items, lastActivity: Math.max(...rest.map(lastActivity)) });
+      if (rest.length > 0) result.push({ ...group, items: rest, lastActivity: Math.max(...rest.map(lastActivity)) });
       continue;
     }
     if (visible.length === 0) continue;
-    const shown: SourceGroup = { ...group, items: visible, members: group.items, lastActivity: Math.max(...visible.map(lastActivity)) };
+    const shown: SourceGroup = { ...group, items: visible, lastActivity: Math.max(...visible.map(lastActivity)) };
     const at = pinnedAt.get(group.key);
     if (at === undefined) result.push(shown);
     else pinned.push({ type: "group", key: group.key, group: shown, pinnedAt: at });
   }
   if (view === "ended") {
     const latestEnd = (group: SourceGroup) => Math.max(...group.items.map((item) => endedAt.get(item.id) ?? 0));
-    return { pinned: [], groups: result.sort((a, b) => latestEnd(b) - latestEnd(a) || b.lastActivity - a.lastActivity || a.key.localeCompare(b.key)) };
+    return { pinned: [], groups: result.sort((a, b) => latestEnd(b) - latestEnd(a) || b.lastActivity - a.lastActivity || a.key.localeCompare(b.key)), searchHits };
   }
   // 先排出默认顺序（没拖过时就是它；拖过之后新出现的几项之间也按它），再套用记下的顺序。
   pinned.sort((a, b) => b.pinnedAt - a.pinnedAt || a.key.localeCompare(b.key));
@@ -463,6 +659,7 @@ export function buildSourceList(
   return {
     pinned: applyStoredOrder(pinned, (entry) => entry.key, options.order?.get(PINNED_CONTAINER)),
     groups: applyStoredOrder(result, (group) => group.key, options.order?.get(GROUPS_CONTAINER)),
+    searchHits,
   };
 }
 
@@ -471,18 +668,27 @@ export function buildSourceList(
  * （显示时挂在父会话下面；筛选时父会话没命中、只剩它，也落在父会话原来的位置，不跳到最上面）；
  * 上级都没记的才算新出现的、排最上面。
  */
-export function orderGroupSessions(items: readonly SessionListItemDto[], stored: readonly string[] | undefined): SessionListItemDto[] {
+export function orderGroupSessions(
+  items: readonly SessionListItemDto[],
+  stored: readonly string[] | undefined,
+  allItems: readonly SessionListItemDto[] = items,
+): SessionListItemDto[] {
   if (stored === undefined || stored.length === 0) return [...items];
   const recorded = new Set(stored);
-  const byId = new Map(items.map((item) => [item.id, item]));
+  const byId = new Map(allItems.map((item) => [item.id, item]));
+  const groupKeyOf = (item: SessionListItemDto) => {
+    const group = sourceGroupOf(item);
+    return sourceGroupKey(group.kind, group.targetId);
+  };
   const anchorOf = (item: SessionListItemDto): string => {
+    const itemGroupKey = groupKeyOf(item);
     let current = item;
     const seen = new Set([item.id]);
     for (;;) {
       const key = sessionItemKey(current.id);
       if (recorded.has(key)) return key;
       const parent = current.parentSessionId == null ? undefined : byId.get(current.parentSessionId);
-      if (parent === undefined || seen.has(parent.id)) return key;
+      if (parent === undefined || groupKeyOf(parent) !== itemGroupKey || seen.has(parent.id)) return key;
       seen.add(parent.id);
       current = parent;
     }

@@ -4,6 +4,7 @@ import {
   BACKFILL_OMITTED_EVENT_TYPES,
   type EventEnvelope,
   type JsonValue,
+  type SessionContextUsageDto,
   type ThreadRef,
   type TurnRef,
 } from "@suduo/client-contracts";
@@ -455,6 +456,31 @@ export class EventRepository {
     return { item, completed };
   }
 
+  /** 每个会话最后一条 `usage.updated` 的上下文用量（主理会话成员栏 R4）；没有上报过用量的会话不出现在结果里。 */
+  latestUsage(sessionIds: readonly string[]): Map<string, SessionContextUsageDto> {
+    const unique = [...new Set(sessionIds)];
+    if (unique.length === 0) return new Map();
+    const parameters: Record<string, string> = {};
+    const placeholders = unique.map((sessionId, index) => {
+      const name = `sessionId${String(index)}`;
+      parameters[name] = sessionId;
+      return `@${name}`;
+    });
+    const rows = this.database
+      .prepare(
+        [
+          "SELECT e.session_id, e.payload_json FROM events e",
+          "JOIN (",
+          "  SELECT session_id, MAX(seq) AS max_seq FROM events",
+          `  WHERE session_id IN (${placeholders.join(", ")}) AND type = 'usage.updated'`,
+          "  GROUP BY session_id",
+          ") latest ON latest.session_id = e.session_id AND latest.max_seq = e.seq",
+        ].join(" "),
+      )
+      .all<{ session_id: string; payload_json: string }>(parameters);
+    return new Map(rows.map((row) => [row.session_id, parseContextUsage(row.payload_json)]));
+  }
+
   /**
    * 某回合在账本里是否已有终态事件（PR3 中断守卫）：已自然完成的回合不能再被
    * 一次迟到的中断补写成 interrupted。只读查询，不加锁——查询与追加之间的竞态不在这里处理。
@@ -576,4 +602,21 @@ function parseBackgroundSummary(payloadJson: string): {
     firstTitle,
     awaitingFollowup: payload["awaitingFollowup"] === true,
   };
+}
+
+/** 与前端 `timeline.ts` 处理 `usage.updated` 的解析保持一致：窗口不是正数记 null。 */
+function parseContextUsage(payloadJson: string): SessionContextUsageDto {
+  const payload = asObject(parseJson(payloadJson));
+  const tokenUsage = asObject(payload["tokenUsage"]);
+  const last = asObject(tokenUsage["last"]);
+  const used = last["totalTokens"];
+  const window = tokenUsage["modelContextWindow"];
+  return {
+    usedTokens: typeof used === "number" && Number.isFinite(used) ? used : 0,
+    contextWindow: typeof window === "number" && Number.isFinite(window) && window > 0 ? window : null,
+  };
+}
+
+function asObject(value: JsonValue | undefined): Record<string, JsonValue> {
+  return value !== null && value !== undefined && typeof value === "object" && !Array.isArray(value) ? value : {};
 }

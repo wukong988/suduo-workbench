@@ -2,7 +2,7 @@ import type { ListSessionPinsResponse, SessionDto, SessionListItemDto, SessionMa
 import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { InfoIcon, MessagesSquareIcon } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Group as PanelGroup, Panel, Separator as PanelSeparator, useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import { api } from "../../api/client.js";
 import { rememberProjectId, useCurrentProject, useRemoteProjectName } from "../../app/project-context.js";
@@ -20,6 +20,7 @@ import type { SessionLiveRunState } from "../../ui/session-status.js";
 import { SessionList, type GroupFallback } from "./SessionList.js";
 import { useBoardSource } from "../lark/board/queries.js";
 import { requirementQuery } from "../requirements/queries.js";
+import { localAgentsQuery } from "../agents/queries.js";
 import {
   allSessionsQuery,
   flattenSessions,
@@ -62,9 +63,11 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
   const leftProject = useLeftProjectCheck();
   const projectId = project?.id;
   // 状态筛选与来源写在 URL 的 filter / source 参数里（技术设计 §9.1；会话列表按来源分组与置顶 R1）：可分享、可回退，打开会话时保留。
-  const search = useSearch({ strict: false }) as { filter?: string; source?: string };
+  // member 参数表示正在查看某个还没接过任务的执行 Agent 的空状态（主理会话成员栏 R5.6）。
+  const search = useSearch({ strict: false }) as { filter?: string; source?: string; member?: string };
   const filter: SessionFilter = sessionFilterParam(search.filter) ?? "all";
   const source: SessionSource = sessionSourceParam(search.source) ?? "all";
+  const selectedMember = typeof search.member === "string" && search.member.trim() !== "" ? search.member : null;
   // 普通会话与房间任务是服务端按 kind 分开的两份列表：普通筛选里没有房间任务。
   // 普通会话一次取全（按来源分组要看到整份列表，需求 七）；房间任务照旧分页。
   // 打开的是房间任务会话时也取一份房间任务列表：只读说明里「在讨论里查看」要用它对应的房间话题。
@@ -89,8 +92,16 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
   });
   const replaceSearch = (next: { filter: SessionFilter; source: SessionSource }) => {
     const nextSearch = listSearch(next);
-    if (activeId === null) void navigate({ to: "/sessions", search: nextSearch, replace: true });
-    else void navigate({ to: "/sessions/$sessionId", params: { sessionId: activeId }, search: nextSearch, replace: true });
+    if (activeId === null) {
+      void navigate({ to: "/sessions", search: nextSearch, replace: true });
+    } else {
+      void navigate({
+        to: "/sessions/$sessionId",
+        params: { sessionId: activeId },
+        search: selectedMember === null ? nextSearch : { ...nextSearch, member: selectedMember },
+        replace: true,
+      });
+    }
   };
   const setFilter = (next: SessionFilter) => replaceSearch({ filter: next, source });
   const setSource = (next: SessionSource) => replaceSearch({ filter, source: next });
@@ -100,6 +111,9 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
 
   // 置顶（R8）：普通会话按会话、需求会话按整条需求；先改界面，失败回滚并提示。
   const pins = useQuery(sessionPinsQuery()).data?.items ?? [];
+  // 列表行上成员徽标、搜索命中提示里的 Agent 名字（主理会话成员栏 R2、R3）。
+  const localAgents = useQuery(localAgentsQuery).data;
+  const agentNames = useMemo(() => new Map((localAgents?.agents ?? []).map((agent) => [agent.id, agent.displayName])), [localAgents]);
   const setPinned = async (kind: SessionPinKind, targetId: string, pin: boolean) => {
     // 先停掉路上的置顶查询，免得它回来盖掉乐观数据；失败时只撤这一条，不整份换回（别的置顶操作照旧）。
     await queryClient.cancelQueries({ queryKey: sessionPinKeys.list });
@@ -449,6 +463,7 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
                 setPendingDelete(item);
               }}
               countItems={normalItems}
+              agentNames={agentNames}
               onOpenRoom={(item) => {
                 const task = item.roomTask;
                 if (task == null) return;
@@ -475,6 +490,8 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
                 key={session.id}
                 projectId={session.projectId}
                 sessionId={session.id}
+                selectedMember={selectedMember}
+                routeSearch={listSearch({ filter, source })}
                 onRunStateChange={onRunStateChange}
                 linkedRequirement={linkedRequirement}
                 roomTask={activeItem?.roomTask ?? null}

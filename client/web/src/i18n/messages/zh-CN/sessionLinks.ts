@@ -43,5 +43,8 @@ export const sessionLinks = {
   },
   list: {
     continuedFrom: (title: string) => `接续自「${title}」`,
+    /** 上级会话不在列表里、委派 / 评审子会话单独显示时（主理会话成员栏 R1.2）。 */
+    delegatedFrom: (title: string) => `委派自「${title}」`,
+    reviewOf: (title: string) => `评审「${title}」`,
   },
 };

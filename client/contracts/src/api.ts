@@ -317,6 +317,22 @@ export interface SessionMessagePreviewDto {
   text: string;
 }
 
+/** 上下文用量：最近一次请求占了多少 token、模型窗口多大（拿不到窗口为 null）。 */
+export interface SessionContextUsageDto {
+  usedTokens: number;
+  contextWindow: number | null;
+}
+
+/** 会话列表行上的委派摘要（主理会话成员栏 R2）：只有派过工的会话带。 */
+export interface SessionDelegationSummaryDto {
+  /** 参与过的执行 Agent，按第一次委派的先后，去重。 */
+  agentIds: string[];
+  /** 排队或运行中的委派数。 */
+  running: number;
+  /** 已完成、没有结论、记了模型（新委派）的委派数。 */
+  awaiting: number;
+}
+
 /** 跨项目会话列表项：在 SessionDto 之上加项目、需求、预览与运行态。 */
 export interface SessionListItemDto extends SessionDto {
   project: SessionListProjectDto;
@@ -336,6 +352,8 @@ export interface SessionListItemDto extends SessionDto {
     /** 这一轮最近的一步，说成一句话（如「运行命令：npm test」「修改 cart.js」）；没在跑或取不到为 null。 */
     activity?: string | null;
   };
+  /** 列表行上的委派摘要（主理会话成员栏 R2）：只有派过工的会话带。 */
+  delegationSummary?: SessionDelegationSummaryDto;
 }
 
 /**

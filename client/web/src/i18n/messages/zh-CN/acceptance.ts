@@ -191,7 +191,7 @@ export const acceptance = {
     tag: "委派的子任务",
     from: (agent: string) => `${agent} 派的`,
     round: (round: number) => `返工第 ${round} 轮`,
-    back: "回到主理会话",
+    back: "回到总对话",
     flow: "做完后 SuDuo 核实，再交回去验收",
     isolated: (branch: string) => `独立目录 · ${branch}`,
     stowed: "工作目录已收起，改动在分支里",

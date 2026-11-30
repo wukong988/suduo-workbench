@@ -14,7 +14,7 @@ export const conversation = {
     title: "会话",
     create: "新建",
     searchLabel: "搜索会话",
-    searchPlaceholder: "搜索标题、需求编号或内容",
+    searchPlaceholder: "搜索标题、需求编号、内容或成员任务",
     clearSearch: "清除搜索",
     filtersLabel: "筛选会话",
     /** 来源切换（会话列表按来源分组与置顶 R1）：分段选择的读屏名；Lark 看板 / SuDuo 看板用 larkBoard.source。 */

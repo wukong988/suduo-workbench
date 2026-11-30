@@ -624,7 +624,7 @@ export function SessionCardContent({
   status,
   pending,
   lastActivityAt,
-  parentTitle,
+  parentLabel,
   groupName,
   onUpdate,
   control,
@@ -634,7 +634,7 @@ export function SessionCardContent({
   status: SessionUiStatus;
   pending: number;
   lastActivityAt: number;
-  parentTitle: string | null;
+  parentLabel: string | null;
   /** 属于哪条需求（「REQ-12 标题」）；普通会话为 null。 */
   groupName: string | null;
   onUpdate: MarkUpdater;
@@ -663,7 +663,7 @@ export function SessionCardContent({
             {statusLabel} · <time dateTime={new Date(lastActivityAt).toISOString()}>{formatRelativeTime(lastActivityAt)}</time>
           </p>
           {preview === null ? null : <p className="m-0 line-clamp-2">{text.card.lastLine(preview)}</p>}
-          {parentTitle === null ? null : <p className="m-0 truncate">{t.sessionLinks.list.continuedFrom(parentTitle)}</p>}
+          {parentLabel === null ? null : <p className="m-0 truncate">{parentLabel}</p>}
           {groupName === null ? null : <p className="m-0 truncate">{text.card.belongsTo(groupName)}</p>}
         </>
       }

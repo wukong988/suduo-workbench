@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 1226,
+  "total": 1267,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -78,6 +78,8 @@
       "side-tab-changes",
       "side-tab-env",
       "side-tab-files",
+      "side-tab-members",
+      "side-tab-members-count",
       "side-tab-requirement"
     ],
     "web/src/components/Composer.tsx": [
@@ -173,6 +175,43 @@
       "delegated-back",
       "delegated-bar",
       "delegated-workspace"
+    ],
+    "web/src/features/collab/MemberEmptyState.tsx": [
+      "member-empty-back",
+      "member-empty-meta",
+      "member-empty-state",
+      "member-empty-title"
+    ],
+    "web/src/features/collab/MembersPanel.tsx": [
+      "members-context",
+      "members-current-tag",
+      "members-current-task",
+      "members-error",
+      "members-footer",
+      "members-history-block",
+      "members-history-diff",
+      "members-history-item",
+      "members-history-link",
+      "members-history-list",
+      "members-history-open",
+      "members-history-toggle",
+      "members-lead-activity",
+      "members-lead-card",
+      "members-lead-heading",
+      "members-lead-section",
+      "members-lead-status",
+      "members-loading",
+      "members-main-thread",
+      "members-main-viewing",
+      "members-panel",
+      "members-scroll-container",
+      "members-task-branch",
+      "members-task-diff",
+      "members-worker-card",
+      "members-worker-head",
+      "members-worker-idle-note",
+      "members-worker-status",
+      "members-workers-section"
     ],
     "web/src/features/collab/ProjectAiRules.tsx": [
       "project-ai-rules",
@@ -1067,7 +1106,13 @@
       "session-row-agent",
       "session-row-approval",
       "session-row-continued-from",
+      "session-row-delegation-summary",
       "session-row-left-project",
+      "session-row-member-avatar",
+      "session-row-member-avatars",
+      "session-row-member-overflow",
+      "session-row-members",
+      "session-row-search-hit",
       "session-row-title",
       "session-search",
       "sessions-empty",

@@ -82,7 +82,7 @@ export class DelegationTools {
         lines.push("", t.acceptance.lead.otherAgentsHeader);
         for (const agent of others) {
           const statusText = r.agentStatus[agent.status] ?? r.agentStatus["unknown"]!;
-          lines.push(t.acceptance.lead.otherAgentLine(agent.id, agent.displayName, statusText, true));
+          lines.push(t.acceptance.lead.otherAgentLine(agent.id, agent.displayName, statusText));
         }
       }
       if (this.deps.profiles !== undefined && selectedUsable.length > 0) {
@@ -104,9 +104,16 @@ export class DelegationTools {
     const r = t.delegation.reply;
     const agentId = typeof args["agentId"] === "string" ? args["agentId"].trim() : "";
     if (agentId === "") return failure(r.agentIdMissing);
-    if (!this.deps.agents().some((agent) => agent.id === agentId)) return failure(r.unknownAgent(agentId));
+    const allAgents = this.deps.agents();
+    const targetAgent = allAgents.find((agent) => agent.id === agentId);
+    if (targetAgent === undefined) return failure(r.unknownAgent(agentId));
     const task = typeof args["task"] === "string" ? args["task"] : "";
     if (task.trim() === "") return failure(r.taskMissing);
+    const modeInfo = this.deps.sessionWorkMode?.(ctx.sessionId) ?? null;
+    if (modeInfo?.workMode === "lead" && modeInfo.workerAgentIds.length > 0 && !modeInfo.workerAgentIds.includes(agentId)) {
+      const selectedNames = modeInfo.workerAgentIds.map((id) => allAgents.find((item) => item.id === id)?.displayName ?? id);
+      return failure(t.acceptance.lead.notSelectedWorker(targetAgent.displayName, selectedNames));
+    }
     const files = Array.isArray(args["files"]) ? args["files"].filter((file): file is string => typeof file === "string") : [];
     try {
       const delegation = await this.deps.service.start({
@@ -125,12 +132,6 @@ export class DelegationTools {
       const lines = [r.started(delegation.id, delegation.agentName, r.status[delegation.status] ?? delegation.status)];
       if (delegation.error !== null) lines.push(r.error(delegation.error));
       if (delegation.childSessionId !== null) lines.push(r.childSession(delegation.childSessionId));
-      const modeInfo = this.deps.sessionWorkMode?.(ctx.sessionId) ?? null;
-      if (modeInfo?.workMode === "lead" && modeInfo.workerAgentIds.length > 0 && !modeInfo.workerAgentIds.includes(agentId)) {
-        const allAgents = this.deps.agents();
-        const selectedNames = modeInfo.workerAgentIds.map((id) => allAgents.find((item) => item.id === id)?.displayName ?? id);
-        lines.push(t.acceptance.lead.outsideSelectedWorkers(delegation.agentName, selectedNames));
-      }
       return textResult(lines.join("\n"), delegation.status !== "failed");
     } catch (error) {
       return failure(error instanceof ApiError ? error.render(t) : String(error));

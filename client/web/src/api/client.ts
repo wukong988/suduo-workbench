@@ -25,6 +25,7 @@ import type {
   DelegationVerdictRequest,
   ProjectWorkModeDto,
   RedoDelegationRequest,
+  SessionMembersDto,
   SetProfileTierRequest,
   SetSessionWorkModeRequest,
   UpdateDelegationRecordRequest,
@@ -958,6 +959,12 @@ export const api = {
   listDelegationBranches: () => request<DelegationBranchListDto>("/api/v1/delegation-branches"),
   deleteDelegationBranches: (ids: string[]) => request<DelegationBranchListDto>("/api/v1/delegation-branches/delete", { method: "POST", body: { ids } }),
   delegatedBy: (sessionId: string) => request<{ item: DelegatedByDto | null }>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/delegated-by`),
+  /** 主理会话成员栏（R4）：这一组的上级会话、主理与各执行 Agent 及其任务；传子会话 id 时返回上级那一组。 */
+  sessionMembers: (sessionId: string, options: { signal?: AbortSignal } = {}) =>
+    request<SessionMembersDto>(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/members`,
+      options.signal === undefined ? {} : { signal: options.signal },
+    ),
   delegationChanges: (delegationId: string) =>
     request<DelegationChangesDto>(`/api/v1/delegations/${encodeURIComponent(delegationId)}/changes`),
   listDelegationRecords: (query: { agentId: string; model: string }) =>

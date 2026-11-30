@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, it } from "vitest";
-import type { AgentRuntime, DelegationDto, StartThreadResult, StartTurnResult } from "@suduo/client-contracts";
+import type { AgentRuntime, DelegationDto, SessionDto, StartThreadResult, StartTurnResult } from "@suduo/client-contracts";
 import type { DelegationService } from "../src/application/collab/delegation-service.js";
-import type { ReviewService } from "../src/application/collab/review-service.js";
+import { ReviewService } from "../src/application/collab/review-service.js";
+import { EventBroker } from "../src/application/event-broker.js";
+import { stableClientTurnId } from "../src/application/message-service.js";
 import { SchedulerService } from "../src/application/scheduler/scheduler-service.js";
 import { TurnScheduler } from "../src/application/scheduler/turn-scheduler.js";
 import { ApprovalRepository } from "../src/infrastructure/db/repositories/approval-repository.js";
 import { EventRepository } from "../src/infrastructure/db/repositories/event-repository.js";
 import { ProjectRepository } from "../src/infrastructure/db/repositories/project-repository.js";
+import { ReviewRepository } from "../src/infrastructure/db/repositories/review-repository.js";
 import { SessionThreadRepository } from "../src/infrastructure/db/repositories/session-thread-repository.js";
 import { SessionRepository } from "../src/infrastructure/db/repositories/session-repository.js";
 import { createMinimalHttpContext } from "./helpers/minimal-http-context.js";
@@ -209,5 +212,54 @@ describe("评审接口", () => {
     expect(applied).toEqual([["r1", ["f1"]]]);
     expect((await context.server.inject({ method: "POST", url: "/api/v1/reviews/r1/cancel", headers, payload: {} })).json()).toMatchObject({ status: "cancelled" });
     expect((await context.server.inject({ method: "GET", url: "/api/v1/sessions/s1/reviews", headers: { host: "127.0.0.1:8787" } })).json()).toEqual({ items: [] });
+  });
+
+  it("用户在主理会话经 HTTP 发起评审（origin: user），不受会话勾选执行 Agent 限制", async () => {
+    const context = createMinimalHttpContext(new IdleRuntime());
+    closers.push(() => context.close());
+    const projects = new ProjectRepository(context.database);
+    const sessions = new SessionRepository(context.database);
+    const project = projects.create({ name: "p", rootPath: "/tmp/suduo-http-review", rootPathKey: "/tmp/suduo-http-review" });
+    const target = sessions.create({ projectId: project.id, title: "主理会话", state: "active", agentId: "claude-code" });
+    sessions.setWorkMode(target.id, "lead", ["agy"]);
+    const reviewService = new ReviewService({
+      reviews: new ReviewRepository(context.database),
+      sessions,
+      threads: { getPrimary: (sessionId) => ({ id: "binding-" + sessionId, threadRef: { runtimeId: "r", runtimeKind: "codex", threadId: "t-" + sessionId } }) as never },
+      ledger: { append: () => ({ seq: 1 }) as never } as never,
+      broker: new EventBroker(),
+      messages: { send: async () => ({ turnRef: { turnId: "turn-r" } }) },
+      clientTurnId: stableClientTurnId,
+      interrupt: async () => undefined,
+      scheduler: { cancel: () => true },
+      rounds: () => [],
+      createReviewer: async ({ target: source, agentId }) => {
+        const reviewer = sessions.create({
+          projectId: source.projectId,
+          title: "评审：" + source.title,
+          state: "active",
+          agentId,
+          graph: { parentSessionId: source.id, rootSessionId: source.id, relation: "review" },
+        });
+        return { id: reviewer.id } as SessionDto;
+      },
+      agentProblem: () => null,
+      agentName: (agentId) => (agentId === "codex" ? "Codex" : agentId),
+      requirementOf: () => null,
+      log: () => undefined,
+    });
+    const http = createMinimalHttpContext(new IdleRuntime(), { reviews: reviewService });
+    closers.push(() => http.close());
+    const headers = { host: "127.0.0.1:8787", origin: "http://127.0.0.1:8787" };
+    // 会话只勾选了 agy，用户经 HTTP 仍可以请 codex 评审。
+    const created = await http.server.inject({
+      method: "POST",
+      url: `/api/v1/sessions/${target.id}/reviews`,
+      headers,
+      payload: { agentId: "codex", focus: ["correctness"] },
+    });
+    expect(created.statusCode).toBe(201);
+    expect(created.json()).toMatchObject({ targetSessionId: target.id, agentId: "codex", agentName: "Codex", status: "running" });
+    expect(reviewService.listByTarget(target.id)).toHaveLength(1);
   });
 });

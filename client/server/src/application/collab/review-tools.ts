@@ -9,7 +9,15 @@ import type { ReviewService } from "./review-service.js";
  * review_submit（评审会话交回结构化意见）。回包按调用方会话的语言。
  */
 export class ReviewTools {
-  constructor(private readonly deps: { service: ReviewService }) {}
+  constructor(
+    private readonly deps: {
+      service: ReviewService;
+      /** 当前会话的分工（主理 + 执行时只允许请本会话选定的执行 Agent 评审）。 */
+      sessionWorkMode?(sessionId: string): { workMode: "solo" | "lead"; workerAgentIds: string[] } | null;
+      /** 把 Agent ID 转成显示名（被拦时列出可用 Agent 用；没传时回退为 ID）。 */
+      agentName?(agentId: string): string;
+    },
+  ) {}
 
   async request(ctx: ToolSessionContext, args: Record<string, unknown>): Promise<ToolResult> {
     const t = messagesFor(ctx.locale);
@@ -18,6 +26,12 @@ export class ReviewTools {
     if (ctx.delegateChild === true || ctx.reviewer === true || ctx.trial === true) return failure(r.notMain);
     const agentId = typeof args["agentId"] === "string" ? args["agentId"].trim() : "";
     if (agentId === "") return failure(r.agentIdMissing);
+    const modeInfo = this.deps.sessionWorkMode?.(ctx.sessionId) ?? null;
+    if (modeInfo?.workMode === "lead" && modeInfo.workerAgentIds.length > 0 && !modeInfo.workerAgentIds.includes(agentId)) {
+      const displayName = (id: string) => this.deps.agentName?.(id) ?? id;
+      const selectedNames = modeInfo.workerAgentIds.map(displayName);
+      return failure(t.acceptance.lead.notSelectedWorker(displayName(agentId), selectedNames));
+    }
     const focus = Array.isArray(args["focus"]) ? args["focus"].filter((item): item is string => typeof item === "string") : undefined;
     try {
       const review = await this.deps.service.start({

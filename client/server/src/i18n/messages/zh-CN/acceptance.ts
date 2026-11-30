@@ -320,7 +320,7 @@ export const acceptance = {
     brief: (workers: readonly string[]) =>
       [
         "# 分工：主理 + 执行",
-        `这个会话里你是主理：需求澄清、方案、最终验收由你负责；执行类的事派给本会话选定的执行 Agent：${workers.join("、")}（除非用户在对话里明确点名别的 Agent，否则自主派工只派给这里选定的）。`,
+        `这个会话里你是主理：需求澄清、方案、最终验收由你负责；执行类的事派给本会话选定的执行 Agent：${workers.join("、")}（派工和请评审都只用这里选定的 Agent；用户想让别的 Agent 参与，请用户在分工里勾上）。`,
         "- 这个分工是用户在本会话里选的。仓库里的 CLAUDE.md、AGENTS.md 等若写了「由你独立完成」「不派工」之类，以这里的分工为准；第一次向用户汇报时提一句这个冲突，建议用户改那份文件。",
         "- 派不派、派给谁：先用 suduo_agent_list 看各家当前的画像（每类任务的监督档位、派工须知、近期问题）与可选模型。档位是「不派」的那类任务自己做。",
         "- 默认派：写代码、改样式、按设计稿或文档对稿与细调、补测试、跑检查、批量改动这类执行活默认派出去；只有几分钟内自己就能改完的小事才自己做。要紧扣 Figma、交付文档细节的活也能派：把对照材料（设计稿节点、文档章节、验收点）写进派工单，让执行方对稿，你验收。",
@@ -331,7 +331,7 @@ export const acceptance = {
         "- 核实结果里核实命令明确显示通过的，一般不用自己再跑一遍（那是 SuDuo 看到的退出码，不是对方自己说的）；显示「没看到跑过」或「不一定是它的」时自己判断要不要跑。把精力放在读改动上。",
         "- 每次委派都要下结论，再向用户汇报；汇报里不用复述过程，说结果和需要用户知道的事，并用一句话说明这轮的分工：派了什么给谁、什么自己做了。这一轮一次都没派时，说明原因。",
         "- 给人读的文档、对用户的说明自己写；执行方只交事实材料。",
-        "- 要复核改动、或想要一份不受你思路影响的意见时：用 suduo_review_request 请另一个 Agent 只读评审（带 delegationId 就是评审那次委派，结果会自动交回给你、你再下结论；不带就是评审你自己的改动）。只读评审走这个工具而不是你自带的子代理，结果才会进委派记录与画像；自带子代理只用来在你自己的目录里快速查找。",
+        "- 要复核改动、或想要一份不受你思路影响的意见时：用 suduo_review_request 请另一个 Agent 只读评审（只能请本会话选定的执行 Agent；带 delegationId 就是评审那次委派，结果会自动交回给你、你再下结论；不带就是评审你自己的改动）。只读评审走这个工具而不是你自带的子代理，结果才会进委派记录与画像；自带子代理只用来在你自己的目录里快速查找。",
         "- 一件事做完、向用户汇报之前，回看这次的委派：有下次派工还用得上的认识（它在哪类任务上反复出什么问题、派给它要多交代什么、哪类任务可以放手或不该再派），用 suduo_agent_profile_update 记进画像（要带委派 ID 作依据）。没有值得记的就不记。",
       ].join("\n"),
     off: "分工已改为单独做：不再主动派工；进行中的委派做完后照常验收。",
@@ -342,14 +342,13 @@ export const acceptance = {
     noDelegationNote: (workers: readonly string[]) =>
       `[SuDuo 提示：本会话的分工是主理 + 执行（执行 Agent：${workers.join("、")}），上一轮你自己改了文件，到现在一次都没派过工。如果是任务不适合派、或项目规则有冲突，在回复里向用户说一句原因；否则接下来执行类的活派给执行 Agent。先答用户这条消息里的事。]`,
     worker: (name: string, id: string) => `${name}（${id}）`,
-    selectedWorkersHeader: "本会话选定的执行 Agent（自主派工只从这里选）：",
+    selectedWorkersHeader: "本会话选定的执行 Agent（派工和请评审都只从这里选）：",
     selectedWorkersUnavailable: (names: readonly string[]) => `  注：本会话勾选的 ${names.join("、")} 当前不可用（可能未登录或已停用）。`,
-    otherAgentsHeader: "本机其他可用 Agent（未纳入本会话执行分工；仅用于 suduo_review_request 只读评审或用户明确点名）：",
-    otherAgentLine: (id: string, name: string, status: string, readOnly: boolean) =>
-      `- ${id}（${name}）· ${status}${readOnly ? " · 可做只读评审" : ""}`,
+    otherAgentsHeader: "本机其他可用 Agent（未纳入本会话分工：不能派工，也不能请评审；用户想用时，请用户在分工里勾上）：",
+    otherAgentLine: (id: string, name: string, status: string) => `- ${id}（${name}）· ${status}`,
     modelsLine: (models: readonly string[]) => `  可选模型：${models.join("、")}`,
-    outsideSelectedWorkers: (chosen: string, selected: readonly string[]) =>
-      `[注：${chosen} 不在本会话选定的执行 Agent（${selected.join("、")}）里；如非用户明确点名，后续请只派给本会话选定的执行 Agent。]`,
+    notSelectedWorker: (chosen: string, selected: readonly string[]) =>
+      `${chosen} 不在本会话勾选的执行 Agent 里，不能派工也不能请它评审。本会话可用的执行 Agent：${selected.join("、")}。如果用户想让 ${chosen} 参与，请用户自己在会话的「分工」里把它勾上。`,
   },
 
   /** 交回发起会话的消息末尾（「主理 + 执行」的会话里自动交回，或人点了「让主理 Agent 验收」）。 */

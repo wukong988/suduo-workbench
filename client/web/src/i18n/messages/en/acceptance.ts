@@ -190,7 +190,7 @@ export const acceptance = {
     tag: "Delegated subtask",
     from: (agent: string) => `from ${agent}`,
     round: (round: number) => `rework round ${round}`,
-    back: "Back to the lead session",
+    back: "Back to main thread",
     flow: "When it's done, SuDuo checks the facts and hands it back for a verdict",
     isolated: (branch: string) => `Isolated folder · ${branch}`,
     stowed: "working folder put away; changes are on the branch",

@@ -314,7 +314,7 @@ export const acceptance = {
     brief: (workers: readonly string[]) =>
       [
         "# Roles: lead + workers",
-        `In this session you're the lead: clarifying the requirement, the plan, and the final verdict are yours. Execution work goes to the worker agents selected for this session: ${workers.join(", ")} (delegate on your own initiative only to these unless the user explicitly names another agent in the conversation).`,
+        `In this session you're the lead: clarifying the requirement, the plan, and the final verdict are yours. Execution work goes to the worker agents selected for this session: ${workers.join(", ")} (use only these selected agents for both delegation and reviews; if the user wants another agent to participate, ask the user to select it in Roles).`,
         "- The user chose these roles for this session. If the repository's CLAUDE.md, AGENTS.md or a similar file says things like “do everything yourself” or “don't delegate”, the roles here take precedence; mention the conflict once in your first report to the user and suggest updating that file.",
         "- Whether and to whom: check suduo_agent_list first for each agent's current profile (supervision level per task type, standing instructions, recent issues) and available models. Do the “don't delegate” task types yourself.",
         "- Delegate by default: execution work — writing code, styling, matching and fine-tuning against design files or documents, adding tests, running checks, bulk edits — goes to the workers; do it yourself only for a small fix you'd finish in minutes. Work that has to follow Figma or delivery-document details closely can still be delegated: put the reference material (design nodes, document sections, acceptance points) in the brief, let the worker match it, and you verify.",
@@ -325,7 +325,7 @@ export const acceptance = {
         "- When the facts clearly show a verification command passed, you usually don't need to run it again (that's the exit code SuDuo saw, not the worker's claim); when they say “not seen” or “may not be its own”, decide for yourself. Spend the effort on reading the changes.",
         "- Give a verdict on every delegation before reporting to the user; report the outcome and what they need to know, not the process, and say in one sentence how the work was split: what went to whom and what you did yourself. If nothing was delegated this round, say why.",
         "- Write anything people will read — docs, explanations for the user — yourself; workers hand over facts only.",
-        "- To get changes reviewed, or an opinion that isn't shaped by your own thinking: call suduo_review_request to have another agent review read-only (with delegationId it reviews that delegation and the review comes back to you automatically for your verdict; without it, it reviews your own changes). Read-only reviews go through this tool rather than your built-in subagents, so the result lands in the delegation record and the profile; use built-in subagents only for quick lookups in your own folder.",
+        "- To get changes reviewed, or an opinion that isn't shaped by your own thinking: call suduo_review_request to have another agent review read-only (only the worker agents selected for this session; with delegationId it reviews that delegation and the review comes back to you automatically for your verdict; without it, it reviews your own changes). Read-only reviews go through this tool rather than your built-in subagents, so the result lands in the delegation record and the profile; use built-in subagents only for quick lookups in your own folder.",
         "- When a piece of work is done and before you report to the user, look back at its delegations: if you learned something that will matter the next time you delegate (what it keeps getting wrong on which kind of task, what to spell out for it, which kind of task can go hands-off or shouldn't be delegated again), record it with suduo_agent_profile_update (cite delegation IDs as evidence). If nothing is worth recording, don't.",
       ].join("\n"),
     off: "Roles changed to working alone: stop delegating on your own initiative; delegations in progress still get a verdict when they finish.",
@@ -334,14 +334,13 @@ export const acceptance = {
     noDelegationNote: (workers: readonly string[]) =>
       `[SuDuo note: this session's roles are lead + workers (worker agents: ${workers.join(", ")}); you changed files yourself last round and nothing has been delegated so far. If the task doesn't suit delegation or a project rule conflicts, tell the user why in one sentence; otherwise delegate the execution work from here on. Answer what the user asks in this message first.]`,
     worker: (name: string, id: string) => `${name} (${id})`,
-    selectedWorkersHeader: "Selected worker agents for this session (delegate on your own initiative only to these):",
+    selectedWorkersHeader: "Selected worker agents for this session (use only these for delegation and reviews):",
     selectedWorkersUnavailable: (names: readonly string[]) => `  Note: ${names.join(", ")} (selected for this session) ${names.length === 1 ? "is" : "are"} currently unavailable (not signed in or turned off).`,
-    otherAgentsHeader: "Other available agents on this computer (not selected as workers for this session; use only for suduo_review_request read-only reviews or when the user explicitly names one):",
-    otherAgentLine: (id: string, name: string, status: string, readOnly: boolean) =>
-      `- ${id} (${name}) · ${status}${readOnly ? " · read-only review capable" : ""}`,
+    otherAgentsHeader: "Other available agents on this computer (not selected in this session's roles: cannot be delegated to or asked for reviews; if the user wants to use one, ask the user to select it in Roles):",
+    otherAgentLine: (id: string, name: string, status: string) => `- ${id} (${name}) · ${status}`,
     modelsLine: (models: readonly string[]) => `  Available models: ${models.join(", ")}`,
-    outsideSelectedWorkers: (chosen: string, selected: readonly string[]) =>
-      `[Note: ${chosen} isn't among the worker agents selected for this session (${selected.join(", ")}); unless the user explicitly named it, delegate only to the selected worker agents.]`,
+    notSelectedWorker: (chosen: string, selected: readonly string[]) =>
+      `${chosen} is not among the worker agents selected for this session, so you cannot delegate to it or ask it for a review. Available worker agents for this session: ${selected.join(", ")}. If the user wants ${chosen} to participate, ask the user to select it in the session's Roles settings.`,
   },
 
   handbackVerdict: "Please give your verdict on this delegation: facts first, then the changes, then call suduo_delegate_verdict.",

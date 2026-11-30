@@ -915,7 +915,7 @@ describe("第三步：画像自己跟上", () => {
 });
 
 describe("主理与执行支持 Antigravity CLI（Claude + agy 协作）", () => {
-  it("主理会话列 Agent 时区分本会话选定的执行 Agent 与其他 Agent、展示可选模型；派给未选 Agent 时按 ADR-0004 放行并附非阻塞提醒", async () => {
+  it("主理会话列 Agent 时区分本会话选定的执行 Agent 与其他 Agent、展示可选模型；派给未选 Agent 直接拒绝且不建委派记录", async () => {
     const context = setup();
     context.sessions.setWorkMode(context.parent.id, "lead", ["agy"]);
     const profiles = new AgentProfileService({
@@ -947,25 +947,64 @@ describe("主理与执行支持 Antigravity CLI（Claude + agy 协作）", () =>
     });
     const lead = context.ctx(context.parent.id);
     const listed = context.textOf(tools.agentList(lead));
-    expect(listed).toContain("本会话选定的执行 Agent（自主派工只从这里选）：");
+    expect(listed).toContain("本会话选定的执行 Agent（派工和请评审都只从这里选）：");
     expect(listed).toContain("- agy（Antigravity CLI）· 就绪");
     expect(listed).toContain("可选模型：gemini-2.5-pro、claude-sonnet-4-5");
-    expect(listed).toContain("本机其他可用 Agent（未纳入本会话执行分工");
-    expect(listed).toContain("- codex（Codex）· 就绪 · 可做只读评审");
+    expect(listed).toContain("本机其他可用 Agent（未纳入本会话分工：不能派工，也不能请评审；用户想用时，请用户在分工里勾上）：");
+    expect(listed).toContain("- codex（Codex）· 就绪");
+    expect(listed).not.toContain("可做只读评审");
 
-    const toSelected = context.textOf(
-      await tools.start(lead, {
-        agentId: "agy",
-        task: "快速修文案",
-        model: "gemini-2.5-pro",
-        reasoningEffort: "off",
-      }),
-    );
-    expect(toSelected).not.toContain("[注：");
+    const toSelectedResult = await tools.start(lead, {
+      agentId: "agy",
+      task: "快速修文案",
+      model: "gemini-2.5-pro",
+      reasoningEffort: "off",
+    });
+    expect(toSelectedResult.success).toBe(true);
     expect(context.childModels.at(-1)).toEqual({ model: "gemini-2.5-pro", reasoningEffort: "off" });
+    expect(context.service.listForLead(context.parent.id)).toHaveLength(1);
 
-    const toOther = context.textOf(await tools.start(lead, { agentId: "codex", task: "用户口头让 Codex 顺便查一下" }));
-    expect(toOther).toContain("[注：Codex 不在本会话选定的执行 Agent（Antigravity CLI）里");
+    const toOtherResult = await tools.start(lead, { agentId: "codex", task: "用户口头让 Codex 顺便查一下" });
+    expect(toOtherResult.success).toBe(false);
+    const toOtherText = context.textOf(toOtherResult);
+    expect(toOtherText).toContain("Codex 不在本会话勾选的执行 Agent 里");
+    expect(toOtherText).toContain("Antigravity CLI");
+    expect(toOtherText).toContain("分工");
+    // 没创建任何新的委派记录。
+    expect(context.service.listForLead(context.parent.id)).toHaveLength(1);
+
+    // 英文会话同样拒绝并说明可用的执行 Agent 与 Roles 设置。
+    const toOtherEn = await tools.start(context.ctx(context.parent.id, { locale: "en" }), { agentId: "codex", task: "Check something" });
+    expect(toOtherEn.success).toBe(false);
+    const toOtherEnText = context.textOf(toOtherEn);
+    expect(toOtherEnText).toContain("Codex is not among the worker agents selected for this session");
+    expect(toOtherEnText).toContain("Antigravity CLI");
+    expect(toOtherEnText).toContain("Roles");
+    expect(context.service.listForLead(context.parent.id)).toHaveLength(1);
+  });
+
+  it("solo 会话与未勾选执行 Agent 的 lead 会话：派工不受 workerAgentIds 限制", async () => {
+    const context = setup();
+    let mode: { workMode: "solo" | "lead"; workerAgentIds: string[] } = { workMode: "solo", workerAgentIds: [] };
+    const tools = new DelegationTools({
+      service: context.service,
+      agents: () => [
+        { id: "agy", displayName: "Antigravity CLI", runtimeAvailable: true, enabled: true, status: "ready" } as never,
+        { id: "codex", displayName: "Codex", runtimeAvailable: true, enabled: true, status: "ready" } as never,
+      ],
+      usage: () => ({ running: 0, queued: 0 }),
+      sessionWorkMode: () => mode,
+    });
+    const ctx = context.ctx(context.parent.id);
+
+    const soloResult = await tools.start(ctx, { agentId: "codex", task: "solo 模式下派给 codex" });
+    expect(soloResult.success).toBe(true);
+    expect(context.service.listForLead(context.parent.id)).toHaveLength(1);
+
+    mode = { workMode: "lead", workerAgentIds: [] };
+    const emptyLeadResult = await tools.start(ctx, { agentId: "codex", task: "lead 但未勾选执行 Agent 时派给 codex" });
+    expect(emptyLeadResult.success).toBe(true);
+    expect(context.service.listForLead(context.parent.id)).toHaveLength(2);
   });
 
   it("本机派工忽略模型传入的降权 approvalMode（直接继承主会话档位），排查与只读复核任务在派工消息中注入只读提示词约束", async () => {

@@ -7,6 +7,7 @@ import type {
   DelegationStatus,
   DelegationSubmissionDto,
   DelegationVerdict,
+  SessionDelegationSummaryDto,
 } from "@suduo/client-contracts";
 import type { DatabasePort } from "../database-port.js";
 import { parseJson, serializeJson } from "./repository-json.js";
@@ -202,6 +203,53 @@ export class DelegationRepository {
       .prepare("SELECT * FROM delegations WHERE parent_session_id = @parentSessionId ORDER BY created_at ASC")
       .all<DelegationRow>({ parentSessionId })
       .map(mapRow);
+  }
+
+  /** 一页会话的委派摘要（主理会话成员栏 R2）：只有派过工的会话出现在结果里。 */
+  summarizeByParents(parentIds: readonly string[]): Map<string, SessionDelegationSummaryDto> {
+    const unique = [...new Set(parentIds)];
+    if (unique.length === 0) return new Map();
+    const parameters: Record<string, string> = {};
+    const placeholders = unique.map((parentId, index) => {
+      const name = `parentId${String(index)}`;
+      parameters[name] = parentId;
+      return `@${name}`;
+    });
+    const rows = this.database
+      .prepare(
+        [
+          "SELECT parent_session_id, agent_id, status, verdict, model_key FROM delegations",
+          `WHERE parent_session_id IN (${placeholders.join(", ")})`,
+          "ORDER BY created_at ASC, rowid ASC",
+        ].join(" "),
+      )
+      .all<{
+        parent_session_id: string;
+        agent_id: string;
+        status: DelegationStatus;
+        verdict: DelegationVerdict | null;
+        model_key: string | null;
+      }>(parameters);
+    const summaries = new Map<string, { agents: Set<string>; running: number; awaiting: number }>();
+    for (const row of rows) {
+      let entry = summaries.get(row.parent_session_id);
+      if (entry === undefined) {
+        entry = { agents: new Set(), running: 0, awaiting: 0 };
+        summaries.set(row.parent_session_id, entry);
+      }
+      entry.agents.add(row.agent_id);
+      if (row.status === "queued" || row.status === "running") {
+        entry.running += 1;
+      } else if (row.status === "completed" && row.verdict === null && row.model_key !== null && row.model_key !== "") {
+        entry.awaiting += 1;
+      }
+    }
+    return new Map(
+      [...summaries.entries()].map(([parentId, entry]) => [
+        parentId,
+        { agentIds: [...entry.agents], running: entry.running, awaiting: entry.awaiting },
+      ]),
+    );
   }
 
   /** 还没结束的（排队中、运行中）：本机服务启动时收尾。 */

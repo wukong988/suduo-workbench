@@ -8,7 +8,7 @@ export const review = {
       description:
         "请本机另一个 Agent 只读评审当前会话的改动（开一个只读评审会话），立即返回评审 ID，不等它完成。" +
         "评审意见会出现在用户界面的评审卡片上，由用户决定把哪些意见交回给你修改。",
-      agentId: "请哪个 Agent 评审（suduo_agent_list 返回的任意可用 Agent id，如 codex、claude-code、agy、gemini、opencode）。",
+      agentId: "请哪个 Agent 评审（suduo_agent_list 返回的可用 Agent id，如 codex、claude-code、agy、gemini、opencode；主理 + 执行会话里只能请本会话勾选的执行 Agent）。",
       focus: "关注点，可多选：correctness（正确性）、security（安全）、tests（测试）、requirement（是否满足需求）。默认全部。",
       note: "给评审者的补充说明，可选。",
       delegationId:

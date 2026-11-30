@@ -4,12 +4,13 @@ import { CornerUpLeftIcon } from "lucide-react";
 import { api } from "../../api/client.js";
 import { useT } from "../../i18n/provider.js";
 import { Badge } from "@/components/ui/badge";
+import type { SessionRouteSearch } from "./members-model.js";
 
 /**
- * 子会话顶部条（主理与执行 4.15）：这是谁委派的子任务、任务类型、第几轮返工、回到发起会话。
+ * 子会话顶部条（主理与执行 4.15；主理会话成员栏 R5.5）：这是谁委派的子任务、任务类型、第几轮返工、回到总对话。
  * 委派在跑的时候每几秒看一眼（返工轮数、状态会变）。
  */
-export function DelegatedBar({ sessionId }: { sessionId: string }) {
+export function DelegatedBar({ sessionId, routeSearch }: { sessionId: string; routeSearch?: SessionRouteSearch }) {
   const t = useT();
   const text = t.acceptance.childBar;
   const query = useQuery({
@@ -35,7 +36,14 @@ export function DelegatedBar({ sessionId }: { sessionId: string }) {
       ) : null}
       <span className="min-w-0 flex-1 truncate text-subtle-foreground">{text.flow}</span>
       {parent === null ? null : (
-        <Link to="/sessions/$sessionId" params={{ sessionId: parent.id }} className="inline-flex shrink-0 items-center gap-1 text-primary-text hover:underline" data-testid="delegated-back" title={parent.title}>
+        <Link
+          to="/sessions/$sessionId"
+          params={{ sessionId: parent.id }}
+          {...(routeSearch === undefined ? {} : { search: routeSearch })}
+          className="inline-flex shrink-0 items-center gap-1 text-primary-text hover:underline"
+          data-testid="delegated-back"
+          title={parent.title}
+        >
           <CornerUpLeftIcon className="size-3" aria-hidden="true" />
           {text.back}
         </Link>

@@ -37,5 +37,7 @@ export const sessionLinks = {
   },
   list: {
     continuedFrom: (title: string) => `Continued from “${title}”`,
+    delegatedFrom: (title: string) => `Delegated from “${title}”`,
+    reviewOf: (title: string) => `Reviewing “${title}”`,
   },
 } satisfies Messages["sessionLinks"];

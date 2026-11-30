@@ -5,6 +5,7 @@ import type {
   SessionListItemDto,
 } from "@suduo/client-contracts";
 import type { ApprovalRepository } from "../infrastructure/db/repositories/approval-repository.js";
+import type { DelegationRepository } from "../infrastructure/db/repositories/delegation-repository.js";
 import type { EventRepository } from "../infrastructure/db/repositories/event-repository.js";
 import type {
   SessionListCursor,
@@ -26,6 +27,8 @@ export interface SessionListServiceDependencies {
   threads: Pick<SessionThreadRepository, "listBySession">;
   events: Pick<EventRepository, "listRunStatusEventsForSessions" | "latestStep">;
   approvals: Pick<ApprovalRepository, "countPendingGroupedBySession">;
+  /** 列表行上的委派摘要（主理会话成员栏 R2）；optional 保持旧测试工厂兼容。 */
+  delegations?: Pick<DelegationRepository, "summarizeByParents">;
 }
 
 /**
@@ -55,8 +58,10 @@ export class SessionListService {
       this.dependencies.events.listRunStatusEventsForSessions(ids),
     );
     const pending = this.dependencies.approvals.countPendingGroupedBySession();
+    const delegationSummaries = this.dependencies.delegations?.summarizeByParents(ids);
     const items: SessionListItemDto[] = page.map((entry) => {
       const run = runStatuses.get(entry.session.id);
+      const delegationSummary = delegationSummaries?.get(entry.session.id);
       const previewText =
         entry.lastMessage === null ? "" : normalizePreviewText(entry.lastMessage.text);
       return {
@@ -86,6 +91,7 @@ export class SessionListService {
                   : t.activity.step.backgroundSingle(run.backgroundTitle)
                 : null,
         },
+        ...(delegationSummary === undefined ? {} : { delegationSummary }),
       };
     });
     const last = page.at(-1);

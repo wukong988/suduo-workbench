@@ -41,6 +41,7 @@ import { AGENT_CATALOG } from "./application/agents/catalog.js";
 import { SessionReaderService } from "./application/context/session-reader.js";
 import { SchedulerService } from "./application/scheduler/scheduler-service.js";
 import { DelegationService, oneLine } from "./application/collab/delegation-service.js";
+import { SessionMembersService } from "./application/collab/session-members-service.js";
 import { LeadNudge } from "./application/collab/lead-nudge.js";
 import { DelegationTools } from "./application/collab/delegation-tools.js";
 import { messagesFor } from "./i18n/messages/index.js";
@@ -575,11 +576,13 @@ export function createSuDuoApplication(
     events,
     approvals,
   );
+  const delegationRepository = new DelegationRepository(database);
   const sessionListService = new SessionListService({
     list: new SessionListRepository(database),
     threads,
     events,
     approvals,
+    delegations: delegationRepository,
   });
   const sessionPins = new SessionPinRepository(database);
   const sessionListOrder = new SessionListOrderRepository(database);
@@ -1031,7 +1034,7 @@ export function createSuDuoApplication(
   // 评审服务在后面才建：委派卡要的「指向它的评审」先留个口子，建好再接上（启动时恢复委派那一步还用不到）。
   let reviewsOfDelegation: ((delegationId: string) => ReviewDto[]) | null = null;
   const delegationService = new DelegationService({
-    delegations: new DelegationRepository(database),
+    delegations: delegationRepository,
     reviews: { listByDelegation: (delegationId) => reviewsOfDelegation?.(delegationId) ?? [] },
     sessions,
     threads,
@@ -1074,6 +1077,13 @@ export function createSuDuoApplication(
       await gitService.autoCheckpoint(project.id, project.rootPath, parent.locale);
     },
     projectName: (projectId) => projects.getById(projectId)?.name ?? null,
+  });
+  const sessionMembersService = new SessionMembersService({
+    sessions,
+    delegations: delegationService,
+    events,
+    approvals,
+    agentName: agentDisplayName,
   });
   // 主理 + 执行的会话一轮结束、主理自己改了文件却一次都没派过工：人下次说话时提醒 Agent 一句（只一次、不开新回合、不叫人）。
   const leadNudge = new LeadNudge({ sessions, delegations: { listByParent: (parentSessionId) => delegationService.listByParent(parentSessionId) }, rounds: (sessionId) => sessionReader.rounds(sessionId) });
@@ -1175,7 +1185,14 @@ export function createSuDuoApplication(
     activity: (event) => aiActivity.report(event),
   });
   trialService.recoverAfterRestart();
-  sessionTools.setReviewTools(new ReviewTools({ service: reviewService }));
+  const sessionWorkMode = (sessionId: string): { workMode: "solo" | "lead"; workerAgentIds: string[] } | null => {
+    const current = sessions.getById(sessionId);
+    if (current === null) return null;
+    return current.workMode === "lead" && (current.workerAgentIds?.length ?? 0) > 0
+      ? { workMode: "lead", workerAgentIds: current.workerAgentIds ?? [] }
+      : { workMode: "solo", workerAgentIds: [] };
+  };
+  sessionTools.setReviewTools(new ReviewTools({ service: reviewService, sessionWorkMode, agentName: agentDisplayName }));
   // 共享对象草稿与交接包（多 Agent 协作 S11，需求 4.7 / 4.13）：本机起草、编辑，本人确认后发布到需求。
   const sharedDraftService = new SharedDraftService({
     drafts: new SharedDraftRepository(database),
@@ -1214,13 +1231,7 @@ export function createSuDuoApplication(
       },
       profiles: agentProfiles,
       projectOf: (sessionId) => sessions.getById(sessionId)?.projectId ?? null,
-      sessionWorkMode: (sessionId) => {
-        const current = sessions.getById(sessionId);
-        if (current === null) return null;
-        return current.workMode === "lead" && (current.workerAgentIds?.length ?? 0) > 0
-          ? { workMode: "lead", workerAgentIds: current.workerAgentIds ?? [] }
-          : { workMode: "solo", workerAgentIds: [] };
-      },
+      sessionWorkMode,
       modelsOf: (agentId) => {
         const cached = agentModels.get(agentId);
         if (cached !== null) return cached.items.map((item) => item.model);
@@ -1449,6 +1460,7 @@ export function createSuDuoApplication(
     agentModels,
     scheduler: schedulerService,
     delegations: delegationService,
+    sessionMembers: sessionMembersService,
     agentProfiles,
     reviews: reviewService,
     trials: trialService,

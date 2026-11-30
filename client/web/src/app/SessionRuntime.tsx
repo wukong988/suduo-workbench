@@ -1,12 +1,18 @@
+import { QueryClientContext } from "@tanstack/react-query";
 import { DelegatedBar } from "../features/collab/DelegatedBar.js";
+import { MemberEmptyState } from "../features/collab/MemberEmptyState.js";
+import { MembersPanel, SessionMembersSync, sessionMembersQueryKey } from "../features/collab/MembersPanel.js";
+import { findEmptyMember, type SessionRouteSearch } from "../features/collab/members-model.js";
 import { RulesNotice } from "../features/collab/RulesNotice.js";
 import { ShareContext } from "../features/collab/share-context.js";
+import { knownAgentName } from "../features/agents/known-agents.js";
 import { formatExternalItemNumber } from "@suduo/cloud-contracts";
 import { LarkSessionBanner, larkUnavailableInEvents } from "../features/lark/LarkSessionBanner.js";
 import { SharedDraftDialog } from "../features/collab/SharedDraftDialog.js";
 import { SnapshotDialog } from "../features/collab/SnapshotDialog.js";
 import {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -27,6 +33,7 @@ import type {
   JsonValue,
   SessionContextDto,
   SessionDto,
+  SessionMembersDto,
   SessionRoomTaskDto,
   SkillDto,
   SystemOpenTarget,
@@ -224,6 +231,10 @@ function queueBusy(queue: QueueState, projection: ConversationProjection): boole
 export function SessionRuntime(props: {
   projectId: string;
   sessionId: string;
+  /** URL 参数 `?member=<agentId>`：查看还没接过任务的执行 Agent 空状态（主理会话成员栏 R5.6）。 */
+  selectedMember?: string | null;
+  /** URL 原有的列表筛选 / 来源参数：成员栏与子会话顶部条跳转时原样带上（R5）。 */
+  routeSearch?: SessionRouteSearch;
   /** PR4 实时通道：把本会话的运行态回传给外壳，侧栏选中行据此不等 10s 轮询。 */
   onRunStateChange?(state: SessionLiveRunState): void;
   /** 外壳（会话列表）知道的关联需求；缺时会话头与「需求」标签用会话上下文接口兜底。 */
@@ -426,11 +437,55 @@ export function SessionRuntime(props: {
       : linkedRequirement === null
         ? null
         : { title: linkedRequirement.title };
-  // 右栏标签记在浏览器里、跨会话沿用（会话右栏需求完整内容 4.4）：没有关联需求 / Lark 行的会话里，记的「需求」默认显示成「改动」；
+  const queryClient = useContext(QueryClientContext);
+  const selectedMember = props.selectedMember ?? null;
+  const routeSearch = props.routeSearch ?? {};
+  const [membersData, setMembersData] = useState<SessionMembersDto | null>(
+    () => queryClient?.getQueryData<SessionMembersDto>(sessionMembersQueryKey(props.sessionId)) ?? null,
+  );
+  // 部分外壳与测试不包 QueryClientProvider（同上文「不用 useQuery」的约定）：没有时不挂成员栏。
+  const canQueryMembers = queryClient !== undefined;
+
+  /** 当前会话时间线中委派条目的状态签名：变化时通知成员栏立即重取（主理会话成员栏 R4）。 */
+  const delegationSignature = useMemo(
+    () =>
+      projection.timeline
+        .filter((entry) => entry.kind === "delegation")
+        .map((entry) => `${entry.delegation.id}:${entry.delegation.status}:${entry.delegation.verdict ?? ""}:${String(entry.delegation.updatedAt)}`)
+        .join("|"),
+    [projection.timeline],
+  );
+  /** 组内会话（R4.1）：主理 + 执行分工、本身是委派子会话，或已有过委派记录。 */
+  const isGroupSession =
+    session !== null &&
+    canQueryMembers &&
+    (session.workMode === "lead" || session.relation === "delegate" || (membersData?.delegationCount ?? 0) > 0);
+  const membersCount = membersData === null ? undefined : 1 + membersData.workers.length;
+
+  /**
+   * 空闲执行成员空状态的信息（R5.6）：
+   * 只有成员数据已读到、当前属于组内会话、且该 member 在执行列表里且一个任务都没有时才成立；
+   * 未读到数据、成员不在组里、成员已有任务（含子会话已删除）或普通会话，均按未带 member 处理。
+   */
+  const emptyMemberInfo = useMemo(() => {
+    if (!isGroupSession || membersData === null) return null;
+    const worker = findEmptyMember(membersData, selectedMember);
+    if (worker === null) return null;
+    return {
+      agentId: worker.agentId,
+      agentName: worker.agentName || knownAgentName(worker.agentId) || worker.agentId,
+      modelKey: worker.modelKey,
+      leadSessionId: membersData.lead.sessionId,
+    };
+  }, [isGroupSession, membersData, selectedMember]);
+
+  // 右栏标签记在浏览器里、跨会话沿用（会话右栏需求完整内容 4.4；主理会话成员栏 R4.2）：
+  // 组内会话在这个会话里没点过别的标签时默认显示「成员」；不是组内会话时记下的「成员」退回「改动」；
+  // 没有关联需求 / Lark 行的会话里，记的「需求」默认显示成「改动」；
   // 在这个会话里点过的标签照点的显示（项目会话里点「需求」要看得到说明，独立复核 H1）。
   const [storedSideTab, storeSideTab] = usePersistentChoice<SidePanelTab>("suduo.session.sideTab", SIDE_PANEL_TABS, "changes");
   const [pickedSideTab, setPickedSideTab] = useState<SidePanelTab | null>(null);
-  const sideTab = pickedSideTab ?? shownSidePanelTab(storedSideTab, context.status === "ready" ? hasLinkedItem(context.value) : null);
+  const sideTab = pickedSideTab ?? shownSidePanelTab(storedSideTab, context.status === "ready" ? hasLinkedItem(context.value) : null, isGroupSession);
   const setSideTab = useCallback(
     (tab: SidePanelTab) => {
       setPickedSideTab(tab);
@@ -1284,6 +1339,20 @@ export function SessionRuntime(props: {
       <ChangesPanel
         tab={sideTab}
         onTabChange={setSideTab}
+        {...(isGroupSession
+          ? {
+              membersPanel: (
+                <MembersPanel
+                  sessionId={props.sessionId}
+                  activeSessionId={props.sessionId}
+                  selectedMember={emptyMemberInfo?.agentId ?? null}
+                  routeSearch={routeSearch}
+                  delegationSignature={delegationSignature}
+                />
+              ),
+              ...(membersCount === undefined ? {} : { membersCount }),
+            }
+          : {})}
         requirementPanel={
           <RequirementMaterials
             context={context}
@@ -1368,6 +1437,13 @@ export function SessionRuntime(props: {
 
   return (
     <>
+      {canQueryMembers && session !== null ? (
+        <SessionMembersSync
+          sessionId={props.sessionId}
+          delegationSignature={delegationSignature}
+          onData={setMembersData}
+        />
+      ) : null}
       {requestsActive ? (
         <div className="pointer-events-none fixed inset-x-0 top-0 z-50 h-0.5 overflow-hidden" aria-hidden="true">
           <div className="h-full w-1/3 animate-progress bg-primary motion-reduce:animate-none" />
@@ -1398,6 +1474,7 @@ export function SessionRuntime(props: {
                   onWorkMode: (saved: SessionDto) => {
                     setSession(saved);
                     props.onSessionChanged?.(saved);
+                    void queryClient?.invalidateQueries({ queryKey: sessionMembersQueryKey(props.sessionId) });
                   },
                 }
               : {})}
@@ -1413,7 +1490,7 @@ export function SessionRuntime(props: {
               : {})}
           />
         ) : null}
-        {session?.relation === "delegate" ? <DelegatedBar sessionId={session.id} /> : null}
+        {session?.relation === "delegate" ? <DelegatedBar sessionId={session.id} routeSearch={routeSearch} /> : null}
         {session ? <SessionLinksBar links={session.links} /> : null}
         <RulesNotice status={rulesStatus} onApply={applyRules} />
         {session ? (
@@ -1437,41 +1514,51 @@ export function SessionRuntime(props: {
         <PanelGroup orientation="horizontal" className="min-h-0 flex-1" defaultLayout={layout.defaultLayout} onLayoutChanged={layout.onLayoutChanged}>
           <Panel id="conversation" minSize={420}>
             <section className="flex h-full min-w-0 flex-col" aria-label={text.conversationLabel}>
-              {/* 回答里的项目文件链接点开在右侧文件面板（需求 4.6）。 */}
-              <MarkdownLinkContext.Provider value={markdownLinks}>
-                <ShareContext.Provider value={shareActions}>
-                  <ConversationStream
-                    key={props.sessionId}
-                    scrollCarryKey={`conversation-scroll:session:${props.sessionId}`}
-                    timeline={streamTimeline}
-                    historyLoading={historyLoading}
-                    now={now}
-                    actions={{
-                      projectId: props.projectId,
-                      onOpenAttachment: (path) => {
-                        setSideOpen(true);
-                        void openPreview(path);
-                      },
-                      onRevealAttachment: (path) => systemOpen(path, "reveal"),
-                      onOpenChange: openChange,
-                      displayPath,
-                      onViewChanges: () => {
-                        setDrawer(null);
-                        setSideOpen(true);
-                        setSideTab("changes");
-                      },
-                      // 房间任务会话只读：在这里重试等于私下追问，回答回不到房间；重试在房间消息上做。
-                      ...(roomTaskSession ? {} : { onRetry: retryTurn, onSwitchModel: () => setModelMenuOpen(true) }),
-                      // ADR-0004 红线：还原会覆盖 Codex 正在写的文件，有回合在跑时不提供（与环境页的还原一致）；
-                      // 在独立工作目录里干活的会话也不提供（检查点是原目录的，还原会改到原目录）。
-                      ...(running > 0 || isolated ? {} : { onRestoreBefore: (turn: TurnTimeline) => void restoreBefore(turn) }),
-                      // 认证失败（没登录、Key 无效）：去这家 Agent 详情页的「接入」（A3，需求 4.10）。
-                      ...(session === null ? {} : { onOpenAccess: () => navigateInApp(settingsHref(agentAccessTarget(session.agentId))) }),
-                    }}
-                    empty={<EmptyConversation />}
-                  />
-                </ShareContext.Provider>
-              </MarkdownLinkContext.Provider>
+              {/* 回答里的项目文件链接点开在右侧文件面板（需求 4.6）；查看空闲成员时换成空状态（R5.6）。 */}
+              {emptyMemberInfo !== null ? (
+                <MemberEmptyState
+                  agentId={emptyMemberInfo.agentId}
+                  agentName={emptyMemberInfo.agentName}
+                  modelKey={emptyMemberInfo.modelKey}
+                  leadSessionId={emptyMemberInfo.leadSessionId}
+                  routeSearch={routeSearch}
+                />
+              ) : (
+                <MarkdownLinkContext.Provider value={markdownLinks}>
+                  <ShareContext.Provider value={shareActions}>
+                    <ConversationStream
+                      key={props.sessionId}
+                      scrollCarryKey={`conversation-scroll:session:${props.sessionId}`}
+                      timeline={streamTimeline}
+                      historyLoading={historyLoading}
+                      now={now}
+                      actions={{
+                        projectId: props.projectId,
+                        onOpenAttachment: (path) => {
+                          setSideOpen(true);
+                          void openPreview(path);
+                        },
+                        onRevealAttachment: (path) => systemOpen(path, "reveal"),
+                        onOpenChange: openChange,
+                        displayPath,
+                        onViewChanges: () => {
+                          setDrawer(null);
+                          setSideOpen(true);
+                          setSideTab("changes");
+                        },
+                        // 房间任务会话只读：在这里重试等于私下追问，回答回不到房间；重试在房间消息上做。
+                        ...(roomTaskSession ? {} : { onRetry: retryTurn, onSwitchModel: () => setModelMenuOpen(true) }),
+                        // ADR-0004 红线：还原会覆盖 Codex 正在写的文件，有回合在跑时不提供（与环境页的还原一致）；
+                        // 在独立工作目录里干活的会话也不提供（检查点是原目录的，还原会改到原目录）。
+                        ...(running > 0 || isolated ? {} : { onRestoreBefore: (turn: TurnTimeline) => void restoreBefore(turn) }),
+                        // 认证失败（没登录、Key 无效）：去这家 Agent 详情页的「接入」（A3，需求 4.10）。
+                        ...(session === null ? {} : { onOpenAccess: () => navigateInApp(settingsHref(agentAccessTarget(session.agentId))) }),
+                      }}
+                      empty={<EmptyConversation />}
+                    />
+                  </ShareContext.Provider>
+                </MarkdownLinkContext.Provider>
+              )}
               {openDraftId === null ? null : <SharedDraftDialog draftId={openDraftId} onClose={() => setOpenDraftId(null)} />}
               {snapshotOpen ? (
                 <SnapshotDialog
@@ -1500,17 +1587,19 @@ export function SessionRuntime(props: {
                 onConfirm={() => void confirmRestore()}
               />
               <div className="shrink-0 px-6 pb-4">
-                <ApprovalDock
-                  approvals={approvals}
-                  agentName={session === null ? null : (session.agent?.displayName ?? (session.agentId === "codex" ? "Codex" : session.agentId))}
-                  onDecide={decideApproval}
-                  changesFor={changesForApproval}
-                  displayPath={displayPath}
-                  onViewPatch={(change) => {
-                    setDrawer({ mode: "patch", path: displayPath(change.path), diff: change.diff, label: text.pendingPatch });
-                    setSideOpen(true);
-                  }}
-                />
+                {emptyMemberInfo !== null ? null : (
+                  <ApprovalDock
+                    approvals={approvals}
+                    agentName={session === null ? null : (session.agent?.displayName ?? (session.agentId === "codex" ? "Codex" : session.agentId))}
+                    onDecide={decideApproval}
+                    changesFor={changesForApproval}
+                    displayPath={displayPath}
+                    onViewPatch={(change) => {
+                      setDrawer({ mode: "patch", path: displayPath(change.path), diff: change.diff, label: text.pendingPatch });
+                      setSideOpen(true);
+                    }}
+                  />
+                )}
                 {stopMismatch !== null && (
                   <div
                     className="mx-auto mb-2 flex w-full max-w-[760px] items-center gap-2 rounded-md bg-muted px-3 py-2 text-small text-foreground"
@@ -1557,70 +1646,75 @@ export function SessionRuntime(props: {
                     />
                   )}
                   <Composer
-                    disabled={!session}
+                    disabled={!session || emptyMemberInfo !== null}
                     projectId={props.projectId}
                     projectRoot={projectRoot}
                     sessionId={props.sessionId}
                     skills={skills}
                     skillPath={skillPath}
-                    usage={projection.usage}
+                    usage={emptyMemberInfo === null ? projection.usage : null}
                     lastUserText={lastUserText}
                     referencesSessions={referencesSessions}
-                    {...(canDelegate ? { delegateAgents, onDelegate: delegate } : {})}
+                    {...(emptyMemberInfo === null ? {} : { placeholder: t.collab.members.empty.composerPlaceholder(emptyMemberInfo.agentName) })}
+                    {...(canDelegate && emptyMemberInfo === null ? { delegateAgents, onDelegate: delegate } : {})}
                     {...(prefill === null || prefill.sessionId !== props.sessionId ? {} : { initialDraft: prefill.text, draftKey: prefill.sessionId })}
-                    runState={{
-                      status: headStatus,
-                      ...(backgroundOnlyCount > 0 ? { backgroundCount: backgroundOnlyCount } : {}),
-                      stepText:
-                        activeMeta !== undefined
-                          ? stepText(activeMeta.currentStep ?? null, t)
-                          : projection.backgroundTasks[0] !== undefined
-                            ? [projection.backgroundTasks[0].title, projection.backgroundTasks[0].detail].filter(Boolean).join(" · ")
-                            : null,
-                      elapsedMs,
-                      pendingApprovals: approvals.length,
-                      stopping:
-                        stopping !== null &&
-                        (stopping.turnId === "" ? backgroundOnlyCount > 0 : activeTurnId === stopping.turnId),
-                      onStop: () => {
-                        if (activeTurnId === null) {
-                          if (backgroundOnlyCount > 0) stopBackground();
-                          return;
-                        }
-                        // 还有没做完的委派：问一句是否一并停止（需求 4.11 停止级联）。
-                        if (activeDelegations > 0) setCascadeTurn(activeTurnId);
-                        else stopTurn(activeTurnId);
-                      },
-                      onJumpToApproval: () => {
-                        document.querySelector('[data-testid="approval-card"]')?.scrollIntoView({ behavior: "smooth", block: "center" });
-                      },
-                    }}
-                    queue={{
-                      items: queue.items,
-                      status: queue.status,
-                      pausedReason: queue.pausedReason,
-                      onEnqueue: (draft) =>
-                        setQueue((current) =>
-                          enqueueItem(current, {
-                            id: crypto.randomUUID(),
-                            text: draft.text,
-                            ...(draft.skill === undefined ? {} : { skill: draft.skill }),
-                            attachmentIds: draft.attachmentIds,
-                            ...(draft.attachments === undefined ? {} : { attachments: draft.attachments }),
-                          })),
-                      onRemove: (id) => setQueue((current) => removeQueueItem(current, id)),
-                      onUpdate: (id, text) => setQueue((current) => updateQueueItem(current, id, text)),
-                      onTake: (id) => {
-                        const taken = takeQueueItem(queue, id);
-                        if (taken.item !== null) {
-                          setQueue(taken.state);
-                        }
-                        return taken.item;
-                      },
-                      onResume: () => setQueue((current) => resumeQueue(current)),
-                    }}
+                    {...(emptyMemberInfo !== null
+                      ? {}
+                      : {
+                          runState: {
+                            status: headStatus,
+                            ...(backgroundOnlyCount > 0 ? { backgroundCount: backgroundOnlyCount } : {}),
+                            stepText:
+                              activeMeta !== undefined
+                                ? stepText(activeMeta.currentStep ?? null, t)
+                                : projection.backgroundTasks[0] !== undefined
+                                  ? [projection.backgroundTasks[0].title, projection.backgroundTasks[0].detail].filter(Boolean).join(" · ")
+                                  : null,
+                            elapsedMs,
+                            pendingApprovals: approvals.length,
+                            stopping:
+                              stopping !== null &&
+                              (stopping.turnId === "" ? backgroundOnlyCount > 0 : activeTurnId === stopping.turnId),
+                            onStop: () => {
+                              if (activeTurnId === null) {
+                                if (backgroundOnlyCount > 0) stopBackground();
+                                return;
+                              }
+                              // 还有没做完的委派：问一句是否一并停止（需求 4.11 停止级联）。
+                              if (activeDelegations > 0) setCascadeTurn(activeTurnId);
+                              else stopTurn(activeTurnId);
+                            },
+                            onJumpToApproval: () => {
+                              document.querySelector('[data-testid="approval-card"]')?.scrollIntoView({ behavior: "smooth", block: "center" });
+                            },
+                          },
+                          queue: {
+                            items: queue.items,
+                            status: queue.status,
+                            pausedReason: queue.pausedReason,
+                            onEnqueue: (draft) =>
+                              setQueue((current) =>
+                                enqueueItem(current, {
+                                  id: crypto.randomUUID(),
+                                  text: draft.text,
+                                  ...(draft.skill === undefined ? {} : { skill: draft.skill }),
+                                  attachmentIds: draft.attachmentIds,
+                                  ...(draft.attachments === undefined ? {} : { attachments: draft.attachments }),
+                                })),
+                            onRemove: (id) => setQueue((current) => removeQueueItem(current, id)),
+                            onUpdate: (id, text) => setQueue((current) => updateQueueItem(current, id, text)),
+                            onTake: (id) => {
+                              const taken = takeQueueItem(queue, id);
+                              if (taken.item !== null) {
+                                setQueue(taken.state);
+                              }
+                              return taken.item;
+                            },
+                            onResume: () => setQueue((current) => resumeQueue(current)),
+                          },
+                        })}
                     settingsSlot={
-                      session ? (
+                      session && emptyMemberInfo === null ? (
                         <ApprovalModeSwitcher
                           approvalModeLocked={approvalLock.locked}
                           {...(approvalLock.max === undefined ? {} : { maxApprovalMode: approvalLock.max })}
@@ -1637,7 +1731,8 @@ export function SessionRuntime(props: {
                     }
                     modelSlot={
                       // 不支持切换模型的 Agent 不出现模型选择（需求 4.3 / R8）；ACP 的模型要会话报了配置项才知道（A4）。
-                      session && (session.agent?.capabilities.includes("model_switch") !== false || projection.threadSettings?.model != null) ? (
+                      // 空闲成员空状态不显示主理的模型切换器（R5.6）。
+                      session && emptyMemberInfo === null && (session.agent?.capabilities.includes("model_switch") !== false || projection.threadSettings?.model != null) ? (
                         <SessionModelSwitcher
                           session={session}
                           provider={modelProvider}

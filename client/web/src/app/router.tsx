@@ -341,6 +341,8 @@ type SessionsSearch = {
   remoteProjectId?: string;
   filter?: Exclude<SessionFilter, "all">;
   source?: "general" | "lark" | "suduo";
+  /** 空闲执行成员空状态（主理会话成员栏 R5.6）。 */
+  member?: string;
 };
 
 /** 会话列表筛选与来源写在 URL 里（技术设计 §9.1；会话列表按来源分组与置顶 R1），可分享、可回退；「全部」不写。 */
@@ -409,7 +411,10 @@ const sessionsRoute = createRoute({
 const sessionDetailRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/sessions/$sessionId",
-  validateSearch: (search: Record<string, unknown>): Pick<SessionsSearch, "filter" | "source"> => sessionFilterSearch(search),
+  validateSearch: (search: Record<string, unknown>): Pick<SessionsSearch, "filter" | "source" | "member"> => ({
+    ...sessionFilterSearch(search),
+    ...(typeof search["member"] === "string" && search["member"].trim() !== "" ? { member: search["member"] } : {}),
+  }),
   component: SessionsRoute,
 });
 

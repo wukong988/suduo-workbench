@@ -11,6 +11,7 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import type {
+  SessionDelegationSummaryDto,
   SessionListItemDto,
   SessionMarkDto,
   SessionMarkKind,
@@ -71,7 +72,10 @@ import {
   allGroupsOf,
   buildSourceList,
   containerKeys,
-  endedAtOf,
+  findMatchedFoldedChild,
+  foldDelegated,
+  foldEligibleSessions,
+  formatDelegationSummary,
   GROUP_PREVIEW_LIMIT,
   groupMarkCounts,
   groupAttention,
@@ -80,6 +84,8 @@ import {
   lastActivity,
   matchesFilter,
   matchesSearch,
+  matchesStatusWithFolded,
+  memberAgentIds,
   nestByParent,
   orderGroupSessions,
   pendingApprovalCount,
@@ -116,6 +122,61 @@ import {
 
 /** 按住移动 5 像素才算拖（只是点一下照常打开会话 / 折叠组）；放在模块里，免得每次渲染都重建传感器的监听（复核 L7）。 */
 const POINTER_SENSOR_OPTIONS = { activationConstraint: { distance: 5 } };
+
+const NO_AGENT_NAMES: ReadonlyMap<string, string> = new Map();
+
+/**
+ * 行上「从哪来」的那一句：接着做的写「接续自」，委派 / 评审子会话单独显示时（上级不在当前列表里，主理会话成员栏 R1.2）
+ * 写「委派自 / 评审」；父会话一个都找不到、或是试做会话时不写。
+ */
+function parentLabelOf(item: SessionListItemDto, titles: ReadonlyMap<string, string>, t: Messages): string | null {
+  const title = item.parentSessionId == null ? undefined : titles.get(item.parentSessionId);
+  if (title === undefined) return null;
+  if (item.relation === "continue") return t.sessionLinks.list.continuedFrom(title);
+  if (item.relation === "delegate") return t.sessionLinks.list.delegatedFrom(title);
+  if (item.relation === "review") return t.sessionLinks.list.reviewOf(title);
+  return null;
+}
+
+/** 成员叠放头像最多显示几个，多出来的显示 +N（主理会话成员栏 R2）。 */
+const MAX_MEMBER_AVATARS = 3;
+
+/** 各家 Agent 小头像的语义配色（仅使用 tokens.css 的设计令牌，亮暗两套自动适配）。 */
+const AGENT_AVATAR_TONES: Readonly<Record<string, string>> = {
+  "claude-code": "bg-warning-soft text-warning",
+  agy: "bg-primary-soft text-primary-text",
+  codex: "bg-success-soft text-success",
+  gemini: "bg-lark-violet-soft text-status-refine",
+  opencode: "bg-lark-turquoise-soft text-status-test",
+};
+
+const FALLBACK_AVATAR_TONES = [
+  "bg-primary-soft text-primary-text",
+  "bg-warning-soft text-warning",
+  "bg-success-soft text-success",
+  "bg-muted text-muted-foreground",
+] as const;
+
+function agentAvatarTone(agentId: string): string {
+  const known = AGENT_AVATAR_TONES[agentId];
+  if (known !== undefined) return known;
+  let hash = 0;
+  for (let index = 0; index < agentId.length; index += 1) {
+    hash = (hash * 31 + agentId.charCodeAt(index)) >>> 0;
+  }
+  return FALLBACK_AVATAR_TONES[hash % FALLBACK_AVATAR_TONES.length] ?? "bg-muted text-muted-foreground";
+}
+
+function resolveAgentName(agentId: string | undefined, agentNames: ReadonlyMap<string, string>, fallbackDisplayName?: string): string {
+  if (agentId === undefined || agentId === "") return fallbackDisplayName ?? "";
+  return agentNames.get(agentId) ?? fallbackDisplayName ?? agentId;
+}
+
+function agentInitial(name: string): string {
+  const trimmed = name.trim();
+  if (trimmed === "") return "?";
+  return Array.from(trimmed)[0]?.toUpperCase() ?? "?";
+}
 
 /**
  * 这一项还在这一处所属的范围里吗（会话没删）：组这一层认组键，组里认会话；置顶区一律不放回（复核 M1、L1）。
@@ -175,6 +236,7 @@ export function SessionList({
   onDelete,
   countItems,
   onOpenRoom,
+  agentNames = NO_AGENT_NAMES,
   source = "all",
   onSourceChange,
   larkAvailable = false,
@@ -214,6 +276,8 @@ export function SessionList({
   countItems?: SessionListItemDto[];
   /** 房间任务：回到讨论里对应的话题。 */
   onOpenRoom?(item: SessionListItemDto): void;
+  /** 本机 Agent 的显示名（成员徽标、搜索命中提示用，主理会话成员栏 R2、R3）；缺的退回 agentId。 */
+  agentNames?: ReadonlyMap<string, string>;
   /** 来源切换；不传 onSourceChange 时不显示切换（只看「全部」）。 */
   source?: SessionSource;
   onSourceChange?(source: SessionSource): void;
@@ -271,29 +335,57 @@ export function SessionList({
   const [renaming, setRenaming] = useState<string | null>(null);
   // 正在改名时别的标签页切了语言：等改完再按新语言重建，免得改到一半的名字丢掉。
   useLossCheck(renaming !== null);
+  const roomTasks = filter === "room-tasks";
+  const leftProjects = filter === "left-projects";
+  // 房间任务与「已不在的项目」都是平铺的按天列表，不按来源分组、不拖动排序。
+  const flatList = roomTasks || leftProjects;
+  // 分栏（会话列表已结束分栏 R2）：「全部」不含已结束的，「已结束」只含它们，「运行中」「需要我」都含。
+  const view = sessionListViewOf(filter);
+  const endedView = view === "ended";
+  // 先定出当前来源与分栏下有资格显示的会话，再收拢（主理会话成员栏 R1.2）：
+  // 同一份收拢结果用于高亮祖先行、状态筛选、搜索命中、折叠组汇总与拖动排序的可见键。
+  const currentFold = flatList
+    ? foldDelegated(items)
+    : foldEligibleSessions(items, { source, view, ...(marks === undefined ? {} : { marks }) });
+  const { visible, folded, ancestorOf } = currentFold;
+  // 打开的是被收起的子会话时，高亮它对应的可见祖先行（R5.4）；子会话单独显示时不在 ancestorOf 里，高亮它自己。
+  const highlightedSessionId = activeSessionId === null ? null : (ancestorOf.get(activeSessionId) ?? activeSessionId);
   const statuses = new Map(items.map((item) => [item.id, rowStatus(item, live)]));
   const statusOf = (item: SessionListItemDto): SessionUiStatus => statuses.get(item.id) ?? "idle";
   const titles = new Map(items.map((item) => [item.id, item.title]));
-  const counted = countItems ?? items;
+  const countSource = countItems ?? items;
+  const countFilterSource: SessionSource = flatList ? "all" : source;
+  // 「运行中 / 需要我」分栏的 view 是 both；当前视图恰好一致时直接复用 currentFold。
+  const statusCountFold =
+    countItems === undefined && !flatList && view === "both"
+      ? currentFold
+      : foldEligibleSessions(countSource, { source: countFilterSource, view: "both" });
   const countStatus = (item: SessionListItemDto) => statuses.get(item.id) ?? rowStatus(item, live);
-  const runningCount = counted.filter((item) => matchesFilter(countStatus(item), "running")).length;
-  const needsMeCount = counted.filter((item) => matchesFilter(countStatus(item), "needs-me")).length;
+  const runningCount = statusCountFold.visible.filter((item) =>
+    matchesStatusWithFolded(item, statusCountFold.folded, (entry) => matchesFilter(countStatus(entry), "running")),
+  ).length;
+  const needsMeCount = statusCountFold.visible.filter((item) =>
+    matchesStatusWithFolded(item, statusCountFold.folded, (entry) => matchesFilter(countStatus(entry), "needs-me")),
+  ).length;
 
   // 拖完、移动完先按新顺序显示，不等页面把缓存改好（不然松手那一下会先弹回原位再跳过去）；
   // 页面给的顺序一变（保存成功、失败回滚、别处改了）就以页面的为准。
   const [pendingOrder, setPendingOrder] = useState<{ base: ListOrder | undefined; container: string; keys: readonly string[] } | null>(null);
   const effectiveOrder = pendingOrder !== null && pendingOrder.base === order ? withContainerOrder(order, pendingOrder.container, pendingOrder.keys) : order;
 
-  const roomTasks = filter === "room-tasks";
-  const leftProjects = filter === "left-projects";
-  // 房间任务与「已不在的项目」都是平铺的按天列表，不按来源分组、不拖动排序。
-  const flatList = roomTasks || leftProjects;
-  const roomVisible = flatList ? items.filter((item) => matchesFilter(statusOf(item), filter) && matchesSearch(item, keyword)) : [];
+  const flatSearchHits = new Map<string, SessionListItemDto>();
+  const roomVisible = flatList
+    ? visible.filter((item) => {
+        if (!matchesStatusWithFolded(item, folded, (entry) => matchesFilter(statusOf(entry), filter))) return false;
+        const hitChild = findMatchedFoldedChild(item, folded, keyword);
+        const selfMatched = matchesSearch(item, keyword);
+        if (!selfMatched && hitChild === null) return false;
+        if (hitChild !== null) flatSearchHits.set(item.id, hitChild);
+        return true;
+      })
+    : [];
   const fallbackOption = groupFallbacks === undefined ? {} : { fallbacks: groupFallbacks };
   const markOption = marks === undefined ? {} : { marks };
-  // 分栏（会话列表已结束分栏 R2）：「全部」不含已结束的，「已结束」只含它们，「运行中」「需要我」都含。
-  const view = sessionListViewOf(filter);
-  const endedView = view === "ended";
   const model: SourceListModel | null = flatList
     ? null
     : buildSourceList(items, {
@@ -302,10 +394,12 @@ export function SessionList({
         statusMatches: (item) => matchesFilter(statusOf(item), filter),
         keyword,
         view,
+        folded: currentFold,
         ...fallbackOption,
         ...markOption,
         ...(effectiveOrder === undefined ? {} : { order: effectiveOrder }),
       });
+  const searchHits: ReadonlyMap<string, SessionListItemDto> = flatList ? flatSearchHits : (model?.searchHits ?? new Map());
   // 「全部」里看不到的已结束的（同样的来源与搜索词）：搜到时提示「已结束里还有 n 个匹配」，全都结束了时说明去哪看（4.4）。
   const endedHere =
     view === "active" && marks !== undefined
@@ -314,8 +408,16 @@ export function SessionList({
           0,
         )
       : 0;
-  // 「已结束」旁的状态点：已结束的会话里最需要处理的（同组头汇总，4.1）。
-  const endedAttention = groupAttention(counted.filter((item) => endedAtOf(item, marks) !== null).map(countStatus));
+  // 「已结束」旁的状态点：已结束分栏里有资格显示的会话（含其被收起的子会话）里最需要处理的（同组头汇总，4.1）。
+  const endedAttentionFold =
+    countItems === undefined && !flatList && view === "ended"
+      ? currentFold
+      : foldEligibleSessions(countSource, { source: countFilterSource, view: "ended", ...(marks === undefined ? {} : { marks }) });
+  const endedAttention = groupAttention(
+    endedAttentionFold.visible
+      .flatMap((item) => [item, ...(endedAttentionFold.folded.get(item.id) ?? [])])
+      .map(countStatus),
+  );
   // 「运行中」「需要我」筛选或搜索时命中的组临时全部展开、不受 5 条限制（不改记住的折叠，R6）。
   const forceExpand = filter === "running" || filter === "needs-me" || keyword.trim() !== "";
   const pinned = new Set(pins.map(pinKey));
@@ -353,20 +455,20 @@ export function SessionList({
       return next;
     });
 
-  // 打开的会话在折叠的组里：展开这一组（每个会话在每一份折叠记忆里只做一次，之后人再折叠不拉回来）。
+  // 打开的会话（或其被收起子会话的祖先）在折叠的组里：展开这一组（每个会话在每一份折叠记忆里只做一次，之后人再折叠不拉回来）。
   // 排在 5 条之后的不靠这里：渲染时把它所在组的显示条数放宽到包含它，之后被挤到后面也看得见（R6）。
-  const activeSpot = model === null || activeSessionId === null ? null : locateSession(model, activeSessionId);
+  const activeSpot = model === null || highlightedSessionId === null ? null : locateSession(model, highlightedSessionId);
   const revealed = useRef<string | null>(null);
   const activeGroupKey = activeSpot?.key ?? null;
   useEffect(() => {
     // 标记读到之前不展开：它可能马上被挪到另一栏（复核 M1）。筛选或搜索时本来就全部展开，不写记住的折叠。
     // 按折叠记忆分开记：「全部」与「运行中 / 需要我」共用一份，在它们之间切换不再展开一次（已结束分栏复核 M2）。
-    const revealKey = `${endedView ? "ended" : "active"}\n${activeSessionId ?? ""}`;
-    if (!marksReady || forceExpand || activeSessionId === null || activeGroupKey === null || revealed.current === revealKey) return;
+    const revealKey = `${endedView ? "ended" : "active"}\n${highlightedSessionId ?? ""}`;
+    if (!marksReady || forceExpand || highlightedSessionId === null || activeGroupKey === null || revealed.current === revealKey) return;
     revealed.current = revealKey;
     if (collapsed.has(activeGroupKey)) setGroupCollapsed(activeGroupKey, false);
     // 只看选中会话所在的组；折叠状态的变化不该重新触发。
-  }, [activeSessionId, activeGroupKey, marksReady, endedView, forceExpand]);
+  }, [highlightedSessionId, activeGroupKey, marksReady, endedView, forceExpand]);
 
   // 置顶 / 取消、「移动」后行或组会挪到别处，原来的「…」按钮没了或挪了位置：等置顶列表或顺序变了，把焦点放到挪过去之后的「…」上
   // （否则菜单关闭时焦点落回页面开头，用键盘的人要从头 Tab）。
@@ -424,6 +526,7 @@ export function SessionList({
    * 再把记下顺序里这会儿置顶着（不在这一处）的项按原位置放回去（复核 M1），取消置顶后回到原位。置顶区本身不放回：取消置顶的再置顶排最上面。
    */
   // 不带标记：标了已完成的不在这一处显示，但在完整顺序里照常占着自己的位置，取消后回到原位（会话列表标记与备注卡片 R4，复核 L3）。
+  // 判定记下的键还算不算这一处的用完整 items：暂时被收起的子会话键也保留，再次单独显示时回到原位（不渲染成拖动目标）。
   const fullKeysOf = (container: string): string[] =>
     keepHidden(
       containerKeys(
@@ -457,13 +560,13 @@ export function SessionList({
     return key;
   };
   /**
-   * 挪动的底稿：以看得见的先后为准，看不见的（已结束、别的来源、置顶着的）按完整顺序里的位置插回去（已结束分栏复核 M1）。
+   * 挪动的底稿：以看得见的先后为准，看不见的（已结束、别的来源、置顶着的、被收起但记过位置的子会话）按完整顺序里的位置插回去（已结束分栏复核 M1）。
    * 没拖过时两边的默认顺序可能对不上——组按看得见的会话算最近活动、子会话按自己的时间排——直接在完整顺序上挪会挪反或不动。
    */
   const baseKeysOf = (container: string): string[] => {
     const full = fullKeysOf(container);
     const present = new Set(full);
-    const shown = [...new Set(visibleKeysOf(container).map((key) => anchorIn(present, key)))].filter((key) => present.has(key));
+    const shown = [...new Set(visibleKeysOf(container).map((key) => anchorIn(present, key)))];
     return keepHidden(shown, full, () => true);
   };
   const reorder = (container: string, activeKey: string, overKey: string): string[] | null => {
@@ -550,17 +653,19 @@ export function SessionList({
     const move = place === undefined || nested ? undefined : moveAction(place.container, sessionItemKey(item.id), menuTrigger(rowScope(item.id)), place.onMoved);
     const card = rowCard(item);
     const mark = marks?.get(sessionItemKey(item.id));
+    const searchHit = searchHits.get(item.id);
     return (
       <SessionRow
         key={item.id}
         item={item}
         nested={nested}
-        parentTitle={item.relation === "continue" && item.parentSessionId ? (titles.get(item.parentSessionId) ?? null) : null}
+        parentLabel={parentLabelOf(item, titles, t)}
         status={statusOf(item)}
         pending={pendingApprovalCount(item, live)}
-        active={item.id === activeSessionId}
+        active={item.id === highlightedSessionId}
         projectName={projectName(item)}
         leftProject={leftProject?.(item) === true}
+        agentNames={agentNames}
         renaming={renaming === item.id}
         onOpen={() => onOpen(item)}
         onStartRename={() => setRenaming(item.id)}
@@ -571,6 +676,7 @@ export function SessionList({
         onCancelRename={() => setRenaming(null)}
         onArchive={() => onArchive(item)}
         onDelete={() => onDelete(item)}
+        {...(searchHit === undefined ? {} : { searchHit, onOpenHit: () => onOpen(searchHit) })}
         {...(pin === undefined ? {} : { pin })}
         {...(move === undefined ? {} : { move })}
         {...(place === undefined || nested ? {} : { drag: place.drag })}
@@ -634,7 +740,9 @@ export function SessionList({
     const shown = expandedAll ? entries : entries.slice(0, Math.max(GROUP_PREVIEW_LIMIT, activeIndex + 1));
     const hidden = entries.length - shown.length;
     const { number, title, name } = groupLabel(group, text);
-    const attention = isCollapsed ? groupAttention(group.items.map(statusOf)) : null;
+    const attention = isCollapsed
+      ? groupAttention(group.items.flatMap((item) => [item, ...(folded.get(item.id) ?? [])]).map(statusOf))
+      : null;
     const isPinned = pinned.has(group.key);
     const requirementGroup = group.kind !== "general" && group.targetId !== null;
     const pinKind = group.kind === "general" ? null : group.kind;
@@ -669,7 +777,7 @@ export function SessionList({
     // 「移动」把行挪到 5 条之后：展开这一组，挪过去的行看得见、焦点也落得下。
     const revealMoved = (id: string, next: readonly string[]) => {
       if (expandedAll) return;
-      const index = nestByParent(orderGroupSessions(group.items, next)).findIndex((entry) => entry.item.id === id);
+      const index = nestByParent(orderGroupSessions(group.items, next, items)).findIndex((entry) => entry.item.id === id);
       if (index >= shown.length) toggleShowAll(group.key, true);
     };
     const renderHeader = (drag: DragHandle, card: MarkCardHandle | null) => (
@@ -915,18 +1023,19 @@ export function SessionList({
     if (dragging === null) return null;
     // 行显示行本身；组只显示组头（长组整块跟着走太占地方）。
     if (dragging.key.startsWith("session:")) {
-      const item = items.find((entry) => sessionItemKey(entry.id) === dragging.key);
+      const item = visible.find((entry) => sessionItemKey(entry.id) === dragging.key);
       if (item === undefined) return null;
       return (
         <ul className="m-0 list-none rounded-md bg-card p-0 shadow-lg ring-1 ring-border">
           <SessionRow
             item={item}
             nested={false}
-            parentTitle={null}
+            parentLabel={null}
             status={statusOf(item)}
             pending={pendingApprovalCount(item, live)}
-            active={item.id === activeSessionId}
+            active={item.id === highlightedSessionId}
             projectName={projectName(item)}
+            agentNames={agentNames}
             renaming={false}
             preview
             onOpen={noop}
@@ -1227,7 +1336,7 @@ export function SessionList({
         <EndStaleDialog
           open={endStaleOpen}
           onOpenChange={setEndStaleOpen}
-          items={items}
+          items={visible}
           marks={marks}
           pins={pins}
           statusOf={statusOf}
@@ -1454,15 +1563,82 @@ interface RowCard {
   onUpdate: MarkUpdater;
 }
 
+/** 成员徽标（主理会话成员栏 R2）：16px 圆角方块叠放头像 + 摘要文字（「执行中 N · 待验收 N」，两项为 0 只显示头像）。 */
+function MemberDelegationBadge({
+  item,
+  summary,
+  agentNames,
+}: {
+  item: SessionListItemDto;
+  summary: SessionDelegationSummaryDto;
+  agentNames: ReadonlyMap<string, string>;
+}) {
+  const t = useT();
+  const ids = memberAgentIds(item);
+  const shown = ids.slice(0, MAX_MEMBER_AVATARS);
+  const overflow = ids.length - shown.length;
+  const resolvedNames = ids.map((id) => resolveAgentName(id, agentNames, id === item.agentId ? item.agent?.displayName : undefined));
+  const summaryText = formatDelegationSummary(summary, t);
+  const badgeTone = summary.running > 0 ? "bg-primary-soft text-primary-text" : "bg-warning-soft text-warning";
+
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1.5" data-testid="session-row-members">
+      {shown.length === 0 ? null : (
+        <span
+          className="inline-flex shrink-0 items-center"
+          title={t.sessions.delegation.membersTitle(resolvedNames.join(t.sessions.delegation.separator))}
+          data-testid="session-row-member-avatars"
+        >
+          {shown.map((id, index) => {
+            const name = resolveAgentName(id, agentNames, id === item.agentId ? item.agent?.displayName : undefined);
+            return (
+              <span
+                key={id}
+                className={cn(
+                  "inline-flex size-4 shrink-0 items-center justify-center rounded-xs text-[10px] leading-none font-semibold ring-1 ring-card select-none",
+                  index > 0 && "-ml-1",
+                  agentAvatarTone(id),
+                )}
+                data-testid="session-row-member-avatar"
+                data-agent-id={id}
+              >
+                {agentInitial(name)}
+              </span>
+            );
+          })}
+          {overflow > 0 ? (
+            <span
+              className="-ml-1 inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-xs bg-muted px-0.5 text-[10px] leading-none font-medium text-muted-foreground ring-1 ring-card select-none"
+              data-testid="session-row-member-overflow"
+            >
+              {t.sessions.delegation.moreAgents(overflow)}
+            </span>
+          ) : null}
+        </span>
+      )}
+      {summaryText === "" ? null : (
+        <span
+          className={cn("inline-flex min-w-0 items-center gap-1 rounded-xs px-1.5 py-0.5 text-caption leading-4 font-medium", badgeTone)}
+          data-testid="session-row-delegation-summary"
+        >
+          {summary.running > 0 ? <span className="size-1.5 shrink-0 animate-breathe-soft rounded-full bg-primary" aria-hidden="true" /> : null}
+          <span className="truncate">{summaryText}</span>
+        </span>
+      )}
+    </span>
+  );
+}
+
 function SessionRow({
   item,
   nested,
-  parentTitle,
+  parentLabel,
   status,
   pending,
   active,
   projectName,
   leftProject = false,
+  agentNames,
   renaming,
   onOpen,
   onStartRename,
@@ -1471,6 +1647,8 @@ function SessionRow({
   onArchive,
   onDelete,
   onOpenRoom,
+  searchHit,
+  onOpenHit,
   pin,
   move,
   drag,
@@ -1482,8 +1660,8 @@ function SessionRow({
   item: SessionListItemDto;
   /** 接着做 / 委派出来、排在父会话后面的会话：缩进一级（多 Agent 协作 S7）。 */
   nested: boolean;
-  /** 接续自的会话标题（父会话在列表里才有）。 */
-  parentTitle: string | null;
+  /** 「接续自 / 委派自 / 评审」那一句（父会话在列表里才有，parentLabelOf）。 */
+  parentLabel: string | null;
   status: ReturnType<typeof rowStatus>;
   /** 等你确认的数量。 */
   pending: number;
@@ -1491,6 +1669,8 @@ function SessionRow({
   projectName: string;
   /** 所属项目已不在我的项目列表里。 */
   leftProject?: boolean;
+  /** 本机 Agent 的显示名查表（来自 localAgentsQuery）。 */
+  agentNames: ReadonlyMap<string, string>;
   renaming: boolean;
   onOpen(): void;
   onStartRename(): void;
@@ -1499,6 +1679,9 @@ function SessionRow({
   onArchive(): void;
   onDelete(): void;
   onOpenRoom?(): void;
+  /** 搜索命中被收起的子会话（主理会话成员栏 R3）：行下面显示淡色提示，点它打开子会话。 */
+  searchHit?: SessionListItemDto;
+  onOpenHit?(): void;
   /** 普通会话置顶自己、需求会话置顶整条需求（R8）；房间任务没有。 */
   pin?: RowPinAction;
   /** 「移动」子菜单（能拖的顶层行才有）。 */
@@ -1521,10 +1704,19 @@ function SessionRow({
   const agentName = item.agent?.displayName ?? item.agentId ?? "";
   const previewText = item.preview === null ? null : `${item.preview.role === "user" ? text.previewFromYou : ""}${item.preview.text}`;
   const title = item.title || t.conversation.untitled;
+  const delegationSummary = item.delegationSummary;
+  const hasDelegationText = delegationSummary !== undefined && (delegationSummary.running > 0 || delegationSummary.awaiting > 0);
+  const searchHitLabel =
+    searchHit === undefined
+      ? null
+      : t.sessions.delegation.searchHit(
+          resolveAgentName(searchHit.agentId, agentNames, searchHit.agent?.displayName),
+          searchHit.title || t.conversation.untitled,
+        );
   const renderItem = (handle: MarkCardHandle | null) => (
     <li
       className={cn(
-        "group/row relative flex items-start rounded-md",
+        "group/row relative flex flex-col rounded-md",
         active ? "bg-muted-strong" : "hover:bg-muted",
         nested && "ml-4",
       )}
@@ -1564,7 +1756,7 @@ function SessionRow({
           <button
             ref={drag?.activatorRef}
             type="button"
-            className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-md px-2 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex w-full min-w-0 flex-col gap-0.5 rounded-md px-2 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
             aria-current={active ? "page" : undefined}
             onClick={onOpen}
             {...(preview ? { tabIndex: -1 } : {})}
@@ -1591,8 +1783,10 @@ function SessionRow({
                   <span className="truncate">{roomTask.roomName}</span>
                 </span>
               )}
-              {/* 来源交给组头（会话列表按来源分组与置顶 4.4）；Agent 名一律显示（R11）。 */}
-              {agentName === "" ? null : (
+              {delegationSummary !== undefined ? (
+                <MemberDelegationBadge item={item} summary={delegationSummary} agentNames={agentNames} />
+              ) : agentName === "" ? null : (
+                /* 来源交给组头（会话列表按来源分组与置顶 4.4）；Agent 名一律显示（R11）。 */
                 <span className="shrink-0 rounded-xs bg-muted px-1 text-muted-foreground" title={t.agents.badge(agentName)} data-testid="session-row-agent">
                   {agentName}
                 </span>
@@ -1607,14 +1801,26 @@ function SessionRow({
                   {text.awaitingApproval(pending)}
                 </span>
               ) : null}
-              {parentTitle === null || nested ? null : (
+              {parentLabel === null || nested ? null : (
                 <span className="shrink-0 truncate text-muted-foreground" data-testid="session-row-continued-from">
-                  {t.sessionLinks.list.continuedFrom(parentTitle)}
+                  {parentLabel}
                 </span>
               )}
-              <span className="min-w-0 truncate">{previewText ?? projectName}</span>
+              {hasDelegationText ? null : <span className="min-w-0 truncate">{previewText ?? projectName}</span>}
             </span>
           </button>
+          {searchHit === undefined || searchHitLabel === null || preview ? null : (
+            <button
+              type="button"
+              className="mx-2 mb-1.5 ml-7.5 flex min-w-0 items-center rounded-xs border-l-2 border-primary bg-card/80 px-2 py-0.5 text-left text-caption text-subtle-foreground outline-none hover:bg-card hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              title={searchHitLabel}
+              onClick={onOpenHit}
+              data-testid="session-row-search-hit"
+              data-hit-session-id={searchHit.id}
+            >
+              <span className="truncate">{searchHitLabel}</span>
+            </button>
+          )}
           {preview ? null : (
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
@@ -1690,7 +1896,7 @@ function SessionRow({
           status={status}
           pending={pending}
           lastActivityAt={lastActivity(item)}
-          parentTitle={parentTitle}
+          parentLabel={parentLabel}
           groupName={card.groupName}
           onUpdate={card.onUpdate}
           control={control}

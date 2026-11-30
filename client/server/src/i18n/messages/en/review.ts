@@ -7,7 +7,7 @@ export const review: typeof zhReview = {
       description:
         "Ask another agent on this computer to review this session's changes read-only (opens a read-only review session). Returns a review ID right away without waiting. " +
         "The findings show up on a review card in the user's interface, and the user decides which ones to hand back to you.",
-      agentId: "Which agent reviews (any usable agent id from suduo_agent_list, such as codex, claude-code, agy, gemini or opencode).",
+      agentId: "Which agent reviews (a usable agent id from suduo_agent_list, such as codex, claude-code, agy, gemini or opencode; in a lead + workers session, only the selected worker agents are allowed).",
       focus: "What to focus on, any of: correctness, security, tests, requirement (whether it meets the requirement). Defaults to all.",
       note: "Extra notes for the reviewer, optional.",
       delegationId:

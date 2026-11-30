@@ -15,4 +15,16 @@ export const sessions = {
     turnStart: "回合前自动存档",
     manual: (note: string) => `检查点：${note}`,
   },
+  /** 会话列表成员徽标与搜索命中提示（主理会话成员栏 R2、R3）。 */
+  delegation: {
+    running: (count: number) => `执行中 ${String(count)}`,
+    awaiting: (count: number) => `待验收 ${String(count)}`,
+    separator: " · ",
+    /** 搜索命中被收起的子会话时的行下提示（R3）。 */
+    searchHit: (agent: string, title: string) => (agent === "" ? `命中成员任务：${title}` : `命中成员任务：${title} · ${agent}`),
+    /** 叠放头像超过 3 个时的溢出计数。 */
+    moreAgents: (count: number) => `+${String(count)}`,
+    /** 成员头像组的悬停提示与读屏说明。 */
+    membersTitle: (names: string) => `参与成员：${names}`,
+  },
 };
