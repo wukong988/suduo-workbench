@@ -28,7 +28,7 @@ export class DelegationTools {
       profiles?: Pick<AgentProfileService, "summaryLines" | "fullText" | "leadUpdate" | "modelLabel">;
       /** 会话所属的本机项目（画像里「只在本项目」的条目据此取）。 */
       projectOf?(sessionId: string): string | null;
-      /** 当前会话的分工（主理 + 执行时区分本会话选定的执行 Agent 与其他可用 Agent）。 */
+      /** 当前会话的分工（决定本会话允许派工 / 请评审的执行 Agent；返回 null 或未勾选任何执行 Agent 时一律拒绝）。 */
       sessionWorkMode?(sessionId: string): { workMode: "solo" | "lead"; workerAgentIds: string[] } | null;
       /** 这家 Agent 已缓存的可选模型 ID 列表（供主理按难度选模型）。 */
       modelsOf?(agentId: string): string[];
@@ -44,7 +44,7 @@ export class DelegationTools {
     );
     const modeInfo = this.deps.sessionWorkMode?.(ctx.sessionId) ?? null;
     const leadWorkerIds = modeInfo?.workMode === "lead" && modeInfo.workerAgentIds.length > 0 ? modeInfo.workerAgentIds : null;
-    if (usable.length === 0 && leadWorkerIds === null) return textResult(r.noAgents);
+    if (usable.length === 0 && leadWorkerIds === null) return textResult([t.acceptance.lead.soloAgentsNotice, "", r.noAgents].join("\n"));
 
     const projectId = this.deps.projectOf?.(ctx.sessionId) ?? null;
     const renderAgentDetail = (agent: AgentDto): string[] => {
@@ -91,7 +91,7 @@ export class DelegationTools {
       return textResult(lines.join("\n"));
     }
 
-    const lines = [r.agentsHeader];
+    const lines = [t.acceptance.lead.soloAgentsNotice, "", r.agentsHeader];
     for (const agent of usable) {
       lines.push(...renderAgentDetail(agent));
     }
@@ -102,6 +102,8 @@ export class DelegationTools {
   async start(ctx: ToolSessionContext, args: Record<string, unknown>): Promise<ToolResult> {
     const t = messagesFor(ctx.locale);
     const r = t.delegation.reply;
+    // 子会话、评审会话、试做会话不挂这个工具（建线程时已去掉），这里再拦一次。
+    if (ctx.delegateChild === true || ctx.reviewer === true || ctx.trial === true) return failure(r.notMain);
     const agentId = typeof args["agentId"] === "string" ? args["agentId"].trim() : "";
     if (agentId === "") return failure(r.agentIdMissing);
     const allAgents = this.deps.agents();
@@ -110,8 +112,12 @@ export class DelegationTools {
     const task = typeof args["task"] === "string" ? args["task"] : "";
     if (task.trim() === "") return failure(r.taskMissing);
     const modeInfo = this.deps.sessionWorkMode?.(ctx.sessionId) ?? null;
-    if (modeInfo?.workMode === "lead" && modeInfo.workerAgentIds.length > 0 && !modeInfo.workerAgentIds.includes(agentId)) {
-      const selectedNames = modeInfo.workerAgentIds.map((id) => allAgents.find((item) => item.id === id)?.displayName ?? id);
+    const selectedWorkerIds = modeInfo?.workMode === "lead" ? modeInfo.workerAgentIds : [];
+    if (selectedWorkerIds.length === 0) {
+      return failure(t.acceptance.lead.noSelectedWorkers(targetAgent.displayName));
+    }
+    if (!selectedWorkerIds.includes(agentId)) {
+      const selectedNames = selectedWorkerIds.map((id) => allAgents.find((item) => item.id === id)?.displayName ?? id);
       return failure(t.acceptance.lead.notSelectedWorker(targetAgent.displayName, selectedNames));
     }
     const files = Array.isArray(args["files"]) ? args["files"].filter((file): file is string => typeof file === "string") : [];

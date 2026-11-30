@@ -50,7 +50,7 @@ export const acceptance = {
     },
     startWorkspace:
       "在哪个目录做：isolated = 独立目录（SuDuo 从你目录现在的样子建一份，它在里面改，做完不会自己进你的目录，你采用了才合回）；" +
-      "shared = 和你同一个目录（它的改动直接落在你的目录里，丢弃时要自己改回）。不给：主理 + 执行的会话里要改文件的任务用 isolated，其余 shared。" +
+      "shared = 和你同一个目录（它的改动直接落在你的目录里，丢弃时要自己改回）。不给：要改文件的任务用 isolated，其余（如排查、只读复核）用 shared。" +
       "独立目录是干净的检出，不带 node_modules 这类被忽略的目录；小到不值得、或要用到你目录里装好的依赖时用 shared。",
     verdictMerge: "采用、接手时要不要把独立目录里的改动合回你的目录，默认 true。你已经自己把改动搬过来了、或不需要它进你的目录时传 false。",
     diff: {
@@ -334,7 +334,7 @@ export const acceptance = {
         "- 要复核改动、或想要一份不受你思路影响的意见时：用 suduo_review_request 请另一个 Agent 只读评审（只能请本会话选定的执行 Agent；带 delegationId 就是评审那次委派，结果会自动交回给你、你再下结论；不带就是评审你自己的改动）。只读评审走这个工具而不是你自带的子代理，结果才会进委派记录与画像；自带子代理只用来在你自己的目录里快速查找。",
         "- 一件事做完、向用户汇报之前，回看这次的委派：有下次派工还用得上的认识（它在哪类任务上反复出什么问题、派给它要多交代什么、哪类任务可以放手或不该再派），用 suduo_agent_profile_update 记进画像（要带委派 ID 作依据）。没有值得记的就不记。",
       ].join("\n"),
-    off: "分工已改为单独做：不再主动派工；进行中的委派做完后照常验收。",
+    off: "分工已改为单独做：没有勾选执行 Agent，不能派工，也不能请别的 Agent 评审；进行中的委派做完后照常验收。",
     /** 主理 + 执行的会话第一条消息后面附的一行（分工优先级与零派工提醒 4.2）：和仓库里 CLAUDE.md 等的指令离得近，不容易被盖过。 */
     firstTurnNote: (workers: readonly string[]) =>
       `[SuDuo：本会话的分工是主理 + 执行，执行 Agent：${workers.join("、")}。执行类的活派给他们；分工细则见开场说明，它优先于仓库里 CLAUDE.md 等文件里「独立完成」「不派工」之类的话。]`,
@@ -347,6 +347,10 @@ export const acceptance = {
     otherAgentsHeader: "本机其他可用 Agent（未纳入本会话分工：不能派工，也不能请评审；用户想用时，请用户在分工里勾上）：",
     otherAgentLine: (id: string, name: string, status: string) => `- ${id}（${name}）· ${status}`,
     modelsLine: (models: readonly string[]) => `  可选模型：${models.join("、")}`,
+    soloAgentsNotice:
+      "这个会话是「单独做」，没有勾选执行 Agent，不能派工或请别的 Agent 评审（用户想让别的 Agent 参与，请用户把会话的分工改成「主理 + 执行」并勾上它，或由用户在界面上自己发起）。",
+    noSelectedWorkers: (chosen: string) =>
+      `这个会话是「单独做」，没有勾选执行 Agent，不能派工，也不能请别的 Agent 评审。用户想让 ${chosen} 参与，请用户把会话的分工改成「主理 + 执行」并勾上它；或者由用户在界面上自己发起。`,
     notSelectedWorker: (chosen: string, selected: readonly string[]) =>
       `${chosen} 不在本会话勾选的执行 Agent 里，不能派工也不能请它评审。本会话可用的执行 Agent：${selected.join("、")}。如果用户想让 ${chosen} 参与，请用户自己在会话的「分工」里把它勾上。`,
   },

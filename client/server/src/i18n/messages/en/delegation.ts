@@ -4,15 +4,15 @@ import type { ServerMessages } from "../zh-CN/index.js";
 export const delegation = {
   spec: {
     agentList:
-      "Read-only: list the agents on this computer you can delegate to (id, name, status, running / queued turns). Check it before delegating.",
+      "Read-only: list the worker agents selected for this session's roles and other agents on this computer (id, name, status, running / queued turns). Only worker agents selected in a “lead + workers” session can be delegated to or asked for reviews; check this before delegating or requesting a review.",
     start: {
       description:
-        "Hand a subtask to another agent on this computer (in a new child session). Returns a delegation ID right away without waiting for it to finish. " +
+        "Hand a subtask to a worker agent selected for this session (in a new child session). Returns a delegation ID right away without waiting for it to finish (only available in a “lead + workers” session with selected worker agents; sessions set to working alone cannot delegate). " +
         "The child session inherits this session's approval mode. It can't see your conversation, so spell out what to do, when it's done, and the relevant files (for read-only investigation or design/code checks, state read-only in the task and taskType rather than downgrading permissions). " +
         "Then use suduo_delegate_wait for the result; you can do other work in the meantime. The child session's approvals show up in the user's UI. " +
         "Write a brief when you can: scope (what it may change), notDo, acceptance (checkable criteria), verify (commands). " +
         "The child session answers the criteria one by one, SuDuo checks the actual changes separately, and you then give a verdict with suduo_delegate_verdict.",
-      agentId: "Which agent to delegate to (an id from suduo_agent_list, such as claude-code, codex or agy).",
+      agentId: "Which agent to delegate to (must be a worker agent id selected in this session's roles; check suduo_agent_list, such as claude-code, codex or agy).",
       task: "The task: what to do, how to tell it's done, and anything to watch out for.",
       files: "Relevant files (paths relative to the project), optional.",
       autoHandback:
@@ -37,10 +37,10 @@ export const delegation = {
   },
 
   reply: {
-    agentsHeader: "Agents you can delegate to:",
+    agentsHeader: "Available agents on this computer (for reference only):",
     agentLine: (id: string, name: string, status: string, running: number, queued: number) =>
       `- ${id} (${name}) · ${status} · running ${running}${queued > 0 ? ` · queued ${queued}` : ""}`,
-    noAgents: "There are no agents to delegate to on this computer (they may not be installed, signed in, or may be turned off in settings).",
+    noAgents: "There are no available agents on this computer (they may not be installed, signed in, or may be turned off in settings).",
     agentStatus: { ready: "ready", installed: "installed", unknown: "unconfirmed" } as Record<string, string>,
     started: (id: string, agent: string, status: string) =>
       `Delegated to ${agent}. Delegation ID: ${id} (${status}). Use suduo_delegate_wait for the result.`,
@@ -75,7 +75,7 @@ export const delegation = {
     notMain: "A child session can't delegate further (only main sessions the user started can delegate).",
     childGone: "The child session was deleted, so you can't send it more messages.",
     cancelled: "Cancelled.",
-    unknownAgent: (agentId: string) => `There's no agent called ${agentId} (use suduo_agent_list to see who you can delegate to).`,
+    unknownAgent: (agentId: string) => `There's no agent called ${agentId} (check suduo_agent_list).`,
     agentUnavailable: (agentId: string) => `This version of SuDuo can't delegate to ${agentId} yet.`,
     agentDisabled: (name: string) => `${name} is turned off in the AI agent settings, so you can't delegate to it.`,
   },

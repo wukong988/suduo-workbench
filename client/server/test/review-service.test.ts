@@ -269,7 +269,10 @@ describe("交叉评审", () => {
 
   it("工具：评审会话、子会话不能请求评审；只有评审会话能提交", async () => {
     const context = setup();
-    const tools = new ReviewTools({ service: context.service });
+    const tools = new ReviewTools({
+      service: context.service,
+      sessionWorkMode: () => ({ workMode: "lead", workerAgentIds: ["codex"] }),
+    });
     const base = { locale: "zh-CN" as const, projectRoot: "/tmp", remoteProjectId: "p", requirement: null };
     const text = (result: { contentItems: ReadonlyArray<{ type: string; text?: string }> }) => result.contentItems.map((item) => item.text ?? "").join("\n");
     expect(text(await tools.request({ ...base, sessionId: context.target.id, reviewer: true }, { agentId: "codex" }))).toContain("不能再请别人评审");
@@ -281,9 +284,9 @@ describe("交叉评审", () => {
     expect(text(tools.submit({ ...base, sessionId: reviewer, reviewer: true }, { findings: context.findings, summary: "s" }))).toContain("已提交 2 条意见");
   });
 
-  it("主理会话的评审工具只能请勾选的执行 Agent；未勾选直接失败不建记录；勾选的、solo 和空 workerAgentIds 的 lead 照常放行", async () => {
+  it("评审工具只能请勾选的执行 Agent；未勾选、solo、空 workerAgentIds 的 lead 与取不到分工时一律失败不建记录", async () => {
     const context = setup();
-    let mode: { workMode: "solo" | "lead"; workerAgentIds: string[] } = { workMode: "lead", workerAgentIds: ["agy", "gemini"] };
+    let mode: { workMode: "solo" | "lead"; workerAgentIds: string[] } | null = { workMode: "lead", workerAgentIds: ["agy", "gemini"] };
     const tools = new ReviewTools({
       service: context.service,
       sessionWorkMode: () => mode,
@@ -313,18 +316,40 @@ describe("交叉评审", () => {
     const allowed = await tools.request(base, { agentId: "agy" });
     expect(allowed.success).toBe(true);
     expect(context.service.listByTarget(context.target.id)).toHaveLength(1);
+    expect(context.reviewers).toHaveLength(1);
 
-    // 3. solo 会话不受限制。
+    // 3. solo 会话 → 拒绝且不建记录（中英）。
     mode = { workMode: "solo", workerAgentIds: [] };
-    const soloAllowed = await tools.request(base, { agentId: "codex" });
-    expect(soloAllowed.success).toBe(true);
-    expect(context.service.listByTarget(context.target.id)).toHaveLength(2);
+    const soloBlocked = await tools.request(base, { agentId: "codex" });
+    expect(soloBlocked.success).toBe(false);
+    expect(text(soloBlocked)).toContain("这个会话是「单独做」，没有勾选执行 Agent，不能派工，也不能请别的 Agent 评审");
+    expect(text(soloBlocked)).toContain("用户想让 Codex 参与，请用户把会话的分工改成「主理 + 执行」并勾上它");
+    expect(context.service.listByTarget(context.target.id)).toHaveLength(1);
+    expect(context.reviewers).toHaveLength(1);
 
-    // 4. lead 但 workerAgentIds 为空时不受限制。
+    const soloBlockedEn = await tools.request({ ...base, locale: "en" }, { agentId: "codex" });
+    expect(soloBlockedEn.success).toBe(false);
+    expect(text(soloBlockedEn)).toContain("working alone");
+    expect(text(soloBlockedEn)).toContain("Codex");
+    expect(text(soloBlockedEn)).toContain("lead + workers");
+    expect(context.service.listByTarget(context.target.id)).toHaveLength(1);
+    expect(context.reviewers).toHaveLength(1);
+
+    // 4. lead 但 workerAgentIds 为空 → 拒绝且不建记录。
     mode = { workMode: "lead", workerAgentIds: [] };
-    const emptyLeadAllowed = await tools.request(base, { agentId: "codex" });
-    expect(emptyLeadAllowed.success).toBe(true);
-    expect(context.service.listByTarget(context.target.id)).toHaveLength(3);
+    const emptyLeadBlocked = await tools.request(base, { agentId: "codex" });
+    expect(emptyLeadBlocked.success).toBe(false);
+    expect(text(emptyLeadBlocked)).toContain("没有勾选执行 Agent");
+    expect(context.service.listByTarget(context.target.id)).toHaveLength(1);
+    expect(context.reviewers).toHaveLength(1);
+
+    // 5. sessionWorkMode 返回 null（取不到分工）→ 拒绝且不建记录。
+    mode = null;
+    const nullModeBlocked = await tools.request(base, { agentId: "codex" });
+    expect(nullModeBlocked.success).toBe(false);
+    expect(text(nullModeBlocked)).toContain("没有勾选执行 Agent");
+    expect(context.service.listByTarget(context.target.id)).toHaveLength(1);
+    expect(context.reviewers).toHaveLength(1);
   });
 });
 
@@ -385,7 +410,10 @@ describe("评审指向一次委派（主理与执行 4.14）", () => {
     const context = setup({ material: {} });
     await expect(context.service.start({ targetSessionId: context.target.id, agentId: "codex", origin: "agent", delegationId: "d-x" })).rejects.toMatchObject({ statusCode: 400 });
     expect(context.reviewers).toEqual([]);
-    const tools = new ReviewTools({ service: context.service });
+    const tools = new ReviewTools({
+      service: context.service,
+      sessionWorkMode: () => ({ workMode: "lead", workerAgentIds: ["codex"] }),
+    });
     const result = await tools.request({ sessionId: context.target.id, locale: "zh-CN" } as never, { agentId: "codex", delegationId: "d-x" });
     expect(result.contentItems.map((item) => ("text" in item ? item.text : "")).join("")).toContain("委派 d-x 现在评审不了");
   });

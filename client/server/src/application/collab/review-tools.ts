@@ -12,7 +12,7 @@ export class ReviewTools {
   constructor(
     private readonly deps: {
       service: ReviewService;
-      /** 当前会话的分工（主理 + 执行时只允许请本会话选定的执行 Agent 评审）。 */
+      /** 当前会话的分工（只允许请本会话勾选的执行 Agent 评审；返回 null 或未勾选任何执行 Agent 时一律拒绝）。 */
       sessionWorkMode?(sessionId: string): { workMode: "solo" | "lead"; workerAgentIds: string[] } | null;
       /** 把 Agent ID 转成显示名（被拦时列出可用 Agent 用；没传时回退为 ID）。 */
       agentName?(agentId: string): string;
@@ -27,9 +27,13 @@ export class ReviewTools {
     const agentId = typeof args["agentId"] === "string" ? args["agentId"].trim() : "";
     if (agentId === "") return failure(r.agentIdMissing);
     const modeInfo = this.deps.sessionWorkMode?.(ctx.sessionId) ?? null;
-    if (modeInfo?.workMode === "lead" && modeInfo.workerAgentIds.length > 0 && !modeInfo.workerAgentIds.includes(agentId)) {
-      const displayName = (id: string) => this.deps.agentName?.(id) ?? id;
-      const selectedNames = modeInfo.workerAgentIds.map(displayName);
+    const selectedWorkerIds = modeInfo?.workMode === "lead" ? modeInfo.workerAgentIds : [];
+    const displayName = (id: string) => this.deps.agentName?.(id) ?? id;
+    if (selectedWorkerIds.length === 0) {
+      return failure(t.acceptance.lead.noSelectedWorkers(displayName(agentId)));
+    }
+    if (!selectedWorkerIds.includes(agentId)) {
+      const selectedNames = selectedWorkerIds.map(displayName);
       return failure(t.acceptance.lead.notSelectedWorker(displayName(agentId), selectedNames));
     }
     const focus = Array.isArray(args["focus"]) ? args["focus"].filter((item): item is string => typeof item === "string") : undefined;

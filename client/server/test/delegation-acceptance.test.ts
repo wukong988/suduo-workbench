@@ -114,6 +114,13 @@ function setup(options: { lead?: boolean; model?: string | null } = {}) {
     usage: () => ({ running: 0, queued: 0 }),
     profiles,
     projectOf: () => project.id,
+    sessionWorkMode: (sessionId) => {
+      const current = sessions.getById(sessionId);
+      if (current === null) return null;
+      return current.workMode === "lead" && (current.workerAgentIds?.length ?? 0) > 0
+        ? { workMode: "lead", workerAgentIds: current.workerAgentIds ?? [] }
+        : { workMode: "solo", workerAgentIds: [] };
+    },
   });
   const ctx = (sessionId: string, extra: Record<string, unknown> = {}) => ({ sessionId, locale: "zh-CN", ...extra }) as never;
   const textOf = (result: { contentItems: Array<{ type: string; text?: string }> }) => result.contentItems.map((item) => item.text ?? "").join("\n");
@@ -983,9 +990,9 @@ describe("主理与执行支持 Antigravity CLI（Claude + agy 协作）", () =>
     expect(context.service.listForLead(context.parent.id)).toHaveLength(1);
   });
 
-  it("solo 会话与未勾选执行 Agent 的 lead 会话：派工不受 workerAgentIds 限制", async () => {
+  it("solo 会话、未勾选执行 Agent 的 lead 会话及取不到分工时：派工一律拒绝且不建记录，agent_list 开头说明不能派工或请评审", async () => {
     const context = setup();
-    let mode: { workMode: "solo" | "lead"; workerAgentIds: string[] } = { workMode: "solo", workerAgentIds: [] };
+    let mode: { workMode: "solo" | "lead"; workerAgentIds: string[] } | null = { workMode: "solo", workerAgentIds: [] };
     const tools = new DelegationTools({
       service: context.service,
       agents: () => [
@@ -996,19 +1003,57 @@ describe("主理与执行支持 Antigravity CLI（Claude + agy 协作）", () =>
       sessionWorkMode: () => mode,
     });
     const ctx = context.ctx(context.parent.id);
+    const ctxEn = context.ctx(context.parent.id, { locale: "en" });
 
+    // agent_list 在 solo 下开头先说明不能派工或请评审，再照常列出 Agent 供参考（中英）。
+    const soloListZh = context.textOf(tools.agentList(ctx));
+    expect(soloListZh.startsWith("这个会话是「单独做」，没有勾选执行 Agent，不能派工或请别的 Agent 评审")).toBe(true);
+    expect(soloListZh).toContain("本机可用的 Agent（仅供参考）：");
+    expect(soloListZh).toContain("- codex（Codex）· 就绪");
+    const soloListEn = context.textOf(tools.agentList(ctxEn));
+    expect(soloListEn.startsWith("This session is set to “working alone” with no worker agents selected, so you cannot delegate or ask other agents for reviews")).toBe(true);
+    expect(soloListEn).toContain("Available agents on this computer (for reference only):");
+    expect(soloListEn).toContain("- codex (Codex) · ready");
+
+    // 1. solo 会话派工 → 拒绝且不建记录（中英）。
     const soloResult = await tools.start(ctx, { agentId: "codex", task: "solo 模式下派给 codex" });
-    expect(soloResult.success).toBe(true);
-    expect(context.service.listForLead(context.parent.id)).toHaveLength(1);
+    expect(soloResult.success).toBe(false);
+    expect(context.textOf(soloResult)).toContain("这个会话是「单独做」，没有勾选执行 Agent，不能派工，也不能请别的 Agent 评审");
+    expect(context.textOf(soloResult)).toContain("用户想让 Codex 参与，请用户把会话的分工改成「主理 + 执行」并勾上它");
+    expect(context.service.listForLead(context.parent.id)).toHaveLength(0);
 
+    const soloResultEn = await tools.start(ctxEn, { agentId: "codex", task: "delegate in solo mode" });
+    expect(soloResultEn.success).toBe(false);
+    expect(context.textOf(soloResultEn)).toContain("working alone");
+    expect(context.textOf(soloResultEn)).toContain("Codex");
+    expect(context.textOf(soloResultEn)).toContain("lead + workers");
+    expect(context.service.listForLead(context.parent.id)).toHaveLength(0);
+
+    // 2. lead 但 workerAgentIds 为空 → 拒绝且不建记录。
     mode = { workMode: "lead", workerAgentIds: [] };
     const emptyLeadResult = await tools.start(ctx, { agentId: "codex", task: "lead 但未勾选执行 Agent 时派给 codex" });
-    expect(emptyLeadResult.success).toBe(true);
-    expect(context.service.listForLead(context.parent.id)).toHaveLength(2);
+    expect(emptyLeadResult.success).toBe(false);
+    expect(context.textOf(emptyLeadResult)).toContain("没有勾选执行 Agent，不能派工");
+    expect(context.service.listForLead(context.parent.id)).toHaveLength(0);
+
+    // 3. sessionWorkMode 返回 null（取不到分工）→ 按一个都没勾处理，拒绝且不建记录。
+    mode = null;
+    const nullModeResult = await tools.start(ctx, { agentId: "codex", task: "取不到分工时派给 codex" });
+    expect(nullModeResult.success).toBe(false);
+    expect(context.textOf(nullModeResult)).toContain("没有勾选执行 Agent，不能派工");
+    expect(context.service.listForLead(context.parent.id)).toHaveLength(0);
+
+    // 4. 子会话、评审会话、试做会话仍按原有拦截返回 notMain。
+    for (const flag of [{ delegateChild: true }, { reviewer: true }, { trial: true }]) {
+      const blocked = await tools.start(context.ctx(context.parent.id, flag), { agentId: "codex", task: "x" });
+      expect(blocked.success).toBe(false);
+      expect(context.textOf(blocked)).toContain("子会话不能再委派");
+    }
+    expect(context.service.listForLead(context.parent.id)).toHaveLength(0);
   });
 
   it("本机派工忽略模型传入的降权 approvalMode（直接继承主会话档位），排查与只读复核任务在派工消息中注入只读提示词约束", async () => {
-    const context = setup();
+    const context = setup({ lead: true });
     context.sessions.update(context.parent.id, null, { approvalMode: "full" });
     const childModes: string[] = [];
     const origCreate = context.service["deps"].createChild.bind(context.service["deps"]);

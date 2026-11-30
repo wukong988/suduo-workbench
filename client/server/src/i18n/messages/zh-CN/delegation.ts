@@ -4,15 +4,15 @@
  */
 export const delegation = {
   spec: {
-    agentList: "只读：列出这台电脑上可以委派的 Agent（id、名字、状态、正在运行 / 排队的回合数）。委派前先看一下。",
+    agentList: "只读：列出本会话分工下可用的执行 Agent 及本机其他 Agent（id、名字、状态、正在运行 / 排队的回合数）。只有「主理 + 执行」会话里勾选的执行 Agent 才能派工或请评审；派工或请评审前先看一下。",
     start: {
       description:
-        "把一个子任务交给本机另一个 Agent（开一个子会话）去做，立即返回委派 ID，不等它完成。" +
+        "把一个子任务交给本会话勾选的执行 Agent（开一个子会话）去做，立即返回委派 ID，不等它完成（仅在分工为「主理 + 执行」且勾选了执行 Agent 的会话里可用，单独做的会话不能派工）。" +
         "子会话继承当前会话的确认方式；它看不到你的对话，任务说明要写清楚要做什么、做到什么程度、相关文件（排查或只读对稿/复核类任务请在任务说明与 taskType 里写明只读不改文件，不需要也不允许单独降级子会话权限）。" +
         "之后用 suduo_delegate_wait 等结果，可以先做别的。子会话的审批会出现在用户的界面上。" +
         "建议写派工单：scope（允许改动的范围）、notDo（不做的事）、acceptance（逐条验收标准）、verify（核实命令）——" +
         "子会话做完会逐条交回，SuDuo 另外核对实际改动；拿到结果后用 suduo_delegate_verdict 下结论。",
-      agentId: "要委派给哪个 Agent（suduo_agent_list 返回的 id，如 claude-code、codex、agy）。",
+      agentId: "要委派给哪个 Agent（必须是本会话分工里勾选的执行 Agent id，用 suduo_agent_list 查看，如 claude-code、codex、agy）。",
       task: "任务说明：要做什么、验收标准、注意事项。",
       files: "相关文件（项目内相对路径），可选。",
       autoHandback: "子任务完成时如果你已经结束了这一轮，是否自动开新一轮把结果交给你（默认否：用户在界面上决定）。",
@@ -36,10 +36,10 @@ export const delegation = {
   },
 
   reply: {
-    agentsHeader: "可以委派的 Agent：",
+    agentsHeader: "本机可用的 Agent（仅供参考）：",
     agentLine: (id: string, name: string, status: string, running: number, queued: number) =>
       `- ${id}（${name}）· ${status} · 运行中 ${running}${queued > 0 ? ` · 排队 ${queued}` : ""}`,
-    noAgents: "这台电脑上没有可以委派的 Agent（可能都没装、没登录或在设置里停用了）。",
+    noAgents: "这台电脑上没有可用的 Agent（可能都没装、没登录或在设置里停用了）。",
     agentStatus: { ready: "就绪", installed: "已安装", unknown: "未确认" } as Record<string, string>,
     started: (id: string, agent: string, status: string) => `已委派给 ${agent}，委派 ID：${id}（${status}）。用 suduo_delegate_wait 等结果。`,
     status: {
@@ -70,7 +70,7 @@ export const delegation = {
     notMain: "子会话不能再委派（只有用户开的主会话能委派）。",
     childGone: "子会话已删除，不能再补充消息。",
     cancelled: "已取消。",
-    unknownAgent: (agentId: string) => `没有叫 ${agentId} 的 Agent（用 suduo_agent_list 看可以委派的）。`,
+    unknownAgent: (agentId: string) => `没有叫 ${agentId} 的 Agent（用 suduo_agent_list 查看）。`,
     agentUnavailable: (agentId: string) => `这个版本的 SuDuo 还不能委派给 ${agentId}。`,
     agentDisabled: (name: string) => `${name} 在 AI Agent 设置里停用了，不能委派给它。`,
   },

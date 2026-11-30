@@ -207,11 +207,12 @@ describe("委派", () => {
       service: context.service,
       agents: () => [{ id: "claude-code", displayName: "Claude Code", runtimeAvailable: true, enabled: true, status: "ready" }] as never,
       usage: () => ({ running: 1, queued: 0 }),
+      sessionWorkMode: () => ({ workMode: "lead", workerAgentIds: ["claude-code"] }),
     });
     const ctx = { sessionId: context.parent.id, locale: "zh-CN" as const, projectRoot: "/tmp", remoteProjectId: "p", requirement: null };
     const text = (result: { contentItems: ReadonlyArray<{ type: string; text?: string }> }) =>
       result.contentItems.map((item) => (item.type === "inputText" ? (item.text ?? "") : "")).join("\n");
-    expect(text(tools.agentList(ctx))).toBe("可以委派的 Agent：\n- claude-code（Claude Code）· 就绪 · 运行中 1");
+    expect(text(tools.agentList(ctx))).toBe("本会话选定的执行 Agent（派工和请评审都只从这里选）：\n- claude-code（Claude Code）· 就绪 · 运行中 1");
     const started = text(await tools.start(ctx, { agentId: "claude-code", task: "补测试" }));
     const id = /委派 ID：(\S+)（/u.exec(started)?.[1];
     expect(started).toContain("已委派给 Claude Code");

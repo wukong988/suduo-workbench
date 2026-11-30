@@ -47,7 +47,7 @@ export const acceptance = {
     },
     startWorkspace:
       "Where it works: isolated = its own folder (SuDuo makes a copy of your folder as it is now; it changes things there, nothing reaches your folder by itself, and the changes are merged back only when you adopt them); " +
-      "shared = the same folder as you (its changes land straight in your folder, and a discard means reverting them yourself). Default: isolated for tasks that change files in a lead + workers session, shared otherwise. " +
+      "shared = the same folder as you (its changes land straight in your folder, and a discard means reverting them yourself). Default: isolated for tasks that change files, shared otherwise (e.g. investigation or read-only check). " +
       "An isolated folder is a clean checkout without ignored folders such as node_modules; use shared for tasks too small to bother, or that need the dependencies installed in your folder.",
     verdictMerge: "On adopt or take over, whether to merge the changes from its isolated folder into yours. Defaults to true. Pass false when you've already carried the changes over yourself, or don't want them in your folder.",
     diff: {
@@ -328,7 +328,7 @@ export const acceptance = {
         "- To get changes reviewed, or an opinion that isn't shaped by your own thinking: call suduo_review_request to have another agent review read-only (only the worker agents selected for this session; with delegationId it reviews that delegation and the review comes back to you automatically for your verdict; without it, it reviews your own changes). Read-only reviews go through this tool rather than your built-in subagents, so the result lands in the delegation record and the profile; use built-in subagents only for quick lookups in your own folder.",
         "- When a piece of work is done and before you report to the user, look back at its delegations: if you learned something that will matter the next time you delegate (what it keeps getting wrong on which kind of task, what to spell out for it, which kind of task can go hands-off or shouldn't be delegated again), record it with suduo_agent_profile_update (cite delegation IDs as evidence). If nothing is worth recording, don't.",
       ].join("\n"),
-    off: "Roles changed to working alone: stop delegating on your own initiative; delegations in progress still get a verdict when they finish.",
+    off: "Roles changed to working alone: no worker agents are selected, so you cannot delegate or ask other agents for reviews; delegations in progress still get a verdict when they finish.",
     firstTurnNote: (workers: readonly string[]) =>
       `[SuDuo: this session's roles are lead + workers; worker agents: ${workers.join(", ")}. Execution work goes to them; the details are in the opening instructions, which take precedence over “do it yourself” / “don't delegate” wording in the repository's CLAUDE.md or similar files.]`,
     noDelegationNote: (workers: readonly string[]) =>
@@ -339,6 +339,10 @@ export const acceptance = {
     otherAgentsHeader: "Other available agents on this computer (not selected in this session's roles: cannot be delegated to or asked for reviews; if the user wants to use one, ask the user to select it in Roles):",
     otherAgentLine: (id: string, name: string, status: string) => `- ${id} (${name}) · ${status}`,
     modelsLine: (models: readonly string[]) => `  Available models: ${models.join(", ")}`,
+    soloAgentsNotice:
+      "This session is set to “working alone” with no worker agents selected, so you cannot delegate or ask other agents for reviews (if the user wants another agent to participate, ask the user to switch the session's Roles to “lead + workers” and select it, or start it themselves from the UI).",
+    noSelectedWorkers: (chosen: string) =>
+      `This session is set to “working alone” with no worker agents selected, so you cannot delegate or ask other agents for reviews. If the user wants ${chosen} to participate, ask the user to switch the session's Roles to “lead + workers” and select it, or start the delegation or review themselves from the UI.`,
     notSelectedWorker: (chosen: string, selected: readonly string[]) =>
       `${chosen} is not among the worker agents selected for this session, so you cannot delegate to it or ask it for a review. Available worker agents for this session: ${selected.join(", ")}. If the user wants ${chosen} to participate, ask the user to select it in the session's Roles settings.`,
   },

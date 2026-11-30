@@ -49,6 +49,8 @@ export const multiAgentWalkthroughStep: GateCStep = {
       await waitRounds(page, b.id, 1);
 
       // 2. 委派：B 把补测试交给同一家的另一个会话，等它做完拿结果。
+      // Agent 只能派给会话勾选的执行 Agent（主理会话成员栏 R6），先把 B 设成主理 + 执行并勾上这一家。
+      await api(page, "PUT", `/api/v1/sessions/${b.id}/work-mode`, { workMode: "lead", workerAgentIds: [slot] });
       await send(b.id, `@call suduo_delegate_start {"agentId":"${slot}","task":"@say 集成测试补好了"}\n@call suduo_delegate_wait {"delegationId":"$ID","maxSeconds":60}`);
       await waitRounds(page, b.id, 2);
       const delegations = (await api<{ items: DelegationDto[] }>(page, "GET", `/api/v1/sessions/${b.id}/delegations`)).items;

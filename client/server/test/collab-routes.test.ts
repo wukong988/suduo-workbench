@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentRuntime, DelegationDto, SessionDto, StartThreadResult, StartTurnResult } from "@suduo/client-contracts";
-import type { DelegationService } from "../src/application/collab/delegation-service.js";
+import { DelegationService } from "../src/application/collab/delegation-service.js";
 import { ReviewService } from "../src/application/collab/review-service.js";
 import { EventBroker } from "../src/application/event-broker.js";
 import { stableClientTurnId } from "../src/application/message-service.js";
 import { SchedulerService } from "../src/application/scheduler/scheduler-service.js";
 import { TurnScheduler } from "../src/application/scheduler/turn-scheduler.js";
 import { ApprovalRepository } from "../src/infrastructure/db/repositories/approval-repository.js";
+import { DelegationRepository } from "../src/infrastructure/db/repositories/delegation-repository.js";
 import { EventRepository } from "../src/infrastructure/db/repositories/event-repository.js";
 import { ProjectRepository } from "../src/infrastructure/db/repositories/project-repository.js";
 import { ReviewRepository } from "../src/infrastructure/db/repositories/review-repository.js";
@@ -214,20 +215,22 @@ describe("评审接口", () => {
     expect((await context.server.inject({ method: "GET", url: "/api/v1/sessions/s1/reviews", headers: { host: "127.0.0.1:8787" } })).json()).toEqual({ items: [] });
   });
 
-  it("用户在主理会话经 HTTP 发起评审（origin: user），不受会话勾选执行 Agent 限制", async () => {
+  it("用户在主理会话与 solo 会话经 HTTP 发起评审和派工（origin: user），不受会话勾选执行 Agent 限制", async () => {
     const context = createMinimalHttpContext(new IdleRuntime());
     closers.push(() => context.close());
     const projects = new ProjectRepository(context.database);
     const sessions = new SessionRepository(context.database);
     const project = projects.create({ name: "p", rootPath: "/tmp/suduo-http-review", rootPathKey: "/tmp/suduo-http-review" });
-    const target = sessions.create({ projectId: project.id, title: "主理会话", state: "active", agentId: "claude-code" });
-    sessions.setWorkMode(target.id, "lead", ["agy"]);
+    const leadTarget = sessions.create({ projectId: project.id, title: "主理会话", state: "active", agentId: "claude-code" });
+    sessions.setWorkMode(leadTarget.id, "lead", ["agy"]);
+    const soloTarget = sessions.create({ projectId: project.id, title: "单独做会话", state: "active", agentId: "claude-code" });
+    const broker = new EventBroker();
     const reviewService = new ReviewService({
       reviews: new ReviewRepository(context.database),
       sessions,
       threads: { getPrimary: (sessionId) => ({ id: "binding-" + sessionId, threadRef: { runtimeId: "r", runtimeKind: "codex", threadId: "t-" + sessionId } }) as never },
       ledger: { append: () => ({ seq: 1 }) as never } as never,
-      broker: new EventBroker(),
+      broker,
       messages: { send: async () => ({ turnRef: { turnId: "turn-r" } }) },
       clientTurnId: stableClientTurnId,
       interrupt: async () => undefined,
@@ -248,18 +251,67 @@ describe("评审接口", () => {
       requirementOf: () => null,
       log: () => undefined,
     });
-    const http = createMinimalHttpContext(new IdleRuntime(), { reviews: reviewService });
+    const delegationService = new DelegationService({
+      delegations: new DelegationRepository(context.database),
+      sessions,
+      threads: { getPrimary: (sessionId) => ({ id: "binding-" + sessionId, threadRef: { runtimeId: "r", runtimeKind: "codex", threadId: "t-" + sessionId } }) as never },
+      approvals: { countPendingBySession: () => 0 },
+      ledger: { append: () => ({ seq: 1 }) as never } as never,
+      broker,
+      messages: { send: async () => ({ turnRef: { turnId: "turn-d" } }) },
+      clientTurnId: stableClientTurnId,
+      mergesIntoRunningTurn: () => false,
+      interrupt: async () => undefined,
+      scheduler: { sessionRunning: () => false, cancel: () => true, queuePosition: () => null },
+      rounds: () => [],
+      createChild: async ({ parent: source, agentId, task }) => {
+        const child = sessions.create({
+          projectId: source.projectId,
+          title: task,
+          state: "active",
+          agentId,
+          graph: { parentSessionId: source.id, rootSessionId: source.id, relation: "delegate" },
+        });
+        return { id: child.id } as SessionDto;
+      },
+      agentProblem: () => null,
+      agentName: (agentId) => (agentId === "codex" ? "Codex" : agentId),
+      log: () => undefined,
+    });
+    const http = createMinimalHttpContext(new IdleRuntime(), { reviews: reviewService, delegations: delegationService });
     closers.push(() => http.close());
     const headers = { host: "127.0.0.1:8787", origin: "http://127.0.0.1:8787" };
-    // 会话只勾选了 agy，用户经 HTTP 仍可以请 codex 评审。
-    const created = await http.server.inject({
+
+    // 1. 主理会话只勾选了 agy，用户经 HTTP 仍可以请 codex 评审和派工。
+    const leadReview = await http.server.inject({
       method: "POST",
-      url: `/api/v1/sessions/${target.id}/reviews`,
+      url: `/api/v1/sessions/${leadTarget.id}/reviews`,
       headers,
       payload: { agentId: "codex", focus: ["correctness"] },
     });
-    expect(created.statusCode).toBe(201);
-    expect(created.json()).toMatchObject({ targetSessionId: target.id, agentId: "codex", agentName: "Codex", status: "running" });
-    expect(reviewService.listByTarget(target.id)).toHaveLength(1);
+    expect(leadReview.statusCode).toBe(201);
+    expect(leadReview.json()).toMatchObject({ targetSessionId: leadTarget.id, agentId: "codex", agentName: "Codex", status: "running" });
+    expect(reviewService.listByTarget(leadTarget.id)).toHaveLength(1);
+
+    // 2. solo 会话未勾选任何执行 Agent，用户经 HTTP 仍可以发起派工和评审。
+    const soloReview = await http.server.inject({
+      method: "POST",
+      url: `/api/v1/sessions/${soloTarget.id}/reviews`,
+      headers,
+      payload: { agentId: "codex", focus: ["correctness"] },
+    });
+    expect(soloReview.statusCode).toBe(201);
+    expect(soloReview.json()).toMatchObject({ targetSessionId: soloTarget.id, agentId: "codex", agentName: "Codex", status: "running" });
+    expect(reviewService.listByTarget(soloTarget.id)).toHaveLength(1);
+
+    const soloDelegation = await http.server.inject({
+      method: "POST",
+      url: `/api/v1/sessions/${soloTarget.id}/delegations`,
+      headers,
+      payload: { agentId: "codex", task: "用户自己在界面发起派工" },
+    });
+    expect(soloDelegation.statusCode).toBe(201);
+    expect(soloDelegation.json()).toMatchObject({ parentSessionId: soloTarget.id, agentId: "codex", agentName: "Codex", status: "running", origin: "user" });
+    expect(delegationService.listByParent(soloTarget.id)).toHaveLength(1);
   });
 });
