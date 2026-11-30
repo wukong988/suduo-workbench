@@ -3,6 +3,13 @@ import type { JsonValue, SessionMessagePreviewDto } from "@suduo/client-contract
 /** 会话列表「最后一句话」的最大字数（按字符计，超出以 … 结尾）。 */
 export const SESSION_PREVIEW_MAX_CHARS = 120;
 
+/** SuDuo 自动发给 Agent 的系统消息（代发消息的展示 R3）：列表预览跳过，照旧取它之前的那一句。 */
+const SYSTEM_NOTICE_KINDS: ReadonlySet<string> = new Set([
+  "delegation_result",
+  "verdict_reminder",
+  "review_result",
+]);
+
 /** 折叠所有空白为单个空格并截断；幂等，读写两侧都可再套一次。 */
 export function normalizePreviewText(text: string): string {
   const collapsed = text.replace(/\s+/gu, " ").trim();
@@ -24,6 +31,10 @@ export function sessionMessagePreview(event: {
 }): SessionMessagePreviewDto | null {
   const payload = asObject(event.payload);
   if (event.type === "message.submitted") {
+    const notice = asObject(payload["notice"]);
+    if (typeof notice["kind"] === "string" && SYSTEM_NOTICE_KINDS.has(notice["kind"])) {
+      return null;
+    }
     const content = payload["content"];
     if (!Array.isArray(content)) {
       return null;

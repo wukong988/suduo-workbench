@@ -44,7 +44,7 @@ import {
   subscribeInflight,
   type WorkspaceChange,
 } from "../api/client.js";
-import { projectEvents, type ConversationProjection } from "../event-projection/reducer.js";
+import { lastManualUserText, projectEvents, type ConversationProjection } from "../event-projection/reducer.js";
 import {
   loadEventCache,
   loadEventCacheStart,
@@ -865,6 +865,23 @@ export function SessionRuntime(props: {
       cancelled = true;
     };
   }, [isTrial, props.sessionId]);
+  const isDelegate = session?.relation === "delegate";
+  const [delegatedParentAgent, setDelegatedParentAgent] = useState<string | null>(null);
+  useEffect(() => {
+    setDelegatedParentAgent(null);
+    if (!isDelegate) return;
+    let cancelled = false;
+    // 不用 useQuery（同上）；子会话里显示「来自 <发起方 Agent>」，取不到时退回成员栏主理名或「来自发起方」。
+    void Promise.resolve()
+      .then(() => api.delegatedBy(props.sessionId))
+      .then((found) => {
+        if (!cancelled) setDelegatedParentAgent(found?.item?.parent?.agentName ?? null);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [isDelegate, props.sessionId]);
   // 不用 useQuery：会话页的测试与部分外壳不包 QueryClientProvider（S5 的教训）。能委派时取一次本机 Agent。
   const [delegateAgents, setDelegateAgents] = useState<ReadonlyArray<{ id: string; name: string }>>([]);
   useEffect(() => {
@@ -1398,7 +1415,10 @@ export function SessionRuntime(props: {
     () => projection.timeline.filter((entry) => entry.kind !== "notice" || entry.notice.level !== "info"),
     [projection.timeline],
   );
-  const lastUserText = [...projection.messages].reverse().find((message) => message.role === "user")?.text ?? null;
+  const lastUserText = lastManualUserText(projection.messages);
+  const leadAgentName =
+    session === null ? null : (session.agent?.displayName ?? knownAgentName(session.agentId) ?? session.agentId);
+  const delegatedFromAgent = delegatedParentAgent ?? (isDelegate ? (membersData?.lead.agentName ?? null) : null);
   // 房间任务会话（ADR-0009）：由房间里的 @ 触发、回答发回房间，会话页只读（只是不给输入入口，服务端不拒绝）。
   const roomTaskSession = session?.kind === "room_task";
   // 会话所属 Agent 的就绪状态（A3，需求 4.5）：没就绪时输入框的位置换成提示卡（原因 + 唯一主动作 + 「仍然开工」）。
@@ -1532,6 +1552,8 @@ export function SessionRuntime(props: {
                       timeline={streamTimeline}
                       historyLoading={historyLoading}
                       now={now}
+                      leadAgentName={leadAgentName}
+                      delegatedFromAgent={delegatedFromAgent}
                       actions={{
                         projectId: props.projectId,
                         onOpenAttachment: (path) => {

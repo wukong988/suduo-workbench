@@ -6,6 +6,7 @@ import {
   type JsonValue,
   type Locale,
   type MessageContent,
+  type MessageNoticeDto,
   type ReviewDto,
   type ReviewFindingDto,
   type ReviewFocus,
@@ -49,7 +50,7 @@ export interface ReviewDependencies {
       sessionId: string,
       input: { content: MessageContent[] },
       idempotencyKey: string,
-      options: { locale?: Locale; source?: SchedulerSource; label?: string },
+      options: { locale?: Locale; source?: SchedulerSource; label?: string; notice?: MessageNoticeDto },
     ): Promise<{ turnRef: { turnId: string } | null; queued?: { itemId: string; position: number } }>;
   };
   clientTurnId(sessionId: string, idempotencyKey: string): string;
@@ -249,11 +250,13 @@ export class ReviewService {
         finding.suggestion === null ? null : indent(finding.suggestion),
       ),
     );
+    // 折叠时的一行说明：交回了几条（真机验证问题 2；原来只取第一条意见的标题，看不出条数）。
+    const label = t.applyLabel(chosen.length);
     await this.deps.messages.send(
       target.id,
       { content: [{ type: "text", text: t.applyMessage(this.deps.agentName(record.agentId), lines) }] },
       `review:${record.id}:apply:${randomUUID()}`,
-      { locale: target.locale, source: "user", label: oneLine(chosen[0]!.title, 80) },
+      { locale: target.locale, source: "user", label, notice: { kind: "review_apply", reviewId: record.id, label } },
     );
     // 发送期间别的交回可能已经记下了：重读再合并。
     const latest = this.require(id);
@@ -325,7 +328,12 @@ export class ReviewService {
     this.tracked.set(id, entry);
     let accepted: Awaited<ReturnType<ReviewDependencies["messages"]["send"]>>;
     try {
-      accepted = await this.deps.messages.send(reviewerSessionId, { content }, key, { locale, source: "review", label });
+      accepted = await this.deps.messages.send(reviewerSessionId, { content }, key, {
+        locale,
+        source: "review",
+        label,
+        notice: { kind: "review_brief", reviewId: id, label },
+      });
     } catch (error) {
       this.unwatch(id);
       const current = this.require(id);
@@ -503,8 +511,14 @@ export class ReviewService {
       // 没做完（被取消、被重启打断、失败）：没有意见可看。
       incomplete: record.findings === null && record.status !== "unstructured",
     });
+    const label = oneLine(record.summary ?? (text.split("\n")[1] || text), 80);
     void this.deps.messages
-      .send(target.id, { content: [{ type: "text", text }] }, `review:${record.id}:handback`, { locale: target.locale, source: "user", label: oneLine(record.summary ?? text, 80) })
+      .send(target.id, { content: [{ type: "text", text }] }, `review:${record.id}:handback`, {
+        locale: target.locale,
+        source: "user",
+        label,
+        notice: { kind: "review_result", reviewId: record.id, label },
+      })
       .catch((error: unknown) => this.log({ event: "suduo.review.handback_failed", id: record.id, message: String(error) }));
   }
 

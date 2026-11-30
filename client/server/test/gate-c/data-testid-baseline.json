@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 1267,
+  "total": 1277,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -1184,6 +1184,16 @@
       "queued-cancel",
       "stream-queued"
     ],
+    "web/src/features/sessions/stream/NoticeMessage.tsx": [
+      "brief-card",
+      "brief-card-body",
+      "brief-card-criteria",
+      "brief-card-task-type",
+      "brief-card-toggle",
+      "system-notice-body",
+      "system-notice-event",
+      "system-notice-trigger"
+    ],
     "web/src/features/sessions/stream/ReviewCard.tsx": [
       "review-apply",
       "review-card",
@@ -1221,7 +1231,9 @@
       "attachment-file-card",
       "message-attribution",
       "message-interrupted-note",
-      "user-message"
+      "user-message",
+      "user-message-sender",
+      "user-message-toggle"
     ],
     "web/src/features/settings/components/frame.tsx": [
       "settings-dirty-bar",

@@ -6,6 +6,7 @@ import {
   type JsonValue,
   type Locale,
   type MessageContent,
+  type MessageNoticeDto,
   type RuntimeInput,
   type RuntimeNoticePayload,
   type RuntimeRegistry as RuntimeRegistryContract,
@@ -94,8 +95,9 @@ export class MessageService {
      * locale：回合前自动存档的提交标题用的语言（发消息的请求的语言）；房间任务不传，用记下的界面语言。
      * source / label：在本机队列与运行面板里的来源与说明（多 Agent 协作 S8）。
      * waitForTurn：要排队（这个会话上一轮还没开起来或还排着）时等到轮到再返回（房间任务、委派等内部调用方）；不传时先返回「排队中」，轮到了再开回合。
+     * notice：SuDuo 代发消息的种类（代发消息的展示 R1）；用户自己发的消息不传，也不写入事件 payload。
      */
-    options: { locale?: Locale; source?: SchedulerSource; label?: string; waitForTurn?: boolean } = {},
+    options: { locale?: Locale; source?: SchedulerSource; label?: string; waitForTurn?: boolean; notice?: MessageNoticeDto } = {},
   ): Promise<SendMessageAccepted> {
     if (!Array.isArray(input.content)) {
       throw new ApiError(400, "VALIDATION_ERROR", (t) => t.session.contentNotArray);
@@ -185,6 +187,7 @@ export class MessageService {
         payload: {
           content: input.content,
           clientTurnId,
+          ...(options.notice === undefined ? {} : { notice: options.notice as unknown as JsonValue }),
         },
         threadRef: binding.threadRef,
         turnRef: null,

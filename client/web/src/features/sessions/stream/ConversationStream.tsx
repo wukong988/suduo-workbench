@@ -1,12 +1,13 @@
+import type { DelegationDto, ReviewDto } from "@suduo/client-contracts";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDownIcon, InfoIcon, TriangleAlertIcon } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TimelineEntry, TimelineNotice } from "../../../event-projection/timeline.js";
 import { useCarried, useCarrySource, useT } from "../../../i18n/provider.js";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { TurnView, type TurnViewActions } from "./TurnView.js";
-import { UserBubble } from "./UserBubble.js";
+import { StreamUserEntry, type NoticeCardTarget, type NoticeStreamContext } from "./NoticeMessage.js";
 import { DelegationCard, QueuedRow } from "./DelegationCard.js";
 import { ReviewCard } from "./ReviewCard.js";
 import { SharedDraftCard } from "./SharedDraftCard.js";
@@ -27,6 +28,8 @@ export function ConversationStream({
   actions,
   empty,
   scrollCarryKey = null,
+  leadAgentName = null,
+  delegatedFromAgent = null,
 }: {
   timeline: TimelineEntry[];
   historyLoading: boolean;
@@ -39,6 +42,10 @@ export function ConversationStream({
    * 由调用方给出区分对象的 key（会话 id / 执行 id）；不给就不带。
    */
   scrollCarryKey?: string | null;
+  /** 当前会话所属 Agent 显示名（验收提醒事件行用）。 */
+  leadAgentName?: string | null;
+  /** 委派子会话的发起方 Agent 名（「来自 <发起方>」气泡头用）。 */
+  delegatedFromAgent?: string | null;
 }) {
   const t = useT();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -107,10 +114,99 @@ export function ConversationStream({
   // 这个会话现在有没有回合在跑：委派卡据此分「发起 Agent 正在验收」与「它没下结论就结束了」（主理与执行 4.16）。
   const leadRunning = timeline.some((entry) => entry.kind === "turn" && entry.turn.status === "running");
 
+  const delegations = useMemo(() => {
+    const map = new Map<string, DelegationDto>();
+    for (const entry of timeline) {
+      if (entry.kind === "delegation") map.set(entry.delegation.id, entry.delegation);
+    }
+    return map;
+  }, [timeline]);
+
+  const reviews = useMemo(() => {
+    const map = new Map<string, ReviewDto>();
+    for (const entry of timeline) {
+      if (entry.kind === "review") map.set(entry.review.id, entry.review);
+    }
+    return map;
+  }, [timeline]);
+
+  const flashTimers = useRef<Map<HTMLElement, number>>(new Map());
+  useEffect(() => {
+    const timers = flashTimers.current;
+    return () => {
+      for (const timer of timers.values()) window.clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
+
+  const flashCard = useCallback((element: HTMLElement) => {
+    element.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    const previous = flashTimers.current.get(element);
+    if (previous !== undefined) window.clearTimeout(previous);
+    element.dataset["flash"] = "false";
+    void element.offsetWidth;
+    element.dataset["flash"] = "true";
+    const timer = window.setTimeout(() => {
+      element.dataset["flash"] = "false";
+      flashTimers.current.delete(element);
+    }, 2_000);
+    flashTimers.current.set(element, timer);
+  }, []);
+
+  const jumpToCard = useCallback(
+    (target: NoticeCardTarget): boolean => {
+      const targetIndex = timeline.findIndex(
+        (entry) =>
+          (target.kind === "delegation" && entry.kind === "delegation" && entry.delegation.id === target.id) ||
+          (target.kind === "review" && entry.kind === "review" && entry.review.id === target.id),
+      );
+      if (targetIndex === -1) return false;
+      atBottom.current = false;
+      if (virtual) virtualizer.scrollToIndex(targetIndex, { align: "center" });
+      const attr = target.kind === "delegation" ? "data-delegation-id" : "data-review-id";
+      const findElement = (): HTMLElement | null => {
+        const root = scrollRef.current ?? document;
+        for (const candidate of root.querySelectorAll<HTMLElement>(`[${attr}]`)) {
+          if (candidate.getAttribute(attr) === target.id) return candidate;
+        }
+        return null;
+      };
+      const immediate = findElement();
+      if (immediate !== null) {
+        flashCard(immediate);
+        return true;
+      }
+      // 虚拟列表刚滚过去时等节点挂载后再高亮。
+      let tries = 0;
+      const retry = () => {
+        const found = findElement();
+        if (found !== null) {
+          flashCard(found);
+          return;
+        }
+        if (tries++ < 6) window.requestAnimationFrame(retry);
+      };
+      window.requestAnimationFrame(retry);
+      return true;
+    },
+    [timeline, virtual, virtualizer, flashCard],
+  );
+
+  const noticeContext = useMemo<NoticeStreamContext>(
+    () => ({
+      delegations,
+      reviews,
+      leadAgentName,
+      delegatedFromAgent,
+      onJumpToCard: jumpToCard,
+    }),
+    [delegations, reviews, leadAgentName, delegatedFromAgent, jumpToCard],
+  );
+
   const renderEntry = (entry: TimelineEntry) => {
     switch (entry.kind) {
       case "user":
-        return <UserBubble message={entry.message} actions={actions} />;
+        return <StreamUserEntry message={entry.message} actions={actions} noticeContext={noticeContext} />;
       case "turn":
         return (
           <TurnView
@@ -118,6 +214,7 @@ export function ConversationStream({
             slot={entry.turn.turnId === null ? undefined : turnSlots?.get(entry.turn.turnId)}
             now={now}
             actions={actions}
+            noticeContext={noticeContext}
           />
         );
       case "notice":

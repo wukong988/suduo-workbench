@@ -89,7 +89,7 @@ export function DelegationCard({ delegation, leadRunning = false }: { delegation
 
   return (
     <section
-      className="rounded-md border border-border bg-card"
+      className="rounded-md border border-border bg-card data-[flash=true]:animate-flash data-[flash=true]:ring-2 data-[flash=true]:ring-ring"
       data-testid="delegation-card"
       data-delegation-id={delegation.id}
       data-status={delegation.status}

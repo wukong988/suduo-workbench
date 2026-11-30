@@ -1,4 +1,11 @@
-import type { BackgroundTaskItem, EventEnvelope, JsonValue } from "@suduo/client-contracts";
+import {
+  MESSAGE_NOTICE_KINDS,
+  type BackgroundTaskItem,
+  type EventEnvelope,
+  type JsonValue,
+  type MessageNoticeDto,
+  type MessageNoticeKind,
+} from "@suduo/client-contracts";
 import {
   completedAgentMessageText,
   localizeTurnError,
@@ -54,6 +61,8 @@ export interface ConversationMessage {
   attachmentItems?: ConversationAttachment[];
   /** 随消息发送的 skill 名称（气泡上显示标记，用户能确认已带上）。 */
   skills: string[];
+  /** SuDuo 代发消息的标记（代发消息的展示 R1）；人自己打的消息与老消息为 undefined。 */
+  notice?: MessageNoticeDto;
 }
 
 export interface ToolStep {
@@ -289,6 +298,7 @@ export function projectEvents(
         .map((item) => objectValue(item))
         .filter((item) => item["type"] === "skill")
         .map((item) => String(item["name"] ?? "skill"));
+      const notice = parseMessageNotice(payload["notice"]);
       messages.push({
         id: event.eventId,
         role: "user",
@@ -303,6 +313,7 @@ export function projectEvents(
         attachments,
         attachmentItems,
         skills,
+        ...(notice === undefined ? {} : { notice }),
       });
       continue;
     }
@@ -697,4 +708,30 @@ function urlBaseName(value: string): string | null {
   } catch {
     return null;
   }
+}
+
+const VALID_NOTICE_KINDS: ReadonlySet<string> = new Set(MESSAGE_NOTICE_KINDS);
+
+function parseMessageNotice(raw: JsonValue | undefined): MessageNoticeDto | undefined {
+  if (raw === null || raw === undefined || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const record = raw as Record<string, JsonValue>;
+  const kind = record["kind"];
+  if (typeof kind !== "string" || !VALID_NOTICE_KINDS.has(kind)) return undefined;
+  const notice: MessageNoticeDto = { kind: kind as MessageNoticeKind };
+  if (typeof record["delegationId"] === "string" && record["delegationId"] !== "") notice.delegationId = record["delegationId"];
+  if (typeof record["reviewId"] === "string" && record["reviewId"] !== "") notice.reviewId = record["reviewId"];
+  if (record["first"] === true) notice.first = true;
+  if (typeof record["label"] === "string" && record["label"] !== "") notice.label = record["label"];
+  return notice;
+}
+
+/** 输入框「上翻上一条」用的最近一条人手打的消息：跳过所有带 notice 的代发消息（代发消息的展示 R3）。 */
+export function lastManualUserText(messages: readonly ConversationMessage[]): string | null {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message !== undefined && message.role === "user" && message.notice === undefined) {
+      return message.text;
+    }
+  }
+  return null;
 }

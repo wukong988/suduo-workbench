@@ -7,24 +7,47 @@ import { useT } from "../../../i18n/provider.js";
 import { formatBytes, formatClock } from "../../../ui/format.js";
 import { cn } from "@/lib/utils";
 import { TextWithSessionLinks } from "../session-links.js";
+import { COLLAPSE_AFTER_LINES, countLines, firstNonEmptyLine } from "./NoticeMessage.js";
 import type { TurnViewActions } from "./TurnView.js";
 
 /**
  * 用户消息。归属三态只说能证实的那一种（需求 R3 / R4）：
  * 「已并入当前工作」的说明必须原样是「已记入当前正在跑的这一轮」——能证明的是这条话记进了哪一轮，
  * 不能证明模型在那一轮里读到了它，所以禁止任何「会送到」的表述（文字在字典 conversation.message）。
+ *
+ * 带 review_apply / rules_apply / delegation_message（非首条）标记的长消息（超过 6 行）默认折叠（代发消息的展示 R4 / R5）。
  */
 export function UserBubble({
   message,
   inline = false,
   actions,
+  delegatedFromAgent = null,
 }: {
   message: ConversationMessage;
   inline?: boolean;
   actions?: TurnViewActions;
+  /** 委派子会话里的发起方 Agent 名（delegation_message 后续消息显示「来自 <发起方>」）。 */
+  delegatedFromAgent?: string | null;
 }) {
   const t = useT();
   const text = t.conversation.message;
+  const noticeText = t.conversation.notice;
+  const notice = message.notice;
+  const isDelegationFollowup = notice?.kind === "delegation_message" && notice.first !== true;
+  const collapsible =
+    (notice?.kind === "review_apply" || notice?.kind === "rules_apply" || isDelegationFollowup) &&
+    countLines(message.text) > COLLAPSE_AFTER_LINES;
+  const [expanded, setExpanded] = useState(false);
+  const collapsed = collapsible && !expanded;
+  // 发起方的后续消息（返工意见、继续做）：label 是任务标题，和派工单重复；折叠时显示正文第一行（如「返工（第 1 轮）…」）。
+  const collapseLabel = isDelegationFollowup
+    ? (firstNonEmptyLine(message.text) ?? notice?.label ?? "")
+    : notice?.label ??
+    (notice?.kind === "review_apply"
+      ? noticeText.reviewApplyFallback
+      : notice?.kind === "rules_apply"
+        ? noticeText.rulesApplyFallback
+        : firstNonEmptyLine(message.text) ?? "");
   const [lightbox, setLightbox] = useState<{
     title: string;
     src: string;
@@ -50,70 +73,110 @@ export function UserBubble({
   );
 
   return (
-    <article className={cn("flex flex-col items-end gap-1", inline && "my-1")} data-testid="user-message">
+    <article
+      className={cn("flex flex-col items-end gap-1", inline && "my-1")}
+      data-testid="user-message"
+      data-notice-kind={notice?.kind}
+    >
+      {isDelegationFollowup ? (
+        <p className="m-0 text-caption text-subtle-foreground" data-testid="user-message-sender">
+          {delegatedFromAgent ? noticeText.fromAgent(delegatedFromAgent) : noticeText.fromInitiator}
+        </p>
+      ) : null}
       <div
         className={cn(
           "max-w-[85%] rounded-lg px-3.5 py-2 text-body break-words whitespace-pre-wrap text-foreground",
           inline ? "border border-dashed border-border-strong bg-card" : "bg-muted",
         )}
       >
-        {message.skills.length > 0 ? (
-          <span className="mb-1 flex flex-wrap gap-1">
-            {message.skills.map((skill) => (
-              <span key={skill} className="inline-flex items-center gap-1 rounded-xs bg-primary-soft px-1.5 text-caption text-primary-text">
-                <ZapIcon className="size-3" aria-hidden="true" />
-                {skill}
-              </span>
-            ))}
-          </span>
-        ) : null}
-        <TextWithSessionLinks text={message.text} />
-        {images.length > 0 ? (
-          <div className={cn("flex flex-wrap gap-1.5", message.text !== "" && "mt-1.5")}>
-            {images.map((item, index) => (
-              <BubbleImageItem
-                key={item.kind === "local-image" ? `img:${item.attachmentId}:${String(index)}` : `url:${item.url}:${String(index)}`}
-                item={item}
-                projectId={actions?.projectId}
-                fallbackLabel={text.imageAttachment}
-                onOpen={(target) => setLightbox(target)}
-              />
-            ))}
+        {collapsed ? (
+          <div className="flex items-center gap-2">
+            <span className="min-w-0 flex-1 truncate">{collapseLabel}</span>
+            <button
+              type="button"
+              className="shrink-0 rounded-xs px-1 text-caption font-medium text-primary-text outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+              aria-expanded={false}
+              data-testid="user-message-toggle"
+              onClick={() => setExpanded(true)}
+            >
+              {noticeText.expand}
+            </button>
           </div>
-        ) : null}
-        {files.length > 0 ? (
-          <div className={cn("flex flex-wrap gap-1.5", (message.text !== "" || images.length > 0) && "mt-1.5")}>
-            {files.map((file, index) => {
-              const relativePath = `.suduo/attachments/${file.attachmentId}`;
-              const canOpen = actions?.onOpenAttachment !== undefined;
-              const isTextOrPdf = file.mediaType.startsWith("text/") || file.mediaType === "application/pdf";
-              const Icon = isTextOrPdf ? FileTextIcon : FileIcon;
-              return (
+        ) : (
+          <>
+            {collapsible ? (
+              <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-border pb-1">
+                <span className="min-w-0 truncate text-caption font-medium text-muted-foreground">{collapseLabel}</span>
                 <button
-                  key={`file:${file.attachmentId}:${String(index)}`}
                   type="button"
-                  disabled={!canOpen}
-                  className={cn(
-                    "inline-flex max-w-[280px] items-center gap-2 rounded-md border border-border bg-card px-2.5 py-1.5 text-left outline-none",
-                    canOpen && "cursor-pointer hover:bg-popover-hover focus-visible:ring-2 focus-visible:ring-ring",
-                  )}
-                  data-testid="attachment-file-card"
-                  data-attachment-id={file.attachmentId}
-                  title={file.fileName}
-                  onClick={() => actions?.onOpenAttachment?.(relativePath)}
+                  className="shrink-0 rounded-xs px-1 text-caption font-medium text-primary-text outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                  aria-expanded={true}
+                  data-testid="user-message-toggle"
+                  onClick={() => setExpanded(false)}
                 >
-                  <Icon className="size-4 shrink-0 text-subtle-foreground" aria-hidden="true" />
-                  <span className="flex min-w-0 flex-col">
-                    <span className="truncate text-small font-medium text-foreground">{file.fileName}</span>
-                    {file.size !== undefined ? (
-                      <span className="text-caption text-subtle-foreground">{formatBytes(file.size)}</span>
-                    ) : null}
-                  </span>
+                  {noticeText.collapse}
                 </button>
-              );
-            })}
-          </div>
-        ) : null}
+              </div>
+            ) : null}
+            {message.skills.length > 0 ? (
+              <span className="mb-1 flex flex-wrap gap-1">
+                {message.skills.map((skill) => (
+                  <span key={skill} className="inline-flex items-center gap-1 rounded-xs bg-primary-soft px-1.5 text-caption text-primary-text">
+                    <ZapIcon className="size-3" aria-hidden="true" />
+                    {skill}
+                  </span>
+                ))}
+              </span>
+            ) : null}
+            <TextWithSessionLinks text={message.text} />
+            {images.length > 0 ? (
+              <div className={cn("flex flex-wrap gap-1.5", message.text !== "" && "mt-1.5")}>
+                {images.map((item, index) => (
+                  <BubbleImageItem
+                    key={item.kind === "local-image" ? `img:${item.attachmentId}:${String(index)}` : `url:${item.url}:${String(index)}`}
+                    item={item}
+                    projectId={actions?.projectId}
+                    fallbackLabel={text.imageAttachment}
+                    onOpen={(target) => setLightbox(target)}
+                  />
+                ))}
+              </div>
+            ) : null}
+            {files.length > 0 ? (
+              <div className={cn("flex flex-wrap gap-1.5", (message.text !== "" || images.length > 0) && "mt-1.5")}>
+                {files.map((file, index) => {
+                  const relativePath = `.suduo/attachments/${file.attachmentId}`;
+                  const canOpen = actions?.onOpenAttachment !== undefined;
+                  const isTextOrPdf = file.mediaType.startsWith("text/") || file.mediaType === "application/pdf";
+                  const Icon = isTextOrPdf ? FileTextIcon : FileIcon;
+                  return (
+                    <button
+                      key={`file:${file.attachmentId}:${String(index)}`}
+                      type="button"
+                      disabled={!canOpen}
+                      className={cn(
+                        "inline-flex max-w-[280px] items-center gap-2 rounded-md border border-border bg-card px-2.5 py-1.5 text-left outline-none",
+                        canOpen && "cursor-pointer hover:bg-popover-hover focus-visible:ring-2 focus-visible:ring-ring",
+                      )}
+                      data-testid="attachment-file-card"
+                      data-attachment-id={file.attachmentId}
+                      title={file.fileName}
+                      onClick={() => actions?.onOpenAttachment?.(relativePath)}
+                    >
+                      <Icon className="size-4 shrink-0 text-subtle-foreground" aria-hidden="true" />
+                      <span className="flex min-w-0 flex-col">
+                        <span className="truncate text-small font-medium text-foreground">{file.fileName}</span>
+                        {file.size !== undefined ? (
+                          <span className="text-caption text-subtle-foreground">{formatBytes(file.size)}</span>
+                        ) : null}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+          </>
+        )}
       </div>
       <p className="m-0 text-caption text-subtle-foreground">
         {formatClock(message.ts)} ·{" "}

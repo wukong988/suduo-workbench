@@ -19,6 +19,7 @@ import {
   type Locale,
   type ReviewDto,
   type MessageContent,
+  type MessageNoticeDto,
   type RuntimeApprovalMode,
   type SessionDto,
   type StallDto,
@@ -74,7 +75,7 @@ export interface DelegationDependencies {
       sessionId: string,
       input: { content: MessageContent[] },
       idempotencyKey: string,
-      options: { locale?: Locale; source?: SchedulerSource; label?: string },
+      options: { locale?: Locale; source?: SchedulerSource; label?: string; notice?: MessageNoticeDto },
     ): Promise<{ turnRef: { turnId: string } | null; queued?: { itemId: string; position: number } }>;
   };
   /** 发消息时的关联键（与消息服务同一算法）：委派发出前先记下，认得出子会话里哪些事件是自己的。 */
@@ -364,6 +365,7 @@ export class DelegationService {
       `delegation:${record.id}:start`,
       parent.locale,
       oneLine(task, 80),
+      true,
     );
   }
 
@@ -437,7 +439,7 @@ export class DelegationService {
    * 把一条消息交给子会话：先记为运行中（排上队时子会话的 `turn.queued` 会改成排队中），发出去之后再看一眼——
    * 这期间被叫停了就把刚开的回合也停掉，不再改状态。
    */
-  private async dispatch(id: string, childSessionId: string, content: MessageContent[], key: string, locale: Locale, label: string): Promise<DelegationDto> {
+  private async dispatch(id: string, childSessionId: string, content: MessageContent[], key: string, locale: Locale, label: string, first = false): Promise<DelegationDto> {
     const before = this.require(id);
     this.update(id, {
       status: "running",
@@ -462,7 +464,12 @@ export class DelegationService {
     this.pending.set(id, [...(this.pending.get(id) ?? []), entry]);
     let accepted: Awaited<ReturnType<DelegationDependencies["messages"]["send"]>>;
     try {
-      accepted = await this.deps.messages.send(childSessionId, { content }, key, { locale, source: "delegate", label });
+      accepted = await this.deps.messages.send(childSessionId, { content }, key, {
+        locale,
+        source: "delegate",
+        label,
+        notice: { kind: "delegation_message", delegationId: id, first, label },
+      });
     } catch (error) {
       const left = this.drop(id, [entry]);
       const current = this.require(id);
@@ -720,12 +727,13 @@ export class DelegationService {
     );
     // 先记为已交回再发：发消息时会顺带提醒「还有没交回的委派结果」（见 pendingResults），别把正在交的这个也算进去。
     const delivered = this.update(id, { delivered: true });
+    const label = oneLine(record.task, 80);
     try {
       await this.deps.messages.send(
         parent.id,
         { content: [{ type: "text", text }] },
         `delegation:${record.id}:handback:${String(record.updatedAt)}`,
-        { locale: parent.locale, source: "user", label: oneLine(record.task, 80) },
+        { locale: parent.locale, source: "user", label, notice: { kind: "delegation_result", delegationId: record.id, label } },
       );
     } catch (error) {
       this.update(id, { delivered: false });
@@ -768,9 +776,15 @@ export class DelegationService {
         const parent = this.deps.sessions.getById(current.parentSessionId);
         if (parent === null || parent.state !== "active") return;
         const t = messagesFor(parent.locale);
-        const text = t.acceptance.verdictReminder(this.deps.agentName(current.agentId), oneLine(current.task, 80), current.id);
+        const label = oneLine(current.task, 80);
+        const text = t.acceptance.verdictReminder(this.deps.agentName(current.agentId), label, current.id);
         void this.deps.messages
-          .send(parent.id, { content: [{ type: "text", text }] }, `delegation:${current.id}:remind:${String(current.finishedAt)}`, { locale: parent.locale, source: "user", label: oneLine(current.task, 80) })
+          .send(parent.id, { content: [{ type: "text", text }] }, `delegation:${current.id}:remind:${String(current.finishedAt)}`, {
+            locale: parent.locale,
+            source: "user",
+            label,
+            notice: { kind: "verdict_reminder", delegationId: current.id, label },
+          })
           .catch((error: unknown) => this.log({ event: "suduo.delegation.remind_failed", id: current.id, message: String(error) }));
       }, 0);
     });

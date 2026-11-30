@@ -1,4 +1,4 @@
-import type { Locale, SessionAiRulesDto } from "@suduo/client-contracts";
+import type { Locale, MessageNoticeDto, SessionAiRulesDto } from "@suduo/client-contracts";
 import type { ProjectAiRulesDto, ProjectAiRulesVersionDetailDto } from "@suduo/cloud-contracts";
 import { messagesFor } from "../../i18n/messages/index.js";
 import type { SessionRecord } from "../../infrastructure/db/repositories/session-repository.js";
@@ -27,7 +27,7 @@ export class ProjectRulesService {
           sessionId: string,
           input: { content: Array<{ type: "text"; text: string }> },
           idempotencyKey: string,
-          options: { locale?: Locale; source?: SchedulerSource; label?: string },
+          options: { locale?: Locale; source?: SchedulerSource; label?: string; notice?: MessageNoticeDto },
         ): Promise<unknown>;
       };
     },
@@ -60,10 +60,12 @@ export class ProjectRulesService {
     if (rules.content.trim() === "") throw new ApiError(400, "VALIDATION_ERROR", (t) => t.sharedDraft.rulesUnavailable);
     // 发给 Agent 的文字按会话的语言（与开场注入的一致）；时间线上的标签按界面的语言。
     const text = messagesFor(session.locale).sharedDraft.rulesApplyMessage(rules.version, aiRulesLines(session.locale, rules.version, rules.content).join("\n"));
+    const label = messagesFor(locale).sharedDraft.rulesApplyLabel(rules.version);
     await this.deps.messages.send(sessionId, { content: [{ type: "text", text }] }, `ai-rules:${sessionId}:${String(rules.version)}`, {
       locale,
       source: "user",
-      label: messagesFor(locale).sharedDraft.rulesApplyLabel(rules.version),
+      label,
+      notice: { kind: "rules_apply", label },
     });
     this.deps.sessions.setRulesVersion(sessionId, rules.version);
     return this.status(sessionId);

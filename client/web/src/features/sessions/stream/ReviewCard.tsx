@@ -67,7 +67,12 @@ export function ReviewCard({ review }: { review: ReviewDto }) {
   };
   const chosen = review.findings.filter((finding) => selected.has(finding.id)).length;
   return (
-    <section className="rounded-md border border-border bg-card" data-testid="review-card" data-review-id={review.id} data-status={review.status}>
+    <section
+      className="rounded-md border border-border bg-card data-[flash=true]:animate-flash data-[flash=true]:ring-2 data-[flash=true]:ring-ring"
+      data-testid="review-card"
+      data-review-id={review.id}
+      data-status={review.status}
+    >
       <header className="flex min-h-9 flex-wrap items-center gap-2 px-3 py-1.5 text-small">
         <ScanSearchIcon className="size-3.5 shrink-0 text-subtle-foreground" aria-hidden="true" />
         <span className="font-medium text-foreground">{text.title(review.agentName)}</span>

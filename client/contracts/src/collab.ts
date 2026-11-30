@@ -292,6 +292,44 @@ export interface DelegatedByDto {
   parent: { id: string; title: string; agentName: string } | null;
 }
 
+/**
+ * SuDuo 代发的消息是哪一种（代发消息的展示 R1）。记在 `message.submitted.payload.notice` 上；人自己打的消息没有这个字段。
+ * - 系统自动发的：delegation_result（委派结果交回发起会话）、verdict_reminder（请发起 Agent 下验收结论）、
+ *   review_result（评审意见自动交回）。界面显示成一行事件，不用用户气泡。
+ * - 人点按钮发起的：review_apply（把选中的评审意见交回 Agent）、rules_apply（应用项目 AI 规范）。仍是用户气泡，长了折叠。
+ * - 发给子会话的：delegation_message（发起方发给委派子会话的话，first 为派工单）、review_brief（发给评审会话的评审说明）。
+ */
+export type MessageNoticeKind =
+  | "delegation_result"
+  | "verdict_reminder"
+  | "review_result"
+  | "review_apply"
+  | "rules_apply"
+  | "delegation_message"
+  | "review_brief";
+
+export const MESSAGE_NOTICE_KINDS: readonly MessageNoticeKind[] = [
+  "delegation_result",
+  "verdict_reminder",
+  "review_result",
+  "review_apply",
+  "rules_apply",
+  "delegation_message",
+  "review_brief",
+];
+
+export interface MessageNoticeDto {
+  kind: MessageNoticeKind;
+  /** 关于哪次委派（delegation_result、verdict_reminder、delegation_message）。 */
+  delegationId?: string;
+  /** 关于哪次评审（review_result、review_apply、review_brief）。 */
+  reviewId?: string;
+  /** delegation_message：是不是这次委派的第一条（派工单）。 */
+  first?: boolean;
+  /** 一行说明（任务标题、规范版本等），折叠时显示。 */
+  label?: string;
+}
+
 /** GET /api/v1/sessions/:sessionId/members（主理会话成员栏 R4）：一组的主理与各执行 Agent 及其任务。 */
 export interface SessionMembersDto {
   /** 这一组的上级会话（总对话）。 */

@@ -56,4 +56,31 @@ describe("会话列表预览规整", () => {
     expect(sessionMessagePreview({ type: "message.delta", payload: { text: "增量", itemId: "m" } })).toBeNull();
     expect(sessionMessagePreview({ type: "item.completed", payload: { item: { type: "agentMessage", text: "   " } } })).toBeNull();
   });
+
+  it("跳过 SuDuo 自动发的三种系统消息（delegation_result / verdict_reminder / review_result）；其他代发消息照常预览", () => {
+    for (const kind of ["delegation_result", "verdict_reminder", "review_result"]) {
+      expect(
+        sessionMessagePreview({
+          type: "message.submitted",
+          payload: {
+            content: [{ type: "text", text: "系统自动发送的内容" }],
+            clientTurnId: "c1",
+            notice: { kind, label: "任务" },
+          },
+        }),
+      ).toBeNull();
+    }
+    for (const kind of ["review_apply", "rules_apply", "delegation_message", "review_brief"]) {
+      expect(
+        sessionMessagePreview({
+          type: "message.submitted",
+          payload: {
+            content: [{ type: "text", text: "代发消息正文" }],
+            clientTurnId: "c2",
+            notice: { kind, label: "说明" },
+          },
+        }),
+      ).toEqual({ role: "user", text: "代发消息正文" });
+    }
+  });
 });

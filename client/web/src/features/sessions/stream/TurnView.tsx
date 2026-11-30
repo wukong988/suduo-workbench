@@ -36,7 +36,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { collapseEmptyThinking, formatElapsed, stepGroupSummary, turnSummaryText } from "./describe.js";
 import { SessionReadTitle } from "../session-links.js";
-import { UserBubble } from "./UserBubble.js";
+import { StreamUserEntry, type NoticeStreamContext } from "./NoticeMessage.js";
 
 /**
  * 一个回合（需求 §4.5「对话流」）：文字段落与步骤组按时间交错；计划在最前实时勾选；
@@ -67,12 +67,14 @@ export function TurnView({
   slot,
   now,
   actions,
+  noticeContext,
 }: {
   turn: TurnTimeline;
   /** 需求动作卡等挂在回合末尾的内容。 */
   slot?: ReactNode;
   now: number;
   actions: TurnViewActions;
+  noticeContext?: NoticeStreamContext;
 }) {
   const t = useT();
   const lastIndex = turn.blocks.length - 1;
@@ -100,6 +102,7 @@ export function TurnView({
           live={turn.status === "running" && index === lastIndex}
           now={now}
           actions={actions}
+          noticeContext={noticeContext}
         />
       ))}
       {turn.error === null ? null : turn.error.retrying ? (
@@ -129,7 +132,19 @@ export function TurnView({
   );
 }
 
-function Block({ block, live, now, actions }: { block: TurnBlock; live: boolean; now: number; actions: TurnViewActions }) {
+function Block({
+  block,
+  live,
+  now,
+  actions,
+  noticeContext,
+}: {
+  block: TurnBlock;
+  live: boolean;
+  now: number;
+  actions: TurnViewActions;
+  noticeContext?: NoticeStreamContext | undefined;
+}) {
   switch (block.kind) {
     case "text":
       if (block.text.trim() === "") return null;
@@ -150,7 +165,14 @@ function Block({ block, live, now, actions }: { block: TurnBlock; live: boolean;
         />
       );
     case "user":
-      return <UserBubble message={block.message} inline actions={actions} />;
+      return (
+        <StreamUserEntry
+          message={block.message}
+          inline
+          actions={actions}
+          {...(noticeContext === undefined ? {} : { noticeContext })}
+        />
+      );
   }
 }
 
