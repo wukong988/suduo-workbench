@@ -1,11 +1,18 @@
-import type { DelegationDto, ReviewDto } from "@suduo/client-contracts";
+import type { DelegationDto, ReviewDto, SessionRoundSummaryDto } from "@suduo/client-contracts";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDownIcon, InfoIcon, TriangleAlertIcon } from "lucide-react";
+import { ArrowDownIcon, InfoIcon, QuoteIcon, Share2Icon, TriangleAlertIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  SelectionToolbar,
+  type SelectionSnapshot,
+  type SelectionToolbarAction,
+  type SelectionToolbarResolution,
+} from "../../../components/SelectionToolbar.js";
 import type { TimelineEntry, TimelineNotice } from "../../../event-projection/timeline.js";
 import { useCarried, useCarrySource, useT } from "../../../i18n/provider.js";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
+import { buildTimelineRoundIndex, resolveSessionMessageSelection } from "../room-share-card.js";
 import { TurnView, type TurnViewActions } from "./TurnView.js";
 import { StreamUserEntry, type NoticeCardTarget, type NoticeStreamContext } from "./NoticeMessage.js";
 import { DelegationCard, QueuedRow } from "./DelegationCard.js";
@@ -24,6 +31,7 @@ export function ConversationStream({
   timeline,
   historyLoading,
   turnSlots,
+  rounds = null,
   now,
   actions,
   empty,
@@ -34,6 +42,8 @@ export function ConversationStream({
   timeline: TimelineEntry[];
   historyLoading: boolean;
   turnSlots?: ReadonlyMap<string, ReactNode>;
+  /** 服务端回合摘要（含 turnId）：把时间线上的回合对上服务端回合序号；缺失时按时间线先后退回。 */
+  rounds?: readonly SessionRoundSummaryDto[] | null;
   now: number;
   actions: TurnViewActions;
   empty: ReactNode;
@@ -203,11 +213,50 @@ export function ConversationStream({
     [delegations, reviews, leadAgentName, delegatedFromAgent, jumpToCard],
   );
 
+  const roundIndexes = useMemo(() => buildTimelineRoundIndex(timeline, rounds), [timeline, rounds]);
+  const selectionEnabled = actions.onShareExcerpt !== undefined || actions.onQuoteToInput !== undefined;
+  const resolveSelection = useCallback(
+    (selection: SelectionSnapshot): SelectionToolbarResolution | null => {
+      if (!selectionEnabled || contentRef.current === null) return null;
+      const hit = resolveSessionMessageSelection(selection.range, contentRef.current);
+      if (hit === null) return null;
+      if (hit.kind === "multiple") return { notice: t.sessions.roomShareCard.selection.singleMessageOnly };
+      const list: SelectionToolbarAction[] = [];
+      if (actions.onShareExcerpt !== undefined) {
+        list.push({
+          id: "share-to-room",
+          label: t.sessions.roomShareCard.selection.shareToRoom,
+          icon: <Share2Icon className="size-3.5" aria-hidden="true" />,
+          onSelect: (snapshot) =>
+            actions.onShareExcerpt?.({ roundIndex: hit.roundIndex, role: hit.role, text: snapshot.text }),
+        });
+      }
+      if (actions.onQuoteToInput !== undefined) {
+        list.push({
+          id: "quote-to-input",
+          label: t.sessions.roomShareCard.selection.quoteToInput,
+          icon: <QuoteIcon className="size-3.5" aria-hidden="true" />,
+          onSelect: (snapshot) => actions.onQuoteToInput?.(snapshot.text, hit.roundIndex),
+        });
+      }
+      return list.length === 0 ? null : { actions: list };
+    },
+    [actions, selectionEnabled, t],
+  );
+
   const renderEntry = (entry: TimelineEntry) => {
     switch (entry.kind) {
       case "user":
-        return <StreamUserEntry message={entry.message} actions={actions} noticeContext={noticeContext} />;
-      case "turn":
+        return (
+          <StreamUserEntry
+            message={entry.message}
+            actions={actions}
+            noticeContext={noticeContext}
+            roundIndex={roundIndexes.byUserMessageId.get(entry.message.id)}
+          />
+        );
+      case "turn": {
+        const turnRoundIndex = roundIndexes.byTurnEntryId.get(entry.turn.id);
         return (
           <TurnView
             turn={entry.turn}
@@ -215,8 +264,11 @@ export function ConversationStream({
             now={now}
             actions={actions}
             noticeContext={noticeContext}
+            {...(turnRoundIndex === undefined ? {} : { roundIndex: turnRoundIndex })}
+            userRoundIndex={roundIndexes.byUserMessageId}
           />
         );
+      }
       case "notice":
         return <NoticeRow notice={entry.notice} />;
       case "delegation":
@@ -232,6 +284,13 @@ export function ConversationStream({
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
+      {selectionEnabled ? (
+        <SelectionToolbar
+          containerRef={contentRef}
+          ariaLabel={t.sessions.roomShareCard.selection.toolbarLabel}
+          resolve={resolveSelection}
+        />
+      ) : null}
       <div
         ref={scrollRef}
         onScroll={onScroll}

@@ -20,6 +20,7 @@ import type { PendingRoomMessage } from "../pending.js";
 import { agentsQuery, roomSessionSharesQuery } from "../queries.js";
 import { ReplyProposals, RunProposals } from "./ChangeProposalCard.js";
 import { RoomFiles } from "./RoomFile.js";
+import { RoomShareCard } from "./RoomShareCard.js";
 import { RunCard, RunStatusLine } from "./RunStatusLine.js";
 import { formatClock, formatDateTime, formatRelativeTime } from "../../../ui/format.js";
 
@@ -109,6 +110,9 @@ export const MessageItem = memo(function MessageItem({
           <div className="text-body text-foreground" data-room-message-body="" data-message-id={message.id}>
             <Markdown text={message.body} highlights={highlights} />
           </div>
+        )}
+        {message.shareCard == null ? null : (
+          <RoomShareCard card={message.shareCard} roomId={message.roomId} messageId={message.id} />
         )}
         <RoomFiles files={message.files} />
         {/* 外部讨论（X6）：Agent 回答下面挂这次任务提出的改动提案。 */}

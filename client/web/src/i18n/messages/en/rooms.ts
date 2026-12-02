@@ -612,4 +612,37 @@ export const rooms = {
     quoteAttribution: (author: string, room: string, time: string, handle: string) =>
       `> — ${author} · Room “${room}” · ${time} [Original message](${handle})`,
   },
+  shareCard: {
+    sourceSingleRound: (author: string, agent: string, sessionLabel: string, round: number) =>
+      `${author} shared ${agent} session “${sessionLabel}” round ${String(round)}`,
+    sourceRoundRange: (author: string, agent: string, sessionLabel: string, roundFrom: number, roundTo: number) =>
+      `${author} shared ${agent} session “${sessionLabel}” rounds ${String(roundFrom)}–${String(roundTo)}`,
+    sourceExcerpt: (author: string, agent: string, sessionLabel: string, round: number) =>
+      `${author} shared an excerpt from ${agent} session “${sessionLabel}” round ${String(round)}`,
+    previewSingleRound: (agent: string, sessionLabel: string, round: number) =>
+      `Shared ${agent} session “${sessionLabel}” round ${String(round)}`,
+    previewRoundRange: (agent: string, sessionLabel: string, roundFrom: number, roundTo: number) =>
+      `Shared ${agent} session “${sessionLabel}” rounds ${String(roundFrom)}–${String(roundTo)}`,
+    previewExcerpt: (agent: string, sessionLabel: string, round: number) =>
+      `Shared an excerpt from ${agent} session “${sessionLabel}” round ${String(round)}`,
+    excerptRole: {
+      user: "Question",
+      agent: "Answer",
+    },
+    excerptMeta: (role: string, round: number) => `${role} · Round ${String(round)}`,
+    expand: "Expand",
+    collapse: "Collapse",
+    loading: "Loading full content…",
+    loadFailed: (message: string) => `Couldn't load full content: ${message}`,
+    retry: "Retry",
+    retract: "Retract",
+    retractTitle: "Retract shared card",
+    retractDescription: "Retracting clears the card content, leaving only the title, sharer, who retracted it, and when. People who already saw it cannot have it taken back.",
+    retractConfirm: "Retract",
+    retractedToast: "Shared card retracted",
+    retractFailed: "Couldn't retract shared card",
+    sharedBy: (name: string) => `Shared by ${name}`,
+    retractedBy: (name: string) => `Retracted by ${name}`,
+    retractedFallback: "Retracted",
+  },
 } satisfies Messages["rooms"];

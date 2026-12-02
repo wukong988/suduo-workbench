@@ -528,6 +528,7 @@ export const conversation = {
     },
     viewChanges: "查看改动",
     restoreBefore: "回到开始前",
+    shareToRoom: "分享到讨论",
     /** 讨论里 @ 共享会话触发的回合：回答和执行过程会回到该讨论（讨论与会话互通 C3）。 */
     replyToRoom: "回到讨论",
     replyToRoomHint: (roomName: string) => `这一回合的回答和执行过程会出现在讨论「${roomName}」里`,

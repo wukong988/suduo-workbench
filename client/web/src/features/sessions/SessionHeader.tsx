@@ -51,12 +51,14 @@ export function SessionHeader({
   /** 请另一个 Agent 评审（多 Agent 协作 S9）；不传时不显示（房间任务、评审会话、已删除的会话）。 */
   onReview?(): void;
   /**
-   * 共享到…（多 Agent 协作 S11 + 讨论与会话互通 C1）：
-   * - `toRoom`：主会话（需求会话、项目会话）且功能标志开启时显示「共享到讨论…」；
+   * 共享到…（多 Agent 协作 S11 + 讨论与会话互通 C1 / S3）：
+   * - `toRoom`：主会话且 session_shares_v1 开启时显示「共享到讨论…」；
+   * - `roundsToRoom`：主会话且 room_share_cards_v1 开启时显示「分享回合到讨论…」；
    * - `handoff` / `writeHandoff` / `snapshot` / `reporting`：需求会话才有。
    */
   onShare?: {
     toRoom?: () => void;
+    roundsToRoom?: () => void;
     handoff?: () => void;
     writeHandoff?: () => void;
     snapshot?: () => void;
@@ -167,6 +169,7 @@ export function SessionHeader({
       )}
       {onShare !== undefined &&
       (onShare.toRoom !== undefined ||
+        onShare.roundsToRoom !== undefined ||
         onShare.handoff !== undefined ||
         onShare.writeHandoff !== undefined ||
         onShare.snapshot !== undefined ||
@@ -176,8 +179,8 @@ export function SessionHeader({
             <Button
               size="icon-sm"
               variant="ghost"
-              aria-label={onShare.toRoom !== undefined ? t.sessions.roomShare.menuLabel : t.collab.share.menu}
-              title={onShare.toRoom !== undefined ? t.sessions.roomShare.menuLabel : t.collab.share.menu}
+              aria-label={onShare.toRoom !== undefined || onShare.roundsToRoom !== undefined ? t.sessions.roomShare.menuLabel : t.collab.share.menu}
+              title={onShare.toRoom !== undefined || onShare.roundsToRoom !== undefined ? t.sessions.roomShare.menuLabel : t.collab.share.menu}
               data-testid="share-session"
             >
               <Share2Icon />
@@ -189,7 +192,12 @@ export function SessionHeader({
                 {t.sessions.roomShare.menuItem}
               </DropdownMenuItem>
             )}
-            {onShare.toRoom !== undefined &&
+            {onShare.roundsToRoom === undefined ? null : (
+              <DropdownMenuItem onSelect={onShare.roundsToRoom} data-testid="share-rounds-to-room">
+                {t.sessions.roomShareCard.menuItem}
+              </DropdownMenuItem>
+            )}
+            {(onShare.toRoom !== undefined || onShare.roundsToRoom !== undefined) &&
             (onShare.handoff !== undefined ||
               onShare.writeHandoff !== undefined ||
               onShare.snapshot !== undefined ||

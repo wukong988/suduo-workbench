@@ -36,6 +36,7 @@ import type {
   SessionDto,
   SessionMembersDto,
   SessionRoomTaskDto,
+  SessionRoundSummaryDto,
   SkillDto,
   SystemOpenTarget,
 } from "@suduo/client-contracts";
@@ -118,11 +119,19 @@ import {
   type QueueState,
 } from "../session/queue.js";
 import { codexDefaults, SessionModelSwitcher, type CodexDefaults } from "../features/sessions/SessionModelSwitcher.js";
-import { ContinueSessionDialog, SessionLinksBar, subscribePendingDraft, takePendingDraft } from "../features/sessions/session-links.js";
+import {
+  ContinueSessionDialog,
+  queuePendingDraft,
+  SessionLinksBar,
+  subscribePendingDraft,
+  takePendingDraft,
+} from "../features/sessions/session-links.js";
 import { CascadeStopDialog } from "../features/sessions/CascadeStopDialog.js";
 import { ReviewDialog } from "../features/sessions/ReviewDialog.js";
 import { SessionRoomShareBanner } from "../features/sessions/SessionRoomShareBanner.js";
+import { ShareContentToRoomDialog, ShareRoundsPickerDialog } from "../features/sessions/ShareContentToRoomDialog.js";
 import { ShareSessionToRoomDialog } from "../features/sessions/ShareSessionToRoomDialog.js";
+import { formatSessionQuote, type ShareToRoomTarget } from "../features/sessions/room-share-card.js";
 import { listedActiveShares } from "../features/sessions/share-room.js";
 import { ChangesPanel } from "../components/ChangesPanel.js";
 import { usePersistentChoice, usePersistentState } from "../ui/use-persistent-state.js";
@@ -249,6 +258,8 @@ export function SessionRuntime(props: {
   roomTask?: SessionRoomTaskDto | null;
   /** 云端是否支持把本机会话共享到讨论（由页面通过 useCloudFeature("session_shares_v1") 传入）。 */
   sessionSharesEnabled?: boolean;
+  /** 云端是否支持把会话内容手动分享成讨论卡片（由页面通过 useCloudFeature("room_share_cards_v1") 传入）。 */
+  roomShareCardsEnabled?: boolean;
   /** 会话本身改了（改名、审批档、模型）：通知列表刷新。 */
   onSessionChanged?(session: SessionDto): void;
 }) {
@@ -268,8 +279,12 @@ export function SessionRuntime(props: {
   /** 共享到需求（多 Agent 协作 S11）：正在预览的草稿、选回合的快照对话框。 */
   const [openDraftId, setOpenDraftId] = useState<string | null>(null);
   const [snapshotOpen, setSnapshotOpen] = useState(false);
-  /** 共享到讨论（讨论与会话互通 C1）：对话框开关、当前会话的共享列表、项目讨论列表。 */
+  /** 共享到讨论（讨论与会话互通 C1 / S3）：共享会话对话框、手动分享内容对话框、选回合框、项目讨论列表。 */
   const [shareToRoomOpen, setShareToRoomOpen] = useState(false);
+  const [shareRoundsOpen, setShareRoundsOpen] = useState(false);
+  const [shareCardTarget, setShareCardTarget] = useState<ShareToRoomTarget | null>(null);
+  const [sessionRounds, setSessionRounds] = useState<SessionRoundSummaryDto[]>([]);
+  const sessionRoundsRequest = useRef(0);
   const [roomShares, setRoomShares] = useState<LocalSessionShareDto[]>([]);
   /** 每次取共享列表的序号：晚到的旧结果不盖掉新的（比如关闭后的重取）。 */
   const roomSharesRequest = useRef(0);
@@ -890,6 +905,37 @@ export function SessionRuntime(props: {
     context.status === "ready" &&
     context.value.kind !== "none" &&
     remoteProjectId !== null;
+  /** 手动分享会话内容到讨论（讨论与会话互通 S3）：判断口径与 canShareToRoom 一致，看 room_share_cards_v1。 */
+  const canShareCards =
+    props.roomShareCardsEnabled === true &&
+    isMainSession &&
+    context.status === "ready" &&
+    context.value.kind !== "none" &&
+    remoteProjectId !== null;
+  const roundTurnSignature = useMemo(
+    () =>
+      projection.timeline
+        .filter((entry) => entry.kind === "turn")
+        .map((entry) => `${entry.turn.id}:${entry.turn.turnId ?? ""}:${entry.turn.status}`)
+        .join("|"),
+    [projection.timeline],
+  );
+  useEffect(() => {
+    if (!canShareCards) {
+      setSessionRounds([]);
+      return;
+    }
+    const request = ++sessionRoundsRequest.current;
+    void Promise.resolve()
+      .then(() => api.listSessionRounds(props.sessionId))
+      .then((response) => {
+        if (sessionRoundsRequest.current === request) setSessionRounds(response.items);
+      })
+      .catch(() => undefined);
+    return () => {
+      sessionRoundsRequest.current += 1;
+    };
+  }, [canShareCards, props.sessionId, roundTurnSignature]);
   const refreshRoomShares = useCallback(() => {
     if (!canShareToRoom) return;
     const request = ++roomSharesRequest.current;
@@ -942,8 +988,9 @@ export function SessionRuntime(props: {
       window.clearTimeout(timer);
     };
   }, [canShareToRoom, props.sessionId, roomShares, refreshRoomShares]);
+  const needProjectRooms = shareToRoomOpen || shareCardTarget !== null;
   useEffect(() => {
-    if (!shareToRoomOpen || remoteProjectId === null) return;
+    if (!needProjectRooms || remoteProjectId === null) return;
     let cancelled = false;
     setProjectRoomsLoading(true);
     setProjectRoomsError(null);
@@ -961,7 +1008,7 @@ export function SessionRuntime(props: {
     return () => {
       cancelled = true;
     };
-  }, [shareToRoomOpen, remoteProjectId]);
+  }, [needProjectRooms, remoteProjectId]);
   const roomNames = useMemo(
     () => (projectRooms.length === 0 ? undefined : new Map(projectRooms.map((room) => [room.id, room.name] as const))),
     [projectRooms],
@@ -979,9 +1026,10 @@ export function SessionRuntime(props: {
     [refreshRoomShares, reportError, t],
   );
   const shareMenu =
-    canShare || canShareToRoom
+    canShare || canShareToRoom || canShareCards
       ? {
           ...(canShareToRoom ? { toRoom: () => setShareToRoomOpen(true) } : {}),
+          ...(canShareCards ? { roundsToRoom: () => setShareRoundsOpen(true) } : {}),
           ...(canShare
             ? {
                 ...(canAgentHandoff ? { handoff: requestHandoff } : {}),
@@ -1670,6 +1718,30 @@ export function SessionRuntime(props: {
             onChanged={refreshRoomShares}
           />
         ) : null}
+        {session && canShareCards && shareRoundsOpen ? (
+          <ShareRoundsPickerDialog
+            sessionId={props.sessionId}
+            onClose={() => setShareRoundsOpen(false)}
+            onConfirm={(rounds) => {
+              setShareRoundsOpen(false);
+              setShareCardTarget({ kind: "rounds", rounds });
+            }}
+          />
+        ) : null}
+        {session && canShareCards && remoteProjectId !== null ? (
+          <ShareContentToRoomDialog
+            session={session}
+            rooms={projectRooms}
+            roomsLoading={projectRoomsLoading}
+            roomsError={projectRoomsError}
+            remoteProjectId={remoteProjectId}
+            requirementId={contextRequirement?.remoteRequirementId ?? null}
+            externalItemId={contextExternal?.externalItemId ?? null}
+            target={shareCardTarget}
+            onClose={() => setShareCardTarget(null)}
+            onNavigate={navigateInApp}
+          />
+        ) : null}
         <CascadeStopDialog
           open={cascadeTurn !== null}
           count={activeDelegations}
@@ -1703,6 +1775,7 @@ export function SessionRuntime(props: {
                       key={props.sessionId}
                       scrollCarryKey={`conversation-scroll:session:${props.sessionId}`}
                       timeline={streamTimeline}
+                      rounds={sessionRounds}
                       historyLoading={historyLoading}
                       now={now}
                       leadAgentName={leadAgentName}
@@ -1730,6 +1803,16 @@ export function SessionRuntime(props: {
                         ...(running > 0 || isolated ? {} : { onRestoreBefore: (turn: TurnTimeline) => void restoreBefore(turn) }),
                         // 认证失败（没登录、Key 无效）：去这家 Agent 详情页的「接入」（A3，需求 4.10）。
                         ...(session === null ? {} : { onOpenAccess: () => navigateInApp(settingsHref(agentAccessTarget(session.agentId))) }),
+                        // 手动分享到讨论与引用到输入框（讨论与会话互通 S3）：仅主会话且 room_share_cards_v1 开启时提供。
+                        ...(canShareCards
+                          ? {
+                              onShareTurn: (roundIndex: number) => setShareCardTarget({ kind: "message", roundIndex }),
+                              onShareExcerpt: (excerpt) => setShareCardTarget({ kind: "excerpt", ...excerpt }),
+                              onQuoteToInput: (selectedText: string, roundIndex: number) => {
+                                queuePendingDraft(props.sessionId, formatSessionQuote(selectedText, roundIndex, t));
+                              },
+                            }
+                          : {}),
                       }}
                       empty={<EmptyConversation />}
                     />

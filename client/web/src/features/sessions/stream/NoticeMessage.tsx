@@ -98,11 +98,13 @@ export function StreamUserEntry({
   inline = false,
   actions,
   noticeContext,
+  roundIndex,
 }: {
   message: ConversationMessage;
   inline?: boolean;
   actions?: TurnViewActions | undefined;
   noticeContext?: NoticeStreamContext | undefined;
+  roundIndex?: number | undefined;
 }) {
   // 讨论里真人发进共享会话的消息（带 source）：走 UserBubble，按 byOwner 区分样式，不按系统代发通知折叠。
   if (message.source !== undefined) {
@@ -111,6 +113,7 @@ export function StreamUserEntry({
         message={message}
         inline={inline}
         {...(actions === undefined ? {} : { actions })}
+        {...(roundIndex === undefined ? {} : { roundIndex })}
         delegatedFromAgent={noticeContext?.delegatedFromAgent ?? null}
       />
     );
@@ -133,6 +136,7 @@ export function StreamUserEntry({
       message={message}
       inline={inline}
       {...(actions === undefined ? {} : { actions })}
+      {...(roundIndex === undefined ? {} : { roundIndex })}
       delegatedFromAgent={noticeContext?.delegatedFromAgent ?? null}
     />
   );

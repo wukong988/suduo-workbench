@@ -468,6 +468,7 @@ export const conversation = {
     },
     viewChanges: "View changes",
     restoreBefore: "Restore to before this turn",
+    shareToRoom: "Share to room",
     replyToRoom: "Reply to room",
     replyToRoomHint: (roomName: string) => `This turn's reply and execution steps will appear in room “${roomName}”`,
   },

@@ -8,15 +8,15 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 
-/** 发布会话快照：选回合（序号与服务端一致）→ 生成快照草稿 → 交给发布对话框预览（多 Agent 协作 S11）。 */
-export function SnapshotDialog({ sessionId, onClose, onCreated }: { sessionId: string; onClose(): void; onCreated(draftId: string): void }) {
-  const t = useT();
-  const text = t.collab.share.snapshot;
+/** 拉取会话已完成的回合列表并维护勾选状态（会话快照与分享回合到讨论共用）。 */
+export function useFinishedSessionRounds(sessionId: string) {
   const [rounds, setRounds] = useState<SessionRoundSummaryDto[] | null>(null);
   const [chosen, setChosen] = useState<ReadonlySet<number>>(new Set());
-  const [busy, setBusy] = useState(false);
+
   useEffect(() => {
     let cancelled = false;
+    setRounds(null);
+    setChosen(new Set());
     void Promise.resolve()
       .then(() => api.listSessionRounds(sessionId))
       .then((response) => {
@@ -32,6 +32,25 @@ export function SnapshotDialog({ sessionId, onClose, onCreated }: { sessionId: s
       cancelled = true;
     };
   }, [sessionId]);
+
+  const toggle = (index: number, checked: boolean) => {
+    setChosen((current) => {
+      const next = new Set(current);
+      if (checked) next.add(index);
+      else next.delete(index);
+      return next;
+    });
+  };
+
+  return { rounds, chosen, toggle };
+}
+
+/** 发布会话快照：选回合（序号与服务端一致）→ 生成快照草稿 → 交给发布对话框预览（多 Agent 协作 S11）。 */
+export function SnapshotDialog({ sessionId, onClose, onCreated }: { sessionId: string; onClose(): void; onCreated(draftId: string): void }) {
+  const t = useT();
+  const text = t.collab.share.snapshot;
+  const { rounds, chosen, toggle } = useFinishedSessionRounds(sessionId);
+  const [busy, setBusy] = useState(false);
   const create = async () => {
     setBusy(true);
     try {
@@ -66,14 +85,7 @@ export function SnapshotDialog({ sessionId, onClose, onCreated }: { sessionId: s
                     id={id}
                     className="mt-0.5"
                     checked={chosen.has(round.index)}
-                    onCheckedChange={(value) =>
-                      setChosen((current) => {
-                        const next = new Set(current);
-                        if (value === true) next.add(round.index);
-                        else next.delete(round.index);
-                        return next;
-                      })
-                    }
+                    onCheckedChange={(value) => toggle(round.index, value === true)}
                     data-testid="snapshot-round"
                   />
                   <label htmlFor={id} className="min-w-0 cursor-pointer text-foreground">

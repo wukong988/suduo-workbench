@@ -63,6 +63,7 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
   const remoteProjectName = useRemoteProjectName();
   const leftProject = useLeftProjectCheck();
   const sessionSharesEnabled = useCloudFeature("session_shares_v1");
+  const roomShareCardsEnabled = useCloudFeature("room_share_cards_v1");
   const projectId = project?.id;
   // 状态筛选与来源写在 URL 的 filter / source 参数里（技术设计 §9.1；会话列表按来源分组与置顶 R1）：可分享、可回退，打开会话时保留。
   // member 参数表示正在查看某个还没接过任务的执行 Agent 的空状态（主理会话成员栏 R5.6）。
@@ -498,6 +499,7 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
                 linkedRequirement={linkedRequirement}
                 roomTask={activeItem?.roomTask ?? null}
                 sessionSharesEnabled={sessionSharesEnabled}
+                roomShareCardsEnabled={roomShareCardsEnabled}
                 {...(activeItem === undefined ? {} : { listTitle: activeItem.title })}
                 onSessionChanged={(saved) => patchListItem(saved.id, { title: saved.title })}
               />

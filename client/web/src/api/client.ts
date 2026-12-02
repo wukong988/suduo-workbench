@@ -159,6 +159,9 @@ import type {
   ListMyRoomSessionsResponse,
   LocalSessionShareDto,
   MentionSessionTargetResponse,
+  PublishRoomShareRequest,
+  RoomSharePreviewDto,
+  RoomSharePreviewRequest,
   ShareSessionToRoomRequest,
   UpdateLocalSessionShareRequest,
 } from "@suduo/client-contracts";
@@ -250,6 +253,8 @@ import type {
   PutOpsAccountAssignmentsResponse,
   UpdateOpsAccountRequest,
   ListSessionSharesResponse,
+  PublishRoomShareCardResponse,
+  RoomShareCardDto,
 } from "@suduo/cloud-contracts";
 import { ROOM_FILE_MAX_BYTES } from "@suduo/cloud-contracts";
 
@@ -1688,6 +1693,45 @@ export const api = {
   /** 关闭共享会话（id 用本机记录 ID 或云端共享 ID 都行）。 */
   closeSessionRoomShare: (id: string, body: CloseLocalSessionShareRequest = {}) =>
     request<LocalSessionShareDto>(`/api/v1/room-shares/${encodeURIComponent(id)}/close`, { method: "POST", body }),
+
+  // ───── 会话内容分享到讨论（讨论与会话互通 S3）：预览与发布走本机，取全文与撤回走云端代理 ─────
+
+  /** 预览要分享到讨论的会话内容（换相对路径、扫疑似密钥、校验大小上限）。 */
+  previewRoomShare: (
+    sessionId: string,
+    body: RoomSharePreviewRequest,
+    options: { signal?: AbortSignal } = {},
+  ) =>
+    request<RoomSharePreviewDto>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/room-share/preview`, {
+      method: "POST",
+      body,
+      idempotent: false,
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    }),
+
+  /**
+   * 把预览过的会话内容发到讨论：重试一律带同一个 clientId，云端按 (room, clientId) 合并返回已有那条（ADR-0004 合并）。
+   * Idempotency-Key 每次随机（同 sendRoomMessage）：本机服务会把失败也记在幂等键下，沿用会让重试永远拿到旧的失败。
+   */
+  publishRoomShare: (sessionId: string, body: PublishRoomShareRequest) =>
+    request<PublishRoomShareCardResponse>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/room-share/publish`, {
+      method: "POST",
+      body,
+    }),
+
+  /** 取讨论里分享卡片的全文（项目成员都能取）。 */
+  getRoomShareCard: (cardId: string, options: { signal?: AbortSignal } = {}) =>
+    request<RoomShareCardDto>(
+      `/api/v2/room-share-cards/${encodeURIComponent(cardId)}`,
+      options.signal === undefined ? {} : { signal: options.signal },
+    ),
+
+  /** 撤回讨论里的分享卡片（项目成员都能撤回）。 */
+  retractRoomShareCard: (cardId: string) =>
+    request<RoomShareCardDto>(`/api/v2/room-share-cards/${encodeURIComponent(cardId)}/retract`, {
+      method: "POST",
+      body: {},
+    }),
 
   getAgentRun: (runId: string, options: { signal?: AbortSignal } = {}) =>
     request<AgentRunDetailDto>(

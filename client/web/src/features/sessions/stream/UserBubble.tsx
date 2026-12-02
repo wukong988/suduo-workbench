@@ -22,12 +22,15 @@ export function UserBubble({
   inline = false,
   actions,
   delegatedFromAgent = null,
+  roundIndex,
 }: {
   message: ConversationMessage;
   inline?: boolean;
   actions?: TurnViewActions;
   /** 委派子会话里的发起方 Agent 名（delegation_message 后续消息显示「来自 <发起方>」）。 */
   delegatedFromAgent?: string | null;
+  /** 所在回合序号（从 1 开始；用于选区分享与引用到输入框，讨论与会话互通 S3）。 */
+  roundIndex?: number;
 }) {
   const t = useT();
   const text = t.conversation.message;
@@ -103,6 +106,9 @@ export function UserBubble({
         </p>
       ) : null}
       <div
+        data-session-selectable={roundIndex === undefined ? undefined : "user"}
+        data-selectable-id={roundIndex === undefined ? undefined : `user:${message.id}`}
+        data-round-index={roundIndex === undefined ? undefined : String(roundIndex)}
         className={cn(
           "max-w-[85%] rounded-lg px-3.5 py-2 text-body break-words whitespace-pre-wrap text-foreground",
           inline

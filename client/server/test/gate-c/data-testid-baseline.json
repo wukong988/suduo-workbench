@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 1325,
+  "total": 1351,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -232,6 +232,9 @@
       "redo-agent",
       "redo-confirm",
       "redo-dialog"
+    ],
+    "web/src/features/collab/RoomShareCardBody.tsx": [
+      "room-share-card-excerpt"
     ],
     "web/src/features/collab/RulesNotice.tsx": [
       "rules-apply",
@@ -883,6 +886,16 @@
       "room-list-item",
       "room-list-scope"
     ],
+    "web/src/features/rooms/components/RoomShareCard.tsx": [
+      "room-share-card",
+      "room-share-card-content",
+      "room-share-card-retract",
+      "room-share-card-retracted-meta",
+      "room-share-card-source",
+      "room-share-card-summary",
+      "room-share-card-title",
+      "room-share-card-toggle"
+    ],
     "web/src/features/rooms/components/RunStatusLine.tsx": [
       "run-card",
       "run-context",
@@ -1081,6 +1094,7 @@
       "session-title-input",
       "share-handoff",
       "share-reporting",
+      "share-rounds-to-room",
       "share-session",
       "share-snapshot",
       "share-to-room",
@@ -1187,6 +1201,23 @@
       "session-left-project-notice",
       "sessions-workbench"
     ],
+    "web/src/features/sessions/ShareContentToRoomDialog.tsx": [
+      "room-share-published-link",
+      "share-card-body",
+      "share-card-cancel",
+      "share-card-dialog",
+      "share-card-preview",
+      "share-card-publish",
+      "share-card-room-option",
+      "share-card-room-select",
+      "share-card-secrets",
+      "share-card-thread-option",
+      "share-card-thread-select",
+      "share-card-with-process",
+      "share-rounds-dialog",
+      "share-rounds-item",
+      "share-rounds-next"
+    ],
     "web/src/features/sessions/ShareSessionToRoomDialog.tsx": [
       "session-share-close",
       "session-share-item",
@@ -1278,6 +1309,7 @@
       "turn-error-open-access",
       "turn-error-switch-model",
       "turn-reply-to-room",
+      "turn-share-to-room",
       "turn-summary"
     ],
     "web/src/features/sessions/stream/UserBubble.tsx": [

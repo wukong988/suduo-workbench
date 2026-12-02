@@ -1,3 +1,4 @@
+import type { RoomShareCardExcerptRole } from "@suduo/cloud-contracts";
 import {
   AlertTriangleIcon,
   BrainIcon,
@@ -15,6 +16,7 @@ import {
   KeyRoundIcon,
   RotateCwIcon,
   SearchIcon,
+  Share2Icon,
   SquareIcon,
   TerminalIcon,
   WrenchIcon,
@@ -63,6 +65,12 @@ export interface TurnViewActions {
   onRestoreBefore?(turn: TurnTimeline): void;
   /** 认证失败（没登录、Key 无效）时去这家 Agent 详情页的「接入」（A3，需求 4.10）。 */
   onOpenAccess?(): void;
+  /** 把这一轮的回答分享到讨论（讨论与会话互通 S3）；未传时不显示。 */
+  onShareTurn?(roundIndex: number): void;
+  /** 把选中的一段文字分享到讨论（讨论与会话互通 S3）。 */
+  onShareExcerpt?(excerpt: { roundIndex: number; role: RoomShareCardExcerptRole; text: string }): void;
+  /** 把选中的一段文字引用到当前会话输入框（讨论与会话互通 S3）。 */
+  onQuoteToInput?(selectedText: string, roundIndex: number): void;
   /** Codex 报回的是绝对路径：显示时换成项目内相对路径。 */
   displayPath?(path: string): string;
 }
@@ -73,6 +81,8 @@ export function TurnView({
   now,
   actions,
   noticeContext,
+  roundIndex,
+  userRoundIndex,
 }: {
   turn: TurnTimeline;
   /** 需求动作卡等挂在回合末尾的内容。 */
@@ -80,13 +90,25 @@ export function TurnView({
   now: number;
   actions: TurnViewActions;
   noticeContext?: NoticeStreamContext;
+  /** 这一轮对应的回合序号（从 1 开始；用于分享到讨论与选区引用）。 */
+  roundIndex?: number;
+  /** 回合内插进来的用户消息对应的回合序号映射。 */
+  userRoundIndex?: ReadonlyMap<string, number>;
 }) {
   const t = useT();
   const lastIndex = turn.blocks.length - 1;
   const visible = turn.blocks.filter((block) => block.kind !== "text" || block.text.trim() !== "");
   const thinking = turn.status === "running" && visible.length === 0 && turn.plan === null;
   return (
-    <article className="flex flex-col gap-3" data-turn-id={turn.turnId ?? undefined} data-testid="turn" data-status={turn.status}>
+    <article
+      className="flex flex-col gap-3"
+      data-turn-id={turn.turnId ?? undefined}
+      data-testid="turn"
+      data-status={turn.status}
+      data-session-selectable={roundIndex === undefined ? undefined : "agent"}
+      data-selectable-id={roundIndex === undefined ? undefined : `turn:${turn.id}`}
+      data-round-index={roundIndex === undefined ? undefined : String(roundIndex)}
+    >
       {turn.roomSource === undefined ? null : (
         <p
           className="m-0 inline-flex w-fit items-center gap-1.5 rounded-sm bg-primary-soft px-2 py-0.5 text-caption text-primary-text"
@@ -119,6 +141,8 @@ export function TurnView({
           now={now}
           actions={actions}
           noticeContext={noticeContext}
+          userRoundIndex={userRoundIndex}
+          fallbackRoundIndex={roundIndex}
         />
       ))}
       {turn.error === null ? null : turn.error.retrying ? (
@@ -140,8 +164,14 @@ export function TurnView({
       {turn.status === "running" || (turn.status === "failed" && turn.summary.filesChanged === 0) ? null : (
         <TurnFooter
           turn={turn}
+          roundIndex={roundIndex}
           onViewChanges={actions.onViewChanges}
           onRestoreBefore={actions.onRestoreBefore === undefined ? undefined : () => actions.onRestoreBefore?.(turn)}
+          onShareTurn={
+            actions.onShareTurn === undefined || roundIndex === undefined
+              ? undefined
+              : () => actions.onShareTurn?.(roundIndex)
+          }
         />
       )}
     </article>
@@ -154,12 +184,16 @@ function Block({
   now,
   actions,
   noticeContext,
+  userRoundIndex,
+  fallbackRoundIndex,
 }: {
   block: TurnBlock;
   live: boolean;
   now: number;
   actions: TurnViewActions;
   noticeContext?: NoticeStreamContext | undefined;
+  userRoundIndex?: ReadonlyMap<string, number> | undefined;
+  fallbackRoundIndex?: number | undefined;
 }) {
   switch (block.kind) {
     case "text":
@@ -186,6 +220,7 @@ function Block({
           message={block.message}
           inline
           actions={actions}
+          roundIndex={userRoundIndex?.get(block.message.id) ?? fallbackRoundIndex}
           {...(noticeContext === undefined ? {} : { noticeContext })}
         />
       );
@@ -535,12 +570,16 @@ function ErrorCard({
 
 function TurnFooter({
   turn,
+  roundIndex,
   onViewChanges,
   onRestoreBefore,
+  onShareTurn,
 }: {
   turn: TurnTimeline;
+  roundIndex?: number | undefined;
   onViewChanges?: (() => void) | undefined;
   onRestoreBefore?: (() => void) | undefined;
+  onShareTurn?: (() => void) | undefined;
 }) {
   const t = useT();
   return (
@@ -562,6 +601,18 @@ function TurnFooter({
       {turn.summary.filesChanged > 0 && onRestoreBefore !== undefined ? (
         <button type="button" className="rounded-xs px-1 whitespace-nowrap text-muted-foreground outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring" onClick={onRestoreBefore}>
           {t.conversation.turn.restoreBefore}
+        </button>
+      ) : null}
+      {onShareTurn !== undefined ? (
+        <button
+          type="button"
+          className="inline-flex items-center gap-1 rounded-xs px-1 whitespace-nowrap text-muted-foreground outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+          data-testid="turn-share-to-room"
+          data-round-index={roundIndex === undefined ? undefined : String(roundIndex)}
+          onClick={onShareTurn}
+        >
+          <Share2Icon className="size-3" aria-hidden="true" />
+          {t.conversation.turn.shareToRoom}
         </button>
       ) : null}
     </footer>

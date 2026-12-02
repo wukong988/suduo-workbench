@@ -12,6 +12,8 @@ import type {
   ListRoomsResponse,
   RoomDto,
   RoomMessageDto,
+  RoomShareCardDto,
+  RoomShareCardSummaryDto,
   RoomViewerStateDto,
 } from "@suduo/cloud-contracts";
 import type { RequirementsSettingsDto } from "../../api/client.js";
@@ -202,6 +204,41 @@ export function applyRun(queryClient: QueryClient, run: AgentRunSummaryDto): voi
   void queryClient.invalidateQueries({ queryKey: roomKeys.run(run.id) });
   // 我的 Agent 在跑的任务、排队数在本机状态里。
   if (run.agent.owner.id === meIdOf(queryClient)) void queryClient.invalidateQueries({ queryKey: roomKeys.selfAgent });
+}
+
+/** 撤回分享卡片后把最新摘要同步到主消息流与话题缓存，不等 SSE 即可两处同步更新。 */
+export function patchShareCardInMessages(
+  queryClient: QueryClient,
+  roomId: string,
+  messageId: string,
+  card: RoomShareCardDto,
+): void {
+  const summary: RoomShareCardSummaryDto = {
+    id: card.id,
+    kind: card.kind,
+    title: card.title,
+    sessionLabel: card.sessionLabel,
+    agentKind: card.agentKind,
+    roundFrom: card.roundFrom,
+    roundTo: card.roundTo,
+    summary: card.summary,
+    publishedBy: card.publishedBy,
+    retractedAt: card.retractedAt,
+    retractedBy: card.retractedBy,
+  };
+  const update = (key: readonly unknown[]) => {
+    const data = queryClient.getQueryData<MessagesData>(key);
+    if (data === undefined) return;
+    let changed = false;
+    const items = data.items.map((item) => {
+      if (item.id !== messageId) return item;
+      changed = true;
+      return { ...item, shareCard: summary };
+    });
+    if (changed) queryClient.setQueryData<MessagesData>(key, { ...data, items });
+  };
+  update(roomKeys.messages(roomId));
+  for (const [key] of queryClient.getQueriesData<MessagesData>({ queryKey: roomKeys.threads(roomId) })) update(key);
 }
 
 // ---------- 共享与申请 ----------

@@ -662,4 +662,38 @@ export const rooms = {
     quoteAttribution: (author: string, room: string, time: string, handle: string) =>
       `> —— ${author} · 讨论「${room}」· ${time} [原消息](${handle})`,
   },
+  /** 讨论里的会话分享卡片（讨论与会话互通 S3：摘要、展开全文、撤回）。 */
+  shareCard: {
+    sourceSingleRound: (author: string, agent: string, sessionLabel: string, round: number) =>
+      `${author} 分享了 ${agent} 会话「${sessionLabel}」第 ${String(round)} 轮`,
+    sourceRoundRange: (author: string, agent: string, sessionLabel: string, roundFrom: number, roundTo: number) =>
+      `${author} 分享了 ${agent} 会话「${sessionLabel}」第 ${String(roundFrom)}–${String(roundTo)} 轮`,
+    sourceExcerpt: (author: string, agent: string, sessionLabel: string, round: number) =>
+      `${author} 分享了 ${agent} 会话「${sessionLabel}」第 ${String(round)} 轮的一段`,
+    previewSingleRound: (agent: string, sessionLabel: string, round: number) =>
+      `分享了 ${agent} 会话「${sessionLabel}」第 ${String(round)} 轮`,
+    previewRoundRange: (agent: string, sessionLabel: string, roundFrom: number, roundTo: number) =>
+      `分享了 ${agent} 会话「${sessionLabel}」第 ${String(roundFrom)}–${String(roundTo)} 轮`,
+    previewExcerpt: (agent: string, sessionLabel: string, round: number) =>
+      `分享了 ${agent} 会话「${sessionLabel}」第 ${String(round)} 轮的一段`,
+    excerptRole: {
+      user: "提问",
+      agent: "回答",
+    },
+    excerptMeta: (role: string, round: number) => `${role} · 第 ${String(round)} 轮`,
+    expand: "展开",
+    collapse: "收起",
+    loading: "正在加载全文…",
+    loadFailed: (message: string) => `没能读取全文：${message}`,
+    retry: "重试",
+    retract: "撤回",
+    retractTitle: "撤回分享卡片",
+    retractDescription: "撤回后会清除卡片正文，仅保留标题、分享人、撤回人与撤回时间。已经看过的人收不回。",
+    retractConfirm: "确认撤回",
+    retractedToast: "已撤回分享卡片",
+    retractFailed: "没能撤回分享卡片",
+    sharedBy: (name: string) => `分享人：${name}`,
+    retractedBy: (name: string) => `已由 ${name} 撤回`,
+    retractedFallback: "已撤回",
+  },
 };
