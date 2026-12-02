@@ -6,7 +6,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeWebReadableStream } from "node:stream/web";
 import type { Locale } from "@suduo/client-contracts";
-import type { RoomMessageDto } from "@suduo/cloud-contracts";
+import type { RoomMessageDto, RoomShareCardDto } from "@suduo/cloud-contracts";
 import type { RequirementsRemoteClient } from "../../infrastructure/requirements-v2/remote-client.js";
 import {
   SUDUO_DIR,
@@ -17,10 +17,11 @@ import { formatMessageLine, fullTime } from "../room-agent/message-format.js";
 import { failure, formatBytes, textResult, toolFormat, type ToolResult } from "./format.js";
 import { replaceUnsafePathCharacters } from "./requirement-dir.js";
 import type { ToolSessionContext } from "./requirement-tools.js";
+import { fitOrSaveRoomText, formatShareCard } from "./room-card-format.js";
 
 /**
  * 房间工具（技术设计 4.5，ADR-0009）：房间任务会话里的 Agent 按需翻房间历史、按关键词找消息、
- * 看房间里的图片与文件。全部只读；由 SuDuo 本机执行（不受 Codex 只读沙箱影响），
+ * 看房间里的图片与文件、按 cardId 读当前房间分享卡片全文。全部只读；由 SuDuo 本机执行（不受 Codex 只读沙箱影响），
  * 查不到时写「查不到：原因」（三态，ADR-0004）。回包里 SuDuo 的说明按会话语言（`ctx.locale`），
  * 房间名、消息正文、人名、文件名原样。
  */
@@ -28,7 +29,8 @@ import type { ToolSessionContext } from "./requirement-tools.js";
 export type RoomToolsRemote = Pick<
   RequirementsRemoteClient,
   "listRoomMessages" | "searchRoomMessages" | "downloadRoomFile"
->;
+> &
+  Partial<Pick<RequirementsRemoteClient, "getRoomShareCard">>;
 
 /** 房间消息在工具结果里的正文上限。 */
 const MESSAGE_BODY_LIMIT = 500;
@@ -60,6 +62,13 @@ export class RoomTools {
     const room = ctx.room;
     if (!room) {
       return failure(text.notRoomSession.history);
+    }
+    if (args["cardId"] !== undefined) {
+      const cardId = typeof args["cardId"] === "string" ? args["cardId"].trim() : "";
+      if (cardId === "") {
+        return failure(text.cardIdInvalid);
+      }
+      return this.readCard(ctx, room, cardId);
     }
     const limit = clampLimit(args["limit"]);
     const beforeSeq = positiveInteger(args["beforeSeq"]);
@@ -140,6 +149,35 @@ export class RoomTools {
       return failure(text.fileIdMissing);
     }
     return viewRoomFile(this.remote, ctx, room, fileId);
+  }
+
+  /** 房间任务按 cardId 读当前房间分享卡片的全文（讨论与会话互通 S3b）：只允许读当前房间的卡片，超长落盘。 */
+  private async readCard(
+    ctx: ToolSessionContext,
+    room: NonNullable<ToolSessionContext["room"]>,
+    cardId: string,
+  ): Promise<ToolResult> {
+    const f = toolFormat(ctx.locale);
+    const text = f.t.roomPrompt.tools;
+    const getCard = this.remote.getRoomShareCard?.bind(this.remote);
+    if (getCard === undefined) {
+      return failure(f.t.toolText.unavailable(text.cardWhat(cardId), text.cardUnsupported));
+    }
+    let card: RoomShareCardDto;
+    try {
+      card = await getCard(cardId);
+    } catch (error) {
+      return f.unavailable(text.cardWhat(cardId), error);
+    }
+    if (card.roomId !== room.roomId) {
+      return failure(text.cardNotInRoom);
+    }
+    const full = [text.evidenceNote, "", formatShareCard(card, ctx.locale)].join("\n");
+    return textResult(
+      await fitOrSaveRoomText(ctx, room.roomId.slice(0, 8), `card-${card.id.slice(0, 8)}.md`, full, {
+        savedNotice: f.t.roomRead.reply.saved,
+      }),
+    );
   }
 }
 
@@ -257,6 +295,7 @@ function lineOf(message: RoomMessageDto, locale: Locale): string {
       time: fullTime(message.createdAt),
       withTool: false,
       withSeq: true,
+      cardTool: "room_history",
       locale,
     }) + thread
   );

@@ -38,6 +38,8 @@ export interface ProjectedRound {
   index: number;
   /** 这一轮第一条用户消息在账本里的序号（没有用户消息时为回合开始的序号）。 */
   seq: number;
+  /** 运行时的回合 ID（开不起来、还没开始的为 null）：界面按它把时间线上的回合对上这里的序号。 */
+  turnId?: string | null;
   startedAt: number;
   userText: string;
   /** 用户消息里的图片、文件等非文字部分的个数。 */
@@ -79,6 +81,7 @@ export function projectRounds(events: Iterable<ProjectableEvent>): ProjectedRoun
     const round: ProjectedRound = {
       index: rounds.length + 1,
       seq: messages[0]?.seq ?? event.seq,
+      turnId,
       startedAt: messages[0]?.ts ?? event.ts,
       userText: messages.map((message) => message.text).filter((text) => text !== "").join("\n\n"),
       attachmentCount: messages.reduce((sum, message) => sum + message.attachments, 0),

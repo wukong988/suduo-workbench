@@ -110,6 +110,17 @@ export const roomPrompt = {
     fileKind: { image: "图片", video: "视频", file: "文件" },
     file: (kind: string, name: string, id: string, withTool: boolean) =>
       `[${kind} ${name}]（文件 ID ${id}${withTool ? "，用 suduo_room_file_view 查看" : ""}）`,
+    shareCard: (title: string, summary: string, id: string, tool: "none" | "room_read" | "room_history") => {
+      const base = summary === "" ? `[分享卡片] ${title}` : `[分享卡片] ${title}：${summary}`;
+      if (tool === "room_read") {
+        return `${base}（卡片 ID ${id}，全文用 suduo_room_read 的 view=card 和 cardId 读）`;
+      }
+      if (tool === "room_history") {
+        return `${base}（卡片 ID ${id}，全文用 suduo_room_history 的 cardId 读）`;
+      }
+      return base;
+    },
+    shareCardRetracted: (title: string) => `[分享卡片已撤回] ${title}`,
   },
 
   /** 房间工具（suduo_room_*）的回包。 */
@@ -150,6 +161,10 @@ export const roomPrompt = {
     threadReplies: (count: number) => `（有 ${count} 条话题回复）`,
     /** 文件名清理后为空时落盘用的名字。 */
     fallbackFileName: "房间文件",
+    cardIdInvalid: "cardId 必须是非空字符串（消息里「卡片 ID」后面的值）。",
+    cardWhat: (cardId: string) => `分享卡片 ${cardId}`,
+    cardUnsupported: "当前远程客户端未接入分享卡片读取",
+    cardNotInRoom: "这张分享卡片不属于当前房间，不能在这里读取。",
   },
 
   /** Codex 运行时回给 Codex 的文字（所有会话共用）。 */

@@ -928,6 +928,8 @@ export interface ApplySessionAiRulesRequest {
 /** GET /api/v1/sessions/:id/rounds：会话快照选回合用的摘要（序号与快照一致）。 */
 export interface SessionRoundSummaryDto {
   index: number;
+  /** 运行时的回合 ID（讨论与会话互通 S3：界面按它把时间线上的回合对上序号）；老版本本机服务没有。 */
+  turnId?: string | null;
   /** 提问的开头。 */
   userText: string;
   status: "running" | "completed" | "failed" | "interrupted";

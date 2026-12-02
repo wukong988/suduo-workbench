@@ -273,10 +273,12 @@ export function buildSessionRoomInput(options: SessionRoomInputOptions): Session
   const intro = options.byOwner ? t.byOwner(options.roomName) : t.byTeammate(options.roomName, options.authorName);
   const header = t.sourceHeader(options.roomName, topicHead, options.authorName);
   const handle = t.handle(`suduo://room/${options.roomId}/thread/${options.threadRootId}`, options.hasRoomRead === true);
+  const cardTool = options.hasRoomRead === true ? "room_read" : "none";
   const triggerLine = formatMessageLine(options.trigger, {
     bodyLimit: limits.triggerBody,
     time: shortTime(options.trigger.createdAt, reference),
     withTool: false,
+    cardTool,
     locale,
   });
   const topicLine = (message: RoomMessageDto) =>
@@ -284,6 +286,7 @@ export function buildSessionRoomInput(options: SessionRoomInputOptions): Session
       bodyLimit: limits.topicBody,
       time: shortTime(message.createdAt, reference),
       withTool: false,
+      cardTool,
       locale,
     });
 

@@ -111,6 +111,12 @@ function setup() {
     if (path === "/v2/agent-runs/run-1/stop") {
       return json(200, { id: "run-1", status: "stopped" });
     }
+    if (path === "/v2/room-share-cards/card-1" && method === "GET") {
+      return json(200, { id: "card-1", kind: "excerpt", title: "排查结论" });
+    }
+    if (path === "/v2/room-share-cards/card-1/retract" && method === "POST") {
+      return json(200, { id: "card-1", retractedAt: "2026-12-02T03:00:00.000Z" });
+    }
     if (path === "/v2/projects/proj-1/rooms" && method === "GET") {
       return Response.json({ items: [] });
     }
@@ -270,6 +276,26 @@ describe("房间端点一比一转发", () => {
 
     const room = await context.server.inject({ method: "POST", url: "/api/v2/requirements/req-1/rooms", headers: WRITE_HEADERS });
     expect(room.statusCode).toBe(201);
+    expect(requests[1]!.body).toBeNull();
+    expect(requests[1]!.headers.get("content-type")).toBeNull();
+  });
+
+  it("讨论分享卡片代理路由：GET 取全文、POST 撤回不带请求体", async () => {
+    const { context, requests } = setup();
+    const got = await context.server.inject({ method: "GET", url: "/api/v2/room-share-cards/card-1" });
+    expect(got.statusCode).toBe(200);
+    expect(got.json()).toMatchObject({ id: "card-1", title: "排查结论" });
+    expect(requests[0]!.url.pathname).toBe("/v2/room-share-cards/card-1");
+
+    const retracted = await context.server.inject({
+      method: "POST",
+      url: "/api/v2/room-share-cards/card-1/retract",
+      headers: WRITE_HEADERS,
+      payload: {},
+    });
+    expect(retracted.statusCode).toBe(200);
+    expect(retracted.json()).toMatchObject({ id: "card-1", retractedAt: "2026-12-02T03:00:00.000Z" });
+    expect(requests[1]!.url.pathname).toBe("/v2/room-share-cards/card-1/retract");
     expect(requests[1]!.body).toBeNull();
     expect(requests[1]!.headers.get("content-type")).toBeNull();
   });

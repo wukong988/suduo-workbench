@@ -19,6 +19,9 @@ import type {
   CloseSessionShareRequest,
   ListSessionSharesResponse,
   OpenSessionShareRequest,
+  PublishRoomShareCardRequest,
+  PublishRoomShareCardResponse,
+  RoomShareCardDto,
   SessionShareDto,
   UpdateSessionShareRequest,
   ArtifactVersionDetailDto,
@@ -872,6 +875,29 @@ export class RequirementsRemoteClient {
     return this.request<SessionShareDto>(`/v2/session-shares/${encodeURIComponent(shareId)}/close`, {
       method: "POST",
       ...(input === undefined ? {} : { body: input }),
+      authenticated: true,
+    });
+  }
+
+  // ───────────────────────────── 分享卡片（讨论与会话互通 S3） ─────────────────────────────
+
+  publishRoomShareCard(roomId: string, input: PublishRoomShareCardRequest): Promise<PublishRoomShareCardResponse> {
+    return this.request<PublishRoomShareCardResponse>(`/v2/rooms/${encodeURIComponent(roomId)}/share-cards`, {
+      method: "POST",
+      body: input,
+      authenticated: true,
+    });
+  }
+
+  getRoomShareCard(cardId: string): Promise<RoomShareCardDto> {
+    return this.request<RoomShareCardDto>(`/v2/room-share-cards/${encodeURIComponent(cardId)}`, {
+      authenticated: true,
+    });
+  }
+
+  retractRoomShareCard(cardId: string): Promise<RoomShareCardDto> {
+    return this.request<RoomShareCardDto>(`/v2/room-share-cards/${encodeURIComponent(cardId)}/retract`, {
+      method: "POST",
       authenticated: true,
     });
   }

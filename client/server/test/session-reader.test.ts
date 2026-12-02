@@ -120,6 +120,8 @@ describe("会话账本 → 回合", () => {
     // 命令里的密钥打码（与活动描述同一规则）。
     expect(rounds[0]!.commands[0]!.command).not.toContain("sk-123456789");
     expect(rounds[1]).toMatchObject({ index: 2, status: "interrupted", answer: null });
+    // 回合带上运行时的回合 ID：界面按它把时间线上的回合对上序号（讨论与会话互通 S3）。
+    expect(rounds.map((round) => round.turnId)).toEqual(["t1", "t2"]);
   });
 
   it("回合进行中又发的消息：Codex 报了归属（userMessage 的 clientId）就并入那一轮；没有归属证据的排到下一轮", () => {

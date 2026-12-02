@@ -15,6 +15,7 @@ import type {
   ListRoomMessagesQuery,
   ListRoomMessagesResponse,
   RoomMessageDto,
+  RoomShareCardDto,
   SearchRoomMessagesQuery,
 } from "@suduo/cloud-contracts";
 import { ApiError } from "../src/application/api-error.js";
@@ -35,7 +36,7 @@ import { SessionRepository } from "../src/infrastructure/db/repositories/session
 import { SessionThreadRepository } from "../src/infrastructure/db/repositories/session-thread-repository.js";
 import { ProjectSessionRefRepository } from "../src/infrastructure/db/repositories/project-session-ref-repository.js";
 import { RuntimeRegistry } from "../src/infrastructure/runtime/runtime-registry.js";
-import { FakeRequirementsRemote, PM, requirementFixture } from "./helpers/fake-requirements-remote.js";
+import { FakeRequirementsRemote, DEV, PM, requirementFixture } from "./helpers/fake-requirements-remote.js";
 
 /**
  * 房间工具（技术设计 4.5）：翻历史、搜消息、看文件；房间任务会话只能调房间工具与需求只读工具
@@ -96,8 +97,15 @@ function message(seq: number, overrides: Partial<RoomMessageDto> = {}): RoomMess
 class FakeRoomToolsRemote extends FakeRequirementsRemote {
   messages: RoomMessageDto[] = [];
   readonly files = new Map<string, { contentType: string; fileName: string; content: Buffer }>();
+  readonly cards = new Map<string, RoomShareCardDto>();
   readonly queries: Array<ListRoomMessagesQuery | SearchRoomMessagesQuery> = [];
   failMessages: unknown = null;
+
+  async getRoomShareCard(cardId: string): Promise<RoomShareCardDto> {
+    const card = this.cards.get(cardId);
+    if (!card) throw new ApiError(404, "NOT_FOUND", "分享卡片不存在");
+    return card;
+  }
 
   async listRoomMessages(roomId: string, query: ListRoomMessagesQuery = {}): Promise<ListRoomMessagesResponse> {
     this.queries.push(query);
@@ -344,5 +352,138 @@ describe("房间工具", () => {
     expect(fileNameFromDisposition(`attachment; filename="a.png"; filename*=UTF-8''%E6%88%AA%E5%9B%BE.png`)).toBe("截图.png");
     expect(fileNameFromDisposition('inline; filename="plain.txt"')).toBe("plain.txt");
     expect(fileNameFromDisposition(null)).toBeNull();
+  });
+
+  it("suduo_room_history / suduo_room_search 消息行带分享卡片摘要；suduo_room_history(cardId) 可读当前房间卡片全文", async () => {
+    const context = setup();
+    context.remote.messages = [
+      message(1, {
+        body: "附言：排查记录",
+        shareCard: {
+          id: "card-11112222",
+          kind: "rounds",
+          title: "导出接口 第 2 轮",
+          sessionLabel: "导出接口",
+          agentKind: "claude-code",
+          roundFrom: 2,
+          roundTo: 2,
+          summary: "为什么导出慢？\n逐行查订单明细",
+          publishedBy: DEV,
+          retractedAt: null,
+          retractedBy: null,
+        },
+      }),
+      message(2, {
+        body: "",
+        shareCard: {
+          id: "card-retracted",
+          kind: "excerpt",
+          title: "旧结论",
+          sessionLabel: "导出接口",
+          agentKind: "claude-code",
+          roundFrom: 1,
+          roundTo: 1,
+          summary: "",
+          publishedBy: DEV,
+          retractedAt: "2026-09-30T10:15:00.000Z",
+          retractedBy: PM,
+        },
+      }),
+    ];
+    context.remote.cards.set("card-11112222", {
+      id: "card-11112222",
+      roomId: "room-1",
+      messageId: "m-1",
+      kind: "rounds",
+      title: "导出接口 第 2 轮",
+      sessionLabel: "导出接口",
+      agentKind: "claude-code",
+      roundFrom: 2,
+      roundTo: 2,
+      summary: "为什么导出慢？\n逐行查订单明细",
+      sizeBytes: 120,
+      publishedBy: DEV,
+      publishedAt: "2026-09-30T10:01:00.000Z",
+      retractedAt: null,
+      retractedBy: null,
+      content: {
+        rounds: [
+          {
+            userText: "为什么导出慢？",
+            answer: "改成游标分页即可",
+            files: ["src/export.ts"],
+            commands: [{ command: "pnpm test", exitCode: 0 }],
+            startedAt: Date.parse("2026-09-30T09:50:00.000Z"),
+          },
+        ],
+      },
+    });
+    context.remote.cards.set("card-retracted", {
+      id: "card-retracted",
+      roomId: "room-1",
+      messageId: "m-2",
+      kind: "excerpt",
+      title: "旧结论",
+      sessionLabel: "导出接口",
+      agentKind: "claude-code",
+      roundFrom: 1,
+      roundTo: 1,
+      summary: "",
+      sizeBytes: 20,
+      publishedBy: DEV,
+      publishedAt: "2026-09-30T10:02:00.000Z",
+      retractedAt: "2026-09-30T10:15:00.000Z",
+      retractedBy: PM,
+      content: null,
+    });
+    context.remote.cards.set("card-other-room", {
+      id: "card-other-room",
+      roomId: "room-2",
+      messageId: "m-9",
+      kind: "excerpt",
+      title: "别的房间卡片",
+      sessionLabel: "别的会话",
+      agentKind: "codex",
+      roundFrom: 1,
+      roundTo: 1,
+      summary: "原文",
+      sizeBytes: 10,
+      publishedBy: DEV,
+      publishedAt: "2026-09-30T10:02:00.000Z",
+      retractedAt: null,
+      retractedBy: null,
+      content: { text: "原文", roundIndex: 1, role: "agent" },
+    });
+
+    const history = await context.call("suduo_room_history", { limit: 10 });
+    expect(history.success).toBe(true);
+    expect(textOf(history)).toContain(
+      "[分享卡片] 导出接口 第 2 轮：为什么导出慢？ 逐行查订单明细（卡片 ID card-11112222，全文用 suduo_room_history 的 cardId 读）",
+    );
+    expect(textOf(history)).toContain("[分享卡片已撤回] 旧结论");
+
+    const search = await context.call("suduo_room_search", { query: "排查" });
+    expect(search.success).toBe(true);
+    expect(textOf(search)).toContain("[分享卡片] 导出接口 第 2 轮：为什么导出慢？ 逐行查订单明细");
+
+    // 房间任务按 cardId 读全文
+    const full = await context.call("suduo_room_history", { cardId: "card-11112222" });
+    expect(full.success).toBe(true);
+    const fullText = textOf(full);
+    expect(fullText).toContain("以下内容来自 SuDuo 房间");
+    expect(fullText).toContain("为什么导出慢？");
+    expect(fullText).toContain("改成游标分页即可");
+    expect(fullText).toContain("src/export.ts");
+    expect(fullText).toContain("pnpm test");
+
+    // 已撤回卡片
+    const retracted = await context.call("suduo_room_history", { cardId: "card-retracted" });
+    expect(retracted.success).toBe(true);
+    expect(textOf(retracted)).toContain("已撤回");
+
+    // 非当前房间的卡片拒绝读取
+    const otherRoom = await context.call("suduo_room_history", { cardId: "card-other-room" });
+    expect(otherRoom.success).toBe(false);
+    expect(textOf(otherRoom)).toContain("不属于当前房间");
   });
 });

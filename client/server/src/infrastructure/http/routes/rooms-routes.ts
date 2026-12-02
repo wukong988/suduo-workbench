@@ -90,6 +90,11 @@ export function registerRoomsRoutes(server: FastifyInstance, dependencies: Rooms
     query: true,
   });
   route("GET", "/api/v2/rooms/:roomId/messages/:messageId", (p) => `/v2/rooms/${id(p, "roomId")}/messages/${id(p, "messageId")}`);
+  // 讨论里的会话分享卡片：取全文、撤回（发布走本机 /api/v1/sessions/:sessionId/room-share/publish）。
+  route("GET", "/api/v2/room-share-cards/:cardId", (p) => `/v2/room-share-cards/${id(p, "cardId")}`);
+  route("POST", "/api/v2/room-share-cards/:cardId/retract", (p) => `/v2/room-share-cards/${id(p, "cardId")}/retract`, {
+    bodyless: true,
+  });
   // Agent 与共享。登记、心跳只由本机服务自己发（AgentPresence），不给浏览器开代理。
   server.get("/api/v2/agents/self", async (request) =>
     renderAgentState(dependencies.agentState(), messagesFor(request.locale)),

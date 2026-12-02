@@ -4,6 +4,7 @@ import type { RoomMessageDto } from "@suduo/cloud-contracts";
 import {
   ROOM_CONTEXT_LIMITS,
   buildRoomTurnInput,
+  buildSessionRoomInput,
   rebuiltTopicSection,
   roomTaskTitle,
 } from "../src/application/room-agent/context.js";
@@ -154,6 +155,92 @@ describe("buildRoomTurnInput：新话题", () => {
       selfAgentId: AGENT.id,
     });
     expect(input.text).toContain("[房间近况] 查不到：需求服务暂时连不上");
+  });
+
+  it("消息带分享卡片时在房间任务与共享会话两条路径都附上摘要；已撤回的标已撤回", () => {
+    const activeCardMsg = message(10, {
+      body: "大家看下",
+      shareCard: {
+        id: "card-10",
+        kind: "rounds",
+        title: "导出接口 第 2 轮",
+        sessionLabel: "导出接口",
+        agentKind: "claude-code",
+        roundFrom: 2,
+        roundTo: 2,
+        summary: "为什么导出慢？\n慢在逐行查订单明细",
+        publishedBy: DEV,
+        retractedAt: null,
+        retractedBy: null,
+      },
+    });
+    const retractedCardMsg = message(11, {
+      body: "",
+      shareCard: {
+        id: "card-11",
+        kind: "excerpt",
+        title: "排查结论",
+        sessionLabel: "导出接口",
+        agentKind: "claude-code",
+        roundFrom: 1,
+        roundTo: 1,
+        summary: "",
+        publishedBy: DEV,
+        retractedAt: "2026-09-30T10:15:00.000Z",
+        retractedBy: PM,
+      },
+    });
+    const trigger = message(12, { body: "@Codex 总结下" });
+
+    // 房间任务路径
+    const roomInput = buildRoomTurnInput({
+      locale: "zh-CN",
+      mode: "new",
+      trigger,
+      threadBefore: [activeCardMsg, retractedCardMsg],
+      neighbors: [],
+      lastTriggerSeq: 0,
+      selfAgentId: AGENT.id,
+    });
+    expect(roomInput.text).toContain("[分享卡片] 导出接口 第 2 轮：为什么导出慢？ 慢在逐行查订单明细");
+    expect(roomInput.text).toContain("卡片 ID card-10");
+    expect(roomInput.text).toContain("[分享卡片已撤回] 排查结论");
+
+    // 共享会话路径（含 room_read 工具时提示 view=card）
+    const sessionInput = buildSessionRoomInput({
+      locale: "zh-CN",
+      roomId: "room-1",
+      roomName: "订单中心",
+      threadRootId: activeCardMsg.id,
+      topicBody: "大家看下",
+      authorName: PM.displayName,
+      byOwner: false,
+      thread: [activeCardMsg, retractedCardMsg, trigger],
+      trigger,
+      lastSeenSeq: 0,
+      hasRoomRead: true,
+    });
+    expect(sessionInput.text).toContain(
+      "[分享卡片] 导出接口 第 2 轮：为什么导出慢？ 慢在逐行查订单明细（卡片 ID card-10，全文用 suduo_room_read 的 view=card 和 cardId 读）",
+    );
+    expect(sessionInput.text).toContain("[分享卡片已撤回] 排查结论");
+
+    // 英文共享会话（无 room_read 时只带标题与摘要）
+    const sessionInputEn = buildSessionRoomInput({
+      locale: "en",
+      roomId: "room-1",
+      roomName: "Orders",
+      threadRootId: activeCardMsg.id,
+      topicBody: "Check this",
+      authorName: PM.displayName,
+      byOwner: true,
+      thread: [activeCardMsg, retractedCardMsg, trigger],
+      trigger,
+      lastSeenSeq: 0,
+      hasRoomRead: false,
+    });
+    expect(sessionInputEn.text).toContain("[Share card] 导出接口 第 2 轮: 为什么导出慢？ 慢在逐行查订单明细");
+    expect(sessionInputEn.text).toContain("[Share card retracted] 排查结论");
   });
 });
 

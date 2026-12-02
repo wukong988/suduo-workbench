@@ -32,5 +32,6 @@ import { knowledge } from "./knowledge.js";
 import { playbook } from "./playbook.js";
 import { roomSession } from "./roomSession.js";
 import { roomRead } from "./roomRead.js";
+import { roomShare } from "./roomShare.js";
 
-export const en = { common, checkpoint, session, activity, remote, workspace, config, doctor, http, room, toolText, prompt, toolSpec, roomPrompt, toolReply, cli, sessionContext, delegation, acceptance, review, trial, sharedDraft, codexAccount, capability, skillMount, lark, larkTools, opsTools, memory, knowledge, playbook, roomSession, roomRead } satisfies ServerMessages;
+export const en = { common, checkpoint, session, activity, remote, workspace, config, doctor, http, room, toolText, prompt, toolSpec, roomPrompt, toolReply, cli, sessionContext, delegation, acceptance, review, trial, sharedDraft, codexAccount, capability, skillMount, lark, larkTools, opsTools, memory, knowledge, playbook, roomSession, roomRead, roomShare } satisfies ServerMessages;

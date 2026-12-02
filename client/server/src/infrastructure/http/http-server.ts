@@ -147,6 +147,10 @@ import {
   registerRoomSessionSharesRoutes,
   type RoomSessionSharesRouteDependencies,
 } from "./routes/room-session-shares-routes.js";
+import {
+  registerRoomShareRoutes,
+  type RoomShareRouteDependencies,
+} from "./routes/room-share-routes.js";
 import type { ProjectMemoryService } from "../../application/memory/project-memory-service.js";
 import type { MemoryImportService } from "../../application/memory/memory-import-service.js";
 import type { ProjectKnowledgeService } from "../../application/knowledge/project-knowledge-service.js";
@@ -173,7 +177,8 @@ export interface HttpServerDependencies
     LocalDirectoryRouteDependencies,
     LocalFileRouteDependencies,
     SystemActivityRouteDependencies,
-    RoomSessionSharesRouteDependencies {
+    RoomSessionSharesRouteDependencies,
+    RoomShareRouteDependencies {
   requestGuard: LoopbackGuard;
   /**
    * 本机接口的口令（ADR-0026）：`/api/*` 与 `/doctor` 要会话 Cookie 或脚本口令，开 `/auth/launch` 与口令相关的两个接口。
@@ -400,6 +405,7 @@ export function buildHttpServer(
     registerRoomsRoutes(server, dependencies.rooms);
   }
   registerRoomSessionSharesRoutes(server, dependencies);
+  registerRoomShareRoutes(server, dependencies);
   const remoteEvents = dependencies.remoteEvents;
   if (remoteEvents) {
     // 订阅本机的单一上游连接（技术设计 4.3）：浏览器连接期间 retainStream 由 hub 负责。

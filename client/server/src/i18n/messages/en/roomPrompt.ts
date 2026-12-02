@@ -94,6 +94,17 @@ export const roomPrompt = {
     fileKind: { image: "Image", video: "Video", file: "File" },
     file: (kind: string, name: string, id: string, withTool: boolean) =>
       `[${kind} ${name}] (file ID ${id}${withTool ? "; view it with suduo_room_file_view" : ""})`,
+    shareCard: (title: string, summary: string, id: string, tool: "none" | "room_read" | "room_history") => {
+      const base = summary === "" ? `[Share card] ${title}` : `[Share card] ${title}: ${summary}`;
+      if (tool === "room_read") {
+        return `${base} (card ID ${id}; read full content with suduo_room_read using view=card and cardId)`;
+      }
+      if (tool === "room_history") {
+        return `${base} (card ID ${id}; read full content with suduo_room_history using cardId)`;
+      }
+      return base;
+    },
+    shareCardRetracted: (title: string) => `[Share card retracted] ${title}`,
   },
 
   tools: {
@@ -130,6 +141,10 @@ export const roomPrompt = {
     threadReplies: (count: number) =>
       ` (${plural("en", count, { one: "1 thread reply", other: `${count} thread replies` })})`,
     fallbackFileName: "room-file",
+    cardIdInvalid: "cardId must be a non-empty string (the value after “card ID” in the message).",
+    cardWhat: (cardId: string) => `share card ${cardId}`,
+    cardUnsupported: "share card reading isn't wired on this remote client",
+    cardNotInRoom: "This share card doesn't belong to the current room, so it can't be read here.",
   },
 
   runtime: {

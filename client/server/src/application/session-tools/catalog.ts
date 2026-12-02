@@ -382,6 +382,7 @@ function roomSpecs(d: ServerMessages["toolSpec"]): Record<RoomToolName, RuntimeT
         properties: {
           beforeSeq: { type: "integer", minimum: 1, description: d.roomHistory.beforeSeq },
           limit: { type: "integer", minimum: 1, maximum: 50, description: d.roomLimit },
+          cardId: { type: "string", description: d.roomHistory.cardId },
         },
         additionalProperties: false,
       },
@@ -479,8 +480,9 @@ function roomReadSpec(locale: Locale, d: ServerMessages["toolSpec"]): RuntimeToo
       type: "object",
       properties: {
         handle: { type: "string", description: spec.handle },
-        view: { type: "string", enum: ["recent", "thread", "message", "around", "file"], description: spec.view },
+        view: { type: "string", enum: ["recent", "thread", "message", "around", "file", "card"], description: spec.view },
         fileId: { type: "string", description: spec.fileId },
+        cardId: { type: "string", description: spec.cardId },
         before: { type: "integer", minimum: 1, description: spec.before },
         after: { type: "integer", minimum: 1, description: spec.after },
         limit: { type: "integer", minimum: 1, maximum: 50, description: spec.limit },

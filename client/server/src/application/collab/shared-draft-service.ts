@@ -165,15 +165,7 @@ export class SharedDraftService {
     const rounds = this.deps.rounds(sessionId).filter((round) => wanted.has(round.index));
     if (rounds.length === 0) throw new ApiError(400, "VALIDATION_ERROR", (t) => t.sharedDraft.snapshotEmpty);
     const scrub = this.scrubber(sessionId);
-    const content: SnapshotContent = {
-      rounds: rounds.slice(0, LIMITS.rounds).map((round) => ({
-        userText: clip(scrub(round.userText), LIMITS.text),
-        answer: round.answer === null ? null : clip(scrub(round.answer), LIMITS.text),
-        files: [...new Set(round.files.map((file) => clip(scrub(file.path), LIMITS.item)))].slice(0, LIMITS.list),
-        commands: round.commands.slice(0, LIMITS.list).map((command) => ({ command: clip(scrub(command.command), LIMITS.item), exitCode: command.exitCode })),
-        startedAt: round.startedAt,
-      })),
-    };
+    const content = buildSnapshotContent(rounds, scrub);
     // 生成时就看总大小：快照只能少选几轮重来（内容不能编辑），别等到发布时才说。
     const sizeBytes = Buffer.byteLength(JSON.stringify(content), "utf8");
     const limit = SHARED_ITEM_MAX_BYTES.snapshot;
@@ -195,6 +187,7 @@ export class SharedDraftService {
   roundSummaries(sessionId: string): SessionRoundSummaryDto[] {
     return this.deps.rounds(sessionId).map((round) => ({
       index: round.index,
+      turnId: round.turnId ?? null,
       userText: clip(round.userText.replace(/\s+/gu, " ").trim(), 120),
       status: round.status === "completed" || round.status === "failed" || round.status === "interrupted" ? round.status : "running",
       startedAt: round.startedAt,
@@ -362,9 +355,7 @@ export class SharedDraftService {
 
   /** 这个会话要发出去的文字：工作目录换成相对路径、用户目录换成 `~`。 */
   private scrubber(sessionId: string): (text: string) => string {
-    const root = this.deps.sessionRoot(sessionId);
-    const home = this.deps.home ?? homedir();
-    return (text) => scrubPaths(text, root, home);
+    return createPathScrubber(this.deps.sessionRoot(sessionId), this.deps.home);
   }
 
   private scrubHandoff(content: HandoffContent, sessionId: string): HandoffContent {
@@ -461,8 +452,44 @@ function sameShape(original: SharedItemContent, raw: unknown): SharedItemContent
   return raw as SharedItemContent;
 }
 
+/**
+ * 按会话快照的结构与字段上限投影选定的回合（会话快照与讨论分享卡片共用）：
+ * `withProcess=false` 时只保留提问与最终回答，`files` / `commands` 置空（D3）。
+ */
+export function buildSnapshotContent(
+  rounds: readonly ProjectedRound[],
+  scrub: (text: string) => string,
+  options: { withProcess?: boolean } = {},
+): SnapshotContent {
+  const withProcess = options.withProcess !== false;
+  return {
+    rounds: rounds.slice(0, LIMITS.rounds).map((round) => ({
+      userText: clip(scrub(round.userText), LIMITS.text),
+      answer: round.answer === null ? null : clip(scrub(round.answer), LIMITS.text),
+      files: withProcess
+        ? [...new Set(round.files.map((file) => clip(scrub(file.path), LIMITS.item)))].slice(0, LIMITS.list)
+        : [],
+      commands: withProcess
+        ? round.commands
+            .slice(0, LIMITS.list)
+            .map((command) => ({ command: clip(scrub(command.command), LIMITS.item), exitCode: command.exitCode }))
+        : [],
+      startedAt: round.startedAt,
+    })),
+  };
+}
+
+/** 构造某个会话的路径替换函数：会话工作目录换成相对路径，用户目录换成 `~`。 */
+export function createPathScrubber(root: string | null, home: string = homedir()): (text: string) => string {
+  return (text) => scrubPaths(text, root, home);
+}
+
 /** 超长截断（按字符，不切开代理对），加「…」（同云端规整）。 */
-function clip(value: string, max: number): string {
+export function clipText(value: string, max: number): string {
   const characters = Array.from(value);
   return characters.length <= max ? value : characters.slice(0, Math.max(0, max - 1)).join("") + "…";
+}
+
+function clip(value: string, max: number): string {
+  return clipText(value, max);
 }

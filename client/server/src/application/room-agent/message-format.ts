@@ -1,5 +1,5 @@
 import type { Locale } from "@suduo/client-contracts";
-import { agentKindName, type RoomFileDto, type RoomMessageDto } from "@suduo/cloud-contracts";
+import { agentKindName, type RoomFileDto, type RoomMessageDto, type RoomShareCardSummaryDto } from "@suduo/cloud-contracts";
 import { messagesFor } from "../../i18n/messages/index.js";
 
 /**
@@ -74,9 +74,32 @@ export function fullTime(value: string): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+export type ShareCardToolHint = "none" | "room_read" | "room_history";
+
+/** 讨论消息上挂着的分享卡片摘要（房间任务、共享会话、讨论工具共用）。 */
+export function describeShareCard(
+  card: RoomShareCardSummaryDto,
+  options: { locale: Locale; cardTool?: ShareCardToolHint },
+): string {
+  const text = messagesFor(options.locale).roomPrompt.message;
+  if (card.retractedAt !== null) {
+    return text.shareCardRetracted(card.title);
+  }
+  const summary = card.summary.replace(/\s+/gu, " ").trim();
+  return text.shareCard(card.title, summary, card.id, options.cardTool ?? "none");
+}
+
 export function formatMessageLine(
   message: RoomMessageDto,
-  options: { bodyLimit: number; time: string; withTool: boolean; withSeq?: boolean; locale: Locale },
+  options: {
+    bodyLimit: number;
+    time: string;
+    withTool: boolean;
+    withSeq?: boolean;
+    /** 分享卡片怎么提示读全文；不传时 withTool=true 提示 suduo_room_history，否则不带工具提示。 */
+    cardTool?: ShareCardToolHint;
+    locale: Locale;
+  },
 ): string {
   const text = messagesFor(options.locale).roomPrompt.message;
   // 系统消息认得类型时按任务会话的语言写（X6：改动提案写入；项目成员与角色 4.6：Agent 停止共享），否则用正文（英文兜底）。
@@ -90,7 +113,9 @@ export function formatMessageLine(
   const body = clipBody(raw, options.bodyLimit, options.locale);
   const files =
     message.files.length === 0 ? "" : describeFiles(message.files, { withTool: options.withTool, locale: options.locale });
-  const content = [body, files].filter((part) => part !== "").join(" ");
+  const cardTool: ShareCardToolHint = options.cardTool ?? (options.withTool ? "room_history" : "none");
+  const card = message.shareCard ? describeShareCard(message.shareCard, { locale: options.locale, cardTool }) : "";
+  const content = [body, files, card].filter((part) => part !== "").join(" ");
   const prefix = options.withSeq ? `#${message.seq} ` : "";
   return prefix + text.line(options.time, authorNameOf(message, options.locale), content === "" ? text.empty : content);
 }

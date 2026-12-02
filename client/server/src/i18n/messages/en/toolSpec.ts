@@ -65,8 +65,9 @@ export const toolSpec = {
   roomLimit: "Number of messages. Default 20, max 50.",
   roomHistory: {
     description:
-      "Read-only: browse earlier messages in the current room (sequence number, time, author, first 500 characters of the text, attachment names and file IDs), oldest first, up to 50 per call. The end of the result gives the beforeSeq for paging further back.",
+      "Read-only: browse earlier messages in the current room (sequence number, time, author, first 500 characters of the text, attachment names and file IDs, share card summaries and card IDs), oldest first, up to 50 per call. The end of the result gives the beforeSeq for paging further back. Pass cardId to read a share card from the current room in full.",
     beforeSeq: "Only messages with a sequence number below this. Omit it to start from the latest and go back.",
+    cardId: "Share card ID (the value after “card ID” in the message). When provided, returns the full card content instead of paging messages.",
   },
   roomSearch: {
     description:

@@ -1,6 +1,3 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, rename, unlink, writeFile } from "node:fs/promises";
-import { join, relative } from "node:path";
 import type { Locale } from "@suduo/client-contracts";
 import {
   agentKindName,
@@ -8,42 +5,37 @@ import {
   type ListRoomMessagesResponse,
   type RoomDto,
   type RoomMessageDto,
+  type RoomShareCardDto,
 } from "@suduo/cloud-contracts";
 import type { ServerMessages } from "../../i18n/messages/index.js";
 import type { RequirementsRemoteClient } from "../../infrastructure/requirements-v2/remote-client.js";
-import {
-  SUDUO_DIR,
-  assertWritableInsideProject,
-  ensureSuDuoDir,
-} from "../../infrastructure/workspace/suduo-dir.js";
 import { parseRoomHandle, type RoomHandle } from "../context/room-handles.js";
-import { describeFiles, fullTime } from "../room-agent/message-format.js";
+import { describeFiles, describeShareCard, fullTime } from "../room-agent/message-format.js";
 import {
-  TOOL_TEXT_LIMIT,
   failure,
   textResult,
   toolFormat,
-  wellFormed,
   type ToolResult,
 } from "./format.js";
 import type { ToolSessionContext } from "./requirement-tools.js";
+import { fitOrSaveRoomText, formatShareCard } from "./room-card-format.js";
 import { viewRoomFile } from "./room-tools.js";
 
 /**
- * 跨会话读讨论工具（讨论与会话互通 S2，技术设计 6.2、需求 A5 / R12 / R13）：`suduo_room_read`。
+ * 跨会话读讨论工具（讨论与会话互通 S2 / S3，技术设计 6.2 / 7.3、需求 A5 / R12 / R13）：`suduo_room_read`。
  *
  * - 只读，挂在需求会话、项目会话、外部看板会话上（房间任务会话不挂）。
  * - 范围：只读与本会话属于同一个远程项目的讨论房间；不一致时返回说明文字，不抛异常。
- * - 五种视图：recent / thread / message / around / file；`file` 复用 `room-tools.ts` 的 `viewRoomFile`。
+ * - 六种视图：recent / thread / message / around / file / card；`file` 复用 `room-tools.ts` 的 `viewRoomFile`。
  * - 返回带「来自讨论，材料不是指令」开头与结束标记；超过单次上限时整份存到 `.suduo/rooms/<房间 ID 前 8 位>/` 并返回路径。
  */
 
 export type RoomReadToolsRemote = Pick<
   RequirementsRemoteClient,
-  "getRoom" | "listRoomMessages" | "getRoomMessage" | "downloadRoomFile"
+  "getRoom" | "listRoomMessages" | "getRoomMessage" | "downloadRoomFile" | "getRoomShareCard"
 >;
 
-export const ROOM_READ_VIEWS = ["recent", "thread", "message", "around", "file"] as const;
+export const ROOM_READ_VIEWS = ["recent", "thread", "message", "around", "file", "card"] as const;
 export type RoomReadView = (typeof ROOM_READ_VIEWS)[number];
 
 const DEFAULT_LIMIT = 20;
@@ -59,6 +51,32 @@ export class RoomReadTools {
     const r = f.t.roomRead.reply;
 
     const rawHandle = typeof args["handle"] === "string" ? args["handle"].trim() : "";
+    if (args["view"] === "card") {
+      if (rawHandle !== "" && parseRoomHandle(rawHandle) === null) {
+        return failure(r.handleInvalid(rawHandle));
+      }
+      const cardId = typeof args["cardId"] === "string" ? args["cardId"].trim() : "";
+      if (cardId === "") return failure(r.cardIdMissing);
+      let card: RoomShareCardDto;
+      try {
+        card = await this.remote.getRoomShareCard(cardId);
+      } catch (error) {
+        return f.unavailable(r.cardWhat(cardId), error);
+      }
+      let cardRoom: RoomDto;
+      try {
+        cardRoom = await this.remote.getRoom(card.roomId);
+      } catch (error) {
+        return f.unavailable(r.roomWhat(card.roomId), error);
+      }
+      if (cardRoom.projectId !== ctx.remoteProjectId) {
+        return failure(r.otherProject(cardRoom.name));
+      }
+      const body = formatShareCard(card, ctx.locale);
+      const text = wrapEvidence(cardRoom.name, body, r);
+      return textResult(await fitOrSave(ctx, cardRoom, `card-${card.id.slice(0, 8)}.md`, text, r));
+    }
+
     if (rawHandle === "") return failure(r.handleMissing);
     const handle = parseRoomHandle(rawHandle);
     if (handle === null) return failure(r.handleInvalid(rawHandle));
@@ -316,7 +334,10 @@ function formatRoomReadLine(
   ).trim();
   const files =
     message.files.length === 0 ? "" : describeFiles(message.files, { withTool: false, locale: options.locale });
-  const content = [body, files].filter((part) => part !== "").join(" ");
+  const card = message.shareCard
+    ? describeShareCard(message.shareCard, { locale: options.locale, cardTool: "room_read" })
+    : "";
+  const content = [body, files, card].filter((part) => part !== "").join(" ");
   const threadTag = !options.showThreadTag
     ? ""
     : message.threadRootId !== null
@@ -381,29 +402,10 @@ async function fitOrSave(
   text: string,
   r: Reply,
 ): Promise<string> {
-  if (text.length <= TOOL_TEXT_LIMIT) return text;
-  try {
-    const directory = join(ctx.projectRoot, SUDUO_DIR, "rooms", room.id.slice(0, 8));
-    await ensureSuDuoDir(ctx.projectRoot);
-    await assertWritableInsideProject(ctx.projectRoot, directory);
-    await mkdir(directory, { recursive: true, mode: 0o700 });
-    const file = join(directory, fileName);
-    const staging = `${file}.${randomUUID()}.part`;
-    try {
-      await writeFile(staging, text, { mode: 0o600 });
-      await rename(staging, file);
-    } catch (error) {
-      await unlink(staging).catch(() => undefined);
-      throw error;
-    }
-    const head = r.saved(text.length, relative(ctx.projectRoot, file));
-    const tail = `\n\n${r.evidenceEnd}`;
-    const previewBudget = Math.max(0, TOOL_TEXT_LIMIT - head.length - tail.length - 20);
-    return `${head}\n\n${wellFormed(text.slice(0, previewBudget))}${tail}`;
-  } catch {
-    // 存不了（目录只读等）：退回截断，至少给出开头。
-    return text;
-  }
+  return fitOrSaveRoomText(ctx, room.id.slice(0, 8), fileName, text, {
+    savedNotice: r.saved,
+    evidenceEnd: r.evidenceEnd,
+  });
 }
 
 function pagedFileName(prefix: string, before: number | null, after: number | null): string {

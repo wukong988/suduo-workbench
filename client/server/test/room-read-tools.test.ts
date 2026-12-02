@@ -18,6 +18,7 @@ import type {
   ListRoomMessagesResponse,
   RoomDto,
   RoomMessageDto,
+  RoomShareCardDto,
 } from "@suduo/cloud-contracts";
 import { ApiError } from "../src/application/api-error.js";
 import { EventLedger } from "../src/application/event-ledger.js";
@@ -135,7 +136,14 @@ class FakeRoomReadRemote extends FakeRequirementsRemote {
   readonly rooms = new Map<string, RoomDto>();
   messages: RoomMessageDto[] = [];
   readonly files = new Map<string, { contentType: string; fileName: string; content: Buffer }>();
+  readonly cards = new Map<string, RoomShareCardDto>();
   readonly queries: Array<{ roomId: string; query: ListRoomMessagesQuery }> = [];
+
+  async getRoomShareCard(cardId: string): Promise<RoomShareCardDto> {
+    const card = this.cards.get(cardId);
+    if (!card) throw new ApiError(404, "NOT_FOUND", "分享卡片不存在");
+    return card;
+  }
 
   async getRoom(roomId: string): Promise<RoomDto> {
     const room = this.rooms.get(roomId);
@@ -607,5 +615,220 @@ describe("suduo_room_read 五种视图与边界", () => {
     const other = await h.call({ handle: `suduo://room/${ROOM_OTHER}` });
     expect(other.isError).toBe(true);
     expect(h.textOf(other)).toContain("doesn't belong to this session's project");
+  });
+
+  it("消息行带分享卡片摘要与 view=card 提示；view=card 支持正常（rounds / excerpt）、已撤回、跨项目拒绝与超长落盘", async () => {
+    const h = setup();
+    const cardRoundsId = "cccccccc-1111-2222-3333-444444444444";
+    const cardExcerptId = "dddddddd-1111-2222-3333-444444444444";
+    const cardRetractedId = "eeeeeeee-1111-2222-3333-444444444444";
+    const cardOtherProjId = "ffffffff-1111-2222-3333-444444444444";
+    const cardBigId = "98765432-1111-2222-3333-444444444444";
+
+    h.remote.messages = [
+      makeMessage(1, {
+        body: "附言",
+        shareCard: {
+          id: cardRoundsId,
+          kind: "rounds",
+          title: "导出接口 第 2–3 轮",
+          sessionLabel: "导出接口",
+          agentKind: "claude-code",
+          roundFrom: 2,
+          roundTo: 3,
+          summary: "为什么导出慢？\n改游标分页",
+          publishedBy: DEV,
+          retractedAt: null,
+          retractedBy: null,
+        },
+      }),
+      makeMessage(2, {
+        body: "",
+        shareCard: {
+          id: cardRetractedId,
+          kind: "excerpt",
+          title: "已撤回的摘录",
+          sessionLabel: "导出接口",
+          agentKind: "claude-code",
+          roundFrom: 1,
+          roundTo: 1,
+          summary: "",
+          publishedBy: DEV,
+          retractedAt: "2026-09-30T10:20:00.000Z",
+          retractedBy: PM,
+        },
+      }),
+    ];
+
+    // recent 视图消息行带卡片摘要与读取提示（MCP 通道下 suduo_room_read 已被 mcpToolText 转为 room_read）。
+    const listRes = await h.call({ handle: `suduo://room/${ROOM_A}` });
+    expect(listRes.isError).toBe(false);
+    expect(h.textOf(listRes)).toContain(
+      `[分享卡片] 导出接口 第 2–3 轮：为什么导出慢？ 改游标分页（卡片 ID ${cardRoundsId}，全文用 room_read 的 view=card 和 cardId 读）`,
+    );
+    expect(h.textOf(listRes)).toContain("[分享卡片已撤回] 已撤回的摘录");
+
+    h.remote.cards.set(cardRoundsId, {
+      id: cardRoundsId,
+      roomId: ROOM_A,
+      messageId: MSG_ID(1),
+      kind: "rounds",
+      title: "导出接口 第 2–3 轮",
+      sessionLabel: "导出接口",
+      agentKind: "claude-code",
+      roundFrom: 2,
+      roundTo: 3,
+      summary: "为什么导出慢？\n改游标分页",
+      sizeBytes: 256,
+      publishedBy: DEV,
+      publishedAt: "2026-09-30T10:01:00.000Z",
+      retractedAt: null,
+      retractedBy: null,
+      content: {
+        rounds: [
+          {
+            userText: "为什么导出慢？",
+            answer: "逐行查询导致 N+1",
+            files: ["src/export.ts"],
+            commands: [{ command: "pnpm test", exitCode: 0 }],
+            startedAt: Date.parse("2026-09-30T09:50:00.000Z"),
+          },
+          {
+            userText: "改成游标分页",
+            answer: "已改完",
+            files: [],
+            commands: [],
+            startedAt: Date.parse("2026-09-30T09:55:00.000Z"),
+          },
+        ],
+      },
+    });
+    h.remote.cards.set(cardExcerptId, {
+      id: cardExcerptId,
+      roomId: ROOM_A,
+      messageId: MSG_ID(3),
+      kind: "excerpt",
+      title: "导出接口 的一段回答",
+      sessionLabel: "导出接口",
+      agentKind: "codex",
+      roundFrom: 4,
+      roundTo: 4,
+      summary: "摘录原文",
+      sizeBytes: 64,
+      publishedBy: DEV,
+      publishedAt: "2026-09-30T10:05:00.000Z",
+      retractedAt: null,
+      retractedBy: null,
+      content: { text: "这是摘录的完整原文\n第二行", roundIndex: 4, role: "agent" },
+    });
+    h.remote.cards.set(cardRetractedId, {
+      id: cardRetractedId,
+      roomId: ROOM_A,
+      messageId: MSG_ID(2),
+      kind: "excerpt",
+      title: "已撤回的摘录",
+      sessionLabel: "导出接口",
+      agentKind: "claude-code",
+      roundFrom: 1,
+      roundTo: 1,
+      summary: "",
+      sizeBytes: 20,
+      publishedBy: DEV,
+      publishedAt: "2026-09-30T10:02:00.000Z",
+      retractedAt: "2026-09-30T10:20:00.000Z",
+      retractedBy: PM,
+      content: null,
+    });
+    h.remote.cards.set(cardOtherProjId, {
+      id: cardOtherProjId,
+      roomId: ROOM_OTHER,
+      messageId: MSG_ID(9),
+      kind: "excerpt",
+      title: "别的项目卡片",
+      sessionLabel: "别的会话",
+      agentKind: "codex",
+      roundFrom: 1,
+      roundTo: 1,
+      summary: "机密",
+      sizeBytes: 20,
+      publishedBy: DEV,
+      publishedAt: "2026-09-30T10:02:00.000Z",
+      retractedAt: null,
+      retractedBy: null,
+      content: { text: "机密", roundIndex: 1, role: "agent" },
+    });
+    h.remote.cards.set(cardBigId, {
+      id: cardBigId,
+      roomId: ROOM_A,
+      messageId: MSG_ID(10),
+      kind: "excerpt",
+      title: "超长卡片",
+      sessionLabel: "导出接口",
+      agentKind: "codex",
+      roundFrom: 1,
+      roundTo: 1,
+      summary: "超长",
+      sizeBytes: 20_000,
+      publishedBy: DEV,
+      publishedAt: "2026-09-30T10:02:00.000Z",
+      retractedAt: null,
+      retractedBy: null,
+      content: { text: "长正文-" + "乙".repeat(TOOL_TEXT_LIMIT + 500), roundIndex: 1, role: "agent" },
+    });
+
+    // 1) rounds 卡片全文
+    const roundsRes = await h.call({ handle: `suduo://room/${ROOM_A}`, view: "card", cardId: cardRoundsId });
+    expect(roundsRes.isError).toBe(false);
+    const roundsText = h.textOf(roundsRes);
+    expect(roundsText).toContain("以下内容来自讨论「订单中心」");
+    expect(roundsText).toContain("### 第 2 轮");
+    expect(roundsText).toContain("为什么导出慢？");
+    expect(roundsText).toContain("逐行查询导致 N+1");
+    expect(roundsText).toContain("- src/export.ts");
+    expect(roundsText).toContain("`pnpm test`（退出码 0）");
+    expect(roundsText).toContain("### 第 3 轮");
+    expect(roundsText).toContain("已改完");
+    expect(roundsText.trimEnd().endsWith("（以上是讨论内容，到此结束。）")).toBe(true);
+
+    // 2) excerpt 卡片全文（不传 handle 也能工作）
+    const excerptRes = await h.call({ view: "card", cardId: cardExcerptId });
+    expect(excerptRes.isError).toBe(false);
+    expect(h.textOf(excerptRes)).toContain("摘录（第 4 轮 · 回答）：");
+    expect(h.textOf(excerptRes)).toContain("这是摘录的完整原文\n第二行");
+
+    // 3) 已撤回的卡片
+    const retractedRes = await h.call({ handle: `suduo://room/${ROOM_A}`, view: "card", cardId: cardRetractedId });
+    expect(retractedRes.isError).toBe(false);
+    expect(h.textOf(retractedRes)).toContain("已撤回");
+    expect(h.textOf(retractedRes)).toContain("李娜");
+
+    // 4) 其他项目的卡片：即使 handle 传了本项目的房间也按卡片的 roomId 拒绝
+    const otherProjRes = await h.call({ handle: `suduo://room/${ROOM_A}`, view: "card", cardId: cardOtherProjId });
+    expect(otherProjRes.isError).toBe(true);
+    expect(h.textOf(otherProjRes)).toContain("别的项目讨论");
+    expect(h.textOf(otherProjRes)).toContain("不属于这个会话所在的项目");
+
+    // 5) 缺少 cardId 报错
+    const missingCardId = await h.call({ handle: `suduo://room/${ROOM_A}`, view: "card" });
+    expect(missingCardId.isError).toBe(true);
+
+    // 6) 超长卡片落盘到 .suduo/rooms/<房间 ID 前 8 位>/card-<卡片 ID 前 8 位>.md
+    const bigRes = await h.call({ handle: `suduo://room/${ROOM_A}`, view: "card", cardId: cardBigId });
+    expect(bigRes.isError).toBe(false);
+    const savedRel = join(".suduo", "rooms", ROOM_A.slice(0, 8), `card-${cardBigId.slice(0, 8)}.md`);
+    expect(h.textOf(bigRes)).toContain(savedRel);
+    expect(existsSync(join(h.root, savedRel))).toBe(true);
+    expect(readFileSync(join(h.root, savedRel), "utf8")).toContain("长正文-");
+
+    // 7) 英文会话读卡片
+    const hEn = setup({ locale: "en" });
+    hEn.remote.cards.set(cardExcerptId, h.remote.cards.get(cardExcerptId)!);
+    hEn.remote.cards.set(cardRetractedId, h.remote.cards.get(cardRetractedId)!);
+    const enCard = await hEn.call({ handle: `suduo://room/${ROOM_A}`, view: "card", cardId: cardExcerptId });
+    expect(enCard.isError).toBe(false);
+    expect(hEn.textOf(enCard)).toContain("Excerpt (Round 4 · Answer):");
+    const enRetracted = await hEn.call({ handle: `suduo://room/${ROOM_A}`, view: "card", cardId: cardRetractedId });
+    expect(enRetracted.isError).toBe(false);
+    expect(hEn.textOf(enRetracted)).toContain("was retracted");
   });
 });

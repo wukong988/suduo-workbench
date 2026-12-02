@@ -2,6 +2,7 @@ import { AI_COLLAB_FEATURE, AiActivityReporter, activityStatusOf } from "./appli
 import { AiActivitySettingRepository } from "./infrastructure/db/repositories/ai-activity-setting-repository.js";
 import { ProjectRulesService } from "./application/collab/project-rules-service.js";
 import { HandoffTools } from "./application/collab/handoff-tools.js";
+import { RoomShareService } from "./application/collab/room-share-service.js";
 import { SharedDraftService } from "./application/collab/shared-draft-service.js";
 import { SharedDraftRepository } from "./infrastructure/db/repositories/shared-draft-repository.js";
 import type { FastifyInstance } from "fastify";
@@ -1204,21 +1205,34 @@ export function createSuDuoApplication(
   };
   sessionTools.setReviewTools(new ReviewTools({ service: reviewService, sessionWorkMode, agentName: agentDisplayName }));
   // 共享对象草稿与交接包（多 Agent 协作 S11，需求 4.7 / 4.13）：本机起草、编辑，本人确认后发布到需求。
+  const sessionRootOf = (sessionId: string): string | null => {
+    const session = sessions.getById(sessionId);
+    return session === null ? null : (session.workspacePath ?? projects.getById(session.projectId)?.rootPath ?? null);
+  };
   const sharedDraftService = new SharedDraftService({
     drafts: new SharedDraftRepository(database),
     sessions,
     requirementOf: (sessionId) => requirementSessionRefs.getBySessionId(sessionId)?.remoteRequirementId ?? null,
     externalItemOf: (sessionId) => externalSessionRefs.getBySessionId(sessionId)?.externalItemId ?? null,
-    sessionRoot: (sessionId) => {
-      const session = sessions.getById(sessionId);
-      return session === null ? null : (session.workspacePath ?? projects.getById(session.projectId)?.rootPath ?? null);
-    },
+    sessionRoot: sessionRootOf,
     reviews: reviewRepository,
     rounds: (sessionId) => sessionReader.rounds(sessionId),
     remote: requirementsRemote,
     ledger,
     threads,
     activity: (event) => aiActivity.report(event),
+  });
+  // 会话内容手动分享到讨论（讨论与会话互通 S3b，技术设计 7.3）：预览与发布复用会话快照的回合投影与路径替换。
+  const roomShareService = new RoomShareService({
+    sessions,
+    remoteProjectOf: (sessionId) =>
+      requirementSessionRefs.getBySessionId(sessionId)?.remoteProjectId ??
+      externalSessionRefs.getBySessionId(sessionId)?.remoteProjectId ??
+      projectSessionRefs.getBySessionId(sessionId)?.remoteProjectId ??
+      null,
+    sessionRoot: sessionRootOf,
+    rounds: (sessionId) => sessionReader.rounds(sessionId),
+    remote: requirementsRemote,
   });
   sessionTools.setHandoffTools(new HandoffTools({ drafts: sharedDraftService, remote: requirementsRemote, agentName: agentDisplayName }));
   // 项目 AI 规范的新版本提示与一键应用（S11，需求 4.8）。
@@ -1531,6 +1545,7 @@ export function createSuDuoApplication(
       removeAgentKind: (kind) => presence.removeKind(kind),
     },
     roomSessionShares: sessionShareService,
+    roomShare: roomShareService,
     remoteEvents,
     // 只有后台任务在跑（回合已结束）的各家 Agent 会话也算：退出、更新会把这些任务一起结束。
     systemActivity: {
