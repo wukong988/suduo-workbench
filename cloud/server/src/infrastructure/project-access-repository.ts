@@ -43,6 +43,12 @@ const LOCATOR_SQL: Record<ProjectLocator, string> = {
     JOIN agents agent ON agent.id = s.agent_id
     WHERE s.id = $1
   `,
+  sessionShare: `
+    SELECT room.project_id, ss.owner_id AS agent_owner_id
+    FROM session_shares ss
+    JOIN rooms room ON room.id = ss.room_id
+    WHERE ss.id = $1
+  `,
   shareRequest: `
     SELECT room.project_id, NULL::uuid AS agent_owner_id
     FROM agent_share_requests sr

@@ -3,6 +3,7 @@ import type {
   RoomMessageAuthorKind,
   RoomMessageDto,
   RoomMessageSystemContent,
+  SessionShareRefDto,
   UserSummaryDto,
 } from "@suduo/cloud-contracts";
 import { THREAD_LAST_REPLIERS } from "../../application/rooms/constants.js";
@@ -164,6 +165,20 @@ export class MessageRepository {
     return message ?? null;
   }
 
+  /** 按房间和消息 ID 取单条消息（不跨房间）。 */
+  async getByIdInRoom(
+    roomId: string,
+    messageId: string,
+    executor: QueryExecutor = this.database,
+  ): Promise<RoomMessageDto | null> {
+    const result = await executor.query<MessageRow>(`${MESSAGE_SELECT} WHERE m.id = $1 AND m.room_id = $2`, [
+      messageId,
+      roomId,
+    ]);
+    const [message] = await this.hydrate(result.rows, executor);
+    return message ?? null;
+  }
+
   /**
    * 按序号分页：给 after 时从它往后正序取（补拉）；否则从 before（缺省 = 最新）往前取，再按序号正序返回。
    * threadRootId 时范围是「根 + 它的回复」。
@@ -253,12 +268,13 @@ export class MessageRepository {
     return (result.rowCount ?? 0) > 0;
   }
 
-  /** 批量补齐附件、话题摘要与这条消息唤起的任务。 */
+  /** 批量补齐附件、话题摘要、这条消息唤起的任务，以及共享会话回复消息的会话信息。 */
   private async hydrate(rows: MessageRow[], executor: QueryExecutor = this.database): Promise<RoomMessageDto[]> {
     if (rows.length === 0) return [];
     const ids = rows.map((row) => row.id);
     const rootIds = rows.filter((row) => row.reply_count > 0).map((row) => row.id);
-    const [files, runs, repliers] = await Promise.all([
+    const agentMessageIds = rows.filter((row) => row.author_kind === "agent").map((row) => row.id);
+    const [files, runs, repliers, replyShares] = await Promise.all([
       executor.query<FileRow & { message_id: string }>(
         `
           SELECT mf.message_id, ${FILE_COLUMNS}
@@ -289,10 +305,24 @@ export class MessageRepository {
             `,
             [rootIds],
           ),
+      agentMessageIds.length === 0
+        ? Promise.resolve({ rows: [] as ReplySessionShareRow[] })
+        : executor.query<ReplySessionShareRow>(
+            `
+              SELECT ar.reply_message_id, ss.id, ss.name
+              FROM agent_runs ar
+              JOIN session_shares ss ON ss.id = ar.session_share_id
+              WHERE ar.reply_message_id = ANY($1::uuid[]) AND ar.session_share_id IS NOT NULL
+            `,
+            [agentMessageIds],
+          ),
     ]);
     const filesByMessage = groupBy(files.rows, (row) => row.message_id);
     const runsByMessage = groupBy(runs.rows, (row) => row.trigger_message_id);
     const repliersByRoot = groupBy(repliers.rows, (row) => row.thread_root_id);
+    const sessionShareByReply = new Map<string, SessionShareRefDto>(
+      replyShares.rows.map((row) => [row.reply_message_id, { id: row.id, name: row.name }]),
+    );
     return rows.map((row) => ({
       id: row.id,
       roomId: row.room_id,
@@ -301,6 +331,7 @@ export class MessageRepository {
       authorKind: row.author_kind,
       author: row.author_json,
       agent: row.agent_json === null ? null : toAgentSummary(mapAgent(row.agent_json)),
+      sessionShare: sessionShareByReply.get(row.id) ?? null,
       body: row.body,
       mentions: row.mentions,
       threadRootId: row.thread_root_id,
@@ -362,6 +393,12 @@ interface ReplierRow {
   thread_root_id: string;
   id: string;
   display_name: string;
+}
+
+interface ReplySessionShareRow {
+  reply_message_id: string;
+  id: string;
+  name: string;
 }
 
 function groupBy<T>(rows: readonly T[], key: (row: T) => string): Map<string, T[]> {

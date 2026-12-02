@@ -62,6 +62,12 @@ export const AGENT_RUN_LOCAL_REASON_CODES = [
   "result_not_delivered",
   /** 开始执行时与需求服务的连接中断，没有执行。 */
   "start_connection_lost",
+  /** 共享会话在这台电脑上找不到（已删除或记录不在这台电脑上）。 */
+  "session_missing",
+  /** 共享会话已归档，无法继续接收请求。 */
+  "session_gone",
+  /** 所有者在会话的排队面板里取消了这条讨论请求。 */
+  "owner_cancelled",
 ] as const;
 
 export const AGENT_RUN_REASON_CODES = [...AGENT_RUN_CLOUD_REASON_CODES, ...AGENT_RUN_LOCAL_REASON_CODES] as const;
@@ -238,6 +244,12 @@ function englishReason(reason: AgentRunReason): string {
       return "The result couldn't be sent back to the room. See the room task session on the owner's computer.";
     case "start_connection_lost":
       return "Lost the connection to the requirements service while starting, so this didn't run. You can retry.";
+    case "session_missing":
+      return "The shared session is no longer available on the owner's computer";
+    case "session_gone":
+      return "The shared session has been archived";
+    case "owner_cancelled":
+      return "Cancelled by the owner";
   }
 }
 
@@ -253,6 +265,10 @@ export const AGENT_RUN_PROGRESS_CODES = [
   "thinking",
   /** 按步骤种类计数，参数见 `AgentRunActivityCounts`。 */
   "activity",
+  /** 共享会话触发的回合正在等所有者确认写操作。 */
+  "awaiting_owner_approval",
+  /** 任务已经开始，但在主人会话的本机队列里还没轮到（中文「在会话里排队，前面还有 {position} 个」）。参数 `position`。 */
+  "queued_in_session",
 ] as const;
 export type AgentRunProgressCode = (typeof AGENT_RUN_PROGRESS_CODES)[number];
 
@@ -266,12 +282,14 @@ export type AgentRunActivityCounts = Partial<Record<AgentRunActivityKind, number
 export interface AgentRunProgressParamMap {
   thinking: NoParams;
   activity: AgentRunActivityCounts;
+  awaiting_owner_approval: NoParams;
+  queued_in_session: { position: number };
 }
 
 export type AgentRunProgress = { [C in AgentRunProgressCode]: { code: C; params: AgentRunProgressParamMap[C] } }[AgentRunProgressCode];
 
 /**
- * 读线上的进度：code 认不出、activity 没有一项有效计数、或混有认不出的种类（新版本加的）时返回 null，
+ * 读线上的进度：code 认不出、参数缺失或类型不对、activity 没有一项有效计数或混有认不出的种类（新版本加的）时返回 null，
  * 由调用方显示 `progress` 原文——只渲染认得的那部分会漏掉信息。
  */
 export function readAgentRunProgress(
@@ -279,6 +297,13 @@ export function readAgentRunProgress(
   params: AgentRunTextParams | null | undefined,
 ): AgentRunProgress | null {
   if (code === "thinking") return { code, params: {} };
+  if (code === "awaiting_owner_approval") return { code, params: {} };
+  if (code === "queued_in_session") {
+    const position = params?.["position"];
+    return typeof position === "number" && Number.isInteger(position) && position >= 0
+      ? { code, params: { position } }
+      : null;
+  }
   if (code !== "activity") return null;
   const known: readonly string[] = AGENT_RUN_ACTIVITY_KINDS;
   if (Object.keys(params ?? {}).some((key) => !known.includes(key))) return null;
@@ -303,6 +328,10 @@ const ACTIVITY_EN: Record<AgentRunActivityKind, (count: number) => string> = {
 export function agentRunProgressFallback<C extends AgentRunProgressCode>(code: C, params: AgentRunProgressParamMap[C]): string {
   const progress = { code, params } as AgentRunProgress;
   if (progress.code === "thinking") return "Thinking";
+  if (progress.code === "awaiting_owner_approval") return "Waiting for the owner's approval";
+  if (progress.code === "queued_in_session") {
+    return `Queued in the session, ${String(progress.params.position)} ahead`;
+  }
   const parts = AGENT_RUN_ACTIVITY_KINDS.flatMap((kind) => {
     const count = progress.params[kind];
     return count === undefined || count <= 0 ? [] : [ACTIVITY_EN[kind](count)];

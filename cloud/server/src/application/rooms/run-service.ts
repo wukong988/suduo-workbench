@@ -15,6 +15,7 @@ import type { AgentRepository } from "../../infrastructure/rooms/agent-repositor
 import type { MessageRepository } from "../../infrastructure/rooms/message-repository.js";
 import type { RoomRepository } from "../../infrastructure/rooms/room-repository.js";
 import type { AgentRunRepository, RunLockRow } from "../../infrastructure/rooms/run-repository.js";
+import type { SessionShareRepository } from "../../infrastructure/rooms/session-share-repository.js";
 import { requiredRow, stripNulDeep } from "../../infrastructure/rooms/sql.js";
 import { notFound } from "../errors.js";
 import { RUN_REASONS } from "./constants.js";
@@ -34,6 +35,7 @@ export class AgentRunService {
     private readonly messages: MessageRepository,
     private readonly agents: AgentRepository,
     private readonly runs: AgentRunRepository,
+    private readonly sessionShares: SessionShareRepository,
   ) {}
 
   /** 跨项目（项目成员与角色 K6）：viewerId 自己的 Agent 的任务全部可见（接收器拉任务），其余只含他所在项目讨论里的。 */
@@ -63,8 +65,10 @@ export class AgentRunService {
     const outcome = await this.database.transaction(async (client) => {
       const locked = await this.lockOwned(client, actorId, runId);
       if (locked.status !== "queued") return { started: false, changed: false };
-      const availability = await this.agents.availability(client, locked.agent_id, locked.room_id);
-      if (!availability.shared) {
+      const shared = locked.session_share_id === null
+        ? (await this.agents.availability(client, locked.agent_id, locked.room_id)).shared
+        : ((await this.sessionShares.availability(client, locked.session_share_id, locked.room_id, locked.triggered_by))?.shared ?? false);
+      if (!shared) {
         return { started: false, changed: await this.runs.requestStop(client, locked, RUN_REASONS.shareClosed) };
       }
       const started = await this.runs.start(client, runId);
@@ -189,7 +193,9 @@ export class AgentRunService {
       const run = await this.runs.lock(client, runId);
       if (run === null || run.triggered_by !== actorId) throw notFound("Agent run");
       if (!RETRYABLE.has(run.status)) return false;
-      const availability = await this.agents.availability(client, run.agent_id, run.room_id);
+      const availability = run.session_share_id === null
+        ? await this.agents.availability(client, run.agent_id, run.room_id)
+        : ((await this.sessionShares.availability(client, run.session_share_id, run.room_id, actorId)) ?? { shared: false, online: false });
       if (availability.shared && availability.online) {
         await this.runs.requeue(client, runId, "queued", null);
       } else {

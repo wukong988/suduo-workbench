@@ -15,6 +15,7 @@ export interface RunLockRow {
   id: string;
   room_id: string;
   agent_id: string;
+  session_share_id: string | null;
   thread_root_id: string;
   triggered_by: string;
   status: AgentRunStatus;
@@ -50,12 +51,13 @@ function reasonValues(reason: RunReasonValue | null): [string | null, string | n
 export class AgentRunRepository {
   constructor(private readonly database: Database) {}
 
-  /** 一条消息对一个 Agent 只有一个任务：已有就返回已有那一行（合并）。 */
+  /** 一条消息对同一个 Agent（或同一个共享会话）只有一个任务：已有就返回已有那一行（合并）。 */
   async insert(
     executor: QueryExecutor,
     input: {
       roomId: string;
       agentId: string;
+      sessionShareId?: string | null;
       triggerMessageId: string;
       threadRootId: string;
       triggeredBy: string;
@@ -63,21 +65,53 @@ export class AgentRunRepository {
       reason: AgentRunCloudReasonCode | null;
     },
   ): Promise<string> {
+    const sessionShareId = input.sessionShareId ?? null;
+    if (sessionShareId === null) {
+      const inserted = await executor.query<{ id: string }>(
+        `
+          INSERT INTO agent_runs (
+            id, room_id, agent_id, session_share_id, trigger_message_id, thread_root_id, triggered_by, status,
+            reason, reason_code, reason_params, finished_at
+          ) VALUES (
+            $1, $2, $3, NULL, $4, $5, $6, $7::varchar, $8, $9, $10::jsonb, CASE WHEN $7::varchar = 'offline' THEN now() END
+          )
+          ON CONFLICT (trigger_message_id, agent_id) WHERE session_share_id IS NULL DO NOTHING
+          RETURNING id
+        `,
+        [
+          randomUUID(),
+          input.roomId,
+          input.agentId,
+          input.triggerMessageId,
+          input.threadRootId,
+          input.triggeredBy,
+          input.status,
+          ...reasonValues(input.reason === null ? null : cloudReason(input.reason)),
+        ],
+      );
+      if (inserted.rows[0] !== undefined) return inserted.rows[0].id;
+      const existing = await executor.query<{ id: string }>(
+        "SELECT id FROM agent_runs WHERE trigger_message_id = $1 AND agent_id = $2 AND session_share_id IS NULL",
+        [input.triggerMessageId, input.agentId],
+      );
+      return requiredRow(existing.rows[0]).id;
+    }
     const inserted = await executor.query<{ id: string }>(
       `
         INSERT INTO agent_runs (
-          id, room_id, agent_id, trigger_message_id, thread_root_id, triggered_by, status,
+          id, room_id, agent_id, session_share_id, trigger_message_id, thread_root_id, triggered_by, status,
           reason, reason_code, reason_params, finished_at
         ) VALUES (
-          $1, $2, $3, $4, $5, $6, $7::varchar, $8, $9, $10::jsonb, CASE WHEN $7::varchar = 'offline' THEN now() END
+          $1, $2, $3, $4, $5, $6, $7, $8::varchar, $9, $10, $11::jsonb, CASE WHEN $8::varchar = 'offline' THEN now() END
         )
-        ON CONFLICT (trigger_message_id, agent_id) DO NOTHING
+        ON CONFLICT (trigger_message_id, session_share_id) WHERE session_share_id IS NOT NULL DO NOTHING
         RETURNING id
       `,
       [
         randomUUID(),
         input.roomId,
         input.agentId,
+        sessionShareId,
         input.triggerMessageId,
         input.threadRootId,
         input.triggeredBy,
@@ -87,8 +121,8 @@ export class AgentRunRepository {
     );
     if (inserted.rows[0] !== undefined) return inserted.rows[0].id;
     const existing = await executor.query<{ id: string }>(
-      "SELECT id FROM agent_runs WHERE trigger_message_id = $1 AND agent_id = $2",
-      [input.triggerMessageId, input.agentId],
+      "SELECT id FROM agent_runs WHERE trigger_message_id = $1 AND session_share_id = $2",
+      [input.triggerMessageId, sessionShareId],
     );
     return requiredRow(existing.rows[0]).id;
   }
@@ -148,8 +182,8 @@ export class AgentRunRepository {
   async lock(executor: QueryExecutor, runId: string): Promise<RunLockRow | null> {
     const result = await executor.query<RunLockRow>(
       `
-        SELECT ar.id, ar.room_id, ar.agent_id, ar.thread_root_id, ar.triggered_by, ar.status, ar.stop_requested,
-               a.owner_id
+        SELECT ar.id, ar.room_id, ar.agent_id, ar.session_share_id, ar.thread_root_id, ar.triggered_by, ar.status,
+               ar.stop_requested, a.owner_id
         FROM agent_runs ar
         JOIN agents a ON a.id = ar.agent_id
         WHERE ar.id = $1
@@ -291,7 +325,7 @@ export class AgentRunRepository {
     );
   }
 
-  /** 共享关闭 / 到期：排队中的停掉，执行中的请求停止。返回有变化的任务。 */
+  /** 共享 Agent 关闭 / 到期：只停共享 Agent 自己的任务（不影响同 Agent 的共享会话任务）。 */
   async stopForShare(
     executor: QueryExecutor,
     agentId: string,
@@ -305,11 +339,33 @@ export class AgentRunRepository {
             stop_requested = (status = 'running'),
             reason = $3, reason_code = $4, reason_params = $5::jsonb,
             finished_at = CASE WHEN status = 'queued' THEN now() ELSE finished_at END
-        WHERE agent_id = $1 AND room_id = $2
+        WHERE agent_id = $1 AND room_id = $2 AND session_share_id IS NULL
           AND (status = 'queued' OR (status = 'running' AND stop_requested = false))
         RETURNING id
       `,
       [agentId, roomId, ...reasonValues(cloudReason(reason))],
+    );
+    return result.rows.map((row) => row.id);
+  }
+
+  /** 共享会话关闭 / 到期：排队中的停掉，执行中的置 stop_requested。返回有变化的任务。 */
+  async stopForSessionShare(
+    executor: QueryExecutor,
+    sessionShareId: string,
+    reason: AgentRunCloudReasonCode,
+  ): Promise<string[]> {
+    const result = await executor.query<{ id: string }>(
+      `
+        UPDATE agent_runs
+        SET status = CASE WHEN status = 'queued' THEN 'stopped' ELSE status END,
+            stop_requested = (status = 'running'),
+            reason = $2, reason_code = $3, reason_params = $4::jsonb,
+            finished_at = CASE WHEN status = 'queued' THEN now() ELSE finished_at END
+        WHERE session_share_id = $1
+          AND (status = 'queued' OR (status = 'running' AND stop_requested = false))
+        RETURNING id
+      `,
+      [sessionShareId, ...reasonValues(cloudReason(reason))],
     );
     return result.rows.map((row) => row.id);
   }

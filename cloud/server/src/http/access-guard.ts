@@ -135,8 +135,13 @@ function assertLocatorParamValidated(route: RouteOptions, access: ProjectRouteAc
   if (params?.properties?.[param]?.format !== "uuid") {
     throw new Error(`Route ${String(route.method)} ${route.url} locates its project by ${access.project}, but path param ${param} is not validated as a uuid`);
   }
-  if (access.agentOwner === true && access.project !== "agentRun" && access.project !== "agentShare") {
-    throw new Error(`Route ${String(route.method)} ${route.url}: agentOwner only applies to agentRun / agentShare`);
+  if (
+    access.agentOwner === true &&
+    access.project !== "agentRun" &&
+    access.project !== "agentShare" &&
+    access.project !== "sessionShare"
+  ) {
+    throw new Error(`Route ${String(route.method)} ${route.url}: agentOwner only applies to agentRun / agentShare / sessionShare`);
   }
 }
 

@@ -33,7 +33,8 @@ const VERSION_020 = "020_change_proposals.sql";
 const VERSION_021 = "021_project_members.sql";
 const VERSION_022 = "022_ops_accounts.sql";
 const VERSION_023 = "023_project_playbook.sql";
-const LATEST_VERSION = VERSION_023;
+const VERSION_024 = "024_session_shares.sql";
+const LATEST_VERSION = VERSION_024;
 const LEGACY_MIGRATIONS = [
   "001_initial.sql",
   "002_attachments.sql",
@@ -61,6 +62,7 @@ const ALL_MIGRATIONS = [
   VERSION_021,
   VERSION_022,
   VERSION_023,
+  VERSION_024,
 ];
 
 describe("迁移 005 审计项目归属", () => {

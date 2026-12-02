@@ -205,6 +205,7 @@ const EXPECTED_ROUTE_ACCESS: Record<string, string> = {
   "GET /v2/rooms/:roomId/messages": "member:room",
   "POST /v2/rooms/:roomId/messages": "member:room",
   "GET /v2/rooms/:roomId/messages/search": "member:room",
+  "GET /v2/rooms/:roomId/messages/:messageId": "member:room",
   "POST /v2/rooms/:roomId/files": "member:room",
   "GET /v2/room-files/:fileId/content": "member:roomFile",
   "GET /v2/agents": "user",
@@ -213,6 +214,10 @@ const EXPECTED_ROUTE_ACCESS: Record<string, string> = {
   "GET /v2/rooms/:roomId/shares": "member:room",
   "POST /v2/rooms/:roomId/shares": "member:room",
   "POST /v2/agent-shares/:shareId/close": "member:agentShare+owner",
+  "GET /v2/rooms/:roomId/session-shares": "member:room",
+  "POST /v2/rooms/:roomId/session-shares": "member:room",
+  "PATCH /v2/session-shares/:shareId": "member:sessionShare",
+  "POST /v2/session-shares/:shareId/close": "member:sessionShare+owner",
   "GET /v2/rooms/:roomId/share-requests": "member:room",
   "POST /v2/rooms/:roomId/share-requests": "member:room",
   "POST /v2/share-requests/:requestId/resolve": "member:shareRequest",
@@ -726,6 +731,13 @@ async function projectFixtures(alice: TestUser, bob: TestUser, project: ProjectD
   const externalRoom = await json<RoomDto>(alice, "POST", `/v2/external-items/${item.id}/rooms`, { name: "守卫讨论", memberIds: [bob.id] }, 201);
   const agent = await registerAgent(context, bob);
   const share = await openShare(context, bob, externalRoom.id, agent.id);
+  const sessionShare = await json<{ id: string }>(
+    bob,
+    "POST",
+    `/v2/rooms/${externalRoom.id}/session-shares`,
+    { agentId: agent.id, clientKey: `guard-${randomUUID()}`, name: "守卫会话", listed: true, duration: "until_closed" },
+    201,
+  );
   const run = (await sendMessage(context, alice, externalRoom.id, { body: "@Codex 补一下", mentions: [{ kind: "agent", id: agent.id }] })).runs[0]!;
   await json(bob, "POST", `/v2/agent-runs/${run.id}/start`);
   const proposal = await json<ChangeProposalDto>(bob, "POST", `/v2/agent-runs/${run.id}/change-proposals`, PROPOSAL, 201);
@@ -776,6 +788,7 @@ async function projectFixtures(alice: TestUser, bob: TestUser, project: ProjectD
     sharedItem: sharedItem.id,
     roomFile,
     agentShare: share.id,
+    sessionShare: sessionShare.id,
     shareRequest: shareRequest.id,
     agentRun: run.id,
     changeProposal: proposal.id,
@@ -786,7 +799,13 @@ async function projectFixtures(alice: TestUser, bob: TestUser, project: ProjectD
 /** 把路径参数填上：定位参数用给定的 id，其余用合法的占位值（版本号、需求编号、成员 id、确认版文件 id）。 */
 function fillParams(url: string, locator: ProjectLocator, resourceId: string, userId: string): string {
   const locatorParam = PROJECT_LOCATORS[locator].param;
-  const fallback: Record<string, string> = { version: "1", number: "1", userId, fileId: randomUUID() };
+  const fallback: Record<string, string> = {
+    version: "1",
+    number: "1",
+    userId,
+    fileId: randomUUID(),
+    messageId: randomUUID(),
+  };
   return url.replace(/:([A-Za-z]+)/gu, (_match, name: string) => {
     if (name === locatorParam) return resourceId;
     const value = fallback[name];

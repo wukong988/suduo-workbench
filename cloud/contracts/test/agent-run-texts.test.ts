@@ -79,6 +79,8 @@ describe("任务原因的 code 与英文兜底", () => {
 describe("任务进度的 code 与英文兜底", () => {
   it("thinking 与按种类计数，顺序固定、单复数", () => {
     expect(agentRunProgressFallback("thinking", {})).toBe("Thinking");
+    expect(agentRunProgressFallback("awaiting_owner_approval", {})).toBe("Waiting for the owner's approval");
+    expect(agentRunProgressFallback("queued_in_session", { position: 2 })).toBe("Queued in the session, 2 ahead");
     expect(agentRunProgressFallback("activity", { command: 2, read: 6 })).toBe("Read 6 files · Ran 2 commands");
     expect(agentRunProgressFallback("activity", { read: 1, search: 1, list: 1, command: 1, tool: 1, web: 1 })).toBe(
       "Read 1 file · Searched once · Listed 1 folder · Ran 1 command · Made 1 tool call · Searched the web once",
@@ -88,6 +90,19 @@ describe("任务进度的 code 与英文兜底", () => {
 
   it("读线上的进度：认得的种类取正整数；混有认不出的种类、没有有效计数或认不出的 code 为 null", () => {
     expect(readAgentRunProgress("thinking", null)).toEqual({ code: "thinking", params: {} });
+    expect(readAgentRunProgress("awaiting_owner_approval", null)).toEqual({ code: "awaiting_owner_approval", params: {} });
+    expect(readAgentRunProgress("queued_in_session", { position: 2 })).toEqual({
+      code: "queued_in_session",
+      params: { position: 2 },
+    });
+    expect(readAgentRunProgress("queued_in_session", { position: 0 })).toEqual({
+      code: "queued_in_session",
+      params: { position: 0 },
+    });
+    expect(readAgentRunProgress("queued_in_session", null)).toBeNull();
+    expect(readAgentRunProgress("queued_in_session", { position: "2" })).toBeNull();
+    expect(readAgentRunProgress("queued_in_session", { position: -1 })).toBeNull();
+    expect(readAgentRunProgress("queued_in_session", { position: 1.5 })).toBeNull();
     expect(readAgentRunProgress("activity", { read: 2, command: 0, tool: "1" })).toEqual({
       code: "activity",
       params: { read: 2 },

@@ -4,6 +4,7 @@ import { roomEvent, type RoomEventDraft } from "./events.js";
 import type { PresenceTracker } from "./presence-tracker.js";
 import type { RealtimeHub } from "./realtime-hub.js";
 import type { AgentRunService } from "./run-service.js";
+import type { SessionShareService } from "./session-share-service.js";
 import type { AgentShareService } from "./share-service.js";
 
 export interface SweepResult {
@@ -13,14 +14,14 @@ export interface SweepResult {
   usersOffline: number;
 }
 
-interface SweepLogger {
+export interface SweepLogger {
   info(object: Record<string, unknown>, message: string): void;
   warn(object: Record<string, unknown>, message: string): void;
 }
 
 /**
  * 远程每 30 秒扫一次（进程内定时，服务关闭时停）：
- * 到期共享关闭并停任务；掉线 Agent 的排队任务改离线；执行中但本机 3 分钟没心跳的改失败；
+ * 到期共享（Agent 与会话）关闭并停任务；掉线 Agent 的排队任务改离线；执行中但本机 3 分钟没心跳的改失败；
  * 在线状态变化（超时下线）推 `agent.presence` / `user.presence`。每次变化都推房间事件。
  */
 export class RoomSweeper {
@@ -29,6 +30,7 @@ export class RoomSweeper {
 
   constructor(
     private readonly shares: AgentShareService,
+    private readonly sessionShares: SessionShareService,
     private readonly runs: AgentRunService,
     private readonly agents: AgentRepository,
     private readonly presence: PresenceTracker,
@@ -62,6 +64,7 @@ export class RoomSweeper {
 
   private async sweep(): Promise<SweepResult> {
     const shareEvents = await this.shares.expireDue();
+    const sessionShareEvents = await this.sessionShares.expireDue();
     const runEvents = await this.runs.sweepDisconnected();
     const presenceEvents: RoomEventDraft[] = [];
     const agentsOffline = this.presence.reconcileAgents(await this.agents.onlineAgentIds());
@@ -71,10 +74,15 @@ export class RoomSweeper {
     }
     const usersOffline = this.presence.reconcileUsers(await this.agents.onlineUserIds());
     for (const userId of usersOffline) presenceEvents.push(roomEvent.userPresence(userId, false));
-    this.realtime.publishAll([...shareEvents, ...runEvents, ...presenceEvents]);
+    this.realtime.publishAll([...shareEvents, ...sessionShareEvents, ...runEvents, ...presenceEvents]);
     const result: SweepResult = {
-      expiredShares: shareEvents.filter((event) => event.type === "room.shares").length,
-      runsChanged: runEvents.length + shareEvents.filter((event) => event.type === "room.run").length,
+      expiredShares:
+        shareEvents.filter((event) => event.type === "room.shares").length +
+        sessionShareEvents.filter((event) => event.type === "room.session_shares").length,
+      runsChanged:
+        runEvents.length +
+        shareEvents.filter((event) => event.type === "room.run").length +
+        sessionShareEvents.filter((event) => event.type === "room.run").length,
       agentsOffline: agentsOffline.length,
       usersOffline: usersOffline.length,
     };

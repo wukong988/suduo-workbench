@@ -9,6 +9,8 @@ import type {
   AgentShareRequestStatus,
   AgentSummaryDto,
   RoomFileDto,
+  SessionShareClosedReason,
+  SessionShareDto,
   UserSummaryDto,
 } from "@suduo/cloud-contracts";
 import { agentKindName } from "@suduo/cloud-contracts";
@@ -73,6 +75,11 @@ export function agentLabel(ownerName: string, deviceName: string, kind: string =
   return `${ownerName}'s ${agentKindName(kind)} · ${deviceName}`;
 }
 
+/** 共享会话在 @ 提及里的英文兜底标签：「陈思远's Claude Code · 导出接口」。 */
+export function sessionShareLabel(ownerName: string, name: string, kind: string = "codex"): string {
+  return `${ownerName}'s ${agentKindName(kind)} · ${name}`;
+}
+
 export function mapAgent(json: AgentJson): AgentDto {
   return {
     id: json.id,
@@ -132,18 +139,22 @@ export function mapFile(row: FileRow): RoomFileDto {
 // ───────────────────────────── 任务 ─────────────────────────────
 
 export const RUN_COLUMNS = `
-  ar.id, ar.room_id, ar.agent_id, ar.trigger_message_id, ar.thread_root_id, ar.triggered_by, ar.status,
+  ar.id, ar.room_id, ar.agent_id, ar.session_share_id, ar.trigger_message_id, ar.thread_root_id, ar.triggered_by, ar.status,
   ar.progress, ar.summary, ar.reply_message_id, ar.reason, ar.stop_requested,
   ar.progress_code, ar.progress_params, ar.reason_code, ar.reason_params, ar.context_code, ar.context_params,
   ar.created_at, ar.started_at, ar.finished_at,
   run_room.project_id AS project_id,
   run_agent.owner_id AS agent_owner_id,
+  run_session_share.name AS session_share_name,
   ${agentJson("ar.agent_id")} AS agent_json,
   ${userJson("ar.triggered_by")} AS triggered_by_json,
   CASE WHEN ar.status = 'queued' THEN (
     SELECT count(*)::integer
     FROM agent_runs rq
-    WHERE rq.agent_id = ar.agent_id
+    WHERE (
+        (ar.session_share_id IS NULL AND rq.session_share_id IS NULL AND rq.agent_id = ar.agent_id)
+        OR (ar.session_share_id IS NOT NULL AND rq.session_share_id = ar.session_share_id)
+      )
       AND rq.status = 'queued'
       AND (rq.queued_at, rq.id) < (ar.queued_at, ar.id)
   ) END AS queue_position
@@ -153,12 +164,15 @@ export const RUN_FROM = `
   FROM agent_runs ar
   JOIN rooms run_room ON run_room.id = ar.room_id
   JOIN agents run_agent ON run_agent.id = ar.agent_id
+  LEFT JOIN session_shares run_session_share ON run_session_share.id = ar.session_share_id
 `;
 
 export interface RunRow {
   id: string;
   room_id: string;
   agent_id: string;
+  session_share_id: string | null;
+  session_share_name: string | null;
   trigger_message_id: string;
   thread_root_id: string;
   triggered_by: string;
@@ -199,6 +213,10 @@ export function mapRun(row: RunRow): RunRecord {
       id: row.id,
       roomId: row.room_id,
       agent: toAgentSummary(mapAgent(row.agent_json)),
+      sessionShare:
+        row.session_share_id !== null && row.session_share_name !== null
+          ? { id: row.session_share_id, name: row.session_share_name }
+          : null,
       triggerMessageId: row.trigger_message_id,
       threadRootId: row.thread_root_id,
       triggeredBy: row.triggered_by_json,
@@ -331,6 +349,73 @@ export function mapShareRequest(row: ShareRequestRow): ShareRequestRecord {
     projectId: row.project_id,
     agentId: row.agent_id,
     ownerId: row.agent_owner_id,
+  };
+}
+
+// ───────────────────────────── 共享会话 ─────────────────────────────
+
+export const SESSION_SHARE_COLUMNS = `
+  ss.id, ss.room_id, ss.agent_id, ss.owner_id, ss.client_key, ss.name,
+  ss.requirement_id, ss.listed, ss.started_at, ss.expires_at, ss.closed_at, ss.closed_reason,
+  ss_room.project_id AS project_id,
+  ${userJson("ss.owner_id")} AS owner_json,
+  ${agentJson("ss.agent_id")} AS agent_json,
+  ss_req.number AS requirement_number
+`;
+
+export const SESSION_SHARE_FROM = `
+  FROM session_shares ss
+  JOIN rooms ss_room ON ss_room.id = ss.room_id
+  LEFT JOIN requirements ss_req ON ss_req.id = ss.requirement_id
+`;
+
+export interface SessionShareRow {
+  id: string;
+  room_id: string;
+  agent_id: string;
+  owner_id: string;
+  client_key: string;
+  name: string;
+  requirement_id: string | null;
+  requirement_number: number | string | null;
+  listed: boolean;
+  started_at: Date;
+  expires_at: Date | null;
+  closed_at: Date | null;
+  closed_reason: SessionShareClosedReason | null;
+  project_id: string;
+  owner_json: UserSummaryDto;
+  agent_json: AgentJson;
+}
+
+export interface SessionShareRecord {
+  share: SessionShareDto;
+  projectId: string;
+  agentId: string;
+  ownerId: string;
+}
+
+export function mapSessionShare(row: SessionShareRow): SessionShareRecord {
+  return {
+    share: {
+      id: row.id,
+      roomId: row.room_id,
+      owner: row.owner_json,
+      agent: toAgentSummary(mapAgent(row.agent_json)),
+      name: row.name,
+      requirement:
+        row.requirement_id !== null && row.requirement_number !== null
+          ? { id: row.requirement_id, number: Number(row.requirement_number) }
+          : null,
+      listed: row.listed,
+      startedAt: row.started_at.toISOString(),
+      expiresAt: row.expires_at?.toISOString() ?? null,
+      closedAt: row.closed_at?.toISOString() ?? null,
+      closedReason: row.closed_reason,
+    },
+    projectId: row.project_id,
+    agentId: row.agent_id,
+    ownerId: row.owner_id,
   };
 }
 

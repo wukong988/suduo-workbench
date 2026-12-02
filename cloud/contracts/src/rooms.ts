@@ -186,17 +186,20 @@ export const ROOM_MESSAGE_AUTHOR_KINDS = ["user", "agent", "system"] as const;
 export type RoomMessageAuthorKind = (typeof ROOM_MESSAGE_AUTHOR_KINDS)[number];
 
 /**
- * 消息里的 @：人、Agent、所有人（@ 所有人只提醒真人，不唤起 Agent）。
- * label 是发送时的兜底文字（all 为英文 everyone）；渲染与高亮按 kind，正文里 @所有人 / @everyone 都认。
+ * 消息里的 @：人、Agent、共享会话、所有人（@ 所有人只提醒真人，不唤起 Agent 或会话）。
+ * label 是发送时的兜底文字（all 为英文 everyone，session 为英文「<owner>'s <Kind> · <name>」）；
+ * 渲染与高亮按 kind，正文里 @所有人 / @everyone 都认。
  */
 export type RoomMentionDto =
   | { kind: "user"; id: string; label: string }
   | { kind: "agent"; id: string; label: string }
+  | { kind: "session"; id: string; label: string }
   | { kind: "all"; id: null; label: string };
 
 export type RoomMentionInput =
   | { kind: "user"; id: string }
   | { kind: "agent"; id: string }
+  | { kind: "session"; id: string }
   | { kind: "all" };
 
 export interface RoomThreadSummaryDto {
@@ -216,6 +219,8 @@ export interface RoomMessageDto {
   /** 真人作者；Agent 消息为所有者（以其名义展示「<所有者> 的 Codex」）。 */
   author: UserSummaryDto | null;
   agent: AgentSummaryDto | null;
+  /** 共享会话回复的 Agent 消息带出所属共享会话；其余为 null。老云端没有这一项。 */
+  sessionShare?: SessionShareRefDto | null;
   body: string;
   mentions: RoomMentionDto[];
   /** 话题根消息 ID；本身是根或普通消息时为 null。 */
@@ -390,6 +395,65 @@ export interface ListAgentsResponse {
   items: AgentDto[];
 }
 
+// ───────────────────────────── 共享会话 ─────────────────────────────
+
+export const SESSION_SHARE_CLOSED_REASONS = ["closed", "expired", "session_gone"] as const;
+export type SessionShareClosedReason = (typeof SESSION_SHARE_CLOSED_REASONS)[number];
+
+/** 任务与消息回复上引用的共享会话摘要。 */
+export interface SessionShareRefDto {
+  id: string;
+  name: string;
+}
+
+/** 共享会话所属的需求简引用（项目会话为 null）。 */
+export interface SessionShareRequirementRefDto {
+  id: string;
+  number: number;
+}
+
+/** 共享进讨论的本机会话（云端不存本机会话 ID，只记共享 ID、名字、Agent 与状态）。 */
+export interface SessionShareDto {
+  id: string;
+  roomId: string;
+  owner: UserSummaryDto;
+  agent: AgentSummaryDto;
+  name: string;
+  requirement: SessionShareRequirementRefDto | null;
+  /** false = 主人自己一次性 @ 用的，不出现在别人的面板里。 */
+  listed: boolean;
+  startedAt: string;
+  expiresAt: string | null;
+  closedAt: string | null;
+  closedReason: SessionShareClosedReason | null;
+}
+
+export interface ListSessionSharesResponse {
+  items: SessionShareDto[];
+}
+
+export interface OpenSessionShareRequest {
+  agentId: string;
+  /** 本机生成的稳定合并键（同一主人 + clientKey 再次提交合并更新并重新打开）。 */
+  clientKey: string;
+  name: string;
+  requirementId?: string | null;
+  listed: boolean;
+  duration: AgentShareDuration;
+  expiresAt?: string;
+}
+
+export interface UpdateSessionShareRequest {
+  name?: string;
+  duration?: AgentShareDuration;
+  expiresAt?: string;
+  listed?: boolean;
+}
+
+export interface CloseSessionShareRequest {
+  reason?: "closed" | "session_gone";
+}
+
 // ───────────────────────────── Agent 任务 ─────────────────────────────
 
 /** 任务进度、原因的参数：只放字符串与数字（各端按 code 取用，多出来的忽略）。 */
@@ -402,6 +466,8 @@ export interface AgentRunSummaryDto {
   id: string;
   roomId: string;
   agent: AgentSummaryDto;
+  /** 目标是共享会话时带出共享 ID 与名字；共享 Agent 任务为 null。老云端没有这一项。 */
+  sessionShare?: SessionShareRefDto | null;
   triggerMessageId: string;
   /** 回答挂在哪个话题下（触发消息本身或它所在话题的根）。 */
   threadRootId: string;
@@ -506,6 +572,8 @@ export const ROOM_EVENT_TYPES = [
   "room.run",
   "room.members",
   "room.shares",
+  /** 讨论里的共享会话开启、修改、关闭或到期。较早的客户端不认识，直接忽略。 */
+  "room.session_shares",
   "room.share_request",
   /** 讨论里的改动提案新建或有了新决定（X6，带 proposal）。较早的客户端不认识，直接忽略。 */
   "room.change_proposal",
@@ -523,6 +591,8 @@ export interface RoomEventDto {
   message?: RoomMessageDto;
   run?: AgentRunSummaryDto;
   share?: AgentShareDto;
+  /** `room.session_shares`：发生变化的共享会话。 */
+  sessionShare?: SessionShareDto;
   shareRequest?: AgentShareRequestDto;
   /** `room.change_proposal`：提案的最新样子（含决定记录与推出的状态）。 */
   proposal?: ChangeProposalDto;

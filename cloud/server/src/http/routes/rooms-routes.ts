@@ -148,6 +148,26 @@ export function registerRoomRoutes(server: FastifyInstance, module: RoomsModule,
     async (request) => module.messages.search(request.params.roomId, request.query),
   );
 
+  // 按 ID 取单条消息（项目成员可读；供共享会话与 room_read 使用）。
+  server.get<{ Params: { roomId: string; messageId: string } }>(
+    "/v2/rooms/:roomId/messages/:messageId",
+    {
+      config: member("room"),
+      schema: {
+        params: {
+          type: "object",
+          additionalProperties: false,
+          required: ["roomId", "messageId"],
+          properties: {
+            roomId: { type: "string", format: "uuid" },
+            messageId: { type: "string", format: "uuid" },
+          },
+        },
+      },
+    },
+    async (request) => module.messages.get(request.params.roomId, request.params.messageId),
+  );
+
   // 上传：multipart 单个 `file` 字段；文件先传，发消息时再关联。
   server.post<{ Params: { roomId: string }; Body: Readable }>(
     "/v2/rooms/:roomId/files",

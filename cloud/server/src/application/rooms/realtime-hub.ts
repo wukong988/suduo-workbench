@@ -1,12 +1,11 @@
 import { randomUUID } from "node:crypto";
-import type { RoomEventDto } from "@suduo/cloud-contracts";
 import { REALTIME_BUFFER_MAX_BYTES, REALTIME_BUFFER_SIZE } from "./constants.js";
-import type { RoomEventDraft } from "./events.js";
+import type { RoomEventDraft, RoomEventRecord } from "./events.js";
 
-type RoomEventListener = (event: RoomEventDto) => void;
+type RoomEventListener = (event: RoomEventRecord) => void;
 
 interface BufferedEvent {
-  event: RoomEventDto;
+  event: RoomEventRecord;
   /** 序列化后的 UTF-8 字节数（SSE 帧 data 的大小）。 */
   bytes: number;
 }
@@ -33,8 +32,8 @@ export class RealtimeHub {
     this.epoch = epoch;
   }
 
-  publish(draft: RoomEventDraft): RoomEventDto {
-    const event: RoomEventDto = { ...draft, id: ++this.lastId, occurredAt: this.now().toISOString() };
+  publish(draft: RoomEventDraft): RoomEventRecord {
+    const event: RoomEventRecord = { ...draft, id: ++this.lastId, occurredAt: this.now().toISOString() };
     this.remember(event);
     for (const listener of this.listeners) {
       try {
@@ -59,12 +58,12 @@ export class RealtimeHub {
    * 缓冲里 id 大于 lastEventId 的事件（按 id 升序）。超出窗口（条数或字节）被丢掉的部分补不回来：
    * 客户端看到首条 id 不是 lastEventId+1 时应按房间序号 `after` 补拉。
    */
-  eventsAfter(lastEventId: number): RoomEventDto[] {
+  eventsAfter(lastEventId: number): RoomEventRecord[] {
     return this.buffer.filter((entry) => entry.event.id > lastEventId).map((entry) => entry.event);
   }
 
   /** 放进缓冲，再按条数与字节两个上限从最旧的丢（单条就超过字节上限的也不留，只实时推送）。 */
-  private remember(event: RoomEventDto): void {
+  private remember(event: RoomEventRecord): void {
     const bytes = Buffer.byteLength(JSON.stringify(event), "utf8");
     this.buffer.push({ event, bytes });
     this.bufferedBytes += bytes;

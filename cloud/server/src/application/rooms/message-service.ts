@@ -17,6 +17,7 @@ import type { RoomFileRepository } from "../../infrastructure/rooms/file-reposit
 import type { MessageRepository } from "../../infrastructure/rooms/message-repository.js";
 import type { RoomRepository } from "../../infrastructure/rooms/room-repository.js";
 import type { AgentRunRepository } from "../../infrastructure/rooms/run-repository.js";
+import type { SessionShareRepository } from "../../infrastructure/rooms/session-share-repository.js";
 import { requiredRow, stripNul } from "../../infrastructure/rooms/sql.js";
 import { ApplicationError, notFound } from "../errors.js";
 import { MENTION_ALL_LABEL, RUN_REASONS } from "./constants.js";
@@ -39,7 +40,15 @@ export class RoomMessageService {
     private readonly files: RoomFileRepository,
     private readonly agents: AgentRepository,
     private readonly runs: AgentRunRepository,
+    private readonly sessionShares: SessionShareRepository,
   ) {}
+
+  async get(roomId: string, messageId: string): Promise<RoomMessageDto> {
+    await this.rooms.requireRef(roomId);
+    const message = await this.messages.getByIdInRoom(roomId, messageId);
+    if (message === null) throw notFound("Message");
+    return message;
+  }
 
   async list(roomId: string, query: ListRoomMessagesQuery): Promise<ListRoomMessagesResponse> {
     const room = await this.rooms.requireRef(roomId);
@@ -102,7 +111,7 @@ export class RoomMessageService {
       if (foreign.length > 0) {
         throw new ApplicationError(400, "VALIDATION_ERROR", "Some files do not belong to this room", { field: "fileIds", fileIds: foreign });
       }
-      const mentions = await this.resolveMentions(client, request.mentions ?? []);
+      const mentions = await this.resolveMentions(client, roomId, request.mentions ?? []);
       const seq = await this.rooms.allocateSeq(client, roomId);
       const messageId = randomUUID();
       await this.messages.insert(client, {
@@ -124,18 +133,35 @@ export class RoomMessageService {
         : false;
       await this.rooms.recordRead(client, room, actorId, seq);
       for (const mention of mentions) {
-        if (mention.kind !== "agent") continue;
-        const availability = await this.agents.availability(client, mention.id, roomId);
-        const status = availability.shared && availability.online ? "queued" : "offline";
-        await this.runs.insert(client, {
-          roomId,
-          agentId: mention.id,
-          triggerMessageId: messageId,
-          threadRootId: threadRootId ?? messageId,
-          triggeredBy: actorId,
-          status,
-          reason: status === "queued" ? null : availability.shared ? RUN_REASONS.ownerOffline : RUN_REASONS.notShared,
-        });
+        if (mention.kind === "agent") {
+          const availability = await this.agents.availability(client, mention.id, roomId);
+          const status = availability.shared && availability.online ? "queued" : "offline";
+          await this.runs.insert(client, {
+            roomId,
+            agentId: mention.id,
+            triggerMessageId: messageId,
+            threadRootId: threadRootId ?? messageId,
+            triggeredBy: actorId,
+            status,
+            reason: status === "queued" ? null : availability.shared ? RUN_REASONS.ownerOffline : RUN_REASONS.notShared,
+          });
+          continue;
+        }
+        if (mention.kind === "session") {
+          const availability = await this.sessionShares.availability(client, mention.id, roomId, actorId);
+          if (availability === null) continue;
+          const status = availability.shared && availability.online ? "queued" : "offline";
+          await this.runs.insert(client, {
+            roomId,
+            agentId: availability.agentId,
+            sessionShareId: mention.id,
+            triggerMessageId: messageId,
+            threadRootId: threadRootId ?? messageId,
+            triggeredBy: actorId,
+            status,
+            reason: status === "queued" ? null : availability.shared ? RUN_REASONS.ownerOffline : RUN_REASONS.notShared,
+          });
+        }
       }
       return { created: true as const, messageId, projectId: room.projectId, joined };
     });
@@ -147,18 +173,28 @@ export class RoomMessageService {
     return { value: { message, created: true }, events };
   }
 
-  /** @ 的对象必须存在（输入校验）；去重；展示文字由服务端按用户名 / Agent 标签生成。 */
-  private async resolveMentions(executor: QueryExecutor, inputs: readonly RoomMentionInput[]): Promise<RoomMentionDto[]> {
+  /** @ 的对象必须存在（共享会话必须属于当前房间）；去重；展示文字由服务端生成英文兜底。 */
+  private async resolveMentions(
+    executor: QueryExecutor,
+    roomId: string,
+    inputs: readonly RoomMentionInput[],
+  ): Promise<RoomMentionDto[]> {
     const userIds = inputs.flatMap((mention) => (mention.kind === "user" ? [requiredMentionId(mention)] : []));
     const agentIds = inputs.flatMap((mention) => (mention.kind === "agent" ? [requiredMentionId(mention)] : []));
+    const sessionIds = inputs.flatMap((mention) => (mention.kind === "session" ? [requiredMentionId(mention)] : []));
     const users = await this.userNames(executor, userIds);
     const agents = await this.agents.labels(executor, agentIds);
+    const sessions = await this.sessionShares.labelsInRoom(executor, roomId, sessionIds);
     const missing = [
       ...userIds.filter((id) => !users.has(id.toLowerCase())),
       ...agentIds.filter((id) => !agents.has(id.toLowerCase())),
+      ...sessionIds.filter((id) => !sessions.has(id.toLowerCase())),
     ];
     if (missing.length > 0) {
-      throw new ApplicationError(400, "VALIDATION_ERROR", "Mentioned person or agent not found", { field: "mentions", ids: missing });
+      throw new ApplicationError(400, "VALIDATION_ERROR", "Mentioned person, agent, or session not found", {
+        field: "mentions",
+        ids: missing,
+      });
     }
     const seen = new Set<string>();
     const result: RoomMentionDto[] = [];
@@ -173,11 +209,13 @@ export class RoomMessageService {
       const key = `${mention.kind}:${id}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      result.push(
-        mention.kind === "user"
-          ? { kind: "user", id, label: users.get(id) ?? "" }
-          : { kind: "agent", id, label: agents.get(id) ?? "" },
-      );
+      if (mention.kind === "user") {
+        result.push({ kind: "user", id, label: users.get(id) ?? "" });
+      } else if (mention.kind === "agent") {
+        result.push({ kind: "agent", id, label: agents.get(id) ?? "" });
+      } else {
+        result.push({ kind: "session", id, label: sessions.get(id) ?? "" });
+      }
     }
     return result;
   }

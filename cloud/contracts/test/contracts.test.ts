@@ -163,7 +163,16 @@ describe("评论文件", () => {
     expect(schema.properties.body.minLength).toBe(0);
     expect(schema.properties.fileIds.maxItems).toBe(REQUIREMENT_COMMENT_MAX_FILES);
     expect(REQUIREMENT_COMMENT_MAX_FILES).toBe(10);
-    expect(CLOUD_FEATURES).toEqual(["requirement_priority", "comment_files", "agent_kinds_v2", "ai_collab_v1", "external_board_v1", "ops_accounts_v1", "project_playbook_v1"]);
+    expect(CLOUD_FEATURES).toEqual([
+      "requirement_priority",
+      "comment_files",
+      "agent_kinds_v2",
+      "ai_collab_v1",
+      "external_board_v1",
+      "ops_accounts_v1",
+      "project_playbook_v1",
+      "session_shares_v1",
+    ]);
     expectTypeOf<{ fileIds: string[] }>().toMatchTypeOf<CreateCommentRequest>();
     expectTypeOf<CommentDto["files"]>().toEqualTypeOf<CommentFileDto[] | undefined>();
   });

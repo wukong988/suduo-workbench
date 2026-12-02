@@ -22,6 +22,7 @@ import { requiredRow } from "../../infrastructure/rooms/sql.js";
 import { notFound } from "../errors.js";
 import { RUN_REASONS, SHARE_TODAY_MAX_AHEAD_MS, SHARE_TWO_HOURS_MS } from "./constants.js";
 import { roomEvent, type RoomEventDraft, type WithEvents } from "./events.js";
+import type { SessionShareService } from "./session-share-service.js";
 
 /**
  * 共享与申请共享（模块「Agent」）。
@@ -36,6 +37,7 @@ export class AgentShareService {
     private readonly shares: AgentShareRepository,
     private readonly runs: AgentRunRepository,
     private readonly messages: MessageRepository,
+    private readonly sessionShares: SessionShareService,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
@@ -108,9 +110,10 @@ export class AgentShareService {
 
   /**
    * 成员离开项目的级联（项目成员与角色 4.6、R9，技术设计 K9），在移除成员的同一个事务里调用：
-   * 他的 Agent 在这个项目各讨论里开着的共享一律关闭（像手动关闭一样：排队中的任务停止、执行中的请求停止），
-   * 每个共享在所在讨论里留一条系统消息、写一条 `agent_share.closed` 审计（操作人 = 移除他的人，退出时是他自己）；
-   * 与他有关的未处理共享申请（他发起的、或申请的是他的 Agent）一律忽略。事件在提交后由 `departureEvents` 生成。
+   * 他的 Agent 与共享会话在这个项目各讨论里开着的共享一律关闭（像手动关闭一样：排队中的任务停止、执行中的请求停止），
+   * 共享 Agent 在所在讨论里留一条系统消息并写 `agent_share.closed` 审计，共享会话写 `session_share.closed` 审计（不发系统消息），
+   * 操作人 = 移除他的人，退出时是他自己；与他有关的未处理共享申请（他发起的、或申请的是他的 Agent）一律忽略。
+   * 事件在提交后由 `departureEvents` 生成。
    */
   async closeForDepartedMember(
     client: QueryExecutor,
@@ -185,15 +188,17 @@ export class AgentShareService {
       `,
       [input.projectId, input.userId],
     );
+    const sessionDeparture = await this.sessionShares.closeForDepartedMember(client, input);
     return {
       shareIds: shares.map((share) => share.id),
-      runIds,
+      sessionShareIds: sessionDeparture.sessionShareIds,
+      runIds: [...runIds, ...sessionDeparture.runIds],
       messageIds,
       requestIds: ignored.rows.map((row) => row.id),
     };
   }
 
-  /** 级联提交后要推的房间事件：系统消息、共享关闭、任务变化、申请被忽略。 */
+  /** 级联提交后要推的房间事件：系统消息、共享关闭、共享会话关闭、任务变化、申请被忽略。 */
   async departureEvents(outcome: DepartureOutcome): Promise<RoomEventDraft[]> {
     const events: RoomEventDraft[] = [];
     for (const messageId of outcome.messageIds) {
@@ -206,6 +211,7 @@ export class AgentShareService {
       const record = await this.shares.find(shareId);
       if (record !== null) events.push(roomEvent.shares(record.projectId, record.share));
     }
+    events.push(...(await this.sessionShares.departureEvents(outcome.sessionShareIds)));
     for (const run of await this.runs.findMany(outcome.runIds)) events.push(roomEvent.run(run.projectId, run.summary));
     for (const requestId of outcome.requestIds) {
       const request = await this.shares.findRequest(requestId);
@@ -323,6 +329,7 @@ export class AgentShareService {
 /** 成员离开项目时级联改动的对象（提交后据此推事件）。 */
 export interface DepartureOutcome {
   shareIds: string[];
+  sessionShareIds: string[];
   runIds: string[];
   messageIds: string[];
   requestIds: string[];

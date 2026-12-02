@@ -79,6 +79,8 @@ export const AUDIT_RESOURCE_TYPES = [
   "room",
   /** Agent 共享到房间的开关记录。 */
   "agent_share",
+  /** 本机会话共享到房间的开关记录（讨论与会话互通）。 */
+  "session_share",
   /** 需求共享对象（交接包、评审报告、会话快照）的发布与撤回（多 Agent 协作）。 */
   "shared_item",
   /** 项目 AI 规范的保存：只属于项目。 */
@@ -144,6 +146,8 @@ export const ROOM_AUDIT_ACTIONS = [
   "room.restored",
   "agent_share.opened",
   "agent_share.closed",
+  "session_share.opened",
+  "session_share.closed",
 ] as const;
 
 export type RoomAuditAction = (typeof ROOM_AUDIT_ACTIONS)[number];

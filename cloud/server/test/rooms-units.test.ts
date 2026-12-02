@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { RoomMessageDto } from "@suduo/cloud-contracts";
-import type { RoomEventDraft } from "../src/application/rooms/events.js";
+import type { RoomMessageDto, SessionShareDto } from "@suduo/cloud-contracts";
+import {
+  roomEventForViewer,
+  type RoomEventDraft,
+  type RoomEventRecord,
+} from "../src/application/rooms/events.js";
 import { RealtimeHub } from "../src/application/rooms/realtime-hub.js";
 import { stripNulDeep } from "../src/infrastructure/rooms/sql.js";
 
@@ -89,5 +93,74 @@ describe("stripNulDeep", () => {
     const result = stripNulDeep(mixed);
     expect(result).not.toBe(mixed);
     expect(result.clean).toBe(clean);
+  });
+});
+
+describe("roomEventForViewer（room.session_shares 过滤）", () => {
+  const baseShare = (listed: boolean): SessionShareDto => ({
+    id: "share-1",
+    roomId: "room-1",
+    owner: { id: "owner-1", displayName: "主人" },
+    agent: {
+      id: "agent-1",
+      kind: "claude-code",
+      deviceName: "MacBook Pro",
+      owner: { id: "owner-1", displayName: "主人" },
+      label: "主人's Claude Code · MacBook Pro",
+    },
+    name: "私密会话名",
+    requirement: null,
+    listed,
+    startedAt: "2026-12-01T00:00:00.000Z",
+    expiresAt: null,
+    closedAt: null,
+    closedReason: null,
+  });
+
+  const shareEvent = (listed: boolean, notifyUnlisted?: boolean): RoomEventRecord => ({
+    id: 7,
+    type: "room.session_shares",
+    projectId: "proj-1",
+    roomId: "room-1",
+    sessionShare: baseShare(listed),
+    ...(notifyUnlisted ? { notifyUnlisted: true } : {}),
+    occurredAt: "2026-12-01T00:00:00.000Z",
+  });
+
+  it("listed=true 全员原样收到", () => {
+    const event = shareEvent(true);
+    expect(roomEventForViewer(event, "owner-1")).toEqual(event);
+    expect(roomEventForViewer(event, "other-1")).toEqual(event);
+  });
+
+  it("listed=false（原本就不列出）：主人收到完整事件，非主人收不到", () => {
+    const event = shareEvent(false);
+    expect(roomEventForViewer(event, "owner-1")).toEqual(event);
+    expect(roomEventForViewer(event, "OWNER-1")).toEqual(event);
+    expect(roomEventForViewer(event, "other-1")).toBeNull();
+  });
+
+  it("由列出改成不列出（notifyUnlisted=true）：主人收到完整事件（不含内部标记），非主人收到不带 sessionShare 的通知", () => {
+    const event = shareEvent(false, true);
+    const forOwner = roomEventForViewer(event, "owner-1");
+    expect(forOwner).toEqual({
+      id: 7,
+      type: "room.session_shares",
+      projectId: "proj-1",
+      roomId: "room-1",
+      sessionShare: baseShare(false),
+      occurredAt: "2026-12-01T00:00:00.000Z",
+    });
+    expect("notifyUnlisted" in (forOwner ?? {})).toBe(false);
+
+    const forOther = roomEventForViewer(event, "other-1");
+    expect(forOther).toEqual({
+      id: 7,
+      type: "room.session_shares",
+      projectId: "proj-1",
+      roomId: "room-1",
+      occurredAt: "2026-12-01T00:00:00.000Z",
+    });
+    expect(JSON.stringify(forOther)).not.toContain("私密会话名");
   });
 });

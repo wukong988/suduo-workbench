@@ -1,6 +1,7 @@
+import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { ProjectDto, RequirementsEventDto, RoomEventDto } from "@suduo/cloud-contracts";
+import type { ProjectDto, RequirementsEventDto, RoomEventDto, SessionShareDto } from "@suduo/cloud-contracts";
 import {
   addMember,
   createProject,
@@ -317,6 +318,118 @@ describe("实时事件按成员身份过滤（K5）", () => {
     } finally {
       creatorStream.close();
       otherStream.close();
+    }
+  });
+
+  it("共享会话实时过滤：listed=false 只推主人；listed=true 全员收到；由列出改不列出时非主人收到无正文通知（含补发）", async () => {
+    const { alice, bob, projectA } = await twoProjects("共享会话过滤");
+    const roomA = await defaultRoom(context, alice, projectA.id);
+    const agent = await registerAgent(context, alice);
+
+    const openShare = async (payload: Record<string, unknown>, status = 201): Promise<SessionShareDto> => {
+      const res = await context.server.inject({
+        method: "POST",
+        url: `/v2/rooms/${roomA.id}/session-shares`,
+        headers: alice.headers,
+        payload: {
+          agentId: agent.id,
+          clientKey: `sse-${randomUUID()}`,
+          name: "默认名",
+          listed: true,
+          duration: "until_closed",
+          ...payload,
+        },
+      });
+      expect(res.statusCode, res.body).toBe(status);
+      return res.json<SessionShareDto>();
+    };
+
+    const aliceStream = await EventStream.open(alice);
+    const bobStream = await EventStream.open(bob);
+    const sessionEvents = (stream: EventStream) =>
+      stream.roomEvents().filter((event) => event.type === "room.session_shares" && event.roomId === roomA.id);
+    try {
+      // 1. 原本就不列出（listed=false）的开、改、关、到期：只有主人收到，非主人一条都收不到。
+      const privateShare = await openShare({ name: "绝密私用会话", listed: false });
+      const patchPrivate = await context.server.inject({
+        method: "PATCH",
+        url: `/v2/session-shares/${privateShare.id}`,
+        headers: alice.headers,
+        payload: { name: "绝密私用会话v2" },
+      });
+      expect(patchPrivate.statusCode, patchPrivate.body).toBe(200);
+      const closePrivate = await context.server.inject({
+        method: "POST",
+        url: `/v2/session-shares/${privateShare.id}/close`,
+        headers: alice.headers,
+      });
+      expect(closePrivate.statusCode, closePrivate.body).toBe(200);
+
+      const expiringPrivate = await openShare({ name: "绝密到期会话", listed: false, duration: "two_hours" });
+      await context.pool.query("UPDATE session_shares SET expires_at = now() - interval '1 second' WHERE id = $1", [expiringPrivate.id]);
+      await context.rooms.sweeper.runOnce();
+
+      await settle(aliceStream, bobStream);
+      expect(sessionEvents(aliceStream)).toHaveLength(5);
+      expect(sessionEvents(bobStream)).toEqual([]);
+
+      // 2. listed=true 照旧全员收到完整正文。
+      const publicShare = await openShare({ name: "公开共享会话", listed: true });
+      await settle(aliceStream, bobStream);
+      const bobPublic = sessionEvents(bobStream);
+      expect(bobPublic).toHaveLength(1);
+      expect(bobPublic[0]?.sessionShare).toMatchObject({ id: publicShare.id, name: "公开共享会话", listed: true });
+
+      // 3. 由列出改成不列出（PATCH 同时改名）：主人收到完整新正文；非主人收到不带 sessionShare 的通知，不含会话名。
+      const aliceCountBeforeUnlist = sessionEvents(aliceStream).length;
+      const bobCountBeforeUnlist = sessionEvents(bobStream).length;
+      const unlistPatch = await context.server.inject({
+        method: "PATCH",
+        url: `/v2/session-shares/${publicShare.id}`,
+        headers: alice.headers,
+        payload: { listed: false, name: "隐藏后的秘密名" },
+      });
+      expect(unlistPatch.statusCode, unlistPatch.body).toBe(200);
+      await settle(aliceStream, bobStream);
+
+      const aliceUnlisted = sessionEvents(aliceStream).slice(aliceCountBeforeUnlist);
+      expect(aliceUnlisted).toHaveLength(1);
+      expect(aliceUnlisted[0]?.sessionShare).toMatchObject({ id: publicShare.id, name: "隐藏后的秘密名", listed: false });
+      expect("notifyUnlisted" in (aliceUnlisted[0] as unknown as Record<string, unknown>)).toBe(false);
+
+      const bobUnlisted = sessionEvents(bobStream).slice(bobCountBeforeUnlist);
+      expect(bobUnlisted).toHaveLength(1);
+      expect(bobUnlisted[0]).toMatchObject({ type: "room.session_shares", projectId: projectA.id, roomId: roomA.id });
+      expect(bobUnlisted[0]?.sessionShare).toBeUndefined();
+      expect(JSON.stringify(bobUnlisted[0])).not.toContain("隐藏后的秘密名");
+      expect(JSON.stringify(bobUnlisted[0])).not.toContain("公开共享会话");
+
+      // 4. 补发（Last-Event-ID + epoch）同样遵守过滤规则。
+      const epoch = bobStream.epoch;
+      const lastEventId = context.rooms.realtime.eventsAfter(0).at(-1)?.id ?? 0;
+      const replayKey = `replay-${randomUUID()}`;
+      await openShare({ name: "断线期间私用会话", listed: false });
+      const replayPublic = await openShare({ clientKey: replayKey, name: "断线期间公开会话", listed: true });
+      // POST 合并也能把 listed=true 改为 listed=false
+      await openShare({ clientKey: replayKey, name: "断线期间隐藏名", listed: false }, 200);
+
+      const resumedBob = await EventStream.open(bob, { lastEventId, epoch });
+      try {
+        await settle(resumedBob);
+        const replayed = sessionEvents(resumedBob);
+        expect(replayed).toHaveLength(2);
+        expect(replayed[0]?.sessionShare).toMatchObject({ id: replayPublic.id, name: "断线期间公开会话", listed: true });
+        expect(replayed[1]).toMatchObject({ type: "room.session_shares", projectId: projectA.id, roomId: roomA.id });
+        expect(replayed[1]?.sessionShare).toBeUndefined();
+        const serialized = JSON.stringify(replayed);
+        expect(serialized).not.toContain("断线期间私用会话");
+        expect(serialized).not.toContain("断线期间隐藏名");
+      } finally {
+        resumedBob.close();
+      }
+    } finally {
+      aliceStream.close();
+      bobStream.close();
     }
   });
 });

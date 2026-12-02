@@ -23,6 +23,7 @@ import {
   type OpsAccountDto,
   type ProjectExternalBoardDto,
   type RoomDto,
+  type SessionShareDto,
   type SharedItemDetailDto,
 } from "@suduo/cloud-contracts";
 import { AiCollabService } from "../src/application/ai-collab-service.js";
@@ -148,6 +149,7 @@ describe("审计项目归属与写入完备性", () => {
     let attachment: AttachmentMutationResponse["attachment"] | undefined;
     let room: RoomDto | undefined;
     let share: AgentShareDto | undefined;
+    let sessionShare: SessionShareDto | undefined;
     let sharedItem: SharedItemDetailDto | undefined;
     let externalBoard: ProjectExternalBoardDto | undefined;
     let externalItem: ExternalItemDto | undefined;
@@ -501,6 +503,66 @@ describe("审计项目归属与写入完备性", () => {
           return [{
             action: "agent_share.closed", projectId: currentRoom.projectId, resourceType: "agent_share", resourceId: currentShare.id,
             before: audit, after: { ...audit, closedReason: "closed" },
+          }];
+        },
+      },
+      "session_share.opened": {
+        invoke: async () => {
+          const currentShare = required(share, "共享");
+          const currentRoom = required(room, "房间");
+          const response = await server.inject({
+            method: "POST", url: `/v2/rooms/${currentRoom.id}/session-shares`, headers: authorization(actorId),
+            payload: {
+              agentId: currentShare.agent.id,
+              clientKey: "audit-session-key",
+              name: "审计会话",
+              listed: true,
+              duration: "until_closed",
+            },
+          });
+          expect(response.statusCode).toBe(201);
+          sessionShare = response.json<SessionShareDto>();
+          return [{
+            action: "session_share.opened",
+            projectId: currentRoom.projectId,
+            resourceType: "session_share",
+            resourceId: sessionShare.id,
+            before: null,
+            after: {
+              agentId: currentShare.agent.id,
+              roomId: currentRoom.id,
+              name: "审计会话",
+              requirementId: null,
+              listed: true,
+              expiresAt: null,
+            },
+          }];
+        },
+      },
+      "session_share.closed": {
+        invoke: async () => {
+          const currentSessionShare = required(sessionShare, "共享会话");
+          const currentRoom = required(room, "房间");
+          const response = await server.inject({
+            method: "POST", url: `/v2/session-shares/${currentSessionShare.id}/close`, headers: authorization(actorId),
+          });
+          expect(response.statusCode).toBe(200);
+          expect(response.json<SessionShareDto>().closedReason).toBe("closed");
+          const audit = {
+            agentId: currentSessionShare.agent.id,
+            roomId: currentRoom.id,
+            name: "审计会话",
+            requirementId: null,
+            listed: true,
+            expiresAt: null,
+          };
+          return [{
+            action: "session_share.closed",
+            projectId: currentRoom.projectId,
+            resourceType: "session_share",
+            resourceId: currentSessionShare.id,
+            before: audit,
+            after: { ...audit, closedReason: "closed" },
           }];
         },
       },

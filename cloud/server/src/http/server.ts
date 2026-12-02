@@ -29,7 +29,6 @@ import {
   CLOUD_FEATURES,
   REQUIREMENTS_V2_SCHEMAS,
   ROOM_SSE_EVENT_NAME,
-  type RoomEventDto,
 } from "@suduo/cloud-contracts";
 import Fastify, {
   type FastifyInstance,
@@ -44,6 +43,7 @@ import {
   ApplicationError,
   errorResponse,
 } from "../application/errors.js";
+import { roomEventForViewer, type RoomEventRecord } from "../application/rooms/events.js";
 import type { RoomsModule } from "../application/rooms/module.js";
 import { ProjectMembershipDirectory, type MembershipChange } from "../application/access/membership-directory.js";
 import { CROSS_ACCESS, PUBLIC_ACCESS, USER_ACCESS, admin, member } from "../application/access/route-access.js";
@@ -65,6 +65,7 @@ import { registerAgentRunRoutes } from "./routes/agent-runs-routes.js";
 import { registerChangeProposalRoutes } from "./routes/change-proposals-routes.js";
 import { registerAgentRoutes } from "./routes/agents-routes.js";
 import { registerRoomRoutes } from "./routes/rooms-routes.js";
+import { registerSessionShareRoutes } from "./routes/session-shares-routes.js";
 import { registerCommentFileRoutes } from "./routes/comment-files-routes.js";
 import { registerAiCollabRoutes } from "./routes/ai-collab-routes.js";
 import { registerExternalBoardRoutes } from "./routes/external-board-routes.js";
@@ -757,6 +758,7 @@ export async function buildHttpServer(
   if (rooms !== undefined) {
     registerRoomRoutes(server, rooms, events);
     registerAgentRoutes(server, rooms);
+    registerSessionShareRoutes(server, rooms);
     registerAgentRunRoutes(server, rooms);
     registerChangeProposalRoutes(server, rooms, events);
   }
@@ -801,9 +803,11 @@ export async function buildHttpServer(
     });
     let unsubscribeRooms = () => {};
     if (realtime !== undefined) {
-      const writeRoom = (event: RoomEventDto) => {
+      const writeRoom = (event: RoomEventRecord) => {
         if (!visible(event.projectId)) return;
-        write(`id: ${event.id}\nevent: ${ROOM_SSE_EVENT_NAME}\ndata: ${JSON.stringify(event)}\n\n`);
+        const outgoing = roomEventForViewer(event, me);
+        if (outgoing === null) return;
+        write(`id: ${outgoing.id}\nevent: ${ROOM_SSE_EVENT_NAME}\ndata: ${JSON.stringify(outgoing)}\n\n`);
       };
       // 补发与订阅在同一个同步段内完成，期间不会有新事件插进来。
       const lastEventId = parseLastEventId(headerValue(request.headers["last-event-id"]));

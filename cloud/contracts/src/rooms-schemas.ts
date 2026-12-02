@@ -146,7 +146,7 @@ export const REQUIREMENTS_V2_ROOM_SCHEMAS = {
           additionalProperties: false,
           required: ["kind"],
           properties: {
-            kind: { type: "string", enum: ["user", "agent", "all"] },
+            kind: { type: "string", enum: ["user", "agent", "session", "all"] },
             id: uuid,
           },
         },
@@ -189,6 +189,39 @@ export const REQUIREMENTS_V2_ROOM_SCHEMAS = {
       agentId: uuid,
       duration: { type: "string", enum: AGENT_SHARE_DURATIONS },
       expiresAt: { type: "string", format: "date-time" },
+    },
+  },
+  openSessionShare: {
+    type: "object",
+    additionalProperties: false,
+    required: ["agentId", "clientKey", "name", "listed", "duration"],
+    properties: {
+      agentId: uuid,
+      clientKey: { type: "string", minLength: 1, maxLength: 64 },
+      name: { type: "string", minLength: 1, maxLength: 120 },
+      // 用类型联合而不是 anyOf：ajv 类型强转会先把 null 转成空串。
+      requirementId: { type: ["string", "null"], format: "uuid" },
+      listed: { type: "boolean" },
+      duration: { type: "string", enum: AGENT_SHARE_DURATIONS },
+      expiresAt: { type: "string", format: "date-time" },
+    },
+  },
+  updateSessionShare: {
+    type: "object",
+    additionalProperties: false,
+    anyOf: [{ required: ["name"] }, { required: ["duration"] }, { required: ["listed"] }],
+    properties: {
+      name: { type: "string", minLength: 1, maxLength: 120 },
+      duration: { type: "string", enum: AGENT_SHARE_DURATIONS },
+      expiresAt: { type: "string", format: "date-time" },
+      listed: { type: "boolean" },
+    },
+  },
+  closeSessionShare: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      reason: { type: "string", enum: ["closed", "session_gone"] },
     },
   },
   createAgentShareRequest: {

@@ -7,10 +7,17 @@ import type {
   RoomDto,
   RoomEventDto,
   RoomMessageDto,
+  SessionShareDto,
 } from "@suduo/cloud-contracts";
 
+/** 房间事件（内部可带仅限本机 SSE 过滤用的标记，发往客户端前一律由 `roomEventForViewer` 剥离）。 */
+export interface RoomEventRecord extends RoomEventDto {
+  /** 仅用于 `room.session_shares`：true 表示本次由列出改为不列出，非主人需收到不带 `sessionShare` 的刷新通知。 */
+  readonly notifyUnlisted?: boolean;
+}
+
 /** 还没分配序号的房间事件：服务返回，路由层在事务提交后交给 RealtimeHub 发布。 */
-export type RoomEventDraft = Omit<RoomEventDto, "id" | "occurredAt">;
+export type RoomEventDraft = Omit<RoomEventRecord, "id" | "occurredAt">;
 
 /** 写操作的结果 + 提交后要推送的房间事件。 */
 export interface WithEvents<T> {
@@ -50,6 +57,19 @@ export const roomEvent = {
   shares(projectId: string, share: AgentShareDto): RoomEventDraft {
     return { type: "room.shares", projectId, roomId: share.roomId, share };
   },
+  sessionShares(
+    projectId: string,
+    sessionShare: SessionShareDto,
+    options?: { notifyUnlisted?: boolean },
+  ): RoomEventDraft {
+    return {
+      type: "room.session_shares",
+      projectId,
+      roomId: sessionShare.roomId,
+      sessionShare,
+      ...(options?.notifyUnlisted ? { notifyUnlisted: true } : {}),
+    };
+  },
   shareRequest(projectId: string, shareRequest: AgentShareRequestDto): RoomEventDraft {
     return { type: "room.share_request", projectId, roomId: shareRequest.roomId, shareRequest };
   },
@@ -64,3 +84,29 @@ export const roomEvent = {
     return { type: "user.presence", projectId: null, roomId: null, user: { id: userId, online } };
   },
 };
+
+/**
+ * 按连接用户裁剪要推给 SSE 的房间事件：
+ * - 非 `room.session_shares` 事件原样发；
+ * - `room.session_shares`：
+ *   - `listed === true`（或不带正文）：全员原样发（剥离内部标记）；
+ *   - `listed === false`：主人原样发（剥离内部标记）；
+ *     非主人：仅当本次由列出改成不列出（`notifyUnlisted === true`）时，发一条不带 `sessionShare` 正文的刷新通知，
+ *     原本就不列出的开、改、关、到期一律不发（返回 null）。
+ */
+export function roomEventForViewer(event: RoomEventRecord, viewerId: string): RoomEventDto | null {
+  if (event.type !== "room.session_shares") return event;
+  const { notifyUnlisted, ...wire } = event;
+  if (wire.sessionShare === undefined || wire.sessionShare.listed) return wire;
+  if (wire.sessionShare.owner.id.toLowerCase() === viewerId.toLowerCase()) return wire;
+  if (notifyUnlisted) {
+    return {
+      id: wire.id,
+      type: wire.type,
+      projectId: wire.projectId,
+      roomId: wire.roomId,
+      occurredAt: wire.occurredAt,
+    };
+  }
+  return null;
+}
