@@ -60,6 +60,9 @@ import { createOpsFixture } from "./ops-fixture.js";
  * 远程 requirements-v2 契约要求资源 id 为 UUID。可读含义留在键名和标题中，
  * 不能用测试专用短字符串绕过真实 BFF 的 safeSegment / schema 校验。
  */
+/** 假云端没有实现的功能：不在 /v2/health 里声明，界面据此隐藏入口。 */
+const GATE_C_UNSUPPORTED_FEATURES: ReadonlySet<string> = new Set(["ai_collab_v1", "session_shares_v1", "room_share_cards_v1"]);
+
 export const GATE_C_FIXTURE_IDS = {
   project: "10000000-0000-4000-8000-000000000001",
   reqDraft1: "10000000-0000-4000-8000-000000000002",
@@ -557,9 +560,11 @@ export async function startRequirementsServiceFixture(): Promise<RequirementsSer
         service: "suduo-requirements-service",
         status: "ok",
         // 假云端没有 AI 协作的路由（共享对象、规范、协作记录）：不声明 ai_collab_v1，界面据此隐藏入口。
+        // 共享会话与分享卡片（讨论与会话互通）的路由也没有：不声明 session_shares_v1、room_share_cards_v1。
         // 外部看板（external_board_v1）等 Lark 步骤打开后才声明（collab-fixture.ts），之前的步骤看到的界面不变。
         features: CLOUD_FEATURES.filter(
-          (feature) => feature !== "ai_collab_v1" && (feature !== "external_board_v1" || collab.externalBoardEnabled()),
+          (feature) =>
+            !GATE_C_UNSUPPORTED_FEATURES.has(feature) && (feature !== "external_board_v1" || collab.externalBoardEnabled()),
         ),
         database: { status: "ok", schemaVersion: 0 },
         uptimeMs: 1,
