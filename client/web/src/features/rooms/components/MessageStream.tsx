@@ -40,6 +40,7 @@ function buildRows(messages: readonly RoomMessageDto[], pending: readonly Pendin
       message.authorKind !== "system" &&
       (previous.author?.id ?? null) === (message.author?.id ?? null) &&
       (previous.agent?.id ?? null) === (message.agent?.id ?? null) &&
+      (previous.sessionShare?.id ?? null) === (message.sessionShare?.id ?? null) &&
       Date.parse(message.createdAt) - Date.parse(previous.createdAt) < COMPACT_WITHIN_MS &&
       (previous.thread?.replyCount ?? 0) === 0 &&
       previous.runs.length === 0;

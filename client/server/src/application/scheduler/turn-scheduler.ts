@@ -91,6 +91,17 @@ export class TurnScheduler {
     return false;
   }
 
+  /** 这个会话正在跑的回合的来源；没有在跑的为 null。运行时自己接着开的回合（`turnStarted` 补登记的）按 "user" 处理。 */
+  runningSource(sessionId: string): SchedulerSource | null {
+    let found: SchedulerSource | null = null;
+    for (const entry of this.running.values()) {
+      if (entry.sessionId !== sessionId) continue;
+      if (entry.source === "room") return "room";
+      if (found === null) found = entry.source;
+    }
+    return found;
+  }
+
   /** 这个会话有没有排队中的回合。 */
   sessionQueued(sessionId: string): boolean {
     return this.queue.some((entry) => entry.sessionId === sessionId);

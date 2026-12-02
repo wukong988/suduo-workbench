@@ -528,6 +528,9 @@ export const conversation = {
     },
     viewChanges: "查看改动",
     restoreBefore: "回到开始前",
+    /** 讨论里 @ 共享会话触发的回合：回答和执行过程会回到该讨论（讨论与会话互通 C3）。 */
+    replyToRoom: "回到讨论",
+    replyToRoomHint: (roomName: string) => `这一回合的回答和执行过程会出现在讨论「${roomName}」里`,
   },
   /** 一句话摘要：步骤组折叠后一行、回合结束一行，各段用「 · 」连起来。 */
   summary: {
@@ -569,6 +572,14 @@ export const conversation = {
     mergedSuffix: (note: string) => `（${note}）`,
     interruptedNote: "这一轮被中断，这条可能没被处理到",
     imageAttachment: "图片附件",
+    /** 讨论里真人发进共享会话的消息来源标签（讨论与会话互通 C3）。 */
+    roomSource: {
+      byOwner: (roomName: string) => `来自讨论 · ${roomName}`,
+      byOther: (author: string, roomName: string) => `${author} · 来自讨论「${roomName}」`,
+      /** 气泡只显示请求本身；交给 Agent 的整段内容（来源说明、话题上下文）折叠在这里。 */
+      showFull: "查看交给 Agent 的完整内容",
+      hideFull: "收起完整内容",
+    },
   },
   /** SuDuo 代发消息的展示（R3 / R4 / R5）：一行事件、长消息折叠、派工单 / 评审说明卡片、来自发起方。 */
   notice: {

@@ -1,4 +1,4 @@
-import { FileIcon, FileTextIcon, ImageIcon, ZapIcon } from "lucide-react";
+import { FileIcon, FileTextIcon, ImageIcon, MessagesSquareIcon, ZapIcon } from "lucide-react";
 import { useState } from "react";
 import { api } from "../../../api/client.js";
 import { ImageLightboxDialog } from "../../../components/ImageLightbox.js";
@@ -33,6 +33,13 @@ export function UserBubble({
   const text = t.conversation.message;
   const noticeText = t.conversation.notice;
   const notice = message.notice;
+  const roomSource = message.source;
+  const isRoomOwner = roomSource?.byOwner === true;
+  const isRoomOther = roomSource !== undefined && !roomSource.byOwner;
+  // 讨论来的消息：正文是交给模型的整段文字，默认只显示讨论里那个人说的话（老消息没有 request 时照原样显示）。
+  const roomRequest = roomSource?.request;
+  const [roomFullShown, setRoomFullShown] = useState(false);
+  const bodyText = roomRequest !== undefined && !roomFullShown ? roomRequest : message.text;
   const isDelegationFollowup = notice?.kind === "delegation_message" && notice.first !== true;
   const collapsible =
     (notice?.kind === "review_apply" || notice?.kind === "rules_apply" || isDelegationFollowup) &&
@@ -74,11 +81,23 @@ export function UserBubble({
 
   return (
     <article
-      className={cn("flex flex-col items-end gap-1", inline && "my-1")}
+      className={cn("flex flex-col gap-1", isRoomOther ? "items-start" : "items-end", inline && "my-1")}
       data-testid="user-message"
       data-notice-kind={notice?.kind}
+      data-room-source={roomSource === undefined ? undefined : roomSource.byOwner ? "owner" : "other"}
+      data-room-id={roomSource?.roomId}
     >
-      {isDelegationFollowup ? (
+      {isRoomOther ? (
+        <p className="m-0 flex items-center gap-1.5 text-caption text-muted-foreground" data-testid="user-message-sender">
+          <MessagesSquareIcon className="size-3 shrink-0 text-subtle-foreground" aria-hidden="true" />
+          <span>{text.roomSource.byOther(roomSource.author.displayName, roomSource.roomName)}</span>
+        </p>
+      ) : isRoomOwner ? (
+        <p className="m-0 flex items-center gap-1.5 text-caption text-subtle-foreground" data-testid="user-message-room-source">
+          <MessagesSquareIcon className="size-3 shrink-0" aria-hidden="true" />
+          <span>{text.roomSource.byOwner(roomSource.roomName)}</span>
+        </p>
+      ) : isDelegationFollowup ? (
         <p className="m-0 text-caption text-subtle-foreground" data-testid="user-message-sender">
           {delegatedFromAgent ? noticeText.fromAgent(delegatedFromAgent) : noticeText.fromInitiator}
         </p>
@@ -86,7 +105,11 @@ export function UserBubble({
       <div
         className={cn(
           "max-w-[85%] rounded-lg px-3.5 py-2 text-body break-words whitespace-pre-wrap text-foreground",
-          inline ? "border border-dashed border-border-strong bg-card" : "bg-muted",
+          inline
+            ? "border border-dashed border-border-strong bg-card"
+            : isRoomOther
+              ? "border border-border bg-card"
+              : "bg-muted",
         )}
       >
         {collapsed ? (
@@ -128,7 +151,18 @@ export function UserBubble({
                 ))}
               </span>
             ) : null}
-            <TextWithSessionLinks text={message.text} />
+            <TextWithSessionLinks text={bodyText} />
+            {roomRequest !== undefined ? (
+              <button
+                type="button"
+                className="mt-1 block rounded-xs px-0 text-caption font-medium text-primary-text outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                aria-expanded={roomFullShown}
+                data-testid="user-message-room-full"
+                onClick={() => setRoomFullShown((shown) => !shown)}
+              >
+                {roomFullShown ? text.roomSource.hideFull : text.roomSource.showFull}
+              </button>
+            ) : null}
             {images.length > 0 ? (
               <div className={cn("flex flex-wrap gap-1.5", message.text !== "" && "mt-1.5")}>
                 {images.map((item, index) => (

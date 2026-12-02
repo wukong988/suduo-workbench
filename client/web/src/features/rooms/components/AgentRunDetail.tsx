@@ -10,7 +10,7 @@ import { EmptyState, RegionError } from "../../../feedback/components/index.js";
 import { formatDuration } from "../../../ui/format.js";
 import { useT } from "../../../i18n/provider.js";
 import { ConversationStream } from "../../sessions/stream/ConversationStream.js";
-import { agentName, runElapsedMs, runReasonText, runStatusLabel } from "../model.js";
+import { agentTargetName, runElapsedMs, runReasonText, runStatusLabel } from "../model.js";
 import { runQuery } from "../queries.js";
 import { RunIcon, useTicker } from "./RunStatusLine.js";
 
@@ -48,7 +48,7 @@ export function AgentRunDetail({ runId, onBack }: { runId: string; onBack(): voi
         {data === undefined ? null : (
           <span className="flex min-w-0 items-center gap-1.5 text-small">
             <RunIcon status={data.status} />
-            <span className="truncate font-medium text-foreground">{agentName(data.agent, t)}</span>
+            <span className="truncate font-medium text-foreground">{agentTargetName(data, t)}</span>
             <span className="shrink-0 text-muted-foreground">{runStatusLabel(data.status, t)}</span>
             {elapsed === null || elapsed < 1_000 ? null : (
               <span className="shrink-0 text-caption text-subtle-foreground">{t.rooms.run.elapsed(formatDuration(elapsed))}</span>

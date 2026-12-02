@@ -84,6 +84,14 @@ export function applyRoomEvent(queryClient: QueryClient, event: RoomEventDto): v
       // 我的 Agent 开着几个共享、在为谁执行：本机状态与 Agent 列表跟着刷新。
       void queryClient.invalidateQueries({ queryKey: roomKeys.agents });
       return;
+    case "room.session_shares": {
+      const targetRoomId = event.roomId ?? event.sessionShare?.roomId ?? null;
+      if (targetRoomId !== null) {
+        void queryClient.invalidateQueries({ queryKey: roomKeys.sessionShares(targetRoomId) });
+        void queryClient.invalidateQueries({ queryKey: roomKeys.mySessions(targetRoomId) });
+      }
+      return;
+    }
     case "room.share_request":
       if (event.shareRequest !== undefined) {
         upsertShareRequest(queryClient, event.shareRequest);

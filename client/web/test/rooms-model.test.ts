@@ -361,6 +361,22 @@ describe("@ 候选", () => {
     ]);
     expect(highlights).toEqual(expect.arrayContaining(["小王的Codex", "小王的Codex·MacBook Pro", "所有人", "everyone"]));
   });
+
+  it("不能当共享 Agent 的种类（如 opencode）在未共享时不出现在 @ Agent 组；已共享的照常出现", () => {
+    const unsharedOc = agent({ id: "a-oc-unshared", kind: "opencode", owner: ZHANG, label: "小张's OpenCode · ThinkPad" });
+    const myUnsharedOc = agent({ id: "a-oc-mine", kind: "opencode", owner: ME, label: "李娜's OpenCode · MacBook Air" });
+    const sharedOc = agent({ id: "a-oc-shared", kind: "opencode", owner: WANG, label: "小王's OpenCode · MacBook Pro" });
+    const unsharedClaude = agent({ id: "a-claude-unshared", kind: "claude-code", owner: ZHANG, label: "小张's Claude Code · ThinkPad" });
+    const list = buildMentionCandidates({
+      members: [],
+      agents: [unsharedOc, myUnsharedOc, sharedOc, unsharedClaude],
+      shares: [share({ id: "sh-oc", agent: sharedOc })],
+      requestedAgentIds: new Set(),
+      meId: ME.id,
+      query: "",
+    });
+    expect(list.filter((item) => item.kind === "agent").map((item) => item.id)).toEqual(["a-oc-shared", "a-claude-unshared"]);
+  });
 });
 
 describe("时间", () => {

@@ -25,8 +25,43 @@ import type { ServerMessages } from "../../i18n/messages/index.js";
 /** 按本回合的 item 统计进度：各种步骤的次数（前端说成「查看了 6 个文件 · 运行了 2 条命令」），没有步骤时 thinking。 */
 export class RunProgressTracker {
   private readonly steps = new Map<string, AgentRunActivityKind>();
+  /** 共享会话路径跟踪未决审批：出现 approval.requested 且还没 resolved / decided / withdrawn 时报 awaiting_owner_approval。 */
+  private readonly pendingApprovals: Array<Set<string>> = [];
+  private readonly trackApprovals: boolean;
+
+  constructor(options: { trackApprovals?: boolean } = {}) {
+    this.trackApprovals = options.trackApprovals === true;
+  }
 
   observe(event: { type: string; payload: JsonValue }): void {
+    if (this.trackApprovals) {
+      if (event.type === "approval.requested") {
+        const keys = approvalKeys(event.payload);
+        if (!this.pendingApprovals.some((existing) => sharesKey(existing, keys))) {
+          this.pendingApprovals.push(keys);
+        }
+        return;
+      }
+      if (
+        event.type === "approval.resolved" ||
+        event.type === "approval.decided" ||
+        event.type === "approval.withdrawn" ||
+        event.type === "approval.orphaned" ||
+        event.type === "approval.delivery-failed"
+      ) {
+        const keys = approvalKeys(event.payload, false);
+        if (keys.size === 0) {
+          this.pendingApprovals.shift();
+        } else {
+          for (let index = this.pendingApprovals.length - 1; index >= 0; index -= 1) {
+            if (sharesKey(this.pendingApprovals[index]!, keys)) {
+              this.pendingApprovals.splice(index, 1);
+            }
+          }
+        }
+        return;
+      }
+    }
     if (event.type !== "item.started" && event.type !== "item.completed") {
       return;
     }
@@ -39,7 +74,15 @@ export class RunProgressTracker {
     this.steps.set(id, kind);
   }
 
+  /** 当前有没有正在等主人处理的审批（共享会话路径用于暂停卡死判定）。 */
+  hasPendingApproval(): boolean {
+    return this.trackApprovals && this.pendingApprovals.length > 0;
+  }
+
   progress(): AgentRunProgress {
+    if (this.hasPendingApproval()) {
+      return { code: "awaiting_owner_approval", params: {} };
+    }
     const counts: AgentRunActivityCounts = {};
     for (const kind of AGENT_RUN_ACTIVITY_KINDS) {
       let count = 0;
@@ -50,6 +93,28 @@ export class RunProgressTracker {
     }
     return Object.keys(counts).length === 0 ? { code: "thinking", params: {} } : { code: "activity", params: counts };
   }
+}
+
+function approvalKeys(payload: JsonValue, fallbackIfEmpty = true): Set<string> {
+  const record = objectOf(payload);
+  const keys = new Set<string>();
+  for (const field of ["approvalId", "approvalRef", "requestId"] as const) {
+    const value = record[field];
+    if (typeof value === "string" && value !== "") {
+      keys.add(`${field}:${value}`);
+    }
+  }
+  if (keys.size === 0 && fallbackIfEmpty) {
+    keys.add("__anonymous__");
+  }
+  return keys;
+}
+
+function sharesKey(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
+  for (const key of left) {
+    if (right.has(key)) return true;
+  }
+  return false;
 }
 
 function classifyItem(item: Record<string, JsonValue>): AgentRunActivityKind | null {

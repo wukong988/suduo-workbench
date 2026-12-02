@@ -154,6 +154,13 @@ import type {
   OpsRevealResponseDto,
   OpsTestConnectionRequest,
   OpsTestConnectionResultDto,
+  CloseLocalSessionShareRequest,
+  ListLocalSessionSharesResponse,
+  ListMyRoomSessionsResponse,
+  LocalSessionShareDto,
+  MentionSessionTargetResponse,
+  ShareSessionToRoomRequest,
+  UpdateLocalSessionShareRequest,
 } from "@suduo/client-contracts";
 import type {
   ArtifactVersionDetailDto,
@@ -242,6 +249,7 @@ import type {
   OpsTransportDto,
   PutOpsAccountAssignmentsResponse,
   UpdateOpsAccountRequest,
+  ListSessionSharesResponse,
 } from "@suduo/cloud-contracts";
 import { ROOM_FILE_MAX_BYTES } from "@suduo/cloud-contracts";
 
@@ -1628,6 +1636,58 @@ export const api = {
       method: "POST",
       body,
     }),
+
+  // ───── 共享会话（讨论与会话互通 S1）：云端列表走代理，开 / 改 / 关与「我的会话」走本机接口 ─────
+
+  /** 共享到这个讨论的会话（别人只看到列出的，自己的未列出共享也在里面）。 */
+  listRoomSessionShares: (roomId: string, options: { signal?: AbortSignal } = {}) =>
+    request<ListSessionSharesResponse>(
+      `/api/v2/rooms/${encodeURIComponent(roomId)}/session-shares`,
+      options.signal === undefined ? {} : { signal: options.signal },
+    ),
+
+  /** 按 ID 取讨论里的单条消息。 */
+  getRoomMessage: (roomId: string, messageId: string, options: { signal?: AbortSignal } = {}) =>
+    request<RoomMessageDto>(
+      `/api/v2/rooms/${encodeURIComponent(roomId)}/messages/${encodeURIComponent(messageId)}`,
+      options.signal === undefined ? {} : { signal: options.signal },
+    ),
+
+  /** 这台电脑上、讨论所在项目里的主会话，带它在这个讨论里的共享状态（@ 面板「我的会话」、共享面板用）。 */
+  listMyRoomSessions: (roomId: string, options: { signal?: AbortSignal } = {}) =>
+    request<ListMyRoomSessionsResponse>(
+      `/api/v1/rooms/${encodeURIComponent(roomId)}/my-sessions`,
+      options.signal === undefined ? {} : { signal: options.signal },
+    ),
+
+  /** 主人 @ 自己的会话前取可用的共享 ID：已共享的直接用，没共享的建一个不列出的。 */
+  mentionSessionTarget: (roomId: string, sessionId: string) =>
+    request<MentionSessionTargetResponse>(
+      `/api/v1/rooms/${encodeURIComponent(roomId)}/my-sessions/${encodeURIComponent(sessionId)}/mention`,
+      { method: "POST", body: {} },
+    ),
+
+  /** 一个会话共享到了哪些讨论。 */
+  listSessionRoomShares: (sessionId: string, options: { signal?: AbortSignal } = {}) =>
+    request<ListLocalSessionSharesResponse>(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/room-shares`,
+      options.signal === undefined ? {} : { signal: options.signal },
+    ),
+
+  /** 把会话共享到讨论；同一讨论已有共享时按新的名字、时长更新并重新打开（合并，不报错）。 */
+  shareSessionToRoom: (sessionId: string, body: ShareSessionToRoomRequest) =>
+    request<LocalSessionShareDto>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/room-shares`, {
+      method: "POST",
+      body,
+    }),
+
+  /** 改共享会话的名字、时长或是否列出（id 用本机记录 ID 或云端共享 ID 都行）。 */
+  updateSessionRoomShare: (id: string, body: UpdateLocalSessionShareRequest) =>
+    request<LocalSessionShareDto>(`/api/v1/room-shares/${encodeURIComponent(id)}`, { method: "PATCH", body }),
+
+  /** 关闭共享会话（id 用本机记录 ID 或云端共享 ID 都行）。 */
+  closeSessionRoomShare: (id: string, body: CloseLocalSessionShareRequest = {}) =>
+    request<LocalSessionShareDto>(`/api/v1/room-shares/${encodeURIComponent(id)}/close`, { method: "POST", body }),
 
   getAgentRun: (runId: string, options: { signal?: AbortSignal } = {}) =>
     request<AgentRunDetailDto>(

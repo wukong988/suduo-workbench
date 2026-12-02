@@ -11,7 +11,7 @@ import { formatDuration } from "../../../ui/format.js";
 import { showMessage } from "../../../ui/message.js";
 import { useT } from "../../../i18n/provider.js";
 import {
-  agentName,
+  agentTargetName,
   canRetryRun,
   canStopRun,
   isRunActive,
@@ -110,6 +110,7 @@ function RunActions({ run, meId }: { run: AgentRunSummaryDto; meId: string | nul
   const t = useT();
   const action = useRunAction();
   const busy = action.isPending && action.variables?.run.id === run.id;
+  const targetName = agentTargetName(run, t);
   return (
     <>
       <RemindOwner run={run} meId={meId} />
@@ -119,7 +120,7 @@ function RunActions({ run, meId }: { run: AgentRunSummaryDto; meId: string | nul
           variant="ghost"
           className="h-6 px-1.5"
           loading={busy && action.variables?.action === "stop"}
-          aria-label={t.rooms.run.stopLabel(agentName(run.agent, t))}
+          aria-label={t.rooms.run.stopLabel(targetName)}
           data-testid="run-stop"
           onClick={() => action.mutate({ run, action: "stop" })}
         >
@@ -133,7 +134,7 @@ function RunActions({ run, meId }: { run: AgentRunSummaryDto; meId: string | nul
           variant="ghost"
           className="h-6 px-1.5"
           loading={busy && action.variables?.action === "retry"}
-          aria-label={t.rooms.run.retryLabel(agentName(run.agent, t))}
+          aria-label={t.rooms.run.retryLabel(targetName)}
           data-testid="run-retry"
           onClick={() => action.mutate({ run, action: "retry" })}
         >
@@ -151,7 +152,7 @@ export function RunStatusLine({ run, meId, onOpen }: { run: AgentRunSummaryDto; 
   // 外部讨论（X5）：「需求内容来自 X 的 Lark 权限」等跟在状态后面（R26）。
   const context = runContextText(run, t);
   const text = context === null ? status : `${status} · ${context}`;
-  const name = agentName(run.agent, t);
+  const name = agentTargetName(run, t);
   return (
     <div className="mt-1 flex min-w-0 items-center gap-1 text-caption" data-testid="run-status" data-status={run.status} data-run-id={run.id}>
       <button
@@ -216,7 +217,7 @@ export function RunCard({ run, meId, onViewDetail }: { run: AgentRunSummaryDto; 
     >
       <div className="flex min-w-0 items-center gap-2">
         <RunIcon status={run.status} />
-        <span className="min-w-0 truncate font-medium text-foreground">{agentName(run.agent, t)}</span>
+        <span className="min-w-0 truncate font-medium text-foreground">{agentTargetName(run, t)}</span>
         <span className={cn("shrink-0", run.status === "failed" ? "text-danger" : "text-muted-foreground")}>
           {run.stopRequested && isRunActive(run) ? t.rooms.run.stopping : runStatusLabel(run.status, t)}
         </span>

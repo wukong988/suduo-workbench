@@ -6,7 +6,7 @@ import type { StreamNotice } from "../../event-projection/reducer.js";
 import { useLossCheck, useT } from "../../i18n/provider.js";
 import { sessionStatusLabel, type SessionUiStatus } from "../../ui/session-status.js";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Kbd } from "@/components/ui/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -51,9 +51,17 @@ export function SessionHeader({
   /** 请另一个 Agent 评审（多 Agent 协作 S9）；不传时不显示（房间任务、评审会话、已删除的会话）。 */
   onReview?(): void;
   /**
-   * 共享到需求（多 Agent 协作 S11）：只有需求会话有。让 Agent 起草交接包（只给能交的主会话）、手写交接包、发布会话快照。
+   * 共享到…（多 Agent 协作 S11 + 讨论与会话互通 C1）：
+   * - `toRoom`：主会话（需求会话、项目会话）且功能标志开启时显示「共享到讨论…」；
+   * - `handoff` / `writeHandoff` / `snapshot` / `reporting`：需求会话才有。
    */
-  onShare?: { handoff?: () => void; writeHandoff(): void; snapshot(): void; reporting?: { enabled: boolean; toggle(): void } };
+  onShare?: {
+    toRoom?: () => void;
+    handoff?: () => void;
+    writeHandoff?: () => void;
+    snapshot?: () => void;
+    reporting?: { enabled: boolean; toggle(): void };
+  };
   /** 并行试做的一版：比较视图的链接（多 Agent 协作 S10）。 */
   trialId?: string;
   /** 分工（主理与执行 4.12）：只有主线会话能改；不传时不显示（子会话、评审、试做、房间任务、已删除的会话）。 */
@@ -157,25 +165,52 @@ export function SessionHeader({
           </Link>
         </Button>
       )}
-      {onShare === undefined ? null : (
+      {onShare !== undefined &&
+      (onShare.toRoom !== undefined ||
+        onShare.handoff !== undefined ||
+        onShare.writeHandoff !== undefined ||
+        onShare.snapshot !== undefined ||
+        onShare.reporting !== undefined) ? (
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
-            <Button size="icon-sm" variant="ghost" aria-label={t.collab.share.menu} title={t.collab.share.menu} data-testid="share-session">
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={onShare.toRoom !== undefined ? t.sessions.roomShare.menuLabel : t.collab.share.menu}
+              title={onShare.toRoom !== undefined ? t.sessions.roomShare.menuLabel : t.collab.share.menu}
+              data-testid="share-session"
+            >
               <Share2Icon />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-48">
+            {onShare.toRoom === undefined ? null : (
+              <DropdownMenuItem onSelect={onShare.toRoom} data-testid="share-to-room">
+                {t.sessions.roomShare.menuItem}
+              </DropdownMenuItem>
+            )}
+            {onShare.toRoom !== undefined &&
+            (onShare.handoff !== undefined ||
+              onShare.writeHandoff !== undefined ||
+              onShare.snapshot !== undefined ||
+              onShare.reporting !== undefined) ? (
+              <DropdownMenuSeparator />
+            ) : null}
             {onShare.handoff === undefined ? null : (
               <DropdownMenuItem onSelect={onShare.handoff} data-testid="share-handoff">
                 {t.collab.share.makeHandoff}
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem onSelect={onShare.writeHandoff} data-testid="share-write-handoff">
-              {t.collab.share.writeHandoff}
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={onShare.snapshot} data-testid="share-snapshot">
-              {t.collab.share.makeSnapshot}
-            </DropdownMenuItem>
+            {onShare.writeHandoff === undefined ? null : (
+              <DropdownMenuItem onSelect={onShare.writeHandoff} data-testid="share-write-handoff">
+                {t.collab.share.writeHandoff}
+              </DropdownMenuItem>
+            )}
+            {onShare.snapshot === undefined ? null : (
+              <DropdownMenuItem onSelect={onShare.snapshot} data-testid="share-snapshot">
+                {t.collab.share.makeSnapshot}
+              </DropdownMenuItem>
+            )}
             {onShare.reporting === undefined ? null : (
               <DropdownMenuItem onSelect={onShare.reporting.toggle} title={t.collab.share.reportingHint} data-testid="share-reporting">
                 {t.collab.share.reporting(onShare.reporting.enabled)}
@@ -183,7 +218,7 @@ export function SessionHeader({
             )}
           </DropdownMenuContent>
         </DropdownMenu>
-      )}
+      ) : null}
       {onWorkMode !== undefined && session.workMode !== "lead" ? <WorkModeButton session={session} onChanged={onWorkMode} /> : null}
       {onReview === undefined ? null : (
         <Button

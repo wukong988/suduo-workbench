@@ -468,6 +468,8 @@ export const conversation = {
     },
     viewChanges: "View changes",
     restoreBefore: "Restore to before this turn",
+    replyToRoom: "Reply to room",
+    replyToRoomHint: (roomName: string) => `This turn's reply and execution steps will appear in room “${roomName}”`,
   },
   summary: {
     read: (count: number) => plural("en", count, { one: "Read 1 file", other: `Read ${String(count)} files` }),
@@ -502,6 +504,12 @@ export const conversation = {
     mergedSuffix: (note: string) => ` (${note})`,
     interruptedNote: "This turn was interrupted, so this message may not have been handled",
     imageAttachment: "Image attachment",
+    roomSource: {
+      byOwner: (roomName: string) => `From room · ${roomName}`,
+      byOther: (author: string, roomName: string) => `${author} · From room “${roomName}”`,
+      showFull: "Show everything sent to the agent",
+      hideFull: "Hide the full text",
+    },
   },
   notice: {
     delegationResult: (agent: string, task: string) => `${agent} handed back “${task}”`,

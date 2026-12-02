@@ -220,6 +220,24 @@ export function sharesQuery(roomId: string) {
   });
 }
 
+/** 讨论里的共享会话列表（别人只看到列出的，自己的列出与未列出都在内）。 */
+export function roomSessionSharesQuery(roomId: string) {
+  return queryOptions({
+    queryKey: roomKeys.sessionShares(roomId),
+    queryFn: ({ signal }) => api.listRoomSessionShares(roomId, { signal }),
+    staleTime: 30_000,
+  });
+}
+
+/** 这台电脑上、讨论所在项目里的主会话列表，附带它在这个讨论里的共享状态。 */
+export function myRoomSessionsQuery(roomId: string) {
+  return queryOptions({
+    queryKey: roomKeys.mySessions(roomId),
+    queryFn: ({ signal }) => api.listMyRoomSessions(roomId, { signal }),
+    staleTime: 15_000,
+  });
+}
+
 export function shareRequestsQuery(roomId: string) {
   return queryOptions({
     queryKey: roomKeys.shareRequests(roomId),
@@ -343,6 +361,92 @@ export function useCloseShare(roomId: string) {
       void queryClient.invalidateQueries({ queryKey: roomKeys.agents });
     },
     onError: (cause) => reportFailure(cause, { surface: "action", title: messagesFor(currentLocale()).rooms.failures.closeShare }),
+  });
+}
+
+/** 开启共享会话（或改已有的）；不传 name 时本机默认用会话标题。 */
+export function useShareSessionToRoom(roomId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      sessionId,
+      name,
+      duration,
+      listed = true,
+    }: {
+      sessionId: string;
+      name?: string;
+      duration: AgentShareDuration;
+      listed?: boolean;
+    }) =>
+      api.shareSessionToRoom(sessionId, {
+        roomId,
+        ...(name === undefined ? {} : { name }),
+        duration,
+        ...(duration === "today" ? { expiresAt: endOfLocalDay() } : {}),
+        listed,
+      }),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: roomKeys.sessionShares(roomId) });
+      void queryClient.invalidateQueries({ queryKey: roomKeys.mySessions(roomId) });
+    },
+    onError: (cause) => reportFailure(cause, { surface: "action", title: messagesFor(currentLocale()).rooms.failures.openSessionShare }),
+  });
+}
+
+/** 修改共享会话的名字、时长或是否列出。 */
+export function useUpdateSessionRoomShare(roomId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      shareId,
+      name,
+      duration,
+      listed,
+    }: {
+      shareId: string;
+      name?: string;
+      duration?: AgentShareDuration;
+      listed?: boolean;
+    }) =>
+      api.updateSessionRoomShare(shareId, {
+        ...(name === undefined ? {} : { name }),
+        ...(duration === undefined
+          ? {}
+          : { duration, ...(duration === "today" ? { expiresAt: endOfLocalDay() } : {}) }),
+        ...(listed === undefined ? {} : { listed }),
+      }),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: roomKeys.sessionShares(roomId) });
+      void queryClient.invalidateQueries({ queryKey: roomKeys.mySessions(roomId) });
+    },
+    onError: (cause) => reportFailure(cause, { surface: "action", title: messagesFor(currentLocale()).rooms.failures.updateSessionShare }),
+  });
+}
+
+/** 关闭共享会话。 */
+export function useCloseSessionRoomShare(roomId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (shareId: string) => api.closeSessionRoomShare(shareId),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: roomKeys.sessionShares(roomId) });
+      void queryClient.invalidateQueries({ queryKey: roomKeys.mySessions(roomId) });
+    },
+    onError: (cause) => reportFailure(cause, { surface: "action", title: messagesFor(currentLocale()).rooms.failures.closeSessionShare }),
+  });
+}
+
+/** 主人 @ 自己尚未共享的会话前，取可用于 @ 的共享 ID（已共享的复用，未共享的建一个不列出的）。 */
+export function useMentionSessionTarget(roomId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (sessionId: string) => api.mentionSessionTarget(roomId, sessionId),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: roomKeys.sessionShares(roomId) });
+      void queryClient.invalidateQueries({ queryKey: roomKeys.mySessions(roomId) });
+    },
+    onError: (cause) => reportFailure(cause, { surface: "action", title: messagesFor(currentLocale()).rooms.failures.mentionSession }),
   });
 }
 

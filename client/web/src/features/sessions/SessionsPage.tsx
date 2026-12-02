@@ -19,6 +19,7 @@ import { showMessage } from "../../ui/message.js";
 import type { SessionLiveRunState } from "../../ui/session-status.js";
 import { SessionList, type GroupFallback } from "./SessionList.js";
 import { useBoardSource } from "../lark/board/queries.js";
+import { useCloudFeature } from "../requirements/cloud-features.js";
 import { requirementQuery } from "../requirements/queries.js";
 import { localAgentsQuery } from "../agents/queries.js";
 import {
@@ -61,6 +62,7 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
   const { project, isLoading: projectLoading } = useCurrentProject();
   const remoteProjectName = useRemoteProjectName();
   const leftProject = useLeftProjectCheck();
+  const sessionSharesEnabled = useCloudFeature("session_shares_v1");
   const projectId = project?.id;
   // 状态筛选与来源写在 URL 的 filter / source 参数里（技术设计 §9.1；会话列表按来源分组与置顶 R1）：可分享、可回退，打开会话时保留。
   // member 参数表示正在查看某个还没接过任务的执行 Agent 的空状态（主理会话成员栏 R5.6）。
@@ -495,6 +497,7 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
                 onRunStateChange={onRunStateChange}
                 linkedRequirement={linkedRequirement}
                 roomTask={activeItem?.roomTask ?? null}
+                sessionSharesEnabled={sessionSharesEnabled}
                 {...(activeItem === undefined ? {} : { listTitle: activeItem.title })}
                 onSessionChanged={(saved) => patchListItem(saved.id, { title: saved.title })}
               />

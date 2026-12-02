@@ -16,6 +16,11 @@ import type {
   AgentRunSummaryDto,
   AgentShareDto,
   AgentShareRequestDto,
+  CloseSessionShareRequest,
+  ListSessionSharesResponse,
+  OpenSessionShareRequest,
+  SessionShareDto,
+  UpdateSessionShareRequest,
   ArtifactVersionDetailDto,
   AuthSessionDto,
   CompleteAgentRunRequest,
@@ -713,6 +718,13 @@ export class RequirementsRemoteClient {
     );
   }
 
+  getRoomMessage(roomId: string, messageId: string): Promise<RoomMessageDto> {
+    return this.request<RoomMessageDto>(
+      `/v2/rooms/${encodeURIComponent(roomId)}/messages/${encodeURIComponent(messageId)}`,
+      { authenticated: true },
+    );
+  }
+
   searchRoomMessages(roomId: string, query: SearchRoomMessagesQuery): Promise<SearchRoomMessagesResponse> {
     return this.request<SearchRoomMessagesResponse>(
       withQuery(`/v2/rooms/${encodeURIComponent(roomId)}/messages/search`, {
@@ -828,6 +840,38 @@ export class RequirementsRemoteClient {
   closeAgentShare(shareId: string): Promise<AgentShareDto> {
     return this.request<AgentShareDto>(`/v2/agent-shares/${encodeURIComponent(shareId)}/close`, {
       method: "POST",
+      authenticated: true,
+    });
+  }
+
+  // ───────────────────────────── 共享会话（讨论与会话互通 S1） ─────────────────────────────
+
+  listSessionShares(roomId: string): Promise<ListSessionSharesResponse> {
+    return this.request<ListSessionSharesResponse>(`/v2/rooms/${encodeURIComponent(roomId)}/session-shares`, {
+      authenticated: true,
+    });
+  }
+
+  openSessionShare(roomId: string, input: OpenSessionShareRequest): Promise<SessionShareDto> {
+    return this.request<SessionShareDto>(`/v2/rooms/${encodeURIComponent(roomId)}/session-shares`, {
+      method: "POST",
+      body: input,
+      authenticated: true,
+    });
+  }
+
+  updateSessionShare(shareId: string, input: UpdateSessionShareRequest): Promise<SessionShareDto> {
+    return this.request<SessionShareDto>(`/v2/session-shares/${encodeURIComponent(shareId)}`, {
+      method: "PATCH",
+      body: input,
+      authenticated: true,
+    });
+  }
+
+  closeSessionShare(shareId: string, input?: CloseSessionShareRequest): Promise<SessionShareDto> {
+    return this.request<SessionShareDto>(`/v2/session-shares/${encodeURIComponent(shareId)}/close`, {
+      method: "POST",
+      ...(input === undefined ? {} : { body: input }),
       authenticated: true,
     });
   }

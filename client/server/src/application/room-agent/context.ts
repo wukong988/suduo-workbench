@@ -224,3 +224,124 @@ export function roomTaskTitle(roomName: string, topicBody: string, locale: Local
   const title = head === "" ? roomName : `${roomName} · ${head}`;
   return Array.from(title).slice(0, 300).join("") || messagesFor(locale).roomPrompt.taskTitle;
 }
+
+export interface SessionRoomInputOptions {
+  /** 主会话的语言：框架文字与非主人声明按它生成。 */
+  locale: Locale;
+  roomId: string;
+  roomName: string;
+  threadRootId: string;
+  /** 话题根消息正文（用来拼来源头里的话题开头）。 */
+  topicBody: string;
+  /** 发起人显示名。 */
+  authorName: string;
+  /** 发起人是不是本会话主人。 */
+  byOwner: boolean;
+  /** 话题全部消息（根 + 回复），按 seq 升序。 */
+  thread: readonly RoomMessageDto[];
+  /** 触发消息。 */
+  trigger: RoomMessageDto;
+  /** 会话在这个话题里已经看过的最大序号；0 = 第一次。 */
+  lastSeenSeq: number;
+  /** 本共享会话的云端共享 ID（用于续接时跳过自己之前发的回答）。 */
+  selfShareId?: string;
+  /** 线程工具清单里有没有 room_read（S2 才有，S1 为 false）。 */
+  hasRoomRead?: boolean;
+}
+
+export interface SessionRoomInput {
+  text: string;
+  topicCount: number;
+  omittedTopic: number;
+}
+
+/**
+ * 共享会话收到讨论 @ 请求时拼装的回合输入（技术设计 4.3）：
+ * - 非主人发起时开头用 i18n 模板明确这是团队成员的话，不是主人直接说的；
+ * - 来源头：房间名、话题开头、发起人；
+ * - 未看过的话题消息：按 lastSeenSeq 过滤，第一次取整个话题（触发消息之前），最多 50 条、总共不超过 40000 字；
+ * - 触发消息正文与话题句柄。
+ */
+export function buildSessionRoomInput(options: SessionRoomInputOptions): SessionRoomInput {
+  const limits = ROOM_CONTEXT_LIMITS;
+  const locale = options.locale;
+  const t = messagesFor(locale).roomSession.input;
+  const reference = options.trigger.createdAt;
+  const firstTime = options.lastSeenSeq <= 0;
+
+  const topicHead = Array.from(options.topicBody.replace(/\s+/gu, " ").trim()).slice(0, 30).join("");
+  const intro = options.byOwner ? t.byOwner(options.roomName) : t.byTeammate(options.roomName, options.authorName);
+  const header = t.sourceHeader(options.roomName, topicHead, options.authorName);
+  const handle = t.handle(`suduo://room/${options.roomId}/thread/${options.threadRootId}`, options.hasRoomRead === true);
+  const triggerLine = formatMessageLine(options.trigger, {
+    bodyLimit: limits.triggerBody,
+    time: shortTime(options.trigger.createdAt, reference),
+    withTool: false,
+    locale,
+  });
+  const topicLine = (message: RoomMessageDto) =>
+    formatMessageLine(message, {
+      bodyLimit: limits.topicBody,
+      time: shortTime(message.createdAt, reference),
+      withTool: false,
+      locale,
+    });
+
+  const unseen = options.thread.filter(
+    (message) =>
+      message.id !== options.trigger.id &&
+      message.seq < options.trigger.seq &&
+      message.seq > options.lastSeenSeq &&
+      !(
+        options.selfShareId !== undefined &&
+        message.authorKind === "agent" &&
+        message.sessionShare?.id === options.selfShareId
+      ),
+  );
+
+  // 第一次进话题尽量保留根消息 + 最近的回复；后续取最新的最多 50 条。
+  let root: RoomMessageDto | null = null;
+  let rest: RoomMessageDto[];
+  if (firstTime) {
+    root = unseen.find((message) => message.threadRootId === null) ?? null;
+    rest = root === null ? unseen : unseen.filter((message) => message !== root);
+  } else {
+    rest = unseen;
+  }
+  const restLimit = root === null ? limits.topicLimit : limits.topicLimit - 1;
+  let keptRest = rest.slice(-restLimit);
+  let omitted = rest.length - keptRest.length;
+
+  const render = (includeRoot: boolean) => {
+    const kept = [...(includeRoot && root !== null ? [root] : []), ...keptRest];
+    const sections: string[] = [intro, header, ""];
+    if (kept.length > 0) {
+      sections.push(
+        firstTime ? t.threadFirst(kept.length) : t.threadNew(kept.length),
+        ...(omitted > 0 ? [t.omitted(omitted)] : []),
+        ...kept.map(topicLine),
+        "",
+      );
+    }
+    sections.push(t.trigger, triggerLine, "", handle);
+    return { text: sections.join("\n"), topicCount: kept.length };
+  };
+
+  const includeRoot = root !== null;
+  let rendered = render(includeRoot);
+  while (rendered.text.length > limits.budget && keptRest.length > 0) {
+    keptRest = keptRest.slice(1);
+    omitted += 1;
+    rendered = render(includeRoot);
+  }
+  if (rendered.text.length > limits.budget && includeRoot) {
+    omitted += 1;
+    rendered = render(false);
+  }
+
+  return {
+    text: rendered.text,
+    topicCount: rendered.topicCount,
+    omittedTopic: omitted,
+  };
+}

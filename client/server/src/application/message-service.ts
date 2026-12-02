@@ -7,6 +7,7 @@ import {
   type Locale,
   type MessageContent,
   type MessageNoticeDto,
+  type MessageRoomSourceDto,
   type RuntimeInput,
   type RuntimeNoticePayload,
   type RuntimeRegistry as RuntimeRegistryContract,
@@ -96,8 +97,20 @@ export class MessageService {
      * source / label：在本机队列与运行面板里的来源与说明（多 Agent 协作 S8）。
      * waitForTurn：要排队（这个会话上一轮还没开起来或还排着）时等到轮到再返回（房间任务、委派等内部调用方）；不传时先返回「排队中」，轮到了再开回合。
      * notice：SuDuo 代发消息的种类（代发消息的展示 R1）；用户自己发的消息不传，也不写入事件 payload。
+     * separateTurn：为 true 时不走并入正在跑的回合的捷径，一律经调度器排队，单独成一个回合。
+     * roomSource：讨论里真人发进共享会话的消息来源，写入 `message.submitted.payload.source`；没传时不写。
+     * onQueued：要排队（`ticket.immediate` 为 false）时同步调用一次，传出排队项 ID 与位置（`waitForTurn` 为 true / false 都调）。
      */
-    options: { locale?: Locale; source?: SchedulerSource; label?: string; waitForTurn?: boolean; notice?: MessageNoticeDto } = {},
+    options: {
+      locale?: Locale;
+      source?: SchedulerSource;
+      label?: string;
+      waitForTurn?: boolean;
+      notice?: MessageNoticeDto;
+      separateTurn?: boolean;
+      roomSource?: MessageRoomSourceDto;
+      onQueued?: (itemId: string, position: number) => void;
+    } = {},
   ): Promise<SendMessageAccepted> {
     if (!Array.isArray(input.content)) {
       throw new ApiError(400, "VALIDATION_ERROR", (t) => t.session.contentNotArray);
@@ -188,6 +201,7 @@ export class MessageService {
           content: input.content,
           clientTurnId,
           ...(options.notice === undefined ? {} : { notice: options.notice as unknown as JsonValue }),
+          ...(options.roomSource === undefined ? {} : { source: options.roomSource as unknown as JsonValue }),
         },
         threadRef: binding.threadRef,
         turnRef: null,
@@ -270,19 +284,31 @@ export class MessageService {
 
     // 本机调度（多 Agent 协作 S8，需求 4.11；不限同时运行的数量）：会话里已有回合在跑、又没有排队项时，这条由运行时并入或排在会话内，
     // 不另登记（运行时自己接着开的回合开始时由调度器补登记）；有排队项时排在它后面，保持先后。
+    // 讨论与会话互通（技术设计 4.4）：只有没传 separateTurn、来源是 user、且正在跑的不是讨论回合时才走这条捷径；
+    // 否则一律经调度器排队，单独成一个回合。
+    const source = options.source ?? "user";
     const scheduler = this.scheduler;
-    if (scheduler === null || (scheduler.sessionRunning(sessionId) && !scheduler.sessionPending(sessionId))) {
+    const canSteer =
+      options.separateTurn !== true &&
+      source === "user" &&
+      scheduler !== null &&
+      scheduler.sessionRunning(sessionId) &&
+      !scheduler.sessionPending(sessionId) &&
+      scheduler.runningSource(sessionId) !== "room";
+    if (scheduler === null || canSteer) {
       return startNow(null);
     }
     const ticket = scheduler.request({
       sessionId,
       agentId: session.agentId,
-      source: options.source ?? "user",
+      source,
       label: options.label ?? session.title,
     });
     if (ticket.immediate) {
       return startNow(ticket);
     }
+    const position = scheduler.position(ticket.id) ?? 1;
+    options.onQueued?.(ticket.id, position);
     if (options.waitForTurn === true) {
       try {
         await ticket.admitted;
@@ -299,13 +325,12 @@ export class MessageService {
       }
     }
     // 排队不拒绝：先告诉界面排在第几位，轮到了再开回合；排队中被取消就记一笔。
-    const position = scheduler.position(ticket.id) ?? 1;
     this.appendQueueEvent(sessionId, threadBinding, "turn.queued", {
       clientTurnId,
       queueItemId: ticket.id,
       position,
       agentId: session.agentId,
-      source: options.source ?? "user",
+      source,
     });
     void ticket.admitted.then(
       () =>

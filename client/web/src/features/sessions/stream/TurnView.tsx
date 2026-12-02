@@ -5,6 +5,7 @@ import {
   ChevronRightIcon,
   CircleDashedIcon,
   CircleIcon,
+  CornerUpRightIcon,
   CpuIcon,
   FileDiffIcon,
   FileSearchIcon,
@@ -82,6 +83,17 @@ export function TurnView({
   const thinking = turn.status === "running" && visible.length === 0 && turn.plan === null;
   return (
     <article className="flex flex-col gap-3" data-turn-id={turn.turnId ?? undefined} data-testid="turn" data-status={turn.status}>
+      {turn.roomSource === undefined ? null : (
+        <p
+          className="m-0 inline-flex w-fit items-center gap-1.5 rounded-sm bg-primary-soft px-2 py-0.5 text-caption text-primary-text"
+          title={t.conversation.turn.replyToRoomHint(turn.roomSource.roomName)}
+          data-testid="turn-reply-to-room"
+          data-room-id={turn.roomSource.roomId}
+        >
+          <CornerUpRightIcon className="size-3 shrink-0" aria-hidden="true" />
+          <span>{t.conversation.turn.replyToRoom}</span>
+        </p>
+      )}
       {turn.trigger === "agent" ? (
         <p className="m-0 text-caption text-subtle-foreground" data-testid="turn-agent-triggered">{t.conversation.turn.agentTriggered}</p>
       ) : null}

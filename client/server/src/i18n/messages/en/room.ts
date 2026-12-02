@@ -3,6 +3,7 @@ import type { ServerMessages } from "../zh-CN/index.js";
 
 export const room = {
   codexNotRemovable: "Codex is registered on this computer by default and can't be removed",
+  kindUsedBySessionShare: "A session using this agent is still shared in a room; close that share first",
   agentNotReadOnly: (name: string) =>
     `${name} can't run read-only (it may write files without asking), so it can't be shared in rooms or run room tasks`,
   agentDisabled: (name: string) => `${name} is turned off in this computer's AI agent settings, so it doesn't run room tasks`,

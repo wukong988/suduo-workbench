@@ -179,6 +179,30 @@ export const rooms = {
     listLabel: "选择要 @ 的人或 Agent",
     people: "成员",
     agents: "Agent",
+    sessions: "会话",
+    mySessions: "我的会话（只有你看得到）",
+    newSession: "＋ 新会话…",
+    sessionScope: {
+      requirement: (number: number) => `需求 #${String(number)}`,
+      project: "项目",
+    },
+    mySessionNote: {
+      unshared: "未共享",
+      archived: "已归档",
+    },
+    newSessionDialog: {
+      title: "新建会话",
+      requirementDescription: (code: string) => `为 ${code} 新建一个会话，并插入到这条消息里 @ 它。`,
+      projectDescription: "为这个项目新建一个会话，并插入到这条消息里 @ 它。",
+      agentLabel: "选择 Agent",
+      loading: "正在加载本机 Agent…",
+      loadFailed: (message: string) => `查不到本机 Agent：${message}`,
+      noUsable: "没有可用的本机 Agent，请先在设置里安装或启用。",
+      agentNotReady: (agent: string, status: string) => `${agent} · ${status}`,
+      createFailed: (message: string) => `没能新建会话：${message}`,
+      cancel: "取消",
+      submit: "新建并 @",
+    },
     /** 「@ 所有人」候选在列表里显示的名字（插进正文的文字见下面的 text.everyone）。 */
     everyone: "所有人",
     everyoneNote: "提醒所有人，不唤起 Agent",
@@ -221,6 +245,8 @@ export const rooms = {
     name: (owner: string, agent: string) => `${owner} 的 ${agent}`,
     /** 「陈思远 的 Codex · MacBook Pro」：需要区分设备时（@ 候选、共享面板）的名字。 */
     withDevice: (owner: string, agent: string, device: string) => `${owner} 的 ${agent} · ${device}`,
+    /** 「陈思远的 Claude Code ·「导出接口」」：共享会话在 @ 候选、状态行、卡片、消息与详情里的名字。 */
+    sessionName: (owner: string, agent: string, name: string) => `${owner}的 ${agent} ·「${name}」`,
     available: "可用",
     offline: "离线",
   },
@@ -236,6 +262,9 @@ export const rooms = {
     stopping: "正在停止…",
     ahead: (count: number) => `前面还有 ${String(count)} 个`,
     queuedAhead: (status: string, count: number) => `${status}（前面还有 ${String(count)} 个）`,
+    /** 共享会话的进度（讨论与会话互通）：在主人会话的本机队列里还没轮到 / 等主人确认。 */
+    queuedInSession: (count: number) => `在会话里排队，前面还有 ${String(count)} 个`,
+    awaitingOwnerApproval: "等主人确认",
     lineLabel: (agent: string, status: string) => `${agent}：${status}。打开话题`,
     stop: "停止",
     stopLabel: (agent: string) => `停止 ${agent} 的任务`,
@@ -288,6 +317,9 @@ export const rooms = {
       local_service_restarted: "执行中断（本机服务重启）",
       result_not_delivered: "执行结果没能发回房间，详情见所有者本机的房间任务会话",
       start_connection_lost: "开始执行时与需求服务的连接中断，这次没有执行，可以重试",
+      session_missing: "这台电脑上找不到被共享的会话（可能已删除）",
+      session_gone: "被共享的会话已归档或删除",
+      owner_cancelled: "主人从会话的排队里撤掉了这条请求",
       /** 回合失败：Codex 错误码 / 按状态码归类 / 报错原文 / 原因未知。 */
       turn_failed: {
         codexError: {
@@ -376,6 +408,8 @@ export const rooms = {
           : `${agent} 不能共享进讨论：它还不能保证讨论里的任务读不到你的 SuDuo 数据目录与 Agent 登录文件。讨论里 @ 它不会执行，请改用 Codex 或 Claude Code。`,
       /** 没有任何房间共享着时，可以不再在讨论里提供它（停止登记，以后可以再添加）。 */
       removeLabel: (agent: string) => `不再在讨论里提供 ${agent}（以后可以再添加）`,
+      /** 有共享会话在讨论里使用该种类时不能去掉（讨论与会话互通）。 */
+      sessionShareInUse: "有会话共享在讨论里，正在使用",
       /** ADR-0016 第 7 条：共享开关旁的说明，只告知、不限制。 */
       subscriptionNote:
         "个人订阅（如 Claude Pro / Max、ChatGPT Plus / Pro）按个人日常使用设计，团队长期共用建议改用厂商的团队或企业订阅（如 Claude Team / Enterprise、ChatGPT Business）或 API Key。",
@@ -395,6 +429,25 @@ export const rooms = {
       activeRuns: (count: number, queued: number) => `正在为讨论执行 ${String(count)} 个任务${queued > 0 ? `，还有 ${String(queued)} 个在排队` : ""}`,
       queued: (count: number) => `还有 ${String(count)} 个在排队`,
     },
+    mySessions: {
+      title: "我的会话",
+      loadFailed: (message: string) => `查不到我的会话：${message}`,
+      empty: "这个项目还没有可共享的本机主会话。",
+      durationLabel: "共享会话多久",
+      switchLabel: (title: string) => `把会话「${title}」共享到这个讨论`,
+      nameLabel: (title: string) => `共享会话「${title}」的名字`,
+      namePlaceholder: "共享名字",
+      confirm: {
+        title: (title: string) => `把「${title}」共享到讨论`,
+        intro: "共享后：",
+        pointPermissions: "讨论里的人能 @ 它做任何事，权限和工具和你自己用时一样",
+        pointHistory: "它过去的对话可能随回答出现在讨论里",
+        pointServer: "回答和执行过程会存到团队服务器",
+        pointQuota: (agent: string) => `用的是你的 ${agent} 账号和额度`,
+        cancel: "取消",
+        submit: "共享",
+      },
+    },
   },
   /** 所有者收到的「申请共享」提醒。 */
   shareRequestToast: {
@@ -411,6 +464,10 @@ export const rooms = {
     addMembers: "没能添加成员",
     openShare: "没能开启共享",
     closeShare: "没能关闭共享",
+    openSessionShare: "没能共享会话",
+    updateSessionShare: "没能更新共享会话",
+    closeSessionShare: "没能关闭共享会话",
+    mentionSession: "没能准备 @ 这个会话",
     removeAgent: "没能移除这个 Agent",
     requestShare: "没能申请共享",
     resolveRequest: "没能处理申请",

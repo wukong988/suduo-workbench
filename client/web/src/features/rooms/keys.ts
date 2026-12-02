@@ -23,6 +23,10 @@ export const roomKeys = {
   threads: (roomId: string) => ["rooms", "room", roomId, "thread"] as const,
   thread: (roomId: string, rootId: string) => ["rooms", "room", roomId, "thread", rootId] as const,
   shares: (roomId: string) => ["rooms", "room", roomId, "shares"] as const,
+  /** 讨论里的共享会话列表（讨论与会话互通 S1）。 */
+  sessionShares: (roomId: string) => ["rooms", "room", roomId, "session-shares"] as const,
+  /** 这台电脑上、讨论所在项目里的主会话（@ 面板与共享面板「我的会话」）。 */
+  mySessions: (roomId: string) => ["rooms", "room", roomId, "my-sessions"] as const,
   shareRequests: (roomId: string) => ["rooms", "room", roomId, "share-requests"] as const,
   /** 外部讨论里的改动提案（X6）。 */
   proposals: (roomId: string) => ["rooms", "room", roomId, "proposals"] as const,

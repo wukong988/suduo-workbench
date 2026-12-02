@@ -6,7 +6,7 @@ import { findEmptyMember, type SessionRouteSearch } from "../features/collab/mem
 import { RulesNotice } from "../features/collab/RulesNotice.js";
 import { ShareContext } from "../features/collab/share-context.js";
 import { knownAgentName } from "../features/agents/known-agents.js";
-import { formatExternalItemNumber } from "@suduo/cloud-contracts";
+import { formatExternalItemNumber, type RoomDto } from "@suduo/cloud-contracts";
 import { LarkSessionBanner, larkUnavailableInEvents } from "../features/lark/LarkSessionBanner.js";
 import { SharedDraftDialog } from "../features/collab/SharedDraftDialog.js";
 import { SnapshotDialog } from "../features/collab/SnapshotDialog.js";
@@ -31,6 +31,7 @@ import type {
   EventEnvelope,
   FileEntryDto,
   JsonValue,
+  LocalSessionShareDto,
   SessionContextDto,
   SessionDto,
   SessionMembersDto,
@@ -120,6 +121,9 @@ import { codexDefaults, SessionModelSwitcher, type CodexDefaults } from "../feat
 import { ContinueSessionDialog, SessionLinksBar, takePendingDraft } from "../features/sessions/session-links.js";
 import { CascadeStopDialog } from "../features/sessions/CascadeStopDialog.js";
 import { ReviewDialog } from "../features/sessions/ReviewDialog.js";
+import { SessionRoomShareBanner } from "../features/sessions/SessionRoomShareBanner.js";
+import { ShareSessionToRoomDialog } from "../features/sessions/ShareSessionToRoomDialog.js";
+import { listedActiveShares } from "../features/sessions/share-room.js";
 import { ChangesPanel } from "../components/ChangesPanel.js";
 import { usePersistentChoice, usePersistentState } from "../ui/use-persistent-state.js";
 import { INSPECTOR_SIDE_BY_SIDE_QUERY, useMediaQuery } from "../ui/use-breakpoint.js";
@@ -243,6 +247,8 @@ export function SessionRuntime(props: {
   listTitle?: string;
   /** 房间任务会话对应的房间话题（外壳的会话列表知道时给出）：只读说明里「在讨论里查看」的入口用。 */
   roomTask?: SessionRoomTaskDto | null;
+  /** 云端是否支持把本机会话共享到讨论（由页面通过 useCloudFeature("session_shares_v1") 传入）。 */
+  sessionSharesEnabled?: boolean;
   /** 会话本身改了（改名、审批档、模型）：通知列表刷新。 */
   onSessionChanged?(session: SessionDto): void;
 }) {
@@ -262,6 +268,14 @@ export function SessionRuntime(props: {
   /** 共享到需求（多 Agent 协作 S11）：正在预览的草稿、选回合的快照对话框。 */
   const [openDraftId, setOpenDraftId] = useState<string | null>(null);
   const [snapshotOpen, setSnapshotOpen] = useState(false);
+  /** 共享到讨论（讨论与会话互通 C1）：对话框开关、当前会话的共享列表、项目讨论列表。 */
+  const [shareToRoomOpen, setShareToRoomOpen] = useState(false);
+  const [roomShares, setRoomShares] = useState<LocalSessionShareDto[]>([]);
+  /** 每次取共享列表的序号：晚到的旧结果不盖掉新的（比如关闭后的重取）。 */
+  const roomSharesRequest = useRef(0);
+  const [projectRooms, setProjectRooms] = useState<RoomDto[]>([]);
+  const [projectRoomsLoading, setProjectRoomsLoading] = useState(false);
+  const [projectRoomsError, setProjectRoomsError] = useState<string | null>(null);
   // 并行试做的一版（S10）：会话头给「并行试做」比较视图的链接。
   const [trialId, setTrialId] = useState<string | null>(null);
   /** 接着做开出的新会话：输入框预填「接着 @原会话 继续：」（只预填，不自动发出）。 */
@@ -845,6 +859,123 @@ export function SessionRuntime(props: {
       .then((draft) => setOpenDraftId(draft.id))
       .catch((cause: unknown) => reportError(cause, "action"));
   };
+  /**
+   * 共享到讨论（讨论与会话互通 C1）：只在未归档的主会话（需求会话、项目会话，排除子会话、评审、试做、房间任务、已删除、已归档与无项目会话）
+   * 且云端功能标志 session_shares_v1 开启时出现。
+   */
+  const isMainSession =
+    session !== null &&
+    session.kind === "normal" &&
+    session.state !== "deleted" &&
+    session.state !== "archived" &&
+    session.relation !== "delegate" &&
+    session.relation !== "review" &&
+    session.relation !== "trial";
+  const remoteProjectId = context.status === "ready" ? context.value.remoteProjectId : null;
+  const canShareToRoom =
+    props.sessionSharesEnabled === true &&
+    isMainSession &&
+    context.status === "ready" &&
+    context.value.kind !== "none" &&
+    remoteProjectId !== null;
+  const refreshRoomShares = useCallback(() => {
+    if (!canShareToRoom) return;
+    const request = ++roomSharesRequest.current;
+    void Promise.resolve()
+      .then(() => api.listSessionRoomShares(props.sessionId))
+      .then((response) => {
+        if (roomSharesRequest.current === request) setRoomShares(response.items);
+      })
+      .catch(() => undefined);
+  }, [canShareToRoom, props.sessionId]);
+  /**
+   * 进会话时取一次；悬浮讨论窗口的共享面板或别处可能开、关这个会话的共享，回到这个窗口时再取（会话页不接云端事件）。
+   * 重取不先清空，免得横幅闪一下；focus 与 visibilitychange 一起来时只取一次。
+   */
+  useEffect(() => {
+    setRoomShares([]);
+    if (!canShareToRoom) return;
+    refreshRoomShares();
+    let last = Date.now();
+    const refresh = () => {
+      if (document.visibilityState !== "visible" || Date.now() - last < 2000) return;
+      last = Date.now();
+      refreshRoomShares();
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      roomSharesRequest.current += 1;
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [canShareToRoom, props.sessionId, refreshRoomShares]);
+  /** 横幅里有到期时间的共享，到最早那条的到期时刻再取一次，让过期的共享及时撤掉。 */
+  useEffect(() => {
+    if (!canShareToRoom) return;
+    const now = Date.now();
+    let nextExpiry: number | null = null;
+    for (const share of listedActiveShares(roomShares)) {
+      const raw = share.remote?.expiresAt;
+      if (raw == null) continue;
+      const at = Date.parse(raw);
+      if (!Number.isFinite(at) || at <= now) continue;
+      if (nextExpiry === null || at < nextExpiry) nextExpiry = at;
+    }
+    if (nextExpiry === null) return;
+    const timer = window.setTimeout(() => {
+      refreshRoomShares();
+    }, Math.min(nextExpiry - now, 2_147_483_647));
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [canShareToRoom, props.sessionId, roomShares, refreshRoomShares]);
+  useEffect(() => {
+    if (!shareToRoomOpen || remoteProjectId === null) return;
+    let cancelled = false;
+    setProjectRoomsLoading(true);
+    setProjectRoomsError(null);
+    void Promise.resolve()
+      .then(() => api.listProjectRooms(remoteProjectId))
+      .then((response) => {
+        if (!cancelled) setProjectRooms(response.items);
+      })
+      .catch((cause: unknown) => {
+        if (!cancelled) setProjectRoomsError(classifyFailure(cause).message);
+      })
+      .finally(() => {
+        if (!cancelled) setProjectRoomsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [shareToRoomOpen, remoteProjectId]);
+  const closeRoomShare = useCallback(
+    async (shareId: string) => {
+      try {
+        await api.closeSessionRoomShare(shareId);
+        showMessage(t.sessions.roomShare.dialog.closed, "success");
+        refreshRoomShares();
+      } catch (cause) {
+        reportError(cause, "action");
+      }
+    },
+    [refreshRoomShares, reportError, t],
+  );
+  const shareMenu =
+    canShare || canShareToRoom
+      ? {
+          ...(canShareToRoom ? { toRoom: () => setShareToRoomOpen(true) } : {}),
+          ...(canShare
+            ? {
+                ...(canAgentHandoff ? { handoff: requestHandoff } : {}),
+                writeHandoff,
+                snapshot: () => setSnapshotOpen(true),
+                ...(reporting === null ? {} : { reporting: { enabled: reporting, toggle: toggleReporting } }),
+              }
+            : {}),
+        }
+      : undefined;
   /** 会话在独立工作目录（并行试做的 worktree，S10）里干活：检查点是原目录的，不给「回到开始前」。 */
   const isolated = session?.workspacePath !== undefined;
   /** 文件树、预览、用编辑器打开、回答里的路径链接按会话的工作目录找文件（只在独立目录里的会话带上会话）。 */
@@ -1498,18 +1629,10 @@ export function SessionRuntime(props: {
                   },
                 }
               : {})}
-            {...(canShare
-              ? {
-                  onShare: {
-                    ...(canAgentHandoff ? { handoff: requestHandoff } : {}),
-                    writeHandoff,
-                    snapshot: () => setSnapshotOpen(true),
-                    ...(reporting === null ? {} : { reporting: { enabled: reporting, toggle: toggleReporting } }),
-                  },
-                }
-              : {})}
+            {...(shareMenu === undefined ? {} : { onShare: shareMenu })}
           />
         ) : null}
+        {session && canShareToRoom ? <SessionRoomShareBanner shares={roomShares} onCloseShare={closeRoomShare} /> : null}
         {session?.relation === "delegate" ? <DelegatedBar sessionId={session.id} routeSearch={routeSearch} /> : null}
         {session ? <SessionLinksBar links={session.links} /> : null}
         <RulesNotice status={rulesStatus} onApply={applyRules} />
@@ -1517,6 +1640,20 @@ export function SessionRuntime(props: {
           <ContinueSessionDialog session={session} open={continueOpen} onOpenChange={setContinueOpen} projectRoot={projectRoot === "" ? null : projectRoot} />
         ) : null}
         {session ? <ReviewDialog session={session} open={reviewOpen} onOpenChange={setReviewOpen} /> : null}
+        {session && canShareToRoom ? (
+          <ShareSessionToRoomDialog
+            session={session}
+            rooms={projectRooms}
+            roomsLoading={projectRoomsLoading}
+            roomsError={projectRoomsError}
+            requirementId={contextRequirement?.remoteRequirementId ?? null}
+            externalItemId={contextExternal?.externalItemId ?? null}
+            shares={roomShares}
+            open={shareToRoomOpen}
+            onOpenChange={setShareToRoomOpen}
+            onChanged={refreshRoomShares}
+          />
+        ) : null}
         <CascadeStopDialog
           open={cascadeTurn !== null}
           count={activeDelegations}

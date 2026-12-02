@@ -6,7 +6,7 @@ import { SchedulerCancelledError, TurnScheduler } from "../src/application/sched
 function setup() {
   let clock = 1_000;
   const scheduler = new TurnScheduler({ now: () => (clock += 1) });
-  const request = (sessionId: string, agentId: string, source: "user" | "delegate" = "user") =>
+  const request = (sessionId: string, agentId: string, source: "user" | "delegate" | "room" | "review" | "trial" = "user") =>
     scheduler.request({ sessionId, agentId, source, label: sessionId });
   const settled = async (promise: Promise<void>) => {
     let state = "pending";
@@ -127,5 +127,30 @@ describe("回合调度", () => {
     expect(scheduler.sessionQueued("s1")).toBe(true);
     expect(scheduler.cancelSession("s1", "archived")).toBe(1);
     await expect(queued.admitted).rejects.toMatchObject({ reason: "archived" });
+  });
+
+  it("runningSource 返回正在跑的回合来源，结束归 null，turnStarted 补登记的按 user 处理", async () => {
+    const { scheduler, request, settled } = setup();
+    expect(scheduler.runningSource("s1")).toBeNull();
+
+    request("s1", "codex", "room");
+    expect(scheduler.runningSource("s1")).toBe("room");
+    // 刚放行还在开的 room 回合收到 turn.started 时保持 room 来源。
+    scheduler.turnStarted({ sessionId: "s1", agentId: "codex", turnId: "t-room", label: "s1" });
+    expect(scheduler.runningSource("s1")).toBe("room");
+
+    const queuedUser = request("s1", "codex", "user");
+    expect(queuedUser.immediate).toBe(false);
+    scheduler.turnEnded("s1", "t-room");
+    expect(await settled(queuedUser.admitted)).toBe("admitted");
+    expect(scheduler.runningSource("s1")).toBe("user");
+    queuedUser.release();
+    expect(scheduler.runningSource("s1")).toBeNull();
+
+    // 运行时自己接着开的回合（未登记，由 turnStarted 补登记）按 user 处理。
+    scheduler.turnStarted({ sessionId: "s2", agentId: "claude-code", turnId: "t-auto", label: "s2" });
+    expect(scheduler.runningSource("s2")).toBe("user");
+    scheduler.turnEnded("s2", "t-auto");
+    expect(scheduler.runningSource("s2")).toBeNull();
   });
 });

@@ -104,6 +104,17 @@ export function StreamUserEntry({
   actions?: TurnViewActions | undefined;
   noticeContext?: NoticeStreamContext | undefined;
 }) {
+  // 讨论里真人发进共享会话的消息（带 source）：走 UserBubble，按 byOwner 区分样式，不按系统代发通知折叠。
+  if (message.source !== undefined) {
+    return (
+      <UserBubble
+        message={message}
+        inline={inline}
+        {...(actions === undefined ? {} : { actions })}
+        delegatedFromAgent={noticeContext?.delegatedFromAgent ?? null}
+      />
+    );
+  }
   const notice = message.notice;
   if (isSystemEventNotice(notice)) {
     return (

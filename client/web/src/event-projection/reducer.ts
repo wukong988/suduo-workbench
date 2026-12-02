@@ -5,6 +5,7 @@ import {
   type JsonValue,
   type MessageNoticeDto,
   type MessageNoticeKind,
+  type MessageRoomSourceDto,
 } from "@suduo/client-contracts";
 import {
   completedAgentMessageText,
@@ -63,6 +64,8 @@ export interface ConversationMessage {
   skills: string[];
   /** SuDuo 代发消息的标记（代发消息的展示 R1）；人自己打的消息与老消息为 undefined。 */
   notice?: MessageNoticeDto;
+  /** 讨论里真人发进共享会话的消息来源（message.submitted.payload.source）；普通消息与老消息为 undefined。 */
+  source?: MessageRoomSourceDto;
 }
 
 export interface ToolStep {
@@ -299,6 +302,7 @@ export function projectEvents(
         .filter((item) => item["type"] === "skill")
         .map((item) => String(item["name"] ?? "skill"));
       const notice = parseMessageNotice(payload["notice"]);
+      const source = parseMessageRoomSource(payload["source"]);
       messages.push({
         id: event.eventId,
         role: "user",
@@ -314,6 +318,7 @@ export function projectEvents(
         attachmentItems,
         skills,
         ...(notice === undefined ? {} : { notice }),
+        ...(source === undefined ? {} : { source }),
       });
       continue;
     }
@@ -725,11 +730,55 @@ function parseMessageNotice(raw: JsonValue | undefined): MessageNoticeDto | unde
   return notice;
 }
 
-/** 输入框「上翻上一条」用的最近一条人手打的消息：跳过所有带 notice 的代发消息（代发消息的展示 R3）。 */
+function parseMessageRoomSource(raw: JsonValue | undefined): MessageRoomSourceDto | undefined {
+  if (raw === null || raw === undefined || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const record = raw as Record<string, JsonValue>;
+  if (record["kind"] !== "room") return undefined;
+  const roomId = record["roomId"];
+  const roomName = record["roomName"];
+  const threadRootId = record["threadRootId"];
+  const messageId = record["messageId"];
+  const runId = record["runId"];
+  const authorRaw = record["author"];
+  const byOwner = record["byOwner"];
+  if (
+    typeof roomId !== "string" ||
+    roomId === "" ||
+    typeof roomName !== "string" ||
+    typeof threadRootId !== "string" ||
+    typeof messageId !== "string" ||
+    typeof runId !== "string" ||
+    typeof byOwner !== "boolean" ||
+    authorRaw === null ||
+    authorRaw === undefined ||
+    typeof authorRaw !== "object" ||
+    Array.isArray(authorRaw)
+  ) {
+    return undefined;
+  }
+  const author = authorRaw as Record<string, JsonValue>;
+  const authorId = author["id"];
+  const authorName = author["displayName"];
+  if (typeof authorId !== "string" || typeof authorName !== "string") return undefined;
+  const request = record["request"];
+  return {
+    kind: "room",
+    roomId,
+    roomName,
+    threadRootId,
+    messageId,
+    runId,
+    author: { id: authorId, displayName: authorName },
+    byOwner,
+    ...(typeof request === "string" ? { request } : {}),
+  };
+}
+
+/** 输入框「上翻上一条」用的最近一条人手打的消息：跳过所有带 notice 的代发消息与讨论发进来的消息。 */
 export function lastManualUserText(messages: readonly ConversationMessage[]): string | null {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
-    if (message !== undefined && message.role === "user" && message.notice === undefined) {
+    if (message !== undefined && message.role === "user" && message.notice === undefined && message.source === undefined) {
       return message.text;
     }
   }

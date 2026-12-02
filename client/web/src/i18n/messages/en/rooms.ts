@@ -161,6 +161,30 @@ export const rooms = {
     listLabel: "Choose a person or agent to @",
     people: "People",
     agents: "Agents",
+    sessions: "Sessions",
+    mySessions: "My sessions (only visible to you)",
+    newSession: "+ New session…",
+    sessionScope: {
+      requirement: (number: number) => `Requirement #${String(number)}`,
+      project: "Project",
+    },
+    mySessionNote: {
+      unshared: "Not shared",
+      archived: "Archived",
+    },
+    newSessionDialog: {
+      title: "New session",
+      requirementDescription: (code: string) => `Start a new session for ${code} and @ it in this message.`,
+      projectDescription: "Start a new project session and @ it in this message.",
+      agentLabel: "Choose an agent",
+      loading: "Loading local agents…",
+      loadFailed: (message: string) => `Couldn't load local agents: ${message}`,
+      noUsable: "No usable local agent is available. Install or enable one in Settings first.",
+      agentNotReady: (agent: string, status: string) => `${agent} · ${status}`,
+      createFailed: (message: string) => `Couldn't start the session: ${message}`,
+      cancel: "Cancel",
+      submit: "Create and @",
+    },
     everyone: "everyone",
     everyoneNote: "Notifies everyone; doesn't call agents",
     online: "Online",
@@ -194,6 +218,7 @@ export const rooms = {
   agent: {
     name: (owner: string, agent: string) => `${owner}'s ${agent}`,
     withDevice: (owner: string, agent: string, device: string) => `${owner}'s ${agent} · ${device}`,
+    sessionName: (owner: string, agent: string, name: string) => `${owner}'s ${agent} · “${name}”`,
     available: "Available",
     offline: "Offline",
   },
@@ -209,6 +234,9 @@ export const rooms = {
     stopping: "Stopping…",
     ahead: (count: number) => `${String(count)} ahead in queue`,
     queuedAhead: (status: string, count: number) => `${status} (${String(count)} ahead)`,
+    /** Shared-session progress (room ↔ session bridge): still queued in the owner's session / waiting for the owner to approve. */
+    queuedInSession: (count: number) => `Queued in the session, ${String(count)} ahead`,
+    awaitingOwnerApproval: "Waiting for the owner's approval",
     lineLabel: (agent: string, status: string) => `${agent}: ${status}. Open thread`,
     stop: "Stop",
     stopLabel: (agent: string) => `Stop the task for ${agent}`,
@@ -257,6 +285,9 @@ export const rooms = {
       local_service_restarted: "Run interrupted (the owner's local service restarted)",
       result_not_delivered: "The result couldn't be sent back to the room. See the room task session on the owner's computer.",
       start_connection_lost: "Lost the connection to the requirements service while starting, so this didn't run. You can retry.",
+      session_missing: "The shared session can't be found on this computer (it may have been deleted)",
+      session_gone: "The shared session was archived or deleted",
+      owner_cancelled: "The owner removed this request from the session's queue",
       turn_failed: {
         codexError: {
           contextWindowExceeded:
@@ -348,6 +379,7 @@ export const rooms = {
           ? `${agent} can't be shared in rooms: it can't keep room tasks out of your SuDuo data folder and agent sign-in files (a symlink in the project or the project's Git repository can get around it). @-mentions of it in rooms won't run. Use Codex or Claude Code instead.`
           : `${agent} can't be shared in rooms: it can't yet guarantee that room tasks stay out of your SuDuo data folder and agent sign-in files. @-mentions of it in rooms won't run. Use Codex or Claude Code instead.`,
       removeLabel: (agent: string) => `Stop offering ${agent} in rooms (you can add it again later)`,
+      sessionShareInUse: "In use by a session shared in a room",
       subscriptionNote:
         "Personal subscriptions (like Claude Pro / Max or ChatGPT Plus / Pro) are designed for individual use. For long-term team use, consider the vendor's team or enterprise plans (like Claude Team / Enterprise or ChatGPT Business) or an API key.",
       switchLabel: (agent: string) => `Share ${agent} in this room`,
@@ -364,6 +396,25 @@ export const rooms = {
       activeRuns: (count: number, queued: number) => `Running ${String(count)} room tasks${queued > 0 ? `, ${String(queued)} more queued` : ""}`,
       queued: (count: number) => plural("en", count, { one: "1 task queued", other: `${String(count)} tasks queued` }),
     },
+    mySessions: {
+      title: "My sessions",
+      loadFailed: (message: string) => `Couldn't load your sessions: ${message}`,
+      empty: "No local main sessions in this project can be shared yet.",
+      durationLabel: "How long to share sessions",
+      switchLabel: (title: string) => `Share session “${title}” in this room`,
+      nameLabel: (title: string) => `Shared name for session “${title}”`,
+      namePlaceholder: "Shared name",
+      confirm: {
+        title: (title: string) => `Share “${title}” in this room`,
+        intro: "Once shared:",
+        pointPermissions: "People in this room can @ it to do anything, with the same permissions and tools you use",
+        pointHistory: "Its earlier conversation may appear in the room as part of its replies",
+        pointServer: "Its replies and run details are stored on the team server",
+        pointQuota: (agent: string) => `It uses your ${agent} account and usage quota`,
+        cancel: "Cancel",
+        submit: "Share",
+      },
+    },
   },
   shareRequestToast: {
     message: (requester: string, room: string | null, agent: string, device: string) =>
@@ -379,6 +430,10 @@ export const rooms = {
     addMembers: "Couldn't add members",
     openShare: "Couldn't share the agent",
     closeShare: "Couldn't stop sharing",
+    openSessionShare: "Couldn't share the session",
+    updateSessionShare: "Couldn't update the shared session",
+    closeSessionShare: "Couldn't stop sharing the session",
+    mentionSession: "Couldn't prepare this session for @",
     removeAgent: "Couldn't remove the agent",
     requestShare: "Couldn't send the request",
     resolveRequest: "Couldn't handle the request",

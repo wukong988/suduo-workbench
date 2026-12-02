@@ -41,6 +41,13 @@ afterEach(async () => {
   vi.clearAllMocks();
 });
 
+/** 切会话时会话区按会话 id 重挂：卸掉整个输入框再挂一个新的。 */
+async function remount(element: ReactElement): Promise<HTMLDivElement> {
+  await act(async () => root?.unmount());
+  container?.remove();
+  return render(element);
+}
+
 /** 受控 textarea 必须走原生 setter + input 事件，React 才会收到 onChange。 */
 async function type(node: HTMLElement, value: string): Promise<void> {
   const textarea = node.querySelector<HTMLTextAreaElement>(
@@ -194,6 +201,63 @@ describe("Composer 草稿保全（PR1）", () => {
 
     expect(textareaOf(node).value).toBe("新会话里刚打的字");
     expect(onMessageAccepted).not.toHaveBeenCalled();
+  });
+});
+
+describe("Composer 草稿按会话保留", () => {
+  it("切到别的会话再切回来：没发的字、传好的附件和选中的技能都还在", async () => {
+    apiMocks.uploadAttachment.mockResolvedValueOnce(attachment("att-1"));
+    let node = await render(composer({ skillPath: "/skills/review" }));
+    await type(node, "写了一半还没发");
+    await upload(node, "shot.png");
+
+    node = await remount(composer({ sessionId: "s2" }));
+    expect(textareaOf(node).value).toBe("");
+    expect(attachmentIds(node)).toEqual([]);
+
+    const onSkillPath = vi.fn();
+    node = await remount(composer({ onSkillPath }));
+    expect(textareaOf(node).value).toBe("写了一半还没发");
+    expect(attachmentIds(node)).toEqual(["att-1"]);
+    expect(onSkillPath).toHaveBeenCalledWith("/skills/review");
+  });
+
+  it("同一个输入框换会话：各自的草稿各自保留", async () => {
+    const node = await render(composer());
+    await type(node, "会话一的草稿");
+    await rerender(composer({ sessionId: "s2" }));
+    expect(textareaOf(node).value).toBe("");
+    await type(node, "会话二的草稿");
+    await rerender(composer());
+    expect(textareaOf(node).value).toBe("会话一的草稿");
+    await rerender(composer({ sessionId: "s2" }));
+    expect(textareaOf(node).value).toBe("会话二的草稿");
+  });
+
+  it("发出后马上切走：结果回来时把发出的那份从草稿里去掉，切回来不再看到", async () => {
+    const gate = deferred<SendMessageAccepted>();
+    apiMocks.sendMessage.mockReturnValue(gate.promise);
+    let node = await render(composer());
+    await type(node, "已经发出去的话");
+    await clickSend(node);
+
+    await remount(composer({ sessionId: "s2" }));
+    await act(async () => {
+      gate.resolve(accepted);
+      await gate.promise;
+    });
+
+    node = await remount(composer());
+    expect(textareaOf(node).value).toBe("");
+  });
+
+  it("发出后切走、发送失败：切回来草稿还在", async () => {
+    apiMocks.sendMessage.mockRejectedValueOnce(new Error("offline"));
+    await render(composer());
+    await type(container!, "没发出去的话");
+    await clickSend(container!);
+    const node = await remount(composer());
+    expect(textareaOf(node).value).toBe("没发出去的话");
   });
 });
 

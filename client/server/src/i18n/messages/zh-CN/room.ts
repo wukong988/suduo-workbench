@@ -4,6 +4,7 @@
  */
 export const room = {
   codexNotRemovable: "Codex 是本机默认登记的 Agent，不能去掉",
+  kindUsedBySessionShare: "这个种类有会话正共享在讨论里，先关闭共享",
   /** 这台电脑上的这家 Agent 不能执行讨论里的任务（多 Agent S6，ADR-0009 只读红线）。 */
   agentNotReadOnly: (name: string) => `${name} 做不到只读（可能不经询问就写文件），不能共享进讨论、不执行讨论里的任务`,
   agentDisabled: (name: string) => `${name} 在这台电脑的 AI Agent 设置里停用了，不执行讨论里的任务`,

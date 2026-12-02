@@ -461,6 +461,18 @@ describe("共享 Agent 面板：英文", () => {
       "Your local agent isn't registered yet. It registers automatically once you sign in and open SuDuo on this computer.",
     );
   });
+
+  it("sessionShareKinds 说明是英文且不含中文", async () => {
+    const myOpencode = agent({ id: "agent-me-oc", kind: "opencode", owner: ME, deviceName: "MacBook Air", label: "Alex's OpenCode · MacBook Air", activeShareCount: 0 });
+    apiMocks.getSelfAgent.mockResolvedValue(ready({ agents: [myAgent, myOpencode], sessionShareKinds: ["opencode"] }));
+    apiMocks.listRoomShares.mockResolvedValue({ items: [] });
+    apiMocks.listAgents.mockResolvedValue({ items: [myAgent, myOpencode] });
+    apiMocks.listShareRequests.mockResolvedValue({ items: [] });
+    apiMocks.listRequirementsMappings.mockResolvedValue({ items: [{ remoteProjectId: "p1", localProjectId: "l1", rootPath: "/code/p1", localProjectName: "p1", lastValidatedAt: 0 }] });
+    const node = await render(<ShareAgentPanel room={defaultRoom} meId={ME.id} />);
+    expect(q(node, "my-agent-session-share-in-use")?.textContent).toBe("In use by a session shared in a room");
+    expect(node.textContent).not.toMatch(CJK);
+  });
 });
 
 describe("需求下的讨论：英文", () => {

@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
-import type { JsonValue, RuntimeRegistry, StartThreadResult } from "@suduo/client-contracts";
+import type { JsonValue, MessageRoomSourceDto, RuntimeRegistry, StartThreadResult } from "@suduo/client-contracts";
 import type { EventLedger } from "../src/application/event-ledger.js";
 import { closeQueuedAfterRestart, closeRunningTurnsAfterRestart, MessageService } from "../src/application/message-service.js";
 import type { RuntimeSupervisor } from "../src/application/runtime-supervisor.js";
-import { TurnScheduler } from "../src/application/scheduler/turn-scheduler.js";
+import { SchedulerCancelledError, TurnScheduler } from "../src/application/scheduler/turn-scheduler.js";
 import { WorkspaceContextResolver } from "../src/application/workspace-context.js";
 import { openBetterSqlite3Database } from "../src/infrastructure/db/better-sqlite3-database.js";
 import { runMigrations } from "../src/infrastructure/db/migration-runner.js";
@@ -276,6 +276,156 @@ describe("发消息经本机调度", () => {
     context.scheduler.cancelSession(room.id);
     expect(await waiting).toBeInstanceOf(Error);
     expect(context.events.filter((event) => event.sessionId === room.id).at(-1)).toMatchObject({ type: "turn.dequeued", payload: { reason: "cancelled" } });
+  });
+
+  it("separateTurn 在会话正跑时排队不并入；来源非 user 时也不并入", async () => {
+    const context = setup();
+    const a = context.newSession("A");
+    const first = await context.send(a.id, "one");
+    expect(first.turnRef?.turnId).toBe("turn-1");
+
+    // 情况 1：传了 separateTurn，即使来源是 user 也排队，不并入。
+    const separated = await context.send(a.id, "two", { separateTurn: true });
+    expect(separated.queued).toEqual({ itemId: expect.any(String), position: 1 });
+    expect(separated.turnRef).toBeNull();
+    expect(context.started).toEqual([a.id]);
+
+    // 结束第一轮后，排队的第二轮单独开回合。
+    context.scheduler.turnEnded(a.id, "turn-1");
+    await context.flush();
+    expect(context.started).toEqual([a.id, a.id]);
+
+    // 情况 2：来源非 user（如 room），即使没传 separateTurn 也不走并入捷径。
+    const b = context.newSession("B");
+    await context.send(b.id, "user-first");
+    const fromRoom = await context.send(b.id, "room-second", { source: "room" });
+    expect(fromRoom.queued).toEqual({ itemId: expect.any(String), position: 1 });
+    expect(fromRoom.turnRef).toBeNull();
+  });
+
+  it("正跑讨论回合时用户消息也排队；正跑用户回合时用户消息照旧走捷径", async () => {
+    const context = setup();
+    const shared = context.newSession("共享会话");
+    const roomFirst = await context.send(shared.id, "讨论请求", { source: "room", separateTurn: true });
+    expect(roomFirst.queued).toBeUndefined();
+    expect(roomFirst.turnRef?.turnId).toBe("turn-1");
+    expect(context.scheduler.runningSource(shared.id)).toBe("room");
+
+    // 正在跑讨论触发的回合：主人发的消息排队，不并入。
+    const ownerFollowup = await context.send(shared.id, "主人私话");
+    expect(ownerFollowup.queued).toEqual({ itemId: expect.any(String), position: 1 });
+    expect(ownerFollowup.turnRef).toBeNull();
+    expect(context.started).toEqual([shared.id]);
+
+    // 讨论回合结束后，主人的消息开始跑（来源为 user）；此时主人再发消息照旧走捷径并入。
+    context.scheduler.turnEnded(shared.id, "turn-1");
+    await context.flush();
+    expect(context.started).toEqual([shared.id, shared.id]);
+    expect(context.scheduler.runningSource(shared.id)).toBe("user");
+
+    const ownerMerged = await context.send(shared.id, "补充一句");
+    expect(ownerMerged.queued).toBeUndefined();
+    expect(context.started).toEqual([shared.id, shared.id, shared.id]);
+    expect(context.scheduler.snapshot().running).toHaveLength(1);
+  });
+
+  it("onQueued 在排队时同步调用（waitForTurn 为 false 与 true 都调），立即放行时不调用", async () => {
+    const context = setup();
+    const session = context.newSession("S");
+    const immediateCalls: Array<[string, number]> = [];
+    await context.send(session.id, "first", { onQueued: (itemId, position) => immediateCalls.push([itemId, position]) });
+    expect(immediateCalls).toEqual([]);
+
+    // waitForTurn: false
+    const nonWaitingCalls: Array<[string, number]> = [];
+    const second = await context.send(session.id, "second", {
+      separateTurn: true,
+      onQueued: (itemId, position) => nonWaitingCalls.push([itemId, position]),
+    });
+    expect(nonWaitingCalls).toEqual([[second.queued!.itemId, 1]]);
+
+    // waitForTurn: true，在 await ticket.admitted 之前同步触发
+    const waitingCalls: Array<[string, number]> = [];
+    const thirdPromise = context.send(session.id, "third", {
+      source: "room",
+      separateTurn: true,
+      waitForTurn: true,
+      onQueued: (itemId, position) => waitingCalls.push([itemId, position]),
+    });
+    // 让 send 前半段的 async（ensureReadyOrRebuild / mapContent）跑完，进入排队
+    await context.flush();
+    expect(waitingCalls).toHaveLength(1);
+    expect(waitingCalls[0]).toEqual([expect.any(String), 2]);
+
+    // 释放前面两轮，third 正常放行
+    context.scheduler.turnEnded(session.id, "turn-1");
+    await context.flush();
+    context.scheduler.turnEnded(session.id, "turn-2");
+    expect((await thirdPromise).turnRef?.turnId).toBe("turn-3");
+  });
+
+  it("roomSource 写进 message.submitted.payload.source，未传时不写 source", async () => {
+    const context = setup();
+    const session = context.newSession("S");
+    const roomSource: MessageRoomSourceDto = {
+      kind: "room",
+      roomId: "room-1",
+      roomName: "导出接口讨论",
+      threadRootId: "msg-root",
+      messageId: "msg-42",
+      runId: "run-9",
+      author: { id: "u-wang", displayName: "小王" },
+      byOwner: false,
+    };
+    await context.send(session.id, "帮忙看下导出接口", { source: "room", separateTurn: true, roomSource });
+    const submittedWithRoom = context.events.find((event) => event.type === "message.submitted");
+    expect(submittedWithRoom?.payload).toMatchObject({ source: roomSource });
+
+    const plainSession = context.newSession("Plain");
+    await context.send(plainSession.id, "普通消息");
+    const submittedPlain = context.events.find((event) => event.sessionId === plainSession.id && event.type === "message.submitted");
+    expect(submittedPlain?.payload).not.toHaveProperty("source");
+  });
+
+  it("按项取消只取消这一项，同一会话里别的排队项照常放行，waitForTurn 收到 SchedulerCancelledError", async () => {
+    const context = setup();
+    const session = context.newSession("S");
+    const first = await context.send(session.id, "running-turn");
+    expect(first.turnRef?.turnId).toBe("turn-1");
+
+    let roomItemId: string | null = null;
+    const roomWaiting = context
+      .send(session.id, "room-task", {
+        source: "room",
+        separateTurn: true,
+        waitForTurn: true,
+        onQueued: (itemId) => {
+          roomItemId = itemId;
+        },
+      })
+      .catch((error: unknown) => error);
+    await context.flush();
+    expect(roomItemId).not.toBeNull();
+
+    // 同一会话里再排一条主人消息
+    const ownerQueued = await context.send(session.id, "owner-next");
+    expect(ownerQueued.queued?.position).toBe(2);
+
+    // 按项取消讨论那一项，不影响主人的排队项
+    expect(context.scheduler.cancel(roomItemId!, "owner_cancelled")).toBe(true);
+    const error = await roomWaiting;
+    expect(error).toBeInstanceOf(SchedulerCancelledError);
+    expect((error as SchedulerCancelledError).reason).toBe("owner_cancelled");
+    expect(context.scheduler.position(ownerQueued.queued!.itemId)).toBe(1);
+
+    // 正在跑的回合结束后，主人的排队项照常放行
+    context.scheduler.turnEnded(session.id, "turn-1");
+    await context.flush();
+    expect(context.started).toEqual([session.id, session.id]);
+    expect(context.events.filter((event) => event.type === "turn.dequeued").map((event) => event.payload)).toEqual([
+      expect.objectContaining({ queueItemId: roomItemId, reason: "owner_cancelled" }),
+      expect.objectContaining({ queueItemId: ownerQueued.queued!.itemId, reason: "started", turnId: "turn-2" }),
+    ]);
   });
 });
 

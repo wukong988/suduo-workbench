@@ -9,6 +9,7 @@ import type {
   LarkRecordDto,
   LarkRoomTaskNoticeDto,
   Locale,
+  MessageRoomSourceDto,
   SendMessageAccepted,
   SendMessageRequest,
   SessionDto,
@@ -20,6 +21,8 @@ import {
   type AgentDto,
   type AgentRunContextCode,
   type AgentRunContextFields,
+  type AgentRunProgressCode,
+  type AgentRunProgressParamMap,
   type AgentRunProgressRequest,
   type AgentRunReason,
   type AgentRunSummaryDto,
@@ -29,8 +32,13 @@ import {
   type RoomEventDto,
   type RoomMessageDto,
 } from "@suduo/cloud-contracts";
-import type { EventRepository } from "../../infrastructure/db/repositories/event-repository.js";
+import type { EventRecord, EventRepository } from "../../infrastructure/db/repositories/event-repository.js";
 import type { ProjectRepository } from "../../infrastructure/db/repositories/project-repository.js";
+import type {
+  RoomSessionShareRecord,
+  RoomSessionShareRepository,
+} from "../../infrastructure/db/repositories/room-session-share-repository.js";
+import type { RoomSessionThreadRepository } from "../../infrastructure/db/repositories/room-session-thread-repository.js";
 import type {
   RoomTaskSessionRecord,
   RoomTaskSessionRepository,
@@ -41,11 +49,12 @@ import type { RequirementsRemoteClient } from "../../infrastructure/requirements
 import { messagesFor, type ServerMessages } from "../../i18n/messages/index.js";
 import { errorTextOf, renderText, type ErrorText } from "../api-error.js";
 import type { RemoteEventsSignal } from "../remote-events-hub.js";
+import { SchedulerCancelledError } from "../scheduler/turn-scheduler.js";
 import { toolFormat } from "../session-tools/format.js";
 import type { ExternalToolTarget } from "../session-tools/lark-tools.js";
 import type { RoomExternalSetup, RoomSetupInput, ThreadSetup } from "../session-tools/session-context.js";
 import { ApiError } from "../api-error.js";
-import { buildRoomTurnInput, rebuiltTopicSection, roomTaskTitle } from "./context.js";
+import { buildRoomTurnInput, buildSessionRoomInput, rebuiltTopicSection, roomTaskTitle } from "./context.js";
 import {
   RunProgressTracker,
   compactRunEvents,
@@ -115,13 +124,34 @@ export interface RoomAgentRunnerDependencies {
       sessionId: string,
       input: SendMessageRequest,
       idempotencyKey: string,
-      options?: { source?: "room"; label?: string; waitForTurn?: boolean },
+      options?: {
+        source?: "room";
+        label?: string;
+        waitForTurn?: boolean;
+        separateTurn?: boolean;
+        roomSource?: MessageRoomSourceDto;
+        onQueued?: (itemId: string, position: number) => void;
+      },
     ): Promise<SendMessageAccepted>;
   };
   interrupts: { interrupt(sessionId: string, input: InterruptRequest): Promise<unknown> };
-  /** 撤掉这个会话在本机队列里排着的回合（排队中被叫停时，S8）。 */
+  /** 撤掉这个会话在本机队列里排着的回合（房间任务排队中被叫停时，S8）。 */
   cancelQueued?: (sessionId: string) => void;
-  events: Pick<EventRepository, "maxSeq" | "listAfter" | "hasTurnTerminal">;
+  /** 按排队项取消（讨论与会话互通 S1b：共享会话路径只取消这一项，不动同一会话里的其他排队项）。 */
+  cancelQueuedItem?: (itemId: string, reason?: string) => boolean;
+  /** 查排队项在会话队列里的当前位置（不在队里返回 null）。 */
+  queuePosition?: (itemId: string) => number | null;
+  /** 本机共享会话记录（讨论与会话互通 S1b）。 */
+  sessionShares?: Pick<RoomSessionShareRepository, "getByRemoteShareId">;
+  /** 共享会话在房间话题里已经看过的最后一条消息序号（讨论与会话互通 S1b）。 */
+  sessionThreads?: Pick<RoomSessionThreadRepository, "getLastSeenSeq" | "advance">;
+  /** 当前连着的远程需求服务地址（用于按 server_origin 区分共享记录）。 */
+  serverOrigin?: () => string | null;
+  /** 会话主线程的工具清单里有没有指定工具（例如 S2 的 suduo_room_read）。 */
+  sessionHasTool?: (sessionId: string, toolName: string) => boolean;
+  /** 同步时顺带补关之前关闭失败的已归档 / 已删除会话的共享。 */
+  reconcileClosedShares?: () => Promise<void>;
+  events: Pick<EventRepository, "maxSeq" | "listAfter" | "hasTurnTerminal" | "getBySeq">;
   broker: { subscribe(sessionId: string, listener: (event: EventEnvelope<string, JsonValue>) => void): () => void };
   context: {
     roomSetup(input: RoomSetupInput): Promise<ThreadSetup>;
@@ -149,6 +179,8 @@ export interface RoomAgentRunnerDependencies {
   syncIntervalMs?: number;
   /** 开始任务失败后安排同步重取的退避间隔。 */
   startRetryMs?: readonly number[];
+  /** 单次扫描账本事件的最大条数，默认 20000（测试可注入更小值验证扫描起点）。 */
+  eventsMax?: number;
   now?(): number;
   log?(line: Record<string, unknown>): void;
 }
@@ -186,6 +218,10 @@ interface ActiveRun {
   context: AgentRunContextFields;
   sessionId: string | null;
   turnId: string | null;
+  /** 共享会话路径：排队项 ID（停止时按项取消，不调 cancelSession）。 */
+  queueItemId: string | null;
+  /** 本次任务是否走共享会话路径。 */
+  isSessionPath: boolean;
   stopRequested: boolean;
   interruptSent: boolean;
   /** 执行中收到停止时唤醒等待（还没发回合时直接以「已停止」收尾）。 */
@@ -199,6 +235,9 @@ const EVENTS_PAGE = 500;
 const REPLY_MAX = 100_000;
 const REASON_MAX = 2_000;
 const EVENTS_MAX = 20_000;
+
+/** 讨论来的消息记在 payload.source.request 里的触发消息正文上限（界面显示用，模型拿到的是整段输入）。 */
+const ROOM_SOURCE_REQUEST_MAX = 4000;
 
 export class RoomAgentRunner {
   private readonly queue = new Map<string, AgentRunSummaryDto>();
@@ -235,6 +274,7 @@ export class RoomAgentRunner {
   private readonly reportRetryMs: readonly number[];
   private readonly syncIntervalMs: number;
   private readonly startRetryMs: readonly number[];
+  private readonly eventsMax: number;
   private readonly now: () => number;
 
   constructor(private readonly deps: RoomAgentRunnerDependencies) {
@@ -245,6 +285,7 @@ export class RoomAgentRunner {
     this.reportRetryMs = deps.reportRetryMs ?? [2_000, 5_000];
     this.syncIntervalMs = deps.syncIntervalMs ?? 60_000;
     this.startRetryMs = deps.startRetryMs ?? [5_000, 15_000, 30_000, 60_000];
+    this.eventsMax = deps.eventsMax ?? EVENTS_MAX;
     this.now = deps.now ?? Date.now;
   }
 
@@ -308,6 +349,11 @@ export class RoomAgentRunner {
     const agents = this.deps.presence.currentAgents();
     if (agents.length === 0 || this.stopped) {
       return;
+    }
+    try {
+      await this.deps.reconcileClosedShares?.();
+    } catch (error) {
+      this.log({ event: "suduo.room_run.reconcile_shares_failed", message: logMessageOf(error) });
     }
     try {
       // 先重发没回写成功的结果（远程 complete / finish 是合并语义：已完成的原样返回，
@@ -429,7 +475,7 @@ export class RoomAgentRunner {
       const next = this.nextQueued();
       if (next === null) break;
       this.queue.delete(next.id);
-      const topic = topicKey(next);
+      const topic = this.concurrencyKey(next);
       this.busyTopics.add(topic);
       void this.execute(next)
         .catch((error: unknown) => {
@@ -442,16 +488,33 @@ export class RoomAgentRunner {
     }
   }
 
-  /** 按远程的排队顺序（前面还有几个）取下一个能开的（话题没被占着）；同位置按创建时间。 */
+  /** 按远程的排队顺序（前面还有几个）取下一个能开的（话题 / 共享会话没被占着）；同位置按创建时间。 */
   private nextQueued(): AgentRunSummaryDto | null {
     let best: AgentRunSummaryDto | null = null;
     for (const run of this.queue.values()) {
-      if (this.busyTopics.has(topicKey(run))) continue;
+      if (this.busyTopics.has(this.concurrencyKey(run))) continue;
       if (best === null || compareQueued(run, best) < 0) {
         best = run;
       }
     }
     return best;
+  }
+
+  /** 并发键：共享会话按 session:<sessionId>（查不到本机记录时用 share:<id>）；房间任务按话题键。 */
+  private concurrencyKey(run: AgentRunSummaryDto): string {
+    const share = run.sessionShare ?? null;
+    if (share !== null) {
+      const local = this.lookupSessionShare(share.id);
+      return local !== null ? `session:${local.sessionId}` : `share:${share.id}`;
+    }
+    return topicKey(run);
+  }
+
+  private lookupSessionShare(remoteShareId: string): RoomSessionShareRecord | null {
+    const shares = this.deps.sessionShares;
+    if (shares === undefined) return null;
+    const origin = this.deps.serverOrigin?.() ?? null;
+    return shares.getByRemoteShareId(remoteShareId, origin);
   }
 
   private async execute(queued: AgentRunSummaryDto): Promise<void> {
@@ -490,6 +553,8 @@ export class RoomAgentRunner {
       context: {},
       sessionId: null,
       turnId: null,
+      queueItemId: null,
+      isSessionPath: started.run.sessionShare != null,
       stopRequested: started.run.stopRequested,
       interruptSent: false,
       onStop: null,
@@ -524,6 +589,9 @@ export class RoomAgentRunner {
   }
 
   private async runTurn(active: ActiveRun, agent: AgentDto): Promise<Outcome> {
+    if (active.run.sessionShare != null) {
+      return this.runSessionTurn(active, agent);
+    }
     const run = active.run;
     if (active.stopRequested) {
       return { kind: "stopped", reason: { code: "stopped_before_start", params: {} } };
@@ -592,6 +660,82 @@ export class RoomAgentRunner {
         ? (this.deps.context.roomExternalRefresh?.(external, agent.owner.displayName, locale) ?? null)
         : null;
     return this.executeTurn(active, record.sessionId, refresh === null ? input.text : `${refresh}\n\n${input.text}`, trigger.seq, room.name);
+  }
+
+  /**
+   * 共享会话路径（讨论与会话互通 S1b，技术设计 4.3）：
+   * - 按 remote_share_id 查本机记录与主会话；不做只读检查，不建房间任务会话，不碰 room_task_sessions；
+   * - 拼装带来源、未看过话题消息的输入，以 separateTurn + roomSource 放进主会话队列；
+   * - 排队期回写 queued_in_session，执行中跟踪 approval.requested 回写 awaiting_owner_approval，
+   *   停止时按排队项取消或按 turnId 中断；结束后更新 room_session_threads.last_seen_seq。
+   */
+  private async runSessionTurn(active: ActiveRun, agent: AgentDto): Promise<Outcome> {
+    const run = active.run;
+    if (active.stopRequested) {
+      return { kind: "stopped", reason: { code: "stopped_before_start", params: {} } };
+    }
+    const shareRef = run.sessionShare!;
+    const shareRecord = this.lookupSessionShare(shareRef.id);
+    if (shareRecord === null) {
+      return { kind: "failed", reason: { code: "session_missing", params: {} } };
+    }
+    const session = this.deps.sessionRecords.getById(shareRecord.sessionId);
+    if (session === null) {
+      return { kind: "failed", reason: { code: "session_missing", params: {} } };
+    }
+    if (session.state === "archived" || session.state === "deleted") {
+      return { kind: "failed", reason: { code: "session_gone", params: {} } };
+    }
+    const room = await this.deps.remote.getRoom(run.roomId);
+    const thread = await this.loadThread(room.id, run.threadRootId);
+    const trigger = thread.find((message) => message.id === run.triggerMessageId) ?? null;
+    if (trigger === null) {
+      return { kind: "failed", reason: { code: "trigger_message_missing", params: {} } };
+    }
+    if (active.stopRequested) {
+      return { kind: "stopped", reason: { code: "stopped_before_start", params: {} } };
+    }
+    active.sessionId = session.id;
+    const root = thread.find((message) => message.id === run.threadRootId) ?? trigger;
+    const author = trigger.author ?? run.triggeredBy;
+    const byOwner = author.id === agent.owner.id;
+    const lastSeenSeq = this.deps.sessionThreads?.getLastSeenSeq(session.id, room.id, run.threadRootId) ?? 0;
+    const hasRoomRead = this.deps.sessionHasTool?.(session.id, "suduo_room_read") ?? false;
+    const input = buildSessionRoomInput({
+      locale: session.locale,
+      roomId: room.id,
+      roomName: room.name,
+      threadRootId: run.threadRootId,
+      topicBody: root.body,
+      authorName: author.displayName,
+      byOwner,
+      thread,
+      trigger,
+      lastSeenSeq,
+      selfShareId: shareRef.id,
+      hasRoomRead,
+    });
+    const roomSource: MessageRoomSourceDto = {
+      kind: "room",
+      roomId: room.id,
+      roomName: room.name,
+      threadRootId: run.threadRootId,
+      messageId: trigger.id,
+      runId: run.id,
+      author: { id: author.id, displayName: author.displayName },
+      byOwner,
+      request: Array.from(trigger.body).slice(0, ROOM_SOURCE_REQUEST_MAX).join(""),
+    };
+    return this.executeSessionTurn(
+      active,
+      session.id,
+      input.text,
+      room.id,
+      room.name,
+      author.displayName,
+      roomSource,
+      trigger.seq,
+    );
   }
 
   /** 找这个话题的房间任务会话；没有（或已删除 / 归档）就新建一个隐藏会话。 */
@@ -939,8 +1083,279 @@ export class RoomAgentRunner {
     }
   }
 
+  private async executeSessionTurn(
+    active: ActiveRun,
+    sessionId: string,
+    text: string,
+    roomId: string,
+    roomName: string,
+    authorName: string,
+    roomSource: MessageRoomSourceDto,
+    triggerSeq: number,
+  ): Promise<Outcome> {
+    const run = active.run;
+    const runId = run.id;
+    const tracker = new RunProgressTracker({ trackApprovals: true });
+    const buffered: Array<EventEnvelope<string, JsonValue>> = [];
+    let turnId: string | null = null;
+    let clientTurnId: string | null = null;
+    let lastEventAt = this.now();
+    let resolveTerminal: (event: EventEnvelope<string, JsonValue> | null) => void = () => undefined;
+    const terminal = new Promise<EventEnvelope<string, JsonValue> | null>((resolve) => {
+      resolveTerminal = resolve;
+    });
+    active.abandon = () => resolveTerminal(null);
+
+    const consider = (event: EventEnvelope<string, JsonValue>, live: boolean) => {
+      const matchesTurn = event.turnRef?.turnId === turnId;
+      const untaggedApproval =
+        live && (event.turnRef === null || event.turnRef === undefined) && isApprovalEvent(event.type);
+      if (!matchesTurn && !untaggedApproval) return;
+      lastEventAt = this.now();
+      tracker.observe(event);
+      if (matchesTurn && isTerminal(event.type)) resolveTerminal(event);
+    };
+
+    const unsubscribe = this.deps.broker.subscribe(sessionId, (event) => {
+      if (turnId === null) {
+        buffered.push(event);
+      } else {
+        consider(event, true);
+      }
+    });
+
+    let stopTimer: NodeJS.Timeout | null = null;
+    let ticker: NodeJS.Timeout | null = null;
+    let queueTicker: NodeJS.Timeout | null = null;
+    let lastReportedQueuePos: number | null = null;
+
+    const reportQueuePosition = (position: number) => {
+      if (lastReportedQueuePos === position || this.stopped) return;
+      lastReportedQueuePos = position;
+      const progress = customProgressFields("queued_in_session", { position });
+      void this.deps.remote
+        .progressAgentRun(runId, { ...progress, ...active.context })
+        .then((updated) => {
+          if (this.actives.get(active.run.id) === active && (updated.stopRequested || updated.status === "stopped")) {
+            this.requestStop(active);
+          }
+        })
+        .catch((error: unknown) => {
+          this.log({ event: "suduo.room_run.progress_failed", runId, message: logMessageOf(error) });
+        });
+    };
+
+    try {
+      let accepted: SendMessageAccepted;
+      try {
+        // 幂等键由任务 ID 和这一次的开始时间决定（不含随机数）：同一次派发重复送达会合并，重试后 startedAt 变了就是新的一条。
+        accepted = await this.deps.messages.send(
+          sessionId,
+          { content: [{ type: "text", text }] },
+          `room-run:${runId}:${run.startedAt ?? ""}`,
+          {
+            source: "room",
+            label: `${authorName} · ${roomName}`,
+            waitForTurn: true,
+            separateTurn: true,
+            roomSource,
+            onQueued: (itemId, position) => {
+              active.queueItemId = itemId;
+              if (active.stopRequested) {
+                this.deps.cancelQueuedItem?.(itemId, "stopped");
+                return;
+              }
+              reportQueuePosition(position);
+              if (this.deps.queuePosition !== undefined && queueTicker === null) {
+                queueTicker = setInterval(() => {
+                  if (this.stopped || active.turnId !== null || active.queueItemId === null) return;
+                  const pos = this.deps.queuePosition?.(active.queueItemId) ?? null;
+                  if (pos !== null) reportQueuePosition(pos);
+                }, this.progressIntervalMs);
+                queueTicker.unref();
+              }
+            },
+          },
+        );
+      } catch (error) {
+        if (queueTicker !== null) {
+          clearInterval(queueTicker);
+          queueTicker = null;
+        }
+        active.queueItemId = null;
+        if (active.stopRequested) {
+          return { kind: "stopped", reason: { code: "stopped_before_start", params: {} } };
+        }
+        if (error instanceof SchedulerCancelledError) {
+          if (error.reason === "archived" || error.reason === "deleted") {
+            return { kind: "failed", reason: { code: "session_gone", params: {} } };
+          }
+          return { kind: "stopped", reason: { code: "owner_cancelled", params: {} } };
+        }
+        if (
+          error instanceof ApiError &&
+          error.code === "VERSION_CONFLICT" &&
+          (error.details?.["state"] === "archived" || error.details?.["state"] === "deleted")
+        ) {
+          return { kind: "failed", reason: { code: "session_gone", params: {} } };
+        }
+        return { kind: "failed", reason: { code: "local_start_failed", params: { detail: this.errorDetail(error) } } };
+      }
+
+      if (queueTicker !== null) {
+        clearInterval(queueTicker);
+        queueTicker = null;
+      }
+      active.queueItemId = null;
+
+      if (accepted.turnRef === null) {
+        return { kind: "failed", reason: { code: "local_start_failed", params: { detail: "turn was not started" } } };
+      }
+      turnId = accepted.turnRef.turnId;
+      clientTurnId = accepted.clientTurnId ?? null;
+      active.turnId = turnId;
+      // 回合真正开起来后再定扫描起点，避免排队期间前一回合成千上万条事件占满扫描上限；
+      // 本回合提交消息在排队前写入，单独按 messageEventSeq 取出来补进执行过程。
+      let earliestTurnSeq: number | null = null;
+      for (const event of buffered) {
+        if (event.turnRef?.turnId !== turnId) continue;
+        earliestTurnSeq = earliestTurnSeq === null ? event.seq : Math.min(earliestTurnSeq, event.seq);
+      }
+      const startSeq =
+        earliestTurnSeq !== null ? Math.max(0, earliestTurnSeq - 1) : this.deps.events.maxSeq(sessionId);
+      const submittedRecord = this.deps.events.getBySeq(accepted.messageEventSeq);
+      const submittedEvent =
+        submittedRecord !== null && submittedRecord.sessionId === sessionId ? toEventEnvelope(submittedRecord) : null;
+      // 卡死计时从回合真正开始时才算（排队等待的时间不算）。
+      lastEventAt = this.now();
+      for (const event of buffered.splice(0)) consider(event, false);
+
+      active.onStop = () => {
+        if (stopTimer !== null) return;
+        stopTimer = setTimeout(() => resolveTerminal(null), this.stopGraceMs);
+        stopTimer.unref();
+      };
+      if (active.stopRequested) {
+        this.requestStop(active);
+      }
+
+      let ticks = 0;
+      let lastProgress: string | null = null;
+      let lastEventsCount = -1;
+      ticker = setInterval(() => {
+        if (this.stopped) {
+          resolveTerminal(null);
+          return;
+        }
+        try {
+          tick();
+        } catch (error) {
+          this.log({ event: "suduo.room_run.tick_failed", runId, message: logMessageOf(error) });
+        }
+      }, this.progressIntervalMs);
+      ticker.unref();
+      const tick = () => {
+        ticks += 1;
+        if (turnId !== null && this.deps.events.hasTurnTerminal(sessionId, turnId)) {
+          const found = this.turnEvents(sessionId, startSeq).find(
+            (event) => event.turnRef?.turnId === turnId && isTerminal(event.type),
+          );
+          if (found) resolveTerminal(found);
+        }
+        if (tracker.hasPendingApproval()) {
+          // 等主人确认期间不做卡死判定（ADR-0017：卡住只提醒、不自动终止）；审批处理完后从那一刻重新计时。
+          lastEventAt = this.now();
+        } else if (this.now() - lastEventAt > this.stallMs) {
+          this.log({ event: "suduo.room_run.stalled", runId, sessionId });
+          resolveTerminal(null);
+          return;
+        }
+        const progress = progressFields(tracker);
+        const withEvents = ticks % this.eventsEveryTicks === 0;
+        const events = withEvents
+          ? this.collectEvents(sessionId, startSeq, { turnId, clientTurnId, submittedEvent })
+          : null;
+        const eventsChanged = events !== null && events.length !== lastEventsCount;
+        if (progress.progress === lastProgress && !eventsChanged) return;
+        lastProgress = progress.progress;
+        if (events !== null) lastEventsCount = events.length;
+        void this.deps.remote
+          .progressAgentRun(runId, { ...progress, ...active.context, ...(eventsChanged && events !== null ? { events } : {}) })
+          .then((updated) => {
+            if (this.actives.get(active.run.id) === active && (updated.stopRequested || updated.status === "stopped")) {
+              this.requestStop(active);
+            }
+          })
+          .catch((error: unknown) => {
+            this.log({ event: "suduo.room_run.progress_failed", runId, message: logMessageOf(error) });
+          });
+      };
+
+      const ended = await terminal;
+      if (this.stopped) {
+        return { kind: "abandoned" };
+      }
+      const events = this.collectEvents(sessionId, startSeq, { turnId, clientTurnId, submittedEvent });
+      if (ended === null) {
+        if (active.stopRequested) {
+          return { kind: "stopped", reason: { code: "stopped_while_running", params: {} }, events };
+        }
+        await this.interruptQuietly(sessionId, turnId);
+        return {
+          kind: "failed",
+          reason: { code: "stalled", params: { minutes: Math.round(this.stallMs / 60_000) } },
+          events,
+        };
+      }
+      if (ended.type === "turn.interrupted") {
+        return {
+          kind: "stopped",
+          reason: { code: active.stopRequested ? "stopped_while_running" : "interrupted_locally", params: {} },
+          events,
+        };
+      }
+      if (ended.type === "turn.start-failed" || turnStatus(ended.payload) === "failed") {
+        return { kind: "failed", reason: describeTurnFailure(ended.payload), events };
+      }
+      // 只在回合正常完成时推进 last_seen_seq，且只推进到本回合实际看到的触发消息。
+      if (ended.type === "turn.completed" && turnStatus(ended.payload) !== "failed") {
+        this.deps.sessionThreads?.advance(sessionId, roomId, run.threadRootId, triggerSeq);
+      }
+      const reply = lastAgentMessage(this.turnEvents(sessionId, startSeq), turnId);
+      return {
+        kind: "completed",
+        reply: reply.trim() === "" ? this.ownerMessages().room.noTextReply : reply,
+        events,
+      };
+    } finally {
+      unsubscribe();
+      active.onStop = null;
+      active.abandon = null;
+      active.queueItemId = null;
+      if (queueTicker !== null) clearInterval(queueTicker);
+      if (ticker !== null) clearInterval(ticker);
+      if (stopTimer !== null) clearTimeout(stopTimer);
+    }
+  }
+
   private requestStop(active: ActiveRun): void {
     active.stopRequested = true;
+    if (active.isSessionPath) {
+      if (active.turnId === null) {
+        // 共享会话路径还在本机队列里等：按排队项取消，不取消同一会话里主人的其他排队项。
+        if (active.queueItemId !== null) {
+          this.deps.cancelQueuedItem?.(active.queueItemId, "stopped");
+        }
+        return;
+      }
+      if (active.sessionId === null || active.interruptSent) {
+        return;
+      }
+      active.interruptSent = true;
+      active.onStop?.();
+      void this.interruptQuietly(active.sessionId, active.turnId);
+      return;
+    }
     if (active.sessionId !== null && active.turnId === null) {
       // 还在本机队列里等（这个会话上一轮没结束）：撤掉，不用等轮到再开、再中断。
       this.deps.cancelQueued?.(active.sessionId);
@@ -965,25 +1380,15 @@ export class RoomAgentRunner {
   private turnEvents(sessionId: string, startSeq: number): Array<EventEnvelope<string, JsonValue>> {
     const events: Array<EventEnvelope<string, JsonValue>> = [];
     let after = startSeq;
-    while (events.length < EVENTS_MAX) {
-      const page = this.deps.events.listAfter(sessionId, after, EVENTS_PAGE);
+    while (events.length < this.eventsMax) {
+      const pageSize = Math.min(EVENTS_PAGE, this.eventsMax - events.length);
+      const page = this.deps.events.listAfter(sessionId, after, pageSize);
       if (page.length === 0) break;
       for (const record of page) {
-        events.push({
-          schemaVersion: 1,
-          seq: record.seq,
-          eventId: record.eventId,
-          sessionId: record.sessionId,
-          source: record.source,
-          type: record.type,
-          payload: record.payload,
-          threadRef: record.threadRef,
-          turnRef: record.turnRef,
-          ts: record.ts,
-        });
+        events.push(toEventEnvelope(record));
       }
       after = page.at(-1)!.seq;
-      if (page.length < EVENTS_PAGE) break;
+      if (page.length < pageSize) break;
     }
     return events;
   }
@@ -995,12 +1400,18 @@ export class RoomAgentRunner {
   private collectEvents(
     sessionId: string,
     startSeq: number,
-    turn: { turnId: string | null; clientTurnId: string | null },
+    turn: {
+      turnId: string | null;
+      clientTurnId: string | null;
+      submittedEvent?: EventEnvelope<string, JsonValue> | null;
+    },
   ): Array<EventEnvelope<string, JsonValue>> {
-    return compactRunEvents(
-      this.turnEvents(sessionId, startSeq).filter((event) => belongsToTurn(event, turn)),
-      this.ownerMessages(),
-    );
+    const matched = this.turnEvents(sessionId, startSeq).filter((event) => belongsToTurn(event, turn));
+    const submitted = turn.submittedEvent ?? null;
+    if (submitted !== null && belongsToTurn(submitted, turn) && !matched.some((event) => event.seq === submitted.seq)) {
+      matched.unshift(submitted);
+    }
+    return compactRunEvents(matched, this.ownerMessages());
   }
 
   /** 所有者的界面语言的字典：替 Agent 写进房间的固定文字、原因里的报错原文用它。 */
@@ -1109,6 +1520,21 @@ export class RoomAgentRunner {
   }
 }
 
+function toEventEnvelope(record: EventRecord): EventEnvelope<string, JsonValue> {
+  return {
+    schemaVersion: 1,
+    seq: record.seq,
+    eventId: record.eventId,
+    sessionId: record.sessionId,
+    source: record.source,
+    type: record.type,
+    payload: record.payload,
+    threadRef: record.threadRef,
+    turnRef: record.turnRef,
+    ts: record.ts,
+  };
+}
+
 function clipText(text: string, limit: number): string {
   const characters = Array.from(text);
   return characters.length > limit ? characters.slice(0, limit - 1).join("") + "…" : text;
@@ -1128,6 +1554,29 @@ function progressFields(tracker: RunProgressTracker): AgentRunProgressRequest {
     progressCode: code,
     ...(Object.keys(params).length === 0 ? {} : { progressParams: params }),
   };
+}
+
+function customProgressFields<C extends AgentRunProgressCode>(
+  code: C,
+  params: AgentRunProgressParamMap[C],
+): AgentRunProgressRequest {
+  const values = params as AgentRunTextParams;
+  return {
+    progress: withoutNul(agentRunProgressFallback(code, params)),
+    progressCode: code,
+    ...(Object.keys(values).length === 0 ? {} : { progressParams: values }),
+  };
+}
+
+function isApprovalEvent(type: string): boolean {
+  return (
+    type === "approval.requested" ||
+    type === "approval.resolved" ||
+    type === "approval.decided" ||
+    type === "approval.withdrawn" ||
+    type === "approval.orphaned" ||
+    type === "approval.delivery-failed"
+  );
 }
 
 /**

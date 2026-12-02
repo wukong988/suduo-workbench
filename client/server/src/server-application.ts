@@ -153,9 +153,12 @@ import { RequirementsSettingsStore } from "./infrastructure/requirements-v2/sett
 import { ApiError } from "./application/api-error.js";
 import { AgentPresence } from "./application/agent-presence.js";
 import { RemoteEventsHub } from "./application/remote-events-hub.js";
-import { RoomAgentRunner } from "./application/room-agent/runner.js";
+import { RoomAgentRunner, type RoomAgentRunnerDependencies } from "./application/room-agent/runner.js";
+import { SessionShareService } from "./application/room-agent/session-shares.js";
 import { RoomTools } from "./application/session-tools/room-tools.js";
 import { TokenRefresher } from "./application/token-refresher.js";
+import { RoomSessionShareRepository } from "./infrastructure/db/repositories/room-session-share-repository.js";
+import { RoomSessionThreadRepository } from "./infrastructure/db/repositories/room-session-thread-repository.js";
 import { RoomTaskSessionRepository } from "./infrastructure/db/repositories/room-task-session-repository.js";
 import { CapabilityStore } from "./application/capabilities/capability-store.js";
 import { SkillInstaller } from "./application/capabilities/skill-installer.js";
@@ -249,6 +252,8 @@ export function createSuDuoApplication(
   // 从外部看板（Lark）的一行开的会话（迁移 028，需求看板接入 Lark X4）。
   const externalSessionRefs = new ExternalSessionRefRepository(database);
   const roomTasks = new RoomTaskSessionRepository(database);
+  const roomSessionShares = new RoomSessionShareRepository(database);
+  const roomSessionThreads = new RoomSessionThreadRepository(database);
   const v2DataDirectory =
     options.v2DataDirectory ?? resolve(dirname(options.databasePath), "requirements-v2");
   const requirementsSettings = new RequirementsSettingsStore(
@@ -697,8 +702,9 @@ export function createSuDuoApplication(
         .listExternalItems(remoteProjectId, { baseToken: target.baseToken, tableId: target.tableId })
         .then((response) => response.items.find((item) => item.id === target.externalItemId)?.url ?? null),
   });
-  // 本机调度在下方组装；会话状态变化的回调运行时它已就绪。
+  // 本机调度与共享会话在下方组装；会话状态变化的回调运行时它们已就绪。
   let cancelQueuedTurns: ((sessionId: string, reason?: string) => void) | null = null;
+  let closeSessionSharesForGone: ((sessionId: string) => void) | null = null;
   // 会话在哪个目录干活：记了工作目录的（并行试做的 worktree，多 Agent 协作 S10）用它，其余在项目目录。
   const workspaces = new WorkspaceContextResolver((sessionId) => sessions.getById(sessionId)?.workspacePath ?? null);
   const sessionService = new SessionService(
@@ -731,6 +737,7 @@ export function createSuDuoApplication(
           // 放在撤队列之前：后者出错（外层只记日志）也不会把这一步跳过。
           sessionPins.unpinAfterSessionRemoved(session.id);
           cancelQueuedTurns?.(session.id, session.state);
+          closeSessionSharesForGone?.(session.id);
         }
       },
     },
@@ -1330,9 +1337,29 @@ export function createSuDuoApplication(
     onRegistered: () => void roomRunner?.sync(),
     serverKey: () => currentServerOrigin(),
     kindProblem: (kind) => agentCatalog.roomAgentProblem(kind),
+    hasOpenSessionShares: () => {
+      const origin = currentServerOrigin();
+      return origin !== null && roomSessionShares.hasOpenListedShares(origin);
+    },
+    hasOpenSessionSharesForKind: (kind) => {
+      const origin = currentServerOrigin();
+      return origin !== null && roomSessionShares.hasOpenListedSharesForKind(origin, kind);
+    },
   });
   const presence = agentPresence;
-  roomRunner = new RoomAgentRunner({
+  const sessionShareService = new SessionShareService({
+    shares: roomSessionShares,
+    sessions,
+    requirementRefs: requirementSessionRefs,
+    projectRefs: projectSessionRefs,
+    remote: requirementsRemote,
+    presence,
+    serverOrigin: currentServerOrigin,
+  });
+  closeSessionSharesForGone = (sessionId) => {
+    void sessionShareService.closeForSessionGone(sessionId);
+  };
+  const roomRunnerDeps: RoomAgentRunnerDependencies = {
     remote: requirementsRemote,
     presence,
     agentProblem: (kind) => agentCatalog.roomAgentProblem(kind),
@@ -1345,6 +1372,16 @@ export function createSuDuoApplication(
     messages: messageService,
     interrupts: interruptService,
     cancelQueued: (sessionId) => cancelQueuedTurns?.(sessionId),
+    cancelQueuedItem: (itemId, reason) => turnScheduler.cancel(itemId, reason),
+    queuePosition: (itemId) => turnScheduler.position(itemId),
+    sessionShares: roomSessionShares,
+    sessionThreads: roomSessionThreads,
+    serverOrigin: currentServerOrigin,
+    sessionHasTool: (sessionId, toolName) => {
+      const binding = threads.getPrimary(sessionId);
+      return binding !== null && binding !== undefined && toolServerTools(binding.metadata)?.includes(toolName) === true;
+    },
+    reconcileClosedShares: () => sessionShareService.reconcileClosedSessions(),
     events,
     broker,
     context: sessionContext,
@@ -1357,7 +1394,8 @@ export function createSuDuoApplication(
     },
     // 所有者的界面语言：替 Agent 写进房间的固定文字与原因里的报错原文按它写（前端最近一次用过的界面语言）。
     ownerLocale: () => settingsService.locale() ?? "zh-CN",
-  });
+  };
+  roomRunner = new RoomAgentRunner(roomRunnerDeps);
   const runner = roomRunner;
   sessionContext.setRoomRebuilder((record) => runner.rebuildSetup(record));
   sessionContext.setRoomExternalTargets((externalItemId) => runner.externalTarget(externalItemId));
@@ -1490,6 +1528,7 @@ export function createSuDuoApplication(
       addAgentKind: (kind) => presence.addKind(kind),
       removeAgentKind: (kind) => presence.removeKind(kind),
     },
+    roomSessionShares: sessionShareService,
     remoteEvents,
     // 只有后台任务在跑（回合已结束）的各家 Agent 会话也算：退出、更新会把这些任务一起结束。
     systemActivity: {

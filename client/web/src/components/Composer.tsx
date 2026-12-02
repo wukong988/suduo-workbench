@@ -26,6 +26,7 @@ import {
   type QueueItem,
   type QueueStatus,
 } from "../session/queue.js";
+import { loadComposerDraft, saveComposerDraft, settleSentDraft } from "../session/composer-drafts.js";
 
 /**
  * 输入框里的附件草稿：只需要 id 就能发送；size / fileName / kind 用于 chip 显示与区分图片/文件，
@@ -156,8 +157,10 @@ export function Composer(props: {
   const copy = t.workbench.composer;
   const carryKey = `composer:${props.sessionId}`;
   const carried = useCarried<ComposerCarry>(carryKey);
-  const [text, setText] = useState(carried?.text ?? "");
-  const [attachments, setAttachments] = useState<DraftAttachment[]>(carried?.attachments ?? []);
+  /** 切走前存下的草稿（composer-drafts.ts）：挂上时读一次；切语言带过来的那份优先。 */
+  const [stored] = useState(() => loadComposerDraft(props.sessionId));
+  const [text, setText] = useState(carried?.text ?? stored?.text ?? "");
+  const [attachments, setAttachments] = useState<DraftAttachment[]>(carried?.attachments ?? stored?.attachments ?? []);
   const [maybeSent, setMaybeSent] = useState<string | null>(carried?.maybeSent ?? null);
   /** 正在直接发送的那一段（结果回来前）。 */
   const sendingText = useRef<string | null>(null);
@@ -186,6 +189,23 @@ export function Composer(props: {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const pendingCaret = useRef<number | null>(null);
   const indexProject = useRef("");
+  /** 输入框里的草稿属于哪个会话：换会话那一次渲染里字还是上一个会话的，不能存到新会话名下。 */
+  const draftOwner = useRef(props.sessionId);
+
+  useEffect(() => {
+    if (stored !== null && stored.skillPath !== "" && props.skillPath === "") {
+      props.onSkillPath(stored.skillPath);
+    }
+    // 只在挂上时取回一次技能。
+  }, []);
+
+  // 草稿随改随存；必须排在下面「换会话」那段之前，同一次提交里先跳过、再换主人。
+  useEffect(() => {
+    if (draftOwner.current !== props.sessionId) {
+      return;
+    }
+    saveComposerDraft(props.sessionId, { text, attachments, skillPath: props.skillPath });
+  }, [props.sessionId, text, attachments, props.skillPath]);
 
   useEffect(() => {
     const element = textareaRef.current;
@@ -204,6 +224,12 @@ export function Composer(props: {
     setPalette(null);
     setFileIndex(null);
     indexProject.current = "";
+    if (draftOwner.current !== props.sessionId) {
+      draftOwner.current = props.sessionId;
+      const next = loadComposerDraft(props.sessionId);
+      setText(next?.text ?? "");
+      setAttachments(next?.attachments ?? []);
+    }
   }, [props.projectId, props.sessionId]);
 
   useEffect(() => {
@@ -477,10 +503,12 @@ export function Composer(props: {
       }
       const task = text.replaceAll(delegated[0], "").trim();
       if (task === "") return;
+      const submittedSessionId = props.sessionId;
       const submittedText = text;
       setSending(true);
       try {
         await props.onDelegate(delegated[2]!, task);
+        settleSentDraft(submittedSessionId, { text: submittedText, attachmentIds: new Set(), skillPath: "" });
         setText((current) => (current === submittedText ? "" : current));
         setPalette(null);
       } catch (cause) {
@@ -510,6 +538,12 @@ export function Composer(props: {
     sendingText.current = submittedText;
     try {
       const accepted = await api.sendMessage(submittedSessionId, { content });
+      // 结果回来时输入框可能已经切走（卸载了改不到它），先从存下的草稿里去掉发出的这一份。
+      settleSentDraft(submittedSessionId, {
+        text: submittedText,
+        attachmentIds: submittedAttachmentIds,
+        skillPath: submittedSkillPath,
+      });
       if (sessionRef.current !== submittedSessionId) {
         // 会话已切走：这条回调属于上一个会话，不得改动新会话的草稿。
         return;

@@ -1,15 +1,28 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ROOM_FILE_MAX_BYTES, type RoomDto, type UserSummaryDto } from "@suduo/cloud-contracts";
-import { ArchiveIcon, FileIcon, ImageIcon, PaperclipIcon, RotateCwIcon, SendHorizontalIcon, VideoIcon, XIcon } from "lucide-react";
+import { formatRequirementNumber, ROOM_FILE_MAX_BYTES, type RoomDto, type UserSummaryDto } from "@suduo/cloud-contracts";
+import { ArchiveIcon, CheckIcon, FileIcon, ImageIcon, PaperclipIcon, RotateCwIcon, SendHorizontalIcon, VideoIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type KeyboardEvent } from "react";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Progress } from "@/components/ui/progress";
+import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { api } from "../../../api/client.js";
 import { settingsQuery } from "../../../app/queries.js";
 import { classifyFailure } from "../../../feedback/classify.js";
-import { InlineError } from "../../../feedback/components/index.js";
+import { InlineError, RegionError } from "../../../feedback/components/index.js";
+import type { Failure } from "../../../feedback/types.js";
 import { useT } from "../../../i18n/provider.js";
 import { showMessage } from "../../../ui/message.js";
+import { isUsable, localAgentsQuery, needsAttention, preferredAgent } from "../../agents/queries.js";
+import { useCloudFeature } from "../../requirements/cloud-features.js";
 import { formatBytes } from "../../requirements/format.js";
 import {
   addDraftFiles,
@@ -22,9 +35,19 @@ import {
   type DraftFile,
   type PickedMention,
 } from "../drafts.js";
+import { roomKeys } from "../keys.js";
 import { agentName, buildMentionCandidates, type MentionCandidate } from "../model.js";
 import { newClientId, sendRoomMessage } from "../pending.js";
-import { agentsQuery, membersQuery, shareRequestsQuery, sharesQuery, useRequestShare } from "../queries.js";
+import {
+  agentsQuery,
+  membersQuery,
+  myRoomSessionsQuery,
+  roomSessionSharesQuery,
+  shareRequestsQuery,
+  sharesQuery,
+  useMentionSessionTarget,
+  useRequestShare,
+} from "../queries.js";
 import { candidateSelectable, MentionPicker, optionId } from "./MentionPicker.js";
 
 /**
@@ -42,6 +65,12 @@ interface PickerState {
   start: number;
   query: string;
   index: number;
+}
+
+interface MentionAnchor {
+  start: number;
+  end: number;
+  triggerSlice: string;
 }
 
 export function RoomComposer({
@@ -64,12 +93,17 @@ export function RoomComposer({
   const meUser = settings?.session?.user ?? null;
   const me: UserSummaryDto | null = meUser === null ? null : { id: meUser.id, displayName: meUser.displayName };
   const archived = room.archivedAt !== null;
+  const sessionSharesSupported = useCloudFeature("session_shares_v1");
   const members = useQuery({ ...membersQuery(room.id), enabled: !archived });
   const agents = useQuery({ ...agentsQuery, enabled: !archived });
   const shares = useQuery({ ...sharesQuery(room.id), enabled: !archived });
   const requests = useQuery({ ...shareRequestsQuery(room.id), enabled: !archived });
+  const sessionShares = useQuery({ ...roomSessionSharesQuery(room.id), enabled: !archived && sessionSharesSupported });
+  const mySessions = useQuery({ ...myRoomSessionsQuery(room.id), enabled: !archived && sessionSharesSupported });
   const requestShare = useRequestShare(room.id);
+  const mentionSession = useMentionSessionTarget(room.id);
   const [picker, setPicker] = useState<PickerState | null>(null);
+  const [newSessionAnchor, setNewSessionAnchor] = useState<MentionAnchor | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const dragDepth = useRef(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -93,10 +127,13 @@ export function RoomComposer({
               requestedAgentIds,
               meId: me?.id ?? null,
               query: picker.query,
+              sessionSharesEnabled: sessionSharesSupported,
+              sessionShares: sessionShares.data?.items ?? [],
+              mySessions: mySessions.data?.items ?? [],
             },
             t,
           ),
-    [picker, members.data, agents.data, shares.data, requestedAgentIds, me?.id, t],
+    [picker, members.data, agents.data, shares.data, requestedAgentIds, me?.id, sessionSharesSupported, sessionShares.data, mySessions.data, t],
   );
 
   // 输入框随内容长高（最多 200px）；插入 @ 后把光标放到插入内容之后。
@@ -136,6 +173,27 @@ export function RoomComposer({
     syncPicker(value, event.target.selectionStart);
   };
 
+  const insertPickedMention = (anchor: MentionAnchor, mention: PickedMention) => {
+    const insert = `@${mention.text} `;
+    let nextCaret = anchor.start + insert.length;
+    update((current) => {
+      if (current.text.slice(anchor.start, anchor.end) === anchor.triggerSlice) {
+        nextCaret = anchor.start + insert.length;
+        return {
+          ...current,
+          text: `${current.text.slice(0, anchor.start)}${insert}${current.text.slice(anchor.end)}`,
+          picked: [...current.picked, mention],
+        };
+      }
+      const needsSpace = current.text.length > 0 && !/\s$/.test(current.text);
+      const appended = `${current.text}${needsSpace ? " " : ""}${insert}`;
+      nextCaret = appended.length;
+      return { ...current, text: appended, picked: [...current.picked, mention] };
+    });
+    pendingCaret.current = nextCaret;
+    textareaRef.current?.focus();
+  };
+
   const pick = (candidate: MentionCandidate) => {
     if (picker === null) return;
     if (!candidateSelectable(candidate)) return;
@@ -150,13 +208,25 @@ export function RoomComposer({
     }
     const element = textareaRef.current;
     const caret = element?.selectionStart ?? draft.text.length;
-    const insert = `@${candidate.text} `;
-    const next = `${draft.text.slice(0, picker.start)}${insert}${draft.text.slice(Math.max(caret, picker.start))}`;
-    const mention: PickedMention = { kind: candidate.kind, id: candidate.id, text: candidate.text };
-    pendingCaret.current = picker.start + insert.length;
-    update((current) => ({ ...current, text: next, picked: [...current.picked, mention] }));
+    const end = Math.max(caret, picker.start);
+    const anchor: MentionAnchor = { start: picker.start, end, triggerSlice: draft.text.slice(picker.start, end) };
     setPicker(null);
-    element?.focus();
+    if (candidate.kind === "my_session") {
+      // 尚未在讨论里共享的本机会话：先调本机接口建不列出的共享、拿共享 ID 再插入。
+      mentionSession.mutate(candidate.id, {
+        onSuccess: (target) => {
+          const name = target.share.name.trim() === "" ? candidate.text : target.share.name;
+          insertPickedMention(anchor, { kind: "session", id: target.shareId, text: name });
+        },
+      });
+      return;
+    }
+    if (candidate.kind === "new_session") {
+      setNewSessionAnchor(anchor);
+      return;
+    }
+    const mention: PickedMention = { kind: candidate.kind, id: candidate.id, text: candidate.text };
+    insertPickedMention(anchor, mention);
   };
 
   const send = () => {
@@ -406,7 +476,154 @@ export function RoomComposer({
           </button>
         </div>
       </div>
+      {newSessionAnchor === null ? null : (
+        <NewSessionForMentionDialog
+          room={room}
+          onClose={() => setNewSessionAnchor(null)}
+          onCreated={(shareId, shareName) => {
+            const anchor = newSessionAnchor;
+            setNewSessionAnchor(null);
+            insertPickedMention(anchor, { kind: "session", id: shareId, text: shareName });
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+/**
+ * 选「＋ 新会话…」后弹出的小对话框：挑一家本机可用的 Agent，需求讨论建这条需求的需求会话、
+ * 其他讨论建项目会话；建好后调 mentionSessionTarget 拿共享 ID 再插入 @。
+ */
+function NewSessionForMentionDialog({
+  room,
+  onClose,
+  onCreated,
+}: {
+  room: RoomDto;
+  onClose(): void;
+  onCreated(shareId: string, shareName: string): void;
+}) {
+  const t = useT();
+  const text = t.rooms.mention.newSessionDialog;
+  const queryClient = useQueryClient();
+  const agentList = useQuery(localAgentsQuery);
+  const agents = useMemo(() => (agentList.data?.agents ?? []).filter((agent) => agent.runtimeAvailable), [agentList.data]);
+  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState<Failure | null>(null);
+
+  useEffect(() => {
+    if (selectedAgentId !== null || agentList.data === undefined) return;
+    const preferred = preferredAgent(agentList.data.agents, agentList.data.defaultAgentId);
+    if (preferred !== null) setSelectedAgentId(preferred.id);
+  }, [agentList.data, selectedAgentId]);
+
+  const selected = agents.find((agent) => agent.id === selectedAgentId) ?? null;
+  const canSubmit = !creating && selected !== null && isUsable(selected);
+  const description =
+    room.requirement !== null
+      ? text.requirementDescription(formatRequirementNumber(room.requirement.number))
+      : text.projectDescription;
+
+  const submit = async () => {
+    if (!canSubmit || selected === null) return;
+    setCreating(true);
+    setError(null);
+    try {
+      const session =
+        room.requirement !== null
+          ? await api.createRequirementsSession(room.requirement.id, { agentId: selected.id })
+          : await api.createRequirementsProjectSession(room.projectId, { agentId: selected.id });
+      const target = await api.mentionSessionTarget(room.id, session.id);
+      void queryClient.invalidateQueries({ queryKey: roomKeys.sessionShares(room.id) });
+      void queryClient.invalidateQueries({ queryKey: roomKeys.mySessions(room.id) });
+      const name = target.share.name.trim() === "" ? session.title : target.share.name;
+      onCreated(target.shareId, name);
+    } catch (cause) {
+      setError(classifyFailure(cause));
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={(next) => { if (!next && !creating) onClose(); }}>
+      <DialogContent size="sm" data-testid="new-session-mention-dialog">
+        <DialogHeader>
+          <DialogTitle>{text.title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
+        <div className="flex flex-col gap-2">
+          {agentList.isPending ? (
+            <div className="flex flex-col gap-2" aria-busy="true" aria-label={text.loading}>
+              <Skeleton className="h-9 w-full" />
+              <Skeleton className="h-9 w-full" />
+            </div>
+          ) : agentList.isError ? (
+            <RegionError
+              kind={classifyFailure(agentList.error).kind}
+              message={text.loadFailed(classifyFailure(agentList.error).message)}
+              busy={agentList.isFetching}
+              onRetry={() => void agentList.refetch()}
+            />
+          ) : agents.length === 0 ? (
+            <p className="m-0 text-small text-subtle-foreground">{text.noUsable}</p>
+          ) : (
+            <div role="radiogroup" aria-label={text.agentLabel} className="flex flex-col gap-1">
+              {agents.map((agent) => {
+                const usable = isUsable(agent);
+                const checked = selectedAgentId === agent.id;
+                const statusLabel =
+                  usable && !needsAttention(agent)
+                    ? null
+                    : agent.enabled
+                      ? t.agents.section.status[agent.status]
+                      : t.agents.section.reason.disabled;
+                return (
+                  <button
+                    key={agent.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={checked}
+                    disabled={!usable || creating}
+                    data-testid="new-session-agent-option"
+                    data-agent-id={agent.id}
+                    className={cn(
+                      "flex h-9 items-center gap-2 rounded-md border px-3 text-left text-small outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                      checked ? "border-primary bg-primary-soft text-foreground" : "border-border bg-card text-foreground hover:bg-muted",
+                      !usable && "cursor-not-allowed text-subtle-foreground opacity-60 hover:bg-card",
+                    )}
+                    onClick={() => setSelectedAgentId(agent.id)}
+                  >
+                    <span className="min-w-0 flex-1 truncate">
+                      {statusLabel === null ? agent.displayName : text.agentNotReady(agent.displayName, statusLabel)}
+                    </span>
+                    {checked ? <CheckIcon className="size-4 shrink-0 text-primary" aria-hidden="true" /> : null}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {error === null ? null : <InlineError kind={error.kind}>{text.createFailed(error.message)}</InlineError>}
+        </div>
+        <DialogFooter>
+          <Button type="button" variant="secondary" disabled={creating} onClick={onClose}>
+            {text.cancel}
+          </Button>
+          <Button
+            type="button"
+            variant="primary"
+            disabled={!canSubmit}
+            loading={creating}
+            data-testid="new-session-mention-submit"
+            onClick={() => void submit()}
+          >
+            {text.submit}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

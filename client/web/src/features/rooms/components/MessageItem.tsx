@@ -9,9 +9,9 @@ import { avatarTone } from "@/components/ui/avatar";
 import { Markdown } from "../../../ui/markdown.js";
 import { useT } from "../../../i18n/provider.js";
 import { UserAvatar } from "../../requirements/components/UserAvatar.js";
-import { agentName, mentionHighlights, systemMessageText } from "../model.js";
+import { mentionHighlights, messageAuthorName, systemMessageText } from "../model.js";
 import type { PendingRoomMessage } from "../pending.js";
-import { agentsQuery } from "../queries.js";
+import { agentsQuery, roomSessionSharesQuery } from "../queries.js";
 import { ReplyProposals, RunProposals } from "./ChangeProposalCard.js";
 import { RoomFiles } from "./RoomFile.js";
 import { RunCard, RunStatusLine } from "./RunStatusLine.js";
@@ -54,10 +54,15 @@ export const MessageItem = memo(function MessageItem({
   onOpenRun(run: AgentRunSummaryDto): void;
 }) {
   const t = useT();
-  // @Agent 的高亮按 Agent 的所有者名与设备名拼出各语言的写法：只有 @ 了 Agent 的消息才要列表（与输入框共用缓存）。
+  // @Agent / @会话的高亮按列表拼出写法：只有包含对应提及的消息才取列表（与输入框共用缓存）。
   const mentionsAgent = message.mentions.some((mention) => mention.kind === "agent");
+  const mentionsSession = message.mentions.some((mention) => mention.kind === "session");
   const agents = useQuery({ ...agentsQuery, enabled: mentionsAgent }).data?.items;
-  const highlights = useMemo(() => mentionHighlights(message.mentions, agents), [message.mentions, agents]);
+  const sessionShares = useQuery({ ...roomSessionSharesQuery(message.roomId), enabled: mentionsSession }).data?.items;
+  const highlights = useMemo(
+    () => mentionHighlights(message.mentions, agents, sessionShares),
+    [message.mentions, agents, sessionShares],
+  );
   if (message.authorKind === "system") {
     return (
       <div className="px-5 py-1.5 text-center text-caption text-subtle-foreground" data-testid="room-message" data-message-id={message.id} data-seq={message.seq} data-kind="system">
@@ -65,7 +70,7 @@ export const MessageItem = memo(function MessageItem({
       </div>
     );
   }
-  const name = message.agent === null ? (message.author?.displayName ?? t.rooms.message.someone) : agentName(message.agent, t);
+  const name = messageAuthorName(message, t);
   const time = formatClock(message.createdAt);
   const thread = message.thread;
   return (

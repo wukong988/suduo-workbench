@@ -1,3 +1,4 @@
+import { ROOM_SHAREABLE_AGENT_IDS, type MyRoomSessionDto } from "@suduo/client-contracts";
 import {
   AGENT_KINDS,
   AGENT_RUN_ACTIVITY_KINDS,
@@ -20,6 +21,8 @@ import {
   type RoomMemberDto,
   type RoomMentionDto,
   type RoomMessageDto,
+  type SessionShareDto,
+  type SessionShareRefDto,
   type UserSummaryDto,
 } from "@suduo/cloud-contracts";
 import { formatClock, formatMonthDay } from "../../ui/format.js";
@@ -179,10 +182,10 @@ export function systemMessageText(message: Pick<RoomMessageDto, "body" | "system
 }
 
 export function messageAuthorName(
-  message: Pick<RoomMessageDto, "agent" | "author" | "authorKind">,
+  message: Pick<RoomMessageDto, "agent" | "author" | "authorKind" | "sessionShare">,
   t: Messages = messagesFor(currentLocale()),
 ): string {
-  if (message.agent !== null) return agentName(message.agent, t);
+  if (message.agent !== null) return agentTargetName({ agent: message.agent, sessionShare: message.sessionShare }, t);
   if (message.authorKind === "system") return t.rooms.message.systemAuthor;
   return message.author?.displayName ?? t.rooms.message.someone;
 }
@@ -372,6 +375,27 @@ export function agentLabel(
   return t.rooms.agent.withDevice(agent.owner.displayName, agentKindName(agent.kind), agent.deviceName);
 }
 
+/** 「陈思远的 Claude Code ·「导出接口」」：共享会话的显示名，中英文走字典。 */
+export function sessionShareDisplayName(
+  agent: Pick<AgentSummaryDto, "owner" | "kind">,
+  name: string,
+  t: Messages = messagesFor(currentLocale()),
+): string {
+  return t.rooms.agent.sessionName(agent.owner.displayName, agentKindName(agent.kind), name);
+}
+
+/**
+ * 任务或 Agent 回帖的显示名：带 `sessionShare` 时显示「<主人>的 <Agent> ·「名字」」，
+ * 不带时与现在一致，显示「<主人> 的 <Agent>」。
+ */
+export function agentTargetName(
+  target: { agent: Pick<AgentSummaryDto, "owner" | "kind">; sessionShare?: SessionShareRefDto | null | undefined },
+  t: Messages = messagesFor(currentLocale()),
+): string {
+  const share = target.sessionShare ?? null;
+  return share === null ? agentName(target.agent, t) : sessionShareDisplayName(target.agent, share.name, t);
+}
+
 /** 任务状态名（取代云端契约的 AGENT_RUN_STATUS_LABELS，按界面语言）。 */
 export function runStatusLabel(status: AgentRunStatus, t: Messages = messagesFor(currentLocale())): string {
   return t.rooms.run.status[status];
@@ -388,6 +412,8 @@ export function runProgressText(
   const progress = readAgentRunProgress(run.progressCode, run.progressParams);
   if (progress === null) return run.progress;
   if (progress.code === "thinking") return t.conversation.status.thinking;
+  if (progress.code === "awaiting_owner_approval") return t.rooms.run.awaitingOwnerApproval;
+  if (progress.code === "queued_in_session") return t.rooms.run.queuedInSession(progress.params.position);
   const counts = progress.params;
   return AGENT_RUN_ACTIVITY_KINDS.flatMap((kind) => {
     const count = counts[kind];
@@ -527,6 +553,7 @@ export function expiresLabel(expiresAt: string | null, now: Date = new Date(), t
 // ───────────────────────────── @ 候选 ─────────────────────────────
 
 export type AgentAvailability = "available" | "offline" | "unshared";
+export type SessionAvailability = "available" | "offline";
 
 export type MentionCandidate =
   | { kind: "user"; id: string; text: string; user: UserSummaryDto; online: boolean }
@@ -540,7 +567,35 @@ export type MentionCandidate =
       mine: boolean;
       /** 我已申请过、还没处理。 */
       requested: boolean;
+    }
+  | {
+      kind: "session";
+      id: string;
+      text: string;
+      share: SessionShareDto;
+      availability: SessionAvailability;
+      mine: boolean;
+    }
+  | {
+      kind: "my_session";
+      id: string;
+      text: string;
+      session: MyRoomSessionDto;
+      archived: boolean;
+    }
+  | {
+      kind: "new_session";
+      id: null;
+      text: string;
     };
+
+/** 共享会话是否仍处于生效状态（未关闭且未到期）。 */
+export function isSessionShareActive(share: Pick<SessionShareDto, "closedAt" | "expiresAt">, now: number = Date.now()): boolean {
+  if (share.closedAt !== null) return false;
+  if (share.expiresAt === null) return true;
+  const expiresAt = Date.parse(share.expiresAt);
+  return !Number.isFinite(expiresAt) || expiresAt > now;
+}
 
 /**
  * 「@ 所有人」插进正文的文字（中英双语技术设计 §4.3）：按发送者的界面语言（「所有人」/ everyone）；
@@ -567,7 +622,8 @@ export function agentAvailability(agent: AgentDto, shares: readonly AgentShareDt
 }
 
 /**
- * @ 候选：真人在前（不含自己），然后「所有人」，Agent 在后（可用 → 未共享 → 离线）。
+ * @ 候选：四组顺序——人（不含自己 + 所有人）、Agent（可用 → 未共享 → 离线）、
+ * 会话（仅功能标志开启时出现，只列列出的共享：可用 → 离线）、我的会话（仅功能标志开启时出现：未归档 → 已归档，最后附「＋ 新会话…」）。
  * query 为 @ 后面已输入的字（不含 @），按包含匹配。
  */
 export function buildMentionCandidates(
@@ -578,6 +634,11 @@ export function buildMentionCandidates(
     requestedAgentIds: ReadonlySet<string>;
     meId: string | null;
     query: string;
+    /** 功能标志 `session_shares_v1`：关闭时不返回会话相关的三类候选。 */
+    sessionSharesEnabled?: boolean;
+    sessionShares?: readonly SessionShareDto[];
+    mySessions?: readonly MyRoomSessionDto[];
+    now?: number;
   },
   t: Messages = messagesFor(currentLocale()),
 ): MentionCandidate[] {
@@ -604,6 +665,8 @@ export function buildMentionCandidates(
       mine: agent.owner.id === input.meId,
       requested: input.requestedAgentIds.has(agent.id),
     }))
+    // 做不到只读的种类（如只为共享会话登记的 OpenCode）在此讨论没开共享时不出现在 Agent 组，避免触发必然失败的申请共享。
+    .filter((candidate) => candidate.availability !== "unshared" || ROOM_SHAREABLE_AGENT_IDS.includes(candidate.agent.kind))
     .filter((candidate) =>
       matches(
         candidate.text,
@@ -615,7 +678,61 @@ export function buildMentionCandidates(
       ),
     )
     .toSorted((left, right) => rank[left.availability] - rank[right.availability]);
-  return [...users, ...all, ...agents];
+
+  if (input.sessionSharesEnabled !== true) return [...users, ...all, ...agents];
+
+  const now = input.now ?? Date.now();
+  const agentOnline = new Map(input.agents.map((agent) => [agent.id, agent.online]));
+  const sessionRank: Record<SessionAvailability, number> = { available: 0, offline: 1 };
+  const sessions: MentionCandidate[] = (input.sessionShares ?? [])
+    // 「会话」组只列真正共享出去（列出）的；主人一次性 @ 用的不列出共享留在「我的会话」里，不在两组里重复出现（S1d 联调发现）。
+    .filter((share) => isSessionShareActive(share, now) && share.listed)
+    .map((share) => ({
+      kind: "session" as const,
+      id: share.id,
+      text: share.name,
+      share,
+      availability: (agentOnline.get(share.agent.id) === true ? "available" : "offline") as SessionAvailability,
+      mine: input.meId !== null && share.owner.id === input.meId,
+    }))
+    .filter((candidate) =>
+      matches(
+        candidate.share.name,
+        candidate.share.owner.displayName,
+        candidate.share.agent.kind,
+        agentKindName(candidate.share.agent.kind),
+        ...dictionaries.map((messages) => sessionShareDisplayName(candidate.share.agent, candidate.share.name, messages)),
+        ...(candidate.share.requirement === null
+          ? []
+          : [formatRequirementNumber(candidate.share.requirement.number), `#${String(candidate.share.requirement.number)}`]),
+      ),
+    )
+    .toSorted((left, right) => sessionRank[left.availability] - sessionRank[right.availability]);
+
+  const mySessions: MentionCandidate[] = (input.mySessions ?? [])
+    .filter((session) => !(session.share !== null && session.share.active && session.share.listed))
+    .filter((session) =>
+      matches(
+        session.title,
+        session.agentId,
+        agentKindName(session.agentId),
+        ...(session.requirement?.number != null
+          ? [formatRequirementNumber(session.requirement.number), `#${String(session.requirement.number)}`]
+          : []),
+        ...(session.requirement?.title != null ? [session.requirement.title] : []),
+      ),
+    )
+    .toSorted((left, right) => Number(left.archived) - Number(right.archived))
+    .map((session) => ({
+      kind: "my_session" as const,
+      id: session.sessionId,
+      text: session.title,
+      session,
+      archived: session.archived,
+    }));
+
+  const newSession: MentionCandidate = { kind: "new_session", id: null, text: t.rooms.mention.newSession };
+  return [...users, ...all, ...agents, ...sessions, ...mySessions, newSession];
 }
 
 /** @ 选择框里 Agent 的说明文字。 */
@@ -666,6 +783,7 @@ function parseAgentLabel(label: string): { owner: string; agent: string; device:
 export function mentionHighlights(
   mentions: readonly RoomMentionDto[],
   agents: readonly Pick<AgentSummaryDto, "id" | "owner" | "deviceName" | "kind">[] = [],
+  sessionShares: readonly Pick<SessionShareDto, "id" | "name" | "agent">[] = [],
 ): string[] {
   const set = new Set<string>();
   const add = (text: string) => {
@@ -686,6 +804,20 @@ export function mentionHighlights(
       if (agent !== undefined) addAgentTexts(agent.owner.displayName, agentKindName(agent.kind), agent.deviceName);
       const parsed = parseAgentLabel(label);
       if (parsed !== null) addAgentTexts(parsed.owner, parsed.agent, parsed.device);
+    }
+    if (mention.kind === "session") {
+      const share = sessionShares.find((item) => item.id === mention.id);
+      if (share !== undefined) {
+        add(share.name);
+        for (const messages of dictionaries) add(sessionShareDisplayName(share.agent, share.name, messages));
+      }
+      if (label !== "") {
+        add(label);
+        // 服务端兜底标签形如「<owner>'s <Kind> · <name>」，切出后面的名字以便尚未取回共享列表或共享已关闭时也能高亮。
+        const sep = label.indexOf(" · ");
+        if (sep !== -1) add(label.slice(sep + 3));
+      }
+      continue;
     }
     if (label === "") continue;
     const head = label.split(" · ")[0] ?? label;

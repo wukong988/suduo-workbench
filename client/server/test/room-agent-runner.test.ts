@@ -556,8 +556,10 @@ describe("RoomAgentRunner", () => {
     const b = context.roomTasks.get("agent-1", "room-1", "m-5")!;
     const a = context.roomTasks.get("agent-1", "room-1", "m-4")!;
     expect(b.sessionId).not.toBe(a.sessionId);
-    context.completeTurn(b.sessionId, "turn-1", "好的。");
-    context.completeTurn(a.sessionId, "turn-2", "也好了。");
+    // 两个话题并行开回合，谁先拿到 turn-1 不一定：按会话查出各自的回合号，不假设先后。
+    const turnOf = (sessionId: string) => "turn-" + String(context.runtime.turns.findIndex((turn) => turn.sessionId === sessionId) + 1);
+    context.completeTurn(b.sessionId, turnOf(b.sessionId), "好的。");
+    context.completeTurn(a.sessionId, turnOf(a.sessionId), "也好了。");
     await until(() => context.remote.completed.length === 2, "both completed");
     expect(context.runner.status().activeRuns).toEqual([]);
   });

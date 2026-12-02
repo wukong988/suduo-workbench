@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 1277,
+  "total": 1312,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -822,6 +822,7 @@
       "run-proposals-chip"
     ],
     "web/src/features/rooms/components/MentionPicker.tsx": [
+      "mention-group",
       "mention-option",
       "mention-picker"
     ],
@@ -844,6 +845,9 @@
       "room-window-side"
     ],
     "web/src/features/rooms/components/RoomComposer.tsx": [
+      "new-session-agent-option",
+      "new-session-mention-dialog",
+      "new-session-mention-submit",
       "room-attach",
       "room-composer",
       "room-composer-archived",
@@ -889,16 +893,25 @@
       "my-agent-remove",
       "my-agent-row",
       "my-agent-section",
+      "my-agent-session-share-in-use",
       "my-agent-share-state",
       "my-agent-subscription-note",
       "my-agent-switch",
       "my-agent-switch-tip",
       "my-agent-unavailable",
+      "my-session-name-input",
+      "my-session-row",
+      "my-session-switch",
+      "my-sessions-duration",
+      "my-sessions-section",
       "requestable-agent-row",
       "share-agent-button",
       "share-agent-panel",
       "share-another-agent",
       "share-duration",
+      "share-session-confirm-cancel",
+      "share-session-confirm-dialog",
+      "share-session-confirm-submit",
       "shared-agent-row"
     ],
     "web/src/features/rooms/components/ThreadPanel.tsx": [
@@ -1053,6 +1066,7 @@
       "share-reporting",
       "share-session",
       "share-snapshot",
+      "share-to-room",
       "share-write-handoff",
       "side-requirement-entry"
     ],
@@ -1144,10 +1158,32 @@
       "model-menu",
       "model-menu-no-efforts"
     ],
+    "web/src/features/sessions/SessionRoomShareBanner.tsx": [
+      "session-share-banner",
+      "session-share-banner-close",
+      "session-share-banner-item",
+      "session-share-banner-list",
+      "session-share-banner-toggle"
+    ],
     "web/src/features/sessions/SessionsPage.tsx": [
       "delete-with-children",
       "session-left-project-notice",
       "sessions-workbench"
+    ],
+    "web/src/features/sessions/ShareSessionToRoomDialog.tsx": [
+      "session-share-close",
+      "session-share-item",
+      "share-room-active-list",
+      "share-room-cancel",
+      "share-room-confirm",
+      "share-room-dialog",
+      "share-room-duration",
+      "share-room-empty",
+      "share-room-loading",
+      "share-room-name",
+      "share-room-notice",
+      "share-room-option",
+      "share-room-select"
     ],
     "web/src/features/sessions/stream/ConversationStream.tsx": [
       "conversation-stream",
@@ -1224,6 +1260,7 @@
       "turn-error",
       "turn-error-open-access",
       "turn-error-switch-model",
+      "turn-reply-to-room",
       "turn-summary"
     ],
     "web/src/features/sessions/stream/UserBubble.tsx": [
@@ -1232,6 +1269,8 @@
       "message-attribution",
       "message-interrupted-note",
       "user-message",
+      "user-message-room-full",
+      "user-message-room-source",
       "user-message-sender",
       "user-message-toggle"
     ],

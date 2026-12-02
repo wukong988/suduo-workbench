@@ -368,4 +368,53 @@ describe("共享 Agent 面板：多 Agent（S6）", () => {
     expect(q(node, "share-another-agent")).toBeNull();
     expect(apiMocks.listLocalAgents).not.toHaveBeenCalled();
   });
+
+  it("不能当共享 Agent 的种类（如 opencode）在没有开着的共享时不出现在可申请列表，已共享的照常显示", async () => {
+    const zhangCodex = agent({ id: "agent-zhang-codex", kind: "codex", owner: ZHANG, label: "小张 的 Codex · ThinkPad" });
+    const zhangOpencode = agent({ id: "agent-zhang-oc", kind: "opencode", owner: ZHANG, label: "小张 的 OpenCode · ThinkPad" });
+    const wangOpencode = agent({ id: "agent-wang-oc", kind: "opencode", owner: WANG, label: "小王 的 OpenCode · MacBook Pro" });
+    apiMocks.listAgents.mockResolvedValue({ items: [zhangCodex, zhangOpencode, wangOpencode, myAgent] });
+    apiMocks.listRoomShares.mockResolvedValue({ items: [share({ id: "share-wang-oc", agent: wangOpencode })] });
+    const node = await render();
+
+    const sharedIds = [...node.querySelectorAll('[data-testid="shared-agent-row"]')].map((row) => row.getAttribute("data-agent-id"));
+    expect(sharedIds).toEqual(["agent-wang-oc"]);
+    const requestableIds = [...node.querySelectorAll('[data-testid="requestable-agent-row"]')].map((row) => row.getAttribute("data-agent-id"));
+    expect(requestableIds).toEqual(["agent-zhang-codex"]);
+  });
+
+  it("sessionShareKinds 里的种类不显示删除按钮、改显示说明；本身做不到只读的还不显示共享开关", async () => {
+    const opencode = agent({
+      id: "agent-me-oc",
+      kind: "opencode",
+      owner: ME,
+      deviceName: "MacBook Air",
+      label: "李娜's OpenCode · MacBook Air",
+      activeShareCount: 0,
+    });
+    apiMocks.getSelfAgent.mockResolvedValue(
+      ready({
+        agents: [myAgent, { ...claude, activeShareCount: 0 }, opencode],
+        sessionShareKinds: ["claude-code", "opencode"],
+      }),
+    );
+    apiMocks.listRoomShares.mockResolvedValue({ items: [] });
+    const node = await render();
+
+    // claude-code 在 sessionShareKinds 里：不显示 ×，显示正在使用说明，保留共享开关。
+    const claudeRow = node.querySelector<HTMLElement>('[data-agent-kind="claude-code"]');
+    expect(claudeRow?.querySelector('[data-testid="my-agent-remove"]')).toBeNull();
+    expect(claudeRow?.querySelector('[data-testid="my-agent-session-share-in-use"]')?.textContent).toBe("有会话共享在讨论里，正在使用");
+    expect(claudeRow?.querySelector('[data-testid="my-agent-switch"]')).not.toBeNull();
+
+    // opencode 在 sessionShareKinds 里且做不到只读：不显示 ×，不显示共享开关，显示正在使用说明与不能共享说明。
+    const ocRow = node.querySelector<HTMLElement>('[data-agent-kind="opencode"]');
+    expect(ocRow?.querySelector('[data-testid="my-agent-remove"]')).toBeNull();
+    expect(ocRow?.querySelector('[data-testid="my-agent-switch"]')).toBeNull();
+    expect(ocRow?.querySelector('[data-testid="my-agent-session-share-in-use"]')?.textContent).toBe("有会话共享在讨论里，正在使用");
+    expect(ocRow?.querySelector('[data-testid="my-agent-not-shareable"]')?.textContent).toContain("不能共享进讨论");
+
+    // codex 不在 sessionShareKinds 里：不显示正在使用说明。
+    expect(node.querySelector('[data-agent-kind="codex"] [data-testid="my-agent-session-share-in-use"]')).toBeNull();
+  });
 });

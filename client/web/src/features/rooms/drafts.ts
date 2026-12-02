@@ -31,7 +31,7 @@ export interface DraftFile {
 }
 
 export interface PickedMention {
-  kind: "user" | "agent" | "all";
+  kind: "user" | "agent" | "session" | "all";
   id: string | null;
   /** 插进输入框的文字（不含 @）。 */
   text: string;

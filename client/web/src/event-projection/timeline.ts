@@ -1,4 +1,4 @@
-import { toolCallConfirmationOf, type DelegationDto, type EventEnvelope, type JsonValue, type ReviewDto, type SharedDraftSummaryDto } from "@suduo/client-contracts";
+import { toolCallConfirmationOf, type DelegationDto, type EventEnvelope, type JsonValue, type MessageRoomSourceDto, type ReviewDto, type SharedDraftSummaryDto } from "@suduo/client-contracts";
 import type { ConversationMessage, CurrentStep, TurnMeta, TurnStatus } from "./reducer.js";
 import { completedAgentMessageText, codexErrorDescription, describeCodexError, localizeTurnError, noticeOf, objectValue, describePermissions, runtimeNoticeText, turnErrorNeedsAccess } from "./shared.js";
 import {
@@ -121,6 +121,8 @@ export interface TurnTimeline {
   truncatedHead: boolean;
   /** agent = 不是你发的消息开的，是 Agent 自己接着做的（Claude 收到它起的后台任务结束的通知后）。 */
   trigger?: "agent";
+  /** 讨论里 @ 共享会话触发的回合：回答和执行过程会回到该讨论。 */
+  roomSource?: MessageRoomSourceDto;
   blocks: TurnBlock[];
   plan: TurnPlan | null;
   error: TurnError | null;
@@ -675,6 +677,19 @@ export function buildTimeline(
     timeline.summary = summarize(timeline);
   }
 
+  // 讨论发进来的消息对应的回合：标上 roomSource，界面据此展示「回到讨论」。
+  const turnsWithAttributedUser = new Set<string>();
+  for (const message of messages) {
+    if (message.role !== "user" || message.turnId === null) continue;
+    turnsWithAttributedUser.add(message.turnId);
+    if (message.source !== undefined) {
+      const turn = turns.get(message.turnId);
+      if (turn !== undefined && turn.timeline.roomSource === undefined) {
+        turn.timeline.roomSource = message.source;
+      }
+    }
+  }
+
   // 运行中插进来的话（已证实并入当前回合）：放进该回合，按发生先后排在对应位置。
   for (const [messageId, entry] of userEntries) {
     const message = entry.message;
@@ -690,6 +705,25 @@ export function buildTimeline(
   }
 
   entries.sort((left, right) => left.seq - right.seq);
+
+  // 兜底：还没收到 userMessage 归属映射时（例如刚开回合或最小事件流），紧跟在带 source 的用户消息后面的回合也标上 roomSource。
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index]!;
+    if (entry.kind !== "turn") continue;
+    if (entry.turn.roomSource !== undefined || entry.turn.trigger === "agent") continue;
+    if (entry.turn.turnId !== null && turnsWithAttributedUser.has(entry.turn.turnId)) continue;
+    for (let prev = index - 1; prev >= 0; prev -= 1) {
+      const candidate = entries[prev]!;
+      if (candidate.kind === "turn") break;
+      if (candidate.kind === "user") {
+        if (candidate.message.source !== undefined && candidate.message.turnId === null) {
+          entry.turn.roomSource = candidate.message.source;
+        }
+        break;
+      }
+    }
+  }
+
   return { timeline: entries, usage };
 
   function fileBlock(turn: TurnDraft, itemId: string, seq: number) {

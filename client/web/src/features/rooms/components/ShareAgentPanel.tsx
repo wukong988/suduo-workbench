@@ -1,10 +1,21 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { AgentDto, AgentShareDuration, RoomDto } from "@suduo/cloud-contracts";
-import { ROOM_SHAREABLE_AGENT_IDS } from "@suduo/client-contracts";
+import { agentKindName, formatRequirementNumber, type AgentDto, type AgentShareDuration, type RoomDto } from "@suduo/cloud-contracts";
+import { ROOM_SHAREABLE_AGENT_IDS, type MyRoomSessionDto } from "@suduo/client-contracts";
 import { BotIcon, FolderGit2Icon, PlusIcon, XIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -24,15 +35,19 @@ import { findCachedRoom } from "../cache.js";
 import { activeShares, agentLabel, agentName, expiresLabel, shareDurationOf } from "../model.js";
 import {
   agentsQuery,
+  myRoomSessionsQuery,
   selfAgentQuery,
   shareRequestsQuery,
   sharesQuery,
+  useCloseSessionRoomShare,
   useCloseShare,
   useOpenShare,
   useRequestShare,
   useResolveShareRequest,
   useRemoveAgentKind,
   useShareAnotherAgent,
+  useShareSessionToRoom,
+  useUpdateSessionRoomShare,
 } from "../queries.js";
 import { readShareDuration, writeShareDuration } from "../share-prefs.js";
 
@@ -76,7 +91,14 @@ export function ShareAgentButton({ room, meId, compact = false }: { room: RoomDt
           {incoming > 0 ? <span className="size-1.5 rounded-full bg-warning" aria-hidden="true" /> : null}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="max-h-[min(640px,80vh)] w-[380px] overflow-y-auto p-0">
+      <PopoverContent
+        align="end"
+        className="max-h-[min(640px,80vh)] w-[380px] overflow-y-auto p-0"
+        onInteractOutside={(event) => {
+          // 确认共享会话的弹窗挂在 body 上：点弹窗时不要把外层面板关掉。
+          if (document.querySelector('[data-testid="share-session-confirm-dialog"]') !== null) event.preventDefault();
+        }}
+      >
         <ShareAgentPanel room={room} meId={meId} />
       </PopoverContent>
     </Popover>
@@ -85,24 +107,47 @@ export function ShareAgentButton({ room, meId, compact = false }: { room: RoomDt
 
 export function ShareAgentPanel({ room, meId }: { room: RoomDto; meId: string | null }) {
   const t = useT();
+  const sessionSharesSupported = useCloudFeature("session_shares_v1");
   const shares = useQuery(sharesQuery(room.id));
   const agents = useQuery(agentsQuery);
   const requests = useQuery(shareRequestsQuery(room.id));
   const requestShare = useRequestShare(room.id);
   const resolve = useResolveShareRequest(room.id);
+  const [preferredDuration, setPreferredDuration] = useState<AgentShareDuration>(readShareDuration);
   const [incomingDuration, setIncomingDuration] = useState<AgentShareDuration>(readShareDuration);
+  const updatePreferredDuration = (next: AgentShareDuration) => {
+    setPreferredDuration(next);
+    writeShareDuration(next);
+  };
   const active = activeShares(shares.data?.items);
   const pending = (requests.data?.items ?? []).filter((item) => item.status === "pending");
   const incoming = pending.filter((item) => item.agent.owner.id === meId && item.requester.id !== meId);
   const requestedByMe = new Set(pending.filter((item) => item.requester.id === meId).map((item) => item.agent.id));
   const requestable = (agents.data?.items ?? []).filter(
-    (agent) => agent.owner.id !== meId && !active.some((share) => share.agent.id === agent.id),
+    (agent) =>
+      agent.owner.id !== meId &&
+      ROOM_SHAREABLE_AGENT_IDS.includes(agent.kind) &&
+      !active.some((share) => share.agent.id === agent.id),
   );
   const archived = room.archivedAt !== null;
 
   return (
     <div className="flex flex-col divide-y divide-border" data-testid="share-agent-panel">
-      <MyAgentSection room={room} meId={meId} />
+      <MyAgentSection
+        room={room}
+        meId={meId}
+        preferredDuration={preferredDuration}
+        onPreferredDurationChange={updatePreferredDuration}
+      />
+
+      {sessionSharesSupported ? (
+        <MySessionsSection
+          room={room}
+          meId={meId}
+          preferredDuration={preferredDuration}
+          onPreferredDurationChange={updatePreferredDuration}
+        />
+      ) : null}
 
       <section className="flex flex-col gap-2 px-4 py-3" aria-labelledby={`shared-${room.id}`}>
         <h3 id={`shared-${room.id}`} className="m-0 text-small font-semibold">{t.rooms.share.sharedHere}</h3>
@@ -239,7 +284,17 @@ function OnlineDot({ online }: { online: boolean }) {
   );
 }
 
-function MyAgentSection({ room, meId }: { room: RoomDto; meId: string | null }) {
+function MyAgentSection({
+  room,
+  meId,
+  preferredDuration,
+  onPreferredDurationChange,
+}: {
+  room: RoomDto;
+  meId: string | null;
+  preferredDuration: AgentShareDuration;
+  onPreferredDurationChange(next: AgentShareDuration): void;
+}) {
   const t = useT();
   const text = t.rooms.share.myAgent;
   const queryClient = useQueryClient();
@@ -256,9 +311,10 @@ function MyAgentSection({ room, meId }: { room: RoomDto; meId: string | null }) 
   const removeKind = useRemoveAgentKind();
   // 多 Agent S6：本机登记的每一家各一行；老本机服务只给 agent 一个。
   const mine = self.data === undefined ? [] : (self.data.agents ?? (self.data.agent === null ? [] : [self.data.agent]));
+  // 讨论与会话互通：共享会话正在使用的种类不能删除；旧本机服务不返回此字段。
+  const sessionShareKinds = new Set(self.data?.sessionShareKinds ?? []);
   const myShares = activeShares(shares.data?.items).filter((share) => mine.some((agent) => agent.id === share.agent.id));
   const shareOf = (agent: AgentDto) => myShares.find((share) => share.agent.id === agent.id);
-  const [preferred, setPreferred] = useState<AgentShareDuration>(readShareDuration);
   // 选中的档：改时长的请求在路上时显示要改成的；已共享按共享读回（面板每次打开都对得上）；没共享用上次选的。
   const firstShare = myShares[0];
   const duration: AgentShareDuration =
@@ -266,7 +322,7 @@ function MyAgentSection({ room, meId }: { room: RoomDto; meId: string | null }) 
       ? open.variables.duration
       : firstShare !== undefined
         ? shareDurationOf(firstShare.expiresAt)
-        : preferred;
+        : preferredDuration;
   const mapped = mappings.data?.items.some((item) => item.remoteProjectId === room.projectId) ?? true;
   const archived = room.archivedAt !== null;
   const busy = open.isPending || close.isPending || shareAnother.isPending || removeKind.isPending;
@@ -279,8 +335,7 @@ function MyAgentSection({ room, meId }: { room: RoomDto; meId: string | null }) 
   };
 
   const changeDuration = (next: AgentShareDuration) => {
-    setPreferred(next);
-    writeShareDuration(next);
+    onPreferredDurationChange(next);
     // 已经共享着的都按新时长重开（服务端合并成改时长，不新建）。
     for (const share of myShares) open.mutate({ agentId: share.agent.id, duration: next });
   };
@@ -312,12 +367,16 @@ function MyAgentSection({ room, meId }: { room: RoomDto; meId: string | null }) 
             {mine.map((agent) => {
               // ADR-0026 R4：做不到「讨论里的任务读不到 SuDuo 数据目录」的种类（如 OpenCode）不能共享：开关只能关、不能开，并写明原因。
               const blocked = !ROOM_SHAREABLE_AGENT_IDS.includes(agent.kind);
+              const usedBySessionShare = sessionShareKinds.has(agent.kind);
+              const currentShare = shareOf(agent);
+              // 只为共享会话登记、本身做不到只读的种类不能当共享 Agent 用，不显示共享开关。
+              const showSwitch = !(usedBySessionShare && blocked && currentShare === undefined);
               return (
               <li key={agent.id} className="flex flex-wrap items-center gap-2 text-small" data-testid="my-agent-row" data-agent-kind={agent.kind}>
                 <OnlineDot online={agent.online} />
                 <span className="min-w-0 flex-1 truncate">{agentLabel(agent, t)}</span>
-                {/* 其他家在哪个房间都没共享着时可以去掉（停止登记）；Codex 是本机默认登记的。 */}
-                {agent.kind !== "codex" && shareOf(agent) === undefined && agent.activeShareCount === 0 ? (
+                {/* 其他家在哪个房间都没共享着、也没有共享会话在用时可以去掉（停止登记）；Codex 是本机默认登记的。 */}
+                {agent.kind !== "codex" && currentShare === undefined && agent.activeShareCount === 0 && !usedBySessionShare ? (
                   <Button
                     size="icon-sm"
                     variant="ghost"
@@ -331,19 +390,26 @@ function MyAgentSection({ room, meId }: { room: RoomDto; meId: string | null }) 
                   </Button>
                 ) : null}
                 {/* 悬停提示共享的本机边界（2026-10-18 用户定：先提示、不限制）；读屏经 aria-describedby 读到同一段话。 */}
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Switch
-                      checked={shareOf(agent) !== undefined}
-                      disabled={busy || archived || meId === null || (blocked && shareOf(agent) === undefined)}
-                      aria-label={text.switchLabel(agentLabel(agent, t))}
-                      aria-describedby={`share-risk-${room.id}`}
-                      data-testid="my-agent-switch"
-                      onCheckedChange={(next) => toggle(agent, next)}
-                    />
-                  </TooltipTrigger>
-                  <TooltipContent className="max-w-[320px]" data-testid="my-agent-switch-tip">{text.switchRiskTip}</TooltipContent>
-                </Tooltip>
+                {showSwitch ? (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Switch
+                        checked={currentShare !== undefined}
+                        disabled={busy || archived || meId === null || (blocked && currentShare === undefined)}
+                        aria-label={text.switchLabel(agentLabel(agent, t))}
+                        aria-describedby={`share-risk-${room.id}`}
+                        data-testid="my-agent-switch"
+                        onCheckedChange={(next) => toggle(agent, next)}
+                      />
+                    </TooltipTrigger>
+                    <TooltipContent className="max-w-[320px]" data-testid="my-agent-switch-tip">{text.switchRiskTip}</TooltipContent>
+                  </Tooltip>
+                ) : null}
+                {usedBySessionShare ? (
+                  <p className="m-0 basis-full text-caption text-muted-foreground" data-testid="my-agent-session-share-in-use">
+                    {text.sessionShareInUse}
+                  </p>
+                ) : null}
                 {blocked ? (
                   <p className="m-0 basis-full text-caption text-muted-foreground" data-testid="my-agent-not-shareable">
                     {text.notShareableNote(agentLabel(agent, t))}
@@ -448,5 +514,215 @@ function ShareAnotherAgent({
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/**
+ * 共享面板的「我的会话」一节（讨论与会话互通 C1）：列出本机当前项目里没归档的主会话。
+ * 打开开关前弹确认框写明四条说明；打开后可直接在行内改共享名（失焦保存）；时长沿用面板的时长选择和 share-prefs。
+ */
+function MySessionsSection({
+  room,
+  meId,
+  preferredDuration,
+  onPreferredDurationChange,
+}: {
+  room: RoomDto;
+  meId: string | null;
+  preferredDuration: AgentShareDuration;
+  onPreferredDurationChange(next: AgentShareDuration): void;
+}) {
+  const t = useT();
+  const text = t.rooms.share.mySessions;
+  const mySessions = useQuery(myRoomSessionsQuery(room.id));
+  const shareSession = useShareSessionToRoom(room.id);
+  const updateShare = useUpdateSessionRoomShare(room.id);
+  const closeShare = useCloseSessionRoomShare(room.id);
+  const [confirming, setConfirming] = useState<MyRoomSessionDto | null>(null);
+
+  const sessions = (mySessions.data?.items ?? []).filter((item) => !item.archived);
+  const listedShares = sessions.flatMap((item) => (item.share !== null && item.share.active && item.share.listed ? [item.share] : []));
+  const firstListed = listedShares[0];
+  const duration: AgentShareDuration =
+    shareSession.isPending && shareSession.variables !== undefined
+      ? shareSession.variables.duration
+      : updateShare.isPending && updateShare.variables?.duration !== undefined
+        ? updateShare.variables.duration
+        : firstListed?.remote !== undefined && firstListed.remote !== null
+          ? shareDurationOf(firstListed.remote.expiresAt)
+          : preferredDuration;
+  const archived = room.archivedAt !== null;
+  const busy = shareSession.isPending || updateShare.isPending || closeShare.isPending;
+
+  const changeDuration = (next: AgentShareDuration) => {
+    onPreferredDurationChange(next);
+    for (const share of listedShares) updateShare.mutate({ shareId: share.id, duration: next });
+  };
+
+  return (
+    <section className="flex flex-col gap-2.5 px-4 py-3" aria-labelledby={`my-sessions-${room.id}`} data-testid="my-sessions-section">
+      <h3 id={`my-sessions-${room.id}`} className="m-0 text-small font-semibold">{text.title}</h3>
+      {mySessions.isPending ? <Skeleton className="h-9 w-full" /> : null}
+      {mySessions.isError ? (
+        <RegionError
+          kind={classifyFailure(mySessions.error).kind}
+          message={text.loadFailed(classifyFailure(mySessions.error).message)}
+          busy={mySessions.isFetching}
+          onRetry={() => void mySessions.refetch()}
+        />
+      ) : null}
+      {mySessions.isSuccess && sessions.length === 0 ? (
+        <p className="m-0 text-caption text-subtle-foreground">{text.empty}</p>
+      ) : null}
+      {sessions.length > 0 ? (
+        <>
+          <ul className="m-0 flex list-none flex-col gap-2 p-0">
+            {sessions.map((item) => (
+              <MySessionRow
+                key={item.sessionId}
+                item={item}
+                disabled={busy || archived || meId === null}
+                onRequestOpen={() => setConfirming(item)}
+                onClose={(shareId) => closeShare.mutate(shareId)}
+                onRename={(shareId, name) => updateShare.mutate({ shareId, name })}
+              />
+            ))}
+          </ul>
+          <SegmentedControl
+            size="sm"
+            aria-label={text.durationLabel}
+            data-testid="my-sessions-duration"
+            value={duration}
+            onValueChange={changeDuration}
+            options={durationOptions(t).map((option) => ({ ...option, disabled: busy || archived }))}
+          />
+        </>
+      ) : null}
+
+      <AlertDialog open={confirming !== null} onOpenChange={(next) => { if (!next) setConfirming(null); }}>
+        <AlertDialogContent data-testid="share-session-confirm-dialog">
+          {confirming === null ? null : (
+            <>
+              <AlertDialogTitle>{text.confirm.title(confirming.title)}</AlertDialogTitle>
+              <AlertDialogDescription asChild>
+                <div className="flex flex-col gap-2 text-small text-muted-foreground">
+                  <p className="m-0 font-medium text-foreground">{text.confirm.intro}</p>
+                  <ul className="m-0 flex list-disc flex-col gap-1 pl-4">
+                    <li>{text.confirm.pointPermissions}</li>
+                    <li>{text.confirm.pointHistory}</li>
+                    <li>{text.confirm.pointServer}</li>
+                    <li>{text.confirm.pointQuota(agentKindName(confirming.agentId))}</li>
+                  </ul>
+                </div>
+              </AlertDialogDescription>
+              <AlertDialogFooter>
+                <AlertDialogCancel data-testid="share-session-confirm-cancel">{text.confirm.cancel}</AlertDialogCancel>
+                <AlertDialogAction
+                  tone="primary"
+                  data-testid="share-session-confirm-submit"
+                  onClick={() => {
+                    const target = confirming;
+                    setConfirming(null);
+                    shareSession.mutate({ sessionId: target.sessionId, duration, listed: true });
+                  }}
+                >
+                  {text.confirm.submit}
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </>
+          )}
+        </AlertDialogContent>
+      </AlertDialog>
+    </section>
+  );
+}
+
+function MySessionRow({
+  item,
+  disabled,
+  onRequestOpen,
+  onClose,
+  onRename,
+}: {
+  item: MyRoomSessionDto;
+  disabled: boolean;
+  onRequestOpen(): void;
+  onClose(shareId: string): void;
+  onRename(shareId: string, name: string): void;
+}) {
+  const t = useT();
+  const text = t.rooms.share.mySessions;
+  const listedShare = item.share !== null && item.share.active && item.share.listed ? item.share : null;
+  const currentName = listedShare?.remote?.name ?? item.title;
+  const [draftName, setDraftName] = useState(currentName);
+
+  useEffect(() => {
+    setDraftName(currentName);
+  }, [currentName]);
+
+  const commitName = () => {
+    if (listedShare === null) return;
+    const trimmed = draftName.trim();
+    if (trimmed === "") {
+      setDraftName(currentName);
+      return;
+    }
+    if (trimmed !== currentName) onRename(listedShare.id, trimmed);
+  };
+
+  return (
+    <li
+      className="flex flex-col gap-1.5 text-small"
+      data-testid="my-session-row"
+      data-session-id={item.sessionId}
+    >
+      <div className="flex items-center gap-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          <Badge variant="default" className="h-4 shrink-0 px-1.5">{agentKindName(item.agentId)}</Badge>
+          {item.requirement?.number != null ? (
+            <span className="shrink-0 text-caption text-subtle-foreground">
+              {formatRequirementNumber(item.requirement.number)}
+            </span>
+          ) : null}
+          {listedShare === null ? (
+            <span className="min-w-0 flex-1 truncate text-foreground" title={item.title}>{item.title}</span>
+          ) : (
+            <span className="shrink-0 text-caption text-subtle-foreground">
+              {expiresLabel(listedShare.remote?.expiresAt ?? null, undefined, t)}
+            </span>
+          )}
+        </div>
+        <Switch
+          checked={listedShare !== null}
+          disabled={disabled}
+          aria-label={text.switchLabel(item.title)}
+          data-testid="my-session-switch"
+          onCheckedChange={(next) => {
+            if (next) onRequestOpen();
+            else if (listedShare !== null) onClose(listedShare.id);
+          }}
+        />
+      </div>
+      {listedShare === null ? null : (
+        <Input
+          className="h-7 text-caption"
+          value={draftName}
+          disabled={disabled}
+          placeholder={text.namePlaceholder}
+          aria-label={text.nameLabel(item.title)}
+          data-testid="my-session-name-input"
+          onChange={(event) => setDraftName(event.target.value)}
+          onBlur={commitName}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.currentTarget.blur();
+            } else if (event.key === "Escape") {
+              setDraftName(currentName);
+              event.currentTarget.blur();
+            }
+          }}
+        />
+      )}
+    </li>
   );
 }

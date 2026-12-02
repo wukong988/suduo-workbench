@@ -330,6 +330,26 @@ export interface MessageNoticeDto {
   label?: string;
 }
 
+/**
+ * 讨论里真人发进共享会话的消息来源（记在 `message.submitted.payload.source` 上）。
+ * 它和 `notice` 不同：`notice` 标的是 SuDuo 代发的消息，这个标的是讨论里真人说的话。
+ */
+export interface MessageRoomSourceDto {
+  kind: "room";
+  roomId: string;
+  roomName: string;
+  threadRootId: string;
+  messageId: string;
+  runId: string;
+  author: { id: string; displayName: string };
+  byOwner: boolean;
+  /**
+   * 触发消息的正文（讨论里那个人说的话，截到 4000 字）：消息正文是交给模型的整段文字（来源说明、话题上下文、触发消息），
+   * 界面只突出这一段，其余折叠。老消息没有这一项。
+   */
+  request?: string;
+}
+
 /** GET /api/v1/sessions/:sessionId/members（主理会话成员栏 R4）：一组的主理与各执行 Agent 及其任务。 */
 export interface SessionMembersDto {
   /** 这一组的上级会话（总对话）。 */

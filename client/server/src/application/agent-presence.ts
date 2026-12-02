@@ -47,6 +47,10 @@ export interface AgentPresenceDependencies {
    * 不能时返回原因：不登记、已登记的停止心跳（在云端变成离线）。没给时只允许 Codex。
    */
   kindProblem?(kind: string): ErrorText | null;
+  /** 本机当前服务器下有没有开着且列出的共享会话（讨论与会话互通）：有则本机服务常驻。 */
+  hasOpenSessionShares?(): boolean;
+  /** 本机当前服务器下某一种类还有没有开着且列出的共享会话在使用（用于阻止误删与关闭后清理）。 */
+  hasOpenSessionSharesForKind?(kind: string): boolean;
   hostname?(): string;
   intervalMs?: number;
   log?(line: Record<string, unknown>): void;
@@ -149,6 +153,15 @@ export class AgentPresence {
     return Array.isArray(kinds) ? [...new Set(kinds.filter((kind): kind is string => typeof kind === "string" && kind !== "codex"))] : [];
   }
 
+  /** 为共享会话登记过的种类（不做只读检查，ADR-0033）：与共享 Agent 的 kindsByServer 分开存。 */
+  private storedSessionKinds(): string[] {
+    const server = this.deps.serverKey?.() ?? null;
+    if (server === null) return [];
+    const stored = readPrivateJson<{ sessionKindsByServer?: Record<string, unknown> }>(join(this.deps.dataDirectory, DEVICE_FILE));
+    const kinds = stored?.sessionKindsByServer?.[server];
+    return Array.isArray(kinds) ? [...new Set(kinds.filter((kind): kind is string => typeof kind === "string" && kind !== "codex"))] : [];
+  }
+
   private writeKinds(kinds: readonly string[]): void {
     const server = this.deps.serverKey?.() ?? null;
     if (server === null) return;
@@ -156,6 +169,15 @@ export class AgentPresence {
     const stored = readPrivateJson<Record<string, unknown>>(path) ?? {};
     const byServer = (stored["kindsByServer"] ?? {}) as Record<string, unknown>;
     writePrivateJson(path, { ...stored, deviceKey: this.deviceKey(), kindsByServer: { ...byServer, [server]: [...new Set(kinds)] } });
+  }
+
+  private writeSessionKinds(kinds: readonly string[]): void {
+    const server = this.deps.serverKey?.() ?? null;
+    if (server === null) return;
+    const path = join(this.deps.dataDirectory, DEVICE_FILE);
+    const stored = readPrivateJson<Record<string, unknown>>(path) ?? {};
+    const byServer = (stored["sessionKindsByServer"] ?? {}) as Record<string, unknown>;
+    writePrivateJson(path, { ...stored, deviceKey: this.deviceKey(), sessionKindsByServer: { ...byServer, [server]: [...new Set(kinds)] } });
   }
 
   private problemOf(kind: string): ErrorText | null {
@@ -177,7 +199,12 @@ export class AgentPresence {
     const problem = this.problemOf(kind);
     if (problem !== null) throw new ApiError(400, "VALIDATION_ERROR", problem, { agentId: kind });
     const existing = this.extras.get(kind);
-    if (existing !== undefined) return existing;
+    if (existing !== undefined) {
+      if (!this.storedKinds().includes(kind)) {
+        this.writeKinds([...this.storedKinds(), kind]);
+      }
+      return existing;
+    }
     const generation = this.generation;
     const agent = await this.deps.remote.registerAgent({ deviceKey: this.deviceKey(), deviceName: this.deviceName(), kind });
     // 登记期间换了账号 / 服务地址：结果不留、也不记进设备文件（属于上一个服务器）。
@@ -190,16 +217,77 @@ export class AgentPresence {
   }
 
   /**
+   * 只为在线登记这个种类（共享会话用，ADR-0033）：不做只读检查，共享会话按会话原来的权限执行。
+   * 与 addKind 的只读检查及共享 Agent 路径隔离；登记成功后记进设备文件的 sessionKindsByServer，重启照样登记。
+   */
+  async ensureKind(kind: string): Promise<AgentDto> {
+    if (kind === "codex") {
+      if (this.agent === null) throw new ApiError(503, "RUNTIME_UNAVAILABLE", (t) => t.activity.agent.registering);
+      return this.agent;
+    }
+    const existing = this.extras.get(kind);
+    if (existing !== undefined) {
+      if (!this.storedSessionKinds().includes(kind)) {
+        this.writeSessionKinds([...this.storedSessionKinds(), kind]);
+      }
+      return existing;
+    }
+    const generation = this.generation;
+    const agent = await this.deps.remote.registerAgent({ deviceKey: this.deviceKey(), deviceName: this.deviceName(), kind });
+    if (generation !== this.generation) return agent;
+    this.writeSessionKinds([...this.storedSessionKinds(), kind]);
+    this.rejectedKinds.delete(kind);
+    this.extras.set(kind, agent);
+    this.log({ event: "suduo.agent.registered", agentId: agent.id, kind, forSessionShare: true });
+    return agent;
+  }
+
+  /**
    * 不再在讨论里提供这一家（多 Agent S6）：从当前服务器的设备文件里去掉、停止心跳，云端随后把它标成离线。
-   * 以后可以再共享。Codex 不能去掉（本机默认登记）。
+   * 以后可以再共享。Codex 不能去掉（本机默认登记）；还有开着的共享会话在用这个种类时也不能去掉。
    */
   removeKind(kind: string): void {
     if (kind === "codex") throw new ApiError(400, "VALIDATION_ERROR", (t) => t.room.codexNotRemovable);
+    if (this.deps.hasOpenSessionSharesForKind?.(kind) === true) {
+      throw new ApiError(400, "VALIDATION_ERROR", (t) => t.room.kindUsedBySessionShare);
+    }
     this.writeKinds(this.storedKinds().filter((item) => item !== kind));
+    if (this.storedSessionKinds().includes(kind)) {
+      this.writeSessionKinds(this.storedSessionKinds().filter((item) => item !== kind));
+    }
     const removed = this.extras.get(kind);
     this.extras.delete(kind);
     this.log({ event: "suduo.agent.kind_removed", kind, agentId: removed?.id ?? null });
-    this.setRetained(this.currentAgents().some((candidate) => candidate.activeShareCount > 0));
+    this.setRetained(this.shouldRetain());
+  }
+
+  /**
+   * 共享会话关闭后清理对应种类（讨论与会话互通）：如果这个种类已经没有开着的共享会话在使用，
+   * 就从 sessionKindsByServer 去掉；若也不在共享 Agent 的 kindsByServer 里，停止心跳。随后重算保活。
+   */
+  releaseSessionKind(kind: string): void {
+    if (kind !== "codex" && this.deps.hasOpenSessionSharesForKind?.(kind) !== true) {
+      if (this.storedSessionKinds().includes(kind)) {
+        this.writeSessionKinds(this.storedSessionKinds().filter((item) => item !== kind));
+      }
+      if (!this.storedKinds().includes(kind)) {
+        const removed = this.extras.get(kind);
+        if (removed !== undefined) {
+          this.extras.delete(kind);
+          this.log({ event: "suduo.agent.kind_removed", kind, agentId: removed.id, forSessionShare: true });
+        }
+      }
+    }
+    this.refreshRetention();
+  }
+
+  /** 共享会话开启、变更或关闭后立即重算保活状态（不必等下一次心跳）。 */
+  refreshRetention(): void {
+    if (this.agent === null) {
+      this.setRetained(false);
+      return;
+    }
+    this.setRetained(this.shouldRetain());
   }
 
   agentId(): string | null {
@@ -212,6 +300,7 @@ export class AgentPresence {
       status: this.status,
       agent: this.agent,
       agents: this.currentAgents(),
+      sessionShareKinds: this.storedSessionKinds(),
       message: this.status === "ready" ? null : this.message,
       activeRun: runs.activeRun,
       activeRuns: runs.activeRuns,
@@ -310,7 +399,7 @@ export class AgentPresence {
       if (generation !== this.generation) return;
       this.status = "ready";
       this.message = null;
-      this.setRetained(this.currentAgents().some((candidate) => candidate.activeShareCount > 0));
+      this.setRetained(this.shouldRetain());
     } catch (error) {
       if (generation !== this.generation) return;
       if (isUnauthorized(error)) {
@@ -335,8 +424,8 @@ export class AgentPresence {
   /** 按设备文件登记还没登记的其他家；返回这次新登记上的。 */
   private async registerExtras(generation: number): Promise<AgentDto[]> {
     const added: AgentDto[] = [];
-    const kinds = this.sharedKinds();
-    // 设备文件里去掉了的、配置表或设置改成不能执行的：停止心跳（云端随后标成离线）。
+    const kinds = [...new Set([...this.sharedKinds(), ...this.storedSessionKinds()])];
+    // 设备文件里去掉了的、配置表或设置改成不能执行的（且没为共享会话登记过）：停止心跳（云端随后标成离线）。
     for (const kind of [...this.extras.keys()]) {
       if (!kinds.includes(kind)) this.extras.delete(kind);
     }
@@ -346,7 +435,7 @@ export class AgentPresence {
         const agent = await this.deps.remote.registerAgent({ deviceKey: this.deviceKey(), deviceName: this.deviceName(), kind });
         if (generation !== this.generation) return added;
         // 登记期间被去掉了（removeKind）：不加回来。
-        if (!this.storedKinds().includes(kind)) continue;
+        if (!this.storedKinds().includes(kind) && !this.storedSessionKinds().includes(kind)) continue;
         this.extras.set(kind, agent);
         added.push(agent);
       } catch (error) {
@@ -391,6 +480,14 @@ export class AgentPresence {
     this.status = "unregistered";
     this.message = message;
     this.setRetained(false);
+  }
+
+  /** 保活条件：有开着的共享 Agent，或者本机当前服务器下有开着且列出的共享会话。 */
+  private shouldRetain(): boolean {
+    return (
+      this.currentAgents().some((candidate) => candidate.activeShareCount > 0) ||
+      (this.deps.hasOpenSessionShares?.() ?? false)
+    );
   }
 
   /** 共享期间持有一个「流」：IdleMonitor 看到有流就不空闲退出。 */

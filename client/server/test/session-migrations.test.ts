@@ -73,7 +73,7 @@ describe("018 目录关联按服务器区分、会话记住所属项目", () => 
         )
         .run();
 
-      expect(runMigrations(database, undefined, () => 2).appliedVersions).toEqual([18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38]);
+      expect(runMigrations(database, undefined, () => 2).appliedVersions).toEqual([18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39]);
 
       const refs = new ProjectSessionRefRepository(database);
       expect(refs.getBySessionId("plain-mapped")).toEqual({ sessionId: "plain-mapped", remoteProjectId: "proj-a", createdAt: 5 });
@@ -114,7 +114,7 @@ describe("017 会话语言迁移", () => {
   it("v16 本机库升级后存量会话的语言为 zh-CN（它们都是中文说明建的）", () => {
     const { database } = upgradeFrom(16);
     try {
-      expect(runMigrations(database, undefined, () => 2).appliedVersions).toEqual([17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38]);
+      expect(runMigrations(database, undefined, () => 2).appliedVersions).toEqual([17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39]);
       expect(new SessionRepository(database).getById("legacy-session")?.locale).toBe("zh-CN");
     } finally {
       database.close();
@@ -238,7 +238,7 @@ describe("014 会话列表元数据迁移", () => {
           sha: "a".repeat(64),
         });
 
-      expect(runMigrations(database, undefined, () => 2).appliedVersions).toEqual([14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38]);
+      expect(runMigrations(database, undefined, () => 2).appliedVersions).toEqual([14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39]);
 
       const row = (id: string) =>
         database
@@ -311,7 +311,7 @@ describe("028 外部条目（需求看板接入 Lark X4）", () => {
           ].join(" "),
         )
         .run();
-      expect(runMigrations(database, undefined, () => 2).appliedVersions).toEqual([28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38]);
+      expect(runMigrations(database, undefined, () => 2).appliedVersions).toEqual([28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39]);
       const draft = database.prepare("SELECT * FROM shared_drafts WHERE id = 'draft-1'").get<Record<string, unknown>>();
       expect(draft).toMatchObject({
         id: "draft-1",
@@ -405,6 +405,52 @@ describe("033–035 与 036–038 先后合并（两条分支各自发出去的�
       expect(session).toEqual({ work_mode: "lead", worker_agents_json: '["codex"]', opening_summary: null });
       const tables = database.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all<{ name: string }>().map((row) => row.name);
       expect(tables).toEqual(expect.arrayContaining(["project_memories", "project_memory_revisions", "project_memory_settings", "project_knowledge_settings", "delegation_records", "agent_profiles"]));
+    } finally {
+      database.close();
+    }
+  });
+});
+
+describe("039_room_session_shares 迁移（讨论与会话互通 S1b）", () => {
+  it("从 038 升级到 039：建 room_session_shares 与 room_session_threads，外键级联删除与唯一键生效", () => {
+    const database = openBetterSqlite3Database(":memory:");
+    try {
+      const all = loadM1Migrations();
+      runMigrations(database, all.filter((migration) => migration.version <= 38), () => 1);
+      const project = new ProjectRepository(database).create({ name: "p", rootPath: "/tmp/p", rootPathKey: "/tmp/p" });
+      database
+        .prepare(
+          "INSERT INTO sessions (id, project_id, title, state, created_at, updated_at, last_activity_at, version) VALUES ('s-1', @projectId, 'main', 'active', 1, 1, 1, 1)",
+        )
+        .run({ projectId: project.id });
+      const result = runMigrations(database, all, () => 2);
+      expect(result.appliedVersions).toEqual([39]);
+      expect(result.currentVersion).toBe(39);
+
+      database
+        .prepare(
+          "INSERT INTO room_session_shares (id, session_id, room_id, remote_share_id, server_origin, listed, created_at, closed_at) VALUES ('k-1', 's-1', 'r-1', 'rs-1', 'https://cloud.test', 1, 10, NULL)",
+        )
+        .run();
+      // 同一 (session_id, room_id, server_origin) 违反唯一键。
+      expect(() =>
+        database
+          .prepare(
+            "INSERT INTO room_session_shares (id, session_id, room_id, remote_share_id, server_origin, listed, created_at, closed_at) VALUES ('k-2', 's-1', 'r-1', 'rs-2', 'https://cloud.test', 1, 11, NULL)",
+          )
+          .run(),
+      ).toThrow();
+
+      database
+        .prepare(
+          "INSERT INTO room_session_threads (session_id, room_id, thread_root_id, last_seen_seq) VALUES ('s-1', 'r-1', 'm-1', 5)",
+        )
+        .run();
+
+      // 会话删除时外键级联删掉两张表的记录。
+      database.prepare("DELETE FROM sessions WHERE id = 's-1'").run();
+      expect(database.prepare("SELECT COUNT(*) AS c FROM room_session_shares").get<{ c: number }>()?.c).toBe(0);
+      expect(database.prepare("SELECT COUNT(*) AS c FROM room_session_threads").get<{ c: number }>()?.c).toBe(0);
     } finally {
       database.close();
     }

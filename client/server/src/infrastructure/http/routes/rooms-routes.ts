@@ -89,6 +89,7 @@ export function registerRoomsRoutes(server: FastifyInstance, dependencies: Rooms
   route("GET", "/api/v2/rooms/:roomId/messages/search", (p) => `/v2/rooms/${id(p, "roomId")}/messages/search`, {
     query: true,
   });
+  route("GET", "/api/v2/rooms/:roomId/messages/:messageId", (p) => `/v2/rooms/${id(p, "roomId")}/messages/${id(p, "messageId")}`);
   // Agent 与共享。登记、心跳只由本机服务自己发（AgentPresence），不给浏览器开代理。
   server.get("/api/v2/agents/self", async (request) =>
     renderAgentState(dependencies.agentState(), messagesFor(request.locale)),
@@ -113,6 +114,7 @@ export function registerRoomsRoutes(server: FastifyInstance, dependencies: Rooms
   route("GET", "/api/v2/agents", () => "/v2/agents");
   route("GET", "/api/v2/rooms/:roomId/shares", (p) => `/v2/rooms/${id(p, "roomId")}/shares`);
   route("POST", "/api/v2/rooms/:roomId/shares", (p) => `/v2/rooms/${id(p, "roomId")}/shares`);
+  route("GET", "/api/v2/rooms/:roomId/session-shares", (p) => `/v2/rooms/${id(p, "roomId")}/session-shares`);
   route("POST", "/api/v2/agent-shares/:shareId/close", (p) => `/v2/agent-shares/${id(p, "shareId")}/close`, {
     bodyless: true,
   });

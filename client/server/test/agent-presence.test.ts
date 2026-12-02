@@ -57,6 +57,7 @@ function createContext() {
   const cloudRejects = new Set<string>();
   let browserActive = false;
   let retained = 0;
+  const openSessionKinds = new Set<string>();
   const registered: AgentDto[] = [];
   const presence = new AgentPresence({
     dataDirectory,
@@ -95,6 +96,8 @@ function createContext() {
     hostname: () => "MacBook-Pro.local",
     serverKey: () => server,
     kindProblem: (kind) => (kind === "codex" || shareable.has(kind) ? null : `${kind} can't run read-only`),
+    hasOpenSessionShares: () => openSessionKinds.size > 0,
+    hasOpenSessionSharesForKind: (kind) => openSessionKinds.has(kind),
     log: () => undefined,
   });
   return {
@@ -108,6 +111,7 @@ function createContext() {
     extraHeartbeats,
     extraHeartbeatIds,
     registered,
+    openSessionKinds,
     retained: () => retained,
     setBrowserActive: (value: boolean) => {
       browserActive = value;
@@ -338,6 +342,112 @@ describe("AgentPresence", () => {
     await vi.advanceTimersByTimeAsync(30_000);
     expect(context.presence.agentById("agent-opencode")).not.toBeNull();
     expect(context.registered.length).toBe(notified + 1);
+    context.presence.stop();
+  });
+
+  it("ensureKind 只为在线登记不做只读检查；重启与心跳保留，addKind 只读检查不变", async () => {
+    const context = createContext();
+    context.presence.restart();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // cursor 做不到只读：addKind 仍拒绝，ensureKind 放行登记并持续心跳。
+    await expect(context.presence.addKind("cursor")).rejects.toMatchObject({ statusCode: 400 });
+    const cursor = await context.presence.ensureKind("cursor");
+    expect(cursor.id).toBe("agent-cursor");
+    expect(context.presence.agentById("agent-cursor")?.kind).toBe("cursor");
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(context.extraHeartbeatIds).toContain("agent-cursor");
+    expect(context.presence.agentById("agent-cursor")).not.toBeNull();
+
+    // 重启后仍自动重新登记。
+    context.presence.restart();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(context.presence.agentById("agent-cursor")?.kind).toBe("cursor");
+    context.presence.stop();
+  });
+
+  it("只有共享会话开着时本机服务也要常驻；开启 / 关闭可立即重算保活", async () => {
+    const context = createContext();
+    context.openSessionKinds.add("codex");
+    context.presence.restart();
+    await vi.advanceTimersByTimeAsync(0);
+    // 共享 Agent 数为 0，但有开着的共享会话 -> 常驻。
+    expect(context.retained()).toBe(1);
+
+    // 共享会话关掉后立即重算保活（不等下一次 30 秒心跳）。
+    context.openSessionKinds.clear();
+    context.presence.refreshRetention();
+    expect(context.retained()).toBe(0);
+
+    // 新开共享会话后立即重算保活。
+    context.openSessionKinds.add("cursor");
+    context.presence.refreshRetention();
+    expect(context.retained()).toBe(1);
+    context.presence.stop();
+  });
+
+  it("state 返回 sessionShareKinds；removeKind 遇到正在用的种类回 400，没在用的从 sessionKinds 一起删掉不再被补回；releaseSessionKind 回收不用的种类", async () => {
+    const context = createContext();
+    context.presence.restart();
+    await vi.advanceTimersByTimeAsync(0);
+
+    await context.presence.ensureKind("cursor");
+    context.openSessionKinds.add("cursor");
+    expect(context.state().sessionShareKinds).toEqual(["cursor"]);
+
+    // 还有开着的共享会话在使用 cursor -> removeKind 回 400 且中英文案正确。
+    let caught: unknown = null;
+    try {
+      context.presence.removeKind("cursor");
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(ApiError);
+    expect((caught as ApiError).statusCode).toBe(400);
+    expect((caught as ApiError).render(messagesFor("zh-CN"))).toBe("这个种类有会话正共享在讨论里，先关闭共享");
+    expect((caught as ApiError).render(messagesFor("en"))).toBe(
+      "A session using this agent is still shared in a room; close that share first",
+    );
+    expect(context.presence.agentById("agent-cursor")).not.toBeNull();
+
+    // 没有开着的共享会话在使用时：removeKind 会把 sessionKinds 一起删掉，30 秒后心跳不会再注册回来。
+    context.openSessionKinds.delete("cursor");
+    context.presence.removeKind("cursor");
+    expect(context.state().sessionShareKinds).toEqual([]);
+    expect(context.presence.agentById("agent-cursor")).toBeNull();
+    const regBefore = context.registrations.filter((item) => item.kind === "cursor").length;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(context.presence.agentById("agent-cursor")).toBeNull();
+    expect(context.registrations.filter((item) => item.kind === "cursor")).toHaveLength(regBefore);
+
+    // 只为共享会话登记的种类：关闭后经 releaseSessionKind 清掉 sessionKinds 并停止心跳。
+    await context.presence.ensureKind("cursor");
+    context.openSessionKinds.add("cursor");
+    context.presence.refreshRetention();
+    expect(context.retained()).toBe(1);
+    expect(context.state().sessionShareKinds).toEqual(["cursor"]);
+
+    context.openSessionKinds.delete("cursor");
+    context.presence.releaseSessionKind("cursor");
+    expect(context.state().sessionShareKinds).toEqual([]);
+    expect(context.presence.agentById("agent-cursor")).toBeNull();
+    expect(context.retained()).toBe(0);
+    const beatsBefore = context.extraHeartbeatIds.filter((id) => id === "agent-cursor").length;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(context.extraHeartbeatIds.filter((id) => id === "agent-cursor")).toHaveLength(beatsBefore);
+
+    // 同时是共享 Agent 又被共享会话使用：会话关闭后只清 sessionKinds，保留共享 Agent 心跳。
+    await context.presence.ensureKind("claude-code");
+    await context.presence.addKind("claude-code");
+    context.openSessionKinds.add("claude-code");
+    expect(context.state().sessionShareKinds).toEqual(["claude-code"]);
+    context.openSessionKinds.delete("claude-code");
+    context.presence.releaseSessionKind("claude-code");
+    expect(context.state().sessionShareKinds).toEqual([]);
+    expect(context.presence.agentById("agent-claude-code")).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(context.extraHeartbeatIds).toContain("agent-claude-code");
     context.presence.stop();
   });
 
