@@ -26,6 +26,7 @@ import {
   CHANGE_PROPOSAL_MAX_FIELDS,
   REQUIREMENTS_V2_ROOM_SCHEMAS,
   ROOM_EVENT_TYPES,
+  ROOM_SHARE_CARD_KINDS,
   changeProposalAppliedFallback,
   changeProposalStatus,
   formatExternalItemNumber,
@@ -54,6 +55,11 @@ import type {
   ProjectDto,
   ProjectMemberDto,
   ListUsersResponse,
+  PublishRoomShareCardRequest,
+  RoomMessageDto,
+  RoomShareCardContent,
+  RoomShareCardDto,
+  RoomShareCardSummaryDto,
 } from "../src/index.js";
 
 describe("需求编号", () => {
@@ -172,6 +178,7 @@ describe("评论文件", () => {
       "ops_accounts_v1",
       "project_playbook_v1",
       "session_shares_v1",
+      "room_share_cards_v1",
     ]);
     expectTypeOf<{ fileIds: string[] }>().toMatchTypeOf<CreateCommentRequest>();
     expectTypeOf<CommentDto["files"]>().toEqualTypeOf<CommentFileDto[] | undefined>();
@@ -402,5 +409,30 @@ describe("团队运维账号", () => {
     ]) {
       expect(schema.additionalProperties).toBe(false);
     }
+  });
+});
+
+describe("讨论里的分享卡片", () => {
+  it("RoomMessageDto.shareCard 可选；支持 rounds / excerpt 两种；审计与功能标志已登记", () => {
+    expect(ROOM_SHARE_CARD_KINDS).toEqual(["rounds", "excerpt"]);
+    expect(CLOUD_FEATURES).toContain("room_share_cards_v1");
+    expect(AUDIT_RESOURCE_TYPES).toContain("room_share_card");
+    expect(ROOM_AUDIT_ACTIONS).toEqual(expect.arrayContaining(["room_share_card.published", "room_share_card.retracted"]));
+    expectTypeOf<RoomMessageDto["shareCard"]>().toEqualTypeOf<RoomShareCardSummaryDto | null | undefined>();
+    expectTypeOf<RoomShareCardDto["content"]>().toEqualTypeOf<RoomShareCardContent | null>();
+    expectTypeOf<PublishRoomShareCardRequest["body"]>().toEqualTypeOf<string>();
+    const schema = REQUIREMENTS_V2_ROOM_SCHEMAS.publishRoomShareCard;
+    expect(schema.additionalProperties).toBe(false);
+    expect(schema.required).toEqual(["clientId", "body", "card"]);
+    expect(schema.properties.card.additionalProperties).toBe(false);
+    expect(schema.properties.card.required).toEqual([
+      "kind",
+      "title",
+      "content",
+      "sessionLabel",
+      "agentKind",
+      "roundFrom",
+      "roundTo",
+    ]);
   });
 });

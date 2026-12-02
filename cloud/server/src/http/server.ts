@@ -66,6 +66,7 @@ import { registerChangeProposalRoutes } from "./routes/change-proposals-routes.j
 import { registerAgentRoutes } from "./routes/agents-routes.js";
 import { registerRoomRoutes } from "./routes/rooms-routes.js";
 import { registerSessionShareRoutes } from "./routes/session-shares-routes.js";
+import { registerShareCardRoutes } from "./routes/share-cards-routes.js";
 import { registerCommentFileRoutes } from "./routes/comment-files-routes.js";
 import { registerAiCollabRoutes } from "./routes/ai-collab-routes.js";
 import { registerExternalBoardRoutes } from "./routes/external-board-routes.js";
@@ -759,6 +760,7 @@ export async function buildHttpServer(
     registerRoomRoutes(server, rooms, events);
     registerAgentRoutes(server, rooms);
     registerSessionShareRoutes(server, rooms);
+    registerShareCardRoutes(server, rooms);
     registerAgentRunRoutes(server, rooms);
     registerChangeProposalRoutes(server, rooms, events);
   }

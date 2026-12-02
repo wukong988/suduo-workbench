@@ -31,6 +31,7 @@ export const PROJECT_LOCATORS = {
   roomFile: { param: "fileId", label: "File" },
   agentShare: { param: "shareId", label: "Share" },
   sessionShare: { param: "shareId", label: "Session share" },
+  roomShareCard: { param: "cardId", label: "Share card" },
   shareRequest: { param: "requestId", label: "Share request" },
   agentRun: { param: "runId", label: "Agent run" },
   changeProposal: { param: "proposalId", label: "Change proposal" },

@@ -1,3 +1,4 @@
+import type { SnapshotContent } from "./ai-collab.js";
 import type { UserSummaryDto } from "./auth.js";
 import type { ChangeProposalDto, RoomMessageSystemContent } from "./change-proposals.js";
 import type { ExternalSite, ExternalSource } from "./external-boards.js";
@@ -221,6 +222,8 @@ export interface RoomMessageDto {
   agent: AgentSummaryDto | null;
   /** 共享会话回复的 Agent 消息带出所属共享会话；其余为 null。老云端没有这一项。 */
   sessionShare?: SessionShareRefDto | null;
+  /** 讨论里的会话分享卡片摘要；普通消息为 null。老云端没有这一项。 */
+  shareCard?: RoomShareCardSummaryDto | null;
   body: string;
   mentions: RoomMentionDto[];
   /** 话题根消息 ID；本身是根或普通消息时为 null。 */
@@ -452,6 +455,90 @@ export interface UpdateSessionShareRequest {
 
 export interface CloseSessionShareRequest {
   reason?: "closed" | "session_gone";
+}
+
+// ───────────────────────────── 分享卡片 ─────────────────────────────
+
+/** 讨论里的会话分享卡片种类：若干回合（或单条回答所在回合）或选中的一段文字。 */
+export const ROOM_SHARE_CARD_KINDS = ["rounds", "excerpt"] as const;
+export type RoomShareCardKind = (typeof ROOM_SHARE_CARD_KINDS)[number];
+
+/** 摘录片段的来源角色。 */
+export const ROOM_SHARE_CARD_EXCERPT_ROLES = ["user", "agent"] as const;
+export type RoomShareCardExcerptRole = (typeof ROOM_SHARE_CARD_EXCERPT_ROLES)[number];
+
+/** 分享卡片：会话名上限（字符）。 */
+export const ROOM_SHARE_CARD_SESSION_LABEL_MAX = 200;
+
+/** 分享卡片：服务端摘要上限（字符）。 */
+export const ROOM_SHARE_CARD_SUMMARY_MAX = 500;
+
+/** 分享卡片内容（rounds）：复用会话快照的回合结构。 */
+export type RoomShareCardRoundsContent = SnapshotContent;
+
+/** 分享卡片内容（excerpt）：单条消息里选中的一段原文。 */
+export interface RoomShareCardExcerptContent {
+  text: string;
+  /** 所在回合（从 1 开始）。 */
+  roundIndex: number;
+  role: RoomShareCardExcerptRole;
+}
+
+/** 讨论里会话分享卡片的正文（字段上限与总大小复用 `SHARED_ITEM_FIELD_LIMITS` 与 `SHARED_ITEM_MAX_BYTES.snapshot`）。 */
+export type RoomShareCardContent = RoomShareCardRoundsContent | RoomShareCardExcerptContent;
+
+/** 挂在讨论消息上的分享卡片摘要（列表 / 话题 / 单条消息 / 搜索不带全文）。 */
+export interface RoomShareCardSummaryDto {
+  id: string;
+  kind: RoomShareCardKind;
+  title: string;
+  sessionLabel: string;
+  agentKind: AgentKind;
+  roundFrom: number;
+  roundTo: number;
+  /** 服务端生成的摘要：rounds 取第一轮问题加回答开头，excerpt 取 text 开头，约 500 字；撤回后为空串。 */
+  summary: string;
+  publishedBy: UserSummaryDto;
+  retractedAt: string | null;
+  retractedBy: UserSummaryDto | null;
+}
+
+/** 讨论里的会话分享卡片全文（`GET /v2/room-share-cards/:id` 与撤回回包）。 */
+export interface RoomShareCardDto extends RoomShareCardSummaryDto {
+  roomId: string;
+  messageId: string;
+  /** 内容的字节数（撤回后仍保留发布时的大小）。 */
+  sizeBytes: number;
+  publishedAt: string;
+  /** 已撤回为 null。 */
+  content: RoomShareCardContent | null;
+}
+
+/** 发布分享卡片请求里的卡片部分。 */
+export interface PublishRoomShareCardInput {
+  kind: RoomShareCardKind;
+  title: string;
+  content: RoomShareCardContent;
+  sessionLabel: string;
+  agentKind: AgentKind;
+  roundFrom: number;
+  roundTo: number;
+}
+
+/** `POST /v2/rooms/:roomId/share-cards`：在一个事务里建一条讨论消息（正文 = 附言，可空）与一张分享卡片。 */
+export interface PublishRoomShareCardRequest {
+  clientId: string;
+  body: string;
+  threadRootId?: string | null;
+  card: PublishRoomShareCardInput;
+}
+
+/** `POST /v2/rooms/:roomId/share-cards` 回包：新建（201）或按 `(room_id, client_id)` 合并（200）。 */
+export interface PublishRoomShareCardResponse {
+  message: RoomMessageDto;
+  card: RoomShareCardDto;
+  /** 只在新建且超出字段上限被截断时列出（如 `title`、`content.rounds[0].userText`）。 */
+  truncatedFields?: string[];
 }
 
 // ───────────────────────────── Agent 任务 ─────────────────────────────

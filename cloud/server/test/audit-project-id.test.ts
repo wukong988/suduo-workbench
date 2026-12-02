@@ -22,7 +22,9 @@ import {
   type ExternalItemDto,
   type OpsAccountDto,
   type ProjectExternalBoardDto,
+  type PublishRoomShareCardResponse,
   type RoomDto,
+  type RoomShareCardDto,
   type SessionShareDto,
   type SharedItemDetailDto,
 } from "@suduo/cloud-contracts";
@@ -150,6 +152,7 @@ describe("审计项目归属与写入完备性", () => {
     let room: RoomDto | undefined;
     let share: AgentShareDto | undefined;
     let sessionShare: SessionShareDto | undefined;
+    let roomShareCard: RoomShareCardDto | undefined;
     let sharedItem: SharedItemDetailDto | undefined;
     let externalBoard: ProjectExternalBoardDto | undefined;
     let externalItem: ExternalItemDto | undefined;
@@ -563,6 +566,68 @@ describe("审计项目归属与写入完备性", () => {
             resourceId: currentSessionShare.id,
             before: audit,
             after: { ...audit, closedReason: "closed" },
+          }];
+        },
+      },
+      "room_share_card.published": {
+        invoke: async () => {
+          const currentRoom = required(room, "房间");
+          const response = await server.inject({
+            method: "POST",
+            url: `/v2/rooms/${currentRoom.id}/share-cards`,
+            headers: authorization(actorId),
+            payload: {
+              clientId: "audit-share-card",
+              body: "审计附言",
+              card: {
+                kind: "excerpt",
+                title: "审计分享卡片标题",
+                content: { text: "审计卡片内容", roundIndex: 2, role: "agent" },
+                sessionLabel: "审计会话",
+                agentKind: "claude-code",
+                roundFrom: 2,
+                roundTo: 2,
+              },
+            },
+          });
+          expect(response.statusCode).toBe(201);
+          const body = response.json<PublishRoomShareCardResponse>();
+          roomShareCard = body.card;
+          return [{
+            action: "room_share_card.published",
+            projectId: currentRoom.projectId,
+            resourceType: "room_share_card",
+            resourceId: roomShareCard.id,
+            before: null,
+            after: {
+              roomId: currentRoom.id,
+              messageId: body.message.id,
+              kind: "excerpt",
+              agentKind: "claude-code",
+              roundFrom: 2,
+              roundTo: 2,
+              sizeBytes: roomShareCard.sizeBytes,
+            },
+          }];
+        },
+      },
+      "room_share_card.retracted": {
+        invoke: async () => {
+          const currentRoom = required(room, "房间");
+          const currentCard = required(roomShareCard, "分享卡片");
+          const response = await server.inject({
+            method: "POST",
+            url: `/v2/room-share-cards/${currentCard.id}/retract`,
+            headers: authorization(actorId),
+          });
+          expect(response.statusCode).toBe(200);
+          return [{
+            action: "room_share_card.retracted",
+            projectId: currentRoom.projectId,
+            resourceType: "room_share_card",
+            resourceId: currentCard.id,
+            before: null,
+            after: null,
           }];
         },
       },

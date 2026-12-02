@@ -7,6 +7,7 @@ import { MessageRepository } from "../../infrastructure/rooms/message-repository
 import { RoomRepository } from "../../infrastructure/rooms/room-repository.js";
 import { AgentRunRepository } from "../../infrastructure/rooms/run-repository.js";
 import { SessionShareRepository } from "../../infrastructure/rooms/session-share-repository.js";
+import { RoomShareCardRepository } from "../../infrastructure/rooms/share-card-repository.js";
 import { AgentShareRepository } from "../../infrastructure/rooms/share-repository.js";
 import type { BlobStore } from "../../infrastructure/storage/blob-store.js";
 import { AgentService } from "./agent-service.js";
@@ -20,6 +21,7 @@ import { RoomService } from "./room-service.js";
 import { RoomSweeper, type SweepLogger } from "./room-sweeper.js";
 import { AgentRunService } from "./run-service.js";
 import { SessionShareService } from "./session-share-service.js";
+import { RoomShareCardService } from "./share-card-service.js";
 import { AgentShareService } from "./share-service.js";
 
 /** 房间与共享 Agent 的全部服务（HTTP 层只依赖这里）。 */
@@ -30,6 +32,7 @@ export interface RoomsModule {
   agents: AgentService;
   shares: AgentShareService;
   sessionShares: SessionShareService;
+  shareCards: RoomShareCardService;
   runs: AgentRunService;
   /** 外部讨论里的改动提案（需求看板接入 Lark X6）。 */
   proposals: ChangeProposalService;
@@ -55,6 +58,7 @@ export function createRoomsModule(options: CreateRoomsModuleOptions): RoomsModul
   const agentRepository = new AgentRepository(database);
   const shareRepository = new AgentShareRepository(database);
   const sessionShareRepository = new SessionShareRepository(database);
+  const shareCardRepository = new RoomShareCardRepository(database);
   const runRepository = new AgentRunRepository(database);
   const realtime = options.realtime ?? new RealtimeHub();
   const presence = new PresenceTracker();
@@ -105,6 +109,7 @@ export function createRoomsModule(options: CreateRoomsModuleOptions): RoomsModul
     agents: new AgentService(agentRepository, presence),
     shares,
     sessionShares,
+    shareCards: new RoomShareCardService(database, roomRepository, messageRepository, shareCardRepository),
     runs,
     proposals: new ChangeProposalService(database, roomRepository, messageRepository, new ChangeProposalRepository(database)),
     realtime,

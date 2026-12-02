@@ -218,6 +218,9 @@ const EXPECTED_ROUTE_ACCESS: Record<string, string> = {
   "POST /v2/rooms/:roomId/session-shares": "member:room",
   "PATCH /v2/session-shares/:shareId": "member:sessionShare",
   "POST /v2/session-shares/:shareId/close": "member:sessionShare+owner",
+  "POST /v2/rooms/:roomId/share-cards": "member:room",
+  "GET /v2/room-share-cards/:cardId": "member:roomShareCard",
+  "POST /v2/room-share-cards/:cardId/retract": "member:roomShareCard",
   "GET /v2/rooms/:roomId/share-requests": "member:room",
   "POST /v2/rooms/:roomId/share-requests": "member:room",
   "POST /v2/share-requests/:requestId/resolve": "member:shareRequest",
@@ -738,6 +741,27 @@ async function projectFixtures(alice: TestUser, bob: TestUser, project: ProjectD
     { agentId: agent.id, clientKey: `guard-${randomUUID()}`, name: "守卫会话", listed: true, duration: "until_closed" },
     201,
   );
+  const shareCard = (
+    await json<{ card: { id: string } }>(
+      alice,
+      "POST",
+      `/v2/rooms/${room.id}/share-cards`,
+      {
+        clientId: `guard-card-${randomUUID()}`,
+        body: "",
+        card: {
+          kind: "excerpt",
+          title: "守卫卡片",
+          content: { text: "守卫摘录", roundIndex: 1, role: "agent" },
+          sessionLabel: "守卫会话",
+          agentKind: "claude-code",
+          roundFrom: 1,
+          roundTo: 1,
+        },
+      },
+      201,
+    )
+  ).card;
   const run = (await sendMessage(context, alice, externalRoom.id, { body: "@Codex 补一下", mentions: [{ kind: "agent", id: agent.id }] })).runs[0]!;
   await json(bob, "POST", `/v2/agent-runs/${run.id}/start`);
   const proposal = await json<ChangeProposalDto>(bob, "POST", `/v2/agent-runs/${run.id}/change-proposals`, PROPOSAL, 201);
@@ -789,6 +813,7 @@ async function projectFixtures(alice: TestUser, bob: TestUser, project: ProjectD
     roomFile,
     agentShare: share.id,
     sessionShare: sessionShare.id,
+    roomShareCard: shareCard.id,
     shareRequest: shareRequest.id,
     agentRun: run.id,
     changeProposal: proposal.id,

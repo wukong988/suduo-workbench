@@ -1,3 +1,4 @@
+import { SHARED_ITEM_TITLE_MAX } from "./ai-collab.js";
 import {
   CHANGE_PROPOSAL_DECISIONS,
   CHANGE_PROPOSAL_MAX_FIELDS,
@@ -10,6 +11,8 @@ import {
   AGENT_RUN_STATUSES,
   AGENT_SHARE_DURATIONS,
   ROOM_LIST_TARGETS,
+  ROOM_SHARE_CARD_KINDS,
+  ROOM_SHARE_CARD_SESSION_LABEL_MAX,
 } from "./rooms.js";
 
 /**
@@ -154,6 +157,33 @@ export const REQUIREMENTS_V2_ROOM_SCHEMAS = {
       // 用类型联合而不是 anyOf：ajv 类型强转会先把 null 转成空串。
       threadRootId: { type: ["string", "null"], format: "uuid" },
       fileIds: { type: "array", maxItems: 20, items: uuid },
+    },
+  },
+  /** 讨论里发布会话分享卡片（讨论与会话互通 S3a）：内容的结构与大小由服务端按种类再查。 */
+  publishRoomShareCard: {
+    type: "object",
+    additionalProperties: false,
+    required: ["clientId", "body", "card"],
+    properties: {
+      clientId: { type: "string", minLength: 1, maxLength: 120 },
+      body: { type: "string", maxLength: ROOM_MESSAGE_BODY_MAX_LENGTH },
+      // 用类型联合而不是 anyOf：ajv 类型强转会先把 null 转成空串。
+      threadRootId: { type: ["string", "null"], format: "uuid" },
+      card: {
+        type: "object",
+        additionalProperties: false,
+        required: ["kind", "title", "content", "sessionLabel", "agentKind", "roundFrom", "roundTo"],
+        properties: {
+          kind: { type: "string", enum: ROOM_SHARE_CARD_KINDS },
+          // 标题与会话名超长由服务端截断，这里只挡明显不对的（大于上限很多）。
+          title: { type: "string", minLength: 1, maxLength: SHARED_ITEM_TITLE_MAX * 4 },
+          content: { type: "object" },
+          sessionLabel: { type: "string", minLength: 1, maxLength: ROOM_SHARE_CARD_SESSION_LABEL_MAX * 4 },
+          agentKind: { type: "string", pattern: AGENT_KIND_PATTERN },
+          roundFrom: { type: "integer", minimum: 1, maximum: 2_147_483_647 },
+          roundTo: { type: "integer", minimum: 1, maximum: 2_147_483_647 },
+        },
+      },
     },
   },
   roomFileContentQuery: {

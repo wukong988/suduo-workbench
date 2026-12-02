@@ -1,13 +1,17 @@
 import type {
+  AgentKind,
   RoomMentionDto,
   RoomMessageAuthorKind,
   RoomMessageDto,
   RoomMessageSystemContent,
+  RoomShareCardKind,
+  RoomShareCardSummaryDto,
   SessionShareRefDto,
   UserSummaryDto,
 } from "@suduo/cloud-contracts";
 import { THREAD_LAST_REPLIERS } from "../../application/rooms/constants.js";
 import type { Database, QueryExecutor } from "../database.js";
+import { mapShareCardSummary } from "./share-card-repository.js";
 import {
   FILE_COLUMNS,
   RUN_COLUMNS,
@@ -268,13 +272,13 @@ export class MessageRepository {
     return (result.rowCount ?? 0) > 0;
   }
 
-  /** 批量补齐附件、话题摘要、这条消息唤起的任务，以及共享会话回复消息的会话信息。 */
+  /** 批量补齐附件、话题摘要、这条消息唤起的任务、共享会话回复消息的会话信息，以及分享卡片摘要。 */
   private async hydrate(rows: MessageRow[], executor: QueryExecutor = this.database): Promise<RoomMessageDto[]> {
     if (rows.length === 0) return [];
     const ids = rows.map((row) => row.id);
     const rootIds = rows.filter((row) => row.reply_count > 0).map((row) => row.id);
     const agentMessageIds = rows.filter((row) => row.author_kind === "agent").map((row) => row.id);
-    const [files, runs, repliers, replyShares] = await Promise.all([
+    const [files, runs, repliers, replyShares, shareCards] = await Promise.all([
       executor.query<FileRow & { message_id: string }>(
         `
           SELECT mf.message_id, ${FILE_COLUMNS}
@@ -316,12 +320,27 @@ export class MessageRepository {
             `,
             [agentMessageIds],
           ),
+      executor.query<MessageShareCardRow>(
+        `
+          SELECT
+            sc.id, sc.message_id, sc.kind, sc.title, sc.session_label, sc.agent_kind,
+            sc.round_from, sc.round_to, sc.summary, sc.retracted_at,
+            ${userJson("sc.published_by")} AS published_by_json,
+            ${userJson("sc.retracted_by")} AS retracted_by_json
+          FROM room_share_cards sc
+          WHERE sc.message_id = ANY($1::uuid[])
+        `,
+        [ids],
+      ),
     ]);
     const filesByMessage = groupBy(files.rows, (row) => row.message_id);
     const runsByMessage = groupBy(runs.rows, (row) => row.trigger_message_id);
     const repliersByRoot = groupBy(repliers.rows, (row) => row.thread_root_id);
     const sessionShareByReply = new Map<string, SessionShareRefDto>(
       replyShares.rows.map((row) => [row.reply_message_id, { id: row.id, name: row.name }]),
+    );
+    const shareCardByMessage = new Map<string, RoomShareCardSummaryDto>(
+      shareCards.rows.map((row) => [row.message_id, mapShareCardSummary(row)]),
     );
     return rows.map((row) => ({
       id: row.id,
@@ -332,6 +351,7 @@ export class MessageRepository {
       author: row.author_json,
       agent: row.agent_json === null ? null : toAgentSummary(mapAgent(row.agent_json)),
       sessionShare: sessionShareByReply.get(row.id) ?? null,
+      shareCard: shareCardByMessage.get(row.id) ?? null,
       body: row.body,
       mentions: row.mentions,
       threadRootId: row.thread_root_id,
@@ -399,6 +419,21 @@ interface ReplySessionShareRow {
   reply_message_id: string;
   id: string;
   name: string;
+}
+
+interface MessageShareCardRow {
+  id: string;
+  message_id: string;
+  kind: RoomShareCardKind;
+  title: string;
+  session_label: string;
+  agent_kind: AgentKind;
+  round_from: number;
+  round_to: number;
+  summary: string;
+  published_by_json: UserSummaryDto;
+  retracted_at: Date | null;
+  retracted_by_json: UserSummaryDto | null;
 }
 
 function groupBy<T>(rows: readonly T[], key: (row: T) => string): Map<string, T[]> {
