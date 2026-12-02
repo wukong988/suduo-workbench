@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import type { AgentRunSummaryDto, RoomDto } from "@suduo/cloud-contracts";
+import type { AgentRunSummaryDto, RoomDto, RoomMessageDto } from "@suduo/cloud-contracts";
 import { MessagesSquareIcon } from "lucide-react";
 import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -19,6 +19,7 @@ import { clamp, SIDE_DEFAULT_WIDTH, SIDE_MIN_WIDTH, sideLayout } from "../window
 import { readSideWidth, writeSideWidth } from "../window/prefs.js";
 import { MessageStream } from "./MessageStream.js";
 import { RoomComposer } from "./RoomComposer.js";
+import { quoteToSessionPrefill, SendToSessionDialog, sendToSessionPrefill } from "./SendToSessionDialog.js";
 import { ThreadPanel } from "./ThreadPanel.js";
 
 /**
@@ -72,6 +73,16 @@ export function RoomBody({
 
   const openThread = useCallback((rootId: string) => onPanelChange({ thread: rootId, run: null }), [onPanelChange]);
   const openRun = useCallback((run: AgentRunSummaryDto) => onPanelChange({ thread: run.threadRootId, run: run.id }), [onPanelChange]);
+  const [sendTarget, setSendTarget] = useState<{ mode: "send" | "quote"; prefill: string } | null>(null);
+  const sendMessageToSession = useCallback(
+    (message: RoomMessageDto) => setSendTarget({ mode: "send", prefill: sendToSessionPrefill(room, message, t) }),
+    [room, t],
+  );
+  const quoteMessageToSession = useCallback(
+    (message: RoomMessageDto, selectedText: string) =>
+      setSendTarget({ mode: "quote", prefill: quoteToSessionPrefill(room, message, selectedText, t) }),
+    [room, t],
+  );
   const threadId = panel.thread;
 
   const thread =
@@ -84,6 +95,8 @@ export function RoomBody({
         onClose={() => onPanelChange(NO_PANEL)}
         onOpenRun={openRun}
         onCloseRun={() => onPanelChange({ thread: threadId, run: null })}
+        onSendToSession={sendMessageToSession}
+        onQuoteToSession={quoteMessageToSession}
       />
     );
 
@@ -112,6 +125,8 @@ export function RoomBody({
           onLoadOlder={() => void messages.loadOlder()}
           onOpenThread={openThread}
           onOpenRun={openRun}
+          onSendToSession={sendMessageToSession}
+          onQuoteToSession={quoteMessageToSession}
           onViewState={onViewState}
           empty={
             <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-16 text-center" data-testid="room-empty">
@@ -137,6 +152,14 @@ export function RoomBody({
   return (
     <ChangeProposalsProvider room={room}>
       {layout === "window" ? <WindowSplit main={main} side={thread} /> : <PageSplit main={main} side={thread} wide={panel.run !== null} />}
+      {sendTarget === null ? null : (
+        <SendToSessionDialog
+          room={room}
+          mode={sendTarget.mode}
+          prefill={sendTarget.prefill}
+          onClose={() => setSendTarget(null)}
+        />
+      )}
     </ChangeProposalsProvider>
   );
 }

@@ -120,6 +120,8 @@ export const rooms = {
     label: (name: string, time: string) => `${name}，${time}`,
     replyLabel: (name: string) => `回复 ${name} 的消息`,
     reply: "回复",
+    moreActions: "更多操作",
+    sendToSession: "发到我的会话…",
     /** 发送中的占位取不到自己名字时的称呼。 */
     me: "我",
     pendingLabel: (name: string) => `${name}，发送中`,
@@ -633,5 +635,31 @@ export const rooms = {
     allRooms: "全部讨论…",
     allRoomsLabel: "全部讨论…，进入讨论页",
     currentLabel: (label: string) => `${label}，已在窗口里打开`,
+  },
+  /** 发到我的会话 / 选中引用到会话（讨论与会话互通 A2 / A3）。 */
+  sendToSession: {
+    title: "发到我的会话",
+    quoteTitle: "引用到会话",
+    description: "选一个已有的会话，或新建一个；选好后会跳到该会话并把内容预填在输入框里，不会自动发出。",
+    loading: "正在加载我的会话…",
+    loadFailed: (message: string) => `查不到我的会话：${message}`,
+    empty: "这个项目还没有可发过去的会话，可以新建一个。",
+    listLabel: "选择目标会话",
+    newSession: "＋ 新会话…",
+    cancel: "取消",
+    newSessionDialog: {
+      title: "新建会话",
+      requirementDescription: (code: string) => `为 ${code} 新建一个会话，并把内容预填到输入框里。`,
+      projectDescription: "为这个项目新建一个会话，并把内容预填到输入框里。",
+      submit: "新建并跳转",
+    },
+  },
+  /** 讨论消息里选中文字后的浮动工具栏与引用块（讨论与会话互通 A3 / D5）。 */
+  selection: {
+    toolbarLabel: "选中文字操作",
+    quoteToSession: "引用到会话",
+    singleMessageOnly: "只能在一条消息里选",
+    quoteAttribution: (author: string, room: string, time: string, handle: string) =>
+      `> —— ${author} · 讨论「${room}」· ${time} [原消息](${handle})`,
   },
 };

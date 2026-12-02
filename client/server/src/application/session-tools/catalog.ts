@@ -461,6 +461,38 @@ export function isSessionToolName(name: string): name is SessionToolName {
 }
 
 /**
+ * 跨会话读讨论（讨论与会话互通 S2，技术设计 6.2）：需求会话、项目会话、外部看板会话有；房间任务没有。
+ * 名字不在契约的 SuDuoToolName 里（与房间工具、跨会话读取工具一样）。
+ */
+export const ROOM_READ_TOOL_NAME = "suduo_room_read";
+
+export function isRoomReadToolName(name: string): name is typeof ROOM_READ_TOOL_NAME {
+  return name === ROOM_READ_TOOL_NAME;
+}
+
+function roomReadSpec(locale: Locale, d: ServerMessages["toolSpec"]): RuntimeToolSpec {
+  const spec = messagesFor(locale).roomRead.spec;
+  return {
+    name: ROOM_READ_TOOL_NAME,
+    description: spec.description + d.textReturn(ROOM_READ_TOOL_NAME),
+    inputSchema: {
+      type: "object",
+      properties: {
+        handle: { type: "string", description: spec.handle },
+        view: { type: "string", enum: ["recent", "thread", "message", "around", "file"], description: spec.view },
+        fileId: { type: "string", description: spec.fileId },
+        before: { type: "integer", minimum: 1, description: spec.before },
+        after: { type: "integer", minimum: 1, description: spec.after },
+        limit: { type: "integer", minimum: 1, maximum: 50, description: spec.limit },
+        withRuns: { type: "boolean", description: spec.withRuns },
+      },
+      required: ["handle"],
+      additionalProperties: false,
+    },
+  };
+}
+
+/**
  * 委派（多 Agent 协作 S8，技术设计 2.9 / 2.10）：只有主会话有（深度 1，R2）；委派出来的子会话建线程时去掉，
  * 调用时也按会话关系拒绝。
  */
@@ -1005,9 +1037,12 @@ export function sessionToolSpecs(
   const names = options.docs === true && docsScope(scope) ? [...withMemory, ...DOCS_TOOL_NAMES] : withMemory;
   const memories = memorySpecs(locale);
   const documents = docsSpecs(locale);
+  const roomRead = roomReadSpec(locale, d);
   return names.map((name) =>
     isChangeProposeToolName(name)
       ? changeProposeSpec(locale)
+      : isRoomReadToolName(name)
+      ? roomRead
       : isDocsToolName(name)
       ? documents[name]
       : isMemoryToolName(name)
@@ -1034,11 +1069,11 @@ export function sessionToolSpecs(
 export function sessionToolNames(scope: SessionToolScope): string[] {
   switch (scope) {
     case "requirement":
-      return [...READ_TOOLS, "suduo_comment_submit", REQUIREMENT_CREATE_TOOL_NAME, ...SESSION_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, "suduo_review_request", ...HANDOFF_TOOL_NAMES];
+      return [...READ_TOOLS, "suduo_comment_submit", REQUIREMENT_CREATE_TOOL_NAME, ...SESSION_TOOL_NAMES, ROOM_READ_TOOL_NAME, ...DELEGATION_TOOL_NAMES, "suduo_review_request", ...HANDOFF_TOOL_NAMES];
     case "project":
-      return [...READ_TOOLS, REQUIREMENT_CREATE_TOOL_NAME, ...SESSION_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, "suduo_review_request"];
+      return [...READ_TOOLS, REQUIREMENT_CREATE_TOOL_NAME, ...SESSION_TOOL_NAMES, ROOM_READ_TOOL_NAME, ...DELEGATION_TOOL_NAMES, "suduo_review_request"];
     case "external":
-      return [...READ_TOOLS, REQUIREMENT_CREATE_TOOL_NAME, ...SESSION_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, "suduo_review_request", ...HANDOFF_TOOL_NAMES, ...LARK_TOOL_NAMES];
+      return [...READ_TOOLS, REQUIREMENT_CREATE_TOOL_NAME, ...SESSION_TOOL_NAMES, ROOM_READ_TOOL_NAME, ...DELEGATION_TOOL_NAMES, "suduo_review_request", ...HANDOFF_TOOL_NAMES, ...LARK_TOOL_NAMES];
     case "room":
       return [...ROOM_TOOL_NAMES];
     case "room_requirement":
@@ -1115,6 +1150,7 @@ const KNOWN_TOOL_NAMES = new Set<string>([
   ...WRITE_TOOLS,
   ...ROOM_TOOL_NAMES,
   ...SESSION_TOOL_NAMES,
+  ROOM_READ_TOOL_NAME,
   ...DELEGATION_TOOL_NAMES,
   ...REVIEW_TOOL_NAMES,
   ...HANDOFF_TOOL_NAMES,
@@ -1148,9 +1184,12 @@ export function mcpToolSpecsFor(toolNames: readonly string[], locale: Locale): R
   const ops = opsSpecs(locale);
   const memories = memorySpecs(locale);
   const documents = docsSpecs(locale);
+  const roomRead = roomReadSpec(locale, d);
   return toolNames.flatMap((name): RuntimeToolSpec[] => {
     const spec = isChangeProposeToolName(name)
       ? changeProposeSpec(locale)
+      : isRoomReadToolName(name)
+      ? roomRead
       : isDocsToolName(name)
       ? documents[name]
       : isMemoryToolName(name)

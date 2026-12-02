@@ -229,6 +229,7 @@ export const timeline = {
       suduo_room_history: "翻看房间消息",
       suduo_room_search: "搜索房间消息",
       suduo_room_file_view: "查看房间文件",
+      suduo_room_read: "读取讨论",
     },
     /** 「我的 MCP」的工具调用（能力层一期，需求 4.4）：「调用 我的 MCP jira · create_issue」。 */
     capabilityTool: (name: string, tool: string) => `调用 我的 MCP ${name} · ${tool}`,

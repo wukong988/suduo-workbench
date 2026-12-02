@@ -36,7 +36,7 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { collapseEmptyThinking, formatElapsed, stepGroupSummary, turnSummaryText } from "./describe.js";
-import { SessionReadTitle } from "../session-links.js";
+import { RoomReadTitle, SessionReadTitle } from "../session-links.js";
 import { StreamUserEntry, type NoticeStreamContext } from "./NoticeMessage.js";
 
 /**
@@ -46,6 +46,10 @@ import { StreamUserEntry, type NoticeStreamContext } from "./NoticeMessage.js";
 export interface TurnViewActions {
   /** 当前本机项目 ID：供用户气泡加载 `.suduo/attachments/` 缩略图与原图。 */
   projectId?: string;
+  /** 当前会话关联的远程项目 ID：供消息里的讨论标签直接生成房间链接。 */
+  remoteProjectId?: string | null;
+  /** 当前项目已知的房间名表（房间 ID → 房间名）：供 suduo_room_read 步骤显示房间名。 */
+  roomNames?: ReadonlyMap<string, string>;
   /** 单击非图片附件卡片时在右侧检查面板打开预览。 */
   onOpenAttachment?(path: string): void;
   /** 在系统文件管理器中定位附件。 */
@@ -166,7 +170,7 @@ function Block({
         </div>
       );
     case "steps":
-      return <StepGroup steps={block.steps} live={live} now={now} />;
+      return <StepGroup steps={block.steps} live={live} now={now} roomNames={actions.roomNames} />;
     case "file-change":
       return (
         <FileChangeCard
@@ -190,7 +194,17 @@ function Block({
 
 // ---------- 步骤组 ----------
 
-function StepGroup({ steps, live, now }: { steps: TimelineStep[]; live: boolean; now: number }) {
+function StepGroup({
+  steps,
+  live,
+  now,
+  roomNames,
+}: {
+  steps: TimelineStep[];
+  live: boolean;
+  now: number;
+  roomNames?: ReadonlyMap<string, string> | undefined;
+}) {
   const t = useT();
   const running = steps.find((step) => step.status === "running");
   const waiting = steps.some((step) => step.status === "waiting");
@@ -234,7 +248,7 @@ function StepGroup({ steps, live, now }: { steps: TimelineStep[]; live: boolean;
       {open ? (
         <ol className="m-0 flex list-none flex-col gap-0.5 border-t border-border p-1.5">
           {collapseEmptyThinking(steps, t).map((step) => (
-            <StepRow key={step.id} step={step} now={now} />
+            <StepRow key={step.id} step={step} now={now} roomNames={roomNames} />
           ))}
         </ol>
       ) : null}
@@ -254,7 +268,15 @@ const STEP_ICON: Record<TimelineStep["kind"], typeof TerminalIcon> = {
   other: CircleDashedIcon,
 };
 
-function StepRow({ step, now }: { step: TimelineStep; now: number }) {
+function StepRow({
+  step,
+  now,
+  roomNames,
+}: {
+  step: TimelineStep;
+  now: number;
+  roomNames?: ReadonlyMap<string, string> | undefined;
+}) {
   const t = useT();
   const text = t.conversation.turn;
   const hasBody = step.output.trim() !== "" || (step.kind === "command" && step.detail !== "");
@@ -273,7 +295,13 @@ function StepRow({ step, now }: { step: TimelineStep; now: number }) {
         <StepStatusMark status={step.status} />
         {step.kind === "approval" ? null : <Icon className="size-3.5 shrink-0 text-subtle-foreground" aria-hidden="true" />}
         <span className={cn("min-w-0 flex-1 truncate", step.status === "running" ? "text-foreground" : "text-muted-foreground")}>
-          {step.sessionRead === undefined ? step.title : <SessionReadTitle read={step.sessionRead} />}
+          {step.sessionRead !== undefined ? (
+            <SessionReadTitle read={step.sessionRead} />
+          ) : step.roomRead !== undefined ? (
+            <RoomReadTitle read={step.roomRead} {...(roomNames === undefined ? {} : { roomNames })} />
+          ) : (
+            step.title
+          )}
           {step.progress === null ? null : <span className="text-subtle-foreground"> · {step.progress}</span>}
         </span>
         {step.note === undefined ? null : (

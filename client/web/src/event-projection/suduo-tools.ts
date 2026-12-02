@@ -183,6 +183,77 @@ export function sessionReadViewLabel(ref: SessionReadRef, t: Messages = messages
   }
 }
 
+/** 讨论句柄解析结果（讨论与会话互通 S2）：房间 / 话题 / 单条消息。 */
+export interface ParsedRoomHandle {
+  handle: string;
+  roomId: string;
+  targetKind: "room" | "thread" | "message";
+  targetId: string | null;
+}
+
+const ROOM_HANDLE_EXACT = /^suduo:\/\/room\/([A-Za-z0-9_-]+)(?:\/(thread|message)\/([A-Za-z0-9_-]+))?$/iu;
+
+/** 解析单个讨论句柄；不是约定格式时返回 null。 */
+export function parseRoomHandle(raw: string): ParsedRoomHandle | null {
+  const trimmed = raw.trim();
+  const match = ROOM_HANDLE_EXACT.exec(trimmed);
+  if (match === null || match[1] === undefined) return null;
+  const kindRaw = match[2]?.toLowerCase();
+  const targetKind: ParsedRoomHandle["targetKind"] =
+    kindRaw === "thread" ? "thread" : kindRaw === "message" ? "message" : "room";
+  return {
+    handle: trimmed,
+    roomId: match[1],
+    targetKind,
+    targetId: match[3] ?? null,
+  };
+}
+
+/** Agent 读讨论（suduo_room_read，讨论与会话互通 S2）读的是哪个句柄、哪一层。 */
+export interface RoomReadRef {
+  handle: string;
+  roomId: string;
+  targetKind: "room" | "thread" | "message";
+  targetId: string | null;
+  view: "recent" | "thread" | "message" | "around" | "file";
+}
+
+const ROOM_READ_VIEWS = new Set<RoomReadRef["view"]>(["recent", "thread", "message", "around", "file"]);
+
+/** 认出 suduo_room_read 调用的参数；不是这个工具或句柄不合法时返回 null（按普通工具步骤显示）。 */
+export function roomReadRef(tool: string, args: JsonValue | undefined): RoomReadRef | null {
+  if (currentSuDuoToolName(tool) !== "suduo_room_read") return null;
+  const record = objectValue(parseArguments(args));
+  const rawHandle = typeof record["handle"] === "string" ? record["handle"] : "";
+  const parsed = parseRoomHandle(rawHandle);
+  if (parsed === null) return null;
+  const defaultView: RoomReadRef["view"] =
+    parsed.targetKind === "thread" ? "thread" : parsed.targetKind === "message" ? "message" : "recent";
+  const rawView = typeof record["view"] === "string" ? record["view"] : defaultView;
+  const view = ROOM_READ_VIEWS.has(rawView as RoomReadRef["view"]) ? (rawView as RoomReadRef["view"]) : defaultView;
+  return { ...parsed, view };
+}
+
+/** 读讨论那一层的说法：「最近消息」「话题」「单条消息」「上下文消息」「文件」。 */
+export function roomReadViewLabel(ref: RoomReadRef, t: Messages = messagesFor(currentLocale())): string {
+  return t.sessionLinks.roomRead.views[ref.view];
+}
+
+/** 时间线上 suduo_room_read 的可读标题：「读取了讨论 · 订单中心 · 导出慢」或「读取了讨论 · 最近消息」。 */
+export function roomReadTitle(
+  ref: RoomReadRef,
+  options: { roomName?: string | null; topic?: string | null } = {},
+  t: Messages = messagesFor(currentLocale()),
+): string {
+  const topic = options.topic?.trim() ?? "";
+  const detail =
+    topic !== "" && (ref.view === "thread" || ref.view === "message")
+      ? topic
+      : roomReadViewLabel(ref, t);
+  const roomName = options.roomName?.trim() ?? "";
+  return roomName === "" ? t.sessionLinks.roomRead.title(detail) : t.sessionLinks.roomRead.withRoom(roomName, detail);
+}
+
 const COMMENT_PREVIEW_CHARS = 60;
 
 /**

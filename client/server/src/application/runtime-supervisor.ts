@@ -455,7 +455,9 @@ export function toolServerTools(metadata: JsonValue): string[] | null {
     return null;
   }
   const names = metadata[TOOL_NAMES_KEY];
-  return Array.isArray(names) ? withAcceptanceTools(names.filter((name): name is string => typeof name === "string")) : null;
+  return Array.isArray(names)
+    ? withRoomReadTool(withAcceptanceTools(names.filter((name): name is string => typeof name === "string")))
+    : null;
 }
 
 /**
@@ -467,6 +469,14 @@ function withAcceptanceTools(names: string[]): string[] {
     ...names,
     ...["suduo_delegate_verdict", "suduo_agent_profile_read", "suduo_agent_profile_update", "suduo_delegate_list", "suduo_delegate_diff"].filter((name) => !names.includes(name)),
   ];
+}
+
+/**
+ * 升级前建的会话，记下的工具清单里有跨会话读取、没有读讨论（讨论与会话互通 S2，技术设计 6.2）：续接时补上 `suduo_room_read`。
+ */
+function withRoomReadTool(names: string[]): string[] {
+  if (!names.includes("suduo_session_read") || names.includes("suduo_room_read")) return names;
+  return [...names, "suduo_room_read"];
 }
 
 /** 运行时记在线程元数据里的 SuDuo 说明（Claude 运行时用 suDuoInstructions 键）。 */

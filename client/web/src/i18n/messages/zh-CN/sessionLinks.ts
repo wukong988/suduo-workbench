@@ -15,13 +15,32 @@ export const sessionLinks = {
       changes: "累计改动",
     },
   },
+  /** 时间线上 Agent 读取讨论的步骤（讨论与会话互通 S2）：「读取了讨论 · 订单中心 · 导出接口慢」「读取了讨论 · 最近消息」。 */
+  roomRead: {
+    title: (detail: string) => `读取了讨论 · ${detail}`,
+    withRoom: (room: string, detail: string) => `读取了讨论 · ${room} · ${detail}`,
+    views: {
+      recent: "最近消息",
+      thread: "话题",
+      message: "单条消息",
+      around: "上下文消息",
+      file: "文件",
+    },
+  },
   /** 消息里的会话标签。 */
   chip: {
     open: (title: string) => `打开会话「${title}」`,
   },
+  /** 消息里的讨论标签（讨论与会话互通 S2）。 */
+  roomChip: {
+    label: (room: string, topic: string | null) => (topic === null ? `讨论 · ${room}` : `讨论 · ${room} · ${topic}`),
+    fallback: (roomId: string) => `讨论 · ${roomId}`,
+    open: (label: string) => `打开${label}`,
+  },
   /** 输入框 @ 面板。 */
   palette: {
     sessions: "会话",
+    rooms: "讨论",
     files: "文件",
     sessionMeta: (agent: string, project: string) => `${agent} · ${project}`,
   },

@@ -1,9 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { AgentRunSummaryDto, RoomDto, RoomMessageDto } from "@suduo/cloud-contracts";
-import { XIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { QuoteIcon, XIcon } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { SelectionToolbar, type SelectionSnapshot, type SelectionToolbarResolution } from "../../../components/SelectionToolbar.js";
 import { classifyFailure } from "../../../feedback/classify.js";
 import { RegionError } from "../../../feedback/components/index.js";
 import { useT } from "../../../i18n/provider.js";
@@ -14,6 +15,7 @@ import { useThreadMessages } from "../queries.js";
 import { AgentRunDetail } from "./AgentRunDetail.js";
 import { MessageItem, PendingMessageItem } from "./MessageItem.js";
 import { RoomComposer } from "./RoomComposer.js";
+import { resolveRoomMessageSelection } from "./SendToSessionDialog.js";
 
 /**
  * 右侧话题面板（需求 4.7 第二层，参照 Tutti 的话题面板）：
@@ -29,6 +31,8 @@ export function ThreadPanel({
   onClose,
   onOpenRun,
   onCloseRun,
+  onSendToSession,
+  onQuoteToSession,
 }: {
   room: RoomDto;
   rootId: string;
@@ -37,6 +41,8 @@ export function ThreadPanel({
   onClose(): void;
   onOpenRun(run: AgentRunSummaryDto): void;
   onCloseRun(): void;
+  onSendToSession?(message: RoomMessageDto): void;
+  onQuoteToSession?(message: RoomMessageDto, selectedText: string): void;
 }) {
   const t = useT();
   const text = t.rooms.thread;
@@ -78,6 +84,30 @@ export function ThreadPanel({
     void thread.loadOlder();
   };
 
+  const visibleMessages = useMemo(
+    () => (root === undefined ? replies : [root, ...replies]),
+    [root, replies],
+  );
+  const resolveSelection = useCallback(
+    (selection: SelectionSnapshot): SelectionToolbarResolution | null => {
+      if (onQuoteToSession === undefined || scrollRef.current === null) return null;
+      const hit = resolveRoomMessageSelection(selection.range, scrollRef.current, visibleMessages);
+      if (hit === null) return null;
+      if (hit.kind === "multiple") return { notice: t.rooms.selection.singleMessageOnly };
+      return {
+        actions: [
+          {
+            id: "quote-to-session",
+            label: t.rooms.selection.quoteToSession,
+            icon: <QuoteIcon className="size-3.5" aria-hidden="true" />,
+            onSelect: (snapshot) => onQuoteToSession(hit.message, snapshot.text),
+          },
+        ],
+      };
+    },
+    [onQuoteToSession, t, visibleMessages],
+  );
+
   return (
     <section
       className="flex h-full min-h-0 w-full flex-col bg-card"
@@ -102,6 +132,13 @@ export function ThreadPanel({
         </div>
       ) : (
         <>
+          {onQuoteToSession === undefined ? null : (
+            <SelectionToolbar
+              containerRef={scrollRef}
+              ariaLabel={t.rooms.selection.toolbarLabel}
+              resolve={resolveSelection}
+            />
+          )}
           <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto py-2" data-testid="thread-messages">
             {thread.isPending && root === undefined ? (
               <div className="flex flex-col gap-3 p-4" aria-busy="true" aria-label={text.loading}>
@@ -118,7 +155,15 @@ export function ThreadPanel({
               />
             ) : null}
             {root === undefined ? null : (
-              <MessageItem message={root} compact={false} meId={meId} variant="thread" onOpenThread={() => undefined} onOpenRun={onOpenRun} />
+              <MessageItem
+                message={root}
+                compact={false}
+                meId={meId}
+                variant="thread"
+                onOpenThread={() => undefined}
+                onOpenRun={onOpenRun}
+                {...(onSendToSession === undefined ? {} : { onSendToSession })}
+              />
             )}
             {root === undefined ? null : (
               <div className="flex items-center gap-3 px-5 py-2" aria-hidden="true">
@@ -141,7 +186,16 @@ export function ThreadPanel({
               </div>
             ) : null}
             {replies.map((reply) => (
-              <MessageItem key={reply.id} message={reply} compact={false} meId={meId} variant="thread" onOpenThread={() => undefined} onOpenRun={onOpenRun} />
+              <MessageItem
+                key={reply.id}
+                message={reply}
+                compact={false}
+                meId={meId}
+                variant="thread"
+                onOpenThread={() => undefined}
+                onOpenRun={onOpenRun}
+                {...(onSendToSession === undefined ? {} : { onSendToSession })}
+              />
             ))}
             {shownPending.map((item) => (
               <PendingMessageItem key={item.clientId} pending={item} />

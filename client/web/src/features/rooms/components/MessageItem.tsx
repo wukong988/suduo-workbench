@@ -1,8 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import type { AgentRunSummaryDto, RoomMessageDto, UserSummaryDto } from "@suduo/cloud-contracts";
-import { BotIcon, ChevronRightIcon, MessageSquareReplyIcon } from "lucide-react";
-import { memo, useMemo, type ReactNode } from "react";
+import { BotIcon, ChevronRightIcon, MessageSquareReplyIcon, MoreHorizontalIcon, SendIcon } from "lucide-react";
+import { memo, useMemo, useState, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { avatarTone } from "@/components/ui/avatar";
@@ -44,6 +50,7 @@ export const MessageItem = memo(function MessageItem({
   variant,
   onOpenThread,
   onOpenRun,
+  onSendToSession,
 }: {
   message: RoomMessageDto;
   /** 与上一条同一作者、相隔很近：省掉头像和名字。 */
@@ -52,8 +59,11 @@ export const MessageItem = memo(function MessageItem({
   variant: "stream" | "thread";
   onOpenThread(rootId: string): void;
   onOpenRun(run: AgentRunSummaryDto): void;
+  /** 把这条消息（或话题）发到我的会话（A2）；未传时不显示消息菜单。 */
+  onSendToSession?(message: RoomMessageDto): void;
 }) {
   const t = useT();
+  const [menuOpen, setMenuOpen] = useState(false);
   // @Agent / @会话的高亮按列表拼出写法：只有包含对应提及的消息才取列表（与输入框共用缓存）。
   const mentionsAgent = message.mentions.some((mention) => mention.kind === "agent");
   const mentionsSession = message.mentions.some((mention) => mention.kind === "session");
@@ -96,7 +106,7 @@ export const MessageItem = memo(function MessageItem({
           </header>
         )}
         {message.body.trim() === "" ? null : (
-          <div className="text-body text-foreground">
+          <div className="text-body text-foreground" data-room-message-body="" data-message-id={message.id}>
             <Markdown text={message.body} highlights={highlights} />
           </div>
         )}
@@ -127,17 +137,47 @@ export const MessageItem = memo(function MessageItem({
           />
         ) : null}
       </div>
-      {variant === "stream" ? (
-        <div className="absolute top-1 right-4 opacity-0 transition-opacity group-hover/msg:opacity-100 group-focus-within/msg:opacity-100">
-          <button
-            type="button"
-            className="inline-flex h-7 items-center gap-1 rounded-sm border border-border bg-popover px-2 text-caption text-muted-foreground shadow-1 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-            aria-label={t.rooms.message.replyLabel(name)}
-            onClick={() => onOpenThread(message.id)}
-          >
-            <MessageSquareReplyIcon className="size-3.5" aria-hidden="true" />
-            {t.rooms.message.reply}
-          </button>
+      {variant === "stream" || onSendToSession !== undefined ? (
+        <div
+          className={cn(
+            "absolute top-1 right-4 flex items-center gap-1 opacity-0 transition-opacity group-hover/msg:opacity-100 group-focus-within/msg:opacity-100",
+            menuOpen && "opacity-100",
+          )}
+        >
+          {variant === "stream" ? (
+            <button
+              type="button"
+              className="inline-flex h-7 items-center gap-1 rounded-sm border border-border bg-popover px-2 text-caption text-muted-foreground shadow-1 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              aria-label={t.rooms.message.replyLabel(name)}
+              onClick={() => onOpenThread(message.id)}
+            >
+              <MessageSquareReplyIcon className="size-3.5" aria-hidden="true" />
+              {t.rooms.message.reply}
+            </button>
+          ) : null}
+          {onSendToSession === undefined ? null : (
+            <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  className="inline-flex size-7 items-center justify-center rounded-sm border border-border bg-popover text-muted-foreground shadow-1 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  aria-label={t.rooms.message.moreActions}
+                  data-testid="room-message-menu"
+                >
+                  <MoreHorizontalIcon className="size-3.5" aria-hidden="true" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem
+                  data-testid="room-message-send-to-session"
+                  onSelect={() => onSendToSession(message)}
+                >
+                  <SendIcon className="size-3.5" aria-hidden="true" />
+                  {t.rooms.message.sendToSession}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
         </div>
       ) : null}
     </article>

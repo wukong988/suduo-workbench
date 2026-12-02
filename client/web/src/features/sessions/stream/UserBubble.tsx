@@ -151,7 +151,7 @@ export function UserBubble({
                 ))}
               </span>
             ) : null}
-            <TextWithSessionLinks text={bodyText} />
+            <TextWithSessionLinks text={bodyText} remoteProjectId={actions?.remoteProjectId ?? null} />
             {roomRequest !== undefined ? (
               <button
                 type="button"

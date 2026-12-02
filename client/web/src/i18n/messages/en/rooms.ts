@@ -106,6 +106,8 @@ export const rooms = {
     label: (name: string, time: string) => `${name}, ${time}`,
     replyLabel: (name: string) => `Reply to ${name}`,
     reply: "Reply",
+    moreActions: "More actions",
+    sendToSession: "Send to my session…",
     me: "You",
     pendingLabel: (name: string) => `${name}, sending`,
     sending: "Sending…",
@@ -585,5 +587,29 @@ export const rooms = {
     allRooms: "All rooms…",
     allRoomsLabel: "All rooms, opens the Rooms page",
     currentLabel: (label: string) => `${label}, already open in the window`,
+  },
+  sendToSession: {
+    title: "Send to my session",
+    quoteTitle: "Quote to session",
+    description: "Choose an existing session or start a new one. You'll jump to that session with the reference filled into the composer—it won't be sent automatically.",
+    loading: "Loading your sessions…",
+    loadFailed: (message: string) => `Couldn't load your sessions: ${message}`,
+    empty: "No sessions in this project yet. Start a new one below.",
+    listLabel: "Choose a session",
+    newSession: "+ New session…",
+    cancel: "Cancel",
+    newSessionDialog: {
+      title: "New session",
+      requirementDescription: (code: string) => `Start a new session for ${code} and fill the reference into its composer.`,
+      projectDescription: "Start a new project session and fill the reference into its composer.",
+      submit: "Create and open",
+    },
+  },
+  selection: {
+    toolbarLabel: "Selection actions",
+    quoteToSession: "Quote to session",
+    singleMessageOnly: "Select within a single message",
+    quoteAttribution: (author: string, room: string, time: string, handle: string) =>
+      `> — ${author} · Room “${room}” · ${time} [Original message](${handle})`,
   },
 } satisfies Messages["rooms"];

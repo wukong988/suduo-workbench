@@ -66,6 +66,7 @@ import {
   isReviewToolName,
   isWriteTool,
   LARK_TOOL_NAMES,
+  ROOM_READ_TOOL_NAME,
   mcpToolName,
   mcpToolSpecsFor,
   mcpToolText,
@@ -81,6 +82,7 @@ import type { LarkTools } from "./lark-tools.js";
 import type { MemoryTools } from "./memory-tools.js";
 import type { DocsTools } from "./docs-tools.js";
 import type { RoomTools } from "./room-tools.js";
+import type { RoomReadTools } from "./room-read-tools.js";
 import type { SessionContextService } from "./session-context.js";
 
 /**
@@ -149,6 +151,8 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
       boardTools?: Pick<RequirementBoardTools, "list" | "prepareCreate" | "preview" | "cardPreview" | "executeCreate">;
       /** 房间工具（房间任务会话用）；不传时房间工具一律回「不可用」。 */
       roomTools?: RoomTools;
+      /** 跨会话读讨论工具（讨论与会话互通 S2）；不传时 suduo_room_read 回「不可用」。 */
+      roomReadTools?: Pick<RoomReadTools, "read">;
       /** 跨会话读取（多 Agent 协作 S7）；不传时会话工具一律回「不可用」。 */
       sessionReader?: Pick<SessionReaderService, "list" | "read">;
       /** 委派（多 Agent 协作 S8）；不传时委派工具一律回「不可用」。 */
@@ -1419,6 +1423,13 @@ export class SessionToolService implements ToolConfirmationHandler, McpToolHost 
           : tool === "suduo_room_search"
             ? roomTools.search(context, args)
             : roomTools.fileView(context, args);
+      }
+      case ROOM_READ_TOOL_NAME: {
+        const roomRead = this.deps.roomReadTools;
+        if (!roomRead) {
+          return Promise.resolve(failure(text.dispatch.roomToolsUnavailable));
+        }
+        return roomRead.read(context, args);
       }
       case "suduo_session_list":
       case "suduo_session_read": {

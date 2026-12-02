@@ -1,11 +1,13 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { AgentRunSummaryDto, RoomMessageDto } from "@suduo/cloud-contracts";
-import { ArrowDownIcon } from "lucide-react";
+import { ArrowDownIcon, QuoteIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
+import { SelectionToolbar, type SelectionSnapshot, type SelectionToolbarResolution } from "../../../components/SelectionToolbar.js";
 import { maxSeq, rootMessages, type MessagesData } from "../model.js";
 import type { PendingRoomMessage } from "../pending.js";
 import { DaySeparator, MessageItem, PendingMessageItem } from "./MessageItem.js";
+import { resolveRoomMessageSelection } from "./SendToSessionDialog.js";
 import { dayKey, formatDayLabel } from "../../../ui/format.js";
 import { useT } from "../../../i18n/provider.js";
 
@@ -59,6 +61,8 @@ export function MessageStream({
   onLoadOlder,
   onOpenThread,
   onOpenRun,
+  onSendToSession,
+  onQuoteToSession,
   onViewState,
   empty,
 }: {
@@ -69,6 +73,8 @@ export function MessageStream({
   onLoadOlder(): void;
   onOpenThread(rootId: string): void;
   onOpenRun(run: AgentRunSummaryDto): void;
+  onSendToSession?(message: RoomMessageDto): void;
+  onQuoteToSession?(message: RoomMessageDto, selectedText: string): void;
   /** 滚动 / 内容变化时回报「是否在底部、看到的最大序号」，用来记已读。 */
   onViewState(state: { atBottom: boolean; maxSeq: number }): void;
   empty: ReactNode;
@@ -172,6 +178,7 @@ export function MessageStream({
             variant="stream"
             onOpenThread={onOpenThread}
             onOpenRun={onOpenRun}
+            {...(onSendToSession === undefined ? {} : { onSendToSession })}
           />
         );
       case "pending":
@@ -179,8 +186,35 @@ export function MessageStream({
     }
   };
 
+  const resolveSelection = useCallback(
+    (selection: SelectionSnapshot): SelectionToolbarResolution | null => {
+      if (onQuoteToSession === undefined || contentRef.current === null) return null;
+      const hit = resolveRoomMessageSelection(selection.range, contentRef.current, roots);
+      if (hit === null) return null;
+      if (hit.kind === "multiple") return { notice: t.rooms.selection.singleMessageOnly };
+      return {
+        actions: [
+          {
+            id: "quote-to-session",
+            label: t.rooms.selection.quoteToSession,
+            icon: <QuoteIcon className="size-3.5" aria-hidden="true" />,
+            onSelect: (snapshot) => onQuoteToSession(hit.message, snapshot.text),
+          },
+        ],
+      };
+    },
+    [onQuoteToSession, roots, t],
+  );
+
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
+      {onQuoteToSession === undefined ? null : (
+        <SelectionToolbar
+          containerRef={contentRef}
+          ariaLabel={t.rooms.selection.toolbarLabel}
+          resolve={resolveSelection}
+        />
+      )}
       <div
         ref={scrollRef}
         onScroll={onScroll}

@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useRef,
   useState,
@@ -8,10 +9,24 @@ import {
   type ReactNode,
 } from "react";
 import type { SendMessageAccepted, SessionListItemDto, SkillDto } from "@suduo/client-contracts";
+import type { RoomDto, RoomMessageDto } from "@suduo/cloud-contracts";
 import { api } from "../api/client.js";
 import { formatBytes, formatDuration, isSubPath, messageOf } from "../ui/format.js";
-import { ArrowUpIcon, FileIcon, FileTextIcon, ImageIcon, MessagesSquareIcon, PaperclipIcon, SplitIcon, SquareIcon, XIcon, ZapIcon } from "lucide-react";
-import { sessionLinkText } from "../features/sessions/session-links.js";
+import {
+  ArrowUpIcon,
+  FileIcon,
+  FileTextIcon,
+  HashIcon,
+  ImageIcon,
+  MessageSquareTextIcon,
+  MessagesSquareIcon,
+  PaperclipIcon,
+  SplitIcon,
+  SquareIcon,
+  XIcon,
+  ZapIcon,
+} from "lucide-react";
+import { appendDraftText, roomLinkText, sessionLinkText, topicPreviewText } from "../features/sessions/session-links.js";
 import type { SessionUiStatus } from "../ui/session-status.js";
 import type { ContextUsage } from "../event-projection/timeline.js";
 import { Spinner } from "@/components/ui/spinner";
@@ -101,8 +116,38 @@ interface FileIndexCache {
 const PALETTE_LIMIT = 8;
 /** 「@」面板里会话最多列几个（其余位置给文件）。 */
 const SESSION_PALETTE_LIMIT = 4;
+/** 「@」面板里讨论最多列几个、最近的话题最多列几条（讨论与会话互通 S2）。 */
+const ROOM_PALETTE_LIMIT = 5;
+const ROOM_TOPIC_PALETTE_LIMIT = 5;
+const ROOM_CACHE_TTL_MS = 30_000;
+const ROOM_TOPIC_SOURCE_LIMIT = 5;
 /** 输入框里 @ 的 Agent：`@[Claude Code](suduo://agent/claude-code)`（多 Agent 协作 S8）。 */
 const AGENT_HANDLE = /@\[([^\]\n]*)\]\(suduo:\/\/agent\/([a-z0-9-]+)\)/u;
+
+interface ReferableTopic {
+  room: RoomDto;
+  message: RoomMessageDto;
+  opening: string;
+  isCurrentRequirement: boolean;
+}
+
+interface ReferableRoomsCache {
+  rooms: RoomDto[];
+  topics: ReferableTopic[];
+}
+
+function sortReferableRooms(rooms: readonly RoomDto[], currentReqIds: ReadonlySet<string>): RoomDto[] {
+  const rank = (room: RoomDto): number => {
+    const archived = room.archivedAt !== null;
+    if (!archived && currentReqIds.has(room.id)) return 0;
+    if (!archived && room.kind === "project_default") return 1;
+    if (!archived) return 2;
+    if (currentReqIds.has(room.id)) return 3;
+    return 4;
+  };
+  const activityOf = (room: RoomDto): number => Date.parse(room.lastMessage?.createdAt ?? room.createdAt) || 0;
+  return [...rooms].sort((left, right) => rank(left) - rank(right) || activityOf(right) - activityOf(left));
+}
 
 /**
  * 切换语言时带过重建的草稿（i18n/carry.ts）：输入框里的字与已传好的图片。
@@ -126,6 +171,8 @@ export function Composer(props: {
   initialDraft?: string;
   /** 同一草稿重复触发时递增，确保再次写入并聚焦。 */
   draftKey?: string | number;
+  /** 预填草稿的写入方式：默认替换；"append" 时接在已有草稿后面，不覆盖。 */
+  draftMode?: "replace" | "append";
   /** 右下角的模型切换器等扩展位（App 层组装，Composer 只管布局）。 */
   modelSlot?: ReactNode;
   onSkillPath(path: string): void;
@@ -144,6 +191,11 @@ export function Composer(props: {
   lastUserText?: string | null;
   /** 「@」面板列不列本机会话（会话有读会话的工具时才列，多 Agent 协作 S7）。 */
   referencesSessions?: boolean;
+  /** 「@」面板列不列项目讨论与最近话题（只在有远程项目且 session_shares_v1 开启时传入，讨论与会话互通 S2）。 */
+  roomReferences?: {
+    remoteProjectId: string;
+    requirementId?: string | null;
+  };
   /** 可以委派的本机 Agent（多 Agent 协作 S8）：「@」面板里列出，选中后这条消息作为任务交给它。不传时不列。 */
   delegateAgents?: ReadonlyArray<{ id: string; name: string }>;
   /** 消息里 @ 了 Agent：不发给本会话的 Agent，而是开一个委派。 */
@@ -185,6 +237,14 @@ export function Composer(props: {
   const [referable, setReferable] = useState<SessionListItemDto[] | null>(null);
   /** 上次取会话列表的时刻：失败或超过半分钟再打开面板时重取（会话随时在变）。 */
   const referableFetchedAt = useRef<number | null>(null);
+  /** 「@」面板里可以引用的项目讨论与最近话题（讨论与会话互通 S2）：打开 @ 时取一次，缓存 30 秒。 */
+  const [referableRooms, setReferableRooms] = useState<ReferableRoomsCache | null>(null);
+  const referableRoomsCache = useRef<{ key: string; fetchedAt: number | null; seq: number }>({
+    key: "",
+    fetchedAt: null,
+    seq: 0,
+  });
+  const appliedDraftKey = useRef<string | number | undefined>(undefined);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const pendingCaret = useRef<number | null>(null);
@@ -224,6 +284,7 @@ export function Composer(props: {
     setPalette(null);
     setFileIndex(null);
     indexProject.current = "";
+    appliedDraftKey.current = undefined;
     if (draftOwner.current !== props.sessionId) {
       draftOwner.current = props.sessionId;
       const next = loadComposerDraft(props.sessionId);
@@ -232,16 +293,40 @@ export function Composer(props: {
     }
   }, [props.projectId, props.sessionId]);
 
+  const roomRefKey =
+    props.roomReferences === undefined || props.roomReferences.remoteProjectId === ""
+      ? ""
+      : `${props.roomReferences.remoteProjectId}:${props.roomReferences.requirementId ?? ""}`;
+  useEffect(() => {
+    if (referableRoomsCache.current.key !== roomRefKey) {
+      referableRoomsCache.current = { key: roomRefKey, fetchedAt: null, seq: referableRoomsCache.current.seq + 1 };
+      setReferableRooms(null);
+    }
+  }, [roomRefKey]);
+
   useEffect(() => {
     if (props.initialDraft === undefined) {
       return;
     }
-    setText(props.initialDraft);
+    if (props.draftKey !== undefined && appliedDraftKey.current === props.draftKey) {
+      return;
+    }
+    appliedDraftKey.current = props.draftKey;
+    const incoming = props.initialDraft;
+    if (props.draftMode === "append") {
+      setText((current) => {
+        const next = appendDraftText(current, incoming);
+        pendingCaret.current = next.length;
+        return next;
+      });
+    } else {
+      setText(incoming);
+      pendingCaret.current = incoming.length;
+    }
     setPalette(null);
-    pendingCaret.current = props.initialDraft.length;
     const frame = window.requestAnimationFrame(() => textareaRef.current?.focus());
     return () => window.cancelAnimationFrame(frame);
-  }, [props.draftKey, props.initialDraft]);
+  }, [props.draftKey, props.draftMode, props.initialDraft]);
 
   useEffect(() => {
     if (props.disabled) {
@@ -302,6 +387,82 @@ export function Composer(props: {
       });
   };
 
+  /** 取这个项目的讨论以及当前需求讨论、项目默认讨论里最近的顶层消息；30 秒内打开 @ 复用缓存。 */
+  const ensureReferableRooms = () => {
+    const refs = props.roomReferences;
+    if (refs === undefined || refs.remoteProjectId === "") return;
+    const key = `${refs.remoteProjectId}:${refs.requirementId ?? ""}`;
+    const cache = referableRoomsCache.current;
+    if (cache.key === key && cache.fetchedAt !== null && Date.now() - cache.fetchedAt < ROOM_CACHE_TTL_MS) {
+      return;
+    }
+    const seq = cache.seq + 1;
+    referableRoomsCache.current = { key, fetchedAt: Date.now(), seq };
+    const requirementId = refs.requirementId ?? null;
+    const requirementPromise =
+      requirementId !== null && requirementId !== ""
+        ? api.listRequirementRooms(requirementId).catch(() => ({ items: [] as RoomDto[] }))
+        : Promise.resolve({ items: [] as RoomDto[] });
+    void Promise.all([api.listProjectRooms(refs.remoteProjectId), requirementPromise])
+      .then(async ([projectResponse, requirementResponse]) => {
+        if (referableRoomsCache.current.seq !== seq) return;
+        const currentReqIds = new Set<string>(requirementResponse.items.map((room) => room.id));
+        const merged = new Map<string, RoomDto>();
+        for (const room of projectResponse.items) {
+          merged.set(room.id, room);
+          if (requirementId !== null && requirementId !== "" && room.requirement?.id === requirementId) {
+            currentReqIds.add(room.id);
+          }
+        }
+        for (const room of requirementResponse.items) {
+          merged.set(room.id, room);
+        }
+        const sortedRooms = sortReferableRooms([...merged.values()], currentReqIds);
+        // 话题来源：当前需求讨论 + 项目默认讨论（只取未归档房间）。
+        const topicRooms: RoomDto[] = [];
+        const seenTopicRoom = new Set<string>();
+        for (const room of sortedRooms) {
+          if (room.archivedAt !== null) continue;
+          if (!currentReqIds.has(room.id) && room.kind !== "project_default") continue;
+          if (seenTopicRoom.has(room.id)) continue;
+          seenTopicRoom.add(room.id);
+          topicRooms.push(room);
+          if (topicRooms.length >= ROOM_TOPIC_SOURCE_LIMIT) break;
+        }
+        const messageLists = await Promise.all(
+          topicRooms.map((room) =>
+            api
+              .listRoomMessages(room.id, { limit: 20 })
+              .then((page) => ({ room, items: page.items }))
+              .catch(() => ({ room, items: [] as RoomMessageDto[] })),
+          ),
+        );
+        if (referableRoomsCache.current.seq !== seq) return;
+        const topics: ReferableTopic[] = [];
+        for (const { room, items } of messageLists) {
+          const isCurrentRequirement = currentReqIds.has(room.id);
+          for (const message of items) {
+            if (message.threadRootId !== null || message.authorKind === "system") continue;
+            const opening = topicPreviewText(message.body);
+            if (opening === "") continue;
+            topics.push({ room, message, opening, isCurrentRequirement });
+          }
+        }
+        topics.sort(
+          (left, right) =>
+            (Date.parse(right.message.createdAt) || 0) - (Date.parse(left.message.createdAt) || 0) ||
+            Number(right.isCurrentRequirement) - Number(left.isCurrentRequirement) ||
+            right.message.seq - left.message.seq,
+        );
+        setReferableRooms({ rooms: sortedRooms, topics });
+      })
+      .catch(() => {
+        if (referableRoomsCache.current.seq === seq) {
+          referableRoomsCache.current = { ...referableRoomsCache.current, fetchedAt: null };
+        }
+      });
+  };
+
   const onTextChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
     const value = event.target.value;
     setText(value);
@@ -311,6 +472,7 @@ export function Composer(props: {
     if (next?.kind === "file") {
       ensureFileIndex();
       ensureReferable();
+      ensureReferableRooms();
     }
   };
 
@@ -355,6 +517,54 @@ export function Composer(props: {
     const inserted = `${sessionLinkText(item)} `;
     const nextText = text.slice(0, palette.tokenStart) + inserted + text.slice(palette.caret);
     setText(nextText);
+    pendingCaret.current = palette.tokenStart + inserted.length;
+    setPalette(null);
+    textareaRef.current?.focus();
+  };
+
+  /** 可以引用的项目讨论：当前需求排最前，按房间名过滤，最多 5 个（讨论与会话互通 S2）。 */
+  const roomMatches = (): RoomDto[] => {
+    if (referableRooms === null || props.roomReferences === undefined) return [];
+    const query = (palette?.query ?? "").toLowerCase();
+    return referableRooms.rooms
+      .filter((room) => query === "" || room.name.toLowerCase().includes(query))
+      .slice(0, ROOM_PALETTE_LIMIT);
+  };
+
+  /** 最近的话题（当前需求讨论与项目默认讨论里的顶层消息）：按话题开头与房间名过滤，最多 5 条。 */
+  const roomTopicMatches = (): ReferableTopic[] => {
+    if (referableRooms === null || props.roomReferences === undefined) return [];
+    const query = (palette?.query ?? "").toLowerCase();
+    return referableRooms.topics
+      .filter(
+        (topic) =>
+          query === "" ||
+          topic.opening.toLowerCase().includes(query) ||
+          topic.room.name.toLowerCase().includes(query),
+      )
+      .slice(0, ROOM_TOPIC_PALETTE_LIMIT);
+  };
+
+  const applyRoom = (room: RoomDto) => {
+    if (!palette) {
+      return;
+    }
+    const inserted = `${roomLinkText({ roomId: room.id, roomName: room.name }, t)} `;
+    setText(text.slice(0, palette.tokenStart) + inserted + text.slice(palette.caret));
+    pendingCaret.current = palette.tokenStart + inserted.length;
+    setPalette(null);
+    textareaRef.current?.focus();
+  };
+
+  const applyRoomTopic = (topic: ReferableTopic) => {
+    if (!palette) {
+      return;
+    }
+    const inserted = `${roomLinkText(
+      { roomId: topic.room.id, roomName: topic.room.name, topic: topic.opening, threadRootId: topic.message.id },
+      t,
+    )} `;
+    setText(text.slice(0, palette.tokenStart) + inserted + text.slice(palette.caret));
     pendingCaret.current = palette.tokenStart + inserted.length;
     setPalette(null);
     textareaRef.current?.focus();
@@ -422,7 +632,10 @@ export function Composer(props: {
     textareaRef.current?.focus();
   };
 
-  const paletteItems: { key: string; node: ReactNode; apply(): void }[] =
+  const matchedRooms = palette?.kind === "file" ? roomMatches() : [];
+  const matchedTopics = palette?.kind === "file" ? roomTopicMatches() : [];
+  const hasRoomGroup = matchedRooms.length > 0 || matchedTopics.length > 0;
+  const paletteItems: { key: string; group?: string; node: ReactNode; apply(): void }[] =
     palette === null
       ? []
       : palette.kind === "skill"
@@ -456,6 +669,7 @@ export function Composer(props: {
             })),
             ...sessionMatches().map((item) => ({
               key: `session:${item.id}`,
+              ...(hasRoomGroup ? { group: t.sessionLinks.palette.sessions } : {}),
               node: (
                 <>
                   <MessagesSquareIcon size={14} />
@@ -467,17 +681,48 @@ export function Composer(props: {
               ),
               apply: () => applySession(item),
             })),
+            ...matchedRooms.map((room) => ({
+              key: `room:${room.id}`,
+              group: t.sessionLinks.palette.rooms,
+              node: (
+                <>
+                  <HashIcon size={14} />
+                  <span className="min-w-0 truncate font-medium" data-testid="palette-room">{room.name}</span>
+                  <span className="shrink-0 text-caption text-subtle-foreground">
+                    {room.kind === "project_default"
+                      ? t.rooms.kind.project
+                      : room.kind === "external"
+                        ? t.rooms.kind.external
+                        : t.rooms.kind.requirement}
+                  </span>
+                </>
+              ),
+              apply: () => applyRoom(room),
+            })),
+            ...matchedTopics.map((topic) => ({
+              key: `room-topic:${topic.room.id}:${topic.message.id}`,
+              group: t.sessionLinks.palette.rooms,
+              node: (
+                <>
+                  <MessageSquareTextIcon size={14} />
+                  <span className="min-w-0 truncate font-medium" data-testid="palette-room-topic">{topic.opening}</span>
+                  <span className="shrink-0 text-caption text-subtle-foreground">{topic.room.name}</span>
+                </>
+              ),
+              apply: () => applyRoomTopic(topic),
+            })),
             ...fileMatches().map((path) => ({
-            key: path,
-            node: (
-              <>
-                <FileIcon size={14} />
-                <span className="shrink-0 font-medium">{path.slice(path.lastIndexOf("/") + 1)}</span>
-                <span className="min-w-0 truncate font-mono text-caption text-subtle-foreground">{path}</span>
-              </>
-            ),
-            apply: () => applyFile(path),
-          })),
+              key: path,
+              ...(hasRoomGroup ? { group: t.sessionLinks.palette.files } : {}),
+              node: (
+                <>
+                  <FileIcon size={14} />
+                  <span className="shrink-0 font-medium">{path.slice(path.lastIndexOf("/") + 1)}</span>
+                  <span className="min-w-0 truncate font-mono text-caption text-subtle-foreground">{path}</span>
+                </>
+              ),
+              apply: () => applyFile(path),
+            })),
           ];
 
   const canSend =
@@ -830,24 +1075,34 @@ export function Composer(props: {
             )}
             {paletteItems.length === 0 && palette.kind === "file" && fileIndex?.status === "ready" && <PaletteNote>{copy.palette.noMatches}</PaletteNote>}
             {paletteItems.map((item, itemIndex) => (
-              <button
-                key={item.key}
-                type="button"
-                role="option"
-                data-testid="palette-item"
-                aria-selected={itemIndex === palette.index}
-                className={cn(
-                  "flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-small text-foreground [&_svg]:shrink-0 [&_svg]:text-subtle-foreground",
-                  itemIndex === palette.index && "bg-popover-hover",
-                )}
-                onMouseDown={(event) => {
-                  event.preventDefault();
-                  item.apply();
-                }}
-                onMouseEnter={() => setPalette({ ...palette, index: itemIndex })}
-              >
-                {item.node}
-              </button>
+              <Fragment key={item.key}>
+                {item.group !== undefined && item.group !== paletteItems[itemIndex - 1]?.group ? (
+                  <div
+                    role="presentation"
+                    className="px-2 pt-1.5 pb-0.5 text-caption font-medium text-subtle-foreground"
+                    data-testid="palette-group"
+                  >
+                    {item.group}
+                  </div>
+                ) : null}
+                <button
+                  type="button"
+                  role="option"
+                  data-testid="palette-item"
+                  aria-selected={itemIndex === palette.index}
+                  className={cn(
+                    "flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-small text-foreground [&_svg]:shrink-0 [&_svg]:text-subtle-foreground",
+                    itemIndex === palette.index && "bg-popover-hover",
+                  )}
+                  onMouseDown={(event) => {
+                    event.preventDefault();
+                    item.apply();
+                  }}
+                  onMouseEnter={() => setPalette({ ...palette, index: itemIndex })}
+                >
+                  {item.node}
+                </button>
+              </Fragment>
             ))}
             {palette.kind === "file" && fileIndex?.truncated && <PaletteNote>{copy.palette.truncated}</PaletteNote>}
           </div>

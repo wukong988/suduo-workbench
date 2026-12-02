@@ -139,57 +139,107 @@ export class RoomTools {
     if (fileId === "") {
       return failure(text.fileIdMissing);
     }
-    const abort = AbortSignal.timeout(30 * 60_000);
-    let response: Response;
-    try {
-      // 必须要内联：需求服务只在 inline 时给出真实类型（图片原样、文本按 text/plain），
-      // 附件下载一律是 application/octet-stream，图片就没法直接交给模型看。
-      response = await this.remote.downloadRoomFile(fileId, { disposition: "inline", signal: abort });
-    } catch (error) {
-      return f.unavailable(text.fileWhat(fileId), error);
+    return viewRoomFile(this.remote, ctx, room, fileId);
+  }
+}
+
+/** 房间文件查看与落盘需要的房间信息（`suduo_room_file_view` 与 `suduo_room_read(view=file)` 共用）。 */
+export interface RoomFileTarget {
+  roomId: string;
+  roomName: string;
+  /** 落盘在 `.suduo/rooms/<dirSegment>/files/` 下的目录名；省略时沿用房间名清理结果（兜底 roomId）。 */
+  dirSegment?: string;
+}
+
+export interface ViewRoomFileOptions {
+  /** 覆盖默认的证据提示（`suduo_room_read` 用讨论版说明）。 */
+  evidenceNote?: string;
+  /** 末尾结束标记（`suduo_room_read` 带上）。 */
+  evidenceEnd?: string;
+}
+
+/**
+ * 查看房间里的单个文件（`suduo_room_file_view` 与 `suduo_room_read(view=file)` 共用）：
+ * 图片直接内联；短文本直接返回；长文本与其他类型流式落盘到 `.suduo/rooms/.../files/` 并返回路径。
+ */
+export async function viewRoomFile(
+  remote: Pick<RequirementsRemoteClient, "downloadRoomFile">,
+  ctx: ToolSessionContext,
+  room: RoomFileTarget,
+  fileId: string,
+  options: ViewRoomFileOptions = {},
+): Promise<ToolResult> {
+  const f = toolFormat(ctx.locale);
+  const text = f.t.roomPrompt.tools;
+  const abort = AbortSignal.timeout(30 * 60_000);
+  let response: Response;
+  try {
+    // 必须要内联：需求服务只在 inline 时给出真实类型（图片原样、文本按 text/plain），
+    // 附件下载一律是 application/octet-stream，图片就没法直接交给模型看。
+    response = await remote.downloadRoomFile(fileId, { disposition: "inline", signal: abort });
+  } catch (error) {
+    return f.unavailable(text.fileWhat(fileId), error);
+  }
+  if (!response.ok || !response.body) {
+    await response.body?.cancel().catch(() => undefined);
+    return failure(f.t.toolText.unavailable(text.fileWhat(fileId), text.httpStatus(response.status)));
+  }
+  const contentType = (response.headers.get("content-type") ?? "application/octet-stream").split(";")[0]!.trim().toLowerCase();
+  const declaredSize = Number(response.headers.get("content-length"));
+  const size = Number.isSafeInteger(declaredSize) && declaredSize >= 0 ? declaredSize : null;
+  const fileName = fileNameFromDisposition(response.headers.get("content-disposition")) ?? fileId;
+  const head = text.fileHead(fileName, contentType, size === null ? null : formatBytes(size));
+  const kind = fileKind(contentType, fileName);
+  const hasCustomWrap = options.evidenceNote !== undefined || options.evidenceEnd !== undefined;
+  const wrapLines = (lines: string[]): string =>
+    [
+      ...(options.evidenceNote === undefined ? [] : [options.evidenceNote]),
+      ...lines,
+      ...(options.evidenceEnd === undefined ? [] : [options.evidenceEnd]),
+    ].join("\n");
+  try {
+    if (kind === "image" && size !== null && size <= INLINE_IMAGE_LIMIT) {
+      const bytes = Buffer.from(await response.arrayBuffer());
+      return {
+        success: true,
+        contentItems: [
+          { type: "inputText", text: options.evidenceNote === undefined ? head : `${options.evidenceNote}\n${head}` },
+          { type: "inputImage", imageUrl: `data:${contentType};base64,${bytes.toString("base64")}` },
+          ...(options.evidenceEnd === undefined ? [] : [{ type: "inputText" as const, text: options.evidenceEnd }]),
+        ],
+      };
     }
-    if (!response.ok || !response.body) {
-      await response.body?.cancel().catch(() => undefined);
-      return failure(f.t.toolText.unavailable(text.fileWhat(fileId), text.httpStatus(response.status)));
-    }
-    const contentType = (response.headers.get("content-type") ?? "application/octet-stream").split(";")[0]!.trim().toLowerCase();
-    const declaredSize = Number(response.headers.get("content-length"));
-    const size = Number.isSafeInteger(declaredSize) && declaredSize >= 0 ? declaredSize : null;
-    const fileName = fileNameFromDisposition(response.headers.get("content-disposition")) ?? fileId;
-    const head = text.fileHead(fileName, contentType, size === null ? null : formatBytes(size));
-    const kind = fileKind(contentType, fileName);
-    try {
-      if (kind === "image" && size !== null && size <= INLINE_IMAGE_LIMIT) {
-        const bytes = Buffer.from(await response.arrayBuffer());
-        return {
-          success: true,
-          contentItems: [
-            { type: "inputText", text: head },
-            { type: "inputImage", imageUrl: `data:${contentType};base64,${bytes.toString("base64")}` },
-          ],
-        };
-      }
-      if (kind === "text" && size !== null && size <= INLINE_TEXT_BYTES) {
-        const bytes = Buffer.from(await response.arrayBuffer());
-        const content = bytes.toString("utf8");
-        if (content.length <= INLINE_TEXT_CHARS) {
-          return textResult([head, text.evidenceNote, "", content].join("\n"));
+    if (kind === "text" && size !== null && size <= INLINE_TEXT_BYTES) {
+      const bytes = Buffer.from(await response.arrayBuffer());
+      const content = bytes.toString("utf8");
+      if (content.length <= INLINE_TEXT_CHARS) {
+        if (hasCustomWrap) {
+          return textResult(
+            [
+              ...(options.evidenceNote === undefined ? [] : [options.evidenceNote]),
+              head,
+              "",
+              content,
+              ...(options.evidenceEnd === undefined ? [] : ["", options.evidenceEnd]),
+            ].join("\n"),
+          );
         }
-        const saved = await saveBytes(ctx, room, fileName, bytes, text.fallbackFileName);
-        return textResult(`${head}\n${text.savedLongText(content.length, saved)}`);
+        return textResult([head, text.evidenceNote, "", content].join("\n"));
       }
-      const saved = await saveStream(
-        ctx,
-        room,
-        fileName,
-        response.body as NodeWebReadableStream<Uint8Array>,
-        text.fallbackFileName,
-      );
-      return textResult(`${head}\n${text.saved(saved)}`);
-    } catch (error) {
-      await response.body.cancel().catch(() => undefined);
-      return failure(text.fileFailed(fileName, f.reasonOf(error)));
+      const saved = await saveBytes(ctx, room, fileName, bytes, text.fallbackFileName);
+      return textResult(hasCustomWrap ? wrapLines([head, text.savedLongText(content.length, saved)]) : `${head}\n${text.savedLongText(content.length, saved)}`);
     }
+    const saved = await saveStream(
+      ctx,
+      room,
+      fileName,
+      response.body as NodeWebReadableStream<Uint8Array>,
+      text.fallbackFileName,
+    );
+    return textResult(hasCustomWrap ? wrapLines([head, text.saved(saved)]) : `${head}\n${text.saved(saved)}`);
+  } catch (error) {
+    await response.body.cancel().catch(() => undefined);
+    return failure(text.fileFailed(fileName, f.reasonOf(error)));
   }
 }
 
@@ -263,13 +313,14 @@ export function fileNameFromDisposition(value: string | null): string | null {
 }
 
 /** `.suduo/rooms/<房间名或 ID>/files/`：落盘前确认仍在项目目录里（防符号链接）。 */
-async function roomFilesDir(ctx: ToolSessionContext, room: NonNullable<ToolSessionContext["room"]>): Promise<string> {
+async function roomFilesDir(ctx: ToolSessionContext, room: RoomFileTarget): Promise<string> {
   const safeName = replaceUnsafePathCharacters(room.roomName, "-")
     .replace(/\s+/gu, "-")
     .replace(/-{2,}/gu, "-")
     .replace(/^[-.]+|[-.]+$/gu, "");
   const clipped = Array.from(safeName).slice(0, 40).join("").replace(/[-.]+$/gu, "");
-  const directory = join(ctx.projectRoot, SUDUO_DIR, "rooms", clipped === "" ? room.roomId : clipped, "files");
+  const segment = room.dirSegment ?? (clipped === "" ? room.roomId : clipped);
+  const directory = join(ctx.projectRoot, SUDUO_DIR, "rooms", segment, "files");
   await ensureSuDuoDir(ctx.projectRoot);
   await assertWritableInsideProject(ctx.projectRoot, directory);
   await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -284,7 +335,7 @@ function safeFileName(fileName: string, fallback: string): string {
 
 async function saveBytes(
   ctx: ToolSessionContext,
-  room: NonNullable<ToolSessionContext["room"]>,
+  room: RoomFileTarget,
   fileName: string,
   bytes: Buffer,
   fallbackName: string,
@@ -304,7 +355,7 @@ async function saveBytes(
 
 async function saveStream(
   ctx: ToolSessionContext,
-  room: NonNullable<ToolSessionContext["room"]>,
+  room: RoomFileTarget,
   fileName: string,
   body: NodeWebReadableStream<Uint8Array>,
   fallbackName: string,

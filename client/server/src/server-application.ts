@@ -156,6 +156,7 @@ import { RemoteEventsHub } from "./application/remote-events-hub.js";
 import { RoomAgentRunner, type RoomAgentRunnerDependencies } from "./application/room-agent/runner.js";
 import { SessionShareService } from "./application/room-agent/session-shares.js";
 import { RoomTools } from "./application/session-tools/room-tools.js";
+import { RoomReadTools } from "./application/session-tools/room-read-tools.js";
 import { TokenRefresher } from "./application/token-refresher.js";
 import { RoomSessionShareRepository } from "./infrastructure/db/repositories/room-session-share-repository.js";
 import { RoomSessionThreadRepository } from "./infrastructure/db/repositories/room-session-thread-repository.js";
@@ -804,6 +805,7 @@ export function createSuDuoApplication(
     tools: new RequirementTools(requirementsRemote),
     boardTools: new RequirementBoardTools(requirementsRemote),
     roomTools: new RoomTools(requirementsRemote),
+    roomReadTools: new RoomReadTools(requirementsRemote),
     sessionReader,
     sessions,
     capabilityTools,

@@ -32,6 +32,7 @@ import type { RuntimeSupervisor } from "./runtime-supervisor.js";
 import { WorkspaceContextResolver } from "./workspace-context.js";
 import { roomTaskParam, sessionRuntimeApprovalMode } from "./approval-mode-cap.js";
 import { sessionHandles } from "./context/session-handles.js";
+import { roomHandles } from "./context/room-handles.js";
 import { leadBrief, leadFirstTurnNote, leadOffNote, leadWorkers } from "./collab/lead-brief.js";
 import { SchedulerCancelledError, type SchedulerSource, type TurnScheduler, type TurnTicket } from "./scheduler/turn-scheduler.js";
 import { toolServerTools } from "./runtime-supervisor.js";
@@ -171,6 +172,15 @@ export class MessageService {
     // 别当网址去打开。只加给 Agent，账本里的消息照原样；这个线程没有会话工具时不加（说了也用不了）。
     if (sessionHandles(input.content).length > 0 && toolServerTools(binding.metadata)?.includes("suduo_session_read") === true) {
       runtimeInput.push({ type: "text", text: messagesFor(session.locale).sessionContext.handleHint });
+    }
+    // 消息里引用了讨论（suduo://room/...，讨论与会话互通 S2）：告诉 Agent 用 suduo_room_read 按句柄读，
+    // 别当网址去打开。只加给 Agent，账本里的消息照原样；带 roomSource 的消息（讨论 @ 进来的）已自带句柄行，不重复加。
+    if (
+      options.roomSource === undefined &&
+      roomHandles(input.content).length > 0 &&
+      toolServerTools(binding.metadata)?.includes("suduo_room_read") === true
+    ) {
+      runtimeInput.push({ type: "text", text: messagesFor(session.locale).roomRead.handleHint });
     }
     // 中途改了分工（主理与执行 R26）：这一条后面附上主理说明，或一句「已改为单独做」。只加给 Agent，账本里的消息照原样；
     // 回合开起来后清掉标记（没开起来的下一条再附）。

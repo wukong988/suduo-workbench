@@ -5,10 +5,13 @@ import {
   dynamicToolDetail,
   dynamicToolOutput,
   dynamicToolTitle,
+  roomReadRef,
+  roomReadTitle,
   sessionReadRef,
   suDuoToolConfirmationOf,
   suDuoToolConfirmationTitle,
   toolCallSubject,
+  type RoomReadRef,
   type SessionReadRef,
 } from "./suduo-tools.js";
 import { currentLocale } from "../i18n/locale.js";
@@ -62,6 +65,8 @@ export interface TimelineStep {
   seq: number;
   /** Agent 读另一个会话的步骤（多 Agent 协作 S7）：读的哪个会话、哪一层；界面据此显示会话名。 */
   sessionRead?: SessionReadRef;
+  /** Agent 读讨论的步骤（讨论与会话互通 S2）：读的哪个讨论 / 话题、哪一层；界面据此补房间名与话题开头。 */
+  roomRead?: RoomReadRef;
   /** 步骤旁的小标注：按本会话「完全同意」放行的写调用写「已按完全同意放行」（能力层一期，ADR-0020）。 */
   note?: string;
 }
@@ -814,6 +819,11 @@ function describeItem(step: TimelineStep, item: Record<string, JsonValue>, type:
       step.detail = dynamicToolDetail(tool, item["arguments"], t);
       const read = sessionReadRef(tool, item["arguments"]);
       if (read !== null) step.sessionRead = read;
+      const roomRead = roomReadRef(tool, item["arguments"]);
+      if (roomRead !== null) {
+        step.roomRead = roomRead;
+        step.title = roomReadTitle(roomRead, {}, t);
+      }
       if (typeof item["durationMs"] === "number") step.durationMs = item["durationMs"];
       const output = dynamicToolOutput(item["contentItems"], t);
       if (output !== "") step.output = output;

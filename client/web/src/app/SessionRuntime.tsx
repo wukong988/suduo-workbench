@@ -118,7 +118,7 @@ import {
   type QueueState,
 } from "../session/queue.js";
 import { codexDefaults, SessionModelSwitcher, type CodexDefaults } from "../features/sessions/SessionModelSwitcher.js";
-import { ContinueSessionDialog, SessionLinksBar, takePendingDraft } from "../features/sessions/session-links.js";
+import { ContinueSessionDialog, SessionLinksBar, subscribePendingDraft, takePendingDraft } from "../features/sessions/session-links.js";
 import { CascadeStopDialog } from "../features/sessions/CascadeStopDialog.js";
 import { ReviewDialog } from "../features/sessions/ReviewDialog.js";
 import { SessionRoomShareBanner } from "../features/sessions/SessionRoomShareBanner.js";
@@ -278,14 +278,26 @@ export function SessionRuntime(props: {
   const [projectRoomsError, setProjectRoomsError] = useState<string | null>(null);
   // 并行试做的一版（S10）：会话头给「并行试做」比较视图的链接。
   const [trialId, setTrialId] = useState<string | null>(null);
-  /** 接着做开出的新会话：输入框预填「接着 @原会话 继续：」（只预填，不自动发出）。 */
-  const [prefill, setPrefill] = useState<{ sessionId: string; text: string } | null>(null);
+  /** 接着做 / 讨论发到会话 / 选中引用写入的待用草稿（只预填，不自动发出；目标会话已有草稿时接在后面）。 */
+  const prefillSeq = useRef(0);
+  const [prefill, setPrefill] = useState<{ sessionId: string; text: string; key: number } | null>(null);
   useEffect(() => {
     // 开发模式（StrictMode）下 effect 会跑两遍：第二遍取不到时保留第一遍取到的，换了会话才清。
     const text = takePendingDraft(props.sessionId);
     setPrefill((current) =>
-      text !== null ? { sessionId: props.sessionId, text } : current?.sessionId === props.sessionId ? current : null,
+      text !== null
+        ? { sessionId: props.sessionId, text, key: ++prefillSeq.current }
+        : current?.sessionId === props.sessionId
+          ? current
+          : null,
     );
+    return subscribePendingDraft((targetSessionId) => {
+      if (targetSessionId !== props.sessionId) return;
+      const incoming = takePendingDraft(props.sessionId);
+      if (incoming !== null) {
+        setPrefill({ sessionId: props.sessionId, text: incoming, key: ++prefillSeq.current });
+      }
+    });
   }, [props.sessionId]);
   const [events, setEvents] = useState<EventEnvelope<string, JsonValue>[]>(() => carried?.events ?? []);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -950,6 +962,10 @@ export function SessionRuntime(props: {
       cancelled = true;
     };
   }, [shareToRoomOpen, remoteProjectId]);
+  const roomNames = useMemo(
+    () => (projectRooms.length === 0 ? undefined : new Map(projectRooms.map((room) => [room.id, room.name] as const))),
+    [projectRooms],
+  );
   const closeRoomShare = useCallback(
     async (shareId: string) => {
       try {
@@ -1693,6 +1709,8 @@ export function SessionRuntime(props: {
                       delegatedFromAgent={delegatedFromAgent}
                       actions={{
                         projectId: props.projectId,
+                        remoteProjectId,
+                        ...(roomNames === undefined ? {} : { roomNames }),
                         onOpenAttachment: (path) => {
                           setSideOpen(true);
                           void openPreview(path);
@@ -1814,9 +1832,14 @@ export function SessionRuntime(props: {
                     usage={emptyMemberInfo === null ? projection.usage : null}
                     lastUserText={lastUserText}
                     referencesSessions={referencesSessions}
+                    {...(props.sessionSharesEnabled === true && remoteProjectId !== null
+                      ? { roomReferences: { remoteProjectId, requirementId: contextRequirement?.remoteRequirementId ?? null } }
+                      : {})}
                     {...(emptyMemberInfo === null ? {} : { placeholder: t.collab.members.empty.composerPlaceholder(emptyMemberInfo.agentName) })}
                     {...(canDelegate && emptyMemberInfo === null ? { delegateAgents, onDelegate: delegate } : {})}
-                    {...(prefill === null || prefill.sessionId !== props.sessionId ? {} : { initialDraft: prefill.text, draftKey: prefill.sessionId })}
+                    {...(prefill === null || prefill.sessionId !== props.sessionId
+                      ? {}
+                      : { initialDraft: prefill.text, draftKey: prefill.key, draftMode: "append" as const })}
                     {...(emptyMemberInfo !== null
                       ? {}
                       : {

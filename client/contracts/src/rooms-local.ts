@@ -6,8 +6,11 @@ import type {
   AgentRunSummaryDto,
   AgentShareDuration,
   CloseSessionShareRequest,
+  RoomShareCardContent,
+  RoomShareCardKind,
   SessionShareDto,
 } from "@suduo/cloud-contracts";
+import type { SecretHitDto } from "./collab.js";
 import type { SessionDto } from "./api.js";
 
 /**
@@ -108,4 +111,47 @@ export interface MentionSessionTargetResponse {
   share: SessionShareDto;
   /** false = 复用已有的 listed 共享；true = 新建或更新了 unlisted 共享。 */
   created: boolean;
+}
+
+// ───────────────────────────── 会话内容分享到讨论（本机接口契约，讨论与会话互通 S3） ─────────────────────────────
+
+/**
+ * `POST /api/v1/sessions/:sessionId/room-share/preview` 的请求：分享哪些内容。
+ * rounds = 选定的几轮（序号与会话快照一致，从 1 开始）；message = 一条回答所在的那一轮；excerpt = 一条消息里选中的一段。
+ * withProcess = 带上执行过程（改动的文件、命令），默认只带问题与最终回答（D3）。
+ */
+export type RoomSharePreviewRequest =
+  | { kind: "rounds"; rounds: number[]; withProcess: boolean }
+  | { kind: "message"; roundIndex: number; withProcess: boolean }
+  | { kind: "excerpt"; roundIndex: number; role: "user" | "agent"; text: string };
+
+/** 分享卡片的内容与来源（预览看到的就是发布时发出去的这一份）。 */
+export interface RoomShareCardDraft {
+  kind: RoomShareCardKind;
+  title: string;
+  content: RoomShareCardContent;
+  /** 会话名（卡片上「分享了 <Agent> 会话「名字」」）。 */
+  sessionLabel: string;
+  agentKind: string;
+  roundFrom: number;
+  roundTo: number;
+}
+
+/** 预览：卡片草稿 + 大小与上限 + 疑似密钥命中（只提示，不拦截）。本机路径已换成相对路径。 */
+export interface RoomSharePreviewDto {
+  card: RoomShareCardDraft;
+  sizeBytes: number;
+  limitBytes: number;
+  secretHits: SecretHitDto[];
+}
+
+/** `POST /api/v1/sessions/:sessionId/room-share/publish`：把预览过的这一份发到讨论（附言可空，可发到某个话题里）。 */
+export interface PublishRoomShareRequest {
+  roomId: string;
+  threadRootId?: string | null;
+  /** 附言（纯文字，第一期不支持 @）。 */
+  body: string;
+  /** 发送端生成：网络重试时云端按它合并。 */
+  clientId: string;
+  card: RoomShareCardDraft;
 }

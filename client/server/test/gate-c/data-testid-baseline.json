@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 1312,
+  "total": 1325,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -90,7 +90,10 @@
       "interrupt-turn",
       "message-input",
       "palette-agent",
+      "palette-group",
       "palette-item",
+      "palette-room",
+      "palette-room-topic",
       "palette-session",
       "queue-item",
       "queue-item-delete",
@@ -145,6 +148,11 @@
       "requirement-material-version",
       "requirement-materials",
       "requirement-panel-refresh"
+    ],
+    "web/src/components/SelectionToolbar.tsx": [
+      "selection-toolbar",
+      "selection-toolbar-action",
+      "selection-toolbar-notice"
     ],
     "web/src/components/TablePreview.tsx": [
       "sheet-table"
@@ -828,7 +836,9 @@
     ],
     "web/src/features/rooms/components/MessageItem.tsx": [
       "room-message",
+      "room-message-menu",
       "room-message-pending",
+      "room-message-send-to-session",
       "thread-summary"
     ],
     "web/src/features/rooms/components/MessageStream.tsx": [
@@ -845,9 +855,6 @@
       "room-window-side"
     ],
     "web/src/features/rooms/components/RoomComposer.tsx": [
-      "new-session-agent-option",
-      "new-session-mention-dialog",
-      "new-session-mention-submit",
       "room-attach",
       "room-composer",
       "room-composer-archived",
@@ -884,6 +891,14 @@
       "run-status",
       "run-stop",
       "run-view-detail"
+    ],
+    "web/src/features/rooms/components/SendToSessionDialog.tsx": [
+      "new-session-agent-option",
+      "new-session-mention-dialog",
+      "new-session-mention-submit",
+      "send-to-session-dialog",
+      "send-to-session-new",
+      "send-to-session-option"
     ],
     "web/src/features/rooms/components/ShareAgentPanel.tsx": [
       "incoming-share-request",
@@ -1047,6 +1062,8 @@
     "web/src/features/sessions/session-links.tsx": [
       "continue-session-dialog",
       "continue-session-start",
+      "room-chip",
+      "room-read-title",
       "session-chip",
       "session-continued-by",
       "session-continued-from",

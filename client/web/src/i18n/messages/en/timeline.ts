@@ -214,6 +214,7 @@ export const timeline = {
       suduo_room_history: "Browse room messages",
       suduo_room_search: "Search room messages",
       suduo_room_file_view: "View room file",
+      suduo_room_read: "Read discussion",
     },
     capabilityTool: (name: string, tool: string) => `Call my MCP ${name} · ${tool}`,
     capabilitySubject: (name: string, tool: string) => `my MCP ${name} · ${tool}`,
