@@ -240,6 +240,8 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   { section: "proxy", anchor: "no-proxy", key: "noProxy" },
   { section: "proxy", anchor: "proxy-test", key: "proxyTest" },
   { section: "agents", anchor: "agents-default", key: "agentsDefault" },
+  { section: "agents", anchor: "work-mode-default", key: "workModeDefault" },
+  { section: "agents", anchor: "work-mode-presets", key: "workModePresets" },
   { section: "agents", anchor: "agents-list", key: "agentsList" },
   { section: "desktop", anchor: "desktop-open-at-login", key: "desktopOpenAtLogin" },
   { section: "desktop", anchor: "desktop-updates", key: "desktopUpdates" },

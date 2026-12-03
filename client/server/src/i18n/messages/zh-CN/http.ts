@@ -42,6 +42,10 @@ export const http = {
   agentModelCodexOnly: "模型名与上下文上限只对 Codex 生效",
   agentLoginUnsupported: (name: string) => `${name} 的登录在它自己的设置里管理，SuDuo 不提供登录入口`,
   agentTrustPathInvalid: "目录要写完整路径（从根目录或盘符写起）",
+  /** 分工组合（分工组合需求 R1）。 */
+  workModePresetLeadInvalid: "主理 Agent 不认识，请选列表里已有的 Agent",
+  workModePresetWorkersInvalid: "请至少选一个认识的执行 Agent（不能只选主理自己）",
+  workModePresetNotFound: "这个分工组合不存在",
   skillSourceInvalid: 'source 必须为 "zip" 或 "folder"',
   openModeInvalid: "mode 必须为 open/reveal/vscode/terminal 之一",
   lineInvalid: "line 必须是正整数",

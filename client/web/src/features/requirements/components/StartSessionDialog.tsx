@@ -2,7 +2,7 @@ import { CheckIcon, CircleIcon, GitForkIcon, LogInIcon, MessageSquareIcon, Messa
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import type { LarkConnectionKind, SessionDto, SessionStartOptions, TrialTarget } from "@suduo/client-contracts";
+import type { AgentDto, LarkConnectionKind, SessionDto, SessionStartOptions, TrialTarget, WorkModePresetsDto } from "@suduo/client-contracts";
 import { api, ApiClientError, type RequirementsSessionReferenceDto } from "../../../api/client.js";
 import { invalidateMappingCaches } from "../../../app/mapping-cache.js";
 import { classifyFailure } from "../../../feedback/classify.js";
@@ -23,10 +23,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { DirectoryPicker } from "./DirectoryPicker.js";
+import { knownAgentName } from "../../agents/known-agents.js";
 import { localAgentsKey, localAgentsQuery, preferredAgent } from "../../agents/queries.js";
 import { needsAgentChoice, StartOptions } from "../../agents/StartOptions.js";
 import { TrialForm } from "../../trials/TrialForm.js";
 import { sanitizeWorkMode, SOLO, WorkModeChoice, type WorkModeValue } from "../../collab/WorkModeChoice.js";
+import { presetAvailability, presetLabel, workModePresetsQuery } from "../../collab/work-mode-presets.js";
 import { formatRelativeTime } from "../../../ui/format.js";
 import { larkConnectionQuery } from "../../lark/connection.js";
 import { LarkLoginDialog } from "../../lark/LarkLoginDialog.js";
@@ -88,6 +90,41 @@ function directoryProblem(inspection: Inspection | null): DirectoryNotice["reaso
   return null;
 }
 
+interface DefaultPresetPrefill {
+  leadAgentId: string | null;
+  workMode: WorkModeValue;
+  notice: string | null;
+}
+
+const EMPTY_PREFILL: DefaultPresetPrefill = { leadAgentId: null, workMode: SOLO, notice: null };
+
+/** 按设置里的默认分工组合与当前 Agent 状态算出预选主理、分工及不可用提示（分工组合需求 R2.6 / R2.7）。 */
+function resolveDefaultPresetPrefill(
+  data: WorkModePresetsDto | null,
+  agents: readonly AgentDto[],
+  t: Messages,
+): DefaultPresetPrefill {
+  if (data === null || data.defaultPresetId === null) return EMPTY_PREFILL;
+  const preset = data.presets.find((item) => item.id === data.defaultPresetId);
+  if (preset === undefined) return EMPTY_PREFILL;
+  const nameOf = (agentId: string) =>
+    agents.find((agent) => agent.id === agentId)?.displayName ?? knownAgentName(agentId) ?? agentId;
+  const label = presetLabel(preset, nameOf, t);
+  const availability = presetAvailability(preset, agents);
+  const presetsText = t.acceptance.workMode.presets;
+  if (!availability.leadUsable) {
+    return { leadAgentId: null, workMode: SOLO, notice: presetsText.defaultLeadUnavailable(label) };
+  }
+  if (availability.workerAgentIds.length === 0) {
+    return { leadAgentId: null, workMode: SOLO, notice: presetsText.defaultWorkersUnavailable(label) };
+  }
+  return {
+    leadAgentId: preset.leadAgentId,
+    workMode: { workMode: "lead", workerAgentIds: availability.workerAgentIds },
+    notice: availability.skipped.length > 0 ? presetsText.skippedWorkers(availability.skipped.map(nameOf)) : null,
+  };
+}
+
 export function StartSessionDialog({
   request,
   subject,
@@ -119,24 +156,18 @@ export function StartSessionDialog({
   // 开工选项：选项步里随选随更新；不用选时为 null（按默认开工）。
   const [startOptions, setStartOptions] = useState<(SessionStartOptions & { agentId: string }) | null>(null);
   const chosen = useRef<SessionStartOptions | null>(null);
-  // 分工（主理与执行 4.12）：先按这个项目的默认分工，人改过就按人选的；勾了「设为默认」开工时存下来。
-  const projectWorkMode = useQuery({
-    queryKey: ["project-work-mode", request.remoteProjectId],
-    queryFn: () => api.projectWorkMode(request.remoteProjectId),
-    retry: false,
-  });
+  // 分工（分工组合需求 R2）：先按设置里的默认分工预选，人改过就按人选的。
   const agentList = useQuery(localAgentsQuery);
+  const [defaultPrefill, setDefaultPrefill] = useState<DefaultPresetPrefill>(EMPTY_PREFILL);
   const [pickedWorkMode, setPickedWorkMode] = useState<WorkModeValue | null>(null);
-  const [workModeAsDefault, setWorkModeAsDefault] = useState(false);
+  const [agentRequest, setAgentRequest] = useState<{ agentId: string; seq: number } | null>(null);
+  const agentRequestSeq = useRef(0);
+  // 人选过的也按当前主理裁剪：把上面的 Agent 换成原来勾着的执行 Agent 时，它从执行里去掉，一个不剩就是单独做（R2.3）。
   const workModeFor = (agentId: string): WorkModeValue =>
-    pickedWorkMode ?? (projectWorkMode.data === undefined ? SOLO : sanitizeWorkMode(projectWorkMode.data, agentList.data?.agents ?? [], agentId));
-  /** 开工选项加上分工；勾了「设为这个项目的默认分工」就存下来（存不上不挡开工）。 */
+    sanitizeWorkMode(pickedWorkMode ?? defaultPrefill.workMode, agentList.data?.agents ?? [], agentId);
+  /** 开工选项加上分工。 */
   const withWorkMode = (options: SessionStartOptions & { agentId: string }): SessionStartOptions => {
-    const workMode = sanitizeWorkMode(workModeFor(options.agentId), agentList.data?.agents ?? [], options.agentId);
-    // 项目的默认分工还没读回来、人也没自己选过：这时显示的「单独做」不是人选的，不拿它去盖已有的默认。
-    if (workModeAsDefault && (pickedWorkMode !== null || projectWorkMode.data !== undefined)) {
-      void api.setProjectWorkMode(request.remoteProjectId, workMode).catch(() => undefined);
-    }
+    const workMode = workModeFor(options.agentId);
     return workMode.workMode === "lead" ? { ...options, workMode: "lead", workerAgentIds: workMode.workerAgentIds } : options;
   };
   /** 从 Lark 的一行开工：看过 Lark 的连接状态（登录了，或选了「仍然开工」）就不再拦这一步。 */
@@ -259,13 +290,16 @@ export function StartSessionDialog({
     }
     if (readEnded(ended) !== "open") return;
     if (agents !== null && needsAgentChoice(agents.agents)) {
+      const presets = await queryClient.fetchQuery(workModePresetsQuery).catch(() => null);
+      if (readEnded(ended) !== "open") return;
+      setDefaultPrefill(resolveDefaultPresetPrefill(presets, agents.agents, t));
       update({ name: "options" });
       return;
     }
     const only = agents === null ? null : preferredAgent(agents.agents, agents.defaultAgentId);
     chosen.current = only === null ? null : { agentId: only.id };
     await create();
-  }, [create, queryClient, update]);
+  }, [create, queryClient, t, update]);
 
   const check = useCallback(async () => {
     update({ name: "checking" });
@@ -359,21 +393,32 @@ export function StartSessionDialog({
               onChange={setStartOptions}
               onNavigate={close}
               projectPath={rootPath.current}
-              initialAgentId={chosen.current?.agentId ?? null}
+              initialAgentId={chosen.current?.agentId ?? defaultPrefill.leadAgentId ?? null}
+              agentRequest={agentRequest}
               onStartAnyway={(options) => {
                 chosen.current = withWorkMode(options);
                 void create();
               }}
             />
             {startOptions === null ? null : (
-              <WorkModeChoice
-                leadAgentId={startOptions.agentId}
-                leadName={agentList.data?.agents.find((agent) => agent.id === startOptions.agentId)?.displayName ?? startOptions.agentId}
-                value={workModeFor(startOptions.agentId)}
-                onChange={setPickedWorkMode}
-                asDefault={workModeAsDefault}
-                onAsDefault={setWorkModeAsDefault}
-              />
+              <>
+                {pickedWorkMode === null && defaultPrefill.notice !== null ? (
+                  <p className="m-0 text-caption text-subtle-foreground" data-testid="work-mode-default-notice">
+                    {defaultPrefill.notice}
+                  </p>
+                ) : null}
+                <WorkModeChoice
+                  leadAgentId={startOptions.agentId}
+                  leadName={agentList.data?.agents.find((agent) => agent.id === startOptions.agentId)?.displayName ?? startOptions.agentId}
+                  value={workModeFor(startOptions.agentId)}
+                  onChange={setPickedWorkMode}
+                  onLeadChange={(agentId) => {
+                    agentRequestSeq.current += 1;
+                    setAgentRequest({ agentId, seq: agentRequestSeq.current });
+                  }}
+                  onNavigate={close}
+                />
+              </>
             )}
             <DialogFooter>
               {onTrialStarted === undefined ? null : (

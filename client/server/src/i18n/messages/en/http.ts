@@ -39,6 +39,10 @@ export const http = {
   agentModelCodexOnly: "Model name and context limit apply to Codex only",
   agentLoginUnsupported: (name: string) => `${name} manages its own sign-in; SuDuo doesn't provide one`,
   agentTrustPathInvalid: "The folder must be a full path (starting from the root or a drive letter)",
+  /** Work mode presets (R1). */
+  workModePresetLeadInvalid: "Unrecognized lead agent; pick an agent from the list",
+  workModePresetWorkersInvalid: "Pick at least one recognized execution agent (excluding the lead agent)",
+  workModePresetNotFound: "This work mode preset doesn't exist",
   skillSourceInvalid: 'source must be "zip" or "folder"',
   openModeInvalid: "mode must be one of open, reveal, vscode, or terminal",
   lineInvalid: "line must be a positive whole number",

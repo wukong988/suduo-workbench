@@ -4,7 +4,9 @@ import type {
   AgentLoginResultDto,
   AgentModelsResponse,
   CodexModelOptionDto,
+  SaveWorkModePresetRequest,
   SetAgentKeyRequest,
+  SetDefaultWorkModeRequest,
   UpdateAgentSettingsRequest,
 } from "@suduo/client-contracts";
 import type { AgentAccessChecker } from "../../../application/agents/agent-access-check.js";
@@ -87,6 +89,25 @@ export function registerAgentsRoutes(server: FastifyInstance, dependencies: Agen
       return accessCheck.check(request.params.agentId);
     });
   }
+
+  // 分工组合（分工组合需求 R1）：本机保存的「主理 + 执行」组合与默认分工。
+  server.get("/api/v1/settings/work-mode-presets", async () => agents.workModePresets());
+
+  server.post("/api/v1/settings/work-mode-presets", async (request) =>
+    agents.createWorkModePreset(requireObject<SaveWorkModePresetRequest>(request.body)),
+  );
+
+  server.put<{ Params: { presetId: string } }>("/api/v1/settings/work-mode-presets/:presetId", async (request) =>
+    agents.updateWorkModePreset(request.params.presetId, requireObject<SaveWorkModePresetRequest>(request.body)),
+  );
+
+  server.delete<{ Params: { presetId: string } }>("/api/v1/settings/work-mode-presets/:presetId", async (request) =>
+    agents.deleteWorkModePreset(request.params.presetId),
+  );
+
+  server.put("/api/v1/settings/work-mode-default", async (request) =>
+    agents.setDefaultWorkMode(requireObject<SetDefaultWorkModeRequest>(request.body)),
+  );
 }
 
 function requireObject<T>(body: unknown): T {

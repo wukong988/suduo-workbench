@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { isAbsolute } from "node:path";
 import type {
   AgentActionDto,
@@ -9,7 +10,10 @@ import type {
   AgentStatus,
   AgentStatusReasonCode,
   CodexAccountDto,
+  SaveWorkModePresetRequest,
+  SetDefaultWorkModeRequest,
   UpdateAgentSettingsRequest,
+  WorkModePresetsDto,
 } from "@suduo/client-contracts";
 import { isReasoningEffort, ROOM_SHAREABLE_AGENT_IDS, SUDUO_KEY_AGENT_IDS } from "@suduo/client-contracts";
 import { ApiError, type ErrorText } from "../api-error.js";
@@ -313,6 +317,106 @@ export class AgentCatalogService {
     }
     for (const listener of this.settingsListeners) listener();
     return this.settings();
+  }
+
+  /** 分工组合列表与默认分工（分工组合需求 R1）：不过滤 catalog 里已不存在的 Agent id，原样返回。 */
+  workModePresets(): WorkModePresetsDto {
+    return {
+      presets: this.options.store.workModePresets().map(({ id, name, leadAgentId, workerAgentIds }) => ({
+        id,
+        name,
+        leadAgentId,
+        workerAgentIds,
+      })),
+      defaultPresetId: this.options.store.defaultWorkModePresetId(),
+    };
+  }
+
+  /** 新建分工组合（R1）；不检查 Agent 是否安装或就绪，不做并发守卫（ADR-0004）。 */
+  createWorkModePreset(input: SaveWorkModePresetRequest): WorkModePresetsDto {
+    const normalized = this.normalizeWorkModePresetInput(input);
+    this.options.store.saveWorkModePreset({
+      id: randomUUID(),
+      ...normalized,
+      createdAt: this.now(),
+    });
+    return this.workModePresets();
+  }
+
+  /** 修改分工组合（R1）；id 不存在报 404。 */
+  updateWorkModePreset(presetId: string, input: SaveWorkModePresetRequest): WorkModePresetsDto {
+    const existing = this.options.store.workModePresets().find((item) => item.id === presetId);
+    if (existing === undefined) {
+      throw new ApiError(404, "NOT_FOUND", (t) => t.http.workModePresetNotFound);
+    }
+    const normalized = this.normalizeWorkModePresetInput(input);
+    this.options.store.saveWorkModePreset({
+      id: presetId,
+      ...normalized,
+      createdAt: existing.createdAt,
+    });
+    return this.workModePresets();
+  }
+
+  /** 删除分工组合（R1）；不存在也照常返回；删到默认组合时默认清回 null。 */
+  deleteWorkModePreset(presetId: string): WorkModePresetsDto {
+    this.options.store.deleteWorkModePreset(presetId);
+    return this.workModePresets();
+  }
+
+  /** 设置默认分工（R1）：null 表示单独做，或指定已有组合的 id。 */
+  setDefaultWorkMode(input: SetDefaultWorkModeRequest): WorkModePresetsDto {
+    if (input === null || typeof input !== "object" || Array.isArray(input)) {
+      throw new ApiError(400, "VALIDATION_ERROR", (t) => t.http.bodyMustBeObject);
+    }
+    const presetId = (input as { presetId?: unknown }).presetId;
+    if (presetId === null) {
+      this.options.store.setDefaultWorkModePresetId(null);
+      return this.workModePresets();
+    }
+    if (typeof presetId !== "string" || !this.options.store.workModePresets().some((item) => item.id === presetId)) {
+      throw new ApiError(400, "VALIDATION_ERROR", (t) => t.http.workModePresetNotFound);
+    }
+    this.options.store.setDefaultWorkModePresetId(presetId);
+    return this.workModePresets();
+  }
+
+  private hasAgent(agentId: string): boolean {
+    return this.catalog.some((agent) => agent.id === agentId);
+  }
+
+  private normalizeWorkModePresetInput(input: unknown): { name: string; leadAgentId: string; workerAgentIds: string[] } {
+    if (input === null || typeof input !== "object" || Array.isArray(input)) {
+      throw new ApiError(400, "VALIDATION_ERROR", (t) => t.http.bodyMustBeObject);
+    }
+    const record = input as Record<string, unknown>;
+    const leadAgentId = record["leadAgentId"];
+    if (typeof leadAgentId !== "string" || !this.hasAgent(leadAgentId)) {
+      throw new ApiError(400, "VALIDATION_ERROR", (t) => t.http.workModePresetLeadInvalid);
+    }
+    const rawWorkers = record["workerAgentIds"];
+    if (!Array.isArray(rawWorkers) || !rawWorkers.every((item): item is string => typeof item === "string")) {
+      throw new ApiError(400, "VALIDATION_ERROR", (t) => t.http.workModePresetWorkersInvalid);
+    }
+    const workerAgentIds: string[] = [];
+    const seen = new Set<string>();
+    for (const workerId of rawWorkers) {
+      if (workerId === leadAgentId || seen.has(workerId)) continue;
+      if (!this.hasAgent(workerId)) {
+        throw new ApiError(400, "VALIDATION_ERROR", (t) => t.http.workModePresetWorkersInvalid);
+      }
+      seen.add(workerId);
+      workerAgentIds.push(workerId);
+    }
+    if (workerAgentIds.length === 0) {
+      throw new ApiError(400, "VALIDATION_ERROR", (t) => t.http.workModePresetWorkersInvalid);
+    }
+    const rawName = record["name"];
+    if (rawName !== undefined && typeof rawName !== "string") {
+      throw new ApiError(400, "VALIDATION_ERROR", (t) => t.config.mustBeString("name"));
+    }
+    const name = rawName === undefined ? "" : Array.from(rawName.trim()).slice(0, 60).join("");
+    return { name, leadAgentId, workerAgentIds };
   }
 
   /** 设置改了（启用、接入方式、默认模型等）。 */

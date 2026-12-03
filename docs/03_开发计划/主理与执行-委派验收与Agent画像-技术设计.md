@@ -95,6 +95,8 @@ updated: 2026-11-14
 
 ### 3.5 `sessions` 加列、项目默认分工
 
+> 2026-12-02 起项目默认分工由[分工组合](../02_需求设计/分工组合-需求.md)取代：默认分工改在设置里设一份（存 `agent-settings.json`），开工对话框不再读写 `project_work_modes`；表与 `/api/v1/projects/:projectId/work-mode` 接口留着不用。
+
 - `sessions.work_mode`（空 = 单独做，`lead` = 主理 + 执行）、`sessions.worker_agents_json`（执行 Agent 的 id 数组）、`sessions.lead_brief_state`（空 / `pending_on` / `pending_off`，3.6 用）。
 - `project_work_modes(project_id, work_mode, worker_agents_json, updated_at)`：项目的默认分工，按 SuDuo 项目（开工对话框拿得到的那个项目 id）记，只存本机。
 

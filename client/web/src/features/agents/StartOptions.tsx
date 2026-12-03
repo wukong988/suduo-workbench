@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { AgentDto, ApprovalMode, RuntimeApprovalMode, SessionStartOptions } from "@suduo/client-contracts";
 import { ExternalLinkIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -33,6 +33,7 @@ export function StartOptions({
   onStartAnyway,
   projectPath = null,
   initialAgentId = null,
+  agentRequest = null,
   starting = false,
 }: {
   onChange(options: SessionStartOptions & { agentId: string } | null): void;
@@ -46,6 +47,8 @@ export function StartOptions({
   projectPath?: string | null;
   /** 一开始选哪家（开工被 Agent 自己拒绝后回到这一步时，仍停在刚才选的那家）；不给按 R10 选。 */
   initialAgentId?: string | null;
+  /** 外部请求切换 Agent（如选了主理不同的分工组合）：seq 变了且与当前不同时，按手动换 Agent 处理。 */
+  agentRequest?: { agentId: string; seq: number } | null;
   /** 正在开工（建会话）：提示卡的「仍然开工」不可点，免得连点建出两个。 */
   starting?: boolean;
 }) {
@@ -79,6 +82,27 @@ export function StartOptions({
     const chosen = other ?? preferred ?? fallback ?? null;
     if (chosen !== null) setAgentId(chosen.id);
   }, [agentId, agents.data, avoidAgentId]);
+
+  const switchAgent = useCallback(
+    (nextAgentId: string) => {
+      setAgentId(nextAgentId);
+      setModel(null);
+      setEffort(null);
+      // 换成做不到只读的 Agent：放下「只读」，回到默认档（显示与提交一致）。
+      const target = agents.data?.agents.find((candidate) => candidate.runtimeAvailable && candidate.id === nextAgentId);
+      if (target?.readOnlyCapable !== true) {
+        setMode((current) => (current === "readonly" ? null : current));
+      }
+    },
+    [agents.data],
+  );
+
+  const lastAgentRequestSeq = useRef<number | null>(agentRequest?.seq ?? null);
+  useEffect(() => {
+    if (agentRequest == null || agentRequest.seq === lastAgentRequestSeq.current) return;
+    lastAgentRequestSeq.current = agentRequest.seq;
+    if (agentRequest.agentId !== agentId) switchAgent(agentRequest.agentId);
+  }, [agentId, agentRequest, switchAgent]);
 
   const agent = list.find((candidate) => candidate.id === agentId) ?? null;
   const models = useQuery({ ...agentModelsQuery(agentId ?? ""), enabled: agentId !== null });
@@ -151,13 +175,7 @@ export function StartOptions({
         </div>
         <Select
           {...(agentId === null ? {} : { value: agentId })}
-          onValueChange={(value) => {
-            setAgentId(value);
-            setModel(null);
-            setEffort(null);
-            // 换成做不到只读的 Agent：放下「只读」，回到默认档（显示与提交一致）。
-            if (mode === "readonly" && list.find((candidate) => candidate.id === value)?.readOnlyCapable !== true) setMode(null);
-          }}
+          onValueChange={switchAgent}
         >
           <SelectTrigger id="start-agent" data-testid="start-agent">
             <SelectValue />

@@ -23,13 +23,15 @@ import type {
   DelegationRecordDto,
   DelegationRecordListDto,
   DelegationVerdictRequest,
-  ProjectWorkModeDto,
   RedoDelegationRequest,
+  SaveWorkModePresetRequest,
   SessionMembersDto,
+  SetDefaultWorkModeRequest,
   SetProfileTierRequest,
   SetSessionWorkModeRequest,
   UpdateDelegationRecordRequest,
   UpdateProfileEntryRequest,
+  WorkModePresetsDto,
   ReviewDto,
   StartDelegationRequest,
   StartReviewRequest,
@@ -1003,10 +1005,6 @@ export const api = {
     request<{ markdown: string }>(`/api/v1/agents/${encodeURIComponent(agentId)}/profile/export?model=${encodeURIComponent(model)}`),
   setSessionWorkMode: (sessionId: string, body: SetSessionWorkModeRequest) =>
     request<SessionDto>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/work-mode`, { method: "PUT", body }),
-  /** 项目的默认分工：按 SuDuo 项目记，只存本机。 */
-  projectWorkMode: (projectId: string) => request<ProjectWorkModeDto>(`/api/v1/projects/${encodeURIComponent(projectId)}/work-mode`),
-  setProjectWorkMode: (projectId: string, body: ProjectWorkModeDto) =>
-    request<ProjectWorkModeDto>(`/api/v1/projects/${encodeURIComponent(projectId)}/work-mode`, { method: "PUT", body }),
 
   /** 交给另一个 Agent 接着做（多 Agent 协作 S7）：同一需求 / 项目下开新会话并记下接续关系。 */
   continueSession: (sessionId: string, body: SessionStartOptions) =>
@@ -1279,6 +1277,16 @@ export const api = {
     request<AgentAccessCheckDto>(`/api/v1/settings/agents/${encodeURIComponent(agentId)}/check`, { method: "POST", body: {} }),
   /** 某家 Agent 可选的模型，另带来源（agent / cached / fallback / none，A4）。 */
   agentModels: (agentId: string) => request<AgentModelsResponse>(`/api/v1/agents/${encodeURIComponent(agentId)}/models`),
+  /** 分工组合（分工组合需求 R1）：本机保存的「主理 + 执行」组合与默认分工。 */
+  workModePresets: () => request<WorkModePresetsDto>("/api/v1/settings/work-mode-presets"),
+  createWorkModePreset: (body: SaveWorkModePresetRequest) =>
+    request<WorkModePresetsDto>("/api/v1/settings/work-mode-presets", { method: "POST", body }),
+  updateWorkModePreset: (presetId: string, body: SaveWorkModePresetRequest) =>
+    request<WorkModePresetsDto>(`/api/v1/settings/work-mode-presets/${encodeURIComponent(presetId)}`, { method: "PUT", body }),
+  deleteWorkModePreset: (presetId: string) =>
+    request<WorkModePresetsDto>(`/api/v1/settings/work-mode-presets/${encodeURIComponent(presetId)}`, { method: "DELETE" }),
+  setDefaultWorkMode: (body: SetDefaultWorkModeRequest) =>
+    request<WorkModePresetsDto>("/api/v1/settings/work-mode-default", { method: "PUT", body }),
 
   /** pr3 建的全局状态投影 SSE；pr10 的顶部状态条订阅它。EventSource 带不了请求头，界面语言放在地址上。 */
   codexStatusUrl: () => withLocaleParam("/api/v1/codex/status"),

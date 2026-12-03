@@ -1,17 +1,33 @@
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import type { AgentDto, SessionDto } from "@suduo/client-contracts";
-import { UsersIcon } from "lucide-react";
+import { ExternalLinkIcon, UsersIcon } from "lucide-react";
 import { useState } from "react";
 import { api } from "../../api/client.js";
 import { reportFailure } from "../../feedback/report.js";
 import { useT } from "../../i18n/provider.js";
 import { knownAgentName } from "../agents/known-agents.js";
 import { isUsable, localAgentsQuery } from "../agents/queries.js";
+import {
+  matchPreset,
+  presetAvailability,
+  presetLabel,
+  unavailableLabel,
+  useWorkModePresetMutations,
+  workerCandidates,
+  workModePresetsQuery,
+} from "./work-mode-presets.js";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { RadioCard, RadioGroup } from "@/components/ui/radio-group";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+
+/** 下拉里「自定义」项的哨兵值（Select 不收空字符串）。 */
+const CUSTOM_VALUE = "__custom__";
+
 
 /** 分工（主理与执行 4.12）：单独做，或主理 + 执行（至少选一个执行 Agent 才算）。 */
 export interface WorkModeValue {
@@ -20,14 +36,6 @@ export interface WorkModeValue {
 }
 
 export const SOLO: WorkModeValue = { workMode: "solo", workerAgentIds: [] };
-
-/**
- * 能当执行 Agent 的：这个版本能驱动、没停用、不是主理自己、这台电脑上装了。装了但没就绪的（没登录、版本过低、检测出错）
- * 也列出来，旁边写明（需求 4.12）；压根没装的不列，免得一排「没就绪」。
- */
-function workerCandidates(agents: readonly AgentDto[], leadAgentId: string): AgentDto[] {
-  return agents.filter((agent) => agent.runtimeAvailable && agent.enabled && agent.id !== leadAgentId && agent.status !== "not_installed");
-}
 
 /** 存下来的分工里还认得的执行 Agent；一个都不剩就是单独做。 */
 export function sanitizeWorkMode(value: WorkModeValue, agents: readonly AgentDto[], leadAgentId: string): WorkModeValue {
@@ -38,7 +46,7 @@ export function sanitizeWorkMode(value: WorkModeValue, agents: readonly AgentDto
 }
 
 /**
- * 开工对话框里的「分工」：两张单选卡；选了主理 + 执行就在下面勾执行 Agent。
+ * 开工对话框与会话头部里的「分工」（分工组合需求 R2 / R3）：两张单选卡；选了主理 + 执行后从组合下拉选或自定义。
  * 没有别的可用 Agent 时只说明一句（等同单独做）。
  */
 export function WorkModeChoice({
@@ -46,21 +54,31 @@ export function WorkModeChoice({
   leadName,
   value,
   onChange,
-  asDefault,
-  onAsDefault,
+  onLeadChange,
+  onNavigate,
 }: {
   leadAgentId: string;
   leadName: string;
   value: WorkModeValue;
   onChange(next: WorkModeValue): void;
-  /** 「设为这个项目的默认分工」；不给就不显示这一项。 */
-  asDefault?: boolean;
-  onAsDefault?(next: boolean): void;
+  /** 选了主理不同的组合时切换主理（开工对话框传；会话头部不传，只列当前主理的组合）。 */
+  onLeadChange?(agentId: string): void;
+  /** 点「管理组合」离开前调（用来关对话框 / 弹层）。 */
+  onNavigate?(): void;
 }) {
   const t = useT();
   const text = t.acceptance.workMode;
+  const presetsText = text.presets;
   const agents = useQuery(localAgentsQuery);
-  const candidates = workerCandidates(agents.data?.agents ?? [], leadAgentId);
+  const presetsQuery = useQuery(workModePresetsQuery);
+  const mutations = useWorkModePresetMutations();
+  const [custom, setCustom] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [savingOpen, setSavingOpen] = useState(false);
+  const [presetName, setPresetName] = useState("");
+
+  const allAgents = agents.data?.agents ?? [];
+  const candidates = workerCandidates(allAgents, leadAgentId);
   const lead = value.workMode === "lead";
   if (candidates.length === 0) {
     return (
@@ -70,6 +88,38 @@ export function WorkModeChoice({
       </div>
     );
   }
+
+  const nameOf = (agentId: string) =>
+    allAgents.find((agent) => agent.id === agentId)?.displayName ?? knownAgentName(agentId) ?? agentId;
+  const presets = presetsQuery.data?.presets ?? [];
+  const defaultPresetId = presetsQuery.data?.defaultPresetId ?? null;
+  const visiblePresets = onLeadChange === undefined ? presets.filter((preset) => preset.leadAgentId === leadAgentId) : presets;
+  const candidateIds = new Set(candidates.map((agent) => agent.id));
+  const effectiveWorkers = value.workerAgentIds.filter((id) => candidateIds.has(id));
+  const matched = matchPreset(visiblePresets, leadAgentId, effectiveWorkers);
+  const selectValue = custom ? CUSTOM_VALUE : (matched?.id ?? CUSTOM_VALUE);
+  const showCustom = selectValue === CUSTOM_VALUE;
+  const canSaveCurrent = showCustom && effectiveWorkers.length > 0 && matched === null;
+  const autoName =
+    effectiveWorkers.length === 0 ? "" : presetLabel({ name: "", leadAgentId, workerAgentIds: effectiveWorkers }, nameOf, t);
+
+  const saveCurrent = async () => {
+    if (effectiveWorkers.length === 0 || mutations.create.isPending) return;
+    try {
+      await mutations.create.mutateAsync({
+        name: presetName.trim(),
+        leadAgentId,
+        workerAgentIds: effectiveWorkers,
+      });
+      setSavingOpen(false);
+      setPresetName("");
+      setCustom(false);
+      setNotice(null);
+    } catch {
+      // 失败提示由 useWorkModePresetMutations 的 onError 统一处理。
+    }
+  };
+
   return (
     <div className="flex flex-col gap-2" data-testid="work-mode">
       <span className="text-small font-medium text-foreground" id="work-mode-label">
@@ -80,25 +130,191 @@ export function WorkModeChoice({
         className="grid-cols-2"
         value={value.workMode}
         onValueChange={(next) => {
-          if (next === "solo") onChange(SOLO);
-          else {
-            // 第一次选上：默认勾本机其他就绪的 Agent（需求 4.12）。
-            const ready = candidates.filter(isUsable).map((agent) => agent.id);
-            onChange({ workMode: "lead", workerAgentIds: value.workerAgentIds.length > 0 ? value.workerAgentIds : ready.length > 0 ? ready : [candidates[0]!.id] });
+          setNotice(null);
+          setSavingOpen(false);
+          setPresetName("");
+          setCustom(false);
+          if (next === "solo") {
+            onChange(SOLO);
+            return;
           }
+          if (value.workerAgentIds.length > 0) {
+            onChange({ workMode: "lead", workerAgentIds: value.workerAgentIds });
+            return;
+          }
+          // 优先挑主理一致且能用的组合（默认组合优先，其次列表顺序第一组）；都没有再走本机其他就绪的 Agent。
+          const sameLead = presets.filter((preset) => preset.leadAgentId === leadAgentId);
+          const ordered =
+            defaultPresetId === null
+              ? sameLead
+              : [
+                  ...sameLead.filter((preset) => preset.id === defaultPresetId),
+                  ...sameLead.filter((preset) => preset.id !== defaultPresetId),
+                ];
+          for (const preset of ordered) {
+            const availability = presetAvailability(preset, allAgents);
+            if (availability.leadUsable && availability.workerAgentIds.length > 0) {
+              if (availability.skipped.length > 0) {
+                setNotice(presetsText.skippedWorkers(availability.skipped.map(nameOf)));
+              }
+              onChange({ workMode: "lead", workerAgentIds: availability.workerAgentIds });
+              return;
+            }
+          }
+          const ready = candidates.filter(isUsable).map((agent) => agent.id);
+          onChange({ workMode: "lead", workerAgentIds: ready.length > 0 ? ready : [candidates[0]!.id] });
         }}
       >
         <RadioCard value="solo" title={text.solo} description={text.soloHint} data-testid="work-mode-solo" />
         <RadioCard value="lead" title={text.lead} description={text.leadHint(leadName)} data-testid="work-mode-lead" />
       </RadioGroup>
-      {lead ? <Workers candidates={candidates} selected={value.workerAgentIds} onChange={(workerAgentIds) => onChange(workerAgentIds.length === 0 ? SOLO : { workMode: "lead", workerAgentIds })} /> : null}
-      {onAsDefault === undefined ? null : (
-        <div className="flex items-center gap-2">
-          <Checkbox id="work-mode-default" checked={asDefault === true} onCheckedChange={(checked) => onAsDefault(checked === true)} data-testid="work-mode-default" />
-          <Label htmlFor="work-mode-default" className="font-normal text-muted-foreground">
-            {text.setDefault}
-          </Label>
+      {lead ? (
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="work-mode-preset-select">{presetsText.pickerLabel}</Label>
+              <Link
+                to="/settings/$section"
+                params={{ section: "agents" }}
+                hash="work-mode-presets"
+                {...(onNavigate === undefined ? {} : { onClick: onNavigate })}
+                data-testid="work-mode-preset-manage"
+                className="inline-flex items-center gap-1 text-caption text-primary-text hover:underline"
+              >
+                {presetsText.manage}
+                <ExternalLinkIcon className="size-3" aria-hidden="true" />
+              </Link>
+            </div>
+            <Select
+              value={selectValue}
+              onValueChange={(next) => {
+                setSavingOpen(false);
+                setPresetName("");
+                if (next === CUSTOM_VALUE) {
+                  setCustom(true);
+                  setNotice(null);
+                  return;
+                }
+                const preset = visiblePresets.find((item) => item.id === next);
+                if (preset === undefined) return;
+                setCustom(false);
+                const availability = presetAvailability(preset, allAgents);
+                const label = presetLabel(preset, nameOf, t);
+                if (availability.workerAgentIds.length === 0) {
+                  setNotice(presetsText.noUsableWorkers(label));
+                  onChange(SOLO);
+                  return;
+                }
+                setNotice(availability.skipped.length > 0 ? presetsText.skippedWorkers(availability.skipped.map(nameOf)) : null);
+                if (preset.leadAgentId !== leadAgentId) {
+                  onLeadChange?.(preset.leadAgentId);
+                }
+                onChange({ workMode: "lead", workerAgentIds: availability.workerAgentIds });
+              }}
+            >
+              <SelectTrigger id="work-mode-preset-select" data-testid="work-mode-preset-select">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {visiblePresets.map((preset) => {
+                  const availability = presetAvailability(preset, allAgents);
+                  const label = presetLabel(preset, nameOf, t);
+                  const otherLead = preset.leadAgentId !== leadAgentId;
+                  const reason = availability.leadUsable
+                    ? null
+                    : unavailableLabel(preset.leadAgentId, allAgents, nameOf, presetsText.unavailable);
+                  return (
+                    <SelectItem key={preset.id} value={preset.id} disabled={!availability.leadUsable} data-preset-id={preset.id}>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span>{label}</span>
+                        {otherLead ? <span className="text-caption text-subtle-foreground">{presetsText.leadTag(nameOf(preset.leadAgentId))}</span> : null}
+                        {reason === null ? null : <span className="text-caption text-subtle-foreground">{reason}</span>}
+                      </span>
+                    </SelectItem>
+                  );
+                })}
+                <SelectItem value={CUSTOM_VALUE} data-testid="work-mode-preset-custom">
+                  {presetsText.custom}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+            {notice === null ? null : <p className="m-0 text-caption text-subtle-foreground">{notice}</p>}
+          </div>
+          {showCustom ? (
+            <>
+              <Workers
+                candidates={candidates}
+                selected={effectiveWorkers}
+                onChange={(workerAgentIds) => {
+                  setNotice(null);
+                  onChange(workerAgentIds.length === 0 ? SOLO : { workMode: "lead", workerAgentIds });
+                }}
+              />
+              {canSaveCurrent ? (
+                savingOpen ? (
+                  <div className="flex items-center gap-2">
+                    <Input
+                      className="h-(--ctl-h-sm) flex-1"
+                      maxLength={60}
+                      placeholder={autoName}
+                      aria-label={presetsText.dialog.name}
+                      value={presetName}
+                      onChange={(event) => setPresetName(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          void saveCurrent();
+                        } else if (event.key === "Escape") {
+                          event.stopPropagation();
+                          setSavingOpen(false);
+                          setPresetName("");
+                        }
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      disabled={mutations.create.isPending}
+                      onClick={() => {
+                        setSavingOpen(false);
+                        setPresetName("");
+                      }}
+                    >
+                      {presetsText.dialog.cancel}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="primary"
+                      loading={mutations.create.isPending}
+                      onClick={() => void saveCurrent()}
+                    >
+                      {presetsText.dialog.save}
+                    </Button>
+                  </div>
+                ) : (
+                  <div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      data-testid="work-mode-preset-save-current"
+                      onClick={() => {
+                        setPresetName("");
+                        setSavingOpen(true);
+                      }}
+                    >
+                      {presetsText.saveCurrent}
+                    </Button>
+                  </div>
+                )
+              ) : null}
+            </>
+          ) : null}
         </div>
+      ) : notice === null ? null : (
+        <p className="m-0 text-caption text-subtle-foreground">{notice}</p>
       )}
     </div>
   );
@@ -186,7 +402,13 @@ export function WorkModeButton({ session, onChanged }: { session: SessionDto; on
         )}
       </PopoverTrigger>
       <PopoverContent align="end" className="flex w-[420px] flex-col gap-3">
-        <WorkModeChoice leadAgentId={session.agentId} leadName={leadName} value={draft} onChange={setDraft} />
+        <WorkModeChoice
+          leadAgentId={session.agentId}
+          leadName={leadName}
+          value={draft}
+          onChange={setDraft}
+          onNavigate={() => setOpen(false)}
+        />
         <p className="m-0 text-caption text-subtle-foreground">{text.nextTurn}</p>
         <div className="flex justify-end gap-2">
           <Button size="sm" variant="secondary" onClick={() => setOpen(false)}>

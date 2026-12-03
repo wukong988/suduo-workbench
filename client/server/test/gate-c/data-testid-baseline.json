@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 1351,
+  "total": 1365,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -287,8 +287,11 @@
       "work-mode-apply",
       "work-mode-button",
       "work-mode-chip",
-      "work-mode-default",
       "work-mode-lead",
+      "work-mode-preset-custom",
+      "work-mode-preset-manage",
+      "work-mode-preset-save-current",
+      "work-mode-preset-select",
       "work-mode-solo",
       "work-mode-worker"
     ],
@@ -768,7 +771,8 @@
       "start-lark-setup",
       "start-options-confirm",
       "start-session-dialog",
-      "start-trial"
+      "start-trial",
+      "work-mode-default-notice"
     ],
     "web/src/features/requirements/RequirementDetailPage.tsx": [
       "comment-composer",
@@ -1452,6 +1456,18 @@
       "profile-suggestion",
       "profile-suggestion-accept",
       "profile-suggestion-ignore"
+    ],
+    "web/src/features/settings/sections/agents/WorkModePresetsBlock.tsx": [
+      "work-mode-default-select",
+      "work-mode-preset-delete",
+      "work-mode-preset-edit",
+      "work-mode-preset-empty",
+      "work-mode-preset-lead",
+      "work-mode-preset-name",
+      "work-mode-preset-new",
+      "work-mode-preset-row",
+      "work-mode-preset-save",
+      "work-mode-preset-worker"
     ],
     "web/src/features/settings/sections/AgentsSection.tsx": [
       "agent-unverified"

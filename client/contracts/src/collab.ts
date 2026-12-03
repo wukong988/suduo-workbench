@@ -630,6 +630,35 @@ export interface ProjectWorkModeDto {
   workerAgentIds: string[];
 }
 
+/** 分工组合（分工组合需求 R1）：一组「主理 + 执行」，只存本机。 */
+export interface WorkModePresetDto {
+  id: string;
+  /** 人起的名字；空串 = 没起（界面按主理与执行拼一个）。 */
+  name: string;
+  leadAgentId: string;
+  /** 至少一个；不含主理自己。 */
+  workerAgentIds: string[];
+}
+
+/** GET /api/v1/settings/work-mode-presets，以及下面几个写接口的返回：全部组合 + 默认分工。 */
+export interface WorkModePresetsDto {
+  presets: WorkModePresetDto[];
+  /** 默认分工：某一组的 id；null = 单独做。 */
+  defaultPresetId: string | null;
+}
+
+/** POST /api/v1/settings/work-mode-presets（新建）、PUT /api/v1/settings/work-mode-presets/:presetId（改）。 */
+export interface SaveWorkModePresetRequest {
+  name?: string;
+  leadAgentId: string;
+  workerAgentIds: string[];
+}
+
+/** PUT /api/v1/settings/work-mode-default。 */
+export interface SetDefaultWorkModeRequest {
+  presetId: string | null;
+}
+
 /** 评审的关注点（需求 4.4）：正确性 / 安全 / 测试 / 是否满足需求。 */
 export type ReviewFocus = "correctness" | "security" | "tests" | "requirement";
 export const REVIEW_FOCUSES: readonly ReviewFocus[] = ["correctness", "security", "tests", "requirement"];

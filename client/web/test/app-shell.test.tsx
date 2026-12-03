@@ -23,6 +23,7 @@ const apiMocks = vi.hoisted(() => ({
   registerRequirements: vi.fn(),
   requirementsSettings: vi.fn(),
   runDoctor: vi.fn(),
+  workModePresets: vi.fn(),
 }));
 
 const toastMocks = vi.hoisted(() => {
@@ -212,6 +213,7 @@ beforeEach(() => {
   apiMocks.registerRequirements.mockResolvedValue({ user, expiresAt: "2026-10-28T00:00:00.000Z" });
   apiMocks.requirementsSettings.mockResolvedValue(signedIn());
   apiMocks.runDoctor.mockResolvedValue({ status: "PASS", checks: [] });
+  apiMocks.workModePresets.mockResolvedValue({ presets: [], defaultPresetId: null });
 });
 
 afterEach(async () => {
@@ -561,6 +563,146 @@ describe("应用壳：稳健性", () => {
     expect(apiMocks.createRequirementsProjectSession).toHaveBeenCalledWith("p1", { agentId: "claude-code", model: null, reasoningEffort: null });
     // 不再记「上次用的」（R10，A3）：下次开工仍按设置里的默认 Agent 选。
     expect(window.localStorage.getItem("suduo.lastAgentId")).toBeNull();
+  });
+
+  it("设了默认分工组合（主理非默认 Agent）：打开对话框按组合预选主理与执行，开工请求带上 workMode 与执行 Agent", async () => {
+    apiMocks.listRequirementsMappings.mockResolvedValue({
+      items: [{ remoteProjectId: "p1", localProjectId: "local-1", rootPath: "/code/p1" }],
+    });
+    apiMocks.listLocalAgents.mockResolvedValue({
+      defaultAgentId: "claude-code",
+      agents: [localAgent("codex", "Codex", true), localAgent("claude-code", "Claude Code", true)],
+    });
+    apiMocks.workModePresets.mockResolvedValue({
+      presets: [{ id: "p-codex", name: "Codex 主理组", leadAgentId: "codex", workerAgentIds: ["claude-code"] }],
+      defaultPresetId: "p-codex",
+    });
+    apiMocks.createRequirementsProjectSession.mockResolvedValue({ id: "s10", projectId: "local-1" });
+    const node = await renderApp("/sessions");
+    const button = Array.from(node.querySelectorAll("button")).find((item) => item.textContent === "新建项目会话");
+    await act(async () => button?.click());
+    await settle(4);
+    expect(document.querySelector('[data-testid="start-agent"]')?.textContent).toContain("Codex");
+    expect(document.querySelector('[data-testid="work-mode-lead"]')?.getAttribute("aria-checked")).toBe("true");
+    expect(document.querySelector('[data-testid="work-mode-preset-select"]')?.textContent).toBe("Codex 主理组");
+    expect(document.querySelector('[data-testid="work-mode-default-notice"]')).toBeNull();
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="start-options-confirm"]')?.click());
+    await settle(3);
+    expect(apiMocks.createRequirementsProjectSession).toHaveBeenCalledWith("p1", {
+      agentId: "codex",
+      model: null,
+      reasoningEffort: null,
+      workMode: "lead",
+      workerAgentIds: ["claude-code"],
+    });
+  });
+
+  it("默认组合的主理用不了时按单独做预选并提示，用户改分工后提示消失", async () => {
+    apiMocks.listRequirementsMappings.mockResolvedValue({
+      items: [{ remoteProjectId: "p1", localProjectId: "local-1", rootPath: "/code/p1" }],
+    });
+    apiMocks.listLocalAgents.mockResolvedValue({
+      defaultAgentId: "claude-code",
+      agents: [
+        localAgent("claude-code", "Claude Code", true),
+        localAgent("codex", "Codex", true),
+        { ...localAgent("gemini", "Gemini CLI", false), status: "not_installed" },
+      ],
+    });
+    apiMocks.workModePresets.mockResolvedValue({
+      presets: [{ id: "p-broken", name: "坏默认组", leadAgentId: "gemini", workerAgentIds: ["codex"] }],
+      defaultPresetId: "p-broken",
+    });
+    const node = await renderApp("/sessions");
+    const button = Array.from(node.querySelectorAll("button")).find((item) => item.textContent === "新建项目会话");
+    await act(async () => button?.click());
+    await settle(4);
+    expect(document.querySelector('[data-testid="start-agent"]')?.textContent).toContain("Claude Code");
+    expect(document.querySelector('[data-testid="work-mode-solo"]')?.getAttribute("aria-checked")).toBe("true");
+    expect(document.querySelector('[data-testid="work-mode-default-notice"]')?.textContent).toContain(
+      "默认组合「坏默认组」的主理现在用不了，先按单独做",
+    );
+    await act(async () => document.querySelector<HTMLElement>('[data-testid="work-mode-lead"]')?.click());
+    await settle(3);
+    expect(document.querySelector('[data-testid="work-mode-default-notice"]')).toBeNull();
+  });
+
+  it("开工对话框里切到主理不同的分工组合：上面的 Agent 切过去且模型与推理强度重置", async () => {
+    Element.prototype.scrollIntoView ??= () => undefined;
+    apiMocks.listRequirementsMappings.mockResolvedValue({
+      items: [{ remoteProjectId: "p1", localProjectId: "local-1", rootPath: "/code/p1" }],
+    });
+    apiMocks.listLocalAgents.mockResolvedValue({
+      defaultAgentId: "claude-code",
+      agents: [localAgent("claude-code", "Claude Code", true), localAgent("codex", "Codex", true)],
+    });
+    apiMocks.agentModels.mockImplementation(async (id: string) => ({
+      source: "agent",
+      models: [id === "codex" ? "gpt-5" : "claude-sonnet"],
+      items: [
+        {
+          id: id === "codex" ? "gpt-5" : "claude-sonnet",
+          model: id === "codex" ? "gpt-5" : "claude-sonnet",
+          displayName: id === "codex" ? "GPT-5" : "Claude Sonnet",
+          isDefault: true,
+          supportedReasoningEfforts: ["low", "high"],
+        },
+      ],
+    }));
+    apiMocks.workModePresets.mockResolvedValue({
+      presets: [{ id: "p-codex", name: "Codex 主理组", leadAgentId: "codex", workerAgentIds: ["claude-code"] }],
+      defaultPresetId: null,
+    });
+    apiMocks.createRequirementsProjectSession.mockResolvedValue({ id: "s11", projectId: "local-1" });
+    const node = await renderApp("/sessions");
+    const button = Array.from(node.querySelectorAll("button")).find((item) => item.textContent === "新建项目会话");
+    await act(async () => button?.click());
+    await settle(4);
+
+    // 先手动选 Claude Code 的模型与推理强度
+    const modelTrigger = document.querySelector<HTMLElement>('[data-testid="start-model"]');
+    await act(async () => {
+      modelTrigger?.focus();
+      modelTrigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await settle(2);
+    const sonnet = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((el) => el.textContent === "Claude Sonnet");
+    await act(async () => sonnet?.click());
+    await settle(2);
+    const effortTrigger = document.querySelector<HTMLElement>('[data-testid="start-effort"]');
+    await act(async () => {
+      effortTrigger?.focus();
+      effortTrigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await settle(2);
+    const high = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((el) => el.textContent === "高");
+    await act(async () => high?.click());
+    await settle(2);
+
+    // 选「主理 + 执行」，再从组合下拉选主理为 Codex 的组合
+    await act(async () => document.querySelector<HTMLElement>('[data-testid="work-mode-lead"]')?.click());
+    await settle(3);
+    const presetTrigger = document.querySelector<HTMLElement>('[data-testid="work-mode-preset-select"]');
+    await act(async () => {
+      presetTrigger?.focus();
+      presetTrigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await settle(2);
+    const codexPreset = document.querySelector<HTMLElement>('[role="option"][data-preset-id="p-codex"]');
+    await act(async () => codexPreset?.click());
+    await settle(4);
+
+    expect(document.querySelector('[data-testid="start-agent"]')?.textContent).toContain("Codex");
+    expect(document.querySelector('[data-testid="work-mode-preset-select"]')?.textContent).toBe("Codex 主理组");
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="start-options-confirm"]')?.click());
+    await settle(3);
+    expect(apiMocks.createRequirementsProjectSession).toHaveBeenCalledWith("p1", {
+      agentId: "codex",
+      model: null,
+      reasoningEffort: null,
+      workMode: "lead",
+      workerAgentIds: ["claude-code"],
+    });
   });
 
   it("默认的那家需要登录：停在选 Agent 这一步出提示卡，「开工」不可点，「仍然开工」照样建会话（A3，D4 / R6）", async () => {

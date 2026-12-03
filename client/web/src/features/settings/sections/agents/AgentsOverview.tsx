@@ -14,6 +14,7 @@ import { useQueryFailure } from "../../use-query-failure.js";
 import { agentStatusDetail, STATUS_TONE, useAgentControls } from "../AgentsSection.js";
 import { useCodexAccessAlert } from "../DiagnosticsSection.js";
 import { DelegationBranchesBlock } from "./DelegationBranchesBlock.js";
+import { WorkModePresetsBlock } from "./WorkModePresetsBlock.js";
 
 /**
  * 设置 › AI Agent 总览（需求 4.2，Agent 接入整合 A1）：顶部是新会话默认用哪家（同时运行上限 2026-10-23 去掉了）；
@@ -66,6 +67,8 @@ export function AgentsOverview() {
           </SelectContent>
         </Select>
       </SettingsRow>
+
+      <WorkModePresetsBlock agents={list} defaultAgentId={agents.data.defaultAgentId} />
 
       <SettingsRow anchor="agents-list" title={text.listTitle} description={text.listDescription} stacked>
         <ItemList label={text.listLabel} data-testid="agents-list">
