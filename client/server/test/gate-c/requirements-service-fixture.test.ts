@@ -14,11 +14,15 @@ import type {
   ListRoomMembersResponse,
   ListRoomMessagesResponse,
   ListRoomsResponse,
+  ListSessionSharesResponse,
   ProjectExternalBoardDto,
+  PublishRoomShareCardResponse,
   RequirementsHealthDto,
   RoomDto,
   RoomMessageDto,
+  RoomShareCardDto,
   RoomViewerStateDto,
+  SessionShareDto,
   StartAgentRunResponse,
 } from "@suduo/cloud-contracts";
 import {
@@ -396,5 +400,208 @@ describe("gate-c 夹具：团队运维账号（O3）", () => {
     const kept = await call<{ items: Array<{ account: { deleted: boolean } }> }>("GET", usage);
     expect(kept.body.items[0]?.account.deleted).toBe(true);
     expect((await call<{ error: { code: string } }>("POST", `/v2/ops-accounts/${created.body.id}/credential`, { purpose: "reveal" })).body.error.code).toBe("OPS_ACCOUNT_NOT_FOUND");
+  });
+});
+
+describe("gate-c 夹具：讨论与会话互通（共享会话、@ 会话、单条消息、分享卡片）", () => {
+  it("开关控制 /v2/health 功能标志与路由可用性；关闭后还原", async () => {
+    const healthOff = await call<RequirementsHealthDto>("GET", "/v2/health");
+    expect(healthOff.body.features).not.toContain("session_shares_v1");
+    expect(healthOff.body.features).not.toContain("room_share_cards_v1");
+    expect((await call("GET", `${room}/session-shares`)).status).toBe(404);
+    expect((await call("POST", `${room}/share-cards`, {})).status).toBe(404);
+
+    fixture.enableRoomSessionBridge();
+    try {
+      const healthOn = await call<RequirementsHealthDto>("GET", "/v2/health");
+      expect(healthOn.body.features).toContain("session_shares_v1");
+      expect(healthOn.body.features).toContain("room_share_cards_v1");
+      expect((await call<ListSessionSharesResponse>("GET", `${room}/session-shares`)).status).toBe(200);
+    } finally {
+      fixture.disableRoomSessionBridge();
+    }
+
+    const healthRestored = await call<RequirementsHealthDto>("GET", "/v2/health");
+    expect(healthRestored.body.features).not.toContain("session_shares_v1");
+    expect(healthRestored.body.features).not.toContain("room_share_cards_v1");
+    expect((await call("GET", `${room}/session-shares`)).status).toBe(404);
+  });
+
+  it("共享会话：合并、列表可见性、修改、@ 会话建任务与回帖、关闭停任务、单条消息与分享卡片全链路", async () => {
+    fixture.enableRoomSessionBridge();
+    const events = await openEvents();
+    try {
+      const agent = await call<AgentDto>("POST", "/v2/agents", { deviceKey: "bridge-dev-1", deviceName: "Mac", kind: "opencode" });
+      expect(agent.status).toBe(201);
+
+      // 1. 开启 listed=true 与 listed=false 两个共享；按 (owner, clientKey) 合并。
+      const opened = await call<SessionShareDto>("POST", `${room}/session-shares`, {
+        agentId: agent.body.id,
+        clientKey: "local-share-1",
+        name: "导出会话",
+        listed: true,
+        duration: "until_closed",
+      });
+      expect(opened.status).toBe(201);
+      expect(opened.body).toMatchObject({ roomId: GATE_C_FIXTURE_IDS.projectRoom, name: "导出会话", listed: true, closedAt: null });
+      await events.waitFor((frame) => frame.startsWith("event: room") && frame.includes('"type":"room.session_shares"') && frame.includes(opened.body.id));
+
+      const merged = await call<SessionShareDto>("POST", `${room}/session-shares`, {
+        agentId: agent.body.id,
+        clientKey: "local-share-1",
+        name: "导出会话-更新",
+        listed: true,
+        duration: "two_hours",
+      });
+      expect(merged.status).toBe(200);
+      expect(merged.body.id).toBe(opened.body.id);
+      expect(merged.body.name).toBe("导出会话-更新");
+      expect(merged.body.expiresAt).not.toBeNull();
+
+      const unlisted = await call<SessionShareDto>("POST", `${room}/session-shares`, {
+        agentId: agent.body.id,
+        clientKey: "local-share-2",
+        name: "私下一次性会话",
+        listed: false,
+        duration: "until_closed",
+      });
+      expect(unlisted.status).toBe(201);
+
+      // 列表：主人看到两条，别人只看到 listed=true 的一条。
+      const mineList = await call<ListSessionSharesResponse>("GET", `${room}/session-shares`);
+      expect(mineList.body.items.map((item) => item.id)).toEqual([opened.body.id, unlisted.body.id]);
+      const otherResponse = await fetch(`${fixture.origin}${room}/session-shares`, {
+        headers: { "x-fixture-user-id": GATE_C_FIXTURE_IDS.userTeammate },
+      });
+      const otherList = (await otherResponse.json()) as ListSessionSharesResponse;
+      expect(otherList.items.map((item) => item.id)).toEqual([opened.body.id]);
+
+      // PATCH 修改名字与时长。
+      const patched = await call<SessionShareDto>("PATCH", `/v2/session-shares/${opened.body.id}`, {
+        name: "订单导出会话",
+        duration: "until_closed",
+      });
+      expect(patched.status).toBe(200);
+      expect(patched.body).toMatchObject({ id: opened.body.id, name: "订单导出会话", expiresAt: null });
+
+      // 2. 在讨论里 @ 共享会话 → 建带 sessionShare 的任务 → start / complete 后回帖带 sessionShare。
+      const triggered = await call<RoomMessageDto>("POST", `${room}/messages`, {
+        clientId: "bridge-msg-1",
+        body: "@订单导出会话 讨论这边收到了",
+        mentions: [{ kind: "session", id: opened.body.id }],
+      });
+      expect(triggered.status).toBe(201);
+      expect(triggered.body.mentions[0]).toMatchObject({ kind: "session", id: opened.body.id });
+      const run = triggered.body.runs[0]!;
+      expect(run).toMatchObject({ status: "queued", sessionShare: { id: opened.body.id, name: "订单导出会话" } });
+
+      // 单条消息接口。
+      const fetched = await call<RoomMessageDto>("GET", `${room}/messages/${triggered.body.id}`);
+      expect(fetched.status).toBe(200);
+      expect(fetched.body.id).toBe(triggered.body.id);
+      expect((await call("GET", `${room}/messages/10000000-0000-4000-8000-000000009999`)).status).toBe(404);
+
+      const started = await call<StartAgentRunResponse>("POST", `/v2/agent-runs/${run.id}/start`);
+      expect(started.body).toMatchObject({ started: true, run: { status: "running", sessionShare: { id: opened.body.id, name: "订单导出会话" } } });
+      const completed = await call<AgentRunSummaryDto>("POST", `/v2/agent-runs/${run.id}/complete`, {
+        replyBody: "讨论这边收到了",
+        summary: "讨论这边收到了",
+        events: [],
+      });
+      expect(completed.body.status).toBe("completed");
+      const replyMessage = await call<RoomMessageDto>("GET", `${room}/messages/${completed.body.replyMessageId!}`);
+      expect(replyMessage.status).toBe(200);
+      expect(replyMessage.body).toMatchObject({
+        authorKind: "agent",
+        body: "讨论这边收到了",
+        sessionShare: { id: opened.body.id, name: "订单导出会话" },
+      });
+
+      // 3. 分享卡片：建消息与卡片（含 mentions 建任务）、按 clientId 合并、取全文、撤回后推 room.message。
+      const published = await call<PublishRoomShareCardResponse>("POST", `${room}/share-cards`, {
+        clientId: "bridge-card-1",
+        body: "分享一轮结论 @订单导出会话",
+        mentions: [{ kind: "session", id: opened.body.id }],
+        card: {
+          kind: "rounds",
+          title: "测试回合分享",
+          sessionLabel: "订单导出会话",
+          agentKind: "opencode",
+          roundFrom: 1,
+          roundTo: 1,
+          content: {
+            rounds: [{ index: 1, userText: "你好", answer: "你好，已就绪", startedAt: "2026-12-02T00:00:00.000Z" }],
+          },
+        },
+      });
+      expect(published.status).toBe(201);
+      expect(published.body.message.shareCard).toMatchObject({
+        id: published.body.card.id,
+        title: "测试回合分享",
+        retractedAt: null,
+      });
+      expect(published.body.message.shareCard?.summary).toContain("你好");
+      const cardRun = published.body.message.runs[0]!;
+      expect(cardRun).toMatchObject({ status: "queued", sessionShare: { id: opened.body.id, name: "订单导出会话" } });
+
+      // 同一 clientId 重试合并返回 200。
+      const retriedCard = await call<PublishRoomShareCardResponse>("POST", `${room}/share-cards`, {
+        clientId: "bridge-card-1",
+        body: "分享一轮结论 @订单导出会话",
+        card: {
+          kind: "rounds",
+          title: "测试回合分享",
+          sessionLabel: "订单导出会话",
+          agentKind: "opencode",
+          roundFrom: 1,
+          roundTo: 1,
+          content: {
+            rounds: [{ index: 1, userText: "你好", answer: "你好，已就绪", startedAt: "2026-12-02T00:00:00.000Z" }],
+          },
+        },
+      });
+      expect(retriedCard.status).toBe(200);
+      expect(retriedCard.body.card.id).toBe(published.body.card.id);
+
+      const fullCard = await call<RoomShareCardDto>("GET", `/v2/room-share-cards/${published.body.card.id}`);
+      expect(fullCard.status).toBe(200);
+      expect(fullCard.body.content).toMatchObject({ rounds: [{ index: 1, userText: "你好", answer: "你好，已就绪" }] });
+
+      const retracted = await call<RoomShareCardDto>("POST", `/v2/room-share-cards/${published.body.card.id}/retract`);
+      expect(retracted.status).toBe(200);
+      expect(retracted.body.retractedAt).not.toBeNull();
+      expect(retracted.body.retractedBy?.id).toBe(GATE_C_FIXTURE_IDS.userMe);
+      expect(retracted.body.content).toBeNull();
+      expect(retracted.body.summary).toBe("");
+      await events.waitFor(
+        (frame) =>
+          frame.startsWith("event: room") &&
+          frame.includes('"type":"room.message"') &&
+          frame.includes(published.body.message.id) &&
+          frame.includes('"retractedBy"'),
+      );
+
+      // 4. 关闭共享：停掉排队中的任务（cardRun）、移出开放列表；关闭后再 @ 变成 offline（not_shared）。
+      const closed = await call<SessionShareDto>("POST", `/v2/session-shares/${opened.body.id}/close`, { reason: "closed" });
+      expect(closed.status).toBe(200);
+      expect(closed.body.closedAt).not.toBeNull();
+      expect(closed.body.closedReason).toBe("closed");
+      const stoppedRun = fixture.collab.agentRuns().find((item) => item.id === cardRun.id);
+      expect(stoppedRun).toMatchObject({ status: "stopped", reasonCode: "share_closed" });
+
+      const remaining = await call<ListSessionSharesResponse>("GET", `${room}/session-shares`);
+      expect(remaining.body.items.map((item) => item.id)).toEqual([unlisted.body.id]);
+
+      const afterClose = await call<RoomMessageDto>("POST", `${room}/messages`, {
+        clientId: "bridge-msg-2",
+        body: "@订单导出会话 关掉后再试",
+        mentions: [{ kind: "session", id: opened.body.id }],
+      });
+      expect(afterClose.status).toBe(201);
+      expect(afterClose.body.runs[0]).toMatchObject({ status: "offline", reasonCode: "not_shared" });
+    } finally {
+      events.close();
+      fixture.disableRoomSessionBridge();
+    }
   });
 });

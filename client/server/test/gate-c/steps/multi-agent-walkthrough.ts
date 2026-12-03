@@ -28,15 +28,26 @@ export const multiAgentWalkthroughStep: GateCStep = {
     writeFileSync(wrapper, `#!/bin/sh\nexec "${process.execPath}" "${FAKE_AGENT}" "$@"\n`);
     chmodSync(wrapper, 0o755);
     // 假 Agent 说的是 ACP：只能占 ACP 那几家的位置（Claude 走官方 SDK，Codex 是自带的）。
+    // 主理自己那一家不算执行 Agent（leadWorkers 会过滤掉主理自身），再挑第二家 ACP 给 B 委派用。
     const catalog = await api<AgentListDto>(page, "GET", "/api/v1/agents");
     if (catalog.agents.find((entry) => entry.id === slot)?.channel !== "acp") throw new Error(`SUDUO_GATE_WALKTHROUGH_AGENT must name an ACP agent, got ${slot}`);
+    const workerSlot = catalog.agents.find((entry) => entry.channel === "acp" && entry.id !== slot)?.id;
+    if (workerSlot === undefined) throw new Error(`multi-agent walkthrough needs a second ACP agent besides ${slot}`);
     // 记下原来的路径覆盖，走完放回去（gate 部署的审批上限低于 full，假 Agent 本来也不请求权限，用 auto）。
     const before = await api<AgentSettingsDto>(page, "GET", "/api/v1/settings/agents");
     const previous = before.agents.find((entry) => entry.id === slot) ?? null;
-    await api(page, "PUT", "/api/v1/settings/agents", { agents: [{ id: slot, binOverride: wrapper, enabled: true }] });
+    const previousWorker = before.agents.find((entry) => entry.id === workerSlot) ?? null;
+    await api(page, "PUT", "/api/v1/settings/agents", {
+      agents: [
+        { id: slot, binOverride: wrapper, enabled: true },
+        { id: workerSlot, binOverride: wrapper, enabled: true },
+      ],
+    });
     try {
-      const agent = await api<{ status: string }>(page, "POST", `/api/v1/agents/${slot}/recheck`, {});
-      if (agent.status !== "installed" && agent.status !== "ready") throw new Error(`fake agent not usable in slot ${slot}: ${agent.status}`);
+      for (const id of [slot, workerSlot]) {
+        const agent = await api<{ status: string }>(page, "POST", `/api/v1/agents/${id}/recheck`, {});
+        if (agent.status !== "installed" && agent.status !== "ready") throw new Error(`fake agent not usable in slot ${id}: ${agent.status}`);
+      }
       const newSession = () => api<SessionDto>(page, "POST", `/api/v2/projects/${projectId}/sessions`, { agentId: slot, approvalMode: "auto" });
       const send = (sessionId: string, text: string) => api(page, "POST", `/api/v1/sessions/${sessionId}/messages`, { content: [{ type: "text", text }] });
 
@@ -48,10 +59,10 @@ export const multiAgentWalkthroughStep: GateCStep = {
       await send(b.id, `@call suduo_session_read {"sessionId":"${a.id}","view":"summary"}`);
       await waitRounds(page, b.id, 1);
 
-      // 2. 委派：B 把补测试交给同一家的另一个会话，等它做完拿结果。
-      // Agent 只能派给会话勾选的执行 Agent（主理会话成员栏 R6），先把 B 设成主理 + 执行并勾上这一家。
-      await api(page, "PUT", `/api/v1/sessions/${b.id}/work-mode`, { workMode: "lead", workerAgentIds: [slot] });
-      await send(b.id, `@call suduo_delegate_start {"agentId":"${slot}","task":"@say 集成测试补好了"}\n@call suduo_delegate_wait {"delegationId":"$ID","maxSeconds":60}`);
+      // 2. 委派：B 把补测试交给第二家 ACP，等它做完拿结果。
+      // Agent 只能派给会话勾选的执行 Agent（主理会话成员栏 R6，且主理自己那一家不算执行 Agent），先把 B 设成主理 + 执行并勾上第二家。
+      await api(page, "PUT", `/api/v1/sessions/${b.id}/work-mode`, { workMode: "lead", workerAgentIds: [workerSlot] });
+      await send(b.id, `@call suduo_delegate_start {"agentId":"${workerSlot}","task":"@say 集成测试补好了"}\n@call suduo_delegate_wait {"delegationId":"$ID","maxSeconds":60}`);
       await waitRounds(page, b.id, 2);
       const delegations = (await api<{ items: DelegationDto[] }>(page, "GET", `/api/v1/sessions/${b.id}/delegations`)).items;
       if (delegations.length !== 1 || delegations[0]!.status !== "completed" || delegations[0]!.result?.finalMessage !== "集成测试补好了") {
@@ -104,7 +115,10 @@ export const multiAgentWalkthroughStep: GateCStep = {
     } finally {
       // 中途失败也放回原来的路径覆盖（复用数据目录在本机跑时不会停在假 Agent 上）。
       await api(page, "PUT", "/api/v1/settings/agents", {
-        agents: [{ id: slot, binOverride: previous?.binOverride ?? null, enabled: previous?.enabled ?? true }],
+        agents: [
+          { id: slot, binOverride: previous?.binOverride ?? null, enabled: previous?.enabled ?? true },
+          { id: workerSlot, binOverride: previousWorker?.binOverride ?? null, enabled: previousWorker?.enabled ?? true },
+        ],
       });
     }
   },

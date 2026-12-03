@@ -22,6 +22,7 @@ import { visualCloseoutStep } from "./visual-closeout.js";
 import { finalInterruptStep } from "./final-interrupt.js";
 import { interruptAndReopenStep } from "./interrupt-and-reopen.js";
 import { larkBoardStep } from "./lark-board.js";
+import { roomSessionBridgeStep } from "./room-session-bridge.js";
 import { supervisorRecoveryStep } from "./supervisor-recovery.js";
 import {
   englishLocaleSwitchStep,
@@ -70,6 +71,8 @@ export const gateCSteps = defineGateCSteps(
   // 需求看板接入 Lark（X7）：假 Lark + 假云端打开外部看板，接入 → 看板 → 开工 → 讨论里的改动提案（真实 Codex）。
   // 放最后：之后需求页记住 Lark 看板、设置里留着 Lark 应用，不能影响视觉基线与无障碍检查。
   larkBoardStep,
+  // 讨论与会话互通：假云端临时打开 session_shares_v1 / room_share_cards_v1，走完共享会话、@ 会话、读讨论、分享回合卡片、关闭共享并还原开关。
+  roomSessionBridgeStep,
 );
 
 /**
@@ -115,6 +118,7 @@ export const gateCStepPrerequisites: Readonly<Record<string, readonly string[]>>
     "extension-seam": [],
     "multi-agent-walkthrough": ["v2-user-path"],
     "lark-board": ["v2-user-path"],
+    "room-session-bridge": ["v2-user-path"],
   });
 
 /**

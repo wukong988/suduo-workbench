@@ -61,7 +61,9 @@ import { createOpsFixture } from "./ops-fixture.js";
  * 不能用测试专用短字符串绕过真实 BFF 的 safeSegment / schema 校验。
  */
 /** 假云端没有实现的功能：不在 /v2/health 里声明，界面据此隐藏入口。 */
-const GATE_C_UNSUPPORTED_FEATURES: ReadonlySet<string> = new Set(["ai_collab_v1", "session_shares_v1", "room_share_cards_v1"]);
+const GATE_C_UNSUPPORTED_FEATURES: ReadonlySet<string> = new Set(["ai_collab_v1"]);
+/** 讨论与会话互通功能标志：由 enableRoomSessionBridge / disableRoomSessionBridge 控制开关。 */
+const GATE_C_BRIDGE_FEATURES: ReadonlySet<string> = new Set(["session_shares_v1", "room_share_cards_v1"]);
 
 export const GATE_C_FIXTURE_IDS = {
   project: "10000000-0000-4000-8000-000000000001",
@@ -169,8 +171,17 @@ export interface RequirementsServiceFixture {
    * 外部看板、外部条目、外部讨论、Agent 与任务、改动提案的接口可用。默认关着，之前的步骤看到的界面不变。
    */
   enableExternalBoard(): void;
-  /** 外部看板这一部分的现状（Lark 步骤核对接入、锚点与提案用；见 collab-fixture.ts）。 */
-  collab: Pick<CollabFixture, "externalBoard" | "externalItems" | "changeProposals" | "agents" | "agentRuns" | "externalRoomMessages">;
+  /**
+   * 打开 / 关闭讨论与会话互通（共享会话、会话 @、讨论分享卡片）：打开后健康检查声明 `session_shares_v1` 和
+   * `room_share_cards_v1`，对应路由与 Agent 登记可用；关回后不再声明，避免影响后续步骤。
+   */
+  enableRoomSessionBridge(): void;
+  disableRoomSessionBridge(): void;
+  /** 外部看板与讨论互通这一部分的现状（步骤核对用；见 collab-fixture.ts）。 */
+  collab: Pick<
+    CollabFixture,
+    "externalBoard" | "externalItems" | "changeProposals" | "agents" | "agentRuns" | "sessionShares" | "shareCards" | "externalRoomMessages"
+  >;
   /** 运维账号还剩几个（「运维账号」步骤收尾核对删干净了）。 */
   opsAccountCount(): number;
   close(): Promise<void>;
@@ -507,6 +518,10 @@ export async function startRequirementsServiceFixture(): Promise<RequirementsSer
       const dto: RoomEventDto = { ...event, id: (roomEventSequence += 1), occurredAt: new Date().toISOString() };
       writeEvent(`event: room\nid: ${String(dto.id)}\ndata: ${JSON.stringify(dto)}\n\n`);
     },
+    requirementRef: (requirementId) => {
+      const found = requirements.get(requirementId);
+      return found === undefined ? null : { id: found.id, number: found.number };
+    },
   });
 
   const listAttachments = (requirementId: string): AttachmentDto[] =>
@@ -560,11 +575,13 @@ export async function startRequirementsServiceFixture(): Promise<RequirementsSer
         service: "suduo-requirements-service",
         status: "ok",
         // 假云端没有 AI 协作的路由（共享对象、规范、协作记录）：不声明 ai_collab_v1，界面据此隐藏入口。
-        // 共享会话与分享卡片（讨论与会话互通）的路由也没有：不声明 session_shares_v1、room_share_cards_v1。
+        // 讨论与会话互通（session_shares_v1、room_share_cards_v1）默认关着，由 enableRoomSessionBridge() 打开、disableRoomSessionBridge() 关回。
         // 外部看板（external_board_v1）等 Lark 步骤打开后才声明（collab-fixture.ts），之前的步骤看到的界面不变。
         features: CLOUD_FEATURES.filter(
           (feature) =>
-            !GATE_C_UNSUPPORTED_FEATURES.has(feature) && (feature !== "external_board_v1" || collab.externalBoardEnabled()),
+            !GATE_C_UNSUPPORTED_FEATURES.has(feature) &&
+            (feature !== "external_board_v1" || collab.externalBoardEnabled()) &&
+            (!GATE_C_BRIDGE_FEATURES.has(feature) || collab.roomSessionBridgeEnabled()),
         ),
         database: { status: "ok", schemaVersion: 0 },
         uptimeMs: 1,
@@ -1062,6 +1079,8 @@ export async function startRequirementsServiceFixture(): Promise<RequirementsSer
     readMarkOf: (requirementId) => readMarks.get(requirementId),
     roomMessageBodies: () => collab.projectRoomMessageBodies(),
     enableExternalBoard: () => collab.enableExternalBoard(),
+    enableRoomSessionBridge: () => collab.enableRoomSessionBridge(),
+    disableRoomSessionBridge: () => collab.disableRoomSessionBridge(),
     collab,
     opsAccountCount: () => ops.accountCount(),
     close: () => closeServer(server, eventClients),

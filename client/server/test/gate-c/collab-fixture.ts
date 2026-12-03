@@ -1,9 +1,12 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
+  AGENT_SHARE_DURATIONS,
   CHANGE_PROPOSAL_OPERATIONS,
   CHANGE_PROPOSAL_DECISIONS,
   EXTERNAL_SITES,
   EXTERNAL_WRITE_OPERATIONS,
+  ROOM_SHARE_CARD_KINDS,
+  ROOM_SHARE_CARD_SUMMARY_MAX,
   agentKindName,
   agentRunReasonFallback,
   changeProposalAppliedFallback,
@@ -15,6 +18,7 @@ import {
   type AgentRunSummaryDto,
   type AgentRunTextParams,
   type AgentShareDto,
+  type AgentShareDuration,
   type AgentSummaryDto,
   type ChangeProposalActivityDto,
   type ChangeProposalDecision,
@@ -45,8 +49,10 @@ import {
   type ListRoomMembersResponse,
   type ListRoomMessagesResponse,
   type ListRoomsResponse,
+  type ListSessionSharesResponse,
   type ProjectDto,
   type ProjectExternalBoardDto,
+  type PublishRoomShareCardResponse,
   type RequirementsEventType,
   type RoomDto,
   type RoomEventDto,
@@ -56,7 +62,17 @@ import {
   type RoomMentionDto,
   type RoomMessageDto,
   type RoomMessageSystemContent,
+  type RoomShareCardContent,
+  type RoomShareCardDto,
+  type RoomShareCardExcerptContent,
+  type RoomShareCardKind,
+  type RoomShareCardRoundsContent,
+  type RoomShareCardSummaryDto,
   type RoomViewerStateDto,
+  type SessionShareClosedReason,
+  type SessionShareDto,
+  type SessionShareRefDto,
+  type SessionShareRequirementRefDto,
   type StartAgentRunResponse,
   type UserSummaryDto,
 } from "@suduo/cloud-contracts";
@@ -90,14 +106,20 @@ export interface CollabFixtureHost {
   emitRequirementsEvent(event: { type: RequirementsEventType; externalItemId?: string; what?: ExternalItemChangedPart }): void;
   /** 发一帧房间事件（SSE 事件名 `room`）。 */
   emitRoomEvent(event: Omit<RoomEventDto, "id" | "occurredAt">): void;
+  /** 按需求 ID 查项目内需求的简引用（共享需求会话时带出 requirement.number）。 */
+  requirementRef?(requirementId: string): SessionShareRequirementRefDto | null;
 }
 
 export interface CollabFixture {
-  /** 处理讨论、Agent、任务、外部看板的请求；不归它管时返回 false。 */
+  /** 处理讨论、Agent、任务、外部看板、共享会话与分享卡片的请求；不归它管时返回 false。 */
   handle(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean>;
   /** 外部看板与 Agent 开着没有（健康检查据此声明 `external_board_v1`）。 */
   externalBoardEnabled(): boolean;
   enableExternalBoard(): void;
+  /** 讨论与会话互通开关（健康检查据此声明 `session_shares_v1`、`room_share_cards_v1`）。 */
+  roomSessionBridgeEnabled(): boolean;
+  enableRoomSessionBridge(): void;
+  disableRoomSessionBridge(): void;
   /** 项目默认房间里所有消息的正文（按序号）。 */
   projectRoomMessageBodies(): string[];
   /** 当前接着的外部看板（步骤核对接入结果）。 */
@@ -108,6 +130,10 @@ export interface CollabFixture {
   agents(): AgentDto[];
   /** 全部 Agent 任务（步骤等房间任务跑完）。 */
   agentRuns(): AgentRunSummaryDto[];
+  /** 全部共享会话（含已关闭）。 */
+  sessionShares(): SessionShareDto[];
+  /** 全部讨论分享卡片（含已撤回）。 */
+  shareCards(): RoomShareCardDto[];
   /** 外部讨论里的全部消息（步骤核对回答与系统消息、给英文漏翻检查放过 AI 写的内容）。 */
   externalRoomMessages(): RoomMessageDto[];
 }
@@ -144,10 +170,45 @@ interface FixtureShare {
   closedAt: string | null;
 }
 
+interface FixtureSessionShare {
+  id: string;
+  roomId: string;
+  ownerId: string;
+  agentId: string;
+  clientKey: string;
+  name: string;
+  requirement: SessionShareRequirementRefDto | null;
+  listed: boolean;
+  startedAt: string;
+  expiresAt: string | null;
+  closedAt: string | null;
+  closedReason: SessionShareClosedReason | null;
+}
+
+interface FixtureShareCard {
+  id: string;
+  roomId: string;
+  messageId: string;
+  kind: RoomShareCardKind;
+  title: string;
+  sessionLabel: string;
+  agentKind: string;
+  roundFrom: number;
+  roundTo: number;
+  summary: string;
+  sizeBytes: number;
+  content: RoomShareCardContent | null;
+  publishedBy: UserSummaryDto;
+  publishedAt: string;
+  retractedAt: string | null;
+  retractedBy: UserSummaryDto | null;
+}
+
 interface FixtureRun {
   id: string;
   roomId: string;
   agentId: string;
+  sessionShareId: string | null;
   triggerMessageId: string;
   threadRootId: string;
   status: AgentRunStatus;
@@ -189,6 +250,8 @@ const PRESENCE_WINDOW_MS = 90_000;
 export function createCollabFixture(host: CollabFixtureHost): CollabFixture {
   const { project, me, users } = host;
   let enabled = false;
+  let bridgeEnabled = false;
+  const agentsActive = () => enabled || bridgeEnabled;
   let messageSequence = 700;
   let sequence = 2_000;
   const nextId = () => fixtureUuid((sequence += 1));
@@ -225,6 +288,9 @@ export function createCollabFixture(host: CollabFixtureHost): CollabFixture {
   });
   const agents = new Map<string, FixtureAgent>();
   const shares = new Map<string, FixtureShare>();
+  const sessionShares = new Map<string, FixtureSessionShare>();
+  const shareCards = new Map<string, FixtureShareCard>();
+  const shareCardByMessageId = new Map<string, FixtureShareCard>();
   const runs = new Map<string, FixtureRun>();
   const proposals = new Map<string, FixtureProposal>();
   let board: ProjectExternalBoardDto | null = null;
@@ -299,10 +365,14 @@ export function createCollabFixture(host: CollabFixtureHost): CollabFixture {
     ...roomDto(room),
     viewer: { joined: room.kind === "project_default", lastReadSeq: 0, unreadCount: 0, mentionCount: 0 },
   });
-  const messageDto = (message: StoredMessage): RoomMessageDto => ({
-    ...message,
-    runs: [...runs.values()].filter((run) => run.triggerMessageId === message.id).map(runDto),
-  });
+  const messageDto = (message: StoredMessage): RoomMessageDto => {
+    const card = shareCardByMessageId.get(message.id);
+    return {
+      ...message,
+      ...(card === undefined ? {} : { shareCard: shareCardSummaryDto(card) }),
+      runs: [...runs.values()].filter((run) => run.triggerMessageId === message.id).map(runDto),
+    };
+  };
   const pushMessage = (room: FixtureRoom, message: StoredMessage) => {
     room.messages.push(message);
     if (message.threadRootId === null) return;
@@ -364,7 +434,7 @@ export function createCollabFixture(host: CollabFixtureHost): CollabFixture {
     // 网络重试带同一个 clientId：返回已有那条（ADR-0004 合并，不拒绝）。
     const existing = room.messages.find((message) => message.clientId === body["clientId"]);
     if (existing !== undefined) return json<RoomMessageDto>(response, 200, messageDto(existing));
-    const mentions = resolveMentions(body["mentions"]);
+    const mentions = resolveMentions(room.id, body["mentions"]);
     if (mentions === null) return validationError(response);
     const message: StoredMessage = {
       id: fixtureUuid((messageSequence += 1)),
@@ -385,65 +455,125 @@ export function createCollabFixture(host: CollabFixtureHost): CollabFixture {
     // 外部讨论里发言即加入；自己发的消息不算未读。
     if (room.kind === "external" && !room.members.has(me.id)) room.members.set(me.id, message.createdAt);
     room.lastReadSeq = message.seq;
-    // 每个 @Agent 建任务：共享开着且在线 = 排队，否则离线（离线不补跑）。
-    for (const mention of mentions) {
-      if (mention.kind !== "agent") continue;
-      const agent = agents.get(mention.id);
-      if (agent === undefined) continue;
-      const shared = activeShare(room.id, agent.id) !== null;
-      const online = Date.now() - agent.lastSeenAt <= PRESENCE_WINDOW_MS;
-      const reasonCode: AgentRunCloudReasonCode | null = shared && online ? null : shared ? "owner_offline" : "not_shared";
-      const run: FixtureRun = {
-        id: nextId(),
-        roomId: room.id,
-        agentId: agent.id,
-        triggerMessageId: message.id,
-        threadRootId: message.threadRootId ?? message.id,
-        status: reasonCode === null ? "queued" : "offline",
-        progress: null,
-        progressCode: null,
-        progressParams: null,
-        contextCode: null,
-        contextParams: null,
-        summary: null,
-        replyMessageId: null,
-        reason: reasonCode === null ? null : agentRunReasonFallback(reasonCode, {}),
-        reasonCode,
-        reasonParams: reasonCode === null ? null : {},
-        stopRequested: false,
-        createdAt: message.createdAt,
-        startedAt: null,
-        finishedAt: null,
-        events: [],
-      };
-      runs.set(run.id, run);
-    }
+    const createdRuns = createRunsForMentions(room, message, mentions);
     json<RoomMessageDto>(response, 201, messageDto(message));
     emitMessage(message);
-    for (const run of runs.values()) {
-      if (run.triggerMessageId === message.id) emitRun(run);
-    }
+    for (const run of createdRuns) emitRun(run);
   }
 
-  /** @ 人、@ Agent（登记过的）与 @ 所有人；对象不存在按参数不合法处理。 */
-  function resolveMentions(raw: unknown): RoomMentionDto[] | null {
+  /** 每个 @Agent / @共享会话建任务：共享开着且在线 = 排队，否则离线（离线不补跑）。 */
+  function createRunsForMentions(room: FixtureRoom, message: StoredMessage, mentions: readonly RoomMentionDto[]): FixtureRun[] {
+    const created: FixtureRun[] = [];
+    for (const mention of mentions) {
+      if (mention.kind === "agent") {
+        const agent = agents.get(mention.id);
+        if (agent === undefined) continue;
+        const shared = activeShare(room.id, agent.id) !== null;
+        const online = Date.now() - agent.lastSeenAt <= PRESENCE_WINDOW_MS;
+        const reasonCode: AgentRunCloudReasonCode | null = shared && online ? null : shared ? "owner_offline" : "not_shared";
+        const run: FixtureRun = {
+          id: nextId(),
+          roomId: room.id,
+          agentId: agent.id,
+          sessionShareId: null,
+          triggerMessageId: message.id,
+          threadRootId: message.threadRootId ?? message.id,
+          status: reasonCode === null ? "queued" : "offline",
+          progress: null,
+          progressCode: null,
+          progressParams: null,
+          contextCode: null,
+          contextParams: null,
+          summary: null,
+          replyMessageId: null,
+          reason: reasonCode === null ? null : agentRunReasonFallback(reasonCode, {}),
+          reasonCode,
+          reasonParams: reasonCode === null ? null : {},
+          stopRequested: false,
+          createdAt: message.createdAt,
+          startedAt: null,
+          finishedAt: null,
+          events: [],
+        };
+        runs.set(run.id, run);
+        created.push(run);
+        continue;
+      }
+      if (mention.kind === "session") {
+        const share = sessionShares.get(mention.id);
+        const agent = share === undefined ? undefined : agents.get(share.agentId);
+        if (share === undefined || agent === undefined) continue;
+        const shared = share.roomId === room.id && sessionShareActive(share) && (share.listed || share.ownerId === me.id);
+        const online = Date.now() - agent.lastSeenAt <= PRESENCE_WINDOW_MS;
+        const reasonCode: AgentRunCloudReasonCode | null = shared && online ? null : shared ? "owner_offline" : "not_shared";
+        const run: FixtureRun = {
+          id: nextId(),
+          roomId: room.id,
+          agentId: agent.id,
+          sessionShareId: share.id,
+          triggerMessageId: message.id,
+          threadRootId: message.threadRootId ?? message.id,
+          status: reasonCode === null ? "queued" : "offline",
+          progress: null,
+          progressCode: null,
+          progressParams: null,
+          contextCode: null,
+          contextParams: null,
+          summary: null,
+          replyMessageId: null,
+          reason: reasonCode === null ? null : agentRunReasonFallback(reasonCode, {}),
+          reasonCode,
+          reasonParams: reasonCode === null ? null : {},
+          stopRequested: false,
+          createdAt: message.createdAt,
+          startedAt: null,
+          finishedAt: null,
+          events: [],
+        };
+        runs.set(run.id, run);
+        created.push(run);
+      }
+    }
+    return created;
+  }
+
+  /** @ 人、@ Agent（登记过的）、@ 共享会话（属于本房间）与 @ 所有人；对象不存在按参数不合法处理。 */
+  function resolveMentions(roomId: string, raw: unknown): RoomMentionDto[] | null {
     if (raw === undefined) return [];
     if (!Array.isArray(raw)) return null;
+    const seen = new Set<string>();
     const mentions: RoomMentionDto[] = [];
     for (const item of raw as unknown[]) {
       const mention = item as { kind?: unknown; id?: unknown };
       if (mention.kind === "all") {
+        if (seen.has("all")) continue;
+        seen.add("all");
         mentions.push({ kind: "all", id: null, label: host.mentionAllLabel });
         continue;
       }
       if (mention.kind === "agent") {
         const agent = typeof mention.id === "string" ? agents.get(mention.id) : undefined;
         if (agent === undefined) return null;
+        const key = `agent:${agent.id}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
         mentions.push({ kind: "agent", id: agent.id, label: agentLabel(agent) });
+        continue;
+      }
+      if (mention.kind === "session") {
+        const share = typeof mention.id === "string" ? sessionShares.get(mention.id) : undefined;
+        if (share === undefined || share.roomId !== roomId) return null;
+        const key = `session:${share.id}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        mentions.push({ kind: "session", id: share.id, label: sessionShareLabel(share) });
         continue;
       }
       const user = mention.kind === "user" ? users.find((candidate) => candidate.id === mention.id) : undefined;
       if (user === undefined) return null;
+      const key = `user:${user.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
       mentions.push({ kind: "user", id: user.id, label: user.displayName });
     }
     return mentions;
@@ -495,15 +625,47 @@ export function createCollabFixture(host: CollabFixtureHost): CollabFixture {
         validationError(response);
         return true;
       }
-      const matched = room.messages.filter((message) => message.body.toLowerCase().includes(query));
+      const matched = room.messages.filter((message) => {
+        if (message.body.toLowerCase().includes(query)) return true;
+        const card = shareCardByMessageId.get(message.id);
+        return (
+          card !== undefined &&
+          card.retractedAt === null &&
+          (card.title.toLowerCase().includes(query) || card.summary.toLowerCase().includes(query))
+        );
+      });
       json<ListRoomMessagesResponse>(response, 200, messagePage(room, matched, { before, limit: Math.min(limit ?? 20, 50) }));
+      return true;
+    }
+    const singleMessage = /^\/messages\/([^/]+)$/u.exec(resource);
+    if ((request.method ?? "GET") === "GET" && singleMessage?.[1]) {
+      const messageId = decodeURIComponent(singleMessage[1]);
+      const found = room.messages.find((message) => message.id === messageId);
+      if (found === undefined) notFound(response);
+      else json<RoomMessageDto>(response, 200, messageDto(found));
+      return true;
+    }
+    if (route === "GET /session-shares" && bridgeEnabled) {
+      const viewerId = typeof request.headers["x-fixture-user-id"] === "string" ? request.headers["x-fixture-user-id"] : me.id;
+      const items = [...sessionShares.values()]
+        .filter((share) => share.roomId === room.id && sessionShareActive(share) && (share.listed || share.ownerId === viewerId))
+        .map(sessionShareDto);
+      json<ListSessionSharesResponse>(response, 200, { items });
+      return true;
+    }
+    if (route === "POST /session-shares" && bridgeEnabled) {
+      await openSessionShare(room, request, response);
+      return true;
+    }
+    if (route === "POST /share-cards" && bridgeEnabled) {
+      await publishShareCard(room, request, response);
       return true;
     }
     if (route === "GET /shares") {
       json<ListAgentSharesResponse>(response, 200, { items: [...shares.values()].filter((share) => share.roomId === room.id && share.closedAt === null).map(shareDto) });
       return true;
     }
-    if (route === "POST /shares" && enabled) {
+    if (route === "POST /shares" && agentsActive()) {
       const body = await requestObject(request);
       const agent = typeof body["agentId"] === "string" ? agents.get(body["agentId"]) : undefined;
       if (agent === undefined) {
@@ -552,13 +714,224 @@ export function createCollabFixture(host: CollabFixtureHost): CollabFixture {
     closedAt: share.closedAt,
     active: share.closedAt === null,
   });
+  const sessionShareActive = (share: FixtureSessionShare) =>
+    share.closedAt === null && (share.expiresAt === null || Date.parse(share.expiresAt) > Date.now());
+  const sessionShareRef = (shareId: string): SessionShareRefDto | null => {
+    const share = sessionShares.get(shareId);
+    return share === undefined ? null : { id: share.id, name: share.name };
+  };
+  const sessionShareLabel = (share: FixtureSessionShare) => {
+    const agent = agents.get(share.agentId);
+    const kind = agent === undefined ? "codex" : agent.kind;
+    return `${me.displayName}'s ${agentKindName(kind)} · ${share.name}`;
+  };
+  const sessionShareDto = (share: FixtureSessionShare): SessionShareDto => ({
+    id: share.id,
+    roomId: share.roomId,
+    owner: me,
+    agent: agentSummary(agents.get(share.agentId)!),
+    name: share.name,
+    requirement: share.requirement,
+    listed: share.listed,
+    startedAt: share.startedAt,
+    expiresAt: share.expiresAt,
+    closedAt: share.closedAt,
+    closedReason: share.closedReason,
+  });
+  const emitSessionShare = (share: FixtureSessionShare) =>
+    host.emitRoomEvent({ type: "room.session_shares", projectId: project.id, roomId: share.roomId, sessionShare: sessionShareDto(share) });
+  const shareCardSummaryDto = (card: FixtureShareCard): RoomShareCardSummaryDto => ({
+    id: card.id,
+    kind: card.kind,
+    title: card.title,
+    sessionLabel: card.sessionLabel,
+    agentKind: card.agentKind,
+    roundFrom: card.roundFrom,
+    roundTo: card.roundTo,
+    summary: card.summary,
+    publishedBy: card.publishedBy,
+    retractedAt: card.retractedAt,
+    retractedBy: card.retractedBy,
+  });
+  const shareCardDto = (card: FixtureShareCard): RoomShareCardDto => ({
+    ...shareCardSummaryDto(card),
+    roomId: card.roomId,
+    messageId: card.messageId,
+    sizeBytes: card.sizeBytes,
+    publishedAt: card.publishedAt,
+    content: card.content,
+  });
+
+  async function openSessionShare(room: FixtureRoom, request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const body = await requestObject(request);
+    const agent = typeof body["agentId"] === "string" ? agents.get(body["agentId"]) : undefined;
+    const clientKey = typeof body["clientKey"] === "string" ? body["clientKey"].trim() : "";
+    const name = typeof body["name"] === "string" ? body["name"].trim() : "";
+    const duration = body["duration"];
+    const listed = body["listed"];
+    if (
+      agent === undefined ||
+      clientKey === "" ||
+      name === "" ||
+      typeof listed !== "boolean" ||
+      typeof duration !== "string" ||
+      !(AGENT_SHARE_DURATIONS as readonly string[]).includes(duration)
+    ) {
+      return validationError(response);
+    }
+    let requirement: SessionShareRequirementRefDto | null = null;
+    if (body["requirementId"] !== undefined && body["requirementId"] !== null) {
+      if (typeof body["requirementId"] !== "string") return validationError(response);
+      const found = host.requirementRef?.(body["requirementId"]) ?? null;
+      if (found === null) return validationError(response);
+      requirement = found;
+    }
+    const expiresAt = computeShareExpiry(duration as AgentShareDuration, body["expiresAt"]);
+    const existing = [...sessionShares.values()].find((item) => item.ownerId === me.id && item.clientKey === clientKey);
+    if (existing !== undefined) {
+      const reopened = existing.closedAt !== null;
+      existing.roomId = room.id;
+      existing.agentId = agent.id;
+      existing.name = name;
+      existing.requirement = requirement;
+      existing.listed = listed;
+      existing.expiresAt = expiresAt;
+      if (reopened) {
+        existing.startedAt = now();
+        existing.closedAt = null;
+        existing.closedReason = null;
+      }
+      json<SessionShareDto>(response, 200, sessionShareDto(existing));
+      emitSessionShare(existing);
+      return;
+    }
+    const share: FixtureSessionShare = {
+      id: nextId(),
+      roomId: room.id,
+      ownerId: me.id,
+      agentId: agent.id,
+      clientKey,
+      name,
+      requirement,
+      listed,
+      startedAt: now(),
+      expiresAt,
+      closedAt: null,
+      closedReason: null,
+    };
+    sessionShares.set(share.id, share);
+    json<SessionShareDto>(response, 201, sessionShareDto(share));
+    emitSessionShare(share);
+  }
+
+  async function publishShareCard(room: FixtureRoom, request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const body = await requestObject(request);
+    const clientId = typeof body["clientId"] === "string" ? body["clientId"].trim() : "";
+    const text = typeof body["body"] === "string" ? body["body"] : null;
+    const rawCard = body["card"];
+    if (clientId === "" || text === null || rawCard === null || typeof rawCard !== "object" || Array.isArray(rawCard)) {
+      return validationError(response);
+    }
+    const cardInput = rawCard as Record<string, unknown>;
+    const kind = cardInput["kind"];
+    const title = typeof cardInput["title"] === "string" ? cardInput["title"].trim() : "";
+    const sessionLabel = typeof cardInput["sessionLabel"] === "string" ? cardInput["sessionLabel"].trim() : "";
+    const agentKind = typeof cardInput["agentKind"] === "string" ? cardInput["agentKind"].trim() : "";
+    const roundFrom = cardInput["roundFrom"];
+    const roundTo = cardInput["roundTo"];
+    const content = cardInput["content"];
+    if (
+      typeof kind !== "string" ||
+      !(ROOM_SHARE_CARD_KINDS as readonly string[]).includes(kind) ||
+      sessionLabel === "" ||
+      agentKind === "" ||
+      typeof roundFrom !== "number" ||
+      typeof roundTo !== "number" ||
+      roundTo < roundFrom ||
+      content === null ||
+      typeof content !== "object" ||
+      Array.isArray(content)
+    ) {
+      return validationError(response);
+    }
+    const existing = room.messages.find((message) => message.clientId === clientId);
+    if (existing !== undefined) {
+      const existingCard = shareCardByMessageId.get(existing.id);
+      if (existingCard === undefined) return validationError(response);
+      return json<PublishRoomShareCardResponse>(response, 200, {
+        message: messageDto(existing),
+        card: shareCardDto(existingCard),
+      });
+    }
+    const threadRootId = body["threadRootId"] ?? null;
+    const root = threadRootId === null ? null : room.messages.find((message) => message.id === threadRootId && message.threadRootId === null);
+    if (root === undefined) return validationError(response);
+    const mentions = resolveMentions(room.id, body["mentions"]);
+    if (mentions === null) return validationError(response);
+
+    const createdAt = now();
+    const message: StoredMessage = {
+      id: fixtureUuid((messageSequence += 1)),
+      roomId: room.id,
+      seq: lastSeq(room) + 1,
+      clientId,
+      authorKind: "user",
+      author: me,
+      agent: null,
+      body: text,
+      mentions,
+      threadRootId: root === null ? null : root.id,
+      files: [],
+      thread: null,
+      createdAt,
+    };
+    const typedKind = kind as RoomShareCardKind;
+    const typedContent = content as RoomShareCardContent;
+    const card: FixtureShareCard = {
+      id: nextId(),
+      roomId: room.id,
+      messageId: message.id,
+      kind: typedKind,
+      title: title === "" ? typedKind : title,
+      sessionLabel,
+      agentKind,
+      roundFrom,
+      roundTo,
+      summary: summarizeShareCard(typedKind, typedContent),
+      sizeBytes: Buffer.byteLength(JSON.stringify(typedContent), "utf8"),
+      content: typedContent,
+      publishedBy: me,
+      publishedAt: createdAt,
+      retractedAt: null,
+      retractedBy: null,
+    };
+    shareCards.set(card.id, card);
+    shareCardByMessageId.set(message.id, card);
+    pushMessage(room, message);
+    if (room.kind === "external" && !room.members.has(me.id)) room.members.set(me.id, createdAt);
+    room.lastReadSeq = message.seq;
+    const createdRuns = createRunsForMentions(room, message, mentions);
+    json<PublishRoomShareCardResponse>(response, 201, {
+      message: messageDto(message),
+      card: shareCardDto(card),
+    });
+    emitMessage(message);
+    for (const run of createdRuns) emitRun(run);
+  }
+
   const queuePositionOf = (run: FixtureRun) =>
-    [...runs.values()].filter((other) => other.agentId === run.agentId && other.status === "queued" && other.createdAt < run.createdAt).length;
+    [...runs.values()].filter(
+      (other) =>
+        (run.sessionShareId !== null ? other.sessionShareId === run.sessionShareId : other.agentId === run.agentId && other.sessionShareId === null) &&
+        other.status === "queued" &&
+        other.createdAt < run.createdAt,
+    ).length;
   function runDto(run: FixtureRun): AgentRunSummaryDto {
     return {
       id: run.id,
       roomId: run.roomId,
       agent: agentSummary(agents.get(run.agentId)!),
+      sessionShare: run.sessionShareId === null ? null : sessionShareRef(run.sessionShareId),
       triggerMessageId: run.triggerMessageId,
       threadRootId: run.threadRootId,
       triggeredBy: me,
@@ -591,11 +964,11 @@ export function createCollabFixture(host: CollabFixtureHost): CollabFixture {
   async function handleAgents(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
     const method = request.method ?? "GET";
     if (method === "GET" && url.pathname === "/v2/agents") {
-      // 外部看板关着时没有登记的 Agent（与拆分前一样，登记 / 心跳落到 404）。
-      json<ListAgentsResponse>(response, 200, { items: enabled ? [...agents.values()].map(agentDto) : [] });
+      // 外部看板与讨论会话互通都关着时没有登记的 Agent（与拆分前一样，登记 / 心跳落到 404）。
+      json<ListAgentsResponse>(response, 200, { items: agentsActive() ? [...agents.values()].map(agentDto) : [] });
       return true;
     }
-    if (!enabled) return false;
+    if (!agentsActive()) return false;
     if (method === "POST" && url.pathname === "/v2/agents") {
       const body = await requestObject(request);
       if (typeof body["deviceKey"] !== "string" || typeof body["deviceName"] !== "string") {
@@ -666,7 +1039,14 @@ export function createCollabFixture(host: CollabFixtureHost): CollabFixture {
       case "POST start": {
         let started = false;
         if (run.status === "queued") {
-          if (activeShare(run.roomId, run.agentId) === null) {
+          const shareOpen =
+            run.sessionShareId !== null
+              ? (() => {
+                  const share = sessionShares.get(run.sessionShareId);
+                  return share !== undefined && share.roomId === run.roomId && sessionShareActive(share);
+                })()
+              : activeShare(run.roomId, run.agentId) !== null;
+          if (!shareOpen) {
             setReason(run, "stopped", "share_closed");
           } else {
             run.status = "running";
@@ -702,6 +1082,7 @@ export function createCollabFixture(host: CollabFixtureHost): CollabFixture {
             authorKind: "agent",
             author: me,
             agent: agentSummary(agent),
+            ...(run.sessionShareId === null ? {} : { sessionShare: sessionShareRef(run.sessionShareId) }),
             body: typeof body["replyBody"] === "string" ? body["replyBody"] : "",
             mentions: [],
             threadRootId: run.threadRootId,
@@ -1134,9 +1515,108 @@ export function createCollabFixture(host: CollabFixtureHost): CollabFixture {
     }
   }
 
+  async function handleBridgeResources(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
+    if (!bridgeEnabled) return false;
+    const method = request.method ?? "GET";
+    const sessionShareMatch = /^\/v2\/session-shares\/([^/]+)(\/close)?$/u.exec(url.pathname);
+    if (sessionShareMatch?.[1]) {
+      const share = sessionShares.get(decodeURIComponent(sessionShareMatch[1]));
+      if (share === undefined || share.ownerId !== me.id) {
+        notFound(response);
+        return true;
+      }
+      if (method === "PATCH" && sessionShareMatch[2] === undefined) {
+        const body = await requestObject(request);
+        if (body["name"] !== undefined) {
+          if (typeof body["name"] !== "string" || body["name"].trim() === "") {
+            validationError(response);
+            return true;
+          }
+          share.name = body["name"].trim();
+        }
+        if (body["duration"] !== undefined) {
+          if (typeof body["duration"] !== "string" || !(AGENT_SHARE_DURATIONS as readonly string[]).includes(body["duration"])) {
+            validationError(response);
+            return true;
+          }
+          share.expiresAt = computeShareExpiry(body["duration"] as AgentShareDuration, body["expiresAt"]);
+        }
+        if (body["listed"] !== undefined) {
+          if (typeof body["listed"] !== "boolean") {
+            validationError(response);
+            return true;
+          }
+          share.listed = body["listed"];
+        }
+        json<SessionShareDto>(response, 200, sessionShareDto(share));
+        emitSessionShare(share);
+        return true;
+      }
+      if (method === "POST" && sessionShareMatch[2] === "/close") {
+        const body = await requestObject(request);
+        const reason = body["reason"] === "session_gone" ? "session_gone" : "closed";
+        if (share.closedAt === null) {
+          share.closedAt = now();
+          share.closedReason = reason;
+          const stoppedRuns: FixtureRun[] = [];
+          for (const run of runs.values()) {
+            if (run.sessionShareId !== share.id) continue;
+            if (run.status === "queued") {
+              setReason(run, "stopped", "share_closed");
+              stoppedRuns.push(run);
+            } else if (run.status === "running") {
+              run.stopRequested = true;
+              stoppedRuns.push(run);
+            }
+          }
+          json<SessionShareDto>(response, 200, sessionShareDto(share));
+          emitSessionShare(share);
+          for (const run of stoppedRuns) emitRun(run);
+          return true;
+        }
+        json<SessionShareDto>(response, 200, sessionShareDto(share));
+        return true;
+      }
+      notFound(response);
+      return true;
+    }
+
+    const cardMatch = /^\/v2\/room-share-cards\/([^/]+)(\/retract)?$/u.exec(url.pathname);
+    if (cardMatch?.[1]) {
+      const card = shareCards.get(decodeURIComponent(cardMatch[1]));
+      if (card === undefined) {
+        notFound(response);
+        return true;
+      }
+      if (method === "GET" && cardMatch[2] === undefined) {
+        json<RoomShareCardDto>(response, 200, shareCardDto(card));
+        return true;
+      }
+      if (method === "POST" && cardMatch[2] === "/retract") {
+        const changed = card.retractedAt === null;
+        if (changed) {
+          card.retractedAt = now();
+          card.retractedBy = me;
+          card.content = null;
+          card.summary = "";
+        }
+        json<RoomShareCardDto>(response, 200, shareCardDto(card));
+        if (changed) {
+          const room = rooms.get(card.roomId);
+          const message = room?.messages.find((item) => item.id === card.messageId);
+          if (message !== undefined) emitMessage(message);
+        }
+        return true;
+      }
+      notFound(response);
+      return true;
+    }
+    return false;
+  }
+
   return {
     async handle(request, response, url) {
-      const roomMatch = /^\/v2\/rooms\/([^/]+)(\/[a-z/-]+)?$/u.exec(url.pathname);
+      const roomMatch = /^\/v2\/rooms\/([^/]+)(\/.*)?$/u.exec(url.pathname);
       if (roomMatch?.[1]) {
         const room = rooms.get(decodeURIComponent(roomMatch[1]));
         if (room === undefined || (room.kind === "external" && !enabled)) {
@@ -1146,6 +1626,7 @@ export function createCollabFixture(host: CollabFixtureHost): CollabFixture {
         if (!(await handleRoom(request, response, url, room, roomMatch[2] ?? ""))) notFound(response);
         return true;
       }
+      if (await handleBridgeResources(request, response, url)) return true;
       if (await handleAgents(request, response, url)) return true;
       if (url.pathname === `/v2/projects/${project.id}/rooms` && !enabled && request.method === "GET") {
         json<ListRoomsResponse>(response, 200, { items: [...rooms.values()].filter((room) => room.kind !== "external").map(roomDto) });
@@ -1158,6 +1639,13 @@ export function createCollabFixture(host: CollabFixtureHost): CollabFixture {
     enableExternalBoard() {
       enabled = true;
     },
+    roomSessionBridgeEnabled: () => bridgeEnabled,
+    enableRoomSessionBridge() {
+      bridgeEnabled = true;
+    },
+    disableRoomSessionBridge() {
+      bridgeEnabled = false;
+    },
     projectRoomMessageBodies: () =>
       rooms.get(host.projectRoom.id)!.messages.toSorted((left, right) => left.seq - right.seq).map((message) => message.body),
     externalBoard: () => board,
@@ -1165,9 +1653,45 @@ export function createCollabFixture(host: CollabFixtureHost): CollabFixture {
     changeProposals: () => [...proposals.values()].map(proposalDto),
     agents: () => [...agents.values()].map(agentDto),
     agentRuns: () => [...runs.values()].map(runDto),
+    sessionShares: () => [...sessionShares.values()].map(sessionShareDto),
+    shareCards: () => [...shareCards.values()].map(shareCardDto),
     externalRoomMessages: () =>
       [...rooms.values()].filter((room) => room.kind === "external").flatMap((room) => room.messages.map(messageDto)),
   };
+}
+
+function computeShareExpiry(duration: AgentShareDuration, rawExpiresAt: unknown): string | null {
+  if (duration === "until_closed") return null;
+  if (duration === "two_hours") return new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+  if (typeof rawExpiresAt === "string") {
+    const parsed = Date.parse(rawExpiresAt);
+    if (Number.isFinite(parsed) && parsed > Date.now() && parsed <= Date.now() + 24 * 60 * 60 * 1000) {
+      return new Date(parsed).toISOString();
+    }
+  }
+  const end = new Date();
+  end.setHours(23, 59, 59, 999);
+  return end.toISOString();
+}
+
+function summarizeShareCard(kind: RoomShareCardKind, content: RoomShareCardContent): string {
+  const compact = (value: string) => value.replace(/\s+/gu, " ").trim();
+  const clip = (value: string, max: number) => {
+    const chars = Array.from(value);
+    return chars.length <= max ? value : `${chars.slice(0, Math.max(0, max - 1)).join("")}…`;
+  };
+  if (kind === "excerpt") {
+    const excerpt = content as RoomShareCardExcerptContent;
+    return clip(compact(typeof excerpt.text === "string" ? excerpt.text : ""), ROOM_SHARE_CARD_SUMMARY_MAX);
+  }
+  const first = (content as RoomShareCardRoundsContent).rounds?.[0];
+  if (first === undefined) return "";
+  const question = compact(first.userText ?? "");
+  const answer = compact(first.answer ?? "");
+  if (question === "" && answer === "") return "";
+  if (answer === "") return clip(question, ROOM_SHARE_CARD_SUMMARY_MAX);
+  if (question === "") return clip(answer, ROOM_SHARE_CARD_SUMMARY_MAX);
+  return clip(`${question}\n${answer}`, ROOM_SHARE_CARD_SUMMARY_MAX);
 }
 
 function isSite(value: unknown): value is ExternalSite {
