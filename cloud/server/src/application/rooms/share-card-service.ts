@@ -17,13 +17,17 @@ import {
 } from "@suduo/cloud-contracts";
 import { insertAuditLog } from "../../infrastructure/audit-log.js";
 import type { Database } from "../../infrastructure/database.js";
+import type { AgentRepository } from "../../infrastructure/rooms/agent-repository.js";
 import type { MessageRepository } from "../../infrastructure/rooms/message-repository.js";
 import type { RoomRepository } from "../../infrastructure/rooms/room-repository.js";
+import type { AgentRunRepository } from "../../infrastructure/rooms/run-repository.js";
+import type { SessionShareRepository } from "../../infrastructure/rooms/session-share-repository.js";
 import type { RoomShareCardRepository } from "../../infrastructure/rooms/share-card-repository.js";
 import { requiredRow } from "../../infrastructure/rooms/sql.js";
 import { clean, normalizeContent } from "../ai-collab-service.js";
 import { ApplicationError, notFound } from "../errors.js";
 import { roomEvent, type RoomEventDraft, type WithEvents } from "./events.js";
+import { createRunsForMentions, resolveRoomMentions } from "./mentions.js";
 
 const EXCERPT_ROLES: ReadonlySet<string> = new Set<RoomShareCardExcerptRole>(ROOM_SHARE_CARD_EXCERPT_ROLES);
 const SUMMARY_QUESTION_CAP = 200;
@@ -45,12 +49,16 @@ export class RoomShareCardService {
     private readonly rooms: RoomRepository,
     private readonly messages: MessageRepository,
     private readonly shareCards: RoomShareCardRepository,
+    private readonly agents: AgentRepository,
+    private readonly runs: AgentRunRepository,
+    private readonly sessionShares: SessionShareRepository,
   ) {}
 
   /**
    * 发布分享卡片（一个事务）：
-   * 锁房间行 → 已有 `(room_id, client_id)` 直接合并返回 200 → 分配序号、插消息（正文 = 附言，可为空）与卡片 →
-   * 需求 / 外部讨论自动加入成员并已读到本条 → 写审计（不记标题与内容）→ 推 `room.message`。
+   * 锁房间行 → 已有 `(room_id, client_id)` 直接合并返回 200（不重复建任务）→ 解析附言 @、分配序号、
+   * 插消息（正文 = 附言，可为空）与卡片 → 需求 / 外部讨论自动加入成员并已读到本条 →
+   * 给 @ 到的共享 Agent / 共享会话建任务 → 写审计（不记标题与内容）→ 推 `room.message` 与 `room.run`。
    * 已归档的讨论照现有发消息的规则收下（ADR-0004）。
    */
   async publish(
@@ -125,6 +133,12 @@ export class RoomShareCardService {
           field: "threadRootId",
         });
       }
+      const mentions = await resolveRoomMentions(
+        client,
+        { agents: this.agents, sessionShares: this.sessionShares },
+        roomId,
+        raw.mentions ?? [],
+      );
       const seq = await this.rooms.allocateSeq(client, roomId);
       const messageId = randomUUID();
       const cardId = randomUUID();
@@ -137,7 +151,7 @@ export class RoomShareCardService {
         authorId: actorId,
         agentId: null,
         body,
-        mentions: [],
+        mentions,
         threadRootId,
       });
       await this.shareCards.insert(client, {
@@ -161,6 +175,11 @@ export class RoomShareCardService {
           ? (await this.rooms.addMembers(client, roomId, [actorId])).length > 0
           : false;
       await this.rooms.recordRead(client, room, actorId, seq);
+      await createRunsForMentions(
+        client,
+        { agents: this.agents, runs: this.runs, sessionShares: this.sessionShares },
+        { roomId, messageId, threadRootId, actorId, mentions },
+      );
       // 审计表只追加不删：照 S11 的做法不记标题与内容，只记种类、来源 Agent、回合范围与大小。
       await insertAuditLog(client, {
         actorId,
@@ -192,6 +211,7 @@ export class RoomShareCardService {
     const response: PublishRoomShareCardResponse =
       truncated.length === 0 ? { message, card } : { message, card, truncatedFields: truncated };
     const events: RoomEventDraft[] = [roomEvent.message(outcome.projectId, message)];
+    for (const run of message.runs) events.push(roomEvent.run(outcome.projectId, run));
     if (outcome.joined) events.push(roomEvent.members(await this.rooms.getRoom(roomId, null)));
     return { value: { response, created: true }, events };
   }

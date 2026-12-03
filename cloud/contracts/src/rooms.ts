@@ -529,6 +529,8 @@ export interface PublishRoomShareCardInput {
 export interface PublishRoomShareCardRequest {
   clientId: string;
   body: string;
+  /** 附言里的 @：规则同发消息（@ Agent / 共享会话会唤起任务，@ 所有人只提醒真人）。老云端没有这一项。 */
+  mentions?: RoomMentionInput[];
   threadRootId?: string | null;
   card: PublishRoomShareCardInput;
 }

@@ -21,6 +21,20 @@ import {
  */
 
 const uuid = { type: "string", format: "uuid" } as const;
+/** 消息里的 @（发消息、分享卡片的附言共用）。 */
+const mentionsSchema = {
+  type: "array",
+  maxItems: 50,
+  items: {
+    type: "object",
+    additionalProperties: false,
+    required: ["kind"],
+    properties: {
+      kind: { type: "string", enum: ["user", "agent", "session", "all"] },
+      id: uuid,
+    },
+  },
+} as const;
 const seq = { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER } as const;
 /** 执行过程（`EventEnvelope[]`）：服务端不解析，只原样存取。 */
 const runEvents = { type: "array", maxItems: 20_000 } as const;
@@ -141,19 +155,7 @@ export const REQUIREMENTS_V2_ROOM_SCHEMAS = {
     properties: {
       clientId: { type: "string", minLength: 1, maxLength: 120 },
       body: { type: "string", maxLength: ROOM_MESSAGE_BODY_MAX_LENGTH },
-      mentions: {
-        type: "array",
-        maxItems: 50,
-        items: {
-          type: "object",
-          additionalProperties: false,
-          required: ["kind"],
-          properties: {
-            kind: { type: "string", enum: ["user", "agent", "session", "all"] },
-            id: uuid,
-          },
-        },
-      },
+      mentions: mentionsSchema,
       // 用类型联合而不是 anyOf：ajv 类型强转会先把 null 转成空串。
       threadRootId: { type: ["string", "null"], format: "uuid" },
       fileIds: { type: "array", maxItems: 20, items: uuid },
@@ -167,6 +169,8 @@ export const REQUIREMENTS_V2_ROOM_SCHEMAS = {
     properties: {
       clientId: { type: "string", minLength: 1, maxLength: 120 },
       body: { type: "string", maxLength: ROOM_MESSAGE_BODY_MAX_LENGTH },
+      // 附言里的 @（人、共享 Agent、共享会话、所有人），规则同发消息。
+      mentions: mentionsSchema,
       // 用类型联合而不是 anyOf：ajv 类型强转会先把 null 转成空串。
       threadRootId: { type: ["string", "null"], format: "uuid" },
       card: {

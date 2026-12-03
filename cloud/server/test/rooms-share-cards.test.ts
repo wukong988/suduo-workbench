@@ -13,12 +13,16 @@ import {
   type RoomShareCardExcerptContent,
   type RoomShareCardRoundsContent,
   type SearchRoomMessagesResponse,
+  type SessionShareDto,
 } from "@suduo/cloud-contracts";
 import {
+  ageAgent,
   createProject,
   createRequirement,
   createUser,
   defaultRoom,
+  openShare,
+  registerAgent,
   sendMessage,
   setupRoomsTest,
   type RoomsTestContext,
@@ -108,6 +112,28 @@ async function publishCard(
   });
   expect(response.statusCode, response.body).toBe(expectedStatus);
   return response.json<PublishRoomShareCardResponse>();
+}
+
+async function openSessionShare(
+  user: TestUser,
+  roomId: string,
+  payload: Record<string, unknown>,
+  expectedStatus = 201,
+): Promise<SessionShareDto> {
+  const response = await context.server.inject({
+    method: "POST",
+    url: `/v2/rooms/${roomId}/session-shares`,
+    headers: user.headers,
+    payload: {
+      clientKey: `client-${randomUUID()}`,
+      name: "导出接口",
+      listed: true,
+      duration: "until_closed",
+      ...payload,
+    },
+  });
+  expect(response.statusCode, response.body).toBe(expectedStatus);
+  return response.json<SessionShareDto>();
 }
 
 describe("讨论里的分享卡片：发布与按 clientId 合并", () => {
@@ -763,5 +789,321 @@ describe("权限边界与健康检查", () => {
     const res = await context.server.inject({ method: "GET", url: "/v2/health" });
     expect(res.statusCode).toBe(200);
     expect(res.json<RequirementsHealthDto>().features).toContain("room_share_cards_v1");
+  });
+});
+
+describe("附言 @（人、共享 Agent、共享会话、所有人）", () => {
+  it("附言 @ 人写入去重后的 mentions 且不建任务；@ 所有人不建任务；不带 mentions 时与原来一致", async () => {
+    const s = await scene("附言艾特人");
+    const agent = await registerAgent(context, s.bob);
+    await openShare(context, s.bob, s.room.id, agent.id);
+    await openSessionShare(s.bob, s.room.id, { agentId: agent.id, name: "排查会话" });
+
+    // 不带 mentions：mentions 为空、不建任务、不推 room.run
+    const beforePlain = published.length;
+    const plain = await publishCard(s.alice, s.room.id, { body: "普通附言" }, 201);
+    expect(plain.message.mentions).toEqual([]);
+    expect(plain.message.runs).toEqual([]);
+    const plainEvents = published.slice(beforePlain);
+    expect(plainEvents.filter((event) => event.type === "room.message")).toHaveLength(1);
+    expect(plainEvents.filter((event) => event.type === "room.run")).toEqual([]);
+
+    // 附言 @ 人（含重复）：去重、服务端生成 label、不建任务
+    const beforeUser = published.length;
+    const mentionUser = await publishCard(
+      s.alice,
+      s.room.id,
+      {
+        body: `@${s.bob.displayName} 帮我看下这段排查`,
+        mentions: [
+          { kind: "user", id: s.bob.id },
+          { kind: "user", id: s.bob.id },
+        ],
+      },
+      201,
+    );
+    expect(mentionUser.message.mentions).toEqual([
+      { kind: "user", id: s.bob.id, label: s.bob.displayName },
+    ]);
+    expect(mentionUser.message.runs).toEqual([]);
+    expect(published.slice(beforeUser).filter((event) => event.type === "room.run")).toEqual([]);
+
+    // 附言 @ 所有人：写入 everyone，不建任务（即使房间里有在线共享 Agent 与共享会话）
+    const beforeAll = published.length;
+    const mentionAll = await publishCard(
+      s.alice,
+      s.room.id,
+      {
+        body: "@所有人 同步一下结论",
+        mentions: [{ kind: "all" }, { kind: "all" }],
+      },
+      201,
+    );
+    expect(mentionAll.message.mentions).toEqual([{ kind: "all", id: null, label: "everyone" }]);
+    expect(mentionAll.message.runs).toEqual([]);
+    expect(published.slice(beforeAll).filter((event) => event.type === "room.run")).toEqual([]);
+  });
+
+  it("附言 @ 共享 Agent 与 @ 共享会话：可用建 queued、离线 / 未共享建 offline，均推 room.run；话题内沿用话题根；跨房间或不存在报 400", async () => {
+    const s = await scene("附言唤起");
+    const agent = await registerAgent(context, s.bob, `dev-${randomUUID()}`, "MacBook Pro");
+    await openShare(context, s.bob, s.room.id, agent.id);
+    const sessionShare = await openSessionShare(s.bob, s.room.id, {
+      agentId: agent.id,
+      name: "导出排查",
+      listed: true,
+    });
+
+    // 1. 主时间线同时 @ 共享 Agent 和 @ 共享会话 → 建 2 条 queued 任务，triggerMessageId 与 threadRootId 均为本消息，推 2 条 room.run
+    const before = published.length;
+    const publishedMain = await publishCard(
+      s.alice,
+      s.room.id,
+      {
+        body: "@Agent @导出排查 接着查一下",
+        mentions: [
+          { kind: "agent", id: agent.id },
+          { kind: "session", id: sessionShare.id },
+          { kind: "agent", id: agent.id },
+        ],
+      },
+      201,
+    );
+    expect(publishedMain.message.mentions).toEqual([
+      { kind: "agent", id: agent.id, label: agent.label },
+      { kind: "session", id: sessionShare.id, label: `${s.bob.displayName}'s Codex · 导出排查` },
+    ]);
+    expect(publishedMain.message.runs).toHaveLength(2);
+    const agentRun = publishedMain.message.runs.find((run) => run.sessionShare == null);
+    const sessionRun = publishedMain.message.runs.find((run) => run.sessionShare?.id === sessionShare.id);
+    expect(agentRun).toMatchObject({
+      roomId: s.room.id,
+      agent: { id: agent.id },
+      sessionShare: null,
+      triggerMessageId: publishedMain.message.id,
+      threadRootId: publishedMain.message.id,
+      triggeredBy: { id: s.alice.id },
+      status: "queued",
+      reason: null,
+      reasonCode: null,
+    });
+    expect(sessionRun).toMatchObject({
+      roomId: s.room.id,
+      agent: { id: agent.id },
+      sessionShare: { id: sessionShare.id, name: "导出排查" },
+      triggerMessageId: publishedMain.message.id,
+      threadRootId: publishedMain.message.id,
+      triggeredBy: { id: s.alice.id },
+      status: "queued",
+      reason: null,
+      reasonCode: null,
+    });
+    const runEvents = published.slice(before).filter((event) => event.type === "room.run");
+    expect(runEvents).toHaveLength(2);
+    expect(new Set(runEvents.map((event) => event.run?.id))).toEqual(new Set([agentRun?.id, sessionRun?.id]));
+    expect(runEvents.every((event) => event.run?.triggerMessageId === publishedMain.message.id)).toBe(true);
+
+    // 2. 话题里发分享卡片并 @ 共享 Agent：threadRootId 沿用话题根
+    const root = await sendMessage(context, s.alice, s.room.id, { body: "先开一个话题" });
+    const inThread = await publishCard(
+      s.alice,
+      s.room.id,
+      {
+        body: "@Agent 话题里继续",
+        threadRootId: root.id,
+        mentions: [{ kind: "agent", id: agent.id }],
+      },
+      201,
+    );
+    expect(inThread.message.runs).toHaveLength(1);
+    expect(inThread.message.runs[0]).toMatchObject({
+      triggerMessageId: inThread.message.id,
+      threadRootId: root.id,
+      status: "queued",
+    });
+
+    // 3. 所有者离线 → offline / owner_offline
+    await ageAgent(context, agent.id, 120);
+    const offlineCard = await publishCard(
+      s.alice,
+      s.room.id,
+      {
+        body: "@Agent @导出排查 离线试一下",
+        mentions: [
+          { kind: "agent", id: agent.id },
+          { kind: "session", id: sessionShare.id },
+        ],
+      },
+      201,
+    );
+    expect(offlineCard.message.runs).toHaveLength(2);
+    expect(offlineCard.message.runs.every((run) => run.status === "offline" && run.reasonCode === "owner_offline")).toBe(true);
+
+    // 4. 恢复在线但未共享 / 共享已关闭 → offline / not_shared
+    const hb = await context.server.inject({
+      method: "POST",
+      url: `/v2/agents/${agent.id}/heartbeat`,
+      headers: s.bob.headers,
+      payload: { browserActive: true },
+    });
+    expect(hb.statusCode).toBe(200);
+    const closeShare = await context.server.inject({
+      method: "POST",
+      url: `/v2/session-shares/${sessionShare.id}/close`,
+      headers: s.bob.headers,
+    });
+    expect(closeShare.statusCode).toBe(200);
+    const unsharedAgent = await registerAgent(context, s.bob, `dev-${randomUUID()}`, "未共享机器");
+    const notSharedCard = await publishCard(
+      s.alice,
+      s.room.id,
+      {
+        body: "@未共享Agent @已关会话",
+        mentions: [
+          { kind: "agent", id: unsharedAgent.id },
+          { kind: "session", id: sessionShare.id },
+        ],
+      },
+      201,
+    );
+    expect(notSharedCard.message.runs).toHaveLength(2);
+    expect(notSharedCard.message.runs.every((run) => run.status === "offline" && run.reasonCode === "not_shared")).toBe(true);
+
+    // 5. 不存在的对象 / 跨房间共享会话 → 400
+    const missingMention = await context.server.inject({
+      method: "POST",
+      url: `/v2/rooms/${s.room.id}/share-cards`,
+      headers: s.alice.headers,
+      payload: {
+        clientId: `bad-mention-${randomUUID()}`,
+        body: "@不存在的人",
+        mentions: [{ kind: "user", id: randomUUID() }],
+        card: {
+          kind: "excerpt",
+          title: "非法提及",
+          content: SAMPLE_EXCERPT,
+          sessionLabel: "会话",
+          agentKind: "codex",
+          roundFrom: 1,
+          roundTo: 1,
+        },
+      },
+    });
+    expect(missingMention.statusCode).toBe(400);
+
+    const req = await createRequirement(context, s.alice, s.projectId, { title: "另一个房间" });
+    const otherRoomRes = await context.server.inject({
+      method: "POST",
+      url: `/v2/requirements/${req.id}/rooms`,
+      headers: s.alice.headers,
+      payload: { name: "房间二", memberIds: [s.bob.id] },
+    });
+    expect(otherRoomRes.statusCode).toBe(201);
+    const otherRoom = otherRoomRes.json<RoomDto>();
+    const foreignSession = await context.server.inject({
+      method: "POST",
+      url: `/v2/rooms/${otherRoom.id}/share-cards`,
+      headers: s.alice.headers,
+      payload: {
+        clientId: `foreign-session-${randomUUID()}`,
+        body: "@别的房间会话",
+        mentions: [{ kind: "session", id: sessionShare.id }],
+        card: {
+          kind: "excerpt",
+          title: "跨房间会话",
+          content: SAMPLE_EXCERPT,
+          sessionLabel: "会话",
+          agentKind: "codex",
+          roundFrom: 1,
+          roundTo: 1,
+        },
+      },
+    });
+    expect(foreignSession.statusCode).toBe(400);
+  });
+
+  it("同一个 clientId 重试（顺序与并发）：合并返回已有消息，不重复建任务、不重复推 room.run", async () => {
+    const s = await scene("附言重试");
+    const agent = await registerAgent(context, s.bob);
+    await openShare(context, s.bob, s.room.id, agent.id);
+    const sessionShare = await openSessionShare(s.bob, s.room.id, {
+      agentId: agent.id,
+      name: "重试会话",
+    });
+
+    const clientId = `retry-mention-${randomUUID()}`;
+    const mentions = [
+      { kind: "agent", id: agent.id },
+      { kind: "session", id: sessionShare.id },
+    ];
+    const first = await publishCard(s.alice, s.room.id, { clientId, body: "@Agent @重试会话", mentions }, 201);
+    expect(first.message.runs).toHaveLength(2);
+
+    // 顺序重试：200，不重复建任务，不推新事件
+    const beforeRetry = published.length;
+    const retry = await publishCard(s.alice, s.room.id, { clientId, body: "@Agent @重试会话", mentions }, 200);
+    expect(retry.message.id).toBe(first.message.id);
+    expect(retry.message.runs.map((run) => run.id)).toEqual(first.message.runs.map((run) => run.id));
+    expect(published.slice(beforeRetry)).toEqual([]);
+
+    const dbRuns = await context.pool.query<{ id: string }>(
+      "SELECT id FROM agent_runs WHERE trigger_message_id = $1",
+      [first.message.id],
+    );
+    expect(dbRuns.rows).toHaveLength(2);
+
+    // 并发重试：两个同时到达的请求，一个 201、一个 200，数据库里只建 1 份任务
+    const concurrentClientId = `concurrent-mention-${randomUUID()}`;
+    const beforeConcurrent = published.length;
+    const concurrent = await Promise.all([
+      context.server.inject({
+        method: "POST",
+        url: `/v2/rooms/${s.room.id}/share-cards`,
+        headers: s.alice.headers,
+        payload: {
+          clientId: concurrentClientId,
+          body: "@Agent @重试会话 并发",
+          mentions,
+          card: {
+            kind: "excerpt",
+            title: "并发附言卡片",
+            content: SAMPLE_EXCERPT,
+            sessionLabel: "重试会话",
+            agentKind: "codex",
+            roundFrom: 1,
+            roundTo: 1,
+          },
+        },
+      }),
+      context.server.inject({
+        method: "POST",
+        url: `/v2/rooms/${s.room.id}/share-cards`,
+        headers: s.alice.headers,
+        payload: {
+          clientId: concurrentClientId,
+          body: "@Agent @重试会话 并发",
+          mentions,
+          card: {
+            kind: "excerpt",
+            title: "并发附言卡片",
+            content: SAMPLE_EXCERPT,
+            sessionLabel: "重试会话",
+            agentKind: "codex",
+            roundFrom: 1,
+            roundTo: 1,
+          },
+        },
+      }),
+    ]);
+    expect(concurrent.map((res) => res.statusCode).sort()).toEqual([200, 201]);
+    const firstConcurrent = concurrent[0]!.json<PublishRoomShareCardResponse>();
+    const secondConcurrent = concurrent[1]!.json<PublishRoomShareCardResponse>();
+    expect(firstConcurrent.message.id).toBe(secondConcurrent.message.id);
+    const concurrentDbRuns = await context.pool.query<{ id: string }>(
+      "SELECT id FROM agent_runs WHERE trigger_message_id = $1",
+      [firstConcurrent.message.id],
+    );
+    expect(concurrentDbRuns.rows).toHaveLength(2);
+    expect(published.slice(beforeConcurrent).filter((event) => event.type === "room.run")).toHaveLength(2);
   });
 });
