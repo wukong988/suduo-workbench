@@ -35,8 +35,11 @@ export const feedback = {
   markdown: {
     pathAtLine: (path: string, line: number) => `${path}, line ${String(line)}`,
     pathHint: "Click to preview in the file panel; ⌘ / Ctrl-click to open in your editor",
+    remotePathHint: "Click to preview in the file panel",
     localPathHint: "Outside the project. Click to preview read-only in the file panel; ⌘ / Ctrl-click to show in your file manager",
+    remoteLocalPathHint: "Outside the project. Click to preview read-only in the file panel",
     directoryHint: "Click to open in your file manager",
+    imageZoomHint: (label: string) => `View full image: ${label}`,
     code: "Code",
     copyCode: "Copy code",
     copy: "Copy",

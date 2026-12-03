@@ -803,7 +803,7 @@ function HistoryTaskRow({
         <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-foreground">
           {title}
         </span>
-        <span className="shrink-0 transition-opacity group-hover/hist:opacity-0 group-focus-within/hist:opacity-0">
+        <span className="shrink-0 transition-opacity group-hover/hist:opacity-0 group-focus-within/hist:opacity-0 touch:opacity-0">
           <HistoryPhaseBadge delegation={delegation} phase={phase} />
         </span>
       </div>
@@ -837,7 +837,7 @@ function HistoryTaskRow({
       data-active={active ? "true" : "false"}
     >
       {childSessionId === null ? (
-        <div className="flex flex-col gap-0.5 px-2 py-1.5 opacity-75" title={t.collab.delegation.childDeleted}>
+        <div className="flex flex-col gap-0.5 px-2 py-1.5 opacity-75 touch:pr-28" title={t.collab.delegation.childDeleted}>
           {inner}
         </div>
       ) : (
@@ -847,7 +847,7 @@ function HistoryTaskRow({
           search={routeSearch}
           data-testid="members-history-link"
           aria-current={active ? "page" : undefined}
-          className="flex flex-col gap-0.5 rounded-sm px-2 py-1.5 text-left no-underline outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex flex-col gap-0.5 rounded-sm px-2 py-1.5 text-left no-underline outline-none focus-visible:ring-2 focus-visible:ring-ring touch:pr-28"
         >
           {inner}
         </Link>
@@ -855,7 +855,7 @@ function HistoryTaskRow({
       {/* 悬停操作：「打开」「看改动」 */}
       <div
         className={cn(
-          "pointer-events-none absolute top-1/2 right-1.5 flex -translate-y-1/2 items-center gap-1 rounded-sm px-1 py-0.5 opacity-0 transition-opacity group-hover/hist:pointer-events-auto group-hover/hist:opacity-100 group-focus-within/hist:pointer-events-auto group-focus-within/hist:opacity-100",
+          "pointer-events-none absolute top-1/2 right-1.5 flex -translate-y-1/2 items-center gap-1 rounded-sm px-1 py-0.5 opacity-0 transition-opacity group-hover/hist:pointer-events-auto group-hover/hist:opacity-100 group-focus-within/hist:pointer-events-auto group-focus-within/hist:opacity-100 touch:pointer-events-auto touch:opacity-100",
           active ? "bg-primary-soft" : "bg-muted",
         )}
       >

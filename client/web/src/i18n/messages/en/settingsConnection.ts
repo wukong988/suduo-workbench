@@ -58,6 +58,7 @@ export const settingsConnection = {
       signedOut: "Signed out",
       failures: { start: "Couldn't start signing in", signOut: "Couldn't sign out" },
       replacesApiKey: "Signing in replaces the current API key sign-in.",
+      remoteOnly: "Please do this on your Mac",
       reasons: { timeout: "authorization wasn't completed within 10 minutes", codexExited: "Codex exited unexpectedly", unknown: "unknown reason" },
     },
   },

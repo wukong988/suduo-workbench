@@ -1,12 +1,13 @@
 import { useEffect, useMemo, type ReactNode } from "react";
 import type { FileContentDto, SystemOpenTarget } from "@suduo/client-contracts";
 import { api, type WorkspaceDiff } from "../api/client.js";
+import { isRemote } from "../app/remote.js";
 import { computeDiff } from "../ui/diff.js";
 import { Markdown } from "../ui/markdown.js";
 import { isLocalPath } from "../ui/markdown-links.js";
 import { MonacoView } from "./MonacoView.js";
 import { formatBytes } from "../ui/format.js";
-import { ArrowLeftIcon, FileIcon } from "lucide-react";
+import { ArrowLeftIcon, DownloadIcon, ExternalLinkIcon, FileIcon } from "lucide-react";
 import { DiffStat } from "../features/sessions/stream/TurnView.js";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -27,6 +28,14 @@ const MARKDOWN_RENDER_CAP = 300_000;
 /** 页面内文本展示上限；再大靠系统应用打开。 */
 const TEXT_RENDER_CAP = 2_000_000;
 
+/** 生成同源 raw 地址（可选下载）；会话附件始终落在主项目根目录，不带 sessionId。 */
+function rawUrlFor(projectId: string, path: string, sessionId: string | undefined, download = false): string {
+  const options = download ? { download: true } : undefined;
+  if (isLocalPath(path)) return api.localFileRawUrl(path, options);
+  const scope = path.startsWith(".suduo/attachments/") ? undefined : sessionId;
+  return api.fileRawUrl(projectId, path, scope, options);
+}
+
 /**
  * 检查面板里的文件查看器：diff、文件预览、无法预览时的说明。头部「返回」回到面板标签页（也可按 Esc）。
  * 项目外的文件（会话回答里生成文件与项目外路径可点击）只读：「打开方式」只有文件管理器（R3）。
@@ -34,12 +43,16 @@ const TEXT_RENDER_CAP = 2_000_000;
 export function Drawer({
   state,
   projectId,
+  sessionId,
+  workRoot,
   targets,
   onClose,
   onSystemOpen,
 }: {
   state: DrawerState;
   projectId: string;
+  sessionId?: string;
+  workRoot?: string;
   targets: SystemOpenTarget[];
   onClose(): void;
   onSystemOpen(path: string, mode: SystemOpenTarget): void;
@@ -69,9 +82,26 @@ export function Drawer({
       ) : state.mode === "patch" ? (
         <PatchView path={state.path} diff={state.diff} label={state.label} onClose={onClose} />
       ) : state.mode === "preview" ? (
-        <PreviewView content={state.content} line={state.line ?? null} projectId={projectId} targets={viewTargets} onClose={onClose} onSystemOpen={onSystemOpen} />
+        <PreviewView
+          content={state.content}
+          line={state.line ?? null}
+          projectId={projectId}
+          sessionId={sessionId}
+          workRoot={workRoot}
+          targets={viewTargets}
+          onClose={onClose}
+          onSystemOpen={onSystemOpen}
+        />
       ) : (
-        <FallbackView path={state.path} message={state.message} targets={viewTargets} onClose={onClose} onSystemOpen={onSystemOpen} />
+        <FallbackView
+          path={state.path}
+          message={state.message}
+          projectId={projectId}
+          sessionId={sessionId}
+          targets={viewTargets}
+          onClose={onClose}
+          onSystemOpen={onSystemOpen}
+        />
       )}
     </section>
   );
@@ -175,6 +205,8 @@ function PreviewView({
   content,
   line,
   projectId,
+  sessionId,
+  workRoot,
   targets,
   onClose,
   onSystemOpen,
@@ -182,22 +214,44 @@ function PreviewView({
   content: FileContentDto;
   line: number | null;
   projectId: string;
+  sessionId: string | undefined;
+  workRoot: string | undefined;
   targets: SystemOpenTarget[];
   onClose(): void;
   onSystemOpen(path: string, mode: SystemOpenTarget): void;
 }) {
   const t = useT();
+  const downloadUrl = rawUrlFor(projectId, content.path, sessionId, true);
   return (
     <>
       <ViewerHead
         badge={t.workbench.viewer.preview}
         path={content.path}
         stat={<span className="shrink-0 text-caption text-subtle-foreground">{formatBytes(content.size)}</span>}
-        actions={<OpenMenu path={content.path} targets={targets} onOpen={onSystemOpen} />}
+        actions={
+          <div className="flex shrink-0 items-center gap-1">
+            <Button asChild size="sm" variant="ghost">
+              <a href={downloadUrl} download data-testid="drawer-download">
+                <DownloadIcon />
+                {t.workbench.viewer.download}
+              </a>
+            </Button>
+            <OpenMenu path={content.path} targets={targets} onOpen={onSystemOpen} />
+          </div>
+        }
         onClose={onClose}
       />
       <div className="flex min-h-0 flex-1 flex-col overflow-auto p-3" data-testid="file-preview">
-        <PreviewBody content={content} line={line} projectId={projectId} targets={targets} onSystemOpen={onSystemOpen} />
+        <PreviewBody
+          content={content}
+          line={line}
+          projectId={projectId}
+          sessionId={sessionId}
+          workRoot={workRoot}
+          downloadUrl={downloadUrl}
+          targets={targets}
+          onSystemOpen={onSystemOpen}
+        />
       </div>
     </>
   );
@@ -207,21 +261,41 @@ function PreviewBody({
   content,
   line,
   projectId,
+  sessionId,
+  workRoot,
+  downloadUrl,
   targets,
   onSystemOpen,
 }: {
   content: FileContentDto;
   line: number | null;
   projectId: string;
+  sessionId: string | undefined;
+  workRoot: string | undefined;
+  downloadUrl: string;
   targets: SystemOpenTarget[];
   onSystemOpen(path: string, mode: SystemOpenTarget): void;
 }) {
   const t = useT();
   if (content.type === "binary") {
-    const rawUrl = isLocalPath(content.path) ? api.localFileRawUrl(content.path) : api.fileRawUrl(projectId, content.path);
+    const rawUrl = rawUrlFor(projectId, content.path, sessionId);
     if (content.mediaType === "application/pdf") {
-      // 浏览器原生 PDF 查看器，零依赖。
-      return <iframe className="h-full min-h-[480px] w-full flex-1 rounded-md border border-border" title={content.path} src={rawUrl} />;
+      // 浏览器原生 PDF 查看器，零依赖。远程（如 iPad Safari）iframe 常只显示首页，额外提供新标签页打开以便完整翻页。
+      return (
+        <div className="flex min-h-0 flex-1 flex-col gap-2">
+          {isRemote() ? (
+            <div className="flex justify-end">
+              <Button asChild size="sm" variant="secondary">
+                <a href={rawUrl} target="_blank" rel="noopener" data-testid="drawer-pdf-open-tab">
+                  <ExternalLinkIcon />
+                  {t.workbench.viewer.openInNewTab}
+                </a>
+              </Button>
+            </div>
+          ) : null}
+          <iframe className="h-full min-h-[480px] w-full flex-1 rounded-md border border-border" title={content.path} src={rawUrl} />
+        </div>
+      );
     }
     if (/\.(xlsx|xls)$/i.test(content.path)) {
       return <SheetPreview url={rawUrl} />;
@@ -230,7 +304,17 @@ function PreviewBody({
       <Unpreviewable
         title={t.workbench.viewer.unsupportedTitle}
         message={t.workbench.viewer.unsupportedHint}
-        action={<OpenMenu path={content.path} targets={targets} onOpen={onSystemOpen} />}
+        action={
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <Button asChild size="sm" variant="secondary">
+              <a href={downloadUrl} download data-testid="drawer-unpreviewable-download">
+                <DownloadIcon />
+                {t.workbench.viewer.download}
+              </a>
+            </Button>
+            <OpenMenu path={content.path} targets={targets} onOpen={onSystemOpen} />
+          </div>
+        }
       />
     );
   }
@@ -255,7 +339,12 @@ function PreviewBody({
       {content.mediaType === "text/markdown" && !asMarkdown ? <Truncated>{t.workbench.viewer.markdownAsText}</Truncated> : null}
       {asMarkdown ? (
         <div className="text-body text-foreground">
-          <Markdown text={display} />
+          <Markdown
+            text={display}
+            projectId={projectId}
+            {...(sessionId === undefined ? {} : { sessionId })}
+            {...(workRoot === undefined ? {} : { workRoot })}
+          />
         </div>
       ) : (
         <div className="flex min-h-[70vh] flex-1 overflow-hidden rounded-md border border-border">
@@ -284,22 +373,41 @@ function Unpreviewable({ title, message, action }: { title: string; message: str
 function FallbackView({
   path,
   message,
+  projectId,
+  sessionId,
   targets,
   onClose,
   onSystemOpen,
 }: {
   path: string;
   message: string;
+  projectId: string;
+  sessionId: string | undefined;
   targets: SystemOpenTarget[];
   onClose(): void;
   onSystemOpen(path: string, mode: SystemOpenTarget): void;
 }) {
   const t = useT();
+  const downloadUrl = rawUrlFor(projectId, path, sessionId, true);
   return (
     <>
       <ViewerHead badge={t.workbench.viewer.file} path={path} onClose={onClose} />
       <div className="min-h-0 flex-1 overflow-auto">
-        <Unpreviewable title={t.workbench.viewer.fallbackTitle} message={message} action={<OpenMenu path={path} targets={targets} onOpen={onSystemOpen} />} />
+        <Unpreviewable
+          title={t.workbench.viewer.fallbackTitle}
+          message={message}
+          action={
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <Button asChild size="sm" variant="secondary">
+                <a href={downloadUrl} download data-testid="drawer-fallback-download">
+                  <DownloadIcon />
+                  {t.workbench.viewer.download}
+                </a>
+              </Button>
+              <OpenMenu path={path} targets={targets} onOpen={onSystemOpen} />
+            </div>
+          }
+        />
       </div>
     </>
   );

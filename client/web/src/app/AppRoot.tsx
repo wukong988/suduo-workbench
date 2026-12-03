@@ -5,6 +5,8 @@ import { isLocalAuthRequired, subscribeLocalAuth } from "../api/local-auth.js";
 import { DeferredLocaleNotice } from "../i18n/DeferredLocaleNotice.js";
 import { LocaleBoundary } from "../i18n/provider.js";
 import { LocalAuthRequiredPage } from "./LocalAuthRequiredPage.js";
+import { isRemote } from "./remote.js";
+import { RemotePairingRequiredPage } from "./RemotePairingRequiredPage.js";
 import { createQueryClient } from "./queries.js";
 import { createAppRouter } from "./router.js";
 
@@ -17,7 +19,7 @@ export function AppRoot({ queryClient: providedClient }: { queryClient?: QueryCl
   return (
     <QueryClientProvider client={queryClient}>
       <LocaleBoundary>
-        {localAuthRequired ? <LocalAuthRequiredPage /> : <RouterProvider router={router} />}
+        {localAuthRequired ? (isRemote() ? <RemotePairingRequiredPage /> : <LocalAuthRequiredPage />) : <RouterProvider router={router} />}
         {/* 别的标签页改了语言、这里还在等时的提示（i18n/locale.ts）。 */}
         <DeferredLocaleNotice />
       </LocaleBoundary>

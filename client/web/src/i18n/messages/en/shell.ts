@@ -68,6 +68,7 @@ export const shell = {
       darkTheme: "Switch to dark theme",
       systemTheme: "Use system theme",
       toggleSidebar: "Collapse / expand sidebar",
+      toggleSessionList: "Collapse / expand session list",
       shortcuts: "Keyboard shortcuts",
     },
     keywords: {
@@ -83,6 +84,7 @@ export const shell = {
       darkTheme: "",
       systemTheme: "auto",
       toggleSidebar: "toggle",
+      toggleSessionList: "toggle sessions hide show",
       shortcuts: "hotkeys keys",
     },
   },

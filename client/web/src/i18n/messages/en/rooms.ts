@@ -147,6 +147,7 @@ export const rooms = {
     mentionTitle: "@ a teammate or a shared agent",
     mentionLabel: "Insert @",
     keyHint: "Enter to send · Shift+Enter for a new line",
+    keyHintTouch: "Return for a new line · Tap Send to send",
     waitForUpload: "Wait for files to finish uploading",
     sendTitle: "Send (Enter)",
     send: "Send",

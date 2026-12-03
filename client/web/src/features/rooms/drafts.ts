@@ -6,6 +6,7 @@ import {
 } from "@suduo/cloud-contracts";
 import { useCallback, useSyncExternalStore } from "react";
 import { api } from "../../api/client.js";
+import { isRemote, REMOTE_UPLOAD_LIMIT_BYTES } from "../../app/remote.js";
 import { classifyFailure } from "../../feedback/classify.js";
 import type { Failure } from "../../feedback/types.js";
 import { currentLocale } from "../../i18n/locale.js";
@@ -114,20 +115,30 @@ function upload(key: string, roomId: string, item: DraftFile): void {
     .finally(() => controllers.delete(item.localId));
 }
 
-/** 选好 / 粘贴 / 拖入的文件：逐个开始上传。超过 300 MB 的直接标失败（不可重试）。 */
+function maxRoomFileBytes(): number {
+  return isRemote() ? Math.min(ROOM_FILE_MAX_BYTES, REMOTE_UPLOAD_LIMIT_BYTES) : ROOM_FILE_MAX_BYTES;
+}
+
+/** 选好 / 粘贴 / 拖入的文件：逐个开始上传。超过上限（远程 100 MB、本机 300 MB）的直接标失败（不可重试）。 */
 export function addDraftFiles(key: string, roomId: string, files: readonly File[]): void {
-  const text = messagesFor(currentLocale()).rooms.composer.file;
-  const items: DraftFile[] = files.map((file) => ({
-    localId: newClientId(),
-    name: file.name === "" ? text.pastedImageName : file.name,
-    size: file.size,
-    kind: fileKindOf(file),
-    state: file.size > ROOM_FILE_MAX_BYTES ? "failed" : "uploading",
-    progress: 0,
-    error: file.size > ROOM_FILE_MAX_BYTES ? text.tooLarge : null,
-    result: null,
-    file,
-  }));
+  const messages = messagesFor(currentLocale());
+  const text = messages.rooms.composer.file;
+  const remote = isRemote();
+  const items: DraftFile[] = files.map((file) => {
+    const remoteTooLarge = remote && file.size > REMOTE_UPLOAD_LIMIT_BYTES;
+    const tooLarge = remoteTooLarge || file.size > ROOM_FILE_MAX_BYTES;
+    return {
+      localId: newClientId(),
+      name: file.name === "" ? text.pastedImageName : file.name,
+      size: file.size,
+      kind: fileKindOf(file),
+      state: tooLarge ? "failed" : "uploading",
+      progress: 0,
+      error: remoteTooLarge ? messages.workbench.upload.remoteTooLarge : tooLarge ? text.tooLarge : null,
+      result: null,
+      file,
+    };
+  });
   if (items.length === 0) return;
   updateDraft(key, (draft) => ({ ...draft, files: [...draft.files, ...items] }));
   for (const item of items) if (item.state === "uploading") upload(key, roomId, item);
@@ -135,7 +146,7 @@ export function addDraftFiles(key: string, roomId: string, files: readonly File[
 
 export function retryDraftFile(key: string, roomId: string, localId: string): void {
   const item = getDraft(key).files.find((entry) => entry.localId === localId);
-  if (item === undefined || item.size > ROOM_FILE_MAX_BYTES) return;
+  if (item === undefined || item.size > maxRoomFileBytes()) return;
   patchFile(key, localId, { state: "uploading", progress: 0, error: null });
   upload(key, roomId, { ...item, state: "uploading" });
 }

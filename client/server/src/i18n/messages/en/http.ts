@@ -3,6 +3,7 @@ import type { ServerMessages } from "../zh-CN/index.js";
 export const http = {
   bodyMustBeObject: "Request body must be a JSON object",
   bodyTooLarge: "The request body is too large (a Skill zip can be at most 30 MiB)",
+  unsupportedMediaType: "Unsupported media type",
   bodyMustBeEmpty: "This endpoint doesn't accept fields in the request body",
   sessionStartFieldsOnly: "Starting a session accepts only agentId, approvalMode, model, reasoningEffort, workMode, and workerAgentIds",
   idempotencyKeyRequired: "Write requests must include an Idempotency-Key header",
@@ -76,5 +77,8 @@ export const http = {
   originMismatch: "Origin doesn't match the loopback Host",
   localAuthRequired: "Open SuDuo from its launcher (the desktop app, or run pnpm start in a terminal); scripts must send the local API key",
   localAuthKeyRequired: "Getting a launch code requires the local API key (Authorization: Bearer)",
+  remoteDeviceRequired: "This device isn't paired or has been removed. Scan a new pairing code from your computer.",
+  remoteAccessNotConnected: "Remote access isn't connected. Turn it on and wait for it to connect first.",
+  remoteUnknownDevice: "Unknown device",
   systemOpenFailed: (command: string, reason: string) => `Couldn't run ${command}: ${reason}`,
 } satisfies ServerMessages["http"];

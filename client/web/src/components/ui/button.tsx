@@ -1,7 +1,9 @@
 import { Slot } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
-import { useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
+import { useTouchDevice } from "@/app/touch";
 import { cn } from "@/lib/utils";
+import { Popover, PopoverAnchor, PopoverContent } from "./popover";
 import { Spinner } from "./spinner";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./tooltip";
 
@@ -11,7 +13,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./tool
  *   旧名 default / outline / destructive 仍可用，分别等同 primary / secondary / danger。
  * - 尺寸跟随密度令牌：sm 28 / md 32 / lg 36（紧凑档各减 4）。
  * - loading：前置加载圈 + aria-busy，期间点击无效。
- * - disabledReason：禁用时悬停说明原因，避免"按不动又不知道为什么"。
+ * - disabledReason：禁用时悬停说明原因（触屏上点按打开、点别处关闭），避免"按不动又不知道为什么"。
  */
 const buttonVariants = cva(
   [
@@ -72,6 +74,33 @@ function Button({
     wrapperClassName?: string;
   }) {
   const [reasonOpen, setReasonOpen] = useState(false);
+  const touch = useTouchDevice();
+  const wrapperRef = useRef<HTMLSpanElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const hasDisabledReason = disabledReason !== undefined && disabledReason !== null;
+  const reasonVisible = Boolean(disabled) && reasonOpen;
+
+  useEffect(() => {
+    if (!disabled && reasonOpen) setReasonOpen(false);
+  }, [disabled, reasonOpen]);
+
+  // 触屏上点按提示之外的区域时关闭提示（同时监听 pointerdown 与 click，兼顾真机触摸与单测）。
+  useEffect(() => {
+    if (!touch || !reasonVisible) return;
+    const closeIfOutside = (event: Event) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (wrapperRef.current?.contains(target) || contentRef.current?.contains(target)) return;
+      setReasonOpen(false);
+    };
+    document.addEventListener("pointerdown", closeIfOutside);
+    document.addEventListener("click", closeIfOutside);
+    return () => {
+      document.removeEventListener("pointerdown", closeIfOutside);
+      document.removeEventListener("click", closeIfOutside);
+    };
+  }, [touch, reasonVisible]);
+
   const Comp = asChild ? Slot : "button";
   const resolvedVariant: ButtonVariant = variant ?? "secondary";
   const button = (
@@ -79,7 +108,11 @@ function Button({
       aria-busy={loading || undefined}
       data-loading={loading || undefined}
       data-variant={PRIMARY_LIKE.has(resolvedVariant) ? "primary" : resolvedVariant}
-      className={cn(buttonVariants({ variant, size, className }), loading && "cursor-progress")}
+      className={cn(
+        buttonVariants({ variant, size, className }),
+        loading && "cursor-progress",
+        hasDisabledReason && "touch:disabled:pointer-events-none",
+      )}
       disabled={asChild ? undefined : disabled}
       onClick={
         loading
@@ -98,12 +131,47 @@ function Button({
       )}
     </Comp>
   );
-  if (disabledReason !== undefined && disabledReason !== null) {
+  if (hasDisabledReason) {
     // 传了禁用原因就始终保留同一层包装：禁用 / 可用切换时按钮 DOM 不重建，焦点与引用不丢。
     // 提示始终受控：只有禁用时才可能打开，恢复可用时立即收起。
+    if (touch) {
+      return (
+        <Popover
+          open={reasonVisible}
+          onOpenChange={(next) => setReasonOpen(Boolean(disabled) && next)}
+        >
+          <PopoverAnchor asChild>
+            <span
+              ref={wrapperRef}
+              className={cn("inline-flex", wrapperClassName)}
+              tabIndex={disabled ? 0 : undefined}
+              onClick={() => {
+                if (disabled) setReasonOpen((open) => !open);
+              }}
+            >
+              {button}
+            </span>
+          </PopoverAnchor>
+          <PopoverContent
+            ref={contentRef}
+            align="center"
+            role="tooltip"
+            className="z-90 w-auto max-w-[280px] rounded-sm border-0 bg-foreground px-2 py-1.5 text-caption text-background shadow-overlay"
+            onPointerDownOutside={(event) => {
+              const target = event.target;
+              if (target instanceof Node && wrapperRef.current?.contains(target)) {
+                event.preventDefault();
+              }
+            }}
+          >
+            {disabledReason}
+          </PopoverContent>
+        </Popover>
+      );
+    }
     return (
       <TooltipProvider>
-        <Tooltip open={Boolean(disabled) && reasonOpen} onOpenChange={setReasonOpen}>
+        <Tooltip open={reasonVisible} onOpenChange={setReasonOpen}>
           <TooltipTrigger asChild>
             <span className={cn("inline-flex", wrapperClassName)} tabIndex={disabled ? 0 : undefined}>
               {button}

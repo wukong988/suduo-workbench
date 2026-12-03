@@ -122,6 +122,7 @@ import { MCP_ENDPOINT_PATH } from "./infrastructure/mcp/mcp-endpoint.js";
 import { ToolTokenRegistry } from "./infrastructure/mcp/tool-tokens.js";
 import { LoopbackGuard } from "./infrastructure/http/loopback-guard.js";
 import { LocalAuth } from "./infrastructure/http/local-auth.js";
+import { REMOTE_DEVICES_FILE, RemoteDeviceService } from "./application/remote-access/remote-devices.js";
 import { roomDenyList } from "./application/room-agent/room-deny-list.js";
 import { AcpRuntime } from "./infrastructure/runtime/acp/acp-runtime.js";
 import { ClaudeRuntime, CLAUDE_AGENT_ID } from "./infrastructure/runtime/claude/claude-runtime.js";
@@ -174,6 +175,10 @@ import { sessionCapabilitiesProvider } from "./application/capabilities/session-
 import { withSkillTools } from "./application/capabilities/skill-tools.js";
 import { CapabilityRepository } from "./infrastructure/db/repositories/capability-repository.js";
 import { withLoopbackNoProxy } from "./infrastructure/mcp/loopback-no-proxy.js";
+import {
+  RemoteAccessService,
+  type RemoteAccessServiceOptions,
+} from "./application/remote-access/remote-access-service.js";
 
 export interface SuDuoApplicationOptions {
   databasePath: string;
@@ -221,16 +226,27 @@ export interface SuDuoApplicationOptions {
   instanceId?: string;
   idleExitMs?: number;
   onExitRequested?(reason: string): void;
+  /** 测试可注入假 DoH fetch / 环境变量 / 看护参数；生产不传。 */
+  remoteAccess?: Pick<
+    RemoteAccessServiceOptions,
+    "env" | "exec" | "fetch" | "isExecutable" | "loginUrlTimeoutMs" | "loginProcessTimeoutMs" | "supervisorOptions"
+  >;
+  /** 测试注入隧道域名；不传时取隧道管理服务的 remoteHost()。 */
+  remoteHost?: () => string | null;
 }
 
 export interface SuDuoApplication {
   server: FastifyInstance;
   database: DatabasePort;
   runtime: CodexRuntime;
+  /** 远程访问隧道管理服务（导出供下一片访问守卫读取 remoteHost() 与订阅生命周期事件）。 */
+  remoteAccess: RemoteAccessService;
   /** 本机接口的口令文件（ADR-0026）：本次启动生成、开始监听时写入，脚本与启动器读它。 */
   localApiKeyFile: string;
   /** 本次启动的脚本口令请求头（同一进程里的测试用）。 */
   localAuthHeader(): { authorization: string };
+  /** 远程访问已配对设备与操作记录服务。 */
+  remoteDevices: RemoteDeviceService;
   close(): Promise<void>;
 }
 
@@ -349,6 +365,9 @@ export function createSuDuoApplication(
   // 本机接口的口令（ADR-0026 第 2 条）：每次启动生成；拿到端口后写 secrets/local-api.key（600，覆盖旧的，见 onListen）。
   const localApiKeyFile = resolve(secretsDir, LOCAL_API_KEY_FILE);
   const localAuth = LocalAuth.generate();
+  // 远程访问开着且隧道在连时的域名（守卫多认它、配对链接用它）；测试可以注入。
+  const remoteHost = options.remoteHost ?? (() => remoteAccessService.remoteHost());
+  const remoteDevices = new RemoteDeviceService({ filePath: resolve(secretsDir, REMOTE_DEVICES_FILE) });
   const secrets = new LocalSecretStore(secretsFile);
   const launchAccess = new LaunchAccess({ settings: agentSettings, secrets, secretsDir });
   const agentCatalog = new AgentCatalogService({
@@ -446,6 +465,29 @@ export function createSuDuoApplication(
     baseEnv: () => withLoopbackNoProxy(agentChildEnv(agentEnvironment) as Record<string, string>),
     clientVersion: process.env["npm_package_version"] ?? "0",
   });
+  const remoteAccessService = new RemoteAccessService({
+    settings: settingsService,
+    secretsDir,
+    env:
+      options.remoteAccess?.env ??
+      (() => withLoopbackNoProxy(agentChildEnv(agentEnvironment) as Record<string, string>)),
+    ...(options.remoteAccess?.exec === undefined ? {} : { exec: options.remoteAccess.exec }),
+    ...(options.remoteAccess?.isExecutable === undefined
+      ? {}
+      : { isExecutable: options.remoteAccess.isExecutable }),
+    ...(options.remoteAccess?.fetch === undefined ? {} : { fetch: options.remoteAccess.fetch }),
+    ...(options.remoteAccess?.loginUrlTimeoutMs === undefined
+      ? {}
+      : { loginUrlTimeoutMs: options.remoteAccess.loginUrlTimeoutMs }),
+    ...(options.remoteAccess?.loginProcessTimeoutMs === undefined
+      ? {}
+      : { loginProcessTimeoutMs: options.remoteAccess.loginProcessTimeoutMs }),
+    ...(options.remoteAccess?.supervisorOptions === undefined
+      ? {}
+      : { supervisorOptions: options.remoteAccess.supervisorOptions }),
+  });
+  // 改域名、关掉远程访问、解除绑定：全部配对失效（需求 R5）。
+  remoteAccessService.subscribeEvents(() => remoteDevices.clearAll());
   const skillInstaller = new SkillInstaller({ rootDir: capabilitiesDir });
   // 「我的 MCP」的工具表与转发（C1-2）：会话挂哪些能力在签令牌时定；工具清单去上游列，调用经连接池转发（凭据在那里注入）。
   const capabilityTools = new CapabilityToolRegistry({ store: capabilityStore, pool: upstreamMcp });
@@ -1476,9 +1518,11 @@ export function createSuDuoApplication(
   }).catch((error: unknown) => options.onBackgroundError?.(error));
   void workspace.collectBaselineGarbage();
   const server = buildHttpServer({
-    requestGuard: new LoopbackGuard(),
+    requestGuard: new LoopbackGuard({ remoteHost }),
     // 本机接口凭口令（ADR-0026）：每次启动换一个口令，写进数据目录的 secrets/。
     localAuth,
+    remoteDevices,
+    remoteHost,
     // ACP 会话的 Skill 降级（C1-3）：skill_list / skill_read 包在会话工具服务外面，其余工具原样交给它。
     toolMcp: {
       tokens: toolTokens,
@@ -1546,6 +1590,7 @@ export function createSuDuoApplication(
     },
     roomSessionShares: sessionShareService,
     roomShare: roomShareService,
+    remoteAccess: remoteAccessService,
     remoteEvents,
     // 只有后台任务在跑（回合已结束）的各家 Agent 会话也算：退出、更新会把这些任务一起结束。
     systemActivity: {
@@ -1597,6 +1642,13 @@ export function createSuDuoApplication(
     }
     // 清掉上次进程留下的 Claude 插件集合目录（C1-3 复核）。
     claudeSkillPlugins.cleanupStale();
+    // 远程访问：拿到本机服务实际监听端口后，若开关开着则自动拉起 cloudflared 隧道看护。
+    const listenAddress = httpServer?.server.address();
+    if (listenAddress !== null && listenAddress !== undefined && typeof listenAddress === "object") {
+      void remoteAccessService.onServerListen(listenAddress.port).catch((error: unknown) => {
+        options.onBackgroundError?.(error);
+      });
+    }
     restoration = restore();
     // 重启前排着的委派消息：等已挂线程续接完再发（MCP 通道的续接在监听之后才有地址）。
     void restoration
@@ -1615,8 +1667,10 @@ export function createSuDuoApplication(
     server,
     database,
     runtime,
+    remoteAccess: remoteAccessService,
     localApiKeyFile,
     localAuthHeader: () => ({ authorization: localAuth.authorizationHeader() }),
+    remoteDevices,
     close: async () => {
       if (closed) {
         return;
@@ -1627,6 +1681,7 @@ export function createSuDuoApplication(
       presence.stop();
       tokenRefresher.stop();
       remoteEvents.stop();
+      remoteAccessService.closeStreams();
       consumerAbort.abort();
       workspaceWatcher.close();
       await Promise.allSettled([server.close()]);
@@ -1643,6 +1698,7 @@ export function createSuDuoApplication(
       claudeRuntime.close();
       for (const acpRuntime of acpRuntimes) acpRuntime.close();
       await Promise.allSettled([
+        remoteAccessService.close(),
         upstreamMcp.close(),
         runtime.close(),
         ...consumers,

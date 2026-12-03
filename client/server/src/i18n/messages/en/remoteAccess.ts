@@ -1,0 +1,21 @@
+import type { remoteAccess as zh } from "../zh-CN/remoteAccess.js";
+
+/** English messages for remote access tunnel management. */
+export const remoteAccess: typeof zh = {
+  notInstalled: "cloudflared was not found. Install cloudflared or specify its executable path in settings.",
+  loginRequired: "Cloudflare sign-in is required before creating a tunnel.",
+  noTunnel: "No remote access tunnel is configured yet. Bind a hostname before enabling remote access.",
+  hostnameInvalid: "Invalid hostname. Enter a valid domain name such as su.example.com.",
+  overwriteInvalid: "overwrite must be true or false.",
+  enabledInvalid: "enabled must be true or false.",
+  cloudflaredPathInvalid: "cloudflared path must be a string or null.",
+  loginFailed: (detail: string) => `Cloudflare sign-in failed: ${detail}`,
+  createTunnelFailed: (detail: string) => `Failed to create tunnel: ${detail}`,
+  routeDnsFailed: (detail: string) => `Failed to configure DNS route: ${detail}`,
+  pairPage: {
+    title: "Pair this device",
+    description: "Once paired, this device can use SuDuo on your Mac with full access.",
+    deviceNameLabel: "Device name",
+    submit: "Pair",
+  },
+};

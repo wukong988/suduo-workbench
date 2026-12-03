@@ -1,0 +1,20 @@
+/** 远程访问（P1 隧道管理）本机接口的中文报错文案。 */
+export const remoteAccess = {
+  notInstalled: "未检测到可用的 cloudflared：请先安装 cloudflared 或在设置中指定可执行文件路径。",
+  loginRequired: "还没有登录 Cloudflare：请先完成 Cloudflare 授权后再创建隧道。",
+  noTunnel: "还没有配置远程访问隧道：请先绑定域名后再开启远程访问。",
+  hostnameInvalid: "域名格式无效：请填写有效的域名（例如 su.example.com）。",
+  overwriteInvalid: "overwrite 只能是 true 或 false。",
+  enabledInvalid: "enabled 只能是 true 或 false。",
+  cloudflaredPathInvalid: "cloudflared 路径必须是字符串或 null。",
+  loginFailed: (detail: string) => `Cloudflare 登录失败：${detail}`,
+  createTunnelFailed: (detail: string) => `创建隧道失败：${detail}`,
+  routeDnsFailed: (detail: string) => `配置域名解析失败：${detail}`,
+  /** 远程设备扫码配对确认页（GET /auth/pair）。 */
+  pairPage: {
+    title: "配对这台设备",
+    description: "配对后，这台设备可以完整使用 Mac 上的 SuDuo。",
+    deviceNameLabel: "设备名称",
+    submit: "配对",
+  },
+};

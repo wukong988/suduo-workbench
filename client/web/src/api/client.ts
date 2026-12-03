@@ -1,4 +1,13 @@
-import { LOCALE_HEADER } from "@suduo/client-contracts";
+import {
+  LOCALE_HEADER,
+  REMOTE_ACCESS_CLOUDFLARED_PATH,
+  REMOTE_ACCESS_CLOUDFLARE_LOGIN_PATH,
+  REMOTE_ACCESS_CLOUDFLARE_PATH,
+  REMOTE_ACCESS_ENABLED_PATH,
+  REMOTE_ACCESS_EVENTS_PATH,
+  REMOTE_ACCESS_PATH,
+  REMOTE_ACCESS_TUNNEL_PATH,
+} from "@suduo/client-contracts";
 import { currentLocale, withLocaleParam } from "../i18n/locale.js";
 import { messagesFor } from "../i18n/messages/index.js";
 import { markRequestNetworkFailure, markRequestReachedServer } from "./connectivity.js";
@@ -166,6 +175,15 @@ import type {
   RoomSharePreviewRequest,
   ShareSessionToRoomRequest,
   UpdateLocalSessionShareRequest,
+  RemoteAccessCloudflaredRequest,
+  RemoteAccessEnabledRequest,
+  RemoteAccessLoginResponse,
+  RemoteAccessState,
+  RemoteAccessTunnelRequest,
+  RemoteAccessTunnelResponse,
+  RemoteAccessUnbindResponse,
+  RemoteDevicesResponse,
+  RemotePairingCodeResponse,
 } from "@suduo/client-contracts";
 import type {
   ArtifactVersionDetailDto,
@@ -259,6 +277,7 @@ import type {
   RoomShareCardDto,
 } from "@suduo/cloud-contracts";
 import { ROOM_FILE_MAX_BYTES } from "@suduo/cloud-contracts";
+import { isRemote, REMOTE_UPLOAD_LIMIT_BYTES } from "../app/remote.js";
 
 export type { ListAgentShareRequestsResponse };
 
@@ -1110,7 +1129,8 @@ export const api = {
   readLocalFile: (path: string) =>
     request<FileContentDto>(`/api/v2/local/files/content?path=${encodeURIComponent(path)}`),
 
-  localFileRawUrl: (path: string) => `/api/v2/local/files/raw?path=${encodeURIComponent(path)}`,
+  localFileRawUrl: (path: string, options?: { download?: boolean }) =>
+    `/api/v2/local/files/raw?path=${encodeURIComponent(path)}${options?.download === true ? "&download=1" : ""}`,
 
   revealLocalPath: (path: string) =>
     request("/api/v2/local/files/reveal", {
@@ -1122,8 +1142,11 @@ export const api = {
   openTargets: () =>
     request<OpenTargetsResponse>("/api/v1/system/open-targets"),
 
-  fileRawUrl: (projectId: string, path: string) =>
-    `/api/v1/projects/${encodeURIComponent(projectId)}/files/raw?path=${encodeURIComponent(path)}`,
+  fileRawUrl: (projectId: string, path: string, sessionId?: string, options?: { download?: boolean }) => {
+    const session = sessionId === undefined || sessionId === "" ? "" : `&sessionId=${encodeURIComponent(sessionId)}`;
+    const download = options?.download === true ? "&download=1" : "";
+    return `/api/v1/projects/${encodeURIComponent(projectId)}/files/raw?path=${encodeURIComponent(path)}${session}${download}`;
+  },
 
   gitStatus: (projectId: string) =>
     request<GitStatusDto>(
@@ -1178,6 +1201,25 @@ export const api = {
   cancelCodexLogin: (loginId: string) =>
     request<CodexLoginStatusDto>(`/api/v1/codex/account/login/${encodeURIComponent(loginId)}/cancel`, { method: "POST", body: {} }),
   codexLogout: () => request<CodexAccountDto>("/api/v1/codex/account/logout", { method: "POST", body: {} }),
+
+  // ── 远程访问（经 Cloudflare 具名隧道）：隧道状态与开关、cloudflared 路径、登录与域名、设备配对与操作记录。
+  getRemoteAccess: () => request<RemoteAccessState>(REMOTE_ACCESS_PATH),
+  remoteAccessEventsUrl: () => withLocaleParam(REMOTE_ACCESS_EVENTS_PATH),
+  setRemoteAccessCloudflared: (body: RemoteAccessCloudflaredRequest) =>
+    request<RemoteAccessState>(REMOTE_ACCESS_CLOUDFLARED_PATH, { method: "PUT", body }),
+  startRemoteAccessLogin: () =>
+    request<RemoteAccessLoginResponse>(REMOTE_ACCESS_CLOUDFLARE_LOGIN_PATH, { method: "POST", body: {} }),
+  createRemoteAccessTunnel: (body: RemoteAccessTunnelRequest) =>
+    request<RemoteAccessTunnelResponse>(REMOTE_ACCESS_TUNNEL_PATH, { method: "POST", body }),
+  setRemoteAccessEnabled: (body: RemoteAccessEnabledRequest) =>
+    request<RemoteAccessState>(REMOTE_ACCESS_ENABLED_PATH, { method: "PUT", body }),
+  unbindRemoteAccess: () =>
+    request<RemoteAccessUnbindResponse>(REMOTE_ACCESS_CLOUDFLARE_PATH, { method: "DELETE" }),
+  createRemotePairingCode: () =>
+    request<RemotePairingCodeResponse>("/api/v1/remote-access/pairing-codes", { method: "POST", body: {} }),
+  listRemoteDevices: () => request<RemoteDevicesResponse>("/api/v1/remote-access/devices"),
+  removeRemoteDevice: (id: string) =>
+    request<void>(`/api/v1/remote-access/devices/${encodeURIComponent(id)}`, { method: "DELETE", expectedStatus: 204 }),
 
   // ── Lark 账号（需求看板接入 Lark X2，ADR-0023）：成员本人用设备授权码登录，令牌只在本机。
   larkConnection: () => request<LarkConnectionDto>("/api/v1/lark/connection"),
@@ -1779,6 +1821,9 @@ function uploadFileWithProgress<T>(
   onProgress: (percent: number) => void,
   signal?: AbortSignal,
 ): Promise<T> {
+  if (isRemote() && file.size > REMOTE_UPLOAD_LIMIT_BYTES) {
+    return Promise.reject(new ApiClientError(413, "ROOM_FILE_TOO_LARGE", uploadText().remoteTooLarge));
+  }
   if (file.size > ROOM_FILE_MAX_BYTES) {
     return Promise.reject(new ApiClientError(413, "ROOM_FILE_TOO_LARGE", uploadText().tooLarge));
   }
@@ -1858,6 +1903,11 @@ function uploadRequirementAttachment(
   onProgress: (percent: number) => void,
   signal?: AbortSignal,
 ): Promise<AttachmentMutationResponse> {
+  if (isRemote() && file.size > REMOTE_UPLOAD_LIMIT_BYTES) {
+    return Promise.reject(
+      new ApiClientError(413, "ATTACHMENT_TOO_LARGE", uploadText().remoteTooLarge),
+    );
+  }
   if (file.size > REQUIREMENT_ATTACHMENT_MAX_BYTES) {
     return Promise.reject(
       new ApiClientError(413, "ATTACHMENT_TOO_LARGE", uploadText().tooLarge),

@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { api, ApiClientError } from "../../../api/client.js";
+import { isRemote } from "../../../app/remote.js";
 import { classifyFailure } from "../../../feedback/classify.js";
 import { reportFailure } from "../../../feedback/report.js";
 import { useT } from "../../../i18n/provider.js";
@@ -142,6 +143,11 @@ export function ChatGptAccountRow() {
                   <LogInIcon />
                   {text.signIn}
                 </Button>
+                {isRemote() ? (
+                  <span className="text-caption text-muted-foreground" data-testid="model-chatgpt-remote-hint">
+                    {text.remoteOnly}
+                  </span>
+                ) : null}
                 {account.data?.mode === "apiKey" ? <span className="text-caption text-muted-foreground">{text.replacesApiKey}</span> : null}
               </>
             )}

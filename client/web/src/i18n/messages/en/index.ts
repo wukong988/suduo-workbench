@@ -26,5 +26,6 @@ import { projectMembers } from "./projectMembers.js";
 import { opsAccounts } from "./opsAccounts.js";
 import { projectMemory } from "./projectMemory.js";
 import { projectKnowledge } from "./projectKnowledge.js";
+import { remoteAccess } from "./remoteAccess.js";
 
-export const en = { common, sessions, setup, shell, timeline, feedback, settings, settingsConnection, settingsAgent, settingsCapabilities, requirements, requirementDetail, myWork, overview, rooms, conversation, workbench, agents, sessionLinks, collab, acceptance, lark, larkBoard, projectMembers, opsAccounts, projectMemory, projectKnowledge } satisfies Messages;
+export const en = { common, sessions, setup, shell, timeline, feedback, settings, settingsConnection, settingsAgent, settingsCapabilities, requirements, requirementDetail, myWork, overview, rooms, conversation, workbench, agents, sessionLinks, collab, acceptance, lark, larkBoard, projectMembers, opsAccounts, projectMemory, projectKnowledge, remoteAccess } satisfies Messages;

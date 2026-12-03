@@ -28,6 +28,9 @@ export const settingsKeys = {
   doctor: ["doctor"] as const,
   serviceHealth: (baseUrl: string) => ["settings", "diagnostics", "service", baseUrl] as const,
   networkHealth: ["settings", "diagnostics", "network"] as const,
+  /** 远程访问（隧道状态与设备/操作记录）。 */
+  remoteAccess: ["settings", "remote-access"] as const,
+  remoteAccessDevices: ["settings", "remote-access", "devices"] as const,
 };
 
 /** 本机运行时设置：审批档、自动存档、个人 Skills 目录、出网代理。 */
@@ -144,6 +147,22 @@ export const networkHealthQuery = queryOptions({
   queryKey: settingsKeys.networkHealth,
   queryFn: () => api.testProxySettings({}),
   staleTime: 30_000,
+  retry: false,
+});
+
+/** 远程访问状态（Cloudflare 隧道与 cloudflared）；实时变化由 SSE 推送写入同一缓存。 */
+export const remoteAccessQuery = queryOptions({
+  queryKey: settingsKeys.remoteAccess,
+  queryFn: () => api.getRemoteAccess(),
+  staleTime: 15_000,
+  retry: false,
+});
+
+/** 已配对的远程设备与最近操作记录。 */
+export const remoteAccessDevicesQuery = queryOptions({
+  queryKey: settingsKeys.remoteAccessDevices,
+  queryFn: () => api.listRemoteDevices(),
+  staleTime: 15_000,
   retry: false,
 });
 

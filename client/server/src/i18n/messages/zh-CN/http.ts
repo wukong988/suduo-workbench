@@ -3,6 +3,7 @@ export const http = {
   /** 请求体不是 JSON 对象（各路由共用）。 */
   bodyMustBeObject: "请求体必须是 JSON object",
   bodyTooLarge: "请求体超过上限（Skill 的 zip 最大 30 MiB）",
+  unsupportedMediaType: "不支持的请求体类型",
   bodyMustBeEmpty: "此接口不接受请求体字段",
   sessionStartFieldsOnly: "开会话只接受 agentId、approvalMode、model、reasoningEffort、workMode、workerAgentIds 这几项",
   idempotencyKeyRequired: "写请求必须携带 Idempotency-Key",
@@ -82,6 +83,10 @@ export const http = {
   /** 本机接口凭口令（ADR-0026）：页面要从 SuDuo 启动入口打开，脚本带口令。 */
   localAuthRequired: "需要从 SuDuo 启动入口打开（桌面应用，或在终端运行 pnpm start）；脚本请带上本机口令",
   localAuthKeyRequired: "换启动码要带本机口令（Authorization: Bearer）",
+  /** 远程访问设备凭据与配对。 */
+  remoteDeviceRequired: "此设备未配对或已被移除，请在电脑端重新扫码配对",
+  remoteAccessNotConnected: "远程访问未连接，请先开启并等待连接成功",
+  remoteUnknownDevice: "未知设备",
   /** 调起系统程序（打开文件、终端、VS Code）失败；reason 是系统的原文报错。 */
   systemOpenFailed: (command: string, reason: string) => `无法调用系统程序 ${command}：${reason}`,
 };

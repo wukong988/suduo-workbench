@@ -21,12 +21,22 @@ interface SettingsFile {
   noProxy: string;
   /** Lark 应用（站点、App ID；需求看板接入 Lark X2，技术设计 6.3）。App Secret 不在这里，在本机密钥文件。 */
   lark: LarkAppSettings | null;
+  /** 远程访问（非密钥部分：开关、域名、隧道 ID、cloudflared 手动路径）。隧道凭据与证书在 secrets/cloudflared/。 */
+  remoteAccess: RemoteAccessSettings | null;
 }
 
 /** 本机设置的 Lark 应用（非密钥部分）。 */
 export interface LarkAppSettings {
   site: LarkSite;
   appId: string;
+}
+
+/** 本机设置的远程访问（非密钥部分）。 */
+export interface RemoteAccessSettings {
+  enabled: boolean;
+  hostname: string | null;
+  tunnelId: string | null;
+  cloudflaredPath: string | null;
 }
 
 const DEFAULTS: SettingsFile = {
@@ -36,6 +46,7 @@ const DEFAULTS: SettingsFile = {
   defaultApprovalMode: "ask",
   ...EMPTY_PROXY_SETTINGS,
   lark: null,
+  remoteAccess: null,
 };
 
 /**
@@ -161,6 +172,25 @@ export class SettingsService {
     this.save();
   }
 
+  /** 本机设置的远程访问（非密钥部分）；没设置为 null。 */
+  remoteAccess(): RemoteAccessSettings | null {
+    return this.state.remoteAccess === null ? null : { ...this.state.remoteAccess };
+  }
+
+  /** 保存或清除远程访问设置；由 RemoteAccessService 调用。 */
+  setRemoteAccess(value: RemoteAccessSettings | null): void {
+    this.state.remoteAccess =
+      value === null
+        ? null
+        : {
+            enabled: Boolean(value.enabled),
+            hostname: value.hostname,
+            tunnelId: value.tunnelId,
+            cloudflaredPath: value.cloudflaredPath,
+          };
+    this.save();
+  }
+
   /** 前端最近一次使用的界面语言；还没收到过为 null。 */
   locale(): Locale | null {
     return this.uiLocale.locale();
@@ -204,6 +234,7 @@ export class SettingsService {
         allProxy: readStoredProxy(parsed.allProxy),
         noProxy: readStoredNoProxy(parsed.noProxy),
         lark: readStoredLarkApp(parsed.lark),
+        remoteAccess: readStoredRemoteAccess(parsed.remoteAccess),
       };
     } catch {
       return { ...DEFAULTS };
@@ -245,6 +276,25 @@ function readStoredLarkApp(value: unknown): LarkAppSettings | null {
   if (typeof site !== "string" || !(LARK_SITES as readonly string[]).includes(site)) return null;
   if (typeof appId !== "string" || appId.trim() === "") return null;
   return { site: site as LarkSite, appId: appId.trim() };
+}
+
+function readStoredRemoteAccess(value: unknown): RemoteAccessSettings | null {
+  if (value === null || typeof value !== "object") return null;
+  const record = value as Record<string, unknown>;
+  const enabled = typeof record["enabled"] === "boolean" ? record["enabled"] : false;
+  const hostname =
+    typeof record["hostname"] === "string" && record["hostname"].trim() !== ""
+      ? record["hostname"].trim().toLowerCase()
+      : null;
+  const tunnelId =
+    typeof record["tunnelId"] === "string" && record["tunnelId"].trim() !== ""
+      ? record["tunnelId"].trim()
+      : null;
+  const cloudflaredPath =
+    typeof record["cloudflaredPath"] === "string" && record["cloudflaredPath"].trim() !== ""
+      ? record["cloudflaredPath"].trim()
+      : null;
+  return { enabled, hostname, tunnelId, cloudflaredPath };
 }
 
 function readStoredNoProxy(value: unknown): string {

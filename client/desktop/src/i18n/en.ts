@@ -97,4 +97,25 @@ export const en: DesktopMessages = {
     whereMac: "menu bar",
     whereWindows: "notification area",
   },
+  remoteAccess: {
+    notificationTitle: "SuDuo Remote Access",
+    actions: {
+      pair_device: (device, detail) =>
+        detail ? `${device} paired a new device: ${detail}` : `${device} paired a new device`,
+      remove_device: (device, detail) =>
+        detail ? `${device} removed device ${detail}` : `${device} removed a paired device`,
+      enable: (device, detail) =>
+        detail ? `${device} enabled remote access (${detail})` : `${device} enabled remote access`,
+      disable: (device, detail) =>
+        detail ? `${device} disabled remote access (${detail})` : `${device} disabled remote access`,
+      login: (device, detail) =>
+        detail ? `${device} started Cloudflare sign-in (${detail})` : `${device} started Cloudflare sign-in`,
+      create_tunnel: (device, detail) =>
+        detail ? `${device} created remote access tunnel ${detail}` : `${device} created a remote access tunnel`,
+      unbind: (device, detail) =>
+        detail ? `${device} unbound the Cloudflare account (${detail})` : `${device} unbound the Cloudflare account`,
+      set_cloudflared_path: (device, detail) =>
+        detail ? `${device} updated the cloudflared path (${detail})` : `${device} updated the cloudflared path`,
+    },
+  },
 };

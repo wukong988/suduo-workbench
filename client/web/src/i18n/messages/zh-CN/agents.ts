@@ -62,6 +62,7 @@ export const agents = {
     copied: "安装命令已复制，到终端里粘贴运行。",
     loginOpened: "已打开终端，按提示登录完成后点「重新检测」。",
     loginManual: (command: string) => `在终端里运行「${command}」，登录完成后点「重新检测」。`,
+    remoteOnly: "请在 Mac 上操作",
   },
   /** 设置 › AI Agent › 某家 Agent 的详情页（需求 4.3，Agent 接入整合 A1）。 */
   detail: {

@@ -12,6 +12,7 @@ import {
 } from "react";
 import { api } from "../../api/client.js";
 import { settingsQuery } from "../../app/queries.js";
+import { shouldSubmitOnEnter } from "../../app/touch.js";
 import { useT } from "../../i18n/provider.js";
 import { showMessage } from "../../ui/message.js";
 import { useCloudFeature } from "../requirements/cloud-features.js";
@@ -337,7 +338,7 @@ export function useRoomMentions({
         return;
       }
     }
-    if (onEnterSubmit !== undefined && event.key === "Enter" && !event.shiftKey) {
+    if (onEnterSubmit !== undefined && shouldSubmitOnEnter(event)) {
       event.preventDefault();
       onEnterSubmit();
     }

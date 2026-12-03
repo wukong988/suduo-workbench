@@ -2,6 +2,7 @@ import { DownloadIcon, FolderOpenIcon } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { isRemote } from "../app/remote.js";
 import { useT } from "../i18n/provider.js";
 
 export function ImageLightboxDialog({
@@ -61,13 +62,14 @@ function ImageLightboxBody({
   const [broken, setBroken] = useState(false);
   const href = downloadUrl ?? src;
   const fileName = downloadName ?? title;
+  const showReveal = onReveal !== undefined && !isRemote();
 
   if (broken) {
     return (
       <div className="flex flex-col items-center gap-3 rounded-md bg-muted px-6 py-10 text-center">
         <p className="m-0 text-small text-muted-foreground">{t.rooms.files.previewUnavailable}</p>
         <div className="flex flex-wrap items-center justify-center gap-2">
-          {onReveal === undefined ? null : (
+          {!showReveal ? null : (
             <Button size="sm" variant="secondary" onClick={onReveal} data-testid="lightbox-reveal">
               <FolderOpenIcon />
               {t.workbench.openMenu.targets.reveal}
@@ -94,7 +96,7 @@ function ImageLightboxBody({
         onError={() => setBroken(true)}
       />
       <div className="flex flex-wrap justify-end gap-2">
-        {onReveal === undefined ? null : (
+        {!showReveal ? null : (
           <Button size="sm" variant="secondary" onClick={onReveal} data-testid="lightbox-reveal">
             <FolderOpenIcon />
             {t.workbench.openMenu.targets.reveal}

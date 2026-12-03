@@ -20,6 +20,12 @@ export const setup = {
     reload: "重新加载",
     reopen: "重新打开",
   },
+  /** 远程访问未配对：远程域名收到 401 时的整页说明。 */
+  remotePairing: {
+    title: "这台设备还没有配对",
+    body: "这台设备还没有配对。请到 Mac 上 SuDuo 的 设置 → 远程访问 里配对这台设备。",
+    reload: "重新加载",
+  },
   /** 顶层错误边界的兜底页。 */
   crash: {
     title: "页面出了问题，暂时显示不了",

@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { createReadStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 import type { ServerResponse } from "node:http";
-import { extname, resolve } from "node:path";
+import { basename, extname, resolve } from "node:path";
 import { Readable } from "node:stream";
 import type { ReadableStream as NodeWebReadableStream } from "node:stream/web";
 import Fastify, {
@@ -16,12 +16,15 @@ import {
   LOCAL_AUTH_LAUNCH_CODES_PATH,
   LOCAL_AUTH_LAUNCH_PATH,
   LOCAL_AUTH_STATUS_PATH,
+  REMOTE_DEVICE_COOKIE,
+  REMOTE_PAIR_PATH,
   isLocale,
   normalizeLocalAuthNextPath,
   type HealthzResponse,
   type Locale,
   type LocalAuthLaunchCodeResponse,
   type LocalAuthStatusResponse,
+  type RemoteAccessAction,
   type SuDuoRunMode,
 } from "@suduo/client-contracts";
 import type {
@@ -84,7 +87,15 @@ import type {
   WorkspaceWatcher,
 } from "../workspace/workspace-watcher.js";
 import type { LoopbackGuard } from "./loopback-guard.js";
-import { localAuthSetCookie, type LocalAuth } from "./local-auth.js";
+import { cookieValues, localAuthSetCookie, type LocalAuth } from "./local-auth.js";
+import {
+  deviceNameFromUserAgent,
+  remoteDeviceSetCookie,
+  type RemoteDeviceIdentity,
+  type RemoteDeviceService,
+} from "../../application/remote-access/remote-devices.js";
+import { registerRemoteDeviceRoutes } from "./routes/remote-device-routes.js";
+import { renderRemotePairPage } from "./remote-pair-page.js";
 import { prepareInlinePreview } from "./attachment-inline-preview.js";
 import { ATTACHMENT_BODY_LIMIT } from "../workspace/attachment-store.js";
 import type { DoctorResult } from "../doctor/doctor-service.js";
@@ -100,6 +111,10 @@ import {
 import { registerRequirementsSettingsRoutes } from "./routes/requirements-settings-routes.js";
 import { registerProjectMappingRoutes } from "./routes/project-mapping-routes.js";
 import { registerCodexConfigFileRoutes } from "./routes/codex-config-file-routes.js";
+import {
+  registerRemoteAccessRoutes,
+  type RemoteAccessRouteDependencies,
+} from "./routes/remote-access-routes.js";
 import {
   registerProxySettingsRoutes,
   type ProxySettingsRouteDependencies,
@@ -156,6 +171,7 @@ import type { MemoryImportService } from "../../application/memory/memory-import
 import type { ProjectKnowledgeService } from "../../application/knowledge/project-knowledge-service.js";
 import type { SessionListService } from "../../application/session-list-service.js";
 import { registerRequestLocale, requestLocaleOf } from "../../i18n/locale.js";
+import { attachmentDisposition } from "./content-disposition.js";
 
 export interface HttpServerDependencies
   extends CodexStatusRouteDependencies,
@@ -178,13 +194,18 @@ export interface HttpServerDependencies
     LocalFileRouteDependencies,
     SystemActivityRouteDependencies,
     RoomSessionSharesRouteDependencies,
-    RoomShareRouteDependencies {
+    RoomShareRouteDependencies,
+    RemoteAccessRouteDependencies {
   requestGuard: LoopbackGuard;
   /**
    * 本机接口的口令（ADR-0026）：`/api/*` 与 `/doctor` 要会话 Cookie 或脚本口令，开 `/auth/launch` 与口令相关的两个接口。
    * 不传时不设这道门（旧 HTTP 测试工厂兼容）；本机服务（createSuDuoApplication）总是传。
    */
   localAuth?: LocalAuth;
+  /** 远程访问设备凭据与配对服务；optional 保持旧 HTTP 测试工厂兼容。 */
+  remoteDevices?: RemoteDeviceService;
+  /** 当前远程访问隧道域名（未连接时返回 null）；供配对路由拼接配对地址。 */
+  remoteHost?: () => string | null;
   idempotency: IdempotencyService;
   /** SuDuo 本机 MCP 工具服务（ADR-0015）；不传时不开 /mcp。 */
   toolMcp?: { tokens: ToolTokenRegistry; host: McpToolHost; serverVersion: string };
@@ -268,6 +289,46 @@ export function buildHttpServer(
   const server = Fastify({
     logger: withRedactedRequests(dependencies.logger ?? false),
   });
+  server.decorateRequest("remote", false);
+  server.decorateRequest("remoteDevice", null);
+  server.decorateRequest("skipRemoteActivity", false);
+
+  // 远程且带设备的请求按设备 id 登记 reply.raw：移除单台或清空全部时立即断开其长连接（SSE）。
+  const activeRemoteResponses = new Map<string, Set<{ raw: ServerResponse; method: string }>>();
+  const unsubscribeRemoteRevoked = dependencies.remoteDevices?.subscribeRevoked((deviceId) => {
+    const closeBucket = (bucket: Set<{ raw: ServerResponse; method: string }>, id: string): void => {
+      for (const entry of [...bucket]) {
+        // 正在回包给发起撤销的那个写请求（如设备移除自己、远程关掉/改域名/解绑）先放它发完响应；
+        // GET 请求及已发送响应头的长连接（SSE）立即断开。
+        if (entry.method !== "GET" && !entry.raw.headersSent) {
+          continue;
+        }
+        bucket.delete(entry);
+        if (!entry.raw.destroyed) {
+          entry.raw.destroy();
+        }
+      }
+      if (bucket.size === 0) {
+        activeRemoteResponses.delete(id);
+      }
+    };
+    if (deviceId === null) {
+      for (const [id, bucket] of [...activeRemoteResponses.entries()]) {
+        closeBucket(bucket, id);
+      }
+    } else {
+      const bucket = activeRemoteResponses.get(deviceId);
+      if (bucket !== undefined) {
+        closeBucket(bucket, deviceId);
+      }
+    }
+  });
+  if (unsubscribeRemoteRevoked !== undefined) {
+    server.addHook("onClose", async () => {
+      unsubscribeRemoteRevoked();
+      activeRemoteResponses.clear();
+    });
+  }
 
   if (dependencies.requirementsV2 || dependencies.rooms) {
     server.addContentTypeParser(/^multipart\/form-data(?:;.*)?$/iu, (_request, payload, done) => {
@@ -284,20 +345,84 @@ export function buildHttpServer(
     );
   }
 
-  server.addHook("onRequest", async (request) => {
+  server.addHook("onRequest", async (request, reply) => {
     // SuDuo 本机 MCP 工具服务有自己的守卫（loopback Host + 会话令牌 + 同源 Origin）：Agent 的请求不带 Origin，
     // 全局守卫会把它的 POST 当成跨源写请求拒掉（ADR-0015）。
     if (dependencies.toolMcp !== undefined && (request.url === MCP_ENDPOINT_PATH || request.url.startsWith(MCP_ENDPOINT_PATH + "?"))) {
       return;
     }
     dependencies.requestGuard.guard(request);
-    // 本机接口凭口令（ADR-0026，Host / Origin 检查之后）：按匹配到的路由判断，编码过、大小写不同的路径绕不过去。
-    const localAuth = dependencies.localAuth;
-    if (localAuth !== undefined && requiresLocalAuth(request) && !localAuth.verify(request.headers, requestPort(request))) {
-      throw new ApiError(401, "LOCAL_AUTH_REQUIRED", (t) => t.http.localAuthRequired);
+    if (request.remote) {
+      const route = request.routeOptions.url;
+      const path = requestPath(request.url);
+      if (
+        route === LOCAL_AUTH_LAUNCH_CODES_PATH ||
+        route === LOCAL_AUTH_LAUNCH_PATH ||
+        path === LOCAL_AUTH_LAUNCH_CODES_PATH ||
+        path === LOCAL_AUTH_LAUNCH_PATH
+      ) {
+        throw new ApiError(404, "NOT_FOUND", (t) => t.http.apiRouteNotFound);
+      }
+      if (route !== REMOTE_PAIR_PATH) {
+        const verified = authenticateRemoteDevice(request, reply, dependencies.remoteDevices);
+        if (verified !== null) {
+          request.remoteDevice = verified;
+          let bucket = activeRemoteResponses.get(verified.id);
+          if (bucket === undefined) {
+            bucket = new Set();
+            activeRemoteResponses.set(verified.id, bucket);
+          }
+          const entry = { raw: reply.raw, method: request.method };
+          bucket.add(entry);
+          reply.raw.once("close", () => {
+            bucket.delete(entry);
+            if (bucket.size === 0 && activeRemoteResponses.get(verified.id) === bucket) {
+              activeRemoteResponses.delete(verified.id);
+            }
+          });
+        }
+      }
+      if (requiresLocalAuth(request) && request.remoteDevice === null) {
+        throw new ApiError(401, "REMOTE_DEVICE_REQUIRED", (t) => t.http.remoteDeviceRequired);
+      }
+    } else {
+      if (
+        request.routeOptions.url === REMOTE_PAIR_PATH ||
+        requestPath(request.url) === REMOTE_PAIR_PATH
+      ) {
+        throw new ApiError(404, "NOT_FOUND", (t) => t.http.apiRouteNotFound);
+      }
+      // 本机接口凭口令（ADR-0026，Host / Origin 检查之后）：按匹配到的路由判断，编码过、大小写不同的路径绕不过去。
+      const localAuth = dependencies.localAuth;
+      if (localAuth !== undefined && requiresLocalAuth(request) && !localAuth.verify(request.headers, requestPort(request))) {
+        throw new ApiError(401, "LOCAL_AUTH_REQUIRED", (t) => t.http.localAuthRequired);
+      }
     }
     dependencies.activity?.touch();
   });
+  if (dependencies.remoteDevices !== undefined) {
+    const remoteDevices = dependencies.remoteDevices;
+    server.addHook("onResponse", (request, reply, done) => {
+      try {
+        if (
+          request.remote &&
+          request.remoteDevice !== null &&
+          !request.skipRemoteActivity &&
+          reply.statusCode < 400 &&
+          request.method !== "GET"
+        ) {
+          const recorded = matchRemoteAdminAction(request.method, request.routeOptions.url, request.body);
+          if (recorded !== null) {
+            remoteDevices.recordActivity(request.remoteDevice, recorded.action, recorded.detail);
+          }
+        }
+      } catch (error) {
+        request.log.error(error);
+      } finally {
+        done();
+      }
+    });
+  }
   if (dependencies.toolMcp !== undefined) {
     registerMcpEndpoint(server, dependencies.toolMcp);
   }
@@ -318,6 +443,13 @@ export function buildHttpServer(
         .send(errorResponse(new ApiError(413, "VALIDATION_ERROR", (t) => t.http.bodyTooLarge), request.id, locale));
       return;
     }
+    // 不支持的 Content-Type（例如向普通 JSON 接口发 urlencoded）：如实回 415，不当成服务出错。
+    if ((error as { code?: unknown }).code === "FST_ERR_CTP_INVALID_MEDIA_TYPE") {
+      void reply
+        .code(415)
+        .send(errorResponse(new ApiError(415, "VALIDATION_ERROR", (t) => t.http.unsupportedMediaType), request.id, locale));
+      return;
+    }
     request.log.error(error);
     void reply.code(500).send(
       errorResponse(
@@ -332,8 +464,14 @@ export function buildHttpServer(
     );
   });
 
-  if (dependencies.localAuth !== undefined) {
-    registerLocalAuthRoutes(server, dependencies.localAuth);
+  if (dependencies.localAuth !== undefined || dependencies.remoteDevices !== undefined) {
+    registerLocalAuthRoutes(server, dependencies.localAuth, dependencies.remoteDevices);
+  }
+  if (dependencies.remoteDevices !== undefined) {
+    registerRemoteDeviceRoutes(server, {
+      remoteDevices: dependencies.remoteDevices,
+      remoteHost: dependencies.remoteHost ?? (() => null),
+    });
   }
 
   server.get("/healthz", async (_request, reply) => {
@@ -368,6 +506,7 @@ export function buildHttpServer(
   registerCodexStatusRoutes(server, dependencies);
   registerModelProviderRoutes(server, dependencies);
   registerCodexConfigFileRoutes(server, dependencies);
+  registerRemoteAccessRoutes(server, dependencies);
   registerProxySettingsRoutes(server, dependencies);
   registerAgentsRoutes(server, { ...dependencies, codexModelOptions: () => dependencies.modelProvider.listModelOptions() });
   registerSchedulerRoutes(server, dependencies);
@@ -583,13 +722,16 @@ export function buildHttpServer(
       );
       // 项目里的文件原样同源返回（.html、.svg 也是）：不嗅探类型，在独立文档里打开时脚本一律不跑——同源页面带着会话 Cookie
       // 就能调本机接口（ADR-0026）。Chromium 的 PDF 查看器在 sandbox 下不渲染，PDF 只收紧资源加载（同附件预览）。
-      return reply
+      const response = reply
         .type(file.mediaType)
         .header("Content-Length", String(file.size))
         .header("Cache-Control", "no-store")
         .header("X-Content-Type-Options", "nosniff")
-        .header("Content-Security-Policy", file.mediaType === "application/pdf" ? "default-src 'none'" : "sandbox")
-        .send(createReadStream(file.absolutePath));
+        .header("Content-Security-Policy", file.mediaType === "application/pdf" ? "default-src 'none'" : "sandbox");
+      if (query["download"] === "1") {
+        response.header("Content-Disposition", attachmentDisposition(basename(file.absolutePath)));
+      }
+      return response.send(createReadStream(file.absolutePath));
     },
   );
 
@@ -1709,6 +1851,7 @@ async function streamWorkspaceChanges(
   });
   const abort = new AbortController();
   request.raw.once("close", () => abort.abort());
+  reply.raw.once("close", () => abort.abort());
   const unsubscribe = watcher.subscribe(projectId, rootPath, (notice) => {
     if (!reply.raw.destroyed) {
       reply.raw.write(formatWorkspaceNotice(notice));
@@ -1757,35 +1900,181 @@ function requestPort(request: FastifyRequest): string {
 }
 
 /**
- * 口令相关的三个入口（ADR-0026）：
- * - `POST /api/v1/local-auth/launch-codes`：只认脚本口令，发一次性启动码；
- * - `GET /auth/launch?code=&next=`：启动码换会话 Cookie，跳回 next（只认本站相对路径，默认 `/`）；码不对、过期时照样跳，页面会显示「请从启动入口打开」；
- * - `GET /api/v1/local-auth/status`：不要口令，告诉页面当前带没带有效口令（实时事件连不上时用来判断）。
+ * 口令与设备配对入口（ADR-0026 + 远程访问）：
+ * - `POST /api/v1/local-auth/launch-codes`：仅本机，只认脚本口令，发一次性启动码（远程 404）；
+ * - `GET /auth/launch?code=&next=`：仅本机，启动码换会话 Cookie 并跳回 next（远程 404）；
+ * - `GET /api/v1/local-auth/status`：不要口令，本机按本机口令判定，远程按已配对设备凭据判定；
+ * - `GET /auth/pair?code=`：仅远程，不消耗配对码，返回极简确认页（防链接预览抢先消费；本机 404）；
+ * - `POST /auth/pair`：仅远程，表单提交兑换设备凭据 Cookie 并 303 到 `/`（本机 404）。
  */
-function registerLocalAuthRoutes(server: FastifyInstance, localAuth: LocalAuth): void {
-  server.post(LOCAL_AUTH_LAUNCH_CODES_PATH, async (request, reply) => {
-    if (!localAuth.hasKey(request.headers.authorization)) {
-      throw new ApiError(401, "LOCAL_AUTH_REQUIRED", (t) => t.http.localAuthKeyRequired);
-    }
-    const body: LocalAuthLaunchCodeResponse = localAuth.mintLaunchCode();
-    return reply.header("Cache-Control", "no-store").send(body);
-  });
+function registerLocalAuthRoutes(
+  server: FastifyInstance,
+  localAuth: LocalAuth | undefined,
+  remoteDevices: RemoteDeviceService | undefined,
+): void {
+  if (localAuth !== undefined) {
+    server.post(LOCAL_AUTH_LAUNCH_CODES_PATH, async (request, reply) => {
+      if (!localAuth.hasKey(request.headers.authorization)) {
+        throw new ApiError(401, "LOCAL_AUTH_REQUIRED", (t) => t.http.localAuthKeyRequired);
+      }
+      const body: LocalAuthLaunchCodeResponse = localAuth.mintLaunchCode();
+      return reply.header("Cache-Control", "no-store").send(body);
+    });
+    server.get(LOCAL_AUTH_LAUNCH_PATH, async (request, reply) => {
+      const query = queryObject(request.query);
+      const code = typeof query["code"] === "string" ? query["code"] : "";
+      // 先校验再规范化（非 ASCII 的路径直接放进 Location 会让响应出错）；不合规的跳回首页。
+      const next = normalizeLocalAuthNextPath(typeof query["next"] === "string" ? query["next"] : undefined);
+      const token = code === "" ? null : localAuth.exchange(code);
+      if (token !== null) reply.header("Set-Cookie", localAuthSetCookie(requestPort(request), token));
+      return reply
+        .header("Cache-Control", "no-store")
+        .header("Referrer-Policy", "no-referrer")
+        .redirect(next, 302);
+    });
+  }
   server.get(LOCAL_AUTH_STATUS_PATH, async (request, reply) => {
-    const body: LocalAuthStatusResponse = { authenticated: localAuth.verify(request.headers, requestPort(request)) };
+    const authenticated = request.remote
+      ? request.remoteDevice !== null
+      : localAuth === undefined
+        ? true
+        : localAuth.verify(request.headers, requestPort(request));
+    const body: LocalAuthStatusResponse = { authenticated };
     return reply.header("Cache-Control", "no-store").send(body);
   });
-  server.get(LOCAL_AUTH_LAUNCH_PATH, async (request, reply) => {
-    const query = queryObject(request.query);
-    const code = typeof query["code"] === "string" ? query["code"] : "";
-    // 先校验再规范化（非 ASCII 的路径直接放进 Location 会让响应出错）；不合规的跳回首页。
-    const next = normalizeLocalAuthNextPath(typeof query["next"] === "string" ? query["next"] : undefined);
-    const token = code === "" ? null : localAuth.exchange(code);
-    if (token !== null) reply.header("Set-Cookie", localAuthSetCookie(requestPort(request), token));
-    return reply
-      .header("Cache-Control", "no-store")
-      .header("Referrer-Policy", "no-referrer")
-      .redirect(next, 302);
-  });
+  if (remoteDevices !== undefined) {
+    server.get(REMOTE_PAIR_PATH, async (request, reply) => {
+      if (!request.remote) {
+        throw new ApiError(404, "NOT_FOUND", (t) => t.http.apiRouteNotFound);
+      }
+      const query = queryObject(request.query);
+      const code = typeof query["code"] === "string" ? query["code"] : "";
+      const userAgent = headerString(request.headers["user-agent"]);
+      const defaultDeviceName = deviceNameFromUserAgent(userAgent, request.locale);
+      const html = renderRemotePairPage({
+        code,
+        defaultDeviceName,
+        locale: request.locale,
+      });
+      return reply
+        .type("text/html; charset=utf-8")
+        .header("Cache-Control", "no-store")
+        // 不能用 no-referrer：那样浏览器提交表单时 Origin 会是 "null"，过不了守卫。same-origin 只对本站带来源，链接不会外泄。
+        .header("Referrer-Policy", "same-origin")
+        .header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'")
+        .send(html);
+    });
+    // urlencoded 解析只封装在 POST /auth/pair 这一个路由作用域里，其余路由收到 urlencoded 仍是 415。
+    server.register(async (scope) => {
+      scope.addContentTypeParser(
+        "application/x-www-form-urlencoded",
+        { parseAs: "string", bodyLimit: 8 * 1024 },
+        (_request, body, done) => {
+          const text = typeof body === "string" ? body : body.toString("utf8");
+          done(null, Object.fromEntries(new URLSearchParams(text)));
+        },
+      );
+      scope.post(REMOTE_PAIR_PATH, async (request, reply) => {
+        if (!request.remote) {
+          throw new ApiError(404, "NOT_FOUND", (t) => t.http.apiRouteNotFound);
+        }
+        const body =
+          request.body !== null && typeof request.body === "object" && !Array.isArray(request.body)
+            ? (request.body as Record<string, unknown>)
+            : {};
+        const code = typeof body["code"] === "string" ? body["code"] : "";
+        const customName = typeof body["name"] === "string" ? body["name"] : undefined;
+        const userAgent = headerString(request.headers["user-agent"]);
+        const paired =
+          code === "" ? null : remoteDevices.exchange(code, userAgent, request.locale, customName);
+        if (paired !== null) {
+          reply.header("Set-Cookie", remoteDeviceSetCookie(paired.token));
+        }
+        return reply
+          .header("Cache-Control", "no-store")
+          .header("Referrer-Policy", "no-referrer")
+          .redirect("/", 303);
+      });
+    });
+  }
+}
+
+function authenticateRemoteDevice(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  remoteDevices: RemoteDeviceService | undefined,
+): RemoteDeviceIdentity | null {
+  if (remoteDevices === undefined) {
+    return null;
+  }
+  for (const token of cookieValues(request.headers.cookie, REMOTE_DEVICE_COOKIE)) {
+    const verified = remoteDevices.verify(token);
+    if (verified !== null) {
+      if (verified.renewCookie) {
+        // 用 reply.raw.setHeader 而不是 reply.header：SSE 路由 hijack 后直接 writeHead 会合并 raw 上的头，普通响应也照样带上。
+        const nextCookie = remoteDeviceSetCookie(token);
+        const existing = reply.raw.getHeader("Set-Cookie");
+        if (existing === undefined) {
+          reply.raw.setHeader("Set-Cookie", nextCookie);
+        } else if (Array.isArray(existing)) {
+          reply.raw.setHeader("Set-Cookie", [...existing.map(String), nextCookie]);
+        } else {
+          reply.raw.setHeader("Set-Cookie", [String(existing), nextCookie]);
+        }
+        remoteDevices.markCookieIssued(verified.id);
+      }
+      return {
+        id: verified.id,
+        name: verified.name,
+        pairedAt: verified.pairedAt,
+        pairedBy: verified.pairedBy,
+        lastUsedAt: verified.lastUsedAt,
+        cookieIssuedAt: verified.cookieIssuedAt,
+      };
+    }
+  }
+  return null;
+}
+
+function requestPath(url: string): string {
+  const queryIndex = url.indexOf("?");
+  return queryIndex < 0 ? url : url.slice(0, queryIndex);
+}
+
+function matchRemoteAdminAction(
+  method: string,
+  route: string | undefined,
+  body: unknown,
+): { action: RemoteAccessAction; detail: string | null } | null {
+  if (method === "PUT" && route === "/api/v1/remote-access/enabled") {
+    const obj = body !== null && typeof body === "object" && !Array.isArray(body)
+      ? (body as Record<string, unknown>)
+      : null;
+    return {
+      action: obj?.["enabled"] === true ? "enable" : "disable",
+      detail: null,
+    };
+  }
+  if (method === "POST" && route === "/api/v1/remote-access/cloudflare/login") {
+    return { action: "login", detail: null };
+  }
+  if (method === "POST" && route === "/api/v1/remote-access/tunnel") {
+    const obj = body !== null && typeof body === "object" && !Array.isArray(body)
+      ? (body as Record<string, unknown>)
+      : null;
+    const hostname = obj?.["hostname"];
+    return {
+      action: "create_tunnel",
+      detail: typeof hostname === "string" && hostname.trim() !== "" ? hostname.trim() : null,
+    };
+  }
+  if (method === "DELETE" && route === "/api/v1/remote-access/cloudflare") {
+    return { action: "unbind", detail: null };
+  }
+  if (method === "PUT" && route === "/api/v1/remote-access/cloudflared") {
+    return { action: "set_cloudflared_path", detail: null };
+  }
+  return null;
 }
 
 /**
@@ -1923,6 +2212,7 @@ async function streamEvents(
   reply.raw.write("retry: 3000\n\n");
   const abort = new AbortController();
   request.raw.once("close", () => abort.abort());
+  reply.raw.once("close", () => abort.abort());
   const heartbeat = setInterval(() => {
     if (!reply.raw.destroyed) {
       reply.raw.write(formatSseHeartbeat());

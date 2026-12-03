@@ -58,7 +58,7 @@ import { afterLocaleRebuild, isLocaleRebuilding } from "../i18n/carry.js";
 import { currentLocale, withLocaleParam } from "../i18n/locale.js";
 import { messagesFor } from "../i18n/messages/index.js";
 import { useCarried, useCarrySource, useLossCheck, useT } from "../i18n/provider.js";
-import { ChevronRightIcon, FileIcon as FileLucideIcon, FolderIcon as FolderLucideIcon, LockIcon, XIcon } from "lucide-react";
+import { ChevronRightIcon, FileIcon as FileLucideIcon, FolderIcon as FolderLucideIcon, LockIcon, PanelLeftOpenIcon, XIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Group as PanelGroup, Panel, Separator as PanelSeparator, useDefaultLayout } from "react-resizable-panels";
 import { Button } from "@/components/ui/button";
@@ -84,6 +84,8 @@ import { Banner } from "@/components/ui/banner";
 import { checkProjectAndLocal, FileExistenceStore } from "../ui/file-existence.js";
 import { MarkdownLinkContext, type MarkdownLinkHandlers } from "../ui/markdown-link-context.js";
 import { probeLocalAuth } from "../api/local-auth.js";
+import { isRemote } from "./remote.js";
+import { useTouchDevice } from "./touch.js";
 import {
   INITIAL_TIMING,
   elapsedFor,
@@ -262,9 +264,12 @@ export function SessionRuntime(props: {
   roomShareCardsEnabled?: boolean;
   /** 会话本身改了（改名、审批档、模型）：通知列表刷新。 */
   onSessionChanged?(session: SessionDto): void;
+  /** 会话列表已收起时由会话页传入，在主区左上角显示展开按钮。 */
+  onExpandSessionList?(): void;
 }) {
   const t = useT();
   const text = t.conversation.runtime;
+  const touch = useTouchDevice();
   const carryKey = `session-runtime:${props.sessionId}`;
   const carried = useCarried<SessionRuntimeCarry>(carryKey);
   /** 读回快照时的会话：只有同一个会话才沿用快照，不在挂载时清掉（见下面加载会话的 effect）。 */
@@ -1423,11 +1428,21 @@ export function SessionRuntime(props: {
       ),
     [props.projectId, fileScope],
   );
+  const remote = isRemote();
   const markdownLinks = useMemo<MarkdownLinkHandlers>(
     () => ({
       projectRoot: workRoot,
+      projectId: props.projectId,
+      ...(fileScope === undefined ? {} : { sessionId: fileScope }),
+      remote,
       files: fileExistence,
       onOpenPath: (path, line, options) => {
+        if (remote) {
+          // 远程时目录不可点；⌘ / Ctrl 点击也按普通单击走右栏预览。
+          if (options?.directory === true) return;
+          void openPreviewRef.current(path, line);
+          return;
+        }
         const local = isLocalPath(path);
         const scope = path.startsWith(".suduo/attachments/") ? undefined : fileScope;
         if (options?.directory === true || (local && options?.external === true)) {
@@ -1447,7 +1462,7 @@ export function SessionRuntime(props: {
         void openPreviewRef.current(path, line);
       },
     }),
-    [workRoot, fileExistence, props.projectId, fileScope],
+    [workRoot, fileExistence, props.projectId, fileScope, remote],
   );
   /** 文件改动审批要改的文件：v2 审批只带 itemId，从时间线里同一 item 的改动卡取。 */
   const changesForApproval = (approval: ApprovalDto): FileChangeEntry[] => {
@@ -1543,6 +1558,8 @@ export function SessionRuntime(props: {
       <Drawer
         state={drawer}
         projectId={props.projectId}
+        {...(fileScope === undefined ? {} : { sessionId: fileScope })}
+        workRoot={workRoot}
         targets={openTargets}
         onClose={() => setDrawer(null)}
         onSystemOpen={systemOpen}
@@ -1681,6 +1698,7 @@ export function SessionRuntime(props: {
               setSideTab("requirement");
             }}
             onToggleInspector={toggleInspector}
+            {...(props.onExpandSessionList === undefined ? {} : { onExpandList: props.onExpandSessionList })}
             {...(session.kind === "normal" && session.state !== "deleted" && referencesSessions ? { onContinue: () => setContinueOpen(true) } : {})}
             {...(session.kind === "normal" && session.state !== "deleted" && session.relation !== "review" && referencesSessions ? { onReview: () => setReviewOpen(true) } : {})}
             {...(trialId === null ? {} : { trialId })}
@@ -1695,7 +1713,21 @@ export function SessionRuntime(props: {
               : {})}
             {...(shareMenu === undefined ? {} : { onShare: shareMenu })}
           />
-        ) : null}
+        ) : props.onExpandSessionList === undefined ? null : (
+          <div className="flex h-[52px] shrink-0 items-center border-b border-border px-3">
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              type="button"
+              aria-label={t.conversation.list.expand}
+              title={touch ? t.conversation.list.expand : t.conversation.list.expandTitle}
+              data-testid="session-list-expand"
+              onClick={props.onExpandSessionList}
+            >
+              <PanelLeftOpenIcon />
+            </Button>
+          </div>
+        )}
         {session && canShareToRoom ? <SessionRoomShareBanner shares={roomShares} onCloseShare={closeRoomShare} /> : null}
         {session?.relation === "delegate" ? <DelegatedBar sessionId={session.id} routeSearch={routeSearch} /> : null}
         {session ? <SessionLinksBar links={session.links} /> : null}

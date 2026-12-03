@@ -8,6 +8,7 @@ export const workbench = {
       default: "描述要交给 Agent 的工作；/ 选 skill，@ 引用会话或文件",
       withSkill: (skill: string) => `已选 ${skill}，补充说明后发送…`,
       running: "正在工作：Enter 并入这一轮，Tab 排到之后",
+      runningTouch: "正在工作：点发送并入这一轮，点排队排到之后",
     },
     /** 拖入、粘贴了不支持的文件时的兜底提示。 */
     imagesOnly: "目前仅支持常见文件与图片；可执行程序请勿直接作为附件发送。",
@@ -39,6 +40,7 @@ export const workbench = {
     attachImage: "添加文件或图片（也可以直接粘贴或拖进来）",
     queue: "排队",
     queueTitle: "排进队列，这一轮结束后自动发出（Tab）",
+    queueTitleTouch: "排进队列，这一轮结束后自动发出",
     stop: "停止",
     stopTitle: "停止这一轮（输入框为空时按 Esc）",
     stopLabel: "停止这一轮",
@@ -220,6 +222,8 @@ export const workbench = {
     backTitle: "返回（Esc）",
     preview: "预览",
     file: "文件",
+    download: "下载",
+    openInNewTab: "在新标签页打开",
     loading: "正在加载查看器…",
     diffSummaryOnly: "二进制或超大文件只显示摘要。",
     noPatch: "没有可显示的改动内容。",
@@ -252,6 +256,7 @@ export const workbench = {
   /** 上传在本地就失败时的说明（`api/client.ts`）。 */
   upload: {
     tooLarge: "文件超过 300 MB，无法上传",
+    remoteTooLarge: "远程最多传 100 MB，更大的文件请在 Mac 上传",
     fileInterrupted: "文件上传连接中断",
     fileCancelled: "文件上传已取消",
     attachmentInterrupted: "附件上传连接中断",

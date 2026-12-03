@@ -7,6 +7,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { isRemote } from "../app/remote.js";
 import { useT } from "../i18n/provider.js";
 
 const TARGET_META: {
@@ -28,6 +29,10 @@ export function OpenMenu(props: {
   label?: string;
 }) {
   const t = useT();
+  // 远程访问时不显示「在 Mac 上打开」类入口。
+  if (isRemote()) {
+    return null;
+  }
   const entries = TARGET_META.filter((meta) => props.targets.includes(meta.mode));
   if (entries.length === 0) {
     return null;

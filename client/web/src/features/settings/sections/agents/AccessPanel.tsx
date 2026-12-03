@@ -21,6 +21,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Input } from "@/components/ui/input";
 import { RadioCard, RadioGroup } from "@/components/ui/radio-group";
 import { api } from "../../../../api/client.js";
+import { isRemote } from "../../../../app/remote.js";
 import { ConfirmDialog, RegionError } from "../../../../feedback/components/index.js";
 import { reportFailure } from "../../../../feedback/report.js";
 import { currentLocale } from "../../../../i18n/locale.js";
@@ -713,6 +714,11 @@ export function AgentLoginRow({
               <TerminalIcon />
               {section.actions.open_terminal_login}
             </Button>
+            {isRemote() ? (
+              <span className="text-caption text-muted-foreground" data-testid="agent-login-remote-hint">
+                {section.remoteOnly}
+              </span>
+            ) : null}
             <Button type="button" variant="ghost" size="sm" loading={rechecking} onClick={onRecheck}>
               <RotateCwIcon />
               {section.actions.recheck}

@@ -64,6 +64,13 @@ describe("本机口令：请求结果", () => {
     expect(isLocalAuthRequired()).toBe(true);
   });
 
+  it("401 REMOTE_DEVICE_REQUIRED（远程设备没配对）也切页面", async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(json(401, { error: { code: "REMOTE_DEVICE_REQUIRED", message: "pair first" } }));
+    vi.stubGlobal("fetch", fetch);
+    await expect(api.getSettings()).rejects.toMatchObject({ status: 401, code: "REMOTE_DEVICE_REQUIRED" });
+    expect(isLocalAuthRequired()).toBe(true);
+  });
+
   it("上传（XHR）收到 401 LOCAL_AUTH_REQUIRED 也切页面", async () => {
     class FakeXhr {
       status = 0;
@@ -157,5 +164,26 @@ describe("本机口令：整页说明", () => {
     expect(page?.querySelector("h1")?.textContent).toBe("Open SuDuo from its launcher");
     expect(page?.textContent).toContain(messagesFor("en").setup.localAuth.sourceBody);
     expect(page?.textContent).not.toMatch(/[㐀-鿿]/);
+  });
+
+  it("远程域名收到 401 时显示未配对页（中英文），不显示本机启动说明页", async () => {
+    vi.stubGlobal("location", { ...window.location, hostname: "su.suduo.dev", reload: vi.fn() });
+    markLocalAuthRequired();
+    const node = await render(<AppRoot />);
+    expect(node.querySelector("[data-testid='local-auth-required']")).toBeNull();
+    const page = node.querySelector("[data-testid='remote-pairing-required']");
+    expect(page).not.toBeNull();
+    expect(page?.textContent).toContain("这台设备还没有配对。请到 Mac 上 SuDuo 的 设置 → 远程访问 里配对这台设备。");
+
+    await act(async () => root?.unmount());
+    root = null;
+    container?.remove();
+    container = null;
+    applyLocalePreference("en");
+    const enNode = await render(<AppRoot />);
+    const enPage = enNode.querySelector("[data-testid='remote-pairing-required']");
+    expect(enPage).not.toBeNull();
+    expect(enPage?.textContent).toContain(messagesFor("en").setup.remotePairing.body);
+    expect(enPage?.textContent).not.toMatch(/[㐀-鿿]/);
   });
 });

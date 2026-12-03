@@ -92,6 +92,28 @@ export function resolveMarkdownLink(href: string | null | undefined, projectRoot
   return { kind: "file", path: clean, line };
 }
 
+export type MarkdownImageTarget =
+  | { kind: "external"; src: string }
+  | { kind: "project"; path: string }
+  | { kind: "local"; path: string }
+  | { kind: "blocked" };
+
+/**
+ * 把 Markdown 图片的 src 分类（复用路径解析规则）：
+ * - http(s):// 原样不改（会被 CSP 拦，显示 alt 文字即可）；
+ * - 相对路径、工作目录内绝对路径、file:// → 项目内相对路径或项目外本机路径；
+ * - ~/ 与项目外绝对路径 → 项目外本机路径；
+ * - 其他协议与无效路径一律不进 src。
+ */
+export function resolveMarkdownImage(src: string | null | undefined, workRoot: string): MarkdownImageTarget {
+  const raw = (src ?? "").trim();
+  if (raw === "") return { kind: "blocked" };
+  if (/^https?:/i.test(raw)) return { kind: "external", src: raw };
+  const target = resolveMarkdownLink(raw, workRoot);
+  if (target.kind !== "file") return { kind: "blocked" };
+  return isLocalPath(target.path) ? { kind: "local", path: target.path } : { kind: "project", path: target.path };
+}
+
 /** 项目外的路径（绝对路径或 `~/` 开头）；项目内的是相对路径。服务端回的 Windows 路径可能用反斜杠。 */
 export function isLocalPath(path: string): boolean {
   return /^(?:[\\/]|~[\\/]|[a-z]:[\\/])/i.test(path);

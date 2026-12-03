@@ -250,7 +250,7 @@ export function CreateRequirementDialog({
               rows={4}
               maxLength={SUMMARY_MAX}
               placeholder={t.requirements.create.summaryPlaceholder}
-              className="min-h-24 w-full resize-y border-0 bg-transparent px-0.5 text-body text-foreground outline-none placeholder:text-disabled-foreground"
+              className="min-h-24 w-full resize-y border-0 bg-transparent px-0.5 text-body text-foreground outline-none placeholder:text-disabled-foreground touch:text-[16px]"
               value={summary}
               onChange={(event) => setSummary(event.target.value)}
             />

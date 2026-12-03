@@ -35,9 +35,12 @@ export const feedback = {
   markdown: {
     pathAtLine: (path: string, line: number) => `${path} 第 ${String(line)} 行`,
     pathHint: "点击在文件面板预览，⌘ / Ctrl 点击用编辑器打开",
+    remotePathHint: "点击在文件面板预览",
     /** 项目外的文件：只读，不用编辑器或默认应用打开（会话回答里生成文件与项目外路径可点击 R3）。 */
     localPathHint: "项目外的文件，点击在文件面板只读预览，⌘ / Ctrl 点击在文件管理器里显示",
+    remoteLocalPathHint: "项目外的文件，点击在文件面板只读预览",
     directoryHint: "点击在文件管理器里打开",
+    imageZoomHint: (label: string) => `查看大图：${label}`,
     code: "代码",
     copyCode: "复制代码",
     copy: "复制",

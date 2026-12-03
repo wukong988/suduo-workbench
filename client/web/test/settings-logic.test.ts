@@ -83,6 +83,7 @@ describe("设置分组与搜索", () => {
       "AI Agent",
       "执行与安全",
       "网络代理",
+      "远程访问",
       "我的能力",
       "Lark",
       "Skills（Codex 自带）",
@@ -92,7 +93,7 @@ describe("设置分组与搜索", () => {
       "关于",
     ]);
     const band = (name: string) => sections.filter((section) => section.band === name).map((section) => section.id);
-    expect(band("general")).toEqual(["appearance", "notifications", "account", "service", "workspace", "agents", "execution", "proxy"]);
+    expect(band("general")).toEqual(["appearance", "notifications", "account", "service", "workspace", "agents", "execution", "proxy", "remote-access"]);
     expect(band("capabilities")).toEqual(["capabilities", "lark", "skills", "mcp"]);
     expect(band("other")).toEqual(["desktop", "diagnostics", "about"]);
     expect(messagesFor("zh-CN").settings.bands).toEqual({ general: "通用", capabilities: "能力", other: "其他" });

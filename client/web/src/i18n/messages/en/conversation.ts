@@ -10,6 +10,10 @@ export const conversation = {
     label: "Session list",
     title: "Sessions",
     create: "New",
+    collapse: "Collapse session list",
+    collapseTitle: "Collapse session list (⌘B)",
+    expand: "Expand session list",
+    expandTitle: "Expand session list (⌘B)",
     searchLabel: "Search sessions",
     searchPlaceholder: "Search sessions, IDs, or tasks",
     clearSearch: "Clear search",
@@ -225,7 +229,9 @@ export const conversation = {
     placeholder: {
       title: "Pick a session to continue",
       description:
-        "Open a session from the list on the left, start one from a requirement on the Requirements page, or create a project session. Press ⌘B to show or hide the list.",
+        "Open a session from the list on the left, start one from a requirement on the Requirements page, or create a project session. Use the button at the top right of the list or press ⌘B to show or hide the list.",
+      descriptionTouch:
+        "Open a session from the list on the left, start one from a requirement on the Requirements page, or create a project session. Use the button at the top right of the list to show or hide the list.",
     },
     deleteConfirm: {
       title: (title: string) => `Delete session “${title}”?`,

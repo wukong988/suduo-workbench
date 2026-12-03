@@ -10,6 +10,7 @@ import type { ApprovalMode, ReasoningEffort, RuntimeApprovalMode } from "./confi
 import type { CheckpointKind, Locale } from "./i18n.js";
 import type { AgentCapability } from "./agents.js";
 import type { SessionCapabilitiesDto } from "./capabilities.js";
+import type { RemoteAccessErrorCode } from "./remote-access.js";
 
 export type ErrorCode =
   | "VALIDATION_ERROR"
@@ -31,7 +32,12 @@ export type ErrorCode =
   | "AGENT_NOT_READY"
   | "SHUTDOWN_UNAVAILABLE"
   /** 本机接口要口令（ADR-0026）：没带会话 Cookie 或脚本口令。页面据此显示「请从 SuDuo 启动入口打开」。 */
-  | "LOCAL_AUTH_REQUIRED";
+  | "LOCAL_AUTH_REQUIRED"
+  | RemoteAccessErrorCode
+  /** 远程访问需要已配对设备凭据（Cookie `suduo_device` 无效或缺失）。 */
+  | "REMOTE_DEVICE_REQUIRED"
+  /** 远程访问未连接，无法生成配对码。 */
+  | "REMOTE_ACCESS_NOT_CONNECTED";
 
 export interface ErrorResponse {
   error: {

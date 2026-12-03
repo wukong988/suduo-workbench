@@ -16,6 +16,10 @@ const apiMocks = vi.hoisted(() => ({
   getSessionContext: vi.fn(),
   listRequirementAttachments: vi.fn(),
   readFile: vi.fn(),
+  fileRawUrl: (projectId: string, path: string, sessionId?: string, options?: { download?: boolean }) =>
+    `/api/v1/projects/${encodeURIComponent(projectId)}/files/raw?path=${encodeURIComponent(path)}${sessionId ? `&sessionId=${encodeURIComponent(sessionId)}` : ""}${options?.download === true ? "&download=1" : ""}`,
+  localFileRawUrl: (path: string, options?: { download?: boolean }) =>
+    `/api/v2/local/files/raw?path=${encodeURIComponent(path)}${options?.download === true ? "&download=1" : ""}`,
   decideApproval: vi.fn(),
   requirementAttachmentDownloadUrl: (id: string) => `/api/v2/attachments/${id}/content`,
   listProjects: vi.fn(),

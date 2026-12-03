@@ -2,6 +2,7 @@ import { COMMENT_FILE_MAX_BYTES, REQUIREMENT_COMMENT_MAX_FILES, type CommentFile
 import { FileIcon, ImageIcon, RotateCwIcon, VideoIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../../api/client.js";
+import { isRemote, REMOTE_UPLOAD_LIMIT_BYTES } from "../../../app/remote.js";
 import { classifyFailure } from "../../../feedback/classify.js";
 import { useT } from "../../../i18n/provider.js";
 import { Progress } from "@/components/ui/progress";
@@ -54,6 +55,10 @@ export function useCommentFiles(requirementId: string) {
       const accepted: PendingCommentFile[] = [];
       let room = REQUIREMENT_COMMENT_MAX_FILES - latest.current.length;
       for (const file of picked) {
+        if (isRemote() && file.size > REMOTE_UPLOAD_LIMIT_BYTES) {
+          reasons.push(t.workbench.upload.remoteTooLarge);
+          continue;
+        }
         if (file.size > COMMENT_FILE_MAX_BYTES) {
           reasons.push(text.fileTooLarge(file.name));
           continue;
@@ -76,7 +81,7 @@ export function useCommentFiles(requirementId: string) {
       setRejected(reasons.length === 0 ? null : text.joinReasons(reasons));
       if (accepted.length > 0) setFiles((current) => [...current, ...accepted]);
     },
-    [text],
+    [t, text],
   );
 
   const remove = (localId: string) => {

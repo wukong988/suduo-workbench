@@ -1,17 +1,20 @@
 import type { ListSessionPinsResponse, SessionDto, SessionListItemDto, SessionMarkDto, SessionPinDto, SessionPinKind } from "@suduo/client-contracts";
 import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { InfoIcon, MessagesSquareIcon } from "lucide-react";
+import { InfoIcon, MessagesSquareIcon, PanelLeftOpenIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Group as PanelGroup, Panel, Separator as PanelSeparator, useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import { api } from "../../api/client.js";
 import { rememberProjectId, useCurrentProject, useRemoteProjectName } from "../../app/project-context.js";
+import { registerSessionListToggle } from "../../app/shell/shell-actions.js";
+import { useTouchDevice } from "../../app/touch.js";
 import { useLeftProjectCheck } from "../project-members/queries.js";
 import { SessionRuntime } from "../../app/SessionRuntime.js";
 import { useSessionLauncher } from "../../app/shell/SessionLauncher.js";
 import type { LinkedRequirement } from "../../components/RequirementMaterials.js";
 import { classifyFailure } from "../../feedback/classify.js";
 import { ConfirmDialog, RegionError } from "../../feedback/components/index.js";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { reportFailure } from "../../feedback/report.js";
 import { useCarried, useCarrySource, useT } from "../../i18n/provider.js";
@@ -56,6 +59,7 @@ const FALLBACK_LOOKUP_MAX = 20;
 export function SessionsPage({ session }: { session: SessionDto | null }) {
   const t = useT();
   const text = t.conversation.page;
+  const touch = useTouchDevice();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const launcher = useSessionLauncher();
@@ -300,23 +304,37 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
           title: activeItem.requirement.title,
         };
 
-  // 列表栏：可拖宽、记住宽度；⌘B 收起 / 展开（输入框里不拦截）。
+  // 列表栏：可拖宽、记住宽度；按钮 / ⌘B / 命令面板均可收起与展开（输入框里不拦截 ⌘B）。
   const listPanel = usePanelRef();
   const layout = useDefaultLayout({ id: "suduo.sessions.layout", panelIds: ["session-list", "session-main"], storage: safeLocalStorage });
+  const [listCollapsed, setListCollapsed] = useState(() => layout.defaultLayout?.["session-list"] === 0);
+  const collapseList = useCallback(() => {
+    listPanel.current?.collapse();
+    setListCollapsed(true);
+  }, [listPanel]);
+  const expandList = useCallback(() => {
+    listPanel.current?.expand();
+    setListCollapsed(false);
+  }, [listPanel]);
+  const toggleListRef = useRef<() => void>(() => undefined);
+  toggleListRef.current = () => {
+    const panel = listPanel.current;
+    const collapsedNow = listCollapsed || panel?.isCollapsed() === true;
+    if (collapsedNow) expandList();
+    else collapseList();
+  };
+  useEffect(() => registerSessionListToggle(() => toggleListRef.current()), []);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key.toLowerCase() !== "b" || !(event.metaKey || event.ctrlKey) || event.altKey) return;
       const target = event.target;
       if (target instanceof HTMLElement && (target.isContentEditable || target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
       event.preventDefault();
-      const panel = listPanel.current;
-      if (panel === null) return;
-      if (panel.isCollapsed()) panel.expand();
-      else panel.collapse();
+      toggleListRef.current();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [listPanel]);
+  }, []);
 
   // 归档、删除时本机服务顺带取消普通会话的置顶（R10）、删掉会话的标记（会话列表标记与备注卡片 R12）：一起刷新。
   const refresh = () => {
@@ -413,7 +431,19 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
   return (
     <div className="flex min-h-0 min-w-0 flex-1" data-testid="sessions-workbench">
       <PanelGroup orientation="horizontal" className="min-h-0 flex-1" defaultLayout={layout.defaultLayout} onLayoutChanged={layout.onLayoutChanged}>
-        <Panel id="session-list" panelRef={listPanel} defaultSize={280} minSize={220} maxSize={420} collapsible collapsedSize={0}>
+        <Panel
+          id="session-list"
+          panelRef={listPanel}
+          defaultSize={280}
+          minSize={220}
+          maxSize={420}
+          collapsible
+          collapsedSize={0}
+          onResize={() => {
+            const panel = listPanel.current;
+            if (panel !== null) setListCollapsed(panel.isCollapsed());
+          }}
+        >
           <div className="h-full min-w-0 overflow-hidden border-r border-border bg-background">
             <SessionList
               items={items}
@@ -476,6 +506,7 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
                   search: { thread: task.threadRootId },
                 });
               }}
+              onCollapse={collapseList}
             />
           </div>
         </Panel>
@@ -502,12 +533,29 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
                 roomShareCardsEnabled={roomShareCardsEnabled}
                 {...(activeItem === undefined ? {} : { listTitle: activeItem.title })}
                 onSessionChanged={(saved) => patchListItem(saved.id, { title: saved.title })}
+                {...(listCollapsed ? { onExpandSessionList: expandList } : {})}
               />
             ) : (
-              <div className="flex flex-1 flex-col items-center justify-center gap-2 p-9 text-center">
+              <div className="relative flex flex-1 flex-col items-center justify-center gap-2 p-9 text-center">
+                {listCollapsed ? (
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    type="button"
+                    className="absolute top-3 left-3"
+                    aria-label={t.conversation.list.expand}
+                    title={touch ? t.conversation.list.expand : t.conversation.list.expandTitle}
+                    data-testid="session-list-expand"
+                    onClick={expandList}
+                  >
+                    <PanelLeftOpenIcon />
+                  </Button>
+                ) : null}
                 <MessagesSquareIcon className="size-6 text-subtle-foreground" aria-hidden="true" />
                 <h2 className="m-0 text-section font-semibold text-foreground">{text.placeholder.title}</h2>
-                <p className="m-0 max-w-[380px] text-small text-muted-foreground">{text.placeholder.description}</p>
+                <p className="m-0 max-w-[380px] text-small text-muted-foreground">
+                  {touch ? text.placeholder.descriptionTouch : text.placeholder.description}
+                </p>
               </div>
             )}
           </section>

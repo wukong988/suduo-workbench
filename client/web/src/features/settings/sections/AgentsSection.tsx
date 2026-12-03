@@ -4,6 +4,7 @@ import { CopyIcon, ExternalLinkIcon, RotateCwIcon, TerminalIcon } from "lucide-r
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { api } from "../../../api/client.js";
+import { isRemote } from "../../../app/remote.js";
 import { reportFailure } from "../../../feedback/report.js";
 import type { Messages } from "../../../i18n/messages/index.js";
 import { useT } from "../../../i18n/provider.js";
@@ -164,10 +165,17 @@ function AgentAction({ agentId, action, rechecking, onRecheck }: { agentId: stri
       );
     case "open_terminal_login":
       return (
-        <Button variant="secondary" size="sm" onClick={() => void openTerminalLogin(agentId, text)}>
-          <TerminalIcon />
-          {text.actions.open_terminal_login}
-        </Button>
+        <span className="inline-flex flex-wrap items-center gap-1.5">
+          <Button variant="secondary" size="sm" onClick={() => void openTerminalLogin(agentId, text)}>
+            <TerminalIcon />
+            {text.actions.open_terminal_login}
+          </Button>
+          {isRemote() ? (
+            <span className="text-caption text-muted-foreground" data-testid="agent-action-remote-hint">
+              {text.remoteOnly}
+            </span>
+          ) : null}
+        </span>
       );
     case "recheck":
       return (

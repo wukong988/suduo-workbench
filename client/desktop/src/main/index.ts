@@ -12,6 +12,7 @@ import {
   ipcMain,
   nativeTheme,
   powerMonitor,
+  powerSaveBlocker,
   screen,
   session,
   shell,
@@ -40,6 +41,7 @@ import { LAST_CANDIDATE_PORT, PREFERRED_PORT, choosePort, fetchHealth, inspectPo
 import { loadPreferences, savePreferences, type DesktopPreferences, type WindowBounds } from "./preferences.js";
 import { ServerProcess, nextRestartDelay, runningSessionsAt, stopOrphan, type StartFailure } from "./server-process.js";
 import { appPathOf, launchUrl, localAuthHeaders } from "./local-auth.js";
+import { REMOTE_ACCESS_SETTINGS_PATH, RemoteAccessWatcher } from "./remote-access-watcher.js";
 import { loadShellEnvironment, needsShellEnvironment } from "./shell-env.js";
 import { SuDuoTray } from "./tray.js";
 import { createUpdateBackend } from "./update-backend.js";
@@ -132,6 +134,8 @@ class DesktopController {
   private boundsTimer: NodeJS.Timeout | null = null;
   /** 应用内更新（D3）；start() 里建。 */
   private updater: DesktopUpdater | null = null;
+  /** 远程访问事件流监视器（P5）：隧道开着时阻止闲置休眠，远程操作时弹通知。 */
+  private remoteAccessWatcher: RemoteAccessWatcher | null = null;
   /** 为了安装更新而退出：退出流程停掉本机服务后由它接手（静默安装并重启），不再 app.quit()。 */
   private installAfterQuit: (() => void) | null = null;
   /** 启动页正在载入：载入完它会自己要视图（startupReady），这期间不要再发起载入，免得一次次互相打断。 */
@@ -177,6 +181,7 @@ class DesktopController {
       setTimeout(() => void this.finishSmoke({ ok: false, failure: "timeout" }), SMOKE_TIMEOUT_MS).unref();
     }
     this.updater = this.createUpdater();
+    this.remoteAccessWatcher = this.createRemoteAccessWatcher();
     // 冒烟只验启动与退出，不去 GitHub 查更新。
     if (this.smokeReport === null) this.updater.startAuto(() => this.prefs.autoCheckUpdates);
     this.boot();
@@ -188,15 +193,18 @@ class DesktopController {
     void this.requestQuit();
   }
 
-  showWindow(): void {
-    if (this.window === null || this.window.isDestroyed()) {
-      this.window = this.createWindow();
-      if (this.baseUrl !== null) void this.loadApp(this.baseUrl);
+  showWindow(next?: string): void {
+    let window = this.window;
+    if (window === null || window.isDestroyed()) {
+      window = this.createWindow();
+      this.window = window;
+      if (this.baseUrl !== null && next === undefined) void this.loadApp(this.baseUrl);
     }
-    if (this.window.isMinimized()) this.window.restore();
-    this.window.show();
-    this.window.focus();
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
     if (process.platform === "darwin") app.focus({ steal: true });
+    if (next !== undefined && this.baseUrl !== null) void this.loadApp(this.baseUrl, next);
   }
 
   // ---------- 启动本机服务 ----------
@@ -393,23 +401,24 @@ class DesktopController {
    * 页面载入失败不等于服务没起来：被新的导航打断（ERR_ABORTED）不用管，其余记日志、稍后再试一次。
    * 本机接口凭口令（ADR-0026）：每次载入先换一次性启动码，打开启动链接，本机服务发会话 Cookie 后跳回首页；换不到（旧版本的服务）时直接打开。
    */
-  private async loadApp(url: string): Promise<void> {
+  private async loadApp(url: string, next?: string): Promise<void> {
     const window = this.window;
     if (window === null || window.isDestroyed()) return;
+    const fallback = next === undefined ? url : new URL(next, url).toString();
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
-        this.log(`loading ${url}`);
+        this.log(`loading ${fallback}`);
         // 启动码只能用一次：每次尝试都重新换。日志里只记服务地址，不记启动码。
-        const target = (await this.launchUrlWithRetry(url)) ?? url;
+        const target = (await this.launchUrlWithRetry(url, next)) ?? fallback;
         if (window.isDestroyed() || this.baseUrl !== url) return;
         await window.loadURL(target);
-        this.log(`loaded ${url}`);
+        this.log(`loaded ${fallback}`);
         return;
       } catch (error) {
         // Electron 的报错里带着地址：去掉启动码再记。
         const message = (error instanceof Error ? error.message : String(error)).replace(/([?&]code=)[^&\s]*/g, "$1<redacted>");
         if (/ERR_ABORTED/.test(message)) return;
-        this.log(`loading ${url} failed: ${message}`);
+        this.log(`loading ${fallback} failed: ${message}`);
         await delay(1_000);
         if (window.isDestroyed() || this.baseUrl !== url) return;
       }
@@ -688,6 +697,7 @@ class DesktopController {
     window.on("session-end", () => {
       // Windows 注销 / 关机：拦不住，尽量把服务停干净。
       this.skipQuitConfirm = true;
+      this.remoteAccessWatcher?.stop();
       void this.server?.stop();
     });
     const contents = window.webContents;
@@ -794,6 +804,7 @@ class DesktopController {
     } finally {
       if (this.quitState !== "running") {
         this.quitState = "done";
+        this.remoteAccessWatcher?.stop();
         this.updater?.stop();
         this.tray?.destroy();
         this.tray = null;
@@ -807,6 +818,21 @@ class DesktopController {
         else app.quit();
       }
     }
+  }
+
+  /** 远程访问事件流监视器（P5）：隧道开着时阻止闲置休眠，远程操作时弹通知。 */
+  private createRemoteAccessWatcher(): RemoteAccessWatcher {
+    return new RemoteAccessWatcher({
+      authHeaders: () => localAuthHeaders(paths.dataDir),
+      powerSaveBlocker,
+      notifications: {
+        isSupported: () => Notification.isSupported(),
+        create: (options) => new Notification(options),
+      },
+      text: () => this.t().remoteAccess,
+      openRemoteAccessSettings: () => this.showWindow(REMOTE_ACCESS_SETTINGS_PATH),
+      log: (message) => this.log(message),
+    });
   }
 
   /** 应用内更新（D3，技术设计 §4.3）。 */
@@ -973,6 +999,7 @@ class DesktopController {
 
   private setBaseUrl(baseUrl: string | null): void {
     this.baseUrl = baseUrl;
+    this.remoteAccessWatcher?.setBaseUrl(baseUrl);
     this.refreshChrome();
   }
 

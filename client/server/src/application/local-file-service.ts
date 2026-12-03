@@ -27,6 +27,7 @@ export class LocalFileService {
    */
   async existing(paths: readonly string[]): Promise<ExistingFilesResponse> {
     return sortExisting(paths, async (path) => {
+      if (isNetworkPath(path)) throw new Error("network path");
       const absolutePath = this.absolute(path);
       if (isNetworkPath(absolutePath)) throw new Error("network path");
       return stat(absolutePath);
@@ -66,6 +67,15 @@ export class LocalFileService {
 
   private async requireFile(path: string): Promise<string> {
     const absolutePath = this.absolute(path);
+    // 与 existing() 一致：拒绝网络挂载路径（/net、/Network、UNC），避免触发外部连接或被挂死网络卷拖住。
+    if (isNetworkPath(path) || isNetworkPath(absolutePath)) {
+      throw new ApiError(
+        403,
+        "LOCAL_PATH_PERMISSION_DENIED",
+        (t) => t.workspace.localDirectory.permissionDenied,
+        { path },
+      );
+    }
     const info = await stat(absolutePath).catch((cause: unknown) => {
       throw new ApiError(404, "NOT_FOUND", (t) => t.workspace.path.notFound, { path }, { cause });
     });

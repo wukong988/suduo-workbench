@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { JsonValue } from "@suduo/client-contracts";
+import { parseStrictHostHostname } from "../http/loopback-guard.js";
 import type { ToolGrant, ToolTokenRegistry } from "./tool-tokens.js";
 
 /** MCP 的工具定义（tools/list 的一项）。 */
@@ -143,9 +144,21 @@ export function registerMcpEndpoint(
     }
   });
 
-  // 不提供服务端主动推送的 SSE 流（规范允许返回 405）。
-  server.get(MCP_ENDPOINT_PATH, async (_request, reply) => reply.code(405).send());
-  server.delete(MCP_ENDPOINT_PATH, async (_request, reply) => reply.code(200).send());
+  // 不提供服务端主动推送的 SSE 流（规范允许返回 405）；同样先走本机守卫，拒绝经远程隧道访问。
+  server.get(MCP_ENDPOINT_PATH, async (request, reply) => {
+    const rejection = guard(request);
+    if (rejection !== null) {
+      return reply.code(403).send(rpcError(null, -32000, rejection));
+    }
+    return reply.code(405).send();
+  });
+  server.delete(MCP_ENDPOINT_PATH, async (request, reply) => {
+    const rejection = guard(request);
+    if (rejection !== null) {
+      return reply.code(403).send(rpcError(null, -32000, rejection));
+    }
+    return reply.code(200).send();
+  });
 }
 
 function keyOf(sessionId: string, requestId: string | number): string {
@@ -182,12 +195,8 @@ function guard(request: FastifyRequest): string | null {
 }
 
 function isLoopbackHost(host: string): boolean {
-  try {
-    const hostname = new URL("http://" + host).hostname;
-    return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "[::1]" || hostname === "::1";
-  } catch {
-    return false;
-  }
+  const hostname = parseStrictHostHostname(host);
+  return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "[::1]" || hostname === "::1";
 }
 
 function sendResult(reply: FastifyReply, id: string | number | null, result: JsonValue): FastifyReply {

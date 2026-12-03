@@ -1,7 +1,8 @@
 import type { SessionDto } from "@suduo/client-contracts";
 import { Link } from "@tanstack/react-router";
-import { FileTextIcon, FolderGit2Icon, ForwardIcon, GitForkIcon, PanelRightIcon, PencilIcon, ScanSearchIcon, Share2Icon } from "lucide-react";
+import { FileTextIcon, FolderGit2Icon, ForwardIcon, GitForkIcon, PanelLeftOpenIcon, PanelRightIcon, PencilIcon, ScanSearchIcon, Share2Icon } from "lucide-react";
 import { useState } from "react";
+import { useTouchDevice } from "../../app/touch.js";
 import type { StreamNotice } from "../../event-projection/reducer.js";
 import { useLossCheck, useT } from "../../i18n/provider.js";
 import { sessionStatusLabel, type SessionUiStatus } from "../../ui/session-status.js";
@@ -29,6 +30,7 @@ export function SessionHeader({
   onRename,
   onOpenRequirement,
   onToggleInspector,
+  onExpandList,
   onContinue,
   onReview,
   onShare,
@@ -46,6 +48,8 @@ export function SessionHeader({
   onRename(title: string): void;
   onOpenRequirement(): void;
   onToggleInspector(): void;
+  /** 会话列表已收起时由会话页传入，在头部左上角提供展开按钮。 */
+  onExpandList?(): void;
   /** 交给另一个 Agent 接着做（多 Agent 协作 S7）；不传时不显示（房间任务、已删除的会话）。 */
   onContinue?(): void;
   /** 请另一个 Agent 评审（多 Agent 协作 S9）；不传时不显示（房间任务、评审会话、已删除的会话）。 */
@@ -71,6 +75,7 @@ export function SessionHeader({
 }) {
   const t = useT();
   const text = t.conversation.header;
+  const touch = useTouchDevice();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(session.title);
   // 正在改名时别的标签页切了语言：等改完再按新语言重建，免得改到一半的标题丢掉。
@@ -83,7 +88,20 @@ export function SessionHeader({
   const folder = projectRoot.split(/[\\/]/).filter(Boolean).at(-1) ?? projectRoot;
 
   return (
-    <header className="flex h-[52px] shrink-0 items-center gap-3 border-b border-border pr-3 pl-5">
+    <header className={cn("flex h-[52px] shrink-0 items-center gap-3 border-b border-border pr-3", onExpandList ? "pl-3" : "pl-5")}>
+      {onExpandList === undefined ? null : (
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          type="button"
+          aria-label={t.conversation.list.expand}
+          title={touch ? t.conversation.list.expand : t.conversation.list.expandTitle}
+          data-testid="session-list-expand"
+          onClick={onExpandList}
+        >
+          <PanelLeftOpenIcon />
+        </Button>
+      )}
       <SessionStatusDot status={status} />
       {editing ? (
         <>
@@ -91,7 +109,7 @@ export function SessionHeader({
           <input
             id="session-title-input"
             data-testid="session-title-input"
-            className="h-8 min-w-0 flex-1 rounded-sm border border-primary bg-card px-2 text-body font-semibold text-foreground outline-none"
+            className="h-8 min-w-0 flex-1 rounded-sm border border-primary bg-card px-2 text-body font-semibold text-foreground outline-none touch:text-[16px]"
             value={draft}
             maxLength={120}
             autoFocus
@@ -119,7 +137,7 @@ export function SessionHeader({
           {session.agentId === "codex" ? null : <AgentChip name={session.agent?.displayName ?? session.agentId} />}
           <button
             type="button"
-            className="inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-subtle-foreground opacity-0 outline-none group-hover/title:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-subtle-foreground opacity-0 outline-none group-hover/title:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring touch:opacity-100"
             data-testid="rename-session"
             aria-label={text.rename}
             title={text.rename}

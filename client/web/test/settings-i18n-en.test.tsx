@@ -105,6 +105,7 @@ describe("设置页：英文界面", () => {
       "AI agents",
       "Execution and safety",
       "Network proxy",
+      "Remote access",
       "My capabilities",
       "Lark",
       "Skills (Codex only)",

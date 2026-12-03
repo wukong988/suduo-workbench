@@ -62,6 +62,7 @@ export const settingsConnection = {
       signedOut: "已退出登录",
       failures: { start: "没能开始登录", signOut: "没能退出登录" },
       replacesApiKey: "登录后会替换现在的 API Key 登录。",
+      remoteOnly: "请在 Mac 上操作",
       reasons: { timeout: "10 分钟内没有完成授权", codexExited: "Codex 意外退出了", unknown: "原因不明" },
     },
   },

@@ -3,12 +3,44 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import { CheckIcon, CopyIcon } from "lucide-react";
+import { api } from "../api/client.js";
+import { ImageLightboxDialog } from "../components/ImageLightbox.js";
 import { useT } from "../i18n/provider.js";
 import { useFileExistence, type FileExistence } from "./file-existence.js";
 import { MarkdownLinkContext, type MarkdownLinkHandlers } from "./markdown-link-context.js";
-import { isLocalPath, markdownUrlTransform, pathTokenCandidates, resolveMarkdownLink, resolvePathText } from "./markdown-links.js";
+import {
+  isLocalPath,
+  markdownUrlTransform,
+  pathTokenCandidates,
+  resolveMarkdownImage,
+  resolveMarkdownLink,
+  resolvePathText,
+} from "./markdown-links.js";
 import { remarkMentions } from "./markdown-mentions.js";
 import { remarkFilePaths } from "./markdown-paths.js";
+
+interface LightboxImage {
+  title: string;
+  src: string;
+  downloadUrl: string;
+  downloadName: string;
+}
+
+interface MarkdownRenderContextValue {
+  projectId: string | undefined;
+  sessionId: string | undefined;
+  workRoot: string;
+  remote: boolean;
+  openLightbox(image: LightboxImage): void;
+}
+
+const MarkdownRenderContext = createContext<MarkdownRenderContextValue>({
+  projectId: undefined,
+  sessionId: undefined,
+  workRoot: "",
+  remote: false,
+  openLightbox: () => undefined,
+});
 
 /**
  * markdown 渲染：react-markdown + GFM + rehype-highlight
@@ -22,13 +54,41 @@ import { remarkFilePaths } from "./markdown-paths.js";
 export const Markdown = memo(function Markdown({
   text,
   highlights,
+  projectId,
+  sessionId,
+  workRoot,
+  remote,
 }: {
   text: string;
   /** 房间消息：要高亮的 @ 名字（不含 @）。调用方需保持数组引用稳定。 */
   highlights?: readonly string[];
+  /** 项目 ID（未传时回退到 MarkdownLinkContext）。 */
+  projectId?: string;
+  /** 会话工作目录 ID（未传时回退到 MarkdownLinkContext）。 */
+  sessionId?: string;
+  /** 工作目录绝对路径（未传时回退到 MarkdownLinkContext.projectRoot）。 */
+  workRoot?: string;
+  /** 是否远程访问（未传时回退到 MarkdownLinkContext.remote）。 */
+  remote?: boolean;
 }) {
-  const { files } = useContext(MarkdownLinkContext);
+  const linkContext = useContext(MarkdownLinkContext);
+  const { files } = linkContext;
   const detectPaths = files !== undefined;
+  const [lightbox, setLightbox] = useState<LightboxImage | null>(null);
+  const resolvedProjectId = projectId ?? linkContext.projectId;
+  const resolvedSessionId = sessionId ?? linkContext.sessionId;
+  const resolvedWorkRoot = workRoot ?? linkContext.projectRoot ?? "";
+  const resolvedRemote = remote ?? linkContext.remote ?? false;
+  const renderContext = useMemo<MarkdownRenderContextValue>(
+    () => ({
+      projectId: resolvedProjectId,
+      sessionId: resolvedSessionId,
+      workRoot: resolvedWorkRoot,
+      remote: resolvedRemote,
+      openLightbox: setLightbox,
+    }),
+    [resolvedProjectId, resolvedSessionId, resolvedWorkRoot, resolvedRemote],
+  );
   const remarkPlugins = useMemo(
     () => [
       remarkGfm,
@@ -38,39 +98,117 @@ export const Markdown = memo(function Markdown({
     [highlights, detectPaths],
   );
   return (
-    <div className="md">
-      <ReactMarkdown
-        skipHtml
-        remarkPlugins={remarkPlugins}
-        rehypePlugins={[rehypeHighlight]}
-        urlTransform={markdownUrlTransform}
-        components={{
-          a: MarkdownLink,
-          table: (props) => {
-            const { node, ...rest } = props;
-            void node;
-            return (
-              <div className="md-table-wrap">
-                <table {...rest} />
-              </div>
-            );
-          },
-          pre: PreBlock,
-          code: CodeElement,
-          span: SpanElement,
-        }}
-      >
-        {text}
-      </ReactMarkdown>
-    </div>
+    <MarkdownRenderContext.Provider value={renderContext}>
+      <div className="md">
+        <ReactMarkdown
+          skipHtml
+          remarkPlugins={remarkPlugins}
+          rehypePlugins={[rehypeHighlight]}
+          urlTransform={markdownUrlTransform}
+          components={{
+            a: MarkdownLink,
+            img: MarkdownImage,
+            table: (props) => {
+              const { node, ...rest } = props;
+              void node;
+              return (
+                <div className="md-table-wrap">
+                  <table {...rest} />
+                </div>
+              );
+            },
+            pre: PreBlock,
+            code: CodeElement,
+            span: SpanElement,
+          }}
+        >
+          {text}
+        </ReactMarkdown>
+      </div>
+      {lightbox === null ? null : (
+        <ImageLightboxDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setLightbox(null);
+          }}
+          title={lightbox.title}
+          src={lightbox.src}
+          downloadUrl={lightbox.downloadUrl}
+          downloadName={lightbox.downloadName}
+        />
+      )}
+    </MarkdownRenderContext.Provider>
   );
 });
+
+/** 站内地址：本机服务自己的接口与静态资源，图片原样显示。 */
+function isSiteWebPath(src: string | undefined): boolean {
+  return src !== undefined && /^\/(?:api|assets)\//.test(src);
+}
+
+function fileNameOf(path: string): string {
+  const clean = path.split(/[?#]/, 1)[0] ?? path;
+  return clean.split("/").at(-1) || path;
+}
+
+/** Markdown 图片：本机路径（项目内 / 项目外 / file://）映射到同源 raw 地址，点击用 ImageLightbox 打开。 */
+function MarkdownImage(props: ComponentProps<"img"> & { node?: unknown }) {
+  const { node, src, alt, ...rest } = props;
+  void node;
+  const t = useT();
+  const { projectId, sessionId, workRoot, openLightbox } = useContext(MarkdownRenderContext);
+  // 只在本机工作区里（会话回答、文件预览，带着项目）把本机路径换成 raw 地址；讨论、需求评论这类别人写的内容照原样，
+  // 免得一打开页面就按别人写的路径去读这台电脑上的文件。站内地址（/api/、/assets/）本来就能显示，也不换。
+  if (projectId === undefined || projectId === "" || isSiteWebPath(src)) {
+    return <img {...rest} src={src} alt={alt ?? ""} />;
+  }
+  const target = resolveMarkdownImage(src, workRoot);
+  if (target.kind === "blocked") {
+    return alt ? <span className="text-muted-foreground">{alt}</span> : null;
+  }
+
+  let resolvedSrc: string;
+  let downloadUrl: string;
+  let downloadName: string;
+  if (target.kind === "external") {
+    resolvedSrc = target.src;
+    downloadUrl = target.src;
+    downloadName = fileNameOf(target.src);
+  } else if (target.kind === "local") {
+    resolvedSrc = api.localFileRawUrl(target.path);
+    downloadUrl = api.localFileRawUrl(target.path, { download: true });
+    downloadName = fileNameOf(target.path);
+  } else {
+    const scope = target.path.startsWith(".suduo/attachments/") ? undefined : sessionId;
+    resolvedSrc = api.fileRawUrl(projectId, target.path, scope);
+    downloadUrl = api.fileRawUrl(projectId, target.path, scope, { download: true });
+    downloadName = fileNameOf(target.path);
+  }
+
+  const label = alt !== undefined && alt.trim() !== "" ? alt : downloadName;
+  return (
+    <button
+      type="button"
+      className="inline-block max-w-full cursor-zoom-in rounded-md border-0 bg-transparent p-0 align-middle outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      aria-label={t.feedback.markdown.imageZoomHint(label)}
+      onClick={() => openLightbox({ title: label, src: resolvedSrc, downloadUrl, downloadName })}
+    >
+      <img
+        {...rest}
+        src={resolvedSrc}
+        alt={alt ?? ""}
+        className="max-h-[420px] max-w-full rounded-md border border-border bg-muted object-contain"
+      />
+    </button>
+  );
+}
 
 function MarkdownLink(props: ComponentProps<"a"> & { node?: unknown }) {
   const { node, href, children, ...rest } = props;
   void node;
-  const { onOpenPath, projectRoot } = useContext(MarkdownLinkContext);
-  const target = resolveMarkdownLink(href, projectRoot ?? "");
+  const { onOpenPath } = useContext(MarkdownLinkContext);
+  const { workRoot, remote } = useContext(MarkdownRenderContext);
+  const target = resolveMarkdownLink(href, workRoot);
   // 项目外的路径确认存在才变成链接；项目内的照旧直接可点，确认结果只用来分出目录。
   const existence = useFileExistence(target.kind === "file" && onOpenPath !== undefined ? target.path : null);
   if (target.kind === "external") {
@@ -79,9 +217,14 @@ function MarkdownLink(props: ComponentProps<"a"> & { node?: unknown }) {
   if (target.kind === "anchor") {
     return <a {...rest} href={target.href}>{children}</a>;
   }
+  const directory = existence === "directory";
+  // 远程时目录不可点，显示为普通文字。
+  if (remote && directory) {
+    return <span title={href ?? undefined}>{children}</span>;
+  }
   if (target.kind === "file" && onOpenPath !== undefined && (!isLocalPath(target.path) || found(existence))) {
     return (
-      <PathButton path={target.path} line={target.line} directory={existence === "directory"} onOpenPath={onOpenPath}>
+      <PathButton path={target.path} line={target.line} directory={directory} remote={remote} onOpenPath={onOpenPath}>
         {children}
       </PathButton>
     );
@@ -98,26 +241,36 @@ function found(existence: FileExistence | null): existence is "file" | "director
 }
 
 /**
- * 路径链接：文件单击在右侧文件面板预览并定位到行，⌘ / Ctrl 单击项目内用本机编辑器打开、项目外在文件管理器里显示；
- * 目录单击在文件管理器里打开。
+ * 路径链接：文件单击在右侧文件面板预览并定位到行，本机时 ⌘ / Ctrl 单击项目内用本机编辑器打开、项目外在文件管理器里显示；
+ * 远程时 ⌘ / Ctrl 单击也按普通单击走右侧预览；目录仅本机可点（在文件管理器里打开）。
  */
 function PathButton({
   path,
   line,
   directory = false,
+  remote = false,
   onOpenPath,
   children,
 }: {
   path: string;
   line: number | null;
   directory?: boolean;
+  remote?: boolean;
   onOpenPath: NonNullable<MarkdownLinkHandlers["onOpenPath"]>;
   children: ReactNode;
 }) {
   const t = useT();
   const text = t.feedback.markdown;
   const where = line === null ? path : text.pathAtLine(path, line);
-  const hint = directory ? text.directoryHint : isLocalPath(path) ? text.localPathHint : text.pathHint;
+  const hint = remote
+    ? isLocalPath(path)
+      ? text.remoteLocalPathHint
+      : text.remotePathHint
+    : directory
+      ? text.directoryHint
+      : isLocalPath(path)
+        ? text.localPathHint
+        : text.pathHint;
   return (
     <button
       type="button"
@@ -127,7 +280,10 @@ function PathButton({
       data-line={line ?? undefined}
       data-directory={directory ? "true" : undefined}
       onClick={(event: MouseEvent) =>
-        onOpenPath(path, line, { external: event.metaKey || event.ctrlKey, ...(directory ? { directory: true } : {}) })
+        onOpenPath(path, line, {
+          external: remote ? false : event.metaKey || event.ctrlKey,
+          ...(directory ? { directory: true } : {}),
+        })
       }
     >
       {children}
@@ -143,14 +299,16 @@ function CodeElement(props: ComponentProps<"code"> & { node?: unknown }) {
   const { node, children, ...rest } = props;
   void node;
   const insidePre = useContext(InsidePre);
-  const { onOpenPath, projectRoot, files } = useContext(MarkdownLinkContext);
+  const { onOpenPath, files } = useContext(MarkdownLinkContext);
+  const { workRoot, remote } = useContext(MarkdownRenderContext);
   const text = typeof children === "string" ? children : null;
-  const reference = !insidePre && files !== undefined && text !== null ? resolvePathText(text, projectRoot ?? "") : null;
+  const reference = !insidePre && files !== undefined && text !== null ? resolvePathText(text, workRoot) : null;
   const existence = useFileExistence(reference?.path ?? null);
   const code = <code {...rest}>{children}</code>;
-  if (reference === null || !found(existence) || onOpenPath === undefined) return code;
+  const directory = existence === "directory";
+  if (reference === null || !found(existence) || onOpenPath === undefined || (remote && directory)) return code;
   return (
-    <PathButton path={reference.path} line={reference.line} directory={existence === "directory"} onOpenPath={onOpenPath}>
+    <PathButton path={reference.path} line={reference.line} directory={directory} remote={remote} onOpenPath={onOpenPath}>
       {code}
     </PathButton>
   );
@@ -166,8 +324,9 @@ function SpanElement(props: ComponentProps<"span"> & { node?: unknown; "data-pat
 }
 
 function PathToken({ token }: { token: string }) {
-  const { onOpenPath, projectRoot } = useContext(MarkdownLinkContext);
-  const candidates = useMemo(() => pathTokenCandidates(token, projectRoot ?? ""), [token, projectRoot]);
+  const { onOpenPath } = useContext(MarkdownLinkContext);
+  const { workRoot, remote } = useContext(MarkdownRenderContext);
+  const candidates = useMemo(() => pathTokenCandidates(token, workRoot), [token, workRoot]);
   // 候选最多 4 个，固定顺序调用 hook。
   const existence = [
     useFileExistence(candidates[0]?.path ?? null),
@@ -187,11 +346,11 @@ function PathToken({ token }: { token: string }) {
     }
     if (state !== "missing") break;
   }
-  if (chosen === null || onOpenPath === undefined) return <>{token}</>;
+  if (chosen === null || onOpenPath === undefined || (remote && directory)) return <>{token}</>;
   return (
     <>
       {chosen.before}
-      <PathButton path={chosen.path} line={chosen.line} directory={directory} onOpenPath={onOpenPath}>
+      <PathButton path={chosen.path} line={chosen.line} directory={directory} remote={remote} onOpenPath={onOpenPath}>
         {chosen.text}
       </PathButton>
       {chosen.after}

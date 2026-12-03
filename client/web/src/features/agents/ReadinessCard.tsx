@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { api } from "../../api/client.js";
+import { isRemote } from "../../app/remote.js";
 import { reportFailure } from "../../feedback/report.js";
 import type { Messages } from "../../i18n/messages/index.js";
 import { useT } from "../../i18n/provider.js";
@@ -180,6 +181,13 @@ export function ReadinessCard({
         {text.actions.login}
       </Button>,
     );
+    if (isRemote()) {
+      actions.push(
+        <span key="remote-hint" className="text-caption text-muted-foreground" data-testid="readiness-login-remote-hint">
+          {t.agents.section.remoteOnly}
+        </span>,
+      );
+    }
     if (SUDUO_KEY_AGENT_IDS.includes(agent.id)) {
       actions.push(
         <Button key="key" size="sm" variant="ghost" onClick={goAccess} data-testid="readiness-use-key">

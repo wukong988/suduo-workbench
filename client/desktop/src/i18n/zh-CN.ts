@@ -1,3 +1,5 @@
+import type { RemoteAccessAction } from "@suduo/client-contracts";
+
 /**
  * 桌面外壳自己的文字（菜单、托盘、提示框、启动页与失败页）。中文为样板，英文须同形（test/i18n.test.ts）。
  * 界面里的文字仍在前端字典里；这里只放网页之外、由外壳画出来的部分。
@@ -97,6 +99,28 @@ export const zhCN = {
     body: (where: string) => `进行中的会话不会中断，房间里共享的 Agent 继续响应。可以从${where}的图标打开或退出。`,
     whereMac: "菜单栏",
     whereWindows: "任务栏通知区域",
+  },
+  /** 远程访问（P5）：远程设备执行管理操作时的系统通知。 */
+  remoteAccess: {
+    notificationTitle: "SuDuo 远程访问",
+    actions: {
+      pair_device: (device: string, detail: string | null) =>
+        detail ? `${device} 配对了新设备 ${detail}` : `${device} 配对了新设备`,
+      remove_device: (device: string, detail: string | null) =>
+        detail ? `${device} 移除了设备 ${detail}` : `${device} 移除了已配对设备`,
+      enable: (device: string, detail: string | null) =>
+        detail ? `${device} 开启了远程访问（${detail}）` : `${device} 开启了远程访问`,
+      disable: (device: string, detail: string | null) =>
+        detail ? `${device} 关闭了远程访问（${detail}）` : `${device} 关闭了远程访问`,
+      login: (device: string, detail: string | null) =>
+        detail ? `${device} 发起了 Cloudflare 登录（${detail}）` : `${device} 发起了 Cloudflare 登录`,
+      create_tunnel: (device: string, detail: string | null) =>
+        detail ? `${device} 创建了远程访问隧道 ${detail}` : `${device} 创建了远程访问隧道`,
+      unbind: (device: string, detail: string | null) =>
+        detail ? `${device} 解绑了 Cloudflare 账号（${detail}）` : `${device} 解绑了 Cloudflare 账号`,
+      set_cloudflared_path: (device: string, detail: string | null) =>
+        detail ? `${device} 修改了 cloudflared 路径（${detail}）` : `${device} 修改了 cloudflared 路径`,
+    } satisfies Record<RemoteAccessAction, (device: string, detail: string | null) => string>,
   },
 };
 

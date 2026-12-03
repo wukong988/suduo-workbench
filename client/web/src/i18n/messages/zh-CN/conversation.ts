@@ -13,6 +13,10 @@ export const conversation = {
     label: "会话列表",
     title: "会话",
     create: "新建",
+    collapse: "收起会话列表",
+    collapseTitle: "收起会话列表（⌘B）",
+    expand: "展开会话列表",
+    expandTitle: "展开会话列表（⌘B）",
     searchLabel: "搜索会话",
     searchPlaceholder: "搜索会话、需求编号或成员任务",
     clearSearch: "清除搜索",
@@ -250,7 +254,8 @@ export const conversation = {
     },
     placeholder: {
       title: "选一个会话继续",
-      description: "从左侧列表打开会话；也可以在需求页从某个需求开始会话，或者新建一个项目会话。按 ⌘B 收起或展开列表。",
+      description: "从左侧列表打开会话；也可以在需求页从某个需求开始会话，或者新建一个项目会话。点列表右上角按钮或按 ⌘B 收起或展开列表。",
+      descriptionTouch: "从左侧列表打开会话；也可以在需求页从某个需求开始会话，或者新建一个项目会话。点列表右上角按钮收起或展开列表。",
     },
     deleteConfirm: {
       title: (title: string) => `删除会话「${title}」？`,

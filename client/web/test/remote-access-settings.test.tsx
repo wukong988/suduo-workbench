@@ -1,0 +1,742 @@
+// @vitest-environment jsdom
+
+import type {
+  AgentDto,
+  RemoteAccessAction,
+  RemoteAccessState,
+  RemoteDevicesResponse,
+} from "@suduo/client-contracts";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const ApiClientErrorMock = vi.hoisted(
+  () =>
+    class ApiClientError extends Error {
+      constructor(
+        readonly status: number,
+        readonly code: string,
+        message: string,
+        readonly details?: Record<string, unknown>,
+      ) {
+        super(message);
+        this.name = "ApiClientError";
+      }
+    },
+);
+
+const apiMocks = vi.hoisted(() => ({
+  agentSettings: vi.fn(),
+  codexAccount: vi.fn(),
+  codexModels: vi.fn(),
+  codexStatusUrl: vi.fn(),
+  getSettings: vi.fn(),
+  listMcpServers: vi.fn(),
+  listRequirementsMappingsVerified: vi.fn(),
+  modelProvider: vi.fn(),
+  requirementsSettings: vi.fn(),
+  larkConnection: vi.fn(),
+  getRemoteAccess: vi.fn(),
+  remoteAccessEventsUrl: vi.fn(),
+  setRemoteAccessCloudflared: vi.fn(),
+  startRemoteAccessLogin: vi.fn(),
+  createRemoteAccessTunnel: vi.fn(),
+  setRemoteAccessEnabled: vi.fn(),
+  unbindRemoteAccess: vi.fn(),
+  createRemotePairingCode: vi.fn(),
+  listRemoteDevices: vi.fn(),
+  removeRemoteDevice: vi.fn(),
+  startCodexLogin: vi.fn(),
+  codexLoginStatus: vi.fn(),
+  cancelCodexLogin: vi.fn(),
+  codexLogout: vi.fn(),
+  loginAgent: vi.fn(),
+  recheckAgent: vi.fn(),
+  agentFolderTrust: vi.fn(),
+}));
+
+const toastMocks = vi.hoisted(() => ({
+  toast: vi.fn(),
+  success: vi.fn(),
+  error: vi.fn(),
+  warning: vi.fn(),
+}));
+
+vi.mock("../src/api/client.js", () => ({ api: apiMocks, ApiClientError: ApiClientErrorMock }));
+vi.mock("sonner", () => ({
+  toast: Object.assign(toastMocks.toast, {
+    success: toastMocks.success,
+    error: toastMocks.error,
+    warning: toastMocks.warning,
+  }),
+  Toaster: () => null,
+}));
+
+import { applyLocalePreference } from "../src/i18n/locale.js";
+import { searchSettings, settingsSections } from "../src/features/settings/sections.js";
+import { ChatGptAccountRow } from "../src/features/settings/sections/ChatGptAccount.js";
+import { AgentLoginRow } from "../src/features/settings/sections/agents/AccessPanel.js";
+import { ReadinessCard } from "../src/features/agents/ReadinessCard.js";
+import {
+  buttonByText,
+  click,
+  localSettings,
+  MockEventSource,
+  modelProviderSettings,
+  renderSettings,
+  requirementsSettings,
+  setInputValue,
+  settle,
+  type SettingsHarness,
+} from "./settings-harness.js";
+
+/** 设置 › 远程访问（P4）：7 种状态、cloudflared 路径、登录、建隧道冲突/再登录、配对二维码、设备与记录、远程断开确认、SSE、远程登录提示。 */
+
+const CJK = /[\u3000-\u303f\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]/;
+const originalLocation = window.location;
+
+function setHostname(hostname: string): void {
+  Object.defineProperty(window, "location", {
+    configurable: true,
+    value: {
+      ...originalLocation,
+      hostname,
+      href: `https://${hostname}/`,
+      origin: `https://${hostname}`,
+      reload: vi.fn(),
+    },
+  });
+}
+
+function restoreHostname(): void {
+  Object.defineProperty(window, "location", {
+    configurable: true,
+    value: originalLocation,
+  });
+}
+
+function makeState(patch: Partial<RemoteAccessState> = {}): RemoteAccessState {
+  return {
+    status: "connected",
+    enabled: true,
+    hostname: "su.example.com",
+    cloudflared: { path: "/opt/homebrew/bin/cloudflared", version: "2026.2.0" },
+    login: null,
+    error: null,
+    ...patch,
+  };
+}
+
+function makeDevices(patch: Partial<RemoteDevicesResponse> = {}): RemoteDevicesResponse {
+  return {
+    devices: [
+      {
+        id: "dev-ipad",
+        name: "Safari on iPad",
+        pairedAt: "2026-12-01T08:00:00.000Z",
+        pairedBy: { kind: "local" },
+        lastUsedAt: new Date(Date.now() - 2 * 60_000).toISOString(),
+        current: true,
+      },
+      {
+        id: "dev-iphone",
+        name: "Safari on iPhone",
+        pairedAt: "2026-12-01T09:00:00.000Z",
+        pairedBy: { kind: "device", deviceId: "dev-ipad", name: "Safari on iPad" },
+        lastUsedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+        current: false,
+      },
+    ],
+    activity: [
+      {
+        at: new Date(Date.now() - 60_000).toISOString(),
+        deviceId: "dev-ipad",
+        deviceName: "Safari on iPad",
+        action: "pair_device",
+        detail: "Safari on iPhone",
+      },
+      {
+        at: new Date(Date.now() - 120_000).toISOString(),
+        deviceId: "dev-ipad",
+        deviceName: "Safari on iPad",
+        action: "create_tunnel",
+        detail: "su.example.com",
+      },
+    ],
+    currentDeviceId: "dev-ipad",
+    ...patch,
+  };
+}
+
+class TrackingEventSource extends MockEventSource {
+  static tracked: TrackingEventSource[] = [];
+  closed = false;
+  constructor(url: string) {
+    super(url);
+    TrackingEventSource.tracked.push(this);
+  }
+  override close() {
+    this.closed = true;
+  }
+}
+
+let harness: SettingsHarness | null = null;
+let standaloneRoot: Root | null = null;
+let standaloneNode: HTMLDivElement | null = null;
+
+async function openSection(): Promise<SettingsHarness> {
+  harness = await renderSettings("/settings/remote-access");
+  await settle();
+  return harness;
+}
+
+async function renderStandalone(node: ReactNode): Promise<HTMLDivElement> {
+  standaloneNode = document.createElement("div");
+  document.body.append(standaloneNode);
+  standaloneRoot = createRoot(standaloneNode);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  await act(async () => standaloneRoot?.render(<QueryClientProvider client={client}>{node}</QueryClientProvider>));
+  await settle();
+  return standaloneNode;
+}
+
+const group = () => document.querySelector<HTMLElement>('[data-testid="settings-group-remote-access"]')!;
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  localStorage.clear();
+  applyLocalePreference("zh-CN");
+  setHostname("127.0.0.1");
+  TrackingEventSource.tracked = [];
+  MockEventSource.instances = [];
+  vi.stubGlobal("EventSource", TrackingEventSource);
+
+  apiMocks.agentSettings.mockResolvedValue({ defaultAgentId: "codex", agents: [] });
+  apiMocks.codexModels.mockResolvedValue({ models: [], items: [] });
+  apiMocks.codexStatusUrl.mockReturnValue("/api/v1/codex/status");
+  apiMocks.getSettings.mockResolvedValue(localSettings());
+  apiMocks.listMcpServers.mockResolvedValue({ items: [], statusAvailable: true });
+  apiMocks.listRequirementsMappingsVerified.mockResolvedValue({ items: [] });
+  apiMocks.modelProvider.mockResolvedValue(modelProviderSettings());
+  apiMocks.requirementsSettings.mockResolvedValue(requirementsSettings());
+  apiMocks.larkConnection.mockResolvedValue({
+    kind: "no_app",
+    app: null,
+    user: null,
+    authorizedAt: null,
+    accessExpiresAt: null,
+    refreshExpiresAt: null,
+    grantedScopes: [],
+    missingScopes: [],
+    reason: null,
+    reloginSince: null,
+    pendingLogin: null,
+    proxyNote: null,
+    saveFailed: false,
+  });
+  apiMocks.getRemoteAccess.mockResolvedValue(makeState());
+  apiMocks.remoteAccessEventsUrl.mockReturnValue("/api/v1/remote-access/events?locale=zh-CN");
+  apiMocks.listRemoteDevices.mockResolvedValue(makeDevices());
+  apiMocks.setRemoteAccessEnabled.mockResolvedValue(makeState({ status: "off", enabled: false }));
+  apiMocks.setRemoteAccessCloudflared.mockResolvedValue(makeState({ status: "signed_out", enabled: false, hostname: null }));
+  apiMocks.startRemoteAccessLogin.mockResolvedValue({
+    url: "https://dash.cloudflare.com/argotunnel?token=abc",
+    expiresAt: new Date(Date.now() + 8 * 60_000).toISOString(),
+  });
+  apiMocks.createRemoteAccessTunnel.mockResolvedValue({ state: makeState(), conflict: null });
+  apiMocks.unbindRemoteAccess.mockResolvedValue({
+    state: makeState({ status: "signed_out", enabled: false, hostname: null }),
+    tunnelDeleted: true,
+    dnsRecordHostname: "su.example.com",
+  });
+  apiMocks.createRemotePairingCode.mockResolvedValue({
+    url: "https://su.example.com/auth/pair?code=secret-code",
+    expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+  });
+  apiMocks.removeRemoteDevice.mockResolvedValue(undefined);
+  apiMocks.codexAccount.mockResolvedValue({ mode: "none", email: null, plan: null, requiresOpenaiAuth: true });
+  apiMocks.agentFolderTrust.mockResolvedValue({ state: "not_applicable" });
+});
+
+afterEach(async () => {
+  await harness?.unmount();
+  harness = null;
+  await act(async () => standaloneRoot?.unmount());
+  standaloneRoot = null;
+  standaloneNode?.remove();
+  standaloneNode = null;
+  restoreHostname();
+  vi.useRealTimers();
+  vi.clearAllMocks();
+  vi.unstubAllGlobals();
+  applyLocalePreference("zh-CN");
+});
+
+describe("分组登记与搜索", () => {
+  it("本机和远程都列出「远程访问」分组，且在网络代理之后，搜索能搜到", async () => {
+    setHostname("127.0.0.1");
+    const localIds = settingsSections(undefined, false).map((s) => s.id);
+    expect(localIds).toContain("remote-access");
+    expect(localIds.indexOf("remote-access")).toBe(localIds.indexOf("proxy") + 1);
+
+    setHostname("su.example.com");
+    const remoteIds = settingsSections(undefined, false).map((s) => s.id);
+    expect(remoteIds).toContain("remote-access");
+
+    const results = searchSettings("远程访问");
+    expect(results.some((item) => item.section === "remote-access")).toBe(true);
+    expect(searchSettings("Cloudflare").some((item) => item.section === "remote-access")).toBe(true);
+    expect(searchSettings("paired devices").some((item) => item.section === "remote-access")).toBe(true);
+
+    // 侧栏导航在本机与远程都有 remote-access 入口。
+    await openSection();
+    expect(document.querySelector('[data-testid="settings-nav-remote-access"]')).not.toBeNull();
+  });
+});
+
+describe("7 种状态渲染", () => {
+  const cases: Array<{ status: RemoteAccessState["status"]; label: string; patch: Partial<RemoteAccessState> }> = [
+    { status: "not_installed", label: "未安装 cloudflared", patch: { status: "not_installed", enabled: false, hostname: null, cloudflared: null } },
+    { status: "signed_out", label: "未登录 Cloudflare", patch: { status: "signed_out", enabled: false, hostname: null } },
+    { status: "no_tunnel", label: "未建立隧道", patch: { status: "no_tunnel", enabled: false, hostname: null } },
+    { status: "off", label: "已关闭", patch: { status: "off", enabled: false, hostname: "su.example.com" } },
+    { status: "connecting", label: "正在连接", patch: { status: "connecting", enabled: true, hostname: "su.example.com" } },
+    { status: "connected", label: "已连接", patch: { status: "connected", enabled: true, hostname: "su.example.com" } },
+    {
+      status: "error",
+      label: "连接出错",
+      patch: {
+        status: "error",
+        enabled: true,
+        hostname: "su.example.com",
+        error: { message: "tunnel exited with code 1", recentOutput: ["ERR connection refused", "INF retrying"] },
+      },
+    },
+  ];
+
+  for (const item of cases) {
+    it(`渲染 ${item.status} 状态`, async () => {
+      apiMocks.getRemoteAccess.mockResolvedValue(makeState(item.patch));
+      await openSection();
+      const pill = group().querySelector('[data-testid="remote-access-status"]');
+      expect(pill?.getAttribute("data-status")).toBe(item.status);
+      expect(pill?.textContent).toContain(item.label);
+      expect(group().querySelector('[data-testid="remote-access-notice"]')?.textContent).toContain("流量经过 Cloudflare");
+
+      const urlNode = group().querySelector('[data-testid="remote-access-url"]');
+      if (item.status === "connecting" || item.status === "connected") {
+        expect(urlNode?.textContent).toBe("https://su.example.com");
+        expect(group().querySelector('[data-testid="remote-access-copy-url"]')).not.toBeNull();
+      } else {
+        expect(urlNode).toBeNull();
+      }
+
+      const toggle = group().querySelector('[data-testid="remote-access-toggle"]');
+      if (item.status === "off" || item.status === "connecting" || item.status === "connected" || item.status === "error") {
+        expect(toggle).not.toBeNull();
+      } else {
+        expect(toggle).toBeNull();
+      }
+
+      const pairButton = group().querySelector<HTMLButtonElement>('[data-testid="remote-access-pair-button"]');
+      if (item.status === "connected") {
+        expect(pairButton?.disabled).toBe(false);
+        expect(group().querySelector('[data-testid="remote-access-pair-hint"]')).toBeNull();
+      } else {
+        expect(pairButton?.disabled).toBe(true);
+        expect(group().querySelector('[data-testid="remote-access-pair-hint"]')?.textContent).toContain("连上后才能配对");
+      }
+    });
+  }
+
+  it("error 状态可展开最近输出并点重试重新开启", async () => {
+    apiMocks.getRemoteAccess.mockResolvedValue(
+      makeState({
+        status: "error",
+        enabled: true,
+        error: { message: "dial tcp timeout", recentOutput: ["line 1", "line 2"] },
+      }),
+    );
+    apiMocks.setRemoteAccessEnabled.mockResolvedValue(makeState({ status: "connecting", enabled: true }));
+    await openSection();
+
+    expect(group().querySelector('[data-testid="remote-access-error"]')?.textContent).toContain("dial tcp timeout");
+    await click(group().querySelector('[data-testid="remote-access-error-toggle"]'));
+    expect(group().querySelector('[data-testid="remote-access-error-output"]')?.textContent).toContain("line 1\nline 2");
+
+    await click(group().querySelector('[data-testid="remote-access-retry"]'));
+    expect(apiMocks.setRemoteAccessEnabled).toHaveBeenCalledWith({ enabled: true });
+    expect(group().querySelector('[data-testid="remote-access-status"]')?.getAttribute("data-status")).toBe("connecting");
+  });
+});
+
+describe("cloudflared 与 Cloudflare 登录", () => {
+  it("cloudflared 未找到时显示安装说明并支持手动路径提交", async () => {
+    apiMocks.getRemoteAccess.mockResolvedValue(
+      makeState({ status: "not_installed", enabled: false, hostname: null, cloudflared: null }),
+    );
+    apiMocks.setRemoteAccessCloudflared.mockResolvedValue(
+      makeState({
+        status: "signed_out",
+        enabled: false,
+        hostname: null,
+        cloudflared: { path: "/usr/local/bin/cloudflared", version: "2026.2.0" },
+      }),
+    );
+    await openSection();
+
+    const notInstalled = group().querySelector('[data-testid="remote-access-not-installed"]');
+    expect(notInstalled?.textContent).toContain("没找到 cloudflared");
+    expect(notInstalled?.textContent).toContain("brew install cloudflared");
+
+    const input = group().querySelector<HTMLInputElement>('[data-testid="remote-access-cloudflared-path"]');
+    await act(async () => setInputValue(input, "/usr/local/bin/cloudflared"));
+    await click(group().querySelector('[data-testid="remote-access-cloudflared-detect"]'));
+
+    expect(apiMocks.setRemoteAccessCloudflared).toHaveBeenCalledWith({ path: "/usr/local/bin/cloudflared" });
+    expect(group().querySelector('[data-testid="remote-access-status"]')?.getAttribute("data-status")).toBe("signed_out");
+    expect(group().querySelector('[data-testid="remote-access-cloudflared-info"]')?.textContent).toContain("/usr/local/bin/cloudflared");
+  });
+
+  it("Cloudflare 登录显示授权链接（新标签页打开）与倒计时", async () => {
+    const expiresAt = new Date(Date.now() + 7 * 60_000 + 30_000).toISOString();
+    apiMocks.getRemoteAccess.mockResolvedValue(
+      makeState({ status: "signed_out", enabled: false, hostname: null, login: null }),
+    );
+    apiMocks.startRemoteAccessLogin.mockResolvedValue({
+      url: "https://dash.cloudflare.com/argotunnel?token=xyz",
+      expiresAt,
+    });
+    await openSection();
+
+    await click(group().querySelector('[data-testid="remote-access-login-start"]'));
+    expect(apiMocks.startRemoteAccessLogin).toHaveBeenCalledTimes(1);
+
+    const link = group().querySelector<HTMLAnchorElement>('[data-testid="remote-access-login-url"]');
+    expect(link?.getAttribute("href")).toBe("https://dash.cloudflare.com/argotunnel?token=xyz");
+    expect(link?.getAttribute("target")).toBe("_blank");
+    const countdown = group().querySelector('[data-testid="remote-access-login-countdown"]');
+    expect(countdown?.textContent).toMatch(/剩余 7:\d\d/);
+    expect(group().querySelector('[data-testid="remote-access-login-pending"]')?.textContent).toContain("Authorize");
+  });
+});
+
+describe("建立隧道与改域名", () => {
+  it("建隧道遇到 conflict 时展示现有记录与原话，点覆盖带 overwrite: true 重发", async () => {
+    apiMocks.getRemoteAccess.mockResolvedValue(
+      makeState({ status: "no_tunnel", enabled: false, hostname: null }),
+    );
+    apiMocks.createRemoteAccessTunnel
+      .mockResolvedValueOnce({
+        state: makeState({ status: "no_tunnel", enabled: false, hostname: null }),
+        conflict: {
+          message: "Failed to add route: record already exists",
+          records: [{ type: "CNAME", value: "old.example.com" }],
+        },
+      })
+      .mockResolvedValueOnce({
+        state: makeState({ status: "connecting", enabled: true, hostname: "su.example.com" }),
+        conflict: null,
+      });
+
+    await openSection();
+    const input = group().querySelector<HTMLInputElement>('[data-testid="remote-access-hostname-input"]');
+    await act(async () => setInputValue(input, "su.example.com"));
+    await click(group().querySelector('[data-testid="remote-access-tunnel-create"]'));
+
+    expect(apiMocks.createRemoteAccessTunnel).toHaveBeenNthCalledWith(1, { hostname: "su.example.com" });
+    const conflictBox = group().querySelector('[data-testid="remote-access-conflict"]');
+    expect(conflictBox?.textContent).toContain("CNAME");
+    expect(conflictBox?.textContent).toContain("old.example.com");
+    expect(conflictBox?.textContent).toContain("Failed to add route: record already exists");
+
+    await click(group().querySelector('[data-testid="remote-access-conflict-overwrite"]'));
+    expect(apiMocks.createRemoteAccessTunnel).toHaveBeenNthCalledWith(2, { hostname: "su.example.com", overwrite: true });
+    expect(group().querySelector('[data-testid="remote-access-conflict"]')).toBeNull();
+    expect(group().querySelector('[data-testid="remote-access-status"]')?.getAttribute("data-status")).toBe("connecting");
+  });
+
+  it("改域名收到 REMOTE_ACCESS_LOGIN_REQUIRED 时出现再登录提示与登录按钮", async () => {
+    apiMocks.getRemoteAccess.mockResolvedValue(makeState({ status: "connected", enabled: true, hostname: "su.example.com" }));
+    apiMocks.createRemoteAccessTunnel.mockRejectedValueOnce(
+      new ApiClientErrorMock(400, "REMOTE_ACCESS_LOGIN_REQUIRED", "login required"),
+    );
+
+    await openSection();
+    await click(group().querySelector('[data-testid="remote-access-change-hostname"]'));
+    const input = group().querySelector<HTMLInputElement>('[data-testid="remote-access-hostname-input"]');
+    await act(async () => setInputValue(input, "new.example.com"));
+    await click(group().querySelector('[data-testid="remote-access-tunnel-create"]'));
+
+    const banner = group().querySelector('[data-testid="remote-access-login-required"]');
+    expect(banner?.textContent).toContain("改域名要再登录一次 Cloudflare");
+
+    await click(group().querySelector('[data-testid="remote-access-relogin"]'));
+    expect(apiMocks.startRemoteAccessLogin).toHaveBeenCalledTimes(1);
+    expect(group().querySelector('[data-testid="remote-access-login-url"]')).not.toBeNull();
+  });
+});
+
+describe("配对二维码、设备列表与操作记录", () => {
+  it("配对对话框展示 uqr 生成的二维码 SVG、链接和 5 分钟倒计时", async () => {
+    await openSection();
+    await click(group().querySelector('[data-testid="remote-access-pair-button"]'));
+
+    expect(apiMocks.createRemotePairingCode).toHaveBeenCalledTimes(1);
+    const dialog = document.querySelector('[data-testid="remote-access-pair-dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain("用要配对的设备的相机扫码");
+    const svg = dialog?.querySelector('[data-testid="remote-access-pair-qr"] svg');
+    expect(svg).not.toBeNull();
+    expect(dialog?.querySelector('[data-testid="remote-access-pair-url"]')?.textContent).toBe(
+      "https://su.example.com/auth/pair?code=secret-code",
+    );
+    expect(dialog?.querySelector('[data-testid="remote-access-pair-countdown"]')?.textContent).toMatch(/4:\d\d|5:00/);
+  });
+
+  it("配对对话框开着时，devices 事件带来新设备：关掉二维码并提示已配对", async () => {
+    await openSection();
+    await click(group().querySelector('[data-testid="remote-access-pair-button"]'));
+    expect(document.querySelector('[data-testid="remote-access-pair-dialog"]')).not.toBeNull();
+
+    const remoteSource = TrackingEventSource.tracked.find((es) => es.url.startsWith("/api/v1/remote-access/events"));
+    apiMocks.listRemoteDevices.mockResolvedValue(
+      makeDevices({
+        devices: [
+          ...makeDevices().devices,
+          {
+            id: "dev-new",
+            name: "iPad · Safari",
+            pairedAt: new Date(Date.now() + 1_000).toISOString(),
+            pairedBy: { kind: "local" },
+            lastUsedAt: new Date().toISOString(),
+            current: false,
+          },
+        ],
+      }),
+    );
+    await act(async () => {
+      remoteSource!.emit("devices", {});
+    });
+    await settle(6);
+    expect(document.querySelector('[data-testid="remote-access-pair-dialog"]')).toBeNull();
+    expect(group().textContent).toContain("iPad · Safari");
+  });
+
+  it("设备列表显示「这台设备」「由 Mac 配对」「由 X 配对」及 8 种操作记录", async () => {
+    const allActions: RemoteAccessAction[] = [
+      "pair_device",
+      "remove_device",
+      "enable",
+      "disable",
+      "login",
+      "create_tunnel",
+      "unbind",
+      "set_cloudflared_path",
+    ];
+    apiMocks.listRemoteDevices.mockResolvedValue(
+      makeDevices({
+        activity: allActions.map((action, index) => ({
+          at: new Date(Date.now() - (index + 1) * 60_000).toISOString(),
+          deviceId: "dev-ipad",
+          deviceName: "Safari on iPad",
+          action,
+          detail: action === "create_tunnel" ? "su.example.com" : null,
+        })),
+      }),
+    );
+
+    await openSection();
+    const deviceRows = [...group().querySelectorAll<HTMLElement>('[data-testid="remote-access-device"]')];
+    expect(deviceRows).toHaveLength(2);
+    expect(deviceRows[0]?.textContent).toContain("Safari on iPad");
+    expect(deviceRows[0]?.querySelector('[data-testid="remote-access-device-current"]')?.textContent).toContain("这台设备");
+    expect(deviceRows[0]?.textContent).toContain("由 Mac 配对");
+
+    expect(deviceRows[1]?.textContent).toContain("Safari on iPhone");
+    expect(deviceRows[1]?.querySelector('[data-testid="remote-access-device-current"]')).toBeNull();
+    expect(deviceRows[1]?.textContent).toContain("由 Safari on iPad 配对");
+
+    const activityRows = [...group().querySelectorAll<HTMLElement>('[data-testid="remote-access-activity-item"]')];
+    expect(activityRows).toHaveLength(8);
+    expect(activityRows.find((r) => r.getAttribute("data-action") === "create_tunnel")?.textContent).toContain("su.example.com");
+  });
+});
+
+describe("远程断开确认与本机行为区分", () => {
+  it("本机操作：关开关、改域名、移除这台设备不弹断开确认；解除绑定弹普通确认并展示删 DNS 与隧道提示", async () => {
+    setHostname("127.0.0.1");
+    apiMocks.unbindRemoteAccess.mockResolvedValue({
+      state: makeState({ status: "signed_out", enabled: false, hostname: null }),
+      tunnelDeleted: false,
+      dnsRecordHostname: "su.example.com",
+    });
+    await openSection();
+
+    // 本机关开关直接生效，不弹确认框。
+    await click(group().querySelector('[data-testid="remote-access-toggle"]'));
+    expect(document.querySelector('[data-testid="confirm-dialog"]')).toBeNull();
+    expect(apiMocks.setRemoteAccessEnabled).toHaveBeenCalledWith({ enabled: false });
+
+    // 本机移除「这台设备」直接调用，不弹断开确认。
+    const selfRemove = group().querySelector('[data-testid="remote-access-device"][data-current="true"] [data-testid="remote-access-device-remove"]');
+    await click(selfRemove);
+    expect(document.querySelector('[data-testid="confirm-dialog"]')).toBeNull();
+    expect(apiMocks.removeRemoteDevice).toHaveBeenCalledWith("dev-ipad");
+
+    // 本机解除绑定弹普通确认（不含「这台设备会立刻断开」）。
+    await click(group().querySelector('[data-testid="remote-access-unbind"]'));
+    const dialog = document.querySelector('[data-testid="confirm-dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).not.toContain("这台设备会立刻断开");
+    await click(buttonByText(dialog!, "解除绑定"));
+
+    expect(apiMocks.unbindRemoteAccess).toHaveBeenCalledTimes(1);
+    const resultBanner = group().querySelector('[data-testid="remote-access-unbind-result"]');
+    expect(resultBanner?.textContent).toContain("到 Cloudflare 后台删掉 su.example.com 这条解析记录");
+    expect(resultBanner?.textContent).toContain("Zero Trust → Networks → Tunnels");
+  });
+
+  it("远程操作：关开关、解除绑定、改域名、移除这台设备都弹断开确认", async () => {
+    setHostname("su.example.com");
+    await openSection();
+
+    // 1) 关开关
+    await click(group().querySelector('[data-testid="remote-access-toggle"]'));
+    let dialog = document.querySelector('[data-testid="confirm-dialog"]');
+    expect(dialog?.textContent).toContain("这台设备会立刻断开，要回到 Mac 前才能重新打开");
+    expect(apiMocks.setRemoteAccessEnabled).not.toHaveBeenCalled();
+    await click(buttonByText(dialog!, "取消"));
+
+    // 2) 移除「这台设备」弹断开确认；移除别的设备不弹
+    const otherRemove = group().querySelector('[data-testid="remote-access-device"][data-current="false"] [data-testid="remote-access-device-remove"]');
+    await click(otherRemove);
+    expect(document.querySelector('[data-testid="confirm-dialog"]')).toBeNull();
+    expect(apiMocks.removeRemoteDevice).toHaveBeenCalledWith("dev-iphone");
+
+    const selfRemove = group().querySelector('[data-testid="remote-access-device"][data-current="true"] [data-testid="remote-access-device-remove"]');
+    await click(selfRemove);
+    dialog = document.querySelector('[data-testid="confirm-dialog"]');
+    expect(dialog?.textContent).toContain("这台设备会立刻断开，要回到 Mac 前才能重新打开");
+    expect(apiMocks.removeRemoteDevice).toHaveBeenCalledTimes(1);
+    await click(buttonByText(dialog!, "移除并断开"));
+    expect(apiMocks.removeRemoteDevice).toHaveBeenCalledWith("dev-ipad");
+
+    // 3) 改域名弹断开确认，并加「所有设备都要重新配对」
+    await click(group().querySelector('[data-testid="remote-access-change-hostname"]'));
+    const input = group().querySelector<HTMLInputElement>('[data-testid="remote-access-hostname-input"]');
+    await act(async () => setInputValue(input, "next.example.com"));
+    await click(group().querySelector('[data-testid="remote-access-tunnel-create"]'));
+    dialog = document.querySelector('[data-testid="confirm-dialog"]');
+    expect(dialog?.textContent).toContain("这台设备会立刻断开，要回到 Mac 前才能重新打开");
+    expect(dialog?.textContent).toContain("所有设备都要重新配对");
+    expect(apiMocks.createRemoteAccessTunnel).not.toHaveBeenCalled();
+    await click(buttonByText(dialog!, "取消"));
+
+    // 4) 解除绑定弹断开确认
+    await click(group().querySelector('[data-testid="remote-access-unbind"]'));
+    dialog = document.querySelector('[data-testid="confirm-dialog"]');
+    expect(dialog?.textContent).toContain("这台设备会立刻断开，要回到 Mac 前才能重新打开");
+    expect(apiMocks.unbindRemoteAccess).not.toHaveBeenCalled();
+    await click(buttonByText(dialog!, "解除绑定并断开"));
+    expect(apiMocks.unbindRemoteAccess).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("SSE 实时更新", () => {
+  it("state 事件更新界面，activity 事件重新拉取设备与记录，卸载时关闭连接", async () => {
+    apiMocks.getRemoteAccess.mockResolvedValue(makeState({ status: "connecting", enabled: true }));
+    const h = await openSection();
+
+    const remoteSource = TrackingEventSource.tracked.find((es) => es.url.startsWith("/api/v1/remote-access/events"));
+    expect(remoteSource).toBeDefined();
+    expect(group().querySelector('[data-testid="remote-access-status"]')?.getAttribute("data-status")).toBe("connecting");
+
+    await act(async () => {
+      remoteSource!.emit("state", makeState({ status: "connected", enabled: true, hostname: "su.example.com" }));
+    });
+    await settle(2);
+    expect(group().querySelector('[data-testid="remote-access-status"]')?.getAttribute("data-status")).toBe("connected");
+
+    const beforeCalls = apiMocks.listRemoteDevices.mock.calls.length;
+    await act(async () => {
+      remoteSource!.emit("activity", {
+        at: new Date().toISOString(),
+        deviceId: "dev-ipad",
+        deviceName: "Safari on iPad",
+        action: "enable",
+        detail: null,
+      });
+    });
+    await settle(4);
+    expect(apiMocks.listRemoteDevices.mock.calls.length).toBeGreaterThan(beforeCalls);
+
+    await h.unmount();
+    harness = null;
+    expect(remoteSource!.closed).toBe(true);
+  });
+});
+
+describe("远程时 Codex / Claude Code 登录按钮提示", () => {
+  const claudeAgent: AgentDto = {
+    id: "claude-code",
+    displayName: "Claude Code",
+    vendor: "Anthropic",
+    channel: "claude-sdk",
+    enabled: true,
+    status: "auth_required",
+    reasonCode: "not_logged_in",
+    detail: null,
+    version: "2.1.0",
+    verifiedVersion: "2.1.0",
+    minVersion: "2.0.0",
+    executablePath: "/usr/local/bin/claude",
+    homepageUrl: "https://claude.ai",
+    termsUrl: "https://anthropic.com/terms",
+    effectiveSource: "agent_login",
+    actions: [{ kind: "open_terminal_login", command: "claude login" }],
+    capabilities: { streaming: true, approvalModes: ["ask"], supportsModelSelection: true, supportsReasoningEffort: false },
+  };
+
+  it("远程时 ChatGptAccountRow、AgentLoginRow、ReadinessCard 登录按钮旁显示「请在 Mac 上操作」，本机不显示", async () => {
+    setHostname("127.0.0.1");
+    let node = await renderStandalone(
+      <>
+        <ChatGptAccountRow />
+        <AgentLoginRow agentId="claude-code" agent={claudeAgent} rechecking={false} onRecheck={vi.fn()} />
+        <ReadinessCard agent={claudeAgent} onAgentChange={vi.fn()} onNavigate={vi.fn()} />
+      </>,
+    );
+    expect(node.querySelector('[data-testid="model-chatgpt-remote-hint"]')).toBeNull();
+    expect(node.querySelector('[data-testid="agent-login-remote-hint"]')).toBeNull();
+    expect(node.querySelector('[data-testid="readiness-login-remote-hint"]')).toBeNull();
+
+    await act(async () => standaloneRoot?.unmount());
+    standaloneRoot = null;
+    node.remove();
+    standaloneNode = null;
+
+    setHostname("su.example.com");
+    node = await renderStandalone(
+      <>
+        <ChatGptAccountRow />
+        <AgentLoginRow agentId="claude-code" agent={claudeAgent} rechecking={false} onRecheck={vi.fn()} />
+        <ReadinessCard agent={claudeAgent} onAgentChange={vi.fn()} onNavigate={vi.fn()} />
+      </>,
+    );
+    expect(node.querySelector('[data-testid="model-chatgpt-remote-hint"]')?.textContent).toBe("请在 Mac 上操作");
+    expect(node.querySelector('[data-testid="agent-login-remote-hint"]')?.textContent).toBe("请在 Mac 上操作");
+    expect(node.querySelector('[data-testid="readiness-login-remote-hint"]')?.textContent).toBe("请在 Mac 上操作");
+  });
+});
+
+describe("英文界面无中文残留", () => {
+  it("切换到英文时整个远程访问分组不含中文字符", async () => {
+    applyLocalePreference("en");
+    await openSection();
+    expect(group().textContent ?? "").not.toMatch(CJK);
+    expect(group().textContent).toContain("Remote access");
+    expect(group().textContent).toContain("Connected");
+  });
+});

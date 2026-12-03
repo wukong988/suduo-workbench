@@ -33,6 +33,7 @@ export function RoomMentionTextarea({
   mentions,
   pickerPlacement = "top",
   wrapperClassName,
+  className,
   ...textareaProps
 }: RoomMentionTextareaProps) {
   return (
@@ -44,6 +45,7 @@ export function RoomMentionTextarea({
         ref={mentions.textareaRef}
         {...mentions.textareaProps}
         {...textareaProps}
+        className={cn(className, "touch:text-[16px]")}
       />
       {mentions.newSessionDialogOpen && mentions.room !== null ? (
         <NewRoomSessionDialog

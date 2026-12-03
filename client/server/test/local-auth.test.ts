@@ -237,7 +237,20 @@ describe("本机接口的口令守卫（HTTP）", () => {
     const pdf = await context.server.inject({ method: "GET", url: `/api/v1/projects/${projectId}/files/raw?path=doc.pdf`, headers: { ...HOST, ...bearer } });
     expect(pdf.statusCode).toBe(200);
     expect(pdf.headers["content-security-policy"]).toBe("default-src 'none'");
+    expect(pdf.headers["content-disposition"]).toBeUndefined();
     expect((await context.server.inject({ method: "GET", url: `/api/v1/projects/${projectId}/files/raw?path=page.html`, headers: HOST })).statusCode).toBe(401);
+
+    writeFileSync(join(context.projectRoot, "中文报告 (1).pdf"), "%PDF-1.4\n");
+    const encodedPath = encodeURIComponent("中文报告 (1).pdf");
+    const downloaded = await context.server.inject({
+      method: "GET",
+      url: `/api/v1/projects/${projectId}/files/raw?path=${encodedPath}&download=1`,
+      headers: { ...HOST, ...bearer },
+    });
+    expect(downloaded.statusCode).toBe(200);
+    expect(downloaded.headers["content-disposition"]).toBe(
+      `attachment; filename*=UTF-8''${encodeURIComponent("中文报告 (1).pdf").replace(/['()*]/gu, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`,
+    );
   });
 
   it("/mcp 不受口令影响：照旧只认会话令牌", async () => {

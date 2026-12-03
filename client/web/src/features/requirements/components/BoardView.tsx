@@ -1,11 +1,8 @@
 import {
   DndContext,
   DragOverlay,
-  PointerSensor,
   useDraggable,
   useDroppable,
-  useSensor,
-  useSensors,
   type Announcements,
   type DragEndEvent,
   type DragStartEvent,
@@ -21,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusIcon } from "@/components/ui/status-icon";
 import { cn } from "@/lib/utils";
+import { useDragSensors } from "../../../lib/dnd-sensors.js";
 import { requirementCode } from "../format.js";
 import type { RequirementListFilters } from "../keys.js";
 import { columnItems, columnQuery, type ColumnState } from "../queries.js";
@@ -56,7 +54,7 @@ export function BoardView({
   onMove(requirement: RequirementListItemDto, status: RequirementStatus): void;
 }) {
   const t = useT();
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
+  const sensors = useDragSensors();
   const [active, setActive] = useState<RequirementListItemDto | null>(null);
 
   const announcements = useMemo<Announcements>(() => {

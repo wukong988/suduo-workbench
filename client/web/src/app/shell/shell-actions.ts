@@ -86,3 +86,33 @@ export function useShortcutsOpen(): boolean {
     () => false,
   );
 }
+
+/** 会话页列表栏的收起 / 展开触发器：由会话页注册，命令面板调用。 */
+let sessionListToggleHandler: (() => void) | null = null;
+const sessionListToggleListeners = new Set<() => void>();
+
+export function registerSessionListToggle(handler: () => void): () => void {
+  sessionListToggleHandler = handler;
+  for (const listener of sessionListToggleListeners) listener();
+  return () => {
+    if (sessionListToggleHandler === handler) {
+      sessionListToggleHandler = null;
+      for (const listener of sessionListToggleListeners) listener();
+    }
+  };
+}
+
+export function triggerSessionListToggle(): void {
+  sessionListToggleHandler?.();
+}
+
+export function useCanToggleSessionList(): boolean {
+  return useSyncExternalStore(
+    (listener) => {
+      sessionListToggleListeners.add(listener);
+      return () => sessionListToggleListeners.delete(listener);
+    },
+    () => sessionListToggleHandler !== null,
+    () => false,
+  );
+}

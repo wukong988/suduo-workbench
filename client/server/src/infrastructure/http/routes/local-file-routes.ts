@@ -1,8 +1,10 @@
 import { createReadStream } from "node:fs";
+import { basename } from "node:path";
 import type { FastifyInstance } from "fastify";
 import type { LocalPathsRequest, RevealLocalPathRequest } from "@suduo/client-contracts";
 import { ApiError } from "../../../application/api-error.js";
 import type { LocalFileService } from "../../../application/local-file-service.js";
+import { attachmentDisposition } from "../content-disposition.js";
 
 export interface LocalFileRouteDependencies {
   /** optional 保持旧 HTTP 测试工厂兼容。 */
@@ -49,13 +51,16 @@ export function registerLocalFileRoutes(server: FastifyInstance, dependencies: L
     }
     const file = await service.resolveRawFile(path);
     // 与项目内 raw 端点同样的响应头：不嗅探类型，单独打开时脚本一律不跑（ADR-0026），PDF 只收紧资源加载。
-    return reply
+    const response = reply
       .type(file.mediaType)
       .header("Content-Length", String(file.size))
       .header("Cache-Control", "no-store")
       .header("X-Content-Type-Options", "nosniff")
-      .header("Content-Security-Policy", file.mediaType === "application/pdf" ? "default-src 'none'" : "sandbox")
-      .send(createReadStream(file.absolutePath));
+      .header("Content-Security-Policy", file.mediaType === "application/pdf" ? "default-src 'none'" : "sandbox");
+    if (queryParam(request.query, "download") === "1") {
+      response.header("Content-Disposition", attachmentDisposition(basename(file.absolutePath)));
+    }
+    return response.send(createReadStream(file.absolutePath));
   });
 
   server.post("/api/v2/local/files/reveal", async (request, reply) => {
@@ -75,8 +80,12 @@ function requireObject<T>(value: unknown): T {
   return value as T;
 }
 
-function queryPath(value: unknown): string | undefined {
+function queryParam(value: unknown, key: string): string | undefined {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
-  const path = (value as Record<string, unknown>)["path"];
-  return typeof path === "string" && path !== "" ? path : undefined;
+  const field = (value as Record<string, unknown>)[key];
+  return typeof field === "string" && field !== "" ? field : undefined;
+}
+
+function queryPath(value: unknown): string | undefined {
+  return queryParam(value, "path");
 }

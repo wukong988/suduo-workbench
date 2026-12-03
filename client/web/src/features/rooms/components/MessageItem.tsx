@@ -84,6 +84,7 @@ export const MessageItem = memo(function MessageItem({
   const name = messageAuthorName(message, t);
   const time = formatClock(message.createdAt);
   const thread = message.thread;
+  const hasActions = variant === "stream" || onSendToSession !== undefined;
   return (
     <article
       className={cn("group/msg relative flex gap-3 px-5 hover:bg-muted/50 focus-within:bg-muted/50", compact ? "py-0.5" : "pt-2 pb-1")}
@@ -96,7 +97,7 @@ export const MessageItem = memo(function MessageItem({
       <div className="w-7 shrink-0 pt-0.5">
         {compact ? null : message.agent !== null ? <AgentAvatar owner={message.agent.owner} /> : <UserAvatar user={message.author} size="lg" />}
       </div>
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className={cn("flex min-w-0 flex-1 flex-col", hasActions && "touch:pr-24")}>
         {compact ? null : (
           <header className="flex min-w-0 items-baseline gap-2">
             <span className="truncate text-small font-semibold text-foreground">{name}</span>
@@ -141,10 +142,10 @@ export const MessageItem = memo(function MessageItem({
           />
         ) : null}
       </div>
-      {variant === "stream" || onSendToSession !== undefined ? (
+      {hasActions ? (
         <div
           className={cn(
-            "absolute top-1 right-4 flex items-center gap-1 opacity-0 transition-opacity group-hover/msg:opacity-100 group-focus-within/msg:opacity-100",
+            "absolute top-1 right-4 flex items-center gap-1 opacity-0 transition-opacity group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 touch:opacity-100",
             menuOpen && "opacity-100",
           )}
         >

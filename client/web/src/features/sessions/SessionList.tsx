@@ -1,9 +1,6 @@
 import {
   DndContext,
   DragOverlay,
-  PointerSensor,
-  useSensor,
-  useSensors,
   type Announcements,
   type DragEndEvent,
   type DragStartEvent,
@@ -33,6 +30,7 @@ import {
   MessagesSquareIcon,
   MoreHorizontalIcon,
   MoveVerticalIcon,
+  PanelLeftCloseIcon,
   PencilIcon,
   PinIcon,
   PinOffIcon,
@@ -47,6 +45,8 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useLossCheck, useT } from "../../i18n/provider.js";
+import { useTouchDevice } from "../../app/touch.js";
+import { useDragSensors } from "../../lib/dnd-sensors.js";
 import type { Messages } from "../../i18n/messages/index.js";
 import { formatRelativeTime } from "../../ui/format.js";
 import type { SessionLiveRunState, SessionUiStatus } from "../../ui/session-status.js";
@@ -119,9 +119,6 @@ import {
   withContainerOrder,
   type ListOrder,
 } from "./session-order.js";
-
-/** 按住移动 5 像素才算拖（只是点一下照常打开会话 / 折叠组）；放在模块里，免得每次渲染都重建传感器的监听（复核 L7）。 */
-const POINTER_SENSOR_OPTIONS = { activationConstraint: { distance: 5 } };
 
 const NO_AGENT_NAMES: ReadonlyMap<string, string> = new Map();
 
@@ -258,6 +255,7 @@ export function SessionList({
   projectName = (item) => item.project.name,
   leftProject,
   leftProjectCount = 0,
+  onCollapse,
 }: {
   items: SessionListItemDto[];
   /**
@@ -311,6 +309,8 @@ export function SessionList({
   onEndMany?(items: readonly SessionListItemDto[]): void;
   /** 组卡片读 Lark 行的看板状态用的项目（远程项目 id）。 */
   boardProjectId?: string;
+  /** 收起会话列表栏（由会话页传入，在列表头部显示收起按钮）。 */
+  onCollapse?(): void;
   loading: boolean;
   error: ReactNode | null;
   hasMore: boolean;
@@ -332,6 +332,7 @@ export function SessionList({
 }) {
   const t = useT();
   const text = t.conversation.list;
+  const touch = useTouchDevice();
   const [renaming, setRenaming] = useState<string | null>(null);
   // 正在改名时别的标签页切了语言：等改完再按新语言重建，免得改到一半的名字丢掉。
   useLossCheck(renaming !== null);
@@ -788,7 +789,7 @@ export function SessionList({
                 className={cn(
                   "flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   // 悬停时右边浮出 [+] [⋯]：让出它们的位置，标题与标记小标签往左缩，不被压住（会话列表标记与备注卡片 4.2）。
-                  hasActions && "group-focus-within/header:pr-14 group-hover/header:pr-14 group-has-[[data-state=open]]/header:pr-14",
+                  hasActions && "group-focus-within/header:pr-14 group-hover/header:pr-14 group-has-[[data-state=open]]/header:pr-14 touch:pr-14",
                 )}
                 aria-expanded={!isCollapsed}
                 onClick={() => toggleGroup(group.key)}
@@ -808,7 +809,7 @@ export function SessionList({
                   className={cn(
                     "ml-auto shrink-0 pl-1 text-caption text-subtle-foreground",
                     // 菜单开着时（鼠标移进了子菜单）「⋯」还显示着，数量也要让开（位置由上面的右内边距让出）。
-                    hasActions && "group-focus-within/header:hidden group-hover/header:hidden group-has-[[data-state=open]]/header:hidden",
+                    hasActions && "group-focus-within/header:hidden group-hover/header:hidden group-has-[[data-state=open]]/header:hidden touch:hidden",
                   )}
                   aria-hidden="true"
                 >
@@ -817,7 +818,7 @@ export function SessionList({
                 <span className="sr-only">{text.group.count(group.items.length)}</span>
               </button>
               {hasActions ? (
-                <div className="absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-0.5 opacity-0 group-focus-within/header:opacity-100 group-hover/header:opacity-100 has-[[data-state=open]]:opacity-100">
+                <div className="absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-0.5 opacity-0 group-focus-within/header:opacity-100 group-hover/header:opacity-100 has-[[data-state=open]]:opacity-100 touch:opacity-100">
                   {!requirementGroup || onNewSessionInGroup === undefined ? null : (
                     <Button
                       size="icon-sm"
@@ -971,8 +972,9 @@ export function SessionList({
 
   // ── 拖动（@dnd-kit）：一个 DndContext 包住列表，每一处一个 SortableContext；只认同一处的落点 ──
   // 不用键盘拖动：整行是「打开会话」按钮，空格 / 回车已被占用，键盘用「移动」菜单（D7）。
-  // 拖完那次 click 不用自己吞：PointerSensor 拖起来之后会在 document 捕获阶段拦掉随后的 click（松手不会打开会话 / 折叠组）。
-  const sensors = useSensors(useSensor(PointerSensor, POINTER_SENSOR_OPTIONS));
+  // 拖完那次 click 不用自己吞：传感器拖起来之后会在 document 捕获阶段拦掉随后的 click（松手不会打开会话 / 折叠组）。
+  // 触屏上由 TouchSensor 按住 250ms 触发，轻扫仍是滚动；同时保留「…」菜单里的「移动」。
+  const sensors = useDragSensors();
   const [dragging, setDragging] = useState<{ container: string; key: string } | null>(null);
   const groupsByKey = new Map(model === null ? [] : allGroupsOf(model).map((group) => [group.key, group]));
   const describeKey = (key: string): string => {
@@ -1106,6 +1108,19 @@ export function SessionList({
           <PlusIcon />
           {text.create}
         </Button>
+        {onCollapse === undefined ? null : (
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            type="button"
+            aria-label={text.collapse}
+            title={touch ? text.collapse : text.collapseTitle}
+            data-testid="session-list-collapse"
+            onClick={onCollapse}
+          >
+            <PanelLeftCloseIcon />
+          </Button>
+        )}
       </div>
       <div className="flex shrink-0 flex-col gap-2 px-3 pt-3 pb-2">
         <label className="relative flex items-center">
@@ -1732,7 +1747,7 @@ function SessionRow({
           <label htmlFor={`rename-${item.id}`} className="sr-only">{text.renameLabel}</label>
           <input
             id={`rename-${item.id}`}
-            className="h-7 min-w-0 flex-1 rounded-sm border border-primary bg-card px-1.5 text-small text-foreground outline-none"
+            className="h-7 min-w-0 flex-1 rounded-sm border border-primary bg-card px-1.5 text-small text-foreground outline-none touch:text-[16px]"
             value={draft}
             maxLength={120}
             autoFocus
@@ -1773,7 +1788,10 @@ function SessionRow({
                 </span>
               </span>
               {preview ? null : <MarkBadges mark={mark} showDone={showEnded} />}
-              <time className="shrink-0 text-caption text-subtle-foreground group-hover/row:invisible" dateTime={new Date(lastActivity(item)).toISOString()}>
+              <time
+                className={cn("shrink-0 text-caption text-subtle-foreground group-hover/row:invisible", !preview && "touch:invisible")}
+                dateTime={new Date(lastActivity(item)).toISOString()}
+              >
                 {formatRelativeTime(lastActivity(item))}
               </time>
             </span>
@@ -1828,7 +1846,7 @@ function SessionRow({
                 <button
                   ref={handle?.triggerRef}
                   type="button"
-                  className="absolute top-1.5 right-1.5 inline-flex size-6 items-center justify-center rounded-sm text-subtle-foreground opacity-0 outline-none group-hover/row:opacity-100 hover:bg-background hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:opacity-100"
+                  className="absolute top-1.5 right-1.5 inline-flex size-6 items-center justify-center rounded-sm text-subtle-foreground opacity-0 outline-none group-hover/row:opacity-100 hover:bg-background hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:opacity-100 touch:opacity-100"
                   aria-label={text.moreActions(item.title)}
                 >
                   <MoreHorizontalIcon className="size-4" />

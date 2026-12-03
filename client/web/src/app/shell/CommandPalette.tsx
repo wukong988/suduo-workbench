@@ -39,7 +39,14 @@ import { requirementCode } from "../../features/requirements/format.js";
 import { requirementKeys } from "../../features/requirements/keys.js";
 import { useSessionLauncher } from "./SessionLauncher.js";
 import { keyLabel } from "../shortcuts.js";
-import { requestProjectAction, setCommandPaletteOpen, setShortcutsOpen, useCommandPaletteOpen } from "./shell-actions.js";
+import {
+  requestProjectAction,
+  setCommandPaletteOpen,
+  setShortcutsOpen,
+  triggerSessionListToggle,
+  useCanToggleSessionList,
+  useCommandPaletteOpen,
+} from "./shell-actions.js";
 
 /**
  * 命令的搜索文本：所有语言的显示名与搜索词拼在一起，中文、英文都能搜到同一条命令；
@@ -63,6 +70,7 @@ const actionSearch = (key: ActionCommand) =>
 /** ⌘K 命令面板：跳转、搜需求（按标题）、切项目、常用动作。 */
 export function CommandPalette({ onToggleSidebar }: { onToggleSidebar(): void }) {
   const open = useCommandPaletteOpen();
+  const canToggleSessionList = useCanToggleSessionList();
   const t = useT();
   const nav = t.shell.nav;
   const text = t.shell.commandPalette;
@@ -211,6 +219,11 @@ export function CommandPalette({ onToggleSidebar }: { onToggleSidebar(): void })
               <CommandItem value={actionSearch("toggleSidebar")} onSelect={run(onToggleSidebar)}>
                 <PanelLeftIcon />{text.actions.toggleSidebar}<CommandShortcut>{keyLabel("mod")}\</CommandShortcut>
               </CommandItem>
+              {canToggleSessionList ? (
+                <CommandItem value={actionSearch("toggleSessionList")} onSelect={run(triggerSessionListToggle)}>
+                  <PanelLeftIcon />{text.actions.toggleSessionList}<CommandShortcut>{keyLabel("mod")}B</CommandShortcut>
+                </CommandItem>
+              ) : null}
               <CommandItem value={actionSearch("shortcuts")} onSelect={run(() => setShortcutsOpen(true))}>
                 <KeyboardIcon />{text.actions.shortcuts}<CommandShortcut>?</CommandShortcut>
               </CommandItem>

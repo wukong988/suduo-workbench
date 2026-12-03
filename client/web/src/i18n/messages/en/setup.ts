@@ -20,6 +20,11 @@ export const setup = {
     reload: "Reload",
     reopen: "Open again",
   },
+  remotePairing: {
+    title: "This device isn't paired yet",
+    body: "This device isn't paired yet. Open SuDuo on your Mac and go to Settings → Remote access to pair it.",
+    reload: "Reload",
+  },
   crash: {
     title: "Something went wrong and this page can't be shown",
     body: "Your sessions and your agents' work are still on this computer. Nothing is lost. Try reloading first. If this keeps happening, clear the local cache and reload. Your history will be restored automatically.",

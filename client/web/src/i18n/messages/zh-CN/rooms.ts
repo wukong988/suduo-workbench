@@ -164,6 +164,7 @@ export const rooms = {
     mentionTitle: "@ 同事或共享进来的 Agent",
     mentionLabel: "插入 @",
     keyHint: "Enter 发送 · Shift+Enter 换行",
+    keyHintTouch: "Enter 换行 · 点右侧按钮发送",
     waitForUpload: "等文件传完再发送",
     sendTitle: "发送（Enter）",
     send: "发送",

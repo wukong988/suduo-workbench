@@ -42,6 +42,7 @@ import { LarkSection } from "./sections/LarkSection.js";
 import { McpSection, troubledMcpServers } from "./sections/McpSection.js";
 import { NotificationsSection } from "./sections/NotificationsSection.js";
 import { ProxySection } from "./sections/ProxySection.js";
+import { RemoteAccessSection } from "./sections/RemoteAccessSection.js";
 import { ServiceSection } from "./sections/ServiceSection.js";
 import { SkillsSection } from "./sections/SkillsSection.js";
 import { WorkspaceSection } from "./sections/WorkspaceSection.js";
@@ -178,6 +179,8 @@ function SectionView({ section, agentId }: { section: SettingsSectionId; agentId
       return <McpSection />;
     case "proxy":
       return <ProxySection />;
+    case "remote-access":
+      return <RemoteAccessSection />;
     case "desktop":
       return <DesktopSection />;
     case "diagnostics":
@@ -335,7 +338,7 @@ function SettingsNav({ section }: { section: SettingsSectionId }) {
             }
           }}
           className={cn(
-            "h-[30px] w-full min-w-0 rounded-sm border border-input bg-card pr-7 pl-8 text-small text-foreground outline-none",
+            "h-[30px] w-full min-w-0 rounded-sm border border-input bg-card pr-7 pl-8 text-small text-foreground outline-none touch:text-[16px]",
             "placeholder:text-subtle-foreground focus-visible:border-primary focus-visible:ring-3 focus-visible:ring-primary-soft",
             "[&::-webkit-search-cancel-button]:hidden",
           )}

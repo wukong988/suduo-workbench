@@ -407,3 +407,18 @@
   0% { transform: translateX(-100%); }
   100% { transform: translateX(300%); }
 }
+
+/* 触屏设备变体：无悬停能力且主指针为粗指针（iPad / 手机手指操作），电脑上不生效。 */
+@custom-variant touch (@media (hover: none) and (pointer: coarse));
+
+/* 触屏上文本输入字号不小于 16px，避免 iOS / iPadOS Safari 聚焦时自动放大页面；
+   带字号工具类的控件同时在组件上写 touch:text-[16px]，这里替裸输入控件兜底。 */
+@media (hover: none) and (pointer: coarse) {
+  @layer base {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"]):not([type="button"]):not([type="submit"]):not([type="reset"]),
+    textarea,
+    select {
+      font-size: 16px;
+    }
+  }
+}

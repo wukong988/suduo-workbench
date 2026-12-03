@@ -61,6 +61,7 @@ export const agents = {
     copied: "Install command copied. Paste it into a terminal to run it.",
     loginOpened: "Terminal is open. Finish signing in there, then click “Check again”.",
     loginManual: (command: string) => `Run “${command}” in a terminal, then click “Check again” once you're signed in.`,
+    remoteOnly: "Please do this on your Mac",
   },
   detail: {
     breadcrumb: "AI agents",

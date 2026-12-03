@@ -105,9 +105,55 @@ describe("项目外路径的本机接口", () => {
     expect(image.headers["content-security-policy"]).toBe("sandbox");
     const pdf = await server.inject({ method: "GET", url: "/api/v2/local/files/raw?path=~/out/b.pdf", headers: { ...HOST, ...BEARER } });
     expect(pdf.headers["content-security-policy"]).toBe("default-src 'none'");
+    expect(pdf.headers["content-disposition"]).toBeUndefined();
     for (const url of ["/api/v2/local/files/content", "/api/v2/local/files/raw"]) {
       expect((await server.inject({ method: "GET", url, headers: { ...HOST, ...BEARER } })).statusCode).toBe(400);
     }
+  });
+
+  it("raw 与 content 同样拒绝网络挂载路径（/net、/Network、UNC），避免触发外部连接", async () => {
+    const { server } = setup();
+    for (const netPath of ["/net/example.com/share/a.txt", "/Network/Servers/host/a.png", "//server/share/a.png"]) {
+      const encoded = encodeURIComponent(netPath);
+      const rawRes = await server.inject({
+        method: "GET",
+        url: `/api/v2/local/files/raw?path=${encoded}`,
+        headers: { ...HOST, ...BEARER },
+      });
+      expect(rawRes.statusCode).toBe(403);
+      expect(rawRes.json()).toMatchObject({ error: { code: "LOCAL_PATH_PERMISSION_DENIED" } });
+
+      const contentRes = await server.inject({
+        method: "GET",
+        url: `/api/v2/local/files/content?path=${encoded}`,
+        headers: { ...HOST, ...BEARER },
+      });
+      expect(contentRes.statusCode).toBe(403);
+      expect(contentRes.json()).toMatchObject({ error: { code: "LOCAL_PATH_PERMISSION_DENIED" } });
+    }
+  });
+
+  it("raw 带 download=1 时回 attachment 响应头且正确编码中文文件名，不带时保持原样", async () => {
+    const { server, home } = setup();
+    writeFileSync(join(home, "out/设计稿 (终版).pdf"), "%PDF-1.4");
+    const encodedPath = encodeURIComponent("~/out/设计稿 (终版).pdf");
+    const inline = await server.inject({
+      method: "GET",
+      url: `/api/v2/local/files/raw?path=${encodedPath}`,
+      headers: { ...HOST, ...BEARER },
+    });
+    expect(inline.statusCode).toBe(200);
+    expect(inline.headers["content-disposition"]).toBeUndefined();
+
+    const attachment = await server.inject({
+      method: "GET",
+      url: `/api/v2/local/files/raw?path=${encodedPath}&download=1`,
+      headers: { ...HOST, ...BEARER },
+    });
+    expect(attachment.statusCode).toBe(200);
+    expect(attachment.headers["content-disposition"]).toBe(
+      `attachment; filename*=UTF-8''${encodeURIComponent("设计稿 (终版).pdf").replace(/['()*]/gu, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`,
+    );
   });
 
   it("在文件管理器里显示：204；目录打开、文件定位；不存在 404", async () => {

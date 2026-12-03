@@ -67,6 +67,7 @@ export const shell = {
       darkTheme: "切换到深色主题",
       systemTheme: "主题跟随系统",
       toggleSidebar: "收起 / 展开侧栏",
+      toggleSessionList: "收起 / 展开会话列表",
       shortcuts: "快捷键一览",
     },
     /**
@@ -86,6 +87,7 @@ export const shell = {
       darkTheme: "",
       systemTheme: "",
       toggleSidebar: "收起展开侧栏",
+      toggleSessionList: "收起展开会话列表 折叠 隐藏",
       shortcuts: "",
     },
   },

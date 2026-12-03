@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 1365,
+  "total": 1428,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -24,12 +24,16 @@
       "setup-done-summary",
       "setup-service-connected"
     ],
+    "web/src/app/RemotePairingRequiredPage.tsx": [
+      "remote-pairing-required"
+    ],
     "web/src/app/SessionRuntime.tsx": [
       "drawer-loading",
       "legacy-session-back",
       "legacy-session-banner",
       "room-task-readonly",
       "session-inspector",
+      "session-list-expand",
       "session-runtime",
       "stop-current-turn",
       "stop-mismatch-notice"
@@ -112,6 +116,10 @@
     ],
     "web/src/components/Drawer.tsx": [
       "diff-view",
+      "drawer-download",
+      "drawer-fallback-download",
+      "drawer-pdf-open-tab",
+      "drawer-unpreviewable-download",
       "file-preview",
       "patch-view"
     ],
@@ -163,6 +171,7 @@
       "readiness-copy-upgrade",
       "readiness-fill-path",
       "readiness-login",
+      "readiness-login-remote-hint",
       "readiness-proceed",
       "readiness-recheck",
       "readiness-source",
@@ -1093,6 +1102,7 @@
       "rename-session",
       "review-session",
       "session-agent",
+      "session-list-expand",
       "session-status",
       "session-title",
       "session-title-input",
@@ -1139,6 +1149,7 @@
       "session-group-number",
       "session-group-reset-order",
       "session-group-toggle",
+      "session-list-collapse",
       "session-list-left-projects",
       "session-list-source",
       "session-move",
@@ -1203,6 +1214,7 @@
     "web/src/features/sessions/SessionsPage.tsx": [
       "delete-with-children",
       "session-left-project-notice",
+      "session-list-expand",
       "sessions-workbench"
     ],
     "web/src/features/sessions/ShareContentToRoomDialog.tsx": [
@@ -1367,6 +1379,7 @@
       "agent-access-panel",
       "agent-login",
       "agent-login-command",
+      "agent-login-remote-hint",
       "agent-login-watch",
       "codex-access",
       "codex-legacy-dialog",
@@ -1470,6 +1483,7 @@
       "work-mode-preset-worker"
     ],
     "web/src/features/settings/sections/AgentsSection.tsx": [
+      "agent-action-remote-hint",
       "agent-unverified"
     ],
     "web/src/features/settings/sections/AppearanceSection.tsx": [
@@ -1551,6 +1565,7 @@
     "web/src/features/settings/sections/ChatGptAccount.tsx": [
       "model-chatgpt",
       "model-chatgpt-cancel",
+      "model-chatgpt-remote-hint",
       "model-chatgpt-sign-in",
       "model-chatgpt-sign-out",
       "model-chatgpt-status",
@@ -1635,6 +1650,58 @@
     "web/src/features/settings/sections/NotificationsSection.tsx": [
       "settings-notify-blocked",
       "settings-system-notify"
+    ],
+    "web/src/features/settings/sections/RemoteAccessSection.tsx": [
+      "remote-access-activity-empty",
+      "remote-access-activity-item",
+      "remote-access-activity-list",
+      "remote-access-change-hostname",
+      "remote-access-cloudflared-cancel",
+      "remote-access-cloudflared-change",
+      "remote-access-cloudflared-detect",
+      "remote-access-cloudflared-info",
+      "remote-access-cloudflared-path",
+      "remote-access-conflict",
+      "remote-access-conflict-cancel",
+      "remote-access-conflict-overwrite",
+      "remote-access-conflict-records",
+      "remote-access-copy-url",
+      "remote-access-current-hostname",
+      "remote-access-device",
+      "remote-access-device-current",
+      "remote-access-device-list",
+      "remote-access-device-remove",
+      "remote-access-devices-empty",
+      "remote-access-error",
+      "remote-access-error-output",
+      "remote-access-error-toggle",
+      "remote-access-hostname-cancel",
+      "remote-access-hostname-input",
+      "remote-access-login-countdown",
+      "remote-access-login-expired",
+      "remote-access-login-pending",
+      "remote-access-login-required",
+      "remote-access-login-start",
+      "remote-access-login-url",
+      "remote-access-not-installed",
+      "remote-access-notice",
+      "remote-access-pair-button",
+      "remote-access-pair-copy",
+      "remote-access-pair-countdown",
+      "remote-access-pair-dialog",
+      "remote-access-pair-expired",
+      "remote-access-pair-hint",
+      "remote-access-pair-qr",
+      "remote-access-pair-regenerate",
+      "remote-access-pair-url",
+      "remote-access-relogin",
+      "remote-access-retry",
+      "remote-access-status",
+      "remote-access-toggle",
+      "remote-access-tunnel-create",
+      "remote-access-unbind",
+      "remote-access-unbind-result",
+      "remote-access-url"
     ],
     "web/src/features/settings/sections/ServiceSection.tsx": [
       "settings-base-url"

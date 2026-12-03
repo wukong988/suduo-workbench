@@ -941,3 +941,29 @@ describe("AI Agent 总览 · 委派留下的分支", () => {
     expect(apiMocks.deleteDelegationBranches).toHaveBeenCalledWith(["d1", "d2"]);
   });
 });
+
+describe("远程访问：隐藏本机打开配置文件入口", () => {
+  it("远程域名下 Codex 详情页不显示「打开配置文件」；本机正常显示", async () => {
+    const local = await open("/settings/agents/codex");
+    expect(q(local.node, "settings-open-config-file")).not.toBeNull();
+    await local.unmount();
+
+    const originalLocation = window.location;
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: {
+        ...originalLocation,
+        hostname: "su.suduo.dev",
+        href: "https://su.suduo.dev/settings/agents/codex",
+        origin: "https://su.suduo.dev",
+      },
+    });
+    try {
+      const remote = await open("/settings/agents/codex");
+      expect(q(remote.node, "settings-open-config-file")).toBeNull();
+      await remote.unmount();
+    } finally {
+      Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
+    }
+  });
+});

@@ -50,6 +50,7 @@ async function streamCodexStatus(
 
   const abort = new AbortController();
   request.raw.once("close", () => abort.abort());
+  reply.raw.once("close", () => abort.abort());
   const heartbeat = setInterval(() => {
     if (!reply.raw.destroyed) {
       reply.raw.write(": ping " + String(Date.now()) + "\n\n");

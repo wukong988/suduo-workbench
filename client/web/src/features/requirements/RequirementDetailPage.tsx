@@ -260,7 +260,7 @@ function EditableTitle({ requirement, onSave }: { requirement: RequirementListIt
         {requirement.title}
         <button
           type="button"
-          className="ml-2 inline-flex size-6 items-center justify-center rounded-sm align-middle text-subtle-foreground opacity-0 group-hover/title:opacity-100 focus-visible:opacity-100"
+          className="ml-2 inline-flex size-6 items-center justify-center rounded-sm align-middle text-subtle-foreground opacity-0 group-hover/title:opacity-100 focus-visible:opacity-100 touch:opacity-100"
           aria-label={text.edit}
           onClick={(event) => {
             event.stopPropagation();
@@ -378,13 +378,13 @@ function DescriptionEditor({
           </button>
         ) : (
           <div className="group/desc relative -mx-3 rounded-md px-3 py-1 hover:bg-muted/60">
-            <div className="text-body">
+            <div className="text-body touch:pr-20">
               <Markdown text={requirement.summary} />
             </div>
             <Button
               size="sm"
               variant="secondary"
-              className="absolute top-1 right-1 opacity-0 group-hover/desc:opacity-100 focus-visible:opacity-100"
+              className="absolute top-1 right-1 opacity-0 group-hover/desc:opacity-100 focus-visible:opacity-100 touch:opacity-100"
               onClick={begin}
             >
               <PencilIcon />

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { api } from "../../../../api/client.js";
+import { isRemote } from "../../../../app/remote.js";
 import { RegionError } from "../../../../feedback/components/index.js";
 import { reportFailure } from "../../../../feedback/report.js";
 import { useT } from "../../../../i18n/provider.js";
@@ -145,7 +146,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
 
         <DiagnosticsBlock agentId={agentId} />
 
-        {isCodex ? (
+        {isCodex && !isRemote() ? (
           <SettingsBlock id="agent-advanced" title={text.advanced.title}>
             <CodexConfigFileRow />
           </SettingsBlock>

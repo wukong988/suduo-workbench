@@ -11,6 +11,7 @@ import {
 import type { SendMessageAccepted, SessionListItemDto, SkillDto } from "@suduo/client-contracts";
 import type { RoomDto, RoomMessageDto } from "@suduo/cloud-contracts";
 import { api } from "../api/client.js";
+import { shouldSubmitOnEnter, useTouchDevice } from "../app/touch.js";
 import { formatBytes, formatDuration, isSubPath, messageOf } from "../ui/format.js";
 import {
   ArrowUpIcon,
@@ -207,6 +208,7 @@ export function Composer(props: {
 }) {
   const t = useT();
   const copy = t.workbench.composer;
+  const touch = useTouchDevice();
   const carryKey = `composer:${props.sessionId}`;
   const carried = useCarried<ComposerCarry>(carryKey);
   /** 切走前存下的草稿（composer-drafts.ts）：挂上时读一次；切语言带过来的那份优先。 */
@@ -974,7 +976,7 @@ export function Composer(props: {
     if (composing) {
       return;
     }
-    if (event.metaKey || event.ctrlKey || !event.shiftKey) {
+    if (shouldSubmitOnEnter(event, touch)) {
       event.preventDefault();
       void send();
     }
@@ -1143,14 +1145,16 @@ export function Composer(props: {
           onPaste={onPaste}
           onKeyDown={onKeyDown}
           onBlur={() => setPalette(null)}
-          className="block max-h-[220px] min-h-11 w-full resize-none overflow-y-auto border-0 bg-transparent px-3.5 pt-2.5 pb-1 text-body text-foreground outline-none placeholder:text-subtle-foreground disabled:cursor-not-allowed disabled:opacity-60"
+          className="block max-h-[220px] min-h-11 w-full resize-none overflow-y-auto border-0 bg-transparent px-3.5 pt-2.5 pb-1 text-body text-foreground outline-none placeholder:text-subtle-foreground disabled:cursor-not-allowed disabled:opacity-60 touch:text-[16px]"
           placeholder={
             props.placeholder !== undefined
               ? props.placeholder
               : selectedSkill
                 ? copy.placeholder.withSkill(selectedSkill.name)
                 : queueActive
-                  ? copy.placeholder.running
+                  ? touch
+                    ? copy.placeholder.runningTouch
+                    : copy.placeholder.running
                   : copy.placeholder.default
           }
         />
@@ -1177,7 +1181,7 @@ export function Composer(props: {
               className="inline-flex h-7 items-center gap-1 rounded-sm px-2 text-small text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
               data-testid="queue-message"
               disabled={!canSend}
-              title={copy.queueTitle}
+              title={touch ? copy.queueTitleTouch : copy.queueTitle}
               onClick={enqueue}
             >
               {copy.queue}
@@ -1190,7 +1194,7 @@ export function Composer(props: {
               className="inline-flex h-7 items-center gap-1.5 rounded-sm border border-border px-2 text-small font-medium text-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
               data-testid="interrupt-turn"
               disabled={props.runState.stopping}
-              title={props.runState.stopping ? copy.stoppingTitle : copy.stopTitle}
+              title={props.runState.stopping ? copy.stoppingTitle : touch ? copy.stopLabel : copy.stopTitle}
               aria-label={props.runState.stopping ? copy.stoppingLabel : copy.stopLabel}
               onClick={props.runState.onStop}
             >
@@ -1203,7 +1207,7 @@ export function Composer(props: {
             className="inline-flex size-8 items-center justify-center rounded-md bg-primary text-primary-foreground outline-none hover:bg-primary-hover focus-visible:ring-2 focus-visible:ring-ring disabled:bg-muted-strong disabled:text-disabled-foreground"
             data-testid="send-message"
             disabled={!canSend}
-            title={copy.sendTitle}
+            title={touch ? copy.send : copy.sendTitle}
             aria-label={copy.send}
             onClick={() => void send()}
           >
@@ -1447,7 +1451,7 @@ function QueuePanel({ sessionId, queue, onTake }: { sessionId: string; queue: Co
                 <textarea
                   rows={2}
                   aria-label={copy.editLabel}
-                  className="w-full resize-none rounded-sm border border-border bg-background px-2 py-1 text-small text-foreground outline-none focus:border-primary"
+                  className="w-full resize-none rounded-sm border border-border bg-background px-2 py-1 text-small text-foreground outline-none focus:border-primary touch:text-[16px]"
                   value={editing.text}
                   onChange={(event) => setEditing({ id: item.id, text: event.target.value })}
                 />

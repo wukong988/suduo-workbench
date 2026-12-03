@@ -1,5 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { ROOM_FILE_MAX_BYTES, type RoomDto } from "@suduo/cloud-contracts";
+import { isRemote, REMOTE_UPLOAD_LIMIT_BYTES } from "../../../app/remote.js";
+import { useTouchDevice } from "../../../app/touch.js";
 import { ArchiveIcon, FileIcon, ImageIcon, PaperclipIcon, RotateCwIcon, SendHorizontalIcon, VideoIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ClipboardEvent } from "react";
 import { Button } from "@/components/ui/button";
@@ -23,7 +25,7 @@ import { useRoomMentions } from "../useRoomMentions.js";
 import { RoomMentionTextarea } from "./RoomMentionTextarea.js";
 
 /**
- * 房间输入框（需求十一）：Enter 发送、Shift+Enter 换行、拼音选字的回车不发送；
+ * 房间输入框（需求十一）：Enter 发送、Shift+Enter 换行（触屏上 Enter 换行、⌘/Ctrl+Enter 发送）、拼音选字的回车不发送；
  * `@` 弹候选（真人在前、Agent 在后，不可用的置灰说明原因；离线的照样可 @，未共享的回车即申请共享；
  * 当前项不能选时回车照常发送）；
  * 粘贴 / 拖放 / 选择文件立即上传（带进度、可移除、失败可重试）；归档的房间只读。
@@ -42,6 +44,7 @@ export function RoomComposer({
 }) {
   const t = useT();
   const text = t.rooms.composer;
+  const touch = useTouchDevice();
   const queryClient = useQueryClient();
   const key = draftKey(room.id, threadRootId);
   const [draft, update] = useRoomDraft(key);
@@ -206,7 +209,7 @@ export function RoomComposer({
           rows={1}
           placeholder={placeholder}
           data-testid="room-composer-input"
-          className="block max-h-[200px] min-h-11 w-full resize-none overflow-y-auto border-0 bg-transparent px-3.5 pt-2.5 pb-1 text-body text-foreground outline-none placeholder:text-subtle-foreground"
+          className="block max-h-[200px] min-h-11 w-full resize-none overflow-y-auto border-0 bg-transparent px-3.5 pt-2.5 pb-1 text-body text-foreground outline-none placeholder:text-subtle-foreground touch:text-[16px]"
           onPaste={onPaste}
         />
         <div className="flex items-center gap-1 px-2 pt-1 pb-2">
@@ -243,8 +246,11 @@ export function RoomComposer({
             @
           </button>
           {/* 话题面板里的输入框较窄：提示放不下时省略，不换成两行。 */}
-          <span className="ml-1 hidden min-w-0 truncate text-caption text-subtle-foreground sm:inline" title={text.keyHint}>
-            {text.keyHint}
+          <span
+            className="ml-1 hidden min-w-0 truncate text-caption text-subtle-foreground sm:inline"
+            title={touch ? text.keyHintTouch : text.keyHint}
+          >
+            {touch ? text.keyHintTouch : text.keyHint}
           </span>
           <div className="flex-1" />
           <button
@@ -252,7 +258,7 @@ export function RoomComposer({
             className="inline-flex size-8 items-center justify-center rounded-md bg-primary text-primary-foreground outline-none hover:bg-primary-hover focus-visible:ring-2 focus-visible:ring-ring disabled:bg-muted-strong disabled:text-disabled-foreground"
             data-testid="room-send"
             disabled={!canSend}
-            title={uploading ? text.waitForUpload : text.sendTitle}
+            title={uploading ? text.waitForUpload : touch ? text.send : text.sendTitle}
             aria-label={text.send}
             onClick={send}
           >
@@ -279,7 +285,7 @@ function DraftFileChip({ file, onRemove, onRetry }: { file: DraftFile; onRemove(
       <span className="flex min-w-0 items-center gap-1.5">
         <Icon className="size-3.5 shrink-0 text-subtle-foreground" aria-hidden="true" />
         <span className="min-w-0 flex-1 truncate text-foreground" title={file.name}>{file.name}</span>
-        {file.state === "failed" && file.size <= ROOM_FILE_MAX_BYTES ? (
+        {file.state === "failed" && file.size <= (isRemote() ? Math.min(ROOM_FILE_MAX_BYTES, REMOTE_UPLOAD_LIMIT_BYTES) : ROOM_FILE_MAX_BYTES) ? (
           <button
             type="button"
             className="inline-flex size-5 items-center justify-center rounded-xs text-muted-foreground hover:bg-background hover:text-foreground"

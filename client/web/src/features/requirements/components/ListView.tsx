@@ -161,7 +161,7 @@ function ListGroup({
         <Button
           size="icon-sm"
           variant="ghost"
-          className="ml-auto size-6 opacity-0 group-hover/header:opacity-100 focus-visible:opacity-100"
+          className="ml-auto size-6 opacity-0 group-hover/header:opacity-100 focus-visible:opacity-100 touch:opacity-100"
           aria-label={t.requirements.column.createIn(label)}
           onClick={onCreate}
         >

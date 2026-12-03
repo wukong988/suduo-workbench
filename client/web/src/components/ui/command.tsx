@@ -21,7 +21,7 @@ function CommandInput({ className, ...props }: ComponentProps<typeof CommandPrim
       <SearchIcon className="size-4 shrink-0 text-subtle-foreground" />
       <CommandPrimitive.Input
         className={cn(
-          "h-full w-full border-0 bg-transparent p-0 text-body text-foreground outline-none placeholder:text-subtle-foreground disabled:opacity-45",
+          "h-full w-full border-0 bg-transparent p-0 text-body text-foreground outline-none placeholder:text-subtle-foreground disabled:opacity-45 touch:text-[16px]",
           className,
         )}
         {...props}

@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { REQUIREMENTS_WEB_ATTACHMENT_UPLOAD_PRECHECK_LIMIT } from "@suduo/cloud-contracts";
 import { useSyncExternalStore } from "react";
 import { api, REQUIREMENT_ATTACHMENT_MAX_BYTES } from "../../api/client.js";
+import { isRemote, REMOTE_UPLOAD_LIMIT_BYTES } from "../../app/remote.js";
 import { classifyFailure } from "../../feedback/classify.js";
 import { currentLocale } from "../../i18n/locale.js";
 import { messagesFor, type Messages } from "../../i18n/messages/index.js";
@@ -105,9 +106,10 @@ export function enqueueUploads(
       progress: 0,
     };
     const rejected = precheck(file, room);
+    const maxBytes = isRemote() ? Math.min(REQUIREMENT_ATTACHMENT_MAX_BYTES, REMOTE_UPLOAD_LIMIT_BYTES) : REQUIREMENT_ATTACHMENT_MAX_BYTES;
     // 超过大小重试也没用；超过数量删掉旧材料后就能传，仍可重试（最终以服务端判断为准）。
     if (rejected !== null) {
-      return { ...base, state: "failed", error: rejected, retryable: file.size <= REQUIREMENT_ATTACHMENT_MAX_BYTES };
+      return { ...base, state: "failed", error: rejected, retryable: file.size <= maxBytes };
     }
     room -= 1;
     return { ...base, state: "queued", error: null, retryable: true };
@@ -122,6 +124,7 @@ export function enqueueUploads(
 
 /** 选文件时的本地预检：超过单文件大小或单需求数量上限返回原因，否则 null。最终以服务端判断为准。 */
 export function precheck(file: File, room: number, t: Messages = messagesFor(currentLocale())): string | null {
+  if (isRemote() && file.size > REMOTE_UPLOAD_LIMIT_BYTES) return t.workbench.upload.remoteTooLarge;
   if (file.size > REQUIREMENT_ATTACHMENT_MAX_BYTES) return t.requirementDetail.upload.tooLarge;
   if (room <= 0) return t.requirementDetail.upload.tooMany(REQUIREMENTS_WEB_ATTACHMENT_UPLOAD_PRECHECK_LIMIT);
   return null;
