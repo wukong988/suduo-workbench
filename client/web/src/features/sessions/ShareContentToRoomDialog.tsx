@@ -5,7 +5,7 @@ import type {
 } from "@suduo/client-contracts";
 import type { RoomDto, RoomMessageDto } from "@suduo/cloud-contracts";
 import { ShieldAlertIcon, UploadIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { api } from "../../api/client.js";
 import { classifyFailure } from "../../feedback/classify.js";
 import { InlineError } from "../../feedback/components/index.js";
@@ -24,10 +24,11 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
 import { RoomShareCardBody } from "../collab/RoomShareCardBody.js";
 import { useFinishedSessionRounds } from "../collab/SnapshotDialog.js";
+import { RoomMentionTextarea } from "../rooms/components/RoomMentionTextarea.js";
 import { messageAuthorName } from "../rooms/model.js";
+import { useRoomMentions, type MentionTextValue } from "../rooms/useRoomMentions.js";
 import { topicPreviewText } from "./session-links.js";
 import {
   formatSharePreviewSource,
@@ -129,7 +130,7 @@ export interface ShareContentToRoomDialogProps {
 
 /**
  * 「把会话内容分享到讨论」对话框（讨论与会话互通 S3 / B4）：
- * 选讨论、选话题（可选）、写纯文字附言、切换「带执行过程」（仅 rounds/message）、
+ * 选讨论、选话题（可选）、写附言（可 @ 人 / Agent / 会话 / 所有人）、切换「带执行过程」（仅 rounds/message）、
  * 实时调 preview 预览卡片与疑似密钥警告，确认后发到讨论（clientId 在打开时生成、重试复用）。
  */
 export function ShareContentToRoomDialog({
@@ -147,10 +148,17 @@ export function ShareContentToRoomDialog({
   const t = useT();
   const text = t.sessions.roomShareCard.dialog;
   const open = target !== null;
+  const mentionPickerOpenRef = useRef(false);
 
   return (
     <Dialog open={open} onOpenChange={(next) => (!next ? onClose() : undefined)}>
-      <DialogContent size="lg" data-testid="share-card-dialog">
+      <DialogContent
+        size="lg"
+        data-testid="share-card-dialog"
+        onEscapeKeyDown={(event) => {
+          if (mentionPickerOpenRef.current) event.preventDefault();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{text.title}</DialogTitle>
         </DialogHeader>
@@ -164,6 +172,7 @@ export function ShareContentToRoomDialog({
             requirementId={requirementId}
             externalItemId={externalItemId}
             target={target}
+            mentionPickerOpenRef={mentionPickerOpenRef}
             onClose={onClose}
             onNavigate={onNavigate}
           />
@@ -188,6 +197,7 @@ function ShareContentToRoomForm({
   requirementId,
   externalItemId,
   target,
+  mentionPickerOpenRef,
   onClose,
   onNavigate,
 }: {
@@ -199,6 +209,7 @@ function ShareContentToRoomForm({
   requirementId: string | null;
   externalItemId: string | null;
   target: ShareToRoomTarget;
+  mentionPickerOpenRef: MutableRefObject<boolean>;
   onClose(): void;
   onNavigate?: ((path: string) => void) | undefined;
 }) {
@@ -219,7 +230,7 @@ function ShareContentToRoomForm({
   const [threadRootId, setThreadRootId] = useState<string>(NEW_MESSAGE_THREAD);
   const [threads, setThreads] = useState<RoomMessageDto[]>([]);
   const [threadsLoading, setThreadsLoading] = useState(false);
-  const [body, setBody] = useState("");
+  const [note, setNote] = useState<MentionTextValue>({ text: "", picked: [] });
   const [withProcess, setWithProcess] = useState(false);
 
   const [preview, setPreview] = useState<RoomSharePreviewDto | null>(null);
@@ -229,6 +240,23 @@ function ShareContentToRoomForm({
 
   const [submitting, setSubmitting] = useState(false);
   const [publishError, setPublishError] = useState<ReturnType<typeof classifyFailure> | null>(null);
+
+  const selectedRoom = roomId === "" ? null : (roomsById.get(roomId) ?? null);
+  const mentions = useRoomMentions({
+    room: selectedRoom,
+    listboxId: `share-card-mention-${roomId || "none"}`,
+    text: note.text,
+    picked: note.picked,
+    disabled: submitting,
+    onUpdate: (updater) => setNote(updater),
+  });
+
+  useEffect(() => {
+    mentionPickerOpenRef.current = mentions.pickerOpen;
+    return () => {
+      mentionPickerOpenRef.current = false;
+    };
+  }, [mentionPickerOpenRef, mentions.pickerOpen]);
 
   const supportsProcess = target.kind === "rounds" || target.kind === "message";
 
@@ -240,9 +268,10 @@ function ShareContentToRoomForm({
     );
   }, [defaultRoomId, selectableRooms]);
 
-  // 选定讨论后拉取最近 10 条顶层消息供选话题；换讨论时重置为「发成新消息」。
+  // 选定讨论后拉取最近 10 条顶层消息供选话题；换讨论时重置为「发成新消息」并清掉已选的 @。
   useEffect(() => {
     setThreadRootId(NEW_MESSAGE_THREAD);
+    setNote((current) => (current.picked.length === 0 ? current : { ...current, picked: [] }));
     setThreads([]);
     if (roomId === "") {
       setThreadsLoading(false);
@@ -296,10 +325,12 @@ function ShareContentToRoomForm({
     setSubmitting(true);
     setPublishError(null);
     try {
+      const collectedMentions = mentions.collect(note.text);
       const response = await api.publishRoomShare(session.id, {
         roomId,
         ...(threadRootId === NEW_MESSAGE_THREAD ? {} : { threadRootId }),
-        body,
+        body: note.text,
+        ...(collectedMentions.length === 0 ? {} : { mentions: collectedMentions }),
         clientId: clientIdRef.current,
         card: preview.card,
       });
@@ -409,17 +440,37 @@ function ShareContentToRoomForm({
           </div>
         ) : null}
 
-        {/* 附言（纯文字，可留空） */}
-        <label className="flex flex-col gap-1.5 text-small">
-          <span className="font-medium text-foreground">{text.bodyLabel}</span>
-          <Textarea
+        {/* 附言（可 @，可留空） */}
+        <div className="flex flex-col gap-1.5 text-small">
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="share-card-body-input" className="font-medium text-foreground">
+              {text.bodyLabel}
+            </label>
+            {selectedRoom !== null ? (
+              <button
+                type="button"
+                className="inline-flex h-6 items-center rounded-sm px-1.5 text-caption text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                title={t.rooms.composer.mentionTitle}
+                aria-label={t.rooms.composer.mentionLabel}
+                disabled={submitting}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => mentions.insertAtTrigger()}
+              >
+                @
+              </button>
+            ) : null}
+          </div>
+          <RoomMentionTextarea
+            id="share-card-body-input"
+            mentions={mentions}
+            pickerPlacement="bottom"
             rows={2}
-            value={body}
+            disabled={submitting}
             placeholder={text.bodyPlaceholder}
-            onChange={(event) => setBody(event.target.value)}
             data-testid="share-card-body"
+            className="flex min-h-16 w-full resize-y rounded-sm border border-input bg-card px-2.5 py-2 text-body text-foreground placeholder:text-subtle-foreground transition-[border-color,box-shadow] duration-(--dur-fast) outline-none focus-visible:border-primary focus-visible:ring-3 focus-visible:ring-primary-soft aria-invalid:border-danger aria-invalid:ring-3 aria-invalid:ring-danger-soft disabled:cursor-not-allowed disabled:bg-muted disabled:text-disabled-foreground"
           />
-        </label>
+        </div>
 
         {/* 「带执行过程」开关（只对 rounds 和 message 有效） */}
         {supportsProcess ? (

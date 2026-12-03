@@ -14,6 +14,7 @@ import {
   type PublishRoomShareCardRequest,
   type PublishRoomShareCardResponse,
   type RoomDto,
+  type RoomMentionInput,
   type RoomShareCardContent,
   type RoomShareCardExcerptContent,
   type RoomShareCardExcerptRole,
@@ -158,6 +159,7 @@ export class RoomShareService {
     const remoteRequest: PublishRoomShareCardRequest = {
       clientId: input.clientId,
       body: input.body,
+      ...(input.mentions === undefined ? {} : { mentions: input.mentions }),
       ...(input.threadRootId === undefined ? {} : { threadRootId: input.threadRootId }),
       card,
     };
@@ -240,6 +242,14 @@ function parsePublishRequest(raw: unknown): PublishRoomShareRequest {
   if (typeof body !== "string") {
     throw new ApiError(400, "VALIDATION_ERROR", (t) => t.roomShare.errors.bodyInvalid);
   }
+  const rawMentions = value["mentions"];
+  let mentions: RoomMentionInput[] | undefined;
+  if (rawMentions !== undefined) {
+    if (!Array.isArray(rawMentions)) {
+      throw new ApiError(400, "VALIDATION_ERROR", "mentions must be an array");
+    }
+    mentions = rawMentions as RoomMentionInput[];
+  }
   const rawThreadRootId = value["threadRootId"];
   let threadRootId: string | null | undefined;
   if (rawThreadRootId === undefined) {
@@ -257,6 +267,7 @@ function parsePublishRequest(raw: unknown): PublishRoomShareRequest {
     roomId,
     clientId,
     body,
+    ...(mentions === undefined ? {} : { mentions }),
     ...(threadRootId === undefined ? {} : { threadRootId }),
     card,
   };

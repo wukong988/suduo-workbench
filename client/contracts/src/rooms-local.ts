@@ -6,6 +6,7 @@ import type {
   AgentRunSummaryDto,
   AgentShareDuration,
   CloseSessionShareRequest,
+  RoomMentionInput,
   RoomShareCardContent,
   RoomShareCardKind,
   SessionShareDto,
@@ -149,8 +150,9 @@ export interface RoomSharePreviewDto {
 export interface PublishRoomShareRequest {
   roomId: string;
   threadRootId?: string | null;
-  /** 附言（纯文字，第一期不支持 @）。 */
+  /** 附言（可以 @ 人、共享 Agent、共享会话，规则同发消息）。 */
   body: string;
+  mentions?: RoomMentionInput[];
   /** 发送端生成：网络重试时云端按它合并。 */
   clientId: string;
   card: RoomShareCardDraft;

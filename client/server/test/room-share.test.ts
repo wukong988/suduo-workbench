@@ -466,6 +466,44 @@ describe("RoomShareService 发布与本机路由", () => {
     });
     expect(response.card.id).toBe("card-1");
     expect(response.message.threadRootId).toBe("thread-root-1");
+    expect("mentions" in forwarded.input).toBe(false);
+  });
+
+  it("附言带 mentions 时原样转发给云端；不传时不带 mentions 字段", async () => {
+    const h = setup();
+    const card: RoomShareCardDraft = {
+      kind: "excerpt",
+      title: "导出接口 的一段回答",
+      content: { text: "结论", roundIndex: 1, role: "agent" },
+      sessionLabel: "导出接口",
+      agentKind: "claude-code",
+      roundFrom: 1,
+      roundTo: 1,
+    };
+    const mentions = [
+      { kind: "user" as const, id: "u-1" },
+      { kind: "agent" as const, id: "a-1" },
+      { kind: "session" as const, id: "ss-1" },
+      { kind: "all" as const },
+    ];
+    await h.service.publish(h.mainReq.id, {
+      roomId: "room-1",
+      clientId: "client-key-mentions",
+      body: "@王五 @小王的Codex @导出接口 @所有人 请看",
+      mentions,
+      card,
+    });
+    expect(h.publishedCalls).toHaveLength(1);
+    expect(h.publishedCalls[0]!.input.mentions).toEqual(mentions);
+
+    await h.service.publish(h.mainReq.id, {
+      roomId: "room-1",
+      clientId: "client-key-no-mentions",
+      body: "没有 @",
+      card,
+    });
+    expect(h.publishedCalls).toHaveLength(2);
+    expect("mentions" in h.publishedCalls[1]!.input).toBe(false);
   });
 
   it("本机 HTTP 路由：preview 无需幂等键，publish 要求 Idempotency-Key 与 loopback origin 且幂等重放", async () => {

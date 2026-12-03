@@ -99,7 +99,7 @@ export const sessions = {
       threadItem: (author: string, preview: string) => `${author}：${preview}`,
       threadFallback: (seq: number) => `消息 #${String(seq)}`,
       bodyLabel: "附言（可选）",
-      bodyPlaceholder: "写一句说明（纯文字，可留空）",
+      bodyPlaceholder: "写一句说明，可 @ 同事、Agent 或会话（可留空）",
       withProcessLabel: "带执行过程",
       withProcessHint: "附上改动的文件和运行过的命令",
       previewLabel: "预览",

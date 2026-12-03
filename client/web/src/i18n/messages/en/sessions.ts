@@ -94,7 +94,7 @@ export const sessions = {
       threadItem: (author: string, preview: string) => `${author}: ${preview}`,
       threadFallback: (seq: number) => `Message #${String(seq)}`,
       bodyLabel: "Note (optional)",
-      bodyPlaceholder: "Add a short note (plain text, optional)",
+      bodyPlaceholder: "Add a short note, or @ a teammate, agent, or session (optional)",
       withProcessLabel: "Include execution steps",
       withProcessHint: "Include changed files and commands run",
       previewLabel: "Preview",

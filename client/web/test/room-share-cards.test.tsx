@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type {
   EventEnvelope,
   JsonValue,
+  MyRoomSessionDto,
   RoomSharePreviewDto,
   SessionDto,
   SessionRoundSummaryDto,
@@ -14,6 +15,7 @@ import type {
   RoomMessageDto,
   RoomShareCardDto,
   RoomShareCardSummaryDto,
+  SessionShareDto,
 } from "@suduo/cloud-contracts";
 import { act, type ReactElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -69,6 +71,16 @@ const apiMocks = vi.hoisted(() => ({
   retractRoomShareCard: vi.fn(),
   listAgents: vi.fn(),
   listRoomSessionShares: vi.fn(),
+  listRoomMembers: vi.fn(),
+  listRoomShares: vi.fn(),
+  listShareRequests: vi.fn(),
+  listMyRoomSessions: vi.fn(),
+  requestAgentShare: vi.fn(),
+  mentionSessionTarget: vi.fn(),
+  createRequirementsSession: vi.fn(),
+  createRequirementsProjectSession: vi.fn(),
+  requirementsSettings: vi.fn(),
+  testRequirementsSettings: vi.fn(),
 }));
 
 const cacheMocks = vi.hoisted(() => ({
@@ -126,6 +138,7 @@ import {
 import { ConversationStream } from "../src/features/sessions/stream/ConversationStream.js";
 import { applyLocalePreference } from "../src/i18n/locale.js";
 import { messagesFor } from "../src/i18n/messages/index.js";
+import { agent as makeAgent, member as makeMember, ME, share as makeAgentShare, signedInSettings, WANG, ZHANG } from "./fixtures/rooms.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -465,6 +478,22 @@ beforeEach(() => {
   );
   apiMocks.listAgents.mockResolvedValue({ items: [] });
   apiMocks.listRoomSessionShares.mockResolvedValue({ items: [] });
+  apiMocks.listRoomMembers.mockResolvedValue({ items: [] });
+  apiMocks.listRoomShares.mockResolvedValue({ items: [] });
+  apiMocks.listShareRequests.mockResolvedValue({ items: [] });
+  apiMocks.listMyRoomSessions.mockResolvedValue({ items: [] });
+  apiMocks.requestAgentShare.mockResolvedValue({});
+  apiMocks.mentionSessionTarget.mockReset();
+  apiMocks.createRequirementsSession.mockReset();
+  apiMocks.createRequirementsProjectSession.mockReset();
+  apiMocks.requirementsSettings.mockResolvedValue(signedInSettings);
+  apiMocks.testRequirementsSettings.mockResolvedValue({
+    baseUrl: signedInSettings.baseUrl,
+    reachable: true,
+    message: "",
+    version: "0.18.0",
+    features: ["session_shares_v1", "room_share_cards_v1"],
+  });
   vi.stubGlobal("EventSource", MockEventSource);
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }));
 });
@@ -858,6 +887,189 @@ describe("4. 分享对话框：默认讨论、话题、带执行过程、疑似�
     expect(toastHost.querySelector<HTMLAnchorElement>('[data-testid="room-share-published-link"]')?.getAttribute("href")).toBe(
       "/p/rp-1/rooms/room-default?thread=root-topic-9",
     );
+  });
+
+  it("附言打 @ 出现当前讨论的候选（人 / Agent / 会话 / 我的会话），选中插入并在发布时带上 mentions", async () => {
+    const wangAgent = makeAgent({ id: "agent-wang", owner: WANG, kind: "codex", online: true });
+    const sharedSession: SessionShareDto = {
+      id: "ss-req-1",
+      roomId: "room-req-88",
+      owner: WANG,
+      agent: wangAgent,
+      name: "导出排查会话",
+      requirement: { id: "req-1", number: 88 },
+      listed: true,
+      startedAt: "2026-12-01T08:00:00.000Z",
+      expiresAt: null,
+      closedAt: null,
+      closedReason: null,
+    };
+    const mySess: MyRoomSessionDto = {
+      sessionId: "my-sess-1",
+      title: "本地联调会话",
+      agentId: "claude-code",
+      state: "active",
+      archived: false,
+      lastActivityAt: 1_700_000_000_000,
+      requirement: null,
+      share: null,
+    };
+    apiMocks.listRoomMembers.mockImplementation(async (roomId: string) =>
+      roomId === "room-req-88" ? { items: [makeMember(ME), makeMember(WANG)] } : { items: [makeMember(ME), makeMember(ZHANG)] },
+    );
+    apiMocks.listAgents.mockResolvedValue({ items: [wangAgent] });
+    apiMocks.listRoomShares.mockImplementation(async (roomId: string) =>
+      roomId === "room-req-88" ? { items: [makeAgentShare({ roomId: "room-req-88", agent: wangAgent })] } : { items: [] },
+    );
+    apiMocks.listRoomSessionShares.mockImplementation(async (roomId: string) =>
+      roomId === "room-req-88" ? { items: [sharedSession] } : { items: [] },
+    );
+    apiMocks.listMyRoomSessions.mockImplementation(async (roomId: string) =>
+      roomId === "room-req-88" ? { items: [mySess] } : { items: [] },
+    );
+    apiMocks.mentionSessionTarget.mockResolvedValueOnce({
+      shareId: "ss-unlisted-99",
+      share: { ...sharedSession, id: "ss-unlisted-99", owner: ME, name: "本地联调会话", listed: false },
+      created: true,
+    });
+
+    await render(
+      <ShareContentToRoomDialog
+        session={makeSession()}
+        rooms={[defaultRoom, reqRoom]}
+        remoteProjectId="rp-1"
+        requirementId="req-1"
+        target={{ kind: "message", roundIndex: 2 }}
+        onClose={vi.fn()}
+      />,
+    );
+    for (let i = 0; i < 6; i += 1) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    }
+
+    const bodyInput = document.querySelector<HTMLTextAreaElement>('[data-testid="share-card-body"]')!;
+    // 确认不再提示「纯文字」
+    expect(bodyInput.placeholder).not.toContain("纯文字");
+
+    // 1) 打 @ 弹出四组候选：人（小王 + 所有人）、Agent（小王的 Codex）、会话（导出排查会话）、我的会话（本地联调会话 + 新会话）
+    await typeTextarea(bodyInput, "@");
+    await settle();
+    const picker = document.querySelector('[data-testid="mention-picker"]');
+    expect(picker).not.toBeNull();
+    const groups = [...document.querySelectorAll('[data-testid="mention-group"]')].map((el) => el.getAttribute("data-group"));
+    expect(groups).toEqual(["people", "agents", "sessions", "my_sessions"]);
+
+    // 选中真人「小王」
+    const userOpt = document.querySelector<HTMLElement>('[data-testid="mention-option"][data-kind="user"]')!;
+    expect(userOpt.textContent).toContain("小王");
+    await act(async () => {
+      userOpt.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    });
+    expect(bodyInput.value).toBe("@小王 ");
+
+    // 2) 再打 @ 选中已共享的会话「导出排查会话」
+    await typeTextarea(bodyInput, "@小王 @");
+    await settle();
+    const sessionOpt = document.querySelector<HTMLElement>('[data-testid="mention-option"][data-kind="session"]')!;
+    await act(async () => {
+      sessionOpt.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    });
+    expect(bodyInput.value).toBe("@小王 @导出排查会话 ");
+
+    // 3) 再打 @ 选中「我的会话」→ 调 mentionSessionTarget 后插入
+    await typeTextarea(bodyInput, "@小王 @导出排查会话 @");
+    await settle();
+    const mySessionOpt = document.querySelector<HTMLElement>(
+      '[data-testid="mention-option"][data-kind="my_session"][data-availability="available"]',
+    )!;
+    await act(async () => {
+      mySessionOpt.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    });
+    for (let i = 0; i < 4; i += 1) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    }
+    expect(apiMocks.mentionSessionTarget).toHaveBeenCalledWith("room-req-88", "my-sess-1");
+    expect(bodyInput.value).toBe("@小王 @导出排查会话 @本地联调会话 ");
+
+    // 4) 再补充说明并发布，应带上 3 个 mentions
+    await typeTextarea(bodyInput, "@小王 @导出排查会话 @本地联调会话 帮忙看下");
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="share-card-publish"]')!.click());
+    await settle();
+
+    expect(apiMocks.publishRoomShare).toHaveBeenCalledTimes(1);
+    const [, payload] = apiMocks.publishRoomShare.mock.calls[0]!;
+    expect(payload.roomId).toBe("room-req-88");
+    expect(payload.body).toBe("@小王 @导出排查会话 @本地联调会话 帮忙看下");
+    expect(payload.mentions).toEqual([
+      { kind: "user", id: WANG.id },
+      { kind: "session", id: "ss-req-1" },
+      { kind: "session", id: "ss-unlisted-99" },
+    ]);
+  });
+
+  it("切换讨论时按新讨论取候选，并清掉已选的 @（不会把旧讨论的 mentions 发给新讨论）", async () => {
+    apiMocks.listRoomMembers.mockImplementation(async (roomId: string) =>
+      roomId === "room-req-88" ? { items: [makeMember(ME), makeMember(WANG)] } : { items: [makeMember(ME), makeMember(ZHANG)] },
+    );
+
+    await render(
+      <ShareContentToRoomDialog
+        session={makeSession()}
+        rooms={[defaultRoom, reqRoom]}
+        remoteProjectId="rp-1"
+        requirementId="req-1"
+        target={{ kind: "message", roundIndex: 2 }}
+        onClose={vi.fn()}
+      />,
+    );
+    for (let i = 0; i < 6; i += 1) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    }
+
+    // 在需求讨论（room-req-88）里选中 @小王
+    const bodyInput = document.querySelector<HTMLTextAreaElement>('[data-testid="share-card-body"]')!;
+    await typeTextarea(bodyInput, "@");
+    await settle();
+    const wangOpt = document.querySelector<HTMLElement>('[data-testid="mention-option"][data-kind="user"]')!;
+    expect(wangOpt.textContent).toContain("小王");
+    await act(async () => {
+      wangOpt.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    });
+    expect(bodyInput.value).toBe("@小王 ");
+
+    // 切换到项目默认讨论（room-default）
+    const roomTrigger = document.querySelector<HTMLElement>('[data-testid="share-card-room-select"]')!;
+    await openDropdown(roomTrigger);
+    const defaultRoomOpt = document.querySelector<HTMLElement>(
+      '[data-testid="share-card-room-option"][data-room-id="room-default"]',
+    )!;
+    await act(async () => defaultRoomOpt.click());
+    for (let i = 0; i < 6; i += 1) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    }
+
+    // 切讨论后直接发布：已选的 @ 已被清掉，不带旧讨论的 mentions
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="share-card-publish"]')!.click());
+    await settle();
+    expect(apiMocks.publishRoomShare).toHaveBeenCalledTimes(1);
+    const [, firstPayload] = apiMocks.publishRoomShare.mock.calls[0]!;
+    expect(firstPayload.roomId).toBe("room-default");
+    expect(firstPayload.mentions).toBeUndefined();
+
+    // 在新讨论里打 @：候选应来自新讨论（小张，而非小王）
+    await typeTextarea(bodyInput, "@");
+    await settle();
+    const zhangOpt = document.querySelector<HTMLElement>('[data-testid="mention-option"][data-kind="user"]')!;
+    expect(zhangOpt.textContent).toContain("小张");
+    expect(zhangOpt.textContent).not.toContain("小王");
   });
 });
 

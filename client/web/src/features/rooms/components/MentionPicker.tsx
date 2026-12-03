@@ -40,6 +40,7 @@ export function MentionPicker({
   candidates,
   activeIndex,
   loading,
+  placement = "top",
   onPick,
   onHover,
 }: {
@@ -47,6 +48,7 @@ export function MentionPicker({
   candidates: readonly MentionCandidate[];
   activeIndex: number;
   loading: boolean;
+  placement?: "top" | "bottom";
   onPick(candidate: MentionCandidate): void;
   onHover(index: number): void;
 }) {
@@ -182,7 +184,10 @@ export function MentionPicker({
 
   return (
     <div
-      className="absolute right-2 bottom-[calc(100%+6px)] left-2 z-30 flex flex-col overflow-hidden rounded-md border border-border bg-popover shadow-3"
+      className={cn(
+        "absolute z-30 flex flex-col overflow-hidden rounded-md border border-border bg-popover shadow-3",
+        placement === "bottom" ? "right-0 top-[calc(100%+6px)] left-0" : "right-2 bottom-[calc(100%+6px)] left-2",
+      )}
       data-testid="mention-picker"
     >
       <div ref={listRef} id={id} role="listbox" aria-label={text.listLabel} className="max-h-72 overflow-y-auto p-1">
