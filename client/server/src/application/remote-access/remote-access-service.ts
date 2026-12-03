@@ -38,8 +38,12 @@ import { TunnelSupervisor, type TunnelSupervisorOptions } from "./tunnel-supervi
 
 /** cloudflared tunnel login 默认约 8 分钟过期。 */
 const LOGIN_TTL_MS = 8 * 60_000;
-/** 最小隔离配置（不能是空文件，否则 cloudflared 报错）：避免读到用户自己的 ~/.cloudflared/config.yml。 */
-const MINIMAL_CLOUDFLARED_CONFIG = "no-autoupdate: true\n";
+/**
+ * 最小隔离配置（不能是空文件，否则 cloudflared 报错）：避免读到用户自己的 ~/.cloudflared/config.yml。
+ * 连接协议固定 HTTP/2：默认的 QUIC 走 UDP 7844，本机代理（TUN 模式）常把它挡掉，cloudflared 要反复重试约 2.5 分钟
+ * 才退回 HTTP/2（2026-12-03 实测）；HTTP/2 走 TCP，一般网络都通，SuDuo 的流量用它足够。
+ */
+const MINIMAL_CLOUDFLARED_CONFIG = "no-autoupdate: true\nprotocol: http2\n";
 const DOH_TIMEOUT_MS = 5_000;
 const DOH_QUERY_TYPES = ["A", "AAAA", "CNAME"] as const;
 const DNS_TYPE_NAMES: Readonly<Record<number, string>> = {

@@ -300,12 +300,12 @@ export const REMOTE_PAIRING_CODE_TTL_MS = 5 * 60_000;
 |---|---|
 | 登录证书写到哪 | **已测**：总是 `$HOME/.cloudflared/cert.pem`，`TUNNEL_ORIGIN_CERT` 不影响；靠设子进程的 HOME 控制（2.3） |
 | 登录等待多久 | **已测**：约 8 分钟（每 53 秒轮询一次，共 10 次） |
-| 只用隧道凭据能不能跑 | 待测：建完隧道后挪走证书，再 `tunnel run` |
-| 转发到本机时 Host 是不是原域名 | 待测：看临时服务日志里的 `host=` |
-| SSE 经过 Cloudflare 会不会被缓冲 | 待测：`/sse?interval=1&count=10`，看是不是逐条到 |
-| 空闲多久被断 | 待测：`/sse?count=1&gap=120`；现有心跳 15 秒，只要上限大于 15 秒就够 |
-| 上传上限 | 待测：分别 POST 99 MB、101 MB 到 `/upload` |
-| 已有解析记录时 `route dns` 的报错原文 | 待测：对同一域名 route 两次 |
+| 只用隧道凭据能不能跑 | **已测（2026-12-03）**：建完隧道后证书被删，`tunnel run` 照常连上 |
+| 转发到本机时 Host 是不是原域名 | **已测**：本机服务日志里 `host` 是 `su.suduo.dev`，`remoteAddress` 是 127.0.0.1。守卫按 Host 区分本机 / 远程的前提成立 |
+| SSE 经过 Cloudflare 会不会被缓冲 | **已测**：经隧道订阅 `/api/v1/remote-access/events`，首个事件约 2 秒到（含建连），之后每 15 秒一次心跳准时到，没有缓冲 |
+| 空闲多久被断 | 有 15 秒心跳，50 秒观测内连接稳定；更长时间的空闲断开没有单独测（心跳保证不会空闲） |
+| 上传上限 | **已测**：104,857,000 字节能到本机服务，101 MiB 被 Cloudflare 回 413（HTML）。上限是 100 MiB，与前端 `REMOTE_UPLOAD_LIMIT_BYTES` 一致 |
+| 已有解析记录时 `route dns` 的报错原文 | 未测（`su.suduo.dev` 原本没有记录）；按假 cloudflared 的约定匹配 `already exists` |
 | iPad 扫码后 Cookie 能不能保住、「添加到主屏幕」是否独立 | P6 用 iPad 实机测 |
 | iPad Safari 的 iframe 里 PDF 能不能翻页 | P6 用 iPad 实机测 |
 
@@ -351,3 +351,15 @@ export const REMOTE_PAIRING_CODE_TTL_MS = 5 * 60_000;
 
 - 第八节标「待测」的几项都还没测：真 Cloudflare 隧道（Host 是否保留、SSE 是否被缓冲、空闲多久断开、上传上限、建完隧道删证书后能否运行）、iPad 实机（Cookie 能否保住、PDF 能否翻页）。要等用户完成 Cloudflare 授权，在 P6 里测。
 - 桌面外壳阻止休眠只有单元测试，还没有在打包后的应用里用 `pmset -g assertions` 看过。
+
+### 10.4 真隧道实测（2026-12-03，`su.suduo.dev`）
+
+用工作树构建的本机服务（端口 18795、临时数据目录）走完整条链路：
+1. 设置里的「用 Cloudflare 登录」：证书落在 `secrets/cloudflared/cert.pem`（600），没有写到 `~/.cloudflared`；之前两次没授权的登录约 8 分钟后自动回到「未登录」并清掉临时目录。
+2. 建隧道 `su.suduo.dev`：第一次建好自动开启；证书随即删除；`config.yml` 与隧道凭据都是 600。
+3. **QUIC 被本机代理挡住**：cloudflared 默认用 QUIC（UDP 7844），本机代理（TUN 模式）不放行，cloudflared 反复重试约 2.5 分钟才退回 HTTP/2。改为在 `config.yml` 里固定 `protocol: http2`，重启后约 4 秒连上。
+4. 经隧道：未配对的 `/api` 回 401 `REMOTE_DEVICE_REQUIRED`；本机启动码接口回 404；配对确认页的响应头（CSP、`Referrer-Policy: same-origin`）正确；表单提交（带 `Origin: https://su.suduo.dev`）后 303 并发出设备凭据，之后接口可用。
+5. SSE 不被缓冲；上传上限 100 MiB（见第八节）。
+6. 本机服务停止时 cloudflared 一起退出，不留进程；重启后远程访问自动重开。
+
+还没测：iPad / iPhone 实机（真浏览器的表单 Origin、Cookie 能否保住、PDF、主屏幕 App）。

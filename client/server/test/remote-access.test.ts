@@ -656,7 +656,7 @@ describe("RemoteAccessService 完整状态机与假 cloudflared", () => {
 
     const configPath = join(secretsDir, "cloudflared", "config.yml");
     expect(existsSync(configPath)).toBe(true);
-    expect(readFileSync(configPath, "utf8")).toBe("no-autoupdate: true\n");
+    expect(readFileSync(configPath, "utf8")).toBe("no-autoupdate: true\nprotocol: http2\n");
     if (process.platform !== "win32") {
       expect(statSync(configPath).mode & 0o777).toBe(0o600);
     }
@@ -713,7 +713,7 @@ describe("RemoteAccessService 完整状态机与假 cloudflared", () => {
     expect(service.remoteHost()).toBe("first.suduo.dev");
 
     // 检查 tunnel run 参数带 --config 且配置文件非空、600
-    expect(readFileSync(configPath, "utf8")).toBe("no-autoupdate: true\n");
+    expect(readFileSync(configPath, "utf8")).toBe("no-autoupdate: true\nprotocol: http2\n");
     if (process.platform !== "win32") {
       expect(statSync(configPath).mode & 0o777).toBe(0o600);
     }
