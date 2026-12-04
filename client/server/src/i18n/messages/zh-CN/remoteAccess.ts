@@ -10,11 +10,14 @@ export const remoteAccess = {
   loginFailed: (detail: string) => `Cloudflare 登录失败：${detail}`,
   createTunnelFailed: (detail: string) => `创建隧道失败：${detail}`,
   routeDnsFailed: (detail: string) => `配置域名解析失败：${detail}`,
-  /** 远程设备扫码配对确认页（GET /auth/pair）。 */
+  /** 远程设备扫码配对确认页与失效说明页（GET /auth/pair）。 */
   pairPage: {
     title: "配对这台设备",
     description: "配对后，这台设备可以完整使用 Mac 上的 SuDuo。",
     deviceNameLabel: "设备名称",
     submit: "配对",
+    invalidTitle: "配对码已失效",
+    invalidDescription:
+      "配对码 5 分钟内有效、只能用一次。请在 Mac 上的 SuDuo「设置 › 远程访问」里重新点「配对新设备」，再扫新的二维码。",
   },
 };

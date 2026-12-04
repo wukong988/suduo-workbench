@@ -79,6 +79,12 @@ import { ChatGptAccountRow } from "../src/features/settings/sections/ChatGptAcco
 import { AgentLoginRow } from "../src/features/settings/sections/agents/AccessPanel.js";
 import { ReadinessCard } from "../src/features/agents/ReadinessCard.js";
 import {
+  REMOTE_ACCESS_FAST_POLL_MS,
+  REMOTE_ACCESS_IDLE_POLL_MS,
+  RemoteAccessSection,
+  remoteAccessPollIntervalMs,
+} from "../src/features/settings/sections/RemoteAccessSection.js";
+import {
   buttonByText,
   click,
   localSettings,
@@ -198,6 +204,30 @@ async function renderStandalone(node: ReactNode): Promise<HTMLDivElement> {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await act(async () => standaloneRoot?.render(<QueryClientProvider client={client}>{node}</QueryClientProvider>));
   await settle();
+  return standaloneNode;
+}
+
+async function flushMicrotasks(rounds = 8): Promise<void> {
+  for (let index = 0; index < rounds; index += 1) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+  }
+}
+
+async function mountRemoteAccessWithFakeTimers(): Promise<HTMLDivElement> {
+  standaloneNode = document.createElement("div");
+  document.body.append(standaloneNode);
+  standaloneRoot = createRoot(standaloneNode);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  await act(async () =>
+    standaloneRoot?.render(
+      <QueryClientProvider client={client}>
+        <RemoteAccessSection />
+      </QueryClientProvider>,
+    ),
+  );
+  await flushMicrotasks();
   return standaloneNode;
 }
 
@@ -495,33 +525,43 @@ describe("配对二维码、设备列表与操作记录", () => {
     expect(dialog?.querySelector('[data-testid="remote-access-pair-countdown"]')?.textContent).toMatch(/4:\d\d|5:00/);
   });
 
-  it("配对对话框开着时，devices 事件带来新设备：关掉二维码并提示已配对", async () => {
-    await openSection();
-    await click(group().querySelector('[data-testid="remote-access-pair-button"]'));
-    expect(document.querySelector('[data-testid="remote-access-pair-dialog"]')).not.toBeNull();
+  it("配对对话框开着时，轮询设备列表发现新设备：关掉二维码并提示已配对", async () => {
+    vi.useFakeTimers();
+    try {
+      const node = await mountRemoteAccessWithFakeTimers();
+      await act(async () => {
+        node.querySelector<HTMLButtonElement>('[data-testid="remote-access-pair-button"]')?.click();
+      });
+      await flushMicrotasks();
+      expect(document.querySelector('[data-testid="remote-access-pair-dialog"]')).not.toBeNull();
 
-    const remoteSource = TrackingEventSource.tracked.find((es) => es.url.startsWith("/api/v1/remote-access/events"));
-    apiMocks.listRemoteDevices.mockResolvedValue(
-      makeDevices({
-        devices: [
-          ...makeDevices().devices,
-          {
-            id: "dev-new",
-            name: "iPad · Safari",
-            pairedAt: new Date(Date.now() + 1_000).toISOString(),
-            pairedBy: { kind: "local" },
-            lastUsedAt: new Date().toISOString(),
-            current: false,
-          },
-        ],
-      }),
-    );
-    await act(async () => {
-      remoteSource!.emit("devices", {});
-    });
-    await settle(6);
-    expect(document.querySelector('[data-testid="remote-access-pair-dialog"]')).toBeNull();
-    expect(group().textContent).toContain("iPad · Safari");
+      apiMocks.listRemoteDevices.mockResolvedValue(
+        makeDevices({
+          devices: [
+            ...makeDevices().devices,
+            {
+              id: "dev-new",
+              name: "iPad · Safari",
+              pairedAt: new Date(Date.now() + 1_000).toISOString(),
+              pairedBy: { kind: "local" },
+              lastUsedAt: new Date().toISOString(),
+              current: false,
+            },
+          ],
+        }),
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REMOTE_ACCESS_FAST_POLL_MS);
+      });
+      await flushMicrotasks();
+      expect(document.querySelector('[data-testid="remote-access-pair-dialog"]')).toBeNull();
+      expect(node.textContent).toContain("iPad · Safari");
+      expect(toastMocks.success).toHaveBeenCalledTimes(1);
+      const toastContent = toastMocks.success.mock.calls[0]?.[0] as { props?: { children?: unknown } } | undefined;
+      expect(toastContent?.props?.children).toBe("已配对：iPad · Safari");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("设备列表显示「这台设备」「由 Mac 配对」「由 X 配对」及 8 种操作记录", async () => {
@@ -644,37 +684,71 @@ describe("远程断开确认与本机行为区分", () => {
   });
 });
 
-describe("SSE 实时更新", () => {
-  it("state 事件更新界面，activity 事件重新拉取设备与记录，卸载时关闭连接", async () => {
-    apiMocks.getRemoteAccess.mockResolvedValue(makeState({ status: "connecting", enabled: true }));
-    const h = await openSection();
+describe("按状态轮询（不常驻 EventSource）", () => {
+  it("RemoteAccessSection 不创建远程访问 EventSource，按状态在 3 秒与 30 秒之间切换轮询间隔", async () => {
+    expect(remoteAccessPollIntervalMs(true, makeState({ status: "connected" }))).toBe(REMOTE_ACCESS_FAST_POLL_MS);
+    expect(
+      remoteAccessPollIntervalMs(
+        false,
+        makeState({
+          status: "signed_out",
+          login: { url: "https://dash.cloudflare.com/argotunnel?token=1", expiresAt: new Date(Date.now() + 60_000).toISOString() },
+        }),
+      ),
+    ).toBe(REMOTE_ACCESS_FAST_POLL_MS);
+    expect(remoteAccessPollIntervalMs(false, makeState({ status: "connecting" }))).toBe(REMOTE_ACCESS_FAST_POLL_MS);
+    expect(remoteAccessPollIntervalMs(false, makeState({ status: "error" }))).toBe(REMOTE_ACCESS_FAST_POLL_MS);
+    expect(remoteAccessPollIntervalMs(false, makeState({ status: "connected", login: null }))).toBe(REMOTE_ACCESS_IDLE_POLL_MS);
+    expect(remoteAccessPollIntervalMs(false, makeState({ status: "off", login: null }))).toBe(REMOTE_ACCESS_IDLE_POLL_MS);
 
-    const remoteSource = TrackingEventSource.tracked.find((es) => es.url.startsWith("/api/v1/remote-access/events"));
-    expect(remoteSource).toBeDefined();
-    expect(group().querySelector('[data-testid="remote-access-status"]')?.getAttribute("data-status")).toBe("connecting");
+    vi.useFakeTimers();
+    try {
+      apiMocks.getRemoteAccess.mockResolvedValueOnce(makeState({ status: "connecting", enabled: true }));
+      apiMocks.getRemoteAccess.mockResolvedValue(makeState({ status: "connected", enabled: true, hostname: "su.example.com" }));
+      const node = await mountRemoteAccessWithFakeTimers();
 
-    await act(async () => {
-      remoteSource!.emit("state", makeState({ status: "connected", enabled: true, hostname: "su.example.com" }));
-    });
-    await settle(2);
-    expect(group().querySelector('[data-testid="remote-access-status"]')?.getAttribute("data-status")).toBe("connected");
+      // 不再为远程访问建立常驻 SSE。
+      expect(TrackingEventSource.tracked.filter((es) => es.url.startsWith("/api/v1/remote-access/events"))).toHaveLength(0);
+      expect(apiMocks.remoteAccessEventsUrl).not.toHaveBeenCalled();
+      expect(node.querySelector('[data-testid="remote-access-status"]')?.getAttribute("data-status")).toBe("connecting");
 
-    const beforeCalls = apiMocks.listRemoteDevices.mock.calls.length;
-    await act(async () => {
-      remoteSource!.emit("activity", {
-        at: new Date().toISOString(),
-        deviceId: "dev-ipad",
-        deviceName: "Safari on iPad",
-        action: "enable",
-        detail: null,
+      // connecting 状态：3 秒后轮询一次，切到 connected。
+      const stateCallsAfterMount = apiMocks.getRemoteAccess.mock.calls.length;
+      const deviceCallsAfterMount = apiMocks.listRemoteDevices.mock.calls.length;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REMOTE_ACCESS_FAST_POLL_MS);
       });
-    });
-    await settle(4);
-    expect(apiMocks.listRemoteDevices.mock.calls.length).toBeGreaterThan(beforeCalls);
+      await flushMicrotasks();
+      expect(apiMocks.getRemoteAccess.mock.calls.length).toBe(stateCallsAfterMount + 1);
+      expect(apiMocks.listRemoteDevices.mock.calls.length).toBe(deviceCallsAfterMount + 1);
+      expect(node.querySelector('[data-testid="remote-access-status"]')?.getAttribute("data-status")).toBe("connected");
 
-    await h.unmount();
-    harness = null;
-    expect(remoteSource!.closed).toBe(true);
+      // connected 空闲状态：3 秒不再高频轮询，满 30 秒才再拉一次。
+      const callsWhenConnected = apiMocks.getRemoteAccess.mock.calls.length;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REMOTE_ACCESS_FAST_POLL_MS * 3);
+      });
+      await flushMicrotasks();
+      expect(apiMocks.getRemoteAccess.mock.calls.length).toBe(callsWhenConnected);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REMOTE_ACCESS_IDLE_POLL_MS - REMOTE_ACCESS_FAST_POLL_MS * 3);
+      });
+      await flushMicrotasks();
+      expect(apiMocks.getRemoteAccess.mock.calls.length).toBe(callsWhenConnected + 1);
+
+      // 窗口回到前台（visibilitychange -> react-query refetchOnWindowFocus）时立即刷新。
+      const callsBeforeFocus = apiMocks.getRemoteAccess.mock.calls.length;
+      const devicesBeforeFocus = apiMocks.listRemoteDevices.mock.calls.length;
+      await act(async () => {
+        window.dispatchEvent(new Event("visibilitychange"));
+      });
+      await flushMicrotasks();
+      expect(apiMocks.getRemoteAccess.mock.calls.length).toBe(callsBeforeFocus + 1);
+      expect(apiMocks.listRemoteDevices.mock.calls.length).toBe(devicesBeforeFocus + 1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

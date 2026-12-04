@@ -35,7 +35,6 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { api, ApiClientError } from "../../../api/client.js";
-import { probeLocalAuth } from "../../../api/local-auth.js";
 import { isRemote } from "../../../app/remote.js";
 import { classifyFailure } from "../../../feedback/classify.js";
 import { ConfirmDialog, InlineError, RegionError } from "../../../feedback/components/index.js";
@@ -58,6 +57,25 @@ import {
 import { remoteAccessDevicesQuery, remoteAccessQuery, settingsKeys } from "../queries.js";
 
 const CLOUDFLARED_RELEASES_URL = "https://github.com/cloudflare/cloudflared/releases";
+
+/** 配对对话框打开、Cloudflare 登录进行中或隧道处于 connecting / error 时的轮询间隔。 */
+export const REMOTE_ACCESS_FAST_POLL_MS = 3_000;
+/** 稳定空闲态的轮询间隔。 */
+export const REMOTE_ACCESS_IDLE_POLL_MS = 30_000;
+
+export function remoteAccessPollIntervalMs(
+  pairDialogOpen: boolean,
+  state: RemoteAccessState | undefined,
+): number {
+  if (
+    pairDialogOpen ||
+    (state !== undefined &&
+      (state.login !== null || state.status === "connecting" || state.status === "error"))
+  ) {
+    return REMOTE_ACCESS_FAST_POLL_MS;
+  }
+  return REMOTE_ACCESS_IDLE_POLL_MS;
+}
 
 const STATUS_TONE: Record<RemoteAccessStatus, "neutral" | "warning" | "success" | "danger"> = {
   not_installed: "neutral",
@@ -104,14 +122,13 @@ function useRemainingMs(expiresAt: string | null): number {
 /**
  * 设置 › 远程访问（经用户自己的 Cloudflare 隧道在 iPad 等设备上远程使用 Mac 上的 SuDuo）。
  * 布局：状态与地址 → Cloudflare 与 cloudflared → 已配对的设备与操作记录。
- * 挂载期间通过 EventSource 订阅状态与操作记录事件；远程时对会导致当前设备断开的操作先弹确认。
+ * 通过 react-query 按状态自适应轮询（活跃 3 秒 / 稳定 30 秒 + 窗口聚焦刷新），不额外占用常驻 SSE 连接；
+ * 远程时对会导致当前设备断开的操作先弹确认。
  */
 export function RemoteAccessSection() {
   const t = useT();
   const text = t.remoteAccess;
   const queryClient = useQueryClient();
-  const stateQuery = useQuery(remoteAccessQuery);
-  const devicesQuery = useQuery(remoteAccessDevicesQuery);
 
   const [toggling, setToggling] = useState(false);
   const [detecting, setDetecting] = useState(false);
@@ -132,6 +149,18 @@ export function RemoteAccessSection() {
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
 
+  const stateQuery = useQuery({
+    ...remoteAccessQuery,
+    refetchOnWindowFocus: "always",
+    refetchInterval: (query) => remoteAccessPollIntervalMs(pairDialogOpen, query.state.data),
+  });
+  const pollIntervalMs = remoteAccessPollIntervalMs(pairDialogOpen, stateQuery.data);
+  const devicesQuery = useQuery({
+    ...remoteAccessDevicesQuery,
+    refetchOnWindowFocus: "always",
+    refetchInterval: pollIntervalMs,
+  });
+
   // 配对对话框开着时，新设备扫码成功：关掉二维码并提示是哪台设备。
   useEffect(() => {
     if (!pairDialogOpen || devicesQuery.data === undefined) return;
@@ -146,29 +175,6 @@ export function RemoteAccessSection() {
     setPairBaseline(null);
     showMessage(text.pair.paired(paired.name), "success");
   }, [devicesQuery.data, pairDialogOpen, pairBaseline, text]);
-
-  // 订阅服务端 SSE：state 直接写入 react-query 缓存；activity 刷新设备列表与操作记录。
-  useEffect(() => {
-    const source = new EventSource(api.remoteAccessEventsUrl());
-    source.addEventListener("state", (event) => {
-      try {
-        const next = JSON.parse((event as MessageEvent<string>).data) as RemoteAccessState;
-        queryClient.setQueryData<RemoteAccessState>(settingsKeys.remoteAccess, next);
-      } catch {
-        // 忽略格式异常的事件载荷。
-      }
-    });
-    const refreshDevices = () => {
-      void queryClient.invalidateQueries({ queryKey: settingsKeys.remoteAccessDevices });
-    };
-    source.addEventListener("activity", refreshDevices);
-    source.addEventListener("devices", refreshDevices);
-    // 连不上时问一次口令状态：设备被移除、远程访问被关掉时整页换成「还没有配对」。
-    source.onerror = () => void probeLocalAuth();
-    return () => {
-      source.close();
-    };
-  }, [queryClient]);
 
   const state = stateQuery.data;
   const prevLoginRef = useRef<RemoteAccessState["login"]>(null);

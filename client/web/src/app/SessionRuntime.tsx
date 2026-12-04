@@ -46,6 +46,10 @@ import {
   subscribeInflight,
   type WorkspaceChange,
 } from "../api/client.js";
+import {
+  openVisibleEventSource,
+  type VisibleEventSourceHandle,
+} from "../api/visible-event-source.js";
 import { lastManualUserText, projectEvents, type ConversationProjection } from "../event-projection/reducer.js";
 import {
   loadEventCache,
@@ -1119,19 +1123,26 @@ export function SessionRuntime(props: {
     };
     refreshFiles();
 
-    // EventSource 带不了请求头：界面语言放在地址上（语言切换后整页重建，按新语言重连）。
-    const watcher = new EventSource(
-      withLocaleParam(`/api/v1/projects/${encodeURIComponent(props.projectId)}/files/watch`),
-    );
     const refresh = () => {
       refreshFiles();
       void refreshChanges(props.sessionId, setChanges, setChangeStats).catch(
         () => undefined,
       );
     };
-    watcher.addEventListener("workspace.changed", refresh);
-    // 连不上时看一眼是不是本机口令失效了（ADR-0026；EventSource 拿不到状态码）。
-    watcher.onerror = () => void probeLocalAuth();
+    // EventSource 带不了请求头：界面语言放在地址上（语言切换后整页重建，按新语言重连）。
+    // 页面隐藏超过 10 秒自动断开，回到前台重连并刷新一次文件列表与改动。
+    const watcher = openVisibleEventSource({
+      url: () =>
+        withLocaleParam(`/api/v1/projects/${encodeURIComponent(props.projectId)}/files/watch`),
+      onConnect: (next, { reconnected }) => {
+        next.addEventListener("workspace.changed", refresh);
+        // 连不上时看一眼是不是本机口令失效了（ADR-0026；EventSource 拿不到状态码）。
+        next.onerror = () => void probeLocalAuth();
+        if (reconnected) {
+          refresh();
+        }
+      },
+    });
     return () => {
       cancelled = true;
       watcher.close();
@@ -1155,8 +1166,9 @@ export function SessionRuntime(props: {
       () => undefined,
     );
 
-    let source: EventSource | null = null;
+    let streamHandle: VisibleEventSourceHandle | null = null;
     let cancelled = false;
+    let lastSeq = cached.at(-1)?.seq ?? 0;
     const accept = (raw: Event) => {
       let event: EventEnvelope<string, JsonValue>;
       try {
@@ -1165,6 +1177,9 @@ export function SessionRuntime(props: {
         ) as EventEnvelope<string, JsonValue>;
       } catch {
         return;
+      }
+      if (event.seq > lastSeq) {
+        lastSeq = event.seq;
       }
       setEvents((current) => mergeSessionEvents(current, [event]));
       // 只有经这条实时入口、且已过回放边界收到的 turn.started 才建本地计时锚点。
@@ -1200,7 +1215,7 @@ export function SessionRuntime(props: {
 
     const openStream = async () => {
       const cachedTail = cached.at(-1)?.seq ?? 0;
-      let streamAfter = cachedTail;
+      lastSeq = cachedTail;
       if (cachedStart > 1) {
         setHistoryLoading(true);
         try {
@@ -1219,7 +1234,7 @@ export function SessionRuntime(props: {
             after = page.at(-1)?.seq ?? until;
           }
         } catch {
-          streamAfter = 0;
+          lastSeq = 0;
         } finally {
           if (!cancelled) {
             setHistoryLoading(false);
@@ -1229,25 +1244,38 @@ export function SessionRuntime(props: {
       if (cancelled) {
         return;
       }
-      source = new EventSource(
-        withLocaleParam(`/api/v1/sessions/${encodeURIComponent(props.sessionId)}/events?after=${String(streamAfter)}`),
-      );
-      for (const type of EVENT_TYPES) {
-        source.addEventListener(type, accept);
-      }
-      // 回放边界控制帧：不合并进事件、不进缓存；之后实时到达的 turn.started 才计时。
-      source.addEventListener(STREAM_LIVE_CONTROL, () => setTiming(onStreamLive));
-      // 连接出错后浏览器会自动重连并从头回放：边界作废，等下一个 stream.live。
-      source.onerror = () => {
-        setTiming(onStreamReset);
-        // EventSource 拿不到状态码：问一次是不是本机口令失效了（ADR-0026）。
-        void probeLocalAuth();
-      };
+      streamHandle = openVisibleEventSource({
+        url: () =>
+          withLocaleParam(
+            `/api/v1/sessions/${encodeURIComponent(props.sessionId)}/events?after=${String(lastSeq)}`,
+          ),
+        onConnect: (next, { reconnected }) => {
+          for (const type of EVENT_TYPES) {
+            next.addEventListener(type, accept);
+          }
+          // 回放边界控制帧：不合并进事件、不进缓存；之后实时到达的 turn.started 才计时。
+          next.addEventListener(STREAM_LIVE_CONTROL, () => setTiming(onStreamLive));
+          // 连接出错后浏览器会自动重连并从头回放：边界作废，等下一个 stream.live。
+          next.onerror = () => {
+            setTiming(onStreamReset);
+            // EventSource 拿不到状态码：问一次是不是本机口令失效了（ADR-0026）。
+            void probeLocalAuth();
+          };
+          if (reconnected) {
+            // 后台断开期间审批状态或工作区改动可能变化：除按 after=lastSeq 回放事件外，顺带刷新审批与改动。
+            void refreshApprovals(props.sessionId, setApprovals).catch(() => undefined);
+            void refreshChanges(props.sessionId, setChanges, setChangeStats).catch(() => undefined);
+          }
+        },
+        onDisconnect: () => {
+          setTiming(onStreamReset);
+        },
+      });
     };
     void openStream();
     return () => {
       cancelled = true;
-      source?.close();
+      streamHandle?.close();
     };
   }, [props.sessionId]);
 

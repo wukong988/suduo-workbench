@@ -28,6 +28,7 @@ import {
 import { removeStaleTempFiles } from "../src/application/secrets/local-secret-store.js";
 import { LocalAuth } from "../src/infrastructure/http/local-auth.js";
 import { LoopbackGuard } from "../src/infrastructure/http/loopback-guard.js";
+import { renderRemotePairInvalidPage, renderRemotePairPage } from "../src/infrastructure/http/remote-pair-page.js";
 import type { McpToolHost } from "../src/infrastructure/mcp/mcp-endpoint.js";
 import { ToolTokenRegistry } from "../src/infrastructure/mcp/tool-tokens.js";
 import { createSuDuoApplication } from "../src/server-application.js";
@@ -493,18 +494,47 @@ describe("配对码生命周期、两步配对页、Cookie 属性、日志脱敏
     expect(preview1.body).toContain('value="iPad · Safari"');
     expect(preview1.body).not.toContain("<script");
 
-    // 英文界面与 HTML 转义验证
-    const xssCode = '"><script>alert(1)</script>';
+    // 有效码英文确认页，且不消耗码
     const previewEn = await context.server.inject({
       method: "GET",
-      url: `${REMOTE_PAIR_PATH}?code=${encodeURIComponent(xssCode)}&locale=en`,
+      url: `${REMOTE_PAIR_PATH}?code=${encodeURIComponent(code)}&locale=en`,
       headers: { ...REMOTE_HOST, "user-agent": "curl/8.0" },
     });
     expect(previewEn.statusCode).toBe(200);
     expect(previewEn.body).toContain("Pair this device");
     expect(previewEn.body).toContain('value="Unknown device"');
-    expect(previewEn.body).not.toContain("<script>");
-    expect(previewEn.body).toContain("&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(previewEn.body).not.toContain("<script");
+
+    // 错码（含 XSS 片段）GET 返回失效说明页（无表单、无脚本），且不影响有效码继续使用
+    const xssCode = '"><script>alert(1)</script>';
+    const invalidXss = await context.server.inject({
+      method: "GET",
+      url: `${REMOTE_PAIR_PATH}?code=${encodeURIComponent(xssCode)}&locale=en`,
+      headers: { ...REMOTE_HOST, "user-agent": "curl/8.0" },
+    });
+    expect(invalidXss.statusCode).toBe(200);
+    expect(invalidXss.headers["cache-control"]).toBe("no-store");
+    expect(invalidXss.headers["referrer-policy"]).toBe("same-origin");
+    expect(invalidXss.headers["content-security-policy"]).toBe(
+      "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'",
+    );
+    expect(invalidXss.body).toContain("Pairing code expired");
+    expect(invalidXss.body).not.toContain("<form");
+    expect(invalidXss.body).not.toContain("<script");
+
+    // HTML 转义：确认页模板与失效页模板都安全转义特殊字符
+    const escapedConfirm = renderRemotePairPage({
+      code: xssCode,
+      defaultDeviceName: '<img src=x onerror="alert(1)">',
+      locale: "en",
+    });
+    expect(escapedConfirm).not.toContain("<script>");
+    expect(escapedConfirm).toContain("&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(escapedConfirm).toContain("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;");
+    const invalidZhHtml = renderRemotePairInvalidPage({ locale: "zh-CN" });
+    expect(invalidZhHtml).toContain("配对码已失效");
+    expect(invalidZhHtml).not.toContain("<form");
+    expect(invalidZhHtml).not.toContain("<script");
 
     // POST 缺 Origin 或错 Origin → 403，且不消耗码
     for (const badOrigin of [undefined, `http://${REMOTE_DOMAIN}`, "https://evil.example"]) {
@@ -640,6 +670,105 @@ describe("配对码生命周期、两步配对页、Cookie 属性、日志脱敏
     expect(late.statusCode).toBe(303);
     expect(late.headers["location"]).toBe("/");
     expect(late.headers["set-cookie"]).toBeUndefined();
+  });
+
+  it("peekPairingCode 不消耗码且识别过期/用过/错码/被覆盖/清空；GET /auth/pair 无效码出失效说明页、有效码出确认页", async () => {
+    let now = 1_700_000_000_000;
+    const { context, localBearer, remoteDevices } = setupRemoteHttp({ now: () => now });
+
+    // 未生成配对码时，空码和任意码都是 invalid
+    expect(remoteDevices.peekPairingCode("")).toBe("invalid");
+    expect(remoteDevices.peekPairingCode("nonexistent")).toBe("invalid");
+
+    const mint = async () => {
+      const res = await context.server.inject({
+        method: "POST",
+        url: "/api/v1/remote-access/pairing-codes",
+        headers: { ...LOCAL_WRITE, ...localBearer },
+      });
+      expect(res.statusCode).toBe(200);
+      return new URL(res.json<RemotePairingCodeResponse>().url).searchParams.get("code")!;
+    };
+
+    const assertInvalidPage = async (url: string, locale: "zh-CN" | "en") => {
+      const res = await context.server.inject({
+        method: "GET",
+        url,
+        headers: REMOTE_HOST,
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.headers["content-type"]).toContain("text/html");
+      expect(res.headers["cache-control"]).toBe("no-store");
+      expect(res.headers["referrer-policy"]).toBe("same-origin");
+      expect(res.headers["content-security-policy"]).toBe(
+        "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'",
+      );
+      expect(res.headers["set-cookie"]).toBeUndefined();
+      expect(res.body).not.toContain("<form");
+      expect(res.body).not.toContain("<script");
+      if (locale === "zh-CN") {
+        expect(res.body).toContain("配对码已失效");
+        expect(res.body).toContain(
+          "配对码 5 分钟内有效、只能用一次。请在 Mac 上的 SuDuo「设置 › 远程访问」里重新点「配对新设备」，再扫新的二维码。",
+        );
+      } else {
+        expect(res.body).toContain("Pairing code expired");
+        expect(res.body).toContain("Settings › Remote access");
+        expect(res.body).toContain("Pair new device");
+      }
+    };
+
+    // 1. 缺 code 参数或错码 → 失效页（中/英）
+    await assertInvalidPage(REMOTE_PAIR_PATH, "zh-CN");
+    await assertInvalidPage(`${REMOTE_PAIR_PATH}?code=wrong-code&locale=en`, "en");
+
+    // 2. 有效码多次 peek 不消耗，错码 peek 也不影响有效码
+    const code1 = await mint();
+    expect(remoteDevices.peekPairingCode(code1)).toBe("valid");
+    expect(remoteDevices.peekPairingCode("wrong-code")).toBe("invalid");
+    expect(remoteDevices.peekPairingCode(code1)).toBe("valid");
+
+    // GET 有效码返回确认页且不消耗
+    const validGet = await context.server.inject({
+      method: "GET",
+      url: `${REMOTE_PAIR_PATH}?code=${encodeURIComponent(code1)}`,
+      headers: REMOTE_HOST,
+    });
+    expect(validGet.statusCode).toBe(200);
+    expect(validGet.body).toContain("配对这台设备");
+    expect(validGet.body).toContain('<form method="post" action="/auth/pair">');
+    expect(remoteDevices.peekPairingCode(code1)).toBe("valid");
+
+    // 3. POST 消耗后：peek 返回 invalid，再次 GET 返回失效页
+    const exchanged = await context.server.inject({
+      method: "POST",
+      url: REMOTE_PAIR_PATH,
+      headers: { ...REMOTE_WRITE, "content-type": "application/x-www-form-urlencoded" },
+      payload: new URLSearchParams({ code: code1 }).toString(),
+    });
+    expect(exchanged.statusCode).toBe(303);
+    expect(exchanged.headers["set-cookie"]).toBeDefined();
+    expect(remoteDevices.peekPairingCode(code1)).toBe("invalid");
+    await assertInvalidPage(`${REMOTE_PAIR_PATH}?code=${encodeURIComponent(code1)}`, "zh-CN");
+
+    // 4. 生成新码覆盖旧码：旧码 invalid，新码 valid
+    const oldCode = await mint();
+    const newCode = await mint();
+    expect(remoteDevices.peekPairingCode(oldCode)).toBe("invalid");
+    expect(remoteDevices.peekPairingCode(newCode)).toBe("valid");
+    await assertInvalidPage(`${REMOTE_PAIR_PATH}?code=${encodeURIComponent(oldCode)}`, "zh-CN");
+
+    // 5. 5 分钟过期后：peek 返回 invalid，GET 返回失效页（中/英）
+    now += REMOTE_PAIRING_CODE_TTL_MS;
+    expect(remoteDevices.peekPairingCode(newCode)).toBe("invalid");
+    await assertInvalidPage(`${REMOTE_PAIR_PATH}?code=${encodeURIComponent(newCode)}`, "zh-CN");
+    await assertInvalidPage(`${REMOTE_PAIR_PATH}?code=${encodeURIComponent(newCode)}&locale=en`, "en");
+
+    // 6. clearAll 后：未过期的码也变 invalid
+    const clearedCode = await mint();
+    expect(remoteDevices.peekPairingCode(clearedCode)).toBe("valid");
+    remoteDevices.clearAll();
+    expect(remoteDevices.peekPairingCode(clearedCode)).toBe("invalid");
   });
 
   it("请求日志里 /auth/pair 的 code= 被抹掉且 POST 表单与设备凭据均不进日志", async () => {

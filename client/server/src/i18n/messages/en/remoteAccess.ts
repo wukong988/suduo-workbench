@@ -17,5 +17,8 @@ export const remoteAccess: typeof zh = {
     description: "Once paired, this device can use SuDuo on your Mac with full access.",
     deviceNameLabel: "Device name",
     submit: "Pair",
+    invalidTitle: "Pairing code expired",
+    invalidDescription:
+      "Pairing codes are valid for 5 minutes and can only be used once. Open Settings › Remote access in SuDuo on your Mac, click Pair new device, and scan the new QR code.",
   },
 };

@@ -16,6 +16,10 @@ import { requirementKeys } from "./keys.js";
 import { invalidateProjectLists, refreshCardCounts } from "./queries.js";
 import { setRealtimeLive } from "./realtime-status.js";
 import { probeLocalAuth } from "../../api/local-auth.js";
+import {
+  openVisibleEventSource,
+  type VisibleEventSourceHandle,
+} from "../../api/visible-event-source.js";
 
 /**
  * 需求实时同步（技术设计 §6.4 / §9.2）：
@@ -151,70 +155,89 @@ export function RequirementsRealtimeProvider({ enabled, children }: { enabled: b
 
   useEffect(() => {
     if (!enabled || typeof EventSource === "undefined") return undefined;
-    let source: EventSource | null = null;
+    let handle: VisibleEventSourceHandle | null = null;
     let reconnectTimer: number | null = null;
     let delay = 1_000;
     let openedOnce = false;
+    let needsResync = false;
     let stopped = false;
 
-    const connect = () => {
-      if (stopped) return;
-      const next = new EventSource(api.requirementsEventsUrl());
-      source = next;
-      attachRoomListeners(next, queryClient, () => !stopped && source === next);
-      // 本机服务的上游连接断过又连上（room-resync）：需求事件不补发，浏览器这条连接却一直开着，
-      // 所以这里也要把需求数据整体刷新一次，补上断线期间的变化。
-      if (typeof next.addEventListener === "function") {
-        next.addEventListener(ROOM_RESYNC_SSE_EVENT_NAME, () => {
-          if (!stopped && source === next) {
-            void queryClient.invalidateQueries({ queryKey: requirementKeys.all });
-            void queryClient.invalidateQueries({ queryKey: larkBoardKeys.projects });
-            void queryClient.invalidateQueries({ queryKey: larkBoardKeys.itemActivities });
-          }
-        });
+    const clearReconnectTimer = () => {
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
       }
-      next.onopen = () => {
-        if (stopped || source !== next) return;
-        delay = 1_000;
-        setState("live");
-        if (openedOnce) {
-          void queryClient.invalidateQueries({ queryKey: requirementKeys.all });
-          void queryClient.invalidateQueries({ queryKey: larkBoardKeys.projects });
-          void queryClient.invalidateQueries({ queryKey: larkBoardKeys.itemActivities });
-          resyncRooms(queryClient);
-        }
-        openedOnce = true;
-      };
-      next.onerror = () => {
-        if (stopped || source !== next) return;
-        next.close();
-        setState("reconnecting");
-        // EventSource 拿不到状态码：问一次是不是本机口令失效了（ADR-0026）。
-        void probeLocalAuth();
-        // 断线可能是登录过期：刷新设置，由根路由决定是否回到登录页。
-        void queryClient.invalidateQueries({ queryKey: queryKeys.settings });
-        if (reconnectTimer === null) {
-          const wait = delay;
-          delay = Math.min(delay * 2, 10_000);
-          reconnectTimer = window.setTimeout(() => {
-            reconnectTimer = null;
-            connect();
-          }, wait);
-        }
-      };
-      next.onmessage = (message: MessageEvent<string>) => {
-        if (stopped || source !== next) return;
-        const event = parseRequirementsEvent(message.data);
-        if (event !== null) invalidateForEvent(queryClient, event);
-      };
+    };
+
+    const invalidateRequirements = () => {
+      void queryClient.invalidateQueries({ queryKey: requirementKeys.all });
+      void queryClient.invalidateQueries({ queryKey: larkBoardKeys.projects });
+      void queryClient.invalidateQueries({ queryKey: larkBoardKeys.itemActivities });
     };
 
     setState("connecting");
-    connect();
+    handle = openVisibleEventSource({
+      url: () => api.requirementsEventsUrl(),
+      onConnect: (next, { reconnected, isCurrent }) => {
+        const active = () => !stopped && isCurrent();
+        attachRoomListeners(next, queryClient, active);
+        // 本机服务的上游连接断过又连上（room-resync）：需求事件不补发，浏览器这条连接却一直开着，
+        // 所以这里也要把需求数据整体刷新一次，补上断线期间的变化。
+        if (typeof next.addEventListener === "function") {
+          next.addEventListener(ROOM_RESYNC_SSE_EVENT_NAME, () => {
+            if (active()) {
+              invalidateRequirements();
+            }
+          });
+        }
+        if (reconnected) {
+          needsResync = true;
+        }
+        next.onopen = () => {
+          if (!active()) return;
+          delay = 1_000;
+          setState("live");
+          if (openedOnce || needsResync) {
+            needsResync = false;
+            invalidateRequirements();
+            resyncRooms(queryClient);
+          }
+          openedOnce = true;
+        };
+        next.onerror = () => {
+          if (!active()) return;
+          handle?.disconnectCurrent();
+          setState("reconnecting");
+          // EventSource 拿不到状态码：问一次是不是本机口令失效了（ADR-0026）。
+          void probeLocalAuth();
+          // 断线可能是登录过期：刷新设置，由根路由决定是否回到登录页。
+          void queryClient.invalidateQueries({ queryKey: queryKeys.settings });
+          if (reconnectTimer === null) {
+            const wait = delay;
+            delay = Math.min(delay * 2, 10_000);
+            reconnectTimer = window.setTimeout(() => {
+              reconnectTimer = null;
+              handle?.reconnect();
+            }, wait);
+          }
+        };
+        next.onmessage = (message: MessageEvent<string>) => {
+          if (!active()) return;
+          const event = parseRequirementsEvent(message.data);
+          if (event !== null) invalidateForEvent(queryClient, event);
+        };
+      },
+      onDisconnect: () => {
+        clearReconnectTimer();
+        needsResync = true;
+        setState("reconnecting");
+      },
+    });
+
     return () => {
       stopped = true;
-      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
-      source?.close();
+      clearReconnectTimer();
+      handle?.close();
     };
   }, [enabled, queryClient, locale]);
 

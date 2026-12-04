@@ -4,6 +4,10 @@ import { api } from "../../api/client.js";
 import { localizeNotice } from "../../event-projection/shared.js";
 import { currentLocale } from "../../i18n/locale.js";
 import { probeLocalAuth } from "../../api/local-auth.js";
+import {
+  openVisibleEventSource,
+  type VisibleEventSourceHandle,
+} from "../../api/visible-event-source.js";
 
 /**
  * Codex 的全局通知（无会话归属，例如配置提醒）经本机服务的推送流到达。
@@ -24,7 +28,7 @@ export interface CodexStatusSnapshot {
 const INITIAL: CodexStatusSnapshot = { stream: "connecting", entries: [] };
 
 let snapshot: CodexStatusSnapshot = INITIAL;
-let source: EventSource | null = null;
+let handle: VisibleEventSourceHandle | null = null;
 /** 这条连接建立时的界面语言（地址上带着它，见 api.codexStatusUrl）。 */
 let sourceLocale: Locale | null = null;
 const listeners = new Set<() => void>();
@@ -37,26 +41,31 @@ function emit(next: CodexStatusSnapshot): void {
 function connect(): void {
   // 语言切换后整棵界面重建，订阅者先全部退订（连接随之关闭）再重新订阅；万一顺序不是这样，
   // 新订阅进来时发现连接还是旧语言建的，也换一条按新语言的。
-  if (source !== null && sourceLocale !== currentLocale()) {
-    source.close();
-    source = null;
+  if (handle !== null && sourceLocale !== currentLocale()) {
+    handle.close();
+    handle = null;
   }
-  if (source !== null || typeof EventSource === "undefined") return;
+  if (handle !== null || typeof EventSource === "undefined") return;
   sourceLocale = currentLocale();
-  source = new EventSource(api.codexStatusUrl());
-  source.addEventListener("status", (event) => {
-    try {
-      const data = JSON.parse((event as MessageEvent<string>).data) as { entries?: CodexStatusEntry[] };
-      emit({ stream: "live", entries: Array.isArray(data.entries) ? data.entries : [] });
-    } catch {
-      // 单条解析失败不代表连接坏了。
-    }
+  // 服务端在每次建连后会立刻推送一次完整状态快照，后台断开重连后自然补齐最新条目。
+  handle = openVisibleEventSource({
+    url: () => api.codexStatusUrl(),
+    onConnect: (source) => {
+      source.addEventListener("status", (event) => {
+        try {
+          const data = JSON.parse((event as MessageEvent<string>).data) as { entries?: CodexStatusEntry[] };
+          emit({ stream: "live", entries: Array.isArray(data.entries) ? data.entries : [] });
+        } catch {
+          // 单条解析失败不代表连接坏了。
+        }
+      });
+      source.onerror = () => {
+        emit({ ...snapshot, stream: "broken" });
+        // EventSource 拿不到状态码：问一次是不是本机口令失效了（ADR-0026）。
+        void probeLocalAuth();
+      };
+    },
   });
-  source.onerror = () => {
-    emit({ ...snapshot, stream: "broken" });
-    // EventSource 拿不到状态码：问一次是不是本机口令失效了（ADR-0026）。
-    void probeLocalAuth();
-  };
 }
 
 function subscribe(listener: () => void): () => void {
@@ -65,8 +74,8 @@ function subscribe(listener: () => void): () => void {
   return () => {
     listeners.delete(listener);
     if (listeners.size === 0) {
-      source?.close();
-      source = null;
+      handle?.close();
+      handle = null;
       snapshot = INITIAL;
     }
   };

@@ -95,7 +95,7 @@ import {
   type RemoteDeviceService,
 } from "../../application/remote-access/remote-devices.js";
 import { registerRemoteDeviceRoutes } from "./routes/remote-device-routes.js";
-import { renderRemotePairPage } from "./remote-pair-page.js";
+import { renderRemotePairInvalidPage, renderRemotePairPage } from "./remote-pair-page.js";
 import { prepareInlinePreview } from "./attachment-inline-preview.js";
 import { ATTACHMENT_BODY_LIMIT } from "../workspace/attachment-store.js";
 import type { DoctorResult } from "../doctor/doctor-service.js";
@@ -1949,13 +1949,18 @@ function registerLocalAuthRoutes(
       }
       const query = queryObject(request.query);
       const code = typeof query["code"] === "string" ? query["code"] : "";
-      const userAgent = headerString(request.headers["user-agent"]);
-      const defaultDeviceName = deviceNameFromUserAgent(userAgent, request.locale);
-      const html = renderRemotePairPage({
-        code,
-        defaultDeviceName,
-        locale: request.locale,
-      });
+      let html: string;
+      if (remoteDevices.peekPairingCode(code) === "valid") {
+        const userAgent = headerString(request.headers["user-agent"]);
+        const defaultDeviceName = deviceNameFromUserAgent(userAgent, request.locale);
+        html = renderRemotePairPage({
+          code,
+          defaultDeviceName,
+          locale: request.locale,
+        });
+      } else {
+        html = renderRemotePairInvalidPage({ locale: request.locale });
+      }
       return reply
         .type("text/html; charset=utf-8")
         .header("Cache-Control", "no-store")

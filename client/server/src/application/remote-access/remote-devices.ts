@@ -129,6 +129,18 @@ export class RemoteDeviceService {
     };
   }
 
+  /** 只检查配对码当前是否有效，不消耗；码为空、未生成、已过期或不匹配均返回 "invalid"。 */
+  peekPairingCode(code: string): "valid" | "invalid" {
+    if (code === "" || this.pendingPairing === null) {
+      return "invalid";
+    }
+    if (this.pendingPairing.expiresAtMs <= this.now()) {
+      this.pendingPairing = null;
+      return "invalid";
+    }
+    return timingSafeEqual(sha256Buffer(code), this.pendingPairing.codeHash) ? "valid" : "invalid";
+  }
+
   /** 用配对码换新设备凭据；码错、过期或已用过返回 null。发起方为远程设备时记 pair_device 操作记录。 */
   exchange(
     code: string,

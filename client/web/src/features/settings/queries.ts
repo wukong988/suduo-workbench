@@ -150,7 +150,7 @@ export const networkHealthQuery = queryOptions({
   retry: false,
 });
 
-/** 远程访问状态（Cloudflare 隧道与 cloudflared）；实时变化由 SSE 推送写入同一缓存。 */
+/** 远程访问状态（Cloudflare 隧道与 cloudflared）；由远程访问设置页按状态轮询刷新。 */
 export const remoteAccessQuery = queryOptions({
   queryKey: settingsKeys.remoteAccess,
   queryFn: () => api.getRemoteAccess(),
