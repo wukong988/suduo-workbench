@@ -80,5 +80,10 @@ export const http = {
   remoteDeviceRequired: "This device isn't paired or has been removed. Scan a new pairing code from your computer.",
   remoteAccessNotConnected: "Remote access isn't connected. Turn it on and wait for it to connect first.",
   remoteUnknownDevice: "Unknown device",
+  pushRemoteDeviceOnly: "Push notifications are only available for paired remote devices",
+  pushNotSubscribed: "Push notifications aren't enabled for this device",
+  pushInvalidEndpoint: "Invalid push endpoint URL",
+  pushInvalidKeys: "Invalid push subscription keys",
+  pushSendFailed: (detail: string) => `Failed to send push notification: ${detail}`,
   systemOpenFailed: (command: string, reason: string) => `Couldn't run ${command}: ${reason}`,
 } satisfies ServerMessages["http"];

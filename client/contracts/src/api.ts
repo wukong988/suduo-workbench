@@ -11,6 +11,7 @@ import type { CheckpointKind, Locale } from "./i18n.js";
 import type { AgentCapability } from "./agents.js";
 import type { SessionCapabilitiesDto } from "./capabilities.js";
 import type { RemoteAccessErrorCode } from "./remote-access.js";
+import type { PushErrorCode } from "./attention.js";
 
 export type ErrorCode =
   | "VALIDATION_ERROR"
@@ -37,7 +38,8 @@ export type ErrorCode =
   /** 远程访问需要已配对设备凭据（Cookie `suduo_device` 无效或缺失）。 */
   | "REMOTE_DEVICE_REQUIRED"
   /** 远程访问未连接，无法生成配对码。 */
-  | "REMOTE_ACCESS_NOT_CONNECTED";
+  | "REMOTE_ACCESS_NOT_CONNECTED"
+  | PushErrorCode;
 
 export interface ErrorResponse {
   error: {

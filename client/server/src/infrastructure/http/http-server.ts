@@ -166,6 +166,14 @@ import {
   registerRoomShareRoutes,
   type RoomShareRouteDependencies,
 } from "./routes/room-share-routes.js";
+import {
+  registerAttentionRoutes,
+  type AttentionRouteDependencies,
+} from "./routes/attention-routes.js";
+import {
+  registerPushRoutes,
+  type PushRouteDependencies,
+} from "./routes/push-routes.js";
 import type { ProjectMemoryService } from "../../application/memory/project-memory-service.js";
 import type { MemoryImportService } from "../../application/memory/memory-import-service.js";
 import type { ProjectKnowledgeService } from "../../application/knowledge/project-knowledge-service.js";
@@ -195,7 +203,9 @@ export interface HttpServerDependencies
     SystemActivityRouteDependencies,
     RoomSessionSharesRouteDependencies,
     RoomShareRouteDependencies,
-    RemoteAccessRouteDependencies {
+    RemoteAccessRouteDependencies,
+    AttentionRouteDependencies,
+    PushRouteDependencies {
   requestGuard: LoopbackGuard;
   /**
    * 本机接口的口令（ADR-0026）：`/api/*` 与 `/doctor` 要会话 Cookie 或脚本口令，开 `/auth/launch` 与口令相关的两个接口。
@@ -507,6 +517,8 @@ export function buildHttpServer(
   registerModelProviderRoutes(server, dependencies);
   registerCodexConfigFileRoutes(server, dependencies);
   registerRemoteAccessRoutes(server, dependencies);
+  registerAttentionRoutes(server, dependencies);
+  registerPushRoutes(server, dependencies);
   registerProxySettingsRoutes(server, dependencies);
   registerAgentsRoutes(server, { ...dependencies, codexModelOptions: () => dependencies.modelProvider.listModelOptions() });
   registerSchedulerRoutes(server, dependencies);

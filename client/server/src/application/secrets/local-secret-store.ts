@@ -120,10 +120,10 @@ function readSecretFile(filePath: string): Partial<SecretFile> | null {
 }
 
 /**
- * 密钥目录里 SuDuo 自己的文件：Key 本身、Claude 的启动设置、Lark 登录会话（lark-session.json）与远程设备（remote-devices.json）。
+ * 密钥目录里 SuDuo 自己的文件：Key 本身、Claude 的启动设置、Lark 登录会话（lark-session.json）、远程设备（remote-devices.json）与网页推送（push.json）。
  * 暂存文件名是「文件名.<uuid>.tmp」，见 writePrivateJson。
  */
-const OWN_TEMP_FILE = /^(access|lark-session|remote-devices|claude-launch(-[0-9a-f]{12})?(-readonly)?)\.json\.[0-9a-f-]{36}\.tmp$/;
+const OWN_TEMP_FILE = /^(access|lark-session|remote-devices|push|claude-launch(-[0-9a-f]{12})?(-readonly)?)\.json\.[0-9a-f-]{36}\.tmp$/;
 
 /** 清掉密钥目录里自己写到一半留下的暂存文件（进程在改名前崩溃时会留下）；别的文件不碰。 */
 export function removeStaleTempFiles(directory: string): void {

@@ -87,6 +87,12 @@ export const http = {
   remoteDeviceRequired: "此设备未配对或已被移除，请在电脑端重新扫码配对",
   remoteAccessNotConnected: "远程访问未连接，请先开启并等待连接成功",
   remoteUnknownDevice: "未知设备",
+  /** 网页推送（Web Push）。 */
+  pushRemoteDeviceOnly: "推送只给配对的远程设备",
+  pushNotSubscribed: "这台设备还没有开启推送",
+  pushInvalidEndpoint: "推送端点地址无效",
+  pushInvalidKeys: "推送加密密钥格式无效",
+  pushSendFailed: (detail: string) => `推送发送失败：${detail}`,
   /** 调起系统程序（打开文件、终端、VS Code）失败；reason 是系统的原文报错。 */
   systemOpenFailed: (command: string, reason: string) => `无法调用系统程序 ${command}：${reason}`,
 };

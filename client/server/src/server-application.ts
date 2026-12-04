@@ -115,6 +115,9 @@ import { LarkBitable } from "./infrastructure/lark/lark-bitable.js";
 import { LarkClient } from "./infrastructure/lark/lark-client.js";
 import { LarkComments } from "./infrastructure/lark/lark-comments.js";
 import { LarkDispatchers } from "./infrastructure/lark/proxy-dispatcher.js";
+import { ProxyFetchClient } from "./infrastructure/http/proxy-fetch.js";
+import { AttentionService } from "./application/attention/attention-service.js";
+import { PUSH_STORE_FILE, PushService } from "./application/push/push-service.js";
 import { AgentModelCache, agentModelsPathFor } from "./application/agents/agent-model-cache.js";
 import { acpModelOptions, claudeModelOptions, turnModelResolver } from "./application/agents/agent-models.js";
 import { terminalOpener } from "./application/agents/terminal-login.js";
@@ -566,9 +569,11 @@ export function createSuDuoApplication(
     codexBin: options.codexBin,
     codexHome,
   });
+  // 出网代理 fetch（Lark 与网页推送共用）：按「网络代理」设置建 undici ProxyAgent。
+  const proxyFetchClient = new ProxyFetchClient(() => settingsService.proxySettings());
   // Lark 账号（需求看板接入 Lark X2，ADR-0023）：成员本人登录，令牌存本机密钥目录的 lark-session.json；
   // Lark 请求按「网络代理」设置走 undici 的 ProxyAgent（本机服务自己的其他请求仍不走代理）。
-  const larkDispatchers = new LarkDispatchers(() => settingsService.proxySettings());
+  const larkDispatchers = new LarkDispatchers(() => settingsService.proxySettings(), proxyFetchClient);
   // 登录换了人或没了：按 Lark 身份缓存的看板与工具缓存丢掉（下方组装后绑定，X7 复核 M3）。
   let larkSessionChanged: () => void = () => undefined;
   const larkAuth = new LarkAuth({
@@ -1458,6 +1463,28 @@ export function createSuDuoApplication(
   sessionContext.setRoomRebuilder((record) => runner.rebuildSetup(record));
   sessionContext.setRoomExternalTargets((externalItemId) => runner.externalTarget(externalItemId));
   sessionContext.setRoomActiveRun((sessionId) => runner.activeRunId(sessionId));
+  const attentionService = new AttentionService({
+    broker,
+    remoteEvents,
+    sessions,
+    projects,
+    approvals,
+    events,
+    delegations: delegationRepository,
+    reviews: reviewRepository,
+    currentUserId: () => remoteSession()?.session?.user.id ?? null,
+    agentName: agentDisplayName,
+    ownerLocale: () => settingsService.locale() ?? "zh-CN",
+  });
+  const pushService = new PushService({
+    filePath: resolve(secretsDir, PUSH_STORE_FILE),
+    fetch: proxyFetchClient.fetch,
+    attention: attentionService,
+    broker,
+    remoteDevices,
+    sessions,
+    ownerLocale: () => settingsService.locale() ?? "zh-CN",
+  });
   const tokenRefresher = new TokenRefresher({
     settings: requirementsSettings,
     credentials: requirementsCredentials,
@@ -1587,10 +1614,13 @@ export function createSuDuoApplication(
       // 只读红线（ADR-0009）由 AgentPresence 按配置表把关（kindProblem）。
       addAgentKind: (kind) => presence.addKind(kind),
       removeAgentKind: (kind) => presence.removeKind(kind),
+      onRoomRead: (roomId, upToSeq) => attentionService.markRoomRead(roomId, upToSeq),
     },
     roomSessionShares: sessionShareService,
     roomShare: roomShareService,
     remoteAccess: remoteAccessService,
+    attention: attentionService,
+    push: pushService,
     remoteEvents,
     // 只有后台任务在跑（回合已结束）的各家 Agent 会话也算：退出、更新会把这些任务一起结束。
     systemActivity: {
@@ -1680,6 +1710,8 @@ export function createSuDuoApplication(
       runner.stop();
       presence.stop();
       tokenRefresher.stop();
+      pushService.dispose();
+      attentionService.dispose();
       remoteEvents.stop();
       remoteAccessService.closeStreams();
       consumerAbort.abort();

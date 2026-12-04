@@ -1,0 +1,23 @@
+/** 「需要我」汇总与网页推送通知的文案（手机端适配 7.1 / 7.2）。 */
+export const attention = {
+  approvalCommandTitle: (agent: string) => `${agent} 想运行命令`,
+  approvalFileTitle: (agent: string) => `${agent} 想修改文件`,
+  approvalPermissionTitle: (agent: string) => `${agent} 请求权限`,
+  approvalToolTitle: (agent: string) => `${agent} 想调用工具`,
+  approvalGenericTitle: (agent: string) => `${agent} 等你批准`,
+  failedTurnTitle: "会话出错了",
+  delegationVerdictTitle: (agent: string) => `${agent} 做完了，等你验收`,
+  reviewTitle: (count: number) => `评审有 ${String(count)} 条意见`,
+  roomMentionTitle: (author: string, room: string) => `${author} 在「${room}」@ 了你`,
+  roomMentionNoRoomTitle: (author: string) => `${author} 在讨论里 @ 了你`,
+  changeProposalTitle: "有一份改动等你确认",
+  sessionCompletedTitle: "会话完成",
+  mergedApprovalsTitle: (count: number) => `有 ${String(count)} 个待批准`,
+  hiddenTitle: "SuDuo",
+  hiddenBody: "有 1 件事需要你",
+  testPushTitle: "SuDuo 测试推送",
+  testPushBody: "这台设备的推送已连通",
+  unnamedSession: "未命名会话",
+  unnamedRoom: "讨论",
+  someone: "有人",
+};

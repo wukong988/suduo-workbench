@@ -22,6 +22,8 @@ export interface RoomsRouteDependencies {
   addAgentKind?(kind: string): Promise<AgentDto>;
   /** 不再在讨论里提供这一家（停止登记与心跳）。 */
   removeAgentKind?(kind: string): void;
+  /** 房间标记已读后通知「需要我」汇总清除该房间的 @ 我项。 */
+  onRoomRead?(roomId: string, upToSeq: number): void;
 }
 
 type Method = "GET" | "POST" | "PATCH";
@@ -82,7 +84,37 @@ export function registerRoomsRoutes(server: FastifyInstance, dependencies: Rooms
   route("PATCH", "/api/v2/rooms/:roomId", (p) => `/v2/rooms/${id(p, "roomId")}`);
   route("GET", "/api/v2/rooms/:roomId/members", (p) => `/v2/rooms/${id(p, "roomId")}/members`);
   route("POST", "/api/v2/rooms/:roomId/members", (p) => `/v2/rooms/${id(p, "roomId")}/members`);
-  route("POST", "/api/v2/rooms/:roomId/read", (p) => `/v2/rooms/${id(p, "roomId")}/read`);
+  server.post<{ Params: { roomId: string } }>("/api/v2/rooms/:roomId/read", async (request, reply) => {
+    const body = requestBody(request.body);
+    const result = await remote.forward({
+      method: "POST",
+      path: `/v2/rooms/${encodeURIComponent(request.params.roomId)}/read`,
+      ...(body === undefined ? {} : { body }),
+    });
+    if (result.status >= 200 && result.status < 300) {
+      const responseSeq =
+        result.body !== null && typeof result.body === "object" && !Array.isArray(result.body)
+          ? (result.body as Record<string, unknown>)["lastReadSeq"]
+          : undefined;
+      const requestedSeq =
+        body !== undefined && typeof body === "object" && body !== null && !Array.isArray(body)
+          ? (body as Record<string, unknown>)["upToSeq"]
+          : undefined;
+      const upToSeq =
+        typeof responseSeq === "number"
+          ? responseSeq
+          : typeof requestedSeq === "number"
+            ? requestedSeq
+            : undefined;
+      if (upToSeq !== undefined) {
+        dependencies.onRoomRead?.(request.params.roomId, upToSeq);
+      }
+    }
+    if (result.status === 204 || result.body === null) {
+      return reply.code(result.status).send();
+    }
+    return reply.code(result.status).send(result.body);
+  });
   // 消息
   route("GET", "/api/v2/rooms/:roomId/messages", (p) => `/v2/rooms/${id(p, "roomId")}/messages`, { query: true });
   route("POST", "/api/v2/rooms/:roomId/messages", (p) => `/v2/rooms/${id(p, "roomId")}/messages`);

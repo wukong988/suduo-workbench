@@ -260,6 +260,17 @@ export class DelegationRepository {
       .map(mapRow);
   }
 
+  /** 已完成交回、尚未下验收结论的委派（AttentionService 启动恢复用）。 */
+  listAwaitingVerdict(limit = 100): DelegationRecord[] {
+    return this.database
+      .prepare(
+        "SELECT * FROM delegations WHERE status = 'completed' AND verdict IS NULL " +
+          "ORDER BY COALESCE(finished_at, updated_at) DESC LIMIT @limit",
+      )
+      .all<DelegationRow>({ limit })
+      .map(mapRow);
+  }
+
   update(id: string, patch: Patch, now = Date.now()): DelegationRecord {
     const current = this.require(id);
     const next = { ...current, ...patch };
