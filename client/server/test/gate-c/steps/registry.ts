@@ -33,7 +33,8 @@ import {
   englishSettingsStep,
 } from "./english-smoke.js";
 import { englishVisualStep } from "./english-visual.js";
-import { defineGateCSteps, type GateCStep } from "./types.js";
+import { phoneShellStep } from "./phone-shell.js";
+import { defineGateCSteps, type GateCDevice, type GateCStep } from "./types.js";
 import { v2UserPathStep } from "./v2-user-path.js";
 
 export const gateCSteps = defineGateCSteps(
@@ -154,11 +155,31 @@ export const gateCEnglishStepPrerequisites: Readonly<Record<string, readonly str
     "lark-board": ["v2-user-path"],
   });
 
-/** 按验收语言选步骤组：中文是全量（改动前的 19 步），其他语言是冒烟。 */
-export function gateCStepsFor(locale: Locale): {
+/**
+ * 手机端（手机端适配 M6，`SUDUO_GATE_DEVICE=phone`）：登录、建项目、关联目录与第一次开工仍在电脑尺寸上由 `v2-user-path` 完成
+ * （和真实用法一样，先在 Mac 上配好），之后的步骤在 iPhone 尺寸上把各区域的业务流程走一遍，
+ * 必要时回到电脑页面核对两边看到的结果一致。
+ */
+export const gateCPhoneSteps = defineGateCSteps(
+  v2UserPathStep,
+  phoneShellStep,
+);
+
+export const gateCPhoneStepPrerequisites: Readonly<Record<string, readonly string[]>> =
+  Object.freeze({
+    "v2-user-path": [],
+    "phone-shell": ["v2-user-path"],
+  });
+
+/** 按设备与验收语言选步骤组：电脑中文是全量，其他语言是冒烟；手机只按中文跑。 */
+export function gateCStepsFor(locale: Locale, device: GateCDevice = "desktop"): {
   steps: readonly GateCStep[];
   prerequisites: Readonly<Record<string, readonly string[]>>;
 } {
+  if (device === "phone") {
+    if (locale !== "zh-CN") throw new Error("手机端验收只按中文跑（SUDUO_GATE_DEVICE=phone 时不要设 SUDUO_GATE_LOCALE）");
+    return { steps: gateCPhoneSteps, prerequisites: gateCPhoneStepPrerequisites };
+  }
   return locale === "zh-CN"
     ? { steps: gateCSteps, prerequisites: gateCStepPrerequisites }
     : { steps: gateCEnglishSteps, prerequisites: gateCEnglishStepPrerequisites };

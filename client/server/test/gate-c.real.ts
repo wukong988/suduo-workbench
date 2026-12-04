@@ -14,7 +14,7 @@ import {
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CODEX_VERSION, type Locale } from "@suduo/client-contracts";
-import { chromium, type Browser, type BrowserContext } from "playwright";
+import { chromium, devices, type Browser, type BrowserContext } from "playwright";
 import { openBetterSqlite3Database } from "../src/infrastructure/db/better-sqlite3-database.js";
 import { runMigrations } from "../src/infrastructure/db/migration-runner.js";
 import { ApprovalRepository } from "../src/infrastructure/db/repositories/approval-repository.js";
@@ -22,7 +22,7 @@ import { EventRepository } from "../src/infrastructure/db/repositories/event-rep
 import { startGateCLark } from "./gate-c/lark-fixture.js";
 import { startRequirementsServiceFixture } from "./gate-c/requirements-service-fixture.js";
 import { gateCStepsFor, resolveGateCStepSelection } from "./gate-c/steps/registry.js";
-import { runGateCSteps, type GateCStepContext } from "./gate-c/steps/types.js";
+import { runGateCSteps, type GateCDevice, type GateCPhone, type GateCStepContext } from "./gate-c/steps/types.js";
 import { browserLocaleOf, gateLocaleFromEnv, loadGateUiText } from "./gate-c/ui-text.js";
 import { untranslatedSummary } from "./gate-c/untranslated-audit.js";
 import { authenticateBrowserContext, localAuthHeaders } from "./helpers/local-launch.js";
@@ -72,7 +72,9 @@ if (!codexHome) {
  * 界面文字从前端字典取，载入放在装服务之前：字典缺键要立刻失败。
  */
 const gateLocale = gateLocaleFromEnv(process.env["SUDUO_GATE_LOCALE"]);
-const gateRun = gateCStepsFor(gateLocale);
+/** 手机端验收（手机端适配 M6）：`SUDUO_GATE_DEVICE=phone` 跑手机步骤组，缺省按电脑跑。 */
+const gateDevice = gateDeviceFromEnv(process.env["SUDUO_GATE_DEVICE"]);
+const gateRun = gateCStepsFor(gateLocale, gateDevice);
 const ui = await loadGateUiText(gateLocale);
 
 /**
@@ -85,11 +87,12 @@ const selection = resolveGateCStepSelection(
   process.env["GATE_C_STEPS"],
   gateRun.prerequisites,
 );
-if (selection.subset || gateLocale !== "zh-CN") {
+if (selection.subset || gateLocale !== "zh-CN" || gateDevice !== "desktop") {
   process.stdout.write(
     JSON.stringify({
       gate: "C",
       locale: gateLocale,
+      device: gateDevice,
       mode: selection.subset ? "subset" : "full",
       requested: selection.requested,
       plan: selection.steps.map((step) => step.id),
@@ -143,6 +146,7 @@ const doctorMissing = runCapture(
 writeFileSync(resolve(artifactRoot, "doctor-no-config.json"), doctorMissing.stdout);
 
 let context: BrowserContext | null = null;
+let phoneContext: BrowserContext | null = null;
 let browser: Browser | null = null;
 
 try {
@@ -225,8 +229,22 @@ try {
   // 本机接口凭口令（ADR-0026）：先走一次性启动链接拿会话 Cookie，之后各步骤的页面与 page.evaluate 里的 fetch 都自动带上。
   await authenticateBrowserContext(context, origin, localDataDir);
   const page = await context.newPage();
+  // 手机端：另开 iPhone 15 尺寸的上下文（触摸、移动端 UA、浅色），同样走启动链接；和电脑页面共用同一个本机服务与数据。
+  let phone: GateCPhone | null = null;
+  if (gateDevice === "phone") {
+    phoneContext = await browser.newContext({
+      ...devices["iPhone 15"],
+      colorScheme: "light",
+      locale: browserLocaleOf(gateLocale),
+    });
+    await phoneContext.tracing.start({ screenshots: true, snapshots: true });
+    await authenticateBrowserContext(phoneContext, origin, localDataDir);
+    phone = { context: phoneContext, page: await phoneContext.newPage() };
+  }
   const gateContext: GateCStepContext = {
     locale: gateLocale,
+    device: gateDevice,
+    phone,
     ui,
     untranslated: [],
     codexBin,
@@ -249,6 +267,7 @@ try {
     runCapture,
   };
   page.on("pageerror", (error) => gateContext.pageErrors.push(error.message));
+  phone?.page.on("pageerror", (error) => gateContext.pageErrors.push(`[phone] ${error.message}`));
   await runGateCSteps(gateContext, selection.steps);
   // 子集模式只对实际跑过的步骤断言：全量收尾断言（路由状态 / supervisor 证据）
   // 只有在对应步骤真的跑过时才成立，否则会把「没跑」误报成「失败」。
@@ -266,6 +285,11 @@ try {
   await context.tracing.stop({ path: resolve(artifactRoot, "trace.zip") });
   await context.close();
   context = null;
+  if (phoneContext) {
+    await phoneContext.tracing.stop({ path: resolve(artifactRoot, "trace-phone.zip") });
+    await phoneContext.close();
+    phoneContext = null;
+  }
   await browser.close();
   browser = null;
 
@@ -427,12 +451,14 @@ try {
       gate: "C",
       status: "passed",
       locale: gateLocale,
+      device: gateDevice,
       mode: selection.subset ? "subset" : "full",
       steps: [...gateContext.completedSteps],
       resultPath,
     }) + "\n",
   );
 } finally {
+  if (phoneContext) await phoneContext.close().catch(() => undefined);
   if (context) await context.close().catch(() => undefined);
   if (browser) await browser.close().catch(() => undefined);
   await requirementsFixture.close().catch(() => undefined);
@@ -594,4 +620,10 @@ async function availablePort(): Promise<number> {
   }
   await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
   return address.port;
+}
+
+function gateDeviceFromEnv(value: string | undefined): GateCDevice {
+  if (value === undefined || value === "" || value === "desktop") return "desktop";
+  if (value === "phone") return "phone";
+  throw new Error(`SUDUO_GATE_DEVICE 只认 desktop 或 phone：${value}`);
 }

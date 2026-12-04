@@ -5,9 +5,21 @@ import type { RequirementsServiceFixture } from "../requirements-service-fixture
 import type { GateUiText } from "../ui-text.js";
 import type { UntranslatedFinding } from "../untranslated-audit.js";
 
+/** 验收用哪种设备（`SUDUO_GATE_DEVICE`）：desktop 是 1440×900 的全量；phone 先在电脑尺寸上做准备，再用 iPhone 尺寸跑手机步骤。 */
+export type GateCDevice = "desktop" | "phone";
+
+/** 手机尺寸的浏览器上下文（iPhone 15：393×852、触摸、移动端 UA），和电脑页面共用同一个本机服务与数据。 */
+export interface GateCPhone {
+  page: Page;
+  context: BrowserContext;
+}
+
 export interface GateCStepContext {
   /** 这一轮按哪种界面语言验收（`SUDUO_GATE_LOCALE`，默认 zh-CN）。 */
   locale: Locale;
+  device: GateCDevice;
+  /** 只在 `device === "phone"` 时有：手机步骤在这里操作；电脑页面 `page` 仍在，用来核对两边看到的业务结果一致。 */
+  phone: GateCPhone | null;
   /** 按 `locale` 从前端字典取出的界面文字；步骤定位按钮、标题、标签都用它。 */
   ui: GateUiText;
   /** 英文冒烟里查到漏翻的页面（untranslated-audit.ts）；整轮跑完统一判失败。 */
