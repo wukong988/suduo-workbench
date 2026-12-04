@@ -7,6 +7,7 @@ import { Group as PanelGroup, Panel, Separator as PanelSeparator, useDefaultLayo
 import { api } from "../../api/client.js";
 import { rememberProjectId, useCurrentProject, useRemoteProjectName } from "../../app/project-context.js";
 import { registerSessionListToggle } from "../../app/shell/shell-actions.js";
+import { usePageChrome } from "../../app/shell/mobile/page-chrome.js";
 import { useTouchDevice } from "../../app/touch.js";
 import { useLeftProjectCheck } from "../project-members/queries.js";
 import { SessionRuntime } from "../../app/SessionRuntime.js";
@@ -58,6 +59,7 @@ const FALLBACK_LOOKUP_MAX = 20;
  */
 export function SessionsPage({ session }: { session: SessionDto | null }) {
   const t = useT();
+  usePageChrome({ title: t.shell.nav.sessions });
   const text = t.conversation.page;
   const touch = useTouchDevice();
   const navigate = useNavigate();

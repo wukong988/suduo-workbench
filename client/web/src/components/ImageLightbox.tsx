@@ -1,7 +1,13 @@
 import { DownloadIcon, FolderOpenIcon } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  AdaptiveDialog,
+  AdaptiveDialogContent,
+  AdaptiveDialogDescription,
+  AdaptiveDialogHeader,
+  AdaptiveDialogTitle,
+} from "@/components/ui/adaptive-dialog";
 import { isRemote } from "../app/remote.js";
 import { useT } from "../i18n/provider.js";
 
@@ -24,12 +30,12 @@ export function ImageLightboxDialog({
 }) {
   const t = useT();
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="lg" className="max-w-[min(1100px,calc(100vw-32px))]" data-testid="image-lightbox">
-        <DialogHeader>
-          <DialogTitle className="truncate">{title}</DialogTitle>
-          <DialogDescription className="sr-only">{t.rooms.files.imagePreview}</DialogDescription>
-        </DialogHeader>
+    <AdaptiveDialog open={open} onOpenChange={onOpenChange}>
+      <AdaptiveDialogContent size="lg" className="max-w-[min(1100px,calc(100vw-32px))]" data-testid="image-lightbox">
+        <AdaptiveDialogHeader>
+          <AdaptiveDialogTitle className="truncate">{title}</AdaptiveDialogTitle>
+          <AdaptiveDialogDescription className="sr-only">{t.rooms.files.imagePreview}</AdaptiveDialogDescription>
+        </AdaptiveDialogHeader>
         {open ? (
           <ImageLightboxBody
             key={src}
@@ -40,8 +46,8 @@ export function ImageLightboxDialog({
             {...(onReveal === undefined ? {} : { onReveal })}
           />
         ) : null}
-      </DialogContent>
-    </Dialog>
+      </AdaptiveDialogContent>
+    </AdaptiveDialog>
   );
 }
 

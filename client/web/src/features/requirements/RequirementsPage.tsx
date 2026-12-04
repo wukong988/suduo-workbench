@@ -30,6 +30,7 @@ import { useCurrentProject } from "../../app/project-context.js";
 import { settingsQuery } from "../../app/queries.js";
 import { useSessionLauncher } from "../../app/shell/SessionLauncher.js";
 import { requestProjectAction } from "../../app/shell/shell-actions.js";
+import { usePageChrome } from "../../app/shell/mobile/page-chrome.js";
 import { EmptyState } from "../../feedback/components/index.js";
 import { Button } from "@/components/ui/button";
 import {
@@ -143,6 +144,7 @@ function overlayOpen(): boolean {
 
 export function RequirementsPage({ projectId }: { projectId: string }) {
   const t = useT();
+  usePageChrome({ title: t.shell.nav.requirements });
   const search = useSearch({ strict: false }) as RequirementsSearch;
   const navigate = useNavigate();
   const queryClient = useQueryClient();

@@ -4,12 +4,12 @@ import { CheckIcon, ChevronDownIcon, ShieldIcon } from "lucide-react";
 import { ConfirmDialog } from "../feedback/components/index.js";
 import { useT } from "../i18n/provider.js";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+  AdaptiveMenu,
+  AdaptiveMenuContent,
+  AdaptiveMenuItem,
+  AdaptiveMenuLabel,
+  AdaptiveMenuTrigger,
+} from "@/components/ui/adaptive-menu";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 
@@ -67,8 +67,8 @@ export function ApprovalModeSwitcher(props: {
 
   return (
     <>
-      <DropdownMenu modal={false}>
-        <DropdownMenuTrigger asChild>
+      <AdaptiveMenu modal={false}>
+        <AdaptiveMenuTrigger asChild>
           <button
             type="button"
             className={cn(
@@ -83,13 +83,13 @@ export function ApprovalModeSwitcher(props: {
             <span className="truncate">{modes[props.session.approvalMode].label}</span>
             <ChevronDownIcon className="size-3 opacity-70" aria-hidden="true" />
           </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" side="top" className="w-72">
-          <DropdownMenuLabel>{text.menuLabel}</DropdownMenuLabel>
+        </AdaptiveMenuTrigger>
+        <AdaptiveMenuContent align="start" side="top" className="w-72" title={text.menuLabel}>
+          <AdaptiveMenuLabel>{text.menuLabel}</AdaptiveMenuLabel>
           {choices.map((mode) => {
             const blocked = props.approvalModeLocked === true && mode === "full" && props.maxApprovalMode !== "full";
             return (
-              <DropdownMenuItem
+              <AdaptiveMenuItem
                 key={mode}
                 data-testid={`approval-mode-option-${mode}`}
                 disabled={blocked}
@@ -103,11 +103,11 @@ export function ApprovalModeSwitcher(props: {
                   </span>
                 </span>
                 {mode === props.session.approvalMode ? <CheckIcon className="size-4 text-primary-text!" /> : null}
-              </DropdownMenuItem>
+              </AdaptiveMenuItem>
             );
           })}
-        </DropdownMenuContent>
-      </DropdownMenu>
+        </AdaptiveMenuContent>
+      </AdaptiveMenu>
       <ConfirmDialog
         open={confirmFull}
         onOpenChange={setConfirmFull}

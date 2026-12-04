@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 1448,
+  "total": 1473,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -24,6 +24,10 @@
       "setup-done-summary",
       "setup-service-connected"
     ],
+    "web/src/app/RemoteHostUnavailablePage.tsx": [
+      "remote-host-retry",
+      "remote-host-unavailable"
+    ],
     "web/src/app/RemotePairingRequiredPage.tsx": [
       "remote-key-device-name",
       "remote-key-error",
@@ -45,8 +49,35 @@
       "stop-current-turn",
       "stop-mismatch-notice"
     ],
+    "web/src/app/shell/CommandSearchPanel.tsx": [
+      "mobile-search-cancel",
+      "mobile-search-clear",
+      "mobile-search-input"
+    ],
     "web/src/app/shell/ConnectionBanner.tsx": [
-      "connection-banner"
+      "connection-banner",
+      "network-offline-bar"
+    ],
+    "web/src/app/shell/mobile/MobileSearchPage.tsx": [
+      "mobile-search-page"
+    ],
+    "web/src/app/shell/mobile/MobileShell.tsx": [
+      "mobile-shell"
+    ],
+    "web/src/app/shell/mobile/MobileTopBar.tsx": [
+      "mobile-topbar",
+      "mobile-topbar-attention",
+      "mobile-topbar-attention-count",
+      "mobile-topbar-back",
+      "mobile-topbar-menu",
+      "mobile-topbar-more",
+      "mobile-topbar-primary-action",
+      "mobile-topbar-search",
+      "mobile-topbar-title"
+    ],
+    "web/src/app/shell/mobile/NavDrawer.tsx": [
+      "mobile-nav-drawer",
+      "mobile-nav-drawer-overlay"
     ],
     "web/src/app/shell/ProjectSettingsDialog.tsx": [
       "project-settings-admin-only",
@@ -171,6 +202,9 @@
     ],
     "web/src/components/TablePreview.tsx": [
       "sheet-table"
+    ],
+    "web/src/components/ui/adaptive-menu.tsx": [
+      "adaptive-menu-sub-back"
     ],
     "web/src/features/agents/ReadinessCard.tsx": [
       "readiness-card",
@@ -447,6 +481,10 @@
       "lark-session-banner",
       "lark-session-banner-login",
       "lark-session-banner-setup"
+    ],
+    "web/src/features/my-work/InstallHint.tsx": [
+      "install-hint",
+      "install-hint-dismiss"
     ],
     "web/src/features/my-work/MyWorkPage.tsx": [
       "session-activity",
@@ -1742,6 +1780,11 @@
       "settings-mapping-dialog",
       "settings-mapping-list",
       "settings-mapping-row"
+    ],
+    "web/src/features/settings/SettingsMobileListPage.tsx": [
+      "settings-mobile-item",
+      "settings-mobile-list",
+      "settings-mobile-search"
     ],
     "web/src/features/settings/SettingsPage.tsx": [
       "settings-page",

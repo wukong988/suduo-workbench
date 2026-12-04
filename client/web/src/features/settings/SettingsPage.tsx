@@ -14,6 +14,8 @@ import {
 import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/utils";
 import { settingsQuery } from "../../app/queries.js";
+import { usePageChrome } from "../../app/shell/mobile/page-chrome.js";
+import { useLayoutTier } from "../../ui/layout-tier.js";
 import { useCarried, useCarrySource, useLossCheck, useT } from "../../i18n/provider.js";
 import { SettingsFrameContext, type SettingsFrameValue } from "./components/frame.js";
 import { useNotifyState } from "./notify-preference.js";
@@ -55,7 +57,9 @@ import { WorkspaceSection } from "./sections/WorkspaceSection.js";
  */
 export function SettingsPage({ section, agentId }: { section: SettingsSectionId; agentId?: string }) {
   const t = useT();
+  const phone = useLayoutTier() === "phone";
   const text = t.settings.unsaved;
+  usePageChrome({ title: sectionMeta(section, t).title });
   const [host, setHost] = useState<HTMLElement | null>(null);
   const dirty = useRef(new Map<string, string>());
   const [, setDirtyVersion] = useState(0);
@@ -105,14 +109,14 @@ export function SettingsPage({ section, agentId }: { section: SettingsSectionId;
   return (
     <SettingsFrameContext.Provider value={frame}>
       <div className="flex min-h-0 min-w-0 flex-1" data-testid="settings-page">
-        <SettingsNav section={section} />
+        {phone ? null : <SettingsNav section={section} />}
         <div className="relative flex min-w-0 flex-1 flex-col">
           <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
-            <div key={agentId === undefined ? section : `${section}/${agentId}`} className="@container max-w-[760px] px-10 pt-7 pb-32 animate-in fade-in-0">
+            <div key={agentId === undefined ? section : `${section}/${agentId}`} className="@container max-w-[760px] px-10 pt-7 pb-32 max-md:px-4 max-md:pt-4 animate-in fade-in-0">
               <SectionView section={section} agentId={agentId} />
             </div>
           </div>
-          <div ref={setHost} className="pointer-events-none absolute right-10 bottom-5 left-10 max-w-[680px]" />
+          <div ref={setHost} className="pointer-events-none absolute right-10 bottom-5 left-10 max-w-[680px] max-md:right-4 max-md:left-4" />
         </div>
       </div>
 
@@ -228,7 +232,7 @@ type Alert = "danger" | "warning";
  * 分组导航上的异常红点：和各分组共用同一份查询缓存（进分组零等待）。
  * 打开设置页任意分组都会读这几项（模型配置与清单、代码目录复验、MCP 列表、Lark 连接状态）；都是只读请求，缓存期内不重复发。
  */
-function useSectionAlerts(): Partial<Record<SettingsSectionId, Alert>> {
+export function useSectionAlerts(): Partial<Record<SettingsSectionId, Alert>> {
   const settings = useQuery(settingsQuery).data;
   const mappings = useQuery(workspaceMappingsQuery);
   const codexAccess = useCodexAccessAlert();

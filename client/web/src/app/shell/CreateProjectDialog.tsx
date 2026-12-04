@@ -6,7 +6,14 @@ import { classifyFailure } from "../../feedback/classify.js";
 import { InlineError } from "../../feedback/components/index.js";
 import type { Failure } from "../../feedback/types.js";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  AdaptiveDialog,
+  AdaptiveDialogContent,
+  AdaptiveDialogDescription,
+  AdaptiveDialogFooter,
+  AdaptiveDialogHeader,
+  AdaptiveDialogTitle,
+} from "@/components/ui/adaptive-dialog";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
@@ -47,7 +54,7 @@ export function CreateProjectDialog({ open, onOpenChange }: { open: boolean; onO
   };
 
   return (
-    <Dialog
+    <AdaptiveDialog
       open={open}
       onOpenChange={(next) => {
         onOpenChange(next);
@@ -57,11 +64,11 @@ export function CreateProjectDialog({ open, onOpenChange }: { open: boolean; onO
         }
       }}
     >
-      <DialogContent size="sm">
-        <DialogHeader>
-          <DialogTitle>{text.title}</DialogTitle>
-          <DialogDescription>{text.description}</DialogDescription>
-        </DialogHeader>
+      <AdaptiveDialogContent size="sm">
+        <AdaptiveDialogHeader>
+          <AdaptiveDialogTitle>{text.title}</AdaptiveDialogTitle>
+          <AdaptiveDialogDescription>{text.description}</AdaptiveDialogDescription>
+        </AdaptiveDialogHeader>
         <form
           className="flex flex-col gap-4"
           onSubmit={(event) => {
@@ -79,16 +86,16 @@ export function CreateProjectDialog({ open, onOpenChange }: { open: boolean; onO
             />
           </Field>
           {error === null ? null : <InlineError kind={error.kind}>{error.message}</InlineError>}
-          <DialogFooter>
+          <AdaptiveDialogFooter>
             <Button type="button" onClick={() => onOpenChange(false)}>
               {text.cancel}
             </Button>
             <Button type="submit" variant="primary" loading={submitting}>
               {text.submit}<Kbd>⏎</Kbd>
             </Button>
-          </DialogFooter>
+          </AdaptiveDialogFooter>
         </form>
-      </DialogContent>
-    </Dialog>
+      </AdaptiveDialogContent>
+    </AdaptiveDialog>
   );
 }

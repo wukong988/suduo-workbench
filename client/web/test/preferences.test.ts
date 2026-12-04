@@ -19,7 +19,11 @@ beforeEach(() => {
   systemDark = false;
   listeners.clear();
   vi.stubGlobal("localStorage", new MemoryStorage());
-  vi.stubGlobal("document", { documentElement: { dataset: {} }, querySelector: () => null });
+  vi.stubGlobal("document", {
+    documentElement: { dataset: {} },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  });
   vi.stubGlobal("window", {
     matchMedia: () => ({
       get matches() { return systemDark; },

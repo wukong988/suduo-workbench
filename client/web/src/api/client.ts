@@ -13,7 +13,7 @@ import {
 } from "@suduo/client-contracts";
 import { currentLocale, withLocaleParam } from "../i18n/locale.js";
 import { messagesFor } from "../i18n/messages/index.js";
-import { markRequestNetworkFailure, markRequestReachedServer } from "./connectivity.js";
+import { markRequestNetworkFailure, markRequestReachedServer, noteHttpErrorResponse } from "./connectivity.js";
 import { noteUnauthorized } from "./local-auth.js";
 import type {
   AgentDto,
@@ -2050,7 +2050,6 @@ async function request<T = unknown>(
         ? {}
         : { body: JSON.stringify(options.body) }),
     });
-    markRequestReachedServer();
   } catch (cause) {
     markRequestNetworkFailure(cause);
     throw cause;
@@ -2062,6 +2061,7 @@ async function request<T = unknown>(
     const payload = await response.json().catch(() => null) as {
       error?: { code?: string; message?: string; details?: Record<string, unknown> };
     } | null;
+    noteHttpErrorResponse(response.status, payload);
     // 本机接口要口令（ADR-0026）：整页切到「请从 SuDuo 启动入口打开」。
     noteUnauthorized(response.status, payload?.error?.code);
     throw new ApiClientError(
@@ -2071,6 +2071,7 @@ async function request<T = unknown>(
       payload?.error?.details,
     );
   }
+  markRequestReachedServer();
   if (response.status === 204) {
     return undefined as T;
   }
@@ -2096,7 +2097,6 @@ async function requestBinary<T = unknown>(
       headers,
       body,
     });
-    markRequestReachedServer();
   } catch (cause) {
     markRequestNetworkFailure(cause);
     throw cause;
@@ -2107,6 +2107,7 @@ async function requestBinary<T = unknown>(
     const payload = (await response.json().catch(() => null)) as {
       error?: { code?: string; message?: string; details?: Record<string, unknown> };
     } | null;
+    noteHttpErrorResponse(response.status, payload);
     noteUnauthorized(response.status, payload?.error?.code);
     throw new ApiClientError(
       response.status,
@@ -2115,5 +2116,6 @@ async function requestBinary<T = unknown>(
       payload?.error?.details,
     );
   }
+  markRequestReachedServer();
   return response.json() as Promise<T>;
 }

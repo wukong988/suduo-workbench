@@ -1,34 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
-
-/**
- * 跨越视口断点时应用一次默认折叠。
- *
- * **刻意不在挂载时应用**：那会在每次刷新时覆盖用户显式的折叠偏好。
- * 只在 `change` 事件（即真正跨越断点）时给出建议值，用户随后仍可自由 toggle——
- * 窗口尺寸决定的是「默认怎么摆」，不是「用户不许改」。
- */
-export function useCollapseOnBreakpoint(
-  query: string,
-  apply: (matches: boolean) => void,
-): void {
-  const applyRef = useRef(apply);
-  applyRef.current = apply;
-
-  useEffect(() => {
-    const list = window.matchMedia(query);
-    const onChange = (event: MediaQueryListEvent) => {
-      applyRef.current(event.matches);
-    };
-    list.addEventListener("change", onChange);
-    return () => {
-      list.removeEventListener("change", onChange);
-    };
-  }, [query]);
-}
-
-/** 会话页四区的让位顺序：先收工作区，再收会话列表，主导航保持图标条。 */
-export const WORKSPACE_COLLAPSE_QUERY = "(max-width: 1400px)";
-export const SESSION_LIST_COLLAPSE_QUERY = "(max-width: 1100px)";
+import { useSyncExternalStore } from "react";
 
 /** 订阅一个媒体查询的当前结果（没有 matchMedia 的环境视为不匹配）。 */
 export function useMediaQuery(query: string): boolean {

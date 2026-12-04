@@ -34,6 +34,22 @@ export const setup = {
     errorLocked: "Too many attempts. Try again later.",
     pairHint: "You can also scan a QR code in SuDuo on your Mac under Settings › Remote access.",
   },
+  remoteHostUnavailable: {
+    badge: "Tunnel reachable · Mac offline",
+    title: "Can't reach SuDuo on your Mac",
+    body: (host: string) =>
+      host === ""
+        ? "Your device is online, but requests aren't reaching SuDuo on your Mac."
+        : `Your device is online, but requests aren't reaching SuDuo on your Mac (${host}).`,
+    reasonsTitle: "Common causes",
+    reasons: [
+      "Your Mac is asleep, lid closed, or powered off",
+      "The SuDuo desktop app isn't running on your Mac",
+      "Settings › Remote access has been turned off",
+    ],
+    retry: "Retry connection",
+    retrying: "Retrying…",
+  },
   crash: {
     title: "Something went wrong and this page can't be shown",
     body: "Your sessions and your agents' work are still on this computer. Nothing is lost. Try reloading first. If this keeps happening, clear the local cache and reload. Your history will be restored automatically.",

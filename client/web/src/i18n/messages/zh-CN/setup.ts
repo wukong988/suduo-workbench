@@ -35,6 +35,23 @@ export const setup = {
     errorLocked: "尝试太多次，请稍后再试",
     pairHint: "也可以在 Mac 上 SuDuo 的 设置 › 远程访问 里扫码配对",
   },
+  /** 远程访问下 Cloudflare 隧道可达、但 Mac 本机 SuDuo 不可达时的整页说明。 */
+  remoteHostUnavailable: {
+    badge: "隧道通道正常 · Mac 本机离线",
+    title: "Mac 上的 SuDuo 现在连不上",
+    body: (host: string) =>
+      host === ""
+        ? "你的设备网络正常，但请求未能到达本机 SuDuo 服务。"
+        : `你的设备网络正常，但请求未能到达本机 SuDuo 服务（${host}）。`,
+    reasonsTitle: "常见原因",
+    reasons: [
+      "Mac 已合盖、进入休眠或关机",
+      "Mac 上的 SuDuo 桌面应用未运行",
+      "设置 › 远程访问 已被关闭",
+    ],
+    retry: "重试连接",
+    retrying: "正在重试…",
+  },
   /** 顶层错误边界的兜底页。 */
   crash: {
     title: "页面出了问题，暂时显示不了",

@@ -1138,9 +1138,7 @@ export function buildHttpServer(
     return sendWebFile(
       reply,
       dependencies.webRoot,
-      path.startsWith("assets/") || path === "favicon.svg"
-        ? path
-        : "index.html",
+      isStaticWebAsset(path) ? path : "index.html",
     );
   });
 
@@ -2189,6 +2187,18 @@ function withRedactedRequests(
   };
 }
 
+/** 放行静态前端产物与主屏幕清单 / 图标 / Service Worker（匿名可读，其余路径回 index.html）。 */
+function isStaticWebAsset(path: string): boolean {
+  return (
+    path.startsWith("assets/") ||
+    path.startsWith("icons/") ||
+    path === "favicon.svg" ||
+    path === "manifest.webmanifest" ||
+    path === "sw.js" ||
+    path === "apple-touch-icon.png"
+  );
+}
+
 async function sendWebFile(
   reply: FastifyReply,
   webRoot: string,
@@ -2212,6 +2222,9 @@ async function sendWebFile(
       "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; script-src 'self'",
     )
     .type(staticMediaType(relativePath));
+  if (relativePath === "sw.js") {
+    reply.header("Cache-Control", "no-cache");
+  }
   return reply.send(content);
 }
 
@@ -2223,6 +2236,7 @@ function staticMediaType(path: string): string {
       ".css": "text/css; charset=utf-8",
       ".svg": "image/svg+xml",
       ".png": "image/png",
+      ".webmanifest": "application/manifest+json",
       ".woff2": "font/woff2",
       ".woff": "font/woff",
     } as Record<string, string>

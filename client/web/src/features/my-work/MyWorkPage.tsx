@@ -7,6 +7,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../../api/client.js";
 import { invalidateMappingCaches } from "../../app/mapping-cache.js";
 import { useCurrentProject, useProjects, useRemoteProjectName } from "../../app/project-context.js";
+import { usePageChrome } from "../../app/shell/mobile/page-chrome.js";
+import { InstallHint } from "./InstallHint.js";
 import { NoProjectsNotice } from "../project-members/NoProjectsNotice.js";
 import { useLeftProjectCheck } from "../project-members/queries.js";
 import { summarizeDoctor } from "../../app/pages/doctor-summary.js";
@@ -64,6 +66,7 @@ export function validateMyWorkSearch(search: Record<string, unknown>): { scope?:
 export function MyWorkPage() {
   const t = useT();
   const text = t.myWork;
+  usePageChrome({ title: t.shell.nav.myWork });
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { project } = useCurrentProject();
@@ -123,7 +126,8 @@ export function MyWorkPage() {
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto bg-background">
-      <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-6 px-8 py-6">
+      <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-6 px-8 py-6 max-md:gap-4 max-md:px-4 max-md:py-4">
+        <InstallHint />
         <header className="flex items-end gap-3">
           <div className="flex-1">
             <h1 className="m-0 text-page font-semibold text-foreground">{text.header.title}</h1>

@@ -143,6 +143,7 @@ export const shell = {
   },
   connection: {
     offline: "与本机 SuDuo 服务的连接已断开，正在重连…",
+    browserOffline: "网络已断开",
     retry: "立即重试",
     recovered: "连接已恢复",
   },
@@ -221,5 +222,27 @@ export const shell = {
     ready: (title: string) => `会话「${title}」已就绪`,
     untitled: "未命名会话",
     enter: "进入",
+  },
+  /** 手机端外壳、顶栏、抽屉、搜索页与底部操作面板文案。 */
+  mobile: {
+    openNav: "打开导航",
+    back: "返回",
+    scrollToTop: "回到顶部",
+    attention: "需要我",
+    attentionCount: (count: number) => `需要我，${String(count)} 项`,
+    search: "搜索",
+    searchTitle: "搜索",
+    searchCancel: "取消",
+    searchClear: "清空搜索",
+    searchGroups: {
+      requirements: "需求",
+      sessions: "会话",
+      rooms: "讨论",
+      goTo: "跳转",
+      actions: "命令",
+    },
+    moreActions: "更多操作",
+    menuTitle: "操作",
+    navDrawerTitle: "导航菜单",
   },
 };

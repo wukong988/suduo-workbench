@@ -7,6 +7,13 @@ export const myWork = {
     intro: "跨项目汇总需要你处理的事、在跑的会话和你的需求。",
     refresh: "刷新",
   },
+  installHint: {
+    title: "添加到主屏幕，像 App 一样用",
+    description: "全屏打开、不占地址栏，还能接收 Agent 审批和 @ 推送。",
+    stepShare: "点底部分享按钮",
+    stepAdd: "添加到主屏幕",
+    dismiss: "关闭提示",
+  },
   loading: "正在加载",
   /** 某个区块的数据没拿到：label 是区块里的那类数据（下面各区块的 unavailableLabel）。 */
   unavailable: (label: string, message: string) => `${label}暂不可用：${message}`,

@@ -3,6 +3,7 @@ import { Navigate, useNavigate } from "@tanstack/react-router";
 import type { RoomDto } from "@suduo/cloud-contracts";
 import { useCallback, useEffect, useMemo } from "react";
 import { settingsQuery } from "../../app/queries.js";
+import { usePageChrome } from "../../app/shell/mobile/page-chrome.js";
 import { classifyFailure } from "../../feedback/classify.js";
 import { EmptyState, RegionError } from "../../feedback/components/index.js";
 import { useT } from "../../i18n/provider.js";
@@ -30,6 +31,7 @@ export function validateRoomsSearch(search: Record<string, unknown>): RoomsSearc
 
 export function RoomsPage({ projectId, roomId, search }: { projectId: string; roomId: string | null; search: RoomsSearch }) {
   const t = useT();
+  usePageChrome({ title: t.shell.nav.rooms });
   const rooms = useQuery(projectRoomsQuery(projectId));
 
   if (roomId === null) {

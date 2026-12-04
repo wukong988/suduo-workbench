@@ -14,6 +14,7 @@ import { AlertTriangleIcon, ChartColumnIcon, CheckCircle2Icon, PlusIcon } from "
 import { lazy, Suspense, type ReactNode } from "react";
 import { api } from "../../api/client.js";
 import { useCurrentProject } from "../../app/project-context.js";
+import { usePageChrome } from "../../app/shell/mobile/page-chrome.js";
 import { classifyFailure } from "../../feedback/classify.js";
 import { currentLocale } from "../../i18n/locale.js";
 import { messagesFor, type Messages } from "../../i18n/messages/index.js";
@@ -62,6 +63,7 @@ export function validateOverviewSearch(search: Record<string, unknown>): { range
 
 export function OverviewPage({ projectId }: { projectId: string }) {
   const t = useT();
+  usePageChrome({ title: t.shell.nav.overview });
   const text = t.overview;
   const navigate = useNavigate();
   const { project } = useCurrentProject();

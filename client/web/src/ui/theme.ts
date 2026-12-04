@@ -71,8 +71,10 @@ export function currentResolvedTheme(): ResolvedTheme {
 function setRootTheme(theme: ResolvedTheme): void {
   const root = document.documentElement;
   root.dataset["theme"] = theme;
-  const meta = document.querySelector('meta[name="theme-color"]');
-  meta?.setAttribute("content", theme === "dark" ? "#0d0f13" : "#f5f6f8");
+  const color = theme === "dark" ? "#0d0f13" : "#f5f6f8";
+  for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
+    meta.setAttribute("content", color);
+  }
 }
 
 function readStorage(key: string): string | null {

@@ -2,11 +2,11 @@ import type { SystemOpenTarget } from "@suduo/client-contracts";
 import { ChevronDownIcon, CodeIcon, FileIcon, FolderIcon, TerminalIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+  AdaptiveMenu,
+  AdaptiveMenuContent,
+  AdaptiveMenuItem,
+  AdaptiveMenuTrigger,
+} from "@/components/ui/adaptive-menu";
 import { isRemote } from "../app/remote.js";
 import { useT } from "../i18n/provider.js";
 
@@ -38,24 +38,24 @@ export function OpenMenu(props: {
     return null;
   }
   return (
-    <DropdownMenu modal={false}>
-      <DropdownMenuTrigger asChild>
+    <AdaptiveMenu modal={false}>
+      <AdaptiveMenuTrigger asChild>
         <Button size="sm" variant="ghost" data-testid="open-menu">
           {props.label ?? t.workbench.openMenu.label}
           <ChevronDownIcon />
         </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-44">
+      </AdaptiveMenuTrigger>
+      <AdaptiveMenuContent align="end" className="w-44" title={props.label ?? t.workbench.openMenu.label}>
         {entries.map((meta) => {
           const Icon = meta.icon;
           return (
-            <DropdownMenuItem key={meta.mode} data-testid={meta.testid} onSelect={() => props.onOpen(props.path, meta.mode)}>
+            <AdaptiveMenuItem key={meta.mode} data-testid={meta.testid} onSelect={() => props.onOpen(props.path, meta.mode)}>
               <Icon />
               {t.workbench.openMenu.targets[meta.mode]}
-            </DropdownMenuItem>
+            </AdaptiveMenuItem>
           );
         })}
-      </DropdownMenuContent>
-    </DropdownMenu>
+      </AdaptiveMenuContent>
+    </AdaptiveMenu>
   );
 }

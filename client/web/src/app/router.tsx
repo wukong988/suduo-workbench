@@ -27,6 +27,7 @@ import { SessionsPage } from "../features/sessions/SessionsPage.js";
 import { sessionFilterParam, sessionSourceParam, type SessionFilter } from "../features/sessions/session-list.js";
 import { TrialPage } from "../features/trials/TrialPage.js";
 import { SettingsPage } from "../features/settings/SettingsPage.js";
+import { SettingsMobileListPage } from "../features/settings/SettingsMobileListPage.js";
 import {
   DEFAULT_SETTINGS_SECTION,
   isSettingsSection,
@@ -35,12 +36,14 @@ import {
   targetFromLegacyHash,
   type SettingsTarget,
 } from "../features/settings/sections.js";
+import { useLayoutTier } from "../ui/layout-tier.js";
 import { BootFailure, BootSplash, RouteLoading } from "./pages/BootScreens.js";
 import { LoginPage } from "./pages/LoginPage.js";
 import { SetupPage, validateSetupSearch } from "./pages/SetupPage.js";
 import { pickProject, readLastProjectId, rememberProjectId, useProjects } from "./project-context.js";
 import { queryKeys, settingsQuery } from "./queries.js";
 import { AppShell } from "./shell/AppShell.js";
+import { MobileSearchPage } from "./shell/mobile/MobileSearchPage.js";
 import { useT } from "../i18n/provider.js";
 
 /**
@@ -149,6 +152,13 @@ const myRoute = createRoute({
   path: "/my",
   validateSearch: validateMyWorkSearch,
   component: MyRoute,
+});
+
+/** 手机端全屏全局搜索页（手机端适配技术设计 §2.7）。 */
+const searchRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/search",
+  component: MobileSearchPage,
 });
 
 /** 根路径：旧版 /?sessionId= 深链接转到会话，其余落在「我的工作」。 */
@@ -442,15 +452,20 @@ function SettingsTargetRedirect({ target, hash }: { target: SettingsTarget; hash
   return <Navigate to="/settings/$section" params={{ section: target.section }} {...anchor} replace />;
 }
 
-/** `/settings` 与旧版 `/settings#组`：落到对应位置（没有锚点时回到上次看的分组）。 */
+/** `/settings` 与旧版 `/settings#组`：手机档无锚点时显示分组列表页，电脑 / 平板档落到上次看的分组。 */
 function SettingsIndexRedirect() {
+  const phone = useLayoutTier() === "phone";
   // 取正在进入的地址（state.location）的锚点，只算一次：本组件首次渲染时 resolvedLocation 还是上一页，
   // 用它会在应用内跳转（从 /my 到 /settings#mcp）时丢掉锚点；下面的跳转发出后地址会变，所以只读首次。
   const hash = useRouterState({ select: (state) => state.location.hash });
+  const [legacyTarget] = useState<SettingsTarget | null>(() => targetFromLegacyHash(hash));
   const [target] = useState<SettingsTarget>(
     () => targetFromLegacyHash(hash) ?? readLastTarget() ?? { section: DEFAULT_SETTINGS_SECTION },
   );
-  return <SettingsTargetRedirect target={target} />;
+  if (phone && legacyTarget === null) {
+    return <SettingsMobileListPage />;
+  }
+  return <SettingsTargetRedirect target={legacyTarget ?? target} />;
 }
 
 const settingsRoute = createRoute({ getParentRoute: () => shellRoute, path: "/settings", component: SettingsIndexRedirect });
@@ -492,6 +507,7 @@ const routeTree = rootRoute.addChildren([
   shellRoute.addChildren([
     indexRoute,
     myRoute,
+    searchRoute,
     projectRoute.addChildren([projectIndexRoute, requirementsRoute, requirementDetailRoute, larkRecordRoute, overviewRoute, roomsRoute, roomRoute]),
     legacyRequirementsRoute,
     legacyRequirementDetailRoute,

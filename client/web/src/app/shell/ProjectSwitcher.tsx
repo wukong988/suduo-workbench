@@ -59,7 +59,7 @@ function sessionsFilterOnly(search: { filter?: string; source?: string }): {
   };
 }
 
-export function ProjectSwitcher({ collapsed }: { collapsed: boolean }) {
+export function ProjectSwitcher({ collapsed, onSelect }: { collapsed: boolean; onSelect?: () => void }) {
   const navigate = useNavigate();
   const text = useT().shell.projectSwitcher;
   const pathname = useRouterState({ select: (state) => state.location.pathname });
@@ -70,6 +70,7 @@ export function ProjectSwitcher({ collapsed }: { collapsed: boolean }) {
 
   const select = (next: RequirementsProjectDto) => {
     setOpen(false);
+    onSelect?.();
     // 明确选了就记住：当前项目可能只是没记过时默认选中的第一个。
     rememberProjectId(next.id);
     if (next.id === project?.id) return;
@@ -89,6 +90,7 @@ export function ProjectSwitcher({ collapsed }: { collapsed: boolean }) {
   /** 新建项目与项目设置都由外壳对话框处理，在任何页面都能直接打开。 */
   const runAction = (action: "create" | "manage") => {
     setOpen(false);
+    onSelect?.();
     requestProjectAction(action);
   };
 

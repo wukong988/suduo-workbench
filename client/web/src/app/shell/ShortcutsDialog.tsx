@@ -1,4 +1,10 @@
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  AdaptiveDialog,
+  AdaptiveDialogContent,
+  AdaptiveDialogDescription,
+  AdaptiveDialogHeader,
+  AdaptiveDialogTitle,
+} from "@/components/ui/adaptive-dialog";
 import { Kbd } from "@/components/ui/kbd";
 import { useT } from "../../i18n/provider.js";
 import { keyLabel, shortcutGroups } from "../shortcuts.js";
@@ -9,12 +15,12 @@ export function ShortcutsDialog() {
   const open = useShortcutsOpen();
   const t = useT();
   return (
-    <Dialog open={open} onOpenChange={setShortcutsOpen}>
-      <DialogContent size="lg" data-testid="shortcuts-dialog">
-        <DialogHeader>
-          <DialogTitle>{t.shell.shortcuts.title}</DialogTitle>
-          <DialogDescription>{t.shell.shortcuts.description}</DialogDescription>
-        </DialogHeader>
+    <AdaptiveDialog open={open} onOpenChange={setShortcutsOpen}>
+      <AdaptiveDialogContent size="lg" data-testid="shortcuts-dialog">
+        <AdaptiveDialogHeader>
+          <AdaptiveDialogTitle>{t.shell.shortcuts.title}</AdaptiveDialogTitle>
+          <AdaptiveDialogDescription>{t.shell.shortcuts.description}</AdaptiveDialogDescription>
+        </AdaptiveDialogHeader>
         <div className="grid max-h-[66vh] grid-cols-1 gap-x-8 gap-y-5 overflow-y-auto md:grid-cols-2">
           {shortcutGroups(t).map((group) => (
             <section key={group.title} aria-label={group.title} className="flex flex-col gap-1.5">
@@ -45,7 +51,7 @@ export function ShortcutsDialog() {
             </section>
           ))}
         </div>
-      </DialogContent>
-    </Dialog>
+      </AdaptiveDialogContent>
+    </AdaptiveDialog>
   );
 }

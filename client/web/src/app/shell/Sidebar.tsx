@@ -32,15 +32,16 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+  AdaptiveMenu,
+  AdaptiveMenuContent,
+  AdaptiveMenuItem,
+  AdaptiveMenuLabel,
+  AdaptiveMenuRadioGroup,
+  AdaptiveMenuRadioItem,
+  AdaptiveMenuSeparator,
+  AdaptiveMenuTrigger,
+} from "@/components/ui/adaptive-menu";
+import { BottomSheet, BottomSheetContent, BottomSheetTitle } from "@/components/ui/bottom-sheet";
 import { Kbd } from "@/components/ui/kbd";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { RunPanel, schedulerQuery } from "../../features/scheduler/RunPanel.js";
@@ -67,9 +68,10 @@ export function sectionOf(pathname: string): Section {
   return null;
 }
 
-const itemClass = (active: boolean, collapsed: boolean) =>
+const itemClass = (active: boolean, collapsed: boolean, mobileDrawer = false) =>
   cn(
-    "flex h-8 w-full items-center gap-2.5 rounded-sm px-2.5 text-small font-medium no-underline outline-none transition-colors",
+    "flex w-full items-center gap-2.5 rounded-sm px-2.5 font-medium no-underline outline-none transition-colors",
+    mobileDrawer ? "min-h-11 text-body" : "h-8 text-small",
     "focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4 [&_svg]:shrink-0",
     active ? "bg-muted-strong text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
     collapsed && "justify-center px-0",
@@ -85,7 +87,18 @@ function NavTip({ collapsed, label, children }: { collapsed: boolean; label: str
   );
 }
 
-export function Sidebar({ collapsed, onToggleCollapse }: { collapsed: boolean; onToggleCollapse(): void }) {
+export function Sidebar({
+  collapsed,
+  onToggleCollapse,
+  mobileDrawer = false,
+  onNavigate,
+}: {
+  collapsed: boolean;
+  onToggleCollapse(): void;
+  /** 手机端导航抽屉复用展开形态：撑满抽屉宽、隐藏 ⌘K 与折叠按钮、导航后自动收起抽屉。 */
+  mobileDrawer?: boolean;
+  onNavigate?: () => void;
+}) {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const section = sectionOf(pathname);
   const { project } = useCurrentProject();
@@ -135,7 +148,7 @@ export function Sidebar({ collapsed, onToggleCollapse }: { collapsed: boolean; o
         <span
           aria-disabled="true"
           aria-label={nav.withNote(label, noProjectReason)}
-          className={cn(itemClass(false, collapsed), "cursor-not-allowed opacity-45")}
+          className={cn(itemClass(false, collapsed, mobileDrawer), "cursor-not-allowed opacity-45")}
           title={collapsed ? undefined : noProjectReason}
         >
           {icon}
@@ -151,7 +164,8 @@ export function Sidebar({ collapsed, onToggleCollapse }: { collapsed: boolean; o
             badge !== undefined && badge.count > 0 ? nav.withCount(label, badge.label) : collapsed ? label : undefined
           }
           aria-current={active ? "page" : undefined}
-          className={cn(itemClass(active, collapsed), "relative")}
+          onClick={onNavigate}
+          className={cn(itemClass(active, collapsed, mobileDrawer), "relative")}
         >
           {icon}
           {collapsed ? null : <span className="flex-1">{label}</span>}
@@ -176,38 +190,43 @@ export function Sidebar({ collapsed, onToggleCollapse }: { collapsed: boolean; o
       data-testid="app-nav"
       className={cn(
         "flex h-full shrink-0 flex-col gap-0.5 bg-background px-2 pt-2.5 pb-3 transition-[width] duration-(--dur-slow) ease-(--ease-enter)",
-        collapsed ? "w-14" : "w-60",
+        mobileDrawer ? "w-full overflow-y-auto px-3" : collapsed ? "w-14" : "w-60",
       )}
     >
-      <ProjectSwitcher collapsed={collapsed} />
+      <ProjectSwitcher collapsed={collapsed} {...(onNavigate === undefined ? {} : { onSelect: onNavigate })} />
 
-      <NavTip collapsed={collapsed} label={`${t.shell.commandPalette.title} ⌘K`}>
-        <button
-          type="button"
-          aria-label={collapsed ? t.shell.commandPalette.title : undefined}
-          onClick={() => setCommandPaletteOpen(true)}
-          className={cn(
-            "mt-1.5 mb-2.5 flex h-8 w-full items-center gap-2.5 rounded-sm border border-border bg-card px-2.5 text-small text-subtle-foreground outline-none transition-colors",
-            "hover:border-border-strong focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4",
-            collapsed && "justify-center px-0",
-          )}
-        >
-          <SearchIcon />
-          {collapsed ? null : (
-            <>
-              <span className="flex-1 truncate text-left">{t.shell.commandPalette.sidebarLabel}</span>
-              <Kbd>⌘K</Kbd>
-            </>
-          )}
-        </button>
-      </NavTip>
+      {mobileDrawer ? (
+        <div className="h-2" />
+      ) : (
+        <NavTip collapsed={collapsed} label={`${t.shell.commandPalette.title} ⌘K`}>
+          <button
+            type="button"
+            aria-label={collapsed ? t.shell.commandPalette.title : undefined}
+            onClick={() => setCommandPaletteOpen(true)}
+            className={cn(
+              "mt-1.5 mb-2.5 flex h-8 w-full items-center gap-2.5 rounded-sm border border-border bg-card px-2.5 text-small text-subtle-foreground outline-none transition-colors",
+              "hover:border-border-strong focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4",
+              collapsed && "justify-center px-0",
+            )}
+          >
+            <SearchIcon />
+            {collapsed ? null : (
+              <>
+                <span className="flex-1 truncate text-left">{t.shell.commandPalette.sidebarLabel}</span>
+                <Kbd>⌘K</Kbd>
+              </>
+            )}
+          </button>
+        </NavTip>
+      )}
 
       <NavTip collapsed={collapsed} label={todo > 0 ? nav.withNote(nav.myWork, nav.myWorkTodo(todo)) : nav.myWork}>
         <Link
           to="/my"
           aria-label={collapsed || todo > 0 ? (todo > 0 ? nav.withCount(nav.myWork, nav.myWorkTodo(todo)) : nav.myWork) : undefined}
           aria-current={section === "my" ? "page" : undefined}
-          className={cn(itemClass(section === "my", collapsed), "relative")}
+          onClick={onNavigate}
+          className={cn(itemClass(section === "my", collapsed, mobileDrawer), "relative")}
         >
           <InboxIcon />
           {collapsed ? null : <span className="flex-1">{nav.myWork}</span>}
@@ -234,7 +253,8 @@ export function Sidebar({ collapsed, onToggleCollapse }: { collapsed: boolean; o
           to="/sessions"
           aria-label={collapsed || attention > 0 ? (attention > 0 ? nav.withCount(nav.sessions, nav.sessionsAttention(attention)) : nav.sessions) : undefined}
           aria-current={section === "sessions" ? "page" : undefined}
-          className={cn(itemClass(section === "sessions", collapsed), "relative")}
+          onClick={onNavigate}
+          className={cn(itemClass(section === "sessions", collapsed, mobileDrawer), "relative")}
         >
           <MessagesSquareIcon />
           {collapsed ? null : <span className="flex-1">{nav.sessions}</span>}
@@ -255,14 +275,20 @@ export function Sidebar({ collapsed, onToggleCollapse }: { collapsed: boolean; o
 
       <div className="flex-1" />
 
-      <RunPanelEntry collapsed={collapsed} itemClass={itemClass(false, collapsed)} />
+      <RunPanelEntry
+        collapsed={collapsed}
+        mobileDrawer={mobileDrawer}
+        {...(onNavigate === undefined ? {} : { onNavigate })}
+        itemClass={itemClass(false, collapsed, mobileDrawer)}
+      />
 
       <NavTip collapsed={collapsed} label={nav.settings}>
         <Link
           to="/settings"
           aria-label={collapsed ? nav.settings : undefined}
           aria-current={section === "settings" ? "page" : undefined}
-          className={cn(itemClass(section === "settings", collapsed), "relative")}
+          onClick={onNavigate}
+          className={cn(itemClass(section === "settings", collapsed, mobileDrawer), "relative")}
         >
           <SettingsIcon />
           {collapsed ? null : <span className="flex-1">{nav.settings}</span>}
@@ -279,13 +305,14 @@ export function Sidebar({ collapsed, onToggleCollapse }: { collapsed: boolean; o
 
       <div className={cn("mt-1 flex items-center gap-1 border-t border-border pt-2.5", collapsed ? "flex-col" : "pl-1")}>
         {/* 非模态：从菜单里打开确认框时不叠两层指针锁，避免路由切换后页面整体无法点击 */}
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger asChild>
+        <AdaptiveMenu modal={false}>
+          <AdaptiveMenuTrigger asChild>
             <button
               type="button"
               aria-label={t.shell.sidebar.accountMenu}
               className={cn(
-                "flex h-8 min-w-0 items-center gap-2 rounded-sm px-1.5 text-small font-medium text-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring",
+                "flex min-w-0 items-center gap-2 rounded-sm px-1.5 font-medium text-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring",
+                mobileDrawer ? "min-h-11 text-body" : "h-8 text-small",
                 collapsed ? "justify-center" : "flex-1",
               )}
             >
@@ -294,44 +321,56 @@ export function Sidebar({ collapsed, onToggleCollapse }: { collapsed: boolean; o
               </Avatar>
               {collapsed ? null : <span className="truncate">{user?.displayName ?? t.shell.sidebar.signedOut}</span>}
             </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" side="top" className="w-56">
-            {user === null ? null : (
-              <DropdownMenuLabel className="flex flex-col gap-0.5 pb-2">
-                <span className="text-small font-medium text-foreground">{user.displayName}</span>
-                <span>{user.loginName}</span>
-              </DropdownMenuLabel>
+          </AdaptiveMenuTrigger>
+          <AdaptiveMenuContent
+            align="start"
+            side="top"
+            className="w-56"
+            title={user?.displayName ?? t.shell.sidebar.accountMenu}
+            {...(user?.loginName === undefined ? {} : { subtitle: user.loginName })}
+          >
+            {mobileDrawer ? null : (
+              <>
+                {user === null ? null : (
+                  <AdaptiveMenuLabel className="flex flex-col gap-0.5 pb-2">
+                    <span className="text-small font-medium text-foreground">{user.displayName}</span>
+                    <span>{user.loginName}</span>
+                  </AdaptiveMenuLabel>
+                )}
+                <AdaptiveMenuSeparator />
+              </>
             )}
-            <DropdownMenuSeparator />
-            <DropdownMenuLabel>{t.shell.sidebar.theme.label}</DropdownMenuLabel>
-            <DropdownMenuRadioGroup
+            <AdaptiveMenuLabel>{t.shell.sidebar.theme.label}</AdaptiveMenuLabel>
+            <AdaptiveMenuRadioGroup
               value={theme}
               onValueChange={(value) => {
                 const next = value as ThemePreference;
                 applyThemePreference(next);
               }}
             >
-              <DropdownMenuRadioItem value="system"><MonitorIcon />{t.shell.sidebar.theme.system}</DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="light"><SunIcon />{t.shell.sidebar.theme.light}</DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="dark"><MoonIcon />{t.shell.sidebar.theme.dark}</DropdownMenuRadioItem>
-            </DropdownMenuRadioGroup>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem variant="danger" onSelect={() => setConfirmLogout(true)}>
+              <AdaptiveMenuRadioItem value="system"><MonitorIcon />{t.shell.sidebar.theme.system}</AdaptiveMenuRadioItem>
+              <AdaptiveMenuRadioItem value="light"><SunIcon />{t.shell.sidebar.theme.light}</AdaptiveMenuRadioItem>
+              <AdaptiveMenuRadioItem value="dark"><MoonIcon />{t.shell.sidebar.theme.dark}</AdaptiveMenuRadioItem>
+            </AdaptiveMenuRadioGroup>
+            <AdaptiveMenuSeparator />
+            <AdaptiveMenuItem variant="danger" onSelect={() => setConfirmLogout(true)}>
               <LogOutIcon />
               {t.shell.sidebar.signOut}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <NavTip collapsed label={`${collapsed ? t.shell.sidebar.expand : t.shell.sidebar.collapse} ⌘\\`}>
-          <button
-            type="button"
-            aria-label={collapsed ? t.shell.sidebar.expand : t.shell.sidebar.collapse}
-            onClick={onToggleCollapse}
-            className="flex size-8 shrink-0 items-center justify-center rounded-sm text-subtle-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4"
-          >
-            {collapsed ? <PanelLeftOpenIcon /> : <PanelLeftCloseIcon />}
-          </button>
-        </NavTip>
+            </AdaptiveMenuItem>
+          </AdaptiveMenuContent>
+        </AdaptiveMenu>
+        {mobileDrawer ? null : (
+          <NavTip collapsed label={`${collapsed ? t.shell.sidebar.expand : t.shell.sidebar.collapse} ⌘\\`}>
+            <button
+              type="button"
+              aria-label={collapsed ? t.shell.sidebar.expand : t.shell.sidebar.collapse}
+              onClick={onToggleCollapse}
+              className="flex size-8 shrink-0 items-center justify-center rounded-sm text-subtle-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4"
+            >
+              {collapsed ? <PanelLeftOpenIcon /> : <PanelLeftCloseIcon />}
+            </button>
+          </NavTip>
+        )}
       </div>
 
       <AlertDialog open={confirmLogout} onOpenChange={setConfirmLogout}>
@@ -358,7 +397,17 @@ export function Sidebar({ collapsed, onToggleCollapse }: { collapsed: boolean; o
 }
 
 /** 本机运行面板的入口（多 Agent 协作 S8）：有运行中或排队中的回合时显示数字。 */
-function RunPanelEntry({ collapsed, itemClass: className }: { collapsed: boolean; itemClass: string }) {
+function RunPanelEntry({
+  collapsed,
+  mobileDrawer = false,
+  onNavigate,
+  itemClass: className,
+}: {
+  collapsed: boolean;
+  mobileDrawer?: boolean;
+  onNavigate?: () => void;
+  itemClass: string;
+}) {
   const t = useT();
   const text = t.collab.panel;
   const [open, setOpen] = useState(false);
@@ -366,22 +415,49 @@ function RunPanelEntry({ collapsed, itemClass: className }: { collapsed: boolean
   const running = snapshot?.running.length ?? 0;
   const queued = snapshot?.queued.length ?? 0;
   const label = text.buttonLabel(running, queued);
+  const triggerButton = (
+    <button
+      type="button"
+      aria-label={label}
+      className={cn(className, "relative")}
+      data-testid="run-panel-button"
+      onClick={mobileDrawer ? () => setOpen(true) : undefined}
+    >
+      <ActivityIcon />
+      {collapsed ? null : <span className="flex-1 text-left">{text.button}</span>}
+      {running + queued === 0 ? null : collapsed ? (
+        <span className="absolute top-1 right-1 size-1.5 rounded-full bg-primary" aria-hidden="true" />
+      ) : (
+        <span className="rounded-full bg-muted px-1.5 text-caption text-muted-foreground" aria-hidden="true" data-testid="run-panel-count">
+          {queued > 0 ? `${running}+${queued}` : running}
+        </span>
+      )}
+    </button>
+  );
+
+  if (mobileDrawer) {
+    return (
+      <>
+        {triggerButton}
+        <BottomSheet open={open} onOpenChange={setOpen}>
+          <BottomSheetContent showCloseButton>
+            <BottomSheetTitle>{text.button}</BottomSheetTitle>
+            <RunPanel
+              onNavigate={() => {
+                setOpen(false);
+                onNavigate?.();
+              }}
+            />
+          </BottomSheetContent>
+        </BottomSheet>
+      </>
+    );
+  }
+
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <NavTip collapsed={collapsed} label={running + queued > 0 ? label : text.button}>
-        <PopoverTrigger asChild>
-          <button type="button" aria-label={label} className={cn(className, "relative")} data-testid="run-panel-button">
-            <ActivityIcon />
-            {collapsed ? null : <span className="flex-1 text-left">{text.button}</span>}
-            {running + queued === 0 ? null : collapsed ? (
-              <span className="absolute top-1 right-1 size-1.5 rounded-full bg-primary" aria-hidden="true" />
-            ) : (
-              <span className="rounded-full bg-muted px-1.5 text-caption text-muted-foreground" aria-hidden="true" data-testid="run-panel-count">
-                {queued > 0 ? `${running}+${queued}` : running}
-              </span>
-            )}
-          </button>
-        </PopoverTrigger>
+        <PopoverTrigger asChild>{triggerButton}</PopoverTrigger>
       </NavTip>
       <PopoverContent side="right" align="end" className="w-[380px] p-0">
         <RunPanel onNavigate={() => setOpen(false)} />

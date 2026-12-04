@@ -140,6 +140,7 @@ export const shell = {
   },
   connection: {
     offline: "Lost connection to the local SuDuo service. Reconnecting…",
+    browserOffline: "No internet connection",
     retry: "Retry now",
     recovered: "Connection restored",
   },
@@ -217,5 +218,27 @@ export const shell = {
     ready: (title: string) => `Session “${title}” is ready`,
     untitled: "Untitled session",
     enter: "Open",
+  },
+  mobile: {
+    openNav: "Open navigation",
+    back: "Back",
+    scrollToTop: "Scroll to top",
+    attention: "Needs attention",
+    attentionCount: (count: number) =>
+      plural("en", count, { one: "Needs attention, 1 item", other: `Needs attention, ${String(count)} items` }),
+    search: "Search",
+    searchTitle: "Search",
+    searchCancel: "Cancel",
+    searchClear: "Clear search",
+    searchGroups: {
+      requirements: "Requirements",
+      sessions: "Sessions",
+      rooms: "Rooms",
+      goTo: "Go to",
+      actions: "Commands",
+    },
+    moreActions: "More actions",
+    menuTitle: "Actions",
+    navDrawerTitle: "Navigation",
   },
 } satisfies Messages["shell"];

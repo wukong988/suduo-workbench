@@ -9,13 +9,13 @@ import { useEffect, useRef, useState, type ReactNode, type RefObject } from "rea
 import { Button } from "@/components/ui/button";
 import { useT } from "../../i18n/provider.js";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+  AdaptiveDialog,
+  AdaptiveDialogContent,
+  AdaptiveDialogDescription,
+  AdaptiveDialogFooter,
+  AdaptiveDialogHeader,
+  AdaptiveDialogTitle,
+} from "@/components/ui/adaptive-dialog";
 import { cn } from "@/lib/utils";
 import type { EmptyStateKind, Failure, FailureKind, FeedbackRoute } from "../types.js";
 
@@ -237,18 +237,18 @@ export function ConfirmDialog({
     if (!next) focusTrigger(triggerRef);
   };
   return (
-    <Dialog open={open} onOpenChange={changeOpen}>
-      <DialogContent data-testid="confirm-dialog" showCloseButton={false} size="sm">
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
+    <AdaptiveDialog open={open} onOpenChange={changeOpen}>
+      <AdaptiveDialogContent data-testid="confirm-dialog" showCloseButton={false} size="sm">
+        <AdaptiveDialogHeader>
+          <AdaptiveDialogTitle>{title}</AdaptiveDialogTitle>
           {description === undefined ? null : (
-            <DialogDescription asChild>
+            <AdaptiveDialogDescription asChild>
               <div>{description}</div>
-            </DialogDescription>
+            </AdaptiveDialogDescription>
           )}
-        </DialogHeader>
+        </AdaptiveDialogHeader>
         {children}
-        <DialogFooter>
+        <AdaptiveDialogFooter>
           <Button ref={cancelRef} type="button" onClick={close}>
             {t.feedback.dialog.cancel}
           </Button>
@@ -263,9 +263,9 @@ export function ConfirmDialog({
           >
             {confirmLabel ?? t.feedback.dialog.confirm}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </AdaptiveDialogFooter>
+      </AdaptiveDialogContent>
+    </AdaptiveDialog>
   );
 }
 
@@ -309,8 +309,8 @@ export function FormDialog({
     reallyClose();
   };
   return (
-    <Dialog open={open} onOpenChange={changeOpen}>
-      <DialogContent
+    <AdaptiveDialog open={open} onOpenChange={changeOpen}>
+      <AdaptiveDialogContent
         data-testid="form-dialog"
         size={size}
         onEscapeKeyDown={(event) => {
@@ -320,10 +320,10 @@ export function FormDialog({
           }
         }}
       >
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          {description === undefined ? null : <DialogDescription>{description}</DialogDescription>}
-        </DialogHeader>
+        <AdaptiveDialogHeader>
+          <AdaptiveDialogTitle>{title}</AdaptiveDialogTitle>
+          {description === undefined ? null : <AdaptiveDialogDescription>{description}</AdaptiveDialogDescription>}
+        </AdaptiveDialogHeader>
         {confirmingDiscard ? (
           <div
             className="flex items-center gap-2 rounded-md bg-warning-soft px-3 py-2 text-small"
@@ -341,7 +341,7 @@ export function FormDialog({
           </div>
         ) : null}
         {children}
-      </DialogContent>
-    </Dialog>
+      </AdaptiveDialogContent>
+    </AdaptiveDialog>
   );
 }

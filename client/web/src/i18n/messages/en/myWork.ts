@@ -8,6 +8,13 @@ export const myWork = {
     intro: "What needs you, running sessions, and your requirements across all projects.",
     refresh: "Refresh",
   },
+  installHint: {
+    title: "Add to Home Screen for an app-like experience",
+    description: "Opens full screen without the address bar, and supports Agent approval and @ push notifications.",
+    stepShare: "Tap the Share button",
+    stepAdd: "Add to Home Screen",
+    dismiss: "Dismiss hint",
+  },
   loading: "Loading",
   unavailable: (label: string, message: string) => `Can't load ${label} right now: ${message}`,
   retry: "Retry",

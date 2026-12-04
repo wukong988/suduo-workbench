@@ -19,7 +19,14 @@ import { requirementKeys } from "../../features/requirements/keys.js";
 import { useT } from "../../i18n/provider.js";
 import { showMessage } from "../../ui/message.js";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  AdaptiveDialog,
+  AdaptiveDialogContent,
+  AdaptiveDialogDescription,
+  AdaptiveDialogFooter,
+  AdaptiveDialogHeader,
+  AdaptiveDialogTitle,
+} from "@/components/ui/adaptive-dialog";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
@@ -96,12 +103,12 @@ export function ProjectSettingsDialog({
   const active = tabs.some((item) => item.id === tab) ? tab : "general";
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="lg" data-testid="project-settings-dialog" data-my-role={access.myRole}>
-        <DialogHeader>
-          <DialogTitle>{text.title}</DialogTitle>
-          <DialogDescription>{text.description}</DialogDescription>
-        </DialogHeader>
+    <AdaptiveDialog open={open} onOpenChange={onOpenChange}>
+      <AdaptiveDialogContent size="lg" mobileSize="full" data-testid="project-settings-dialog" data-my-role={access.myRole}>
+        <AdaptiveDialogHeader>
+          <AdaptiveDialogTitle>{text.title}</AdaptiveDialogTitle>
+          <AdaptiveDialogDescription>{text.description}</AdaptiveDialogDescription>
+        </AdaptiveDialogHeader>
         <Tabs value={active} onValueChange={setTab} className="flex min-h-0 flex-col gap-4">
           <TabsList aria-label={text.tabs.label}>
             {tabs.map((item) => (
@@ -116,11 +123,11 @@ export function ProjectSettingsDialog({
             </TabsContent>
           ))}
         </Tabs>
-        <DialogFooter>
+        <AdaptiveDialogFooter>
           <Button variant="secondary" onClick={close}>{text.done}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </AdaptiveDialogFooter>
+      </AdaptiveDialogContent>
+    </AdaptiveDialog>
   );
 }
 

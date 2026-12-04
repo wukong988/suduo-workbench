@@ -1,7 +1,8 @@
-import { Outlet, useRouterState } from "@tanstack/react-router";
+import { Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { registerAuthExpiredHandler, reportFailure } from "../../feedback/report.js";
 import { PageFailure } from "../../feedback/components/index.js";
+import { useLayoutTier } from "../../ui/layout-tier.js";
 import { usePageFailureProps } from "../../ui/message.js";
 import { useCurrentProject, useProjects } from "../project-context.js";
 import { RequirementsRealtimeProvider } from "../../features/requirements/realtime.js";
@@ -17,6 +18,7 @@ import { ProjectSettingsDialog } from "./ProjectSettingsDialog.js";
 import { useProjectSettingsTarget } from "./project-settings-target.js";
 import { SessionLauncherProvider } from "./SessionLauncher.js";
 import { Sidebar, sectionOf } from "./Sidebar.js";
+import { MobileShell } from "./mobile/MobileShell.js";
 import { clearProjectAction, pendingProjectSettingsTab, setCommandPaletteOpen, setShortcutsOpen, usePendingProjectAction } from "./shell-actions.js";
 import { ShortcutsDialog } from "./ShortcutsDialog.js";
 import { useLogout } from "./use-logout.js";
@@ -29,6 +31,9 @@ import { useLogout } from "./use-logout.js";
  * - 讨论悬浮入口与悬浮窗口（右下角，任何页面一键进房间；窄屏不显示）。
  */
 export function AppShell() {
+  const tier = useLayoutTier();
+  const phone = tier === "phone";
+  const navigate = useNavigate();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const [collapsedPref, setCollapsedPref] = usePersistentState(
     "suduo.sidebar.collapsed",
@@ -83,7 +88,11 @@ export function AppShell() {
       const mod = event.metaKey || event.ctrlKey;
       if (mod && !event.altKey && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        setCommandPaletteOpen(true);
+        if (phone) {
+          void navigate({ to: "/search" });
+        } else {
+          setCommandPaletteOpen(true);
+        }
         return;
       }
       // 「?」快捷键一览：不在输入框里、没有别的弹层开着时才响应（Shift+/ 产生的就是 "?"）。
@@ -116,31 +125,35 @@ export function AppShell() {
   return (
     <RequirementsRealtimeProvider enabled>
     <SessionLauncherProvider>
-      <div className="flex h-dvh w-full overflow-hidden bg-background text-foreground">
-        <Sidebar collapsed={collapsed} onToggleCollapse={toggleSidebar} />
-        <main
-          id="main-content"
-          className="my-2 mr-2 flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-card"
-        >
-          <ConnectionBanner />
-          <UpdateBanner />
-          <div className="flex min-h-0 flex-1">
-            {pageFailure === null ? (
-              <Outlet />
-            ) : (
-              <div className="flex flex-1 items-center justify-center">
-                <PageFailure {...pageFailure} />
-              </div>
-            )}
-          </div>
-        </main>
-      </div>
+      {phone ? (
+        <MobileShell pageFailure={pageFailure} />
+      ) : (
+        <div className="flex h-dvh w-full overflow-hidden bg-background text-foreground">
+          <Sidebar collapsed={collapsed} onToggleCollapse={toggleSidebar} />
+          <main
+            id="main-content"
+            className="my-2 mr-2 flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-card"
+          >
+            <ConnectionBanner />
+            <UpdateBanner />
+            <div className="flex min-h-0 flex-1">
+              {pageFailure === null ? (
+                <Outlet />
+              ) : (
+                <div className="flex flex-1 items-center justify-center">
+                  <PageFailure {...pageFailure} />
+                </div>
+              )}
+            </div>
+          </main>
+        </div>
+      )}
       {/* 讨论悬浮窗口与悬浮入口：挂在外壳上，切换页面不卸载。 */}
       <RoomWindow />
       <RoomLauncher />
       {/* Lark 登录过期时提醒一次（需求看板接入 Lark X2，需求 11.2）。 */}
       <LarkReminder />
-      <CommandPalette onToggleSidebar={toggleSidebar} />
+      {phone ? null : <CommandPalette onToggleSidebar={toggleSidebar} />}
       <ShortcutsDialog />
       <CreateProjectDialog open={creatingProject} onOpenChange={setCreatingProject} />
       <ProjectSettingsDialog

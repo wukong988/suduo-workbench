@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { requestProjectAction } from "../../../app/shell/shell-actions.js";
+import { usePageChrome } from "../../../app/shell/mobile/page-chrome.js";
 import { classifyFailure } from "../../../feedback/classify.js";
 import { EmptyState } from "../../../feedback/components/index.js";
 import { Banner } from "@/components/ui/banner";
@@ -92,6 +93,7 @@ function overlayOpen(): boolean {
  */
 export function LarkRequirementsPage({ projectId, config }: { projectId: string; config: ProjectExternalBoardDto }) {
   const t = useT();
+  usePageChrome({ title: t.shell.nav.requirements });
   const text = t.larkBoard;
   const search = useSearch({ strict: false }) as Search;
   const navigate = useNavigate();

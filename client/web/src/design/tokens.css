@@ -242,6 +242,13 @@
   --ctl-h-lg: 36px;
   --row-h: 36px;
   --pad-x: 12px;
+
+  /* 安全区与软键盘占用（手机端适配 §2.4） */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --keyboard-inset: 0px;
 }
 
 :root[data-density="compact"] {
@@ -420,5 +427,12 @@
     select {
       font-size: 16px;
     }
+  }
+}
+
+/* 手机档禁用整页下拉回弹，避免拖拽时带走固定底栏与输入框（手机端适配 §2.4）。 */
+@media (max-width: 767px) {
+  body {
+    overscroll-behavior: none;
   }
 }
