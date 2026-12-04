@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
+import { QueryClient } from "@tanstack/react-query";
 import type { AttentionItemDto, MyWorkbenchResponse } from "@suduo/client-contracts";
-import { act } from "react";
+import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, ApiClientError } from "../src/api/client.js";
@@ -251,6 +252,64 @@ describe("R12 卡片直接处理审批（我的工作与 /attention）", () => {
       expect(attentionSpy.mock.calls.length).toBeGreaterThan(callsBefore);
     });
   }
+
+  for (const alreadyCode of ["APPROVAL_ALREADY_DECIDED", "APPROVAL_NOT_PENDING"] as const) {
+    it(`审批返回 ${alreadyCode} 时显示中性提示「这条已经在别处处理了」、移除卡片并重取，不报错误 toast`, async () => {
+      stubViewportWidth(393);
+      const { attentionSpy } = stubShell([directApprovalItem, highRiskApprovalItem]);
+      vi.spyOn(api, "decideApproval").mockRejectedValue(
+        new ApiClientError(409, alreadyCode, "approval is no longer pending"),
+      );
+
+      const node = await renderApp("/attention");
+      const callsBefore = attentionSpy.mock.calls.length;
+      attentionSpy.mockResolvedValue({ items: [highRiskApprovalItem], count: 1 });
+
+      await act(async () => {
+        node.querySelector<HTMLButtonElement>('[data-testid="attention-direct-approve"]')?.click();
+      });
+      await settle();
+
+      expect(toastMock.fn.error).not.toHaveBeenCalled();
+      expect(toastMock.fn).toHaveBeenCalledTimes(1);
+      const renderedToast = toastMock.fn.mock.calls[0]?.[0] as ReactElement<{ children?: string }>;
+      expect(renderedToast.props.children).toBe("这条已经在别处处理了");
+      expect(node.querySelector('[data-testid="attention-direct-approve"]')).toBeNull();
+      expect(node.textContent).not.toContain("Codex 想运行命令");
+      expect(attentionSpy.mock.calls.length).toBeGreaterThan(callsBefore);
+    });
+  }
+
+  it("乐观移除卡片前先 cancelQueries，避免在途 attention 查询覆盖缓存", async () => {
+    stubViewportWidth(393);
+    const { attentionSpy } = stubShell([directApprovalItem, highRiskApprovalItem]);
+    const callOrder: string[] = [];
+    const origCancel = QueryClient.prototype.cancelQueries;
+    const origSet = QueryClient.prototype.setQueryData;
+    vi.spyOn(QueryClient.prototype, "cancelQueries").mockImplementation(async function (this: QueryClient, ...args) {
+      callOrder.push("cancelQueries");
+      return origCancel.apply(this, args);
+    });
+    vi.spyOn(QueryClient.prototype, "setQueryData").mockImplementation(function (this: QueryClient, ...args) {
+      callOrder.push("setQueryData");
+      return origSet.apply(this, args);
+    });
+    vi.spyOn(api, "decideApproval").mockResolvedValue({} as never);
+
+    const node = await renderApp("/attention");
+    attentionSpy.mockResolvedValue({ items: [highRiskApprovalItem], count: 1 });
+
+    await act(async () => {
+      node.querySelector<HTMLButtonElement>('[data-testid="attention-direct-approve"]')?.click();
+    });
+    await settle();
+
+    const cancelIdx = callOrder.indexOf("cancelQueries");
+    const setIdx = callOrder.indexOf("setQueryData");
+    expect(cancelIdx).toBeGreaterThanOrEqual(0);
+    expect(setIdx).toBeGreaterThan(cancelIdx);
+    expect(node.querySelector('[data-testid="attention-direct-approve"]')).toBeNull();
+  });
 
   it("长摘要默认折叠，点击「展开 / 收起」可查看全文", async () => {
     stubViewportWidth(393);

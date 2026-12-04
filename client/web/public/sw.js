@@ -8,11 +8,35 @@ const FALLBACK_BODY = "有新的消息需要你处理";
 const FALLBACK_URL = "/attention";
 const NAVIGATE_MESSAGE_TYPE = "suduo:navigate";
 
+function hasUnsafeUrlChar(value) {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f || code === 0x5c) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function safeUrlPath(raw) {
   if (typeof raw !== "string") return FALLBACK_URL;
   const trimmed = raw.trim();
-  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return FALLBACK_URL;
-  return trimmed;
+  if (trimmed === "" || hasUnsafeUrlChar(trimmed)) return FALLBACK_URL;
+  const origin = self.location?.origin;
+  if (typeof origin !== "string" || origin === "" || origin === "null") {
+    return FALLBACK_URL;
+  }
+  try {
+    const parsed = new URL(trimmed, origin);
+    if (parsed.origin !== origin) return FALLBACK_URL;
+    const normalized = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    if (!normalized.startsWith("/") || normalized.startsWith("//")) {
+      return FALLBACK_URL;
+    }
+    return normalized;
+  } catch {
+    return FALLBACK_URL;
+  }
 }
 
 function parsePushPayload(data) {

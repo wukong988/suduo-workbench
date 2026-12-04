@@ -21,6 +21,7 @@ import {
   REMOTE_ACCESS_KEY_GENERATED_LENGTH,
   REMOTE_KEY_GLOBAL_MAX_FAILURES,
   REMOTE_KEY_GLOBAL_PAUSE_MS,
+  REMOTE_KEY_SOURCE_FAILURE_WINDOW_MS,
   REMOTE_KEY_SOURCE_LOCK_MS,
   REMOTE_KEY_SOURCE_MAX_FAILURES,
   RemoteAccessKeyService,
@@ -193,6 +194,48 @@ describe("RemoteAccessKeyService 生成、校验、存储与清理", () => {
     removeStaleTempFiles(dir);
     expect(existsSync(stale)).toBe(false);
     expect(existsSync(other)).toBe(true);
+  });
+
+  it("来源限速表回收：超过 15 分钟无新失败的未锁定记录自动清零，超上限按最早插入顺序淘汰", () => {
+    const dir = createTempDir("suduo-key-prune-");
+    let nowMs = Date.parse("2026-12-03T10:00:00.000Z");
+    const service = new RemoteAccessKeyService({
+      filePath: join(dir, REMOTE_ACCESS_KEY_FILE),
+      now: () => nowMs,
+      maxSourceEntries: 3,
+    });
+    service.setKey("AB12CD");
+
+    // 1. 未锁定记录超过 15 分钟无新失败 -> 自动清零回收，再错 1 次不会触发锁定
+    for (let i = 0; i < REMOTE_KEY_SOURCE_MAX_FAILURES - 1; i += 1) {
+      expect(service.verifyAttempt("WRONG1", "198.51.100.10").outcome).toBe("invalid");
+    }
+    nowMs += REMOTE_KEY_SOURCE_FAILURE_WINDOW_MS;
+    expect(service.verifyAttempt("WRONG1", "198.51.100.10").outcome).toBe("invalid");
+    expect(service.verifyAttempt("AB12CD", "198.51.100.10").outcome).toBe("ok");
+
+    // 对照：未满 15 分钟继续错第 5 次仍触发锁定
+    nowMs += REMOTE_KEY_SOURCE_FAILURE_WINDOW_MS;
+    for (let i = 0; i < REMOTE_KEY_SOURCE_MAX_FAILURES - 1; i += 1) {
+      expect(service.verifyAttempt("WRONG2", "198.51.100.11").outcome).toBe("invalid");
+    }
+    nowMs += REMOTE_KEY_SOURCE_FAILURE_WINDOW_MS - 1_000;
+    expect(service.verifyAttempt("WRONG2", "198.51.100.11").outcome).toBe("invalid");
+    expect(service.verifyAttempt("AB12CD", "198.51.100.11").outcome).toBe("locked");
+
+    // 2. 超过 maxSourceEntries(3) 时按最早插入顺序淘汰
+    service.unpause();
+    nowMs += REMOTE_KEY_SOURCE_FAILURE_WINDOW_MS;
+    for (let i = 0; i < REMOTE_KEY_SOURCE_MAX_FAILURES - 1; i += 1) {
+      expect(service.verifyAttempt("WRONG3", "198.51.100.21").outcome).toBe("invalid");
+    }
+    expect(service.verifyAttempt("WRONG3", "198.51.100.22").outcome).toBe("invalid");
+    expect(service.verifyAttempt("WRONG3", "198.51.100.23").outcome).toBe("invalid");
+    // 第 4 个来源插入后，最早插入的 198.51.100.21 被淘汰
+    expect(service.verifyAttempt("WRONG3", "198.51.100.24").outcome).toBe("invalid");
+    // 198.51.100.21 已被淘汰，因此再错 1 次不触发第 5 次锁定，紧接输对密钥仍可通过
+    expect(service.verifyAttempt("WRONG3", "198.51.100.21").outcome).toBe("invalid");
+    expect(service.verifyAttempt("AB12CD", "198.51.100.21").outcome).toBe("ok");
   });
 });
 

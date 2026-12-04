@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { isIP } from "node:net";
 import {
   DEFAULT_PUSH_EVENT_PREFERENCES,
   PUSH_EVENT_KEYS,
@@ -38,9 +39,6 @@ export const PUSH_STORE_FILE = "push.json";
 /** 同会话待批准合并窗口（技术设计 7.2：10 秒）。 */
 export const DEFAULT_APPROVAL_COALESCE_MS = 10_000;
 
-/** 连续失败达到这次数自动删除订阅（技术设计 7.2）。 */
-export const DEFAULT_MAX_CONSECUTIVE_FAILURES = 10;
-
 interface StoredPushSubscription {
   deviceId: string;
   endpoint: string;
@@ -50,6 +48,7 @@ interface StoredPushSubscription {
   createdAt: string;
   lastSuccessAt: string | null;
   failureCount: number;
+  lastError: string | null;
 }
 
 interface StoredPushFile {
@@ -62,7 +61,7 @@ export interface PushServiceOptions {
   fetch: ProxyFetch;
   attention: Pick<AttentionService, "subscribe" | "has" | "count" | "get">;
   broker: Pick<EventBroker, "subscribeAll">;
-  remoteDevices: Pick<RemoteDeviceService, "subscribeRevoked">;
+  remoteDevices: Pick<RemoteDeviceService, "subscribeRevoked" | "list">;
   sessions: Pick<SessionRepository, "getById">;
   ownerLocale?: () => Locale;
   now?: () => number;
@@ -70,9 +69,7 @@ export interface PushServiceOptions {
   approvalCoalesceMs?: number;
   /** 非审批事件发送前的微小延迟（毫秒），默认 0；测试可按需设定。 */
   dispatchDelayMs?: number;
-  /** 连续失败删除阈值，默认 10。 */
-  maxConsecutiveFailures?: number;
-  /** 只给测试用：允许 http 的本机推送端点（本机起的假推送服务）。正式环境只认 https。 */
+  /** 只给测试用：允许 http 的本机推送端点（本机起的假推送服务）。正式环境只认 https 且拒绝 IP 字面量与 localhost。 */
   allowLoopbackHttpEndpoint?: boolean;
   log?: (line: Record<string, unknown>) => void;
 }
@@ -88,7 +85,7 @@ interface PendingApprovalBatch {
  * - 订阅按配对设备存储，跟随 `RemoteDeviceService` 撤销自动删除；
  * - 订阅 `AttentionService` 新增事件与 `EventBroker` 的 `turn.completed` 成功事件：
  *   去重、同会话 10 秒内多个待批准合并、发送前已消失不发、按设备事件开关与 `hideContent` 发送；
- * - 推送服务回 404/410 立即删订阅，连续失败 10 次删订阅。
+ * - 推送服务回 404/410 立即删订阅；网络错误、429、5xx 只累加 failureCount 并记录最近一次错误，不自动删订阅。
  */
 export class PushService {
   private vapid: VapidKeyPair | null = null;
@@ -102,19 +99,26 @@ export class PushService {
   private readonly unsubscribes: Array<() => void> = [];
   private readonly approvalCoalesceMs: number;
   private readonly dispatchDelayMs: number;
-  private readonly maxConsecutiveFailures: number;
   private closed = false;
 
   constructor(private readonly options: PushServiceOptions) {
     this.approvalCoalesceMs = options.approvalCoalesceMs ?? DEFAULT_APPROVAL_COALESCE_MS;
     this.dispatchDelayMs = options.dispatchDelayMs ?? 0;
-    this.maxConsecutiveFailures = options.maxConsecutiveFailures ?? DEFAULT_MAX_CONSECUTIVE_FAILURES;
 
     const loaded = loadPushFile(options.filePath);
     if (loaded !== null) {
       this.vapid = loaded.vapid;
+      const pairedDeviceIds = new Set(options.remoteDevices.list(null).devices.map((device) => device.id));
+      let removedOrphan = false;
       for (const sub of loaded.subscriptions) {
-        this.subscriptions.set(sub.deviceId, sub);
+        if (pairedDeviceIds.has(sub.deviceId)) {
+          this.subscriptions.set(sub.deviceId, sub);
+        } else {
+          removedOrphan = true;
+        }
+      }
+      if (removedOrphan) {
+        this.persist();
       }
     }
 
@@ -168,6 +172,7 @@ export class PushService {
       createdAt: existing?.createdAt ?? nowIso,
       lastSuccessAt: endpointChanged ? null : existing.lastSuccessAt,
       failureCount: endpointChanged ? 0 : existing.failureCount,
+      lastError: endpointChanged ? null : existing.lastError,
     };
     this.subscriptions.set(deviceId, record);
     this.persist();
@@ -406,6 +411,8 @@ export class PushService {
               ...payload,
               title: t.attention.hiddenTitle,
               body: t.attention.hiddenBody,
+              tag: "suduo",
+              url: "/attention",
             }
           : payload;
         await this.deliverToSubscription(sub, effectivePayload, urgency);
@@ -435,20 +442,22 @@ export class PushService {
         const current = this.subscriptions.get(sub.deviceId);
         if (current !== undefined && current.endpoint === sub.endpoint) {
           current.failureCount = 0;
+          current.lastError = null;
           current.lastSuccessAt = new Date(this.now()).toISOString();
           this.persist();
         }
         return { ok: true, status: result.status };
       }
+      const detail = `HTTP ${String(result.status)}`;
       if (result.status === 404 || result.status === 410) {
         this.deleteIfSameEndpoint(sub.deviceId, sub.endpoint);
-        return { ok: false, status: result.status, detail: `HTTP ${String(result.status)}` };
+        return { ok: false, status: result.status, detail };
       }
-      this.recordFailure(sub.deviceId, sub.endpoint);
-      return { ok: false, status: result.status, detail: `HTTP ${String(result.status)}` };
+      this.recordFailure(sub.deviceId, sub.endpoint, detail);
+      return { ok: false, status: result.status, detail };
     } catch (error) {
-      this.recordFailure(sub.deviceId, sub.endpoint);
       const detail = error instanceof Error ? error.message : String(error);
+      this.recordFailure(sub.deviceId, sub.endpoint, detail);
       this.log({ event: "suduo.push.send_failed", deviceId: sub.deviceId, message: detail });
       return { ok: false, detail };
     }
@@ -461,13 +470,11 @@ export class PushService {
     this.persist();
   }
 
-  private recordFailure(deviceId: string, endpoint: string): void {
+  private recordFailure(deviceId: string, endpoint: string, errorMessage: string): void {
     const current = this.subscriptions.get(deviceId);
     if (current === undefined || current.endpoint !== endpoint) return;
     current.failureCount += 1;
-    if (current.failureCount >= this.maxConsecutiveFailures) {
-      this.subscriptions.delete(deviceId);
-    }
+    current.lastError = errorMessage;
     this.persist();
   }
 
@@ -535,13 +542,28 @@ function validateEndpoint(endpoint: unknown, allowLoopbackHttp: boolean): assert
   } catch {
     throw new ApiError(400, "VALIDATION_ERROR", (t) => t.http.pushInvalidEndpoint);
   }
-  // 推送端点由配对设备提供：只认 https，免得设备借它让本机服务去请求本机或内网的 http 服务。
-  const allowed =
-    url.protocol === "https:" ||
-    (allowLoopbackHttp && url.protocol === "http:" && isLoopbackHostname(url.hostname));
-  if (!allowed) {
+  if (url.username !== "" || url.password !== "") {
     throw new ApiError(400, "VALIDATION_ERROR", (t) => t.http.pushInvalidEndpoint);
   }
+  if (allowLoopbackHttp && url.protocol === "http:" && isLoopbackHostname(url.hostname)) {
+    return;
+  }
+  // 推送端点由配对设备提供：正式环境只认 https，且拒绝 IP 字面量与 localhost，避免借本机发起 SSRF。
+  if (url.protocol !== "https:" || isDisallowedPushHostname(url.hostname)) {
+    throw new ApiError(400, "VALIDATION_ERROR", (t) => t.http.pushInvalidEndpoint);
+  }
+}
+
+function isDisallowedPushHostname(hostname: string): boolean {
+  const normalized = hostname.toLowerCase().replace(/\.+$/u, "");
+  if (normalized === "" || normalized === "localhost" || normalized.endsWith(".localhost")) {
+    return true;
+  }
+  const unwrapped =
+    normalized.startsWith("[") && normalized.endsWith("]")
+      ? normalized.slice(1, -1)
+      : normalized;
+  return isIP(unwrapped) !== 0;
 }
 
 function isLoopbackHostname(hostname: string): boolean {
@@ -646,5 +668,6 @@ function normalizeStoredSubscription(value: unknown): StoredPushSubscription | n
       typeof item["failureCount"] === "number" && Number.isFinite(item["failureCount"]) && item["failureCount"] >= 0
         ? Math.floor(item["failureCount"])
         : 0,
+    lastError: typeof item["lastError"] === "string" ? item["lastError"] : null,
   };
 }

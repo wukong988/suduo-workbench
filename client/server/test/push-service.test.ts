@@ -1,5 +1,5 @@
 import { createECDH, randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -100,7 +100,7 @@ async function waitFor(predicate: () => boolean, timeoutMs = 3_000): Promise<voi
   throw new Error("waitFor timed out");
 }
 
-function createPushHarness(options: { approvalCoalesceMs?: number; dispatchDelayMs?: number; maxConsecutiveFailures?: number; allowLoopbackHttp?: boolean } = {}) {
+function createPushHarness(options: { approvalCoalesceMs?: number; dispatchDelayMs?: number; allowLoopbackHttp?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "suduo-push-test-"));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -164,7 +164,6 @@ function createPushHarness(options: { approvalCoalesceMs?: number; dispatchDelay
     sessions,
     approvalCoalesceMs: options.approvalCoalesceMs ?? 40,
     dispatchDelayMs: options.dispatchDelayMs ?? 15,
-    maxConsecutiveFailures: options.maxConsecutiveFailures ?? 10,
     log: () => undefined,
   });
   cleanups.push(() => push.dispose());
@@ -187,19 +186,42 @@ function createPushHarness(options: { approvalCoalesceMs?: number; dispatchDelay
     broker.publish(envelope);
   }
 
-  return { dir, pushFile, session, session2, remoteDevices, attention, push, broker, publish };
+  return { dir, pushFile, session, session2, remoteDevices, attention, push, broker, proxyClient, sessions, publish };
 }
 
 describe("PushService", () => {
-  it("正式环境只认 https 的推送端点，本机 http 端点被拒", () => {
+  it("正式环境只认 https 域名端点，拒绝非 https、带认证信息、IP 字面量与 localhost", () => {
     const h = createPushHarness({ allowLoopbackHttp: false });
     const keys = generateSubscriberKeys();
-    for (const endpoint of ["http://127.0.0.1:8787/x", "http://localhost/x", "http://example.com/x", "ftp://example.com/x"]) {
+    for (const endpoint of [
+      "http://127.0.0.1:8787/x",
+      "http://localhost/x",
+      "http://example.com/x",
+      "ftp://example.com/x",
+      "https://user:pass@web.push.apple.com/abc",
+      "https://user@web.push.apple.com/abc",
+      "https://127.0.0.1/abc",
+      "https://192.168.1.1/abc",
+      "https://8.8.8.8/abc",
+      "https://[::1]/abc",
+      "https://[2001:db8::1]/abc",
+      "https://localhost/abc",
+      "https://foo.localhost/abc",
+    ]) {
       expect(() => h.push.upsertSubscription("dev-1", { endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } })).toThrow();
     }
     expect(() =>
       h.push.upsertSubscription("dev-1", { endpoint: "https://web.push.apple.com/abc", keys: { p256dh: keys.p256dh, auth: keys.auth } }),
     ).not.toThrow();
+
+    // 即使开启测试用 allowLoopbackHttp，带用户名/密码的端点仍然拒绝
+    const hLoopback = createPushHarness({ allowLoopbackHttp: true });
+    expect(() =>
+      hLoopback.push.upsertSubscription("dev-1", {
+        endpoint: "http://user:pass@127.0.0.1:8787/x",
+        keys: { p256dh: keys.p256dh, auth: keys.auth },
+      }),
+    ).toThrow();
   });
 
   it("向假推送服务发送合法 VAPID 头与可解密的 aes128gcm 密文，且 push.json 权限为 600", async () => {
@@ -337,6 +359,8 @@ describe("PushService", () => {
     ) as PushNotificationPayload;
     expect(dev1Payload.title).toBe("SuDuo");
     expect(dev1Payload.body).toBe("有 1 件事需要你");
+    expect(dev1Payload.tag).toBe("suduo");
+    expect(dev1Payload.url).toBe("/attention");
 
     // 2. 会话正常结束：不进「需要我」列表；默认不推给设备 1，只推给开启了开关的设备 2
     h.publish(h.session2.id, "turn.completed", { turn: { status: "completed" } });
@@ -378,9 +402,9 @@ describe("PushService", () => {
     expect(h.push.subscriptionCount()).toBe(0);
   });
 
-  it("连续失败 10 次后删除订阅，期间成功一次则清零计数", async () => {
+  it("非 404/410 的失败（429、5xx、网络错误）只累加 failureCount 并记 lastError，不再自动删订阅", async () => {
     const fake = await startFakePushServer();
-    const h = createPushHarness({ maxConsecutiveFailures: 10 });
+    const h = createPushHarness();
     const keys = generateSubscriberKeys();
 
     h.push.upsertSubscription("dev-flaky", {
@@ -388,25 +412,111 @@ describe("PushService", () => {
       keys: { p256dh: keys.p256dh, auth: keys.auth },
     });
 
-    fake.setStatus(500);
-    for (let i = 0; i < 9; i += 1) {
-      await expect(h.push.sendTest("dev-flaky")).rejects.toThrow();
-    }
-    expect(h.push.getSubscription("dev-flaky")).not.toBeNull();
-
-    // 第 10 次前成功一次 -> 清零连续失败计数
-    fake.setStatus(201);
-    await expect(h.push.sendTest("dev-flaky")).resolves.toMatchObject({ ok: true, statusCode: 201 });
-    expect(h.push.getSubscription("dev-flaky")).not.toBeNull();
-
-    // 之后再次连续失败 10 次 -> 删除订阅
-    fake.setStatus(503);
-    for (let i = 0; i < 9; i += 1) {
+    // 连续 12 次 500 / 503 / 429 都不删订阅
+    const statuses = [500, 500, 503, 429, 500, 503, 502, 429, 500, 503, 500, 429];
+    for (const status of statuses) {
+      fake.setStatus(status);
       await expect(h.push.sendTest("dev-flaky")).rejects.toThrow();
       expect(h.push.getSubscription("dev-flaky")).not.toBeNull();
     }
-    await expect(h.push.sendTest("dev-flaky")).rejects.toThrow();
-    expect(h.push.getSubscription("dev-flaky")).toBeNull();
+    const storedAfterHttp = JSON.parse(readFileSync(h.pushFile, "utf8")) as {
+      subscriptions: Array<{ deviceId: string; failureCount: number; lastError: string | null }>;
+    };
+    expect(storedAfterHttp.subscriptions[0]).toMatchObject({
+      deviceId: "dev-flaky",
+      failureCount: statuses.length,
+      lastError: "HTTP 429",
+    });
+
+    // 成功后清零 failureCount 与 lastError
+    fake.setStatus(201);
+    await expect(h.push.sendTest("dev-flaky")).resolves.toMatchObject({ ok: true, statusCode: 201 });
+    const storedAfterSuccess = JSON.parse(readFileSync(h.pushFile, "utf8")) as {
+      subscriptions: Array<{ deviceId: string; failureCount: number; lastError: string | null }>;
+    };
+    expect(storedAfterSuccess.subscriptions[0]).toMatchObject({
+      deviceId: "dev-flaky",
+      failureCount: 0,
+      lastError: null,
+    });
+
+    // 网络错误也不删订阅，累加 failureCount 并记 lastError
+    const failingPush = new PushService({
+      allowLoopbackHttpEndpoint: true,
+      filePath: join(h.dir, "push-net-err.json"),
+      fetch: async () => {
+        throw new Error("ECONNREFUSED");
+      },
+      attention: h.attention,
+      broker: h.broker,
+      remoteDevices: h.remoteDevices,
+      sessions: h.sessions,
+      log: () => undefined,
+    });
+    cleanups.push(() => failingPush.dispose());
+    failingPush.upsertSubscription("dev-net", {
+      endpoint: `${fake.baseUrl}/sub/net`,
+      keys: { p256dh: keys.p256dh, auth: keys.auth },
+    });
+    for (let i = 0; i < 12; i += 1) {
+      await expect(failingPush.sendTest("dev-net")).rejects.toThrow();
+      expect(failingPush.getSubscription("dev-net")).not.toBeNull();
+    }
+    const storedAfterNet = JSON.parse(readFileSync(join(h.dir, "push-net-err.json"), "utf8")) as {
+      subscriptions: Array<{ deviceId: string; failureCount: number; lastError: string | null }>;
+    };
+    expect(storedAfterNet.subscriptions[0]).toMatchObject({
+      deviceId: "dev-net",
+      failureCount: 12,
+      lastError: "ECONNREFUSED",
+    });
+  });
+
+  it("启动加载 push.json 时自动清理已不存在设备的孤儿订阅并落盘", async () => {
+    const fake = await startFakePushServer();
+    const h = createPushHarness();
+    const keys1 = generateSubscriberKeys();
+    const keys2 = generateSubscriberKeys();
+
+    const code1 = h.remoteDevices.mintPairingCode({ kind: "local" }).code;
+    const paired1 = h.remoteDevices.exchange(code1, "iPhone Safari")!;
+    const code2 = h.remoteDevices.mintPairingCode({ kind: "local" }).code;
+    const paired2 = h.remoteDevices.exchange(code2, "iPad Safari")!;
+
+    h.push.upsertSubscription(paired1.device.id, {
+      endpoint: `${fake.baseUrl}/sub/alive`,
+      keys: { p256dh: keys1.p256dh, auth: keys1.auth },
+    });
+    h.push.upsertSubscription(paired2.device.id, {
+      endpoint: `${fake.baseUrl}/sub/orphan`,
+      keys: { p256dh: keys2.p256dh, auth: keys2.auth },
+    });
+    expect(h.push.subscriptionCount()).toBe(2);
+
+    // 模拟崩溃导致 push.json 仍留着 paired2，但 remote-devices.json 里已没有 paired2
+    h.push.dispose();
+    h.remoteDevices.remove(paired2.device.id, { kind: "local" });
+    const rawBefore = JSON.parse(readFileSync(h.pushFile, "utf8")) as { subscriptions: Array<{ deviceId: string }> };
+    expect(rawBefore.subscriptions.map((s) => s.deviceId).sort()).toEqual([paired1.device.id, paired2.device.id].sort());
+
+    const reloaded = new PushService({
+      allowLoopbackHttpEndpoint: true,
+      filePath: h.pushFile,
+      fetch: h.proxyClient.fetch,
+      attention: h.attention,
+      broker: h.broker,
+      remoteDevices: h.remoteDevices,
+      sessions: h.sessions,
+      log: () => undefined,
+    });
+    cleanups.push(() => reloaded.dispose());
+
+    expect(reloaded.subscriptionCount()).toBe(1);
+    expect(reloaded.getSubscription(paired1.device.id)).not.toBeNull();
+    expect(reloaded.getSubscription(paired2.device.id)).toBeNull();
+
+    const rawAfter = JSON.parse(readFileSync(h.pushFile, "utf8")) as { subscriptions: Array<{ deviceId: string }> };
+    expect(rawAfter.subscriptions.map((s) => s.deviceId)).toEqual([paired1.device.id]);
   });
 
   it("配对设备被移除或清空时自动删除对应推送订阅", async () => {

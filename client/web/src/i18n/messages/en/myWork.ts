@@ -83,6 +83,7 @@ export const myWork = {
       expand: "Expand",
       collapse: "Collapse",
       openDetail: "Open in session",
+      alreadyHandled: "Already handled elsewhere",
       failed: (message: string) => `Couldn't handle approval: ${message}`,
     },
     kinds: {

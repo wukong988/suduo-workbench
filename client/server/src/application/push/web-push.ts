@@ -326,8 +326,9 @@ export async function sendWebPush(input: {
     redirect: "error",
     signal: AbortSignal.timeout(input.timeoutMs ?? DEFAULT_PUSH_TIMEOUT_MS),
   });
-  // 消费响应体，避免连接池占住 socket。
-  await response.text().catch(() => "");
+  // 不读响应体（避免超大响应体占内存），直接取消流以释放连接。
+  const responseBody = (response as { body?: { cancel?: () => Promise<unknown> } | null }).body;
+  await responseBody?.cancel?.().catch(() => undefined);
   return { status: response.status };
 }
 

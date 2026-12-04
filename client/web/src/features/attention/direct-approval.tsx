@@ -29,6 +29,12 @@ export function canDirectApprove(item: AttentionItemDto): item is DirectApproval
 const LONG_SUMMARY_CHARS = 140;
 const LONG_SUMMARY_LINES = 3;
 
+/** 服务端返回表示该审批已经处理过或不再等待中的错误码。 */
+const ALREADY_HANDLED_APPROVAL_CODES = new Set<string>([
+  "APPROVAL_ALREADY_DECIDED",
+  "APPROVAL_NOT_PENDING",
+]);
+
 export function isLongAttentionSummary(summary: string): boolean {
   const trimmed = summary.trim();
   if (trimmed.length > LONG_SUMMARY_CHARS) return true;
@@ -47,17 +53,27 @@ export function useDirectApproval() {
       if (inFlightRef.current.has(item.id)) return;
       inFlightRef.current.add(item.id);
       setPendingById((current) => ({ ...current, [item.id]: decision }));
-      try {
-        await api.decideApproval(item.approvalId, decision);
-        // 成功后先乐观移除当前卡片，再让 attention 查询重取，与服务端状态保持一致。
+      const removeCardOptimistically = async (): Promise<void> => {
+        await queryClient.cancelQueries({ queryKey: attentionQuery.queryKey });
         queryClient.setQueryData<AttentionResponse>(attentionQuery.queryKey, (previous) => {
           if (previous === undefined) return previous;
           const items = previous.items.filter((entry) => entry.id !== item.id);
           return { items, count: items.length };
         });
+      };
+      try {
+        await api.decideApproval(item.approvalId, decision);
+        // 成功后先取消在途 attention 查询再乐观移除当前卡片，随后重取与服务端状态保持一致。
+        await removeCardOptimistically();
         void queryClient.invalidateQueries({ queryKey: attentionQuery.queryKey });
       } catch (cause) {
-        showMessage(t.myWork.attention.direct.failed(classifyFailure(cause).message), "error");
+        const failure = classifyFailure(cause);
+        if (failure.code !== null && ALREADY_HANDLED_APPROVAL_CODES.has(failure.code)) {
+          await removeCardOptimistically();
+          showMessage(t.myWork.attention.direct.alreadyHandled, "info");
+        } else {
+          showMessage(t.myWork.attention.direct.failed(failure.message), "error");
+        }
         void queryClient.invalidateQueries({ queryKey: attentionQuery.queryKey });
       } finally {
         inFlightRef.current.delete(item.id);

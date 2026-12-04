@@ -101,20 +101,25 @@ export async function registerPushServiceWorker(
 /**
  * 获取当前 `/sw.js` 的 ServiceWorkerRegistration：
  * 读取已有订阅时优先用 `getRegistration()`，避免在尚未注册时 `navigator.serviceWorker.ready` 永久挂起；
- * 开启推送时传入 `registerIfMissing = true`，若未注册则先注册再取。
+ * 开启推送时传入 `registerIfMissing = true`，先校验 `shouldRegisterServiceWorker()` 再注册，
+ * 并在返回前等待 `navigator.serviceWorker.ready` 确保 SW 已激活。
  */
 export async function resolveServiceWorkerRegistration(
   registerIfMissing = false,
+  env: Pick<PushEnv, "remote" | "protocol" | "hasServiceWorker"> = readPushEnv(),
 ): Promise<ServiceWorkerRegistration | null> {
   if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return null;
   const sw = navigator.serviceWorker;
   if (typeof sw.getRegistration === "function") {
     const existing = await sw.getRegistration();
-    if (existing !== undefined) return existing;
-    if (!registerIfMissing) return null;
-    if (typeof sw.register === "function") {
-      return await sw.register("/sw.js");
+    if (existing !== undefined) {
+      return sw.ready !== undefined ? await sw.ready : existing;
     }
+    if (!registerIfMissing) return null;
+    if (!shouldRegisterServiceWorker(env)) return null;
+    if (typeof sw.register !== "function") return null;
+    const registered = await sw.register("/sw.js");
+    return sw.ready !== undefined ? await sw.ready : registered;
   }
   if (sw.ready !== undefined) {
     return await sw.ready;
@@ -217,18 +222,66 @@ let activeNavigateHandler: NavigateHandler | null = null;
 let pendingNavigationUrl: string | null = null;
 let swMessageBound = false;
 
-function isSafeInternalUrl(url: unknown): url is string {
-  return typeof url === "string" && url.startsWith("/") && !url.startsWith("//");
+export const FALLBACK_INTERNAL_URL = "/attention";
+
+function hasUnsafeUrlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f || code === 0x5c) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 与 `public/sw.js` 的 `safeUrlPath` 共用同一规则：
+ * 去首尾空白后拒绝控制字符 `[\u0000-\u001f\u007f]` 与反斜杠 `\`，再用 `new URL(value, origin)` 严格核对同源，
+ * 通过时返回规范化后的 `pathname + search + hash`，否则返回 null。
+ */
+export function parseSafeInternalUrl(raw: unknown, origin?: string): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (trimmed === "" || hasUnsafeUrlChar(trimmed)) return null;
+  const baseOrigin =
+    origin ?? (typeof window !== "undefined" && typeof window.location !== "undefined" ? window.location.origin : "");
+  if (baseOrigin === "" || baseOrigin === "null") return null;
+  try {
+    const parsed = new URL(trimmed, baseOrigin);
+    if (parsed.origin !== baseOrigin) return null;
+    const normalized = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    if (!normalized.startsWith("/") || normalized.startsWith("//")) {
+      return null;
+    }
+    return normalized;
+  } catch {
+    return null;
+  }
+}
+
+/** 将站内地址规范化为安全的相对路径；非法或跨源时回退到 `/attention`。 */
+export function safeInternalUrl(raw: unknown, origin?: string): string {
+  return parseSafeInternalUrl(raw, origin) ?? FALLBACK_INTERNAL_URL;
 }
 
 function handleServiceWorkerMessage(event: MessageEvent): void {
+  if (
+    typeof event.origin === "string" &&
+    event.origin !== "" &&
+    typeof window !== "undefined" &&
+    event.origin !== window.location.origin
+  ) {
+    return;
+  }
   const data = event.data as { type?: unknown; url?: unknown } | null;
   if (data === null || typeof data !== "object") return;
-  if (data.type !== SW_NAVIGATE_MESSAGE_TYPE || !isSafeInternalUrl(data.url)) return;
+  if (data.type !== SW_NAVIGATE_MESSAGE_TYPE) return;
+  const safeUrl = parseSafeInternalUrl(data.url);
+  if (safeUrl === null) return;
   if (activeNavigateHandler !== null) {
-    activeNavigateHandler(data.url);
+    activeNavigateHandler(safeUrl);
   } else {
-    pendingNavigationUrl = data.url;
+    pendingNavigationUrl = safeUrl;
   }
 }
 

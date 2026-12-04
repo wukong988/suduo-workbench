@@ -1,4 +1,5 @@
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { lstatSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import {
   isSuDuoOpsToolName,
   SUDUO_TOOL_CONFIRM_METHOD,
@@ -686,10 +687,15 @@ export class AttentionService {
   }
 }
 
+/** 允许在列表卡片上直接批准的会话审批档白名单（拿不准一律不允许）。 */
+const ALLOWED_DIRECT_APPROVAL_MODES = new Set<string>(["ask", "auto", "readonly"]);
+
 /**
  * 需求 R12 判定：是否允许在「我的工作」/「需要我」列表卡片上直接批准。
- * 只有命令，或所有改动路径都在会话工作目录内的文件改动，且会话不是完全访问档、
- * 不是 SuDuo 写工具 / 运维 / 生产工具，才返回 `"approve"`；其余一律 `null`。
+ * 原则：拿不准就不允许（返回 null）。
+ * 只有审批档在白名单内、存在有效工作目录、不是 SuDuo 写工具 / 运维 / 生产工具、
+ * 不含额外权限申请，且命令或文件改动涉及的 cwd 与路径全部位于工作目录真实路径内，
+ * 才返回 `"approve"`；其余一律 `null`。
  */
 export function evaluateApprovalDirectAction(input: {
   kind: ApprovalKind;
@@ -697,20 +703,35 @@ export function evaluateApprovalDirectAction(input: {
   approvalMode: SessionApprovalMode | null | undefined;
   workspaceRoot: string | null;
 }): AttentionDirectAction {
-  if (input.approvalMode === "full") return null;
+  if (typeof input.approvalMode !== "string" || !ALLOWED_DIRECT_APPROVAL_MODES.has(input.approvalMode)) {
+    return null;
+  }
+  if (input.workspaceRoot === null || input.workspaceRoot.trim() === "") return null;
+  try {
+    realpathSync(resolve(input.workspaceRoot));
+  } catch {
+    return null;
+  }
   if (toolCallConfirmationOf(input.payload) !== null) return null;
   if (isSuDuoOrOpsToolPayload(input.payload)) return null;
+  if (hasElevatedRequestFields(input.payload)) return null;
+
+  const cwdCheck = validatePayloadCwds(input.payload, input.workspaceRoot);
+  if (!cwdCheck.ok) return null;
 
   if (input.kind === "command") {
+    const commandPaths = extractCommandPaths(input.payload);
+    if (commandPaths === null) return null;
+    for (const candidate of commandPaths) {
+      if (!isPathInsideWorkspace(input.workspaceRoot, candidate, cwdCheck.cwd)) return null;
+    }
     return "approve";
   }
   if (input.kind === "file-change") {
-    if (input.workspaceRoot === null || input.workspaceRoot.trim() === "") return null;
     const paths = extractFileChangePaths(input.payload);
     if (paths === null || paths.length === 0) return null;
-    const resolvedRoot = resolve(input.workspaceRoot);
     for (const candidate of paths) {
-      if (!isPathInsideDirectory(resolvedRoot, candidate)) return null;
+      if (!isPathInsideWorkspace(input.workspaceRoot, candidate, cwdCheck.cwd)) return null;
     }
     return "approve";
   }
@@ -729,7 +750,11 @@ function isSuDuoOrOpsToolPayload(payload: JsonValue): boolean {
   }
   const display = asRecord(obj["display"]);
   const request = asRecord(obj["request"]);
-  for (const toolName of [asString(display?.["toolName"]), asString(request?.["toolName"])]) {
+  for (const toolName of [
+    asString(display?.["toolName"]),
+    asString(request?.["toolName"]),
+    asString(request?.["tool"]),
+  ]) {
     if (toolName !== null && isOpsOrProdToolName(toolName)) return true;
   }
   return false;
@@ -741,7 +766,84 @@ function isOpsOrProdToolName(toolName: string): boolean {
   if (isSuDuoOpsToolName(normalized) || isSuDuoOpsToolName("suduo_" + normalized)) {
     return true;
   }
-  return /^(?:mcp__suduo__)?(?:suduo_)?(?:ops_|mysql_|ssh_)/i.test(normalized) || /(?:^|[_-])prod(?:uction)?(?:$|[_-])/i.test(normalized);
+  return (
+    /^(?:mcp__.+__)?(?:suduo_)?(?:ops_|mysql_|ssh_)/i.test(normalized) ||
+    /(?:^|[_./:-])prod(?:uction)?(?:$|[_./:-])/i.test(normalized)
+  );
+}
+
+/** 载荷的 request 中若带有额外权限、网络审批或目录授权字段（任一非空），保守拒绝直接批准。 */
+function hasElevatedRequestFields(payload: JsonValue): boolean {
+  const obj = asRecord(payload);
+  if (obj === null) return false;
+  const request = asRecord(obj["request"]);
+  if (request === null) return false;
+  return (
+    hasNonEmptyValue(request["additionalPermissions"]) ||
+    hasNonEmptyValue(request["networkApprovalContext"]) ||
+    hasNonEmptyValue(request["grantRoot"])
+  );
+}
+
+function hasNonEmptyValue(value: unknown): boolean {
+  if (value === undefined || value === null || value === false) return false;
+  if (typeof value === "string") return value.trim() !== "";
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === "object") return Object.keys(value).length > 0;
+  return true;
+}
+
+/** 校验载荷里存在的 display.cwd / request.cwd 是否都在工作目录内，并返回可用的 cwd。 */
+function validatePayloadCwds(
+  payload: JsonValue,
+  workspaceRoot: string,
+): { ok: true; cwd?: string } | { ok: false } {
+  const obj = asRecord(payload);
+  if (obj === null) return { ok: false };
+  const display = asRecord(obj["display"]);
+  const request = asRecord(obj["request"]);
+  let effectiveCwd: string | undefined;
+  for (const raw of [display?.["cwd"], request?.["cwd"]]) {
+    if (raw === undefined || raw === null) continue;
+    if (typeof raw !== "string" || raw.trim() === "") return { ok: false };
+    if (!isPathInsideWorkspace(workspaceRoot, raw)) return { ok: false };
+    if (effectiveCwd === undefined) effectiveCwd = raw;
+  }
+  return effectiveCwd === undefined ? { ok: true } : { ok: true, cwd: effectiveCwd };
+}
+
+/** 从命令审批载荷里提取可能出现的路径列表（含 Claude blockedPath 写入的 display.paths）；非法项返回 null。 */
+function extractCommandPaths(payload: JsonValue): string[] | null {
+  const obj = asRecord(payload);
+  if (obj === null) return null;
+  const collected: string[] = [];
+  const addPath = (value: unknown): boolean => {
+    if (typeof value !== "string" || value.trim() === "") return false;
+    collected.push(value);
+    return true;
+  };
+
+  const display = asRecord(obj["display"]);
+  if (display !== null && display["paths"] !== undefined && display["paths"] !== null) {
+    if (!Array.isArray(display["paths"])) return null;
+    for (const item of display["paths"]) {
+      if (!addPath(item)) return null;
+    }
+  }
+  const request = asRecord(obj["request"]);
+  if (request !== null) {
+    if (request["paths"] !== undefined && request["paths"] !== null) {
+      if (!Array.isArray(request["paths"])) return null;
+      for (const item of request["paths"]) {
+        if (!addPath(item)) return null;
+      }
+    }
+    if (request["path"] !== undefined && request["path"] !== null) {
+      if (!addPath(request["path"])) return null;
+    }
+  }
+
+  return [...new Set(collected)];
 }
 
 /** 从文件改动审批载荷里提取全部目标路径；遇到非法/空路径返回 null（保守拒绝直接批准）。 */
@@ -756,14 +858,16 @@ function extractFileChangePaths(payload: JsonValue): string[] | null {
   };
 
   const display = asRecord(obj["display"]);
-  if (display !== null && Array.isArray(display["paths"])) {
+  if (display !== null && display["paths"] !== undefined && display["paths"] !== null) {
+    if (!Array.isArray(display["paths"])) return null;
     for (const item of display["paths"]) {
       if (!addPath(item)) return null;
     }
   }
   const request = asRecord(obj["request"]);
   if (request !== null) {
-    if (Array.isArray(request["paths"])) {
+    if (request["paths"] !== undefined && request["paths"] !== null) {
+      if (!Array.isArray(request["paths"])) return null;
       for (const item of request["paths"]) {
         if (!addPath(item)) return null;
       }
@@ -782,9 +886,90 @@ function extractFileChangePaths(payload: JsonValue): string[] | null {
   return [...new Set(collected)];
 }
 
-function isPathInsideDirectory(resolvedRoot: string, targetPath: string): boolean {
-  const resolvedTarget = resolve(resolvedRoot, targetPath);
-  const rel = relative(resolvedRoot, resolvedTarget);
+/**
+ * 基于真实路径判断目标路径是否位于工作目录内（命令与文件改动共用）：
+ * - 以 `~` 开头、或带 `..` 段的一律判为不在内；
+ * - 相对路径优先相对已验证的 cwd 解析，否则相对工作目录；
+ * - 工作目录与目标路径均按 realpathSync 规范化（目标不存在时取最近存在的祖先目录），防符号链接逃逸；
+ * - 任一 realpathSync 异常均保守判为不在内。
+ */
+function isPathInsideWorkspace(workspaceRoot: string, targetPath: string, cwd?: string): boolean {
+  const trimmedRoot = workspaceRoot.trim();
+  const trimmedTarget = targetPath.trim();
+  if (trimmedRoot === "" || trimmedTarget === "") return false;
+  if (trimmedTarget.startsWith("~")) return false;
+  // 带 `..` 段的路径一律不直接批准：目标还不存在时只能按字面解析，`软链/../x` 会被字面折叠回工作目录内。
+  if (trimmedTarget.split(/[\\/]/u).includes("..")) return false;
+
+  let canonicalRoot: string;
+  try {
+    canonicalRoot = realpathSync(resolve(trimmedRoot));
+  } catch {
+    return false;
+  }
+
+  let baseDir = canonicalRoot;
+  if (cwd !== undefined) {
+    const trimmedCwd = cwd.trim();
+    if (trimmedCwd === "" || trimmedCwd.startsWith("~")) return false;
+    const resolvedCwd = resolveRealPathWithExistingFallback(canonicalRoot, trimmedCwd);
+    if (resolvedCwd === null || !isResolvedPathInside(canonicalRoot, resolvedCwd)) {
+      return false;
+    }
+    baseDir = resolvedCwd;
+  }
+
+  const resolvedTarget = resolveRealPathWithExistingFallback(baseDir, trimmedTarget);
+  if (resolvedTarget === null) return false;
+  return isResolvedPathInside(canonicalRoot, resolvedTarget);
+}
+
+function resolveRealPathWithExistingFallback(baseDir: string, targetPath: string): string | null {
+  // 先对未词法折叠的拼接路径尝试 realpathSync，避免 `symlink/..` 被 path.resolve 提前抵消。
+  const rawCandidate = isAbsolute(targetPath) ? targetPath : `${baseDir}${sep}${targetPath}`;
+  try {
+    return realpathSync(rawCandidate);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | null)?.code !== "ENOENT") {
+      return null;
+    }
+  }
+  return resolveRealPathOfNonexistent(resolve(baseDir, targetPath));
+}
+
+function resolveRealPathOfNonexistent(normalizedPath: string): string | null {
+  let current = normalizedPath;
+  const missingSegments: string[] = [];
+  while (true) {
+    try {
+      const real = realpathSync(current);
+      if (missingSegments.length === 0) return real;
+      return resolve(real, ...missingSegments.reverse());
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | null)?.code !== "ENOENT") {
+        return null;
+      }
+      // 悬空符号链接本身存在但目标缺失，不能越过它继续往父目录回退。
+      try {
+        lstatSync(current);
+        return null;
+      } catch (statError) {
+        if ((statError as NodeJS.ErrnoException | null)?.code !== "ENOENT") {
+          return null;
+        }
+      }
+      const parent = dirname(current);
+      if (parent === current) {
+        return null;
+      }
+      missingSegments.push(basename(current));
+      current = parent;
+    }
+  }
+}
+
+function isResolvedPathInside(canonicalRoot: string, canonicalTarget: string): boolean {
+  const rel = relative(canonicalRoot, canonicalTarget);
   if (rel === "") return true;
   return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }

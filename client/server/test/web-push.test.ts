@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { createECDH, randomBytes } from "node:crypto";
+import { describe, expect, it, vi } from "vitest";
 import {
   buildVapidAuthorizationHeader,
   decryptAes128Gcm,
@@ -6,6 +7,7 @@ import {
   DEFAULT_VAPID_TTL_SECONDS,
   encryptAes128Gcm,
   generateVapidKeys,
+  sendWebPush,
   verifyVapidJwt,
 } from "../src/application/push/web-push.js";
 
@@ -104,5 +106,36 @@ describe("web-push 加密与 VAPID 签名", () => {
     const tamperedPayload = Buffer.from(JSON.stringify({ aud: "https://evil.test", exp: 9999999999, sub: "mailto:x@y" })).toString("base64url");
     expect(verifyVapidJwt(`${hPart}.${tamperedPayload}.${sPart}`, vapid.publicKey)).toBeNull();
     expect(pPart).not.toBe(tamperedPayload);
+  });
+
+  it("sendWebPush 不读取响应体，仅取消响应流以释放连接", async () => {
+    const vapid = generateVapidKeys();
+    const ecdh = createECDH("prime256v1");
+    ecdh.generateKeys();
+    const p256dh = ecdh.getPublicKey().toString("base64url");
+    const auth = randomBytes(16).toString("base64url");
+
+    const cancel = vi.fn().mockResolvedValue(undefined);
+    const text = vi.fn(() => {
+      throw new Error("should not read response body");
+    });
+    const fakeFetch = vi.fn(async () => ({
+      status: 500,
+      body: { cancel },
+      text,
+    })) as unknown as Parameters<typeof sendWebPush>[0]["fetch"];
+
+    const result = await sendWebPush({
+      fetch: fakeFetch,
+      endpoint: "https://web.push.apple.com/sub-1",
+      p256dh,
+      auth,
+      payload: { title: "t", body: "b", url: "/attention" },
+      vapid,
+    });
+
+    expect(result).toEqual({ status: 500 });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(text).not.toHaveBeenCalled();
   });
 });

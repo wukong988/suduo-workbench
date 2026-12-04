@@ -7,8 +7,11 @@ import { api } from "../src/api/client.js";
 import {
   bindServiceWorkerNavigation,
   extractPushSubscriptionPayload,
+  parseSafeInternalUrl,
   registerPushServiceWorker,
   resetPushNavigationForTest,
+  resolveServiceWorkerRegistration,
+  safeInternalUrl,
   shouldRegisterServiceWorker,
   SW_NAVIGATE_MESSAGE_TYPE,
   syncAppBadge,
@@ -207,6 +210,43 @@ describe("Service Worker (public/sw.js)", () => {
     expect(otherOrigin.focus).not.toHaveBeenCalled();
     expect(sw.openWindow).toHaveBeenCalledWith("/p/p1/rooms/r1?message=m1");
   });
+
+  it("safeUrlPath 拦截开放重定向绕过并回退到 /attention，正常站内路径保留 query 与 hash", async () => {
+    const sw = loadServiceWorker({ origin: "https://su.suduo.dev" });
+    const dangerousUrls = [
+      "/\\evil.com",
+      "/\t/evil.com",
+      "/\n/evil.com",
+      "/\u0000/evil.com",
+      "//evil.com",
+      "https://evil.com",
+      "javascript:alert(1)",
+    ];
+
+    for (const badUrl of dangerousUrls) {
+      sw.showNotification.mockClear();
+      sw.openWindow.mockClear();
+
+      await sw.dispatch("push", {
+        data: { json: () => ({ title: "通知", body: "内容", url: badUrl }) },
+      });
+      expect(sw.showNotification).toHaveBeenCalledWith(
+        "通知",
+        expect.objectContaining({ data: { url: "/attention" } }),
+      );
+
+      await sw.dispatch("notificationclick", {
+        notification: { close: vi.fn(), data: { url: badUrl } },
+      });
+      expect(sw.openWindow).toHaveBeenCalledWith("/attention");
+    }
+
+    sw.openWindow.mockClear();
+    await sw.dispatch("notificationclick", {
+      notification: { close: vi.fn(), data: { url: "  /sessions/x?panel=changes#diff  " } },
+    });
+    expect(sw.openWindow).toHaveBeenCalledWith("/sessions/x?panel=changes#diff");
+  });
 });
 
 describe("SW 注册、站内跳转桥接与角标工具", () => {
@@ -230,7 +270,22 @@ describe("SW 注册、站内跳转桥接与角标工具", () => {
     expect(register).toHaveBeenCalledWith("/sw.js");
   });
 
-  it("收到 SW 发来的跳转消息时调用路由导航，并忽略非站内地址", () => {
+  it("收到 SW 发来的跳转消息时校验 origin 与安全站内地址，拒绝绕过并规范化正常路径", () => {
+    const origin = window.location.origin;
+    const dangerousUrls = [
+      "/\\evil.com",
+      "/\t/evil.com",
+      "//evil.com",
+      "https://evil.com",
+      "javascript:alert(1)",
+    ];
+    for (const badUrl of dangerousUrls) {
+      expect(parseSafeInternalUrl(badUrl, origin)).toBeNull();
+      expect(safeInternalUrl(badUrl, origin)).toBe("/attention");
+    }
+    expect(parseSafeInternalUrl(" /sessions/x?panel=changes ", origin)).toBe("/sessions/x?panel=changes");
+    expect(safeInternalUrl("/sessions/x?panel=changes", origin)).toBe("/sessions/x?panel=changes");
+
     const listeners = new Set<(event: MessageEvent) => void>();
     Object.defineProperty(navigator, "serviceWorker", {
       value: {
@@ -244,14 +299,79 @@ describe("SW 注册、站内跳转桥接与角标工具", () => {
     const unbind = bindServiceWorkerNavigation(navigate);
 
     for (const fn of listeners) {
-      fn({ data: { type: SW_NAVIGATE_MESSAGE_TYPE, url: "/sessions/s42" } } as MessageEvent);
-      fn({ data: { type: SW_NAVIGATE_MESSAGE_TYPE, url: "https://evil.test/" } } as MessageEvent);
-      fn({ data: { type: "other", url: "/my" } } as MessageEvent);
+      // 同源或空 origin 的正常站内路径放行并规范化
+      fn({ origin, data: { type: SW_NAVIGATE_MESSAGE_TYPE, url: " /sessions/x?panel=changes " } } as MessageEvent);
+      fn({ origin: "", data: { type: SW_NAVIGATE_MESSAGE_TYPE, url: "/sessions/s42" } } as MessageEvent);
+      // 跨源消息（event.origin 非空且不等于当前站点）必须忽略
+      fn({ origin: "https://evil.com", data: { type: SW_NAVIGATE_MESSAGE_TYPE, url: "/sessions/spoofed" } } as MessageEvent);
+      // 各类非法或跨源 URL 必须忽略
+      for (const badUrl of dangerousUrls) {
+        fn({ origin, data: { type: SW_NAVIGATE_MESSAGE_TYPE, url: badUrl } } as MessageEvent);
+      }
+      fn({ origin, data: { type: "other", url: "/my" } } as MessageEvent);
     }
 
-    expect(navigate).toHaveBeenCalledTimes(1);
-    expect(navigate).toHaveBeenCalledWith("/sessions/s42");
+    expect(navigate).toHaveBeenCalledTimes(2);
+    expect(navigate).toHaveBeenNthCalledWith(1, "/sessions/x?panel=changes");
+    expect(navigate).toHaveBeenNthCalledWith(2, "/sessions/s42");
     unbind();
+  });
+
+  it("resolveServiceWorkerRegistration 注册前检查 shouldRegisterServiceWorker 并等待 navigator.serviceWorker.ready 激活", async () => {
+    // 1. 非远程 HTTPS 环境：即使 registerIfMissing=true 也不调用 register
+    const registerLocal = vi.fn();
+    Object.defineProperty(navigator, "serviceWorker", {
+      value: {
+        getRegistration: vi.fn().mockResolvedValue(undefined),
+        register: registerLocal,
+        ready: Promise.resolve({ scope: "/unexpected" }),
+      },
+      configurable: true,
+    });
+    expect(
+      await resolveServiceWorkerRegistration(true, {
+        remote: false,
+        protocol: "http:",
+        hasServiceWorker: true,
+      }),
+    ).toBeNull();
+    expect(registerLocal).not.toHaveBeenCalled();
+
+    // 2. 远程 HTTPS 首次开启推送：调用 register("/sw.js") 后等待 ready 激活再返回激活后的 registration
+    const installingReg = { scope: "/", active: null } as unknown as ServiceWorkerRegistration;
+    const activeReg = { scope: "/", active: { state: "activated" } } as unknown as ServiceWorkerRegistration;
+    let resolveReady: (reg: ServiceWorkerRegistration) => void = () => undefined;
+    const readyPromise = new Promise<ServiceWorkerRegistration>((resolve) => {
+      resolveReady = resolve;
+    });
+    const registerRemote = vi.fn().mockResolvedValue(installingReg);
+    Object.defineProperty(navigator, "serviceWorker", {
+      value: {
+        getRegistration: vi.fn().mockResolvedValue(undefined),
+        register: registerRemote,
+        ready: readyPromise,
+      },
+      configurable: true,
+    });
+
+    let settledReg: ServiceWorkerRegistration | null | undefined;
+    const pending = resolveServiceWorkerRegistration(true, {
+      remote: true,
+      protocol: "https:",
+      hasServiceWorker: true,
+    }).then((result) => {
+      settledReg = result;
+      return result;
+    });
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(registerRemote).toHaveBeenCalledWith("/sw.js");
+    // ready 尚未完成前不会提前返回 installingReg
+    expect(settledReg).toBeUndefined();
+
+    resolveReady(activeReg);
+    expect(await pending).toBe(activeReg);
   });
 
   it("syncAppBadge：大于 0 设角标，为 0 清角标，不支持时静默跳过", () => {

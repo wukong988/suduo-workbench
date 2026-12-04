@@ -78,6 +78,7 @@ export const myWork = {
       expand: "展开",
       collapse: "收起",
       openDetail: "进会话查看",
+      alreadyHandled: "这条已经在别处处理了",
       failed: (message: string) => `没能处理审批：${message}`,
     },
     kinds: {

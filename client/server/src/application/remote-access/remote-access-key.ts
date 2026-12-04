@@ -23,6 +23,9 @@ export const REMOTE_KEY_SOURCE_MAX_FAILURES = 5;
 /** 同一来源被锁定的时长（15 分钟）。 */
 export const REMOTE_KEY_SOURCE_LOCK_MS = 15 * 60_000;
 
+/** 同一来源未锁定记录超过此时长无新失败后自动清零回收（15 分钟）。 */
+export const REMOTE_KEY_SOURCE_FAILURE_WINDOW_MS = 15 * 60_000;
+
 /** 全局错误统计滑动窗口（10 分钟）。 */
 export const REMOTE_KEY_GLOBAL_WINDOW_MS = 10 * 60_000;
 
@@ -32,8 +35,8 @@ export const REMOTE_KEY_GLOBAL_MAX_FAILURES = 10;
 /** 全局暂停密钥登录的时长（30 分钟）。 */
 export const REMOTE_KEY_GLOBAL_PAUSE_MS = 30 * 60_000;
 
-/** 内存中来源限速表超过此上限时顺手清理已过期的记录。 */
-const MAX_SOURCE_ENTRIES = 1_000;
+/** 内存中来源限速表上限（超出时先清过期记录，再按最早插入顺序淘汰）。 */
+export const MAX_SOURCE_ENTRIES = 1_000;
 
 export interface StoredRemoteAccessKey {
   key: string;
@@ -54,10 +57,13 @@ export interface RemoteAccessKeyAttemptResult {
 export interface RemoteAccessKeyServiceOptions {
   filePath: string;
   now?: () => number;
+  /** 内存中来源限速表上限（默认 MAX_SOURCE_ENTRIES，供测试设小验证淘汰）。 */
+  maxSourceEntries?: number;
 }
 
 interface SourceRateState {
   consecutiveFailures: number;
+  lastFailureAtMs: number;
   lockedUntilMs: number | null;
 }
 
@@ -71,6 +77,7 @@ interface SourceRateState {
 export class RemoteAccessKeyService {
   private readonly filePath: string;
   private readonly now: () => number;
+  private readonly maxSourceEntries: number;
   private stored: StoredRemoteAccessKey | null;
   private readonly sourceFailures = new Map<string, SourceRateState>();
   private globalFailureTimestamps: number[] = [];
@@ -79,6 +86,7 @@ export class RemoteAccessKeyService {
   constructor(options: RemoteAccessKeyServiceOptions) {
     this.filePath = options.filePath;
     this.now = options.now ?? Date.now;
+    this.maxSourceEntries = options.maxSourceEntries ?? MAX_SOURCE_ENTRIES;
     this.stored = loadStoredKey(this.filePath);
   }
 
@@ -192,11 +200,15 @@ export class RemoteAccessKeyService {
 
     const sourceKey = source.trim() === "" ? "unknown" : source.trim();
     const existingSource = this.sourceFailures.get(sourceKey);
-    if (existingSource !== undefined && existingSource.lockedUntilMs !== null) {
-      if (nowMs < existingSource.lockedUntilMs) {
-        return { outcome: "locked", justPaused: false, pausedUntil: null };
+    if (existingSource !== undefined) {
+      if (existingSource.lockedUntilMs !== null) {
+        if (nowMs < existingSource.lockedUntilMs) {
+          return { outcome: "locked", justPaused: false, pausedUntil: null };
+        }
+        this.sourceFailures.delete(sourceKey);
+      } else if (nowMs - existingSource.lastFailureAtMs >= REMOTE_KEY_SOURCE_FAILURE_WINDOW_MS) {
+        this.sourceFailures.delete(sourceKey);
       }
-      this.sourceFailures.delete(sourceKey);
     }
 
     const normalizedCandidate = normalizeRemoteAccessKey(candidate);
@@ -207,9 +219,11 @@ export class RemoteAccessKeyService {
 
     const currentSource = this.sourceFailures.get(sourceKey) ?? {
       consecutiveFailures: 0,
+      lastFailureAtMs: nowMs,
       lockedUntilMs: null,
     };
     currentSource.consecutiveFailures += 1;
+    currentSource.lastFailureAtMs = nowMs;
     if (currentSource.consecutiveFailures >= REMOTE_KEY_SOURCE_MAX_FAILURES) {
       currentSource.lockedUntilMs = nowMs + REMOTE_KEY_SOURCE_LOCK_MS;
     }
@@ -249,13 +263,19 @@ export class RemoteAccessKeyService {
   }
 
   private pruneSourceFailures(nowMs: number): void {
-    if (this.sourceFailures.size <= MAX_SOURCE_ENTRIES) {
-      return;
-    }
     for (const [key, value] of this.sourceFailures.entries()) {
-      if (value.lockedUntilMs !== null && nowMs >= value.lockedUntilMs) {
+      if (value.lockedUntilMs !== null) {
+        if (nowMs >= value.lockedUntilMs) {
+          this.sourceFailures.delete(key);
+        }
+      } else if (nowMs - value.lastFailureAtMs >= REMOTE_KEY_SOURCE_FAILURE_WINDOW_MS) {
         this.sourceFailures.delete(key);
       }
+    }
+    while (this.sourceFailures.size > this.maxSourceEntries) {
+      const oldestKey = this.sourceFailures.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.sourceFailures.delete(oldestKey);
     }
   }
 

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -499,29 +499,111 @@ describe("AttentionService", () => {
   });
 
   it("directAction 严格按 R12 判定", () => {
-    const root = "/tmp/workspace-project";
+    const root = mkdtempSync(join(tmpdir(), "suduo-r12-ws-"));
+    const outside = mkdtempSync(join(tmpdir(), "suduo-r12-out-"));
+    cleanupDirs.push(root, outside);
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(join(root, "src", "a.ts"), "export {};\n");
+    writeFileSync(join(outside, "secret.txt"), "top-secret\n");
+    symlinkSync(outside, join(root, "ext-link"));
+    symlinkSync(join(outside, "missing-target"), join(root, "dangling-link"));
 
-    // 命令 + 非完全访问 -> approve
+    // 命令 + 白名单审批档（ask / auto / readonly）-> approve
+    for (const mode of ["ask", "auto", "readonly"] as const) {
+      expect(
+        evaluateApprovalDirectAction({
+          kind: "command",
+          payload: { kind: "command", display: { command: "pnpm test", cwd: join(root, "src") } },
+          approvalMode: mode,
+          workspaceRoot: root,
+        }),
+      ).toBe("approve");
+    }
+
+    // 工作目录内文件改动（相对路径、绝对路径与带合法 cwd 的相对路径）-> approve
     expect(
       evaluateApprovalDirectAction({
-        kind: "command",
-        payload: { kind: "command", display: { command: "pnpm test" } },
+        kind: "file-change",
+        payload: { kind: "file-change", display: { paths: ["src/a.ts", join(root, "src/b.ts")] } },
+        approvalMode: "auto",
+        workspaceRoot: root,
+      }),
+    ).toBe("approve");
+    expect(
+      evaluateApprovalDirectAction({
+        kind: "file-change",
+        payload: { kind: "file-change", display: { cwd: join(root, "src"), paths: ["new-file.ts"] } },
         approvalMode: "ask",
         workspaceRoot: root,
       }),
     ).toBe("approve");
 
-    // 工作目录内文件改动（相对路径与绝对路径）-> approve
+    // 符号链接逃逸（已有文件、不存在的新文件、悬空软链、命令 cwd/paths）-> null
     expect(
       evaluateApprovalDirectAction({
         kind: "file-change",
-        payload: { kind: "file-change", display: { paths: ["src/a.ts", `${root}/src/b.ts`] } },
-        approvalMode: "auto",
+        payload: { kind: "file-change", display: { paths: ["ext-link/secret.txt"] } },
+        approvalMode: "ask",
         workspaceRoot: root,
       }),
-    ).toBe("approve");
+    ).toBeNull();
+    expect(
+      evaluateApprovalDirectAction({
+        kind: "file-change",
+        payload: { kind: "file-change", display: { paths: ["ext-link/nested/new.txt"] } },
+        approvalMode: "ask",
+        workspaceRoot: root,
+      }),
+    ).toBeNull();
+    expect(
+      evaluateApprovalDirectAction({
+        kind: "file-change",
+        payload: { kind: "file-change", display: { paths: ["dangling-link/file.txt"] } },
+        approvalMode: "ask",
+        workspaceRoot: root,
+      }),
+    ).toBeNull();
+    // 带 `..` 段的路径一律不直接批准（软链后接 `..` 且目标不存在时只能按字面解析；在工作目录内的也保守处理）
+    for (const dotted of ["ext-link/../new.txt", "src/../src/a.ts"]) {
+      expect(
+        evaluateApprovalDirectAction({
+          kind: "file-change",
+          payload: { kind: "file-change", display: { paths: [dotted] } },
+          approvalMode: "ask",
+          workspaceRoot: root,
+        }),
+      ).toBeNull();
+    }
+    expect(
+      evaluateApprovalDirectAction({
+        kind: "command",
+        payload: { kind: "command", display: { command: "ls", cwd: join(root, "ext-link") } },
+        approvalMode: "ask",
+        workspaceRoot: root,
+      }),
+    ).toBeNull();
 
-    // 目录外文件改动（.. 越界或外部绝对路径）-> null
+    // ~ 开头路径（~ / ~/ / ~\ / ~user）-> null
+    for (const tildePath of ["~/.ssh/config", "~", "~/", "~\\secret.txt", "~root/.bashrc"]) {
+      expect(
+        evaluateApprovalDirectAction({
+          kind: "file-change",
+          payload: { kind: "file-change", display: { paths: [tildePath] } },
+          approvalMode: "ask",
+          workspaceRoot: root,
+        }),
+      ).toBeNull();
+      expect(
+        evaluateApprovalDirectAction({
+          kind: "command",
+          payload: { kind: "command", display: { command: "cat", paths: [tildePath] } },
+          approvalMode: "ask",
+          workspaceRoot: root,
+        }),
+      ).toBeNull();
+    }
+
+    // 目录外文件改动（.. 越界、外部绝对路径、多文件混一个在外）-> null
     expect(
       evaluateApprovalDirectAction({
         kind: "file-change",
@@ -533,11 +615,134 @@ describe("AttentionService", () => {
     expect(
       evaluateApprovalDirectAction({
         kind: "file-change",
-        payload: { kind: "file-change", display: { paths: ["src/ok.ts", "/etc/hosts"] } },
+        payload: { kind: "file-change", display: { paths: [join(outside, "secret.txt")] } },
         approvalMode: "ask",
         workspaceRoot: root,
       }),
     ).toBeNull();
+    expect(
+      evaluateApprovalDirectAction({
+        kind: "file-change",
+        payload: { kind: "file-change", display: { paths: ["src/a.ts", "/etc/hosts"] } },
+        approvalMode: "ask",
+        workspaceRoot: root,
+      }),
+    ).toBeNull();
+    expect(
+      evaluateApprovalDirectAction({
+        kind: "file-change",
+        payload: { kind: "file-change", display: { cwd: join(root, "src"), paths: ["../../outside.txt"] } },
+        approvalMode: "ask",
+        workspaceRoot: root,
+      }),
+    ).toBeNull();
+
+    // workspaceRoot 为空或不存在时，命令与文件改动都返回 null
+    for (const badRoot of [null, "", "   ", join(outside, "does-not-exist")]) {
+      expect(
+        evaluateApprovalDirectAction({
+          kind: "command",
+          payload: { kind: "command", display: { command: "pnpm test" } },
+          approvalMode: "ask",
+          workspaceRoot: badRoot,
+        }),
+      ).toBeNull();
+      expect(
+        evaluateApprovalDirectAction({
+          kind: "file-change",
+          payload: { kind: "file-change", display: { paths: ["src/a.ts"] } },
+          approvalMode: "ask",
+          workspaceRoot: badRoot,
+        }),
+      ).toBeNull();
+    }
+
+    // 命令带项目外 cwd / display.paths / request.paths / request.path / 额外权限字段 -> null
+    expect(
+      evaluateApprovalDirectAction({
+        kind: "command",
+        payload: { kind: "command", display: { command: "ls", cwd: outside } },
+        approvalMode: "ask",
+        workspaceRoot: root,
+      }),
+    ).toBeNull();
+    expect(
+      evaluateApprovalDirectAction({
+        kind: "command",
+        payload: { kind: "command", request: { command: "ls", cwd: outside } },
+        approvalMode: "ask",
+        workspaceRoot: root,
+      }),
+    ).toBeNull();
+    expect(
+      evaluateApprovalDirectAction({
+        kind: "command",
+        payload: { kind: "command", display: { command: "cat /etc/hosts", paths: ["/etc/hosts"] } },
+        approvalMode: "auto",
+        workspaceRoot: root,
+      }),
+    ).toBeNull();
+    expect(
+      evaluateApprovalDirectAction({
+        kind: "command",
+        payload: { kind: "command", request: { command: "rm", paths: ["src/a.ts", "../outside"] } },
+        approvalMode: "ask",
+        workspaceRoot: root,
+      }),
+    ).toBeNull();
+    expect(
+      evaluateApprovalDirectAction({
+        kind: "command",
+        payload: { kind: "command", request: { command: "cat", path: join(outside, "secret.txt") } },
+        approvalMode: "ask",
+        workspaceRoot: root,
+      }),
+    ).toBeNull();
+    expect(
+      evaluateApprovalDirectAction({
+        kind: "command",
+        payload: {
+          kind: "command",
+          display: { command: "pnpm test" },
+          request: { additionalPermissions: { fileSystem: { write: [outside] } } },
+        },
+        approvalMode: "ask",
+        workspaceRoot: root,
+      }),
+    ).toBeNull();
+    expect(
+      evaluateApprovalDirectAction({
+        kind: "command",
+        payload: {
+          kind: "command",
+          display: { command: "curl https://example.com" },
+          request: { networkApprovalContext: { host: "example.com" } },
+        },
+        approvalMode: "ask",
+        workspaceRoot: root,
+      }),
+    ).toBeNull();
+    expect(
+      evaluateApprovalDirectAction({
+        kind: "command",
+        payload: {
+          kind: "command",
+          display: { command: "pnpm test" },
+          request: { grantRoot: outside },
+        },
+        approvalMode: "ask",
+        workspaceRoot: root,
+      }),
+    ).toBeNull();
+    // 命令带项目内 display.paths 仍然允许直接批准
+    expect(
+      evaluateApprovalDirectAction({
+        kind: "command",
+        payload: { kind: "command", display: { command: "cat src/a.ts", paths: ["src/a.ts"] } },
+        approvalMode: "ask",
+        workspaceRoot: root,
+      }),
+    ).toBe("approve");
 
     // 文件改动缺少路径 -> 保守 null
     expect(
@@ -549,25 +754,33 @@ describe("AttentionService", () => {
       }),
     ).toBeNull();
 
-    // 完全访问档 -> 一律 null
-    expect(
-      evaluateApprovalDirectAction({
-        kind: "command",
-        payload: { kind: "command", display: { command: "pnpm test" } },
-        approvalMode: "full",
-        workspaceRoot: root,
-      }),
-    ).toBeNull();
-    expect(
-      evaluateApprovalDirectAction({
-        kind: "file-change",
-        payload: { kind: "file-change", display: { paths: ["src/a.ts"] } },
-        approvalMode: "full",
-        workspaceRoot: root,
-      }),
-    ).toBeNull();
+    // 审批档为 full、缺失或未知值 -> 一律 null
+    const badModes: Array<Parameters<typeof evaluateApprovalDirectAction>[0]["approvalMode"]> = [
+      "full",
+      null,
+      undefined,
+      "unknown" as unknown as "ask",
+    ];
+    for (const badMode of badModes) {
+      expect(
+        evaluateApprovalDirectAction({
+          kind: "command",
+          payload: { kind: "command", display: { command: "pnpm test" } },
+          approvalMode: badMode,
+          workspaceRoot: root,
+        }),
+      ).toBeNull();
+      expect(
+        evaluateApprovalDirectAction({
+          kind: "file-change",
+          payload: { kind: "file-change", display: { paths: ["src/a.ts"] } },
+          approvalMode: badMode,
+          workspaceRoot: root,
+        }),
+      ).toBeNull();
+    }
 
-    // 运维工具 / SuDuo 写工具 / 权限申请 / 其他工具 -> null
+    // 运维工具 / SuDuo 写工具 / 权限申请 / 任意 MCP 前缀运维与生产工具（含 request.tool）-> null
     expect(
       evaluateApprovalDirectAction({
         kind: "other",
@@ -600,6 +813,26 @@ describe("AttentionService", () => {
         workspaceRoot: root,
       }),
     ).toBeNull();
+    for (const opsTool of [
+      "mcp__db__mysql_execute",
+      "mcp__bastion__ssh_run",
+      "mcp__infra__ops_restart",
+      "mcp__svc__deploy_prod",
+      "release-production",
+    ]) {
+      expect(
+        evaluateApprovalDirectAction({
+          kind: "command",
+          payload: {
+            kind: "command",
+            request: { tool: opsTool },
+            display: { command: "run" },
+          },
+          approvalMode: "ask",
+          workspaceRoot: root,
+        }),
+      ).toBeNull();
+    }
     expect(
       evaluateApprovalDirectAction({
         kind: "permissions",
