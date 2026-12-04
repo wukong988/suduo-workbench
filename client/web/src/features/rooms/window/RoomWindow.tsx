@@ -17,6 +17,7 @@ import { settingsQuery } from "../../../app/queries.js";
 import { classifyFailure } from "../../../feedback/classify.js";
 import { RegionError } from "../../../feedback/components/index.js";
 import { useT } from "../../../i18n/provider.js";
+import { useLayoutTier } from "../../../ui/layout-tier.js";
 import { useMediaQuery } from "../../../ui/use-breakpoint.js";
 import { LarkRoomMark, MentionBadge, RoomKindIcon, roomAccessibleLabel, UnreadBadge } from "../components/RoomBadges.js";
 import { RoomBody } from "../components/RoomBody.js";
@@ -53,6 +54,7 @@ let mountedWindows = 0;
 
 export function RoomWindow() {
   const state = useRoomWindowState();
+  const phone = useLayoutTier() === "phone";
   const narrow = useMediaQuery(NARROW_VIEWPORT_QUERY);
   // 外壳卸载（退出登录、登录过期、进初始化页）时关掉：下一个登录的人不该看到上一个人开着的房间。
   // 切换语言按新语言重建整棵界面、开发模式 StrictMode 的二次执行，都是同一轮里先卸后挂，那不是离开：
@@ -66,7 +68,7 @@ export function RoomWindow() {
       });
     };
   }, []);
-  if (state === null || narrow) return null;
+  if (state === null || phone || narrow) return null;
   return <RoomWindowFrame state={state} />;
 }
 

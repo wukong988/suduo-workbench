@@ -12,8 +12,9 @@ import {
 } from "react";
 import { api } from "../../api/client.js";
 import { settingsQuery } from "../../app/queries.js";
-import { shouldSubmitOnEnter } from "../../app/touch.js";
+import { isTouchDevice, shouldSubmitOnEnter } from "../../app/touch.js";
 import { useT } from "../../i18n/provider.js";
+import { isPhone } from "../../ui/layout-tier.js";
 import { showMessage } from "../../ui/message.js";
 import { useCloudFeature } from "../requirements/cloud-features.js";
 import { collectMentions, type PickedMention } from "./drafts.js";
@@ -338,7 +339,7 @@ export function useRoomMentions({
         return;
       }
     }
-    if (onEnterSubmit !== undefined && shouldSubmitOnEnter(event)) {
+    if (onEnterSubmit !== undefined && shouldSubmitOnEnter(event, isTouchDevice() || isPhone())) {
       event.preventDefault();
       onEnterSubmit();
     }

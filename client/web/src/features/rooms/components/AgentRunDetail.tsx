@@ -40,8 +40,8 @@ export function AgentRunDetail({ runId, onBack }: { runId: string; onBack(): voi
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="run-detail" data-status={data?.status}>
-      <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
-        <Button size="sm" variant="ghost" onClick={onBack}>
+      <div className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-3 py-2 max-md:min-h-12 max-md:py-1">
+        <Button size="sm" variant="ghost" className="max-md:min-h-11" onClick={onBack}>
           <ArrowLeftIcon />
           {text.back}
         </Button>

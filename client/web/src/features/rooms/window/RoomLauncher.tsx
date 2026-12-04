@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 import { useCurrentProject } from "../../../app/project-context.js";
 import { classifyFailure } from "../../../feedback/classify.js";
 import { useT } from "../../../i18n/provider.js";
+import { useLayoutTier } from "../../../ui/layout-tier.js";
 import { useMediaQuery } from "../../../ui/use-breakpoint.js";
 import { LarkRoomMark, MentionBadge, RoomKindIcon, roomAccessibleLabel, UnreadBadge } from "../components/RoomBadges.js";
 import { hasUnreadMention, quickAccessRooms, roomExternalCode, totalUnread } from "../model.js";
@@ -68,9 +69,10 @@ const SNAP_AFTER_MS = 140;
 const NO_FADE = { fadeNear: false, fadeFar: false };
 
 export function RoomLauncher() {
+  const phone = useLayoutTier() === "phone";
   const narrow = useMediaQuery(NARROW_VIEWPORT_QUERY);
   const { project } = useCurrentProject();
-  if (narrow || project === null) return null;
+  if (phone || narrow || project === null) return null;
   // 换项目时叠放收起、重新取房间。
   return <Launcher key={project.id} projectId={project.id} />;
 }

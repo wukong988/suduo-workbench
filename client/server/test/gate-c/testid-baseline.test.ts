@@ -57,7 +57,9 @@ test("the repository's dynamic data-testid attributes do not create baseline dri
   // 只剩首启向导「连接 Agent」在用；总览每行用静态的 agent-overview-row，按行上的 data-agent-id 区分；
   // agents-concurrency-${agent.id} 留在总览。
   // 15 -> 14：2026-10-23 不限同时运行的数量，AI Agent 设置里每家的并发上限选择（agents-concurrency-${agent.id}）随之去掉。
-  expect(scan.dynamicEntries).toHaveLength(14);
+  // 14 -> 15：手机端适配 M1 的审批坞手机形态另有一份「更多选择」菜单，同样用 CHOICE_TEST_ID[choice.decision]
+  // （取值与电脑形态是同一批固定名，两种形态同一时间只渲染一种）。
+  expect(scan.dynamicEntries).toHaveLength(15);
   expect(comparison.missingFromSource).toEqual([]);
   expect(comparison.missingFromBaseline).toEqual([]);
 });

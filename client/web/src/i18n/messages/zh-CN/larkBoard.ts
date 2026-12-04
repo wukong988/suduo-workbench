@@ -346,4 +346,11 @@ export const larkBoard = {
     inspectFailed: (message: string) => `没能识别：${message}`,
     requiredHint: "标题和看板分列必须选",
   },
+  /** 手机端只读列表与单栏详情（手机端适配 M2）。 */
+  mobile: {
+    allColumnsTab: "全部",
+    columnTabsLabel: "按分列筛选",
+    readOnlyHint: "Lark 看板为只读视图，编辑请前往 Lark",
+    moreInfo: "代码目录、会话与 AI 协作",
+  },
 };

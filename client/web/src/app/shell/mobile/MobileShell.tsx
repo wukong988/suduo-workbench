@@ -15,9 +15,11 @@ import { PageChromeProvider } from "./page-chrome.js";
 export function MobileShell({
   pageFailure,
   attentionCount,
+  onAttentionClick,
 }: {
   pageFailure: ComponentProps<typeof PageFailure> | null;
   attentionCount?: number;
+  onAttentionClick?: () => void;
 }) {
   useVisualViewport();
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -51,6 +53,7 @@ export function MobileShell({
           onOpenDrawer={() => setDrawerOpen(true)}
           onScrollToTop={scrollToTop}
           {...(attentionCount === undefined ? {} : { attentionCount })}
+          {...(onAttentionClick === undefined ? {} : { onAttentionClick })}
         />
         <ConnectionBanner />
         <UpdateBanner />

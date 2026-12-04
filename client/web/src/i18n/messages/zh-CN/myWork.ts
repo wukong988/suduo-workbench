@@ -66,6 +66,23 @@ export const myWork = {
       detail: "目录可能被移动或删除，重新选一次就好。",
       action: "重新选择",
     },
+    handleAction: "去处理",
+    kinds: {
+      approval: "待批准",
+      failed_turn: "回合失败",
+      delegation_verdict: "待验收",
+      review: "待评审",
+      room_mention: "提及我",
+      change_proposal: "改动提案",
+    },
+    page: {
+      title: "需要我",
+      titleWithCount: (count: number) => `需要我 (${String(count)})`,
+      intro: "点开一条直接去对应会话或讨论处理；处理完的项会自动消失。",
+      empty: "现在没有需要你处理的事",
+      refresh: "刷新",
+      unavailableLabel: "需要我列表",
+    },
   },
   requirements: {
     title: "我的需求",

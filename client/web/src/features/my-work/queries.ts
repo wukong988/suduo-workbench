@@ -3,12 +3,14 @@ import type { RequirementListItemDto } from "@suduo/client-contracts";
 import { api } from "../../api/client.js";
 import { useProjects } from "../../app/project-context.js";
 import { settingsQuery } from "../../app/queries.js";
+import { attentionQuery } from "../attention/queries.js";
 import { requirementKeys } from "../requirements/keys.js";
 import { attentionItems, mergeMyRequirements, type MyRequirement } from "./model.js";
 
 /**
  * 我的工作的数据：页面与侧栏「我的工作」旁的待处理数共用同一批查询（同一份缓存）。
- * - 工作台聚合（等你确认、上一轮失败、开工后有变化、目录失效、我在做的需求）：页面上 15 秒刷新；
+ * - 服务端「需要我」汇总（待批准、失败回合、委派待验收、待处理评审、讨论 @ 我、改动提案）：与顶栏铃铛、角标共用 `attentionQuery`；
+ * - 工作台聚合（开工后有变化、目录失效、我在做的需求）：页面上 15 秒刷新；
  * - 每个项目「指派给我」与「我提的、还没人负责」：30 秒刷新；需求变化、新评论等实时事件也会让它们重取。
  * 每个观察者各自计时：侧栏在我的工作页上时不另设间隔（见 Sidebar），免得同一查询被刷两遍。
  */
@@ -46,6 +48,11 @@ export function useMyWorkData(
 ) {
   const enabled = options.enabled ?? true;
   const projects = (useProjects().data ?? []).filter((project) => !project.isArchived);
+  const serverAttention = useQuery({
+    ...attentionQuery,
+    enabled,
+    ...(options.workbenchInterval === undefined ? {} : { refetchInterval: options.workbenchInterval }),
+  });
   const workbench = useQuery({
     ...workbenchQuery,
     enabled,
@@ -64,6 +71,7 @@ export function useMyWorkData(
   const createdByMe = withProject(created).filter((item) => meId !== null && item.createdBy.id === meId && item.assignee === null);
   const mine = mergeMyRequirements(withProject(assigned), working ?? [], createdByMe);
   return {
+    serverAttention,
     workbench,
     /** 每个未归档项目各一组查询结果（与 projects 同序）。 */
     assigned,
@@ -72,7 +80,7 @@ export function useMyWorkData(
     /** 全部项目的「我的需求」（未按范围筛）。 */
     mine,
     /** 「需要你处理」：跨项目，不受范围影响。 */
-    attention: attentionItems(actions, working, mine),
+    attention: attentionItems(serverAttention.data?.items ?? null, actions, working, mine),
   };
 }
 

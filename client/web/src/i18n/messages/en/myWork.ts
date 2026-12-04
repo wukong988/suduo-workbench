@@ -71,6 +71,23 @@ export const myWork = {
       detail: "The folder may have been moved or deleted. Choose it again.",
       action: "Choose folder",
     },
+    handleAction: "Handle",
+    kinds: {
+      approval: "Approval",
+      failed_turn: "Turn failed",
+      delegation_verdict: "Verdict",
+      review: "Review",
+      room_mention: "Mention",
+      change_proposal: "Proposal",
+    },
+    page: {
+      title: "Needs attention",
+      titleWithCount: (count: number) => `Needs attention (${String(count)})`,
+      intro: "Open an item to jump straight to the session or room. Handled items disappear automatically.",
+      empty: "Nothing needs your attention right now",
+      refresh: "Refresh",
+      unavailableLabel: "attention list",
+    },
   },
   requirements: {
     title: "My requirements",

@@ -6,6 +6,7 @@ import {
   ChevronRightIcon,
   CircleDashedIcon,
   CircleIcon,
+  CopyIcon,
   CornerUpRightIcon,
   CpuIcon,
   FileDiffIcon,
@@ -37,6 +38,7 @@ import { Markdown } from "../../../ui/markdown.js";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
+import { useLayoutTier } from "../../../ui/layout-tier.js";
 import { collapseEmptyThinking, formatElapsed, stepGroupSummary, turnSummaryText } from "./describe.js";
 import { RoomReadTitle, SessionReadTitle } from "../session-links.js";
 import { StreamUserEntry, type NoticeStreamContext } from "./NoticeMessage.js";
@@ -241,12 +243,13 @@ function StepGroup({
   roomNames?: ReadonlyMap<string, string> | undefined;
 }) {
   const t = useT();
+  const phone = useLayoutTier() === "phone";
   const running = steps.find((step) => step.status === "running");
   const waiting = steps.some((step) => step.status === "waiting");
   const failed = steps.some((step) => step.status === "failed" || (step.exitCode !== null && step.exitCode !== 0));
-  // 进行中默认展开最后一组，或本组仍有后台步骤在跑时保持展开；结束后收起成一行；用户手动开合后以用户为准。
+  // 电脑 / 平板：进行中默认展开最后一组，或本组仍有后台步骤在跑时保持展开；手机档默认收起，点开再看（技术设计 §三）。
   const [toggled, setToggled] = useState<boolean | null>(null);
-  const open = toggled ?? ((live || running?.background === true) && (running !== undefined || waiting));
+  const open = toggled ?? (!phone && (live || running?.background === true) && (running !== undefined || waiting));
   const started = Math.min(...steps.map((step) => step.startedTs));
 
   return (
@@ -254,7 +257,7 @@ function StepGroup({
       <button
         type="button"
         aria-expanded={open}
-        className="flex min-h-9 w-full items-center gap-2 rounded-md px-3 py-1.5 text-left text-small outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex min-h-9 w-full items-center gap-2 rounded-md px-3 py-1.5 text-left text-small outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11"
         onClick={() => setToggled(!open)}
       >
         <ChevronRightIcon className={cn("size-3.5 shrink-0 text-subtle-foreground transition-transform", open && "rotate-90")} aria-hidden="true" />
@@ -359,9 +362,10 @@ function StepRow({
 
 function StepBody({ step }: { step: TimelineStep }) {
   const t = useT();
+  const [copied, setCopied] = useState(false);
   if (step.kind === "thinking") {
     return (
-      <div className="ml-9 border-l border-border py-1 pl-3 text-small text-muted-foreground">
+      <div className="ml-9 border-l border-border py-1 pl-3 text-small text-muted-foreground max-md:ml-2">
         <Markdown text={step.output} />
       </div>
     );
@@ -370,18 +374,52 @@ function StepBody({ step }: { step: TimelineStep }) {
     step.output.length > OUTPUT_TAIL_CHARS
       ? `${t.conversation.turn.outputTruncated(OUTPUT_TAIL_CHARS)}\n${step.output.slice(-OUTPUT_TAIL_CHARS)}`
       : step.output;
+  const copyText = [step.detail, output].filter((part) => part.trim() !== "").join("\n");
+  const copy = () => {
+    void navigator.clipboard
+      ?.writeText(copyText)
+      .then(() => {
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1600);
+      })
+      .catch(() => undefined);
+  };
   return (
-    <div className="ml-9 mt-1 mb-1.5 overflow-hidden rounded-sm bg-code-bg">
+    <div className="relative mt-1 mb-1.5 ml-9 overflow-hidden rounded-sm bg-code-bg max-md:ml-0">
       {step.detail === "" ? null : (
-        <div className="border-b border-border px-2.5 py-1.5 font-mono text-caption text-foreground">
-          <span className="select-none text-subtle-foreground">$ </span>
-          {step.detail}
+        <div className="flex items-center gap-2 border-b border-border px-2.5 py-1.5 font-mono text-caption text-foreground">
+          <div className="min-w-0 flex-1 overflow-x-auto whitespace-pre">
+            <span className="select-none text-subtle-foreground">$ </span>
+            {step.detail}
+          </div>
+          <button
+            type="button"
+            data-testid="step-copy-output"
+            onClick={copy}
+            className="inline-flex shrink-0 items-center gap-1 rounded-xs px-1.5 py-0.5 font-sans text-caption text-subtle-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-8"
+          >
+            {copied ? <CheckIcon className="size-3" aria-hidden="true" /> : <CopyIcon className="size-3" aria-hidden="true" />}
+            <span>{copied ? t.conversation.mobile.stream.copied : t.conversation.mobile.stream.copy}</span>
+          </button>
         </div>
       )}
       {output.trim() === "" ? null : (
-        <pre className="m-0 max-h-72 overflow-auto px-2.5 py-2 font-mono text-caption leading-[18px] whitespace-pre-wrap text-muted-foreground">
-          {output}
-        </pre>
+        <div className="relative">
+          {step.detail === "" ? (
+            <button
+              type="button"
+              data-testid="step-copy-output"
+              onClick={copy}
+              className="absolute top-1.5 right-1.5 z-10 inline-flex items-center gap-1 rounded-xs bg-card/85 px-1.5 py-0.5 font-sans text-caption text-subtle-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {copied ? <CheckIcon className="size-3" aria-hidden="true" /> : <CopyIcon className="size-3" aria-hidden="true" />}
+              <span>{copied ? t.conversation.mobile.stream.copied : t.conversation.mobile.stream.copy}</span>
+            </button>
+          ) : null}
+          <pre className="m-0 max-h-72 overflow-x-auto overflow-y-auto px-2.5 py-2 font-mono text-caption leading-[18px] whitespace-pre-wrap text-muted-foreground max-md:whitespace-pre">
+            {output}
+          </pre>
+        </div>
       )}
     </div>
   );
@@ -456,7 +494,7 @@ function FileChangeCard({
             <button
               type="button"
               disabled={onOpen === undefined}
-              className="flex h-7 w-full items-center gap-2 rounded-sm px-2 text-left text-small outline-none enabled:hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+              className="flex h-7 w-full items-center gap-2 rounded-sm px-2 text-left text-small outline-none enabled:hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11"
               onClick={() => onOpen?.(change.path)}
               title={onOpen === undefined ? displayPath(change.path) : text.viewInInspector(displayPath(change.path))}
             >

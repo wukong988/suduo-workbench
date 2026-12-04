@@ -6,13 +6,13 @@ import { CheckIcon, MessagesSquareIcon, PlusIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+  AdaptiveDialog,
+  AdaptiveDialogContent,
+  AdaptiveDialogDescription,
+  AdaptiveDialogFooter,
+  AdaptiveDialogHeader,
+  AdaptiveDialogTitle,
+} from "@/components/ui/adaptive-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { api } from "../../../api/client.js";
@@ -187,12 +187,12 @@ export function NewRoomSessionDialog({
   };
 
   return (
-    <Dialog open onOpenChange={(next) => { if (!next && !creating) onClose(); }}>
-      <DialogContent size="sm" data-testid="new-session-mention-dialog" data-purpose={purpose}>
-        <DialogHeader>
-          <DialogTitle>{purposeText.title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
-        </DialogHeader>
+    <AdaptiveDialog open onOpenChange={(next) => { if (!next && !creating) onClose(); }}>
+      <AdaptiveDialogContent size="sm" data-testid="new-session-mention-dialog" data-purpose={purpose}>
+        <AdaptiveDialogHeader>
+          <AdaptiveDialogTitle>{purposeText.title}</AdaptiveDialogTitle>
+          <AdaptiveDialogDescription>{description}</AdaptiveDialogDescription>
+        </AdaptiveDialogHeader>
         <div className="flex flex-col gap-2">
           {agentList.isPending ? (
             <div className="flex flex-col gap-2" aria-busy="true" aria-label={sharedText.loading}>
@@ -229,7 +229,7 @@ export function NewRoomSessionDialog({
                     data-testid="new-session-agent-option"
                     data-agent-id={agent.id}
                     className={cn(
-                      "flex h-9 items-center gap-2 rounded-md border px-3 text-left text-small outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                      "flex h-9 items-center gap-2 rounded-md border px-3 text-left text-small outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11",
                       checked ? "border-primary bg-primary-soft text-foreground" : "border-border bg-card text-foreground hover:bg-muted",
                       !usable && "cursor-not-allowed text-subtle-foreground opacity-60 hover:bg-card",
                     )}
@@ -246,13 +246,14 @@ export function NewRoomSessionDialog({
           )}
           {error === null ? null : <InlineError kind={error.kind}>{sharedText.createFailed(error.message)}</InlineError>}
         </div>
-        <DialogFooter>
-          <Button type="button" variant="secondary" disabled={creating} onClick={onClose}>
+        <AdaptiveDialogFooter>
+          <Button type="button" variant="secondary" className="max-md:min-h-11" disabled={creating} onClick={onClose}>
             {sharedText.cancel}
           </Button>
           <Button
             type="button"
             variant="primary"
+            className="max-md:min-h-11"
             disabled={!canSubmit}
             loading={creating}
             data-testid="new-session-mention-submit"
@@ -260,9 +261,9 @@ export function NewRoomSessionDialog({
           >
             {purposeText.submit}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </AdaptiveDialogFooter>
+      </AdaptiveDialogContent>
+    </AdaptiveDialog>
   );
 }
 
@@ -304,12 +305,12 @@ export function SendToSessionDialog({
   const items = sessionsQuery.data?.items ?? [];
 
   return (
-    <Dialog open onOpenChange={(next) => { if (!next) onClose(); }}>
-      <DialogContent size="sm" data-testid="send-to-session-dialog" data-mode={mode}>
-        <DialogHeader>
-          <DialogTitle>{mode === "quote" ? text.quoteTitle : text.title}</DialogTitle>
-          <DialogDescription>{text.description}</DialogDescription>
-        </DialogHeader>
+    <AdaptiveDialog open onOpenChange={(next) => { if (!next) onClose(); }}>
+      <AdaptiveDialogContent size="sm" data-testid="send-to-session-dialog" data-mode={mode}>
+        <AdaptiveDialogHeader>
+          <AdaptiveDialogTitle>{mode === "quote" ? text.quoteTitle : text.title}</AdaptiveDialogTitle>
+          <AdaptiveDialogDescription>{text.description}</AdaptiveDialogDescription>
+        </AdaptiveDialogHeader>
         <div className="flex max-h-72 flex-col gap-1 overflow-y-auto" role="listbox" aria-label={text.listLabel}>
           {sessionsQuery.isPending ? (
             <div className="flex flex-col gap-2" aria-busy="true" aria-label={text.loading}>
@@ -337,7 +338,7 @@ export function SendToSessionDialog({
                 role="option"
                 aria-selected={false}
                 data-testid="send-to-session-new"
-                className="mt-1 flex min-h-9 w-full items-center gap-2 rounded-md border border-dashed border-border px-3 py-1.5 text-left text-small font-medium text-primary-text outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                className="mt-1 flex min-h-9 w-full items-center gap-2 rounded-md border border-dashed border-border px-3 py-1.5 text-left text-small font-medium text-primary-text outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11"
                 onClick={() => setCreatingNew(true)}
               >
                 <PlusIcon className="size-3.5 shrink-0" aria-hidden="true" />
@@ -346,13 +347,13 @@ export function SendToSessionDialog({
             </>
           )}
         </div>
-        <DialogFooter>
-          <Button type="button" variant="secondary" onClick={onClose}>
+        <AdaptiveDialogFooter>
+          <Button type="button" variant="secondary" className="max-md:min-h-11" onClick={onClose}>
             {text.cancel}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </AdaptiveDialogFooter>
+      </AdaptiveDialogContent>
+    </AdaptiveDialog>
   );
 }
 
@@ -376,7 +377,7 @@ function SessionOptionRow({ item, onSelect }: { item: MyRoomSessionDto; onSelect
       data-session-id={item.sessionId}
       data-archived={archived ? "true" : "false"}
       className={cn(
-        "flex min-h-9 w-full items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-left text-small outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+        "flex min-h-9 w-full items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-left text-small outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11",
         archived
           ? "cursor-not-allowed text-subtle-foreground opacity-60"
           : "text-foreground hover:bg-muted",

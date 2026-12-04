@@ -14,13 +14,13 @@ import { showMessage } from "../../ui/message.js";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+  AdaptiveDialog as Dialog,
+  AdaptiveDialogContent as DialogContent,
+  AdaptiveDialogDescription as DialogDescription,
+  AdaptiveDialogFooter as DialogFooter,
+  AdaptiveDialogHeader as DialogHeader,
+  AdaptiveDialogTitle as DialogTitle,
+} from "@/components/ui/adaptive-dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";

@@ -2,7 +2,7 @@ import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { formatExternalItemNumber, formatRequirementNumber } from "@suduo/cloud-contracts";
 import type { SessionListItemDto, WorkbenchActionDto } from "@suduo/client-contracts";
-import { AlertTriangleIcon, ArrowRightIcon, CheckCircle2Icon, FolderXIcon, HandIcon, HourglassIcon, ListChecksIcon, MessageSquareTextIcon, RefreshCwIcon, ScanSearchIcon, SparklesIcon, XIcon } from "lucide-react";
+import { AlertTriangleIcon, ArrowRightIcon, CheckCircle2Icon, FolderXIcon, HourglassIcon, ListChecksIcon, MessageSquareTextIcon, RefreshCwIcon, SparklesIcon, XIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../../api/client.js";
 import { invalidateMappingCaches } from "../../app/mapping-cache.js";
@@ -28,6 +28,8 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusIcon } from "@/components/ui/status-icon";
 import { cn } from "@/lib/utils";
+import { AttentionKindIcon } from "../attention/presentation.js";
+import { attentionQuery } from "../attention/queries.js";
 import { DirectoryPicker } from "../requirements/components/DirectoryPicker.js";
 import { localAgentsQuery, needsAttention } from "../agents/queries.js";
 import { openSettings } from "../agents/ReadinessCard.js";
@@ -83,18 +85,26 @@ export function MyWorkPage() {
   const [refreshing, setRefreshing] = useState(false);
 
   const data = useMyWorkData();
-  const { workbench, attention } = data;
+  const { serverAttention, workbench, attention } = data;
   const sessionList = useInfiniteQuery(sessionListQuery("active"));
   const leftProject = useLeftProjectCheck();
   // 一个项目都没有（新注册、还没被加进任何项目，项目成员与角色 4.2）：顶上说明怎么办。
   const allProjects = useProjects();
   const noProjects = allProjects.data !== undefined && allProjects.data.length === 0;
 
-  // 整个工作台接口都没拿到（断网、本机服务出错）：各区块显示「暂不可用」，不能掉进「都处理完了」的空态。
+  // 整个工作台或汇总接口都没拿到（断网、本机服务出错）：各区块显示「暂不可用」，不能掉进「都处理完了」的空态。
+  const attentionFailed = serverAttention.isError && serverAttention.data === undefined;
+  const attentionError = attentionFailed ? classifyFailure(serverAttention.error).message : null;
   const workbenchFailed = workbench.isError && workbench.data === undefined;
   const workbenchError = workbenchFailed ? classifyFailure(workbench.error).message : null;
-  const actionsError = workbenchError ?? (workbench.data?.actions.status === "unavailable" ? workbench.data.actions.error.message : null);
+  const actionsError =
+    attentionError ??
+    workbenchError ??
+    (workbench.data?.actions.status === "unavailable" ? workbench.data.actions.error.message : null);
   const workingError = workbenchError ?? (workbench.data?.requirements.status === "unavailable" ? workbench.data.requirements.error.message : null);
+  const actionsPending =
+    (serverAttention.isPending && serverAttention.data === undefined) ||
+    (workbench.isPending && workbench.data === undefined);
   const sessions = flattenSessions(sessionList.data);
   const shownSessions = sessionsToShow(sessions);
   // 「进行中」只数在跑和等你确认的；出了问题的排在前面，但不算进行中。
@@ -109,6 +119,7 @@ export function MyWorkPage() {
     setRefreshing(true);
     try {
       await Promise.all([
+        queryClient.invalidateQueries({ queryKey: attentionQuery.queryKey }),
         queryClient.invalidateQueries({ queryKey: workbenchQuery.queryKey }),
         queryClient.invalidateQueries({ queryKey: sessionListQuery("active").queryKey }),
         ...data.projects.flatMap((item) => [
@@ -120,6 +131,7 @@ export function MyWorkPage() {
       setRefreshing(false);
     }
   };
+  const openUrl = (url: string) => void navigate({ href: url });
   const openSession = (sessionId: string) => void navigate({ to: "/sessions/$sessionId", params: { sessionId } });
   const openRequirement = (remoteProjectId: string, ref: string) =>
     void navigate({ to: "/p/$projectId/requirements/$number", params: { projectId: remoteProjectId, number: ref } });
@@ -144,10 +156,18 @@ export function MyWorkPage() {
         <SetupChecklist mappingCount={settings.data?.mappingCount ?? null} onNavigate={(step) => void navigate({ to: "/setup", search: { step } })} />
 
         <Block title={text.attention.title} count={attention.length} data-testid="workbench-actions">
-          {workbench.isPending ? (
+          {actionsPending ? (
             <RowsSkeleton rows={2} />
           ) : actionsError !== null ? (
-            <Unavailable label={text.attention.unavailableLabel} message={actionsError} onRetry={() => void workbench.refetch()} announce />
+            <Unavailable
+              label={text.attention.unavailableLabel}
+              message={actionsError}
+              onRetry={() => {
+                void serverAttention.refetch();
+                void workbench.refetch();
+              }}
+              announce
+            />
           ) : attention.length === 0 ? (
             <p className="m-0 flex items-center gap-2 py-2 text-small text-muted-foreground">
               <CheckCircle2Icon className="size-4 text-success" aria-hidden="true" />
@@ -159,7 +179,7 @@ export function MyWorkPage() {
                 <AttentionRow
                   key={item.key}
                   item={item}
-                  onOpenSession={openSession}
+                  onOpenUrl={openUrl}
                   onOpenRequirement={(requirementProjectId, requirementId) => openRequirement(requirementProjectId, requirementId)}
                   onFixMapping={setMappingToFix}
                 />
@@ -313,12 +333,12 @@ function Unavailable({ label, message, onRetry, announce = true }: { label: stri
 
 function AttentionRow({
   item,
-  onOpenSession,
+  onOpenUrl,
   onOpenRequirement,
   onFixMapping,
 }: {
   item: AttentionItem;
-  onOpenSession(sessionId: string): void;
+  onOpenUrl(url: string): void;
   onOpenRequirement(remoteProjectId: string, requirementId: string): void;
   onFixMapping(action: Extract<WorkbenchActionDto, { kind: "invalid_mapping" }>): void;
 }) {
@@ -347,33 +367,30 @@ function AttentionRow({
     </li>
   );
   switch (item.kind) {
-    case "pending_approval":
-      return row({
-        icon: <HandIcon className="size-4 shrink-0 text-warning" aria-hidden="true" />,
-        title: text.pendingApproval.title(item.action.sessionTitle),
-        detail: `${item.action.projectName ?? fallback.localProject} · ${text.pendingApproval.count(item.action.pendingApprovals)}${item.action.lastActivityAt === null ? "" : ` · ${formatRelativeTime(item.action.lastActivityAt)}`}`,
-        action: text.pendingApproval.action,
-        onClick: () => onOpenSession(item.action.sessionId),
-        testId: `workbench-action-pending_approval-${item.action.sessionId}`,
-      });
+    case "approval":
     case "failed_turn":
+    case "review":
+    case "delegation_verdict":
+    case "room_mention":
+    case "change_proposal": {
+      const actionLabel =
+        item.kind === "approval"
+          ? text.pendingApproval.action
+          : item.kind === "failed_turn"
+            ? text.failedTurn.action
+            : item.kind === "review"
+              ? text.pendingReview.action
+              : text.handleAction;
+      const detail = [item.item.summary.trim(), formatRelativeTime(item.item.createdAt)].filter(Boolean).join(" · ");
       return row({
-        icon: <AlertTriangleIcon className="size-4 shrink-0 text-danger" aria-hidden="true" />,
-        title: text.failedTurn.title(item.action.sessionTitle),
-        detail: `${item.action.projectName ?? fallback.localProject}${item.action.lastActivityAt === null ? "" : ` · ${formatRelativeTime(item.action.lastActivityAt)}`}`,
-        action: text.failedTurn.action,
-        onClick: () => onOpenSession(item.action.sessionId),
-        testId: `workbench-action-failed_turn-${item.action.sessionId}`,
+        icon: <AttentionKindIcon kind={item.kind} />,
+        title: item.item.title,
+        detail,
+        action: actionLabel,
+        onClick: () => onOpenUrl(item.item.url),
+        testId: `workbench-action-${item.kind}-${item.item.id}`,
       });
-    case "pending_review":
-      return row({
-        icon: <ScanSearchIcon className="size-4 shrink-0 text-primary-text" aria-hidden="true" />,
-        title: text.pendingReview.title(item.action.sessionTitle),
-        detail: `${item.action.projectName ?? fallback.localProject} · ${text.pendingReview.detail(item.action.agentName, item.action.findings)} · ${formatRelativeTime(item.action.finishedAt)}`,
-        action: text.pendingReview.action,
-        onClick: () => onOpenSession(item.action.sessionId),
-        testId: `workbench-action-pending_review-${item.action.reviewId}`,
-      });
+    }
     case "drift":
       return row({
         icon: <SparklesIcon className="size-4 shrink-0 text-primary-text" aria-hidden="true" />,

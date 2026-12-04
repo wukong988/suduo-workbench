@@ -15,13 +15,18 @@ import { shouldSubmitOnEnter, useTouchDevice } from "../app/touch.js";
 import { formatBytes, formatDuration, isSubPath, messageOf } from "../ui/format.js";
 import {
   ArrowUpIcon,
+  AtSignIcon,
+  CameraIcon,
+  ChevronDownIcon,
   FileIcon,
   FileTextIcon,
   HashIcon,
   ImageIcon,
+  ListOrderedIcon,
   MessageSquareTextIcon,
   MessagesSquareIcon,
   PaperclipIcon,
+  PlusIcon,
   SplitIcon,
   SquareIcon,
   XIcon,
@@ -30,6 +35,14 @@ import {
 import { appendDraftText, roomLinkText, sessionLinkText, topicPreviewText } from "../features/sessions/session-links.js";
 import type { SessionUiStatus } from "../ui/session-status.js";
 import type { ContextUsage } from "../event-projection/timeline.js";
+import { useLayoutTier } from "../ui/layout-tier.js";
+import { useKeyboardOpen } from "../ui/use-visual-viewport.js";
+import {
+  BottomSheet,
+  BottomSheetContent,
+  BottomSheetHeader,
+  BottomSheetTitle,
+} from "@/components/ui/bottom-sheet";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { ImageLightboxDialog } from "./ImageLightbox.js";
@@ -205,10 +218,21 @@ export function Composer(props: {
   onOpenAttachment?(relativePath: string): void;
   /** 覆盖默认占位提示（如空闲成员空状态）。 */
   placeholder?: string;
+  /** 手机档下方「模型 · 档位」摘要行与打开设置面板的回调（由宿主 SessionRuntime 组装）。 */
+  mobileSettings?: {
+    summary: string;
+    onOpen(): void;
+  };
 }) {
   const t = useT();
   const copy = t.workbench.composer;
+  const mobileCopy = t.conversation.mobile.composer;
   const touch = useTouchDevice();
+  const phone = useLayoutTier() === "phone";
+  const keyboardOpen = useKeyboardOpen();
+  const [plusOpen, setPlusOpen] = useState(false);
+  const [queueSheetOpen, setQueueSheetOpen] = useState(false);
+  const [fallbackSettingsOpen, setFallbackSettingsOpen] = useState(false);
   const carryKey = `composer:${props.sessionId}`;
   const carried = useCarried<ComposerCarry>(carryKey);
   /** 切走前存下的草稿（composer-drafts.ts）：挂上时读一次；切语言带过来的那份优先。 */
@@ -249,6 +273,8 @@ export function Composer(props: {
   const appliedDraftKey = useRef<string | number | undefined>(undefined);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
+  const galleryInputRef = useRef<HTMLInputElement>(null);
   const pendingCaret = useRef<number | null>(null);
   const indexProject = useRef("");
   /** 输入框里的草稿属于哪个会话：换会话那一次渲染里字还是上一个会话的，不能存到新会话名下。 */
@@ -273,13 +299,14 @@ export function Composer(props: {
     const element = textareaRef.current;
     if (element) {
       element.style.height = "auto";
-      element.style.height = `${String(Math.min(element.scrollHeight, 220))}px`;
+      const maxHeight = phone ? 144 : 220;
+      element.style.height = `${String(Math.min(element.scrollHeight, maxHeight))}px`;
       if (pendingCaret.current !== null) {
         element.setSelectionRange(pendingCaret.current, pendingCaret.current);
         pendingCaret.current = null;
       }
     }
-  }, [text]);
+  }, [text, phone]);
 
   useEffect(() => {
     sessionRef.current = props.sessionId;
@@ -994,6 +1021,411 @@ export function Composer(props: {
   const selectedSkill = props.skills.find(
     (skill) => skill.path === props.skillPath,
   );
+
+  const insertMobileTrigger = (kind: "file" | "skill") => {
+    setPlusOpen(false);
+    if (kind === "skill") {
+      const next = text.startsWith("/") ? text : `/${text}`;
+      setText(next);
+      pendingCaret.current = 1;
+      setPalette({ kind: "skill", query: "", tokenStart: 0, caret: 1, index: 0 });
+    } else {
+      const element = textareaRef.current;
+      const caret = element?.selectionStart ?? text.length;
+      const prefix = text.slice(0, caret);
+      const needsSpace = prefix.length > 0 && !/[\s（(【"'`：:，,、]$/u.test(prefix);
+      const inserted = needsSpace ? " @" : "@";
+      const next = prefix + inserted + text.slice(caret);
+      const tokenStart = prefix.length + (needsSpace ? 1 : 0);
+      const nextCaret = tokenStart + 1;
+      setText(next);
+      pendingCaret.current = nextCaret;
+      setPalette({ kind: "file", query: "", tokenStart, caret: nextCaret, index: 0 });
+      ensureFileIndex();
+      ensureReferable();
+      ensureReferableRooms();
+    }
+    window.requestAnimationFrame(() => textareaRef.current?.focus());
+  };
+
+  if (phone) {
+    const hasQueue = props.queue !== undefined && (props.queue.items.length > 0 || props.queue.status === "paused");
+    const showStopPrimary = props.runState !== undefined && isActiveRun(props.runState.status) && !canSend;
+    const usageWindow = props.usage?.contextWindow ?? null;
+    const usagePercent =
+      props.usage !== undefined && props.usage !== null && usageWindow !== null && usageWindow > 0
+        ? Math.min(100, Math.round((props.usage.usedTokens / usageWindow) * 100))
+        : null;
+    const hasSettingsBar =
+      !keyboardOpen &&
+      (props.mobileSettings !== undefined ||
+        usagePercent !== null ||
+        props.settingsSlot !== undefined ||
+        props.modelSlot !== undefined);
+
+    return (
+      <div className="relative w-full" data-testid="mobile-composer">
+        {/* 排队一行摘要（技术设计 §三） */}
+        {hasQueue && props.queue !== undefined ? (
+          <button
+            type="button"
+            data-testid="mobile-queue-bar"
+            onClick={() => setQueueSheetOpen(true)}
+            className="mb-2 flex min-h-10 w-full items-center gap-2 rounded-lg border border-border bg-card px-3 text-left text-small text-foreground outline-none active:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <ListOrderedIcon className="size-4 shrink-0 text-subtle-foreground" aria-hidden="true" />
+            <span className="min-w-0 flex-1 truncate font-medium">
+              {props.queue.status === "paused"
+                ? `${mobileCopy.queuePaused} · ${mobileCopy.queueBar(props.queue.items.length)}`
+                : mobileCopy.queueBar(props.queue.items.length)}
+            </span>
+            <span className="shrink-0 text-caption font-medium text-primary-text">{mobileCopy.queueManage}</span>
+          </button>
+        ) : null}
+
+        {maybeSent !== null ? (
+          <div
+            className="mb-2 flex items-start gap-2 rounded-md bg-warning-soft px-3 py-2 text-caption text-foreground"
+            data-testid="composer-maybe-sent"
+            role="status"
+          >
+            <span className="flex-1">{copy.maybeSent}</span>
+            <button
+              type="button"
+              className="shrink-0 rounded-xs px-1 text-muted-foreground outline-none"
+              onClick={() => setMaybeSent(null)}
+            >
+              {copy.maybeSentDismiss}
+            </button>
+          </div>
+        ) : null}
+
+        {/* 手机档待审批时审批坞就在输入框正上方，不再重复占一行「等你确认 · 去看看」 */}
+        {props.runState?.status === "approval" ? null : <RunStatusLine runState={props.runState} />}
+
+        {/* @ 与 / 候选全宽显示在输入框上方 */}
+        {palette ? (
+          <div
+            className="absolute inset-x-0 bottom-[calc(100%+6px)] z-30 max-h-72 overflow-y-auto rounded-xl border border-border bg-popover p-1.5 shadow-3"
+            role="listbox"
+            aria-label={copy.palette.label}
+            data-testid="mobile-composer-palette"
+          >
+            <div className="flex items-center justify-between px-2.5 py-1 text-caption text-subtle-foreground">
+              <span className="font-medium text-muted-foreground">
+                {palette.kind === "skill" ? copy.palette.skillTitle : copy.palette.fileTitle}
+              </span>
+            </div>
+            {palette.kind === "file" && fileIndex?.status === "loading" ? <PaletteNote>{copy.palette.indexing}</PaletteNote> : null}
+            {palette.kind === "file" && fileIndex?.status === "error" ? <PaletteNote>{copy.palette.indexFailed}</PaletteNote> : null}
+            {paletteItems.length === 0 && palette.kind === "skill" ? (
+              <PaletteNote>{props.skills.length === 0 ? copy.palette.noSkills : copy.palette.noMatches}</PaletteNote>
+            ) : null}
+            {paletteItems.length === 0 && palette.kind === "file" && fileIndex?.status === "ready" ? (
+              <PaletteNote>{copy.palette.noMatches}</PaletteNote>
+            ) : null}
+            {paletteItems.map((item, itemIndex) => (
+              <Fragment key={item.key}>
+                {item.group !== undefined && item.group !== paletteItems[itemIndex - 1]?.group ? (
+                  <div
+                    role="presentation"
+                    className="px-2.5 pt-2 pb-0.5 text-caption font-medium text-subtle-foreground"
+                    data-testid="palette-group"
+                  >
+                    {item.group}
+                  </div>
+                ) : null}
+                <button
+                  type="button"
+                  role="option"
+                  data-testid="palette-item"
+                  aria-selected={itemIndex === palette.index}
+                  className={cn(
+                    "flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-small text-foreground active:bg-popover-hover [&_svg]:shrink-0 [&_svg]:text-subtle-foreground",
+                    itemIndex === palette.index && "bg-popover-hover",
+                  )}
+                  onMouseDown={(event) => {
+                    event.preventDefault();
+                    item.apply();
+                  }}
+                >
+                  {item.node}
+                </button>
+              </Fragment>
+            ))}
+            {palette.kind === "file" && fileIndex?.truncated ? <PaletteNote>{copy.palette.truncated}</PaletteNote> : null}
+          </div>
+        ) : null}
+
+        {/* 已选技能与附件 chips */}
+        {attachments.length > 0 || selectedSkill ? (
+          <div className="mb-2 flex flex-wrap gap-1.5">
+            {selectedSkill ? (
+              <span
+                className="inline-flex h-7 items-center gap-1 rounded-md bg-primary-soft pr-1 pl-2 text-caption font-medium text-primary-text"
+                data-testid="skill-chip"
+              >
+                <ZapIcon size={12} />
+                {selectedSkill.name}
+                {!isSubPath(selectedSkill.path, props.projectRoot) ? (
+                  <span className="font-normal opacity-80">{copy.globalSkill}</span>
+                ) : null}
+                <ChipRemove label={copy.removeSkill} disabled={props.disabled} onClick={() => props.onSkillPath("")} />
+              </span>
+            ) : null}
+            {attachments.map((attachment) => (
+              <DraftAttachmentChip
+                key={attachment.id}
+                attachment={attachment}
+                projectId={props.projectId}
+                copy={copy}
+                disabled={props.disabled}
+                onPreviewImage={(target) => setPreviewImage(target)}
+                onOpenFile={props.onOpenAttachment}
+                onRemove={() => setAttachments((current) => current.filter((item) => item.id !== attachment.id))}
+              />
+            ))}
+          </div>
+        ) : null}
+
+        {/* 隐藏文件选择器：拍照 / 相册 / 文件 */}
+        <input
+          ref={cameraInputRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          hidden
+          disabled={props.disabled}
+          data-testid="mobile-camera-input"
+          onChange={onPickFiles}
+        />
+        <input
+          ref={galleryInputRef}
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          disabled={props.disabled}
+          data-testid="mobile-gallery-input"
+          onChange={onPickFiles}
+        />
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          hidden
+          disabled={props.disabled}
+          data-testid="mobile-file-input"
+          onChange={onPickFiles}
+        />
+
+        {/* 一行：［＋］［输入框（随内容增高到 6 行）］［发送 / 停止］ */}
+        <div className="flex items-end gap-2" data-testid="mobile-composer-row">
+          <button
+            type="button"
+            aria-label={mobileCopy.plusLabel}
+            data-testid="mobile-composer-plus"
+            disabled={props.disabled || uploading}
+            onClick={() => setPlusOpen(true)}
+            className="inline-flex size-11 shrink-0 items-center justify-center rounded-xl border border-border bg-muted text-foreground outline-none transition-colors active:bg-muted-strong focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45"
+          >
+            {uploading ? <Spinner size="sm" /> : <PlusIcon className="size-5" aria-hidden="true" />}
+          </button>
+
+          <div className="flex min-h-11 min-w-0 flex-1 items-center rounded-xl border border-border bg-card px-3 py-2 transition-colors focus-within:border-border-strong">
+            <label htmlFor={`composer-${props.sessionId}`} className="sr-only">
+              {copy.messageLabel}
+            </label>
+            <textarea
+              id={`composer-${props.sessionId}`}
+              ref={textareaRef}
+              rows={1}
+              data-testid="message-input"
+              value={text}
+              disabled={props.disabled}
+              onChange={onTextChange}
+              onPaste={onPaste}
+              onKeyDown={onKeyDown}
+              onBlur={() => setPalette(null)}
+              className="block max-h-[144px] min-h-[24px] w-full resize-none overflow-y-auto border-0 bg-transparent p-0 text-[16px] leading-[22px] text-foreground outline-none placeholder:text-subtle-foreground disabled:cursor-not-allowed disabled:opacity-60"
+              placeholder={
+                props.placeholder !== undefined
+                  ? props.placeholder
+                  : selectedSkill
+                    ? copy.placeholder.withSkill(selectedSkill.name)
+                    : mobileCopy.placeholder
+              }
+            />
+          </div>
+
+          {showStopPrimary && props.runState !== undefined ? (
+            <button
+              type="button"
+              data-testid="interrupt-turn"
+              disabled={props.runState.stopping}
+              aria-label={props.runState.stopping ? copy.stoppingLabel : copy.stopLabel}
+              onClick={props.runState.onStop}
+              className="inline-flex size-11 shrink-0 items-center justify-center rounded-xl border border-border bg-card text-foreground outline-none active:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+            >
+              {props.runState.stopping ? <Spinner size="sm" /> : <SquareIcon className="size-4 fill-current" aria-hidden="true" />}
+            </button>
+          ) : (
+            <button
+              type="button"
+              data-testid="send-message"
+              disabled={!canSend}
+              aria-label={copy.send}
+              onClick={() => {
+                if (queueActive && props.queue !== undefined) enqueue();
+                else void send();
+              }}
+              className="inline-flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground outline-none transition-colors active:bg-primary-hover focus-visible:ring-2 focus-visible:ring-ring disabled:bg-muted-strong disabled:text-disabled-foreground"
+            >
+              {sending ? <Spinner size="sm" /> : <ArrowUpIcon className="size-5" aria-hidden="true" />}
+            </button>
+          )}
+        </div>
+
+        {/* 下面一行：模型 · 档位 · 上下文（键盘弹起时隐藏，对照原型 08 / 11） */}
+        {hasSettingsBar ? (
+          <button
+            type="button"
+            data-testid="mobile-composer-settings-bar"
+            onClick={() => {
+              if (props.mobileSettings !== undefined) props.mobileSettings.onOpen();
+              else setFallbackSettingsOpen(true);
+            }}
+            className="mt-1.5 flex min-h-9 w-full items-center gap-2 rounded-md px-1 text-left text-small text-muted-foreground outline-none active:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span className="inline-flex min-w-0 flex-1 items-center gap-1">
+              <span className="truncate">{props.mobileSettings?.summary ?? mobileCopy.settingsTitle}</span>
+              <ChevronDownIcon className="size-3.5 shrink-0 opacity-70" aria-hidden="true" />
+            </span>
+            {usagePercent === null ? null : (
+              <span className="inline-flex shrink-0 items-center gap-2" data-testid="context-ring">
+                <span className="h-1.5 w-12 overflow-hidden rounded-full bg-muted-strong" aria-hidden="true">
+                  <span
+                    className={cn(
+                      "block h-full rounded-full",
+                      usagePercent >= 90 ? "bg-danger" : usagePercent >= 80 ? "bg-warning" : "bg-primary",
+                    )}
+                    style={{ width: `${String(usagePercent)}%` }}
+                  />
+                </span>
+                <span className="font-mono text-caption text-subtle-foreground">{usagePercent}%</span>
+              </span>
+            )}
+          </button>
+        ) : null}
+
+        {/* 「＋」底部面板：拍照 / 相册 / 文件 / @ / /（对照原型 09） */}
+        <BottomSheet open={plusOpen} onOpenChange={setPlusOpen}>
+          <BottomSheetContent showCloseButton data-testid="mobile-plus-sheet">
+            <BottomSheetHeader>
+              <BottomSheetTitle>{mobileCopy.plusTitle}</BottomSheetTitle>
+            </BottomSheetHeader>
+            <div className="grid grid-cols-3 gap-2.5 pb-1">
+              <button
+                type="button"
+                data-testid="mobile-plus-camera"
+                onClick={() => {
+                  setPlusOpen(false);
+                  cameraInputRef.current?.click();
+                }}
+                className="flex min-h-[76px] flex-col items-center justify-center gap-1.5 rounded-xl border border-border bg-card px-2 py-3 text-small font-medium text-foreground active:bg-muted"
+              >
+                <CameraIcon className="size-5 text-foreground" aria-hidden="true" />
+                <span>{mobileCopy.camera}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="mobile-plus-gallery"
+                onClick={() => {
+                  setPlusOpen(false);
+                  galleryInputRef.current?.click();
+                }}
+                className="flex min-h-[76px] flex-col items-center justify-center gap-1.5 rounded-xl border border-border bg-card px-2 py-3 text-small font-medium text-foreground active:bg-muted"
+              >
+                <ImageIcon className="size-5 text-foreground" aria-hidden="true" />
+                <span>{mobileCopy.gallery}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="mobile-plus-file"
+                onClick={() => {
+                  setPlusOpen(false);
+                  fileInputRef.current?.click();
+                }}
+                className="flex min-h-[76px] flex-col items-center justify-center gap-1.5 rounded-xl border border-border bg-card px-2 py-3 text-small font-medium text-foreground active:bg-muted"
+              >
+                <FileTextIcon className="size-5 text-foreground" aria-hidden="true" />
+                <span>{mobileCopy.file}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="mobile-plus-mention"
+                onClick={() => insertMobileTrigger("file")}
+                className="flex min-h-[76px] flex-col items-center justify-center gap-1.5 rounded-xl border border-border bg-card px-2 py-3 text-small font-medium text-foreground active:bg-muted"
+              >
+                <AtSignIcon className="size-5 text-foreground" aria-hidden="true" />
+                <span>{mobileCopy.mention}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="mobile-plus-skills"
+                onClick={() => insertMobileTrigger("skill")}
+                className="flex min-h-[76px] flex-col items-center justify-center gap-1.5 rounded-xl border border-border bg-card px-2 py-3 text-small font-medium text-foreground active:bg-muted"
+              >
+                <ZapIcon className="size-5 text-foreground" aria-hidden="true" />
+                <span>{mobileCopy.skills}</span>
+              </button>
+            </div>
+          </BottomSheetContent>
+        </BottomSheet>
+
+        {/* 排队管理底部面板 */}
+        {props.queue !== undefined ? (
+          <BottomSheet open={queueSheetOpen} onOpenChange={setQueueSheetOpen}>
+            <BottomSheetContent showCloseButton data-testid="mobile-queue-sheet">
+              <BottomSheetHeader>
+                <BottomSheetTitle>{mobileCopy.queueTitle}</BottomSheetTitle>
+              </BottomSheetHeader>
+              <QueuePanel
+                sessionId={props.sessionId}
+                queue={props.queue}
+                onTake={(id) => {
+                  takeFromQueue(id);
+                  setQueueSheetOpen(false);
+                }}
+              />
+            </BottomSheetContent>
+          </BottomSheet>
+        ) : null}
+
+        {/* 独立使用 Composer（未传 mobileSettings）时的兜底设置面板 */}
+        {props.mobileSettings === undefined && (props.settingsSlot !== undefined || props.modelSlot !== undefined) ? (
+          <BottomSheet open={fallbackSettingsOpen} onOpenChange={setFallbackSettingsOpen}>
+            <BottomSheetContent showCloseButton data-testid="mobile-composer-fallback-settings">
+              <BottomSheetHeader>
+                <BottomSheetTitle>{mobileCopy.settingsTitle}</BottomSheetTitle>
+              </BottomSheetHeader>
+              <div className="flex flex-wrap items-center gap-2">
+                {props.settingsSlot}
+                {props.modelSlot}
+              </div>
+            </BottomSheetContent>
+          </BottomSheet>
+        ) : null}
+
+        <ImageLightboxDialog
+          open={previewImage !== null}
+          onOpenChange={(open) => !open && setPreviewImage(null)}
+          title={previewImage?.title ?? ""}
+          src={previewImage?.src ?? ""}
+        />
+      </div>
+    );
+  }
 
   return (
     <div

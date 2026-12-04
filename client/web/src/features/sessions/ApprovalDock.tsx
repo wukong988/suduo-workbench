@@ -12,22 +12,38 @@ import {
   type LarkChangePreviewDto,
   type LarkCommentPreviewDto,
   type RequirementCreatePreviewDto,
+  type RuntimeApprovalMode,
   type SuDuoToolConfirmationDto,
   type ToolCallConfirmationDto,
 } from "@suduo/client-contracts";
 import { formatRequirementNumber } from "@suduo/cloud-contracts";
-import { ChevronDownIcon, ChevronRightIcon, FileDiffIcon, HandIcon, InfoIcon, MessageSquareIcon, SendIcon, Trash2Icon, WrenchIcon } from "lucide-react";
+import {
+  AlertTriangleIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  FileDiffIcon,
+  HandIcon,
+  InfoIcon,
+  MessageSquareIcon,
+  MoreHorizontalIcon,
+  SendIcon,
+  Trash2Icon,
+  WrenchIcon,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { FileChangeEntry } from "../../event-projection/timeline.js";
+import { ConfirmDialog } from "../../feedback/components/index.js";
 import { Button } from "@/components/ui/button";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+  AdaptiveMenu,
+  AdaptiveMenuContent,
+  AdaptiveMenuItem,
+  AdaptiveMenuTrigger,
+} from "@/components/ui/adaptive-menu";
 import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/utils";
+import { useLayoutTier } from "../../ui/layout-tier.js";
+import { useKeyboardOpen } from "../../ui/use-visual-viewport.js";
 import { describePermissions } from "../../event-projection/shared.js";
 import {
   duplicateNotice,
@@ -107,10 +123,13 @@ export function ApprovalDock({
   onViewPatch,
   displayPath = (path) => path,
   agentName = null,
+  sessionApprovalMode,
 }: {
   approvals: ApprovalDto[];
   /** 这个会话的 Agent 的名字（标题写「Claude Code 想运行命令」）；委派来的审批用来源里的名字。 */
   agentName?: string | null;
+  /** 当前会话权限档位：完全访问档下的审批在手机档按危险操作处理并二次确认（技术设计 §三）。 */
+  sessionApprovalMode?: RuntimeApprovalMode;
   onDecide(approval: ApprovalDto, decision: ApprovalDecisionInput, optionId?: string): Promise<void>;
   /** 文件改动审批要改的文件（从同一 item 的改动卡取；v2 审批请求本身不带文件列表）。 */
   changesFor?(approval: ApprovalDto): FileChangeEntry[];
@@ -120,9 +139,19 @@ export function ApprovalDock({
 }) {
   const t = useT();
   const text = t.conversation.approval;
+  const mobileText = t.conversation.mobile.approval;
+  const phone = useLayoutTier() === "phone";
+  const keyboardOpen = useKeyboardOpen();
   const ordered = [...approvals].sort((left, right) => left.requestedAt - right.requestedAt);
   const current = ordered[0];
   const [deciding, setDeciding] = useState<ApprovalDecisionInput | null>(null);
+  const [expandedWhileKeyboard, setExpandedWhileKeyboard] = useState(false);
+  const [subjectExpanded, setSubjectExpanded] = useState(false);
+  const [dangerConfirm, setDangerConfirm] = useState<{
+    title: string;
+    decision: ApprovalDecisionInput;
+    optionId?: string;
+  } | null>(null);
   const dockRef = useRef<HTMLElement>(null);
 
   const decide = (decision: ApprovalDecisionInput, optionId?: string) => {
@@ -134,6 +163,15 @@ export function ApprovalDock({
   const decideRef = useRef(decide);
   decideRef.current = decide;
   const currentId = current?.id ?? null;
+
+  useEffect(() => {
+    setSubjectExpanded(false);
+    setDangerConfirm(null);
+  }, [currentId]);
+
+  useEffect(() => {
+    if (!keyboardOpen) setExpandedWhileKeyboard(false);
+  }, [keyboardOpen]);
 
   // 新审批出现时，若焦点不在输入类元素上，把焦点移到审批卡（打字时不抢焦点）。
   useEffect(() => {
@@ -171,33 +209,90 @@ export function ApprovalDock({
   }, [current]);
 
   if (current === undefined) return null;
+
+  // 手机档键盘弹起时缩成一行「⚠ 有 N 个待批准，点开处理」；点击收起键盘回到完整卡片（技术设计 §三、原型 11）。
+  if (phone && keyboardOpen && !expandedWhileKeyboard) {
+    return (
+      <button
+        type="button"
+        data-testid="approval-collapsed-bar"
+        onClick={() => {
+          const active = document.activeElement;
+          if (active instanceof HTMLElement) active.blur();
+          setExpandedWhileKeyboard(true);
+        }}
+        className="mb-2 flex min-h-11 w-full items-center gap-2 rounded-lg border border-warning/50 bg-warning-soft px-3 text-left text-small font-medium text-warning outline-none active:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <AlertTriangleIcon className="size-4 shrink-0" aria-hidden="true" />
+        <span className="min-w-0 flex-1 truncate">{mobileText.collapsedBanner(ordered.length)}</span>
+        <ChevronRightIcon className="size-4 shrink-0" aria-hidden="true" />
+      </button>
+    );
+  }
+
+  const dangerDialog = (
+    <ConfirmDialog
+      open={dangerConfirm !== null}
+      onOpenChange={(open) => {
+        if (!open) setDangerConfirm(null);
+      }}
+      title={mobileText.dangerConfirmTitle}
+      description={dangerConfirm === null ? "" : mobileText.dangerConfirmDescription(dangerConfirm.title)}
+      confirmLabel={mobileText.dangerConfirmAction}
+      onConfirm={() => {
+        if (dangerConfirm === null) return;
+        const target = dangerConfirm;
+        setDangerConfirm(null);
+        decide(target.decision, target.optionId);
+      }}
+    />
+  );
+
   const toolConfirmation = suDuoToolConfirmationOf(current.request);
   if (toolConfirmation !== null) {
+    const dangerous = phone && sessionApprovalMode === "full";
+    const title = suDuoToolConfirmationTitle(toolConfirmation, t);
     return (
-      <section
-        ref={dockRef}
-        tabIndex={-1}
-        className="group/dock mx-auto mb-2 w-full max-w-[760px] rounded-lg border border-warning/40 bg-card shadow-2 outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        aria-label={text.label}
-        data-testid="approval-card"
-        data-status={current.status === "deciding" ? "deciding" : "pending"}
-        data-variant="suduo-tool"
-        data-tool={toolConfirmation.tool}
-      >
-        {current.origin === undefined ? null : (
-          <div className="flex px-3.5 pt-3">
-            <OriginBadge origin={current.origin} />
-          </div>
-        )}
-        <ToolConfirmationCard
-          key={current.id}
-          executing={current.status === "deciding"}
-          confirmation={toolConfirmation}
-          position={ordered.length > 1 ? ordered.length : null}
-          deciding={deciding}
-          onDecide={decide}
-        />
-      </section>
+      <>
+        <section
+          ref={dockRef}
+          tabIndex={-1}
+          className={cn(
+            "group/dock mx-auto mb-2 w-full max-w-[760px] rounded-lg border bg-card shadow-2 outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            dangerous ? "border-danger/60" : "border-warning/40",
+            phone && "rounded-xl",
+          )}
+          aria-label={text.label}
+          data-testid="approval-card"
+          data-status={current.status === "deciding" ? "deciding" : "pending"}
+          data-variant="suduo-tool"
+          data-tool={toolConfirmation.tool}
+          data-dangerous={dangerous ? "true" : undefined}
+        >
+          {current.origin === undefined ? null : (
+            <div className="flex px-3.5 pt-3">
+              <OriginBadge origin={current.origin} />
+            </div>
+          )}
+          <ToolConfirmationCard
+            key={current.id}
+            executing={current.status === "deciding"}
+            confirmation={toolConfirmation}
+            position={ordered.length > 1 ? ordered.length : null}
+            deciding={deciding}
+            phone={phone}
+            dangerous={dangerous}
+            onDecide={(decision) => {
+              if (dangerous && (decision === "accept" || decision === "acceptForSession" || decision === "acceptAlways")) {
+                setDangerConfirm({ title, decision });
+                return;
+              }
+              decide(decision);
+            }}
+          />
+        </section>
+        {dangerDialog}
+      </>
     );
   }
   const toolCall = toolCallConfirmationOf(current.request);
@@ -209,9 +304,15 @@ export function ApprovalDock({
     const ops = toolCall.ops ?? null;
     // 危险样式与删除提示按工具名定（不看有没有预览）：出卡前的补充失败时删除卡照样是删除卡。
     const deleting = toolCall.source.kind === "suduo" && isAlwaysAskToolName(`suduo_${toolCall.tool}`);
+    // 手机档危险操作（完全访问、运维、生产、删除）：批准按钮用危险样式并二次确认（技术设计 §三）。
+    const mobileDangerous = phone && (deleting || ops !== null || sessionApprovalMode === "full");
     // 卡上声明的选项：删除 Lark 的行没有「完全同意」（K11）；运维卡只有本机服务说提供时才有（非生产写，K17）。
     const allowForSession =
       !deleting && (ops === null || ops.fullConsentOffered) && approvalChoices(current.request).more.some((choice) => choice.decision === "acceptForSession");
+    const toolTitle =
+      ops !== null
+        ? `${ops.account.name} · ${ops.tool}`
+        : text.toolCall.title(current.origin?.agentName ?? toolCall.agentName ?? agentName, toolCallSubject(toolCall, t));
     const cardProps = {
       card: toolCall,
       agentName: current.origin?.agentName ?? toolCall.agentName ?? agentName,
@@ -219,50 +320,64 @@ export function ApprovalDock({
       position: ordered.length > 1 ? ordered.length : null,
       deciding,
       allowForSession,
-      onDecide: (decision: "accept" | "acceptForSession" | "decline") => decide(decision, decision),
+      phone,
+      dangerous: mobileDangerous,
+      onDecide: (decision: "accept" | "acceptForSession" | "decline") => {
+        if (mobileDangerous && (decision === "accept" || decision === "acceptForSession")) {
+          setDangerConfirm({ title: toolTitle, decision, optionId: decision });
+          return;
+        }
+        decide(decision, decision);
+      },
     };
     return (
-      <section
-        ref={dockRef}
-        tabIndex={-1}
-        className={cn(
-          "group/dock mx-auto mb-2 w-full max-w-[760px] rounded-lg border bg-card shadow-2 outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          deleting || ops?.account.environment === "prod" ? "border-danger/50" : "border-warning/40",
-        )}
-        aria-label={text.label}
-        data-testid="approval-card"
-        data-status={current.status === "deciding" ? "deciding" : "pending"}
-        data-variant={
-          ops !== null
-            ? "ops"
-            : requirementCreate !== null
-              ? "requirement-create"
-              : larkComment !== null
-                ? "lark-comment"
-                : larkChange === null
-                  ? "tool-call"
-                  : `lark-${larkChange.change.operation}`
-        }
-        data-card-kind={ops?.cardKind}
-        data-tool={toolCall.tool}
-      >
-        {current.origin === undefined ? null : (
-          <div className="flex px-3.5 pt-3">
-            <OriginBadge origin={current.origin} />
-          </div>
-        )}
-        {ops !== null ? (
-          <OpsToolCallCard key={current.id} {...cardProps} ops={ops} />
-        ) : requirementCreate !== null ? (
-          <RequirementCreateCard key={current.id} {...cardProps} preview={requirementCreate.preview} previewMissing={requirementCreate.missing} />
-        ) : larkComment !== null ? (
-          <LarkCommentCard key={current.id} {...cardProps} preview={larkComment.preview} previewMissing={larkComment.missing} />
-        ) : larkChange === null ? (
-          <ToolCallCard key={current.id} {...cardProps} />
-        ) : (
-          <LarkChangeCard key={current.id} {...cardProps} change={larkChange.change} previewMissing={larkChange.missing} deleting={deleting} />
-        )}
-      </section>
+      <>
+        <section
+          ref={dockRef}
+          tabIndex={-1}
+          className={cn(
+            "group/dock mx-auto mb-2 w-full max-w-[760px] rounded-lg border bg-card shadow-2 outline-none",
+            !phone && "focus-visible:ring-2 focus-visible:ring-ring",
+            deleting || ops?.account.environment === "prod" || mobileDangerous ? "border-danger/50" : "border-warning/40",
+            phone && "rounded-xl",
+          )}
+          aria-label={text.label}
+          data-testid="approval-card"
+          data-status={current.status === "deciding" ? "deciding" : "pending"}
+          data-variant={
+            ops !== null
+              ? "ops"
+              : requirementCreate !== null
+                ? "requirement-create"
+                : larkComment !== null
+                  ? "lark-comment"
+                  : larkChange === null
+                    ? "tool-call"
+                    : `lark-${larkChange.change.operation}`
+          }
+          data-card-kind={ops?.cardKind}
+          data-tool={toolCall.tool}
+          data-dangerous={mobileDangerous ? "true" : undefined}
+        >
+          {current.origin === undefined ? null : (
+            <div className="flex px-3.5 pt-3">
+              <OriginBadge origin={current.origin} />
+            </div>
+          )}
+          {ops !== null ? (
+            <OpsToolCallCard key={current.id} {...cardProps} ops={ops} />
+          ) : requirementCreate !== null ? (
+            <RequirementCreateCard key={current.id} {...cardProps} preview={requirementCreate.preview} previewMissing={requirementCreate.missing} />
+          ) : larkComment !== null ? (
+            <LarkCommentCard key={current.id} {...cardProps} preview={larkComment.preview} previewMissing={larkComment.missing} />
+          ) : larkChange === null ? (
+            <ToolCallCard key={current.id} {...cardProps} />
+          ) : (
+            <LarkChangeCard key={current.id} {...cardProps} change={larkChange.change} previewMissing={larkChange.missing} deleting={deleting} />
+          )}
+        </section>
+        {dangerDialog}
+      </>
     );
   }
   const subject = current.kind === "file-change" ? "" : approvalSubject(current.request, t);
@@ -272,6 +387,173 @@ export function ApprovalDock({
   const legacyFiles = current.kind === "file-change" && pending.length === 0 ? approvalFiles(current.request) : [];
   const busy = deciding !== null;
   const choices = approvalChoices(current.request);
+  const questionTitle =
+    current.kind === "file-change" && pending.length > 0
+      ? text.editFiles(pending.length, current.origin?.agentName ?? agentName)
+      : approvalQuestion(current.kind, current.request, t, current.origin?.agentName ?? agentName);
+  // 手机档危险操作（完全访问、权限变更）：批准用危险样式并二次确认（技术设计 §三）。
+  const mobileDangerous = phone && (sessionApprovalMode === "full" || current.kind === "permissions");
+  const isLongSubject = subject.split("\n").length > 3 || subject.length > 160;
+  const requestDecision = (decision: ApprovalDecisionInput, optionId?: string) => {
+    if (mobileDangerous && (decision === "accept" || decision === "acceptForSession" || decision === "acceptAlways")) {
+      setDangerConfirm({ title: subject !== "" ? `${questionTitle} · ${subject.slice(0, 80)}` : questionTitle, decision, ...(optionId === undefined ? {} : { optionId }) });
+      return;
+    }
+    decide(decision, optionId);
+  };
+
+  if (phone) {
+    return (
+      <>
+        <section
+          ref={dockRef}
+          tabIndex={-1}
+          className={cn(
+            "group/dock mb-2 w-full rounded-xl border bg-card shadow-2 outline-none",
+            mobileDangerous ? "border-danger/60" : "border-warning/50",
+          )}
+          aria-label={text.label}
+          data-testid="approval-card"
+          data-status="pending"
+          data-dangerous={mobileDangerous ? "true" : undefined}
+        >
+          <header className="flex items-center gap-2 px-3.5 pt-3 text-body">
+            <AlertTriangleIcon className={cn("size-4.5 shrink-0", mobileDangerous ? "text-danger" : "text-warning")} aria-hidden="true" />
+            <span className="min-w-0 flex-1 font-semibold text-foreground">{questionTitle}</span>
+            {ordered.length > 1 ? (
+              <span
+                className="shrink-0 rounded-xs bg-warning-soft px-1.5 py-0.5 text-caption font-medium text-warning"
+                aria-label={text.position(ordered.length)}
+                data-testid="approval-position"
+              >
+                1/{ordered.length}
+              </span>
+            ) : null}
+            {choices.more.length === 0 ? null : (
+              <AdaptiveMenu modal={false}>
+                <AdaptiveMenuTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label={text.moreOptions}
+                    disabled={busy}
+                    data-testid="approval-more"
+                    className="-mr-2 inline-flex size-11 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none active:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45"
+                  >
+                    <MoreHorizontalIcon className="size-5" aria-hidden="true" />
+                  </button>
+                </AdaptiveMenuTrigger>
+                <AdaptiveMenuContent align="end" title={questionTitle}>
+                  {choices.more.map((choice) => {
+                    const fallback = choiceLabel(choice.decision, t);
+                    const label = { title: choice.label ?? fallback.title, description: fallback.description };
+                    return (
+                      <AdaptiveMenuItem
+                        key={choice.id ?? choice.decision}
+                        data-testid={CHOICE_TEST_ID[choice.decision]}
+                        {...(choice.decision === "cancel" || choice.decision === "declineAlways" ? { variant: "danger" as const } : {})}
+                        onSelect={() => requestDecision(choice.decision, choice.id)}
+                      >
+                        <span className="flex flex-col">
+                          <span>{label.title}</span>
+                          {label.description === "" ? null : (
+                            <span className="text-caption text-subtle-foreground">{label.description}</span>
+                          )}
+                        </span>
+                      </AdaptiveMenuItem>
+                    );
+                  })}
+                </AdaptiveMenuContent>
+              </AdaptiveMenu>
+            )}
+          </header>
+          <div className="flex flex-col gap-2 px-3.5 pt-2">
+            {current.origin === undefined ? null : <OriginBadge origin={current.origin} />}
+            {subject === "" ? null : (
+              <div className="flex flex-col gap-1">
+                <pre
+                  className={cn(
+                    "m-0 overflow-x-auto rounded-md border border-border bg-code-bg px-3 py-2 font-mono text-caption text-foreground",
+                    isLongSubject && !subjectExpanded ? "max-h-20 overflow-hidden whitespace-pre-wrap" : "max-h-48 overflow-y-auto whitespace-pre-wrap",
+                  )}
+                >
+                  {current.kind === "command" ? `$ ${subject}` : subject}
+                </pre>
+                {isLongSubject ? (
+                  <button
+                    type="button"
+                    data-testid="approval-expand-toggle"
+                    onClick={() => setSubjectExpanded((value) => !value)}
+                    className="self-start rounded-xs px-1 py-0.5 text-caption font-medium text-primary-text"
+                  >
+                    {subjectExpanded ? mobileText.collapse : mobileText.expand}
+                  </button>
+                ) : null}
+              </div>
+            )}
+            {reason === null ? null : <p className="m-0 text-small text-muted-foreground">{reason}</p>}
+            {cwd === null ? null : <p className="m-0 truncate font-mono text-caption text-subtle-foreground">{text.cwd(cwd)}</p>}
+            {pending.length > 0 ? (
+              <ul className="m-0 flex list-none flex-col gap-1 p-0">
+                {pending.map((change) => (
+                  <li key={change.path}>
+                    <button
+                      type="button"
+                      className="flex min-h-11 w-full items-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 text-left text-small outline-none active:bg-muted"
+                      disabled={onViewPatch === undefined}
+                      onClick={() => onViewPatch?.(change)}
+                      title={text.viewPatch(displayPath(change.path))}
+                    >
+                      <FileDiffIcon className="size-4 shrink-0 text-subtle-foreground" aria-hidden="true" />
+                      <span className="min-w-0 flex-1 truncate text-left font-mono text-caption text-foreground" dir="rtl">
+                        <bdi>{displayPath(change.path)}</bdi>
+                      </span>
+                      <span className="shrink-0 font-mono text-caption">
+                        <span className="text-diff-add-fg">+{change.additions}</span> <span className="text-diff-del-fg">−{change.deletions}</span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {legacyFiles.length > 0 ? (
+              <pre className="m-0 max-h-32 overflow-auto rounded-md bg-code-bg px-3 py-2 font-mono text-caption whitespace-pre-wrap text-foreground">
+                {legacyFiles.map(displayPath).join("\n")}
+              </pre>
+            ) : null}
+          </div>
+          <footer className="flex items-center gap-2.5 px-3.5 py-3">
+            {choices.decline === null ? null : (
+              <Button
+                variant="secondary"
+                size="md"
+                className="h-11 flex-1 text-body font-medium"
+                loading={deciding === "decline"}
+                disabled={busy}
+                data-testid="approval-decline"
+                onClick={() => decide("decline", choices.decline?.id)}
+              >
+                {text.decline}
+              </Button>
+            )}
+            {choices.accept === null ? null : (
+              <Button
+                variant={mobileDangerous ? "danger" : "primary"}
+                size="md"
+                className="h-11 flex-1 text-body font-medium"
+                loading={deciding === "accept" || deciding === "acceptForSession" || deciding === "acceptAlways"}
+                disabled={busy}
+                data-testid="approval-accept"
+                onClick={() => requestDecision("accept", choices.accept?.id)}
+              >
+                {text.approve}
+              </Button>
+            )}
+          </footer>
+        </section>
+        {dangerDialog}
+      </>
+    );
+  }
 
   return (
     <section
@@ -284,11 +566,7 @@ export function ApprovalDock({
     >
       <header className="flex items-center gap-2 px-3.5 pt-3 text-small">
         <HandIcon className="size-4 text-warning" aria-hidden="true" />
-        <span className="font-medium text-foreground">
-          {current.kind === "file-change" && pending.length > 0
-            ? text.editFiles(pending.length, current.origin?.agentName ?? agentName)
-            : approvalQuestion(current.kind, current.request, t, current.origin?.agentName ?? agentName)}
-        </span>
+        <span className="font-medium text-foreground">{questionTitle}</span>
         {current.origin === undefined ? null : <OriginBadge origin={current.origin} />}
         {ordered.length > 1 ? (
           <span className="ml-auto text-caption text-subtle-foreground" aria-label={text.position(ordered.length)}>
@@ -360,8 +638,8 @@ export function ApprovalDock({
             </Button>
           )}
           {choices.more.length === 0 ? null : (
-            <DropdownMenu modal={false}>
-              <DropdownMenuTrigger asChild>
+            <AdaptiveMenu modal={false}>
+              <AdaptiveMenuTrigger asChild>
                 <Button
                   variant="primary"
                   size="sm"
@@ -372,13 +650,13 @@ export function ApprovalDock({
                 >
                   <ChevronDownIcon />
                 </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-64">
+              </AdaptiveMenuTrigger>
+              <AdaptiveMenuContent align="end" className="w-64">
                 {choices.more.map((choice) => {
                   const fallback = choiceLabel(choice.decision, t);
                   const label = { title: choice.label ?? fallback.title, description: fallback.description };
                   return (
-                    <DropdownMenuItem
+                    <AdaptiveMenuItem
                       key={choice.id ?? choice.decision}
                       data-testid={CHOICE_TEST_ID[choice.decision]}
                       {...(choice.decision === "cancel" || choice.decision === "declineAlways" ? { variant: "danger" as const } : {})}
@@ -388,11 +666,11 @@ export function ApprovalDock({
                         <span>{label.title}</span>
                         <span className="text-caption text-subtle-foreground">{label.description}</span>
                       </span>
-                    </DropdownMenuItem>
+                    </AdaptiveMenuItem>
                   );
                 })}
-              </DropdownMenuContent>
-            </DropdownMenu>
+              </AdaptiveMenuContent>
+            </AdaptiveMenu>
           )}
         </div>
       </footer>
@@ -409,6 +687,8 @@ function ToolConfirmationCard({
   executing,
   position,
   deciding,
+  phone = false,
+  dangerous = false,
   onDecide,
 }: {
   confirmation: SuDuoToolConfirmationDto;
@@ -417,6 +697,8 @@ function ToolConfirmationCard({
   /** 多个待确认时显示「1/N」。 */
   position: number | null;
   deciding: ApprovalDecisionInput | null;
+  phone?: boolean;
+  dangerous?: boolean;
   onDecide(decision: ApprovalDecisionInput): void;
 }) {
   const t = useT();
@@ -455,17 +737,19 @@ function ToolConfirmationCard({
           </p>
         )}
       </div>
-      <footer className="flex items-center gap-2 px-3.5 py-3">
-        <span className="min-w-0 flex-1 text-caption text-subtle-foreground">
+      <footer className={cn("flex items-center gap-2 px-3.5 py-3", phone && "flex-wrap")}>
+        <span className={cn("min-w-0 flex-1 text-caption text-subtle-foreground", phone && "basis-full")}>
           {executing ? tool.sending : tool.sendWarning}
-          <span className="invisible group-focus/dock:visible" aria-hidden="true">
-            {" "}· <Kbd>Esc</Kbd> {tool.dontSend}
-          </span>
+          {phone ? null : (
+            <span className="invisible group-focus/dock:visible" aria-hidden="true">
+              {" "}· <Kbd>Esc</Kbd> {tool.dontSend}
+            </span>
+          )}
         </span>
-        <Button variant="secondary" size="sm" loading={deciding === "decline"} disabled={busy} data-testid="approval-decline" onClick={() => onDecide("decline")}>
+        <Button variant="secondary" size={phone ? "md" : "sm"} className={phone ? "h-11 flex-1" : undefined} loading={deciding === "decline"} disabled={busy} data-testid="approval-decline" onClick={() => onDecide("decline")}>
           {tool.dontSend}
         </Button>
-        <Button variant="primary" size="sm" loading={deciding === "accept" || executing} disabled={busy} data-testid="approval-accept" onClick={() => onDecide("accept")}>
+        <Button variant={dangerous ? "danger" : "primary"} size={phone ? "md" : "sm"} className={phone ? "h-11 flex-1" : undefined} loading={deciding === "accept" || executing} disabled={busy} data-testid="approval-accept" onClick={() => onDecide("accept")}>
           {tool.send}
         </Button>
       </footer>
@@ -484,6 +768,8 @@ function ToolCallCard({
   position,
   deciding,
   allowForSession = true,
+  phone = false,
+  dangerous = false,
   onDecide,
 }: {
   card: ToolCallConfirmationDto;
@@ -493,6 +779,8 @@ function ToolCallCard({
   deciding: ApprovalDecisionInput | null;
   /** 卡上有没有「完全同意」（删除 Lark 的行没有，K11）。 */
   allowForSession?: boolean;
+  phone?: boolean;
+  dangerous?: boolean;
   onDecide(decision: "accept" | "acceptForSession" | "decline"): void;
 }) {
   const t = useT();
@@ -544,16 +832,18 @@ function ToolCallCard({
         ) : null}
       </div>
       <footer className="flex flex-wrap items-center gap-2 px-3.5 py-3">
-        <span className="min-w-0 flex-1 basis-40 text-caption text-subtle-foreground">
+        <span className={cn("min-w-0 flex-1 basis-40 text-caption text-subtle-foreground", phone && "basis-full")}>
           {text.warning}
-          <span className="invisible group-focus/dock:visible" aria-hidden="true">
-            {" "}· <Kbd>Esc</Kbd> {text.decline}
-          </span>
+          {phone ? null : (
+            <span className="invisible group-focus/dock:visible" aria-hidden="true">
+              {" "}· <Kbd>Esc</Kbd> {text.decline}
+            </span>
+          )}
         </span>
-        <Button variant="secondary" size="sm" loading={deciding === "decline"} disabled={busy} data-testid="approval-decline" onClick={() => onDecide("decline")}>
+        <Button variant="secondary" size={phone ? "md" : "sm"} className={phone ? "h-11 flex-1" : undefined} loading={deciding === "decline"} disabled={busy} data-testid="approval-decline" onClick={() => onDecide("decline")}>
           {text.decline}
         </Button>
-        {allowForSession ? (
+        {allowForSession && !phone ? (
           <Button
             variant="secondary"
             size="sm"
@@ -566,7 +856,7 @@ function ToolCallCard({
             {text.acceptForSession}
           </Button>
         ) : null}
-        <Button variant="primary" size="sm" loading={deciding === "accept" || executing} disabled={busy} data-testid="approval-accept" onClick={() => onDecide("accept")}>
+        <Button variant={dangerous ? "danger" : "primary"} size={phone ? "md" : "sm"} className={phone ? "h-11 flex-1" : undefined} loading={deciding === "accept" || executing} disabled={busy} data-testid="approval-accept" onClick={() => onDecide("accept")}>
           {text.accept}
         </Button>
       </footer>
@@ -590,6 +880,8 @@ function LarkChangeCard({
   position,
   deciding,
   allowForSession,
+  phone = false,
+  dangerous = false,
   onDecide,
 }: {
   card: ToolCallConfirmationDto;
@@ -603,6 +895,8 @@ function LarkChangeCard({
   position: number | null;
   deciding: ApprovalDecisionInput | null;
   allowForSession: boolean;
+  phone?: boolean;
+  dangerous?: boolean;
   onDecide(decision: "accept" | "acceptForSession" | "decline"): void;
 }) {
   const t = useT();
@@ -692,17 +986,19 @@ function LarkChangeCard({
         </div>
       </div>
       <footer className="flex flex-wrap items-center gap-2 px-3.5 py-3">
-        <span className="min-w-0 flex-1 basis-40 text-caption text-subtle-foreground">
+        <span className={cn("min-w-0 flex-1 basis-40 text-caption text-subtle-foreground", phone && "basis-full")}>
           {deleting ? null : text.warning}
-          <span className="invisible group-focus/dock:visible" aria-hidden="true">
-            {deleting ? "" : " · "}
-            <Kbd>Esc</Kbd> {text.decline}
-          </span>
+          {phone ? null : (
+            <span className="invisible group-focus/dock:visible" aria-hidden="true">
+              {deleting ? "" : " · "}
+              <Kbd>Esc</Kbd> {text.decline}
+            </span>
+          )}
         </span>
-        <Button variant="secondary" size="sm" loading={deciding === "decline"} disabled={busy} data-testid="approval-decline" onClick={() => onDecide("decline")}>
+        <Button variant="secondary" size={phone ? "md" : "sm"} className={phone ? "h-11 flex-1" : undefined} loading={deciding === "decline"} disabled={busy} data-testid="approval-decline" onClick={() => onDecide("decline")}>
           {text.decline}
         </Button>
-        {!deleting && allowForSession ? (
+        {!deleting && allowForSession && !phone ? (
           <Button
             variant="secondary"
             size="sm"
@@ -716,8 +1012,9 @@ function LarkChangeCard({
           </Button>
         ) : null}
         <Button
-          variant={deleting ? "danger" : "primary"}
-          size="sm"
+          variant={deleting || dangerous ? "danger" : "primary"}
+          size={phone ? "md" : "sm"}
+          className={phone ? "h-11 flex-1" : undefined}
           loading={deciding === "accept" || executing}
           disabled={busy}
           data-testid="approval-accept"
@@ -743,6 +1040,8 @@ function RequirementCreateCard({
   position,
   deciding,
   allowForSession,
+  phone = false,
+  dangerous = false,
   onDecide,
 }: {
   card: ToolCallConfirmationDto;
@@ -754,6 +1053,8 @@ function RequirementCreateCard({
   position: number | null;
   deciding: ApprovalDecisionInput | null;
   allowForSession: boolean;
+  phone?: boolean;
+  dangerous?: boolean;
   onDecide(decision: "accept" | "acceptForSession" | "decline"): void;
 }) {
   const t = useT();
@@ -865,16 +1166,18 @@ function RequirementCreateCard({
         </div>
       </div>
       <footer className="flex flex-wrap items-center gap-2 px-3.5 py-3">
-        <span className="min-w-0 flex-1 basis-40 text-caption text-subtle-foreground">
+        <span className={cn("min-w-0 flex-1 basis-40 text-caption text-subtle-foreground", phone && "basis-full")}>
           {create.warning}
-          <span className="invisible group-focus/dock:visible" aria-hidden="true">
-            {" "}· <Kbd>Esc</Kbd> {text.decline}
-          </span>
+          {phone ? null : (
+            <span className="invisible group-focus/dock:visible" aria-hidden="true">
+              {" "}· <Kbd>Esc</Kbd> {text.decline}
+            </span>
+          )}
         </span>
-        <Button variant="secondary" size="sm" loading={deciding === "decline"} disabled={busy} data-testid="approval-decline" onClick={() => onDecide("decline")}>
+        <Button variant="secondary" size={phone ? "md" : "sm"} className={phone ? "h-11 flex-1" : undefined} loading={deciding === "decline"} disabled={busy} data-testid="approval-decline" onClick={() => onDecide("decline")}>
           {text.decline}
         </Button>
-        {allowForSession ? (
+        {allowForSession && !phone ? (
           <Button
             variant="secondary"
             size="sm"
@@ -887,7 +1190,7 @@ function RequirementCreateCard({
             {text.acceptForSession}
           </Button>
         ) : null}
-        <Button variant="primary" size="sm" loading={deciding === "accept" || executing} disabled={busy} data-testid="approval-accept" onClick={() => onDecide("accept")}>
+        <Button variant={dangerous ? "danger" : "primary"} size={phone ? "md" : "sm"} className={phone ? "h-11 flex-1" : undefined} loading={deciding === "accept" || executing} disabled={busy} data-testid="approval-accept" onClick={() => onDecide("accept")}>
           {text.accept}
         </Button>
       </footer>
@@ -908,6 +1211,8 @@ function LarkCommentCard({
   position,
   deciding,
   allowForSession,
+  phone = false,
+  dangerous = false,
   onDecide,
 }: {
   card: ToolCallConfirmationDto;
@@ -919,6 +1224,8 @@ function LarkCommentCard({
   position: number | null;
   deciding: ApprovalDecisionInput | null;
   allowForSession: boolean;
+  phone?: boolean;
+  dangerous?: boolean;
   onDecide(decision: "accept" | "acceptForSession" | "decline"): void;
 }) {
   const t = useT();
@@ -1022,16 +1329,18 @@ function LarkCommentCard({
         </div>
       </div>
       <footer className="flex flex-wrap items-center gap-2 px-3.5 py-3">
-        <span className="min-w-0 flex-1 basis-40 text-caption text-subtle-foreground">
+        <span className={cn("min-w-0 flex-1 basis-40 text-caption text-subtle-foreground", phone && "basis-full")}>
           {comment.warning}
-          <span className="invisible group-focus/dock:visible" aria-hidden="true">
-            {" "}· <Kbd>Esc</Kbd> {text.decline}
-          </span>
+          {phone ? null : (
+            <span className="invisible group-focus/dock:visible" aria-hidden="true">
+              {" "}· <Kbd>Esc</Kbd> {text.decline}
+            </span>
+          )}
         </span>
-        <Button variant="secondary" size="sm" loading={deciding === "decline"} disabled={busy} data-testid="approval-decline" onClick={() => onDecide("decline")}>
+        <Button variant="secondary" size={phone ? "md" : "sm"} className={phone ? "h-11 flex-1" : undefined} loading={deciding === "decline"} disabled={busy} data-testid="approval-decline" onClick={() => onDecide("decline")}>
           {text.decline}
         </Button>
-        {allowForSession ? (
+        {allowForSession && !phone ? (
           <Button
             variant="secondary"
             size="sm"
@@ -1044,7 +1353,7 @@ function LarkCommentCard({
             {text.acceptForSession}
           </Button>
         ) : null}
-        <Button variant="primary" size="sm" loading={deciding === "accept" || executing} disabled={busy} data-testid="approval-accept" onClick={() => onDecide("accept")}>
+        <Button variant={dangerous ? "danger" : "primary"} size={phone ? "md" : "sm"} className={phone ? "h-11 flex-1" : undefined} loading={deciding === "accept" || executing} disabled={busy} data-testid="approval-accept" onClick={() => onDecide("accept")}>
           {text.accept}
         </Button>
       </footer>

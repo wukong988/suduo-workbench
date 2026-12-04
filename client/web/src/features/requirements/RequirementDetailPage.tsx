@@ -26,9 +26,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import { useLayoutTier } from "@/ui/layout-tier";
 import { useCloudFeature } from "./cloud-features.js";
 import { AssigneeMenu } from "./components/AssigneeMenu.js";
 import { DepartedMark } from "../project-members/DepartedMark.js";
+import { MobileRequirementDetail } from "./components/MobileRequirementDetail.js";
 import { PriorityMenu } from "./components/PriorityMenu.js";
 import { StatusMenu } from "./components/StatusMenu.js";
 import { UserAvatar } from "./components/UserAvatar.js";
@@ -94,6 +96,7 @@ export function RequirementDetailPage({ projectId, numberRef }: { projectId: str
 
 function DetailBody({ projectId, requirement }: { projectId: string; requirement: RequirementListItemDto }) {
   const text = useT().requirementDetail;
+  const phone = useLayoutTier() === "phone";
   const navigate = useNavigate();
   const fromList = useRouterState({ select: (state) => state.location.state.fromList === true });
   const settings = useQuery(settingsQuery);
@@ -127,6 +130,7 @@ function DetailBody({ projectId, requirement }: { projectId: string; requirement
 
   // 详情页上 1–7 也能直接改状态（不在输入框里时）。
   useEffect(() => {
+    if (phone) return undefined;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return;
       const target = event.target;
@@ -148,6 +152,18 @@ function DetailBody({ projectId, requirement }: { projectId: string; requirement
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   });
+
+  if (phone) {
+    return (
+      <MobileRequirementDetail
+        projectId={projectId}
+        requirement={requirement}
+        me={me}
+        onStartSession={startSession}
+        onShownComments={onShownComments}
+      />
+    );
+  }
 
   return (
     <div className="flex min-w-0 flex-1 flex-col overflow-hidden" data-testid="requirement-detail">

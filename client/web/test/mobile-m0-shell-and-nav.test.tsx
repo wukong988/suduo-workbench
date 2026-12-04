@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const apiMocks = vi.hoisted(() => ({
   agentModels: vi.fn(),
+  attention: vi.fn(),
   getSettings: vi.fn(),
   listLocalAgents: vi.fn(),
   listLocalAgentsDetected: vi.fn(),
@@ -149,6 +150,7 @@ beforeEach(() => {
       },
     ],
   });
+  apiMocks.attention.mockResolvedValue({ items: [], count: 0 });
   apiMocks.getMyWorkbench.mockResolvedValue({
     actions: { status: "ok", items: [] },
     requirements: { status: "ok", items: [] },

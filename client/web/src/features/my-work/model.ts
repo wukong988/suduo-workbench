@@ -1,4 +1,5 @@
 import type {
+  AttentionItemDto,
   SessionListItemDto,
   RequirementListItemDto,
   WorkbenchActionDto,
@@ -10,28 +11,35 @@ import { rowStatus, lastActivity } from "../sessions/session-list.js";
 import type { SessionUiStatus } from "../../ui/session-status.js";
 
 /**
- * 我的工作（需求 §4.3）的数据整理：
- * - 需要你处理：等你确认 > 上一轮失败 > 我负责的需求有新评论 > 开工后需求有变化 > 我负责的需求停滞较久 > 代码目录失效；
+ * 我的工作（需求 §4.3，手机端适配 §7.1 / §7.3）的数据整理：
+ * - 需要你处理：待批准 > 失败 > 评审 / 委派待验收 > @ 我 / 改动提案 > 新评论 > 需求变化 > 停滞 > 目录失效；
+ *   前 6 类来自服务端 `/api/v1/attention` 汇总，后 4 类来自前端与 workbench 的 `invalid_mapping`；
  * - 我的需求：我负责的 + 我有会话在做的 + 我提的、还没人负责的，按状态分组；
  * - 最近动态：这些需求里别人最近的改动。
  */
 export type AttentionItem =
-  | { kind: "pending_approval"; key: string; action: Extract<WorkbenchActionDto, { kind: "pending_approval" }> }
-  | { kind: "failed_turn"; key: string; action: Extract<WorkbenchActionDto, { kind: "failed_turn" }> }
-  | { kind: "pending_review"; key: string; action: Extract<WorkbenchActionDto, { kind: "pending_review" }> }
+  | { kind: "approval"; key: string; item: AttentionItemDto }
+  | { kind: "failed_turn"; key: string; item: AttentionItemDto }
+  | { kind: "review"; key: string; item: AttentionItemDto }
+  | { kind: "delegation_verdict"; key: string; item: AttentionItemDto }
+  | { kind: "room_mention"; key: string; item: AttentionItemDto }
+  | { kind: "change_proposal"; key: string; item: AttentionItemDto }
   | { kind: "new_comments"; key: string; requirement: MyRequirement; count: number }
   | { kind: "drift"; key: string; requirement: WorkbenchRequirementDto }
   | { kind: "stale"; key: string; requirement: MyRequirement; days: number }
   | { kind: "invalid_mapping"; key: string; action: Extract<WorkbenchActionDto, { kind: "invalid_mapping" }> };
 
 const URGENCY: Record<AttentionItem["kind"], number> = {
-  pending_approval: 0,
+  approval: 0,
   failed_turn: 1,
-  pending_review: 1.5,
-  new_comments: 2,
-  drift: 3,
-  stale: 4,
-  invalid_mapping: 5,
+  review: 2,
+  delegation_verdict: 2,
+  room_mention: 3,
+  change_proposal: 3,
+  new_comments: 4,
+  drift: 5,
+  stale: 6,
+  invalid_mapping: 7,
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -41,17 +49,24 @@ export function daysSince(ts: number | null, now = Date.now()): number | null {
 }
 
 export function attentionItems(
+  serverAttention: readonly AttentionItemDto[] | null,
   actions: readonly WorkbenchActionDto[] | null,
   requirements: readonly WorkbenchRequirementDto[] | null,
   mine: readonly MyRequirement[] = [],
   now = Date.now(),
 ): AttentionItem[] {
   const items: AttentionItem[] = [];
+  const seenServerIds = new Set<string>();
+  for (const entry of serverAttention ?? []) {
+    if (seenServerIds.has(entry.id)) continue;
+    seenServerIds.add(entry.id);
+    items.push({ kind: entry.kind, key: `attention:${entry.id}`, item: entry });
+  }
+  // workbench actions 里的 pending_approval / failed_turn / pending_review 已由 /api/v1/attention 统一提供，只保留目录失效。
   for (const action of actions ?? []) {
-    if (action.kind === "invalid_mapping") items.push({ kind: action.kind, key: `mapping:${action.remoteProjectId}`, action });
-    else if (action.kind === "pending_approval") items.push({ kind: action.kind, key: `approval:${action.sessionId}`, action });
-    else if (action.kind === "pending_review") items.push({ kind: action.kind, key: `review:${action.reviewId}`, action });
-    else items.push({ kind: action.kind, key: `failed:${action.sessionId}`, action });
+    if (action.kind === "invalid_mapping") {
+      items.push({ kind: action.kind, key: `mapping:${action.remoteProjectId}`, action });
+    }
   }
   for (const requirement of requirements ?? []) {
     if (requirement.drift && requirement.availability === "available") {
@@ -73,13 +88,24 @@ export function attentionItems(
 }
 
 function recency(item: AttentionItem): number {
-  if (item.kind === "invalid_mapping") return 0;
-  if (item.kind === "drift") return item.requirement.lastActivityAt ?? 0;
-  if (item.kind === "new_comments") return item.requirement.updatedAt ?? 0;
-  // 停滞：越久越靠前。
-  if (item.kind === "stale") return item.days;
-  if (item.kind === "pending_review") return item.action.finishedAt;
-  return item.action.lastActivityAt ?? 0;
+  switch (item.kind) {
+    case "approval":
+    case "failed_turn":
+    case "review":
+    case "delegation_verdict":
+    case "room_mention":
+    case "change_proposal":
+      return item.item.createdAt;
+    case "invalid_mapping":
+      return 0;
+    case "drift":
+      return item.requirement.lastActivityAt ?? 0;
+    case "new_comments":
+      return item.requirement.updatedAt ?? 0;
+    // 停滞：越久越靠前。
+    case "stale":
+      return item.days;
+  }
 }
 
 /** 会话区块：运行中 / 等你确认 / 出了问题的在前，再按最近活动补齐，最多 limit 个（进行中的不截断）。 */

@@ -2,14 +2,35 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ROOM_FILE_MAX_BYTES, type RoomDto } from "@suduo/cloud-contracts";
 import { isRemote, REMOTE_UPLOAD_LIMIT_BYTES } from "../../../app/remote.js";
 import { useTouchDevice } from "../../../app/touch.js";
-import { ArchiveIcon, FileIcon, ImageIcon, PaperclipIcon, RotateCwIcon, SendHorizontalIcon, VideoIcon, XIcon } from "lucide-react";
+import {
+  ArchiveIcon,
+  ArrowUpIcon,
+  AtSignIcon,
+  CameraIcon,
+  FileIcon,
+  ImageIcon,
+  PaperclipIcon,
+  PlusIcon,
+  RotateCwIcon,
+  SendHorizontalIcon,
+  VideoIcon,
+  XIcon,
+} from "lucide-react";
 import { useEffect, useRef, useState, type ClipboardEvent } from "react";
+import {
+  AdaptiveMenu,
+  AdaptiveMenuContent,
+  AdaptiveMenuItem,
+  AdaptiveMenuTrigger,
+} from "@/components/ui/adaptive-menu";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
 import { classifyFailure } from "../../../feedback/classify.js";
 import { InlineError } from "../../../feedback/components/index.js";
 import { useT } from "../../../i18n/provider.js";
+import { useLayoutTier } from "../../../ui/layout-tier.js";
+import { useKeyboardOpen } from "../../../ui/use-visual-viewport.js";
 import { formatBytes } from "../../requirements/format.js";
 import {
   addDraftFiles,
@@ -44,14 +65,20 @@ export function RoomComposer({
 }) {
   const t = useT();
   const text = t.rooms.composer;
-  const touch = useTouchDevice();
+  const phone = useLayoutTier() === "phone";
+  const touch = useTouchDevice() || phone;
+  const keyboardOpen = useKeyboardOpen();
   const queryClient = useQueryClient();
   const key = draftKey(room.id, threadRootId);
   const [draft, update] = useRoomDraft(key);
   const archived = room.archivedAt !== null;
   const [dragActive, setDragActive] = useState(false);
+  const [plusMenuOpen, setPlusMenuOpen] = useState(false);
+  const pendingMentionRef = useRef(false);
   const dragDepth = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
+  const albumInputRef = useRef<HTMLInputElement>(null);
   const listboxId = `room-mention-${room.id}-${threadRootId ?? "main"}`;
 
   const uploading = draft.files.some((file) => file.state === "uploading");
@@ -64,7 +91,7 @@ export function RoomComposer({
     text: draft.text,
     picked: draft.picked,
     disabled: archived,
-    autoGrowMaxHeight: 200,
+    autoGrowMaxHeight: phone ? 144 : 200,
     onUpdate: (updater, reason) =>
       update((current) => {
         const next = updater({ text: current.text, picked: current.picked });
@@ -79,8 +106,20 @@ export function RoomComposer({
   });
 
   useEffect(() => {
-    if (autoFocus) mentions.textareaRef.current?.focus();
-  }, [autoFocus, mentions.textareaRef]);
+    if (autoFocus && !phone) mentions.textareaRef.current?.focus();
+  }, [autoFocus, mentions.textareaRef, phone]);
+
+  // 手机端从「＋」底部面板选「@ 提及」时，等面板关闭并完成焦点归还后再聚焦输入框并展开 @ 候选。
+  const insertAtTriggerRef = useRef(mentions.insertAtTrigger);
+  insertAtTriggerRef.current = mentions.insertAtTrigger;
+  useEffect(() => {
+    if (plusMenuOpen || !pendingMentionRef.current) return undefined;
+    pendingMentionRef.current = false;
+    const frame = window.requestAnimationFrame(() => {
+      insertAtTriggerRef.current();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [plusMenuOpen]);
 
   const send = () => {
     if (!canSend) return;
@@ -137,9 +176,158 @@ export function RoomComposer({
 
   if (archived) {
     return (
-      <div className="flex items-center gap-2 rounded-lg border border-dashed border-border px-3.5 py-3 text-small text-subtle-foreground" data-testid="room-composer-archived">
+      <div
+        className={cn(
+          "flex items-center gap-2 rounded-lg border border-dashed border-border px-3.5 py-3 text-small text-subtle-foreground",
+          phone && "rounded-none border-x-0 border-b-0 border-solid bg-card px-4 pt-3 pb-[calc(12px+var(--safe-bottom))]",
+        )}
+        data-testid="room-composer-archived"
+      >
         <ArchiveIcon className="size-4 shrink-0" aria-hidden="true" />
         {text.archived}
+      </div>
+    );
+  }
+
+  if (phone) {
+    const mobilePlaceholder = threadRootId === null ? text.placeholderMobile : placeholder;
+    return (
+      <div
+        className={cn(
+          "relative border-t border-border bg-card px-3 pt-2",
+          keyboardOpen ? "pb-2" : "pb-[calc(8px+var(--safe-bottom))]",
+        )}
+        style={{ marginBottom: "var(--keyboard-inset)" }}
+        data-testid="room-composer"
+      >
+        {draft.error === null ? null : (
+          <div className="mb-2 flex items-center gap-2" data-testid="room-send-error">
+            <div className="min-w-0 flex-1">
+              <InlineError kind={draft.error.kind}>{text.sendFailed(draft.error.message)}</InlineError>
+            </div>
+            <Button size="sm" variant="ghost" className="min-h-11 shrink-0 px-2.5" onClick={send} disabled={!canSend}>
+              <RotateCwIcon className="size-3.5" />
+              {text.retry}
+            </Button>
+          </div>
+        )}
+        {draft.files.length === 0 ? null : (
+          <ul className="m-0 mb-2 flex list-none flex-wrap gap-1.5 p-0" aria-label={text.filesLabel}>
+            {draft.files.map((file) => (
+              <DraftFileChip
+                key={file.localId}
+                file={file}
+                phone
+                onRemove={() => removeDraftFile(key, file.localId)}
+                onRetry={() => retryDraftFile(key, room.id, file.localId)}
+              />
+            ))}
+          </ul>
+        )}
+        <div className="flex items-end gap-2">
+          <AdaptiveMenu open={plusMenuOpen} onOpenChange={setPlusMenuOpen}>
+            <AdaptiveMenuTrigger asChild>
+              <button
+                type="button"
+                className="inline-flex size-11 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-foreground outline-none transition-colors active:bg-muted-strong focus-visible:ring-2 focus-visible:ring-ring"
+                aria-label={text.moreLabel}
+                data-testid="room-composer-plus"
+              >
+                <PlusIcon className="size-5" aria-hidden="true" />
+              </button>
+            </AdaptiveMenuTrigger>
+            <AdaptiveMenuContent align="start" title={text.moreTitle}>
+              <AdaptiveMenuItem onSelect={() => cameraInputRef.current?.click()}>
+                <CameraIcon aria-hidden="true" />
+                {text.takePhoto}
+              </AdaptiveMenuItem>
+              <AdaptiveMenuItem onSelect={() => albumInputRef.current?.click()}>
+                <ImageIcon aria-hidden="true" />
+                {text.photoLibrary}
+              </AdaptiveMenuItem>
+              <AdaptiveMenuItem onSelect={() => fileInputRef.current?.click()}>
+                <FileIcon aria-hidden="true" />
+                {text.chooseFile}
+              </AdaptiveMenuItem>
+              <AdaptiveMenuItem
+                onSelect={() => {
+                  pendingMentionRef.current = true;
+                }}
+              >
+                <AtSignIcon aria-hidden="true" />
+                {text.mentionAction}
+              </AdaptiveMenuItem>
+            </AdaptiveMenuContent>
+          </AdaptiveMenu>
+
+          <input
+            ref={cameraInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            hidden
+            aria-label={text.takePhoto}
+            data-testid="room-composer-camera-input"
+            onChange={(event) => {
+              const files = [...(event.target.files ?? [])];
+              event.target.value = "";
+              takeFiles(files);
+            }}
+          />
+          <input
+            ref={albumInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            hidden
+            aria-label={text.photoLibrary}
+            data-testid="room-composer-album-input"
+            onChange={(event) => {
+              const files = [...(event.target.files ?? [])];
+              event.target.value = "";
+              takeFiles(files);
+            }}
+          />
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            hidden
+            aria-label={text.fileInputLabel}
+            onChange={(event) => {
+              const files = [...(event.target.files ?? [])];
+              event.target.value = "";
+              takeFiles(files);
+            }}
+          />
+
+          <label htmlFor={`${listboxId}-input`} className="sr-only">
+            {threadRootId === null ? text.messageLabel(room.name) : text.replyLabel}
+          </label>
+          <RoomMentionTextarea
+            id={`${listboxId}-input`}
+            mentions={mentions}
+            pickerPlacement="top"
+            wrapperClassName="min-w-0 flex-1 max-md:static"
+            rows={1}
+            placeholder={mobilePlaceholder}
+            data-testid="room-composer-input"
+            className="block max-h-[144px] min-h-11 w-full resize-none overflow-y-auto rounded-md border border-border bg-muted/50 px-3 py-2.5 text-[16px] leading-[22px] text-foreground outline-none placeholder:text-subtle-foreground focus:border-border-strong"
+            onPaste={onPaste}
+          />
+
+          <button
+            type="button"
+            className="inline-flex size-11 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground outline-none transition-colors active:bg-primary-hover focus-visible:ring-2 focus-visible:ring-ring disabled:bg-muted-strong disabled:text-disabled-foreground"
+            data-testid="room-send"
+            disabled={!canSend}
+            title={uploading ? text.waitForUpload : text.send}
+            aria-label={text.send}
+            onClick={send}
+          >
+            <ArrowUpIcon className="size-5" aria-hidden="true" />
+          </button>
+        </div>
       </div>
     );
   }
@@ -270,13 +458,24 @@ export function RoomComposer({
   );
 }
 
-function DraftFileChip({ file, onRemove, onRetry }: { file: DraftFile; onRemove(): void; onRetry(): void }) {
+function DraftFileChip({
+  file,
+  phone = false,
+  onRemove,
+  onRetry,
+}: {
+  file: DraftFile;
+  phone?: boolean;
+  onRemove(): void;
+  onRetry(): void;
+}) {
   const text = useT().rooms.composer.file;
   const Icon = file.kind === "image" ? ImageIcon : file.kind === "video" ? VideoIcon : FileIcon;
   return (
     <li
       className={cn(
         "flex w-[200px] flex-col gap-1 rounded-sm px-2 py-1.5 text-caption",
+        phone && "w-full",
         file.state === "failed" ? "bg-danger-soft" : "bg-muted",
       )}
       data-testid="room-draft-file"
@@ -288,20 +487,26 @@ function DraftFileChip({ file, onRemove, onRetry }: { file: DraftFile; onRemove(
         {file.state === "failed" && file.size <= (isRemote() ? Math.min(ROOM_FILE_MAX_BYTES, REMOTE_UPLOAD_LIMIT_BYTES) : ROOM_FILE_MAX_BYTES) ? (
           <button
             type="button"
-            className="inline-flex size-5 items-center justify-center rounded-xs text-muted-foreground hover:bg-background hover:text-foreground"
+            className={cn(
+              "inline-flex items-center justify-center rounded-xs text-muted-foreground hover:bg-background hover:text-foreground",
+              phone ? "size-11 -my-1.5" : "size-5",
+            )}
             aria-label={text.retry(file.name)}
             onClick={onRetry}
           >
-            <RotateCwIcon className="size-3" />
+            <RotateCwIcon className={phone ? "size-4" : "size-3"} />
           </button>
         ) : null}
         <button
           type="button"
-          className="inline-flex size-5 items-center justify-center rounded-xs text-muted-foreground hover:bg-background hover:text-foreground"
+          className={cn(
+            "inline-flex items-center justify-center rounded-xs text-muted-foreground hover:bg-background hover:text-foreground",
+            phone ? "size-11 -my-1.5 -mr-1.5" : "size-5",
+          )}
           aria-label={text.remove(file.name)}
           onClick={onRemove}
         >
-          <XIcon className="size-3" />
+          <XIcon className={phone ? "size-4" : "size-3"} />
         </button>
       </span>
       {file.state === "uploading" ? (

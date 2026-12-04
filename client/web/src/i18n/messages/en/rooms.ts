@@ -36,6 +36,7 @@ export const rooms = {
     archivedLabel: "Archived rooms",
     requirementHint: "Create requirement rooms from a requirement's details.",
     scopeLabel: "Filter rooms by board",
+    mentionMe: "@ You",
   },
   header: {
     archivedToast: (name: string) => `Archived “${name}”`,
@@ -54,6 +55,16 @@ export const rooms = {
     rename: "Rename…",
     archive: "Archive",
     unarchive: "Unarchive",
+    subtitle: (members: number, sharedAgents: number) => {
+      const m = plural("en", members, { one: "1 member", other: `${String(members)} members` });
+      if (sharedAgents <= 0) return m;
+      const a = plural("en", sharedAgents, { one: "1 shared agent", other: `${String(sharedAgents)} shared agents` });
+      return `${m} · ${a}`;
+    },
+    membersItem: (count: number) => `Members (${String(count)})`,
+    sharedAgentsItem: (count: number) => (count > 0 ? `Shared agents (${String(count)})` : "Shared agents"),
+    viewRequirement: (code: string) => `View ${code}`,
+    viewLarkRow: "View Lark row details",
   },
   rename: {
     title: "Rename room",
@@ -108,6 +119,12 @@ export const rooms = {
     reply: "Reply",
     moreActions: "More actions",
     sendToSession: "Send to my session…",
+    actionsTitle: "Message actions",
+    replyThread: "Reply (open thread)",
+    quoteToComposer: "Quote in composer",
+    copyText: "Copy text",
+    copied: "Copied message text",
+    copyFailed: "Couldn't copy. Select it by hand.",
     me: "You",
     pendingLabel: (name: string) => `${name}, sending`,
     sending: "Sending…",
@@ -151,6 +168,13 @@ export const rooms = {
     waitForUpload: "Wait for files to finish uploading",
     sendTitle: "Send (Enter)",
     send: "Send",
+    moreTitle: "Add",
+    moreLabel: "Add attachment or @",
+    takePhoto: "Take photo",
+    photoLibrary: "Photo library",
+    chooseFile: "File",
+    mentionAction: "@ Mention",
+    placeholderMobile: "Message, @ people or agents…",
     file: {
       retry: (name: string) => `Upload ${name} again`,
       remove: (name: string) => `Remove ${name}`,
@@ -645,5 +669,9 @@ export const rooms = {
     sharedBy: (name: string) => `Shared by ${name}`,
     retractedBy: (name: string) => `Retracted by ${name}`,
     retractedFallback: "Retracted",
+  },
+  card: {
+    more: "More",
+    moreActions: "More actions",
   },
 } satisfies Messages["rooms"];

@@ -62,12 +62,17 @@ import { afterLocaleRebuild, isLocaleRebuilding } from "../i18n/carry.js";
 import { currentLocale, withLocaleParam } from "../i18n/locale.js";
 import { messagesFor } from "../i18n/messages/index.js";
 import { useCarried, useCarrySource, useLossCheck, useT } from "../i18n/provider.js";
-import { ChevronRightIcon, FileIcon as FileLucideIcon, FolderIcon as FolderLucideIcon, LockIcon, PanelLeftOpenIcon, XIcon } from "lucide-react";
+import { ChevronLeftIcon, ChevronRightIcon, FileIcon as FileLucideIcon, FolderIcon as FolderLucideIcon, LockIcon, PanelLeftOpenIcon, XIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Group as PanelGroup, Panel, Separator as PanelSeparator, useDefaultLayout } from "react-resizable-panels";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { SessionHeader } from "../features/sessions/SessionHeader.js";
+import { MobileSessionHeader } from "../features/sessions/MobileSessionHeader.js";
+import {
+  mobileComposerSettingsSummary,
+  MobileSessionSettingsSheet,
+} from "../features/sessions/MobileSessionSettingsSheet.js";
 import { useAttentionSignals } from "../features/sessions/attention.js";
 import { ApprovalDock, type ApprovalDecisionInput } from "../features/sessions/ApprovalDock.js";
 import { ConversationStream } from "../features/sessions/stream/ConversationStream.js";
@@ -83,7 +88,7 @@ import {
   type LinkedRequirement,
   type SessionContextState,
 } from "../components/RequirementMaterials.js";
-import { SIDE_PANEL_TABS, shownSidePanelTab, type SidePanelTab } from "../components/ChangesPanel.js";
+import { SIDE_PANEL_TABS, shownSidePanelTab, truncateMiddlePath, type SidePanelTab } from "../components/ChangesPanel.js";
 import { Banner } from "@/components/ui/banner";
 import { checkProjectAndLocal, FileExistenceStore } from "../ui/file-existence.js";
 import { MarkdownLinkContext, type MarkdownLinkHandlers } from "../ui/markdown-link-context.js";
@@ -140,8 +145,10 @@ import { ShareSessionToRoomDialog } from "../features/sessions/ShareSessionToRoo
 import { formatSessionQuote, type ShareToRoomTarget } from "../features/sessions/room-share-card.js";
 import { listedActiveShares } from "../features/sessions/share-room.js";
 import { ChangesPanel } from "../components/ChangesPanel.js";
-import { usePersistentChoice, usePersistentState } from "../ui/use-persistent-state.js";
+import { usePersistentState } from "../ui/use-persistent-state.js";
 import { INSPECTOR_SIDE_BY_SIDE_QUERY, useMediaQuery } from "../ui/use-breakpoint.js";
+import { useLayoutTier } from "../ui/layout-tier.js";
+import { backTargetOf } from "./mobile-nav.js";
 import { Drawer, type DrawerState } from "../components/Drawer.js";
 import { ConfirmDialog, RegionError } from "../feedback/components/index.js";
 import { showMessage } from "../ui/message.js";
@@ -274,6 +281,17 @@ export function SessionRuntime(props: {
   const t = useT();
   const text = t.conversation.runtime;
   const touch = useTouchDevice();
+  const phone = useLayoutTier() === "phone";
+  const mobileSearchStr = useSyncExternalStore(subscribeMobileSearch, getMobileSearchSnapshot, () => "");
+  const mobileUrl = useMemo(
+    () => (phone ? parseMobileInspectorUrl(mobileSearchStr) : { panel: null, file: null, view: null }),
+    [phone, mobileSearchStr],
+  );
+  /** 手机档从回答文件链接带来待定位行号（不进 URL，只伴随本次打开传给 MobileCodeView）。 */
+  const pendingMobileLineRef = useRef<{ path: string; line: number } | null>(null);
+  /** 手机档 URL 同步已发起加载的目标签名，防止重复请求。 */
+  const loadedMobileTargetRef = useRef<string | null>(null);
+  const [mobileSettingsOpen, setMobileSettingsOpen] = useState(false);
   const carryKey = `session-runtime:${props.sessionId}`;
   const carried = useCarried<SessionRuntimeCarry>(carryKey);
   /** 读回快照时的会话：只有同一个会话才沿用快照，不在挂载时清掉（见下面加载会话的 effect）。 */
@@ -331,6 +349,8 @@ export function SessionRuntime(props: {
   const [files, setFiles] = useState<Record<string, FileEntryDto[]>>({});
   const [expanded, setExpanded] = useState<Set<string>>(new Set([""]));
   const [changes, setChanges] = useState<WorkspaceChange[]>([]);
+  const changesRef = useRef(changes);
+  changesRef.current = changes;
   const [changeStats, setChangeStats] = useState({ additions: 0, deletions: 0 });
   const [drawer, setDrawer] = useState<DrawerState | null>(() =>
     carried?.drawer?.mode === "preview" || carried?.drawer?.mode === "diff" ? carried.drawer : null,
@@ -339,7 +359,103 @@ export function SessionRuntime(props: {
   const [sideOpen, setSideOpen] = usePersistentState("suduo.session.sideOpen", true);
   const sideBySide = useMediaQuery(INSPECTOR_SIDE_BY_SIDE_QUERY);
   const drawerOpen = drawer !== null;
+
+  /** 手机档切换面板标签：只改写 URL `?panel=`（replace），不写 localStorage。 */
+  const setMobilePanelTab = useCallback((next: SidePanelTab) => {
+    writeMobileInspectorUrl((params) => {
+      params.set("panel", next);
+      params.delete("file");
+      params.delete("fileView");
+    }, "replace");
+  }, []);
+
+  /** 手机档打开检查面板的某一标签（push，返回可回到会话）。 */
+  const openMobilePanel = useCallback((tab: SidePanelTab) => {
+    const current = parseMobileInspectorUrl(getMobileSearchSnapshot());
+    writeMobileInspectorUrl(
+      (params) => {
+        params.set("panel", tab);
+        params.delete("file");
+        params.delete("fileView");
+      },
+      current.panel === null ? "push" : "replace",
+      "panel",
+    );
+  }, []);
+
+  /**
+   * 手机档打开文件或差异页：在当前 URL 上追加 `&file=`（push，返回回到面板列表）。
+   * 若当前尚未在面板里（例如从会话回答里的文件链接点击打开），先推入 `?panel=<tab>` 再推入 `&file=`，
+   * 确保返回一步落回面板列表、再返回一步回到会话。
+   */
+  const openMobileFile = useCallback(
+    (panel: SidePanelTab, path: string, view: "diff" | "preview" | "patch", line: number | null = null) => {
+      pendingMobileLineRef.current = line === null ? null : { path, line };
+      const current = parseMobileInspectorUrl(getMobileSearchSnapshot());
+      if (current.panel === null && view !== "patch") {
+        writeMobileInspectorUrl(
+          (params) => {
+            params.set("panel", panel);
+            params.delete("file");
+            params.delete("fileView");
+          },
+          "push",
+          "panel",
+        );
+      }
+      writeMobileInspectorUrl(
+        (params) => {
+          params.set("panel", panel);
+          params.set("file", path);
+          params.set("fileView", view);
+        },
+        "push",
+        "file",
+      );
+    },
+    [],
+  );
+
+  /** 手机档关闭文件 / 差异查看器：由应用内 push 进入时走 `history.back()`，直达深链时回到 `backTargetOf`。 */
+  const closeMobileFile = useCallback(() => {
+    if (readMobileHistoryLayer() === "file") {
+      window.history.back();
+      return;
+    }
+    const target = backTargetOf({ pathname: window.location.pathname, searchStr: window.location.search });
+    if (target !== null) {
+      window.history.replaceState(window.history.state, "", target);
+      window.dispatchEvent(new Event(MOBILE_LOCATION_EVENT));
+      return;
+    }
+    writeMobileInspectorUrl((params) => {
+      params.delete("file");
+      params.delete("fileView");
+    }, "replace");
+  }, []);
+
+  /** 手机档关闭全屏检查面板：由应用内 push 进入时走 `history.back()`，直达深链时清掉 panel 参数回到会话。 */
+  const closeMobileInspector = useCallback(() => {
+    if (readMobileHistoryLayer() === "panel") {
+      window.history.back();
+      return;
+    }
+    writeMobileInspectorUrl((params) => {
+      params.delete("panel");
+      params.delete("file");
+      params.delete("fileView");
+    }, "replace");
+  }, []);
+
   const toggleInspector = useCallback(() => {
+    if (phone) {
+      if (mobileUrl.panel !== null || drawerOpen) {
+        closeMobileInspector();
+      } else {
+        openMobilePanel("changes");
+      }
+      return;
+    }
     // 文件查看器开着时，开关的意思是「收起」。
     if (drawerOpen) {
       setDrawer(null);
@@ -347,7 +463,7 @@ export function SessionRuntime(props: {
       return;
     }
     setSideOpen((current) => !current);
-  }, [drawerOpen, setSideOpen]);
+  }, [phone, mobileUrl.panel, drawerOpen, closeMobileInspector, openMobilePanel, setSideOpen]);
   // ⌘J 开合检查面板（输入框里也可用：它不是文本编辑快捷键）。
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -530,18 +646,22 @@ export function SessionRuntime(props: {
   }, [isGroupSession, membersData, selectedMember]);
 
   // 右栏标签记在浏览器里、跨会话沿用（会话右栏需求完整内容 4.4；主理会话成员栏 R4.2）：
-  // 组内会话在这个会话里没点过别的标签时默认显示「成员」；不是组内会话时记下的「成员」退回「改动」；
-  // 没有关联需求 / Lark 行的会话里，记的「需求」默认显示成「改动」；
-  // 在这个会话里点过的标签照点的显示（项目会话里点「需求」要看得到说明，独立复核 H1）。
-  const [storedSideTab, storeSideTab] = usePersistentChoice<SidePanelTab>("suduo.session.sideTab", SIDE_PANEL_TABS, "changes");
+  // 手机档改由 URL `?panel=` 驱动，不读写 `suduo.session.sideTab` 的 localStorage 记忆（手机端适配 §十一）；
+  // 电脑 / 平板档照旧：组内会话默认「成员」，其余按记忆与关联需求决定。
+  const [storedSideTab, storeSideTab] = useSideTabPreference(phone);
   const [pickedSideTab, setPickedSideTab] = useState<SidePanelTab | null>(null);
-  const sideTab = pickedSideTab ?? shownSidePanelTab(storedSideTab, context.status === "ready" ? hasLinkedItem(context.value) : null, isGroupSession);
+  const desktopSideTab = pickedSideTab ?? shownSidePanelTab(storedSideTab, context.status === "ready" ? hasLinkedItem(context.value) : null, isGroupSession);
+  const sideTab = phone ? (mobileUrl.panel ?? "changes") : desktopSideTab;
   const setSideTab = useCallback(
     (tab: SidePanelTab) => {
+      if (phone) {
+        setMobilePanelTab(tab);
+        return;
+      }
       setPickedSideTab(tab);
       storeSideTab(tab);
     },
-    [storeSideTab],
+    [phone, setMobilePanelTab, storeSideTab],
   );
   useCarrySource(
     carryKey,
@@ -1338,11 +1458,53 @@ export function SessionRuntime(props: {
         diff: await api.diff(props.sessionId, path),
       });
     } catch (cause) {
+      if (phone) {
+        setDrawer({ mode: "fallback", path, message: messageOf(cause) });
+      } else {
         reportError(cause, "region");
+      }
     } finally {
       setDrawerLoading(false);
     }
   };
+
+  // 手机档 URL 与文件查看器同步：`&file=` 出现时加载对应 diff / preview，消失时关闭文件页。
+  const openPreviewSyncRef = useRef(openPreview);
+  openPreviewSyncRef.current = openPreview;
+  const openDiffSyncRef = useRef(openDiff);
+  openDiffSyncRef.current = openDiff;
+  useEffect(() => {
+    if (!phone) {
+      loadedMobileTargetRef.current = null;
+      return;
+    }
+    if (mobileUrl.file === null || mobileUrl.panel === null) {
+      loadedMobileTargetRef.current = null;
+      setDrawer(null);
+      setDrawerLoading(false);
+      return;
+    }
+    if (mobileUrl.view === "patch") {
+      // patch 内容在内存里由审批坞直接写入 drawer，无需按路径拉接口。
+      return;
+    }
+    const desiredMode: "diff" | "preview" =
+      mobileUrl.view === "diff" || (mobileUrl.view === null && mobileUrl.panel === "changes") ? "diff" : "preview";
+    const line =
+      desiredMode === "preview" && pendingMobileLineRef.current?.path === mobileUrl.file
+        ? pendingMobileLineRef.current.line
+        : null;
+    const targetKey = `${props.sessionId}\0${desiredMode}\0${mobileUrl.file}\0${String(line ?? "")}`;
+    if (loadedMobileTargetRef.current === targetKey) {
+      return;
+    }
+    loadedMobileTargetRef.current = targetKey;
+    if (desiredMode === "diff") {
+      void openDiffSyncRef.current(mobileUrl.file);
+    } else {
+      void openPreviewSyncRef.current(mobileUrl.file, line);
+    }
+  }, [phone, props.sessionId, mobileUrl.panel, mobileUrl.file, mobileUrl.view]);
 
   const systemOpen = (path: string, mode: SystemOpenTarget) => {
     // 项目外的文件只读：只能在文件管理器里显示（R3），预览面板也只给这一项。会话附件始终落在主项目根目录。
@@ -1411,6 +1573,10 @@ export function SessionRuntime(props: {
       setPersistentError(text.outsideProject(path), "stale_state");
       return;
     }
+    if (phone) {
+      openMobileFile("changes", relative, "diff");
+      return;
+    }
     void openDiff(relative);
   };
   const displayPath = (path: string) => displayProjectPath(path, workRoot);
@@ -1465,6 +1631,12 @@ export function SessionRuntime(props: {
       remote,
       files: fileExistence,
       onOpenPath: (path, line, options) => {
+        if (phone) {
+          if (options?.directory === true) return;
+          const targetPanel: SidePanelTab = changesRef.current.some((item) => item.path === path) ? "changes" : "files";
+          openMobileFile(targetPanel, path, "preview", line);
+          return;
+        }
         if (remote) {
           // 远程时目录不可点；⌘ / Ctrl 点击也按普通单击走右栏预览。
           if (options?.directory === true) return;
@@ -1490,7 +1662,7 @@ export function SessionRuntime(props: {
         void openPreviewRef.current(path, line);
       },
     }),
-    [workRoot, fileExistence, props.projectId, fileScope, remote],
+    [workRoot, fileExistence, props.projectId, fileScope, remote, phone, openMobileFile],
   );
   /** 文件改动审批要改的文件：v2 审批只带 itemId，从时间线里同一 item 的改动卡取。 */
   const changesForApproval = (approval: ApprovalDto): FileChangeEntry[] => {
@@ -1576,12 +1748,48 @@ export function SessionRuntime(props: {
     setSession((current) => (current === null || current.title === listTitle ? current : { ...current, title: listTitle }));
   }, [listTitle]);
 
+  const mobileBackLabel =
+    mobileUrl.panel === "changes"
+      ? t.workbench.inspector.tabs.changes
+      : mobileUrl.panel === "files"
+        ? t.workbench.inspector.tabs.files
+        : mobileUrl.panel === "requirement"
+          ? t.workbench.inspector.tabs.requirement
+          : mobileUrl.panel === "env"
+            ? t.workbench.inspector.tabs.env
+            : mobileUrl.panel === "members"
+              ? t.collab.members.tab
+              : t.workbench.viewer.back;
+
   const inspectorContent =
     drawer === null && drawerLoading ? (
-      <div className="flex items-center gap-2 p-4 text-small text-subtle-foreground" data-testid="drawer-loading" aria-busy="true" role="status">
-        <Spinner size="sm" />
-        {text.opening}
-      </div>
+      phone ? (
+        <div className="flex h-full min-h-0 flex-col bg-card">
+          <header className="shrink-0 border-b border-border bg-card pt-(--safe-top)">
+            <div className="flex h-12 items-center gap-1 px-2">
+              <button
+                type="button"
+                onClick={closeMobileFile}
+                data-testid="mobile-viewer-back"
+                aria-label={t.workbench.viewer.back}
+                className="inline-flex min-h-11 min-w-11 shrink-0 items-center gap-0.5 rounded-sm pr-1.5 pl-0.5 text-body font-medium text-foreground outline-none active:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <ChevronLeftIcon className="size-5 shrink-0" aria-hidden="true" />
+                <span>{mobileBackLabel}</span>
+              </button>
+            </div>
+          </header>
+          <div className="flex items-center gap-2 p-4 text-small text-subtle-foreground" data-testid="drawer-loading" aria-busy="true" role="status">
+            <Spinner size="sm" />
+            {text.opening}
+          </div>
+        </div>
+      ) : (
+        <div className="flex items-center gap-2 p-4 text-small text-subtle-foreground" data-testid="drawer-loading" aria-busy="true" role="status">
+          <Spinner size="sm" />
+          {text.opening}
+        </div>
+      )
     ) : drawer !== null ? (
       <Drawer
         state={drawer}
@@ -1589,7 +1797,14 @@ export function SessionRuntime(props: {
         {...(fileScope === undefined ? {} : { sessionId: fileScope })}
         workRoot={workRoot}
         targets={openTargets}
-        onClose={() => setDrawer(null)}
+        {...(phone ? { backLabel: mobileBackLabel } : {})}
+        onClose={() => {
+          if (phone) {
+            closeMobileFile();
+          } else {
+            setDrawer(null);
+          }
+        }}
         onSystemOpen={systemOpen}
       />
     ) : session ? (
@@ -1615,7 +1830,13 @@ export function SessionRuntime(props: {
             context={context}
             onRetryContext={retryContext}
             onNavigate={navigateInApp}
-            onOpenDoc={(path) => void openPreview(path)}
+            onOpenDoc={(path) => {
+              if (phone) {
+                openMobileFile("requirement", path, "preview");
+              } else {
+                void openPreview(path);
+              }
+            }}
             onWrapUp={canWrapUp ? requestWrapUp : undefined}
           />
         }
@@ -1625,7 +1846,13 @@ export function SessionRuntime(props: {
             files={files}
             expanded={expanded}
             onToggleDirectory={(path) => void toggleDirectory(path)}
-            onPreview={(path) => void openPreview(path)}
+            onPreview={(path) => {
+              if (phone) {
+                openMobileFile("files", path, "preview");
+              } else {
+                void openPreview(path);
+              }
+            }}
           />
         }
         changes={changes}
@@ -1636,13 +1863,27 @@ export function SessionRuntime(props: {
         {...(session?.workspacePath === undefined ? {} : { isolatedPath: session.workspacePath })}
         running={running > 0}
         openTargets={openTargets}
-        onOpen={(path) => void openDiff(path)}
-        onCollapse={() => setSideOpen(false)}
+        onOpen={(path) => {
+          if (phone) {
+            openMobileFile("changes", path, "diff");
+          } else {
+            void openDiff(path);
+          }
+        }}
+        onCollapse={() => {
+          if (phone) {
+            closeMobileInspector();
+          } else {
+            setSideOpen(false);
+          }
+        }}
         onSystemOpen={systemOpen}
         onError={setPersistentError}
       />
     ) : null;
-  const inspectorVisible = drawer !== null || drawerLoading || (sideOpen && session !== null);
+  const inspectorVisible = phone
+    ? mobileUrl.panel !== null || drawer !== null || drawerLoading
+    : drawer !== null || drawerLoading || (sideOpen && session !== null);
   // 并排时记住对话 / 检查面板的宽度（按实际渲染的面板组合分别记）。
   const layout = useDefaultLayout({
     id: "suduo.session.layout",
@@ -1695,6 +1936,344 @@ export function SessionRuntime(props: {
       ? sessionAgent
       : null;
 
+  const canSwitchModel =
+    session !== null &&
+    emptyMemberInfo === null &&
+    (session.agent?.capabilities.includes("model_switch") !== false || projection.threadSettings?.model != null);
+  const mobileSettingsSummary =
+    phone && session !== null
+      ? mobileComposerSettingsSummary({
+          session,
+          provider: modelProvider,
+          reported: projection.threadSettings,
+          canSwitchModel,
+          t,
+        })
+      : "";
+
+  const conversationSection = (
+    <section className="flex h-full min-h-0 min-w-0 flex-1 flex-col" aria-label={text.conversationLabel}>
+      {/* 回答里的项目文件链接点开在右侧文件面板（需求 4.6）；查看空闲成员时换成空状态（R5.6）。 */}
+      {emptyMemberInfo !== null ? (
+        <MemberEmptyState
+          agentId={emptyMemberInfo.agentId}
+          agentName={emptyMemberInfo.agentName}
+          modelKey={emptyMemberInfo.modelKey}
+          leadSessionId={emptyMemberInfo.leadSessionId}
+          routeSearch={routeSearch}
+        />
+      ) : (
+        <MarkdownLinkContext.Provider value={markdownLinks}>
+          <ShareContext.Provider value={shareActions}>
+            <ConversationStream
+              key={props.sessionId}
+              scrollCarryKey={`conversation-scroll:session:${props.sessionId}`}
+              timeline={streamTimeline}
+              rounds={sessionRounds}
+              historyLoading={historyLoading}
+              now={now}
+              leadAgentName={leadAgentName}
+              delegatedFromAgent={delegatedFromAgent}
+              actions={{
+                projectId: props.projectId,
+                remoteProjectId,
+                ...(roomNames === undefined ? {} : { roomNames }),
+                onOpenAttachment: (path) => {
+                  if (phone) {
+                    openMobileFile("files", path, "preview");
+                    return;
+                  }
+                  setSideOpen(true);
+                  void openPreview(path);
+                },
+                onRevealAttachment: (path) => systemOpen(path, "reveal"),
+                onOpenChange: openChange,
+                displayPath,
+                onViewChanges: () => {
+                  if (phone) {
+                    openMobilePanel("changes");
+                    return;
+                  }
+                  setDrawer(null);
+                  setSideOpen(true);
+                  setSideTab("changes");
+                },
+                // 房间任务会话只读：在这里重试等于私下追问，回答回不到房间；重试在房间消息上做。
+                ...(roomTaskSession
+                  ? {}
+                  : {
+                      onRetry: retryTurn,
+                      onSwitchModel: () => {
+                        if (phone) setMobileSettingsOpen(true);
+                        else setModelMenuOpen(true);
+                      },
+                    }),
+                // ADR-0004 红线：还原会覆盖 Codex 正在写的文件，有回合在跑时不提供（与环境页的还原一致）；
+                // 在独立工作目录里干活的会话也不提供（检查点是原目录的，还原会改到原目录）。
+                ...(running > 0 || isolated ? {} : { onRestoreBefore: (turn: TurnTimeline) => void restoreBefore(turn) }),
+                // 认证失败（没登录、Key 无效）：去这家 Agent 详情页的「接入」（A3，需求 4.10）。
+                ...(session === null ? {} : { onOpenAccess: () => navigateInApp(settingsHref(agentAccessTarget(session.agentId))) }),
+                // 手动分享到讨论与引用到输入框（讨论与会话互通 S3）：仅主会话且 room_share_cards_v1 开启时提供。
+                ...(canShareCards
+                  ? {
+                      onShareTurn: (roundIndex: number) => setShareCardTarget({ kind: "message", roundIndex }),
+                      onShareExcerpt: (excerpt) => setShareCardTarget({ kind: "excerpt", ...excerpt }),
+                      onQuoteToInput: (selectedText: string, roundIndex: number) => {
+                        queuePendingDraft(props.sessionId, formatSessionQuote(selectedText, roundIndex, t));
+                      },
+                    }
+                  : phone && !roomTaskSession
+                    ? {
+                        onQuoteToInput: (selectedText: string, roundIndex: number) => {
+                          queuePendingDraft(props.sessionId, formatSessionQuote(selectedText, roundIndex, t));
+                        },
+                      }
+                    : {}),
+              }}
+              empty={<EmptyConversation />}
+            />
+          </ShareContext.Provider>
+        </MarkdownLinkContext.Provider>
+      )}
+      {openDraftId === null ? null : <SharedDraftDialog draftId={openDraftId} onClose={() => setOpenDraftId(null)} />}
+      {snapshotOpen ? (
+        <SnapshotDialog
+          sessionId={props.sessionId}
+          onClose={() => setSnapshotOpen(false)}
+          onCreated={(draftId) => {
+            setSnapshotOpen(false);
+            setOpenDraftId(draftId);
+          }}
+        />
+      ) : null}
+      <ConfirmDialog
+        open={restoreTarget !== null}
+        onOpenChange={(open) => !open && setRestoreTarget(null)}
+        title={text.restore.title}
+        description={
+          restoreTarget === null
+            ? ""
+            : text.restore.description(
+                restoreTarget.ownAuto
+                  ? text.restore.ownAuto(formatClock(restoreTarget.checkpoint.ts))
+                  : text.restore.nearest(checkpointLabel(restoreTarget.checkpoint, t), formatClock(restoreTarget.checkpoint.ts)),
+              )
+        }
+        confirmLabel={text.restore.confirm}
+        onConfirm={() => void confirmRestore()}
+      />
+      <div
+        className={cn("shrink-0", phone ? "border-t border-border bg-card px-3 pt-2" : "px-6 pb-4")}
+        style={phone ? { paddingBottom: "calc(var(--keyboard-inset, 0px) + var(--safe-bottom, 0px) + 8px)" } : undefined}
+      >
+        {emptyMemberInfo !== null ? null : (
+          <ApprovalDock
+            approvals={approvals}
+            agentName={session === null ? null : (session.agent?.displayName ?? (session.agentId === "codex" ? "Codex" : session.agentId))}
+            {...(session === null ? {} : { sessionApprovalMode: session.approvalMode })}
+            onDecide={decideApproval}
+            changesFor={changesForApproval}
+            displayPath={displayPath}
+            onViewPatch={(change) => {
+              const shownPath = displayPath(change.path);
+              setDrawer({ mode: "patch", path: shownPath, diff: change.diff, label: text.pendingPatch });
+              if (phone) {
+                openMobileFile("changes", shownPath, "patch");
+              } else {
+                setSideOpen(true);
+              }
+            }}
+          />
+        )}
+        {stopMismatch !== null && (
+          <div
+            className="mx-auto mb-2 flex w-full max-w-[760px] items-center gap-2 rounded-md bg-muted px-3 py-2 text-small text-foreground"
+            data-testid="stop-mismatch-notice"
+            role="status"
+          >
+            <span className="flex-1">{text.stopMismatch.text}</span>
+            {projection.runningTurnIds.includes(stopMismatch.runningTurnId) && (
+              <Button size="sm" variant="danger-ghost" data-testid="stop-current-turn" onClick={() => stopTurn(stopMismatch.runningTurnId)}>
+                {text.stopMismatch.stopCurrent}
+              </Button>
+            )}
+            <Button size="sm" variant="ghost" onClick={() => setStopMismatch(null)}>{text.stopMismatch.dismiss}</Button>
+          </div>
+        )}
+        {context.status === "ready" && context.value.contextMode === "legacy" ? (
+          <LegacySessionBanner context={context.value} onNavigate={navigateInApp} />
+        ) : null}
+        {context.status === "ready" && context.value.remoteProjectId !== null && context.value.kind !== "none" && !roomTaskSession ? (
+          <LarkSessionBanner external={context.value.kind === "external"} toolUnavailable={larkToolUnavailable} onNavigate={navigateInApp} />
+        ) : null}
+        {error && (
+          <div className="mx-auto mb-2 flex w-full max-w-[760px] items-start gap-2">
+            <div className="min-w-0 flex-1">
+              <RegionError kind={error.kind} message={error.message} />
+            </div>
+            <Button size="icon-sm" variant="ghost" aria-label={text.dismissError} onClick={() => setError(null)}>
+              <XIcon />
+            </Button>
+          </div>
+        )}
+        {roomTaskSession ? (
+          <RoomTaskReadonlyNotice roomTask={props.roomTask ?? null} onNavigate={navigateInApp} />
+        ) : (
+          <>
+          {readiness === null ? null : (
+            <ReadinessCard
+              className="mx-auto mb-2 w-full max-w-[760px]"
+              agent={readiness}
+              onAgentChange={setSessionAgent}
+              onNavigate={(target) => navigateInApp(settingsHref(target))}
+              onProceed={() => setDismissedReadiness(readinessKey)}
+              projectPath={workRoot === "" ? null : workRoot}
+            />
+          )}
+          <Composer
+            disabled={!session || emptyMemberInfo !== null}
+            projectId={props.projectId}
+            projectRoot={projectRoot}
+            sessionId={props.sessionId}
+            skills={skills}
+            skillPath={skillPath}
+            usage={emptyMemberInfo === null ? projection.usage : null}
+            lastUserText={lastUserText}
+            referencesSessions={referencesSessions}
+            {...(props.sessionSharesEnabled === true && remoteProjectId !== null
+              ? { roomReferences: { remoteProjectId, requirementId: contextRequirement?.remoteRequirementId ?? null } }
+              : {})}
+            {...(emptyMemberInfo === null ? {} : { placeholder: t.collab.members.empty.composerPlaceholder(emptyMemberInfo.agentName) })}
+            {...(canDelegate && emptyMemberInfo === null ? { delegateAgents, onDelegate: delegate } : {})}
+            {...(prefill === null || prefill.sessionId !== props.sessionId
+              ? {}
+              : { initialDraft: prefill.text, draftKey: prefill.key, draftMode: "append" as const })}
+            {...(emptyMemberInfo !== null
+              ? {}
+              : {
+                  runState: {
+                    status: headStatus,
+                    ...(backgroundOnlyCount > 0 ? { backgroundCount: backgroundOnlyCount } : {}),
+                    stepText:
+                      activeMeta !== undefined
+                        ? stepText(activeMeta.currentStep ?? null, t)
+                        : projection.backgroundTasks[0] !== undefined
+                          ? [projection.backgroundTasks[0].title, projection.backgroundTasks[0].detail].filter(Boolean).join(" · ")
+                          : null,
+                    elapsedMs,
+                    pendingApprovals: approvals.length,
+                    stopping:
+                      stopping !== null &&
+                      (stopping.turnId === "" ? backgroundOnlyCount > 0 : activeTurnId === stopping.turnId),
+                    onStop: () => {
+                      if (activeTurnId === null) {
+                        if (backgroundOnlyCount > 0) stopBackground();
+                        return;
+                      }
+                      // 还有没做完的委派：问一句是否一并停止（需求 4.11 停止级联）。
+                      if (activeDelegations > 0) setCascadeTurn(activeTurnId);
+                      else stopTurn(activeTurnId);
+                    },
+                    onJumpToApproval: () => {
+                      document.querySelector('[data-testid="approval-card"]')?.scrollIntoView({ behavior: "smooth", block: "center" });
+                    },
+                  },
+                  queue: {
+                    items: queue.items,
+                    status: queue.status,
+                    pausedReason: queue.pausedReason,
+                    onEnqueue: (draft) =>
+                      setQueue((current) =>
+                        enqueueItem(current, {
+                          id: crypto.randomUUID(),
+                          text: draft.text,
+                          ...(draft.skill === undefined ? {} : { skill: draft.skill }),
+                          attachmentIds: draft.attachmentIds,
+                          ...(draft.attachments === undefined ? {} : { attachments: draft.attachments }),
+                        })),
+                    onRemove: (id) => setQueue((current) => removeQueueItem(current, id)),
+                    onUpdate: (id, text) => setQueue((current) => updateQueueItem(current, id, text)),
+                    onTake: (id) => {
+                      const taken = takeQueueItem(queue, id);
+                      if (taken.item !== null) {
+                        setQueue(taken.state);
+                      }
+                      return taken.item;
+                    },
+                    onResume: () => setQueue((current) => resumeQueue(current)),
+                  },
+                })}
+            {...(phone && session !== null && emptyMemberInfo === null
+              ? {
+                  mobileSettings: {
+                    summary: mobileSettingsSummary,
+                    onOpen: () => setMobileSettingsOpen(true),
+                  },
+                }
+              : {})}
+            settingsSlot={
+              session && emptyMemberInfo === null ? (
+                <ApprovalModeSwitcher
+                  approvalModeLocked={approvalLock.locked}
+                  {...(approvalLock.max === undefined ? {} : { maxApprovalMode: approvalLock.max })}
+                  session={session}
+                  onChange={async (approvalMode) => {
+                    try {
+                      setSession(await api.updateSession(session.id, { approvalMode }));
+                    } catch (cause) {
+                      reportError(cause, "action");
+                    }
+                  }}
+                />
+              ) : null
+            }
+            modelSlot={
+              // 不支持切换模型的 Agent 不出现模型选择（需求 4.3 / R8）；ACP 的模型要会话报了配置项才知道（A4）。
+              // 空闲成员空状态不显示主理的模型切换器（R5.6）。
+              canSwitchModel && session !== null ? (
+                <SessionModelSwitcher
+                  session={session}
+                  provider={modelProvider}
+                  reported={projection.threadSettings}
+                  open={modelMenuOpen}
+                  onOpenChange={setModelMenuOpen}
+                  onChanged={setSession}
+                  onOpenSettings={openSettingsPage}
+                  onError={(cause) => reportError(cause, "action")}
+                />
+              ) : null
+            }
+            onSkillPath={setSkillPath}
+            onError={setPersistentError}
+            onOpenAttachment={(relativePath) => {
+              if (phone) {
+                openMobileFile("files", relativePath, "preview");
+              } else {
+                void openPreview(relativePath);
+              }
+            }}
+          />
+          {phone && session !== null && emptyMemberInfo === null ? (
+            <MobileSessionSettingsSheet
+              open={mobileSettingsOpen}
+              onOpenChange={setMobileSettingsOpen}
+              session={session}
+              provider={modelProvider}
+              reported={projection.threadSettings}
+              canSwitchModel={canSwitchModel}
+              approvalModeLocked={approvalLock.locked}
+              {...(approvalLock.max === undefined ? {} : { maxApprovalMode: approvalLock.max })}
+              usage={projection.usage}
+              onSessionChange={setSession}
+              onError={(cause) => reportError(cause, "action")}
+            />
+          ) : null}
+          </>
+        )}
+      </div>
+    </section>
+  );
+
   return (
     <>
       {canQueryMembers && session !== null ? (
@@ -1711,37 +2290,65 @@ export function SessionRuntime(props: {
       ) : null}
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col" data-testid="session-runtime">
         {session ? (
-          <SessionHeader
-            session={session}
-            status={headStatus}
-            {...(backgroundOnlyCount > 0 ? { backgroundTaskCount: backgroundOnlyCount } : {})}
-            requirement={headerRequirement}
-            projectRoot={session.workspacePath ?? projectRoot}
-            notices={infoNotices}
-            inspectorOpen={inspectorVisible}
-            onRename={(title) => void renameSession(title)}
-            onOpenRequirement={() => {
-              setDrawer(null);
-              setSideOpen(true);
-              setSideTab("requirement");
-            }}
-            onToggleInspector={toggleInspector}
-            {...(props.onExpandSessionList === undefined ? {} : { onExpandList: props.onExpandSessionList })}
-            {...(session.kind === "normal" && session.state !== "deleted" && referencesSessions ? { onContinue: () => setContinueOpen(true) } : {})}
-            {...(session.kind === "normal" && session.state !== "deleted" && session.relation !== "review" && referencesSessions ? { onReview: () => setReviewOpen(true) } : {})}
-            {...(trialId === null ? {} : { trialId })}
-            {...(session.kind === "normal" && session.state !== "deleted" && session.relation !== "delegate" && session.relation !== "review" && session.relation !== "trial"
-              ? {
-                  onWorkMode: (saved: SessionDto) => {
-                    setSession(saved);
-                    props.onSessionChanged?.(saved);
-                    void queryClient?.invalidateQueries({ queryKey: sessionMembersQueryKey(props.sessionId) });
-                  },
-                }
-              : {})}
-            {...(shareMenu === undefined ? {} : { onShare: shareMenu })}
-          />
-        ) : props.onExpandSessionList === undefined ? null : (
+          phone ? (
+            <MobileSessionHeader
+              session={session}
+              status={headStatus}
+              {...(backgroundOnlyCount > 0 ? { backgroundTaskCount: backgroundOnlyCount } : {})}
+              requirement={headerRequirement}
+              projectRoot={session.workspacePath ?? projectRoot}
+              notices={infoNotices}
+              onRename={(title) => void renameSession(title)}
+              onOpenRequirement={() => openMobilePanel("requirement")}
+              onOpenInspector={() => openMobilePanel("changes")}
+              onNavigate={navigateInApp}
+              {...(session.kind === "normal" && session.state !== "deleted" && referencesSessions ? { onContinue: () => setContinueOpen(true) } : {})}
+              {...(session.kind === "normal" && session.state !== "deleted" && session.relation !== "review" && referencesSessions ? { onReview: () => setReviewOpen(true) } : {})}
+              {...(trialId === null ? {} : { trialId })}
+              {...(session.kind === "normal" && session.state !== "deleted" && session.relation !== "delegate" && session.relation !== "review" && session.relation !== "trial"
+                ? {
+                    onWorkMode: (saved: SessionDto) => {
+                      setSession(saved);
+                      props.onSessionChanged?.(saved);
+                      void queryClient?.invalidateQueries({ queryKey: sessionMembersQueryKey(props.sessionId) });
+                    },
+                  }
+                : {})}
+              {...(shareMenu === undefined ? {} : { onShare: shareMenu })}
+            />
+          ) : (
+            <SessionHeader
+              session={session}
+              status={headStatus}
+              {...(backgroundOnlyCount > 0 ? { backgroundTaskCount: backgroundOnlyCount } : {})}
+              requirement={headerRequirement}
+              projectRoot={session.workspacePath ?? projectRoot}
+              notices={infoNotices}
+              inspectorOpen={inspectorVisible}
+              onRename={(title) => void renameSession(title)}
+              onOpenRequirement={() => {
+                setDrawer(null);
+                setSideOpen(true);
+                setSideTab("requirement");
+              }}
+              onToggleInspector={toggleInspector}
+              {...(props.onExpandSessionList === undefined ? {} : { onExpandList: props.onExpandSessionList })}
+              {...(session.kind === "normal" && session.state !== "deleted" && referencesSessions ? { onContinue: () => setContinueOpen(true) } : {})}
+              {...(session.kind === "normal" && session.state !== "deleted" && session.relation !== "review" && referencesSessions ? { onReview: () => setReviewOpen(true) } : {})}
+              {...(trialId === null ? {} : { trialId })}
+              {...(session.kind === "normal" && session.state !== "deleted" && session.relation !== "delegate" && session.relation !== "review" && session.relation !== "trial"
+                ? {
+                    onWorkMode: (saved: SessionDto) => {
+                      setSession(saved);
+                      props.onSessionChanged?.(saved);
+                      void queryClient?.invalidateQueries({ queryKey: sessionMembersQueryKey(props.sessionId) });
+                    },
+                  }
+                : {})}
+              {...(shareMenu === undefined ? {} : { onShare: shareMenu })}
+            />
+          )
+        ) : props.onExpandSessionList === undefined || phone ? null : (
           <div className="flex h-[52px] shrink-0 items-center border-b border-border px-3">
             <Button
               size="icon-sm"
@@ -1816,281 +2423,27 @@ export function SessionRuntime(props: {
             void api.cancelAllDelegations(props.sessionId).catch((cause: unknown) => reportError(cause, "action"));
           }}
         />
-        <PanelGroup orientation="horizontal" className="min-h-0 flex-1" defaultLayout={layout.defaultLayout} onLayoutChanged={layout.onLayoutChanged}>
-          <Panel id="conversation" minSize={420}>
-            <section className="flex h-full min-w-0 flex-col" aria-label={text.conversationLabel}>
-              {/* 回答里的项目文件链接点开在右侧文件面板（需求 4.6）；查看空闲成员时换成空状态（R5.6）。 */}
-              {emptyMemberInfo !== null ? (
-                <MemberEmptyState
-                  agentId={emptyMemberInfo.agentId}
-                  agentName={emptyMemberInfo.agentName}
-                  modelKey={emptyMemberInfo.modelKey}
-                  leadSessionId={emptyMemberInfo.leadSessionId}
-                  routeSearch={routeSearch}
-                />
-              ) : (
-                <MarkdownLinkContext.Provider value={markdownLinks}>
-                  <ShareContext.Provider value={shareActions}>
-                    <ConversationStream
-                      key={props.sessionId}
-                      scrollCarryKey={`conversation-scroll:session:${props.sessionId}`}
-                      timeline={streamTimeline}
-                      rounds={sessionRounds}
-                      historyLoading={historyLoading}
-                      now={now}
-                      leadAgentName={leadAgentName}
-                      delegatedFromAgent={delegatedFromAgent}
-                      actions={{
-                        projectId: props.projectId,
-                        remoteProjectId,
-                        ...(roomNames === undefined ? {} : { roomNames }),
-                        onOpenAttachment: (path) => {
-                          setSideOpen(true);
-                          void openPreview(path);
-                        },
-                        onRevealAttachment: (path) => systemOpen(path, "reveal"),
-                        onOpenChange: openChange,
-                        displayPath,
-                        onViewChanges: () => {
-                          setDrawer(null);
-                          setSideOpen(true);
-                          setSideTab("changes");
-                        },
-                        // 房间任务会话只读：在这里重试等于私下追问，回答回不到房间；重试在房间消息上做。
-                        ...(roomTaskSession ? {} : { onRetry: retryTurn, onSwitchModel: () => setModelMenuOpen(true) }),
-                        // ADR-0004 红线：还原会覆盖 Codex 正在写的文件，有回合在跑时不提供（与环境页的还原一致）；
-                        // 在独立工作目录里干活的会话也不提供（检查点是原目录的，还原会改到原目录）。
-                        ...(running > 0 || isolated ? {} : { onRestoreBefore: (turn: TurnTimeline) => void restoreBefore(turn) }),
-                        // 认证失败（没登录、Key 无效）：去这家 Agent 详情页的「接入」（A3，需求 4.10）。
-                        ...(session === null ? {} : { onOpenAccess: () => navigateInApp(settingsHref(agentAccessTarget(session.agentId))) }),
-                        // 手动分享到讨论与引用到输入框（讨论与会话互通 S3）：仅主会话且 room_share_cards_v1 开启时提供。
-                        ...(canShareCards
-                          ? {
-                              onShareTurn: (roundIndex: number) => setShareCardTarget({ kind: "message", roundIndex }),
-                              onShareExcerpt: (excerpt) => setShareCardTarget({ kind: "excerpt", ...excerpt }),
-                              onQuoteToInput: (selectedText: string, roundIndex: number) => {
-                                queuePendingDraft(props.sessionId, formatSessionQuote(selectedText, roundIndex, t));
-                              },
-                            }
-                          : {}),
-                      }}
-                      empty={<EmptyConversation />}
-                    />
-                  </ShareContext.Provider>
-                </MarkdownLinkContext.Provider>
-              )}
-              {openDraftId === null ? null : <SharedDraftDialog draftId={openDraftId} onClose={() => setOpenDraftId(null)} />}
-              {snapshotOpen ? (
-                <SnapshotDialog
-                  sessionId={props.sessionId}
-                  onClose={() => setSnapshotOpen(false)}
-                  onCreated={(draftId) => {
-                    setSnapshotOpen(false);
-                    setOpenDraftId(draftId);
-                  }}
-                />
-              ) : null}
-              <ConfirmDialog
-                open={restoreTarget !== null}
-                onOpenChange={(open) => !open && setRestoreTarget(null)}
-                title={text.restore.title}
-                description={
-                  restoreTarget === null
-                    ? ""
-                    : text.restore.description(
-                        restoreTarget.ownAuto
-                          ? text.restore.ownAuto(formatClock(restoreTarget.checkpoint.ts))
-                          : text.restore.nearest(checkpointLabel(restoreTarget.checkpoint, t), formatClock(restoreTarget.checkpoint.ts)),
-                      )
-                }
-                confirmLabel={text.restore.confirm}
-                onConfirm={() => void confirmRestore()}
-              />
-              <div className="shrink-0 px-6 pb-4">
-                {emptyMemberInfo !== null ? null : (
-                  <ApprovalDock
-                    approvals={approvals}
-                    agentName={session === null ? null : (session.agent?.displayName ?? (session.agentId === "codex" ? "Codex" : session.agentId))}
-                    onDecide={decideApproval}
-                    changesFor={changesForApproval}
-                    displayPath={displayPath}
-                    onViewPatch={(change) => {
-                      setDrawer({ mode: "patch", path: displayPath(change.path), diff: change.diff, label: text.pendingPatch });
-                      setSideOpen(true);
-                    }}
-                  />
-                )}
-                {stopMismatch !== null && (
-                  <div
-                    className="mx-auto mb-2 flex w-full max-w-[760px] items-center gap-2 rounded-md bg-muted px-3 py-2 text-small text-foreground"
-                    data-testid="stop-mismatch-notice"
-                    role="status"
-                  >
-                    <span className="flex-1">{text.stopMismatch.text}</span>
-                    {projection.runningTurnIds.includes(stopMismatch.runningTurnId) && (
-                      <Button size="sm" variant="danger-ghost" data-testid="stop-current-turn" onClick={() => stopTurn(stopMismatch.runningTurnId)}>
-                        {text.stopMismatch.stopCurrent}
-                      </Button>
-                    )}
-                    <Button size="sm" variant="ghost" onClick={() => setStopMismatch(null)}>{text.stopMismatch.dismiss}</Button>
+        {phone ? (
+          conversationSection
+        ) : (
+          <PanelGroup orientation="horizontal" className="min-h-0 flex-1" defaultLayout={layout.defaultLayout} onLayoutChanged={layout.onLayoutChanged}>
+            <Panel id="conversation" minSize={420}>
+              {conversationSection}
+            </Panel>
+            {inspectorVisible && sideBySide ? (
+              <>
+                <PanelSeparator className="w-px bg-border outline-none transition-colors hover:bg-primary data-[separator=active]:bg-primary focus-visible:bg-primary" />
+                <Panel id="inspector" defaultSize={400} minSize={320} maxSize={720}>
+                  <div className="flex h-full min-w-0 flex-col overflow-hidden bg-card" aria-label={text.inspectorLabel} data-testid="session-inspector">
+                    {inspectorContent}
                   </div>
-                )}
-                {context.status === "ready" && context.value.contextMode === "legacy" ? (
-                  <LegacySessionBanner context={context.value} onNavigate={navigateInApp} />
-                ) : null}
-                {context.status === "ready" && context.value.remoteProjectId !== null && context.value.kind !== "none" && !roomTaskSession ? (
-                  <LarkSessionBanner external={context.value.kind === "external"} toolUnavailable={larkToolUnavailable} onNavigate={navigateInApp} />
-                ) : null}
-                {error && (
-                  <div className="mx-auto mb-2 flex w-full max-w-[760px] items-start gap-2">
-                    <div className="min-w-0 flex-1">
-                      <RegionError kind={error.kind} message={error.message} />
-                    </div>
-                    <Button size="icon-sm" variant="ghost" aria-label={text.dismissError} onClick={() => setError(null)}>
-                      <XIcon />
-                    </Button>
-                  </div>
-                )}
-                {roomTaskSession ? (
-                  <RoomTaskReadonlyNotice roomTask={props.roomTask ?? null} onNavigate={navigateInApp} />
-                ) : (
-                  <>
-                  {readiness === null ? null : (
-                    <ReadinessCard
-                      className="mx-auto mb-2 w-full max-w-[760px]"
-                      agent={readiness}
-                      onAgentChange={setSessionAgent}
-                      onNavigate={(target) => navigateInApp(settingsHref(target))}
-                      onProceed={() => setDismissedReadiness(readinessKey)}
-                      projectPath={workRoot === "" ? null : workRoot}
-                    />
-                  )}
-                  <Composer
-                    disabled={!session || emptyMemberInfo !== null}
-                    projectId={props.projectId}
-                    projectRoot={projectRoot}
-                    sessionId={props.sessionId}
-                    skills={skills}
-                    skillPath={skillPath}
-                    usage={emptyMemberInfo === null ? projection.usage : null}
-                    lastUserText={lastUserText}
-                    referencesSessions={referencesSessions}
-                    {...(props.sessionSharesEnabled === true && remoteProjectId !== null
-                      ? { roomReferences: { remoteProjectId, requirementId: contextRequirement?.remoteRequirementId ?? null } }
-                      : {})}
-                    {...(emptyMemberInfo === null ? {} : { placeholder: t.collab.members.empty.composerPlaceholder(emptyMemberInfo.agentName) })}
-                    {...(canDelegate && emptyMemberInfo === null ? { delegateAgents, onDelegate: delegate } : {})}
-                    {...(prefill === null || prefill.sessionId !== props.sessionId
-                      ? {}
-                      : { initialDraft: prefill.text, draftKey: prefill.key, draftMode: "append" as const })}
-                    {...(emptyMemberInfo !== null
-                      ? {}
-                      : {
-                          runState: {
-                            status: headStatus,
-                            ...(backgroundOnlyCount > 0 ? { backgroundCount: backgroundOnlyCount } : {}),
-                            stepText:
-                              activeMeta !== undefined
-                                ? stepText(activeMeta.currentStep ?? null, t)
-                                : projection.backgroundTasks[0] !== undefined
-                                  ? [projection.backgroundTasks[0].title, projection.backgroundTasks[0].detail].filter(Boolean).join(" · ")
-                                  : null,
-                            elapsedMs,
-                            pendingApprovals: approvals.length,
-                            stopping:
-                              stopping !== null &&
-                              (stopping.turnId === "" ? backgroundOnlyCount > 0 : activeTurnId === stopping.turnId),
-                            onStop: () => {
-                              if (activeTurnId === null) {
-                                if (backgroundOnlyCount > 0) stopBackground();
-                                return;
-                              }
-                              // 还有没做完的委派：问一句是否一并停止（需求 4.11 停止级联）。
-                              if (activeDelegations > 0) setCascadeTurn(activeTurnId);
-                              else stopTurn(activeTurnId);
-                            },
-                            onJumpToApproval: () => {
-                              document.querySelector('[data-testid="approval-card"]')?.scrollIntoView({ behavior: "smooth", block: "center" });
-                            },
-                          },
-                          queue: {
-                            items: queue.items,
-                            status: queue.status,
-                            pausedReason: queue.pausedReason,
-                            onEnqueue: (draft) =>
-                              setQueue((current) =>
-                                enqueueItem(current, {
-                                  id: crypto.randomUUID(),
-                                  text: draft.text,
-                                  ...(draft.skill === undefined ? {} : { skill: draft.skill }),
-                                  attachmentIds: draft.attachmentIds,
-                                  ...(draft.attachments === undefined ? {} : { attachments: draft.attachments }),
-                                })),
-                            onRemove: (id) => setQueue((current) => removeQueueItem(current, id)),
-                            onUpdate: (id, text) => setQueue((current) => updateQueueItem(current, id, text)),
-                            onTake: (id) => {
-                              const taken = takeQueueItem(queue, id);
-                              if (taken.item !== null) {
-                                setQueue(taken.state);
-                              }
-                              return taken.item;
-                            },
-                            onResume: () => setQueue((current) => resumeQueue(current)),
-                          },
-                        })}
-                    settingsSlot={
-                      session && emptyMemberInfo === null ? (
-                        <ApprovalModeSwitcher
-                          approvalModeLocked={approvalLock.locked}
-                          {...(approvalLock.max === undefined ? {} : { maxApprovalMode: approvalLock.max })}
-                          session={session}
-                          onChange={async (approvalMode) => {
-                            try {
-                              setSession(await api.updateSession(session.id, { approvalMode }));
-                            } catch (cause) {
-                              reportError(cause, "action");
-                            }
-                          }}
-                        />
-                      ) : null
-                    }
-                    modelSlot={
-                      // 不支持切换模型的 Agent 不出现模型选择（需求 4.3 / R8）；ACP 的模型要会话报了配置项才知道（A4）。
-                      // 空闲成员空状态不显示主理的模型切换器（R5.6）。
-                      session && emptyMemberInfo === null && (session.agent?.capabilities.includes("model_switch") !== false || projection.threadSettings?.model != null) ? (
-                        <SessionModelSwitcher
-                          session={session}
-                          provider={modelProvider}
-                          reported={projection.threadSettings}
-                          open={modelMenuOpen}
-                          onOpenChange={setModelMenuOpen}
-                          onChanged={setSession}
-                          onOpenSettings={openSettingsPage}
-                          onError={(cause) => reportError(cause, "action")}
-                        />
-                      ) : null
-                    }
-                    onSkillPath={setSkillPath}
-                    onError={setPersistentError}
-                    onOpenAttachment={(relativePath) => void openPreview(relativePath)}
-                  />
-                  </>
-                )}
-              </div>
-            </section>
-          </Panel>
-          {inspectorVisible && sideBySide ? (
-            <>
-              <PanelSeparator className="w-px bg-border outline-none transition-colors hover:bg-primary data-[separator=active]:bg-primary focus-visible:bg-primary" />
-              <Panel id="inspector" defaultSize={400} minSize={320} maxSize={720}>
-                <div className="flex h-full min-w-0 flex-col overflow-hidden bg-card" aria-label={text.inspectorLabel} data-testid="session-inspector">
-                  {inspectorContent}
-                </div>
-              </Panel>
-            </>
-          ) : null}
-        </PanelGroup>
-        {inspectorVisible && !sideBySide ? (
+                </Panel>
+              </>
+            ) : null}
+          </PanelGroup>
+        )}
+        {phone && inspectorVisible ? <MobileInspectorOverlay>{inspectorContent}</MobileInspectorOverlay> : null}
+        {!phone && inspectorVisible && !sideBySide ? (
           <InspectorOverlay onClose={() => setSideOpen(false)} viewerOpen={drawer !== null}>
             {inspectorContent}
           </InspectorOverlay>
@@ -2126,22 +2479,28 @@ function RuntimeFileTree(props: {
           <li key={entry.path} role="treeitem" aria-expanded={directory ? open : undefined} aria-selected={false}>
             <button
               type="button"
-              className="flex h-7 w-full items-center gap-1.5 rounded-sm pr-2 text-left text-small text-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+              className="flex h-7 w-full items-center gap-1.5 rounded-sm pr-2 text-left text-small text-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset max-md:h-auto max-md:min-h-11 max-md:rounded-none max-md:border-b max-md:border-border max-md:py-2 max-md:pr-3 max-md:text-body max-md:active:bg-muted"
               style={{ paddingLeft: 8 + depth * 14 }}
               title={entry.path}
               onClick={() => (directory ? props.onToggleDirectory(entry.path) : props.onPreview(entry.path))}
             >
               {directory ? (
-                <ChevronRightIcon className={cn("size-3.5 shrink-0 text-subtle-foreground transition-transform", open && "rotate-90")} aria-hidden="true" />
+                <ChevronRightIcon className={cn("size-3.5 shrink-0 text-subtle-foreground transition-transform max-md:size-4", open && "rotate-90")} aria-hidden="true" />
               ) : (
-                <span className="size-3.5 shrink-0" aria-hidden="true" />
+                <span className="size-3.5 shrink-0 max-md:hidden" aria-hidden="true" />
               )}
               {directory ? (
-                <FolderLucideIcon className="size-3.5 shrink-0 text-subtle-foreground" aria-hidden="true" />
+                <FolderLucideIcon className="size-3.5 shrink-0 text-subtle-foreground max-md:size-4" aria-hidden="true" />
               ) : (
-                <FileLucideIcon className="size-3.5 shrink-0 text-subtle-foreground" aria-hidden="true" />
+                <FileLucideIcon className="size-3.5 shrink-0 text-subtle-foreground max-md:size-4" aria-hidden="true" />
               )}
-              <span className="min-w-0 truncate">{entry.name}</span>
+              <span className="min-w-0 flex-1 truncate max-md:font-mono max-md:text-small">
+                <span className="max-md:hidden">{entry.name}</span>
+                <span className="hidden max-md:inline">{truncateMiddlePath(entry.name, 30)}</span>
+              </span>
+              {!directory ? (
+                <ChevronRightIcon className="hidden size-4 shrink-0 text-subtle-foreground max-md:block" aria-hidden="true" />
+              ) : null}
             </button>
             {open && (
               <RuntimeFileTree
@@ -2294,6 +2653,134 @@ const safeLocalStorage = {
     }
   },
 };
+
+/**
+ * 手机档全屏检查面板容器：盖在会话页与顶栏之上（z-40，低于弹窗与底部面板 z-60），
+ * 顶部返回与标签由内部 ChangesPanel / Drawer 承接。
+ */
+function MobileInspectorOverlay({ children }: { children: ReactNode }) {
+  const t = useT();
+  return (
+    <div
+      className="fixed inset-0 z-40 flex flex-col overflow-hidden bg-background"
+      role="region"
+      aria-label={t.conversation.runtime.inspectorLabel}
+      data-testid="session-inspector"
+    >
+      {children}
+    </div>
+  );
+}
+
+const SIDE_TAB_STORAGE_KEY = "suduo.session.sideTab";
+const MOBILE_LOCATION_EVENT = "suduo:mobile-location";
+
+function readStoredSideTab(): SidePanelTab {
+  try {
+    const raw = window.localStorage.getItem(SIDE_TAB_STORAGE_KEY);
+    if (raw === null) return "changes";
+    const parsed: unknown = JSON.parse(raw);
+    return typeof parsed === "string" && (SIDE_PANEL_TABS as readonly string[]).includes(parsed)
+      ? (parsed as SidePanelTab)
+      : "changes";
+  } catch {
+    return "changes";
+  }
+}
+
+/**
+ * 右栏标签偏好：电脑 / 平板档读写 localStorage（与原 `usePersistentChoice` 等价）；
+ * 手机档完全不读、不写 `suduo.session.sideTab`，改由 URL `?panel=` 驱动。
+ */
+function useSideTabPreference(phone: boolean): [SidePanelTab, (next: SidePanelTab) => void] {
+  const [value, setValue] = useState<SidePanelTab>(() => (phone ? "changes" : readStoredSideTab()));
+  const hydratedDesktopRef = useRef(!phone);
+  useEffect(() => {
+    if (phone || hydratedDesktopRef.current) return;
+    hydratedDesktopRef.current = true;
+    setValue(readStoredSideTab());
+  }, [phone]);
+  const save = useCallback((next: SidePanelTab) => {
+    setValue(next);
+    try {
+      window.localStorage.setItem(SIDE_TAB_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // 存储满 / 隐私模式：静默降级为会话内记忆。
+    }
+  }, []);
+  return [value, save];
+}
+
+function subscribeMobileSearch(listener: () => void): () => void {
+  if (typeof window === "undefined") return () => undefined;
+  window.addEventListener("popstate", listener);
+  window.addEventListener(MOBILE_LOCATION_EVENT, listener);
+  return () => {
+    window.removeEventListener("popstate", listener);
+    window.removeEventListener(MOBILE_LOCATION_EVENT, listener);
+  };
+}
+
+function getMobileSearchSnapshot(): string {
+  return typeof window === "undefined" ? "" : window.location.search;
+}
+
+function parseMobileInspectorUrl(searchStr: string): {
+  panel: SidePanelTab | null;
+  file: string | null;
+  view: "diff" | "preview" | "patch" | null;
+} {
+  if (searchStr === "") return { panel: null, file: null, view: null };
+  const params = new URLSearchParams(searchStr.startsWith("?") ? searchStr.slice(1) : searchStr);
+  const rawPanel = params.get("panel");
+  const panel =
+    rawPanel !== null && (SIDE_PANEL_TABS as readonly string[]).includes(rawPanel)
+      ? (rawPanel as SidePanelTab)
+      : null;
+  const rawFile = params.get("file");
+  const file = rawFile !== null && rawFile.trim() !== "" ? rawFile : null;
+  const rawView = params.get("fileView");
+  const view = rawView === "diff" || rawView === "preview" || rawView === "patch" ? rawView : null;
+  return { panel, file, view };
+}
+
+function readMobileHistoryLayer(): "panel" | "file" | null {
+  if (typeof window === "undefined") return null;
+  const state = window.history.state as { mobileInspectorLayer?: unknown } | null;
+  if (state?.mobileInspectorLayer === "panel" || state?.mobileInspectorLayer === "file") {
+    return state.mobileInspectorLayer;
+  }
+  return null;
+}
+
+function writeMobileInspectorUrl(
+  mutate: (params: URLSearchParams) => void,
+  mode: "push" | "replace",
+  layer?: "panel" | "file",
+): void {
+  if (typeof window === "undefined") return;
+  const params = new URLSearchParams(window.location.search.startsWith("?") ? window.location.search.slice(1) : window.location.search);
+  mutate(params);
+  const qs = params.toString();
+  const nextUrl = `${window.location.pathname}${qs === "" ? "" : `?${qs}`}${window.location.hash}`;
+  const currentState =
+    window.history.state !== null && typeof window.history.state === "object"
+      ? (window.history.state as Record<string, unknown>)
+      : {};
+  if (mode === "push") {
+    // 新条目不能沿用当前条目的路由键与序号：序号加一，返回判断（hasInAppHistory、前进 / 后退方向）才对得上。
+    const nextState: Record<string, unknown> = { ...currentState };
+    delete nextState["key"];
+    delete nextState["__TSR_key"];
+    const index = currentState["__TSR_index"];
+    nextState["__TSR_index"] = typeof index === "number" ? index + 1 : 1;
+    if (layer !== undefined) nextState["mobileInspectorLayer"] = layer;
+    window.history.pushState(nextState, "", nextUrl);
+  } else {
+    window.history.replaceState(currentState, "", nextUrl);
+  }
+  window.dispatchEvent(new Event(MOBILE_LOCATION_EVENT));
+}
 
 /**
  * 窄屏（<1280）时的检查面板：浮在对话上方、会话头之下（不挡会话头的开关）。

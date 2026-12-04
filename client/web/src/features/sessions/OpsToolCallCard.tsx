@@ -52,6 +52,8 @@ export function OpsToolCallCard({
   position,
   deciding,
   allowForSession,
+  phone = false,
+  dangerous = false,
   onDecide,
 }: {
   card: ToolCallConfirmationDto;
@@ -62,6 +64,8 @@ export function OpsToolCallCard({
   deciding: ApprovalDecision | null;
   /** 卡上的选项里有「完全同意」，而且本机服务说这张卡提供（只有非生产写）。 */
   allowForSession: boolean;
+  phone?: boolean;
+  dangerous?: boolean;
   onDecide(decision: "accept" | "acceptForSession" | "decline"): void;
 }) {
   const t = useT();
@@ -178,16 +182,18 @@ export function OpsToolCallCard({
         </p>
       ) : null}
       <footer className="flex flex-wrap items-center gap-2 px-3.5 py-3">
-        <span className={cn("min-w-0 flex-1 basis-40 text-caption", prodWrite ? "font-medium text-danger" : "text-subtle-foreground")} data-testid="ops-card-footnote">
+        <span className={cn("min-w-0 flex-1 basis-40 text-caption", prodWrite ? "font-medium text-danger" : "text-subtle-foreground", phone && "basis-full")} data-testid="ops-card-footnote">
           {prodWrite ? text.prodWrite : firstUse ? text.firstUseWarning : text.writeWarning}
-          <span className="invisible font-normal text-subtle-foreground group-focus/dock:visible" aria-hidden="true">
-            {" "}· <Kbd>Esc</Kbd> {toolCall.decline}
-          </span>
+          {phone ? null : (
+            <span className="invisible font-normal text-subtle-foreground group-focus/dock:visible" aria-hidden="true">
+              {" "}· <Kbd>Esc</Kbd> {toolCall.decline}
+            </span>
+          )}
         </span>
-        <Button variant="secondary" size="sm" loading={deciding === "decline"} disabled={busy} data-testid="approval-decline" onClick={() => onDecide("decline")}>
+        <Button variant="secondary" size={phone ? "md" : "sm"} className={phone ? "h-11 flex-1" : undefined} loading={deciding === "decline"} disabled={busy} data-testid="approval-decline" onClick={() => onDecide("decline")}>
           {toolCall.decline}
         </Button>
-        {withSession ? (
+        {withSession && !phone ? (
           <Button
             variant="secondary"
             size="sm"
@@ -201,8 +207,9 @@ export function OpsToolCallCard({
           </Button>
         ) : null}
         <Button
-          variant={prod ? "danger" : "primary"}
-          size="sm"
+          variant={prod || dangerous ? "danger" : "primary"}
+          size={phone ? "md" : "sm"}
+          className={phone ? "h-11 flex-1" : undefined}
           loading={deciding === "accept" || executing}
           disabled={busy}
           data-testid="approval-accept"

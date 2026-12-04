@@ -16,6 +16,7 @@ import {
 import {
   ArrowDownUpIcon,
   CheckIcon,
+  ChevronDownIcon,
   ColumnsIcon,
   ListIcon,
   MoreHorizontalIcon,
@@ -34,15 +35,15 @@ import { usePageChrome } from "../../app/shell/mobile/page-chrome.js";
 import { EmptyState } from "../../feedback/components/index.js";
 import { Button } from "@/components/ui/button";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+  AdaptiveMenu,
+  AdaptiveMenuContent,
+  AdaptiveMenuItem,
+  AdaptiveMenuLabel,
+  AdaptiveMenuRadioGroup,
+  AdaptiveMenuRadioItem,
+  AdaptiveMenuSeparator,
+  AdaptiveMenuTrigger,
+} from "@/components/ui/adaptive-menu";
 import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
 import { PriorityIcon } from "@/components/ui/priority-icon";
@@ -50,6 +51,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusIcon } from "@/components/ui/status-icon";
 import { cn } from "@/lib/utils";
+import { useLayoutTier } from "@/ui/layout-tier";
 import { BoardSourceSwitch } from "../lark/board/BoardSourceSwitch.js";
 import { useCloudFeature } from "./cloud-features.js";
 import { BoardView } from "./components/BoardView.js";
@@ -144,7 +146,7 @@ function overlayOpen(): boolean {
 
 export function RequirementsPage({ projectId }: { projectId: string }) {
   const t = useT();
-  usePageChrome({ title: t.shell.nav.requirements });
+  const phone = useLayoutTier() === "phone";
   const search = useSearch({ strict: false }) as RequirementsSearch;
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -159,7 +161,8 @@ export function RequirementsPage({ projectId }: { projectId: string }) {
     [currentUser],
   );
 
-  const view: RequirementsView = search.view ?? readStoredView();
+  // 手机档强制列表视图，但不覆盖用户电脑上存的视图偏好（技术设计 §4）。
+  const view: RequirementsView = phone ? "list" : (search.view ?? readStoredView());
   // 云端不支持优先级（较早的版本）时不显示优先级筛选与排序切换；排序参数照常带上，旧云端会忽略它。
   const priorityEnabled = useCloudFeature("requirement_priority");
   const [sort, setSort] = usePersistentChoice<RequirementSort>(SORT_KEY, REQUIREMENT_SORTS, "priority");
@@ -308,9 +311,36 @@ export function RequirementsPage({ projectId }: { projectId: string }) {
     return item?.projectId === projectId ? item : undefined;
   };
 
+  const openDetail = useCallback(
+    (requirement: RequirementListItemDto) => {
+      void navigate({
+        to: "/p/$projectId/requirements/$number",
+        params: { projectId, number: String(requirement.number) },
+        state: { fromList: true },
+      });
+    },
+    [navigate, projectId],
+  );
+
   // ---------- 新建 ----------
   const [creating, setCreating] = useState<{ status: RequirementStatus } | null>(null);
-  const createIn = (status: RequirementStatus) => setCreating({ status });
+  const createIn = useCallback((status: RequirementStatus) => setCreating({ status }), []);
+
+  const mobilePrimaryAction = useMemo(
+    () =>
+      phone
+        ? {
+            label: t.requirements.page.create,
+            icon: <PlusIcon className="size-5" aria-hidden="true" />,
+            onClick: () => createIn(search.status ?? "draft"),
+          }
+        : undefined,
+    [createIn, phone, search.status, t.requirements.page.create],
+  );
+  usePageChrome({
+    title: t.requirements.page.title,
+    ...(mobilePrimaryAction === undefined ? {} : { primaryAction: mobilePrimaryAction }),
+  });
 
   const startSession = (requirement: RequirementListItemDto) =>
     launcher.launch({
@@ -395,190 +425,323 @@ export function RequirementsPage({ projectId }: { projectId: string }) {
           : (filteredPerson?.displayName ??
             (departedAssignee === null ? t.requirements.filter.someone : t.projectMembers.withLeft(departedAssignee.displayName)));
 
+  const allStatusStates = REQUIREMENT_STATUSES.map((status) => columns[status]);
+  const allStatusesLoaded = allStatusStates.every((state) => state?.loaded === true);
+  const allStatusTotal = allStatusStates.reduce((sum, state) => sum + (state?.count ?? 0), 0);
+  const allStatusHasMore = allStatusStates.some((state) => state?.hasMore === true);
+  const mobilePriorityLabel =
+    priorityFilter === undefined
+      ? t.requirements.mobile.priorityChip(t.requirements.mobile.filterAll)
+      : t.requirements.filter.priorityValue(
+          (parseRequirementPriorityFilter(priorityFilter) ?? []).map((value) =>
+            requirementPriorityLabel(value === REQUIREMENT_PRIORITY_FILTER_NONE ? null : value, t),
+          ),
+        );
+
   return (
     <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden" data-testid="requirements-page">
-      <header className="flex h-[52px] shrink-0 items-center gap-3 border-b border-border pr-4 pl-5">
-        <h1 className="m-0 text-section font-semibold">{t.requirements.page.title}</h1>
-        {/* 接了 Lark 看板的项目：「SuDuo 看板 ｜ Lark 看板」切换（需求看板接入 Lark X3），没接时不显示。 */}
-        <BoardSourceSwitch projectId={projectId} />
-        {totalLabel === null ? null : <span className="text-caption text-subtle-foreground">{totalLabel}</span>}
-        <SegmentedControl
-          className="ml-2"
-          size="sm"
-          aria-label={t.requirements.page.view}
-          data-testid="requirements-view-switch"
-          value={view}
-          onValueChange={setView}
-          options={[
-            { value: "board", label: t.requirements.page.viewBoard, icon: <ColumnsIcon className="size-3.5" /> },
-            { value: "list", label: t.requirements.page.viewList, icon: <ListIcon className="size-3.5" /> },
-          ]}
-        />
-        <div className="flex-1" />
-        {realtime === "reconnecting" ? (
-          <span className="text-caption text-warning" role="status">{t.requirements.page.reconnecting}</span>
-        ) : null}
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger asChild>
-            <Button size="icon" variant="ghost" aria-label={t.requirements.page.moreActions}>
-              <MoreHorizontalIcon />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-48">
-            <DropdownMenuItem onSelect={() => requestProjectAction("manage")}>
-              <SettingsIcon />
-              {t.requirements.page.projectSettings}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <Button variant="primary" onClick={() => createIn(search.status ?? "draft")} data-testid="create-requirement">
-          <PlusIcon />
-          {t.requirements.page.create}
-          <Kbd className="ml-1">C</Kbd>
-        </Button>
-      </header>
-
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border pr-4 pl-5">
-        <label className="relative flex w-62 items-center">
-          <span className="sr-only">{t.requirements.page.searchLabel}</span>
-          <SearchIcon className="pointer-events-none absolute left-2.5 size-3.5 text-subtle-foreground" aria-hidden="true" />
-          <Input
-            ref={searchRef}
-            className="h-7 pr-7 pl-8"
-            placeholder={t.requirements.page.searchPlaceholder}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onCompositionStart={() => setComposing(true)}
-            onCompositionEnd={() => setComposing(false)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-                clearSearch();
-                event.currentTarget.blur();
-              }
-            }}
-          />
-          {query === "" ? (
-            <Kbd className="pointer-events-none absolute right-2">/</Kbd>
-          ) : (
-            <button
-              type="button"
-              aria-label={t.requirements.page.clearSearch}
-              className="absolute right-1.5 inline-flex size-5 items-center justify-center rounded-xs text-subtle-foreground hover:bg-muted hover:text-foreground"
-              onClick={() => clearSearch()}
-            >
-              <XIcon className="size-3" />
-            </button>
-          )}
-        </label>
-
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger asChild>
-            <FilterChip active={search.status !== undefined}>
-              {search.status === undefined ? (
-                <>
-                  <PlusIcon className="size-3.5" />
-                  {t.requirements.filter.status}
-                </>
-              ) : (
-                <>
-                  <StatusIcon status={search.status} aria-hidden="true" className="size-3.5" />
-                  {t.requirements.filter.statusValue(requirementStatusLabel(search.status))}
-                </>
-              )}
-            </FilterChip>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-48">
-            {REQUIREMENT_STATUSES.map((status) => (
-              <DropdownMenuItem key={status} onSelect={() => setSearch({ status: search.status === status ? undefined : status })}>
-                <StatusIcon status={status} aria-hidden="true" />
-                <span className="flex-1">{requirementStatusLabel(status)}</span>
-                {search.status === status ? <CheckIcon className="size-4 text-primary-text!" /> : null}
-              </DropdownMenuItem>
-            ))}
-            {search.status === undefined ? null : (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={() => setSearch({ status: undefined })}>{t.requirements.filter.allStatuses}</DropdownMenuItem>
-              </>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger asChild>
-            <FilterChip active={search.assignee !== undefined}>
-              {assigneeLabel === null ? (
-                <>
-                  <PlusIcon className="size-3.5" />
-                  {t.requirements.filter.assignee}
-                </>
-              ) : (
-                <>
-                  <UserRoundIcon className="size-3.5" />
-                  {t.requirements.filter.assigneeValue(assigneeLabel)}
-                </>
-              )}
-            </FilterChip>
-          </DropdownMenuTrigger>
-          <AssigneeFilterMenu
-            projectId={projectId}
-            value={search.assignee}
-            currentUserId={me?.id ?? null}
-            departed={departedAssignee}
-            onChange={(assignee) => setSearch({ assignee })}
-          />
-        </DropdownMenu>
-
-        {priorityEnabled ? (
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild>
-              <FilterChip active={priorityFilter !== undefined} data-testid="requirements-priority-filter">
-                {priorityFilter === undefined ? (
-                  <>
-                    <PlusIcon className="size-3.5" />
-                    {t.requirements.filter.priority}
-                  </>
-                ) : (
-                  t.requirements.filter.priorityValue(
-                    (parseRequirementPriorityFilter(priorityFilter) ?? []).map((value) =>
-                      requirementPriorityLabel(value === REQUIREMENT_PRIORITY_FILTER_NONE ? null : value, t),
-                    ),
-                  )
-                )}
-              </FilterChip>
-            </DropdownMenuTrigger>
-            <PriorityFilterMenu value={priorityFilter} onChange={(priority) => setSearch({ priority })} />
-          </DropdownMenu>
-        ) : null}
-
-        {filtered ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => clearSearch({ status: undefined, assignee: undefined, priority: undefined })}
+      {phone ? (
+        <>
+          <div className="flex shrink-0 items-center border-b border-border bg-card px-4 py-2 empty:hidden">
+            <BoardSourceSwitch projectId={projectId} className="w-full" />
+          </div>
+          {realtime === "reconnecting" ? (
+            <div className="shrink-0 border-b border-border bg-warning-soft px-4 py-1.5 text-caption text-warning" role="status">
+              {t.requirements.page.reconnecting}
+            </div>
+          ) : null}
+          <div
+            role="tablist"
+            aria-label={t.requirements.mobile.statusTabsLabel}
+            data-testid="requirements-mobile-status-tabs"
+            className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border bg-card px-4 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           >
-            {t.requirements.page.clearFilters}
-          </Button>
-        ) : null}
+            <StatusTabButton
+              active={search.status === undefined}
+              data-status="all"
+              onClick={() => setSearch({ status: undefined })}
+            >
+              <span>{t.requirements.mobile.allTab}</span>
+              {allStatusesLoaded ? (
+                <span className="font-mono text-caption opacity-80">
+                  {allStatusTotal}
+                  {allStatusHasMore ? "+" : ""}
+                </span>
+              ) : null}
+            </StatusTabButton>
+            {REQUIREMENT_STATUSES.map((status) => {
+              const state = columns[status];
+              const count = state?.count ?? 0;
+              return (
+                <StatusTabButton
+                  key={status}
+                  active={search.status === status}
+                  data-status={status}
+                  onClick={() => setSearch({ status: search.status === status ? undefined : status })}
+                >
+                  <span>{requirementStatusLabel(status, t)}</span>
+                  {state?.loaded === true && count > 0 ? (
+                    <span className="font-mono text-caption opacity-80">
+                      {count}
+                      {state.hasMore ? "+" : ""}
+                    </span>
+                  ) : null}
+                </StatusTabButton>
+              );
+            })}
+          </div>
 
-        {priorityEnabled ? (
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild>
-              <Button size="sm" variant="ghost" className="ml-auto" data-testid="requirements-sort">
-                <ArrowDownUpIcon className="size-3.5" />
-                {t.requirements.sort.value(sort === "priority" ? t.requirements.sort.priority : t.requirements.sort.updated)}
+          <div
+            data-testid="requirements-mobile-filters"
+            className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border bg-background px-4 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
+            <AdaptiveMenu modal={false}>
+              <AdaptiveMenuTrigger asChild>
+                <MobileFilterChip active={search.assignee !== undefined} data-testid="requirements-mobile-assignee-filter">
+                  <span>{t.requirements.mobile.assigneeChip(assigneeLabel ?? t.requirements.mobile.filterAll)}</span>
+                  <ChevronDownIcon className="size-3.5 text-subtle-foreground" aria-hidden="true" />
+                </MobileFilterChip>
+              </AdaptiveMenuTrigger>
+              <AssigneeFilterMenu
+                projectId={projectId}
+                value={search.assignee}
+                currentUserId={me?.id ?? null}
+                departed={departedAssignee}
+                onChange={(assignee) => setSearch({ assignee })}
+              />
+            </AdaptiveMenu>
+
+            {priorityEnabled ? (
+              <AdaptiveMenu modal={false}>
+                <AdaptiveMenuTrigger asChild>
+                  <MobileFilterChip active={priorityFilter !== undefined} data-testid="requirements-priority-filter">
+                    <span>{mobilePriorityLabel}</span>
+                    <ChevronDownIcon className="size-3.5 text-subtle-foreground" aria-hidden="true" />
+                  </MobileFilterChip>
+                </AdaptiveMenuTrigger>
+                <PriorityFilterMenu value={priorityFilter} onChange={(priority) => setSearch({ priority })} />
+              </AdaptiveMenu>
+            ) : null}
+
+            {priorityEnabled ? (
+              <AdaptiveMenu modal={false}>
+                <AdaptiveMenuTrigger asChild>
+                  <MobileFilterChip active={false} data-testid="requirements-sort">
+                    <span>
+                      {t.requirements.sort.value(
+                        sort === "priority" ? t.requirements.sort.priority : t.requirements.mobile.sortUpdatedShort,
+                      )}
+                    </span>
+                    <ChevronDownIcon className="size-3.5 text-subtle-foreground" aria-hidden="true" />
+                  </MobileFilterChip>
+                </AdaptiveMenuTrigger>
+                <AdaptiveMenuContent align="end" title={t.requirements.sort.label} className="w-44">
+                  <AdaptiveMenuLabel>{t.requirements.sort.label}</AdaptiveMenuLabel>
+                  <AdaptiveMenuRadioGroup value={sort} onValueChange={(next) => setSort(next as RequirementSort)}>
+                    <AdaptiveMenuRadioItem value="priority">{t.requirements.sort.priority}</AdaptiveMenuRadioItem>
+                    <AdaptiveMenuRadioItem value="updated">{t.requirements.sort.updated}</AdaptiveMenuRadioItem>
+                  </AdaptiveMenuRadioGroup>
+                </AdaptiveMenuContent>
+              </AdaptiveMenu>
+            ) : null}
+
+            {search.q !== undefined || search.assignee !== undefined || priorityFilter !== undefined ? (
+              <button
+                type="button"
+                className="inline-flex min-h-11 shrink-0 items-center px-2 text-caption font-medium text-primary-text outline-none"
+                onClick={() => clearSearch({ status: undefined, assignee: undefined, priority: undefined })}
+              >
+                {t.requirements.page.clearFilters}
+              </button>
+            ) : null}
+          </div>
+        </>
+      ) : (
+        <>
+          <header className="flex h-[52px] shrink-0 items-center gap-3 border-b border-border pr-4 pl-5">
+            <h1 className="m-0 text-section font-semibold">{t.requirements.page.title}</h1>
+            {/* 接了 Lark 看板的项目：「SuDuo 看板 ｜ Lark 看板」切换（需求看板接入 Lark X3），没接时不显示。 */}
+            <BoardSourceSwitch projectId={projectId} />
+            {totalLabel === null ? null : <span className="text-caption text-subtle-foreground">{totalLabel}</span>}
+            <SegmentedControl
+              className="ml-2"
+              size="sm"
+              aria-label={t.requirements.page.view}
+              data-testid="requirements-view-switch"
+              value={view}
+              onValueChange={setView}
+              options={[
+                { value: "board", label: t.requirements.page.viewBoard, icon: <ColumnsIcon className="size-3.5" /> },
+                { value: "list", label: t.requirements.page.viewList, icon: <ListIcon className="size-3.5" /> },
+              ]}
+            />
+            <div className="flex-1" />
+            {realtime === "reconnecting" ? (
+              <span className="text-caption text-warning" role="status">{t.requirements.page.reconnecting}</span>
+            ) : null}
+            <AdaptiveMenu modal={false}>
+              <AdaptiveMenuTrigger asChild>
+                <Button size="icon" variant="ghost" aria-label={t.requirements.page.moreActions}>
+                  <MoreHorizontalIcon />
+                </Button>
+              </AdaptiveMenuTrigger>
+              <AdaptiveMenuContent align="end" className="w-48">
+                <AdaptiveMenuItem onSelect={() => requestProjectAction("manage")}>
+                  <SettingsIcon />
+                  {t.requirements.page.projectSettings}
+                </AdaptiveMenuItem>
+              </AdaptiveMenuContent>
+            </AdaptiveMenu>
+            <Button variant="primary" onClick={() => createIn(search.status ?? "draft")} data-testid="create-requirement">
+              <PlusIcon />
+              {t.requirements.page.create}
+              <Kbd className="ml-1">C</Kbd>
+            </Button>
+          </header>
+
+          <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border pr-4 pl-5">
+            <label className="relative flex w-62 items-center">
+              <span className="sr-only">{t.requirements.page.searchLabel}</span>
+              <SearchIcon className="pointer-events-none absolute left-2.5 size-3.5 text-subtle-foreground" aria-hidden="true" />
+              <Input
+                ref={searchRef}
+                className="h-7 pr-7 pl-8"
+                placeholder={t.requirements.page.searchPlaceholder}
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                onCompositionStart={() => setComposing(true)}
+                onCompositionEnd={() => setComposing(false)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+                    clearSearch();
+                    event.currentTarget.blur();
+                  }
+                }}
+              />
+              {query === "" ? (
+                <Kbd className="pointer-events-none absolute right-2">/</Kbd>
+              ) : (
+                <button
+                  type="button"
+                  aria-label={t.requirements.page.clearSearch}
+                  className="absolute right-1.5 inline-flex size-5 items-center justify-center rounded-xs text-subtle-foreground hover:bg-muted hover:text-foreground"
+                  onClick={() => clearSearch()}
+                >
+                  <XIcon className="size-3" />
+                </button>
+              )}
+            </label>
+
+            <AdaptiveMenu modal={false}>
+              <AdaptiveMenuTrigger asChild>
+                <FilterChip active={search.status !== undefined}>
+                  {search.status === undefined ? (
+                    <>
+                      <PlusIcon className="size-3.5" />
+                      {t.requirements.filter.status}
+                    </>
+                  ) : (
+                    <>
+                      <StatusIcon status={search.status} aria-hidden="true" className="size-3.5" />
+                      {t.requirements.filter.statusValue(requirementStatusLabel(search.status))}
+                    </>
+                  )}
+                </FilterChip>
+              </AdaptiveMenuTrigger>
+              <AdaptiveMenuContent align="start" className="w-48">
+                {REQUIREMENT_STATUSES.map((status) => (
+                  <AdaptiveMenuItem key={status} onSelect={() => setSearch({ status: search.status === status ? undefined : status })}>
+                    <StatusIcon status={status} aria-hidden="true" />
+                    <span className="flex-1">{requirementStatusLabel(status)}</span>
+                    {search.status === status ? <CheckIcon className="size-4 text-primary-text!" /> : null}
+                  </AdaptiveMenuItem>
+                ))}
+                {search.status === undefined ? null : (
+                  <>
+                    <AdaptiveMenuSeparator />
+                    <AdaptiveMenuItem onSelect={() => setSearch({ status: undefined })}>{t.requirements.filter.allStatuses}</AdaptiveMenuItem>
+                  </>
+                )}
+              </AdaptiveMenuContent>
+            </AdaptiveMenu>
+
+            <AdaptiveMenu modal={false}>
+              <AdaptiveMenuTrigger asChild>
+                <FilterChip active={search.assignee !== undefined}>
+                  {assigneeLabel === null ? (
+                    <>
+                      <PlusIcon className="size-3.5" />
+                      {t.requirements.filter.assignee}
+                    </>
+                  ) : (
+                    <>
+                      <UserRoundIcon className="size-3.5" />
+                      {t.requirements.filter.assigneeValue(assigneeLabel)}
+                    </>
+                  )}
+                </FilterChip>
+              </AdaptiveMenuTrigger>
+              <AssigneeFilterMenu
+                projectId={projectId}
+                value={search.assignee}
+                currentUserId={me?.id ?? null}
+                departed={departedAssignee}
+                onChange={(assignee) => setSearch({ assignee })}
+              />
+            </AdaptiveMenu>
+
+            {priorityEnabled ? (
+              <AdaptiveMenu modal={false}>
+                <AdaptiveMenuTrigger asChild>
+                  <FilterChip active={priorityFilter !== undefined} data-testid="requirements-priority-filter">
+                    {priorityFilter === undefined ? (
+                      <>
+                        <PlusIcon className="size-3.5" />
+                        {t.requirements.filter.priority}
+                      </>
+                    ) : (
+                      t.requirements.filter.priorityValue(
+                        (parseRequirementPriorityFilter(priorityFilter) ?? []).map((value) =>
+                          requirementPriorityLabel(value === REQUIREMENT_PRIORITY_FILTER_NONE ? null : value, t),
+                        ),
+                      )
+                    )}
+                  </FilterChip>
+                </AdaptiveMenuTrigger>
+                <PriorityFilterMenu value={priorityFilter} onChange={(priority) => setSearch({ priority })} />
+              </AdaptiveMenu>
+            ) : null}
+
+            {filtered ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => clearSearch({ status: undefined, assignee: undefined, priority: undefined })}
+              >
+                {t.requirements.page.clearFilters}
               </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-44">
-              <DropdownMenuLabel>{t.requirements.sort.label}</DropdownMenuLabel>
-              <DropdownMenuRadioGroup value={sort} onValueChange={(next) => setSort(next as RequirementSort)}>
-                <DropdownMenuRadioItem value="priority">{t.requirements.sort.priority}</DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="updated">{t.requirements.sort.updated}</DropdownMenuRadioItem>
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : null}
-      </div>
+            ) : null}
+
+            {priorityEnabled ? (
+              <AdaptiveMenu modal={false}>
+                <AdaptiveMenuTrigger asChild>
+                  <Button size="sm" variant="ghost" className="ml-auto" data-testid="requirements-sort">
+                    <ArrowDownUpIcon className="size-3.5" />
+                    {t.requirements.sort.value(sort === "priority" ? t.requirements.sort.priority : t.requirements.sort.updated)}
+                  </Button>
+                </AdaptiveMenuTrigger>
+                <AdaptiveMenuContent align="end" className="w-44">
+                  <AdaptiveMenuLabel>{t.requirements.sort.label}</AdaptiveMenuLabel>
+                  <AdaptiveMenuRadioGroup value={sort} onValueChange={(next) => setSort(next as RequirementSort)}>
+                    <AdaptiveMenuRadioItem value="priority">{t.requirements.sort.priority}</AdaptiveMenuRadioItem>
+                    <AdaptiveMenuRadioItem value="updated">{t.requirements.sort.updated}</AdaptiveMenuRadioItem>
+                  </AdaptiveMenuRadioGroup>
+                </AdaptiveMenuContent>
+              </AdaptiveMenu>
+            ) : null}
+          </div>
+        </>
+      )}
 
       <div ref={viewRef} className="relative flex min-h-0 flex-1">
         {noResult ? (
@@ -613,17 +776,25 @@ export function RequirementsPage({ projectId }: { projectId: string }) {
             <ListView
               projectId={projectId}
               filters={filters}
-              statuses={statuses}
-              selectedId={search.peek === undefined ? selectedId : peekId}
+              statuses={phone ? REQUIREMENT_STATUSES : statuses}
+              activeStatus={phone ? search.status : undefined}
+              selectedId={phone ? selectedId : search.peek === undefined ? selectedId : peekId}
               showPriority={priorityEnabled}
+              currentUserId={me?.id ?? null}
               onSelect={(requirement) => setSelectedId(requirement.id)}
-              onOpen={openPeek}
+              onOpen={phone ? openDetail : openPeek}
               onCreateIn={createIn}
               onColumnState={onColumnState}
+              onUpdateStatus={(requirement, status) => update.mutate({ requirement, patch: { status } })}
+              onUpdatePriority={(requirement, priority) => update.mutate({ requirement, patch: { priority } })}
+              onUpdateAssignee={(requirement, assignee) =>
+                update.mutate({ requirement, patch: { assigneeId: assignee?.id ?? null }, assignee })
+              }
+              onStartSession={startSession}
             />
           )}
         </div>
-        {search.peek === undefined ? null : peekId === null ? (
+        {phone || search.peek === undefined ? null : peekId === null ? (
           <PeekMissing
             label={peek.number === null ? t.requirements.peekMissing.quoted(String(search.peek)) : requirementCode(peek.number)}
             state={peek.invalid || peek.notFound ? "not_found" : peek.lookup.isError ? "failed" : "loading"}
@@ -653,7 +824,7 @@ export function RequirementsPage({ projectId }: { projectId: string }) {
         projectName={project?.name ?? ""}
         initialStatus={creating?.status ?? "draft"}
         currentUser={me}
-        onView={openPeek}
+        onView={phone ? openDetail : openPeek}
       />
     </div>
   );
@@ -676,6 +847,59 @@ function sideways(root: HTMLElement | null, id: string, delta: 1 | -1): HTMLElem
     if (target.length > 0) return target[Math.min(row, target.length - 1)] ?? null;
   }
   return null;
+}
+
+function StatusTabButton({
+  active,
+  children,
+  ...props
+}: { active: boolean; children: ReactNode } & ComponentProps<"button">) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={active}
+      data-testid="requirements-status-tab"
+      className="inline-flex min-h-11 shrink-0 items-center py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      {...props}
+    >
+      <span
+        className={cn(
+          "inline-flex h-8 items-center gap-1.5 rounded-full border px-3.5 text-small font-medium whitespace-nowrap transition-colors",
+          active
+            ? "border-foreground bg-foreground text-card"
+            : "border-border bg-card text-muted-foreground active:bg-muted",
+        )}
+      >
+        {children}
+      </span>
+    </button>
+  );
+}
+
+function MobileFilterChip({
+  active,
+  children,
+  ...props
+}: { active: boolean; children: ReactNode } & ComponentProps<"button">) {
+  return (
+    <button
+      type="button"
+      className="inline-flex min-h-11 shrink-0 items-center py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      {...props}
+    >
+      <span
+        className={cn(
+          "inline-flex h-8 items-center gap-1 rounded-md border px-2.5 text-caption font-medium whitespace-nowrap transition-colors",
+          active
+            ? "border-transparent bg-primary-soft text-primary-text"
+            : "border-border bg-card text-foreground active:bg-muted",
+        )}
+      >
+        {children}
+      </span>
+    </button>
+  );
 }
 
 function FilterChip({ active, children, ...props }: { active: boolean; children: ReactNode } & ComponentProps<"button">) {
@@ -715,32 +939,32 @@ function AssigneeFilterMenu({
   const pick = (next: string) => onChange(value === next ? undefined : next);
   const check = (candidate: string) => (value === candidate ? <CheckIcon className="size-4 text-primary-text!" /> : null);
   return (
-    <DropdownMenuContent align="start" className="max-h-80 w-56 overflow-y-auto">
-      <DropdownMenuItem onSelect={() => pick(REQUIREMENT_ASSIGNEE_FILTER_ME)}>
+    <AdaptiveMenuContent align="start" title={t.requirements.filter.assignee} className="max-h-80 w-56 overflow-y-auto">
+      <AdaptiveMenuItem onSelect={() => pick(REQUIREMENT_ASSIGNEE_FILTER_ME)}>
         <span className="flex-1">{t.requirements.filter.mine}</span>
         {check(REQUIREMENT_ASSIGNEE_FILTER_ME)}
-      </DropdownMenuItem>
-      <DropdownMenuItem onSelect={() => pick(REQUIREMENT_ASSIGNEE_FILTER_NONE)}>
+      </AdaptiveMenuItem>
+      <AdaptiveMenuItem onSelect={() => pick(REQUIREMENT_ASSIGNEE_FILTER_NONE)}>
         <span className="flex-1">{t.requirements.assignee.unassigned}</span>
         {check(REQUIREMENT_ASSIGNEE_FILTER_NONE)}
-      </DropdownMenuItem>
-      {others.length > 0 ? <DropdownMenuSeparator /> : null}
+      </AdaptiveMenuItem>
+      {others.length > 0 ? <AdaptiveMenuSeparator /> : null}
       {others.map((user) => (
-        <DropdownMenuItem key={user.id} onSelect={() => pick(user.id)}>
+        <AdaptiveMenuItem key={user.id} onSelect={() => pick(user.id)}>
           <span className="flex-1 truncate">
             {user.displayName}
             {departed?.id === user.id ? <span className="ml-1 text-subtle-foreground">{t.projectMembers.leftProject}</span> : null}
           </span>
           {check(user.id)}
-        </DropdownMenuItem>
+        </AdaptiveMenuItem>
       ))}
       {value === undefined ? null : (
         <>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => onChange(undefined)}>{t.requirements.filter.anyAssignee}</DropdownMenuItem>
+          <AdaptiveMenuSeparator />
+          <AdaptiveMenuItem onSelect={() => onChange(undefined)}>{t.requirements.filter.anyAssignee}</AdaptiveMenuItem>
         </>
       )}
-    </DropdownMenuContent>
+    </AdaptiveMenuContent>
   );
 }
 
@@ -759,9 +983,9 @@ function PriorityFilterMenu({
     onChange(next.length === 0 ? undefined : priorityFilterParam(next));
   };
   return (
-    <DropdownMenuContent align="start" className="w-48">
+    <AdaptiveMenuContent align="start" title={t.requirements.filter.priority} className="w-48">
       {PRIORITY_FILTER_VALUES.map((item) => (
-        <DropdownMenuItem
+        <AdaptiveMenuItem
           key={item}
           onSelect={(event) => {
             event.preventDefault();
@@ -773,15 +997,15 @@ function PriorityFilterMenu({
             {requirementPriorityLabel(item === REQUIREMENT_PRIORITY_FILTER_NONE ? null : item, t)}
           </span>
           {selected.includes(item) ? <CheckIcon className="size-4 text-primary-text!" /> : null}
-        </DropdownMenuItem>
+        </AdaptiveMenuItem>
       ))}
       {value === undefined ? null : (
         <>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => onChange(undefined)}>{t.requirements.filter.anyPriority}</DropdownMenuItem>
+          <AdaptiveMenuSeparator />
+          <AdaptiveMenuItem onSelect={() => onChange(undefined)}>{t.requirements.filter.anyPriority}</AdaptiveMenuItem>
         </>
       )}
-    </DropdownMenuContent>
+    </AdaptiveMenuContent>
   );
 }
 

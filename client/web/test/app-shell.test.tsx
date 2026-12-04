@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const apiMocks = vi.hoisted(() => ({
   agentModels: vi.fn(),
+  attention: vi.fn(),
   getSettings: vi.fn(),
   listLocalAgents: vi.fn(),
   listLocalAgentsDetected: vi.fn(),
@@ -196,6 +197,7 @@ const locationOf = () => `${window.location.pathname}${window.location.search}`;
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   localStorage.clear();
+  apiMocks.attention.mockResolvedValue({ items: [], count: 0 });
   apiMocks.createRequirementsProjectSession.mockResolvedValue({ id: "s1", projectId: "local-1" });
   // 默认只有 Codex 能用：开工不多问一步（多 Agent S5）。
   apiMocks.listLocalAgents.mockResolvedValue({ defaultAgentId: "codex", agents: [localAgent("codex", "Codex", true)] });

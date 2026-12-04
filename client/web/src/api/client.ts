@@ -69,6 +69,7 @@ import type {
   UpdateMcpCapabilityRequest,
   ApprovalDto,
   AttachmentDto,
+  AttentionResponse,
   CreateSessionRequest,
   EventEnvelope,
   FileContentDto,
@@ -164,6 +165,10 @@ import type {
   RequirementListItemDto,
   LocalAgentStateDto,
   ProxyConnectivityDto,
+  PushSubscriptionResponse,
+  PushTestResponse,
+  PushVapidPublicKeyResponse,
+  UpsertPushSubscriptionRequest,
   DoctorResultDto,
   OpsRevealResponseDto,
   OpsTestConnectionRequest,
@@ -606,6 +611,17 @@ export const api = {
     ),
 
   getMyWorkbench: () => request<MyWorkbenchResponse>("/api/v2/my/workbench"),
+
+  /** 服务端「需要我」统一汇总（待批准、失败回合、待验收委派、待处理评审、讨论 @ 我、改动提案）。 */
+  attention: () => request<AttentionResponse>("/api/v1/attention"),
+
+  /** 网页推送（只对远程配对设备开放）：获取 VAPID 公钥、登记/更新订阅、关闭推送、测试推送。 */
+  pushVapidPublicKey: () => request<PushVapidPublicKeyResponse>("/api/v1/push/vapid-public-key"),
+  putPushSubscription: (body: UpsertPushSubscriptionRequest) =>
+    request<PushSubscriptionResponse>("/api/v1/push/subscription", { method: "PUT", body }),
+  deletePushSubscription: () =>
+    request<void>("/api/v1/push/subscription", { method: "DELETE", expectedStatus: 204 }),
+  sendTestPush: () => request<PushTestResponse>("/api/v1/push/test", { method: "POST" }),
 
   listRequirementAttachments: (requirementId: string) =>
     request<ListAttachmentsResponse>(

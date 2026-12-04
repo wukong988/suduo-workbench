@@ -87,10 +87,10 @@ export function EnvPanel(props: {
 
   return (
     <section className="flex flex-col gap-4" aria-label={text.label}>
-      <dl className="m-0 grid grid-cols-[20px_64px_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2.5 text-small">
+      <dl className="m-0 grid grid-cols-[20px_64px_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2.5 text-small max-md:gap-y-3 max-md:rounded-md max-md:border max-md:border-border max-md:bg-card max-md:p-3">
         <FileDiffIcon className="size-3.5 text-subtle-foreground" aria-hidden="true" />
-        <dt className="text-subtle-foreground">{text.changes}</dt>
-        <dd className="m-0 col-span-2 font-mono text-caption">
+        <dt className="text-subtle-foreground max-md:min-h-11 max-md:flex max-md:items-center">{text.changes}</dt>
+        <dd className="m-0 col-span-2 font-mono text-caption max-md:min-h-11 max-md:flex max-md:items-center">
           {props.changedFiles > 0 ? (
             <>
               <span className="text-diff-add-fg">+{props.additions.toLocaleString("en-US")}</span>{" "}
@@ -103,9 +103,9 @@ export function EnvPanel(props: {
         </dd>
 
         <MonitorIcon className="size-3.5 text-subtle-foreground" aria-hidden="true" />
-        <dt className="text-subtle-foreground">{text.folder}</dt>
-        <dd className="m-0 min-w-0 truncate font-mono text-caption text-foreground" title={props.projectRoot}>
-          {folderName}
+        <dt className="text-subtle-foreground max-md:min-h-11 max-md:flex max-md:items-center">{text.folder}</dt>
+        <dd className="m-0 min-w-0 truncate font-mono text-caption text-foreground max-md:min-h-11 max-md:flex max-md:items-center" title={props.projectRoot}>
+          <span className="truncate">{folderName}</span>
         </dd>
         <dd className="m-0">
           <OpenMenu path="" targets={props.openTargets} onOpen={props.onSystemOpen} label={text.open} />
@@ -114,8 +114,8 @@ export function EnvPanel(props: {
         {status?.available && status.repo ? (
           <>
             <GitBranchIcon className="size-3.5 text-subtle-foreground" aria-hidden="true" />
-            <dt className="text-subtle-foreground">{text.branch}</dt>
-            <dd className="m-0 col-span-2 flex min-w-0 items-center gap-2">
+            <dt className="text-subtle-foreground max-md:min-h-11 max-md:flex max-md:items-center">{text.branch}</dt>
+            <dd className="m-0 col-span-2 flex min-w-0 items-center gap-2 max-md:min-h-11">
               <span className="truncate font-mono text-caption text-foreground">{status.branch ?? text.detached}</span>
               <span className="shrink-0 text-caption text-subtle-foreground">
                 {status.dirty > 0 ? text.uncommitted(status.dirty) : text.clean}
@@ -126,19 +126,19 @@ export function EnvPanel(props: {
         {status !== null && !status.available ? (
           <>
             <InfoIcon className="size-3.5 text-subtle-foreground" aria-hidden="true" />
-            <dt className="text-subtle-foreground">{text.versionControl}</dt>
-            <dd className="m-0 col-span-2 text-subtle-foreground">{text.noGit}</dd>
+            <dt className="text-subtle-foreground max-md:min-h-11 max-md:flex max-md:items-center">{text.versionControl}</dt>
+            <dd className="m-0 col-span-2 text-subtle-foreground max-md:min-h-11 max-md:flex max-md:items-center">{text.noGit}</dd>
           </>
         ) : null}
       </dl>
 
       {status?.available && !status.repo ? (
-        <div className="flex flex-col gap-2 rounded-md border border-dashed border-border-strong p-3">
+        <div className="flex flex-col gap-2 rounded-md border border-dashed border-border-strong p-3 max-md:bg-card">
           <p className="m-0 text-small text-muted-foreground">{text.initHint}</p>
           <Button
             size="sm"
             variant="primary"
-            className="self-start"
+            className="self-start max-md:min-h-11"
             loading={acting === "init"}
             disabled={busy}
             onClick={() => void act("init", async () => void (await api.gitInit(props.projectId)))}
@@ -150,13 +150,14 @@ export function EnvPanel(props: {
       ) : null}
 
       {status?.available && status.repo ? (
-        <section className="flex flex-col gap-2" aria-labelledby="checkpoint-heading">
+        <section className="flex flex-col gap-2 max-md:rounded-md max-md:border max-md:border-border max-md:bg-card max-md:p-3" aria-labelledby="checkpoint-heading">
           <div className="flex items-center gap-2">
             <h3 id="checkpoint-heading" className="m-0 flex-1 text-small font-semibold text-foreground">{text.checkpoints.heading}</h3>
             {/* ADR-0004：运行中保存只是「快照时点可能不理想」，仲裁者是人、可重存——告知后继续，不拒绝。 */}
             <Button
               size="sm"
               variant="secondary"
+              className="max-md:min-h-11"
               data-testid="save-checkpoint"
               loading={acting === "save"}
               disabled={busy}
@@ -185,7 +186,7 @@ export function EnvPanel(props: {
             <>
               <button
                 type="button"
-                className="inline-flex items-center gap-1 self-start rounded-xs text-caption text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                className="inline-flex items-center gap-1 self-start rounded-xs text-caption text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11"
                 aria-expanded={historyOpen}
                 onClick={() => setHistoryOpen((value) => !value)}
               >
@@ -195,7 +196,7 @@ export function EnvPanel(props: {
               {historyOpen ? (
                 <ol className="m-0 flex list-none flex-col border-l border-border p-0 pl-3" data-testid="checkpoint-timeline">
                   {checkpoints.slice(0, 12).map((checkpoint, index) => (
-                    <li key={checkpoint.hash} className="relative flex min-h-8 items-center gap-2">
+                    <li key={checkpoint.hash} className="relative flex min-h-8 items-center gap-2 max-md:min-h-11">
                       <span
                         className={cn(
                           "absolute -left-[17px] size-2 rounded-full border-2 border-card",
@@ -212,6 +213,7 @@ export function EnvPanel(props: {
                       <Button
                         size="sm"
                         variant="ghost"
+                        className="max-md:min-h-11"
                         data-testid="restore-checkpoint"
                         loading={acting === `restore:${checkpoint.hash}`}
                         disabled={busy || props.running}
@@ -226,7 +228,7 @@ export function EnvPanel(props: {
               ) : null}
             </>
           )}
-          <label className="flex items-center gap-2 text-small text-foreground">
+          <label className="flex items-center gap-2 text-small text-foreground max-md:min-h-11">
             <Switch
               checked={status.autoCheckpoint}
               disabled={busy}

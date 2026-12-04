@@ -1,14 +1,17 @@
 import type { ListSessionPinsResponse, SessionDto, SessionListItemDto, SessionMarkDto, SessionPinDto, SessionPinKind } from "@suduo/client-contracts";
 import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { InfoIcon, MessagesSquareIcon, PanelLeftOpenIcon } from "lucide-react";
+import { InfoIcon, MessagesSquareIcon, PanelLeftOpenIcon, PlusIcon, SlidersHorizontalIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Group as PanelGroup, Panel, Separator as PanelSeparator, useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import { api } from "../../api/client.js";
 import { rememberProjectId, useCurrentProject, useRemoteProjectName } from "../../app/project-context.js";
 import { registerSessionListToggle } from "../../app/shell/shell-actions.js";
-import { usePageChrome } from "../../app/shell/mobile/page-chrome.js";
+import { usePageChrome, type PageChrome } from "../../app/shell/mobile/page-chrome.js";
 import { useTouchDevice } from "../../app/touch.js";
+import { useLayoutTier } from "../../ui/layout-tier.js";
+import { MobileNewSessionSheet } from "./MobileNewSessionSheet.js";
+import { MobileSessionFilterSheet } from "./MobileSessionSwipeRow.js";
 import { useLeftProjectCheck } from "../project-members/queries.js";
 import { SessionRuntime } from "../../app/SessionRuntime.js";
 import { useSessionLauncher } from "../../app/shell/SessionLauncher.js";
@@ -59,13 +62,39 @@ const FALLBACK_LOOKUP_MAX = 20;
  */
 export function SessionsPage({ session }: { session: SessionDto | null }) {
   const t = useT();
-  usePageChrome({ title: t.shell.nav.sessions });
+  const phone = useLayoutTier() === "phone";
   const text = t.conversation.page;
   const touch = useTouchDevice();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const launcher = useSessionLauncher();
   const { project, isLoading: projectLoading } = useCurrentProject();
+  const [mobileNewOpen, setMobileNewOpen] = useState(false);
+  const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
+  const canCreate = project !== null && !project.isArchived;
+  const mobileChrome = useMemo<PageChrome>(() => {
+    if (!phone) return { title: t.shell.nav.sessions };
+    if (session !== null) return { hideTopBar: true };
+    return {
+      title: t.shell.nav.sessions,
+      back: false,
+      primaryAction: {
+        label: t.conversation.list.create,
+        icon: <PlusIcon className="size-5" aria-hidden="true" />,
+        disabled: !canCreate,
+        onClick: () => setMobileNewOpen(true),
+      },
+      menu: [
+        {
+          id: "filter-search",
+          label: t.conversation.mobile.list.filterAndSearch,
+          icon: <SlidersHorizontalIcon className="size-4.5" aria-hidden="true" />,
+          onSelect: () => setMobileFilterOpen(true),
+        },
+      ],
+    };
+  }, [phone, session, canCreate, t]);
+  usePageChrome(mobileChrome);
   const remoteProjectName = useRemoteProjectName();
   const leftProject = useLeftProjectCheck();
   const sessionSharesEnabled = useCloudFeature("session_shares_v1");
@@ -430,8 +459,108 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
       </div>
     ) : null;
 
+  const sessionListNode = (
+    <SessionList
+      items={items}
+      source={source}
+      onSourceChange={setSource}
+      larkAvailable={larkAvailable}
+      pins={pins}
+      onPin={(kind, targetId) => void setPinned(kind, targetId, true)}
+      onUnpin={(kind, targetId) => void setPinned(kind, targetId, false)}
+      collapseScope={projectId ?? ""}
+      onNewSessionInGroup={startInGroup}
+      onOpenGroup={openGroup}
+      groupFallbacks={groupFallbacks}
+      order={order}
+      // 顺序读到了才能拖、才有恢复（复核 L2：没读到时按默认顺序整处重写会盖掉记下的）。
+      {...(orderReady
+        ? { onReorder: (container: string, keys: string[]) => void writeOrder(container, keys), onResetOrder: (container?: string) => void writeOrder(container, []) }
+        : {})}
+      marks={marks}
+      marksReady={marksReady}
+      onUpdateMark={updateMark}
+      onEndMany={(targets) => void endMany(targets)}
+      {...(project === null ? {} : { boardProjectId: project.id })}
+      projectName={(item) => remoteProjectName(item.project.remoteProjectId, item.project.name) ?? item.project.name}
+      leftProject={(item) => leftProject(item.project.remoteProjectId)}
+      loading={filter === "left-projects" ? allLocalList.isPending : projectLoading || (projectId !== undefined && list.isPending)}
+      leftProjectCount={leftSessions.length}
+      error={listError}
+      hasMore={filter === "room-tasks" && roomTaskList.hasNextPage}
+      loadingMore={filter === "room-tasks" && roomTaskList.isFetchingNextPage}
+      activeSessionId={activeId}
+      live={live}
+      filter={filter}
+      keyword={keyword}
+      canCreate={canCreate}
+      createDisabledReason={project === null ? text.createDisabled.noProject : text.createDisabled.archivedProject}
+      onFilterChange={setFilter}
+      onKeywordChange={setKeyword}
+      onLoadMore={() => void roomTaskList.fetchNextPage()}
+      onOpen={(item) =>
+        void navigate({ to: "/sessions/$sessionId", params: { sessionId: item.id }, search: listSearch({ filter, source }) })
+      }
+      onCreate={() => {
+        if (phone) {
+          setMobileNewOpen(true);
+          return;
+        }
+        if (project !== null) launcher.launch({ kind: "project", remoteProjectId: project.id });
+      }}
+      onRename={(item, title) => void rename(item, title)}
+      onArchive={(item) => void archive(item)}
+      onDelete={(item) => {
+        setDeleteChildren(true);
+        setPendingDelete(item);
+      }}
+      countItems={normalItems}
+      agentNames={agentNames}
+      onOpenRoom={(item) => {
+        const task = item.roomTask;
+        if (task == null) return;
+        void navigate({
+          to: "/p/$projectId/rooms/$roomId",
+          params: { projectId: task.remoteProjectId, roomId: task.roomId },
+          search: { thread: task.threadRootId },
+        });
+      }}
+      {...(phone ? {} : { onCollapse: collapseList })}
+    />
+  );
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1" data-testid="sessions-workbench">
+      {phone ? (
+        session === null ? (
+          <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background" data-testid="mobile-sessions-list-page">
+            {sessionListNode}
+          </div>
+        ) : (
+          <section className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background" aria-label={text.regionLabel} data-testid="mobile-session-detail-page">
+            {activeLeftProject ? (
+              <p className="m-0 flex items-start gap-2 border-b border-border bg-muted px-4 py-2 text-small text-muted-foreground" role="status" data-testid="session-left-project-notice">
+                <InfoIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                <span>{t.projectMembers.sessions.notice}</span>
+              </p>
+            ) : null}
+            <SessionRuntime
+              key={session.id}
+              projectId={session.projectId}
+              sessionId={session.id}
+              selectedMember={selectedMember}
+              routeSearch={listSearch({ filter, source })}
+              onRunStateChange={onRunStateChange}
+              linkedRequirement={linkedRequirement}
+              roomTask={activeItem?.roomTask ?? null}
+              sessionSharesEnabled={sessionSharesEnabled}
+              roomShareCardsEnabled={roomShareCardsEnabled}
+              {...(activeItem === undefined ? {} : { listTitle: activeItem.title })}
+              onSessionChanged={(saved) => patchListItem(saved.id, { title: saved.title })}
+            />
+          </section>
+        )
+      ) : (
       <PanelGroup orientation="horizontal" className="min-h-0 flex-1" defaultLayout={layout.defaultLayout} onLayoutChanged={layout.onLayoutChanged}>
         <Panel
           id="session-list"
@@ -447,69 +576,7 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
           }}
         >
           <div className="h-full min-w-0 overflow-hidden border-r border-border bg-background">
-            <SessionList
-              items={items}
-              source={source}
-              onSourceChange={setSource}
-              larkAvailable={larkAvailable}
-              pins={pins}
-              onPin={(kind, targetId) => void setPinned(kind, targetId, true)}
-              onUnpin={(kind, targetId) => void setPinned(kind, targetId, false)}
-              collapseScope={projectId ?? ""}
-              onNewSessionInGroup={startInGroup}
-              onOpenGroup={openGroup}
-              groupFallbacks={groupFallbacks}
-              order={order}
-              // 顺序读到了才能拖、才有恢复（复核 L2：没读到时按默认顺序整处重写会盖掉记下的）。
-              {...(orderReady
-                ? { onReorder: (container: string, keys: string[]) => void writeOrder(container, keys), onResetOrder: (container?: string) => void writeOrder(container, []) }
-                : {})}
-              marks={marks}
-              marksReady={marksReady}
-              onUpdateMark={updateMark}
-              onEndMany={(targets) => void endMany(targets)}
-              {...(project === null ? {} : { boardProjectId: project.id })}
-              projectName={(item) => remoteProjectName(item.project.remoteProjectId, item.project.name) ?? item.project.name}
-              leftProject={(item) => leftProject(item.project.remoteProjectId)}
-              loading={filter === "left-projects" ? allLocalList.isPending : projectLoading || (projectId !== undefined && list.isPending)}
-              leftProjectCount={leftSessions.length}
-              error={listError}
-              hasMore={filter === "room-tasks" && roomTaskList.hasNextPage}
-              loadingMore={filter === "room-tasks" && roomTaskList.isFetchingNextPage}
-              activeSessionId={activeId}
-              live={live}
-              filter={filter}
-              keyword={keyword}
-              canCreate={project !== null && !project.isArchived}
-              createDisabledReason={project === null ? text.createDisabled.noProject : text.createDisabled.archivedProject}
-              onFilterChange={setFilter}
-              onKeywordChange={setKeyword}
-              onLoadMore={() => void roomTaskList.fetchNextPage()}
-              onOpen={(item) =>
-                void navigate({ to: "/sessions/$sessionId", params: { sessionId: item.id }, search: listSearch({ filter, source }) })
-              }
-              onCreate={() => {
-                if (project !== null) launcher.launch({ kind: "project", remoteProjectId: project.id });
-              }}
-              onRename={(item, title) => void rename(item, title)}
-              onArchive={(item) => void archive(item)}
-              onDelete={(item) => {
-                setDeleteChildren(true);
-                setPendingDelete(item);
-              }}
-              countItems={normalItems}
-              agentNames={agentNames}
-              onOpenRoom={(item) => {
-                const task = item.roomTask;
-                if (task == null) return;
-                void navigate({
-                  to: "/p/$projectId/rooms/$roomId",
-                  params: { projectId: task.remoteProjectId, roomId: task.roomId },
-                  search: { thread: task.threadRootId },
-                });
-              }}
-              onCollapse={collapseList}
-            />
+            {sessionListNode}
           </div>
         </Panel>
         <PanelSeparator className="w-px bg-border outline-none transition-colors hover:bg-primary focus-visible:bg-primary data-[separator=active]:bg-primary" />
@@ -563,6 +630,29 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
           </section>
         </Panel>
       </PanelGroup>
+      )}
+      {phone && project !== null ? (
+        <MobileNewSessionSheet
+          open={mobileNewOpen}
+          onOpenChange={setMobileNewOpen}
+          remoteProjectId={project.id}
+          projectName={project.name}
+          onCreated={(created) =>
+            void navigate({ to: "/sessions/$sessionId", params: { sessionId: created.id }, search: listSearch({ filter, source }) })
+          }
+        />
+      ) : null}
+      {phone ? (
+        <MobileSessionFilterSheet
+          open={mobileFilterOpen}
+          onOpenChange={setMobileFilterOpen}
+          keyword={keyword}
+          onKeywordChange={setKeyword}
+          source={source}
+          onSourceChange={setSource}
+          larkAvailable={larkAvailable}
+        />
+      ) : null}
       <ConfirmDialog
         open={pendingDelete !== null}
         onOpenChange={(open) => !open && setPendingDelete(null)}

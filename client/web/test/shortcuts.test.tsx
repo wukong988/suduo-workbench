@@ -86,6 +86,7 @@ describe("快捷键一览", () => {
       if (input === "/api/v2/projects?includeArchived=true") return new Response(JSON.stringify({ items: [], nextCursor: null }));
       return new Response(JSON.stringify({ code: "NOT_FOUND", message: "x" }), { status: 404 });
     }));
+    vi.spyOn(api, "attention").mockResolvedValue({ items: [], count: 0 });
     vi.spyOn(api, "getMyWorkbench").mockResolvedValue({
       actions: { status: "ready", data: [] },
       requirements: { status: "ready", data: [] },

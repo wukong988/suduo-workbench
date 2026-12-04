@@ -19,12 +19,14 @@ import { ConfirmDialog } from "../../../feedback/components/index.js";
 import type { Messages } from "../../../i18n/messages/index.js";
 import { useT } from "../../../i18n/provider.js";
 import { formatClock, formatDateTime } from "../../../ui/format.js";
+import { useLayoutTier } from "../../../ui/layout-tier.js";
 import { showMessage } from "../../../ui/message.js";
 import { useLarkConnection } from "../../lark/connection.js";
 import { larkGateState, type LarkGateState } from "../../lark/LarkGate.js";
 import { LarkLoginDialog, type LarkLoginMode } from "../../lark/LarkLoginDialog.js";
 import { LarkChangeTable } from "../../sessions/ApprovalDock.js";
 import { proposalPreviewQuery, useApplyProposal, useDismissProposal, useReplyProposals, useRunProposals } from "../proposals.js";
+import { PhoneCardMoreMenu } from "./PhoneCardActions.js";
 
 /**
  * 讨论里的改动提案卡（需求看板接入 Lark X6；需求 4.8、11.2「改动提案卡（我来确认）」、11.3 线框；技术设计 4.4、K7、K21；ADR-0022）：
@@ -37,6 +39,7 @@ import { proposalPreviewQuery, useApplyProposal, useDismissProposal, useReplyPro
 export function ChangeProposalCard({ proposal, room }: { proposal: ChangeProposalDto; room: RoomDto }) {
   const t = useT();
   const text = t.rooms.proposal;
+  const phone = useLayoutTier() === "phone";
   const connection = useLarkConnection().data;
   const gate = larkGateState(connection, "write");
   const apply = useApplyProposal();
@@ -75,25 +78,26 @@ export function ChangeProposalCard({ proposal, room }: { proposal: ChangeProposa
   const writeLabel = deleting ? text.applyDelete : proposal.status === "dismissed" ? text.applyAnyway : proposal.status === "failed" ? text.retry : text.apply;
   // 每张卡只有一个主要按钮：待确认的「确认写入」、失败的「重试」；不用了之后的「仍然写入」是次要的。删除用危险样式。
   const writeVariant = proposal.status === "dismissed" ? "secondary" : deleting ? "danger" : "primary";
+  const phoneBtnClass = phone ? "min-h-11 flex-1" : undefined;
   const writeButton = (() => {
     switch (gate.kind) {
       case "ready":
         return (
-          <Button size="sm" variant={writeVariant} loading={applying} disabled={dismissing} data-testid="proposal-apply" onClick={start}>
+          <Button size="sm" variant={writeVariant} className={phoneBtnClass} loading={applying} disabled={dismissing} data-testid="proposal-apply" onClick={start}>
             {applying ? null : deleting ? <Trash2Icon /> : <CheckIcon />}
             {applying ? text.applying : writeLabel}
           </Button>
         );
       case "loading":
         return (
-          <Button size="sm" variant={writeVariant} loading data-testid="proposal-apply">
+          <Button size="sm" variant={writeVariant} className={phoneBtnClass} loading data-testid="proposal-apply">
             {writeLabel}
           </Button>
         );
       case "setup":
       case "app_error":
         return (
-          <Button size="sm" variant={writeVariant} asChild data-testid="proposal-gate" data-gate={gate.kind}>
+          <Button size="sm" variant={writeVariant} className={phoneBtnClass} asChild data-testid="proposal-gate" data-gate={gate.kind}>
             <Link to="/settings/$section" params={{ section: "lark" }}>
               <SettingsIcon />
               {text.setup}
@@ -103,7 +107,7 @@ export function ChangeProposalCard({ proposal, room }: { proposal: ChangeProposa
       case "login":
       case "relogin":
         return (
-          <Button size="sm" variant={writeVariant} data-testid="proposal-gate" data-gate={gate.kind} onClick={() => setLoginMode(gate.kind === "login" ? "login" : "relogin")}>
+          <Button size="sm" variant={writeVariant} className={phoneBtnClass} data-testid="proposal-gate" data-gate={gate.kind} onClick={() => setLoginMode(gate.kind === "login" ? "login" : "relogin")}>
             <LogInIcon />
             {gate.kind === "login" ? text.signIn : text.relogin}
           </Button>
@@ -115,7 +119,12 @@ export function ChangeProposalCard({ proposal, room }: { proposal: ChangeProposa
   const Icon = deleting ? Trash2Icon : FilePenLineIcon;
   return (
     <section
-      className={cn("mt-1.5 flex max-w-[640px] flex-col rounded-md border bg-card text-small", deleting && proposal.status === "pending" ? "border-danger/40" : "border-border")}
+      className={cn(
+        "mt-1.5 flex max-w-[640px] flex-col rounded-md border bg-card text-small",
+        deleting && proposal.status === "pending" ? "border-danger/40" : "border-border",
+        phone && "mt-0 max-w-none border-l-[3px]",
+        phone && (deleting ? "border-l-danger" : "border-l-primary"),
+      )}
       aria-label={text.cardLabel(text.status[proposal.status])}
       data-testid="change-proposal-card"
       data-proposal-id={proposal.id}
@@ -150,19 +159,41 @@ export function ChangeProposalCard({ proposal, room }: { proposal: ChangeProposa
           <ProposalPreview proposal={proposal} expanded={expanded} onToggle={() => setExpanded((open) => !open)} gate={gate.kind} />
         )}
         <ProposalOutcome proposal={proposal} applied={appliedDecision} latest={latest} dismissedAfter={dismissedAfter} />
-        <div className="flex flex-wrap items-center justify-end gap-2" data-testid="proposal-actions">
+        <div className={cn("flex flex-wrap items-center justify-end gap-2", phone && "pt-1")} data-testid="proposal-actions">
           {proposal.status === "pending" && gate.kind === "ready" ? (
-            <span className="mr-auto text-caption text-subtle-foreground">{text.asYou}</span>
+            <span className={cn("text-caption text-subtle-foreground", phone ? "basis-full" : "mr-auto")}>{text.asYou}</span>
           ) : null}
           {proposal.status === "applied" ? (
             ownRow && item !== null ? (
-              <Button size="sm" variant="ghost" asChild data-testid="proposal-open-in-lark">
+              <Button size="sm" variant="ghost" className={phoneBtnClass} asChild data-testid="proposal-open-in-lark">
                 <a href={item.url} target="_blank" rel="noreferrer noopener">
                   <ExternalLinkIcon />
                   {text.openInLark}
                 </a>
               </Button>
             ) : null
+          ) : phone ? (
+            <>
+              {proposal.status === "pending" || proposal.status === "failed" ? (
+                <Button size="sm" variant="secondary" className="min-h-11 flex-1" loading={dismissing} disabled={applying} data-testid="proposal-dismiss" onClick={() => dismiss.mutate(proposal)}>
+                  {text.dismiss}
+                </Button>
+              ) : null}
+              {writeButton}
+              {proposal.status === "failed" ? (
+                <PhoneCardMoreMenu
+                  title={text.title}
+                  actions={[
+                    {
+                      id: "copy",
+                      label: text.copy,
+                      icon: <CopyIcon className="size-4" aria-hidden="true" />,
+                      onSelect: copy,
+                    },
+                  ]}
+                />
+              ) : null}
+            </>
           ) : (
             <>
               {proposal.status === "pending" || proposal.status === "failed" ? (
@@ -312,7 +343,7 @@ function ProposalPreview({ proposal, expanded, onToggle, gate }: { proposal: Cha
     <div className="flex flex-col gap-1.5">
       <button
         type="button"
-        className="inline-flex items-center gap-1 self-start rounded-xs text-caption text-subtle-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        className="inline-flex items-center gap-1 self-start rounded-xs text-caption text-subtle-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11 max-md:px-1"
         aria-expanded={expanded}
         data-testid="proposal-preview-toggle"
         onClick={onToggle}

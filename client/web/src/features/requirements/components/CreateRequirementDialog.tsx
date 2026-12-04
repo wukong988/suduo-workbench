@@ -14,12 +14,18 @@ import type { Failure } from "../../../feedback/types.js";
 import { showMessage } from "../../../ui/message.js";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import {
+  AdaptiveDialog,
+  AdaptiveDialogContent,
+  AdaptiveDialogDescription,
+  AdaptiveDialogTitle,
+} from "@/components/ui/adaptive-dialog";
 import { Kbd } from "@/components/ui/kbd";
 import { PriorityIcon } from "@/components/ui/priority-icon";
 import { StatusIcon } from "@/components/ui/status-icon";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
+import { useLayoutTier } from "@/ui/layout-tier";
 import { formatBytes, requirementCode } from "../format.js";
 import { useCloudFeature } from "../cloud-features.js";
 import { useCreateRequirement } from "../queries.js";
@@ -61,6 +67,7 @@ export function CreateRequirementDialog({
   onView(requirement: RequirementListItemDto): void;
 }) {
   const t = useT();
+  const phone = useLayoutTier() === "phone";
   const queryClient = useQueryClient();
   const create = useCreateRequirement(projectId);
   const [title, setTitle] = useState("");
@@ -168,12 +175,15 @@ export function CreateRequirementDialog({
     }
   };
 
+  const chipClass = phone ? MOBILE_CHIP : CHIP;
+
   return (
-    <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : requestClose())}>
-      <DialogContent
+    <AdaptiveDialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : requestClose())}>
+      <AdaptiveDialogContent
         size="lg"
+        mobileSize="full"
         showCloseButton={false}
-        className="top-[max(12vh,48px)] max-w-[600px] translate-y-0 gap-0 p-0"
+        className={phone ? "gap-0 p-0" : "top-[max(12vh,48px)] max-w-[600px] translate-y-0 gap-0 p-0"}
         data-testid="create-requirement-dialog"
         onEscapeKeyDown={(event) => {
           if (dirty) {
@@ -183,7 +193,7 @@ export function CreateRequirementDialog({
         }}
       >
         <form
-          className="flex flex-col"
+          className={cn("flex flex-col", phone && "min-h-0 flex-1")}
           onSubmit={(event) => {
             event.preventDefault();
             void submit();
@@ -195,34 +205,70 @@ export function CreateRequirementDialog({
             }
           }}
         >
-          <div className="flex items-center gap-2 px-5 pt-4">
-            <Badge className="max-w-48 truncate">{projectName}</Badge>
-            <ChevronRightIcon className="size-3 text-subtle-foreground" aria-hidden="true" />
-            <DialogTitle className="text-small font-medium">{t.requirements.create.title}</DialogTitle>
-            <DialogDescription className="sr-only">{t.requirements.create.description}</DialogDescription>
-            <Button type="button" size="icon-sm" variant="ghost" className="ml-auto" aria-label={t.feedback.dialog.close} onClick={requestClose}>
-              <XIcon />
-            </Button>
-          </div>
+          {phone ? (
+            <div className="-mx-4 -mt-2 flex shrink-0 items-center gap-2 border-b border-border px-2 py-1.5">
+              <button
+                type="button"
+                aria-label={t.feedback.dialog.close}
+                onClick={requestClose}
+                className="inline-flex size-11 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none active:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <XIcon className="size-5" aria-hidden="true" />
+              </button>
+              <div className="min-w-0 flex-1">
+                <AdaptiveDialogTitle className="truncate text-section font-semibold">
+                  {t.requirements.create.title}
+                </AdaptiveDialogTitle>
+                <AdaptiveDialogDescription className="sr-only">
+                  {t.requirements.create.description}
+                </AdaptiveDialogDescription>
+                {projectName === "" ? null : (
+                  <p className="m-0 truncate text-caption text-subtle-foreground">{projectName}</p>
+                )}
+              </div>
+              <Button
+                type="submit"
+                variant="primary"
+                loading={create.isPending}
+                className="min-h-11 shrink-0 px-4"
+                data-testid="mobile-create-requirement-submit"
+              >
+                {t.requirements.create.submit}
+              </Button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 px-5 pt-4">
+              <Badge className="max-w-48 truncate">{projectName}</Badge>
+              <ChevronRightIcon className="size-3 text-subtle-foreground" aria-hidden="true" />
+              <AdaptiveDialogTitle className="text-small font-medium">{t.requirements.create.title}</AdaptiveDialogTitle>
+              <AdaptiveDialogDescription className="sr-only">{t.requirements.create.description}</AdaptiveDialogDescription>
+              <Button type="button" size="icon-sm" variant="ghost" className="ml-auto" aria-label={t.feedback.dialog.close} onClick={requestClose}>
+                <XIcon />
+              </Button>
+            </div>
+          )}
 
           {confirmingDiscard ? (
             <div
-              className="mx-5 mt-3 flex items-center gap-2 rounded-md bg-warning-soft px-3 py-2 text-small"
+              className={cn(
+                "mt-3 flex items-center gap-2 rounded-md bg-warning-soft px-3 py-2 text-small",
+                !phone && "mx-5",
+              )}
               role="alertdialog"
               aria-label={t.requirements.create.discardLabel}
               data-testid="form-dialog-discard"
             >
               <span className="flex-1">{t.requirements.create.discardPrompt}</span>
-              <Button autoFocus size="sm" type="button" variant="ghost" onClick={() => setConfirmingDiscard(false)}>
+              <Button autoFocus size="sm" type="button" variant="ghost" className={phone ? "min-h-11" : undefined} onClick={() => setConfirmingDiscard(false)}>
                 {t.feedback.dialog.keepEditing}
               </Button>
-              <Button size="sm" type="button" variant="danger" onClick={() => onOpenChange(false)}>
+              <Button size="sm" type="button" variant="danger" className={phone ? "min-h-11" : undefined} onClick={() => onOpenChange(false)}>
                 {t.feedback.dialog.discard}
               </Button>
             </div>
           ) : null}
 
-          <div className="flex flex-col gap-2.5 px-5 pt-3 pb-4">
+          <div className={cn("flex flex-col gap-2.5", phone ? "min-h-0 flex-1 overflow-y-auto pt-3 pb-4" : "px-5 pt-3 pb-4")}>
             <label htmlFor="new-requirement-title" className="sr-only">{t.requirements.create.titleLabel}</label>
             <input
               ref={titleRef}
@@ -232,7 +278,10 @@ export function CreateRequirementDialog({
               placeholder={t.requirements.create.titlePlaceholder}
               aria-invalid={titleError || undefined}
               aria-describedby={titleError ? "new-requirement-title-error" : undefined}
-              className="h-10 w-full border-0 bg-transparent px-0.5 text-[18px] leading-7 font-semibold text-foreground outline-none placeholder:text-disabled-foreground"
+              className={cn(
+                "h-10 w-full border-0 bg-transparent px-0.5 text-[18px] leading-7 font-semibold text-foreground outline-none placeholder:text-disabled-foreground",
+                phone && "min-h-11 text-[18px]",
+              )}
               value={title}
               onChange={(event) => {
                 setTitle(event.target.value);
@@ -247,10 +296,13 @@ export function CreateRequirementDialog({
             <label htmlFor="new-requirement-summary" className="sr-only">{t.requirements.create.summaryLabel}</label>
             <textarea
               id="new-requirement-summary"
-              rows={4}
+              rows={phone ? 6 : 4}
               maxLength={SUMMARY_MAX}
               placeholder={t.requirements.create.summaryPlaceholder}
-              className="min-h-24 w-full resize-y border-0 bg-transparent px-0.5 text-body text-foreground outline-none placeholder:text-disabled-foreground touch:text-[16px]"
+              className={cn(
+                "w-full border-0 bg-transparent px-0.5 text-foreground outline-none placeholder:text-disabled-foreground",
+                phone ? "min-h-40 flex-1 resize-none text-[16px] leading-6" : "min-h-24 resize-y text-body touch:text-[16px]",
+              )}
               value={summary}
               onChange={(event) => setSummary(event.target.value)}
             />
@@ -259,7 +311,7 @@ export function CreateRequirementDialog({
                 status={status}
                 onChange={setStatus}
                 trigger={
-                  <button type="button" className={CHIP} aria-label={t.requirements.filter.statusValue(requirementStatusLabel(status))}>
+                  <button type="button" className={chipClass} aria-label={t.requirements.filter.statusValue(requirementStatusLabel(status))}>
                     <StatusIcon status={status} aria-hidden="true" />
                     {requirementStatusLabel(status)}
                   </button>
@@ -268,7 +320,7 @@ export function CreateRequirementDialog({
               <AssigneeMenu projectId={projectId} assignee={assignee} currentUserId={currentUser?.id ?? null} onChange={setAssignee}>
                 <button
                   type="button"
-                  className={CHIP}
+                  className={chipClass}
                   aria-label={t.requirements.filter.assigneeValue(assignee?.displayName ?? t.requirements.assignee.unassigned)}
                 >
                   <UserAvatar user={assignee} size="sm" />
@@ -282,7 +334,7 @@ export function CreateRequirementDialog({
                   trigger={
                     <button
                       type="button"
-                      className={cn(CHIP, priority === null && "text-subtle-foreground")}
+                      className={cn(chipClass, priority === null && "text-subtle-foreground")}
                       aria-label={t.requirements.priorityMenu.triggerLabel(requirementPriorityLabel(priority, t), false)}
                     >
                       <PriorityIcon priority={priority} aria-hidden="true" />
@@ -291,7 +343,7 @@ export function CreateRequirementDialog({
                   }
                 />
               ) : null}
-              <button type="button" className={cn(CHIP, "border-dashed")} onClick={() => fileRef.current?.click()}>
+              <button type="button" className={cn(chipClass, "border-dashed")} onClick={() => fileRef.current?.click()}>
                 <PaperclipIcon className="size-3.5" aria-hidden="true" />
                 {t.requirements.create.addMaterials}
               </button>
@@ -332,23 +384,38 @@ export function CreateRequirementDialog({
             {failure === null ? null : <InlineError kind={failure.kind}>{t.requirements.create.failed(failure.message)}</InlineError>}
           </div>
 
-          <div className="flex items-center gap-2 border-t border-border px-5 py-3">
-            <label className="flex cursor-pointer items-center gap-2 text-small text-muted-foreground">
-              <Switch checked={more} onCheckedChange={setMore} aria-label={t.requirements.create.createMore} />
-              {t.requirements.create.createMore}
-            </label>
-            <div className="flex-1" />
-            <Button type="button" variant="secondary" onClick={requestClose}>{t.feedback.dialog.cancel}</Button>
-            <Button type="submit" variant="primary" loading={create.isPending}>
-              {t.requirements.create.submit}
-              <Kbd className="ml-1">⌘⏎</Kbd>
-            </Button>
-          </div>
+          {phone ? (
+            <div className="-mx-4 -mb-4 flex shrink-0 items-center justify-between gap-2 border-t border-border bg-card px-4 py-2.5">
+              <label className="flex min-h-11 cursor-pointer items-center gap-2 text-small text-muted-foreground">
+                <Switch checked={more} onCheckedChange={setMore} aria-label={t.requirements.create.createMore} />
+                {t.requirements.create.createMore}
+              </label>
+              <Button type="button" variant="ghost" className="min-h-11" onClick={requestClose}>
+                {t.feedback.dialog.cancel}
+              </Button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 border-t border-border px-5 py-3">
+              <label className="flex cursor-pointer items-center gap-2 text-small text-muted-foreground">
+                <Switch checked={more} onCheckedChange={setMore} aria-label={t.requirements.create.createMore} />
+                {t.requirements.create.createMore}
+              </label>
+              <div className="flex-1" />
+              <Button type="button" variant="secondary" onClick={requestClose}>{t.feedback.dialog.cancel}</Button>
+              <Button type="submit" variant="primary" loading={create.isPending}>
+                {t.requirements.create.submit}
+                <Kbd className="ml-1">⌘⏎</Kbd>
+              </Button>
+            </div>
+          )}
         </form>
-      </DialogContent>
-    </Dialog>
+      </AdaptiveDialogContent>
+    </AdaptiveDialog>
   );
 }
 
 const CHIP =
   "inline-flex h-7 items-center gap-1.5 rounded-sm border border-border-strong bg-transparent px-2.5 text-caption font-medium text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted";
+
+const MOBILE_CHIP =
+  "inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border-strong bg-card px-3 text-small font-medium text-foreground outline-none active:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted";

@@ -3,7 +3,14 @@ import { useRef, useState } from "react";
 import { useT } from "../../i18n/provider.js";
 import type { SessionUiStatus } from "../../ui/session-status.js";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  AdaptiveDialog as Dialog,
+  AdaptiveDialogContent as DialogContent,
+  AdaptiveDialogDescription as DialogDescription,
+  AdaptiveDialogFooter as DialogFooter,
+  AdaptiveDialogHeader as DialogHeader,
+  AdaptiveDialogTitle as DialogTitle,
+} from "@/components/ui/adaptive-dialog";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { staleGeneralSessions, type SessionMarks } from "./session-list.js";
 

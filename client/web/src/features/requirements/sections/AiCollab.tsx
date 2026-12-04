@@ -14,7 +14,12 @@ import { showMessage } from "../../../ui/message.js";
 import { requirementKeys } from "../keys.js";
 import { larkBoardKeys } from "../../lark/board/queries.js";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  AdaptiveDialog,
+  AdaptiveDialogContent,
+  AdaptiveDialogHeader,
+  AdaptiveDialogTitle,
+} from "@/components/ui/adaptive-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 
@@ -171,11 +176,11 @@ function SharedItemViewer({ item, onClose }: { item: AnySharedItem; onClose(): v
   const text = t.collab.share;
   const detail = useQuery({ queryKey: ["shared-item", item.id], queryFn: () => api.getSharedItem(item.id), staleTime: 0 });
   return (
-    <Dialog open onOpenChange={(open) => (!open ? onClose() : undefined)}>
-      <DialogContent size="lg" data-testid="shared-item-viewer">
-        <DialogHeader>
-          <DialogTitle>{text.section.viewTitle(text.kinds[item.kind] ?? item.kind, item.title)}</DialogTitle>
-        </DialogHeader>
+    <AdaptiveDialog open onOpenChange={(open) => (!open ? onClose() : undefined)}>
+      <AdaptiveDialogContent size="lg" data-testid="shared-item-viewer">
+        <AdaptiveDialogHeader>
+          <AdaptiveDialogTitle>{text.section.viewTitle(text.kinds[item.kind] ?? item.kind, item.title)}</AdaptiveDialogTitle>
+        </AdaptiveDialogHeader>
         <div className="max-h-[60vh] overflow-y-auto text-small">
           {detail.isPending ? (
             <div className="flex justify-center p-6">
@@ -191,7 +196,7 @@ function SharedItemViewer({ item, onClose }: { item: AnySharedItem; onClose(): v
             )
           )}
         </div>
-      </DialogContent>
-    </Dialog>
+      </AdaptiveDialogContent>
+    </AdaptiveDialog>
   );
 }

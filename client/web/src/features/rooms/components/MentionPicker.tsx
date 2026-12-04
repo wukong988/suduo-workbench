@@ -145,7 +145,7 @@ export function MentionPicker({
         data-kind={candidate.kind}
         data-availability={availability}
         className={cn(
-          "flex h-9 cursor-pointer items-center gap-2 rounded-sm px-2 text-small text-foreground",
+          "flex h-9 cursor-pointer items-center gap-2 rounded-sm px-2 text-small text-foreground max-md:min-h-11 max-md:px-3",
           index === activeIndex && "bg-popover-hover",
           !usable && "text-subtle-foreground",
           !selectable && "cursor-not-allowed",
@@ -186,7 +186,9 @@ export function MentionPicker({
     <div
       className={cn(
         "absolute z-30 flex flex-col overflow-hidden rounded-md border border-border bg-popover shadow-3",
-        placement === "bottom" ? "right-0 top-[calc(100%+6px)] left-0" : "right-2 bottom-[calc(100%+6px)] left-2",
+        placement === "bottom"
+          ? "right-0 top-[calc(100%+6px)] left-0"
+          : "right-2 bottom-[calc(100%+6px)] left-2 max-md:right-0 max-md:bottom-full max-md:left-0 max-md:rounded-none max-md:rounded-t-lg max-md:border-x-0",
       )}
       data-testid="mention-picker"
     >

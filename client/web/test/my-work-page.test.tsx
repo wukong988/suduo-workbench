@@ -56,6 +56,7 @@ function stubShell(options: { mappingCount?: number } = {}) {
     return new Response(JSON.stringify({ code: "NOT_FOUND", message: "未预期的请求" }), { status: 404 });
   }));
   vi.spyOn(api, "listRequirements").mockResolvedValue({ items: [], nextCursor: null });
+  vi.spyOn(api, "attention").mockResolvedValue({ items: [], count: 0 });
 }
 
 function session(id: string, patch: Partial<SessionListItemDto> = {}): SessionListItemDto {
@@ -164,12 +165,24 @@ describe("我的工作", () => {
 
   it("侧栏「我的工作」旁显示待处理数（等你确认 + 开工后有变化）", async () => {
     stubShell();
+    vi.spyOn(api, "attention").mockResolvedValue({
+      items: [
+        {
+          id: "approval:a1",
+          kind: "approval",
+          title: "Codex 想运行命令",
+          summary: "pnpm test · 会话 s1",
+          url: "/sessions/s1",
+          createdAt: Date.now() - 10_000,
+          sessionId: "s1",
+          approvalId: "a1",
+          directAction: "approve",
+        },
+      ],
+      count: 1,
+    });
     vi.spyOn(api, "getMyWorkbench").mockResolvedValue(
       readyWorkbench({
-        actions: {
-          status: "ready",
-          data: [{ kind: "pending_approval", sessionId: "s1", sessionTitle: "会话 s1", localProjectId: "l1", projectName: "订单中心", pendingApprovals: 1, lastActivityAt: 1 }],
-        },
         requirements: {
           status: "ready",
           data: [{

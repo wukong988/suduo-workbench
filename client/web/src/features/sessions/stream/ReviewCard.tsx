@@ -1,12 +1,19 @@
 import { Link } from "@tanstack/react-router";
 import type { ReviewDto, ReviewFindingDto } from "@suduo/client-contracts";
-import { CheckIcon, ClockIcon, CornerDownLeftIcon, ExternalLinkIcon, ScanSearchIcon, SquareIcon, TriangleAlertIcon, UploadIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { CheckIcon, ClockIcon, CornerDownLeftIcon, ExternalLinkIcon, MoreHorizontalIcon, ScanSearchIcon, SquareIcon, TriangleAlertIcon, UploadIcon } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../../../api/client.js";
 import { reportFailure } from "../../../feedback/report.js";
 import { useT } from "../../../i18n/provider.js";
+import { useLayoutTier } from "../../../ui/layout-tier.js";
 import { useShare } from "../../collab/share-context.js";
 import { Markdown } from "../../../ui/markdown.js";
+import {
+  AdaptiveMenu,
+  AdaptiveMenuContent,
+  AdaptiveMenuItem,
+  AdaptiveMenuTrigger,
+} from "@/components/ui/adaptive-menu";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Spinner } from "@/components/ui/spinner";
@@ -19,6 +26,7 @@ import { StallNote } from "../../collab/StallNote.js";
  */
 export function ReviewCard({ review }: { review: ReviewDto }) {
   const t = useT();
+  const phone = useLayoutTier() === "phone";
   const text = t.collab.review;
   const active = review.finishedAt === null;
   // 默认勾上还没交回过的高、中两级；意见换了（评审中途提交、再次提交）就按新的重新勾。
@@ -121,38 +129,199 @@ export function ReviewCard({ review }: { review: ReviewDto }) {
             </div>
           </div>
         ) : null}
-        <div className="flex flex-wrap items-center gap-2">
-          {review.reviewerSessionId === null ? (
-            review.reviewerDeleted ? <span className="text-caption text-subtle-foreground">{text.reviewerDeleted}</span> : null
-          ) : (
-            <Button asChild size="sm" variant="ghost">
-              <Link to="/sessions/$sessionId" params={{ sessionId: review.reviewerSessionId }} data-testid="review-open">
-                <ExternalLinkIcon />
-                {text.open}
-              </Link>
-            </Button>
-          )}
-          {active ? (
-            <Button size="sm" variant="secondary" loading={busy === "stop"} data-testid="review-stop" onClick={() => void run("stop")}>
-              <SquareIcon />
-              {text.stop}
-            </Button>
-          ) : null}
-          {review.findings.length === 0 ? null : (
-            <Button size="sm" variant="primary" disabled={chosen === 0} loading={busy === "apply"} data-testid="review-apply" onClick={() => void run("apply")}>
-              <CornerDownLeftIcon />
-              {text.apply(chosen)}
-            </Button>
-          )}
-          {review.status === "submitted" && share.canPublish ? (
-            <Button size="sm" variant="ghost" loading={busy === "publish"} data-testid="review-publish" onClick={() => void publish()}>
-              <UploadIcon />
-              {t.collab.share.reviewPublish}
-            </Button>
-          ) : null}
-        </div>
+        {phone ? (
+          <MobileReviewActions
+            review={review}
+            active={active}
+            chosen={chosen}
+            busy={busy}
+            canPublish={review.status === "submitted" && share.canPublish}
+            onRun={(kind) => void run(kind)}
+            onPublish={() => void publish()}
+          />
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            {review.reviewerSessionId === null ? (
+              review.reviewerDeleted ? <span className="text-caption text-subtle-foreground">{text.reviewerDeleted}</span> : null
+            ) : (
+              <Button asChild size="sm" variant="ghost">
+                <Link to="/sessions/$sessionId" params={{ sessionId: review.reviewerSessionId }} data-testid="review-open">
+                  <ExternalLinkIcon />
+                  {text.open}
+                </Link>
+              </Button>
+            )}
+            {active ? (
+              <Button size="sm" variant="secondary" loading={busy === "stop"} data-testid="review-stop" onClick={() => void run("stop")}>
+                <SquareIcon />
+                {text.stop}
+              </Button>
+            ) : null}
+            {review.findings.length === 0 ? null : (
+              <Button size="sm" variant="primary" disabled={chosen === 0} loading={busy === "apply"} data-testid="review-apply" onClick={() => void run("apply")}>
+                <CornerDownLeftIcon />
+                {text.apply(chosen)}
+              </Button>
+            )}
+            {review.status === "submitted" && share.canPublish ? (
+              <Button size="sm" variant="ghost" loading={busy === "publish"} data-testid="review-publish" onClick={() => void publish()}>
+                <UploadIcon />
+                {t.collab.share.reviewPublish}
+              </Button>
+            ) : null}
+          </div>
+        )}
       </div>
     </section>
+  );
+}
+
+/** 手机档评审卡操作条（技术设计 §三）：只放 1–2 个主按钮，其余进「更多」底部面板。 */
+function MobileReviewActions({
+  review,
+  active,
+  chosen,
+  busy,
+  canPublish,
+  onRun,
+  onPublish,
+}: {
+  review: ReviewDto;
+  active: boolean;
+  chosen: number;
+  busy: "stop" | "apply" | "publish" | null;
+  canPublish: boolean;
+  onRun(kind: "stop" | "apply"): void;
+  onPublish(): void;
+}) {
+  const t = useT();
+  const text = t.collab.review;
+  type Action = {
+    id: string;
+    label: string;
+    variant: "primary" | "secondary";
+    icon?: ReactNode;
+    disabled?: boolean;
+    loading?: boolean;
+    toSessionId?: string;
+    onSelect?: () => void;
+  };
+  const actions: Action[] = [];
+
+  if (review.findings.length > 0) {
+    actions.push({
+      id: "apply",
+      label: text.apply(chosen),
+      variant: "primary",
+      icon: <CornerDownLeftIcon className="size-4" aria-hidden="true" />,
+      disabled: chosen === 0,
+      loading: busy === "apply",
+      onSelect: () => onRun("apply"),
+    });
+  }
+  if (active) {
+    actions.push({
+      id: "stop",
+      label: text.stop,
+      variant: "secondary",
+      icon: <SquareIcon className="size-4" aria-hidden="true" />,
+      loading: busy === "stop",
+      onSelect: () => onRun("stop"),
+    });
+  }
+  if (review.reviewerSessionId !== null) {
+    actions.push({
+      id: "open",
+      label: text.open,
+      variant: "secondary",
+      icon: <ExternalLinkIcon className="size-4" aria-hidden="true" />,
+      toSessionId: review.reviewerSessionId,
+    });
+  }
+  if (canPublish) {
+    actions.push({
+      id: "publish",
+      label: t.collab.share.reviewPublish,
+      variant: "secondary",
+      icon: <UploadIcon className="size-4" aria-hidden="true" />,
+      loading: busy === "publish",
+      onSelect: onPublish,
+    });
+  }
+
+  const primary = actions.slice(0, 2);
+  const overflow = actions.slice(2);
+
+  return (
+    <div className="flex flex-col gap-2">
+      {review.reviewerSessionId === null && review.reviewerDeleted ? (
+        <span className="text-caption text-subtle-foreground">{text.reviewerDeleted}</span>
+      ) : null}
+      {primary.length === 0 ? null : (
+        <div className="flex items-center gap-2" data-testid="review-mobile-actions">
+          {primary.map((action) =>
+            action.toSessionId !== undefined ? (
+              <Button key={action.id} asChild size="md" variant={action.variant} className="h-11 min-w-0 flex-1">
+                <Link to="/sessions/$sessionId" params={{ sessionId: action.toSessionId }}>
+                  {action.icon}
+                  <span className="truncate">{action.label}</span>
+                </Link>
+              </Button>
+            ) : (
+              <Button
+                key={action.id}
+                size="md"
+                variant={action.variant}
+                className="h-11 min-w-0 flex-1"
+                disabled={action.disabled === true}
+                loading={action.loading === true}
+                onClick={action.onSelect}
+              >
+                {action.icon}
+                <span className="truncate">{action.label}</span>
+              </Button>
+            ),
+          )}
+          {overflow.length === 0 ? null : (
+            <AdaptiveMenu modal={false}>
+              <AdaptiveMenuTrigger asChild>
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="secondary"
+                  aria-label={t.conversation.mobile.stream.more}
+                  data-testid="review-more-actions"
+                  className="size-11 shrink-0"
+                >
+                  <MoreHorizontalIcon className="size-5" aria-hidden="true" />
+                </Button>
+              </AdaptiveMenuTrigger>
+              <AdaptiveMenuContent align="end" title={text.title(review.agentName)}>
+                {overflow.map((action) =>
+                  action.toSessionId !== undefined ? (
+                    <AdaptiveMenuItem key={action.id} asChild>
+                      <Link to="/sessions/$sessionId" params={{ sessionId: action.toSessionId }}>
+                        {action.icon}
+                        {action.label}
+                      </Link>
+                    </AdaptiveMenuItem>
+                  ) : (
+                    <AdaptiveMenuItem
+                      key={action.id}
+                      disabled={action.disabled === true}
+                      {...(action.onSelect === undefined ? {} : { onSelect: action.onSelect })}
+                    >
+                      {action.icon}
+                      {action.label}
+                    </AdaptiveMenuItem>
+                  ),
+                )}
+              </AdaptiveMenuContent>
+            </AdaptiveMenu>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 

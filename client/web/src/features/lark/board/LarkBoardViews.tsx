@@ -4,6 +4,7 @@ import { ChevronRightIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
+import { useLayoutTier } from "@/ui/layout-tier";
 import { useT } from "../../../i18n/provider.js";
 import { DiscussionMarkerView, LarkCard, LarkOptionChip, PriorityBadge, SessionMarkerView } from "./LarkCard.js";
 import { anchorCode, columnLabel, type LarkDiscussionMarker, type LarkSessionMarker } from "./model.js";
@@ -90,10 +91,23 @@ export function LarkBoardView({ columns, groups, anchors, assigneeKind, markers,
   );
 }
 
-/** Lark 列表视图：按分列分组（可折叠），与 SuDuo 列表同一套行高与列宽。 */
-export function LarkListView({ columns, groups, anchors, assigneeKind, markers, discussions, selectedId, filtered, onSelect, onOpen }: ViewProps) {
+/** Lark 列表视图：按分列分组（可折叠），与 SuDuo 列表同一套行高与列宽。手机档只读卡片列表。 */
+export function LarkListView({
+  columns,
+  groups,
+  anchors,
+  assigneeKind,
+  markers,
+  discussions,
+  selectedId,
+  filtered,
+  singleColumnMode = false,
+  onSelect,
+  onOpen,
+}: ViewProps & { singleColumnMode?: boolean }) {
   const t = useT();
   const text = t.larkBoard.list;
+  const phone = useLayoutTier() === "phone";
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const toggle = (key: string) =>
     setCollapsed((current) => {
@@ -102,6 +116,60 @@ export function LarkListView({ columns, groups, anchors, assigneeKind, markers, 
       else next.add(key);
       return next;
     });
+
+  if (phone) {
+    return (
+      <div
+        role="region"
+        aria-label={text.region}
+        className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-background px-4 pt-3 pb-6"
+        data-testid="lark-list"
+      >
+        <div className="flex flex-col gap-3">
+          {columns.map((column) => {
+            const records = groups.get(column.key) ?? [];
+            if (!singleColumnMode && records.length === 0) return null;
+            const label = columnLabel(column, t);
+            return (
+              <section key={column.key} aria-label={label} data-lark-column={column.key} className="flex flex-col gap-1.5">
+                {singleColumnMode ? null : (
+                  <div className="flex items-center gap-2 px-1">
+                    <span className={cn("flex min-w-0 text-caption font-semibold", column.name === null && "text-muted-foreground")}>
+                      <ColumnName column={column} label={label} />
+                    </span>
+                    <span className="text-caption text-subtle-foreground">{records.length}</span>
+                  </div>
+                )}
+                {records.length === 0 ? (
+                  <div className="rounded-lg border border-border bg-card px-4 py-6 text-center text-small text-subtle-foreground">
+                    {t.larkBoard.column.cards}
+                  </div>
+                ) : (
+                  <div className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
+                    {records.map((record) => (
+                      <LarkMobileRow
+                        key={record.recordId}
+                        record={record}
+                        columnName={label}
+                        anchor={anchors.get(record.recordId) ?? null}
+                        running={markers?.get(record.recordId)?.running === true}
+                        discussion={discussions?.get(record.recordId) ?? null}
+                        selected={record.recordId === selectedId}
+                        onFocus={() => onSelect(record)}
+                        onClick={() => onOpen(record)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </section>
+            );
+          })}
+          <p className="m-0 px-1 text-caption text-subtle-foreground">{t.larkBoard.mobile.readOnlyHint}</p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div role="region" aria-label={text.region} className="min-h-0 min-w-0 flex-1 overflow-auto" data-testid="lark-list">
       <div className="sticky top-0 z-10 flex h-8 items-center gap-3 border-b border-border bg-card px-5 text-caption text-subtle-foreground">
@@ -239,6 +307,84 @@ function LarkRow({
         ))}
         {record.tags.length > 2 ? <span className="text-caption text-subtle-foreground">{t.larkBoard.card.moreTags(record.tags.length - 2)}</span> : null}
       </span>
+    </button>
+  );
+}
+
+/** 手机端 Lark 只读列表行：展示编号、标题、分列、负责人与优先级，点开进详情，不提供任何编辑入口。 */
+function LarkMobileRow({
+  record,
+  columnName,
+  anchor,
+  running,
+  discussion,
+  selected,
+  onFocus,
+  onClick,
+}: {
+  record: LarkBoardRecordDto;
+  columnName: string;
+  anchor: ExternalItemDto | null;
+  running: boolean;
+  discussion: LarkDiscussionMarker | null;
+  selected: boolean;
+  onFocus(): void;
+  onClick(): void;
+}) {
+  const t = useT();
+  const descriptionId = useId();
+  const title = record.title.trim() === "" ? t.larkBoard.card.untitled : record.title;
+  const code = anchor === null ? null : anchorCode(anchor);
+  const assignees = record.assignee.join(t.lark.listSeparator);
+  const metaParts = [columnName, assignees === "" ? null : assignees].filter((part): part is string => part !== null);
+
+  return (
+    <button
+      type="button"
+      data-lark-record-id={record.recordId}
+      data-testid="lark-row"
+      aria-label={code === null ? title : `${code} ${title}`}
+      aria-describedby={descriptionId}
+      aria-current={selected ? "true" : undefined}
+      onFocus={onFocus}
+      onClick={onClick}
+      className={cn(
+        "flex min-h-16 w-full items-center gap-2.5 bg-card px-3.5 py-3 text-left outline-none active:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+        selected && "bg-primary-soft",
+      )}
+    >
+      <span id={descriptionId} className="sr-only">
+        {t.larkBoard.card.description(columnName, record.priority?.name ?? null, assignees)}
+        {record.tags.length === 0 ? "" : ` · ${record.tags.map((tag) => tag.name).join(t.lark.listSeparator)}`}
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col gap-1">
+        <span className="flex min-w-0 items-center gap-1.5">
+          {code === null ? null : (
+            <span className="shrink-0 font-mono text-caption text-subtle-foreground">{code}</span>
+          )}
+          <span className={cn("min-w-0 flex-1 truncate text-body font-semibold text-foreground", record.title.trim() === "" && "text-muted-foreground")}>
+            {title}
+          </span>
+          {running ? (
+            <span className="size-1.5 shrink-0 rounded-full bg-success" title={t.larkBoard.session.marker.running} data-testid="lark-row-running">
+              <span className="sr-only">{t.larkBoard.session.marker.running}</span>
+            </span>
+          ) : null}
+          {discussion === null ? null : <DiscussionMarkerView marker={discussion} />}
+        </span>
+        <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-caption text-subtle-foreground">
+          <span className="truncate">{metaParts.join(" · ")}</span>
+          {record.tags.slice(0, 2).map((tag, index) => (
+            <LarkOptionChip key={`${tag.name}-${String(index)}`} option={tag} className="max-w-[96px]" />
+          ))}
+        </span>
+      </span>
+      {record.priority === null ? null : (
+        <span className="shrink-0">
+          <PriorityBadge priority={record.priority} />
+        </span>
+      )}
+      <ChevronRightIcon className="size-4 shrink-0 text-subtle-foreground" aria-hidden="true" />
     </button>
   );
 }

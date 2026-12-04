@@ -1,10 +1,33 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import type { RoomDto } from "@suduo/cloud-contracts";
-import { ArchiveIcon, ArchiveRestoreIcon, ChevronRightIcon, ExternalLinkIcon, MoreHorizontalIcon, PencilIcon, UserPlusIcon } from "lucide-react";
-import { useState } from "react";
+import {
+  ArchiveIcon,
+  ArchiveRestoreIcon,
+  BotIcon,
+  ChevronRightIcon,
+  ExternalLinkIcon,
+  FileTextIcon,
+  MoreHorizontalIcon,
+  PencilIcon,
+  UserPlusIcon,
+  UsersIcon,
+} from "lucide-react";
+import { useCallback, useMemo, useState } from "react";
+import {
+  AdaptiveMenu,
+  AdaptiveMenuContent,
+  AdaptiveMenuItem,
+  AdaptiveMenuTrigger,
+} from "@/components/ui/adaptive-menu";
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
+import {
+  BottomSheet,
+  BottomSheetContent,
+  BottomSheetHeader,
+  BottomSheetTitle,
+} from "@/components/ui/bottom-sheet";
 import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import {
@@ -17,44 +40,241 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import {
+  useCurrentPageChrome,
+  usePageChrome,
+  type PageChrome,
+  type PageChromeMenuItem,
+} from "../../../app/shell/mobile/page-chrome.js";
 import { classifyFailure } from "../../../feedback/classify.js";
 import { FormDialog, InlineError } from "../../../feedback/components/index.js";
 import { useT } from "../../../i18n/provider.js";
+import { useLayoutTier } from "../../../ui/layout-tier.js";
 import { showMessage } from "../../../ui/message.js";
 import { UserAvatar } from "../../requirements/components/UserAvatar.js";
 import { useProjectPeople } from "../../project-members/queries.js";
 import { useLarkConnection } from "../../lark/connection.js";
 import { externalBoardConfigQuery, larkRecordQuery } from "../../lark/board/queries.js";
 import { useCloudFeature } from "../../requirements/cloud-features.js";
-import { roomExternalCode, roomRequirementCode, roomTitle } from "../model.js";
-import { membersQuery, useJoinRoom, useUpdateRoom } from "../queries.js";
+import { activeShares, roomExternalCode, roomRequirementCode, roomTitle } from "../model.js";
+import { membersQuery, sharesQuery, useJoinRoom, useUpdateRoom } from "../queries.js";
 import { LarkRoomMark } from "./RoomBadges.js";
-import { ShareAgentButton } from "./ShareAgentPanel.js";
+import { ShareAgentButton, ShareAgentPanel } from "./ShareAgentPanel.js";
 
 /**
  * 房间头部（需求十一）：房间名、所属（项目 / 需求链接；挂在 Lark 行上的讨论是「所属 [Lark] 标题 ›」与「在 Lark 打开」，X5）、
  * 成员头像叠放 + 在线点、「共享 Agent」、更多（改名、归档 / 取消归档）。
  * 归档可逆：不弹确认，给「撤销」。项目默认房间名称跟随项目，不能改名。
  */
-export function RoomHeader({ room, meId }: { room: RoomDto; meId: string | null }) {
+export function RoomHeader({
+  room,
+  meId,
+  overlay = null,
+}: {
+  room: RoomDto;
+  meId: string | null;
+  /** 手机档全屏覆盖话题 / 运行详情时同步更新顶栏标题与返回，不叠出双顶栏。 */
+  overlay?: "thread" | "run" | null;
+}) {
   const t = useT();
+  const phone = useLayoutTier() === "phone";
+  const navigate = useNavigate();
   const update = useUpdateRoom();
+  const updateMutate = update.mutate;
   const join = useJoinRoom();
+  const joinMutate = join.mutate;
+  const joinPending = join.isPending;
   const [renaming, setRenaming] = useState(false);
+  const [membersOpen, setMembersOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const code = roomRequirementCode(room);
   const archived = room.archivedAt !== null;
+  const phoneShares = useQuery({ ...sharesQuery(room.id), enabled: phone });
+  const sharedCount = activeShares(phoneShares.data?.items).length;
 
-  const setArchived = (next: boolean) => {
-    update.mutate(
-      { room, patch: { archived: next } },
-      {
-        onSuccess: () =>
-          showMessage(next ? t.rooms.header.archivedToast(room.name) : t.rooms.header.unarchivedToast(room.name), "success", {
-            action: { label: t.rooms.header.undo, onClick: () => update.mutate({ room: { ...room, archivedAt: next ? new Date().toISOString() : null }, patch: { archived: !next } }) },
+  const setArchived = useCallback(
+    (next: boolean) => {
+      updateMutate(
+        { room, patch: { archived: next } },
+        {
+          onSuccess: () =>
+            showMessage(next ? t.rooms.header.archivedToast(room.name) : t.rooms.header.unarchivedToast(room.name), "success", {
+              action: {
+                label: t.rooms.header.undo,
+                onClick: () =>
+                  updateMutate({ room: { ...room, archivedAt: next ? new Date().toISOString() : null }, patch: { archived: !next } }),
+              },
+            }),
+        },
+      );
+    },
+    [room, t, updateMutate],
+  );
+
+  const phoneSubtitle = useMemo(() => {
+    const base = t.rooms.header.subtitle(room.memberCount, sharedCount);
+    return archived ? `${base} · ${t.rooms.archived}` : base;
+  }, [archived, room.memberCount, sharedCount, t]);
+
+  const phoneMenuItems = useMemo<PageChromeMenuItem[]>(() => {
+    if (!phone) return [];
+    const items: PageChromeMenuItem[] = [];
+    if (!room.viewer.joined && room.kind !== "project_default") {
+      items.push({
+        id: "join",
+        label: t.rooms.header.join,
+        icon: <UserPlusIcon aria-hidden="true" />,
+        disabled: joinPending,
+        onSelect: () => joinMutate({ roomId: room.id }),
+      });
+    }
+    items.push({
+      id: "members",
+      label: t.rooms.header.membersItem(room.memberCount),
+      icon: <UsersIcon aria-hidden="true" />,
+      onSelect: () => setMembersOpen(true),
+    });
+    items.push({
+      id: "share-agent",
+      label: t.rooms.header.sharedAgentsItem(sharedCount),
+      icon: <BotIcon aria-hidden="true" />,
+      onSelect: () => setShareOpen(true),
+    });
+    if (room.requirement !== null && code !== null) {
+      const requirementNumber = String(room.requirement.number);
+      items.push({
+        id: "requirement",
+        label: t.rooms.header.viewRequirement(code),
+        icon: <FileTextIcon aria-hidden="true" />,
+        onSelect: () =>
+          void navigate({ to: "/p/$projectId/requirements/$number", params: { projectId: room.projectId, number: requirementNumber } }),
+      });
+    }
+    if (room.kind === "external" && room.externalItem != null) {
+      const externalItem = room.externalItem;
+      items.push({
+        id: "lark-row",
+        label: t.rooms.header.viewLarkRow,
+        icon: <FileTextIcon aria-hidden="true" />,
+        onSelect: () =>
+          void navigate({
+            to: "/p/$projectId/requirements/lark/$recordId",
+            params: { projectId: room.projectId, recordId: externalItem.recordId },
+            search: { base: externalItem.baseToken, table: externalItem.tableId },
           }),
-      },
+      });
+      items.push({
+        id: "open-lark",
+        label: t.rooms.header.openInLark,
+        icon: <ExternalLinkIcon aria-hidden="true" />,
+        onSelect: () => {
+          window.open(externalItem.url, "_blank", "noopener,noreferrer");
+        },
+      });
+    }
+    if (room.kind !== "project_default") {
+      items.push({
+        id: "rename",
+        label: t.rooms.header.rename,
+        icon: <PencilIcon aria-hidden="true" />,
+        onSelect: () => setRenaming(true),
+      });
+    }
+    items.push({
+      id: archived ? "unarchive" : "archive",
+      label: archived ? t.rooms.header.unarchive : t.rooms.header.archive,
+      icon: archived ? <ArchiveRestoreIcon aria-hidden="true" /> : <ArchiveIcon aria-hidden="true" />,
+      onSelect: () => setArchived(!archived),
+    });
+    return items;
+  }, [archived, code, joinMutate, joinPending, navigate, phone, room, setArchived, sharedCount, t]);
+
+  const phoneChrome = useMemo<PageChrome | null>(() => {
+    if (!phone) return null;
+    if (overlay === "run") {
+      return { title: t.rooms.thread.runTitle, subtitle: roomTitle(room), back: true };
+    }
+    if (overlay === "thread") {
+      return { title: t.rooms.thread.title, subtitle: roomTitle(room), back: true };
+    }
+    return { title: roomTitle(room), subtitle: phoneSubtitle, back: true, menu: phoneMenuItems };
+  }, [overlay, phone, phoneMenuItems, phoneSubtitle, room, t]);
+
+  usePageChrome(phoneChrome);
+  const hasMobileTopBar = useCurrentPageChrome() !== null;
+
+  if (phone) {
+    return (
+      <>
+        {/* 独立渲染（无 MobileShell，如单测）时保留紧凑头部和「⋯」；在 MobileShell 里由顶栏统一承载。 */}
+        {!hasMobileTopBar && overlay === null ? (
+          <header
+            className="flex min-h-12 shrink-0 items-center gap-2 border-b border-border bg-card pr-1.5 pl-4"
+            data-testid="room-header"
+          >
+            <div className="flex min-w-0 flex-1 flex-col py-1">
+              <h1 className="m-0 truncate text-section font-semibold text-foreground">{roomTitle(room)}</h1>
+              <span className="truncate text-caption text-subtle-foreground">{phoneSubtitle}</span>
+            </div>
+            <AdaptiveMenu>
+              <AdaptiveMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={t.rooms.header.moreActions}
+                  data-testid="room-header-more"
+                  className="inline-flex size-11 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none transition-colors active:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <MoreHorizontalIcon className="size-5" aria-hidden="true" />
+                </button>
+              </AdaptiveMenuTrigger>
+              <AdaptiveMenuContent align="end" title={roomTitle(room)}>
+                {phoneMenuItems.map((item) => (
+                  <AdaptiveMenuItem
+                    key={item.id}
+                    {...(item.variant === undefined ? {} : { variant: item.variant })}
+                    {...(item.disabled === undefined ? {} : { disabled: item.disabled })}
+                    onSelect={item.onSelect}
+                  >
+                    {item.icon}
+                    {item.label}
+                  </AdaptiveMenuItem>
+                ))}
+              </AdaptiveMenuContent>
+            </AdaptiveMenu>
+          </header>
+        ) : null}
+
+        <BottomSheet open={membersOpen} onOpenChange={setMembersOpen}>
+          <BottomSheetContent showCloseButton data-testid="room-header-members-sheet">
+            <BottomSheetHeader>
+              <BottomSheetTitle>{t.rooms.members.heading(room.memberCount)}</BottomSheetTitle>
+            </BottomSheetHeader>
+            <div className="-mx-4">
+              <MembersListContent room={room} showHeader={false} />
+            </div>
+          </BottomSheetContent>
+        </BottomSheet>
+
+        <BottomSheet open={shareOpen} onOpenChange={setShareOpen}>
+          <BottomSheetContent size="full" showCloseButton data-testid="room-header-share-sheet">
+            <BottomSheetHeader>
+              <BottomSheetTitle>{t.rooms.share.button}</BottomSheetTitle>
+            </BottomSheetHeader>
+            <div className="-mx-4">
+              <ShareAgentPanel room={room} meId={meId} />
+            </div>
+          </BottomSheetContent>
+        </BottomSheet>
+
+        <RenameDialog
+          room={room}
+          open={renaming}
+          onOpenChange={setRenaming}
+          onSave={(name) => update.mutate({ room, patch: { name } })}
+        />
+      </>
     );
-  };
+  }
 
   return (
     <header className="flex h-[52px] shrink-0 items-center gap-2 border-b border-border pr-3 pl-5" data-testid="room-header">
@@ -250,12 +470,13 @@ function RenameDialog({
           maxLength={80}
           value={name}
           aria-invalid={error || undefined}
+          className="max-md:min-h-11 max-md:text-[16px]"
           onChange={(event) => setName(event.target.value)}
         />
         {error ? <InlineError kind="validation">{t.rooms.rename.nameRequired}</InlineError> : null}
         <div className="flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>{t.rooms.rename.cancel}</Button>
-          <Button type="submit" variant="primary">{t.rooms.rename.save}</Button>
+          <Button type="button" variant="ghost" className="max-md:min-h-11" onClick={() => onOpenChange(false)}>{t.rooms.rename.cancel}</Button>
+          <Button type="submit" variant="primary" className="max-md:min-h-11">{t.rooms.rename.save}</Button>
         </div>
       </form>
     </FormDialog>
@@ -291,32 +512,46 @@ export function MembersButton({ room }: { room: RoomDto }) {
         </button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-72 p-0">
-        <div className="flex flex-col">
-          <div className="border-b border-border px-3 py-2 text-small font-semibold">
-            {t.rooms.members.heading(room.memberCount)}
-            {members.isSuccess ? <span className="ml-1.5 font-normal text-subtle-foreground">{t.rooms.members.onlineCount(online)}</span> : null}
-          </div>
-          {members.isPending ? <Skeleton className="m-3 h-8" /> : null}
-          {members.isError ? (
-            <p className="m-0 px-3 py-2 text-caption text-danger" role="alert">{t.rooms.members.loadFailed(classifyFailure(members.error).message)}</p>
-          ) : null}
-          <ul className="m-0 flex max-h-64 list-none flex-col overflow-y-auto p-1" aria-label={t.rooms.members.listLabel}>
-            {items.map((member) => (
-              <li key={member.user.id} className="flex h-8 items-center gap-2 rounded-sm px-2 text-small">
-                <UserAvatar user={member.user} />
-                <span className="min-w-0 flex-1 truncate">{member.user.displayName}</span>
-                <span className={cn("text-caption", member.online ? "text-success" : "text-subtle-foreground")}>
-                  {member.online ? t.rooms.members.online : t.rooms.members.offline}
-                </span>
-              </li>
-            ))}
-          </ul>
-          {room.kind !== "project_default" && room.archivedAt === null ? (
-            <AddMembers roomId={room.id} projectId={room.projectId} memberIds={new Set(items.map((member) => member.user.id))} />
-          ) : null}
-        </div>
+        <MembersListContent room={room} showHeader />
       </PopoverContent>
     </Popover>
+  );
+}
+
+function MembersListContent({ room, showHeader }: { room: RoomDto; showHeader: boolean }) {
+  const t = useT();
+  const members = useQuery(membersQuery(room.id));
+  const items = members.data?.items ?? [];
+  const online = items.filter((member) => member.online).length;
+  return (
+    <div className="flex flex-col">
+      {showHeader ? (
+        <div className="border-b border-border px-3 py-2 text-small font-semibold">
+          {t.rooms.members.heading(room.memberCount)}
+          {members.isSuccess ? <span className="ml-1.5 font-normal text-subtle-foreground">{t.rooms.members.onlineCount(online)}</span> : null}
+        </div>
+      ) : members.isSuccess ? (
+        <div className="px-4 pb-1 text-caption text-subtle-foreground">{t.rooms.members.onlineCount(online)}</div>
+      ) : null}
+      {members.isPending ? <Skeleton className="m-3 h-8" /> : null}
+      {members.isError ? (
+        <p className="m-0 px-3 py-2 text-caption text-danger" role="alert">{t.rooms.members.loadFailed(classifyFailure(members.error).message)}</p>
+      ) : null}
+      <ul className="m-0 flex max-h-64 list-none flex-col overflow-y-auto p-1 max-md:max-h-[45dvh] max-md:px-2" aria-label={t.rooms.members.listLabel}>
+        {items.map((member) => (
+          <li key={member.user.id} className="flex h-8 items-center gap-2 rounded-sm px-2 text-small max-md:min-h-11">
+            <UserAvatar user={member.user} />
+            <span className="min-w-0 flex-1 truncate">{member.user.displayName}</span>
+            <span className={cn("text-caption", member.online ? "text-success" : "text-subtle-foreground")}>
+              {member.online ? t.rooms.members.online : t.rooms.members.offline}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {room.kind !== "project_default" && room.archivedAt === null ? (
+        <AddMembers roomId={room.id} projectId={room.projectId} memberIds={new Set(items.map((member) => member.user.id))} />
+      ) : null}
+    </div>
   );
 }
 
@@ -328,8 +563,8 @@ function AddMembers({ roomId, projectId, memberIds }: { roomId: string; projectI
   const join = useJoinRoom();
   if (!adding) {
     return (
-      <div className="border-t border-border p-1">
-        <Button size="sm" variant="ghost" className="w-full justify-start" onClick={() => setAdding(true)}>
+      <div className="border-t border-border p-1 max-md:p-2">
+        <Button size="sm" variant="ghost" className="w-full justify-start max-md:min-h-11" onClick={() => setAdding(true)}>
           <UserPlusIcon />
           {t.rooms.members.add}
         </Button>

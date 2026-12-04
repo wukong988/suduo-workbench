@@ -4,6 +4,7 @@ import type { LarkBoardDto, LarkBoardRecordDto } from "@suduo/client-contracts";
 import type { ProjectExternalBoardDto } from "@suduo/cloud-contracts";
 import {
   CheckIcon,
+  ChevronDownIcon,
   ColumnsIcon,
   ExternalLinkIcon,
   InboxIcon,
@@ -24,18 +25,19 @@ import { EmptyState } from "../../../feedback/components/index.js";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+  AdaptiveMenu,
+  AdaptiveMenuContent,
+  AdaptiveMenuItem,
+  AdaptiveMenuSeparator,
+  AdaptiveMenuTrigger,
+} from "@/components/ui/adaptive-menu";
 import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { useLayoutTier } from "@/ui/layout-tier";
 import { useT } from "../../../i18n/provider.js";
 import type { RequirementsSearch, RequirementsView } from "../../requirements/RequirementsPage.js";
 import { larkKeys, useLarkConnection } from "../connection.js";
@@ -93,7 +95,7 @@ function overlayOpen(): boolean {
  */
 export function LarkRequirementsPage({ projectId, config }: { projectId: string; config: ProjectExternalBoardDto }) {
   const t = useT();
-  usePageChrome({ title: t.shell.nav.requirements });
+  const phone = useLayoutTier() === "phone";
   const text = t.larkBoard;
   const search = useSearch({ strict: false }) as Search;
   const navigate = useNavigate();
@@ -116,7 +118,8 @@ export function LarkRequirementsPage({ projectId, config }: { projectId: string;
     [navigate, projectId],
   );
 
-  const view: RequirementsView = search.view ?? readStoredView();
+  // 手机档强制列表视图，不覆盖电脑上存的视图偏好。
+  const view: RequirementsView = phone ? "list" : (search.view ?? readStoredView());
   const setView = (next: RequirementsView) => {
     try {
       window.localStorage.setItem(VIEW_KEY, next);
@@ -205,6 +208,17 @@ export function LarkRequirementsPage({ projectId, config }: { projectId: string;
     }
   }, [peekId, setSearch]);
 
+  const openDetail = useCallback(
+    (record: LarkBoardRecordDto) => {
+      void navigate({
+        to: "/p/$projectId/requirements/lark/$recordId",
+        params: { projectId, recordId: record.recordId },
+        state: { fromList: true },
+      });
+    },
+    [navigate, projectId],
+  );
+
   const elements = () => Array.from(viewRef.current?.querySelectorAll<HTMLElement>("[data-lark-record-id]") ?? []);
   const neighbour = (id: string | null, delta: 1 | -1): HTMLElement | null => {
     const list = elements();
@@ -277,121 +291,223 @@ export function LarkRequirementsPage({ projectId, config }: { projectId: string;
   const peekRecord = peekId === null ? undefined : data?.records.find((record) => record.recordId === peekId);
   const peekColumn = peekRecord === undefined ? null : (data?.columns.find((column) => column.key === peekRecord.column) ?? null);
 
+  // 各分列在当前其余筛选下的数量，供手机档顶部分列标签展示。
+  const columnCounts = useMemo(() => {
+    if (data === undefined) return { all: 0, byColumn: new Map<string, number>() };
+    const withoutColumn = filterRecords(data.records, { query: activeQuery, priorities: search.pri, tags: search.tag });
+    const byColumn = new Map<string, number>();
+    for (const record of withoutColumn) {
+      byColumn.set(record.column, (byColumn.get(record.column) ?? 0) + 1);
+    }
+    return { all: withoutColumn.length, byColumn };
+  }, [activeQuery, data, search.pri, search.tag]);
+
+  const mobileMenu = useMemo(
+    () =>
+      phone
+        ? [
+            {
+              id: "lark-refresh",
+              label: text.page.refresh,
+              icon: <RefreshCwIcon className="size-4" aria-hidden="true" />,
+              disabled: !ready || refreshing,
+              onSelect: () => {
+                void refresh();
+              },
+            },
+            {
+              id: "lark-open",
+              label: text.page.openInLark,
+              icon: <ExternalLinkIcon className="size-4" aria-hidden="true" />,
+              onSelect: () => {
+                window.open(tableUrl, "_blank", "noopener,noreferrer");
+              },
+            },
+          ]
+        : undefined,
+    [phone, ready, refresh, refreshing, tableUrl, text.page.openInLark, text.page.refresh],
+  );
+
+  usePageChrome({
+    title: t.shell.nav.requirements,
+    ...(mobileMenu === undefined ? {} : { menu: mobileMenu }),
+  });
+
   return (
     <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden" data-testid="lark-requirements-page">
-      <header className="flex h-[52px] shrink-0 items-center gap-3 border-b border-border pr-4 pl-5">
-        <h1 className="m-0 text-section font-semibold">{t.requirements.page.title}</h1>
-        <BoardSourceSwitch projectId={projectId} />
-        {data === undefined ? null : <span className="text-caption text-subtle-foreground">{t.requirements.page.total(visible.length, false)}</span>}
-        <SegmentedControl
-          className="ml-2"
-          size="sm"
-          aria-label={t.requirements.page.view}
-          data-testid="lark-view-switch"
-          value={view}
-          onValueChange={setView}
-          options={[
-            { value: "board", label: t.requirements.page.viewBoard, icon: <ColumnsIcon className="size-3.5" /> },
-            { value: "list", label: t.requirements.page.viewList, icon: <ListIcon className="size-3.5" /> },
-          ]}
-        />
-        <div className="flex-1" />
-        <span className="min-w-0 truncate text-caption text-subtle-foreground" data-testid="lark-source-line" title={config.tableName}>
-          {text.page.sourceLine(data?.source.tableName ?? config.tableName)}
-          {data === undefined ? null : ` · ${updatedLabel(data.fetchedAt, now, t)}`}
-        </span>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              size="icon"
-              variant="ghost"
-              aria-label={text.page.refresh}
-              disabled={!ready}
-              loading={refreshing}
-              onClick={() => void refresh()}
-              data-testid="lark-refresh"
-            >
-              {refreshing ? null : <RefreshCwIcon />}
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>{text.page.refresh}</TooltipContent>
-        </Tooltip>
-        <Button asChild variant="secondary" size="sm">
-          <a href={tableUrl} target="_blank" rel="noreferrer noopener" data-testid="lark-open-table">
-            <ExternalLinkIcon />
-            {text.page.openInLark}
-          </a>
-        </Button>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button asChild variant="secondary" size="sm">
-              <a href={tableUrl} target="_blank" rel="noreferrer noopener" data-testid="lark-create">
-                <PlusIcon />
-                {text.page.createInLark}
-              </a>
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent className="max-w-64">{text.page.createInLarkHint}</TooltipContent>
-        </Tooltip>
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger asChild>
-            <Button size="icon" variant="ghost" aria-label={t.requirements.page.moreActions}>
-              <MoreHorizontalIcon />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-48">
-            <DropdownMenuItem onSelect={() => requestProjectAction("manage", { tab: "board" })}>
-              <SettingsIcon />
-              {t.requirements.page.projectSettings}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </header>
+      {phone ? (
+        <div className="flex shrink-0 items-center border-b border-border bg-card px-4 py-2 empty:hidden">
+          <BoardSourceSwitch projectId={projectId} className="w-full" />
+        </div>
+      ) : (
+        <header className="flex h-[52px] shrink-0 items-center gap-3 border-b border-border pr-4 pl-5">
+          <h1 className="m-0 text-section font-semibold">{t.requirements.page.title}</h1>
+          <BoardSourceSwitch projectId={projectId} />
+          {data === undefined ? null : <span className="text-caption text-subtle-foreground">{t.requirements.page.total(visible.length, false)}</span>}
+          <SegmentedControl
+            className="ml-2"
+            size="sm"
+            aria-label={t.requirements.page.view}
+            data-testid="lark-view-switch"
+            value={view}
+            onValueChange={setView}
+            options={[
+              { value: "board", label: t.requirements.page.viewBoard, icon: <ColumnsIcon className="size-3.5" /> },
+              { value: "list", label: t.requirements.page.viewList, icon: <ListIcon className="size-3.5" /> },
+            ]}
+          />
+          <div className="flex-1" />
+          <span className="min-w-0 truncate text-caption text-subtle-foreground" data-testid="lark-source-line" title={config.tableName}>
+            {text.page.sourceLine(data?.source.tableName ?? config.tableName)}
+            {data === undefined ? null : ` · ${updatedLabel(data.fetchedAt, now, t)}`}
+          </span>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                size="icon"
+                variant="ghost"
+                aria-label={text.page.refresh}
+                disabled={!ready}
+                loading={refreshing}
+                onClick={() => void refresh()}
+                data-testid="lark-refresh"
+              >
+                {refreshing ? null : <RefreshCwIcon />}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{text.page.refresh}</TooltipContent>
+          </Tooltip>
+          <Button asChild variant="secondary" size="sm">
+            <a href={tableUrl} target="_blank" rel="noreferrer noopener" data-testid="lark-open-table">
+              <ExternalLinkIcon />
+              {text.page.openInLark}
+            </a>
+          </Button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button asChild variant="secondary" size="sm">
+                <a href={tableUrl} target="_blank" rel="noreferrer noopener" data-testid="lark-create">
+                  <PlusIcon />
+                  {text.page.createInLark}
+                </a>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent className="max-w-64">{text.page.createInLarkHint}</TooltipContent>
+          </Tooltip>
+          <AdaptiveMenu modal={false}>
+            <AdaptiveMenuTrigger asChild>
+              <Button size="icon" variant="ghost" aria-label={t.requirements.page.moreActions}>
+                <MoreHorizontalIcon />
+              </Button>
+            </AdaptiveMenuTrigger>
+            <AdaptiveMenuContent align="end" className="w-48">
+              <AdaptiveMenuItem onSelect={() => requestProjectAction("manage", { tab: "board" })}>
+                <SettingsIcon />
+                {t.requirements.page.projectSettings}
+              </AdaptiveMenuItem>
+            </AdaptiveMenuContent>
+          </AdaptiveMenu>
+        </header>
+      )}
 
       {/* 没登录等空态在剩余区域里居中；可用时工具栏与看板照常铺满（缺权限的提示横幅不被拉高）。 */}
       <div className="flex min-h-0 flex-1 flex-col justify-center">
         <LarkGate connection={connection.data} purpose="board">
-          <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border pr-4 pl-5">
-            <label className="relative flex w-62 items-center">
-              <span className="sr-only">{text.page.searchLabel}</span>
-              <SearchIcon className="pointer-events-none absolute left-2.5 size-3.5 text-subtle-foreground" aria-hidden="true" />
-              <Input
-                ref={searchRef}
-                className="h-7 pr-7 pl-8"
-                placeholder={text.page.searchPlaceholder}
-                value={query}
-                data-testid="lark-search"
-                onChange={(event) => setQuery(event.target.value)}
-                onCompositionStart={() => setComposing(true)}
-                onCompositionEnd={() => setComposing(false)}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-                    setQuery("");
-                    event.currentTarget.blur();
-                  }
-                }}
-              />
-              {query === "" ? (
-                <Kbd className="pointer-events-none absolute right-2">/</Kbd>
-              ) : (
-                <button
-                  type="button"
-                  aria-label={t.requirements.page.clearSearch}
-                  className="absolute right-1.5 inline-flex size-5 items-center justify-center rounded-xs text-subtle-foreground hover:bg-muted hover:text-foreground"
-                  onClick={() => setQuery("")}
+          {phone ? (
+            <>
+              {data === undefined ? null : (
+                <div
+                  role="tablist"
+                  aria-label={text.mobile.columnTabsLabel}
+                  data-testid="lark-mobile-column-tabs"
+                  className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border bg-card px-4 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                 >
-                  <XIcon className="size-3" />
-                </button>
+                  <LarkColumnTab
+                    active={search.col === undefined}
+                    data-column="all"
+                    onClick={() => setSearch({ col: undefined })}
+                  >
+                    <span>{text.mobile.allColumnsTab}</span>
+                    <span className="font-mono text-caption opacity-80">{columnCounts.all}</span>
+                  </LarkColumnTab>
+                  {data.columns.map((column) => {
+                    const count = columnCounts.byColumn.get(column.key) ?? 0;
+                    return (
+                      <LarkColumnTab
+                        key={column.key}
+                        active={search.col === column.key}
+                        data-column={column.key}
+                        onClick={() => setSearch({ col: search.col === column.key ? undefined : column.key })}
+                      >
+                        <span>{columnLabel(column, t)}</span>
+                        {count > 0 ? <span className="font-mono text-caption opacity-80">{count}</span> : null}
+                      </LarkColumnTab>
+                    );
+                  })}
+                </div>
               )}
-            </label>
-            {data === undefined ? null : <BoardFilters board={data} search={search} setSearch={setSearch} />}
-            {filtered ? (
-              <Button size="sm" variant="ghost" onClick={clearAll}>
-                {t.requirements.page.clearFilters}
-              </Button>
-            ) : null}
-            {data === undefined ? null : <ViewMenu board={data} onChange={(lview) => setSearch({ lview, lark: undefined })} />}
-          </div>
+              {data === undefined ? null : (
+                <div
+                  data-testid="lark-mobile-filters"
+                  className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border bg-background px-4 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                >
+                  <BoardFilters board={data} search={search} setSearch={setSearch} phone />
+                  <ViewMenu board={data} onChange={(lview) => setSearch({ lview, lark: undefined })} phone />
+                  {filtered ? (
+                    <button
+                      type="button"
+                      className="inline-flex min-h-11 shrink-0 items-center px-2 text-caption font-medium text-primary-text outline-none"
+                      onClick={clearAll}
+                    >
+                      {t.requirements.page.clearFilters}
+                    </button>
+                  ) : null}
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border pr-4 pl-5">
+              <label className="relative flex w-62 items-center">
+                <span className="sr-only">{text.page.searchLabel}</span>
+                <SearchIcon className="pointer-events-none absolute left-2.5 size-3.5 text-subtle-foreground" aria-hidden="true" />
+                <Input
+                  ref={searchRef}
+                  className="h-7 pr-7 pl-8"
+                  placeholder={text.page.searchPlaceholder}
+                  value={query}
+                  data-testid="lark-search"
+                  onChange={(event) => setQuery(event.target.value)}
+                  onCompositionStart={() => setComposing(true)}
+                  onCompositionEnd={() => setComposing(false)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+                      setQuery("");
+                      event.currentTarget.blur();
+                    }
+                  }}
+                />
+                {query === "" ? (
+                  <Kbd className="pointer-events-none absolute right-2">/</Kbd>
+                ) : (
+                  <button
+                    type="button"
+                    aria-label={t.requirements.page.clearSearch}
+                    className="absolute right-1.5 inline-flex size-5 items-center justify-center rounded-xs text-subtle-foreground hover:bg-muted hover:text-foreground"
+                    onClick={() => setQuery("")}
+                  >
+                    <XIcon className="size-3" />
+                  </button>
+                )}
+              </label>
+              {data === undefined ? null : <BoardFilters board={data} search={search} setSearch={setSearch} />}
+              {filtered ? (
+                <Button size="sm" variant="ghost" onClick={clearAll}>
+                  {t.requirements.page.clearFilters}
+                </Button>
+              ) : null}
+              {data === undefined ? null : <ViewMenu board={data} onChange={(lview) => setSearch({ lview, lark: undefined })} />}
+            </div>
+          )}
 
           {data !== undefined && board.isError ? (
             <RefreshFailed error={board.error} busy={board.isFetching || refreshing} onRetry={() => void refresh()} />
@@ -449,13 +565,14 @@ export function LarkRequirementsPage({ projectId, config }: { projectId: string;
                 assigneeKind={data?.assigneeKind}
                 markers={markers}
                 discussions={discussions}
-                selectedId={peekId ?? selectedId}
+                selectedId={phone ? selectedId : peekId ?? selectedId}
                 filtered={filtered}
+                singleColumnMode={phone && search.col !== undefined}
                 onSelect={(record) => setSelectedId(record.recordId)}
-                onOpen={openPeek}
+                onOpen={phone ? openDetail : openPeek}
               />
             )}
-            {peekId === null ? null : (
+            {phone || peekId === null ? null : (
               <LarkPeek
                 key="lark-peek"
                 projectId={projectId}
@@ -548,7 +665,45 @@ function BoardNotices({ board, onFixMapping, onAllRows }: { board: LarkBoardDto;
   );
 }
 
-function BoardFilters({ board, search, setSearch }: { board: LarkBoardDto; search: Search; setSearch(patch: SearchPatch): void }) {
+function LarkColumnTab({
+  active,
+  children,
+  ...props
+}: { active: boolean; children: ReactNode } & ComponentProps<"button">) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={active}
+      data-testid="lark-column-tab"
+      className="inline-flex min-h-11 shrink-0 items-center py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      {...props}
+    >
+      <span
+        className={cn(
+          "inline-flex h-8 items-center gap-1.5 rounded-full border px-3.5 text-small font-medium whitespace-nowrap transition-colors",
+          active
+            ? "border-foreground bg-foreground text-card"
+            : "border-border bg-card text-muted-foreground active:bg-muted",
+        )}
+      >
+        {children}
+      </span>
+    </button>
+  );
+}
+
+function BoardFilters({
+  board,
+  search,
+  setSearch,
+  phone = false,
+}: {
+  board: LarkBoardDto;
+  search: Search;
+  setSearch(patch: SearchPatch): void;
+  phone?: boolean;
+}) {
   const t = useT();
   const text = t.larkBoard.filter;
   const priorityField = board.fields.find((field) => field.id === board.mapping.priority);
@@ -561,54 +716,60 @@ function BoardFilters({ board, search, setSearch }: { board: LarkBoardDto; searc
   const activeColumn = board.columns.find((column) => column.key === search.col);
   return (
     <>
-      <DropdownMenu modal={false}>
-        <DropdownMenuTrigger asChild>
-          <FilterChip active={search.col !== undefined} data-testid="lark-filter-column">
-            {activeColumn === undefined ? (
-              <>
-                <PlusIcon className="size-3.5" />
-                {text.column}
-              </>
-            ) : (
-              text.columnValue(columnLabel(activeColumn, t))
-            )}
-          </FilterChip>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="max-h-80 w-52 overflow-y-auto">
-          {board.columns.map((column) => (
-            <DropdownMenuItem key={column.key} onSelect={() => setSearch({ col: search.col === column.key ? undefined : column.key })}>
-              <span className="flex min-w-0 flex-1">
-                {column.name === null ? <span className="truncate">{columnLabel(column, t)}</span> : <LarkOptionChip option={{ name: column.name, color: column.color }} />}
-              </span>
-              {search.col === column.key ? <CheckIcon className="size-4 text-primary-text!" /> : null}
-            </DropdownMenuItem>
-          ))}
-          {search.col === undefined ? null : (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => setSearch({ col: undefined })}>{text.allColumns}</DropdownMenuItem>
-            </>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
-
-      {priorityField === undefined ? null : (
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger asChild>
-            <FilterChip active={selectedPriorities.length > 0} data-testid="lark-filter-priority">
-              {selectedPriorities.length === 0 ? (
+      {phone ? null : (
+        <AdaptiveMenu modal={false}>
+          <AdaptiveMenuTrigger asChild>
+            <FilterChip active={search.col !== undefined} data-testid="lark-filter-column">
+              {activeColumn === undefined ? (
                 <>
                   <PlusIcon className="size-3.5" />
-                  {text.priority}
+                  {text.column}
                 </>
               ) : (
-                text.priorityValue(selectedPriorities.map(priorityLabel))
+                text.columnValue(columnLabel(activeColumn, t))
               )}
             </FilterChip>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="max-h-80 w-48 overflow-y-auto">
+          </AdaptiveMenuTrigger>
+          <AdaptiveMenuContent align="start" title={text.column} className="max-h-80 w-52 overflow-y-auto">
+            {board.columns.map((column) => (
+              <AdaptiveMenuItem key={column.key} onSelect={() => setSearch({ col: search.col === column.key ? undefined : column.key })}>
+                <span className="flex min-w-0 flex-1">
+                  {column.name === null ? <span className="truncate">{columnLabel(column, t)}</span> : <LarkOptionChip option={{ name: column.name, color: column.color }} />}
+                </span>
+                {search.col === column.key ? <CheckIcon className="size-4 text-primary-text!" /> : null}
+              </AdaptiveMenuItem>
+            ))}
+            {search.col === undefined ? null : (
+              <>
+                <AdaptiveMenuSeparator />
+                <AdaptiveMenuItem onSelect={() => setSearch({ col: undefined })}>{text.allColumns}</AdaptiveMenuItem>
+              </>
+            )}
+          </AdaptiveMenuContent>
+        </AdaptiveMenu>
+      )}
+
+      {priorityField === undefined ? null : (
+        <AdaptiveMenu modal={false}>
+          <AdaptiveMenuTrigger asChild>
+            <FilterChip active={selectedPriorities.length > 0} phone={phone} data-testid="lark-filter-priority">
+              {selectedPriorities.length === 0 ? (
+                <>
+                  {phone ? null : <PlusIcon className="size-3.5" />}
+                  {text.priority}
+                  {phone ? <ChevronDownIcon className="size-3.5 text-subtle-foreground" aria-hidden="true" /> : null}
+                </>
+              ) : (
+                <>
+                  {text.priorityValue(selectedPriorities.map(priorityLabel))}
+                  {phone ? <ChevronDownIcon className="size-3.5 text-subtle-foreground" aria-hidden="true" /> : null}
+                </>
+              )}
+            </FilterChip>
+          </AdaptiveMenuTrigger>
+          <AdaptiveMenuContent align="start" title={text.priority} className="max-h-80 w-48 overflow-y-auto">
             {priorityOptions.map(({ name, color }) => (
-              <DropdownMenuItem
+              <AdaptiveMenuItem
                 key={name}
                 onSelect={(event) => {
                   event.preventDefault();
@@ -620,35 +781,39 @@ function BoardFilters({ board, search, setSearch }: { board: LarkBoardDto; searc
                   {name === LARK_PRIORITY_NONE ? <span className="truncate">{priorityLabel(name)}</span> : <LarkOptionChip option={{ name, color }} />}
                 </span>
                 {selectedPriorities.includes(name) ? <CheckIcon className="size-4 text-primary-text!" /> : null}
-              </DropdownMenuItem>
+              </AdaptiveMenuItem>
             ))}
             {selectedPriorities.length === 0 ? null : (
               <>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={() => setSearch({ pri: undefined })}>{text.anyPriority}</DropdownMenuItem>
+                <AdaptiveMenuSeparator />
+                <AdaptiveMenuItem onSelect={() => setSearch({ pri: undefined })}>{text.anyPriority}</AdaptiveMenuItem>
               </>
             )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+          </AdaptiveMenuContent>
+        </AdaptiveMenu>
       )}
 
       {tags.length === 0 ? null : (
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger asChild>
-            <FilterChip active={selectedTags.length > 0} data-testid="lark-filter-tags">
+        <AdaptiveMenu modal={false}>
+          <AdaptiveMenuTrigger asChild>
+            <FilterChip active={selectedTags.length > 0} phone={phone} data-testid="lark-filter-tags">
               {selectedTags.length === 0 ? (
                 <>
-                  <PlusIcon className="size-3.5" />
+                  {phone ? null : <PlusIcon className="size-3.5" />}
                   {text.tags}
+                  {phone ? <ChevronDownIcon className="size-3.5 text-subtle-foreground" aria-hidden="true" /> : null}
                 </>
               ) : (
-                text.tagsValue(selectedTags)
+                <>
+                  {text.tagsValue(selectedTags)}
+                  {phone ? <ChevronDownIcon className="size-3.5 text-subtle-foreground" aria-hidden="true" /> : null}
+                </>
               )}
             </FilterChip>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="max-h-80 w-52 overflow-y-auto">
+          </AdaptiveMenuTrigger>
+          <AdaptiveMenuContent align="start" title={text.tags} className="max-h-80 w-52 overflow-y-auto">
             {tags.map((tag) => (
-              <DropdownMenuItem
+              <AdaptiveMenuItem
                 key={tag.name}
                 onSelect={(event) => {
                   event.preventDefault();
@@ -660,60 +825,101 @@ function BoardFilters({ board, search, setSearch }: { board: LarkBoardDto; searc
                   <LarkOptionChip option={tag} />
                 </span>
                 {selectedTags.includes(tag.name) ? <CheckIcon className="size-4 text-primary-text!" /> : null}
-              </DropdownMenuItem>
+              </AdaptiveMenuItem>
             ))}
             {selectedTags.length === 0 ? null : (
               <>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={() => setSearch({ tag: undefined })}>{text.anyTag}</DropdownMenuItem>
+                <AdaptiveMenuSeparator />
+                <AdaptiveMenuItem onSelect={() => setSearch({ tag: undefined })}>{text.anyTag}</AdaptiveMenuItem>
               </>
             )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+          </AdaptiveMenuContent>
+        </AdaptiveMenu>
       )}
     </>
   );
 }
 
 /** 按 Lark 的哪个视图读（`lview`；缺省是接入时选的视图）。 */
-function ViewMenu({ board, onChange }: { board: LarkBoardDto; onChange(value: string | undefined): void }) {
+function ViewMenu({
+  board,
+  onChange,
+  phone = false,
+}: {
+  board: LarkBoardDto;
+  onChange(value: string | undefined): void;
+  phone?: boolean;
+}) {
   const t = useT();
   const text = t.larkBoard.filter;
   const current = board.source.viewId;
   const currentName = current === null ? text.allRows : (board.views.find((view) => view.id === current)?.name ?? current);
   const pick = (viewId: string | null) => onChange(viewId === board.source.configuredViewId ? undefined : (viewId ?? ""));
   return (
-    <DropdownMenu modal={false}>
-      <DropdownMenuTrigger asChild>
-        <Button size="sm" variant="ghost" className="ml-auto" data-testid="lark-view-menu" title={text.view}>
-          <LayersIcon className="size-3.5" />
-          {current === null ? currentName : text.viewValue(currentName)}
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="max-h-80 w-60 overflow-y-auto">
-        <DropdownMenuItem onSelect={() => pick(null)}>
+    <AdaptiveMenu modal={false}>
+      <AdaptiveMenuTrigger asChild>
+        {phone ? (
+          <FilterChip active={false} phone data-testid="lark-view-menu" title={text.view}>
+            <LayersIcon className="size-3.5" aria-hidden="true" />
+            <span>{current === null ? currentName : text.viewValue(currentName)}</span>
+            <ChevronDownIcon className="size-3.5 text-subtle-foreground" aria-hidden="true" />
+          </FilterChip>
+        ) : (
+          <Button size="sm" variant="ghost" className="ml-auto" data-testid="lark-view-menu" title={text.view}>
+            <LayersIcon className="size-3.5" />
+            {current === null ? currentName : text.viewValue(currentName)}
+          </Button>
+        )}
+      </AdaptiveMenuTrigger>
+      <AdaptiveMenuContent align="end" title={text.view} className="max-h-80 w-60 overflow-y-auto">
+        <AdaptiveMenuItem onSelect={() => pick(null)}>
           <span className="flex-1 truncate">
             {text.allRows}
             {board.source.configuredViewId === null ? ` ${text.configuredView}` : ""}
           </span>
           {current === null ? <CheckIcon className="size-4 text-primary-text!" /> : null}
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
+        </AdaptiveMenuItem>
+        <AdaptiveMenuSeparator />
         {board.views.map((view) => (
-          <DropdownMenuItem key={view.id} onSelect={() => pick(view.id)}>
+          <AdaptiveMenuItem key={view.id} onSelect={() => pick(view.id)}>
             <span className="flex-1 truncate">
               {view.name}
               {view.id === board.source.configuredViewId ? ` ${text.configuredView}` : ""}
             </span>
             {current === view.id ? <CheckIcon className="size-4 text-primary-text!" /> : null}
-          </DropdownMenuItem>
+          </AdaptiveMenuItem>
         ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+      </AdaptiveMenuContent>
+    </AdaptiveMenu>
   );
 }
 
-function FilterChip({ active, children, ...props }: { active: boolean; children: ReactNode } & ComponentProps<"button">) {
+function FilterChip({
+  active,
+  phone = false,
+  children,
+  ...props
+}: { active: boolean; phone?: boolean; children: ReactNode } & ComponentProps<"button">) {
+  if (phone) {
+    return (
+      <button
+        type="button"
+        className="inline-flex min-h-11 shrink-0 items-center py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        {...props}
+      >
+        <span
+          className={cn(
+            "inline-flex h-8 max-w-64 items-center gap-1 truncate rounded-md border px-2.5 text-caption font-medium whitespace-nowrap",
+            active
+              ? "border-transparent bg-primary-soft text-primary-text"
+              : "border-border bg-card text-foreground active:bg-muted",
+          )}
+        >
+          {children}
+        </span>
+      </button>
+    );
+  }
   return (
     <button
       type="button"

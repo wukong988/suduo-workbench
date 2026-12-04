@@ -12,13 +12,13 @@ import type { Failure } from "../../../feedback/types.js";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+  AdaptiveDialog,
+  AdaptiveDialogContent,
+  AdaptiveDialogDescription,
+  AdaptiveDialogFooter,
+  AdaptiveDialogHeader,
+  AdaptiveDialogTitle,
+} from "@/components/ui/adaptive-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
@@ -351,14 +351,14 @@ export function StartSessionDialog({
   }, [check]);
 
   return (
-    <Dialog open={open} onOpenChange={(next) => !next && close()}>
-      <DialogContent size={step.name === "directory" ? "lg" : "md"} data-testid="start-session-dialog">
-        <DialogHeader>
-          <DialogTitle>
+    <AdaptiveDialog open={open} onOpenChange={(next) => !next && close()}>
+      <AdaptiveDialogContent size={step.name === "directory" ? "lg" : "md"} data-testid="start-session-dialog">
+        <AdaptiveDialogHeader>
+          <AdaptiveDialogTitle>
             {step.name === "directory" ? t.requirements.startSession.directoryTitle : step.name === "trial" ? t.collab.trial.title : t.requirements.startSession.title}
-          </DialogTitle>
-          <DialogDescription className="truncate">{subject}</DialogDescription>
-        </DialogHeader>
+          </AdaptiveDialogTitle>
+          <AdaptiveDialogDescription className="truncate">{subject}</AdaptiveDialogDescription>
+        </AdaptiveDialogHeader>
 
         {step.name === "checking" ? <CheckingBody /> : null}
         {step.name === "choose" ? (
@@ -420,7 +420,7 @@ export function StartSessionDialog({
                 />
               </>
             )}
-            <DialogFooter>
+            <AdaptiveDialogFooter>
               {onTrialStarted === undefined ? null : (
                 <Button variant="ghost" className="mr-auto" title={t.collab.trial.entryHint} data-testid="start-trial" onClick={() => update({ name: "trial" })}>
                   <GitForkIcon />
@@ -439,7 +439,7 @@ export function StartSessionDialog({
               >
                 {t.agents.picker.start}
               </Button>
-            </DialogFooter>
+            </AdaptiveDialogFooter>
           </>
         ) : null}
         {step.name === "lark" ? (
@@ -476,17 +476,17 @@ export function StartSessionDialog({
               kind={step.failure.kind}
               message={t.requirements.startSession.failed(step.failure.message)}
             />
-            <DialogFooter>
+            <AdaptiveDialogFooter>
               <Button variant="secondary" onClick={close}>{t.feedback.dialog.close}</Button>
               <Button variant="primary" onClick={() => void (step.retry === "check" ? check() : create())}>
                 <RotateCwIcon />
                 {t.feedback.retry}
               </Button>
-            </DialogFooter>
+            </AdaptiveDialogFooter>
           </>
         ) : null}
-      </DialogContent>
-    </Dialog>
+      </AdaptiveDialogContent>
+    </AdaptiveDialog>
   );
 }
 
@@ -539,7 +539,7 @@ function LarkGateBody({ kind: initial, onClose, onContinue }: { kind: Exclude<La
       <Banner tone="warning" title={title} data-testid="start-lark-gate" data-state={kind}>
         {text.description}
       </Banner>
-      <DialogFooter>
+      <AdaptiveDialogFooter>
         <Button variant="secondary" onClick={proceed} data-testid="start-lark-anyway">
           {text.startAnyway}
         </Button>
@@ -556,7 +556,7 @@ function LarkGateBody({ kind: initial, onClose, onContinue }: { kind: Exclude<La
             </Link>
           </Button>
         )}
-      </DialogFooter>
+      </AdaptiveDialogFooter>
       <LarkLoginDialog open={loginOpen} onOpenChange={setLoginOpen} mode={kind === "needs_relogin" ? "relogin" : "login"} onSignedIn={proceed} />
     </>
   );
@@ -617,13 +617,13 @@ function ChooseBody({
       {existing.length > shown.length ? (
         <p className="m-0 text-caption text-subtle-foreground">{text.more(existing.length - shown.length)}</p>
       ) : null}
-      <DialogFooter>
+      <AdaptiveDialogFooter>
         <Button variant="ghost" onClick={onCancel}>{t.feedback.dialog.cancel}</Button>
         <Button variant="secondary" onClick={onCreate}>
           <MessageSquarePlusIcon />
           {text.createNew}
         </Button>
-      </DialogFooter>
+      </AdaptiveDialogFooter>
     </>
   );
 }
@@ -676,7 +676,7 @@ function DirectoryBody({
       </p>
       <DirectoryPicker value={path} onChange={setPath} onValidityChange={setValid} remoteProjectId={remoteProjectId} />
       {error === null ? null : <InlineError kind={error.kind}>{error.message}</InlineError>}
-      <DialogFooter>
+      <AdaptiveDialogFooter>
         <Button variant="ghost" onClick={onCancel}>{t.feedback.dialog.cancel}</Button>
         <Button
           variant="primary"
@@ -687,7 +687,7 @@ function DirectoryBody({
         >
           {t.requirements.startSession.directory.use}
         </Button>
-      </DialogFooter>
+      </AdaptiveDialogFooter>
     </>
   );
 }
@@ -725,9 +725,9 @@ function PreparingBody({
           {text.slow}
         </p>
       ) : null}
-      <DialogFooter>
+      <AdaptiveDialogFooter>
         <Button variant="ghost" onClick={onHide}>{text.background}</Button>
-      </DialogFooter>
+      </AdaptiveDialogFooter>
     </>
   );
 }

@@ -10,6 +10,7 @@ import { ConfirmDialog, InlineError } from "../../../feedback/components/index.j
 import { reportFailure } from "../../../feedback/report.js";
 import { useT } from "../../../i18n/provider.js";
 import { formatDateTime } from "../../../ui/format.js";
+import { useLayoutTier } from "../../../ui/layout-tier.js";
 import { showMessage } from "../../../ui/message.js";
 import { RoomShareCardBody } from "../../collab/RoomShareCardBody.js";
 import { formatShareCardSource } from "../../sessions/room-share-card.js";
@@ -32,6 +33,7 @@ export function RoomShareCard({
 }) {
   const t = useT();
   const sc = t.rooms.shareCard;
+  const phone = useLayoutTier() === "phone";
   const queryClient = useQueryClient();
 
   const [expanded, setExpanded] = useState(false);
@@ -179,7 +181,7 @@ export function RoomShareCard({
                 <div className="min-w-0 flex-1">
                   <InlineError kind={loadError.kind}>{sc.loadFailed(loadError.message)}</InlineError>
                 </div>
-                <Button size="sm" variant="secondary" onClick={() => void fetchFull()}>
+                <Button size="sm" variant="secondary" className="max-md:min-h-11" onClick={() => void fetchFull()}>
                   {sc.retry}
                 </Button>
               </div>
@@ -189,10 +191,14 @@ export function RoomShareCard({
           </div>
         ) : null}
 
-        <footer className="flex items-center justify-between gap-2 pt-0.5">
+        <footer className={phone ? "flex items-center gap-2 pt-1" : "flex items-center justify-between gap-2 pt-0.5"}>
           <button
             type="button"
-            className="inline-flex items-center gap-1 rounded-xs px-1 py-0.5 text-caption font-medium text-primary-text outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+            className={
+              phone
+                ? "inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-md border border-border bg-muted/50 px-3 text-small font-medium text-primary-text outline-none active:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                : "inline-flex items-center gap-1 rounded-xs px-1 py-0.5 text-caption font-medium text-primary-text outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+            }
             aria-expanded={expanded}
             data-testid="room-share-card-toggle"
             onClick={toggleExpand}
@@ -208,11 +214,15 @@ export function RoomShareCard({
           <button
             type="button"
             disabled={retracting}
-            className="inline-flex items-center gap-1 rounded-xs px-1 py-0.5 text-caption text-muted-foreground outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+            className={
+              phone
+                ? "inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-md border border-border bg-card px-3 text-small text-muted-foreground outline-none active:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                : "inline-flex items-center gap-1 rounded-xs px-1 py-0.5 text-caption text-muted-foreground outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+            }
             data-testid="room-share-card-retract"
             onClick={() => setRetractOpen(true)}
           >
-            <Undo2Icon className="size-3" aria-hidden="true" />
+            <Undo2Icon className={phone ? "size-3.5" : "size-3"} aria-hidden="true" />
             <span>{sc.retract}</span>
           </button>
         </footer>

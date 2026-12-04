@@ -2,11 +2,14 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import type { LarkRecordDto } from "@suduo/client-contracts";
 import type { ExternalItemDto } from "@suduo/cloud-contracts";
-import { ChevronRightIcon, PlayIcon } from "lucide-react";
-import { useEffect } from "react";
+import { ChevronDownIcon, ChevronRightIcon, ExternalLinkIcon, PlayIcon } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { cn } from "@/lib/utils";
+import { useLayoutTier } from "@/ui/layout-tier";
+import { usePageChrome } from "../../../app/shell/mobile/page-chrome.js";
 import { classifyFailure } from "../../../feedback/classify.js";
 import { useT } from "../../../i18n/provider.js";
 import { useOptionalSessionLauncher } from "../../../app/shell/SessionLauncher.js";
@@ -46,7 +49,9 @@ export function validateLarkDetailSearch(search: Record<string, unknown>): LarkD
 export function LarkDetailPage({ projectId, recordId, search }: { projectId: string; recordId: string; search: LarkDetailSearch }) {
   const t = useT();
   const text = t.larkBoard.peek;
+  const phone = useLayoutTier() === "phone";
   const navigate = useNavigate();
+  const [moreOpen, setMoreOpen] = useState(false);
   const fromList = useRouterState({ select: (state) => state.location.state.fromList === true });
   const connection = useLarkConnection();
   const ready = connection.data?.kind === "signed_in";
@@ -96,7 +101,33 @@ export function LarkDetailPage({ projectId, recordId, search }: { projectId: str
     void navigate({ to: "/p/$projectId/requirements", params: { projectId }, search: { board: "lark" } as never });
   };
 
+  const mobileMenu = useMemo(
+    () =>
+      phone && openUrl !== null
+        ? [
+            {
+              id: "open-in-lark",
+              label: t.larkBoard.page.openInLark,
+              icon: <ExternalLinkIcon className="size-4" aria-hidden="true" />,
+              onSelect: () => {
+                window.open(openUrl, "_blank", "noopener,noreferrer");
+              },
+            },
+          ]
+        : undefined,
+    [openUrl, phone, t.larkBoard.page.openInLark],
+  );
+  usePageChrome(
+    phone
+      ? {
+          title: code ?? t.larkBoard.source.lark,
+          ...(mobileMenu === undefined ? {} : { menu: mobileMenu }),
+        }
+      : null,
+  );
+
   useEffect(() => {
+    if (phone) return undefined;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented || event.key !== "Escape") return;
       if (document.querySelector('[role="dialog"][data-state="open"], [role="menu"]') !== null) return;
@@ -105,6 +136,107 @@ export function LarkDetailPage({ projectId, recordId, search }: { projectId: str
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   });
+
+  if (phone) {
+    return (
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background" data-testid="lark-detail">
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-28">
+          <div className="flex flex-col gap-3">
+            {record.data?.column != null || code !== null ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {code === null ? null : (
+                  <span className="font-mono text-caption text-subtle-foreground">{code}</span>
+                )}
+                {record.data?.column == null ? null : (
+                  <LarkOptionChip option={record.data.column} className="max-w-[200px]" />
+                )}
+              </div>
+            ) : null}
+
+            <div className="flex flex-col gap-4 rounded-lg border border-border bg-card p-4">
+              {record.data === undefined && anchor !== null && (!ready || record.isError) ? (
+                <AnchorFallback item={anchor} variant="page" />
+              ) : null}
+              {disconnected && record.data === undefined ? <LarkBoardDisconnectedNotice /> : null}
+              <LarkGate connection={connection.data} purpose="detail">
+                {record.data !== undefined ? (
+                  <LarkRecordContent projectId={projectId} record={record.data} variant="page" disconnected={disconnected} />
+                ) : record.isError ? (
+                  disconnected && classifyFailure(record.error).code === "LARK_BOARD_NOT_CONFIGURED" ? null : (
+                    <LarkFailureState error={record.error} scope="record" openUrl={tableUrl} busy={record.isFetching} onRetry={() => void record.refetch()} />
+                  )
+                ) : (
+                  <div className="flex flex-col gap-4" aria-busy="true" aria-label={text.loading}>
+                    <Skeleton className="h-8 w-3/5" />
+                    <Skeleton className="h-4 w-2/5" />
+                    <Skeleton className="h-24 w-full" />
+                  </div>
+                )}
+              </LarkGate>
+            </div>
+
+            <div className="rounded-lg border border-border bg-card p-4">
+              <LarkRooms row={row} />
+            </div>
+
+            <section className="overflow-hidden rounded-lg border border-border bg-card">
+              <button
+                type="button"
+                aria-expanded={moreOpen}
+                onClick={() => setMoreOpen((current) => !current)}
+                className="flex min-h-12 w-full items-center gap-2 px-4 py-2.5 text-left outline-none active:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <span className="text-small font-semibold text-foreground">{t.larkBoard.mobile.moreInfo}</span>
+                <ChevronDownIcon
+                  className={cn("ml-auto size-4 text-subtle-foreground transition-transform", moreOpen && "rotate-180")}
+                  aria-hidden="true"
+                />
+              </button>
+              {moreOpen ? (
+                <div className="flex flex-col gap-5 border-t border-border px-4 py-3.5">
+                  <LocalDirectory projectId={projectId} />
+                  {anchor === null ? null : <RelatedDocs projectId={projectId} requirementKey={anchorCode(anchor)} headingLevel={2} />}
+                  <section className="flex flex-col gap-2">
+                    <h2 className="m-0 text-small font-semibold">{t.larkBoard.session.rail.sessions}</h2>
+                    <LocalSessions projectId={projectId} larkRow={{ recordId, tableId: search.table }} />
+                  </section>
+                  {anchor === null ? null : <AiCollabSection target={{ kind: "external", externalItemId: anchor.id }} />}
+                </div>
+              ) : null}
+            </section>
+          </div>
+        </div>
+
+        {openUrl !== null || launcher !== null ? (
+          <div className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-card px-4 pt-2.5 pb-[calc(10px+var(--safe-bottom))] shadow-raised">
+            <div className={cn("grid gap-2.5", openUrl !== null && launcher !== null ? "grid-cols-2" : "grid-cols-1")}>
+              {openUrl === null ? null : (
+                <Button asChild variant="secondary" className="min-h-11 w-full justify-center">
+                  <a href={openUrl} target="_blank" rel="noreferrer noopener" data-testid="lark-open-in-lark">
+                    <ExternalLinkIcon className="size-4" aria-hidden="true" />
+                    {t.larkBoard.page.openInLark}
+                  </a>
+                </Button>
+              )}
+              {launcher === null ? null : (
+                <Button
+                  variant="primary"
+                  className="min-h-11 w-full justify-center"
+                  title={t.larkBoard.session.startHint}
+                  disabled={launcher.launching}
+                  onClick={start}
+                  data-testid="lark-detail-start"
+                >
+                  <PlayIcon className="size-4" aria-hidden="true" />
+                  {t.larkBoard.session.start}
+                </Button>
+              )}
+            </div>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-w-0 flex-1 flex-col overflow-hidden" data-testid="lark-detail">

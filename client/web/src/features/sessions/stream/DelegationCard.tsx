@@ -9,6 +9,7 @@ import {
   ExternalLinkIcon,
   FileDiffIcon,
   HandIcon,
+  MoreHorizontalIcon,
   RotateCcwIcon,
   SplitIcon,
   SquareIcon,
@@ -18,11 +19,18 @@ import { useState, type ComponentProps, type ReactNode } from "react";
 import { api } from "../../../api/client.js";
 import { reportFailure } from "../../../feedback/report.js";
 import { useT } from "../../../i18n/provider.js";
+import { useLayoutTier } from "../../../ui/layout-tier.js";
 import { Markdown } from "../../../ui/markdown.js";
 import { RedoDialog } from "../../collab/RedoDialog.js";
 import { StallNote } from "../../collab/StallNote.js";
 import { VerdictSheet } from "../../collab/VerdictSheet.js";
 import { delegationPhase, factsNeedAttention, isLegacyDelegation, opensByDefault, type DelegationPhase } from "./delegation-phase.js";
+import {
+  AdaptiveMenu,
+  AdaptiveMenuContent,
+  AdaptiveMenuItem,
+  AdaptiveMenuTrigger,
+} from "@/components/ui/adaptive-menu";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
@@ -39,6 +47,7 @@ type Busy = "stop" | "handback" | "submit" | "continue" | "takeover" | "revert" 
  */
 export function DelegationCard({ delegation, leadRunning = false }: { delegation: DelegationDto; leadRunning?: boolean }) {
   const t = useT();
+  const phone = useLayoutTier() === "phone";
   const text = t.collab.delegation;
   const more = t.acceptance.card;
   const phase = delegationPhase(delegation, leadRunning);
@@ -211,66 +220,299 @@ export function DelegationCard({ delegation, leadRunning = false }: { delegation
             </p>
           ) : null}
 
-          <div className="flex flex-wrap items-center gap-2">
-            {phase === "unverdicted" ? (
-              <>
-                <Button size="sm" variant="primary" loading={busy === "handback"} data-testid="delegation-ask-lead" onClick={() => void run("handback")}>
+          {phone ? (
+            <MobileDelegationActions
+              delegation={delegation}
+              phase={phase}
+              active={active}
+              finished={finished}
+              legacy={legacy}
+              stopped={stopped}
+              hasFiles={hasFiles}
+              child={child}
+              facts={facts}
+              busy={busy}
+              onRun={(kind) => void run(kind)}
+              onOpenSheet={() => setSheet(true)}
+              onOpenRedo={() => setRedo(true)}
+            />
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              {phase === "unverdicted" ? (
+                <>
+                  <Button size="sm" variant="primary" loading={busy === "handback"} data-testid="delegation-ask-lead" onClick={() => void run("handback")}>
+                    <CornerDownLeftIcon />
+                    {more.actions.askLead}
+                  </Button>
+                  <Button size="sm" variant="secondary" data-testid="delegation-decide" onClick={() => setSheet(true)}>
+                    {more.actions.mine}
+                  </Button>
+                </>
+              ) : null}
+              {/* 结束了、结果还没交给发起 Agent（没开自动交回、重启打断、自动交回没发出去、人先下了结论）：都能手动交回。 */}
+              {finished && phase !== "unverdicted" && !delegation.delivered && delegation.status !== "cancelled" ? (
+                <Button size="sm" variant={phase === "done" ? "primary" : "secondary"} loading={busy === "handback"} data-testid="delegation-handback" onClick={() => void run("handback")}>
                   <CornerDownLeftIcon />
-                  {more.actions.askLead}
+                  {text.handback}
                 </Button>
-                <Button size="sm" variant="secondary" data-testid="delegation-decide" onClick={() => setSheet(true)}>
-                  {more.actions.mine}
+              ) : null}
+              {/* 返工满 2 轮：可以直接接手（需求 4.16，R16 只提示不拦）。 */}
+              {phase === "rework" && delegation.reworkRounds >= 2 ? (
+                <Button size="sm" variant="secondary" loading={busy === "takeover"} data-testid="delegation-takeover" onClick={() => void run("takeover")}>
+                  {t.acceptance.verdict.takeover}
                 </Button>
-              </>
-            ) : null}
-            {/* 结束了、结果还没交给发起 Agent（没开自动交回、重启打断、自动交回没发出去、人先下了结论）：都能手动交回。 */}
-            {finished && phase !== "unverdicted" && !delegation.delivered && delegation.status !== "cancelled" ? (
-              <Button size="sm" variant={phase === "done" ? "primary" : "secondary"} loading={busy === "handback"} data-testid="delegation-handback" onClick={() => void run("handback")}>
-                <CornerDownLeftIcon />
-                {text.handback}
-              </Button>
-            ) : null}
-            {/* 返工满 2 轮：可以直接接手（需求 4.16，R16 只提示不拦）。 */}
-            {phase === "rework" && delegation.reworkRounds >= 2 ? (
-              <Button size="sm" variant="secondary" loading={busy === "takeover"} data-testid="delegation-takeover" onClick={() => void run("takeover")}>
-                {t.acceptance.verdict.takeover}
-              </Button>
-            ) : null}
-            {phase === "done" && delegation.delivered ? <span className="text-caption text-subtle-foreground">{text.handedBack}</span> : null}
-            {finished && !legacy && phase !== "unverdicted" && hasFiles ? (
-              <Button size="sm" variant="secondary" data-testid="delegation-review" onClick={() => setSheet(true)}>
-                <FileDiffIcon />
-                {more.actions.review}
-              </Button>
-            ) : null}
-            {finished && !legacy && phase !== "unverdicted" && !hasFiles ? (
-              <Button size="sm" variant="ghost" data-testid="delegation-record" onClick={() => setSheet(true)}>
-                {more.actions.record}
-              </Button>
-            ) : null}
-            {stopped && !legacy && child !== null ? (
-              <Button size="sm" variant="secondary" loading={busy === "continue"} data-testid="delegation-resume" onClick={() => void run("continue")}>
-                {more.actions.resume}
-              </Button>
-            ) : null}
-            {finished && child !== null && facts !== null && !facts.structuredSubmission && delegation.status === "completed" && delegation.verdict == null ? (
-              <Button size="sm" variant="ghost" loading={busy === "submit"} data-testid="delegation-ask-submit" onClick={() => void run("submit")}>
-                {more.actions.askSubmit}
-              </Button>
-            ) : null}
-            {!legacy && (phase === "discard" || stopped) ? (
-              <Button size="sm" variant="ghost" data-testid="delegation-redo" onClick={() => setRedo(true)}>
-                <RotateCcwIcon />
-                {more.actions.redo}
-              </Button>
-            ) : null}
-          </div>
+              ) : null}
+              {phase === "done" && delegation.delivered ? <span className="text-caption text-subtle-foreground">{text.handedBack}</span> : null}
+              {finished && !legacy && phase !== "unverdicted" && hasFiles ? (
+                <Button size="sm" variant="secondary" data-testid="delegation-review" onClick={() => setSheet(true)}>
+                  <FileDiffIcon />
+                  {more.actions.review}
+                </Button>
+              ) : null}
+              {finished && !legacy && phase !== "unverdicted" && !hasFiles ? (
+                <Button size="sm" variant="ghost" data-testid="delegation-record" onClick={() => setSheet(true)}>
+                  {more.actions.record}
+                </Button>
+              ) : null}
+              {stopped && !legacy && child !== null ? (
+                <Button size="sm" variant="secondary" loading={busy === "continue"} data-testid="delegation-resume" onClick={() => void run("continue")}>
+                  {more.actions.resume}
+                </Button>
+              ) : null}
+              {finished && child !== null && facts !== null && !facts.structuredSubmission && delegation.status === "completed" && delegation.verdict == null ? (
+                <Button size="sm" variant="ghost" loading={busy === "submit"} data-testid="delegation-ask-submit" onClick={() => void run("submit")}>
+                  {more.actions.askSubmit}
+                </Button>
+              ) : null}
+              {!legacy && (phase === "discard" || stopped) ? (
+                <Button size="sm" variant="ghost" data-testid="delegation-redo" onClick={() => setRedo(true)}>
+                  <RotateCcwIcon />
+                  {more.actions.redo}
+                </Button>
+              ) : null}
+            </div>
+          )}
         </div>
       ) : null}
 
       {sheet ? <VerdictSheet delegation={delegation} onClose={() => setSheet(false)} /> : null}
       {redo ? <RedoDialog delegation={delegation} onClose={() => setRedo(false)} /> : null}
     </section>
+  );
+}
+
+/** 手机档委派卡操作条（技术设计 §三、原型 08）：只放 1–2 个主按钮，其余全部进「更多」底部面板。 */
+function MobileDelegationActions({
+  delegation,
+  phase,
+  active,
+  finished,
+  legacy,
+  stopped,
+  hasFiles,
+  child,
+  facts,
+  busy,
+  onRun,
+  onOpenSheet,
+  onOpenRedo,
+}: {
+  delegation: DelegationDto;
+  phase: DelegationPhase;
+  active: boolean;
+  finished: boolean;
+  legacy: boolean;
+  stopped: boolean;
+  hasFiles: boolean;
+  child: string | null;
+  facts: DelegationFactsDto | null;
+  busy: Busy;
+  onRun(kind: Exclude<Busy, null>): void;
+  onOpenSheet(): void;
+  onOpenRedo(): void;
+}) {
+  const t = useT();
+  const text = t.collab.delegation;
+  const more = t.acceptance.card;
+
+  type CardAction = {
+    id: string;
+    label: string;
+    variant: "primary" | "secondary";
+    icon?: ReactNode;
+    loading?: boolean;
+    toSessionId?: string;
+    onSelect?: () => void;
+  };
+  const actions: CardAction[] = [];
+
+  if (phase === "unverdicted") {
+    actions.push({
+      id: "ask-lead",
+      label: more.actions.askLead,
+      variant: "primary",
+      icon: <CornerDownLeftIcon className="size-4" aria-hidden="true" />,
+      loading: busy === "handback",
+      onSelect: () => onRun("handback"),
+    });
+    actions.push({
+      id: "decide",
+      label: more.actions.mine,
+      variant: "secondary",
+      onSelect: onOpenSheet,
+    });
+  }
+  if (finished && phase !== "unverdicted" && !delegation.delivered && delegation.status !== "cancelled") {
+    actions.push({
+      id: "handback",
+      label: text.handback,
+      variant: phase === "done" ? "primary" : "secondary",
+      icon: <CornerDownLeftIcon className="size-4" aria-hidden="true" />,
+      loading: busy === "handback",
+      onSelect: () => onRun("handback"),
+    });
+  }
+  if (finished && !legacy && phase !== "unverdicted" && hasFiles) {
+    actions.push({
+      id: "review",
+      label: more.actions.review,
+      variant: actions.length === 0 ? "primary" : "secondary",
+      icon: <FileDiffIcon className="size-4" aria-hidden="true" />,
+      onSelect: onOpenSheet,
+    });
+  }
+  if (child !== null) {
+    actions.push({
+      id: "open-child",
+      label: text.open,
+      variant: "secondary",
+      icon: <ExternalLinkIcon className="size-4" aria-hidden="true" />,
+      toSessionId: child,
+    });
+  }
+  if (active) {
+    actions.push({
+      id: "stop",
+      label: text.stop,
+      variant: "secondary",
+      icon: <SquareIcon className="size-4" aria-hidden="true" />,
+      loading: busy === "stop",
+      onSelect: () => onRun("stop"),
+    });
+  }
+  if (phase === "rework" && delegation.reworkRounds >= 2) {
+    actions.push({
+      id: "takeover",
+      label: t.acceptance.verdict.takeover,
+      variant: "secondary",
+      loading: busy === "takeover",
+      onSelect: () => onRun("takeover"),
+    });
+  }
+  if (finished && !legacy && phase !== "unverdicted" && !hasFiles) {
+    actions.push({
+      id: "record",
+      label: more.actions.record,
+      variant: "secondary",
+      onSelect: onOpenSheet,
+    });
+  }
+  if (stopped && !legacy && child !== null) {
+    actions.push({
+      id: "resume",
+      label: more.actions.resume,
+      variant: "secondary",
+      loading: busy === "continue",
+      onSelect: () => onRun("continue"),
+    });
+  }
+  if (finished && child !== null && facts !== null && !facts.structuredSubmission && delegation.status === "completed" && delegation.verdict == null) {
+    actions.push({
+      id: "ask-submit",
+      label: more.actions.askSubmit,
+      variant: "secondary",
+      loading: busy === "submit",
+      onSelect: () => onRun("submit"),
+    });
+  }
+  if (!legacy && (phase === "discard" || stopped)) {
+    actions.push({
+      id: "redo",
+      label: more.actions.redo,
+      variant: "secondary",
+      icon: <RotateCcwIcon className="size-4" aria-hidden="true" />,
+      onSelect: onOpenRedo,
+    });
+  }
+
+  const primary = actions.slice(0, 2);
+  const overflow = actions.slice(2);
+
+  return (
+    <div className="flex flex-col gap-2">
+      {phase === "done" && delegation.delivered ? (
+        <span className="text-caption text-subtle-foreground">{text.handedBack}</span>
+      ) : null}
+      {primary.length === 0 ? null : (
+        <div className="flex items-center gap-2" data-testid="delegation-mobile-actions">
+          {primary.map((action) =>
+            action.toSessionId !== undefined ? (
+              <Button key={action.id} asChild size="md" variant={action.variant} className="h-11 min-w-0 flex-1">
+                <Link to="/sessions/$sessionId" params={{ sessionId: action.toSessionId }}>
+                  {action.icon}
+                  <span className="truncate">{action.label}</span>
+                </Link>
+              </Button>
+            ) : (
+              <Button
+                key={action.id}
+                size="md"
+                variant={action.variant}
+                className="h-11 min-w-0 flex-1"
+                loading={action.loading === true}
+                onClick={action.onSelect}
+              >
+                {action.icon}
+                <span className="truncate">{action.label}</span>
+              </Button>
+            ),
+          )}
+          {overflow.length === 0 ? null : (
+            <AdaptiveMenu modal={false}>
+              <AdaptiveMenuTrigger asChild>
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="secondary"
+                  aria-label={t.conversation.mobile.stream.more}
+                  data-testid="delegation-more-actions"
+                  className="size-11 shrink-0"
+                >
+                  <MoreHorizontalIcon className="size-5" aria-hidden="true" />
+                </Button>
+              </AdaptiveMenuTrigger>
+              <AdaptiveMenuContent align="end" title={delegation.task}>
+                {overflow.map((action) =>
+                  action.toSessionId !== undefined ? (
+                    <AdaptiveMenuItem key={action.id} asChild>
+                      <Link to="/sessions/$sessionId" params={{ sessionId: action.toSessionId }}>
+                        {action.icon}
+                        {action.label}
+                      </Link>
+                    </AdaptiveMenuItem>
+                  ) : (
+                    <AdaptiveMenuItem key={action.id} {...(action.onSelect === undefined ? {} : { onSelect: action.onSelect })}>
+                      {action.icon}
+                      {action.label}
+                    </AdaptiveMenuItem>
+                  ),
+                )}
+              </AdaptiveMenuContent>
+            </AdaptiveMenu>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 

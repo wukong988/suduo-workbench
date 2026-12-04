@@ -63,6 +63,7 @@ beforeEach(() => {
       return new Response(JSON.stringify({ code: "NOT_FOUND", message: "x" }), { status: 404 });
     }),
   );
+  vi.spyOn(api, "attention").mockResolvedValue({ items: [], count: 0 });
   vi.spyOn(api, "getMyWorkbench").mockResolvedValue({
     actions: { status: "ready", data: [] },
     requirements: { status: "ready", data: [] },

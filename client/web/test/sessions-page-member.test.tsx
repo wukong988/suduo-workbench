@@ -168,8 +168,9 @@ beforeEach(() => {
   applyLocalePreference("zh-CN");
   (globalThis as unknown as { EventSource: typeof EventSource }).EventSource = MockEventSource as unknown as typeof EventSource;
   (globalThis as unknown as { ResizeObserver: typeof ResizeObserver }).ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
-  vi.stubGlobal("matchMedia", () => ({
-    matches: true,
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    media: query,
+    matches: query !== "(max-width: 767px)",
     addEventListener: () => undefined,
     removeEventListener: () => undefined,
   }));

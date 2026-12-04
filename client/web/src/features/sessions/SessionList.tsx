@@ -52,19 +52,21 @@ import { formatRelativeTime } from "../../ui/format.js";
 import type { SessionLiveRunState, SessionUiStatus } from "../../ui/session-status.js";
 import { Button } from "@/components/ui/button";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+  AdaptiveMenu,
+  AdaptiveMenuContent,
+  AdaptiveMenuItem,
+  AdaptiveMenuSeparator,
+  AdaptiveMenuSub,
+  AdaptiveMenuSubContent,
+  AdaptiveMenuSubTrigger,
+  AdaptiveMenuTrigger,
+} from "@/components/ui/adaptive-menu";
 import { Input } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { useLayoutTier } from "../../ui/layout-tier.js";
+import { MobileRowMoreButton, MobileSessionSwipeRow } from "./MobileSessionSwipeRow.js";
 import { SessionStatusDot } from "./SessionStatusDot.js";
 import { EndStaleDialog } from "./EndStaleDialog.js";
 import { GroupCardContent, MarkBadges, MarkCard, SessionCardContent, type MarkCardHandle, type MarkUpdater } from "./SessionMarkCard.js";
@@ -333,7 +335,9 @@ export function SessionList({
   const t = useT();
   const text = t.conversation.list;
   const touch = useTouchDevice();
+  const phone = useLayoutTier() === "phone";
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [openSwipeId, setOpenSwipeId] = useState<string | null>(null);
   // 正在改名时别的标签页切了语言：等改完再按新语言重建，免得改到一半的名字丢掉。
   useLossCheck(renaming !== null);
   const roomTasks = filter === "room-tasks";
@@ -655,6 +659,14 @@ export function SessionList({
     const card = rowCard(item);
     const mark = marks?.get(sessionItemKey(item.id));
     const searchHit = searchHits.get(item.id);
+    const group = sourceGroupOf(item);
+    const ownerGroup = group.kind === "general" ? undefined : groupsByKey.get(sourceGroupKey(group.kind, group.targetId));
+    const mobileSubtitle =
+      item.roomTask != null
+        ? item.roomTask.roomName
+        : ownerGroup !== undefined
+          ? (sourceGroupNumber(ownerGroup) ?? groupLabel(ownerGroup, text).name)
+          : t.conversation.mobile.list.projectSession;
     return (
       <SessionRow
         key={item.id}
@@ -677,10 +689,14 @@ export function SessionList({
         onCancelRename={() => setRenaming(null)}
         onArchive={() => onArchive(item)}
         onDelete={() => onDelete(item)}
+        phone={phone}
+        mobileSubtitle={mobileSubtitle}
+        swipeOpen={phone && openSwipeId === item.id}
+        onSwipeOpenChange={(open) => setOpenSwipeId((current) => (open ? item.id : current === item.id ? null : current))}
         {...(searchHit === undefined ? {} : { searchHit, onOpenHit: () => onOpen(searchHit) })}
         {...(pin === undefined ? {} : { pin })}
         {...(move === undefined ? {} : { move })}
-        {...(place === undefined || nested ? {} : { drag: place.drag })}
+        {...(place === undefined || nested || phone ? {} : { drag: place.drag })}
         {...(onOpenRoom === undefined || item.roomTask == null ? {} : { onOpenRoom: () => onOpenRoom(item) })}
         {...(mark === undefined ? {} : { mark })}
         {...(card === undefined ? {} : { card })}
@@ -696,12 +712,12 @@ export function SessionList({
   const renderBlocks = (entries: Array<{ item: SessionListItemDto; nested: boolean }>, container: string, onMoved?: (id: string, next: readonly string[]) => void) =>
     toBlocks(entries).map((block) => {
       const key = sessionItemKey(block.head.id);
-      const movable = canReorder && renaming !== block.head.id && visibleOf(container).set.has(key);
+      const movable = !phone && canReorder && renaming !== block.head.id && visibleOf(container).set.has(key);
       return (
         <SortableItem key={block.head.id} id={sortableId(container, key)} disabled={!movable}>
           {(drag) => (
             <li ref={drag.nodeRef} style={drag.style} className="list-none">
-              <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+              <ul className={cn("m-0 flex list-none flex-col p-0", phone ? "divide-y divide-border" : "gap-0.5")}>
                 {block.rows.map(({ item, nested }) =>
                   renderRow(item, nested, {
                     container,
@@ -722,9 +738,14 @@ export function SessionList({
     groupByDay(list, t).map((group) => {
       const entries = nestByParent(group.items);
       return (
-        <section key={group.label} className="mt-2 flex flex-col gap-0.5" aria-label={group.label}>
+        <section key={group.label} className={cn("mt-2 flex flex-col", phone ? "gap-1.5" : "gap-0.5")} aria-label={group.label}>
           <h3 className="m-0 px-2 pb-1 text-caption font-medium text-subtle-foreground">{group.label}</h3>
-          <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+          <ul
+            className={cn(
+              "m-0 flex list-none flex-col p-0",
+              phone ? "divide-y divide-border overflow-hidden rounded-xl border border-border bg-card" : "gap-0.5",
+            )}
+          >
             {container === undefined ? entries.map(({ item, nested }) => renderRow(item, nested)) : renderBlocks(entries, container)}
           </ul>
         </section>
@@ -834,20 +855,20 @@ export function SessionList({
                     </Button>
                   )}
                   {hasMenu ? (
-                    <DropdownMenu modal={false}>
-                      <DropdownMenuTrigger asChild>
+                    <AdaptiveMenu modal={false}>
+                      <AdaptiveMenuTrigger asChild>
                         <button
                           ref={card?.triggerRef}
                           type="button"
-                          className="inline-flex size-6 items-center justify-center rounded-sm text-subtle-foreground outline-none hover:bg-background hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                          className="inline-flex size-6 items-center justify-center rounded-sm text-subtle-foreground outline-none hover:bg-background hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-md:size-9"
                           aria-label={text.group.moreActions(name)}
                         >
                           <MoreHorizontalIcon className="size-4" />
                         </button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="w-48" {...card?.menuContentProps}>
+                      </AdaptiveMenuTrigger>
+                      <AdaptiveMenuContent align="end" className="w-48" title={name} {...card?.menuContentProps}>
                         {!canPin || pinKind === null || group.targetId === null ? null : (
-                          <DropdownMenuItem
+                          <AdaptiveMenuItem
                             onSelect={() => {
                               const targetId = group.targetId;
                               if (targetId === null) return;
@@ -856,41 +877,41 @@ export function SessionList({
                           >
                             {isPinned ? <PinOffIcon /> : <PinIcon />}
                             {isPinned ? text.group.unpin : text.group.pin}
-                          </DropdownMenuItem>
+                          </AdaptiveMenuItem>
                         )}
                         {updateGroupMark === undefined ? null : (
-                          <DropdownMenuItem onSelect={() => void updateGroupMark({ mark: groupEnded ? null : "done" })} data-testid="session-group-end">
+                          <AdaptiveMenuItem onSelect={() => void updateGroupMark({ mark: groupEnded ? null : "done" })} data-testid="session-group-end">
                             {groupEnded ? <Undo2Icon /> : <SquareCheckIcon />}
                             {groupEnded ? text.ended.unend : text.ended.end}
-                          </DropdownMenuItem>
+                          </AdaptiveMenuItem>
                         )}
                         {card === null ? null : (
-                          <DropdownMenuItem onSelect={card.openFromMenu} data-testid="session-open-card">
+                          <AdaptiveMenuItem onSelect={card.openFromMenu} data-testid="session-open-card">
                             <StickyNoteIcon />
                             {text.row.openCard}
-                          </DropdownMenuItem>
+                          </AdaptiveMenuItem>
                         )}
                         {move === undefined ? null : <MoveSubmenu move={move} />}
                         {!requirementGroup || onOpenGroup === undefined ? null : (
-                          <DropdownMenuItem onSelect={() => onOpenGroup(group)}>
+                          <AdaptiveMenuItem onSelect={() => onOpenGroup(group)}>
                             <ExternalLinkIcon />
                             {text.group.openRequirement}
-                          </DropdownMenuItem>
+                          </AdaptiveMenuItem>
                         )}
                         {canResetGroup ? (
-                          <DropdownMenuItem onSelect={() => resetOrder(rowContainer)} data-testid="session-group-reset-order">
+                          <AdaptiveMenuItem onSelect={() => resetOrder(rowContainer)} data-testid="session-group-reset-order">
                             <RotateCcwIcon />
                             {text.order.resetGroup}
-                          </DropdownMenuItem>
+                          </AdaptiveMenuItem>
                         ) : null}
                         {canEndStale ? (
-                          <DropdownMenuItem onSelect={() => setEndStaleOpen(true)} data-testid="session-group-end-stale">
+                          <AdaptiveMenuItem onSelect={() => setEndStaleOpen(true)} data-testid="session-group-end-stale">
                             <SquareCheckIcon />
                             {text.ended.endStale}
-                          </DropdownMenuItem>
+                          </AdaptiveMenuItem>
                         ) : null}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                      </AdaptiveMenuContent>
+                    </AdaptiveMenu>
                   ) : null}
                 </div>
               ) : null}
@@ -934,10 +955,24 @@ export function SessionList({
             {isCollapsed ? null : (
               <>
                 {container === null ? (
-                  <ul className="m-0 flex list-none flex-col gap-0.5 p-0 pl-3">{shown.map(({ item, nested }) => renderRow(item, nested))}</ul>
+                  <ul
+                    className={cn(
+                      "m-0 flex list-none flex-col p-0",
+                      phone ? "divide-y divide-border overflow-hidden rounded-xl border border-border bg-card" : "gap-0.5 pl-3",
+                    )}
+                  >
+                    {shown.map(({ item, nested }) => renderRow(item, nested))}
+                  </ul>
                 ) : (
                   <SortableContext id={rowContainer} items={blockIds(shown, rowContainer)} strategy={verticalListSortingStrategy}>
-                    <ul className="m-0 flex list-none flex-col gap-0.5 p-0 pl-3">{renderBlocks(shown, rowContainer, revealMoved)}</ul>
+                    <ul
+                      className={cn(
+                        "m-0 flex list-none flex-col p-0",
+                        phone ? "divide-y divide-border overflow-hidden rounded-xl border border-border bg-card" : "gap-0.5 pl-3",
+                      )}
+                    >
+                      {renderBlocks(shown, rowContainer, revealMoved)}
+                    </ul>
                   </SortableContext>
                 )}
                 {hidden > 0 ? (
@@ -964,7 +999,7 @@ export function SessionList({
     );
     if (container === null) return <StaticItem key={group.key}>{body}</StaticItem>;
     return (
-      <SortableItem key={group.key} id={sortableId(container, group.key)} disabled={!canReorder}>
+      <SortableItem key={group.key} id={sortableId(container, group.key)} disabled={!canReorder || phone}>
         {body}
       </SortableItem>
     );
@@ -1071,31 +1106,122 @@ export function SessionList({
 
   return (
     <nav ref={navRef} className="@container/rail flex h-full min-h-0 flex-col" aria-label={text.label} data-testid="sessions-rail">
+      {phone ? (
+        <div className="shrink-0 border-b border-border bg-card px-3 py-1.5">
+          <div
+            role="tablist"
+            aria-label={text.filtersLabel}
+            data-testid="mobile-session-filters"
+            className="flex items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
+            {(
+              [
+                { value: "all" as const, label: text.filters.all },
+                { value: "running" as const, label: runningCount > 0 ? text.filters.runningCount(runningCount) : text.filters.running },
+                { value: "needs-me" as const, label: needsMeCount > 0 ? text.filters.needsMeCount(needsMeCount) : text.filters.needsMe },
+                { value: "ended" as const, label: text.filters.ended, dot: endedAttention },
+                { value: "room-tasks" as const, label: text.filters.roomTasks },
+              ] as Array<{ value: SessionFilter; label: string; dot?: Extract<SessionUiStatus, "approval" | "error" | "running"> | null }>
+            ).map((tab) => {
+              const selected = filter === tab.value;
+              return (
+                <button
+                  key={tab.value}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  data-session-filter={tab.value}
+                  data-testid="mobile-session-filter-pill"
+                  onClick={() => onFilterChange(tab.value)}
+                  className="inline-flex min-h-11 shrink-0 items-center py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <span
+                    className={cn(
+                      "inline-flex h-8 items-center gap-1.5 rounded-full border px-3.5 text-small font-medium transition-colors",
+                      selected
+                        ? "border-foreground bg-foreground text-background"
+                        : "border-border bg-card text-muted-foreground active:bg-muted",
+                    )}
+                  >
+                    {tab.label}
+                    {tab.dot !== undefined && tab.dot !== null ? (
+                      <span className="inline-flex" data-testid="session-ended-attention" data-status={tab.dot}>
+                        <SessionStatusDot status={tab.dot} />
+                      </span>
+                    ) : null}
+                  </span>
+                </button>
+              );
+            })}
+            {leftProjectCount > 0 || leftProjects ? (
+              <button
+                type="button"
+                aria-pressed={leftProjects}
+                data-testid="session-list-left-projects"
+                onClick={() => onFilterChange(leftProjects ? "all" : "left-projects")}
+                className="inline-flex min-h-11 shrink-0 items-center py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <span
+                  className={cn(
+                    "inline-flex h-8 items-center rounded-full border px-3.5 text-small font-medium",
+                    leftProjects ? "border-foreground bg-foreground text-background" : "border-border bg-card text-muted-foreground",
+                  )}
+                >
+                  {leftProjects ? t.projectMembers.sessions.back : t.projectMembers.sessions.entry(leftProjectCount)}
+                </span>
+              </button>
+            ) : null}
+          </div>
+          {keyword.trim() !== "" || source !== "all" ? (
+            <div className="mt-1 flex items-center gap-2 pb-1 text-caption text-muted-foreground" data-testid="mobile-session-active-filter">
+              <span className="min-w-0 flex-1 truncate">
+                {[
+                  source === "all" ? null : source === "general" ? text.sources.general : source === "lark" ? t.larkBoard.source.lark : t.larkBoard.source.suduo,
+                  keyword.trim() === "" ? null : `“${keyword.trim()}”`,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+              <button
+                type="button"
+                className="shrink-0 rounded-sm px-2 py-1 text-caption font-medium text-primary-text active:bg-muted"
+                onClick={() => {
+                  onKeywordChange("");
+                  onSourceChange?.("all");
+                }}
+              >
+                {t.conversation.mobile.list.activeFilterClear}
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ) : (
+        <>
       <div className="flex h-[52px] shrink-0 items-center gap-2 border-b border-border pr-2 pl-4">
         <h2 ref={titleRef} tabIndex={-1} className="m-0 flex-1 text-body font-semibold text-foreground outline-none">
           {text.title}
         </h2>
         {onResetOrder === undefined || (effectiveOrder?.size ?? 0) === 0 ? null : (
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild>
+          <AdaptiveMenu modal={false}>
+            <AdaptiveMenuTrigger asChild>
               <Button size="icon-sm" variant="ghost" type="button" aria-label={text.order.menu} title={text.order.menu} data-testid="session-order-menu">
                 <ArrowUpDownIcon />
               </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-52">
+            </AdaptiveMenuTrigger>
+            <AdaptiveMenuContent align="end" className="w-52">
               {/* 「普通会话」切换项平铺、没有组头：这里给它的组内恢复（复核 L5）。 */}
               {source === "general" && hasStoredOrder(generalContainer) ? (
-                <DropdownMenuItem onSelect={() => resetOrder(generalContainer)} data-testid="session-order-reset-general">
+                <AdaptiveMenuItem onSelect={() => resetOrder(generalContainer)} data-testid="session-order-reset-general">
                   <RotateCcwIcon />
                   {text.order.resetGeneral}
-                </DropdownMenuItem>
+                </AdaptiveMenuItem>
               ) : null}
-              <DropdownMenuItem onSelect={() => resetOrder()} data-testid="session-order-reset-all">
+              <AdaptiveMenuItem onSelect={() => resetOrder()} data-testid="session-order-reset-all">
                 <RotateCcwIcon />
                 {text.order.resetAll}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+              </AdaptiveMenuItem>
+            </AdaptiveMenuContent>
+          </AdaptiveMenu>
         )}
         <Button
           size="sm"
@@ -1214,7 +1340,9 @@ export function SessionList({
           />
         )}
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+        </>
+      )}
+      <div className={cn("min-h-0 flex-1 overflow-y-auto", phone ? "px-3 pt-2 pb-[calc(var(--safe-bottom)+16px)]" : "px-2 pb-3")}>
         {loading ? (
           <div className="flex flex-col gap-3 p-2" aria-busy="true" aria-label={text.loading}>
             {[0, 1, 2, 3].map((index) => (
@@ -1275,10 +1403,17 @@ export function SessionList({
                       <SortableItem
                         key={entry.key}
                         id={sortableId(PINNED_CONTAINER, entry.key)}
-                        disabled={!canReorder || renaming === entry.item.id}
+                        disabled={!canReorder || phone || renaming === entry.item.id}
                       >
                         {(handle) => (
-                          <ul ref={handle.nodeRef} style={handle.style} className="m-0 flex list-none flex-col p-0">
+                          <ul
+                            ref={handle.nodeRef}
+                            style={handle.style}
+                            className={cn(
+                              "m-0 flex list-none flex-col p-0",
+                              phone && "overflow-hidden rounded-xl border border-border bg-card",
+                            )}
+                          >
                             {renderRow(entry.item, false, { container: PINNED_CONTAINER, drag: handle })}
                           </ul>
                         )}
@@ -1346,6 +1481,11 @@ export function SessionList({
           <Button size="sm" variant="ghost" className="mt-2 w-full" loading={loadingMore} onClick={onLoadMore}>
             {text.loadMore}
           </Button>
+        ) : null}
+        {phone && !loading && items.length > 0 && !(flatList ? roomVisible.length === 0 : modelEmpty) ? (
+          <p className="m-0 px-1 pt-4 pb-2 text-caption text-subtle-foreground" data-testid="mobile-session-swipe-hint">
+            {t.conversation.mobile.list.swipeHint}
+          </p>
         ) : null}
       </div>
       {onEndMany === undefined ? null : (
@@ -1498,26 +1638,26 @@ interface MoveAction {
 function MoveSubmenu({ move }: { move: MoveAction }) {
   const text = useT().conversation.list.order;
   return (
-    <DropdownMenuSub>
-      <DropdownMenuSubTrigger data-testid="session-move">
+    <AdaptiveMenuSub>
+      <AdaptiveMenuSubTrigger data-testid="session-move">
         <MoveVerticalIcon />
         {text.move}
-      </DropdownMenuSubTrigger>
-      <DropdownMenuSubContent className="w-36">
-        <DropdownMenuItem disabled={!move.canUp} onSelect={move.toTop} data-testid="session-move-top">
+      </AdaptiveMenuSubTrigger>
+      <AdaptiveMenuSubContent className="w-36">
+        <AdaptiveMenuItem disabled={!move.canUp} onSelect={move.toTop} data-testid="session-move-top">
           <ArrowUpToLineIcon />
           {text.moveToTop}
-        </DropdownMenuItem>
-        <DropdownMenuItem disabled={!move.canUp} onSelect={move.up} data-testid="session-move-up">
+        </AdaptiveMenuItem>
+        <AdaptiveMenuItem disabled={!move.canUp} onSelect={move.up} data-testid="session-move-up">
           <ArrowUpIcon />
           {text.moveUp}
-        </DropdownMenuItem>
-        <DropdownMenuItem disabled={!move.canDown} onSelect={move.down} data-testid="session-move-down">
+        </AdaptiveMenuItem>
+        <AdaptiveMenuItem disabled={!move.canDown} onSelect={move.down} data-testid="session-move-down">
           <ArrowDownIcon />
           {text.moveDown}
-        </DropdownMenuItem>
-      </DropdownMenuSubContent>
-    </DropdownMenuSub>
+        </AdaptiveMenuItem>
+      </AdaptiveMenuSubContent>
+    </AdaptiveMenuSub>
   );
 }
 
@@ -1672,6 +1812,10 @@ function SessionRow({
   mark,
   card,
   showEnded = false,
+  phone = false,
+  mobileSubtitle = "",
+  swipeOpen = false,
+  onSwipeOpenChange,
 }: {
   item: SessionListItemDto;
   /** 接着做 / 委派出来、排在父会话后面的会话：缩进一级（多 Agent 协作 S7）。 */
@@ -1712,10 +1856,16 @@ function SessionRow({
   card?: RowCard;
   /** 「运行中」「需要我」里：已结束的也带小标签（会话列表已结束分栏 4.1）。 */
   showEnded?: boolean;
+  /** 手机档列表行（左滑快捷操作 + 长按与行尾「…」同菜单）。 */
+  phone?: boolean;
+  mobileSubtitle?: string;
+  swipeOpen?: boolean;
+  onSwipeOpenChange?(open: boolean): void;
 }) {
   const t = useT();
   const text = t.conversation.list.row;
   const [draft, setDraft] = useState(item.title);
+  const [menuOpen, setMenuOpen] = useState(false);
   const roomTask = item.roomTask ?? null;
   const agentName = item.agent?.displayName ?? item.agentId ?? "";
   const previewText = item.preview === null ? null : `${item.preview.role === "user" ? text.previewFromYou : ""}${item.preview.text}`;
@@ -1729,7 +1879,125 @@ function SessionRow({
           resolveAgentName(searchHit.agentId, agentNames, searchHit.agent?.displayName),
           searchHit.title || t.conversation.untitled,
         );
-  const renderItem = (handle: MarkCardHandle | null) => (
+  const menuSubtitle = [agentName, mobileSubtitle].filter(Boolean).join(" · ");
+  const renderMenuContent = (handle: MarkCardHandle | null) => (
+    <AdaptiveMenuContent
+      align="end"
+      className="w-44"
+      title={title}
+      {...(menuSubtitle === "" ? {} : { subtitle: menuSubtitle })}
+      {...handle?.menuContentProps}
+    >
+      {pin === undefined ? null : (
+        <AdaptiveMenuItem onSelect={pin.onSelect}>
+          {pin.pinned ? <PinOffIcon /> : <PinIcon />}
+          {pin.label}
+        </AdaptiveMenuItem>
+      )}
+      {card === undefined || card.groupEnded ? null : (
+        <AdaptiveMenuItem onSelect={() => void card.onUpdate({ mark: card.ended ? null : "done" })} data-testid="session-end">
+          {card.ended ? <Undo2Icon /> : <SquareCheckIcon />}
+          {card.ended ? t.conversation.list.ended.unend : t.conversation.list.ended.end}
+        </AdaptiveMenuItem>
+      )}
+      {handle === null ? null : (
+        <AdaptiveMenuItem onSelect={handle.openFromMenu} data-testid="session-open-card">
+          <StickyNoteIcon />
+          {text.openCard}
+        </AdaptiveMenuItem>
+      )}
+      {move === undefined ? null : <MoveSubmenu move={move} />}
+      <AdaptiveMenuItem
+        onSelect={() => {
+          setDraft(item.title);
+          onStartRename();
+        }}
+      >
+        <PencilIcon />
+        {text.rename}
+      </AdaptiveMenuItem>
+      {onOpenRoom === undefined ? null : (
+        <AdaptiveMenuItem onSelect={onOpenRoom}>
+          <MessageCircleIcon />
+          {text.openInRoom}
+        </AdaptiveMenuItem>
+      )}
+      <AdaptiveMenuItem onSelect={onArchive}>
+        <ArchiveIcon />
+        {text.archive}
+      </AdaptiveMenuItem>
+      <AdaptiveMenuSeparator />
+      <AdaptiveMenuItem variant="danger" onSelect={onDelete}>
+        <Trash2Icon />
+        {text.delete}
+      </AdaptiveMenuItem>
+    </AdaptiveMenuContent>
+  );
+  const renderRenameInput = () => (
+    <>
+      <SessionStatusDot status={status} />
+      <label htmlFor={`rename-${item.id}`} className="sr-only">{text.renameLabel}</label>
+      <input
+        id={`rename-${item.id}`}
+        className="h-7 min-w-0 flex-1 rounded-sm border border-primary bg-card px-1.5 text-small text-foreground outline-none max-md:h-10 max-md:text-[16px] touch:text-[16px]"
+        value={draft}
+        maxLength={120}
+        autoFocus
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={() => (draft.trim() === "" ? onCancelRename() : onRename(draft.trim()))}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+            event.preventDefault();
+            if (draft.trim() === "") onCancelRename();
+            else onRename(draft.trim());
+          }
+          if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            onCancelRename();
+          }
+        }}
+      />
+    </>
+  );
+  const renderItem = (handle: MarkCardHandle | null) => {
+    if (phone && !preview) {
+      return (
+        <MobileSessionSwipeRow
+          item={item}
+          status={status}
+          pending={pending}
+          active={active}
+          subtitle={mobileSubtitle}
+          agentName={agentName}
+          agentToneClass={agentAvatarTone(item.agentId)}
+          agentInitialChar={agentInitial(agentName)}
+          isPinned={pin?.pinned === true}
+          {...(mark === undefined ? {} : { mark })}
+          showEnded={showEnded}
+          swipeOpen={swipeOpen}
+          onSwipeOpenChange={(open) => onSwipeOpenChange?.(open)}
+          onOpen={onOpen}
+          onOpenMenu={() => setMenuOpen(true)}
+          {...(pin === undefined ? {} : { onPin: pin.onSelect, pinLabel: pin.pinned ? text.unpin : text.pin })}
+          onArchive={onArchive}
+          renaming={renaming}
+          renameInput={renderRenameInput()}
+          menu={
+            <AdaptiveMenu open={menuOpen} onOpenChange={setMenuOpen}>
+              <AdaptiveMenuTrigger asChild>
+                <MobileRowMoreButton
+                  label={text.moreActions(item.title)}
+                  {...(handle === null ? {} : { buttonRef: handle.triggerRef })}
+                />
+              </AdaptiveMenuTrigger>
+              {renderMenuContent(handle)}
+            </AdaptiveMenu>
+          }
+        />
+      );
+    }
+    return (
     <li
       className={cn(
         "group/row relative flex flex-col rounded-md",
@@ -1743,29 +2011,7 @@ function SessionRow({
     >
       {renaming ? (
         <div className="flex w-full items-center gap-2 px-2 py-2">
-          <SessionStatusDot status={status} />
-          <label htmlFor={`rename-${item.id}`} className="sr-only">{text.renameLabel}</label>
-          <input
-            id={`rename-${item.id}`}
-            className="h-7 min-w-0 flex-1 rounded-sm border border-primary bg-card px-1.5 text-small text-foreground outline-none touch:text-[16px]"
-            value={draft}
-            maxLength={120}
-            autoFocus
-            onChange={(event) => setDraft(event.target.value)}
-            onBlur={() => (draft.trim() === "" ? onCancelRename() : onRename(draft.trim()))}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
-                event.preventDefault();
-                if (draft.trim() === "") onCancelRename();
-                else onRename(draft.trim());
-              }
-              if (event.key === "Escape") {
-                event.preventDefault();
-                event.stopPropagation();
-                onCancelRename();
-              }
-            }}
-          />
+          {renderRenameInput()}
         </div>
       ) : (
         <>
@@ -1841,8 +2087,8 @@ function SessionRow({
             </button>
           )}
           {preview ? null : (
-            <DropdownMenu modal={false}>
-              <DropdownMenuTrigger asChild>
+            <AdaptiveMenu modal={false}>
+              <AdaptiveMenuTrigger asChild>
                 <button
                   ref={handle?.triggerRef}
                   type="button"
@@ -1851,58 +2097,15 @@ function SessionRow({
                 >
                   <MoreHorizontalIcon className="size-4" />
                 </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-44" {...handle?.menuContentProps}>
-                {pin === undefined ? null : (
-                  <DropdownMenuItem onSelect={pin.onSelect}>
-                    {pin.pinned ? <PinOffIcon /> : <PinIcon />}
-                    {pin.label}
-                  </DropdownMenuItem>
-                )}
-                {card === undefined || card.groupEnded ? null : (
-                  <DropdownMenuItem onSelect={() => void card.onUpdate({ mark: card.ended ? null : "done" })} data-testid="session-end">
-                    {card.ended ? <Undo2Icon /> : <SquareCheckIcon />}
-                    {card.ended ? t.conversation.list.ended.unend : t.conversation.list.ended.end}
-                  </DropdownMenuItem>
-                )}
-                {handle === null ? null : (
-                  <DropdownMenuItem onSelect={handle.openFromMenu} data-testid="session-open-card">
-                    <StickyNoteIcon />
-                    {text.openCard}
-                  </DropdownMenuItem>
-                )}
-                {move === undefined ? null : <MoveSubmenu move={move} />}
-                <DropdownMenuItem
-                  onSelect={() => {
-                    setDraft(item.title);
-                    onStartRename();
-                  }}
-                >
-                  <PencilIcon />
-                  {text.rename}
-                </DropdownMenuItem>
-                {onOpenRoom === undefined ? null : (
-                  <DropdownMenuItem onSelect={onOpenRoom}>
-                    <MessageCircleIcon />
-                    {text.openInRoom}
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuItem onSelect={onArchive}>
-                  <ArchiveIcon />
-                  {text.archive}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem variant="danger" onSelect={onDelete}>
-                  <Trash2Icon />
-                  {text.delete}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+              </AdaptiveMenuTrigger>
+              {renderMenuContent(handle)}
+            </AdaptiveMenu>
           )}
         </>
       )}
     </li>
-  );
+    );
+  };
   if (card === undefined || preview) return renderItem(null);
   return (
     <MarkCard

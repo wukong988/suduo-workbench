@@ -1,19 +1,22 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { AgentRunSummaryDto, RoomDto, RoomMessageDto } from "@suduo/cloud-contracts";
-import { QuoteIcon, XIcon } from "lucide-react";
+import { ChevronLeftIcon, QuoteIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useCurrentPageChrome } from "../../../app/shell/mobile/page-chrome.js";
 import { SelectionToolbar, type SelectionSnapshot, type SelectionToolbarResolution } from "../../../components/SelectionToolbar.js";
 import { classifyFailure } from "../../../feedback/classify.js";
 import { RegionError } from "../../../feedback/components/index.js";
 import { useT } from "../../../i18n/provider.js";
+import { useLayoutTier } from "../../../ui/layout-tier.js";
 import { roomKeys } from "../keys.js";
 import type { MessagesData } from "../model.js";
 import { hidePending, usePendingMessages } from "../pending.js";
 import { useThreadMessages } from "../queries.js";
 import { AgentRunDetail } from "./AgentRunDetail.js";
 import { MessageItem, PendingMessageItem } from "./MessageItem.js";
+import { quoteMessageIntoDraft } from "./PhoneCardActions.js";
 import { RoomComposer } from "./RoomComposer.js";
 import { resolveRoomMessageSelection } from "./SendToSessionDialog.js";
 
@@ -46,6 +49,8 @@ export function ThreadPanel({
 }) {
   const t = useT();
   const text = t.rooms.thread;
+  const phone = useLayoutTier() === "phone";
+  const hasMobileTopBar = useCurrentPageChrome() !== null;
   const queryClient = useQueryClient();
   const thread = useThreadMessages(room.id, rootId);
   const pending = usePendingMessages(room.id, rootId);
@@ -107,25 +112,51 @@ export function ThreadPanel({
     },
     [onQuoteToSession, t, visibleMessages],
   );
+  const quoteToThreadComposer = useCallback(
+    (message: RoomMessageDto) => {
+      quoteMessageIntoDraft(message, rootId, t);
+      document.querySelector<HTMLTextAreaElement>('[data-testid="thread-panel"] [data-testid="room-composer-input"]')?.focus();
+    },
+    [rootId, t],
+  );
 
   return (
     <section
-      className="flex h-full min-h-0 w-full flex-col bg-card"
+      className="flex h-full min-h-0 w-full flex-col bg-card max-md:bg-background"
       aria-label={text.title}
       data-testid="thread-panel"
       data-root-id={rootId}
     >
-      <div className="flex h-[52px] shrink-0 items-center gap-2 border-b border-border pr-2 pl-4">
-        <h2 className="m-0 flex-1 text-body font-semibold text-foreground">{runId === null ? text.title : text.runTitle}</h2>
-        <button
-          type="button"
-          className="inline-flex size-7 items-center justify-center rounded-sm text-subtle-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-          aria-label={text.close}
-          onClick={onClose}
-        >
-          <XIcon className="size-4" />
-        </button>
-      </div>
+      {phone ? (
+        hasMobileTopBar ? null : (
+          <div className="flex h-12 shrink-0 items-center gap-1 border-b border-border bg-card pr-3 pl-1.5">
+            <button
+              type="button"
+              className="inline-flex size-11 shrink-0 items-center justify-center rounded-sm text-foreground outline-none transition-colors active:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+              aria-label={runId === null ? text.close : t.rooms.runDetail.back}
+              data-testid="thread-mobile-back"
+              onClick={runId === null ? onClose : onCloseRun}
+            >
+              <ChevronLeftIcon className="size-5" aria-hidden="true" />
+            </button>
+            <h2 className="m-0 flex-1 truncate text-section font-semibold text-foreground">
+              {runId === null ? text.title : text.runTitle}
+            </h2>
+          </div>
+        )
+      ) : (
+        <div className="flex h-[52px] shrink-0 items-center gap-2 border-b border-border pr-2 pl-4">
+          <h2 className="m-0 flex-1 text-body font-semibold text-foreground">{runId === null ? text.title : text.runTitle}</h2>
+          <button
+            type="button"
+            className="inline-flex size-7 items-center justify-center rounded-sm text-subtle-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            aria-label={text.close}
+            onClick={onClose}
+          >
+            <XIcon className="size-4" />
+          </button>
+        </div>
+      )}
       {runId !== null ? (
         <div className="min-h-0 flex-1">
           <AgentRunDetail key={runId} runId={runId} onBack={onCloseRun} />
@@ -162,6 +193,7 @@ export function ThreadPanel({
                 variant="thread"
                 onOpenThread={() => undefined}
                 onOpenRun={onOpenRun}
+                onQuoteToComposer={quoteToThreadComposer}
                 {...(onSendToSession === undefined ? {} : { onSendToSession })}
               />
             )}
@@ -180,7 +212,7 @@ export function ThreadPanel({
             ) : null}
             {hasOlder ? (
               <div className="flex justify-center py-1">
-                <Button size="sm" variant="ghost" loading={thread.loadingOlder} onClick={loadOlder} data-testid="thread-load-older">
+                <Button size="sm" variant="ghost" className="max-md:min-h-11" loading={thread.loadingOlder} onClick={loadOlder} data-testid="thread-load-older">
                   {text.loadOlder}
                 </Button>
               </div>
@@ -194,6 +226,7 @@ export function ThreadPanel({
                 variant="thread"
                 onOpenThread={() => undefined}
                 onOpenRun={onOpenRun}
+                onQuoteToComposer={quoteToThreadComposer}
                 {...(onSendToSession === undefined ? {} : { onSendToSession })}
               />
             ))}
@@ -201,7 +234,7 @@ export function ThreadPanel({
               <PendingMessageItem key={item.clientId} pending={item} />
             ))}
           </div>
-          <div className="shrink-0 border-t border-border px-3 pt-2 pb-3">
+          <div className="shrink-0 border-t border-border px-3 pt-2 pb-3 max-md:border-t-0 max-md:px-0 max-md:pt-0 max-md:pb-0">
             <RoomComposer room={room} threadRootId={rootId} placeholder={text.composerPlaceholder} />
           </div>
         </>

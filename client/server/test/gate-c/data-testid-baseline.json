@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 1473,
+  "total": 1647,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -42,6 +42,7 @@
       "drawer-loading",
       "legacy-session-back",
       "legacy-session-banner",
+      "mobile-viewer-back",
       "room-task-readonly",
       "session-inspector",
       "session-list-expand",
@@ -116,6 +117,7 @@
       "change-item",
       "change-list",
       "env-isolated",
+      "mobile-inspector-back",
       "side-file-tree",
       "side-tab-changes",
       "side-tab-env",
@@ -131,6 +133,23 @@
       "context-ring",
       "interrupt-turn",
       "message-input",
+      "mobile-camera-input",
+      "mobile-composer",
+      "mobile-composer-fallback-settings",
+      "mobile-composer-palette",
+      "mobile-composer-plus",
+      "mobile-composer-row",
+      "mobile-composer-settings-bar",
+      "mobile-file-input",
+      "mobile-gallery-input",
+      "mobile-plus-camera",
+      "mobile-plus-file",
+      "mobile-plus-gallery",
+      "mobile-plus-mention",
+      "mobile-plus-sheet",
+      "mobile-plus-skills",
+      "mobile-queue-bar",
+      "mobile-queue-sheet",
       "palette-agent",
       "palette-group",
       "palette-item",
@@ -159,6 +178,9 @@
       "drawer-pdf-open-tab",
       "drawer-unpreviewable-download",
       "file-preview",
+      "mobile-code-wrap-toggle",
+      "mobile-diff-wrap-toggle",
+      "mobile-viewer-back",
       "patch-view"
     ],
     "web/src/components/EnvPanel.tsx": [
@@ -172,6 +194,23 @@
       "image-lightbox-img",
       "lightbox-download",
       "lightbox-reveal"
+    ],
+    "web/src/components/MobileCodeView.tsx": [
+      "mobile-code-font-dec",
+      "mobile-code-font-inc",
+      "mobile-code-font-size",
+      "mobile-code-line",
+      "mobile-code-view",
+      "mobile-code-wrap-toggle"
+    ],
+    "web/src/components/MobileDiffView.tsx": [
+      "mobile-diff-counter",
+      "mobile-diff-hunk",
+      "mobile-diff-next",
+      "mobile-diff-prev",
+      "mobile-diff-row",
+      "mobile-diff-view",
+      "mobile-diff-wrap-toggle"
     ],
     "web/src/components/MonacoImpl.tsx": [
       "monaco-surface"
@@ -228,6 +267,14 @@
       "start-model-later",
       "start-options",
       "start-permission"
+    ],
+    "web/src/features/attention/AttentionPage.tsx": [
+      "attention-empty",
+      "attention-error",
+      "attention-item",
+      "attention-list",
+      "attention-page",
+      "attention-refresh"
     ],
     "web/src/features/collab/DelegatedBar.tsx": [
       "delegated-back",
@@ -406,6 +453,7 @@
       "lark-detail",
       "lark-detail-rail",
       "lark-detail-start",
+      "lark-open-in-lark",
       "lark-rail-code",
       "lark-rail-column"
     ],
@@ -437,11 +485,14 @@
       "lark-section"
     ],
     "web/src/features/lark/board/LarkRequirementsPage.tsx": [
+      "lark-column-tab",
       "lark-create",
       "lark-filter-column",
       "lark-filter-priority",
       "lark-filter-tags",
       "lark-mapping-issues",
+      "lark-mobile-column-tabs",
+      "lark-mobile-filters",
       "lark-open-table",
       "lark-refresh",
       "lark-refresh-failed",
@@ -795,6 +846,7 @@
       "project-memory-source-session"
     ],
     "web/src/features/requirements/components/AssigneeMenu.tsx": [
+      "assignee-bottom-sheet",
       "assignee-departed"
     ],
     "web/src/features/requirements/components/BoardView.tsx": [
@@ -802,11 +854,45 @@
     ],
     "web/src/features/requirements/components/CreateRequirementDialog.tsx": [
       "create-requirement-dialog",
-      "form-dialog-discard"
+      "form-dialog-discard",
+      "mobile-create-requirement-submit"
     ],
     "web/src/features/requirements/components/ListView.tsx": [
+      "requirement-action-assignee",
+      "requirement-action-copy-code",
+      "requirement-action-priority",
+      "requirement-action-start-session",
+      "requirement-action-status",
       "requirement-row",
-      "requirements-list"
+      "requirement-row-more",
+      "requirements-list",
+      "requirements-mobile-hint"
+    ],
+    "web/src/features/requirements/components/MobileRequirementDetail.tsx": [
+      "comment-notice",
+      "description-editor",
+      "mobile-comment-attach",
+      "mobile-comment-close",
+      "mobile-comment-composer",
+      "mobile-comment-mention",
+      "mobile-comment-mention-list",
+      "mobile-comment-send",
+      "mobile-desc-edit-back",
+      "mobile-desc-edit-save",
+      "mobile-description-card",
+      "mobile-description-edit-page",
+      "mobile-detail-action-bar",
+      "mobile-edit-description",
+      "mobile-edit-title",
+      "mobile-prop-assignee",
+      "mobile-prop-priority",
+      "mobile-prop-status",
+      "mobile-properties-sheet",
+      "mobile-properties-summary",
+      "mobile-sessions-section",
+      "mobile-write-comment",
+      "requirement-detail",
+      "start-session"
     ],
     "web/src/features/requirements/components/PriorityMenu.tsx": [
       "priority-menu-trigger"
@@ -837,9 +923,13 @@
     ],
     "web/src/features/requirements/RequirementsPage.tsx": [
       "create-requirement",
+      "requirements-mobile-assignee-filter",
+      "requirements-mobile-filters",
+      "requirements-mobile-status-tabs",
       "requirements-page",
       "requirements-priority-filter",
       "requirements-sort",
+      "requirements-status-tab",
       "requirements-view-switch"
     ],
     "web/src/features/requirements/sections/ActivityFeed.tsx": [
@@ -858,8 +948,15 @@
       "comment-pending-files"
     ],
     "web/src/features/requirements/sections/Materials.tsx": [
+      "attachment-input-camera",
+      "attachment-input-file",
+      "attachment-input-gallery",
+      "attachment-option-camera",
+      "attachment-option-file",
+      "attachment-option-gallery",
       "historical-versions",
       "materials-panel",
+      "mobile-attachment-add",
       "upload-row"
     ],
     "web/src/features/rooms/components/AgentRunDetail.tsx": [
@@ -897,8 +994,11 @@
     ],
     "web/src/features/rooms/components/MessageItem.tsx": [
       "room-message",
+      "room-message-copy",
       "room-message-menu",
       "room-message-pending",
+      "room-message-quote",
+      "room-message-reply",
       "room-message-send-to-session",
       "thread-summary"
     ],
@@ -906,6 +1006,9 @@
       "room-load-older",
       "room-message-stream",
       "room-new-messages"
+    ],
+    "web/src/features/rooms/components/PhoneCardActions.tsx": [
+      "room-card-more"
     ],
     "web/src/features/rooms/components/RoomBadges.tsx": [
       "room-lark-mark"
@@ -918,8 +1021,11 @@
     "web/src/features/rooms/components/RoomComposer.tsx": [
       "room-attach",
       "room-composer",
+      "room-composer-album-input",
       "room-composer-archived",
+      "room-composer-camera-input",
       "room-composer-input",
+      "room-composer-plus",
       "room-draft-file",
       "room-send",
       "room-send-error"
@@ -933,7 +1039,10 @@
     "web/src/features/rooms/components/RoomHeader.tsx": [
       "room-header",
       "room-header-lark-row",
+      "room-header-members-sheet",
+      "room-header-more",
       "room-header-open-lark",
+      "room-header-share-sheet",
       "room-lark-board-disconnected",
       "room-lark-missing",
       "room-lark-old-table",
@@ -957,6 +1066,7 @@
     "web/src/features/rooms/components/RunStatusLine.tsx": [
       "run-card",
       "run-context",
+      "run-proposals-chip",
       "run-remind-owner",
       "run-retry",
       "run-status",
@@ -1003,6 +1113,7 @@
     "web/src/features/rooms/components/ThreadPanel.tsx": [
       "thread-load-older",
       "thread-messages",
+      "thread-mobile-back",
       "thread-panel"
     ],
     "web/src/features/rooms/RoomsPage.tsx": [
@@ -1059,9 +1170,12 @@
       "approval-accept",
       "approval-accept-session",
       "approval-card",
+      "approval-collapsed-bar",
       "approval-decline",
+      "approval-expand-toggle",
       "approval-more",
       "approval-origin",
+      "approval-position",
       "lark-change-appended",
       "lark-change-clipped",
       "lark-change-delete-warning",
@@ -1103,6 +1217,58 @@
       "session-end-stale-count",
       "session-end-stale-days",
       "session-end-stale-dialog"
+    ],
+    "web/src/features/sessions/MobileNewSessionSheet.tsx": [
+      "mobile-new-session-message",
+      "mobile-new-session-scope",
+      "mobile-new-session-sheet",
+      "mobile-new-session-submit"
+    ],
+    "web/src/features/sessions/MobileSessionHeader.tsx": [
+      "continue-session",
+      "mobile-session-back",
+      "mobile-session-header",
+      "mobile-session-info-action",
+      "mobile-session-info-sheet",
+      "mobile-session-inspector",
+      "mobile-session-more",
+      "mobile-session-rename-sheet",
+      "mobile-session-subtitle",
+      "mobile-session-title-trigger",
+      "mobile-session-work-mode",
+      "mobile-session-work-mode-sheet",
+      "open-trial",
+      "rename-session",
+      "review-session",
+      "session-status",
+      "session-title",
+      "session-title-input",
+      "share-handoff",
+      "share-reporting",
+      "share-rounds-to-room",
+      "share-snapshot",
+      "share-to-room",
+      "share-write-handoff",
+      "side-requirement-entry"
+    ],
+    "web/src/features/sessions/MobileSessionSettingsSheet.tsx": [
+      "mobile-effort-option",
+      "mobile-model-option",
+      "mobile-permission-option",
+      "mobile-session-settings-sheet",
+      "mobile-settings-context"
+    ],
+    "web/src/features/sessions/MobileSessionSwipeRow.tsx": [
+      "mobile-session-filter-sheet",
+      "mobile-session-row-more",
+      "mobile-session-search",
+      "mobile-session-source-option",
+      "session-row",
+      "session-row-agent",
+      "session-row-title",
+      "session-swipe-archive",
+      "session-swipe-content",
+      "session-swipe-pin"
     ],
     "web/src/features/sessions/OpsToolCallCard.tsx": [
       "approval-accept",
@@ -1181,6 +1347,10 @@
       "session-ops-accounts"
     ],
     "web/src/features/sessions/SessionList.tsx": [
+      "mobile-session-active-filter",
+      "mobile-session-filter-pill",
+      "mobile-session-filters",
+      "mobile-session-swipe-hint",
       "new-session",
       "session-end",
       "session-ended-attention",
@@ -1258,6 +1428,8 @@
     ],
     "web/src/features/sessions/SessionsPage.tsx": [
       "delete-with-children",
+      "mobile-session-detail-page",
+      "mobile-sessions-list-page",
       "session-left-project-notice",
       "session-list-expand",
       "sessions-workbench"
@@ -1296,6 +1468,7 @@
     ],
     "web/src/features/sessions/stream/ConversationStream.tsx": [
       "conversation-stream",
+      "scroll-to-latest",
       "stream-notice"
     ],
     "web/src/features/sessions/stream/DelegationCard.tsx": [
@@ -1309,6 +1482,8 @@
       "delegation-facts",
       "delegation-handback",
       "delegation-merge",
+      "delegation-mobile-actions",
+      "delegation-more-actions",
       "delegation-open",
       "delegation-record",
       "delegation-redo",
@@ -1345,6 +1520,8 @@
       "review-finding",
       "review-finding-check",
       "review-findings",
+      "review-mobile-actions",
+      "review-more-actions",
       "review-open",
       "review-publish",
       "review-status",
@@ -1361,6 +1538,7 @@
       "assistant-turn-slot",
       "change-card",
       "plan-checklist",
+      "step-copy-output",
       "tool-card",
       "tool-consent-note",
       "turn",
@@ -1694,6 +1872,20 @@
     ],
     "web/src/features/settings/sections/NotificationsSection.tsx": [
       "settings-notify-blocked",
+      "settings-push-block",
+      "settings-push-denied",
+      "settings-push-disable",
+      "settings-push-enable",
+      "settings-push-enabled",
+      "settings-push-event",
+      "settings-push-events",
+      "settings-push-hide-content",
+      "settings-push-ios-install",
+      "settings-push-local-only",
+      "settings-push-off-card",
+      "settings-push-test",
+      "settings-push-toggle",
+      "settings-push-unsupported",
       "settings-system-notify"
     ],
     "web/src/features/settings/sections/RemoteAccessSection.tsx": [

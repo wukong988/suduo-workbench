@@ -33,29 +33,37 @@ export function SessionInfoButton({ session, notices }: { session: SessionDto; n
       </PopoverTrigger>
       <PopoverContent align="end" className="max-h-[70vh] w-96 overflow-y-auto" aria-labelledby={titleId} data-testid="session-info-panel">
         <p id={titleId} className="m-0 mb-2 text-small font-medium text-foreground">{text.title}</p>
-        {open ? (
-          <LiveCapabilities
-            sessionId={session.id}
-            initial={session.capabilities}
-            initialOpening={session.opening}
-            readonly={session.approvalMode === "readonly"}
-            // 委派的子会话、评审、并行试做：不带项目的工作规则（K3）。会话的关系建了就不变，直接用手里的，不等重取。
-            subordinate={session.relation === "delegate" || session.relation === "review" || session.relation === "trial"}
-          />
-        ) : null}
-        {open ? <LiveOpsAccounts sessionId={session.id} /> : null}
-        {notices.length === 0 ? null : (
-          <section className="mt-3 border-t border-border pt-3" data-testid="session-info-notices">
-            <p className="m-0 mb-2 text-caption font-medium text-muted-foreground">{t.conversation.header.noticesTitle}</p>
-            <ul className="m-0 flex list-none flex-col gap-2 p-0">
-              {notices.map((notice) => (
-                <li key={notice.id} className="text-small text-muted-foreground">{notice.text}</li>
-              ))}
-            </ul>
-          </section>
-        )}
+        {open ? <SessionInfoBody session={session} notices={notices} /> : null}
       </PopoverContent>
     </Popover>
+  );
+}
+
+/** 会话信息主体（能力、开场项目知识、运维账号、运行提示）：桌面 Popover 与手机底部面板共用。 */
+export function SessionInfoBody({ session, notices }: { session: SessionDto; notices: readonly StreamNotice[] }) {
+  const t = useT();
+  return (
+    <>
+      <LiveCapabilities
+        sessionId={session.id}
+        initial={session.capabilities}
+        initialOpening={session.opening}
+        readonly={session.approvalMode === "readonly"}
+        // 委派的子会话、评审、并行试做：不带项目的工作规则（K3）。会话的关系建了就不变，直接用手里的，不等重取。
+        subordinate={session.relation === "delegate" || session.relation === "review" || session.relation === "trial"}
+      />
+      <LiveOpsAccounts sessionId={session.id} />
+      {notices.length === 0 ? null : (
+        <section className="mt-3 border-t border-border pt-3" data-testid="session-info-notices">
+          <p className="m-0 mb-2 text-caption font-medium text-muted-foreground">{t.conversation.header.noticesTitle}</p>
+          <ul className="m-0 flex list-none flex-col gap-2 p-0">
+            {notices.map((notice) => (
+              <li key={notice.id} className="text-small text-muted-foreground">{notice.text}</li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
   );
 }
 

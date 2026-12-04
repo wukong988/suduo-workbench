@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ArtifactVersionDto, RequirementsAttachmentDto } from "../../../api/client.js";
 import {
   AlertCircleIcon,
+  CameraIcon,
   CheckIcon,
   ChevronRightIcon,
   DownloadIcon,
@@ -10,6 +11,8 @@ import {
   FileImageIcon,
   FileSpreadsheetIcon,
   FileTextIcon,
+  ImageIcon,
+  PlusIcon,
   RotateCwIcon,
   Trash2Icon,
   UploadIcon,
@@ -22,11 +25,24 @@ import { ConfirmDialog, RegionError } from "../../../feedback/components/index.j
 import { reportFailure } from "../../../feedback/report.js";
 import { useT } from "../../../i18n/provider.js";
 import type { Messages } from "../../../i18n/messages/index.js";
+import {
+  AdaptiveDialog,
+  AdaptiveDialogContent,
+  AdaptiveDialogDescription,
+  AdaptiveDialogHeader,
+  AdaptiveDialogTitle,
+} from "@/components/ui/adaptive-dialog";
+import {
+  AdaptiveMenu,
+  AdaptiveMenuContent,
+  AdaptiveMenuItem,
+  AdaptiveMenuTrigger,
+} from "@/components/ui/adaptive-menu";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { useLayoutTier } from "@/ui/layout-tier";
 import { formatBytes, inlineUrl, newestFirst, previewKind } from "../format.js";
 import { requirementKeys } from "../keys.js";
 import { artifactVersionQuery, artifactsQuery, attachmentsQuery } from "../queries.js";
@@ -91,10 +107,14 @@ export function MaterialsPreview({ requirementId }: { requirementId: string }) {
 export function MaterialsPanel({ requirementId }: { requirementId: string }) {
   const t = useT();
   const text = t.requirementDetail.materials;
+  const mobile = t.requirementDetail.mobile;
+  const phone = useLayoutTier() === "phone";
   const queryClient = useQueryClient();
   const { attachments, items } = useAttachments(requirementId);
   const queue = useUploadQueue(requirementId);
   const fileRef = useRef<HTMLInputElement>(null);
+  const cameraRef = useRef<HTMLInputElement>(null);
+  const galleryRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<RequirementsAttachmentDto | null>(null);
   const [preview, setPreview] = useState<FilePreview | null>(null);
@@ -159,22 +179,107 @@ export function MaterialsPanel({ requirementId }: { requirementId: string }) {
     >
       <header className="flex items-center gap-2">
         <h2 id="materials-heading" className="m-0 text-section font-semibold">{text.panelHeading}</h2>
+        {phone && attachments.data !== undefined ? (
+          <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-muted px-1.5 text-caption font-medium text-muted-foreground">
+            {items.length}
+          </span>
+        ) : null}
         <div className="flex-1" />
-        <Button size="sm" variant="secondary" onClick={() => fileRef.current?.click()}>
-          <UploadIcon />
-          {text.upload}
-        </Button>
-        <input
-          ref={fileRef}
-          type="file"
-          multiple
-          hidden
-          onChange={(event) => {
-            const files = Array.from(event.target.files ?? []);
-            event.target.value = "";
-            upload(files);
-          }}
-        />
+        {phone ? (
+          <>
+            <AdaptiveMenu>
+              <AdaptiveMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={mobile.addAttachment}
+                  data-testid="mobile-attachment-add"
+                  className="inline-flex size-11 items-center justify-center rounded-md border border-border bg-card text-foreground outline-none active:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <PlusIcon className="size-5" aria-hidden="true" />
+                </button>
+              </AdaptiveMenuTrigger>
+              <AdaptiveMenuContent title={mobile.addAttachment}>
+                <AdaptiveMenuItem
+                  data-testid="attachment-option-camera"
+                  onSelect={() => cameraRef.current?.click()}
+                >
+                  <CameraIcon aria-hidden="true" />
+                  <span>{mobile.takePhoto}</span>
+                </AdaptiveMenuItem>
+                <AdaptiveMenuItem
+                  data-testid="attachment-option-gallery"
+                  onSelect={() => galleryRef.current?.click()}
+                >
+                  <ImageIcon aria-hidden="true" />
+                  <span>{mobile.choosePhoto}</span>
+                </AdaptiveMenuItem>
+                <AdaptiveMenuItem
+                  data-testid="attachment-option-file"
+                  onSelect={() => fileRef.current?.click()}
+                >
+                  <FileIcon aria-hidden="true" />
+                  <span>{mobile.chooseFile}</span>
+                </AdaptiveMenuItem>
+              </AdaptiveMenuContent>
+            </AdaptiveMenu>
+            <input
+              ref={cameraRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              hidden
+              data-testid="attachment-input-camera"
+              onChange={(event) => {
+                const files = Array.from(event.target.files ?? []);
+                event.target.value = "";
+                upload(files);
+              }}
+            />
+            <input
+              ref={galleryRef}
+              type="file"
+              accept="image/*"
+              multiple
+              hidden
+              data-testid="attachment-input-gallery"
+              onChange={(event) => {
+                const files = Array.from(event.target.files ?? []);
+                event.target.value = "";
+                upload(files);
+              }}
+            />
+            <input
+              ref={fileRef}
+              type="file"
+              multiple
+              hidden
+              data-testid="attachment-input-file"
+              onChange={(event) => {
+                const files = Array.from(event.target.files ?? []);
+                event.target.value = "";
+                upload(files);
+              }}
+            />
+          </>
+        ) : (
+          <>
+            <Button size="sm" variant="secondary" onClick={() => fileRef.current?.click()}>
+              <UploadIcon />
+              {text.upload}
+            </Button>
+            <input
+              ref={fileRef}
+              type="file"
+              multiple
+              hidden
+              onChange={(event) => {
+                const files = Array.from(event.target.files ?? []);
+                event.target.value = "";
+                upload(files);
+              }}
+            />
+          </>
+        )}
       </header>
 
       <div className="flex flex-col gap-1">
@@ -214,14 +319,20 @@ export function MaterialsPanel({ requirementId }: { requirementId: string }) {
             </li>
           ))}
         </ul>
-        <button
-          type="button"
-          className="mt-1 flex h-12 items-center justify-center gap-2 rounded-md border border-dashed border-border-strong text-small text-subtle-foreground outline-none hover:border-primary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-          onClick={() => fileRef.current?.click()}
-        >
-          <UploadIcon className="size-4" aria-hidden="true" />
-          {dragging ? text.dropToUpload : text.dropHint}
-        </button>
+        {phone ? (
+          attachments.isSuccess && items.length === 0 && queue.length === 0 ? (
+            <p className="m-0 text-caption text-subtle-foreground">{text.empty}</p>
+          ) : null
+        ) : (
+          <button
+            type="button"
+            className="mt-1 flex h-12 items-center justify-center gap-2 rounded-md border border-dashed border-border-strong text-small text-subtle-foreground outline-none hover:border-primary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() => fileRef.current?.click()}
+          >
+            <UploadIcon className="size-4" aria-hidden="true" />
+            {dragging ? text.dropToUpload : text.dropHint}
+          </button>
+        )}
       </div>
 
       <ConfirmDialog
@@ -249,15 +360,15 @@ interface FilePreview {
 function ImagePreviewDialog({ preview, onClose }: { preview: FilePreview | null; onClose(): void }) {
   const text = useT().requirementDetail.materials;
   return (
-    <Dialog open={preview !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent size="lg" className="max-w-[min(1100px,calc(100vw-32px))]">
-        <DialogHeader>
-          <DialogTitle className="truncate">{preview?.name}</DialogTitle>
-          <DialogDescription className="sr-only">{text.imagePreview}</DialogDescription>
-        </DialogHeader>
+    <AdaptiveDialog open={preview !== null} onOpenChange={(open) => !open && onClose()}>
+      <AdaptiveDialogContent size="lg" className="max-w-[min(1100px,calc(100vw-32px))]">
+        <AdaptiveDialogHeader>
+          <AdaptiveDialogTitle className="truncate">{preview?.name}</AdaptiveDialogTitle>
+          <AdaptiveDialogDescription className="sr-only">{text.imagePreview}</AdaptiveDialogDescription>
+        </AdaptiveDialogHeader>
         {preview === null ? null : <ImagePreview key={preview.url} name={preview.name} url={preview.url} />}
-      </DialogContent>
-    </Dialog>
+      </AdaptiveDialogContent>
+    </AdaptiveDialog>
   );
 }
 

@@ -244,4 +244,27 @@ export const requirements = {
       readable: "可以读取",
     },
   },
+  /** 手机端列表、筛选、长按 / 行尾操作面板（手机端适配 M2）。 */
+  mobile: {
+    allTab: "全部",
+    statusTabsLabel: "按状态筛选",
+    filterAll: "全部",
+    assigneeChip: (value: string) => `负责人：${value}`,
+    priorityChip: (value: string) => `优先级：${value}`,
+    sortUpdatedShort: "更新",
+    rowMeta: (status: string, assignee: string, sessions: number) =>
+      `${status} · ${assignee} · ${String(sessions)} 个会话`,
+    rowMore: (code: string) => `${code} 的更多操作`,
+    rowHint: "长按需求或点行尾「…」可直接改状态，代替看板拖拽",
+    menuSubtitle: (status: string, assignee: string) => `当前：${status} · ${assignee}`,
+    changeStatus: "修改状态",
+    changePriority: "修改优先级",
+    assignTo: "指派负责人",
+    startSession: "基于此需求开始会话",
+    copyCode: "复制编号",
+    codeCopied: (code: string) => `已复制 ${code}`,
+    copyFailed: "没能复制到剪贴板",
+    priorityBadge: (label: string) => `${label}优先级`,
+    createSubmitShort: "创建",
+  },
 };

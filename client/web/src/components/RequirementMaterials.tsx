@@ -225,9 +225,9 @@ function PanelHeader({
 }) {
   const label = useT().workbench.requirement.refresh;
   return (
-    <div className="flex min-h-7 items-center gap-1">
+    <div className="flex min-h-7 items-center gap-1 max-md:min-h-11">
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">{children}</div>
-      <Button size="icon-sm" variant="ghost" aria-label={label} title={label} loading={refreshing} onClick={onRefresh} data-testid="requirement-panel-refresh">
+      <Button size="icon-sm" variant="ghost" className="max-md:size-11" aria-label={label} title={label} loading={refreshing} onClick={onRefresh} data-testid="requirement-panel-refresh">
         <RefreshCwIcon />
       </Button>
       {actions}
@@ -237,7 +237,7 @@ function PanelHeader({
 
 function OpenPageButton({ href, label, onNavigate }: { href: string; label: string; onNavigate(path: string): void }) {
   return (
-    <Button asChild size="icon-sm" variant="ghost">
+    <Button asChild size="icon-sm" variant="ghost" className="max-md:size-11">
       <a href={href} aria-label={label} title={label} data-testid="requirement-material-open" onClick={inAppClick(href, onNavigate)}>
         <Maximize2Icon />
       </a>
@@ -649,7 +649,7 @@ function AttachmentRow({ attachment, index }: { attachment: RequirementsAttachme
     .join(" · ");
   return (
     <li
-      className="flex min-h-9 items-center gap-2 rounded-sm border border-border px-2.5 py-1.5"
+      className="flex min-h-9 items-center gap-2 rounded-sm border border-border px-2.5 py-1.5 max-md:min-h-12 max-md:bg-card max-md:px-3 max-md:py-2"
       data-testid="requirement-material-attachment"
       data-index={index}
     >
@@ -665,7 +665,7 @@ function AttachmentRow({ attachment, index }: { attachment: RequirementsAttachme
         </a>
         <span className="truncate text-caption text-subtle-foreground" title={formatDateTime(attachment.createdAt)}>{meta}</span>
       </span>
-      <Button asChild size="icon-sm" variant="ghost">
+      <Button asChild size="icon-sm" variant="ghost" className="max-md:size-11">
         <a href={downloadUrl} download={attachment.fileName} aria-label={text.download(attachment.fileName)}>
           <DownloadIcon />
         </a>

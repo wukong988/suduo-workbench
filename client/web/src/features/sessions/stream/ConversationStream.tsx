@@ -12,6 +12,7 @@ import type { TimelineEntry, TimelineNotice } from "../../../event-projection/ti
 import { useCarried, useCarrySource, useT } from "../../../i18n/provider.js";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
+import { useLayoutTier } from "../../../ui/layout-tier.js";
 import { buildTimelineRoundIndex, resolveSessionMessageSelection } from "../room-share-card.js";
 import { TurnView, type TurnViewActions } from "./TurnView.js";
 import { StreamUserEntry, type NoticeCardTarget, type NoticeStreamContext } from "./NoticeMessage.js";
@@ -58,6 +59,7 @@ export function ConversationStream({
   delegatedFromAgent?: string | null;
 }) {
   const t = useT();
+  const phone = useLayoutTier() === "phone";
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   // 读到一半往上翻着时切换语言（别的标签页改的）：重建后回到原来的位置，不跳到底部（i18n/carry.ts）。
@@ -70,6 +72,7 @@ export function ConversationStream({
     // 只在挂载时回到原位；之后照常由滚动决定贴不贴底。
   }, []);
   const [showPill, setShowPill] = useState(false);
+  const [scrolledUp, setScrolledUp] = useState(false);
   const virtual = timeline.length > VIRTUALIZE_AFTER;
 
   const virtualizer = useVirtualizer({
@@ -118,7 +121,12 @@ export function ConversationStream({
     const element = scrollRef.current;
     if (element === null) return;
     atBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < NEAR_BOTTOM_PX;
-    if (atBottom.current) setShowPill(false);
+    if (atBottom.current) {
+      setShowPill(false);
+      setScrolledUp(false);
+    } else if (phone) {
+      setScrolledUp(true);
+    }
   };
 
   // 这个会话现在有没有回合在跑：委派卡据此分「发起 Agent 正在验收」与「它没下结论就结束了」（主理与执行 4.16）。
@@ -297,7 +305,7 @@ export function ConversationStream({
         className="min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]"
         data-testid="conversation-stream"
       >
-        <div ref={contentRef} className="mx-auto w-full max-w-[808px] px-6 pt-6 pb-4">
+        <div ref={contentRef} className="mx-auto w-full max-w-[808px] px-6 pt-6 pb-4 max-md:px-3 max-md:pt-3 max-md:pb-3">
           {historyLoading ? (
             <p className="m-0 mb-4 flex items-center justify-center gap-2 text-caption text-subtle-foreground" role="status">
               <Spinner size="sm" />
@@ -332,7 +340,25 @@ export function ConversationStream({
           )}
         </div>
       </div>
-      {showPill ? (
+      {phone ? (
+        scrolledUp || showPill ? (
+          <button
+            type="button"
+            data-testid="scroll-to-latest"
+            className="absolute right-3 bottom-3 inline-flex min-h-10 items-center gap-1.5 rounded-full border border-border bg-popover px-3.5 text-small font-medium text-foreground shadow-2 outline-none active:bg-popover-hover focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() => {
+              atBottom.current = true;
+              if (virtual && timeline.length > 0) virtualizer.scrollToIndex(timeline.length - 1, { align: "end" });
+              stickToBottom();
+              setShowPill(false);
+              setScrolledUp(false);
+            }}
+          >
+            <ArrowDownIcon className="size-4" aria-hidden="true" />
+            {t.conversation.mobile.stream.backToLatest}
+          </button>
+        ) : null
+      ) : showPill ? (
         <button
           type="button"
           className="absolute bottom-3 left-1/2 inline-flex h-7 -translate-x-1/2 items-center gap-1.5 rounded-full border border-border bg-popover px-3 text-caption font-medium text-foreground shadow-2 outline-none hover:bg-popover-hover focus-visible:ring-2 focus-visible:ring-ring"

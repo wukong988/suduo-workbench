@@ -21,9 +21,11 @@ import { resetUploadQueues } from "../features/requirements/upload-queue.js";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { MessageHost, showMessage } from "../ui/message.js";
 import { MyWorkPage, validateMyWorkSearch } from "../features/my-work/MyWorkPage.js";
+import { AttentionPage } from "../features/attention/AttentionPage.js";
 import { OverviewPage, validateOverviewSearch } from "../features/overview/OverviewPage.js";
 import { RoomsPage, validateRoomsSearch, type RoomsSearch } from "../features/rooms/RoomsPage.js";
 import { SessionsPage } from "../features/sessions/SessionsPage.js";
+import { SIDE_PANEL_TABS, type SidePanelTab } from "../components/ChangesPanel.js";
 import { sessionFilterParam, sessionSourceParam, type SessionFilter } from "../features/sessions/session-list.js";
 import { TrialPage } from "../features/trials/TrialPage.js";
 import { SettingsPage } from "../features/settings/SettingsPage.js";
@@ -41,6 +43,7 @@ import { BootFailure, BootSplash, RouteLoading } from "./pages/BootScreens.js";
 import { LoginPage } from "./pages/LoginPage.js";
 import { SetupPage, validateSetupSearch } from "./pages/SetupPage.js";
 import { pickProject, readLastProjectId, rememberProjectId, useProjects } from "./project-context.js";
+import { bindServiceWorkerNavigation } from "./push.js";
 import { queryKeys, settingsQuery } from "./queries.js";
 import { AppShell } from "./shell/AppShell.js";
 import { MobileSearchPage } from "./shell/mobile/MobileSearchPage.js";
@@ -63,6 +66,9 @@ declare module "@tanstack/react-router" {
 function RootLayout() {
   const settings = useQuery(settingsQuery);
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  // 接收 Service Worker 点击推送通知后发来的站内跳转消息。
+  useEffect(() => bindServiceWorkerNavigation((url) => void navigate({ href: url })), [navigate]);
   // 按「已完成」的地址判断：导航进行中 <Outlet> 渲染的仍是旧地址的页面，拿新地址判断会让旧页面
   // （如首页跳转）在未登录时挂上一帧，与登录跳转互相踩踏，来回跳转到更新深度超限（React #185）。
   const location = useRouterState({ select: (state) => state.resolvedLocation ?? state.location });
@@ -161,6 +167,13 @@ const searchRoute = createRoute({
   component: MobileSearchPage,
 });
 
+/** 「需要我」精简列表页（手机端适配技术设计第六节 / §7.3；手机顶栏铃铛进入，电脑上直接访问也可用）。 */
+const attentionRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/attention",
+  component: AttentionPage,
+});
+
 /** 根路径：旧版 /?sessionId= 深链接转到会话，其余落在「我的工作」。 */
 function IndexRedirect() {
   const search = useSearch({ strict: false }) as { sessionId?: string };
@@ -257,6 +270,9 @@ function RequirementDetailRoute() {
 const requirementDetailRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: "/requirements/$number",
+  // 手机档描述全屏编辑页（手机端适配技术设计第四节）。
+  validateSearch: (search: Record<string, unknown>): { edit?: "description" } =>
+    search["edit"] === "description" ? { edit: "description" } : {},
   component: RequirementDetailRoute,
 });
 
@@ -355,6 +371,25 @@ type SessionsSearch = {
   member?: string;
 };
 
+/** 手机档检查面板与文件查看写在 URL 里（手机端适配技术设计第三节）：`panel` 标签、`file` 路径、`fileView` 查看方式。 */
+export type SessionInspectorSearch = {
+  panel?: SidePanelTab;
+  file?: string;
+  fileView?: "diff" | "preview" | "patch";
+};
+
+function sessionInspectorSearch(search: Record<string, unknown>): SessionInspectorSearch {
+  const panel = search["panel"];
+  if (typeof panel !== "string" || !(SIDE_PANEL_TABS as readonly string[]).includes(panel)) return {};
+  const file = typeof search["file"] === "string" && search["file"].trim() !== "" ? search["file"] : undefined;
+  const fileView = search["fileView"];
+  return {
+    panel: panel as SidePanelTab,
+    ...(file === undefined ? {} : { file }),
+    ...(file !== undefined && (fileView === "diff" || fileView === "preview" || fileView === "patch") ? { fileView } : {}),
+  };
+}
+
 /** 会话列表筛选与来源写在 URL 里（技术设计 §9.1；会话列表按来源分组与置顶 R1），可分享、可回退；「全部」不写。 */
 function sessionFilterSearch(search: Record<string, unknown>): Pick<SessionsSearch, "filter" | "source"> {
   const filter = sessionFilterParam(search["filter"]);
@@ -421,9 +456,10 @@ const sessionsRoute = createRoute({
 const sessionDetailRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/sessions/$sessionId",
-  validateSearch: (search: Record<string, unknown>): Pick<SessionsSearch, "filter" | "source" | "member"> => ({
+  validateSearch: (search: Record<string, unknown>): Pick<SessionsSearch, "filter" | "source" | "member"> & SessionInspectorSearch => ({
     ...sessionFilterSearch(search),
     ...(typeof search["member"] === "string" && search["member"].trim() !== "" ? { member: search["member"] } : {}),
+    ...sessionInspectorSearch(search),
   }),
   component: SessionsRoute,
 });
@@ -508,6 +544,7 @@ const routeTree = rootRoute.addChildren([
     indexRoute,
     myRoute,
     searchRoute,
+    attentionRoute,
     projectRoute.addChildren([projectIndexRoute, requirementsRoute, requirementDetailRoute, larkRecordRoute, overviewRoute, roomsRoute, roomRoute]),
     legacyRequirementsRoute,
     legacyRequirementDetailRoute,

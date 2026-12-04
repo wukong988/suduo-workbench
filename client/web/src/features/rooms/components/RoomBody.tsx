@@ -8,6 +8,7 @@ import { settingsQuery } from "../../../app/queries.js";
 import { classifyFailure } from "../../../feedback/classify.js";
 import { RegionError } from "../../../feedback/components/index.js";
 import { useT } from "../../../i18n/provider.js";
+import { useLayoutTier } from "../../../ui/layout-tier.js";
 import { useMediaQuery } from "../../../ui/use-breakpoint.js";
 import { EMPTY_MESSAGES } from "../model.js";
 import { NO_PANEL, type RoomPanelState } from "../panel.js";
@@ -18,6 +19,7 @@ import { useRoomReadMarker } from "../read-marker.js";
 import { clamp, SIDE_DEFAULT_WIDTH, SIDE_MIN_WIDTH, sideLayout } from "../window/geometry.js";
 import { readSideWidth, writeSideWidth } from "../window/prefs.js";
 import { MessageStream } from "./MessageStream.js";
+import { quoteMessageIntoDraft } from "./PhoneCardActions.js";
 import { RoomComposer } from "./RoomComposer.js";
 import { quoteToSessionPrefill, SendToSessionDialog, sendToSessionPrefill } from "./SendToSessionDialog.js";
 import { ThreadPanel } from "./ThreadPanel.js";
@@ -83,6 +85,13 @@ export function RoomBody({
       setSendTarget({ mode: "quote", prefill: quoteToSessionPrefill(room, message, selectedText, t) }),
     [room, t],
   );
+  const quoteToMainComposer = useCallback(
+    (message: RoomMessageDto) => {
+      quoteMessageIntoDraft(message, null, t);
+      document.querySelector<HTMLTextAreaElement>('[data-testid="room-composer-input"]')?.focus();
+    },
+    [t],
+  );
   const threadId = panel.thread;
 
   const thread =
@@ -127,6 +136,7 @@ export function RoomBody({
           onOpenRun={openRun}
           onSendToSession={sendMessageToSession}
           onQuoteToSession={quoteMessageToSession}
+          onQuoteToComposer={quoteToMainComposer}
           onViewState={onViewState}
           empty={
             <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-16 text-center" data-testid="room-empty">
@@ -137,7 +147,7 @@ export function RoomBody({
           }
         />
       )}
-      <div className={cn("shrink-0 pt-1", layout === "window" ? "px-3 pb-3" : "px-5 pb-4")}>
+      <div className={cn("shrink-0 pt-1", layout === "window" ? "px-3 pb-3" : "px-5 pb-4 max-md:px-0 max-md:pt-0 max-md:pb-0")}>
         <RoomComposer
           room={room}
           threadRootId={null}
@@ -164,9 +174,27 @@ export function RoomBody({
   );
 }
 
-/** 讨论页：右侧栏固定宽；窄屏浮在消息流上。 */
+/** 讨论页：右侧栏固定宽；平板浮在消息流上；手机全屏覆盖在房间上（技术设计 §5）。 */
 function PageSplit({ main, side, wide }: { main: ReactNode; side: ReactNode; wide: boolean }) {
+  const phone = useLayoutTier() === "phone";
   const sideBySide = useMediaQuery(SIDE_BY_SIDE_QUERY);
+  if (phone) {
+    return (
+      <div className="relative flex min-h-0 flex-1">
+        <div className="contents" inert={side !== null}>
+          {main}
+        </div>
+        {side === null ? null : (
+          <div
+            className="absolute inset-0 z-20 flex min-h-0 w-full flex-col bg-card"
+            data-mobile-fullscreen="true"
+          >
+            {side}
+          </div>
+        )}
+      </div>
+    );
+  }
   return (
     <div className="relative flex min-h-0 flex-1">
       {main}

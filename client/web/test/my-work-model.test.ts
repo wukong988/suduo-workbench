@@ -1,4 +1,5 @@
 import type {
+  AttentionItemDto,
   SessionListItemDto,
   RequirementListItemDto,
   WorkbenchActionDto,
@@ -6,6 +7,21 @@ import type {
 } from "@suduo/client-contracts";
 import { describe, expect, it } from "vitest";
 import { attentionItems, groupByStatus, mergeMyRequirements, recentChanges, sessionsToShow } from "../src/features/my-work/model.js";
+
+const serverItem = (
+  kind: AttentionItemDto["kind"],
+  id: string,
+  patch: Partial<AttentionItemDto> = {},
+): AttentionItemDto => ({
+  id,
+  kind,
+  title: `${kind}:${id}`,
+  summary: `summary:${id}`,
+  url: `/sessions/${id}`,
+  createdAt: 1_000,
+  directAction: null,
+  ...patch,
+});
 
 const working = (id: string, patch: Partial<WorkbenchRequirementDto> = {}): WorkbenchRequirementDto => ({
   requirementId: id,
@@ -46,16 +62,34 @@ const assigned = (id: string, patch: Partial<RequirementListItemDto> = {}) =>
   }) as RequirementListItemDto & { projectName: string | null };
 
 describe("我的工作 · 需要你处理", () => {
-  it("按紧急程度：等你确认 > 上一轮失败 > 评审意见待处理 > 开工后需求有变化 > 代码目录失效", () => {
+  it("按紧急程度：待批准 > 失败 > 评审 / 委派待验收 > @ 我 / 改动提案 > 需求变化 > 代码目录失效，且忽略 workbench 重复项", () => {
+    const server: AttentionItemDto[] = [
+      serverItem("change_proposal", "cp1", { createdAt: 4 }),
+      serverItem("failed_turn", "f1", { createdAt: 5 }),
+      serverItem("approval", "a1", { createdAt: 1 }),
+      serverItem("review", "rv1", { createdAt: 9 }),
+      serverItem("delegation_verdict", "d1", { createdAt: 7 }),
+      serverItem("room_mention", "m1", { createdAt: 8 }),
+    ];
     const actions: WorkbenchActionDto[] = [
       { kind: "invalid_mapping", remoteProjectId: "p2", localProjectId: null, projectName: "支付", message: "目录不存在" },
+      // 与服务端汇总重复的三类应被忽略
       { kind: "failed_turn", sessionId: "s2", sessionTitle: "失败的", localProjectId: "l1", projectName: "订单", lastActivityAt: 5 },
       { kind: "pending_approval", sessionId: "s1", sessionTitle: "等确认", localProjectId: "l1", projectName: "订单", pendingApprovals: 2, lastActivityAt: 1 },
       { kind: "pending_review", reviewId: "rv1", sessionId: "s3", sessionTitle: "被评的", localProjectId: "l1", projectName: "订单", agentName: "Codex", findings: 3, finishedAt: 9 },
     ];
-    const items = attentionItems(actions, [working("r1", { drift: true }), working("r2")]);
-    expect(items.map((item) => item.kind)).toEqual(["pending_approval", "failed_turn", "pending_review", "drift", "invalid_mapping"]);
-    expect(items[2]!.key).toBe("review:rv1");
+    const items = attentionItems(server, actions, [working("r1", { drift: true }), working("r2")]);
+    expect(items.map((item) => item.kind)).toEqual([
+      "approval",
+      "failed_turn",
+      "review",
+      "delegation_verdict",
+      "room_mention",
+      "change_proposal",
+      "drift",
+      "invalid_mapping",
+    ]);
+    expect(items[2]!.key).toBe("attention:rv1");
   });
 
   it("我负责的需求有新评论、按节奏停滞较久也要处理；顺序：确认 > 失败 > 新评论 > 需求变化 > 停滞 > 目录失效", () => {
@@ -68,18 +102,18 @@ describe("我的工作 · 需要你处理", () => {
       ],
       [],
     );
+    const server: AttentionItemDto[] = [serverItem("approval", "a1", { createdAt: 1 })];
     const actions: WorkbenchActionDto[] = [
       { kind: "invalid_mapping", remoteProjectId: "p2", localProjectId: null, projectName: "支付", message: "目录不存在" },
-      { kind: "pending_approval", sessionId: "s1", sessionTitle: "等确认", localProjectId: "l1", projectName: "订单", pendingApprovals: 1, lastActivityAt: 1 },
     ];
-    const items = attentionItems(actions, [working("r1", { drift: true })], mine, now);
-    expect(items.map((item) => item.kind)).toEqual(["pending_approval", "new_comments", "drift", "stale", "invalid_mapping"]);
+    const items = attentionItems(server, actions, [working("r1", { drift: true })], mine, now);
+    expect(items.map((item) => item.kind)).toEqual(["approval", "new_comments", "drift", "stale", "invalid_mapping"]);
     const stale = items.find((item) => item.kind === "stale");
     expect(stale?.kind === "stale" ? [stale.requirement.id, stale.days] : null).toEqual(["r-stale", 9]);
   });
 
   it("区块不可用时不报错，按空处理", () => {
-    expect(attentionItems(null, null)).toEqual([]);
+    expect(attentionItems(null, null, null)).toEqual([]);
   });
 });
 

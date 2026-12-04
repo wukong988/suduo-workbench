@@ -12,9 +12,14 @@ import {
   AlertDialogFooter,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import {
+  AdaptiveMenu,
+  AdaptiveMenuContent,
+  AdaptiveMenuItem,
+  AdaptiveMenuTrigger,
+} from "@/components/ui/adaptive-menu";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -193,6 +198,7 @@ export function ShareAgentPanel({ room, meId }: { room: RoomDto; meId: string | 
                 <Button
                   size="sm"
                   variant="primary"
+                  className="max-md:min-h-11"
                   loading={resolve.isPending && resolve.variables?.requestId === item.id && resolve.variables.action === "accept"}
                   onClick={() => resolve.mutate({ requestId: item.id, action: "accept", duration: incomingDuration })}
                 >
@@ -201,6 +207,7 @@ export function ShareAgentPanel({ room, meId }: { room: RoomDto; meId: string | 
                 <Button
                   size="sm"
                   variant="ghost"
+                  className="max-md:min-h-11"
                   onClick={() => resolve.mutate({ requestId: item.id, action: "ignore" })}
                 >
                   {t.rooms.share.ignore}
@@ -264,6 +271,7 @@ function RequestableRow({
       <Button
         size="sm"
         variant="ghost"
+        className="max-md:min-h-11"
         disabled={requested || disabled}
         loading={busy}
         aria-label={requested ? t.rooms.share.requestedLabel(label) : t.rooms.share.requestLabel(label)}
@@ -486,16 +494,16 @@ function ShareAnotherAgent({
   );
   if (candidates.length === 0) return null;
   return (
-    <DropdownMenu modal={false}>
-      <DropdownMenuTrigger asChild>
-        <Button size="sm" variant="ghost" className="self-start" disabled={disabled} aria-label={text.shareAnotherLabel} data-testid="share-another-agent">
+    <AdaptiveMenu modal={false}>
+      <AdaptiveMenuTrigger asChild>
+        <Button size="sm" variant="ghost" className="self-start max-md:min-h-11" disabled={disabled} aria-label={text.shareAnotherLabel} data-testid="share-another-agent">
           <PlusIcon />
           {text.shareAnother}
         </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-56">
+      </AdaptiveMenuTrigger>
+      <AdaptiveMenuContent align="start" title={text.shareAnother} className="w-56">
         {candidates.map((agent) => (
-          <DropdownMenuItem
+          <AdaptiveMenuItem
             key={agent.id}
             disabled={!isUsable(agent) || agent.roomShareable === false}
             data-testid={`share-another-${agent.id}`}
@@ -510,10 +518,10 @@ function ShareAnotherAgent({
                     agent.displayName,
                     agent.enabled ? t.agents.section.status[agent.status] : t.agents.section.reason.disabled,
                   )}
-          </DropdownMenuItem>
+          </AdaptiveMenuItem>
         ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+      </AdaptiveMenuContent>
+    </AdaptiveMenu>
   );
 }
 
@@ -705,7 +713,7 @@ function MySessionRow({
       </div>
       {listedShare === null ? null : (
         <Input
-          className="h-7 text-caption"
+          className="h-7 text-caption max-md:h-11 max-md:text-[16px]"
           value={draftName}
           disabled={disabled}
           placeholder={text.namePlaceholder}

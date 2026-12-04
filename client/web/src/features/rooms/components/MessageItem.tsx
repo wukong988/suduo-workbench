@@ -1,7 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import type { AgentRunSummaryDto, RoomMessageDto, UserSummaryDto } from "@suduo/cloud-contracts";
-import { BotIcon, ChevronRightIcon, MessageSquareReplyIcon, MoreHorizontalIcon, SendIcon } from "lucide-react";
+import { BotIcon, ChevronRightIcon, CopyIcon, MessageSquareReplyIcon, MoreHorizontalIcon, QuoteIcon, SendIcon } from "lucide-react";
 import { memo, useMemo, useState, type ReactNode } from "react";
+import {
+  AdaptiveMenu,
+  AdaptiveMenuContent,
+  AdaptiveMenuItem,
+  AdaptiveMenuTrigger,
+} from "@/components/ui/adaptive-menu";
 import { Badge } from "@/components/ui/badge";
 import {
   DropdownMenu,
@@ -12,13 +18,17 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { avatarTone } from "@/components/ui/avatar";
+import { useLayoutTier } from "../../../ui/layout-tier.js";
 import { Markdown } from "../../../ui/markdown.js";
+import { showMessage } from "../../../ui/message.js";
+import { useLongPress } from "../../../ui/use-long-press.js";
 import { useT } from "../../../i18n/provider.js";
 import { UserAvatar } from "../../requirements/components/UserAvatar.js";
-import { mentionHighlights, messageAuthorName, systemMessageText } from "../model.js";
+import { mentionHighlights, messageAuthorName, messagePreview, systemMessageText } from "../model.js";
 import type { PendingRoomMessage } from "../pending.js";
 import { agentsQuery, roomSessionSharesQuery } from "../queries.js";
 import { ReplyProposals, RunProposals } from "./ChangeProposalCard.js";
+import { quoteMessageIntoDraft } from "./PhoneCardActions.js";
 import { RoomFiles } from "./RoomFile.js";
 import { RoomShareCard } from "./RoomShareCard.js";
 import { RunCard, RunStatusLine } from "./RunStatusLine.js";
@@ -52,6 +62,7 @@ export const MessageItem = memo(function MessageItem({
   onOpenThread,
   onOpenRun,
   onSendToSession,
+  onQuoteToComposer,
 }: {
   message: RoomMessageDto;
   /** 与上一条同一作者、相隔很近：省掉头像和名字。 */
@@ -62,9 +73,16 @@ export const MessageItem = memo(function MessageItem({
   onOpenRun(run: AgentRunSummaryDto): void;
   /** 把这条消息（或话题）发到我的会话（A2）；未传时不显示消息菜单。 */
   onSendToSession?(message: RoomMessageDto): void;
+  /** 手机端消息菜单「引用到输入框」。 */
+  onQuoteToComposer?(message: RoomMessageDto): void;
 }) {
   const t = useT();
+  const phone = useLayoutTier() === "phone";
   const [menuOpen, setMenuOpen] = useState(false);
+  const longPress = useLongPress({
+    onLongPress: () => setMenuOpen(true),
+    disabled: !phone || message.authorKind === "system",
+  });
   // @Agent / @会话的高亮按列表拼出写法：只有包含对应提及的消息才取列表（与输入框共用缓存）。
   const mentionsAgent = message.mentions.some((mention) => mention.kind === "agent");
   const mentionsSession = message.mentions.some((mention) => mention.kind === "session");
@@ -76,7 +94,7 @@ export const MessageItem = memo(function MessageItem({
   );
   if (message.authorKind === "system") {
     return (
-      <div className="px-5 py-1.5 text-center text-caption text-subtle-foreground" data-testid="room-message" data-message-id={message.id} data-seq={message.seq} data-kind="system">
+      <div className="px-5 py-1.5 text-center text-caption text-subtle-foreground max-md:px-4" data-testid="room-message" data-message-id={message.id} data-seq={message.seq} data-kind="system">
         {systemMessageText(message, t)}
       </div>
     );
@@ -85,6 +103,138 @@ export const MessageItem = memo(function MessageItem({
   const time = formatClock(message.createdAt);
   const thread = message.thread;
   const hasActions = variant === "stream" || onSendToSession !== undefined;
+  const hasBody = message.body.trim() !== "";
+
+  if (phone) {
+    const preview = messagePreview(message, t);
+    const menuSubtitle = preview === "" ? name : t.rooms.requirementRooms.lastMessage(name, preview);
+    const copyBody = () => {
+      if (!hasBody) return;
+      void navigator.clipboard
+        .writeText(message.body)
+        .then(() => showMessage(t.rooms.message.copied, "success"))
+        .catch(() => showMessage(t.rooms.message.copyFailed, "warning"));
+    };
+    const quoteBody = () => {
+      if (!hasBody) return;
+      if (onQuoteToComposer !== undefined) {
+        onQuoteToComposer(message);
+      } else {
+        quoteMessageIntoDraft(message, variant === "thread" ? (message.threadRootId ?? message.id) : null, t);
+      }
+    };
+    return (
+      <article
+        className={cn(
+          "relative mx-3 my-1.5 flex flex-col gap-2 rounded-lg border bg-card px-3 py-2.5 transition-colors",
+          menuOpen ? "border-primary ring-1 ring-primary" : "border-border",
+        )}
+        aria-label={t.rooms.message.label(name, time)}
+        data-testid="room-message"
+        data-message-id={message.id}
+        data-seq={message.seq}
+        data-kind={message.authorKind}
+        onPointerDown={(event) => {
+          // 点按消息里的按钮或链接时不触发长按菜单。
+          if (event.target instanceof Element && event.target.closest("button, a, input, textarea, [role='button']") !== null) {
+            return;
+          }
+          longPress.onPointerDown(event);
+        }}
+        onPointerMove={longPress.onPointerMove}
+        onPointerUp={longPress.onPointerUp}
+        onPointerCancel={longPress.onPointerCancel}
+        onContextMenu={longPress.onContextMenu}
+      >
+        <div className="flex items-start gap-2.5">
+          <div className="w-7 shrink-0 pt-0.5">
+            {message.agent !== null ? <AgentAvatar owner={message.agent.owner} /> : <UserAvatar user={message.author} size="lg" />}
+          </div>
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <header className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate text-small font-semibold text-foreground">{name}</span>
+              {message.agent === null ? null : <Badge variant="primary" className="h-4 shrink-0 px-1">Agent</Badge>}
+              <span className="flex-1" />
+              <time className="shrink-0 text-caption text-subtle-foreground" dateTime={message.createdAt} title={formatDateTime(message.createdAt)}>
+                {time}
+              </time>
+              <AdaptiveMenu open={menuOpen} onOpenChange={setMenuOpen}>
+                <AdaptiveMenuTrigger asChild>
+                  <button
+                    type="button"
+                    className="-my-2 -mr-2 inline-flex size-11 shrink-0 items-center justify-center rounded-sm text-subtle-foreground outline-none transition-colors active:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                    aria-label={t.rooms.message.moreActions}
+                    data-testid="room-message-menu"
+                  >
+                    <MoreHorizontalIcon className="size-4.5" aria-hidden="true" />
+                  </button>
+                </AdaptiveMenuTrigger>
+                <AdaptiveMenuContent align="end" title={t.rooms.message.actionsTitle} subtitle={menuSubtitle}>
+                  {variant === "stream" ? (
+                    <AdaptiveMenuItem data-testid="room-message-reply" onSelect={() => onOpenThread(message.id)}>
+                      <MessageSquareReplyIcon aria-hidden="true" />
+                      {t.rooms.message.replyThread}
+                    </AdaptiveMenuItem>
+                  ) : null}
+                  {onSendToSession === undefined ? null : (
+                    <AdaptiveMenuItem data-testid="room-message-send-to-session" onSelect={() => onSendToSession(message)}>
+                      <SendIcon aria-hidden="true" />
+                      {t.rooms.message.sendToSession}
+                    </AdaptiveMenuItem>
+                  )}
+                  {hasBody ? (
+                    <AdaptiveMenuItem data-testid="room-message-quote" onSelect={quoteBody}>
+                      <QuoteIcon aria-hidden="true" />
+                      {t.rooms.message.quoteToComposer}
+                    </AdaptiveMenuItem>
+                  ) : null}
+                  {hasBody ? (
+                    <AdaptiveMenuItem data-testid="room-message-copy" onSelect={copyBody}>
+                      <CopyIcon aria-hidden="true" />
+                      {t.rooms.message.copyText}
+                    </AdaptiveMenuItem>
+                  ) : null}
+                </AdaptiveMenuContent>
+              </AdaptiveMenu>
+            </header>
+            {hasBody ? (
+              <div className="min-w-0 text-body break-words text-foreground" data-room-message-body="" data-message-id={message.id}>
+                <Markdown text={message.body} highlights={highlights} />
+              </div>
+            ) : null}
+          </div>
+        </div>
+        {message.shareCard == null ? null : (
+          <RoomShareCard card={message.shareCard} roomId={message.roomId} messageId={message.id} />
+        )}
+        <RoomFiles files={message.files} />
+        {message.agent === null ? null : <ReplyProposals messageId={message.id} />}
+        {variant === "stream"
+          ? message.runs.map((run) => <RunStatusLine key={run.id} run={run} meId={meId} onOpen={() => onOpenThread(run.threadRootId)} />)
+          : message.runs.length === 0
+            ? null
+            : (
+                <div className="flex flex-col gap-1.5">
+                  {message.runs.map((run) => (
+                    <div key={run.id} className="flex flex-col">
+                      <RunCard run={run} meId={meId} onViewDetail={() => onOpenRun(run)} />
+                      <RunProposals run={run} />
+                    </div>
+                  ))}
+                </div>
+              )}
+        {variant === "stream" && thread !== null && thread.replyCount > 0 ? (
+          <ThreadSummary
+            count={thread.replyCount}
+            lastReplyAt={thread.lastReplyAt}
+            repliers={thread.lastRepliers}
+            onOpen={() => onOpenThread(message.id)}
+          />
+        ) : null}
+      </article>
+    );
+  }
+
   return (
     <article
       className={cn("group/msg relative flex gap-3 px-5 hover:bg-muted/50 focus-within:bg-muted/50", compact ? "py-0.5" : "pt-2 pb-1")}
@@ -204,7 +354,7 @@ function ThreadSummary({
   return (
     <button
       type="button"
-      className="mt-1 inline-flex h-7 max-w-full items-center gap-2 self-start rounded-sm px-1.5 text-caption outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+      className="mt-1 inline-flex h-7 max-w-full items-center gap-2 self-start rounded-sm px-1.5 text-caption outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring max-md:mt-0 max-md:min-h-11 max-md:px-2"
       onClick={onOpen}
       data-testid="thread-summary"
     >
@@ -228,7 +378,7 @@ export function PendingMessageItem({ pending }: { pending: PendingRoomMessage })
   const name = pending.author?.displayName ?? t.rooms.message.me;
   return (
     <article
-      className="flex gap-3 px-5 pt-2 pb-1 opacity-60"
+      className="flex gap-3 px-5 pt-2 pb-1 opacity-60 max-md:mx-3 max-md:my-1.5 max-md:rounded-lg max-md:border max-md:border-border max-md:bg-card max-md:px-3 max-md:py-2.5"
       aria-busy="true"
       aria-label={t.rooms.message.pendingLabel(name)}
       data-testid="room-message-pending"

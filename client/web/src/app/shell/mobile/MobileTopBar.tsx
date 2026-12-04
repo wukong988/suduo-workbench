@@ -155,7 +155,7 @@ export function MobileTopBar({
             data-testid="mobile-topbar-attention"
             onClick={() => {
               if (onAttentionClick !== undefined) onAttentionClick();
-              else void navigate({ to: "/my" });
+              else void navigate({ to: "/attention" });
             }}
             className="relative inline-flex size-11 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none transition-colors active:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
           >

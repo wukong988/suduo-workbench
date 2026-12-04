@@ -1,5 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { isPhone } from "../../../ui/layout-tier.js";
 import { NO_PANEL, searchFromPanel, type RoomPanelState } from "../panel.js";
 
 /**
@@ -71,6 +72,7 @@ export function useRoomWindowState(): RoomWindowState | null {
 
 export function isNarrowViewport(): boolean {
   if (typeof window === "undefined") return false;
+  if (isPhone()) return true;
   return typeof window.matchMedia === "function" ? window.matchMedia(NARROW_VIEWPORT_QUERY).matches : window.innerWidth < 640;
 }
 

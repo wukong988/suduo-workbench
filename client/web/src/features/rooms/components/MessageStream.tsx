@@ -63,6 +63,7 @@ export function MessageStream({
   onOpenRun,
   onSendToSession,
   onQuoteToSession,
+  onQuoteToComposer,
   onViewState,
   empty,
 }: {
@@ -75,6 +76,7 @@ export function MessageStream({
   onOpenRun(run: AgentRunSummaryDto): void;
   onSendToSession?(message: RoomMessageDto): void;
   onQuoteToSession?(message: RoomMessageDto, selectedText: string): void;
+  onQuoteToComposer?(message: RoomMessageDto): void;
   /** 滚动 / 内容变化时回报「是否在底部、看到的最大序号」，用来记已读。 */
   onViewState(state: { atBottom: boolean; maxSeq: number }): void;
   empty: ReactNode;
@@ -179,6 +181,7 @@ export function MessageStream({
             onOpenThread={onOpenThread}
             onOpenRun={onOpenRun}
             {...(onSendToSession === undefined ? {} : { onSendToSession })}
+            {...(onQuoteToComposer === undefined ? {} : { onQuoteToComposer })}
           />
         );
       case "pending":
@@ -218,15 +221,15 @@ export function MessageStream({
       <div
         ref={scrollRef}
         onScroll={onScroll}
-        className="min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]"
+        className="min-h-0 flex-1 overflow-y-auto [overflow-anchor:none] max-md:bg-background"
         role="log"
         aria-label={t.rooms.stream.label}
         data-testid="room-message-stream"
       >
-        <div ref={contentRef} className="flex min-h-full flex-col justify-end pt-3 pb-2">
+        <div ref={contentRef} className="flex min-h-full flex-col justify-end pt-3 pb-2 max-md:pt-2">
           {data.hasMoreBefore ? (
             <div className="flex justify-center py-2">
-              <Button size="sm" variant="ghost" loading={loadingOlder} onClick={loadOlder} data-testid="room-load-older">
+              <Button size="sm" variant="ghost" className="max-md:min-h-11" loading={loadingOlder} onClick={loadOlder} data-testid="room-load-older">
                 {t.rooms.stream.loadOlder}
               </Button>
             </div>
@@ -260,7 +263,7 @@ export function MessageStream({
       {showPill ? (
         <button
           type="button"
-          className="absolute bottom-3 left-1/2 inline-flex h-7 -translate-x-1/2 items-center gap-1.5 rounded-full border border-border bg-popover px-3 text-caption font-medium text-foreground shadow-2 outline-none hover:bg-popover-hover focus-visible:ring-2 focus-visible:ring-ring"
+          className="absolute bottom-3 left-1/2 inline-flex h-7 -translate-x-1/2 items-center gap-1.5 rounded-full border border-border bg-popover px-3 text-caption font-medium text-foreground shadow-2 outline-none hover:bg-popover-hover focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11 max-md:px-4 max-md:text-small"
           data-testid="room-new-messages"
           onClick={() => {
             atBottom.current = true;

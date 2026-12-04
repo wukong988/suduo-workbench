@@ -7,12 +7,12 @@ import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+  AdaptiveMenu,
+  AdaptiveMenuContent,
+  AdaptiveMenuItem,
+  AdaptiveMenuSeparator,
+  AdaptiveMenuTrigger,
+} from "@/components/ui/adaptive-menu";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "../../../api/client.js";
@@ -141,8 +141,8 @@ export function LarkRoomButton({ row, place = "peek" }: { row: LarkRowRef; place
 
   return (
     <>
-      <DropdownMenu modal={false}>
-        <DropdownMenuTrigger asChild>
+      <AdaptiveMenu modal={false}>
+        <AdaptiveMenuTrigger asChild>
           <Button
             variant="secondary"
             aria-label={text.menuLabel(active.length, unread, mentioned)}
@@ -156,11 +156,11 @@ export function LarkRoomButton({ row, place = "peek" }: { row: LarkRowRef; place
             <UnreadBadge count={unread} />
             <ChevronDownIcon className="size-3.5! text-subtle-foreground" />
           </Button>
-        </DropdownMenuTrigger>
+        </AdaptiveMenuTrigger>
         {/* 选了讨论后焦点交给悬浮窗口的输入框，不还给按钮：否则接着打字会被看板的单键快捷键拿走。 */}
-        <DropdownMenuContent align="end" className="w-64" onCloseAutoFocus={(event) => event.preventDefault()}>
+        <AdaptiveMenuContent align="end" title={text.enter} className="w-64" onCloseAutoFocus={(event) => event.preventDefault()}>
           {active.map((room) => (
-            <DropdownMenuItem
+            <AdaptiveMenuItem
               key={room.id}
               aria-label={roomAccessibleLabel(room, t)}
               onSelect={() => roomWindow.open(room.projectId, room.id)}
@@ -171,15 +171,15 @@ export function LarkRoomButton({ row, place = "peek" }: { row: LarkRowRef; place
               <span className="min-w-0 flex-1 truncate">{room.name}</span>
               {room.viewer.mentionCount > 0 ? <MentionBadge /> : null}
               <UnreadBadge count={room.viewer.unreadCount} />
-            </DropdownMenuItem>
+            </AdaptiveMenuItem>
           ))}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => setCreating(true)} data-testid="lark-new-room">
+          <AdaptiveMenuSeparator />
+          <AdaptiveMenuItem onSelect={() => setCreating(true)} data-testid="lark-new-room">
             <PlusIcon />
             {text.newRoom}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+          </AdaptiveMenuItem>
+        </AdaptiveMenuContent>
+      </AdaptiveMenu>
       {dialog}
     </>
   );

@@ -128,6 +128,7 @@ export function usePageChrome(chrome: PageChrome | null): void {
 /** 页面尚未登记标题时，按当前路由给出默认标题。 */
 export function defaultTitleForPath(pathname: string, t: Messages): string {
   if (pathname === "/search") return t.shell.mobile.searchTitle;
+  if (pathname === "/attention") return t.shell.mobile.attention;
   const settingsMatch = /^\/settings\/([^/]+)/.exec(pathname);
   if (settingsMatch !== null && isSettingsSection(settingsMatch[1])) {
     return sectionMeta(settingsMatch[1], t).title;

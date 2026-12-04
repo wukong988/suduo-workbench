@@ -46,6 +46,8 @@ export const rooms = {
     requirementHint: "需求下的讨论在需求详情里新建。",
     /** 讨论列表跟着当前看板（R14）：分段选择的读屏名。 */
     scopeLabel: "按看板筛选讨论",
+    /** 手机端房间列表里的「@ 我」标记。 */
+    mentionMe: "@ 我",
   },
   header: {
     archivedToast: (name: string) => `已归档「${name}」`,
@@ -67,6 +69,13 @@ export const rooms = {
     rename: "改名…",
     archive: "归档",
     unarchive: "取消归档",
+    /** 手机端房间顶栏副标题与「⋯」菜单项。 */
+    subtitle: (members: number, sharedAgents: number) =>
+      sharedAgents > 0 ? `${String(members)} 位成员 · ${String(sharedAgents)} 个共享 Agent` : `${String(members)} 位成员`,
+    membersItem: (count: number) => `成员（${String(count)}）`,
+    sharedAgentsItem: (count: number) => (count > 0 ? `共享 Agent（${String(count)}）` : "共享 Agent"),
+    viewRequirement: (code: string) => `查看需求 ${code}`,
+    viewLarkRow: "查看 Lark 行详情",
   },
   rename: {
     title: "给讨论改名",
@@ -122,6 +131,13 @@ export const rooms = {
     reply: "回复",
     moreActions: "更多操作",
     sendToSession: "发到我的会话…",
+    /** 手机端消息长按 / 「…」操作面板。 */
+    actionsTitle: "消息操作",
+    replyThread: "回复（进入话题）",
+    quoteToComposer: "引用到输入框",
+    copyText: "复制文字",
+    copied: "已复制消息文字",
+    copyFailed: "没能复制，请手动选取",
     /** 发送中的占位取不到自己名字时的称呼。 */
     me: "我",
     pendingLabel: (name: string) => `${name}，发送中`,
@@ -168,6 +184,14 @@ export const rooms = {
     waitForUpload: "等文件传完再发送",
     sendTitle: "发送（Enter）",
     send: "发送",
+    /** 手机端输入框「＋」面板与占位文案。 */
+    moreTitle: "添加",
+    moreLabel: "添加附件或 @",
+    takePhoto: "拍照",
+    photoLibrary: "相册",
+    chooseFile: "文件",
+    mentionAction: "@ 提及",
+    placeholderMobile: "发消息，@ 成员或 Agent…",
     file: {
       retry: (name: string) => `重新上传 ${name}`,
       remove: (name: string) => `移除 ${name}`,
@@ -696,5 +720,10 @@ export const rooms = {
     sharedBy: (name: string) => `分享人：${name}`,
     retractedBy: (name: string) => `已由 ${name} 撤回`,
     retractedFallback: "已撤回",
+  },
+  /** 手机端卡片按钮超出 2 个时的「更多」菜单。 */
+  card: {
+    more: "更多",
+    moreActions: "更多操作",
   },
 };

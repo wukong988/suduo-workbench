@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
+import { useLayoutTier } from "../ui/layout-tier.js";
 
 /**
  * 选区浮动工具栏（讨论与会话互通 A3 / S3 共用）：
@@ -69,6 +70,7 @@ export function SelectionToolbar({
   ariaLabel,
   disabled = false,
 }: SelectionToolbarProps) {
+  const phone = useLayoutTier() === "phone";
   const [state, setState] = useState<ToolbarState | null>(null);
   const actionsRef = useRef(actions);
   const resolveRef = useRef(resolve);
@@ -190,7 +192,12 @@ export function SelectionToolbar({
       aria-label={ariaLabel}
       data-testid="selection-toolbar"
       data-mode={state.notice !== null ? "notice" : "actions"}
-      style={{ top: state.top, left: state.left }}
+      data-placement={phone ? "bottom" : state.placement}
+      style={
+        phone
+          ? { bottom: "calc(var(--keyboard-inset, 0px) + var(--safe-bottom, 0px) + 12px)" }
+          : { top: state.top, left: state.left }
+      }
       onKeyDown={onToolbarKeyDown}
       onBlur={(event) => {
         if (toolbarRef.current?.contains(event.relatedTarget as Node | null)) return;
@@ -200,12 +207,17 @@ export function SelectionToolbar({
         }
       }}
       className={cn(
-        "fixed z-[70] flex -translate-x-1/2 items-center gap-1 rounded-md border border-border bg-popover p-1 shadow-3",
-        state.placement === "above" && "-translate-y-full",
+        phone
+          ? "fixed inset-x-3 z-[70] flex items-center gap-2 rounded-xl border border-border bg-popover p-1.5 shadow-3"
+          : "fixed z-[70] flex -translate-x-1/2 items-center gap-1 rounded-md border border-border bg-popover p-1 shadow-3",
+        !phone && state.placement === "above" && "-translate-y-full",
       )}
     >
       {state.notice !== null ? (
-        <span className="px-2 py-0.5 text-caption text-muted-foreground" data-testid="selection-toolbar-notice">
+        <span
+          className={cn("px-2 py-0.5 text-caption text-muted-foreground", phone && "w-full py-2 text-center text-small")}
+          data-testid="selection-toolbar-notice"
+        >
           {state.notice}
         </span>
       ) : (
@@ -215,7 +227,11 @@ export function SelectionToolbar({
             type="button"
             data-testid="selection-toolbar-action"
             data-action-id={action.id}
-            className="inline-flex h-7 items-center gap-1.5 rounded-sm px-2 text-caption font-medium text-foreground outline-none hover:bg-popover-hover focus-visible:ring-2 focus-visible:ring-ring"
+            className={cn(
+              phone
+                ? "inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg bg-muted px-3 text-small font-medium text-foreground outline-none active:bg-popover-hover focus-visible:ring-2 focus-visible:ring-ring"
+                : "inline-flex h-7 items-center gap-1.5 rounded-sm px-2 text-caption font-medium text-foreground outline-none hover:bg-popover-hover focus-visible:ring-2 focus-visible:ring-ring",
+            )}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => {
               const snapshot = state.snapshot;

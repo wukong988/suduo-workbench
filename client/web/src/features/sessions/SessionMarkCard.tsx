@@ -14,9 +14,11 @@ import { useT } from "../../i18n/provider.js";
 import { formatDateTime, formatRelativeTime } from "../../ui/format.js";
 import type { SessionUiStatus } from "../../ui/session-status.js";
 import { Button } from "@/components/ui/button";
+import { BottomSheet, BottomSheetContent, BottomSheetTitle } from "@/components/ui/bottom-sheet";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import { useLayoutTier } from "../../ui/layout-tier.js";
 import { larkRecordQuery } from "../lark/board/queries.js";
 import { requirementQuery } from "../requirements/queries.js";
 import type { GroupMarkCounts, SourceGroup } from "./session-list.js";
@@ -117,6 +119,7 @@ export function MarkCard({
   children(handle: MarkCardHandle): ReactElement;
   content(control: MarkCardControl): ReactNode;
 }) {
+  const phone = useLayoutTier() === "phone";
   const [open, setOpen] = useState<"hover" | "menu" | null>(null);
   const [me] = useState(() => Symbol("mark-card"));
   // 卡片的几个开关量放在同一个对象里：卸载时清掉的就是之后改过的计时器。
@@ -202,6 +205,24 @@ export function MarkCard({
       state.current.escape = handler;
     },
   };
+  if (phone) {
+    return (
+      <>
+        {children(handle)}
+        <BottomSheet
+          open={open !== null}
+          onOpenChange={(next) => {
+            if (!next) close();
+          }}
+        >
+          <BottomSheetContent showCloseButton aria-label={label} data-testid="session-mark-card">
+            <BottomSheetTitle className="sr-only">{label}</BottomSheetTitle>
+            {open === null ? null : content(control)}
+          </BottomSheetContent>
+        </BottomSheet>
+      </>
+    );
+  }
   return (
     <Popover
       open={open !== null}
@@ -486,7 +507,7 @@ function NoteSection({
         </label>
         <Textarea
           id={`note-${markKey}`}
-          className="min-h-24 text-small"
+          className="min-h-24 text-small max-md:text-[16px]"
           value={value}
           maxLength={SESSION_NOTE_MAX_LENGTH}
           placeholder={text.notePlaceholder}

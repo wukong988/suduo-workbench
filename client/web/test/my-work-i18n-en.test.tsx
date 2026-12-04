@@ -62,6 +62,7 @@ function stubShell(options: { mappingCount?: number } = {}) {
     return new Response(JSON.stringify({ code: "NOT_FOUND", message: "unexpected request" }), { status: 404 });
   }));
   vi.spyOn(api, "listRequirements").mockResolvedValue({ items: [], nextCursor: null });
+  vi.spyOn(api, "attention").mockResolvedValue({ items: [], count: 0 });
 }
 
 function session(id: string, patch: Partial<SessionListItemDto> = {}): SessionListItemDto {
@@ -161,14 +162,23 @@ describe("英文界面：我的工作", () => {
             nextCursor: null,
           },
     );
-    vi.spyOn(api, "getMyWorkbench").mockResolvedValue(
-      readyWorkbench({
-        actions: {
-          status: "ready",
-          data: [{ kind: "pending_approval", sessionId: "s1", sessionTitle: "Session s1", localProjectId: "l1", projectName: "Checkout", pendingApprovals: 2, lastActivityAt: null }],
+    vi.spyOn(api, "attention").mockResolvedValue({
+      items: [
+        {
+          id: "approval:a1",
+          kind: "approval",
+          title: "Codex wants to run a command",
+          summary: "pnpm test · Session s1",
+          url: "/sessions/s1",
+          createdAt: Date.now() - 10_000,
+          sessionId: "s1",
+          approvalId: "a1",
+          directAction: "approve",
         },
-      }),
-    );
+      ],
+      count: 1,
+    });
+    vi.spyOn(api, "getMyWorkbench").mockResolvedValue(readyWorkbench());
     vi.spyOn(api, "listAllSessions").mockResolvedValue({
       items: [
         session("s1", { runStatus: { running: false, pendingApprovals: 2, lastTurnOutcome: null } }),
@@ -180,9 +190,9 @@ describe("英文界面：我的工作", () => {
     const page = await open();
 
     const actions = section(page, "workbench-actions");
-    const approval = actions.querySelector('[data-testid="workbench-action-pending_approval-s1"]');
-    expect(approval?.textContent).toContain("Waiting for you · Session s1");
-    expect(approval?.textContent).toContain("Checkout · 2 approvals waiting for you");
+    const approval = actions.querySelector('[data-testid="workbench-action-approval-approval:a1"]');
+    expect(approval?.textContent).toContain("Codex wants to run a command");
+    expect(approval?.textContent).toContain("pnpm test · Session s1");
     expect(approval?.textContent).toContain("Review");
     const comments = actions.querySelector('[data-testid="workbench-action-new_comments-r1"]');
     expect(comments?.textContent).toContain("New comments · REQ-12 Order export");

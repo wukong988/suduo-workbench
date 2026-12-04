@@ -1,10 +1,13 @@
+import { useQuery } from "@tanstack/react-query";
 import { Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { attentionQuery } from "../../features/attention/queries.js";
 import { registerAuthExpiredHandler, reportFailure } from "../../feedback/report.js";
 import { PageFailure } from "../../feedback/components/index.js";
 import { useLayoutTier } from "../../ui/layout-tier.js";
 import { usePageFailureProps } from "../../ui/message.js";
 import { useCurrentProject, useProjects } from "../project-context.js";
+import { syncAppBadge } from "../push.js";
 import { RequirementsRealtimeProvider } from "../../features/requirements/realtime.js";
 import { RoomLauncher } from "../../features/rooms/window/RoomLauncher.js";
 import { RoomWindow } from "../../features/rooms/window/RoomWindow.js";
@@ -82,6 +85,13 @@ export function AppShell() {
   }, [projects.isError, projects.data, projects.error, projects.errorUpdatedAt, refetchProjects]);
 
   const pageFailure = usePageFailureProps();
+  // 与顶栏铃铛、/attention 页、「我的工作」共用同一份汇总查询，并在前台同步 App 图标角标。
+  const attention = useQuery(attentionQuery);
+  const attentionCount = attention.data?.count;
+  useEffect(() => {
+    if (attentionCount === undefined) return;
+    syncAppBadge(attentionCount);
+  }, [attentionCount]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -126,7 +136,11 @@ export function AppShell() {
     <RequirementsRealtimeProvider enabled>
     <SessionLauncherProvider>
       {phone ? (
-        <MobileShell pageFailure={pageFailure} />
+        <MobileShell
+          pageFailure={pageFailure}
+          attentionCount={attentionCount ?? 0}
+          onAttentionClick={() => void navigate({ to: "/attention" })}
+        />
       ) : (
         <div className="flex h-dvh w-full overflow-hidden bg-background text-foreground">
           <Sidebar collapsed={collapsed} onToggleCollapse={toggleSidebar} />

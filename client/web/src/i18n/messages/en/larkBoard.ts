@@ -328,4 +328,10 @@ export const larkBoard: typeof zh = {
     inspectFailed: (message: string) => `Couldn't recognize the link: ${message}`,
     requiredHint: "Title and board column are required",
   },
+  mobile: {
+    allColumnsTab: "All",
+    columnTabsLabel: "Filter by column",
+    readOnlyHint: "Lark board is read-only here. Edit in Lark.",
+    moreInfo: "Local folder, sessions & AI collaboration",
+  },
 };

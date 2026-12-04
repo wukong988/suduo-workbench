@@ -41,6 +41,7 @@ function readSearchParam(location: MobileLocation, key: string): string | null {
  * - 设置 Agent 详情（`/settings/agents/:agentId`）→ AI Agent 设置分组（`/settings/agents`）
  * - 设置分组（`/settings/:section`）→ 设置列表（`/settings`）
  * - 全局搜索（`/search`）→ 我的工作（`/my`）
+ * - 「需要我」铃铛页（`/attention`）→ 我的工作（`/my`）
  * - 一级页面（`/my`、`/sessions`、`/p/:pid/requirements`、`/p/:pid/rooms`、`/p/:pid/overview`、`/settings`）→ `null`
  */
 export function backTargetOf(location: MobileLocation): string | null {
@@ -100,8 +101,8 @@ export function backTargetOf(location: MobileLocation): string | null {
     return "/settings";
   }
 
-  // 6. 全局搜索页
-  if (pathname === "/search") {
+  // 6. 全局搜索页与「需要我」页
+  if (pathname === "/search" || pathname === "/attention") {
     return "/my";
   }
 
