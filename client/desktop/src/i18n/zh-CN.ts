@@ -120,6 +120,20 @@ export const zhCN = {
         detail ? `${device} 解绑了 Cloudflare 账号（${detail}）` : `${device} 解绑了 Cloudflare 账号`,
       set_cloudflared_path: (device: string, detail: string | null) =>
         detail ? `${device} 修改了 cloudflared 路径（${detail}）` : `${device} 修改了 cloudflared 路径`,
+      key_login: (device: string, detail: string | null) =>
+        detail ? `${detail} 用访问密钥登录了 SuDuo` : `${device} 用访问密钥登录了 SuDuo`,
+      key_regenerate: (device: string, detail: string | null) =>
+        detail ? `${device} 重新生成了访问密钥（${detail}）` : `${device} 重新生成了访问密钥`,
+      key_set: (device: string, detail: string | null) =>
+        detail ? `${device} 自定义了访问密钥（${detail}）` : `${device} 自定义了访问密钥`,
+      key_enable: (device: string, detail: string | null) =>
+        detail ? `${device} 开启了访问密钥登录（${detail}）` : `${device} 开启了访问密钥登录`,
+      key_disable: (device: string, detail: string | null) =>
+        detail ? `${device} 关闭了访问密钥登录（${detail}）` : `${device} 关闭了访问密钥登录`,
+      key_unpause: (device: string, detail: string | null) =>
+        detail ? `${device} 解除了访问密钥暂停（${detail}）` : `${device} 解除了访问密钥暂停`,
+      key_login_paused: (_device: string, detail: string | null) =>
+        detail ? `多次输入错误，已暂停访问密钥登录（${detail}）` : "多次输入错误，已暂停访问密钥登录 30 分钟",
     } satisfies Record<RemoteAccessAction, (device: string, detail: string | null) => string>,
   },
 };

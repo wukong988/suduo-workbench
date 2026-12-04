@@ -16,7 +16,9 @@ import {
   LOCAL_AUTH_LAUNCH_CODES_PATH,
   LOCAL_AUTH_LAUNCH_PATH,
   LOCAL_AUTH_STATUS_PATH,
+  REMOTE_ACCESS_KEY_PATH,
   REMOTE_DEVICE_COOKIE,
+  REMOTE_KEY_LOGIN_PATH,
   REMOTE_PAIR_PATH,
   isLocale,
   normalizeLocalAuthNextPath,
@@ -88,6 +90,7 @@ import type {
 } from "../workspace/workspace-watcher.js";
 import type { LoopbackGuard } from "./loopback-guard.js";
 import { cookieValues, localAuthSetCookie, type LocalAuth } from "./local-auth.js";
+import type { RemoteAccessKeyService } from "../../application/remote-access/remote-access-key.js";
 import {
   deviceNameFromUserAgent,
   remoteDeviceSetCookie,
@@ -214,6 +217,8 @@ export interface HttpServerDependencies
   localAuth?: LocalAuth;
   /** 远程访问设备凭据与配对服务；optional 保持旧 HTTP 测试工厂兼容。 */
   remoteDevices?: RemoteDeviceService;
+  /** 远程访问 6 位访问密钥与限速服务；optional 保持旧 HTTP 测试工厂兼容。 */
+  remoteAccessKey?: RemoteAccessKeyService;
   /** 当前远程访问隧道域名（未连接时返回 null）；供配对路由拼接配对地址。 */
   remoteHost?: () => string | null;
   idempotency: IdempotencyService;
@@ -373,7 +378,7 @@ export function buildHttpServer(
       ) {
         throw new ApiError(404, "NOT_FOUND", (t) => t.http.apiRouteNotFound);
       }
-      if (route !== REMOTE_PAIR_PATH) {
+      if (route !== REMOTE_PAIR_PATH && route !== REMOTE_KEY_LOGIN_PATH) {
         const verified = authenticateRemoteDevice(request, reply, dependencies.remoteDevices);
         if (verified !== null) {
           request.remoteDevice = verified;
@@ -398,7 +403,9 @@ export function buildHttpServer(
     } else {
       if (
         request.routeOptions.url === REMOTE_PAIR_PATH ||
-        requestPath(request.url) === REMOTE_PAIR_PATH
+        requestPath(request.url) === REMOTE_PAIR_PATH ||
+        request.routeOptions.url === REMOTE_KEY_LOGIN_PATH ||
+        requestPath(request.url) === REMOTE_KEY_LOGIN_PATH
       ) {
         throw new ApiError(404, "NOT_FOUND", (t) => t.http.apiRouteNotFound);
       }
@@ -475,12 +482,20 @@ export function buildHttpServer(
   });
 
   if (dependencies.localAuth !== undefined || dependencies.remoteDevices !== undefined) {
-    registerLocalAuthRoutes(server, dependencies.localAuth, dependencies.remoteDevices);
+    registerLocalAuthRoutes(
+      server,
+      dependencies.localAuth,
+      dependencies.remoteDevices,
+      dependencies.remoteAccessKey,
+    );
   }
   if (dependencies.remoteDevices !== undefined) {
     registerRemoteDeviceRoutes(server, {
       remoteDevices: dependencies.remoteDevices,
       remoteHost: dependencies.remoteHost ?? (() => null),
+      ...(dependencies.remoteAccessKey === undefined
+        ? {}
+        : { remoteAccessKey: dependencies.remoteAccessKey }),
     });
   }
 
@@ -1917,12 +1932,14 @@ function requestPort(request: FastifyRequest): string {
  * - `GET /auth/launch?code=&next=`：仅本机，启动码换会话 Cookie 并跳回 next（远程 404）；
  * - `GET /api/v1/local-auth/status`：不要口令，本机按本机口令判定，远程按已配对设备凭据判定；
  * - `GET /auth/pair?code=`：仅远程，不消耗配对码，返回极简确认页（防链接预览抢先消费；本机 404）；
- * - `POST /auth/pair`：仅远程，表单提交兑换设备凭据 Cookie 并 303 到 `/`（本机 404）。
+ * - `POST /auth/pair`：仅远程，表单提交兑换设备凭据 Cookie 并 303 到 `/`（本机 404）；
+ * - `POST /auth/key`：仅远程，表单提交校验访问密钥，对则建设备发 Cookie 并 303 到 `/`，错 / 限速 303 到 `/?keyError=1` / `locked`（本机 404）。
  */
 function registerLocalAuthRoutes(
   server: FastifyInstance,
   localAuth: LocalAuth | undefined,
   remoteDevices: RemoteDeviceService | undefined,
+  remoteAccessKey: RemoteAccessKeyService | undefined,
 ): void {
   if (localAuth !== undefined) {
     server.post(LOCAL_AUTH_LAUNCH_CODES_PATH, async (request, reply) => {
@@ -1981,7 +1998,7 @@ function registerLocalAuthRoutes(
         .header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'")
         .send(html);
     });
-    // urlencoded 解析只封装在 POST /auth/pair 这一个路由作用域里，其余路由收到 urlencoded 仍是 415。
+    // urlencoded 解析只封装在 POST /auth/pair 与 POST /auth/key 表单路由作用域里，其余路由收到 urlencoded 仍是 415。
     server.register(async (scope) => {
       scope.addContentTypeParser(
         "application/x-www-form-urlencoded",
@@ -2012,6 +2029,42 @@ function registerLocalAuthRoutes(
           .header("Referrer-Policy", "no-referrer")
           .redirect("/", 303);
       });
+      if (remoteAccessKey !== undefined) {
+        scope.post(REMOTE_KEY_LOGIN_PATH, async (request, reply) => {
+          if (!request.remote) {
+            throw new ApiError(404, "NOT_FOUND", (t) => t.http.apiRouteNotFound);
+          }
+          const body =
+            request.body !== null && typeof request.body === "object" && !Array.isArray(request.body)
+              ? (request.body as Record<string, unknown>)
+              : {};
+          const password = typeof body["password"] === "string" ? body["password"] : "";
+          const customName = typeof body["name"] === "string" ? body["name"] : undefined;
+          const attempt = remoteAccessKey.verifyAttempt(password, remoteLoginSource(request));
+          if (attempt.outcome === "locked") {
+            return reply
+              .header("Cache-Control", "no-store")
+              .header("Referrer-Policy", "no-referrer")
+              .redirect("/?keyError=locked", 303);
+          }
+          if (attempt.outcome === "invalid") {
+            if (attempt.justPaused) {
+              remoteDevices.recordActivity({ id: "system", name: "SuDuo" }, "key_login_paused", null);
+            }
+            return reply
+              .header("Cache-Control", "no-store")
+              .header("Referrer-Policy", "no-referrer")
+              .redirect("/?keyError=1", 303);
+          }
+          const userAgent = headerString(request.headers["user-agent"]);
+          const paired = remoteDevices.loginWithKey(userAgent, request.locale, customName);
+          reply.header("Set-Cookie", remoteDeviceSetCookie(paired.token));
+          return reply
+            .header("Cache-Control", "no-store")
+            .header("Referrer-Policy", "no-referrer")
+            .redirect("/", 303);
+        });
+      }
     });
   }
 }
@@ -2091,7 +2144,27 @@ function matchRemoteAdminAction(
   if (method === "PUT" && route === "/api/v1/remote-access/cloudflared") {
     return { action: "set_cloudflared_path", detail: null };
   }
+  if (method === "POST" && route === REMOTE_ACCESS_KEY_PATH) {
+    const obj = body !== null && typeof body === "object" && !Array.isArray(body)
+      ? (body as Record<string, unknown>)
+      : null;
+    const action = obj?.["action"];
+    if (action === "regenerate") return { action: "key_regenerate", detail: null };
+    if (action === "set") return { action: "key_set", detail: null };
+    if (action === "enable") return { action: "key_enable", detail: null };
+    if (action === "disable") return { action: "key_disable", detail: null };
+    if (action === "unpause") return { action: "key_unpause", detail: null };
+  }
   return null;
+}
+
+/** 密钥登录限速的来源标识：经 Cloudflare 隧道取 cf-connecting-ip，没有时退回 socket remoteAddress。 */
+function remoteLoginSource(request: FastifyRequest): string {
+  const cfIp = headerString(request.headers["cf-connecting-ip"]);
+  if (cfIp !== undefined && cfIp.trim() !== "") {
+    return cfIp.trim();
+  }
+  return request.socket.remoteAddress ?? request.ip ?? "unknown";
 }
 
 /**
@@ -2107,7 +2180,7 @@ function withRedactedRequests(
     serializers: {
       req: (request: FastifyRequest) => ({
         method: request.method,
-        url: request.url.replace(/([?&]code=)[^&#]*/g, "$1<redacted>"),
+        url: request.url.replace(/([?&](?:code|password|key)=)[^&#]*/gi, "$1<redacted>"),
         host: request.headers.host,
         remoteAddress: request.ip,
         remotePort: request.socket?.remotePort,

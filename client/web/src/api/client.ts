@@ -5,8 +5,11 @@ import {
   REMOTE_ACCESS_CLOUDFLARE_PATH,
   REMOTE_ACCESS_ENABLED_PATH,
   REMOTE_ACCESS_EVENTS_PATH,
+  REMOTE_ACCESS_KEY_PATH,
   REMOTE_ACCESS_PATH,
   REMOTE_ACCESS_TUNNEL_PATH,
+  type RemoteAccessKeyActionRequest,
+  type RemoteAccessKeyState,
 } from "@suduo/client-contracts";
 import { currentLocale, withLocaleParam } from "../i18n/locale.js";
 import { messagesFor } from "../i18n/messages/index.js";
@@ -1220,6 +1223,9 @@ export const api = {
   listRemoteDevices: () => request<RemoteDevicesResponse>("/api/v1/remote-access/devices"),
   removeRemoteDevice: (id: string) =>
     request<void>(`/api/v1/remote-access/devices/${encodeURIComponent(id)}`, { method: "DELETE", expectedStatus: 204 }),
+  getRemoteAccessKey: () => request<RemoteAccessKeyState>(REMOTE_ACCESS_KEY_PATH),
+  updateRemoteAccessKey: (body: RemoteAccessKeyActionRequest) =>
+    request<RemoteAccessKeyState>(REMOTE_ACCESS_KEY_PATH, { method: "POST", body }),
 
   // ── Lark 账号（需求看板接入 Lark X2，ADR-0023）：成员本人用设备授权码登录，令牌只在本机。
   larkConnection: () => request<LarkConnectionDto>("/api/v1/lark/connection"),

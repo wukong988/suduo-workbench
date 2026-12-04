@@ -116,6 +116,22 @@ export const en: DesktopMessages = {
         detail ? `${device} unbound the Cloudflare account (${detail})` : `${device} unbound the Cloudflare account`,
       set_cloudflared_path: (device, detail) =>
         detail ? `${device} updated the cloudflared path (${detail})` : `${device} updated the cloudflared path`,
+      key_login: (device, detail) =>
+        detail ? `${detail} signed in with the access key` : `${device} signed in with the access key`,
+      key_regenerate: (device, detail) =>
+        detail ? `${device} regenerated the access key (${detail})` : `${device} regenerated the access key`,
+      key_set: (device, detail) =>
+        detail ? `${device} set a custom access key (${detail})` : `${device} set a custom access key`,
+      key_enable: (device, detail) =>
+        detail ? `${device} enabled access key sign-in (${detail})` : `${device} enabled access key sign-in`,
+      key_disable: (device, detail) =>
+        detail ? `${device} disabled access key sign-in (${detail})` : `${device} disabled access key sign-in`,
+      key_unpause: (device, detail) =>
+        detail ? `${device} resumed access key sign-in (${detail})` : `${device} resumed access key sign-in`,
+      key_login_paused: (_device, detail) =>
+        detail
+          ? `Access key sign-in paused after too many failed attempts (${detail})`
+          : "Access key sign-in paused for 30 minutes after too many failed attempts",
     },
   },
 };

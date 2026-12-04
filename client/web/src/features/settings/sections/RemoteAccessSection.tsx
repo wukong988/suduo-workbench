@@ -1,17 +1,23 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type {
-  RemoteAccessConflict,
-  RemoteAccessState,
-  RemoteAccessStatus,
-  RemoteAccessUnbindResponse,
-  RemoteDeviceView,
-  RemotePairingCodeResponse,
+import {
+  validateRemoteAccessKey,
+  type RemoteAccessConflict,
+  type RemoteAccessKeyActionRequest,
+  type RemoteAccessKeyState,
+  type RemoteAccessState,
+  type RemoteAccessStatus,
+  type RemoteAccessUnbindResponse,
+  type RemoteDeviceView,
+  type RemotePairingCodeResponse,
 } from "@suduo/client-contracts";
 import {
   ChevronDownIcon,
   CopyIcon,
   ExternalLinkIcon,
+  EyeIcon,
+  EyeOffIcon,
   LogInIcon,
+  PencilIcon,
   QrCodeIcon,
   RefreshCwIcon,
   RotateCwIcon,
@@ -54,7 +60,7 @@ import {
   SettingsSection,
   StatusPill,
 } from "../components/kit.js";
-import { remoteAccessDevicesQuery, remoteAccessQuery, settingsKeys } from "../queries.js";
+import { remoteAccessDevicesQuery, remoteAccessKeyQuery, remoteAccessQuery, settingsKeys } from "../queries.js";
 
 const CLOUDFLARED_RELEASES_URL = "https://github.com/cloudflare/cloudflared/releases";
 
@@ -91,7 +97,17 @@ type PendingConfirm =
   | { kind: "disable" }
   | { kind: "unbind"; remote: boolean }
   | { kind: "change_hostname"; hostname: string; overwrite: boolean }
-  | { kind: "remove_self"; deviceId: string };
+  | { kind: "remove_self"; deviceId: string }
+  | { kind: "regenerate_key" };
+
+/** 把暂停截止 ISO 时间格式化为本地 hh:mm（24 小时制）。 */
+function formatPauseTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  return `${hours}:${minutes}`;
+}
 
 /** 已有隧道的 4 种状态（未装 / 未登录 / 未建隧道之外）。 */
 function hasConfiguredTunnel(status: RemoteAccessStatus): boolean {
@@ -147,6 +163,7 @@ export function RemoteAccessSection() {
   /** 打开配对对话框时已有的设备：之后列表里出现不在其中的设备，就关掉二维码并提示（不比时间，两台设备的时钟可能不准）。 */
   const [pairBaseline, setPairBaseline] = useState<ReadonlySet<string> | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
+  const [keyBusy, setKeyBusy] = useState(false);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
 
   const stateQuery = useQuery({
@@ -157,6 +174,11 @@ export function RemoteAccessSection() {
   const pollIntervalMs = remoteAccessPollIntervalMs(pairDialogOpen, stateQuery.data);
   const devicesQuery = useQuery({
     ...remoteAccessDevicesQuery,
+    refetchOnWindowFocus: "always",
+    refetchInterval: pollIntervalMs,
+  });
+  const keyQuery = useQuery({
+    ...remoteAccessKeyQuery,
     refetchOnWindowFocus: "always",
     refetchInterval: pollIntervalMs,
   });
@@ -316,6 +338,29 @@ export function RemoteAccessSection() {
       return;
     }
     void executeRemoveDevice(device.id);
+  };
+
+  const executeKeyAction = async (
+    body: RemoteAccessKeyActionRequest,
+    successToast?: string,
+  ): Promise<boolean> => {
+    setKeyBusy(true);
+    try {
+      const next = await api.updateRemoteAccessKey(body);
+      queryClient.setQueryData<RemoteAccessKeyState>(settingsKeys.remoteAccessKey, next);
+      if (successToast !== undefined) {
+        showMessage(successToast, "success");
+      }
+      return true;
+    } catch (cause) {
+      if (body.action === "set" && cause instanceof ApiClientError && cause.code === "VALIDATION_ERROR") {
+        throw cause;
+      }
+      reportFailure(cause, { surface: "action", title: text.accessKey.updateFailed });
+      return false;
+    } finally {
+      setKeyBusy(false);
+    }
   };
 
   const copyText = (value: string, successText: string) => {
@@ -697,6 +742,21 @@ export function RemoteAccessSection() {
       </SettingsBlock>
 
       <SettingsBlock id="remote-access-devices" title={text.blocks.devicesTitle}>
+        <AccessKeyRow
+          keyState={keyQuery.data}
+          isPending={keyQuery.isPending}
+          isError={keyQuery.isError}
+          error={keyQuery.error}
+          isFetching={keyQuery.isFetching}
+          busy={keyBusy}
+          onRetry={() => void keyQuery.refetch()}
+          onCopy={(key) => copyText(key, text.accessKey.copied)}
+          onRequestRegenerate={() => setPendingConfirm({ kind: "regenerate_key" })}
+          onSetKey={(key) => executeKeyAction({ action: "set", key }, text.accessKey.saved)}
+          onToggleEnabled={(enabled) => void executeKeyAction({ action: enabled ? "enable" : "disable" })}
+          onUnpause={() => void executeKeyAction({ action: "unpause" }, text.accessKey.unpaused)}
+        />
+
         <SettingsRow anchor="remote-access-pair" title={text.pair.title} description={text.pair.description}>
           <div className="flex flex-wrap items-center gap-2.5">
             <Button
@@ -759,7 +819,9 @@ export function RemoteAccessSection() {
                       <span>
                         {device.pairedBy.kind === "local"
                           ? text.devices.pairedByMac
-                          : text.devices.pairedByDevice(device.pairedBy.name)}
+                          : device.pairedBy.kind === "key"
+                            ? text.devices.pairedByKey
+                            : text.devices.pairedByDevice(device.pairedBy.name)}
                       </span>
                       <span title={formatDateTime(device.lastUsedAt)}>
                         {text.devices.lastUsed(formatRelativeTime(device.lastUsedAt))}
@@ -819,6 +881,7 @@ export function RemoteAccessSection() {
       <PairingDialog
         open={pairDialogOpen}
         onOpenChange={setPairDialogOpen}
+        remoteUrl={remoteUrl}
         onCopy={(url) => copyText(url, text.pair.linkCopied)}
       />
 
@@ -846,6 +909,9 @@ export function RemoteAccessSection() {
               break;
             case "remove_self":
               void executeRemoveDevice(action.deviceId);
+              break;
+            case "regenerate_key":
+              void executeKeyAction({ action: "regenerate" }, text.accessKey.regenerated);
               break;
           }
         }}
@@ -980,13 +1046,228 @@ function CloudflareLoginRow({
   );
 }
 
+function AccessKeyRow({
+  keyState,
+  isPending,
+  isError,
+  error,
+  isFetching,
+  busy,
+  onRetry,
+  onCopy,
+  onRequestRegenerate,
+  onSetKey,
+  onToggleEnabled,
+  onUnpause,
+}: {
+  keyState: RemoteAccessKeyState | undefined;
+  isPending: boolean;
+  isError: boolean;
+  error: unknown;
+  isFetching: boolean;
+  busy: boolean;
+  onRetry(): void;
+  onCopy(key: string): void;
+  onRequestRegenerate(): void;
+  onSetKey(key: string): Promise<boolean>;
+  onToggleEnabled(enabled: boolean): void;
+  onUnpause(): void;
+}) {
+  const text = useT().remoteAccess.accessKey;
+  const [revealed, setRevealed] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [validationError, setValidationError] = useState<string | null>(null);
+
+  const handleSaveCustom = async () => {
+    const result = validateRemoteAccessKey(draft);
+    if (!result.ok) {
+      setValidationError(
+        result.reason === "too_short"
+          ? text.errorTooShort
+          : result.reason === "too_long"
+            ? text.errorTooLong
+            : text.errorNeedLetterAndDigit,
+      );
+      return;
+    }
+    setValidationError(null);
+    try {
+      const saved = await onSetKey(result.key);
+      if (saved) {
+        setEditing(false);
+        setDraft("");
+      }
+    } catch (cause) {
+      if (cause instanceof ApiClientError) {
+        setValidationError(cause.message);
+      }
+    }
+  };
+
+  return (
+    <SettingsRow anchor="remote-access-key" title={text.title} description={text.description}>
+      {isPending ? (
+        <SectionSkeleton rows={1} label={text.title} />
+      ) : isError || keyState === undefined ? (
+        <RegionError
+          kind={classifyFailure(error).kind}
+          message={text.loadFailed(classifyFailure(error).message)}
+          onRetry={onRetry}
+          busy={isFetching}
+        />
+      ) : (
+        <div className="flex flex-col gap-3" data-testid="remote-access-key-row">
+          <div className="flex flex-wrap items-center gap-2">
+            <code
+              className="rounded-sm bg-muted px-2.5 py-1 font-mono text-body tracking-widest text-foreground"
+              data-testid="remote-access-key-value"
+            >
+              {revealed ? keyState.key : "••••••"}
+            </code>
+            <Button
+              size="sm"
+              variant="secondary"
+              type="button"
+              onClick={() => setRevealed((prev) => !prev)}
+              data-testid="remote-access-key-reveal"
+            >
+              {revealed ? <EyeOffIcon /> : <EyeIcon />}
+              {revealed ? text.hide : text.show}
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              type="button"
+              onClick={() => onCopy(keyState.key)}
+              data-testid="remote-access-key-copy"
+            >
+              <CopyIcon />
+              {text.copy}
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              type="button"
+              disabled={busy}
+              onClick={onRequestRegenerate}
+              data-testid="remote-access-key-regenerate"
+            >
+              <RefreshCwIcon />
+              {text.regenerate}
+            </Button>
+            {!editing ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setDraft("");
+                  setValidationError(null);
+                  setEditing(true);
+                }}
+                data-testid="remote-access-key-custom"
+              >
+                <PencilIcon />
+                {text.custom}
+              </Button>
+            ) : null}
+          </div>
+
+          {editing ? (
+            <Field label={text.customLabel} error={validationError ?? undefined}>
+              <div className="flex flex-wrap items-center gap-2">
+                <Input
+                  className="min-w-0 flex-1 font-mono uppercase"
+                  placeholder={text.customPlaceholder}
+                  value={draft}
+                  onChange={(event) => {
+                    setDraft(event.target.value);
+                    setValidationError(null);
+                  }}
+                  maxLength={64}
+                  spellCheck={false}
+                  autoComplete="off"
+                  disabled={busy}
+                  data-testid="remote-access-key-input"
+                />
+                <Button
+                  size="sm"
+                  variant="primary"
+                  type="button"
+                  loading={busy}
+                  onClick={() => void handleSaveCustom()}
+                  data-testid="remote-access-key-save"
+                >
+                  {text.save}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setEditing(false);
+                    setDraft("");
+                    setValidationError(null);
+                  }}
+                  data-testid="remote-access-key-cancel"
+                >
+                  {text.cancel}
+                </Button>
+              </div>
+            </Field>
+          ) : null}
+
+          <div className="flex items-center gap-2.5">
+            <Switch
+              id="remote-access-key-enabled-switch"
+              checked={keyState.enabled}
+              disabled={busy}
+              onCheckedChange={onToggleEnabled}
+              data-testid="remote-access-key-toggle"
+            />
+            <label htmlFor="remote-access-key-enabled-switch" className="cursor-pointer text-small text-foreground">
+              {text.allowLoginLabel}
+            </label>
+          </div>
+
+          {keyState.paused !== null ? (
+            <Banner
+              tone="warning"
+              data-testid="remote-access-key-paused"
+              actions={
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  type="button"
+                  loading={busy}
+                  onClick={onUnpause}
+                  data-testid="remote-access-key-unpause"
+                >
+                  {text.unpause}
+                </Button>
+              }
+            >
+              {text.pausedUntil(formatPauseTime(keyState.paused.until))}
+            </Banner>
+          ) : null}
+        </div>
+      )}
+    </SettingsRow>
+  );
+}
+
 function PairingDialog({
   open,
   onOpenChange,
+  remoteUrl,
   onCopy,
 }: {
   open: boolean;
   onOpenChange(open: boolean): void;
+  remoteUrl: string | null;
   onCopy(url: string): void;
 }) {
   const text = useT().remoteAccess.pair;
@@ -1074,6 +1355,11 @@ function PairingDialog({
                 <CopyIcon />
                 {text.copyLink}
               </Button>
+              {remoteUrl !== null ? (
+                <p className="m-0 text-center text-caption text-muted-foreground" data-testid="remote-access-pair-key-hint">
+                  {text.keyLoginHint(remoteUrl)}
+                </p>
+              ) : null}
             </>
           ) : null}
         </div>
@@ -1124,6 +1410,12 @@ function confirmDialogMeta(
         title: text.disconnectConfirm.titleRemoveSelf,
         description: text.disconnectConfirm.body,
         confirmLabel: text.disconnectConfirm.confirmRemoveSelf,
+      };
+    case "regenerate_key":
+      return {
+        title: text.accessKey.regenerateConfirmTitle,
+        description: text.accessKey.regenerateConfirmDescription,
+        confirmLabel: text.accessKey.regenerateConfirmAction,
       };
   }
 }

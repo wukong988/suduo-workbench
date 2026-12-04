@@ -425,6 +425,54 @@ describe("远程访问事件流监视器（P5 桌面外壳）", () => {
         zh: "iPad · Safari 修改了 cloudflared 路径",
         en: "iPad · Safari updated the cloudflared path",
       },
+      {
+        action: "key_login",
+        detail: "iPhone · Safari",
+        zh: "iPhone · Safari 用访问密钥登录了 SuDuo",
+        en: "iPhone · Safari signed in with the access key",
+      },
+      {
+        action: "key_login",
+        detail: null,
+        zh: "iPad · Safari 用访问密钥登录了 SuDuo",
+        en: "iPad · Safari signed in with the access key",
+      },
+      {
+        action: "key_regenerate",
+        detail: null,
+        zh: "iPad · Safari 重新生成了访问密钥",
+        en: "iPad · Safari regenerated the access key",
+      },
+      {
+        action: "key_set",
+        detail: null,
+        zh: "iPad · Safari 自定义了访问密钥",
+        en: "iPad · Safari set a custom access key",
+      },
+      {
+        action: "key_enable",
+        detail: null,
+        zh: "iPad · Safari 开启了访问密钥登录",
+        en: "iPad · Safari enabled access key sign-in",
+      },
+      {
+        action: "key_disable",
+        detail: null,
+        zh: "iPad · Safari 关闭了访问密钥登录",
+        en: "iPad · Safari disabled access key sign-in",
+      },
+      {
+        action: "key_unpause",
+        detail: null,
+        zh: "iPad · Safari 解除了访问密钥暂停",
+        en: "iPad · Safari resumed access key sign-in",
+      },
+      {
+        action: "key_login_paused",
+        detail: null,
+        zh: "多次输入错误，已暂停访问密钥登录 30 分钟",
+        en: "Access key sign-in paused for 30 minutes after too many failed attempts",
+      },
     ];
     for (const item of cases) {
       const activity = { deviceName: "iPad · Safari", action: item.action, detail: item.detail };

@@ -13,16 +13,26 @@ export const RECONNECT_DELAYS_MS = [1_000, 5_000, 15_000, 30_000] as const;
 /** 订阅持续断开超过此时长后释放防休眠锁，避免服务已停却一直阻止系统休眠。 */
 export const DISCONNECT_GRACE_MS = 60_000;
 
-const KNOWN_ACTIONS: ReadonlySet<string> = new Set<RemoteAccessAction>([
-  "pair_device",
-  "remove_device",
-  "enable",
-  "disable",
-  "login",
-  "create_tunnel",
-  "unbind",
-  "set_cloudflared_path",
-]);
+// 用 Record 列全：契约里加了新动作而这里没补，类型检查会报错（免得新动作的通知被静默丢掉）。
+const KNOWN_ACTIONS: ReadonlySet<string> = new Set(
+  Object.keys({
+    pair_device: true,
+    remove_device: true,
+    enable: true,
+    disable: true,
+    login: true,
+    create_tunnel: true,
+    unbind: true,
+    set_cloudflared_path: true,
+    key_login: true,
+    key_regenerate: true,
+    key_set: true,
+    key_enable: true,
+    key_disable: true,
+    key_unpause: true,
+    key_login_paused: true,
+  } satisfies Record<RemoteAccessAction, true>),
+);
 
 export interface SseFrame {
   event: string;

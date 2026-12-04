@@ -53,12 +53,14 @@ const DNS_TYPE_NAMES: Readonly<Record<number, string>> = {
 };
 
 /**
- * 远程访问生命周期事件（下一片用来清空配对与设备会话）：
+ * 远程访问生命周期事件（下一片用来清空配对与设备会话、首次建隧道自动生成访问密钥）：
+ * - `tunnel-created`：首次建立隧道成功
  * - `hostname-changed`：隧道绑定的域名发生变更
  * - `disabled`：远程访问开关被关闭
  * - `unbound`：解除 Cloudflare 绑定
  */
 export type RemoteAccessLifecycleEvent =
+  | { type: "tunnel-created"; hostname: string }
   | { type: "hostname-changed"; previousHostname: string; hostname: string }
   | { type: "disabled" }
   | { type: "unbound"; hostname: string | null };
@@ -480,7 +482,9 @@ export class RemoteAccessService {
     rmSync(this.certPath, { force: true });
 
     const hostnameChanged = previousHostname !== null && previousHostname !== hostname;
-    if (hostnameChanged) {
+    if (previousHostname === null) {
+      this.emitEvent({ type: "tunnel-created", hostname });
+    } else if (hostnameChanged) {
       this.emitEvent({ type: "hostname-changed", previousHostname, hostname });
     }
 

@@ -126,6 +126,7 @@ import { ToolTokenRegistry } from "./infrastructure/mcp/tool-tokens.js";
 import { LoopbackGuard } from "./infrastructure/http/loopback-guard.js";
 import { LocalAuth } from "./infrastructure/http/local-auth.js";
 import { REMOTE_DEVICES_FILE, RemoteDeviceService } from "./application/remote-access/remote-devices.js";
+import { REMOTE_ACCESS_KEY_FILE, RemoteAccessKeyService } from "./application/remote-access/remote-access-key.js";
 import { roomDenyList } from "./application/room-agent/room-deny-list.js";
 import { AcpRuntime } from "./infrastructure/runtime/acp/acp-runtime.js";
 import { ClaudeRuntime, CLAUDE_AGENT_ID } from "./infrastructure/runtime/claude/claude-runtime.js";
@@ -250,6 +251,8 @@ export interface SuDuoApplication {
   localAuthHeader(): { authorization: string };
   /** 远程访问已配对设备与操作记录服务。 */
   remoteDevices: RemoteDeviceService;
+  /** 远程访问 6 位访问密钥与限速服务。 */
+  remoteAccessKey: RemoteAccessKeyService;
   close(): Promise<void>;
 }
 
@@ -371,6 +374,9 @@ export function createSuDuoApplication(
   // 远程访问开着且隧道在连时的域名（守卫多认它、配对链接用它）；测试可以注入。
   const remoteHost = options.remoteHost ?? (() => remoteAccessService.remoteHost());
   const remoteDevices = new RemoteDeviceService({ filePath: resolve(secretsDir, REMOTE_DEVICES_FILE) });
+  const remoteAccessKey = new RemoteAccessKeyService({
+    filePath: resolve(secretsDir, REMOTE_ACCESS_KEY_FILE),
+  });
   const secrets = new LocalSecretStore(secretsFile);
   const launchAccess = new LaunchAccess({ settings: agentSettings, secrets, secretsDir });
   const agentCatalog = new AgentCatalogService({
@@ -489,8 +495,14 @@ export function createSuDuoApplication(
       ? {}
       : { supervisorOptions: options.remoteAccess.supervisorOptions }),
   });
-  // 改域名、关掉远程访问、解除绑定：全部配对失效（需求 R5）。
-  remoteAccessService.subscribeEvents(() => remoteDevices.clearAll());
+  // 首次建隧道成功时自动生成访问密钥；改域名、关掉远程访问、解除绑定时清空配对（需求 R5），访问密钥保留。
+  remoteAccessService.subscribeEvents((event) => {
+    if (event.type === "tunnel-created") {
+      remoteAccessKey.ensureGenerated();
+      return;
+    }
+    remoteDevices.clearAll();
+  });
   const skillInstaller = new SkillInstaller({ rootDir: capabilitiesDir });
   // 「我的 MCP」的工具表与转发（C1-2）：会话挂哪些能力在签令牌时定；工具清单去上游列，调用经连接池转发（凭据在那里注入）。
   const capabilityTools = new CapabilityToolRegistry({ store: capabilityStore, pool: upstreamMcp });
@@ -1549,6 +1561,7 @@ export function createSuDuoApplication(
     // 本机接口凭口令（ADR-0026）：每次启动换一个口令，写进数据目录的 secrets/。
     localAuth,
     remoteDevices,
+    remoteAccessKey,
     remoteHost,
     // ACP 会话的 Skill 降级（C1-3）：skill_list / skill_read 包在会话工具服务外面，其余工具原样交给它。
     toolMcp: {
@@ -1701,6 +1714,7 @@ export function createSuDuoApplication(
     localApiKeyFile,
     localAuthHeader: () => ({ authorization: localAuth.authorizationHeader() }),
     remoteDevices,
+    remoteAccessKey,
     close: async () => {
       if (closed) {
         return;

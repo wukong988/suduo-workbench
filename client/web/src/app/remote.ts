@@ -14,3 +14,36 @@ export function isRemote(): boolean {
   if (host === "") return false;
   return !LOCAL_HOSTS.has(host);
 }
+
+/** 从浏览器 User-Agent 推导默认设备名（如 `iPhone · Safari`），供远程登录表单预填。 */
+export function guessBrowserDeviceName(
+  userAgent: string = typeof navigator === "undefined" ? "" : navigator.userAgent,
+  maxTouchPoints: number = typeof navigator === "undefined" ? 0 : navigator.maxTouchPoints ?? 0,
+): string {
+  const ua = userAgent.trim();
+  if (ua === "") return "";
+  const platform = detectClientPlatform(ua, maxTouchPoints);
+  const browser = detectClientBrowser(ua);
+  if (platform !== null && browser !== null) return `${platform} · ${browser}`;
+  return platform ?? browser ?? "";
+}
+
+function detectClientPlatform(ua: string, maxTouchPoints: number): string | null {
+  if (/iPad/i.test(ua) || (/Macintosh/i.test(ua) && (maxTouchPoints > 1 || /Mobile\//i.test(ua) || /Touch/i.test(ua)))) {
+    return "iPad";
+  }
+  if (/iPhone/i.test(ua)) return "iPhone";
+  if (/Android/i.test(ua)) return "Android";
+  if (/Windows/i.test(ua)) return "Windows";
+  if (/Macintosh|Mac OS X|MacIntel/i.test(ua)) return "Mac";
+  if (/Linux|X11/i.test(ua)) return "Linux";
+  return null;
+}
+
+function detectClientBrowser(ua: string): string | null {
+  if (/Edg\/|EdgA\/|EdgiOS\/|Edge\//i.test(ua)) return "Edge";
+  if (/Firefox\/|FxiOS\//i.test(ua)) return "Firefox";
+  if (/Chrome\/|CriOS\/|Chromium\//i.test(ua)) return "Chrome";
+  if (/Safari\//i.test(ua)) return "Safari";
+  return null;
+}

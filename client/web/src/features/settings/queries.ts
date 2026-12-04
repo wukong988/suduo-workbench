@@ -28,9 +28,10 @@ export const settingsKeys = {
   doctor: ["doctor"] as const,
   serviceHealth: (baseUrl: string) => ["settings", "diagnostics", "service", baseUrl] as const,
   networkHealth: ["settings", "diagnostics", "network"] as const,
-  /** 远程访问（隧道状态与设备/操作记录）。 */
+  /** 远程访问（隧道状态与设备/操作记录/访问密钥）。 */
   remoteAccess: ["settings", "remote-access"] as const,
   remoteAccessDevices: ["settings", "remote-access", "devices"] as const,
+  remoteAccessKey: ["settings", "remote-access", "key"] as const,
 };
 
 /** 本机运行时设置：审批档、自动存档、个人 Skills 目录、出网代理。 */
@@ -162,6 +163,14 @@ export const remoteAccessQuery = queryOptions({
 export const remoteAccessDevicesQuery = queryOptions({
   queryKey: settingsKeys.remoteAccessDevices,
   queryFn: () => api.listRemoteDevices(),
+  staleTime: 15_000,
+  retry: false,
+});
+
+/** 远程访问的 6 位访问密钥与暂停状态。 */
+export const remoteAccessKeyQuery = queryOptions({
+  queryKey: settingsKeys.remoteAccessKey,
+  queryFn: () => api.getRemoteAccessKey(),
   staleTime: 15_000,
   retry: false,
 });

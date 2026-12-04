@@ -10,6 +10,11 @@ export const remoteAccess = {
   loginFailed: (detail: string) => `Cloudflare 登录失败：${detail}`,
   createTunnelFailed: (detail: string) => `创建隧道失败：${detail}`,
   routeDnsFailed: (detail: string) => `配置域名解析失败：${detail}`,
+  keyActionInvalid: "action 只能是 regenerate、set、enable、disable 或 unpause。",
+  keyRequired: "请提供访问密钥字符串。",
+  keyTooShort: "访问密钥至少需要 6 位字符。",
+  keyTooLong: "访问密钥最多 64 位字符。",
+  keyNeedLetterAndDigit: "访问密钥必须同时包含英文字母和数字。",
   /** 远程设备扫码配对确认页与失效说明页（GET /auth/pair）。 */
   pairPage: {
     title: "配对这台设备",

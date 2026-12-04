@@ -166,15 +166,61 @@ describe("本机口令：整页说明", () => {
     expect(page?.textContent).not.toMatch(/[㐀-鿿]/);
   });
 
-  it("远程域名收到 401 时显示未配对页（中英文），不显示本机启动说明页", async () => {
-    vi.stubGlobal("location", { ...window.location, hostname: "su.suduo.dev", reload: vi.fn() });
+  it("远程域名收到 401 时显示访问密钥登录表单（可被钥匙串保存，含中英文与两种错误提示）", async () => {
+    vi.stubGlobal("location", { ...window.location, hostname: "su.suduo.dev", search: "", reload: vi.fn() });
     markLocalAuthRequired();
     const node = await render(<AppRoot />);
     expect(node.querySelector("[data-testid='local-auth-required']")).toBeNull();
     const page = node.querySelector("[data-testid='remote-pairing-required']");
     expect(page).not.toBeNull();
-    expect(page?.textContent).toContain("这台设备还没有配对。请到 Mac 上 SuDuo 的 设置 → 远程访问 里配对这台设备。");
+    expect(page?.querySelector("h1")?.textContent).toBe("登录 SuDuo");
 
+    const form = page?.querySelector<HTMLFormElement>("[data-testid='remote-key-login-form']");
+    expect(form?.getAttribute("method")).toBe("post");
+    expect(form?.getAttribute("action")).toBe("/auth/key");
+
+    const username = form?.querySelector<HTMLInputElement>('input[name="username"]');
+    expect(username?.type).toBe("hidden");
+    expect(username?.value).toBe("SuDuo");
+    expect(username?.getAttribute("autocomplete")).toBe("username");
+
+    const password = form?.querySelector<HTMLInputElement>("[data-testid='remote-key-password']");
+    expect(password?.name).toBe("password");
+    expect(password?.type).toBe("password");
+    expect(password?.getAttribute("autocomplete")).toBe("current-password");
+    expect(password?.getAttribute("autocapitalize")).toBe("characters");
+
+    const toggleVisibility = form?.querySelector<HTMLButtonElement>("[data-testid='remote-key-toggle-visibility']");
+    expect(toggleVisibility).not.toBeNull();
+    await act(async () => toggleVisibility?.click());
+    expect(password?.type).toBe("text");
+    await act(async () => toggleVisibility?.click());
+    expect(password?.type).toBe("password");
+
+    const deviceName = form?.querySelector<HTMLInputElement>("[data-testid='remote-key-device-name']");
+    expect(deviceName?.name).toBe("name");
+    expect(page?.querySelector("[data-testid='remote-key-error']")).toBeNull();
+    expect(page?.textContent).toContain("也可以在 Mac 上 SuDuo 的 设置 › 远程访问 里扫码配对");
+
+    // ?keyError=1 显示「密钥不对」
+    await act(async () => root?.unmount());
+    root = null;
+    container?.remove();
+    container = null;
+    vi.stubGlobal("location", { ...window.location, hostname: "su.suduo.dev", search: "?keyError=1", reload: vi.fn() });
+    const err1Node = await render(<AppRoot />);
+    expect(err1Node.querySelector("[data-testid='remote-key-error']")?.textContent).toBe("密钥不对");
+
+    // ?keyError=locked 显示「尝试太多次，请稍后再试」
+    await act(async () => root?.unmount());
+    root = null;
+    container?.remove();
+    container = null;
+    vi.stubGlobal("location", { ...window.location, hostname: "su.suduo.dev", search: "?keyError=locked", reload: vi.fn() });
+    const lockedNode = await render(<AppRoot />);
+    expect(lockedNode.querySelector("[data-testid='remote-key-error']")?.textContent).toBe("尝试太多次，请稍后再试");
+
+    // 英文界面完整翻译且无中文残留
     await act(async () => root?.unmount());
     root = null;
     container?.remove();
@@ -183,7 +229,11 @@ describe("本机口令：整页说明", () => {
     const enNode = await render(<AppRoot />);
     const enPage = enNode.querySelector("[data-testid='remote-pairing-required']");
     expect(enPage).not.toBeNull();
-    expect(enPage?.textContent).toContain(messagesFor("en").setup.remotePairing.body);
+    expect(enPage?.querySelector("h1")?.textContent).toBe(messagesFor("en").setup.remotePairing.title);
+    expect(enPage?.querySelector("[data-testid='remote-key-error']")?.textContent).toBe(
+      messagesFor("en").setup.remotePairing.errorLocked,
+    );
+    expect(enPage?.textContent).toContain(messagesFor("en").setup.remotePairing.pairHint);
     expect(enPage?.textContent).not.toMatch(/[㐀-鿿]/);
   });
 });

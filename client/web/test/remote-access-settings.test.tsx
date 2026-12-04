@@ -3,6 +3,7 @@
 import type {
   AgentDto,
   RemoteAccessAction,
+  RemoteAccessKeyState,
   RemoteAccessState,
   RemoteDevicesResponse,
 } from "@suduo/client-contracts";
@@ -47,6 +48,8 @@ const apiMocks = vi.hoisted(() => ({
   createRemotePairingCode: vi.fn(),
   listRemoteDevices: vi.fn(),
   removeRemoteDevice: vi.fn(),
+  getRemoteAccessKey: vi.fn(),
+  updateRemoteAccessKey: vi.fn(),
   startCodexLogin: vi.fn(),
   codexLoginStatus: vi.fn(),
   cancelCodexLogin: vi.fn(),
@@ -130,6 +133,16 @@ function makeState(patch: Partial<RemoteAccessState> = {}): RemoteAccessState {
     cloudflared: { path: "/opt/homebrew/bin/cloudflared", version: "2026.2.0" },
     login: null,
     error: null,
+    ...patch,
+  };
+}
+
+function makeKeyState(patch: Partial<RemoteAccessKeyState> = {}): RemoteAccessKeyState {
+  return {
+    key: "K9M2PX",
+    custom: false,
+    enabled: true,
+    paused: null,
     ...patch,
   };
 }
@@ -285,6 +298,8 @@ beforeEach(() => {
     expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
   });
   apiMocks.removeRemoteDevice.mockResolvedValue(undefined);
+  apiMocks.getRemoteAccessKey.mockResolvedValue(makeKeyState());
+  apiMocks.updateRemoteAccessKey.mockResolvedValue(makeKeyState());
   apiMocks.codexAccount.mockResolvedValue({ mode: "none", email: null, plan: null, requiresOpenaiAuth: true });
   apiMocks.agentFolderTrust.mockResolvedValue({ state: "not_applicable" });
 });
@@ -802,6 +817,126 @@ describe("远程时 Codex / Claude Code 登录按钮提示", () => {
     expect(node.querySelector('[data-testid="model-chatgpt-remote-hint"]')?.textContent).toBe("请在 Mac 上操作");
     expect(node.querySelector('[data-testid="agent-login-remote-hint"]')?.textContent).toBe("请在 Mac 上操作");
     expect(node.querySelector('[data-testid="readiness-login-remote-hint"]')?.textContent).toBe("请在 Mac 上操作");
+  });
+});
+
+describe("访问密钥设置、配对提示与设备列表", () => {
+  it("默认隐藏访问密钥，支持显示/隐藏、复制、重新生成确认、自定义校验与开关", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    apiMocks.getRemoteAccessKey.mockResolvedValue(makeKeyState({ key: "K9M2PX", enabled: true }));
+
+    await openSection();
+
+    // 默认遮掩为 ••••••，点显示后露明文
+    expect(group().querySelector('[data-testid="remote-access-key-value"]')?.textContent).toBe("••••••");
+    await click(group().querySelector('[data-testid="remote-access-key-reveal"]'));
+    expect(group().querySelector('[data-testid="remote-access-key-value"]')?.textContent).toBe("K9M2PX");
+
+    // 复制写入剪贴板
+    await click(group().querySelector('[data-testid="remote-access-key-copy"]'));
+    expect(writeText).toHaveBeenCalledWith("K9M2PX");
+
+    // 重新生成先弹确认框，确认后调用 regenerate 并更新显示
+    apiMocks.updateRemoteAccessKey.mockResolvedValueOnce(makeKeyState({ key: "N4R7VW", custom: false }));
+    await click(group().querySelector('[data-testid="remote-access-key-regenerate"]'));
+    const confirmDialog = document.querySelector('[data-testid="confirm-dialog"]');
+    expect(confirmDialog?.textContent).toContain("重新生成访问密钥？");
+    expect(apiMocks.updateRemoteAccessKey).not.toHaveBeenCalled();
+    await click(buttonByText(confirmDialog!, "重新生成"));
+    expect(apiMocks.updateRemoteAccessKey).toHaveBeenCalledWith({ action: "regenerate" });
+    expect(group().querySelector('[data-testid="remote-access-key-value"]')?.textContent).toBe("N4R7VW");
+
+    // 自定义：太短、缺字母、缺数字、超长均原地报错不发请求
+    await click(group().querySelector('[data-testid="remote-access-key-custom"]'));
+    const input = () => group().querySelector<HTMLInputElement>('[data-testid="remote-access-key-input"]');
+    const save = () => group().querySelector('[data-testid="remote-access-key-save"]');
+
+    await act(async () => setInputValue(input(), "ab12"));
+    await click(save());
+    expect(group().textContent).toContain("访问密钥至少需要 6 位字符");
+    expect(apiMocks.updateRemoteAccessKey).toHaveBeenCalledTimes(1);
+
+    await act(async () => setInputValue(input(), "123456"));
+    await click(save());
+    expect(group().textContent).toContain("访问密钥必须同时包含字母和数字");
+    expect(apiMocks.updateRemoteAccessKey).toHaveBeenCalledTimes(1);
+
+    await act(async () => setInputValue(input(), "ABCDEF"));
+    await click(save());
+    expect(group().textContent).toContain("访问密钥必须同时包含字母和数字");
+    expect(apiMocks.updateRemoteAccessKey).toHaveBeenCalledTimes(1);
+
+    // 合法自定义密钥保存成功
+    apiMocks.updateRemoteAccessKey.mockResolvedValueOnce(makeKeyState({ key: "MYKEY99", custom: true }));
+    await act(async () => setInputValue(input(), "my key 99"));
+    await click(save());
+    expect(apiMocks.updateRemoteAccessKey).toHaveBeenCalledWith({ action: "set", key: "MYKEY99" });
+    expect(group().querySelector('[data-testid="remote-access-key-value"]')?.textContent).toBe("MYKEY99");
+
+    // 切换「允许用访问密钥登录」开关
+    apiMocks.updateRemoteAccessKey.mockResolvedValueOnce(makeKeyState({ key: "MYKEY99", enabled: false }));
+    await click(group().querySelector('[data-testid="remote-access-key-toggle"]'));
+    expect(apiMocks.updateRemoteAccessKey).toHaveBeenCalledWith({ action: "disable" });
+  });
+
+  it("暂停中显示「已暂停到 hh:mm」与「解除暂停」，点击后解除暂停", async () => {
+    const until = new Date(2026, 11, 3, 14, 35, 0).toISOString();
+    apiMocks.getRemoteAccessKey.mockResolvedValue(makeKeyState({ paused: { until } }));
+    apiMocks.updateRemoteAccessKey.mockResolvedValueOnce(makeKeyState({ paused: null }));
+
+    await openSection();
+
+    const banner = group().querySelector('[data-testid="remote-access-key-paused"]');
+    expect(banner?.textContent).toContain("已暂停到 14:35");
+    await click(group().querySelector('[data-testid="remote-access-key-unpause"]'));
+    expect(apiMocks.updateRemoteAccessKey).toHaveBeenCalledWith({ action: "unpause" });
+    expect(group().querySelector('[data-testid="remote-access-key-paused"]')).toBeNull();
+  });
+
+  it("配对对话框显示访问密钥登录提示；设备列表显示「用访问密钥登录」与新活动动作", async () => {
+    apiMocks.listRemoteDevices.mockResolvedValue(
+      makeDevices({
+        devices: [
+          {
+            id: "dev-key",
+            name: "iPhone · Safari",
+            pairedAt: "2026-12-03T10:00:00.000Z",
+            pairedBy: { kind: "key" },
+            lastUsedAt: new Date(Date.now() - 60_000).toISOString(),
+            current: false,
+          },
+        ],
+        activity: [
+          {
+            at: new Date(Date.now() - 30_000).toISOString(),
+            deviceId: "dev-key",
+            deviceName: "iPhone · Safari",
+            action: "key_login",
+            detail: "iPhone · Safari",
+          },
+          {
+            at: new Date(Date.now() - 20_000).toISOString(),
+            deviceId: "system",
+            deviceName: "SuDuo",
+            action: "key_login_paused",
+            detail: null,
+          },
+        ],
+      }),
+    );
+
+    await openSection();
+
+    expect(group().querySelector('[data-testid="remote-access-device-list"]')?.textContent).toContain("用访问密钥登录");
+    expect(group().querySelector('[data-testid="remote-access-activity-list"]')?.textContent).toContain("已暂停访问密钥登录 30 分钟");
+
+    await click(group().querySelector('[data-testid="remote-access-pair-button"]'));
+    await settle();
+    const dialog = document.querySelector('[data-testid="remote-access-pair-dialog"]');
+    expect(dialog?.querySelector('[data-testid="remote-access-pair-key-hint"]')?.textContent).toBe(
+      "或在手机上打开 https://su.example.com，输入访问密钥",
+    );
   });
 });
 

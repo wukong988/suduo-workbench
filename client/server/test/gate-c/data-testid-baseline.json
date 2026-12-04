@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 1428,
+  "total": 1448,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -25,6 +25,13 @@
       "setup-service-connected"
     ],
     "web/src/app/RemotePairingRequiredPage.tsx": [
+      "remote-key-device-name",
+      "remote-key-error",
+      "remote-key-login-form",
+      "remote-key-pair-hint",
+      "remote-key-password",
+      "remote-key-submit",
+      "remote-key-toggle-visibility",
       "remote-pairing-required"
     ],
     "web/src/app/SessionRuntime.tsx": [
@@ -1677,6 +1684,18 @@
       "remote-access-error-toggle",
       "remote-access-hostname-cancel",
       "remote-access-hostname-input",
+      "remote-access-key-cancel",
+      "remote-access-key-copy",
+      "remote-access-key-custom",
+      "remote-access-key-input",
+      "remote-access-key-paused",
+      "remote-access-key-regenerate",
+      "remote-access-key-reveal",
+      "remote-access-key-row",
+      "remote-access-key-save",
+      "remote-access-key-toggle",
+      "remote-access-key-unpause",
+      "remote-access-key-value",
       "remote-access-login-countdown",
       "remote-access-login-expired",
       "remote-access-login-pending",
@@ -1691,6 +1710,7 @@
       "remote-access-pair-dialog",
       "remote-access-pair-expired",
       "remote-access-pair-hint",
+      "remote-access-pair-key-hint",
       "remote-access-pair-qr",
       "remote-access-pair-regenerate",
       "remote-access-pair-url",

@@ -12,6 +12,11 @@ export const remoteAccess: typeof zh = {
   loginFailed: (detail: string) => `Cloudflare sign-in failed: ${detail}`,
   createTunnelFailed: (detail: string) => `Failed to create tunnel: ${detail}`,
   routeDnsFailed: (detail: string) => `Failed to configure DNS route: ${detail}`,
+  keyActionInvalid: "action must be regenerate, set, enable, disable, or unpause.",
+  keyRequired: "Access key must be a string.",
+  keyTooShort: "Access key must be at least 6 characters.",
+  keyTooLong: "Access key must be at most 64 characters.",
+  keyNeedLetterAndDigit: "Access key must include both letters and numbers.",
   pairPage: {
     title: "Pair this device",
     description: "Once paired, this device can use SuDuo on your Mac with full access.",

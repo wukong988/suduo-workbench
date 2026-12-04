@@ -20,11 +20,20 @@ export const setup = {
     reload: "重新加载",
     reopen: "重新打开",
   },
-  /** 远程访问未配对：远程域名收到 401 时的整页说明。 */
+  /** 远程访问未登录：远程域名收到 401 时的访问密钥登录页。 */
   remotePairing: {
-    title: "这台设备还没有配对",
-    body: "这台设备还没有配对。请到 Mac 上 SuDuo 的 设置 → 远程访问 里配对这台设备。",
-    reload: "重新加载",
+    title: "登录 SuDuo",
+    description: "输入 Mac 上 SuDuo 设置里的访问密钥即可登录，并长期保持。",
+    keyLabel: "访问密钥",
+    keyPlaceholder: "输入访问密钥",
+    showKey: "显示密钥",
+    hideKey: "隐藏密钥",
+    deviceNameLabel: "设备名称（可选）",
+    deviceNamePlaceholder: "例如 iPhone · Safari",
+    submit: "登录",
+    errorInvalid: "密钥不对",
+    errorLocked: "尝试太多次，请稍后再试",
+    pairHint: "也可以在 Mac 上 SuDuo 的 设置 › 远程访问 里扫码配对",
   },
   /** 顶层错误边界的兜底页。 */
   crash: {

@@ -37,6 +37,13 @@ const VALID_ACTIONS = new Set<RemoteAccessAction>([
   "create_tunnel",
   "unbind",
   "set_cloudflared_path",
+  "key_login",
+  "key_regenerate",
+  "key_set",
+  "key_enable",
+  "key_disable",
+  "key_unpause",
+  "key_login_paused",
 ]);
 
 interface StoredRemoteDevice {
@@ -184,6 +191,30 @@ export class RemoteDeviceService {
     } else {
       this.persist(nowMs);
     }
+    return { token, device: toIdentity(record) };
+  }
+
+  /** 用访问密钥登录创建新设备并记 key_login 操作记录（detail 为设备名）。 */
+  loginWithKey(
+    userAgent?: string,
+    locale: Locale = "zh-CN",
+    deviceName?: string,
+  ): { token: string; device: RemoteDeviceIdentity } {
+    const nowMs = this.now();
+    const token = randomBytes(32).toString("base64url");
+    const nowIso = new Date(nowMs).toISOString();
+    const record: StoredRemoteDevice = {
+      id: randomUUID(),
+      name: normalizeDeviceName(deviceName) ?? deviceNameFromUserAgent(userAgent, locale),
+      tokenHash: sha256Hex(token),
+      pairedAt: nowIso,
+      pairedBy: { kind: "key" },
+      lastUsedAt: nowIso,
+      cookieIssuedAt: nowIso,
+    };
+    this.devices.push(record);
+    this.notifyDevicesChanged();
+    this.recordActivity({ id: record.id, name: record.name }, "key_login", record.name);
     return { token, device: toIdentity(record) };
   }
 
@@ -443,9 +474,13 @@ function toIdentity(device: StoredRemoteDevice): RemoteDeviceIdentity {
 }
 
 function clonePairedBy(pairedBy: RemoteDevicePairedBy): RemoteDevicePairedBy {
-  return pairedBy.kind === "local"
-    ? { kind: "local" }
-    : { kind: "device", deviceId: pairedBy.deviceId, name: pairedBy.name };
+  if (pairedBy.kind === "local") {
+    return { kind: "local" };
+  }
+  if (pairedBy.kind === "key") {
+    return { kind: "key" };
+  }
+  return { kind: "device", deviceId: pairedBy.deviceId, name: pairedBy.name };
 }
 
 function sha256Buffer(value: string): Buffer {
@@ -525,6 +560,9 @@ function normalizePairedBy(value: unknown): RemoteDevicePairedBy | null {
   const item = value as Record<string, unknown>;
   if (item["kind"] === "local") {
     return { kind: "local" };
+  }
+  if (item["kind"] === "key") {
+    return { kind: "key" };
   }
   if (
     item["kind"] === "device" &&
