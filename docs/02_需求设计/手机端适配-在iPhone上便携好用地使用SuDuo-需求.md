@@ -2,7 +2,7 @@
 id: suduo-mobile-001
 title: 手机端适配：在 iPhone 上便携、好用地使用 SuDuo
 doc_type: requirement
-status: planning
+status: delivering
 created: 2026-12-02
 ---
 
@@ -12,7 +12,7 @@ created: 2026-12-02
 >
 > **状态（frontmatter `status`）**：`drafting` 起草 → `planning` 规划 → `delivering` 交付中 → `delivered` 已交付；另有 `deferred` 暂缓 / `cancelled` 取消。由 Claude 手动维护。
 >
-> 前置：[远程访问](远程访问-经自己的Cloudflare隧道在其他设备上用SuDuo-需求.md)（手机经它访问 Mac 上的 SuDuo；iPad 触屏修复已在那边做完）。技术设计：确认本文档后另写。
+> 前置：[远程访问](远程访问-经自己的Cloudflare隧道在其他设备上用SuDuo-需求.md)（手机经它访问 Mac 上的 SuDuo；iPad 触屏修复已在那边做完）。技术设计：[手机端适配-技术设计](../03_开发计划/手机端适配-在iPhone上便携好用地使用SuDuo-技术设计.md)。
 
 ---
 
