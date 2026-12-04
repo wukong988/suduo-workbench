@@ -54,22 +54,26 @@ export const myWork = {
           other: `${String(sessions)} sessions are working on it, and what they saw at the start is out of date`,
         }),
       action: "See what changed",
+      badge: "Requirement changed",
     },
     newComments: {
       title: (requirement: string) => `New comments · ${requirement}`,
       detail: (count: number) =>
         plural("en", count, { one: "1 comment you haven't read", other: `${String(count)} comments you haven't read` }),
       action: "View",
+      badge: "New comments",
     },
     stale: {
       title: (requirement: string) => `Stalled · ${requirement}`,
       days: (days: number) => plural("en", days, { one: "No changes in 1 day", other: `No changes in ${String(days)} days` }),
       action: "Move it forward",
+      badge: "Stalled",
     },
     invalidMapping: {
       title: (project: string) => `Local folder unavailable · ${project}`,
       detail: "The folder may have been moved or deleted. Choose it again.",
       action: "Choose folder",
+      badge: "Folder unavailable",
     },
     handleAction: "Handle",
     sortByUrgency: "Sorted by urgency",

@@ -646,7 +646,7 @@ function AttentionRow({
                 {props.summary}
               </span>
             ) : null}
-            <span className="mt-0.5 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-sm bg-primary px-4 text-body font-medium text-primary-foreground">
+            <span className="mt-0.5 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-sm border border-border-strong bg-card px-4 text-body font-medium text-foreground group-active:bg-muted">
               {props.action}
               <ArrowRightIcon className="size-4" aria-hidden="true" />
             </span>
@@ -713,8 +713,8 @@ function AttentionRow({
       return renderCard({
         icon: <SparklesIcon className={cn("shrink-0", phone ? "size-3.5 text-current" : "size-4 text-primary-text")} aria-hidden="true" />,
         tone: "primary",
-        badgeLabel: text.drift.action,
-        title: text.drift.title(item.requirement.title ?? fallback.requirement),
+        badgeLabel: phone ? text.drift.badge : text.drift.action,
+        title: phone ? (item.requirement.title ?? fallback.requirement) : text.drift.title(item.requirement.title ?? fallback.requirement),
         summary: `${item.requirement.projectName ?? fallback.project} · ${text.drift.detail(item.requirement.sessionCount)}`,
         detail: `${item.requirement.projectName ?? fallback.project} · ${text.drift.detail(item.requirement.sessionCount)}`,
         action: text.drift.action,
@@ -725,8 +725,8 @@ function AttentionRow({
       return renderCard({
         icon: <MessageSquareTextIcon className={cn("shrink-0", phone ? "size-3.5 text-current" : "size-4 text-primary-text")} aria-hidden="true" />,
         tone: "primary",
-        badgeLabel: text.newComments.action,
-        title: text.newComments.title(requirementLabel(item.requirement, fallback.requirement)),
+        badgeLabel: phone ? text.newComments.badge : text.newComments.action,
+        title: phone ? requirementLabel(item.requirement, fallback.requirement) : text.newComments.title(requirementLabel(item.requirement, fallback.requirement)),
         summary: `${item.requirement.projectName ?? fallback.project} · ${text.newComments.detail(item.count)}`,
         detail: `${item.requirement.projectName ?? fallback.project} · ${text.newComments.detail(item.count)}`,
         action: text.newComments.action,
@@ -737,8 +737,8 @@ function AttentionRow({
       return renderCard({
         icon: <HourglassIcon className={cn("shrink-0", phone ? "size-3.5 text-current" : "size-4 text-warning")} aria-hidden="true" />,
         tone: "warning",
-        badgeLabel: text.stale.action,
-        title: text.stale.title(requirementLabel(item.requirement, fallback.requirement)),
+        badgeLabel: phone ? text.stale.badge : text.stale.action,
+        title: phone ? requirementLabel(item.requirement, fallback.requirement) : text.stale.title(requirementLabel(item.requirement, fallback.requirement)),
         summary: `${item.requirement.projectName ?? fallback.project} · ${item.requirement.status === null ? "" : `${requirementStatusLabel(item.requirement.status, t)} · `}${text.stale.days(item.days)}`,
         detail: `${item.requirement.projectName ?? fallback.project} · ${item.requirement.status === null ? "" : `${requirementStatusLabel(item.requirement.status, t)} · `}${text.stale.days(item.days)}`,
         action: text.stale.action,
@@ -749,8 +749,10 @@ function AttentionRow({
       return renderCard({
         icon: <FolderXIcon className={cn("shrink-0", phone ? "size-3.5 text-current" : "size-4 text-warning")} aria-hidden="true" />,
         tone: "warning",
-        badgeLabel: text.invalidMapping.action,
-        title: text.invalidMapping.title(projectName(item.action.remoteProjectId, item.action.projectName) ?? fallback.project),
+        badgeLabel: phone ? text.invalidMapping.badge : text.invalidMapping.action,
+        title: phone
+          ? (projectName(item.action.remoteProjectId, item.action.projectName) ?? fallback.project)
+          : text.invalidMapping.title(projectName(item.action.remoteProjectId, item.action.projectName) ?? fallback.project),
         summary: text.invalidMapping.detail,
         detail: text.invalidMapping.detail,
         action: text.invalidMapping.action,
