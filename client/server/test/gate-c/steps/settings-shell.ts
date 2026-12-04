@@ -3,7 +3,7 @@ import type { GateCStep } from "./types.js";
 
 /**
  * 设置导航里分组链接的顺序（gate-c 在浏览器里跑，没有「桌面应用」）。Agent 接入整合 A1 的信息架构；能力组 C1-4 起是三项，
- * 需求看板接入 Lark X2 起在「我的能力」之后多了 Lark（本机设置，不看云端是否支持外部看板）。
+ * 需求看板接入 Lark X2 起在「我的能力」之后多了 Lark（本机设置，不看云端是否支持外部看板）；远程访问起「网络代理」之后多了「远程访问」。
  */
 const NAV_ORDER = [
   "appearance",
@@ -14,6 +14,7 @@ const NAV_ORDER = [
   "agents",
   "execution",
   "proxy",
+  "remote-access",
   "capabilities",
   "lark",
   "skills",
