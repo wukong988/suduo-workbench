@@ -112,12 +112,9 @@ export function isPhone(): boolean;            // 非 React 处用
 - 服务端 `http-server.ts` 的 `/*`：放行 `manifest.webmanifest`、`sw.js`、`icons/*`、`apple-touch-icon.png`；媒体类型加 `.webmanifest`（`application/manifest+json`）与 `.png`；`sw.js` 带 `Cache-Control: no-cache`。这些都不要凭据（未配对也要能装到主屏幕）。
 - `InstallHint`：在 iPhone / iPad 的 Safari 里、远程访问、还不是主屏幕打开（`navigator.standalone !== true` 且不匹配 `(display-mode: standalone)`）时，「我的工作」顶部显示一次（原型 01）；关闭后记 localStorage。
 
-### 2.10 短配对码
+### 2.10 ~~短配对码~~（2026-12-03 取消）
 
-- `RemoteDeviceService.mintPairingCode` 同时生成 8 位短码：Crockford Base32（去掉 I L O U），显示成 `XXXX-XXXX`；内存里只存规整后（大写、去分隔符、O→0、I/L→1）的 sha256；与长码共享同一个有效期和「只能用一次」。
-- 输入短码累计错 5 次，这次配对（长码、短码一起）作废。
-- 接口：`GET /auth/pair?short=XXXX-XXXX` 出确认页（只检查不消耗，无效出失效页）；`POST /auth/pair` 表单带 `short` 字段兑换。
-- 界面：Mac 上「配对新设备」对话框在二维码下显示短码；未配对页加「输入配对码」（两段各 4 位、自动跳格、粘贴自动拆分，原型 25）。
+改由远程访问的「访问密钥登录」解决主屏幕 App 的登录（见远程访问技术设计第十一节）。手机档的未配对页就是密钥登录页。
 
 ---
 
@@ -247,11 +244,11 @@ R12 的判定：审批的 `ApprovalKind`（`contracts/src/api.ts:521`）为命�
 | 波次 | 片 | 内容 | 依赖 |
 |---|---|---|---|
 | 1 | **M0** | 2.1–2.9：布局档位、手机外壳、底部面板与自适应弹窗 / 菜单、长按、视口与键盘、Toast、URL 与返回、全局搜索页、连接状态、添加到主屏幕（含服务端静态放行） | 无 |
-| 1 | **M5a 服务端** | 7.1 汇总、7.2 推送发送与接口、2.10 短配对码（服务端部分） | 无（与 M0 并行，只改 server） |
+| 1 | **M5a 服务端** | 7.1 汇总、7.2 推送发送与接口 | 无（与 M0 并行，只改 server） |
 | 2 | **M1** 会话 | 第三节 | M0 |
 | 2 | **M2** 需求 | 第四节 | M0 |
 | 2 | **M3** 讨论 | 第五节 | M0 |
-| 2 | **M5b 前端** | 7.3、2.10 的界面部分、「我的工作」接汇总接口 | M0、M5a |
+| 2 | **M5b 前端** | 7.3、「我的工作」接汇总接口 | M0、M5a |
 | 3 | **M4** 其余 | 第六节 | M0、M5a |
 | 3 | **M6** | 真机走查与打磨 | 全部 |
 

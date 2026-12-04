@@ -363,3 +363,34 @@ export const REMOTE_PAIRING_CODE_TTL_MS = 5 * 60_000;
 6. 本机服务停止时 cloudflared 一起退出，不留进程；重启后远程访问自动重开。
 
 还没测：iPad / iPhone 实机（真浏览器的表单 Origin、Cookie 能否保住、PDF、主屏幕 App）。
+
+---
+
+## 十一、访问密钥登录（2026-12-03，需求讨论 10、R16–R18、ADR-0034 补充）
+
+### 11.1 服务端
+
+- **存储**：`secrets/remote-access-key.json`（`writePrivateJson`，600；`local-secret-store.ts` 的临时文件正则加上它）：`{ key, custom, enabled, createdAt }`。密钥要能在 Mac 上再显示，所以存原文（与 `local-api.key` 同级保护）；比较时先规整（去空白、大写），再常量时间比较。
+- **生成**：6 位，字母表 `23456789ABCDEFGHJKMNPQRSTUVWXYZ`（去掉 0 O 1 I L），`crypto.randomInt`。远程访问第一次建隧道时自动生成。
+- **自设**：至少 6 位、同时有字母和数字、最多 64 位；不分大小写（规整成大写存）。
+- **限速**（内存，进程重启清零）：
+  - 来源 = `cf-connecting-ip` 请求头（经隧道一定有）；没有时用 `remoteAddress`；
+  - 同一来源连续错 5 次 → 该来源 15 分钟内直接回「稍后再试」（429），成功一次清零；
+  - 全局 10 分钟内错 10 次 → 暂停密钥登录 30 分钟（所有来源 429），记一条操作记录 `key_login_paused` 并发 activity 事件（桌面外壳弹通知）；
+  - Mac 上「解除暂停」清空全部计数。
+- **接口**：
+
+| 端点 | 方法 | 谁能调 | 说明 |
+|---|---|---|---|
+| `/auth/key` | POST | 只认远程 | 表单（urlencoded，作用域内单独注册解析）`password`、`name`（可选）；对 → 新建设备（`pairedBy: { kind: "key" }`）、发 `suduo_device` Cookie、记 `key_login` 操作记录、303 到 `/`；错 → 303 回 `/?keyError=1`（限速中 `/?keyError=locked`）；不管对错日志里不出现密钥 |
+| `/api/v1/remote-access/key` | GET | 本机或配对设备 | `{ key, custom, enabled, paused: { until } \| null }` |
+| `/api/v1/remote-access/key` | POST | 本机或配对设备 | `{ action: "regenerate" }` 或 `{ action: "set", key }` 或 `{ action: "enable" \| "disable" }` 或 `{ action: "unpause" }`；远程调用记操作记录 |
+
+- 关掉远程访问、解除绑定：密钥保留（下次开启照样能用）；改域名不影响密钥。
+- 操作记录新增动作：`key_login`、`key_regenerate`、`key_set`、`key_login_paused`；桌面外壳与设置页的文案随之补齐。
+
+### 11.2 前端
+
+- **登录页**（远程、未登录时，取代原「这台设备还没有配对」页）：标题「登录 SuDuo」；一个**真正的表单**（`method="post" action="/auth/key"`，让钥匙串能存）：隐藏的 `username` 字段（值 `SuDuo`，`autocomplete="username"`）、`password` 输入框（`autocomplete="current-password"`、`inputmode="text"`、`autocapitalize="characters"`、16px）、设备名称（可选，预填）、「登录」按钮；`?keyError=1` 时显示「密钥不对」，`locked` 时显示「尝试太多次，请稍后再试」；下面一行「也可以在 Mac 上扫码配对」。
+- **设置 › 远程访问**：新增「访问密钥」一行：默认显示 `••••••`，「显示」「复制」「重新生成」（确认）、「自定义」（输入框，校验规则同上）、「允许用访问密钥登录」开关；暂停中显示「已暂停到 hh:mm」与「解除暂停」。
+- **配对对话框**：二维码下面显示配对链接与「复制链接」（已有，保留），再加一行「或在手机上打开 https://<域名>，输入访问密钥」。
