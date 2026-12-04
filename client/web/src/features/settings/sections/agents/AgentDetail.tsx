@@ -1,16 +1,18 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, Navigate } from "@tanstack/react-router";
+import { Link, Navigate, useRouterState } from "@tanstack/react-router";
 import { SUDUO_KEY_AGENT_IDS, type AgentDto } from "@suduo/client-contracts";
 import { ChevronLeftIcon, CopyIcon, ExternalLinkIcon, FileCogIcon, RotateCwIcon, StethoscopeIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
+import { cn } from "@/lib/utils";
 import { api } from "../../../../api/client.js";
 import { isRemote } from "../../../../app/remote.js";
 import { RegionError } from "../../../../feedback/components/index.js";
 import { reportFailure } from "../../../../feedback/report.js";
 import { useT } from "../../../../i18n/provider.js";
+import { useLayoutTier } from "../../../../ui/layout-tier.js";
 import { showMessage } from "../../../../ui/message.js";
 import { knownAgentName } from "../../../agents/known-agents.js";
 import { localAgentsKey } from "../../../agents/queries.js";
@@ -39,6 +41,45 @@ import { AgentProfileBlock } from "./AgentProfileBlock.js";
 
 const CODE_CLASS = "min-w-0 flex-1 truncate rounded-sm bg-code-bg px-2.5 py-1.5 font-mono text-small text-foreground";
 
+type AgentDetailTabId = "state" | "access" | "model" | "permissions" | "profile" | "diagnostics" | "advanced";
+
+/** 搜索或修复链接带锚点进来时，手机档自动切到包含该锚点的子页签。 */
+function tabForAnchor(hash: string): AgentDetailTabId | null {
+  const anchor = hash.replace(/^#/, "");
+  if (anchor === "") return null;
+  if (
+    anchor === "codex-access" ||
+    anchor === "agent-access" ||
+    anchor === "access-mode" ||
+    anchor === "api-key" ||
+    anchor === "model-url" ||
+    anchor === "model-name" ||
+    anchor === "context-window" ||
+    anchor === "model-chatgpt" ||
+    anchor === "agent-login" ||
+    anchor === "model-test" ||
+    anchor === "access-source"
+  ) {
+    return "access";
+  }
+  if (anchor === "agent-model" || anchor === "agent-default-model" || anchor === "agent-default-effort") return "model";
+  if (anchor === "agent-permissions") return "permissions";
+  if (anchor === "agent-profile") return "profile";
+  if (anchor === "agent-diagnostics") return "diagnostics";
+  if (anchor === "agent-advanced" || anchor === "config-file") return "advanced";
+  if (
+    anchor === "agent-state" ||
+    anchor === "agent-status" ||
+    anchor === "agent-install" ||
+    anchor === "agent-enabled" ||
+    anchor === "agent-path" ||
+    anchor === "agent-version"
+  ) {
+    return "state";
+  }
+  return null;
+}
+
 /**
  * 设置 › AI Agent › 某家 Agent（需求 4.3，Agent 接入整合 A1）：一家 Agent 的事都在这一页——
  * 状态与安装（状态与原因、安装命令、启用、可执行文件路径、版本）、接入、权限、诊断。
@@ -49,9 +90,25 @@ export function AgentDetail({ agentId }: { agentId: string }) {
   const t = useT();
   const text = t.agents.detail;
   const section = t.agents.section;
+  const phone = useLayoutTier() === "phone";
+  const hash = useRouterState({ select: (state) => state.location.hash });
+  const [activeTab, setActiveTab] = useState<AgentDetailTabId>(() => tabForAnchor(hash) ?? "state");
   const { agents, rechecking, recheck } = useAgentControls();
   const failure = useQueryFailure(agents);
   const agent = agents.data?.agents.find((item) => item.id === agentId);
+
+  const isCodex = agentId === "codex";
+  const showAdvanced = isCodex && !isRemote();
+  const tabs: readonly AgentDetailTabId[] = showAdvanced
+    ? ["state", "access", "model", "permissions", "profile", "diagnostics", "advanced"]
+    : ["state", "access", "model", "permissions", "profile", "diagnostics"];
+
+  useEffect(() => {
+    const matched = tabForAnchor(hash);
+    if (matched !== null && (matched !== "advanced" || showAdvanced)) {
+      setActiveTab(matched);
+    }
+  }, [hash, showAdvanced]);
 
   // 不认识的 Agent（地址写错、或这一版没有它）：回到总览。
   if (agents.data !== undefined && agent === undefined) {
@@ -59,25 +116,29 @@ export function AgentDetail({ agentId }: { agentId: string }) {
   }
 
   const name = agent?.displayName ?? knownAgentName(agentId) ?? agentId;
-  const isCodex = agentId === "codex";
   const isDefault = agents.data?.defaultAgentId === agentId;
+  const currentTab: AgentDetailTabId = tabs.includes(activeTab) ? activeTab : "state";
+  const tabPanelClass = (tab: AgentDetailTabId) => (phone && currentTab !== tab ? "hidden" : undefined);
+
   return (
     <SettingsSection
       id="agents"
       title={name}
       breadcrumb={
-        <Link
-          to="/settings/$section"
-          params={{ section: "agents" }}
-          // 只在总览本身算「当前页」：详情页地址在它下面，默认的前缀匹配会把返回链接标成当前页（aria-current）。
-          activeOptions={{ exact: true }}
-          aria-label={text.backLabel}
-          className="-ml-1 inline-flex w-fit items-center gap-0.5 rounded-xs text-small text-muted-foreground no-underline outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-          data-testid="agent-detail-back"
-        >
-          <ChevronLeftIcon aria-hidden="true" className="size-4" />
-          {text.breadcrumb}
-        </Link>
+        phone ? undefined : (
+          <Link
+            to="/settings/$section"
+            params={{ section: "agents" }}
+            // 只在总览本身算「当前页」：详情页地址在它下面，默认的前缀匹配会把返回链接标成当前页（aria-current）。
+            activeOptions={{ exact: true }}
+            aria-label={text.backLabel}
+            className="-ml-1 inline-flex w-fit items-center gap-0.5 rounded-xs text-small text-muted-foreground no-underline outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            data-testid="agent-detail-back"
+          >
+            <ChevronLeftIcon aria-hidden="true" className="size-4" />
+            {text.breadcrumb}
+          </Link>
+        )
       }
       description={agent === undefined ? undefined : text.description(agent.vendor, section.channel[agent.channel])}
       badge={
@@ -95,61 +156,106 @@ export function AgentDetail({ agentId }: { agentId: string }) {
         </Button>
       }
     >
-      <div className="flex flex-col" data-testid="settings-agent-detail" data-agent-id={agentId}>
-        <SettingsBlock id="agent-state" title={text.status.title}>
-          {agent !== undefined ? (
-            <StatusRows agent={agent} isDefault={isDefault} />
-          ) : agents.isError ? (
-            <div className="py-[18px]">
-              <RegionError kind={failure?.kind ?? "unknown"} message={failure?.message ?? ""} busy={agents.isFetching} onRetry={() => void agents.refetch()} />
-            </div>
-          ) : (
-            <SectionSkeleton rows={3} label={text.loading} />
-          )}
-        </SettingsBlock>
+      {phone ? (
+        <div
+          role="tablist"
+          aria-label={text.tabsLabel}
+          data-testid="agent-detail-tabs"
+          className="-mx-4 mb-2 flex items-center gap-1 overflow-x-auto border-b border-border bg-card px-3"
+        >
+          {tabs.map((tab) => {
+            const selected = currentTab === tab;
+            return (
+              <button
+                key={tab}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                data-testid="agent-detail-tab"
+                data-tab={tab}
+                onClick={() => setActiveTab(tab)}
+                className={cn(
+                  "relative inline-flex min-h-11 shrink-0 items-center px-2.5 text-small whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  selected ? "font-semibold text-primary-text" : "font-medium text-muted-foreground",
+                )}
+              >
+                {text.tabs[tab]}
+                {selected ? <span aria-hidden="true" className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-primary" /> : null}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
 
-        {SUDUO_KEY_AGENT_IDS.includes(agentId) ? (
-          <AccessPanel
-            agentId={agentId}
-            agent={agent}
-            name={name}
-            vendor={agent?.vendor ?? name}
-            rechecking={rechecking.has(agentId)}
-            onRecheck={() => void recheck([agentId])}
-          />
-        ) : (
-          <AccessBlock agentId={agentId} agent={agent} name={name} rechecking={rechecking.has(agentId)} onRecheck={() => void recheck([agentId])} />
-        )}
+      <div className="flex flex-col" data-testid="settings-agent-detail" data-agent-id={agentId}>
+        <div className={tabPanelClass("state")} data-tab-panel="state">
+          <SettingsBlock id="agent-state" title={text.status.title}>
+            {agent !== undefined ? (
+              <StatusRows agent={agent} isDefault={isDefault} />
+            ) : agents.isError ? (
+              <div className="py-[18px]">
+                <RegionError kind={failure?.kind ?? "unknown"} message={failure?.message ?? ""} busy={agents.isFetching} onRetry={() => void agents.refetch()} />
+              </div>
+            ) : (
+              <SectionSkeleton rows={3} label={text.loading} />
+            )}
+          </SettingsBlock>
+        </div>
+
+        <div className={tabPanelClass("access")} data-tab-panel="access">
+          {SUDUO_KEY_AGENT_IDS.includes(agentId) ? (
+            <AccessPanel
+              agentId={agentId}
+              agent={agent}
+              name={name}
+              vendor={agent?.vendor ?? name}
+              rechecking={rechecking.has(agentId)}
+              onRecheck={() => void recheck([agentId])}
+            />
+          ) : (
+            <AccessBlock agentId={agentId} agent={agent} name={name} rechecking={rechecking.has(agentId)} onRecheck={() => void recheck([agentId])} />
+          )}
+        </div>
 
         {/* 「模型」块（A4，需求 4.3）：各家的默认模型与推理强度，Codex 也在这里（A2 起不再写 ~/.codex）。 */}
-        <AgentModelBlock agentId={agentId} name={name} />
+        <div className={tabPanelClass("model")} data-tab-panel="model">
+          <AgentModelBlock agentId={agentId} name={name} />
+        </div>
 
-        <SettingsBlock
-          id="agent-permissions"
-          title={text.permissions.title}
-          description={text.permissions.description}
-          actions={
-            <Button variant="ghost" size="sm" asChild>
-              <Link to="/settings/$section" params={{ section: "execution" }} data-testid="agent-open-execution">
-                {text.permissions.openExecution}
-              </Link>
-            </Button>
-          }
-        >
-          <div className="py-[18px]">
-            <AgentPermissionTable profile={permissionProfileOf({ id: agentId, channel: agent?.channel ?? null })} agentName={name} />
-          </div>
-        </SettingsBlock>
+        <div className={tabPanelClass("permissions")} data-tab-panel="permissions">
+          <SettingsBlock
+            id="agent-permissions"
+            title={text.permissions.title}
+            description={text.permissions.description}
+            actions={
+              <Button variant="ghost" size="sm" asChild>
+                <Link to="/settings/$section" params={{ section: "execution" }} data-testid="agent-open-execution">
+                  {text.permissions.openExecution}
+                </Link>
+              </Button>
+            }
+          >
+            <div className="py-[18px] max-md:py-2">
+              <AgentPermissionTable profile={permissionProfileOf({ id: agentId, channel: agent?.channel ?? null })} agentName={name} />
+            </div>
+          </SettingsBlock>
+        </div>
 
         {/* 画像（主理与执行 4.7）：对这家 Agent 各个模型的认识与委派记录，只存本机。 */}
-        <AgentProfileBlock agentId={agentId} />
+        <div className={tabPanelClass("profile")} data-tab-panel="profile">
+          <AgentProfileBlock agentId={agentId} />
+        </div>
 
-        <DiagnosticsBlock agentId={agentId} />
+        <div className={tabPanelClass("diagnostics")} data-tab-panel="diagnostics">
+          <DiagnosticsBlock agentId={agentId} />
+        </div>
 
-        {isCodex && !isRemote() ? (
-          <SettingsBlock id="agent-advanced" title={text.advanced.title}>
-            <CodexConfigFileRow />
-          </SettingsBlock>
+        {showAdvanced ? (
+          <div className={tabPanelClass("advanced")} data-tab-panel="advanced">
+            <SettingsBlock id="agent-advanced" title={text.advanced.title}>
+              <CodexConfigFileRow />
+            </SettingsBlock>
+          </div>
         ) : null}
       </div>
     </SettingsSection>

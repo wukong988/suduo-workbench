@@ -17,12 +17,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+  AdaptiveMenu,
+  AdaptiveMenuContent,
+  AdaptiveMenuItem,
+  AdaptiveMenuSeparator,
+  AdaptiveMenuTrigger,
+} from "@/components/ui/adaptive-menu";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
@@ -164,7 +164,7 @@ export function ProjectMembersTab({
       <div className="flex items-center gap-3">
         <h3 className="m-0 flex-1 text-small font-semibold">{text.heading(items.length)}</h3>
         {isAdmin && !adding ? (
-          <Button size="sm" variant="secondary" onClick={() => setAdding(true)} data-testid="project-member-add">
+          <Button size="sm" variant="secondary" className="max-md:min-h-11" onClick={() => setAdding(true)} data-testid="project-member-add">
             <UserPlusIcon />
             {t.projectMembers.add.open}
           </Button>
@@ -207,7 +207,7 @@ export function ProjectMembersTab({
       </ul>
       {failure === null ? null : <InlineError kind={failure.kind}>{text.failed(failure.message)}</InlineError>}
       <div>
-        <Button size="sm" variant="danger-ghost" loading={busy === "leave"} onClick={() => setConfirmLeave(true)} data-testid="project-member-leave">
+        <Button size="sm" variant="danger-ghost" className="max-md:min-h-11 max-md:w-full" loading={busy === "leave"} onClick={() => setConfirmLeave(true)} data-testid="project-member-leave">
           <LogOutIcon />
           {text.leave}
         </Button>
@@ -293,7 +293,7 @@ function MemberRow({
   const date = formatDate(member.addedAt);
   return (
     <li
-      className="flex items-center gap-3 border-b border-border py-2 last:border-b-0"
+      className="flex items-center gap-3 border-b border-border py-2 last:border-b-0 max-md:min-h-14 max-md:py-3"
       data-testid="project-member-row"
       data-user-id={member.userId}
       data-role={member.role}
@@ -337,34 +337,41 @@ function MemberActions({
   const t = useT();
   const text = t.projectMembers.tab;
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button size="icon-sm" variant="ghost" aria-label={text.rowMenu(member.displayName)} loading={busy} data-testid="project-member-more">
+    <AdaptiveMenu>
+      <AdaptiveMenuTrigger asChild>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          className="max-md:size-11"
+          aria-label={text.rowMenu(member.displayName)}
+          loading={busy}
+          data-testid="project-member-more"
+        >
           <MoreHorizontalIcon />
         </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-44" data-testid="project-member-actions">
-        <DropdownMenuItem onSelect={() => onRole("admin")} disabled={member.role === "admin"} data-testid="project-member-make-admin">
+      </AdaptiveMenuTrigger>
+      <AdaptiveMenuContent align="end" className="w-44" title={member.displayName} data-testid="project-member-actions">
+        <AdaptiveMenuItem onSelect={() => onRole("admin")} disabled={member.role === "admin"} data-testid="project-member-make-admin">
           <ShieldIcon />
           <span className="flex-1">{text.makeAdmin}</span>
           {member.role === "admin" ? <CheckIcon className="size-4 text-primary-text!" /> : null}
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => onRole("member")} disabled={member.role === "member"} data-testid="project-member-make-member">
+        </AdaptiveMenuItem>
+        <AdaptiveMenuItem onSelect={() => onRole("member")} disabled={member.role === "member"} data-testid="project-member-make-member">
           <UserRoundIcon />
           <span className="flex-1">{text.makeMember}</span>
           {member.role === "member" ? <CheckIcon className="size-4 text-primary-text!" /> : null}
-        </DropdownMenuItem>
+        </AdaptiveMenuItem>
         {isMe ? null : (
           <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem variant="danger" onSelect={onRemove} data-testid="project-member-remove">
+            <AdaptiveMenuSeparator />
+            <AdaptiveMenuItem variant="danger" onSelect={onRemove} data-testid="project-member-remove">
               <UserMinusIcon />
               {text.remove}
-            </DropdownMenuItem>
+            </AdaptiveMenuItem>
           </>
         )}
-      </DropdownMenuContent>
-    </DropdownMenu>
+      </AdaptiveMenuContent>
+    </AdaptiveMenu>
   );
 }
 

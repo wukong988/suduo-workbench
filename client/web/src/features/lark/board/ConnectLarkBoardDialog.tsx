@@ -9,8 +9,8 @@ import { FormDialog, InlineError } from "../../../feedback/components/index.js";
 import type { Failure } from "../../../feedback/types.js";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
-import { DialogFooter } from "@/components/ui/dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { AdaptiveDialogFooter } from "@/components/ui/adaptive-dialog";
+import { AdaptiveMenu, AdaptiveMenuContent, AdaptiveMenuItem, AdaptiveMenuTrigger } from "@/components/ui/adaptive-menu";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -187,18 +187,20 @@ export function ConnectLarkBoardDialog({
         <section className="flex flex-col gap-2.5" aria-labelledby="lark-connect-step1">
           <h3 id="lark-connect-step1" className="m-0 text-small font-semibold">{text.step1}</h3>
           <form
-            className="flex items-end gap-2"
+            className="flex items-end gap-2 max-md:flex-col max-md:items-stretch"
             onSubmit={(event) => {
               event.preventDefault();
               void inspect(url);
             }}
           >
             <Field label={text.linkLabel} className="flex-1">
-              <Input value={url} placeholder={text.linkPlaceholder} onChange={(event) => setUrl(event.target.value)} data-testid="lark-connect-url" />
+              <Input value={url} placeholder={text.linkPlaceholder} className="max-md:min-h-11 max-md:text-[16px]" onChange={(event) => setUrl(event.target.value)} data-testid="lark-connect-url" />
             </Field>
             <Button
               type="submit"
               variant={ready && table === null ? "primary" : "secondary"}
+              className="max-md:min-h-11 max-md:w-full"
+              wrapperClassName="max-md:w-full"
               loading={inspecting}
               disabled={!ready || url.trim() === ""}
               disabledReason={!ready ? text.loginFirst : text.inspectFirst}
@@ -221,7 +223,7 @@ export function ConnectLarkBoardDialog({
             </p>
           )}
           {result === null ? null : (
-            <div className="grid grid-cols-2 gap-x-4 gap-y-3">
+            <div className="grid grid-cols-2 gap-x-4 gap-y-3 max-md:grid-cols-1">
               {result.tables.length <= 1 && table !== null ? null : (
                 <Field label={text.tableLabel} {...(table === null ? { hint: text.pickTable } : {})}>
                   <Select value={table?.id ?? ""} onValueChange={(tableId) => void inspect(url, tableId)}>
@@ -263,7 +265,7 @@ export function ConnectLarkBoardDialog({
           <section className="flex flex-col gap-3" aria-labelledby="lark-connect-step2" data-testid="lark-connect-mapping">
             <h3 id="lark-connect-step2" className="m-0 text-small font-semibold">{text.step2}</h3>
             {singleSelects.length === 0 ? <Banner tone="warning">{text.noSingleSelect}</Banner> : null}
-            <div className="grid grid-cols-2 gap-x-4 gap-y-3">
+            <div className="grid grid-cols-2 gap-x-4 gap-y-3 max-md:grid-cols-1">
               <SlotSelect slot="title" fields={fields} value={mapping.title} required onChange={(value) => setSlot("title", value ?? "")} />
               <SlotSelect slot="column" fields={fields} value={mapping.column} required onChange={(value) => setSlot("column", value ?? "")} />
               <SlotSelect slot="priority" fields={fields} value={mapping.priority} onChange={(value) => setSlot("priority", value)} />
@@ -316,14 +318,16 @@ export function ConnectLarkBoardDialog({
         )}
         {saveError === null ? null : <InlineError kind={saveError.kind}>{saveError.message}</InlineError>}
       </div>
-      <DialogFooter>
-        <Button type="button" onClick={() => onOpenChange(false)}>
+      <AdaptiveDialogFooter className="max-md:flex-col-reverse max-md:items-stretch">
+        <Button type="button" className="max-md:min-h-11" onClick={() => onOpenChange(false)}>
           {text.cancel}
         </Button>
         {/* 每个对话框只有一个主要按钮：没登录时是「用 Lark 登录」，识别前是「识别」，识别后是「接入」。 */}
         <Button
           type="button"
           variant={ready && table !== null ? "primary" : "secondary"}
+          className="max-md:min-h-11 max-md:w-full"
+          wrapperClassName="max-md:w-full"
           loading={saving}
           disabled={!complete || !ready}
           disabledReason={!ready ? text.loginFirst : table === null ? text.inspectFirst : text.requiredHint}
@@ -332,7 +336,7 @@ export function ConnectLarkBoardDialog({
         >
           {mode === "edit" ? text.save : text.connect}
         </Button>
-      </DialogFooter>
+      </AdaptiveDialogFooter>
     </FormDialog>
   );
 }
@@ -395,8 +399,8 @@ function SlotMulti({
       <span id={labelId} className="text-small font-medium text-foreground">
         {text.slots[slot]}
       </span>
-      <DropdownMenu modal={false}>
-        <DropdownMenuTrigger asChild>
+      <AdaptiveMenu modal={false}>
+        <AdaptiveMenuTrigger asChild>
           <button
             type="button"
             aria-labelledby={`${labelId} ${valueId}`}
@@ -404,7 +408,7 @@ function SlotMulti({
             data-testid="lark-map-multi"
             data-lark-slot={slot}
             className={cn(
-              "flex h-(--ctl-h-sm) w-full items-center justify-between gap-2 rounded-sm border border-input bg-card px-2.5 text-small text-foreground outline-none",
+              "flex h-(--ctl-h-sm) w-full items-center justify-between gap-2 rounded-sm border border-input bg-card px-2.5 text-small text-foreground outline-none max-md:min-h-11",
               "hover:border-border-strong focus-visible:border-primary focus-visible:ring-3 focus-visible:ring-primary-soft",
             )}
           >
@@ -413,12 +417,12 @@ function SlotMulti({
             </span>
             <ChevronDownIcon className="size-4 shrink-0 text-subtle-foreground" aria-hidden="true" />
           </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="max-h-72 w-(--radix-dropdown-menu-trigger-width) overflow-y-auto">
+        </AdaptiveMenuTrigger>
+        <AdaptiveMenuContent align="start" title={text.slots[slot]} className="max-h-72 w-(--radix-dropdown-menu-trigger-width) overflow-y-auto">
           {candidates.map((field) => {
             const selected = value.includes(field.id);
             return (
-              <DropdownMenuItem
+              <AdaptiveMenuItem
                 key={field.id}
                 onSelect={(event) => {
                   event.preventDefault();
@@ -427,11 +431,11 @@ function SlotMulti({
               >
                 <span className="flex-1 truncate">{field.name}</span>
                 {selected ? <CheckIcon className="size-4 text-primary-text!" /> : null}
-              </DropdownMenuItem>
+              </AdaptiveMenuItem>
             );
           })}
-        </DropdownMenuContent>
-      </DropdownMenu>
+        </AdaptiveMenuContent>
+      </AdaptiveMenu>
       <p id={hintId} className="m-0 text-caption text-subtle-foreground">
         {text.slotHints[slot]}
       </p>

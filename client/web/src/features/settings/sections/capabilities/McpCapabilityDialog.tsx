@@ -292,7 +292,7 @@ function FieldsEditor({
         };
         return (
           <div key={row.key} className="flex flex-col gap-1" data-testid="capability-field-row" data-kind={kind}>
-            <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)_auto_auto] items-start gap-2">
+            <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)_auto_auto] items-start gap-2 max-md:grid-cols-1 max-md:rounded-md max-md:border max-md:border-border max-md:p-2.5">
               <Input
                 aria-label={text.nameLabel(label, index + 1)}
                 aria-invalid={invalid || undefined}

@@ -1,16 +1,16 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CircleCheckIcon, FolderPlusIcon, MoreHorizontalIcon, RotateCwIcon, UnlinkIcon, XCircleIcon } from "lucide-react";
+import { CircleCheckIcon, FolderOpenIcon, FolderPlusIcon, MoreHorizontalIcon, RotateCwIcon, UnlinkIcon, XCircleIcon } from "lucide-react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+  AdaptiveDialog,
+  AdaptiveDialogContent,
+  AdaptiveDialogDescription,
+  AdaptiveDialogFooter,
+  AdaptiveDialogHeader,
+  AdaptiveDialogTitle,
+} from "@/components/ui/adaptive-dialog";
+import { AdaptiveMenu, AdaptiveMenuContent, AdaptiveMenuItem, AdaptiveMenuTrigger } from "@/components/ui/adaptive-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -34,6 +34,7 @@ import { useQueryFailure } from "../use-query-failure.js";
 import { currentLocale } from "../../../i18n/locale.js";
 import { messagesFor, type Messages } from "../../../i18n/messages/index.js";
 import { useT } from "../../../i18n/provider.js";
+import { useLayoutTier } from "../../../ui/layout-tier.js";
 
 type VerifiedMapping = RequirementsWorkspaceMappingDto & { verification?: WorkspaceMappingVerification };
 
@@ -57,6 +58,7 @@ export function availabilityText(
 export function WorkspaceSection() {
   const t = useT();
   const text = t.settingsConnection.workspace;
+  const phone = useLayoutTier() === "phone";
   const queryClient = useQueryClient();
   const mappings = useQuery(workspaceMappingsQuery);
   const mappingsFailure = useQueryFailure(mappings);
@@ -167,22 +169,37 @@ export function WorkspaceSection() {
                     {availability.ok ? <CircleCheckIcon aria-hidden="true" className="size-4" /> : <XCircleIcon aria-hidden="true" className="size-4" />}
                     {availability.text}
                   </span>
-                  <Button
-                    size="sm"
-                    variant={availability.ok ? "ghost" : "secondary"}
-                    type="button"
-                    onClick={() => setEditing({ projectId: mapping.remoteProjectId })}
-                  >
-                    {availability.ok ? text.change : text.reselect}
-                  </Button>
-                  <DropdownMenu modal={false}>
-                    <DropdownMenuTrigger asChild>
-                      <Button size="icon-sm" variant="ghost" type="button" aria-label={text.moreActions(name)} disabled={busyId === mapping.remoteProjectId}>
+                  {phone ? null : (
+                    <Button
+                      size="sm"
+                      variant={availability.ok ? "ghost" : "secondary"}
+                      type="button"
+                      onClick={() => setEditing({ projectId: mapping.remoteProjectId })}
+                    >
+                      {availability.ok ? text.change : text.reselect}
+                    </Button>
+                  )}
+                  <AdaptiveMenu modal={false}>
+                    <AdaptiveMenuTrigger asChild>
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        type="button"
+                        className="max-md:size-11"
+                        aria-label={text.moreActions(name)}
+                        disabled={busyId === mapping.remoteProjectId}
+                      >
                         <MoreHorizontalIcon />
                       </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-40">
-                      <DropdownMenuItem
+                    </AdaptiveMenuTrigger>
+                    <AdaptiveMenuContent align="end" className="w-40" title={name}>
+                      {phone ? (
+                        <AdaptiveMenuItem onSelect={() => setEditing({ projectId: mapping.remoteProjectId })}>
+                          <FolderOpenIcon />
+                          {availability.ok ? text.change : text.reselect}
+                        </AdaptiveMenuItem>
+                      ) : null}
+                      <AdaptiveMenuItem
                         variant="danger"
                         onSelect={() => {
                           if (needsConfirm("unlink-workspace-mapping")) setRemoving(mapping);
@@ -191,11 +208,11 @@ export function WorkspaceSection() {
                       >
                         <UnlinkIcon />
                         {text.unlink}
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                      </AdaptiveMenuItem>
+                    </AdaptiveMenuContent>
+                  </AdaptiveMenu>
                   {availability.ok ? null : (
-                    <p className="m-0 basis-full pl-[38px] text-caption text-muted-foreground">
+                    <p className="m-0 basis-full pl-[38px] text-caption text-muted-foreground max-md:pl-0">
                       {text.unavailableHint}
                     </p>
                   )}
@@ -292,12 +309,12 @@ function MappingDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="lg" data-testid="settings-mapping-dialog">
-        <DialogHeader>
-          <DialogTitle>{presetProjectId === null ? text.titleLink : text.titleChange(projectLabel)}</DialogTitle>
-          <DialogDescription>{text.description}</DialogDescription>
-        </DialogHeader>
+    <AdaptiveDialog open={open} onOpenChange={onOpenChange}>
+      <AdaptiveDialogContent size="lg" mobileSize="full" data-testid="settings-mapping-dialog">
+        <AdaptiveDialogHeader>
+          <AdaptiveDialogTitle>{presetProjectId === null ? text.titleLink : text.titleChange(projectLabel)}</AdaptiveDialogTitle>
+          <AdaptiveDialogDescription>{text.description}</AdaptiveDialogDescription>
+        </AdaptiveDialogHeader>
         {presetProjectId === null ? (
           <div className="flex flex-col gap-1.5">
             <label htmlFor="settings-map-project" className="text-small font-medium text-foreground">
@@ -321,20 +338,21 @@ function MappingDialog({
         <DirectoryPicker value={path} onChange={setPath} onValidityChange={setValid} remoteProjectId={projectId} />
         {hint === null ? null : <InlineError kind="validation">{hint}</InlineError>}
         {failure === null ? null : <InlineError kind={failure.kind}>{failure.message}</InlineError>}
-        <DialogFooter>
-          <Button type="button" onClick={() => onOpenChange(false)}>
+        <AdaptiveDialogFooter className="max-md:flex-col-reverse max-md:items-stretch">
+          <Button type="button" className="max-md:min-h-11" onClick={() => onOpenChange(false)}>
             {text.cancel}
           </Button>
           <Button
             type="button"
             variant="primary"
+            className="max-md:min-h-11"
             loading={saving}
             onClick={() => void save()}
           >
             {presetProjectId === null ? text.link : text.useFolder}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </AdaptiveDialogFooter>
+      </AdaptiveDialogContent>
+    </AdaptiveDialog>
   );
 }

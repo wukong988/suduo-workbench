@@ -95,7 +95,7 @@ export function LarkBoardSetting({
 
   return (
     <section className="flex flex-col gap-2" data-testid="lark-board-setting">
-      <div className="flex items-start gap-3">
+      <div className="flex items-start gap-3 max-md:flex-col max-md:items-stretch">
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <h3 className="m-0 text-small font-semibold">{text.heading}</h3>
           {canManage ? null : (
@@ -132,7 +132,7 @@ export function LarkBoardSetting({
             </>
           )}
         </div>
-        <div className="flex shrink-0 flex-wrap justify-end gap-1">
+        <div className="flex shrink-0 flex-wrap justify-end gap-1 max-md:w-full max-md:justify-stretch max-md:gap-2 max-md:[&>button]:min-h-11 max-md:[&>span]:flex-1 max-md:[&>span>button]:min-h-11 max-md:[&>span>button]:w-full">
           {board === null ? (
             <Button
               size="sm"

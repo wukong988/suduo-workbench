@@ -4,19 +4,20 @@ import { SearchIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Button } from "@/components/ui/button";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+  AdaptiveDialog,
+  AdaptiveDialogContent,
+  AdaptiveDialogDescription,
+  AdaptiveDialogFooter,
+  AdaptiveDialogHeader,
+  AdaptiveDialogTitle,
+} from "@/components/ui/adaptive-dialog";
 import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/utils";
 import { settingsQuery } from "../../app/queries.js";
 import { usePageChrome } from "../../app/shell/mobile/page-chrome.js";
 import { useLayoutTier } from "../../ui/layout-tier.js";
 import { useCarried, useCarrySource, useLossCheck, useT } from "../../i18n/provider.js";
+import { knownAgentName } from "../agents/known-agents.js";
 import { SettingsFrameContext, type SettingsFrameValue } from "./components/frame.js";
 import { useNotifyState } from "./notify-preference.js";
 import { larkAlert, larkConnectionQuery } from "../lark/connection.js";
@@ -59,7 +60,8 @@ export function SettingsPage({ section, agentId }: { section: SettingsSectionId;
   const t = useT();
   const phone = useLayoutTier() === "phone";
   const text = t.settings.unsaved;
-  usePageChrome({ title: sectionMeta(section, t).title });
+  const pageTitle = agentId === undefined ? sectionMeta(section, t).title : (knownAgentName(agentId) ?? agentId);
+  usePageChrome({ title: pageTitle });
   const [host, setHost] = useState<HTMLElement | null>(null);
   const dirty = useRef(new Map<string, string>());
   const [, setDirtyVersion] = useState(0);
@@ -108,25 +110,32 @@ export function SettingsPage({ section, agentId }: { section: SettingsSectionId;
   const dirtyTitles = [...dirty.current.values()];
   return (
     <SettingsFrameContext.Provider value={frame}>
-      <div className="flex min-h-0 min-w-0 flex-1" data-testid="settings-page">
+      <div className="flex min-h-0 min-w-0 flex-1 max-md:bg-background" data-testid="settings-page">
         {phone ? null : <SettingsNav section={section} />}
         <div className="relative flex min-w-0 flex-1 flex-col">
           <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
-            <div key={agentId === undefined ? section : `${section}/${agentId}`} className="@container max-w-[760px] px-10 pt-7 pb-32 max-md:px-4 max-md:pt-4 animate-in fade-in-0">
+            <div
+              key={agentId === undefined ? section : `${section}/${agentId}`}
+              className="@container max-w-[760px] px-10 pt-7 pb-32 max-md:max-w-none max-md:px-4 max-md:pt-3 max-md:pb-[calc(var(--safe-bottom)+96px)] animate-in fade-in-0"
+            >
               <SectionView section={section} agentId={agentId} />
             </div>
           </div>
-          <div ref={setHost} className="pointer-events-none absolute right-10 bottom-5 left-10 max-w-[680px] max-md:right-4 max-md:left-4" />
+          <div
+            ref={setHost}
+            data-testid="settings-save-bar-host"
+            className="pointer-events-none absolute right-10 bottom-5 left-10 max-w-[680px] max-md:fixed max-md:inset-x-0 max-md:bottom-[var(--keyboard-inset,0px)] max-md:z-40 max-md:max-w-none"
+          />
         </div>
       </div>
 
-      <Dialog
+      <AdaptiveDialog
         open={blocker.status === "blocked"}
         onOpenChange={(open) => {
           if (!open) blocker.reset?.();
         }}
       >
-        <DialogContent
+        <AdaptiveDialogContent
           size="sm"
           showCloseButton={false}
           data-testid="settings-unsaved-dialog"
@@ -139,20 +148,20 @@ export function SettingsPage({ section, agentId }: { section: SettingsSectionId;
             }
           }}
         >
-          <DialogHeader>
-            <DialogTitle>{text.title}</DialogTitle>
-            <DialogDescription>{text.description(dirtyTitles)}</DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button type="button" autoFocus onClick={() => blocker.reset?.()}>
+          <AdaptiveDialogHeader>
+            <AdaptiveDialogTitle>{text.title}</AdaptiveDialogTitle>
+            <AdaptiveDialogDescription>{text.description(dirtyTitles)}</AdaptiveDialogDescription>
+          </AdaptiveDialogHeader>
+          <AdaptiveDialogFooter className="max-md:flex-col-reverse max-md:items-stretch">
+            <Button type="button" autoFocus className="max-md:min-h-11" onClick={() => blocker.reset?.()}>
               {text.keepEditing}
             </Button>
-            <Button type="button" variant="danger" onClick={() => blocker.proceed?.()}>
+            <Button type="button" variant="danger" className="max-md:min-h-11" onClick={() => blocker.proceed?.()}>
               {text.discard}
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          </AdaptiveDialogFooter>
+        </AdaptiveDialogContent>
+      </AdaptiveDialog>
     </SettingsFrameContext.Provider>
   );
 }

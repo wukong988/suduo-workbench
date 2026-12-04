@@ -1,19 +1,50 @@
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import type { TrialDto, TrialEntryDto } from "@suduo/client-contracts";
-import { CheckIcon, ExternalLinkIcon, GitBranchIcon, GitForkIcon, GitMergeIcon, HandIcon, Trash2Icon, TriangleAlertIcon, XIcon } from "lucide-react";
-import { useState } from "react";
+import {
+  CheckIcon,
+  ExternalLinkIcon,
+  GitBranchIcon,
+  GitForkIcon,
+  GitMergeIcon,
+  HandIcon,
+  MoreHorizontalIcon,
+  Trash2Icon,
+  TriangleAlertIcon,
+  XIcon,
+} from "lucide-react";
+import { useMemo, useState } from "react";
 import { api } from "../../api/client.js";
+import {
+  useCurrentPageChrome,
+  usePageChrome,
+  type PageChrome,
+  type PageChromeMenuItem,
+} from "../../app/shell/mobile/page-chrome.js";
 import { classifyFailure } from "../../feedback/classify.js";
 import { RegionError } from "../../feedback/components/index.js";
 import { reportFailure } from "../../feedback/report.js";
 import { useT } from "../../i18n/provider.js";
+import { useLayoutTier } from "../../ui/layout-tier.js";
 import { Markdown } from "../../ui/markdown.js";
 import { showMessage } from "../../ui/message.js";
 import { formatElapsed } from "../sessions/stream/describe.js";
+import {
+  AdaptiveDialog,
+  AdaptiveDialogContent,
+  AdaptiveDialogDescription,
+  AdaptiveDialogFooter,
+  AdaptiveDialogHeader,
+  AdaptiveDialogTitle,
+} from "@/components/ui/adaptive-dialog";
+import {
+  AdaptiveMenu,
+  AdaptiveMenuContent,
+  AdaptiveMenuItem,
+  AdaptiveMenuTrigger,
+} from "@/components/ui/adaptive-menu";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { RadioCard, RadioGroup } from "@/components/ui/radio-group";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
@@ -21,6 +52,8 @@ import { cn } from "@/lib/utils";
 const ACTIVE = new Set(["preparing", "queued", "running"]);
 /** 采用成了（合并成功或保留了分支）；冲突、git 拒绝不算。 */
 const adoptedOk = (entry: TrialEntryDto) => entry.adoptResult?.kind === "merged" || entry.adoptResult?.kind === "kept";
+const isAdoptable = (entry: TrialEntryDto) =>
+  entry.state === "completed" || entry.state === "interrupted" || entry.state === "turn_failed";
 
 export const trialQuery = (trialId: string) =>
   queryOptions({
@@ -39,10 +72,63 @@ export const trialQuery = (trialId: string) =>
 export function TrialPage({ trialId }: { trialId: string }) {
   const t = useT();
   const text = t.collab.trial;
+  const phone = useLayoutTier() === "phone";
+  const navigate = useNavigate();
   const query = useQuery(trialQuery(trialId));
   const client = useQueryClient();
   const [adopting, setAdopting] = useState<TrialEntryDto | null>(null);
   const [cleaning, setCleaning] = useState(false);
+  const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null);
+
+  const trial = query.data;
+  const entries = trial?.entries ?? [];
+  const activeEntry =
+    entries.find((entry) => entry.id === selectedEntryId) ??
+    entries.find(adoptedOk) ??
+    entries[0] ??
+    null;
+  const removable = useMemo(
+    () => entries.filter((entry) => entry.cleanup !== null),
+    [entries],
+  );
+
+  const phoneMenuItems = useMemo<PageChromeMenuItem[]>(() => {
+    if (!phone || trial === undefined) return [];
+    const items: PageChromeMenuItem[] = [];
+    if (activeEntry !== null && activeEntry.sessionId !== null) {
+      const sessionId = activeEntry.sessionId;
+      items.push({
+        id: "open-session",
+        label: text.open,
+        icon: <ExternalLinkIcon aria-hidden="true" />,
+        onSelect: () => void navigate({ to: "/sessions/$sessionId", params: { sessionId } }),
+      });
+    }
+    if (removable.length > 0) {
+      items.push({
+        id: "cleanup",
+        label: text.cleanup,
+        icon: <Trash2Icon aria-hidden="true" />,
+        variant: "danger",
+        onSelect: () => setCleaning(true),
+      });
+    }
+    return items;
+  }, [activeEntry, navigate, phone, removable.length, text.cleanup, text.open, trial]);
+
+  const phoneChrome = useMemo<PageChrome | null>(() => {
+    if (!phone) return null;
+    return {
+      title: text.pageTitle,
+      ...(trial?.requirementLabel ? { subtitle: trial.requirementLabel } : {}),
+      back: true,
+      ...(phoneMenuItems.length > 0 ? { menu: phoneMenuItems } : {}),
+    };
+  }, [phone, phoneMenuItems, text.pageTitle, trial?.requirementLabel]);
+
+  usePageChrome(phoneChrome);
+  const hasMobileTopBar = useCurrentPageChrome() !== null;
+
   if (query.isPending) {
     return (
       <div className="flex flex-1 items-center justify-center">
@@ -53,28 +139,157 @@ export function TrialPage({ trialId }: { trialId: string }) {
   if (query.isError) {
     const failure = classifyFailure(query.error);
     return (
-      <div className="p-6">
+      <div className="p-6 max-md:p-4">
         <RegionError kind={failure.kind} message={text.loadFailed(failure.message)} busy={query.isFetching} onRetry={() => void query.refetch()} />
       </div>
     );
   }
-  const trial = query.data;
+  const loadedTrial = query.data;
   const update = (next: TrialDto) => client.setQueryData(["trial", trialId], next);
-  const removable = trial.entries.filter((entry) => entry.cleanup !== null);
+
+  if (phone) {
+    const canAdoptActive = activeEntry !== null && isAdoptable(activeEntry);
+    return (
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background" data-testid="trial-page">
+        {/* 独立渲染（无 MobileShell，如单测）时保留紧凑头部和「⋯」；在 MobileShell 里由顶栏统一承载。 */}
+        {!hasMobileTopBar ? (
+          <header className="flex min-h-12 shrink-0 items-center gap-2 border-b border-border bg-card pr-1.5 pl-4">
+            <div className="flex min-w-0 flex-1 flex-col py-1">
+              <h1 className="m-0 truncate text-section font-semibold text-foreground">{text.pageTitle}</h1>
+              {loadedTrial.requirementLabel === null ? null : (
+                <span className="truncate text-caption text-subtle-foreground">{loadedTrial.requirementLabel}</span>
+              )}
+            </div>
+            {phoneMenuItems.length > 0 ? (
+              <AdaptiveMenu>
+                <AdaptiveMenuTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label={text.moreActions}
+                    data-testid="trial-mobile-more"
+                    className="inline-flex size-11 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none transition-colors active:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <MoreHorizontalIcon className="size-5" aria-hidden="true" />
+                  </button>
+                </AdaptiveMenuTrigger>
+                <AdaptiveMenuContent align="end" title={text.pageTitle}>
+                  {phoneMenuItems.map((item) => (
+                    <AdaptiveMenuItem
+                      key={item.id}
+                      {...(item.variant === undefined ? {} : { variant: item.variant })}
+                      onSelect={item.onSelect}
+                    >
+                      {item.icon}
+                      {item.label}
+                    </AdaptiveMenuItem>
+                  ))}
+                </AdaptiveMenuContent>
+              </AdaptiveMenu>
+            ) : null}
+          </header>
+        ) : null}
+
+        {/* 手机档顶部版本切换标签：一次只看一个版本。 */}
+        <div
+          role="tablist"
+          aria-label={text.versionsLabel}
+          data-testid="trial-version-tabs"
+          className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border bg-card px-3"
+        >
+          {loadedTrial.entries.map((entry, index) => {
+            const selected = activeEntry?.id === entry.id;
+            const entryAdopted = adoptedOk(entry);
+            return (
+              <button
+                key={entry.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                data-testid="trial-version-tab"
+                data-entry-id={entry.id}
+                onClick={() => setSelectedEntryId(entry.id)}
+                className={cn(
+                  "relative inline-flex min-h-11 shrink-0 items-center gap-1.5 border-b-2 px-3 text-small font-medium whitespace-nowrap outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                  selected
+                    ? "border-primary text-primary-text"
+                    : "border-transparent text-muted-foreground active:text-foreground",
+                )}
+              >
+                <span>{text.versionTab(index + 1, entry.agentName)}</span>
+                {ACTIVE.has(entry.state) ? (
+                  <Spinner size="sm" />
+                ) : entryAdopted ? (
+                  <CheckIcon className="size-3.5 text-primary-text" aria-hidden="true" />
+                ) : entry.state === "completed" ? (
+                  <CheckIcon className="size-3.5 text-success" aria-hidden="true" />
+                ) : entry.state === "setup_failed" || entry.state === "failed" || entry.state === "turn_failed" ? (
+                  <TriangleAlertIcon className="size-3.5 text-danger" aria-hidden="true" />
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-1 rounded-lg border border-border bg-card p-3.5">
+              <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere] text-small text-foreground">{loadedTrial.task}</p>
+              <p className="m-0 text-caption text-subtle-foreground">
+                {text.base(loadedTrial.baseCommit, loadedTrial.baseBranch)}
+                {loadedTrial.setupCommand === null ? "" : ` · ${loadedTrial.setupCommand}`}
+              </p>
+              {loadedTrial.adoptResult === null ? null : <AdoptResult trial={loadedTrial} />}
+            </div>
+
+            {activeEntry === null ? null : (
+              <EntryColumn
+                key={activeEntry.id}
+                trial={loadedTrial}
+                entry={activeEntry}
+                phone
+                onAdopt={() => setAdopting(activeEntry)}
+              />
+            )}
+          </div>
+        </div>
+
+        {canAdoptActive ? (
+          <div
+            data-testid="trial-mobile-bar"
+            className="shrink-0 border-t border-border bg-card px-4 pt-3 pb-[calc(12px+var(--safe-bottom))]"
+          >
+            <Button
+              variant={loadedTrial.adoptedEntryId === null ? "primary" : "secondary"}
+              onClick={() => setAdopting(activeEntry)}
+              data-testid="trial-adopt"
+              className="min-h-11 w-full text-body"
+            >
+              <GitMergeIcon />
+              {text.adopt}
+            </Button>
+          </div>
+        ) : null}
+
+        {adopting === null ? null : <AdoptDialog trial={loadedTrial} entry={adopting} onClose={() => setAdopting(null)} onDone={update} />}
+        {cleaning ? <CleanupDialog trial={loadedTrial} entries={removable} onClose={() => setCleaning(false)} onDone={update} /> : null}
+      </div>
+    );
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto" data-testid="trial-page">
       <header className="flex flex-col gap-1 border-b border-border px-6 py-4">
         <h1 className="m-0 flex items-center gap-2 text-section font-semibold text-foreground">
           <GitForkIcon className="size-4 text-subtle-foreground" aria-hidden="true" />
           {text.pageTitle}
-          {trial.requirementLabel === null ? null : <span className="text-small font-normal text-muted-foreground">· {trial.requirementLabel}</span>}
+          {loadedTrial.requirementLabel === null ? null : <span className="text-small font-normal text-muted-foreground">· {loadedTrial.requirementLabel}</span>}
         </h1>
-        <p className="m-0 whitespace-pre-wrap text-small text-foreground">{trial.task}</p>
+        <p className="m-0 whitespace-pre-wrap text-small text-foreground">{loadedTrial.task}</p>
         <p className="m-0 text-caption text-subtle-foreground">
-          {text.base(trial.baseCommit, trial.baseBranch)}
-          {trial.setupCommand === null ? "" : ` · ${trial.setupCommand}`}
+          {text.base(loadedTrial.baseCommit, loadedTrial.baseBranch)}
+          {loadedTrial.setupCommand === null ? "" : ` · ${loadedTrial.setupCommand}`}
         </p>
-        {trial.adoptResult === null ? null : <AdoptResult trial={trial} />}
+        {loadedTrial.adoptResult === null ? null : <AdoptResult trial={loadedTrial} />}
         {removable.length === 0 ? null : (
           <div>
             <Button size="sm" variant="secondary" onClick={() => setCleaning(true)} data-testid="trial-cleanup">
@@ -84,18 +299,28 @@ export function TrialPage({ trialId }: { trialId: string }) {
           </div>
         )}
       </header>
-      <div className="grid min-h-0 gap-4 p-6" style={{ gridTemplateColumns: `repeat(${String(Math.max(1, trial.entries.length))}, minmax(0, 1fr))` }}>
-        {trial.entries.map((entry) => (
-          <EntryColumn key={entry.id} trial={trial} entry={entry} onAdopt={() => setAdopting(entry)} />
+      <div className="grid min-h-0 gap-4 p-6" style={{ gridTemplateColumns: `repeat(${String(Math.max(1, loadedTrial.entries.length))}, minmax(0, 1fr))` }}>
+        {loadedTrial.entries.map((entry) => (
+          <EntryColumn key={entry.id} trial={loadedTrial} entry={entry} phone={false} onAdopt={() => setAdopting(entry)} />
         ))}
       </div>
-      {adopting === null ? null : <AdoptDialog trial={trial} entry={adopting} onClose={() => setAdopting(null)} onDone={update} />}
-      {cleaning ? <CleanupDialog trial={trial} entries={removable} onClose={() => setCleaning(false)} onDone={update} /> : null}
+      {adopting === null ? null : <AdoptDialog trial={loadedTrial} entry={adopting} onClose={() => setAdopting(null)} onDone={update} />}
+      {cleaning ? <CleanupDialog trial={loadedTrial} entries={removable} onClose={() => setCleaning(false)} onDone={update} /> : null}
     </div>
   );
 }
 
-function EntryColumn({ trial, entry, onAdopt }: { trial: TrialDto; entry: TrialEntryDto; onAdopt(): void }) {
+function EntryColumn({
+  trial,
+  entry,
+  phone,
+  onAdopt,
+}: {
+  trial: TrialDto;
+  entry: TrialEntryDto;
+  phone: boolean;
+  onAdopt(): void;
+}) {
   const t = useT();
   const text = t.collab.trial;
   const adopted = adoptedOk(entry);
@@ -178,22 +403,24 @@ function EntryColumn({ trial, entry, onAdopt }: { trial: TrialDto; entry: TrialE
         )}
       </div>
       {entry.durationMs === null ? null : <span className="text-caption text-subtle-foreground">{text.duration(formatElapsed(entry.durationMs))}</span>}
-      <div className="mt-auto flex flex-wrap gap-2 pt-1">
-        {entry.sessionId === null ? null : (
-          <Button asChild size="sm" variant="ghost">
-            <Link to="/sessions/$sessionId" params={{ sessionId: entry.sessionId }} data-testid="trial-open">
-              <ExternalLinkIcon />
-              {text.open}
-            </Link>
-          </Button>
-        )}
-        {entry.state === "completed" || entry.state === "interrupted" || entry.state === "turn_failed" ? (
-          <Button size="sm" variant={trial.adoptedEntryId === null ? "primary" : "secondary"} onClick={onAdopt} data-testid="trial-adopt">
-            <GitMergeIcon />
-            {text.adopt}
-          </Button>
-        ) : null}
-      </div>
+      {phone ? null : (
+        <div className="mt-auto flex flex-wrap gap-2 pt-1">
+          {entry.sessionId === null ? null : (
+            <Button asChild size="sm" variant="ghost">
+              <Link to="/sessions/$sessionId" params={{ sessionId: entry.sessionId }} data-testid="trial-open">
+                <ExternalLinkIcon />
+                {text.open}
+              </Link>
+            </Button>
+          )}
+          {isAdoptable(entry) ? (
+            <Button size="sm" variant={trial.adoptedEntryId === null ? "primary" : "secondary"} onClick={onAdopt} data-testid="trial-adopt">
+              <GitMergeIcon />
+              {text.adopt}
+            </Button>
+          ) : null}
+        </div>
+      )}
     </section>
   );
 }
@@ -259,12 +486,12 @@ function AdoptDialog({ trial, entry, onClose, onDone }: { trial: TrialDto; entry
     }
   };
   return (
-    <Dialog open onOpenChange={(open) => (!open && !busy ? onClose() : undefined)}>
-      <DialogContent size="md" data-testid="trial-adopt-dialog">
-        <DialogHeader>
-          <DialogTitle>{text.adoptTitle(entry.agentName)}</DialogTitle>
-          <DialogDescription>{text.adoptDescription}</DialogDescription>
-        </DialogHeader>
+    <AdaptiveDialog open onOpenChange={(open) => (!open && !busy ? onClose() : undefined)}>
+      <AdaptiveDialogContent size="md" data-testid="trial-adopt-dialog">
+        <AdaptiveDialogHeader>
+          <AdaptiveDialogTitle>{text.adoptTitle(entry.agentName)}</AdaptiveDialogTitle>
+          <AdaptiveDialogDescription>{text.adoptDescription}</AdaptiveDialogDescription>
+        </AdaptiveDialogHeader>
         <RadioGroup value={mode} onValueChange={(value) => setMode(value === "keep-branch" ? "keep-branch" : "merge")}>
           <RadioCard value="merge" title={text.merge} description={text.mergeHint(current === undefined ? trial.baseBranch : current.branch)} data-testid="trial-adopt-merge" />
           <RadioCard value="keep-branch" title={text.keepBranch} description={text.keepBranchHint} data-testid="trial-adopt-keep" />
@@ -279,7 +506,7 @@ function AdoptDialog({ trial, entry, onClose, onDone }: { trial: TrialDto; entry
             {text.adoptAgain(earlier.agentName)}
           </p>
         )}
-        <DialogFooter>
+        <AdaptiveDialogFooter>
           <Button variant="secondary" disabled={busy} onClick={onClose}>
             {t.feedback.dialog.cancel}
           </Button>
@@ -287,9 +514,9 @@ function AdoptDialog({ trial, entry, onClose, onDone }: { trial: TrialDto; entry
             {mode === "merge" ? <GitMergeIcon /> : <GitBranchIcon />}
             {text.adopt}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </AdaptiveDialogFooter>
+      </AdaptiveDialogContent>
+    </AdaptiveDialog>
   );
 }
 
@@ -319,12 +546,12 @@ function CleanupDialog({ trial, entries, onClose, onDone }: { trial: TrialDto; e
     }
   };
   return (
-    <Dialog open onOpenChange={(open) => (!open && !busy ? onClose() : undefined)}>
-      <DialogContent size="md" data-testid="trial-cleanup-dialog">
-        <DialogHeader>
-          <DialogTitle>{text.cleanupTitle}</DialogTitle>
-          <DialogDescription>{text.cleanupDescription}</DialogDescription>
-        </DialogHeader>
+    <AdaptiveDialog open onOpenChange={(open) => (!open && !busy ? onClose() : undefined)}>
+      <AdaptiveDialogContent size="md" data-testid="trial-cleanup-dialog">
+        <AdaptiveDialogHeader>
+          <AdaptiveDialogTitle>{text.cleanupTitle}</AdaptiveDialogTitle>
+          <AdaptiveDialogDescription>{text.cleanupDescription}</AdaptiveDialogDescription>
+        </AdaptiveDialogHeader>
         <ul className="m-0 flex list-none flex-col gap-2 p-0">
           {entries.map((entry) => {
             const id = `trial-clean-${entry.id}`;
@@ -372,7 +599,7 @@ function CleanupDialog({ trial, entries, onClose, onDone }: { trial: TrialDto; e
             );
           })}
         </ul>
-        <DialogFooter>
+        <AdaptiveDialogFooter>
           <Button variant="secondary" disabled={busy} onClick={onClose}>
             {t.feedback.dialog.cancel}
           </Button>
@@ -380,8 +607,8 @@ function CleanupDialog({ trial, entries, onClose, onDone }: { trial: TrialDto; e
             <Trash2Icon />
             {text.cleanupConfirm}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </AdaptiveDialogFooter>
+      </AdaptiveDialogContent>
+    </AdaptiveDialog>
   );
 }

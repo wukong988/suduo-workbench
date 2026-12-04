@@ -150,6 +150,10 @@ export const setup = {
       later: "Link later",
       saveDisabled: "Choose a project and enter its local folder first",
       save: "Link and continue",
+      mobileHintTitle: "Best completed on your Mac: you can't pick a local folder on a phone",
+      mobileHintDescription: "You can skip this step now and link the local project folder later on your Mac.",
+      mobileSkip: "Skip and link on Mac later",
+      mobileManualToggle: "Enter the folder path on your Mac manually",
     },
     done: {
       title: "You're all set",

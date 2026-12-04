@@ -52,7 +52,7 @@ export function ProjectKnowledgeSetting({ projectId }: { projectId: string }) {
   };
   const data = knowledge.data;
   return (
-    <section className="flex max-h-[calc(100dvh-320px)] flex-col gap-3 overflow-y-auto pr-1" data-testid="project-knowledge" data-state={data?.location.state ?? "loading"}>
+    <section className="flex max-h-[calc(100dvh-320px)] flex-col gap-3 overflow-y-auto pr-1 max-md:max-h-none max-md:overflow-visible max-md:pr-0" data-testid="project-knowledge" data-state={data?.location.state ?? "loading"}>
       <div className="flex items-start gap-2">
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <h3 className="m-0 text-small font-semibold">{text.title}</h3>
@@ -166,7 +166,7 @@ function LocationRow({ projectId, data, onSaved }: { projectId: string; data: Pr
   };
   return (
     <div className="flex flex-col gap-1.5 rounded-md border border-border px-3 py-2.5" data-testid="project-knowledge-location">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <span className="shrink-0 text-small font-medium">{text.label}</span>
         {draft === null ? (
           <>
@@ -233,7 +233,7 @@ function Summary({ docs, onPreview }: { docs: readonly KnowledgeDocDto[]; onPrev
   const attention = summary.typeInferred.length + summary.noStatus.length + summary.unlinked.length;
   return (
     <div className="flex flex-col gap-2" data-testid="project-knowledge-summary">
-      <div className="flex gap-2">
+      <div className="flex gap-2 max-md:flex-col">
         {tile(text.summary.evergreen, text.summary.evergreenHint, summary.evergreen, "evergreen")}
         {tile(text.summary.process, text.summary.processHint(summary.process.active, summary.process.ended), summary.process, "process")}
         {tile(text.summary.rest, text.summary.restHint(summary.archived.count, summary.other.count, summary.templates), rest, "rest")}
@@ -307,7 +307,7 @@ function DocRow({ doc, showType, onPreview }: { doc: KnowledgeDocDto; showType: 
   return (
     <button
       type="button"
-      className="flex w-full cursor-pointer flex-col gap-0.5 border-0 border-b border-border bg-transparent px-3 py-2 text-left last:border-b-0 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+      className="flex w-full cursor-pointer flex-col gap-0.5 border-0 border-b border-border bg-transparent px-3 py-2 text-left last:border-b-0 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset max-md:min-h-12 max-md:py-2.5"
       aria-label={text.doc.open(doc.title)}
       onClick={() => onPreview(doc)}
       data-testid="project-knowledge-doc"

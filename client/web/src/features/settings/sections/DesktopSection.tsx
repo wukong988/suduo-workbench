@@ -115,11 +115,11 @@ export function DesktopSection() {
 
       <SettingsRow anchor="desktop-folders" title={text.folders.title} description={text.folders.description}>
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="secondary" onClick={() => void bridge.openDirectory("data")} data-testid="desktop-open-data">
+          <Button size="sm" variant="secondary" className="max-md:min-h-11 max-md:flex-1" onClick={() => void bridge.openDirectory("data")} data-testid="desktop-open-data">
             <FolderOpenIcon />
             {text.folders.data}
           </Button>
-          <Button size="sm" variant="secondary" onClick={() => void bridge.openDirectory("logs")} data-testid="desktop-open-logs">
+          <Button size="sm" variant="secondary" className="max-md:min-h-11 max-md:flex-1" onClick={() => void bridge.openDirectory("logs")} data-testid="desktop-open-logs">
             <FolderOpenIcon />
             {text.folders.logs}
           </Button>

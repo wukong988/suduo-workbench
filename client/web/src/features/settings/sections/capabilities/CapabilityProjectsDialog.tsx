@@ -3,7 +3,14 @@ import { useNavigate } from "@tanstack/react-router";
 import type { CapabilityDto, CapabilityListDto, CapabilityProjectOverrideDto } from "@suduo/client-contracts";
 import { useMemo } from "react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  AdaptiveDialog,
+  AdaptiveDialogContent,
+  AdaptiveDialogDescription,
+  AdaptiveDialogFooter,
+  AdaptiveDialogHeader,
+  AdaptiveDialogTitle,
+} from "@/components/ui/adaptive-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { api } from "../../../../api/client.js";
@@ -100,12 +107,12 @@ export function CapabilityProjectsDialog({ capability, onOpenChange }: { capabil
   const hidden = hiddenDisabledCount(projects, options);
 
   return (
-    <Dialog open={capability !== null} onOpenChange={onOpenChange}>
-      <DialogContent size="md" data-testid="capability-projects-dialog">
-        <DialogHeader>
-          <DialogTitle>{text.title(capability?.name ?? "")}</DialogTitle>
-          <DialogDescription>{text.description}</DialogDescription>
-        </DialogHeader>
+    <AdaptiveDialog open={capability !== null} onOpenChange={onOpenChange}>
+      <AdaptiveDialogContent size="md" data-testid="capability-projects-dialog">
+        <AdaptiveDialogHeader>
+          <AdaptiveDialogTitle>{text.title(capability?.name ?? "")}</AdaptiveDialogTitle>
+          <AdaptiveDialogDescription>{text.description}</AdaptiveDialogDescription>
+        </AdaptiveDialogHeader>
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-small text-foreground" data-testid="capability-projects-state">
             {off === 0 ? text.stateAll : text.stateSome(off)}
@@ -166,12 +173,12 @@ export function CapabilityProjectsDialog({ capability, onOpenChange }: { capabil
           </ItemList>
         )}
         {hidden > 0 ? <p className="m-0 text-caption text-subtle-foreground">{text.hiddenOff(hidden)}</p> : null}
-        <DialogFooter>
-          <Button type="button" onClick={() => onOpenChange(false)}>
+        <AdaptiveDialogFooter>
+          <Button type="button" className="max-md:min-h-11 max-md:w-full" onClick={() => onOpenChange(false)}>
             {text.done}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </AdaptiveDialogFooter>
+      </AdaptiveDialogContent>
+    </AdaptiveDialog>
   );
 }

@@ -461,7 +461,7 @@ function AccessForm({
                   }}
                   id="access-model"
                   data-testid="access-model"
-                  className="max-w-80 font-mono"
+                  className="max-w-80 font-mono max-md:max-w-none"
                   spellCheck={false}
                   autoComplete="off"
                   placeholder={text.model.placeholder}
@@ -485,7 +485,7 @@ function AccessForm({
                   id="access-context"
                   data-testid="access-context"
                   inputMode="numeric"
-                  className="max-w-60 font-mono"
+                  className="max-w-60 font-mono max-md:max-w-none"
                   placeholder={t.settingsConnection.model.contextWindow.placeholder}
                   value={draft.contextWindow}
                   aria-invalid={visible("contextWindow") === undefined ? undefined : true}
@@ -603,7 +603,7 @@ function KeyRow({
     <SettingsRow anchor="api-key" title={text.title} description={text.description} {...(editing ? { htmlFor: "access-key-input" } : {})}>
       {editing ? (
         <form
-          className="flex flex-wrap gap-2"
+          className="flex flex-wrap gap-2 max-md:flex-col"
           onSubmit={(event) => {
             event.preventDefault();
             void save();
@@ -620,10 +620,10 @@ function KeyRow({
             aria-describedby={describedBy("api-key", error, "access-key-input")}
             onChange={(event) => setValue(event.target.value)}
           />
-          <Button type="submit" variant="primary" loading={busy === "save"} data-testid="access-key-save">
+          <Button type="submit" variant="primary" className="max-md:min-h-11" loading={busy === "save"} data-testid="access-key-save">
             {text.save}
           </Button>
-          <Button type="button" variant="ghost" onClick={close}>
+          <Button type="button" variant="ghost" className="max-md:min-h-11" onClick={close}>
             {text.cancel}
           </Button>
         </form>

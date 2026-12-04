@@ -50,7 +50,7 @@ export function OpsUsageView({
     <section className="flex flex-col gap-3" data-testid="ops-usage-view" aria-label={t.opsAccounts.tab.viewUsage}>
       <div className="flex flex-wrap items-center gap-2">
         <Select value={accountFilter ?? ALL} onValueChange={(value) => onAccountFilter(value === ALL ? null : value)}>
-          <SelectTrigger size="sm" className="w-52" aria-label={text.filterAccount} data-testid="ops-usage-filter-account">
+          <SelectTrigger size="sm" className="w-52 max-md:min-h-11 max-md:w-full" aria-label={text.filterAccount} data-testid="ops-usage-filter-account">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -64,7 +64,7 @@ export function OpsUsageView({
         </Select>
         {isAdmin ? (
           <Select value={userFilter ?? ALL} onValueChange={(value) => setUserFilter(value === ALL ? null : value)}>
-            <SelectTrigger size="sm" className="w-44" aria-label={text.filterUser} data-testid="ops-usage-filter-user">
+            <SelectTrigger size="sm" className="w-44 max-md:min-h-11 max-md:w-full" aria-label={text.filterUser} data-testid="ops-usage-filter-user">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

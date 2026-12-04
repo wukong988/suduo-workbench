@@ -10,30 +10,34 @@ import { usePageChrome } from "../../app/shell/mobile/page-chrome.js";
 import { classifyFailure } from "../../feedback/classify.js";
 import { useT } from "../../i18n/provider.js";
 import { formatRelativeTime } from "../../ui/format.js";
-import { AttentionKindIcon, attentionKindLabel, attentionKindTone } from "./presentation.js";
+import {
+  ATTENTION_PILL_CLASS,
+  ATTENTION_RAIL_CLASS,
+  AttentionKindIcon,
+  attentionKindLabel,
+  attentionKindTone,
+} from "./presentation.js";
+import {
+  canDirectApprove,
+  DirectApprovalActions,
+  ExpandableSummary,
+  useDirectApproval,
+  type DirectApprovalDecision,
+  type DirectApprovalItem,
+} from "./direct-approval.js";
 import { attentionQuery } from "./queries.js";
-
-const RAIL_CLASS = {
-  warning: "bg-warning",
-  danger: "bg-danger",
-  primary: "bg-primary",
-} as const;
-
-const PILL_CLASS = {
-  warning: "bg-warning-soft text-warning",
-  danger: "bg-danger-soft text-danger",
-  primary: "bg-primary-soft text-primary-text",
-} as const;
 
 /**
  * 「需要我」精简列表页（手机端适配技术设计第六节 / §7.3，原型 03）：
- * 展示服务端统一汇总的全部待处理项，点击直达对应会话或讨论；电脑上访问 `/attention` 也可正常查看。
+ * 展示服务端统一汇总的全部待处理项，低风险审批（directAction === "approve"）可在卡片上直接批准 / 拒绝，
+ * 其余点击直达对应会话或讨论；电脑上访问 `/attention` 也可正常查看。
  */
 export function AttentionPage() {
   const t = useT();
   const text = t.myWork.attention.page;
   const navigate = useNavigate();
   const attention = useQuery(attentionQuery);
+  const { pendingDecision, decide } = useDirectApproval();
   const items = attention.data?.items ?? [];
   const count = attention.data?.count ?? items.length;
   const isFetching = attention.isFetching;
@@ -108,12 +112,14 @@ export function AttentionPage() {
             <p className="m-0 text-body font-medium text-foreground">{text.empty}</p>
           </div>
         ) : (
-          <ul className="m-0 flex list-none flex-col gap-2.5 p-0" data-testid="attention-list">
+          <ul className="m-0 flex list-none flex-col gap-3 p-0" data-testid="attention-list">
             {items.map((item) => (
               <AttentionCard
                 key={item.id}
                 item={item}
+                pendingDecision={pendingDecision(item.id)}
                 onOpen={(url) => void navigate({ href: url })}
+                onDecide={(target, decision) => void decide(target, decision)}
               />
             ))}
           </ul>
@@ -123,10 +129,66 @@ export function AttentionPage() {
   );
 }
 
-function AttentionCard({ item, onOpen }: { item: AttentionItemDto; onOpen(url: string): void }) {
+function AttentionCard({
+  item,
+  pendingDecision,
+  onOpen,
+  onDecide,
+}: {
+  item: AttentionItemDto;
+  pendingDecision: DirectApprovalDecision | null;
+  onOpen(url: string): void;
+  onDecide(item: DirectApprovalItem, decision: DirectApprovalDecision): void;
+}) {
   const t = useT();
   const tone = attentionKindTone(item.kind);
   const kindLabel = attentionKindLabel(item.kind, t);
+
+  if (canDirectApprove(item)) {
+    return (
+      <li>
+        <div
+          data-testid="attention-item"
+          data-kind={item.kind}
+          data-item-id={item.id}
+          className="relative flex flex-col gap-2.5 overflow-hidden rounded-lg border border-border bg-card py-3.5 pr-4 pl-4.5 shadow-raised"
+        >
+          <span aria-hidden="true" className={cn("absolute inset-y-0 left-0 w-[3px]", ATTENTION_RAIL_CLASS[tone])} />
+
+          <button
+            type="button"
+            onClick={() => onOpen(item.url)}
+            className="flex w-full flex-col gap-1.5 rounded-xs text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <div className="flex w-full items-center gap-2">
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-xs px-2 py-0.5 text-caption font-medium",
+                  ATTENTION_PILL_CLASS[tone],
+                )}
+              >
+                <AttentionKindIcon kind={item.kind} className="size-3.5 text-current" />
+                {kindLabel}
+              </span>
+              <span className="ml-auto shrink-0 text-caption text-subtle-foreground">
+                {formatRelativeTime(item.createdAt)}
+              </span>
+            </div>
+            <span className="text-body font-semibold text-foreground">{item.title}</span>
+          </button>
+
+          <ExpandableSummary summary={item.summary} codeStyle />
+
+          <DirectApprovalActions
+            item={item}
+            pending={pendingDecision}
+            onDecide={onDecide}
+            layout="full"
+          />
+        </div>
+      </li>
+    );
+  }
 
   return (
     <li>
@@ -136,15 +198,15 @@ function AttentionCard({ item, onOpen }: { item: AttentionItemDto; onOpen(url: s
         data-kind={item.kind}
         data-item-id={item.id}
         onClick={() => onOpen(item.url)}
-        className="group relative flex min-h-11 w-full flex-col gap-1.5 overflow-hidden rounded-lg border border-border bg-card py-3.5 pr-4 pl-4.5 text-left shadow-raised outline-none transition-colors hover:border-border-strong active:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+        className="group relative flex min-h-11 w-full flex-col gap-2 overflow-hidden rounded-lg border border-border bg-card py-3.5 pr-4 pl-4.5 text-left shadow-raised outline-none transition-colors hover:border-border-strong active:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <span aria-hidden="true" className={cn("absolute inset-y-0 left-0 w-[3px]", RAIL_CLASS[tone])} />
+        <span aria-hidden="true" className={cn("absolute inset-y-0 left-0 w-[3px]", ATTENTION_RAIL_CLASS[tone])} />
 
         <div className="flex w-full items-center gap-2">
           <span
             className={cn(
               "inline-flex items-center gap-1 rounded-xs px-2 py-0.5 text-caption font-medium",
-              PILL_CLASS[tone],
+              ATTENTION_PILL_CLASS[tone],
             )}
           >
             <AttentionKindIcon kind={item.kind} className="size-3.5 text-current" />
@@ -158,13 +220,15 @@ function AttentionCard({ item, onOpen }: { item: AttentionItemDto; onOpen(url: s
         <span className="text-body font-semibold text-foreground">{item.title}</span>
 
         {item.summary.trim() !== "" ? (
-          <span className="line-clamp-2 text-small text-muted-foreground">{item.summary}</span>
+          <span className="whitespace-pre-wrap [overflow-wrap:anywhere] text-small text-muted-foreground">
+            {item.summary}
+          </span>
         ) : null}
 
-        <span className="mt-0.5 inline-flex items-center gap-1 self-end text-small font-medium text-primary-text">
+        <span className="mt-0.5 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-sm bg-primary px-4 text-body font-medium text-primary-foreground transition-colors group-hover:bg-primary-hover">
           {t.myWork.attention.handleAction}
           <ArrowRightIcon
-            className="size-3.5 transition-transform group-hover:translate-x-0.5"
+            className="size-4 transition-transform group-hover:translate-x-0.5"
             aria-hidden="true"
           />
         </span>

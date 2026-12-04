@@ -156,6 +156,10 @@ export const setup = {
       later: "稍后再关联",
       saveDisabled: "先选项目并填写代码目录",
       save: "关联并继续",
+      mobileHintTitle: "建议在 Mac 上完成：手机上选不了本机目录",
+      mobileHintDescription: "可以先跳过这一步完成首启，稍后回到 Mac 上再关联项目代码目录。",
+      mobileSkip: "跳过，稍后在 Mac 上关联",
+      mobileManualToggle: "手动输入 Mac 上的目录路径",
     },
     done: {
       title: "一切就绪",

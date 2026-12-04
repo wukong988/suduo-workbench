@@ -16,7 +16,7 @@ import { UserAvatar } from "../requirements/components/UserAvatar.js";
 import { Banner } from "@/components/ui/banner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { AdaptiveMenu, AdaptiveMenuContent, AdaptiveMenuItem, AdaptiveMenuSeparator, AdaptiveMenuTrigger } from "@/components/ui/adaptive-menu";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Spinner } from "@/components/ui/spinner";
 import { EnvironmentBadge, KindBadge } from "./badges.js";
@@ -189,6 +189,7 @@ export function OpsAccountsTab({ project, meId }: { project: RequirementsProject
           size="sm"
           aria-label={text.tab.viewsLabel}
           data-testid="ops-accounts-view"
+          className="max-md:w-full"
           value={view}
           onValueChange={changeView}
           options={[
@@ -197,7 +198,7 @@ export function OpsAccountsTab({ project, meId }: { project: RequirementsProject
           ]}
         />
         {isAdmin && view === "accounts" ? (
-          <Button size="sm" variant="secondary" onClick={() => setEditing("new")} data-testid="ops-account-create">
+          <Button size="sm" variant="secondary" className="max-md:min-h-11 max-md:w-full" onClick={() => setEditing("new")} data-testid="ops-account-create">
             <PlusIcon />
             {text.tab.create}
           </Button>
@@ -404,6 +405,7 @@ function AccountRow({
           <Button
             size="sm"
             variant="secondary"
+            className="max-md:min-h-11"
             loading={busy === `reveal:${account.id}`}
             disabled={revealBlocked || revealed !== null}
             {...(revealBlocked ? { disabledReason: text.revealBlocked } : {})}
@@ -414,42 +416,43 @@ function AccountRow({
             {text.reveal}
           </Button>
           {isAdmin ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
+            <AdaptiveMenu>
+              <AdaptiveMenuTrigger asChild>
                 <Button
                   size="icon-sm"
                   variant="ghost"
+                  className="max-md:size-11"
                   aria-label={text.rowMenu(account.name)}
                   loading={busy === `test:${account.id}` || busy === `remove:${account.id}`}
                   data-testid="ops-account-more"
                 >
                   <MoreHorizontalIcon />
                 </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-44" data-testid="ops-account-actions">
-                <DropdownMenuItem onSelect={onEdit} data-testid="ops-account-edit">
+              </AdaptiveMenuTrigger>
+              <AdaptiveMenuContent align="end" className="w-44" title={account.name} data-testid="ops-account-actions">
+                <AdaptiveMenuItem onSelect={onEdit} data-testid="ops-account-edit">
                   <PencilIcon />
                   {text.edit}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={onAssign} data-testid="ops-account-assign">
+                </AdaptiveMenuItem>
+                <AdaptiveMenuItem onSelect={onAssign} data-testid="ops-account-assign">
                   <UsersIcon />
                   {text.assign}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={onTest} data-testid="ops-account-test">
+                </AdaptiveMenuItem>
+                <AdaptiveMenuItem onSelect={onTest} data-testid="ops-account-test">
                   <PlugZapIcon />
                   {text.test}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={onUsage} data-testid="ops-account-usage">
+                </AdaptiveMenuItem>
+                <AdaptiveMenuItem onSelect={onUsage} data-testid="ops-account-usage">
                   <HistoryIcon />
                   {text.usage}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem variant="danger" onSelect={onRemove} data-testid="ops-account-remove">
+                </AdaptiveMenuItem>
+                <AdaptiveMenuSeparator />
+                <AdaptiveMenuItem variant="danger" onSelect={onRemove} data-testid="ops-account-remove">
                   <Trash2Icon />
                   {text.remove}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+                </AdaptiveMenuItem>
+              </AdaptiveMenuContent>
+            </AdaptiveMenu>
           ) : null}
         </div>
       </div>

@@ -17,7 +17,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { AdaptiveMenu, AdaptiveMenuContent, AdaptiveMenuItem, AdaptiveMenuSeparator, AdaptiveMenuTrigger } from "@/components/ui/adaptive-menu";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -31,6 +31,7 @@ import { reportFailure } from "../../../feedback/report.js";
 import type { Failure } from "../../../feedback/types.js";
 import { useT } from "../../../i18n/provider.js";
 import type { Messages } from "../../../i18n/messages/index.js";
+import { useLayoutTier } from "../../../ui/layout-tier.js";
 import { showMessage } from "../../../ui/message.js";
 import { ItemList, ItemRow, SettingsRow, SettingsSection } from "../components/kit.js";
 import { formatMs, TestConnection, timed, type TestOutcome } from "../components/TestConnection.js";
@@ -75,6 +76,7 @@ export function troubledMcpServers(items: readonly McpServerDto[]): McpServerDto
 /** MCP 服务（Codex 自带，D10）：给 Codex 接上外部工具。能看出「没配、没登录、还是没连上」，并当场修。页头指向「我的能力」。 */
 export function McpSection() {
   const text = useT().settingsAgent.mcp;
+  const phone = useLayoutTier() === "phone";
   const queryClient = useQueryClient();
   const servers = useQuery(mcpServersQuery);
   const failure = useQueryFailure(servers);
@@ -182,7 +184,7 @@ export function McpSection() {
                         {state === "ready" ? ` · ${text.toolCount(server.status.toolCount)}` : null}
                       </span>
                     </span>
-                    {troubled ? (
+                    {!phone && troubled ? (
                       <Button
                         size="sm"
                         variant="ghost"
@@ -194,7 +196,7 @@ export function McpSection() {
                         {text.list.diagnose}
                       </Button>
                     ) : null}
-                    {server.status.authenticationStatus === "notLoggedIn" ? (
+                    {!phone && server.status.authenticationStatus === "notLoggedIn" ? (
                       <Button
                         size="sm"
                         type="button"
@@ -223,19 +225,55 @@ export function McpSection() {
                       checked={server.enabled}
                       onCheckedChange={(checked) => toggle.mutate({ name: server.name, enabled: checked })}
                     />
-                    <DropdownMenu modal={false}>
-                      <DropdownMenuTrigger asChild>
-                        <Button size="icon-sm" variant="ghost" type="button" aria-label={text.list.moreActions(server.name)}>
+                    <AdaptiveMenu modal={false}>
+                      <AdaptiveMenuTrigger asChild>
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          type="button"
+                          className="max-md:size-11"
+                          aria-label={text.list.moreActions(server.name)}
+                        >
                           <MoreHorizontalIcon />
                         </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="w-40">
-                        <DropdownMenuItem onSelect={() => setEditing(server)}>
+                      </AdaptiveMenuTrigger>
+                      <AdaptiveMenuContent align="end" className="w-40" title={server.name}>
+                        {phone && troubled ? (
+                          <AdaptiveMenuItem
+                            data-testid="mcp-diagnose"
+                            onSelect={() => setExpanded((current) => (current === server.name ? null : server.name))}
+                          >
+                            <AlertTriangleIcon />
+                            {text.list.diagnose}
+                          </AdaptiveMenuItem>
+                        ) : null}
+                        {phone && server.status.authenticationStatus === "notLoggedIn" ? (
+                          <AdaptiveMenuItem
+                            data-testid="mcp-login"
+                            disabled={busy === server.name}
+                            onSelect={() =>
+                              void run(
+                                server.name,
+                                async () => {
+                                  const { authorizationUrl } = await api.loginMcpServer(server.name);
+                                  window.open(authorizationUrl, "_blank", "noopener");
+                                  // 内网没有浏览器的机器上，把地址交给用户自己打开。
+                                  showMessage(text.list.signInUrl(authorizationUrl), "info");
+                                },
+                                text.list.signInFailed,
+                              )
+                            }
+                          >
+                            <LogInIcon />
+                            {text.list.signIn}
+                          </AdaptiveMenuItem>
+                        ) : null}
+                        <AdaptiveMenuItem onSelect={() => setEditing(server)}>
                           <PencilIcon />
                           {text.list.edit}
-                        </DropdownMenuItem>
+                        </AdaptiveMenuItem>
                         {server.status.authenticationStatus === "oAuth" ? (
-                          <DropdownMenuItem
+                          <AdaptiveMenuItem
                             onSelect={() =>
                               void run(server.name, async () => {
                                 await api.logoutMcpServer(server.name);
@@ -245,10 +283,10 @@ export function McpSection() {
                           >
                             <LogOutIcon />
                             {text.list.signOut}
-                          </DropdownMenuItem>
+                          </AdaptiveMenuItem>
                         ) : null}
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
+                        <AdaptiveMenuSeparator />
+                        <AdaptiveMenuItem
                           variant="danger"
                           onSelect={() => {
                             if (needsConfirm("delete-mcp-server")) setPendingRemoval(server);
@@ -261,9 +299,9 @@ export function McpSection() {
                         >
                           <Trash2Icon />
                           {text.list.remove}
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                        </AdaptiveMenuItem>
+                      </AdaptiveMenuContent>
+                    </AdaptiveMenu>
                     {expanded === server.name ? (
                       <div
                         className="flex basis-full flex-col gap-1 rounded-md bg-muted px-3 py-2 text-small"

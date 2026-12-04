@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import type { AgentDto, WorkModePresetDto } from "@suduo/client-contracts";
-import { PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { MoreHorizontalIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
+import { AdaptiveMenu, AdaptiveMenuContent, AdaptiveMenuItem, AdaptiveMenuSeparator, AdaptiveMenuTrigger } from "@/components/ui/adaptive-menu";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field } from "@/components/ui/field";
@@ -10,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ConfirmDialog, FormDialog, RegionError } from "../../../../feedback/components/index.js";
 import { useT } from "../../../../i18n/provider.js";
+import { useLayoutTier } from "../../../../ui/layout-tier.js";
 import { knownAgentName } from "../../../agents/known-agents.js";
 import { isUsable } from "../../../agents/queries.js";
 import {
@@ -34,6 +36,7 @@ const SOLO_VALUE = "__solo__";
  */
 export function WorkModePresetsBlock({ agents, defaultAgentId }: { agents: readonly AgentDto[]; defaultAgentId: string }) {
   const t = useT();
+  const phone = useLayoutTier() === "phone";
   const workModeText = t.acceptance.workMode;
   const text = workModeText.presets;
   const presetsQuery = useQuery(workModePresetsQuery);
@@ -64,7 +67,7 @@ export function WorkModePresetsBlock({ agents, defaultAgentId }: { agents: reado
             trackDefault(mutations.setDefault.mutateAsync(presetId));
           }}
         >
-          <SelectTrigger className="w-64" aria-labelledby={rowLabelId("work-mode-default")} data-testid="work-mode-default-select">
+          <SelectTrigger className="w-64 max-md:w-full" aria-labelledby={rowLabelId("work-mode-default")} data-testid="work-mode-default-select">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -120,39 +123,77 @@ export function WorkModePresetsBlock({ agents, defaultAgentId }: { agents: reado
                           {text.summary(nameOf(preset.leadAgentId), preset.workerAgentIds.map(nameOf))}
                         </span>
                       </div>
-                      <div className="flex shrink-0 items-center gap-1">
-                        <Button
-                          type="button"
-                          size="icon-sm"
-                          variant="ghost"
-                          aria-label={text.editLabel(label)}
-                          title={text.edit}
-                          data-testid="work-mode-preset-edit"
-                          data-preset-id={preset.id}
-                          onClick={() => setEditing(preset)}
-                        >
-                          <PencilIcon />
-                        </Button>
-                        <Button
-                          type="button"
-                          size="icon-sm"
-                          variant="ghost"
-                          aria-label={text.removeLabel(label)}
-                          title={text.remove}
-                          data-testid="work-mode-preset-delete"
-                          data-preset-id={preset.id}
-                          onClick={() => setPendingRemoval(preset)}
-                        >
-                          <Trash2Icon />
-                        </Button>
-                      </div>
+                      {phone ? (
+                        <AdaptiveMenu modal={false}>
+                          <AdaptiveMenuTrigger asChild>
+                            <Button
+                              type="button"
+                              size="icon-sm"
+                              variant="ghost"
+                              className="size-11"
+                              aria-label={t.shell.mobile.moreActions}
+                              data-testid="work-mode-preset-more"
+                              data-preset-id={preset.id}
+                            >
+                              <MoreHorizontalIcon />
+                            </Button>
+                          </AdaptiveMenuTrigger>
+                          <AdaptiveMenuContent align="end" title={label}>
+                            <AdaptiveMenuItem
+                              data-testid="work-mode-preset-edit"
+                              data-preset-id={preset.id}
+                              onSelect={() => setEditing(preset)}
+                            >
+                              <PencilIcon />
+                              {text.edit}
+                            </AdaptiveMenuItem>
+                            <AdaptiveMenuSeparator />
+                            <AdaptiveMenuItem
+                              variant="danger"
+                              data-testid="work-mode-preset-delete"
+                              data-preset-id={preset.id}
+                              onSelect={() => setPendingRemoval(preset)}
+                            >
+                              <Trash2Icon />
+                              {text.remove}
+                            </AdaptiveMenuItem>
+                          </AdaptiveMenuContent>
+                        </AdaptiveMenu>
+                      ) : (
+                        <div className="flex shrink-0 items-center gap-1">
+                          <Button
+                            type="button"
+                            size="icon-sm"
+                            variant="ghost"
+                            aria-label={text.editLabel(label)}
+                            title={text.edit}
+                            data-testid="work-mode-preset-edit"
+                            data-preset-id={preset.id}
+                            onClick={() => setEditing(preset)}
+                          >
+                            <PencilIcon />
+                          </Button>
+                          <Button
+                            type="button"
+                            size="icon-sm"
+                            variant="ghost"
+                            aria-label={text.removeLabel(label)}
+                            title={text.remove}
+                            data-testid="work-mode-preset-delete"
+                            data-preset-id={preset.id}
+                            onClick={() => setPendingRemoval(preset)}
+                          >
+                            <Trash2Icon />
+                          </Button>
+                        </div>
+                      )}
                     </ItemRow>
                   );
                 })}
               </ItemList>
             )}
             <div>
-              <Button type="button" variant="secondary" size="sm" data-testid="work-mode-preset-new" onClick={() => setEditing("new")}>
+              <Button type="button" variant="secondary" size="sm" className="max-md:min-h-11 max-md:w-full" data-testid="work-mode-preset-new" onClick={() => setEditing("new")}>
                 <PlusIcon />
                 {text.create}
               </Button>

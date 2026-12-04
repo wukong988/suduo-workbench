@@ -11,8 +11,16 @@ import {
   type ProfileSuggestionDto,
   type SupervisionTier,
 } from "@suduo/client-contracts";
-import { DownloadIcon, PinIcon, PinOffIcon, PlusIcon } from "lucide-react";
+import { DownloadIcon, MoreHorizontalIcon, PinIcon, PinOffIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
+import {
+  AdaptiveDialog,
+  AdaptiveDialogContent,
+  AdaptiveDialogFooter,
+  AdaptiveDialogHeader,
+  AdaptiveDialogTitle,
+} from "@/components/ui/adaptive-dialog";
+import { AdaptiveMenu, AdaptiveMenuContent, AdaptiveMenuItem, AdaptiveMenuTrigger } from "@/components/ui/adaptive-menu";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,6 +34,7 @@ import { reportFailure } from "../../../../feedback/report.js";
 import { useT } from "../../../../i18n/provider.js";
 import type { Messages } from "../../../../i18n/messages/index.js";
 import { formatDateTime } from "../../../../ui/format.js";
+import { useLayoutTier } from "../../../../ui/layout-tier.js";
 import { showMessage } from "../../../../ui/message.js";
 import { SectionSkeleton, SettingsBlock } from "../../components/kit.js";
 import { useQueryFailure } from "../../use-query-failure.js";
@@ -125,7 +134,7 @@ export function AgentProfileBlock({ agentId }: { agentId: string }) {
               <span className="font-mono text-small text-foreground">{modelLabel(data.modelKey, t)}</span>
             ) : (
               <Select value={data.modelKey} onValueChange={(value) => setPicked(value === data.currentModelKey ? "" : value)}>
-                <SelectTrigger className="w-64" aria-labelledby="profile-model-label" data-testid="profile-model">
+                <SelectTrigger className="w-64 max-md:w-full" aria-labelledby="profile-model-label" data-testid="profile-model">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -210,19 +219,25 @@ function Tiers({ data, extras, onChange }: { data: AgentProfileDto; extras: Entr
   return (
     <div className="flex flex-col gap-2" data-testid="profile-tiers">
       <Heading title={text.profile.tiersHeading} />
-      <ul className="m-0 flex list-none flex-col overflow-hidden rounded-md border border-border p-0">
+      <ul className="m-0 flex list-none flex-col overflow-hidden rounded-md border border-border p-0 max-md:rounded-lg max-md:bg-card">
         {DELEGATION_TASK_TYPES.map((taskType) => {
           const tier = data.tiers[taskType];
           const count = data.stats.byTaskType[taskType];
           // 档位背后的条目（设过才有）：来源、状态、待试、主理 Agent 的建议都在它上面。
           const entry = data.tierEntries.find((item) => item.taskType === taskType);
           return (
-            <li key={taskType} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-3 py-2 last:border-b-0" data-testid="profile-tier-row" data-task-type={taskType}>
-              <span className="w-20 shrink-0 text-small font-medium text-foreground" id={`tier-${taskType}`}>
+            <li
+              key={taskType}
+              className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-3 py-2 last:border-b-0 max-md:flex-col max-md:items-stretch max-md:gap-2 max-md:px-3.5 max-md:py-3"
+              data-testid="profile-tier-row"
+              data-task-type={taskType}
+            >
+              <span className="w-20 shrink-0 text-small font-medium text-foreground max-md:w-auto" id={`tier-${taskType}`}>
                 {text.taskType[taskType]}
               </span>
               <SegmentedControl
                 size="sm"
+                className="max-md:w-full"
                 aria-labelledby={`tier-${taskType}`}
                 data-testid="profile-tier"
                 data-task-type={taskType}
@@ -418,6 +433,7 @@ function Records({
   onAddIssue(record: DelegationRecordDto, category: DelegationIssueCategory, problem: string): Promise<boolean>;
 }) {
   const t = useT();
+  const phone = useLayoutTier() === "phone";
   const text = t.acceptance.profile;
   return (
     <div className="flex flex-col gap-2" data-testid="profile-records">
@@ -426,6 +442,12 @@ function Records({
         <SectionSkeleton rows={2} label={text.recordsHeading} />
       ) : records.length === 0 ? (
         <p className="m-0 text-small text-subtle-foreground">{text.recordsEmpty}</p>
+      ) : phone ? (
+        <ul className="m-0 flex list-none flex-col gap-2.5 p-0">
+          {records.map((record) => (
+            <RecordCard key={record.id} record={record} onExclude={onExclude} onAddIssue={onAddIssue} />
+          ))}
+        </ul>
       ) : (
         <div className="overflow-x-auto rounded-md border border-border">
           <table className="w-full min-w-[720px] border-collapse text-small">
@@ -450,6 +472,143 @@ function Records({
         </div>
       )}
     </div>
+  );
+}
+
+/** 手机档的委派记录卡片：单列展示，行操作收进「…」（AdaptiveMenu）。 */
+function RecordCard({
+  record,
+  onExclude,
+  onAddIssue,
+}: {
+  record: DelegationRecordDto;
+  onExclude(record: DelegationRecordDto): Promise<boolean>;
+  onAddIssue(record: DelegationRecordDto, category: DelegationIssueCategory, problem: string): Promise<boolean>;
+}) {
+  const t = useT();
+  const text = t.acceptance.profile;
+  const [issueOpen, setIssueOpen] = useState(false);
+  const [category, setCategory] = useState<DelegationIssueCategory>("defect");
+  const [problem, setProblem] = useState("");
+  const facts = record.facts;
+  const flags =
+    facts === null
+      ? []
+      : [
+          ...(facts.outOfScope > 0 ? [text.factsFlags.outOfScope(facts.outOfScope)] : []),
+          ...(facts.dependencyChanged ? [text.factsFlags.dependency] : []),
+          ...(facts.commands === "failed" ? [text.factsFlags.commandFailed] : []),
+          ...(facts.mismatch ? [text.factsFlags.mismatch] : []),
+          ...(facts.structuredSubmission ? [] : [text.factsFlags.noSubmission]),
+        ];
+  const context = [record.requirementLabel, record.projectName].filter((part) => part !== null && part !== "").join(" · ");
+  return (
+    <li
+      className={cn(
+        "flex flex-col gap-2 rounded-lg border border-border bg-card px-3.5 py-3 text-small",
+        record.excluded && "text-subtle-foreground",
+      )}
+      data-testid="profile-record"
+      data-excluded={record.excluded}
+    >
+      <div className="flex items-start gap-2">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="font-medium text-foreground">{record.task}</span>
+          {context === "" ? null : <span className="truncate text-caption text-subtle-foreground">{context}</span>}
+        </div>
+        <AdaptiveMenu modal={false}>
+          <AdaptiveMenuTrigger asChild>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              type="button"
+              className="size-11 shrink-0"
+              aria-label={t.shell.mobile.moreActions}
+            >
+              <MoreHorizontalIcon />
+            </Button>
+          </AdaptiveMenuTrigger>
+          <AdaptiveMenuContent align="end" title={record.task}>
+            <AdaptiveMenuItem data-testid="profile-record-add-issue" onSelect={() => setIssueOpen(true)}>
+              {text.addIssue}
+            </AdaptiveMenuItem>
+            <AdaptiveMenuItem data-testid="profile-record-exclude" onSelect={() => void onExclude(record)}>
+              {record.excluded ? text.include : text.exclude}
+            </AdaptiveMenuItem>
+          </AdaptiveMenuContent>
+        </AdaptiveMenu>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5 text-caption">
+        <Badge variant="outline">{t.acceptance.taskType[record.taskType]}</Badge>
+        <Badge variant="neutral">
+          {t.acceptance.verdictDone[record.verdict]} · {text.by[record.verdictBy]}
+        </Badge>
+        {record.excluded ? <Badge>{text.excluded}</Badge> : null}
+        <span className="ml-auto text-subtle-foreground">{formatDateTime(record.decidedAt)}</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted-foreground">
+        <span>
+          {text.column.rework}: {record.reworkRounds}
+        </span>
+        <span>
+          {text.column.issues}:{" "}
+          {record.issues.length === 0
+            ? "0"
+            : [...new Set(record.issues.map((issue) => t.acceptance.category[issue.category]))].join(" / ")}
+        </span>
+        <span className={flags.length > 0 && !record.excluded ? "text-warning" : "text-subtle-foreground"}>
+          {flags.length === 0 ? text.factsClean : flags.join(" / ")}
+        </span>
+      </div>
+      <AdaptiveDialog open={issueOpen} onOpenChange={setIssueOpen}>
+        <AdaptiveDialogContent size="sm">
+          <AdaptiveDialogHeader>
+            <AdaptiveDialogTitle>{text.addIssue}</AdaptiveDialogTitle>
+          </AdaptiveDialogHeader>
+          <div className="flex flex-col gap-3">
+            <Select value={category} onValueChange={(value) => setCategory(value as DelegationIssueCategory)}>
+              <SelectTrigger aria-label={t.acceptance.sheet.categoryLabel} className="min-h-11 w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {DELEGATION_ISSUE_CATEGORIES.map((item) => (
+                  <SelectItem key={item} value={item}>
+                    {t.acceptance.category[item]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Input
+              aria-label={t.acceptance.sheet.problemLabel}
+              placeholder={t.acceptance.sheet.problemPlaceholder}
+              className="min-h-11 text-[16px]"
+              value={problem}
+              onChange={(event) => setProblem(event.target.value)}
+            />
+          </div>
+          <AdaptiveDialogFooter className="flex-col-reverse items-stretch">
+            <Button type="button" variant="ghost" className="min-h-11" onClick={() => setIssueOpen(false)}>
+              {t.settingsAgent.mcp.form.cancel}
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              className="min-h-11"
+              disabled={problem.trim() === ""}
+              onClick={() =>
+                void onAddIssue(record, category, problem.trim()).then((saved) => {
+                  if (!saved) return;
+                  setProblem("");
+                  setIssueOpen(false);
+                })
+              }
+            >
+              {text.add}
+            </Button>
+          </AdaptiveDialogFooter>
+        </AdaptiveDialogContent>
+      </AdaptiveDialog>
+    </li>
   );
 }
 

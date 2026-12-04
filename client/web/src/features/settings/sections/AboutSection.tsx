@@ -30,7 +30,7 @@ export function AboutSection() {
   return (
     <SettingsSection id="about" description={text.description}>
       <SettingsRow anchor="version" title={text.versionTitle}>
-        <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-1.5 text-small">
+        <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-1.5 text-small max-md:grid-cols-1 max-md:gap-y-1">
           <dt className="text-muted-foreground">SuDuo</dt>
           <dd className="m-0 font-mono text-foreground" data-testid="settings-app-version">
             {appVersion(t)}
@@ -77,7 +77,7 @@ export function AboutSection() {
         title={text.licenseTitle}
         description={text.licenseDescription}
       >
-        <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-1.5 text-small" data-testid="settings-license">
+        <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-1.5 text-small max-md:grid-cols-1 max-md:gap-y-1" data-testid="settings-license">
           <dt className="text-muted-foreground">{text.license}</dt>
           <dd className="m-0 flex flex-wrap gap-x-4">
             <ExternalLink href={links.license}>{LICENSE_NAME}</ExternalLink>
@@ -96,7 +96,7 @@ export function AboutSection() {
 
       <SettingsRow anchor="doctor-page" title={text.doctorPageTitle} description={text.doctorPageDescription}>
         <div>
-          <Button asChild>
+          <Button asChild className="max-md:min-h-11 max-md:w-full">
             {/* 诊断页跟着界面语言（/doctor 认 ?lang=）。 */}
             <a href={`/doctor?lang=${locale}`} target="_blank" rel="noreferrer">
               <ExternalLinkIcon />

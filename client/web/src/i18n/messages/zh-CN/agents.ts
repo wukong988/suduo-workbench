@@ -225,6 +225,16 @@ export const agents = {
     advanced: {
       title: "高级",
     },
+    tabsLabel: "Agent 设置分区",
+    tabs: {
+      state: "状态",
+      access: "接入",
+      model: "模型",
+      permissions: "权限",
+      profile: "画像",
+      diagnostics: "诊断",
+      advanced: "高级",
+    },
     /** 「模型」块（需求 4.3、4.6，Agent 接入整合 A4）：开工时预选的模型与推理强度，列表来自这家 Agent 自己。 */
     model: {
       title: "模型",

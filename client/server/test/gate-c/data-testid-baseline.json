@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 1647,
+  "total": 1671,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -22,6 +22,8 @@
       "setup-done-environment",
       "setup-done-no-agent",
       "setup-done-summary",
+      "setup-project-mobile-hint",
+      "setup-project-mobile-skip",
       "setup-service-connected"
     ],
     "web/src/app/RemoteHostUnavailablePage.tsx": [
@@ -85,6 +87,8 @@
       "project-settings-archive",
       "project-settings-dialog",
       "project-settings-general",
+      "project-settings-mobile-back",
+      "project-settings-mobile-list",
       "project-settings-name",
       "project-settings-panel",
       "project-settings-restore",
@@ -275,6 +279,13 @@
       "attention-list",
       "attention-page",
       "attention-refresh"
+    ],
+    "web/src/features/attention/direct-approval.tsx": [
+      "attention-card-summary",
+      "attention-direct-actions",
+      "attention-direct-approve",
+      "attention-direct-decline",
+      "attention-summary-toggle"
     ],
     "web/src/features/collab/DelegatedBar.tsx": [
       "delegated-back",
@@ -538,6 +549,10 @@
       "install-hint-dismiss"
     ],
     "web/src/features/my-work/MyWorkPage.tsx": [
+      "my-work-pull-refresh",
+      "my-work-scroll",
+      "my-work-section-body",
+      "my-work-section-toggle",
       "session-activity",
       "setup-checklist",
       "workbench-actions",
@@ -651,6 +666,9 @@
       "ops-reveal-value"
     ],
     "web/src/features/overview/OverviewPage.tsx": [
+      "overview-mobile-range",
+      "overview-mobile-range-bar",
+      "overview-range-tab",
       "overview-realtime-state",
       "overview-stale-requirements",
       "overview-status-funnel",
@@ -1617,6 +1635,8 @@
     "web/src/features/settings/sections/agents/AgentDetail.tsx": [
       "agent-detail-back",
       "agent-detail-status",
+      "agent-detail-tab",
+      "agent-detail-tabs",
       "agent-enabled",
       "agent-health-item",
       "agent-health-list",
@@ -1699,6 +1719,7 @@
       "work-mode-preset-edit",
       "work-mode-preset-empty",
       "work-mode-preset-lead",
+      "work-mode-preset-more",
       "work-mode-preset-name",
       "work-mode-preset-new",
       "work-mode-preset-row",
@@ -1980,6 +2001,7 @@
     ],
     "web/src/features/settings/SettingsPage.tsx": [
       "settings-page",
+      "settings-save-bar-host",
       "settings-unsaved-dialog"
     ],
     "web/src/features/trials/TrialForm.tsx": [
@@ -2008,10 +2030,14 @@
       "trial-cleanup-plan",
       "trial-entry",
       "trial-files",
+      "trial-mobile-bar",
+      "trial-mobile-more",
       "trial-open",
       "trial-page",
       "trial-state",
       "trial-tests",
+      "trial-version-tab",
+      "trial-version-tabs",
       "trial-waiting"
     ],
     "web/src/feedback/components/index.tsx": [

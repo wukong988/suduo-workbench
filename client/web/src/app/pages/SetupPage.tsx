@@ -7,6 +7,7 @@ import {
   ChevronDownIcon,
   CircleCheckIcon,
   CopyIcon,
+  LaptopIcon,
   RotateCwIcon,
   XCircleIcon,
 } from "lucide-react";
@@ -39,6 +40,7 @@ import {
 } from "./setup-pending.js";
 import { LoginForm } from "./LoginForm.js";
 import { useCarried, useCarrySource, useT } from "../../i18n/provider.js";
+import { useLayoutTier } from "../../ui/layout-tier.js";
 import { isUsable, localAgentsKey, localAgentsQuery, needsAttention, putLocalAgent } from "../../features/agents/queries.js";
 import { openSettings, ReadinessCard } from "../../features/agents/ReadinessCard.js";
 import { AgentLoginRow, AccessPanel } from "../../features/settings/sections/agents/AccessPanel.js";
@@ -122,10 +124,23 @@ export function SetupPage() {
         <p className="mt-auto mb-0 text-caption text-subtle-foreground">{text.help}</p>
       </aside>
 
-      <main className="flex flex-1 items-center justify-center px-6 py-12">
-        <div className="flex w-[min(560px,100%)] flex-col gap-6">
+      <main className="flex flex-1 items-center justify-center px-6 py-12 max-md:items-stretch max-md:justify-start max-md:px-4 max-md:pt-[calc(var(--safe-top)+16px)] max-md:pb-[calc(var(--safe-bottom)+24px)]">
+        <div className="flex w-[min(560px,100%)] flex-col gap-6 max-md:flex-1 max-md:gap-5">
           <div className="flex flex-col gap-1.5">
-            <span className="text-caption text-subtle-foreground">{text.progress(step, STEPS.length)}</span>
+            <div className="hidden items-center gap-2 pb-1 max-md:flex">
+              <span className="flex size-7 items-center justify-center rounded-[7px] bg-foreground text-caption font-semibold text-background">
+                SD
+              </span>
+              <span className="text-section font-semibold">SuDuo</span>
+              <span className="ml-auto text-caption text-subtle-foreground">{text.progress(step, STEPS.length)}</span>
+            </div>
+            <div className="hidden h-1 w-full overflow-hidden rounded-full bg-muted max-md:block" aria-hidden="true">
+              <div
+                className="h-full rounded-full bg-primary transition-[width] duration-(--dur-fast)"
+                style={{ width: `${String(Math.round((step / STEPS.length) * 100))}%` }}
+              />
+            </div>
+            <span className="text-caption text-subtle-foreground max-md:hidden">{text.progress(step, STEPS.length)}</span>
           </div>
           {step === 1 ? <ConnectStep settings={settings} onDone={() => go(2)} /> : null}
           {step === 2 ? <AgentsStep onBack={() => go(1)} onDone={() => go(3)} /> : null}
@@ -182,9 +197,9 @@ function ConnectStep({ settings, onDone }: { settings: RequirementsSettingsDto |
           <LoginForm onAuthenticated={onDone} />
         </>
       ) : (
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center justify-between gap-3 max-md:mt-auto max-md:flex-col max-md:items-stretch max-md:pt-4">
           <span className="text-small text-muted-foreground">{text.signedIn(settings.session.user.displayName)}</span>
-          <Button size="lg" variant="primary" onClick={onDone}>
+          <Button size="lg" variant="primary" className="max-md:min-h-11 max-md:w-full" onClick={onDone}>
             {t.setup.wizard.next}
           </Button>
         </div>
@@ -243,10 +258,10 @@ function ServiceForm({ initial, onDone, onCancel }: { initial: string; onDone(lo
         }}
       >
         <Field label={text.urlLabel}>
-          <div className="flex gap-2">
+          <div className="flex gap-2 max-md:flex-col">
             <Input
               autoFocus
-              className="h-(--ctl-h-lg) font-mono"
+              className="h-(--ctl-h-lg) font-mono max-md:min-h-11 max-md:text-[16px]"
               placeholder={text.urlPlaceholder}
               value={url}
               onChange={(event) => {
@@ -254,7 +269,7 @@ function ServiceForm({ initial, onDone, onCancel }: { initial: string; onDone(lo
                 setTest({ state: "idle" });
               }}
             />
-            <Button type="submit" size="lg" loading={test.state === "testing"} disabled={trimmed === ""}>
+            <Button type="submit" size="lg" className="max-md:min-h-11 max-md:w-full" loading={test.state === "testing"} disabled={trimmed === ""}>
               {text.test}
             </Button>
           </div>
@@ -276,15 +291,17 @@ function ServiceForm({ initial, onDone, onCancel }: { initial: string; onDone(lo
         </div>
       </form>
       {error === null ? null : <InlineError kind={error.kind}>{error.message}</InlineError>}
-      <div className="flex justify-end gap-2">
+      <div className="flex justify-end gap-2 max-md:mt-auto max-md:flex-col-reverse max-md:items-stretch max-md:pt-4">
         {onCancel === undefined ? null : (
-          <Button size="lg" variant="ghost" onClick={onCancel}>
+          <Button size="lg" variant="ghost" className="max-md:min-h-11 max-md:w-full" onClick={onCancel}>
             {text.cancel}
           </Button>
         )}
         <Button
           size="lg"
           variant="primary"
+          className="max-md:min-h-11 max-md:w-full"
+          wrapperClassName="max-md:w-full"
           loading={saving}
           disabled={test.state !== "ok"}
           disabledReason={text.nextDisabled}
@@ -374,7 +391,7 @@ function AgentsStep({ onBack, onDone }: { onBack(): void; onDone(): void }) {
       {selected.length > 1 && defaultId !== null ? (
         <Field label={text.defaultLabel}>
           <Select value={defaultId} onValueChange={setDefaultChoice}>
-            <SelectTrigger className="w-64" data-testid="setup-default-agent">
+            <SelectTrigger className="w-64 max-md:min-h-11 max-md:w-full" data-testid="setup-default-agent">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -390,18 +407,20 @@ function AgentsStep({ onBack, onDone }: { onBack(): void; onDone(): void }) {
         </Field>
       ) : null}
       <p className="m-0 text-caption text-subtle-foreground">{text.note}</p>
-      <div className="flex items-center justify-between">
-        <Button variant="ghost" size="lg" onClick={onBack}>
+      <div className="flex items-center justify-between max-md:mt-auto max-md:flex-col-reverse max-md:items-stretch max-md:gap-2 max-md:pt-4">
+        <Button variant="ghost" size="lg" className="max-md:min-h-11 max-md:w-full" onClick={onBack}>
           {t.setup.wizard.back}
         </Button>
-        <div className="flex gap-2">
-          <Button size="lg" loading={rechecking.size > 1} onClick={() => void recheck(list.map((agent) => agent.id))}>
+        <div className="flex gap-2 max-md:flex-col-reverse">
+          <Button size="lg" className="max-md:min-h-11 max-md:w-full" loading={rechecking.size > 1} onClick={() => void recheck(list.map((agent) => agent.id))}>
             <RotateCwIcon />
             {text.recheck}
           </Button>
           <Button
             size="lg"
             variant="primary"
+            className="max-md:min-h-11 max-md:w-full"
+            wrapperClassName="max-md:w-full"
             loading={saving}
             disabled={selected.length === 0}
             disabledReason={text.noneSelected}
@@ -504,11 +523,11 @@ function AccessStep({ onBack, onDone }: { onBack(): void; onDone(): void }) {
           ))}
         </ul>
       )}
-      <div className="flex items-center justify-between">
-        <Button variant="ghost" size="lg" onClick={onBack}>
+      <div className="flex items-center justify-between max-md:mt-auto max-md:flex-col-reverse max-md:items-stretch max-md:gap-2 max-md:pt-4">
+        <Button variant="ghost" size="lg" className="max-md:min-h-11 max-md:w-full" onClick={onBack}>
           {t.setup.wizard.back}
         </Button>
-        <Button size="lg" variant={notReady.length === 0 ? "primary" : "secondary"} onClick={leave} data-testid="setup-access-next">
+        <Button size="lg" className="max-md:min-h-11 max-md:w-full" variant={notReady.length === 0 ? "primary" : "secondary"} onClick={leave} data-testid="setup-access-next">
           {notReady.length === 0 ? t.setup.wizard.next : text.skip}
         </Button>
       </div>
@@ -570,6 +589,7 @@ function AccessItem({
 function ProjectStep({ onBack, onDone }: { onBack(): void; onDone(): void }) {
   const t = useT();
   const text = t.setup.wizard.project;
+  const phone = useLayoutTier() === "phone";
   const queryClient = useQueryClient();
   const projects = useQuery(projectsQuery);
   const active = (projects.data ?? []).filter((project) => !project.isArchived);
@@ -582,6 +602,7 @@ function ProjectStep({ onBack, onDone }: { onBack(): void; onDone(): void }) {
   const [saving, setSaving] = useState(false);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<Failure | null>(null);
+  const [manualOpen, setManualOpen] = useState(false);
 
   useEffect(() => {
     if (projectId === "" && active[0] !== undefined) setProjectId(active[0].id);
@@ -618,6 +639,103 @@ function ProjectStep({ onBack, onDone }: { onBack(): void; onDone(): void }) {
       setSaving(false);
     }
   };
+
+  const skipOnPhone = () => {
+    recordMappingPending(true);
+    onDone();
+  };
+
+  if (phone) {
+    return (
+      <>
+        <StepHeading title={text.title} description={text.description} />
+        <Banner
+          tone="info"
+          icon={<LaptopIcon />}
+          title={text.mobileHintTitle}
+          data-testid="setup-project-mobile-hint"
+        >
+          {text.mobileHintDescription}
+        </Banner>
+        <Collapsible open={manualOpen} onOpenChange={setManualOpen}>
+          <CollapsibleTrigger className="group inline-flex min-h-11 items-center gap-1.5 text-small text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+            <ChevronDownIcon aria-hidden="true" className="size-4 transition-transform group-data-[state=open]:rotate-180" />
+            {text.mobileManualToggle}
+          </CollapsibleTrigger>
+          <CollapsibleContent className="mt-2">
+            <div className="flex flex-col gap-4 rounded-lg border border-border bg-card p-4">
+              {projects.isPending ? <Skeleton className="h-24" /> : null}
+              {projects.data !== undefined && active.length === 0 ? (
+                <form
+                  className="flex flex-col gap-3 rounded-lg border border-dashed border-border-strong p-3"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void createProject();
+                  }}
+                >
+                  <span className="text-small text-muted-foreground">{text.empty}</span>
+                  <div className="flex flex-col gap-2">
+                    <Input
+                      aria-label={text.nameLabel}
+                      placeholder={text.namePlaceholder}
+                      className="min-h-11 text-[16px]"
+                      value={newName}
+                      onChange={(event) => setNewName(event.target.value)}
+                    />
+                    <Button type="submit" className="min-h-11 w-full" loading={creating} disabled={newName.trim() === ""}>
+                      {text.create}
+                    </Button>
+                  </div>
+                </form>
+              ) : null}
+              {active.length > 0 ? (
+                <RadioGroup aria-label={text.listLabel} value={projectId} onValueChange={setProjectId} className="max-h-56 overflow-y-auto">
+                  {active.map((project) => (
+                    <RadioCard key={project.id} value={project.id} title={project.name} description={text.createdBy(project.createdBy.displayName)} />
+                  ))}
+                </RadioGroup>
+              ) : null}
+              <Field label={text.pathLabel} hint={text.pathHint}>
+                <Input
+                  className="min-h-11 font-mono text-[16px]"
+                  placeholder={text.pathPlaceholder}
+                  value={path}
+                  onChange={(event) => setPath(event.target.value)}
+                />
+              </Field>
+              {error === null ? null : <InlineError kind={error.kind}>{error.message}</InlineError>}
+              <Button
+                size="lg"
+                variant="secondary"
+                className="min-h-11 w-full"
+                wrapperClassName="w-full"
+                loading={saving}
+                disabled={projectId === "" || path.trim() === ""}
+                disabledReason={text.saveDisabled}
+                onClick={() => void save()}
+              >
+                {text.save}
+              </Button>
+            </div>
+          </CollapsibleContent>
+        </Collapsible>
+        <div className="mt-auto flex flex-col-reverse items-stretch gap-2 pt-4">
+          <Button variant="ghost" size="lg" className="min-h-11 w-full" onClick={onBack}>
+            {t.setup.wizard.back}
+          </Button>
+          <Button
+            size="lg"
+            variant="primary"
+            className="min-h-11 w-full"
+            onClick={skipOnPhone}
+            data-testid="setup-project-mobile-skip"
+          >
+            {text.mobileSkip}
+          </Button>
+        </div>
+      </>
+    );
+  }
 
   return (
     <>
@@ -703,7 +821,7 @@ function DoneStep() {
   const noAgent = detected && usable.length === 0;
 
   return (
-    <div className="flex flex-col items-start gap-5">
+    <div className="flex flex-col items-start gap-5 max-md:flex-1">
       <span className={cn("flex size-12 items-center justify-center rounded-full", noAgent ? "bg-warning-soft text-warning" : "bg-success-soft text-success")}>
         {noAgent ? <AlertTriangleIcon className="size-6" /> : <CheckIcon className="size-6" strokeWidth={2.4} />}
       </span>
@@ -735,7 +853,7 @@ function DoneStep() {
         )}
         <EnvironmentLine doctor={doctor} runtime={runtime} />
       </div>
-      <Button size="lg" variant="primary" onClick={() => void navigate({ to: "/my" })}>
+      <Button size="lg" variant="primary" className="max-md:mt-auto max-md:min-h-11 max-md:w-full" onClick={() => void navigate({ to: "/my" })}>
         {text.enter}
       </Button>
     </div>

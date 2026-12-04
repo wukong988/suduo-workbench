@@ -44,7 +44,7 @@ export function ProjectPlaybookSetting({ project, canManage }: { project: Requir
   };
   return (
     <section className="flex flex-col gap-2" data-testid="project-playbook" data-value={value}>
-      <div className="flex items-start gap-3">
+      <div className="flex items-start gap-3 max-md:flex-col max-md:items-stretch">
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <h3 className="m-0 text-small font-semibold">{text.title}</h3>
           <p className="m-0 text-caption text-muted-foreground">{text.hint}</p>
@@ -52,6 +52,7 @@ export function ProjectPlaybookSetting({ project, canManage }: { project: Requir
         <SegmentedControl
           aria-label={text.title}
           size="sm"
+          className="max-md:w-full"
           value={value}
           onValueChange={(next) => void change(next)}
           options={[

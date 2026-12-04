@@ -16,7 +16,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { AdaptiveMenu, AdaptiveMenuContent, AdaptiveMenuItem, AdaptiveMenuSeparator, AdaptiveMenuTrigger } from "@/components/ui/adaptive-menu";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
@@ -28,6 +28,7 @@ import { needsConfirm } from "../../../../feedback/confirm-policy.js";
 import { reportFailure } from "../../../../feedback/report.js";
 import type { Failure } from "../../../../feedback/types.js";
 import { useT } from "../../../../i18n/provider.js";
+import { useLayoutTier } from "../../../../ui/layout-tier.js";
 import { showMessage } from "../../../../ui/message.js";
 import { usePersistentState } from "../../../../ui/use-persistent-state.js";
 import { ItemList, ItemRow, SettingsSection } from "../../components/kit.js";
@@ -150,7 +151,7 @@ export function CapabilitiesSection() {
         <SegmentedControl
           aria-label={text.views.label}
           data-testid="capability-view"
-          className="self-start"
+          className="self-start max-md:w-full max-md:self-stretch"
           value={view}
           options={[
             { value: "mcp", label: text.views.count(text.views.mcp, count("mcp")) },
@@ -285,6 +286,7 @@ function CapabilityRow({
   onRemove(): void;
 }) {
   const text = useT().settingsCapabilities.list;
+  const phone = useLayoutTier() === "phone";
   const mcp = capability.mcp;
   const skill = capability.skill;
   const Icon = capability.kind === "mcp" ? PlugIcon : PuzzleIcon;
@@ -361,7 +363,7 @@ function CapabilityRow({
           </span>
         )}
       </div>
-      {mcp === null ? (
+      {phone ? null : mcp === null ? (
         <Button size="sm" type="button" variant="ghost" aria-expanded={previewing} data-testid="capability-preview-toggle" onClick={onTogglePreview}>
           <FileTextIcon />
           {previewing ? text.hidePreview : text.showPreview}
@@ -371,33 +373,52 @@ function CapabilityRow({
           {text.test}
         </Button>
       )}
-      <DropdownMenu modal={false}>
-        <DropdownMenuTrigger asChild>
-          <Button size="icon-sm" variant="ghost" type="button" aria-label={text.moreActions(capability.name)} data-testid="capability-more">
+      <AdaptiveMenu modal={false}>
+        <AdaptiveMenuTrigger asChild>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            type="button"
+            className="max-md:size-11"
+            aria-label={text.moreActions(capability.name)}
+            data-testid="capability-more"
+          >
             <MoreHorizontalIcon />
           </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-44">
+        </AdaptiveMenuTrigger>
+        <AdaptiveMenuContent align="end" className="w-44" title={capability.name}>
+          {phone && mcp === null ? (
+            <AdaptiveMenuItem onSelect={onTogglePreview} data-testid="capability-preview-toggle">
+              <FileTextIcon />
+              {previewing ? text.hidePreview : text.showPreview}
+            </AdaptiveMenuItem>
+          ) : null}
+          {phone && mcp !== null ? (
+            <AdaptiveMenuItem onSelect={onTest} disabled={test?.status === "running"} data-testid="capability-test">
+              <PlugIcon />
+              {text.test}
+            </AdaptiveMenuItem>
+          ) : null}
           {mcp === null ? null : (
-            <DropdownMenuItem onSelect={onEdit} data-testid="capability-edit">
+            <AdaptiveMenuItem onSelect={onEdit} data-testid="capability-edit">
               <PencilIcon />
               {text.edit}
-            </DropdownMenuItem>
+            </AdaptiveMenuItem>
           )}
-          <DropdownMenuItem onSelect={onProjects}>
+          <AdaptiveMenuItem onSelect={onProjects}>
             <SlidersHorizontalIcon />
             {text.projects}
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem variant="danger" onSelect={onRemove} data-testid="capability-remove">
+          </AdaptiveMenuItem>
+          <AdaptiveMenuSeparator />
+          <AdaptiveMenuItem variant="danger" onSelect={onRemove} data-testid="capability-remove">
             <Trash2Icon />
             {text.remove}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+          </AdaptiveMenuItem>
+        </AdaptiveMenuContent>
+      </AdaptiveMenu>
       {test === undefined ? null : <McpTestPanel state={test} onClose={onCloseTest} />}
       {skill !== null && previewing ? (
-        <div className="basis-full pl-7">
+        <div className="basis-full pl-7 max-md:pl-0">
           <SkillPreview text={skill.preview} label={text.previewLabel(capability.name)} />
         </div>
       ) : null}

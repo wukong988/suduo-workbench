@@ -175,8 +175,19 @@ describe("英文界面：我的工作", () => {
           approvalId: "a1",
           directAction: "approve",
         },
+        {
+          id: "approval:a2",
+          kind: "approval",
+          title: "Claude wants to edit outside workspace",
+          summary: "/etc/hosts",
+          url: "/sessions/s2",
+          createdAt: Date.now() - 20_000,
+          sessionId: "s2",
+          approvalId: "a2",
+          directAction: null,
+        },
       ],
-      count: 1,
+      count: 2,
     });
     vi.spyOn(api, "getMyWorkbench").mockResolvedValue(readyWorkbench());
     vi.spyOn(api, "listAllSessions").mockResolvedValue({
@@ -193,7 +204,10 @@ describe("英文界面：我的工作", () => {
     const approval = actions.querySelector('[data-testid="workbench-action-approval-approval:a1"]');
     expect(approval?.textContent).toContain("Codex wants to run a command");
     expect(approval?.textContent).toContain("pnpm test · Session s1");
-    expect(approval?.textContent).toContain("Review");
+    expect(approval?.textContent).toContain("Decline");
+    expect(approval?.textContent).toContain("Approve");
+    const reviewApproval = actions.querySelector('[data-testid="workbench-action-approval-approval:a2"]');
+    expect(reviewApproval?.textContent).toContain("Review");
     const comments = actions.querySelector('[data-testid="workbench-action-new_comments-r1"]');
     expect(comments?.textContent).toContain("New comments · REQ-12 Order export");
     expect(comments?.textContent).toContain("Checkout · 1 comment you haven't read");

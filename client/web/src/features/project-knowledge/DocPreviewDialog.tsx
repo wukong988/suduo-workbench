@@ -6,7 +6,14 @@ import { useT } from "../../i18n/provider.js";
 import { Markdown } from "../../ui/markdown.js";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  AdaptiveDialog,
+  AdaptiveDialogContent,
+  AdaptiveDialogDescription,
+  AdaptiveDialogFooter,
+  AdaptiveDialogHeader,
+  AdaptiveDialogTitle,
+} from "@/components/ui/adaptive-dialog";
 import { Spinner } from "@/components/ui/spinner";
 import { stripFrontmatter } from "./logic.js";
 import { knowledgeDocQuery } from "./queries.js";
@@ -21,12 +28,12 @@ export function DocPreviewDialog({ projectId, doc, onOpenChange }: { projectId: 
   const content = useQuery({ ...knowledgeDocQuery(projectId, doc?.path ?? ""), enabled: doc !== null });
   const body = content.data === undefined ? "" : stripFrontmatter(content.data.content);
   return (
-    <Dialog open={doc !== null} onOpenChange={onOpenChange}>
-      <DialogContent size="lg" data-testid="knowledge-doc-preview">
-        <DialogHeader>
-          <DialogTitle>{doc?.title ?? ""}</DialogTitle>
-          <DialogDescription className="break-all">{doc?.path ?? ""}</DialogDescription>
-        </DialogHeader>
+    <AdaptiveDialog open={doc !== null} onOpenChange={onOpenChange}>
+      <AdaptiveDialogContent size="lg" mobileSize="full" data-testid="knowledge-doc-preview">
+        <AdaptiveDialogHeader>
+          <AdaptiveDialogTitle>{doc?.title ?? ""}</AdaptiveDialogTitle>
+          <AdaptiveDialogDescription className="break-all">{doc?.path ?? ""}</AdaptiveDialogDescription>
+        </AdaptiveDialogHeader>
         {doc === null ? null : (
           <div className="flex flex-wrap items-center gap-1.5">
             <Badge variant="neutral">{text.types[doc.docType]}</Badge>
@@ -50,12 +57,12 @@ export function DocPreviewDialog({ projectId, doc, onOpenChange }: { projectId: 
           )}
         </div>
         {content.data?.truncated === true ? <p className="m-0 text-caption text-warning">{text.preview.truncated}</p> : null}
-        <DialogFooter>
-          <Button variant="secondary" onClick={() => onOpenChange(false)}>
+        <AdaptiveDialogFooter>
+          <Button variant="secondary" className="max-md:min-h-11 max-md:w-full" onClick={() => onOpenChange(false)}>
             {text.preview.close}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </AdaptiveDialogFooter>
+      </AdaptiveDialogContent>
+    </AdaptiveDialog>
   );
 }

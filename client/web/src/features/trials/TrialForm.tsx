@@ -10,7 +10,7 @@ import { showMessage } from "../../ui/message.js";
 import { isUsable, localAgentsQuery, needsAttention } from "../agents/queries.js";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { DialogFooter } from "@/components/ui/dialog";
+import { AdaptiveDialogFooter } from "@/components/ui/adaptive-dialog";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
@@ -128,14 +128,14 @@ export function TrialForm({ target, onBack, onStarted }: { target: TrialTarget; 
         </label>
         {error === null ? null : <InlineError kind={error.kind}>{text.startFailed(error.message)}</InlineError>}
       </div>
-      <DialogFooter>
+      <AdaptiveDialogFooter>
         <Button variant="secondary" disabled={starting} onClick={onBack}>
           {text.back}
         </Button>
         <Button variant="primary" disabled={!ready} loading={starting} onClick={() => void start()} data-testid="trial-start">
           {text.start}
         </Button>
-      </DialogFooter>
+      </AdaptiveDialogFooter>
     </>
   );
 }

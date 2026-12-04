@@ -1,7 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import type { SkillCatalogEntry, SkillDto } from "@suduo/client-contracts";
+import { MoreHorizontalIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { AdaptiveMenu, AdaptiveMenuContent, AdaptiveMenuItem, AdaptiveMenuTrigger } from "@/components/ui/adaptive-menu";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,6 +17,7 @@ import { reportFailure } from "../../../feedback/report.js";
 import { FEEDBACK_TIMING_MS } from "../../../feedback/routes.js";
 import { useT } from "../../../i18n/provider.js";
 import type { Messages } from "../../../i18n/messages/index.js";
+import { useLayoutTier } from "../../../ui/layout-tier.js";
 import {
   ItemList,
   ItemRow,
@@ -45,7 +48,9 @@ function scopeLabel(text: Messages["settingsAgent"]["skills"], scope: string): s
 
 /** Skills（Codex 自带，D10）：个人 Skills 目录开关、安装 / 卸载、按项目启停。只对 Codex 生效，页头指向「我的能力」。 */
 export function SkillsSection() {
-  const text = useT().settingsAgent.skills;
+  const t = useT();
+  const text = t.settingsAgent.skills;
+  const phone = useLayoutTier() === "phone";
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const local = useQuery(localSettingsQuery);
@@ -167,7 +172,7 @@ export function SkillsSection() {
           <span className="text-small text-foreground">{projects[0]?.localProjectName}</span>
         ) : (
           <Select value={localProjectId ?? ""} onValueChange={(value) => setLocalProjectId(value)}>
-            <SelectTrigger className="max-w-64" aria-labelledby={rowLabelId("skill-project")} data-testid="skills-project-context">
+            <SelectTrigger className="max-w-64 max-md:max-w-none max-md:w-full" aria-labelledby={rowLabelId("skill-project")} data-testid="skills-project-context">
               <SelectValue placeholder={text.project.placeholder} />
             </SelectTrigger>
             <SelectContent>
@@ -183,7 +188,7 @@ export function SkillsSection() {
 
       <SettingsRow anchor="install-skill" title={text.install.title} htmlFor="skill-install-path" description={text.install.description}>
         <form
-          className="flex gap-2"
+          className="flex gap-2 max-md:flex-col"
           onSubmit={(event) => {
             event.preventDefault();
             // 提交按钮不禁用（技术设计 §6.2）：空着点就说清楚要填什么。
@@ -209,7 +214,7 @@ export function SkillsSection() {
               setInstallError(null);
             }}
           />
-          <Button type="submit" loading={installing}>
+          <Button type="submit" className="max-md:min-h-11 max-md:w-full" loading={installing}>
             {text.install.submit}
           </Button>
         </form>
@@ -283,18 +288,47 @@ export function SkillsSection() {
                       onCheckedChange={(checked) => void toggle(entry, checked)}
                     />
                   )}
-                  <Button
-                    size="sm"
-                    variant="danger-ghost"
-                    type="button"
-                    loading={busySkill === skill.path}
-                    onClick={() => {
-                      if (needsConfirm("uninstall-skill")) setPendingUninstall(skill);
-                      else void uninstall(skill);
-                    }}
-                  >
-                    {text.list.uninstall}
-                  </Button>
+                  {phone ? (
+                    <AdaptiveMenu modal={false}>
+                      <AdaptiveMenuTrigger asChild>
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          type="button"
+                          className="size-11"
+                          aria-label={t.shell.mobile.moreActions}
+                          disabled={busySkill === skill.path}
+                        >
+                          <MoreHorizontalIcon />
+                        </Button>
+                      </AdaptiveMenuTrigger>
+                      <AdaptiveMenuContent align="end" title={skill.name}>
+                        <AdaptiveMenuItem
+                          variant="danger"
+                          onSelect={() => {
+                            if (needsConfirm("uninstall-skill")) setPendingUninstall(skill);
+                            else void uninstall(skill);
+                          }}
+                        >
+                          <Trash2Icon />
+                          {text.list.uninstall}
+                        </AdaptiveMenuItem>
+                      </AdaptiveMenuContent>
+                    </AdaptiveMenu>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="danger-ghost"
+                      type="button"
+                      loading={busySkill === skill.path}
+                      onClick={() => {
+                        if (needsConfirm("uninstall-skill")) setPendingUninstall(skill);
+                        else void uninstall(skill);
+                      }}
+                    >
+                      {text.list.uninstall}
+                    </Button>
+                  )}
                 </ItemRow>
               );
             })}

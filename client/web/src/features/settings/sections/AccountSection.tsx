@@ -36,14 +36,14 @@ export function AccountSection() {
     <SettingsSection id="account" description={text.description}>
       <SettingsRow anchor="current-user" title={text.currentTitle} description={text.currentDescription}>
         {session === null ? (
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 max-md:flex-col max-md:items-stretch">
             <span className="text-small text-muted-foreground">{text.signedOut}</span>
-            <Button size="sm" variant="primary" type="button" onClick={() => void navigate({ to: "/login" })}>
+            <Button size="sm" variant="primary" type="button" className="max-md:min-h-11 max-md:w-full" onClick={() => void navigate({ to: "/login" })}>
               {text.signIn}
             </Button>
           </div>
         ) : (
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 max-md:flex-wrap">
             <Avatar size="lg">
               <AvatarFallback name={session.user.displayName} />
             </Avatar>
@@ -53,7 +53,7 @@ export function AccountSection() {
               </span>
               <span className="truncate text-caption text-subtle-foreground">{session.user.loginName}</span>
             </span>
-            <span className="ml-auto text-caption text-subtle-foreground">{text.expiresOn(formatDay(session.expiresAt))}</span>
+            <span className="ml-auto text-caption text-subtle-foreground max-md:ml-0 max-md:basis-full">{text.expiresOn(formatDay(session.expiresAt))}</span>
           </div>
         )}
       </SettingsRow>
@@ -65,6 +65,7 @@ export function AccountSection() {
               ref={logoutRef}
               variant="danger-ghost"
               type="button"
+              className="max-md:min-h-11 max-md:w-full"
               loading={leaving}
               data-testid="settings-logout"
               onClick={() => {

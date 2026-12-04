@@ -20,6 +20,7 @@ import { currentLocale } from "../../i18n/locale.js";
 import { messagesFor, type Messages } from "../../i18n/messages/index.js";
 import { useT } from "../../i18n/provider.js";
 import { formatRelativeTime } from "../../ui/format.js";
+import { useLayoutTier } from "../../ui/layout-tier.js";
 import { usePersistentChoice } from "../../ui/use-persistent-state.js";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -63,6 +64,7 @@ export function validateOverviewSearch(search: Record<string, unknown>): { range
 
 export function OverviewPage({ projectId }: { projectId: string }) {
   const t = useT();
+  const phone = useLayoutTier() === "phone";
   usePageChrome({ title: t.shell.nav.overview });
   const text = t.overview;
   const navigate = useNavigate();
@@ -113,28 +115,74 @@ export function OverviewPage({ projectId }: { projectId: string }) {
   const shownDays = transitions.length > 7 ? 30 : 7;
   const refreshing = stats.isPlaceholderData;
 
+  const realtimeText =
+    realtime === "live"
+      ? text.header.realtime.live
+      : realtime === "reconnecting"
+        ? text.header.realtime.reconnecting
+        : text.header.realtime.connecting;
+
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto bg-background">
-      <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-6 px-8 py-6">
-        <header className="flex items-end gap-3">
-          <div className="flex-1">
-            <h1 className="m-0 text-page font-semibold text-foreground">{text.header.title}</h1>
-            <p className="m-0 mt-1 text-small text-muted-foreground">{text.header.intro(project?.name ?? null)}</p>
+    <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto bg-background">
+      <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-6 px-8 py-6 max-md:gap-4 max-md:px-4 max-md:py-4">
+        {phone ? (
+          <div className="flex items-center gap-2 overflow-x-auto" data-testid="overview-mobile-range-bar">
+            <div
+              role="tablist"
+              aria-label={text.trend.rangeLabel}
+              data-testid="overview-mobile-range"
+              className="flex shrink-0 items-center gap-1.5"
+            >
+              {PROJECT_STATS_WINDOWS.map((windowValue) => {
+                const active = statsWindow === windowValue;
+                const days = windowValue === "30d" ? 30 : 7;
+                return (
+                  <button
+                    key={windowValue}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    data-state={active ? "on" : "off"}
+                    data-range={windowValue}
+                    data-testid="overview-range-tab"
+                    onClick={() => setStatsWindow(windowValue)}
+                    className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <span
+                      className={cn(
+                        "inline-flex h-8 items-center rounded-full border px-3 text-small font-medium transition-colors",
+                        active
+                          ? "border-primary bg-primary-soft text-primary-text"
+                          : "border-border bg-card text-muted-foreground",
+                      )}
+                    >
+                      {text.trend.rangeOption(days)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <span className="ml-auto min-w-0 truncate text-caption text-subtle-foreground" role="status" data-testid="overview-realtime-state">
+              {realtimeText}
+            </span>
           </div>
-          <span className="text-caption text-subtle-foreground" role="status" data-testid="overview-realtime-state">
-            {realtime === "live"
-              ? text.header.realtime.live
-              : realtime === "reconnecting"
-                ? text.header.realtime.reconnecting
-                : text.header.realtime.connecting}
-          </span>
-        </header>
+        ) : (
+          <header className="flex items-end gap-3">
+            <div className="flex-1">
+              <h1 className="m-0 text-page font-semibold text-foreground">{text.header.title}</h1>
+              <p className="m-0 mt-1 text-small text-muted-foreground">{text.header.intro(project?.name ?? null)}</p>
+            </div>
+            <span className="text-caption text-subtle-foreground" role="status" data-testid="overview-realtime-state">
+              {realtimeText}
+            </span>
+          </header>
+        )}
 
         {/* 知识库的几个信号（KV3）：项目有知识库时才显示。 */}
         <KnowledgeCard projectId={projectId} />
 
         {/* 统计接口失败时只在这里报一次（role=alert），下面两个区块给静默的重试入口，读屏不会连播三遍。 */}
-        <Block title={text.status.title} subtitle={total > 0 ? text.status.total(total) : undefined}>
+        <Block title={text.status.title} subtitle={total > 0 ? text.status.total(total) : undefined} phoneCard={phone}>
           {stats.isPending ? (
             <Skeleton className="h-20 w-full" />
           ) : statsFailed ? (
@@ -153,7 +201,7 @@ export function OverviewPage({ projectId }: { projectId: string }) {
                 <button
                   key={status}
                   type="button"
-                  className="flex flex-col items-start gap-2 rounded-md border border-border bg-card px-3 py-2.5 text-left outline-none hover:border-border-strong focus-visible:ring-2 focus-visible:ring-ring"
+                  className="flex min-h-11 flex-col items-start gap-2 rounded-md border border-border bg-card px-3 py-2.5 text-left outline-none hover:border-border-strong active:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
                   aria-label={text.status.tile(requirementStatusLabel(status, t), statusCounts?.[status] ?? 0)}
                   onClick={() => openStatus(status)}
                 >
@@ -166,7 +214,7 @@ export function OverviewPage({ projectId }: { projectId: string }) {
                     {requirementStatusLabel(status, t)}
                   </span>
                   {/* 状态名较长换成两行时（英文窄屏的 In development），数字仍贴底，与同一行其它卡片对齐。 */}
-                  <span className={cn("mt-auto text-page font-semibold tabular-nums", (statusCounts?.[status] ?? 0) === 0 ? "text-subtle-foreground" : "text-foreground")}>
+                  <span className={cn("mt-auto text-page font-semibold tabular-nums max-md:text-display", (statusCounts?.[status] ?? 0) === 0 ? "text-subtle-foreground" : "text-foreground")}>
                     {statusCounts?.[status] ?? 0}
                   </span>
                 </button>
@@ -178,26 +226,32 @@ export function OverviewPage({ projectId }: { projectId: string }) {
         <Block
           title={text.trend.title}
           subtitle={stats.data === undefined ? undefined : text.trend.summary(shownDays, transitionTotal)}
+          phoneCard={phone}
           action={
-            <SegmentedControl
-              size="sm"
-              aria-label={text.trend.rangeLabel}
-              value={statsWindow}
-              onValueChange={setStatsWindow}
-              options={[
-                { value: "7d", label: text.trend.rangeOption(7) },
-                { value: "30d", label: text.trend.rangeOption(30) },
-              ]}
-            />
+            phone ? undefined : (
+              <SegmentedControl
+                size="sm"
+                aria-label={text.trend.rangeLabel}
+                value={statsWindow}
+                onValueChange={setStatsWindow}
+                options={[
+                  { value: "7d", label: text.trend.rangeOption(7) },
+                  { value: "30d", label: text.trend.rangeOption(30) },
+                ]}
+              />
+            )
           }
         >
           <div
-            className={cn("rounded-md border border-border bg-card p-3 transition-opacity", refreshing && "opacity-60")}
+            className={cn(
+              "min-w-0 w-full overflow-hidden rounded-md border border-border bg-card p-3 transition-opacity max-md:border-0 max-md:p-0",
+              refreshing && "opacity-60",
+            )}
             aria-busy={refreshing}
             data-testid="overview-transition-chart"
           >
             {stats.isPending ? (
-              <Skeleton className="h-[220px] w-full" />
+              <Skeleton className="h-[220px] w-full max-md:h-[190px]" />
             ) : statsFailed ? (
               <Failure label={text.trend.failureLabel} error={stats.error} onRetry={() => void stats.refetch()} />
             ) : transitionTotal === 0 ? (
@@ -206,7 +260,7 @@ export function OverviewPage({ projectId }: { projectId: string }) {
                 <p className="m-0 text-small text-muted-foreground">{text.trend.empty}</p>
               </div>
             ) : (
-              <Suspense fallback={<Skeleton className="h-[220px] w-full" />}>
+              <Suspense fallback={<Skeleton className="h-[220px] w-full max-md:h-[190px]" />}>
                 <TransitionChart transitions={transitions} />
               </Suspense>
             )}
@@ -214,9 +268,10 @@ export function OverviewPage({ projectId }: { projectId: string }) {
           </div>
         </Block>
 
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-6 max-md:gap-4 lg:grid-cols-2">
           <Block
             title={text.stale.title}
+            phoneCard={phone}
             subtitle={
               stats.data === undefined
                 ? undefined
@@ -239,7 +294,7 @@ export function OverviewPage({ projectId }: { projectId: string }) {
               </p>
             ) : (
               <ul
-                className={cn("m-0 flex list-none flex-col gap-1 p-0 transition-opacity", refreshing && "opacity-60")}
+                className={cn("m-0 flex list-none flex-col gap-1 p-0 transition-opacity max-md:gap-2", refreshing && "opacity-60")}
                 aria-busy={refreshing}
                 data-testid="overview-stale-requirements"
               >
@@ -247,7 +302,7 @@ export function OverviewPage({ projectId }: { projectId: string }) {
                   <li key={item.id}>
                     <button
                       type="button"
-                      className="flex w-full items-center gap-2.5 rounded-md border border-border bg-card px-3 py-2 text-left outline-none hover:border-border-strong focus-visible:ring-2 focus-visible:ring-ring"
+                      className="flex min-h-11 w-full items-center gap-2.5 rounded-md border border-border bg-card px-3 py-2 text-left outline-none hover:border-border-strong active:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
                       onClick={() => openRequirement(item)}
                     >
                       <StatusIcon status={item.status} />
@@ -271,7 +326,7 @@ export function OverviewPage({ projectId }: { projectId: string }) {
             )}
           </Block>
 
-          <Block title={text.activity.title}>
+          <Block title={text.activity.title} phoneCard={phone}>
             {audit.isPending ? (
               <Skeleton className="h-32 w-full" />
             ) : audit.isError && audit.data === undefined ? (
@@ -286,9 +341,27 @@ export function OverviewPage({ projectId }: { projectId: string }) {
   );
 }
 
-function Block({ title, subtitle, action, children }: { title: string; subtitle?: string | undefined; action?: ReactNode; children: ReactNode }) {
+function Block({
+  title,
+  subtitle,
+  action,
+  phoneCard = false,
+  children,
+}: {
+  title: string;
+  subtitle?: string | undefined;
+  action?: ReactNode;
+  phoneCard?: boolean;
+  children: ReactNode;
+}) {
   return (
-    <section className="flex flex-col gap-3" aria-label={title}>
+    <section
+      className={cn(
+        "flex min-w-0 flex-col gap-3",
+        phoneCard && "rounded-lg border border-border bg-card p-3.5 shadow-raised",
+      )}
+      aria-label={title}
+    >
       <div className="flex min-h-7 flex-wrap items-center gap-2">
         <h2 className="m-0 text-section font-semibold text-foreground">{title}</h2>
         {subtitle === undefined ? null : <span className="text-caption text-subtle-foreground">{subtitle}</span>}

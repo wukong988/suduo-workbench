@@ -222,6 +222,16 @@ export const agents = {
     advanced: {
       title: "Advanced",
     },
+    tabsLabel: "Agent settings sections",
+    tabs: {
+      state: "Status",
+      access: "Access",
+      model: "Model",
+      permissions: "Permissions",
+      profile: "Profile",
+      diagnostics: "Diagnostics",
+      advanced: "Advanced",
+    },
     model: {
       title: "Model",
       description: "The start dialog preselects these. Changing them in the dialog only affects that one session.",

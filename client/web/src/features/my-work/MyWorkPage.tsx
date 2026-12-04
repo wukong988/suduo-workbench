@@ -2,8 +2,20 @@ import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { formatExternalItemNumber, formatRequirementNumber } from "@suduo/cloud-contracts";
 import type { SessionListItemDto, WorkbenchActionDto } from "@suduo/client-contracts";
-import { AlertTriangleIcon, ArrowRightIcon, CheckCircle2Icon, FolderXIcon, HourglassIcon, ListChecksIcon, MessageSquareTextIcon, RefreshCwIcon, SparklesIcon, XIcon } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import {
+  AlertTriangleIcon,
+  ArrowRightIcon,
+  CheckCircle2Icon,
+  ChevronRightIcon,
+  FolderXIcon,
+  HourglassIcon,
+  ListChecksIcon,
+  MessageSquareTextIcon,
+  RefreshCwIcon,
+  SparklesIcon,
+  XIcon,
+} from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../../api/client.js";
 import { invalidateMappingCaches } from "../../app/mapping-cache.js";
 import { useCurrentProject, useProjects, useRemoteProjectName } from "../../app/project-context.js";
@@ -20,15 +32,38 @@ import { InlineError } from "../../feedback/components/index.js";
 import type { Messages } from "../../i18n/messages/index.js";
 import { useT } from "../../i18n/provider.js";
 import { formatRelativeTime } from "../../ui/format.js";
+import { useLayoutTier } from "../../ui/layout-tier.js";
 import type { SessionUiStatus } from "../../ui/session-status.js";
 import { usePersistentChoice } from "../../ui/use-persistent-state.js";
+import {
+  AdaptiveDialog,
+  AdaptiveDialogContent,
+  AdaptiveDialogDescription,
+  AdaptiveDialogFooter,
+  AdaptiveDialogHeader,
+  AdaptiveDialogTitle,
+} from "@/components/ui/adaptive-dialog";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusIcon } from "@/components/ui/status-icon";
 import { cn } from "@/lib/utils";
-import { AttentionKindIcon } from "../attention/presentation.js";
+import {
+  canDirectApprove,
+  DirectApprovalActions,
+  ExpandableSummary,
+  useDirectApproval,
+  type DirectApprovalDecision,
+  type DirectApprovalItem,
+} from "../attention/direct-approval.js";
+import {
+  ATTENTION_PILL_CLASS,
+  ATTENTION_RAIL_CLASS,
+  AttentionKindIcon,
+  attentionKindLabel,
+  attentionKindTone,
+  type AttentionTone,
+} from "../attention/presentation.js";
 import { attentionQuery } from "../attention/queries.js";
 import { DirectoryPicker } from "../requirements/components/DirectoryPicker.js";
 import { localAgentsQuery, needsAttention } from "../agents/queries.js";
@@ -46,6 +81,7 @@ import {
   type MyRequirement,
 } from "./model.js";
 import { assignedToMeQuery, createdUnassignedQuery, useMyWorkData, workbenchQuery } from "./queries.js";
+import { usePullToRefresh } from "./use-pull-to-refresh.js";
 import { requirementStatusLabel } from "../../ui/requirement-status.js";
 
 /**
@@ -68,9 +104,12 @@ export function validateMyWorkSearch(search: Record<string, unknown>): { scope?:
 export function MyWorkPage() {
   const t = useT();
   const text = t.myWork;
+  const phone = useLayoutTier() === "phone";
   usePageChrome({ title: t.shell.nav.myWork });
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const { pendingDecision, decide } = useDirectApproval();
   const { project } = useCurrentProject();
   const settings = useQuery(settingsQuery);
   const meId = settings.data?.session?.user.id ?? null;
@@ -115,7 +154,7 @@ export function MyWorkPage() {
   const assignedFailed = listQueries.find((query) => query.isError && query.data === undefined);
   const assignedLoading = listQueries.some((query) => query.isPending) && mine.length === 0;
 
-  const refreshAll = async () => {
+  const refreshAll = useCallback(async () => {
     setRefreshing(true);
     try {
       await Promise.all([
@@ -130,17 +169,48 @@ export function MyWorkPage() {
     } finally {
       setRefreshing(false);
     }
-  };
+  }, [data.projects, queryClient]);
+  const pull = usePullToRefresh({ enabled: phone, scrollRef, onRefresh: refreshAll });
   const openUrl = (url: string) => void navigate({ href: url });
   const openSession = (sessionId: string) => void navigate({ to: "/sessions/$sessionId", params: { sessionId } });
   const openRequirement = (remoteProjectId: string, ref: string) =>
     void navigate({ to: "/p/$projectId/requirements/$number", params: { projectId: remoteProjectId, number: ref } });
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto bg-background">
+    <div
+      ref={scrollRef}
+      className="min-h-0 flex-1 overflow-y-auto bg-background"
+      data-testid="my-work-scroll"
+      {...(phone ? pull.handlers : {})}
+    >
+      {phone && pull.state !== "idle" ? (
+        <div
+          data-testid="my-work-pull-refresh"
+          data-state={pull.state}
+          role="status"
+          aria-live="polite"
+          style={{ height: `${String(pull.pullDistance)}px` }}
+          className="flex shrink-0 items-center justify-center gap-2 overflow-hidden text-caption font-medium text-muted-foreground transition-[height] duration-(--dur-fast)"
+        >
+          <RefreshCwIcon
+            className={cn(
+              "size-4 text-primary-text",
+              pull.state === "refreshing" && "animate-spin motion-reduce:animate-none",
+            )}
+            aria-hidden="true"
+          />
+          <span>
+            {pull.state === "refreshing"
+              ? text.pullToRefresh.refreshing
+              : pull.state === "ready"
+                ? text.pullToRefresh.release
+                : text.pullToRefresh.pull}
+          </span>
+        </div>
+      ) : null}
       <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-6 px-8 py-6 max-md:gap-4 max-md:px-4 max-md:py-4">
         <InstallHint />
-        <header className="flex items-end gap-3">
+        <header className="flex items-end gap-3 max-md:hidden">
           <div className="flex-1">
             <h1 className="m-0 text-page font-semibold text-foreground">{text.header.title}</h1>
             <p className="m-0 mt-1 text-small text-muted-foreground">{text.header.intro}</p>
@@ -155,7 +225,13 @@ export function MyWorkPage() {
 
         <SetupChecklist mappingCount={settings.data?.mappingCount ?? null} onNavigate={(step) => void navigate({ to: "/setup", search: { step } })} />
 
-        <Block title={text.attention.title} count={attention.length} data-testid="workbench-actions">
+        <Block
+          title={text.attention.title}
+          count={attention.length}
+          pillCount={phone}
+          action={phone && attention.length > 0 ? <span className="text-caption text-subtle-foreground">{text.attention.sortByUrgency}</span> : undefined}
+          data-testid="workbench-actions"
+        >
           {actionsPending ? (
             <RowsSkeleton rows={2} />
           ) : actionsError !== null ? (
@@ -169,16 +245,28 @@ export function MyWorkPage() {
               announce
             />
           ) : attention.length === 0 ? (
-            <p className="m-0 flex items-center gap-2 py-2 text-small text-muted-foreground">
+            <p className="m-0 flex items-center gap-2 py-2 text-small text-muted-foreground max-md:rounded-lg max-md:border max-md:border-border max-md:bg-card max-md:px-4 max-md:py-6 max-md:justify-center">
               <CheckCircle2Icon className="size-4 text-success" aria-hidden="true" />
               {text.attention.empty}
             </p>
           ) : (
-            <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+            <ul className="m-0 flex list-none flex-col gap-1.5 p-0 max-md:gap-3">
               {attention.map((item) => (
                 <AttentionRow
                   key={item.key}
                   item={item}
+                  phone={phone}
+                  pendingDecision={
+                    item.kind === "approval" ||
+                    item.kind === "failed_turn" ||
+                    item.kind === "review" ||
+                    item.kind === "delegation_verdict" ||
+                    item.kind === "room_mention" ||
+                    item.kind === "change_proposal"
+                      ? pendingDecision(item.item.id)
+                      : null
+                  }
+                  onDecide={(target, decision) => void decide(target, decision)}
                   onOpenUrl={openUrl}
                   onOpenRequirement={(requirementProjectId, requirementId) => openRequirement(requirementProjectId, requirementId)}
                   onFixMapping={setMappingToFix}
@@ -188,11 +276,13 @@ export function MyWorkPage() {
           )}
         </Block>
 
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
-          <div className="flex min-w-0 flex-col gap-6">
+        <div className="grid grid-cols-1 gap-6 max-md:gap-3 lg:grid-cols-[minmax(0,1fr)_320px]">
+          <div className="flex min-w-0 flex-col gap-6 max-md:gap-3">
             <Block
               title={text.requirements.title}
               count={mine.length}
+              collapsible={phone}
+              sectionKey="requirements"
               data-testid="workbench-requirements"
               action={
                 <SegmentedControl
@@ -222,7 +312,14 @@ export function MyWorkPage() {
               )}
             </Block>
 
-            <Block title={text.sessions.title} count={activeSessions} countLabel={text.sessions.activeCount} data-testid="workbench-sessions">
+            <Block
+              title={text.sessions.title}
+              count={activeSessions}
+              countLabel={text.sessions.activeCount}
+              collapsible={phone}
+              sectionKey="sessions"
+              data-testid="workbench-sessions"
+            >
               {sessionList.isPending ? (
                 <RowsSkeleton rows={2} />
               ) : sessionList.isError && sessionList.data === undefined ? (
@@ -245,7 +342,12 @@ export function MyWorkPage() {
             </Block>
           </div>
 
-          <Block title={text.recent.title} data-testid="workbench-activity">
+          <Block
+            title={text.recent.title}
+            collapsible={phone}
+            sectionKey="activity"
+            data-testid="workbench-activity"
+          >
             {assignedLoading || workbench.isPending ? (
               <RowsSkeleton rows={4} />
             ) : (
@@ -278,6 +380,9 @@ function Block({
   count,
   countLabel,
   action,
+  pillCount = false,
+  collapsible = false,
+  sectionKey,
   children,
   ...rest
 }: {
@@ -286,15 +391,67 @@ function Block({
   /** 计数前后的说明（如「进行中 2」）；不给时只显示数字。 */
   countLabel?: (count: number) => string;
   action?: ReactNode;
+  pillCount?: boolean;
+  /** 手机档次要区块默认收起、点标题展开。 */
+  collapsible?: boolean;
+  sectionKey?: string;
   children: ReactNode;
   "data-testid": string;
 }) {
+  const [expanded, setExpanded] = useState(false);
+
+  if (collapsible) {
+    return (
+      <section
+        className="flex flex-col overflow-hidden rounded-lg border border-border bg-card"
+        aria-label={title}
+        {...rest}
+      >
+        <button
+          type="button"
+          data-testid="my-work-section-toggle"
+          data-section={sectionKey}
+          aria-expanded={expanded}
+          onClick={() => setExpanded((value) => !value)}
+          className="flex min-h-11 w-full items-center gap-2 px-3.5 py-2.5 text-left outline-none transition-colors active:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <h2 className="m-0 text-body font-semibold text-foreground">{title}</h2>
+          {count === undefined || count === 0 ? null : (
+            <span className="rounded-full bg-muted px-2 py-0.5 text-caption text-muted-foreground">
+              {countLabel === undefined ? count : countLabel(count)}
+            </span>
+          )}
+          <div className="flex-1" />
+          <ChevronRightIcon
+            className={cn(
+              "size-4 shrink-0 text-subtle-foreground transition-transform duration-(--dur-fast)",
+              expanded && "rotate-90",
+            )}
+            aria-hidden="true"
+          />
+        </button>
+        {expanded ? (
+          <div className="flex flex-col gap-3 border-t border-border px-3.5 py-3" data-testid="my-work-section-body">
+            {action === undefined ? null : <div className="flex items-center">{action}</div>}
+            {children}
+          </div>
+        ) : null}
+      </section>
+    );
+  }
+
   return (
     <section className="flex flex-col gap-3" aria-label={title} {...rest}>
       <div className="flex min-h-7 items-center gap-2">
         <h2 className="m-0 text-section font-semibold text-foreground">{title}</h2>
         {count === undefined || count === 0 ? null : (
-          <span className="text-caption text-subtle-foreground">
+          <span
+            className={cn(
+              pillCount
+                ? "inline-flex min-w-5 items-center justify-center rounded-full bg-primary-soft px-2 py-0.5 text-caption font-semibold text-primary-text"
+                : "text-caption text-subtle-foreground",
+            )}
+          >
             {countLabel === undefined ? count : countLabel(count)}
           </span>
         )}
@@ -331,13 +488,45 @@ function Unavailable({ label, message, onRetry, announce = true }: { label: stri
   );
 }
 
+/** 复用单个动态 data-testid 入口：可整卡点击时渲染 button，含内嵌操作按钮时渲染 div（避免嵌套 button）。 */
+function ActionRowShell({
+  interactive,
+  testId,
+  className,
+  onClick,
+  children,
+}: {
+  interactive: boolean;
+  testId: string;
+  className: string;
+  onClick?: () => void;
+  children: ReactNode;
+}) {
+  const Tag = interactive ? "button" : "div";
+  return (
+    <Tag
+      {...(interactive ? { type: "button" as const, onClick } : {})}
+      data-testid={testId}
+      className={className}
+    >
+      {children}
+    </Tag>
+  );
+}
+
 function AttentionRow({
   item,
+  phone,
+  pendingDecision,
+  onDecide,
   onOpenUrl,
   onOpenRequirement,
   onFixMapping,
 }: {
   item: AttentionItem;
+  phone: boolean;
+  pendingDecision: DirectApprovalDecision | null;
+  onDecide(item: DirectApprovalItem, decision: DirectApprovalDecision): void;
   onOpenUrl(url: string): void;
   onOpenRequirement(remoteProjectId: string, requirementId: string): void;
   onFixMapping(action: Extract<WorkbenchActionDto, { kind: "invalid_mapping" }>): void;
@@ -346,26 +535,148 @@ function AttentionRow({
   const text = t.myWork.attention;
   const fallback = t.myWork.fallback;
   const projectName = useRemoteProjectName();
-  const row = (props: { icon: ReactNode; title: string; detail: string; action: string; onClick(): void; testId: string }) => (
-    <li>
-      <button
-        type="button"
-        data-testid={props.testId}
-        className="group flex w-full items-center gap-3 rounded-md border border-border bg-card px-3 py-2.5 text-left outline-none hover:border-border-strong focus-visible:ring-2 focus-visible:ring-ring"
-        onClick={props.onClick}
-      >
-        {props.icon}
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-small font-medium text-foreground">{props.title}</span>
-          <span className="truncate text-caption text-subtle-foreground">{props.detail}</span>
-        </span>
-        <span className="inline-flex shrink-0 items-center gap-1 text-small font-medium text-primary-text">
-          {props.action}
-          <ArrowRightIcon className="size-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
-        </span>
-      </button>
-    </li>
-  );
+
+  const renderCard = (props: {
+    icon: ReactNode;
+    tone: AttentionTone;
+    badgeLabel: string;
+    time?: string | undefined;
+    title: string;
+    summary: string;
+    detail: string;
+    action: string;
+    onClick(): void;
+    testId: string;
+    directApproval?: DirectApprovalItem | undefined;
+  }) => {
+    const direct = props.directApproval;
+    if (direct !== undefined) {
+      if (phone) {
+        return (
+          <li>
+            <ActionRowShell
+              interactive={false}
+              testId={props.testId}
+              className="relative flex flex-col gap-2.5 overflow-hidden rounded-lg border border-border bg-card py-3.5 pr-4 pl-4.5 shadow-raised"
+            >
+              <span aria-hidden="true" className={cn("absolute inset-y-0 left-0 w-[3px]", ATTENTION_RAIL_CLASS[props.tone])} />
+              <button
+                type="button"
+                onClick={props.onClick}
+                className="flex w-full flex-col gap-1.5 rounded-xs text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <div className="flex w-full items-center gap-2">
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-xs px-2 py-0.5 text-caption font-medium",
+                      ATTENTION_PILL_CLASS[props.tone],
+                    )}
+                  >
+                    {props.icon}
+                    {props.badgeLabel}
+                  </span>
+                  {props.time === undefined ? null : (
+                    <span className="ml-auto shrink-0 text-caption text-subtle-foreground">{props.time}</span>
+                  )}
+                </div>
+                <span className="text-body font-semibold text-foreground">{props.title}</span>
+              </button>
+              <ExpandableSummary summary={props.summary} codeStyle />
+              <DirectApprovalActions item={direct} pending={pendingDecision} onDecide={onDecide} layout="full" />
+            </ActionRowShell>
+          </li>
+        );
+      }
+      return (
+        <li>
+          <ActionRowShell
+            interactive={false}
+            testId={props.testId}
+            className="flex flex-col gap-2.5 rounded-md border border-border bg-card px-3 py-2.5 sm:flex-row sm:items-start sm:gap-3"
+          >
+            <div className="flex min-w-0 flex-1 items-start gap-3">
+              <span className="mt-0.5 shrink-0">{props.icon}</span>
+              <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                <button
+                  type="button"
+                  onClick={props.onClick}
+                  className="flex flex-wrap items-baseline gap-x-2 text-left outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <span className="text-small font-medium text-foreground">{props.title}</span>
+                  {props.time === undefined ? null : (
+                    <span className="text-caption text-subtle-foreground">{props.time}</span>
+                  )}
+                </button>
+                <ExpandableSummary summary={props.summary} codeStyle />
+              </div>
+            </div>
+            <DirectApprovalActions item={direct} pending={pendingDecision} onDecide={onDecide} layout="inline" />
+          </ActionRowShell>
+        </li>
+      );
+    }
+
+    if (phone) {
+      return (
+        <li>
+          <ActionRowShell
+            interactive
+            testId={props.testId}
+            onClick={props.onClick}
+            className="group relative flex min-h-11 w-full flex-col gap-2 overflow-hidden rounded-lg border border-border bg-card py-3.5 pr-4 pl-4.5 text-left shadow-raised outline-none transition-colors active:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span aria-hidden="true" className={cn("absolute inset-y-0 left-0 w-[3px]", ATTENTION_RAIL_CLASS[props.tone])} />
+            <div className="flex w-full items-center gap-2">
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-xs px-2 py-0.5 text-caption font-medium",
+                  ATTENTION_PILL_CLASS[props.tone],
+                )}
+              >
+                {props.icon}
+                {props.badgeLabel}
+              </span>
+              {props.time === undefined ? null : (
+                <span className="ml-auto shrink-0 text-caption text-subtle-foreground">{props.time}</span>
+              )}
+            </div>
+            <span className="text-body font-semibold text-foreground">{props.title}</span>
+            {props.summary.trim() !== "" ? (
+              <span className="whitespace-pre-wrap [overflow-wrap:anywhere] text-small text-muted-foreground">
+                {props.summary}
+              </span>
+            ) : null}
+            <span className="mt-0.5 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-sm bg-primary px-4 text-body font-medium text-primary-foreground">
+              {props.action}
+              <ArrowRightIcon className="size-4" aria-hidden="true" />
+            </span>
+          </ActionRowShell>
+        </li>
+      );
+    }
+
+    return (
+      <li>
+        <ActionRowShell
+          interactive
+          testId={props.testId}
+          className="group flex w-full items-center gap-3 rounded-md border border-border bg-card px-3 py-2.5 text-left outline-none hover:border-border-strong focus-visible:ring-2 focus-visible:ring-ring"
+          onClick={props.onClick}
+        >
+          {props.icon}
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate text-small font-medium text-foreground">{props.title}</span>
+            <span className="truncate text-caption text-subtle-foreground">{props.detail}</span>
+          </span>
+          <span className="inline-flex shrink-0 items-center gap-1 text-small font-medium text-primary-text">
+            {props.action}
+            <ArrowRightIcon className="size-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+          </span>
+        </ActionRowShell>
+      </li>
+    );
+  };
+
   switch (item.kind) {
     case "approval":
     case "failed_turn":
@@ -381,47 +692,66 @@ function AttentionRow({
             : item.kind === "review"
               ? text.pendingReview.action
               : text.handleAction;
-      const detail = [item.item.summary.trim(), formatRelativeTime(item.item.createdAt)].filter(Boolean).join(" · ");
-      return row({
-        icon: <AttentionKindIcon kind={item.kind} />,
+      const relative = formatRelativeTime(item.item.createdAt);
+      const detail = [item.item.summary.trim(), relative].filter(Boolean).join(" · ");
+      const directApproval = canDirectApprove(item.item) ? item.item : undefined;
+      return renderCard({
+        icon: <AttentionKindIcon kind={item.kind} {...(phone ? { className: "size-3.5 text-current" } : {})} />,
+        tone: attentionKindTone(item.kind),
+        badgeLabel: attentionKindLabel(item.kind, t),
+        time: relative,
         title: item.item.title,
+        summary: item.item.summary,
         detail,
         action: actionLabel,
         onClick: () => onOpenUrl(item.item.url),
         testId: `workbench-action-${item.kind}-${item.item.id}`,
+        directApproval,
       });
     }
     case "drift":
-      return row({
-        icon: <SparklesIcon className="size-4 shrink-0 text-primary-text" aria-hidden="true" />,
+      return renderCard({
+        icon: <SparklesIcon className={cn("shrink-0", phone ? "size-3.5 text-current" : "size-4 text-primary-text")} aria-hidden="true" />,
+        tone: "primary",
+        badgeLabel: text.drift.action,
         title: text.drift.title(item.requirement.title ?? fallback.requirement),
+        summary: `${item.requirement.projectName ?? fallback.project} · ${text.drift.detail(item.requirement.sessionCount)}`,
         detail: `${item.requirement.projectName ?? fallback.project} · ${text.drift.detail(item.requirement.sessionCount)}`,
         action: text.drift.action,
         onClick: () => onOpenRequirement(item.requirement.remoteProjectId, item.requirement.requirementId),
         testId: `workbench-action-drift-${item.requirement.requirementId}`,
       });
     case "new_comments":
-      return row({
-        icon: <MessageSquareTextIcon className="size-4 shrink-0 text-primary-text" aria-hidden="true" />,
+      return renderCard({
+        icon: <MessageSquareTextIcon className={cn("shrink-0", phone ? "size-3.5 text-current" : "size-4 text-primary-text")} aria-hidden="true" />,
+        tone: "primary",
+        badgeLabel: text.newComments.action,
         title: text.newComments.title(requirementLabel(item.requirement, fallback.requirement)),
+        summary: `${item.requirement.projectName ?? fallback.project} · ${text.newComments.detail(item.count)}`,
         detail: `${item.requirement.projectName ?? fallback.project} · ${text.newComments.detail(item.count)}`,
         action: text.newComments.action,
         onClick: () => onOpenRequirement(item.requirement.remoteProjectId, requirementRef(item.requirement)),
         testId: `workbench-action-new_comments-${item.requirement.id}`,
       });
     case "stale":
-      return row({
-        icon: <HourglassIcon className="size-4 shrink-0 text-warning" aria-hidden="true" />,
+      return renderCard({
+        icon: <HourglassIcon className={cn("shrink-0", phone ? "size-3.5 text-current" : "size-4 text-warning")} aria-hidden="true" />,
+        tone: "warning",
+        badgeLabel: text.stale.action,
         title: text.stale.title(requirementLabel(item.requirement, fallback.requirement)),
+        summary: `${item.requirement.projectName ?? fallback.project} · ${item.requirement.status === null ? "" : `${requirementStatusLabel(item.requirement.status, t)} · `}${text.stale.days(item.days)}`,
         detail: `${item.requirement.projectName ?? fallback.project} · ${item.requirement.status === null ? "" : `${requirementStatusLabel(item.requirement.status, t)} · `}${text.stale.days(item.days)}`,
         action: text.stale.action,
         onClick: () => onOpenRequirement(item.requirement.remoteProjectId, requirementRef(item.requirement)),
         testId: `workbench-action-stale-${item.requirement.id}`,
       });
     case "invalid_mapping":
-      return row({
-        icon: <FolderXIcon className="size-4 shrink-0 text-warning" aria-hidden="true" />,
+      return renderCard({
+        icon: <FolderXIcon className={cn("shrink-0", phone ? "size-3.5 text-current" : "size-4 text-warning")} aria-hidden="true" />,
+        tone: "warning",
+        badgeLabel: text.invalidMapping.action,
         title: text.invalidMapping.title(projectName(item.action.remoteProjectId, item.action.projectName) ?? fallback.project),
+        summary: text.invalidMapping.detail,
         detail: text.invalidMapping.detail,
         action: text.invalidMapping.action,
         onClick: () => onFixMapping(item.action),
@@ -749,21 +1079,21 @@ function FixMappingDialog({
     }
   };
   return (
-    <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
-      <DialogContent size="lg">
-        <DialogHeader>
-          <DialogTitle>{text.title}</DialogTitle>
-          <DialogDescription>{text.description(projectName(action.remoteProjectId, action.projectName))}</DialogDescription>
-        </DialogHeader>
+    <AdaptiveDialog open onOpenChange={(open) => !open && !saving && onClose()}>
+      <AdaptiveDialogContent size="lg">
+        <AdaptiveDialogHeader>
+          <AdaptiveDialogTitle>{text.title}</AdaptiveDialogTitle>
+          <AdaptiveDialogDescription>{text.description(projectName(action.remoteProjectId, action.projectName))}</AdaptiveDialogDescription>
+        </AdaptiveDialogHeader>
         <DirectoryPicker value={path} onChange={setPath} onValidityChange={setValid} remoteProjectId={action.remoteProjectId} />
         {error === null ? null : <InlineError kind="validation">{error}</InlineError>}
-        <DialogFooter>
+        <AdaptiveDialogFooter>
           <Button variant="ghost" disabled={saving} onClick={onClose}>{text.cancel}</Button>
           <Button variant="primary" loading={saving} onClick={() => void save()}>
             {text.save}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </AdaptiveDialogFooter>
+      </AdaptiveDialogContent>
+    </AdaptiveDialog>
   );
 }

@@ -67,6 +67,15 @@ export const myWork = {
       action: "重新选择",
     },
     handleAction: "去处理",
+    sortByUrgency: "按紧急程度排序",
+    direct: {
+      approve: "批准",
+      decline: "拒绝",
+      expand: "展开",
+      collapse: "收起",
+      openDetail: "进会话查看",
+      failed: (message: string) => `没能处理审批：${message}`,
+    },
     kinds: {
       approval: "待批准",
       failed_turn: "回合失败",
@@ -78,11 +87,16 @@ export const myWork = {
     page: {
       title: "需要我",
       titleWithCount: (count: number) => `需要我 (${String(count)})`,
-      intro: "点开一条直接去对应会话或讨论处理；处理完的项会自动消失。",
+      intro: "低风险单项可直接处理；其余请点开进入会话或讨论处理，处理完的项会立即消失。",
       empty: "现在没有需要你处理的事",
       refresh: "刷新",
       unavailableLabel: "需要我列表",
     },
+  },
+  pullToRefresh: {
+    pull: "下拉刷新",
+    release: "松开刷新",
+    refreshing: "刷新中…",
   },
   requirements: {
     title: "我的需求",

@@ -3,7 +3,9 @@ import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Spinner } from "@/components/ui/spinner";
+import { cn } from "@/lib/utils";
 import { useT } from "../../../i18n/provider.js";
+import { useKeyboardOpen } from "../../../ui/use-visual-viewport.js";
 
 /**
  * 设置页外框与分组之间的约定：
@@ -43,6 +45,7 @@ export function SaveBar({
 }) {
   const frame = useContext(SettingsFrameContext);
   const labels = useT().settings.saveBar;
+  const keyboardOpen = useKeyboardOpen();
   const visible = dirty || saving;
   const saveRef = useRef(onSave);
   saveRef.current = onSave;
@@ -78,6 +81,7 @@ export function SaveBar({
       role="region"
       aria-label={labels.label}
       data-testid="settings-dirty-bar"
+      data-keyboard-open={keyboardOpen ? "true" : "false"}
       onFocusCapture={() => {
         focusInside.current = true;
       }}
@@ -86,7 +90,11 @@ export function SaveBar({
         const next = event.relatedTarget as Node | null;
         if (next !== null && !event.currentTarget.contains(next)) focusInside.current = false;
       }}
-      className="pointer-events-auto flex items-center gap-2.5 rounded-lg bg-popover py-2.5 pr-3 pl-4 text-small text-foreground shadow-overlay animate-in fade-in-0 slide-in-from-bottom-3"
+      className={cn(
+        "pointer-events-auto flex items-center gap-2.5 rounded-lg bg-popover py-2.5 pr-3 pl-4 text-small text-foreground shadow-overlay animate-in fade-in-0 slide-in-from-bottom-3",
+        "max-md:rounded-none max-md:border-t max-md:border-border max-md:bg-card max-md:px-4 max-md:pt-2.5",
+        keyboardOpen ? "max-md:pb-2.5" : "max-md:pb-[calc(var(--safe-bottom)+10px)]",
+      )}
     >
       {saving ? (
         <Spinner className="text-subtle-foreground" />
@@ -96,15 +104,27 @@ export function SaveBar({
       <span aria-live="polite" className="min-w-0 flex-1 truncate">
         {text}
       </span>
-      <Button size="sm" variant="ghost" type="button" disabled={saving} onClick={onDiscard}>
+      <Button size="sm" variant="ghost" type="button" className="max-md:min-h-11 max-md:px-3" disabled={saving} onClick={onDiscard}>
         {labels.discard}
       </Button>
-      <Button size="sm" variant="primary" type="button" loading={saving} data-testid="settings-save" onClick={onSave}>
+      <Button
+        size="sm"
+        variant="primary"
+        type="button"
+        className="max-md:min-h-11 max-md:px-4"
+        loading={saving}
+        data-testid="settings-save"
+        onClick={onSave}
+      >
         {labels.save}
-        <Kbd aria-hidden="true">⌘S</Kbd>
+        <Kbd aria-hidden="true" className="max-md:hidden">⌘S</Kbd>
       </Button>
     </div>
   );
   if (frame?.saveBarHost != null) return createPortal(bar, frame.saveBarHost);
-  return <div className="sticky bottom-4 mt-4">{bar}</div>;
+  return (
+    <div className="sticky bottom-4 mt-4 max-md:fixed max-md:inset-x-0 max-md:bottom-[var(--keyboard-inset,0px)] max-md:z-40 max-md:mt-0">
+      {bar}
+    </div>
+  );
 }

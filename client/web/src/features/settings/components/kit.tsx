@@ -33,16 +33,20 @@ export function SettingsSection({
   const sectionTitle = useT().settings.sections[id];
   return (
     <section aria-labelledby={`settings-${id}-title`} className="flex flex-col" data-testid={`settings-group-${id}`}>
-      <header className="mb-2 flex flex-col gap-1">
+      <header className="mb-2 flex flex-col gap-1 max-md:mb-2 max-md:gap-2">
         {breadcrumb}
-        <div className="flex min-h-8 flex-wrap items-center gap-2.5">
-          <h2 id={`settings-${id}-title`} className="m-0 text-page font-semibold text-foreground">
+        <div className="flex min-h-8 flex-wrap items-center gap-2.5 max-md:min-h-0 max-md:gap-2">
+          <h2 id={`settings-${id}-title`} className="m-0 text-page font-semibold text-foreground max-md:sr-only">
             {title ?? sectionTitle}
           </h2>
           {badge}
-          {actions === undefined ? null : <div className="ml-auto flex items-center gap-2">{actions}</div>}
+          {actions === undefined ? null : (
+            <div className="ml-auto flex items-center gap-2 max-md:ml-0 max-md:w-full max-md:flex-wrap max-md:[&>a]:min-h-11 max-md:[&>button]:min-h-11">
+              {actions}
+            </div>
+          )}
         </div>
-        {description === undefined ? null : <p className="m-0 text-small text-muted-foreground">{description}</p>}
+        {description === undefined ? null : <p className="m-0 text-small text-muted-foreground max-md:px-1 max-md:text-caption">{description}</p>}
       </header>
       {children}
     </section>
@@ -73,18 +77,23 @@ export function SettingsBlock({
     <section
       id={settingAnchorId(id)}
       aria-labelledby={`${settingAnchorId(id)}-title`}
-      className="mt-6 flex scroll-mt-6 flex-col"
+      className="mt-6 flex scroll-mt-6 flex-col max-md:mt-5"
       {...rest}
     >
-      <header className="flex flex-col gap-1 border-b border-border pb-2">
-        <div className="flex min-h-7 flex-wrap items-center gap-2.5">
-          <h3 id={`${settingAnchorId(id)}-title`} className="m-0 text-section font-semibold text-foreground">
+      <header className="flex flex-col gap-1 border-b border-border pb-2 max-md:border-b-0 max-md:px-1 max-md:pb-1">
+        <div className="flex min-h-7 flex-wrap items-center gap-2.5 max-md:min-h-6 max-md:gap-2">
+          <h3
+            id={`${settingAnchorId(id)}-title`}
+            className="m-0 text-section font-semibold text-foreground max-md:text-caption max-md:font-medium max-md:text-subtle-foreground"
+          >
             {title}
           </h3>
           {badge}
-          {actions === undefined ? null : <div className="ml-auto flex items-center gap-2">{actions}</div>}
+          {actions === undefined ? null : (
+            <div className="ml-auto flex items-center gap-2 max-md:[&>a]:min-h-11 max-md:[&>button]:min-h-11">{actions}</div>
+          )}
         </div>
-        {description === undefined ? null : <p className="m-0 text-small text-muted-foreground">{description}</p>}
+        {description === undefined ? null : <p className="m-0 text-small text-muted-foreground max-md:text-caption">{description}</p>}
       </header>
       {children}
     </section>
@@ -127,28 +136,44 @@ export function SettingsRow({
       {...(aliases === undefined || aliases.length === 0 ? {} : { "data-setting-aliases": aliases.join(" ") })}
       className={cn(
         "scroll-mt-6 border-b border-border py-[18px] last:border-b-0 data-[flash=true]:animate-flash",
-        stacked ? "flex flex-col gap-3" : "grid grid-cols-1 gap-3 @xl:grid-cols-[200px_minmax(0,1fr)] @xl:gap-7",
+        stacked
+          ? "flex flex-col gap-3 max-md:mt-4 max-md:gap-2 max-md:border-b-0 max-md:py-0"
+          : "grid grid-cols-1 gap-3 @xl:grid-cols-[200px_minmax(0,1fr)] @xl:gap-7 max-md:mt-2.5 max-md:min-h-11 max-md:grid-cols-1 max-md:rounded-lg max-md:border max-md:border-border max-md:bg-card max-md:px-4 max-md:py-3.5 max-md:last:border-b",
         className,
       )}
     >
-      <div className="flex min-w-0 flex-col gap-0.5">
-        <div className="flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1">
+      <div className={cn("flex min-w-0 flex-col gap-0.5", stacked && "max-md:px-1")}>
+        <div className="flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1 max-md:min-h-5">
           <TitleTag
             id={rowLabelId(anchor)}
             {...(htmlFor === undefined ? {} : { htmlFor })}
-            className="text-body font-medium text-foreground"
+            className={cn(
+              "text-body font-medium text-foreground",
+              stacked && "max-md:text-caption max-md:font-medium max-md:text-subtle-foreground",
+            )}
           >
             {title}
           </TitleTag>
           {status}
         </div>
         {description === undefined ? null : (
-          <p id={rowDescId(anchor)} className="m-0 text-small text-muted-foreground">
+          <p id={rowDescId(anchor)} className={cn("m-0 text-small text-muted-foreground", stacked && "max-md:text-caption")}>
             {description}
           </p>
         )}
       </div>
-      {children === undefined ? null : <div className="flex min-w-0 flex-col justify-center gap-2">{children}</div>}
+      {children === undefined ? null : (
+        <div
+          className={cn(
+            "flex min-w-0 flex-col justify-center gap-2",
+            "max-md:[&_input:not([type=checkbox]):not([type=radio])]:min-h-11 max-md:[&_input:not([type=checkbox]):not([type=radio])]:text-[16px]",
+            "max-md:[&_textarea]:text-[16px]",
+            "max-md:[&_[data-slot=select-trigger]]:min-h-11 max-md:[&_[data-slot=select-trigger]]:w-full",
+          )}
+        >
+          {children}
+        </div>
+      )}
     </div>
   );
 }
@@ -158,7 +183,7 @@ export function ItemList({ label, className, ...rest }: ComponentProps<"ul"> & {
   return (
     <ul
       aria-label={label}
-      className={cn("m-0 list-none overflow-hidden rounded-md border border-border p-0", className)}
+      className={cn("m-0 list-none overflow-hidden rounded-md border border-border p-0 max-md:rounded-lg max-md:bg-card", className)}
       {...rest}
     />
   );
@@ -167,7 +192,10 @@ export function ItemList({ label, className, ...rest }: ComponentProps<"ul"> & {
 export function ItemRow({ className, ...rest }: ComponentProps<"li">) {
   return (
     <li
-      className={cn("flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 py-2.5 last:border-b-0", className)}
+      className={cn(
+        "flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 py-2.5 last:border-b-0 max-md:min-h-12 max-md:px-3.5 max-md:py-3",
+        className,
+      )}
       {...rest}
     />
   );

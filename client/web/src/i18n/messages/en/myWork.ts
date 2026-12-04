@@ -72,6 +72,15 @@ export const myWork = {
       action: "Choose folder",
     },
     handleAction: "Handle",
+    sortByUrgency: "Sorted by urgency",
+    direct: {
+      approve: "Approve",
+      decline: "Decline",
+      expand: "Expand",
+      collapse: "Collapse",
+      openDetail: "Open in session",
+      failed: (message: string) => `Couldn't handle approval: ${message}`,
+    },
     kinds: {
       approval: "Approval",
       failed_turn: "Turn failed",
@@ -83,11 +92,16 @@ export const myWork = {
     page: {
       title: "Needs attention",
       titleWithCount: (count: number) => `Needs attention (${String(count)})`,
-      intro: "Open an item to jump straight to the session or room. Handled items disappear automatically.",
+      intro: "Low-risk approvals can be handled directly here. Open other items to handle them in the session or room.",
       empty: "Nothing needs your attention right now",
       refresh: "Refresh",
       unavailableLabel: "attention list",
     },
+  },
+  pullToRefresh: {
+    pull: "Pull to refresh",
+    release: "Release to refresh",
+    refreshing: "Refreshing…",
   },
   requirements: {
     title: "My requirements",

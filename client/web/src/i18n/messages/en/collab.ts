@@ -192,6 +192,9 @@ export const collab = {
     startFailed: (message: string) => `Couldn't start the trial: ${message}`,
     back: "Back",
     pageTitle: "Parallel trial",
+    versionsLabel: "Trial versions",
+    versionTab: (index: number, agent: string) => `v${String(index)} · ${agent}`,
+    moreActions: "More actions",
     base: (commit: string, branch: string | null) => `From ${commit.slice(0, 8)}${branch === null ? "" : ` (${branch})`}`,
     loadFailed: (message: string) => `Couldn't load this trial: ${message}`,
     state: {

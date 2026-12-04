@@ -184,7 +184,7 @@ function ScopeList({ connection }: { connection?: LarkConnectionDto }) {
         const missing = showStatus && connection.missingScopes.includes(scope);
         return (
           <li key={scope} className="flex flex-col gap-0.5" data-scope={scope} data-missing={showStatus ? String(missing) : undefined}>
-            <span className="flex items-center gap-2 text-small text-foreground">
+            <span className="flex flex-wrap items-center gap-2 text-small text-foreground">
               {showStatus ? (
                 missing ? (
                   <CircleAlertIcon aria-label={text.missing} className="size-4 shrink-0 text-warning" />
@@ -193,7 +193,7 @@ function ScopeList({ connection }: { connection?: LarkConnectionDto }) {
                 )
               ) : null}
               <span>{t.lark.scopes[scope].label}</span>
-              <code className="font-mono text-caption text-subtle-foreground">{scope}</code>
+              <code className="break-all font-mono text-caption text-subtle-foreground">{scope}</code>
             </span>
             {missing ? <span className="pl-6 text-caption text-muted-foreground">{t.lark.scopes[scope].impact}</span> : null}
           </li>
@@ -450,11 +450,11 @@ function AppRow({ connection, onEdit, onChanged }: { connection: LarkConnectionD
             <span>{t.lark.sites[app.site]}</span>
           </span>
         </span>
-        <Button size="sm" variant="secondary" type="button" onClick={onEdit} data-testid="lark-app-edit">
+        <Button size="sm" variant="secondary" type="button" className="max-md:min-h-11" onClick={onEdit} data-testid="lark-app-edit">
           <PencilIcon />
           {text.app.edit}
         </Button>
-        <Button size="sm" variant="danger-ghost" type="button" loading={busy} onClick={() => setConfirming(true)} data-testid="lark-app-remove">
+        <Button size="sm" variant="danger-ghost" type="button" className="max-md:min-h-11" loading={busy} onClick={() => setConfirming(true)} data-testid="lark-app-remove">
           <Trash2Icon />
           {text.app.remove}
         </Button>

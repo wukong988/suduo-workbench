@@ -188,6 +188,9 @@ export const collab = {
     startFailed: (message: string) => `没能开始试做：${message}`,
     back: "返回",
     pageTitle: "并行试做",
+    versionsLabel: "试做版本",
+    versionTab: (index: number, agent: string) => `版本 ${String(index)} · ${agent}`,
+    moreActions: "更多操作",
     base: (commit: string, branch: string | null) => `基于 ${commit.slice(0, 8)}${branch === null ? "" : `（${branch}）`}`,
     loadFailed: (message: string) => `查不到这次试做：${message}`,
     state: {

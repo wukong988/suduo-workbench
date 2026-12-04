@@ -17,6 +17,7 @@ import {
   EyeIcon,
   EyeOffIcon,
   LogInIcon,
+  MoreHorizontalIcon,
   PencilIcon,
   QrCodeIcon,
   RefreshCwIcon,
@@ -25,17 +26,18 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { renderSVG } from "uqr";
+import {
+  AdaptiveDialog,
+  AdaptiveDialogContent,
+  AdaptiveDialogDescription,
+  AdaptiveDialogFooter,
+  AdaptiveDialogHeader,
+  AdaptiveDialogTitle,
+} from "@/components/ui/adaptive-dialog";
+import { AdaptiveMenu, AdaptiveMenuContent, AdaptiveMenuItem, AdaptiveMenuTrigger } from "@/components/ui/adaptive-menu";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
@@ -47,6 +49,7 @@ import { ConfirmDialog, InlineError, RegionError } from "../../../feedback/compo
 import { reportFailure } from "../../../feedback/report.js";
 import { useT } from "../../../i18n/provider.js";
 import { formatDateTime, formatRelativeTime } from "../../../ui/format.js";
+import { useLayoutTier } from "../../../ui/layout-tier.js";
 import { showMessage } from "../../../ui/message.js";
 import { formatCountdown } from "../../lark/LarkLoginDialog.js";
 import {
@@ -144,6 +147,7 @@ function useRemainingMs(expiresAt: string | null): number {
 export function RemoteAccessSection() {
   const t = useT();
   const text = t.remoteAccess;
+  const phone = useLayoutTier() === "phone";
   const queryClient = useQueryClient();
 
   const [toggling, setToggling] = useState(false);
@@ -828,17 +832,44 @@ export function RemoteAccessSection() {
                       </span>
                     </div>
                   </div>
-                  <Button
-                    size="sm"
-                    variant="danger-ghost"
-                    type="button"
-                    loading={removingId === device.id}
-                    onClick={() => requestRemoveDevice(device)}
-                    data-testid="remote-access-device-remove"
-                  >
-                    <Trash2Icon />
-                    {text.devices.remove}
-                  </Button>
+                  {phone ? (
+                    <AdaptiveMenu modal={false}>
+                      <AdaptiveMenuTrigger asChild>
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          type="button"
+                          className="size-11"
+                          aria-label={t.shell.mobile.moreActions}
+                          disabled={removingId === device.id}
+                        >
+                          <MoreHorizontalIcon />
+                        </Button>
+                      </AdaptiveMenuTrigger>
+                      <AdaptiveMenuContent align="end" title={device.name}>
+                        <AdaptiveMenuItem
+                          variant="danger"
+                          data-testid="remote-access-device-remove"
+                          onSelect={() => requestRemoveDevice(device)}
+                        >
+                          <Trash2Icon />
+                          {text.devices.remove}
+                        </AdaptiveMenuItem>
+                      </AdaptiveMenuContent>
+                    </AdaptiveMenu>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="danger-ghost"
+                      type="button"
+                      loading={removingId === device.id}
+                      onClick={() => requestRemoveDevice(device)}
+                      data-testid="remote-access-device-remove"
+                    >
+                      <Trash2Icon />
+                      {text.devices.remove}
+                    </Button>
+                  )}
                 </ItemRow>
               ))}
             </ItemList>
@@ -936,7 +967,7 @@ function CloudflaredPathForm({
   const text = useT().remoteAccess.cloudflared;
   return (
     <Field label={text.pathLabel}>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 max-md:flex-col max-md:items-stretch">
         <Input
           className="min-w-0 flex-1 font-mono"
           placeholder={text.pathPlaceholder}
@@ -951,6 +982,7 @@ function CloudflaredPathForm({
           size="sm"
           variant="secondary"
           type="button"
+          className="max-md:min-h-11"
           loading={detecting}
           onClick={onSubmit}
           data-testid="remote-access-cloudflared-detect"
@@ -963,6 +995,7 @@ function CloudflaredPathForm({
             size="sm"
             variant="ghost"
             type="button"
+            className="max-md:min-h-11"
             disabled={detecting}
             onClick={onCancel}
             data-testid="remote-access-cloudflared-cancel"
@@ -1303,12 +1336,12 @@ function PairingDialog({
   const qrSvg = useMemo(() => (code === null ? "" : renderSafeQrSvg(code.url)), [code]);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="sm" data-testid="remote-access-pair-dialog">
-        <DialogHeader>
-          <DialogTitle>{text.dialogTitle}</DialogTitle>
-          <DialogDescription>{text.dialogDescription}</DialogDescription>
-        </DialogHeader>
+    <AdaptiveDialog open={open} onOpenChange={onOpenChange}>
+      <AdaptiveDialogContent size="sm" data-testid="remote-access-pair-dialog">
+        <AdaptiveDialogHeader>
+          <AdaptiveDialogTitle>{text.dialogTitle}</AdaptiveDialogTitle>
+          <AdaptiveDialogDescription>{text.dialogDescription}</AdaptiveDialogDescription>
+        </AdaptiveDialogHeader>
         <div className="flex flex-col items-center gap-3 py-2">
           {loading ? (
             <p role="status" className="m-0 flex items-center gap-2 py-8 text-small text-muted-foreground">
@@ -1363,13 +1396,13 @@ function PairingDialog({
             </>
           ) : null}
         </div>
-        <DialogFooter>
-          <Button size="sm" variant="ghost" type="button" onClick={() => onOpenChange(false)}>
+        <AdaptiveDialogFooter>
+          <Button size="sm" variant="ghost" type="button" className="max-md:min-h-11 max-md:w-full" onClick={() => onOpenChange(false)}>
             {text.close}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </AdaptiveDialogFooter>
+      </AdaptiveDialogContent>
+    </AdaptiveDialog>
   );
 }
 

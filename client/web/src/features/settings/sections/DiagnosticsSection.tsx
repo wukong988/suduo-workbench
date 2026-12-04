@@ -224,6 +224,7 @@ export function DiagnosticsSection() {
                 <Button
                   size="sm"
                   type="button"
+                  className="max-md:min-h-11 max-md:w-full"
                   onClick={() => {
                     if (item.fix !== undefined) openFix(item.fix);
                   }}

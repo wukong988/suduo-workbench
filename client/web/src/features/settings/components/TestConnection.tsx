@@ -75,6 +75,8 @@ export function TestConnection({
       <div className="flex flex-wrap items-center gap-2">
         <Button
           type="button"
+          className="max-md:min-h-11 max-md:w-full"
+          wrapperClassName="max-md:w-full"
           loading={state.phase === "testing"}
           disabled={disabledReason !== undefined}
           {...(disabledReason === undefined ? {} : { disabledReason })}

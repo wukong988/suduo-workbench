@@ -13,6 +13,18 @@ import type { Messages } from "../../i18n/messages/index.js";
 
 export type AttentionTone = "warning" | "danger" | "primary";
 
+export const ATTENTION_RAIL_CLASS: Record<AttentionTone, string> = {
+  warning: "bg-warning",
+  danger: "bg-danger",
+  primary: "bg-primary",
+};
+
+export const ATTENTION_PILL_CLASS: Record<AttentionTone, string> = {
+  warning: "bg-warning-soft text-warning",
+  danger: "bg-danger-soft text-danger",
+  primary: "bg-primary-soft text-primary-text",
+};
+
 export function attentionKindTone(kind: AttentionItemKind): AttentionTone {
   switch (kind) {
     case "approval":

@@ -245,9 +245,9 @@ describe("铃铛、/attention 页、返回路由与 App 角标", () => {
     // 我的工作「需要你处理」包含 4 条汇总项 + 1 条目录失效，不含旧重复项
     const actionsSection = node.querySelector('[data-testid="workbench-actions"]')!;
     expect(actionsSection.textContent).not.toContain("旧重复项");
-    const buttons = [...actionsSection.querySelectorAll("li button")];
-    expect(buttons).toHaveLength(5);
-    expect(buttons.map((b) => b.getAttribute("data-testid"))).toEqual([
+    const cards = [...actionsSection.querySelectorAll<HTMLElement>('[data-testid^="workbench-action-"]')];
+    expect(cards).toHaveLength(5);
+    expect(cards.map((card) => card.getAttribute("data-testid"))).toEqual([
       "workbench-action-approval-approval:a1",
       "workbench-action-delegation_verdict-delegation:d1",
       "workbench-action-room_mention-room_mention:r1:m9",
@@ -258,7 +258,7 @@ describe("铃铛、/attention 页、返回路由与 App 角标", () => {
     // 点击委派待验收卡片，跳到 item.url
     const pushState = vi.spyOn(window.history, "pushState");
     await act(async () => {
-      (buttons[1] as HTMLButtonElement).click();
+      cards[1]!.click();
     });
     await settle();
     expect(

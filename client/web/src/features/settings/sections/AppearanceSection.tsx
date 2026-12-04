@@ -71,18 +71,18 @@ export function AppearanceSection() {
             const next = value as ThemePreference;
             trackTheme(() => applyThemePreference(next));
           }}
-          className="flex flex-wrap gap-3"
+          className="flex flex-wrap gap-3 max-md:grid max-md:grid-cols-3 max-md:gap-2"
           data-testid="settings-theme"
         >
-          <RadioTile value="light" className="w-[152px]" aria-label={text.theme.light}>
+          <RadioTile value="light" className="w-[152px] max-md:w-auto max-md:min-w-0" aria-label={text.theme.light}>
             <ThemeThumb scope="light" />
             <span className="px-1">{text.theme.light}</span>
           </RadioTile>
-          <RadioTile value="dark" className="w-[152px]" aria-label={text.theme.dark}>
+          <RadioTile value="dark" className="w-[152px] max-md:w-auto max-md:min-w-0" aria-label={text.theme.dark}>
             <ThemeThumb scope="dark" />
             <span className="px-1">{text.theme.dark}</span>
           </RadioTile>
-          <RadioTile value="system" className="w-[152px]" aria-label={text.theme.systemRecommended}>
+          <RadioTile value="system" className="w-[152px] max-md:w-auto max-md:min-w-0" aria-label={text.theme.systemRecommended}>
             {/* 左半边浅色、右半边深色：两张完整缩略图各露出一半。 */}
             <span className="relative flex h-[84px] overflow-hidden rounded-md border border-border">
               <span className="relative w-1/2 overflow-hidden">
@@ -110,10 +110,11 @@ export function AppearanceSection() {
         description={text.density.description}
         status={<SaveStatus state={densitySaved} />}
       >
-        <div>
+        <div className="max-md:w-full">
           <SegmentedControl
             aria-labelledby={rowLabelId("density")}
             data-testid="settings-density"
+            className="max-md:w-full"
             value={density}
             options={[
               { value: "comfortable", label: text.density.comfortable },
@@ -135,10 +136,11 @@ export function AppearanceSection() {
       */}
       {localeChoices.length > 2 ? (
         <SettingsRow anchor="locale" title={text.locale.title} description={text.locale.description}>
-          <div ref={localeControl}>
+          <div ref={localeControl} className="max-md:w-full">
             <SegmentedControl
               aria-labelledby={rowLabelId("locale")}
               data-testid="settings-locale"
+              className="max-md:w-full"
               value={localePreference}
               options={localeChoices.map((value) => ({ value, label: t.common.localeOption[value] }))}
               onValueChange={chooseLocale}

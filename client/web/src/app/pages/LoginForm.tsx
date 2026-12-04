@@ -69,7 +69,7 @@ export function LoginForm({ onAuthenticated }: { onAuthenticated(): Promise<void
     >
       <SegmentedControl
         aria-label={text.modeLabel}
-        className="self-start"
+        className="self-start max-md:w-full max-md:self-stretch"
         value={mode}
         options={[
           { value: "login", label: text.modeLogin },
@@ -87,6 +87,7 @@ export function LoginForm({ onAuthenticated }: { onAuthenticated(): Promise<void
           id="requirements-login-name"
           autoComplete="username"
           autoFocus
+          className="max-md:min-h-11 max-md:text-[16px]"
           value={loginName}
           onChange={(event) => setLoginName(event.target.value)}
           placeholder={text.loginNamePlaceholder}
@@ -97,6 +98,7 @@ export function LoginForm({ onAuthenticated }: { onAuthenticated(): Promise<void
           <Input
             id="requirements-display-name"
             autoComplete="name"
+            className="max-md:min-h-11 max-md:text-[16px]"
             value={displayName}
             onChange={(event) => setDisplayName(event.target.value)}
             placeholder={text.displayNamePlaceholder}
@@ -108,11 +110,12 @@ export function LoginForm({ onAuthenticated }: { onAuthenticated(): Promise<void
           id="requirements-password"
           type="password"
           autoComplete={mode === "login" ? "current-password" : "new-password"}
+          className="max-md:min-h-11 max-md:text-[16px]"
           value={password}
           onChange={(event) => setPassword(event.target.value)}
         />
       </Field>
-      <Button type="submit" size="lg" variant="primary" loading={submitting}>
+      <Button type="submit" size="lg" variant="primary" className="max-md:min-h-11" loading={submitting}>
         {mode === "login" ? text.submitLogin : text.submitRegister}
       </Button>
     </form>

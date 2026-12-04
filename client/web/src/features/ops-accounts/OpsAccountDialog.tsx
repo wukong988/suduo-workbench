@@ -292,7 +292,7 @@ export function OpsAccountDialog({
           <p className="m-0 text-caption text-subtle-foreground">{text.environmentHint}</p>
         </div>
 
-        <div className="grid grid-cols-[minmax(0,1fr)_6rem] gap-3">
+        <div className="grid grid-cols-[minmax(0,1fr)_6rem] gap-3 max-md:grid-cols-1">
           <Field label={text.host} required error={errors.host}>
             <Input data-testid="ops-form-host" className="font-mono" placeholder="10.0.1.20" value={draft.host} onChange={(event) => set("host", event.target.value)} />
           </Field>

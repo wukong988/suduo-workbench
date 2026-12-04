@@ -55,7 +55,7 @@ export function AgentsOverview() {
     >
       <SettingsRow anchor="agents-default" title={text.defaultTitle} description={text.defaultDescription} status={<SaveStatus state={defaultSaved} />}>
         <Select value={agents.data.defaultAgentId} onValueChange={setDefault}>
-          <SelectTrigger className="w-64" aria-labelledby={rowLabelId("agents-default")} data-testid="agents-default">
+          <SelectTrigger className="w-64 max-md:w-full" aria-labelledby={rowLabelId("agents-default")} data-testid="agents-default">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

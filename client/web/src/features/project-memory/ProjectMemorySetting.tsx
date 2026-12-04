@@ -1,7 +1,7 @@
 import type { ProjectMemoryDto, ProjectMemorySettingsDto } from "@suduo/client-contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { AlertTriangleIcon, ChevronRightIcon, DownloadIcon, PencilIcon, PlusIcon, RotateCcwIcon, Trash2Icon } from "lucide-react";
+import { AlertTriangleIcon, ChevronRightIcon, DownloadIcon, MoreHorizontalIcon, PencilIcon, PlusIcon, RotateCcwIcon, Trash2Icon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { api } from "../../api/client.js";
 import { classifyFailure } from "../../feedback/classify.js";
@@ -9,7 +9,9 @@ import { ConfirmDialog, InlineError } from "../../feedback/components/index.js";
 import { reportFailure } from "../../feedback/report.js";
 import { useT } from "../../i18n/provider.js";
 import { formatRelativeTime } from "../../ui/format.js";
+import { useLayoutTier } from "../../ui/layout-tier.js";
 import { showMessage } from "../../ui/message.js";
+import { AdaptiveMenu, AdaptiveMenuContent, AdaptiveMenuItem, AdaptiveMenuTrigger } from "@/components/ui/adaptive-menu";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -27,6 +29,7 @@ import { projectMemoryKeys, projectMemoryQuery } from "./queries.js";
 export function ProjectMemorySetting({ projectId, onLeave }: { projectId: string; onLeave?: () => void }) {
   const t = useT();
   const text = t.projectMemory;
+  const phone = useLayoutTier() === "phone";
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const memory = useQuery(projectMemoryQuery(projectId));
@@ -86,7 +89,7 @@ export function ProjectMemorySetting({ projectId, onLeave }: { projectId: string
 
   const data = memory.data;
   return (
-    <section className="flex max-h-[calc(100dvh-320px)] flex-col gap-3 overflow-y-auto pr-1" data-testid="project-memory">
+    <section className="flex max-h-[calc(100dvh-320px)] flex-col gap-3 overflow-y-auto pr-1 max-md:max-h-none max-md:overflow-visible max-md:pr-0" data-testid="project-memory">
       <div className="flex flex-col gap-0.5">
         <h3 className="m-0 text-small font-semibold">{text.title}</h3>
         <p className="m-0 text-caption text-muted-foreground">{text.description}</p>
@@ -140,7 +143,7 @@ export function ProjectMemorySetting({ projectId, onLeave }: { projectId: string
               {data.settings.enabled ? text.empty : text.emptyDisabled}
             </p>
           ) : (
-            <ul className="m-0 flex max-h-[360px] list-none flex-col overflow-y-auto rounded-md border border-border p-0" data-testid="project-memory-list">
+            <ul className="m-0 flex max-h-[360px] list-none flex-col overflow-y-auto rounded-md border border-border p-0 max-md:max-h-none max-md:overflow-visible" data-testid="project-memory-list">
               {data.items.map((item) => (
                 <li key={item.id} className="flex flex-col gap-1 border-b border-border px-3 py-2.5 last:border-b-0" data-testid="project-memory-item" data-memory-id={item.id}>
                   <div className="flex items-center gap-2">
@@ -153,12 +156,34 @@ export function ProjectMemorySetting({ projectId, onLeave }: { projectId: string
                       </Badge>
                     )}
                     <Badge variant="neutral">{text.types[item.type]}</Badge>
-                    <Button size="sm" variant="ghost" aria-label={`${text.edit} ${item.name}`} onClick={() => setEditing({ mode: "edit", item })} data-testid="project-memory-edit">
-                      <PencilIcon />
-                    </Button>
-                    <Button size="sm" variant="ghost" aria-label={`${text.remove} ${item.name}`} onClick={() => void remove(item)} data-testid="project-memory-remove">
-                      <Trash2Icon />
-                    </Button>
+                    {phone ? (
+                      <AdaptiveMenu modal={false}>
+                        <AdaptiveMenuTrigger asChild>
+                          <Button size="icon-sm" variant="ghost" className="size-11" aria-label={t.shell.mobile.moreActions}>
+                            <MoreHorizontalIcon />
+                          </Button>
+                        </AdaptiveMenuTrigger>
+                        <AdaptiveMenuContent align="end" title={item.name}>
+                          <AdaptiveMenuItem onSelect={() => setEditing({ mode: "edit", item })} data-testid="project-memory-edit">
+                            <PencilIcon />
+                            {text.edit}
+                          </AdaptiveMenuItem>
+                          <AdaptiveMenuItem variant="danger" onSelect={() => void remove(item)} data-testid="project-memory-remove">
+                            <Trash2Icon />
+                            {text.remove}
+                          </AdaptiveMenuItem>
+                        </AdaptiveMenuContent>
+                      </AdaptiveMenu>
+                    ) : (
+                      <>
+                        <Button size="sm" variant="ghost" aria-label={`${text.edit} ${item.name}`} onClick={() => setEditing({ mode: "edit", item })} data-testid="project-memory-edit">
+                          <PencilIcon />
+                        </Button>
+                        <Button size="sm" variant="ghost" aria-label={`${text.remove} ${item.name}`} onClick={() => void remove(item)} data-testid="project-memory-remove">
+                          <Trash2Icon />
+                        </Button>
+                      </>
+                    )}
                   </div>
                   <p className="m-0 text-caption text-muted-foreground">{item.description}</p>
                   <p className="m-0 flex flex-wrap items-center gap-x-2 text-caption text-subtle-foreground">
