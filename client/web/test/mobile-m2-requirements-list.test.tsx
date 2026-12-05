@@ -466,6 +466,26 @@ describe("手机端对等修复 F4：需求列表", () => {
     expect(apiMocks.listRequirements.mock.calls.some((call) => JSON.stringify(call[1]).includes("导出"))).toBe(true);
   });
 
+  it("UI 走查：更新时间写在第二行右侧；没有附件和评论的行不再多占一行", async () => {
+    stubViewport(393);
+    apiMocks.listRequirements.mockImplementation((_projectId: string, params: { status?: RequirementStatus }) =>
+      Promise.resolve({
+        items: [
+          makeReq({ id: "req-a", number: 21, title: "有评论的需求", status: "draft", commentCount: 2, attachmentCount: 1 }),
+          makeReq({ id: "req-b", number: 22, title: "没有评论的需求", status: "draft", commentCount: 0, attachmentCount: 0 }),
+        ].filter((item) => params.status === undefined || item.status === params.status),
+        nextCursor: null,
+      }),
+    );
+    await renderRequirements();
+    await settle();
+    const row = (id: string) => document.querySelector<HTMLElement>(`[data-testid="requirement-row"][data-requirement-id="${id}"]`)!;
+    expect(row("req-a").querySelector('[data-testid="requirement-row-updated"]')).not.toBeNull();
+    expect(row("req-a").querySelector('[data-testid="requirement-row-counts"]')?.textContent).toBe("12");
+    expect(row("req-b").querySelector('[data-testid="requirement-row-updated"]')).not.toBeNull();
+    expect(row("req-b").querySelector('[data-testid="requirement-row-counts"]')).toBeNull();
+  });
+
   it("带 ?peek= 的分享链接在手机上直接换成详情页", async () => {
     stubViewport(393);
     const { router } = await renderRequirements("/p/proj-1/requirements?peek=12");

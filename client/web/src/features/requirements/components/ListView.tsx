@@ -377,23 +377,25 @@ function MobileListRow({
             {t.requirements.mobile.rowMeta(statusLabel, assigneeName, requirement.localSessionCount)}
           </span>
           <DepartedMark projectId={requirement.projectId} userId={requirement.assignee?.id} />
+          <span className="ml-auto shrink-0 pl-2" data-testid="requirement-row-updated">{formatRelativeTime(requirement.updatedAt)}</span>
         </span>
-        {/* 电脑卡片上的附件数、评论数与更新时间，手机行也带上（手机端对等修复 F4）。 */}
-        <span className="flex min-w-0 items-center gap-2.5 pl-6 text-caption text-subtle-foreground" data-testid="requirement-row-counts">
-          {requirement.attachmentCount > 0 ? (
-            <span className="inline-flex items-center gap-0.5" aria-label={t.requirements.card.attachments(requirement.attachmentCount)}>
-              <PaperclipIcon className="size-3.5" aria-hidden="true" />
-              {requirement.attachmentCount}
-            </span>
-          ) : null}
-          {requirement.commentCount > 0 ? (
-            <span className="inline-flex items-center gap-0.5" aria-label={t.requirements.card.comments(requirement.commentCount)}>
-              <MessageSquareIcon className="size-3.5" aria-hidden="true" />
-              {requirement.commentCount}
-            </span>
-          ) : null}
-          <span className="ml-auto shrink-0">{formatRelativeTime(requirement.updatedAt)}</span>
-        </span>
+        {/* 电脑卡片上的附件数、评论数，手机行也带上；都没有时不占一行（手机端对等修复 F4、UI 走查）。 */}
+        {requirement.attachmentCount > 0 || requirement.commentCount > 0 ? (
+          <span className="flex min-w-0 items-center gap-2.5 pl-6 text-caption text-subtle-foreground" data-testid="requirement-row-counts">
+            {requirement.attachmentCount > 0 ? (
+              <span className="inline-flex items-center gap-0.5" aria-label={t.requirements.card.attachments(requirement.attachmentCount)}>
+                <PaperclipIcon className="size-3.5" aria-hidden="true" />
+                {requirement.attachmentCount}
+              </span>
+            ) : null}
+            {requirement.commentCount > 0 ? (
+              <span className="inline-flex items-center gap-0.5" aria-label={t.requirements.card.comments(requirement.commentCount)}>
+                <MessageSquareIcon className="size-3.5" aria-hidden="true" />
+                {requirement.commentCount}
+              </span>
+            ) : null}
+          </span>
+        ) : null}
       </button>
 
       {showPriority && requirement.priority != null ? (

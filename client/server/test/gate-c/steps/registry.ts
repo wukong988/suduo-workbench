@@ -33,6 +33,7 @@ import {
   englishSettingsStep,
 } from "./english-smoke.js";
 import { englishVisualStep } from "./english-visual.js";
+import { phoneRequirementsStep, phoneRoomsStep, phoneSessionsStep, phoneSettingsStep, phoneVisualStep } from "./phone-flows.js";
 import { phoneShellStep } from "./phone-shell.js";
 import { defineGateCSteps, type GateCDevice, type GateCStep } from "./types.js";
 import { v2UserPathStep } from "./v2-user-path.js";
@@ -163,12 +164,24 @@ export const gateCEnglishStepPrerequisites: Readonly<Record<string, readonly str
 export const gateCPhoneSteps = defineGateCSteps(
   v2UserPathStep,
   phoneShellStep,
+  phoneRequirementsStep,
+  phoneRoomsStep,
+  // 真实 Codex 跑一轮要审批的命令；放在设置前，设置步骤不碰会话。
+  phoneSessionsStep,
+  phoneSettingsStep,
+  // 收尾：主要页面浅色 / 深色各截一张给 UI 走查。
+  phoneVisualStep,
 );
 
 export const gateCPhoneStepPrerequisites: Readonly<Record<string, readonly string[]>> =
   Object.freeze({
     "v2-user-path": [],
     "phone-shell": ["v2-user-path"],
+    "phone-requirements": ["v2-user-path"],
+    "phone-rooms": ["v2-user-path"],
+    "phone-sessions": ["v2-user-path"],
+    "phone-settings": ["v2-user-path"],
+    "phone-visual": ["v2-user-path"],
   });
 
 /** 按设备与验收语言选步骤组：电脑中文是全量，其他语言是冒烟；手机只按中文跑。 */

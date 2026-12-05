@@ -174,7 +174,8 @@ export function CommandSearchPanel({
   };
 
   const itemClass = isPage
-    ? "min-h-12 rounded-none px-3.5 py-2.5 text-body data-[selected=true]:bg-muted"
+    ? // 触屏上 cmdk 默认选中第一项的底色像「按住了」，只在有键盘 / 鼠标时显示；手指按下时给反馈（UI 走查）。
+      "min-h-12 rounded-none px-3.5 py-2.5 text-body data-[selected=true]:bg-muted touch:data-[selected=true]:bg-transparent touch:active:bg-muted"
     : undefined;
   const groupClass = isPage
     ? "mb-4 [&_[cmdk-group-heading]]:px-1 [&_[cmdk-group-heading]]:pt-0 [&_[cmdk-group-heading]]:pb-1.5 [&_[cmdk-group-heading]]:text-caption [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-subtle-foreground [&_[cmdk-group-items]]:overflow-hidden [&_[cmdk-group-items]]:rounded-lg [&_[cmdk-group-items]]:border [&_[cmdk-group-items]]:border-border [&_[cmdk-group-items]]:bg-card [&_[cmdk-group-items]]:divide-y [&_[cmdk-group-items]]:divide-border"

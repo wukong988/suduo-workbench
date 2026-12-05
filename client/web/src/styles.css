@@ -90,6 +90,8 @@ body {
   */
   [class*="animate-in"]:is([data-state="open"], [data-state="delayed-open"]), .animate-in { --tw-duration: var(--dur-base); --tw-ease: var(--ease-enter); }
   [class*="animate-out"][data-state="closed"], .animate-out { --tw-duration: var(--dur-fast); --tw-ease: var(--ease-exit); }
+  /* 触屏点按时不要浏览器自带的高亮色块（安卓 Chrome 是浅蓝、iOS 是灰），按下反馈由各组件的 active: 样式给（UI 走查）。 */
+  html { -webkit-tap-highlight-color: transparent; }
   button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
   button:disabled { cursor: not-allowed; }
   input, textarea, select { font: inherit; color: inherit; }

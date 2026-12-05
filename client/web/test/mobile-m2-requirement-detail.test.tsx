@@ -371,6 +371,32 @@ describe("M2 需求详情（手机档）", () => {
     expect(input.value).toContain("@陈思远 ");
   });
 
+  it("UI 走查：发表评论后把时间线末尾滚到眼前（新评论在页面下方）", async () => {
+    stubViewport(393);
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { value: scrollIntoView, configurable: true, writable: true });
+    try {
+      await renderDetail();
+      await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="mobile-write-comment"]')?.click());
+      await settle();
+      const input = document.querySelector<HTMLTextAreaElement>("#comment-composer")!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(input, "手机上发的评论");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="mobile-comment-send"]')?.click());
+      await settle(10);
+      // 等时间线重取完、下一帧再滚。
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      expect(apiMocks.createRequirementComment).toHaveBeenCalledWith(REQUIREMENT.id, { body: "手机上发的评论" });
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: "end", behavior: "smooth" });
+    } finally {
+      delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+
   it("电脑档保持原两栏详情布局，不渲染手机底部栏与属性摘要卡", async () => {
     stubViewport(1440, false);
     await renderDetail();

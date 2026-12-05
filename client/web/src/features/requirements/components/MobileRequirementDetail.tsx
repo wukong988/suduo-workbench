@@ -153,6 +153,7 @@ export function MobileRequirementDetail({
 
   // ---------- 底部评论输入框状态 ----------
   const [composerOpen, setComposerOpen] = useState(false);
+  const activityEndRef = useRef<HTMLDivElement>(null);
   const [mentionOpen, setMentionOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<Failure | null>(null);
@@ -213,6 +214,10 @@ export function MobileRequirementDetail({
       await comment.mutateAsync({ body, fileIds: batch.files.map((file) => file.id), files: batch.files });
       attachments.removeSent(batch.localIds);
       setComposerOpen(false);
+      // 时间线在页面下方、从早到晚排：发表后等新评论取回，把时间线末尾滚到眼前，看得到已经发出去了（UI 走查）。
+      void queryClient
+        .invalidateQueries({ queryKey: requirementKeys.activity(requirement.id) })
+        .then(() => window.requestAnimationFrame(() => activityEndRef.current?.scrollIntoView?.({ block: "end", behavior: "smooth" })));
     } catch (cause) {
       const failure = classifyFailure(cause);
       if (batch.files.length > 0 && failure.status === 400 && (await settleAlreadySent(batch.files, body))) return;
@@ -414,6 +419,8 @@ export function MobileRequirementDetail({
               footer={pendingComment}
               {...(onShownComments === undefined ? {} : { onShownComments })}
             />
+            {/* 滚到这里时给底部操作栏留出位置。 */}
+            <div ref={activityEndRef} className="scroll-mb-24" aria-hidden="true" />
           </section>
         </div>
       </div>

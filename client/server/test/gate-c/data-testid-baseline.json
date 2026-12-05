@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 1700,
+  "total": 1701,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -903,6 +903,7 @@
       "requirement-row",
       "requirement-row-counts",
       "requirement-row-more",
+      "requirement-row-updated",
       "requirements-list",
       "requirements-mobile-hint"
     ],

@@ -11,6 +11,19 @@ export function phoneOf(context: GateCStepContext): GateCPhone {
 /** 手机页面截图（文件名统一加 phone- 前缀，和电脑截图放在同一个产物目录）。 */
 export async function capturePhone(context: GateCStepContext, name: string): Promise<void> {
   const file = `phone-${name}`;
+  // 等底部面板的进出场动画走完再截，免得截到两层面板交替的中间帧。
+  await phoneOf(context)
+    .page.waitForFunction(
+      () =>
+        document
+          .getAnimations()
+          // 转圈之类无限循环的动画不算。
+          .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
+          .every((animation) => animation.playState !== "running"),
+      undefined,
+      { timeout: 3_000 },
+    )
+    .catch(() => undefined);
   await phoneOf(context).page.screenshot({ path: resolve(context.artifactRoot, file), fullPage: false });
   context.screenshots.push(file);
 }
