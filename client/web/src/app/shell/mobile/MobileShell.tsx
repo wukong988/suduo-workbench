@@ -38,8 +38,11 @@ export function MobileShell({
       main.scrollTo?.({ top: 0, behavior: "smooth" });
       return;
     }
-    // 多数页面把滚动容器放在内部子元素上，找到第一个已滚动的容器滚回顶部。
-    const scrollable = main.querySelector<HTMLElement>('[class*="overflow-y-auto"]');
+    // 多数页面把滚动容器放在内部子元素上，找到第一个滚动容器滚回顶部；
+    // 盖着全屏覆层（话题、运行详情）时底层设了 inert，跳过它，滚前景那一层。
+    const scrollable = Array.from(main.querySelectorAll<HTMLElement>('[class*="overflow-y-auto"]')).find(
+      (element) => element.closest("[inert]") === null,
+    );
     scrollable?.scrollTo?.({ top: 0, behavior: "smooth" });
   };
 

@@ -216,7 +216,9 @@ describe("backTargetOf 与 navigateMobileBack", () => {
     // 房间、话题、运行详情
     expect(backTargetOf({ pathname: "/p/p1/rooms/r1" })).toBe("/p/p1/rooms");
     expect(backTargetOf({ pathname: "/p/p1/rooms/r1", search: { thread: "m1" } })).toBe("/p/p1/rooms/r1");
-    expect(backTargetOf({ pathname: "/p/p1/rooms/r1", search: { thread: "m1", run: "run1" } })).toBe("/p/p1/rooms/r1");
+    // 运行详情回到它所在的话题（深链直接打开时也一样；手机端对等修复 F5）。
+    expect(backTargetOf({ pathname: "/p/p1/rooms/r1", search: { thread: "m1", run: "run1" } })).toBe("/p/p1/rooms/r1?thread=m1");
+    expect(backTargetOf({ pathname: "/p/p1/rooms/r1", search: { run: "run1" } })).toBe("/p/p1/rooms/r1");
 
     // 设置分组与 Agent 详情
     expect(backTargetOf({ pathname: "/settings/appearance" })).toBe("/settings");
@@ -278,6 +280,39 @@ describe("手机外壳、抽屉、/settings 列表页与 /search 全屏搜索页
     await flush(2);
     expect(document.querySelector('[data-testid="mobile-nav-drawer"]')).not.toBeNull();
     expect(document.querySelector('[data-testid="app-nav"]')).not.toBeNull();
+  });
+
+  it("点顶栏标题滚回顶部：盖着全屏覆层时跳过底层 inert 的列表，滚前景那一层（手机端对等修复 F5）", async () => {
+    stubViewportWidth(393);
+    window.history.replaceState(null, "", "/my");
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(<AppRoot queryClient={createQueryClient()} />);
+    });
+    await flush();
+
+    const main = document.getElementById("main-content")!;
+    const layer = document.createElement("div");
+    const below = document.createElement("div");
+    below.setAttribute("inert", "");
+    below.innerHTML = '<div class="overflow-y-auto" data-probe="below"></div>';
+    const front = document.createElement("div");
+    front.innerHTML = '<div class="overflow-y-auto" data-probe="front"></div>';
+    layer.append(below, front);
+    main.prepend(layer);
+    const belowScroll = vi.fn();
+    const frontScroll = vi.fn();
+    main.querySelector<HTMLElement>('[data-probe="below"]')!.scrollTo = belowScroll;
+    main.querySelector<HTMLElement>('[data-probe="front"]')!.scrollTo = frontScroll;
+
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-testid="mobile-topbar-title"]')?.click();
+    });
+    expect(belowScroll).not.toHaveBeenCalled();
+    expect(frontScroll).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
+    layer.remove();
   });
 
   it("电脑档照旧渲染侧栏而不渲染 MobileShell", async () => {

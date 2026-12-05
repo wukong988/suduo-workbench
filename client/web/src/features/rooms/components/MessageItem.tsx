@@ -135,8 +135,12 @@ export const MessageItem = memo(function MessageItem({
         data-seq={message.seq}
         data-kind={message.authorKind}
         onPointerDown={(event) => {
-          // 点按消息里的按钮或链接时不触发长按菜单。
-          if (event.target instanceof Element && event.target.closest("button, a, input, textarea, [role='button']") !== null) {
+          // 点按消息里的按钮或链接时不触发长按菜单；正文区域长按留给系统选字（选中后底部浮出「引用到会话」），
+          // 菜单从卡片头部长按或右上「…」打开（手机端对等修复 F5）。
+          if (
+            event.target instanceof Element &&
+            event.target.closest("button, a, input, textarea, [role='button'], [data-room-message-body]") !== null
+          ) {
             return;
           }
           longPress.onPointerDown(event);

@@ -36,7 +36,8 @@ function readSearchParam(location: MobileLocation, key: string): string | null {
  * - 并行试做（`/trials/:id`）→ 会话列表（`/sessions`）
  * - 需求描述编辑（`/p/:pid/requirements/:number?edit=description`）→ 需求详情
  * - 需求详情 → 需求列表（`/p/:pid/requirements`）；Lark 详情 → Lark 看板（`/p/:pid/requirements?board=lark`）
- * - 话题 / 运行详情（`/p/:pid/rooms/:roomId?thread=...` 或 `?run=...`）→ 房间（`/p/:pid/rooms/:roomId`）
+ * - 运行详情（`/p/:pid/rooms/:roomId?thread=X&run=Y`）→ 话题（`?thread=X`）
+ * - 话题（`?thread=...`）或只带 `?run=` → 房间（`/p/:pid/rooms/:roomId`）
  * - 房间（`/p/:pid/rooms/:roomId`）→ 讨论列表（`/p/:pid/rooms`）
  * - 设置 Agent 详情（`/settings/agents/:agentId`）→ AI Agent 设置分组（`/settings/agents`）
  * - 设置分组（`/settings/:section`）→ 设置列表（`/settings`）
@@ -88,7 +89,12 @@ export function backTargetOf(location: MobileLocation): string | null {
   if (roomMatch !== null) {
     const pid = roomMatch[1]!;
     const roomId = roomMatch[2]!;
-    if (readSearchParam(location, "thread") !== null || readSearchParam(location, "run") !== null) {
+    const thread = readSearchParam(location, "thread");
+    const run = readSearchParam(location, "run");
+    if (thread !== null && run !== null) {
+      return `/p/${pid}/rooms/${roomId}?thread=${encodeURIComponent(thread)}`;
+    }
+    if (thread !== null || run !== null) {
       return `/p/${pid}/rooms/${roomId}`;
     }
     return `/p/${pid}/rooms`;

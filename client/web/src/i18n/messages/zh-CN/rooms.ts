@@ -74,6 +74,7 @@ export const rooms = {
       sharedAgents > 0 ? `${String(members)} 位成员 · ${String(sharedAgents)} 个共享 Agent` : `${String(members)} 位成员`,
     membersItem: (count: number) => `成员（${String(count)}）`,
     sharedAgentsItem: (count: number) => (count > 0 ? `共享 Agent（${String(count)}）` : "共享 Agent"),
+    pendingShareRequests: (count: number) => `${String(count)} 条共享申请待处理`,
     viewRequirement: (code: string) => `查看需求 ${code}`,
     viewLarkRow: "查看 Lark 行详情",
   },

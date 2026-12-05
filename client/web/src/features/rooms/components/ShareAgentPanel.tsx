@@ -28,10 +28,12 @@ import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { requestProjectAction } from "../../../app/shell/shell-actions.js";
+import { useTouchDevice } from "../../../app/touch.js";
 import { classifyFailure } from "../../../feedback/classify.js";
 import { RegionError } from "../../../feedback/components/index.js";
 import { useT } from "../../../i18n/provider.js";
 import type { Messages } from "../../../i18n/messages/index.js";
+import { useLayoutTier } from "../../../ui/layout-tier.js";
 import { isUsable, localAgentsQuery, needsAttention } from "../../agents/queries.js";
 import { useCloudFeature } from "../../requirements/cloud-features.js";
 import { requirementKeys } from "../../requirements/keys.js";
@@ -110,7 +112,16 @@ export function ShareAgentButton({ room, meId, compact = false }: { room: RoomDt
   );
 }
 
-export function ShareAgentPanel({ room, meId }: { room: RoomDto; meId: string | null }) {
+export function ShareAgentPanel({
+  room,
+  meId,
+  onBeforeProjectSettings,
+}: {
+  room: RoomDto;
+  meId: string | null;
+  /** 去项目设置之前（手机上先关掉共享面板，免得两层全屏面板叠在一起）。 */
+  onBeforeProjectSettings?(): void;
+}) {
   const t = useT();
   const sessionSharesSupported = useCloudFeature("session_shares_v1");
   const shares = useQuery(sharesQuery(room.id));
@@ -143,6 +154,7 @@ export function ShareAgentPanel({ room, meId }: { room: RoomDto; meId: string | 
         meId={meId}
         preferredDuration={preferredDuration}
         onPreferredDurationChange={updatePreferredDuration}
+        {...(onBeforeProjectSettings === undefined ? {} : { onBeforeProjectSettings })}
       />
 
       {sessionSharesSupported ? (
@@ -297,14 +309,19 @@ function MyAgentSection({
   meId,
   preferredDuration,
   onPreferredDurationChange,
+  onBeforeProjectSettings,
 }: {
   room: RoomDto;
   meId: string | null;
   preferredDuration: AgentShareDuration;
   onPreferredDurationChange(next: AgentShareDuration): void;
+  onBeforeProjectSettings?(): void;
 }) {
   const t = useT();
   const text = t.rooms.share.myAgent;
+  // 触屏没有悬停：开关旁的风险说明直接写出来，不只靠 Tooltip（手机端对等修复 F5）。
+  const touchLike = useTouchDevice();
+  const phoneTier = useLayoutTier() === "phone";
   const queryClient = useQueryClient();
   const self = useQuery(selfAgentQuery);
   const shares = useQuery(sharesQuery(room.id));
@@ -388,6 +405,7 @@ function MyAgentSection({
                   <Button
                     size="icon-sm"
                     variant="ghost"
+                    className="max-md:size-11"
                     disabled={busy}
                     aria-label={text.removeLabel(agentLabel(agent, t))}
                     title={text.removeLabel(agentLabel(agent, t))}
@@ -446,11 +464,21 @@ function MyAgentSection({
               : text.shared(expiresLabel(firstShare.expiresAt, undefined, t))}
           </p>
           <p className="m-0 text-caption text-subtle-foreground" data-testid="my-agent-subscription-note">{text.subscriptionNote}</p>
-          <span id={`share-risk-${room.id}`} className="sr-only">{text.switchRiskTip}</span>
+          <span id={`share-risk-${room.id}`} className={touchLike || phoneTier ? "text-caption text-subtle-foreground" : "sr-only"} data-testid="my-agent-risk-tip">
+            {text.switchRiskTip}
+          </span>
           {mapped ? null : (
             <div className="flex flex-col gap-1.5 rounded-md bg-warning-soft px-3 py-2 text-caption text-foreground" data-testid="my-agent-no-mapping">
               <span>{text.noMapping}</span>
-              <Button size="sm" variant="secondary" className="self-start" onClick={() => requestProjectAction("manage")}>
+              <Button
+                size="sm"
+                variant="secondary"
+                className="self-start max-md:h-11"
+                onClick={() => {
+                  onBeforeProjectSettings?.();
+                  requestProjectAction("manage");
+                }}
+              >
                 <FolderGit2Icon />
                 {text.linkFolder}
               </Button>

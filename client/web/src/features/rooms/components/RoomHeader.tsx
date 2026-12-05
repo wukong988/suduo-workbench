@@ -57,7 +57,7 @@ import { useLarkConnection } from "../../lark/connection.js";
 import { externalBoardConfigQuery, larkRecordQuery } from "../../lark/board/queries.js";
 import { useCloudFeature } from "../../requirements/cloud-features.js";
 import { activeShares, roomExternalCode, roomRequirementCode, roomTitle } from "../model.js";
-import { membersQuery, sharesQuery, useJoinRoom, useUpdateRoom } from "../queries.js";
+import { membersQuery, shareRequestsQuery, sharesQuery, useJoinRoom, useUpdateRoom } from "../queries.js";
 import { LarkRoomMark } from "./RoomBadges.js";
 import { ShareAgentButton, ShareAgentPanel } from "./ShareAgentPanel.js";
 
@@ -91,6 +91,9 @@ export function RoomHeader({
   const archived = room.archivedAt !== null;
   const phoneShares = useQuery({ ...sharesQuery(room.id), enabled: phone });
   const sharedCount = activeShares(phoneShares.data?.items).length;
+  // 别人申请用我的 Agent：电脑上共享按钮有黄点，手机写在副标题与菜单项里（手机端对等修复 F5）。
+  const phoneRequests = useQuery({ ...shareRequestsQuery(room.id), enabled: phone });
+  const incomingRequests = (phoneRequests.data?.items ?? []).filter((item) => item.status === "pending" && item.agent.owner.id === meId).length;
 
   const setArchived = useCallback(
     (next: boolean) => {
@@ -113,8 +116,9 @@ export function RoomHeader({
 
   const phoneSubtitle = useMemo(() => {
     const base = t.rooms.header.subtitle(room.memberCount, sharedCount);
-    return archived ? `${base} · ${t.rooms.archived}` : base;
-  }, [archived, room.memberCount, sharedCount, t]);
+    const withRequests = incomingRequests > 0 ? `${base} · ${t.rooms.header.pendingShareRequests(incomingRequests)}` : base;
+    return archived ? `${withRequests} · ${t.rooms.archived}` : withRequests;
+  }, [archived, room.memberCount, sharedCount, incomingRequests, t]);
 
   const phoneMenuItems = useMemo<PageChromeMenuItem[]>(() => {
     if (!phone) return [];
@@ -136,7 +140,10 @@ export function RoomHeader({
     });
     items.push({
       id: "share-agent",
-      label: t.rooms.header.sharedAgentsItem(sharedCount),
+      label:
+        incomingRequests > 0
+          ? `${t.rooms.header.sharedAgentsItem(sharedCount)} · ${t.rooms.header.pendingShareRequests(incomingRequests)}`
+          : t.rooms.header.sharedAgentsItem(sharedCount),
       icon: <BotIcon aria-hidden="true" />,
       onSelect: () => setShareOpen(true),
     });
@@ -187,7 +194,7 @@ export function RoomHeader({
       onSelect: () => setArchived(!archived),
     });
     return items;
-  }, [archived, code, joinMutate, joinPending, navigate, phone, room, setArchived, sharedCount, t]);
+  }, [archived, code, incomingRequests, joinMutate, joinPending, navigate, phone, room, setArchived, sharedCount, t]);
 
   const phoneChrome = useMemo<PageChrome | null>(() => {
     if (!phone) return null;
@@ -261,7 +268,7 @@ export function RoomHeader({
               <BottomSheetTitle>{t.rooms.share.button}</BottomSheetTitle>
             </BottomSheetHeader>
             <div className="-mx-4">
-              <ShareAgentPanel room={room} meId={meId} />
+              <ShareAgentPanel room={room} meId={meId} onBeforeProjectSettings={() => setShareOpen(false)} />
             </div>
           </BottomSheetContent>
         </BottomSheet>
@@ -584,6 +591,7 @@ function AddMembers({ roomId, projectId, memberIds }: { roomId: string; projectI
             {candidates.map((user) => (
               <CommandItem
                 key={user.id}
+                className="max-md:min-h-11"
                 value={`${user.displayName} ${user.loginName ?? ""} ${user.id}`}
                 onSelect={() =>
                   join.mutate(

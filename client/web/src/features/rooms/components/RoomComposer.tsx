@@ -277,7 +277,7 @@ export function RoomComposer({
           <input
             ref={albumInputRef}
             type="file"
-            accept="image/*"
+            accept="image/*,video/*"
             multiple
             hidden
             aria-label={text.photoLibrary}

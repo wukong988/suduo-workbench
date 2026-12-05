@@ -1,7 +1,8 @@
 import { agentKindName } from "@suduo/cloud-contracts";
-import { BotIcon, MessageSquareIcon, MessageSquarePlusIcon, UsersIcon } from "lucide-react";
+import { BotIcon, MessageSquareIcon, MessageSquarePlusIcon, UsersIcon, XIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
+import { useLayoutTier } from "../../../ui/layout-tier.js";
 import { useT } from "../../../i18n/provider.js";
 import { UserAvatar } from "../../requirements/components/UserAvatar.js";
 import { agentAvailabilityNote, agentLabel, sessionShareDisplayName, type MentionCandidate } from "../model.js";
@@ -43,6 +44,7 @@ export function MentionPicker({
   placement = "top",
   onPick,
   onHover,
+  onClose,
 }: {
   id: string;
   candidates: readonly MentionCandidate[];
@@ -51,8 +53,11 @@ export function MentionPicker({
   placement?: "top" | "bottom";
   onPick(candidate: MentionCandidate): void;
   onHover(index: number): void;
+  onClose?(): void;
 }) {
   const t = useT();
+  // 手机：有标题栏与关闭键；离线说明常显（没有悬停与方向键，高亮项一直停在第一个；手机端对等修复 F5）。
+  const phone = useLayoutTier() === "phone";
   const text = t.rooms.mention;
   const listRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -68,7 +73,7 @@ export function MentionPicker({
   const mySessions = candidates.filter((candidate) => candidate.kind === "my_session" || candidate.kind === "new_session");
   const indexOf = (candidate: MentionCandidate) => candidates.indexOf(candidate);
   const hintId = `${id}-hint`;
-  const showOfflineHint = isOfflineTarget(candidates[activeIndex]);
+  const showOfflineHint = phone ? candidates.some((candidate) => isOfflineTarget(candidate)) : isOfflineTarget(candidates[activeIndex]);
 
   const renderPrimaryText = (candidate: MentionCandidate): string => {
     switch (candidate.kind) {
@@ -150,9 +155,16 @@ export function MentionPicker({
           !usable && "text-subtle-foreground",
           !selectable && "cursor-not-allowed",
         )}
+        // 按下时不让输入框失焦（失焦会收起面板）；手机在抬起后的 click 才选，滚动列表不会误选。
         onMouseDown={(event) => {
           event.preventDefault();
-          onPick(candidate);
+          if (!phone) onPick(candidate);
+        }}
+        onPointerDown={(event) => {
+          if (phone) event.preventDefault();
+        }}
+        onClick={() => {
+          if (phone) onPick(candidate);
         }}
         onMouseEnter={() => onHover(index)}
       >
@@ -192,6 +204,21 @@ export function MentionPicker({
       )}
       data-testid="mention-picker"
     >
+      {phone && onClose !== undefined ? (
+        <div className="flex shrink-0 items-center gap-2 border-b border-border pl-3">
+          <span className="min-w-0 flex-1 truncate text-caption font-medium text-subtle-foreground">{text.listLabel}</span>
+          <button
+            type="button"
+            aria-label={t.feedback.dialog.close}
+            data-testid="mention-picker-close"
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={onClose}
+            className="inline-flex size-11 shrink-0 items-center justify-center text-subtle-foreground outline-none active:bg-muted"
+          >
+            <XIcon className="size-4" aria-hidden="true" />
+          </button>
+        </div>
+      ) : null}
       <div ref={listRef} id={id} role="listbox" aria-label={text.listLabel} className="max-h-72 overflow-y-auto p-1">
         {people.length > 0 ? (
           <div role="group" aria-label={text.people} data-testid="mention-group" data-group="people">

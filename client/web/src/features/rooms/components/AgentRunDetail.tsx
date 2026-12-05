@@ -9,6 +9,7 @@ import { classifyFailure } from "../../../feedback/classify.js";
 import { EmptyState, RegionError } from "../../../feedback/components/index.js";
 import { formatDuration } from "../../../ui/format.js";
 import { useT } from "../../../i18n/provider.js";
+import { useLayoutTier } from "../../../ui/layout-tier.js";
 import { ConversationStream } from "../../sessions/stream/ConversationStream.js";
 import { agentTargetName, runElapsedMs, runReasonText, runStatusLabel } from "../model.js";
 import { runQuery } from "../queries.js";
@@ -37,14 +38,18 @@ export function AgentRunDetail({ runId, onBack }: { runId: string; onBack(): voi
   const projection = useMemo(() => projectEvents(toEnvelopes(data?.events)), [data?.events]);
   const now = useTicker(data?.status === "running");
   const elapsed = data === undefined ? null : runElapsedMs(data, now);
+  // 手机顶栏已有「‹ 返回」（回到话题），这里不再叠一行返回按钮，只留状态条（手机端对等修复 F5）。
+  const phone = useLayoutTier() === "phone";
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="run-detail" data-status={data?.status}>
       <div className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-3 py-2 max-md:min-h-12 max-md:py-1">
-        <Button size="sm" variant="ghost" className="max-md:min-h-11" onClick={onBack}>
-          <ArrowLeftIcon />
-          {text.back}
-        </Button>
+        {phone ? null : (
+          <Button size="sm" variant="ghost" onClick={onBack}>
+            <ArrowLeftIcon />
+            {text.back}
+          </Button>
+        )}
         {data === undefined ? null : (
           <span className="flex min-w-0 items-center gap-1.5 text-small">
             <RunIcon status={data.status} />

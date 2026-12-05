@@ -5,7 +5,7 @@ import type { ChangeProposalDto, RoomShareCardSummaryDto } from "@suduo/cloud-co
 import { act, type ReactElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { agent, member, ME, message, room, run, share, signedInSettings, WANG, ZHANG } from "./fixtures/rooms.js";
+import { agent, member, ME, message, room, run, share, shareRequest, signedInSettings, WANG, ZHANG } from "./fixtures/rooms.js";
 
 /**
  * 手机端适配 M3 讨论（技术设计 §5、原型 19–21）：
@@ -104,6 +104,8 @@ const { RunStatusLine } = await import("../src/features/rooms/components/RunStat
 const { ChangeProposalCard } = await import("../src/features/rooms/components/ChangeProposalCard.js");
 const { RoomShareCard } = await import("../src/features/rooms/components/RoomShareCard.js");
 const { RoomComposer } = await import("../src/features/rooms/components/RoomComposer.js");
+const { MentionPicker } = await import("../src/features/rooms/components/MentionPicker.js");
+const { LarkChangeTable } = await import("../src/features/sessions/ApprovalDock.js");
 const { ChangeProposalsProvider } = await import("../src/features/rooms/proposals.js");
 const { RoomLauncher } = await import("../src/features/rooms/window/RoomLauncher.js");
 const { RoomWindow } = await import("../src/features/rooms/window/RoomWindow.js");
@@ -635,7 +637,8 @@ describe("M3 手机端 · RoomComposer 输入框", () => {
 
     // 「＋」菜单包含拍照 / 相册 / 文件，对应隐藏 input 带 capture / accept
     expect(q(node, "room-composer-camera-input")?.getAttribute("capture")).toBe("environment");
-    expect(q(node, "room-composer-album-input")?.getAttribute("accept")).toBe("image/*");
+    // 相册能选图片也能选视频（讨论消息支持视频；手机端对等修复 F5）。
+    expect(q(node, "room-composer-album-input")?.getAttribute("accept")).toBe("image/*,video/*");
     await click(q(node, "room-composer-plus"));
     const menuItems = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((el) => el.textContent ?? "");
     expect(menuItems.some((text) => text.includes("拍照"))).toBe(true);
@@ -687,6 +690,101 @@ describe("M3 手机端 · RoomHeader 操作收进「⋯」与底部面板", () =
     expect(shareSheet).not.toBeNull();
     expect(shareSheet?.getAttribute("data-sheet-size")).toBe("full");
     expect(q(document, "share-agent-panel")).not.toBeNull();
+  });
+});
+
+describe("手机端对等修复 F5（讨论）", () => {
+  it("长按消息正文不弹菜单（留给系统选字、引用选中的一段），长按消息其他地方照常弹", async () => {
+    const msg = message({ id: "m-11", roomId: "room-1", author: WANG, body: "选中这一段引用" });
+    const node = await render(
+      <MessageItem message={msg} compact={false} meId={ME.id} variant="stream" onOpenThread={vi.fn()} onOpenRun={vi.fn()} onSendToSession={vi.fn()} />,
+    );
+    const body = node.querySelector<HTMLElement>("[data-room-message-body]")!;
+    const PointerCtor = typeof PointerEvent === "function" ? PointerEvent : MouseEvent;
+    const longPress = async (target: HTMLElement) => {
+      vi.useFakeTimers();
+      await act(async () => {
+        target.dispatchEvent(new PointerCtor("pointerdown", { bubbles: true, button: 0, clientX: 20, clientY: 20, pointerId: 1 } as PointerEventInit));
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(520);
+      });
+      vi.useRealTimers();
+      await settle(2);
+    };
+    await longPress(body);
+    expect(q(document, "room-message-quote")).toBeNull();
+    await longPress(q(node, "room-message")!);
+    expect(q(document, "room-message-quote")).not.toBeNull();
+  });
+
+  it("@ 候选在手机上有关闭键；点（不是按下）候选项才选中", async () => {
+    const onPick = vi.fn();
+    const onClose = vi.fn();
+    const candidates = [{ kind: "user" as const, id: WANG.id, text: WANG.displayName, user: WANG, online: true }];
+    const node = await render(
+      <MentionPicker id="picker-phone" candidates={candidates} activeIndex={0} loading={false} onPick={onPick} onHover={vi.fn()} onClose={onClose} />,
+    );
+    await click(q(node, "mention-picker-close"));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    const option = node.querySelector<HTMLElement>("[role='option']")!;
+    await act(async () => {
+      option.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    });
+    expect(onPick).not.toHaveBeenCalled();
+    await click(option);
+    expect(onPick).toHaveBeenCalledWith(candidates[0]);
+  });
+
+  it("别人申请用我的 Agent：手机房间副标题与「⋯」里的共享 Agent 项写出待处理条数", async () => {
+    const mine = agent({ id: "agent-me", owner: ME });
+    apiMocks.listShareRequests.mockResolvedValue({
+      items: [
+        shareRequest({ id: "req-in", agent: mine, requester: WANG }),
+        shareRequest({ id: "req-out", agent: agent(), requester: ME }),
+        shareRequest({ id: "req-done", agent: mine, requester: ZHANG, status: "accepted" }),
+      ],
+    });
+    let chrome: ReturnType<typeof useCurrentPageChrome> = null;
+    await render(
+      <>
+        <RoomHeader room={reqRoom} meId={ME.id} />
+        <ChromeProbe onValue={(value) => (chrome = value)} />
+      </>,
+      { withChrome: true },
+    );
+    const current = chrome as ReturnType<typeof useCurrentPageChrome>;
+    expect(current?.subtitle).toContain("1 条共享申请待处理");
+    const shareItem = current?.menu?.find((item) => item.id === "share-agent");
+    expect(shareItem?.label).toContain("1 条共享申请待处理");
+  });
+
+  it("运行详情在手机上不再叠一行「返回话题」，返回只留一处", async () => {
+    const node = await render(<RoomsPage projectId="p1" roomId="room-1" search={{ thread: "m-2", run: "run-1" }} />);
+    const detail = q(node, "run-detail")!;
+    expect([...detail.querySelectorAll("button")].some((item) => item.textContent?.includes("返回话题"))).toBe(false);
+    expect(all(node, "thread-mobile-back")).toHaveLength(1);
+  });
+
+  it("Lark 改动对比在手机上每个字段一块、「当前」「写入后」上下排；电脑仍是三列表格", async () => {
+    const change = {
+      operation: "update" as const,
+      record: { recordId: "rec-1", title: "订单导出加 CSV", code: "LK-12" },
+      fields: [{ name: "验收标准", current: "导出 CSV", next: "导出 CSV\n带 BOM 头", appended: "带 BOM 头" }],
+      identity: { name: "李娜" },
+    };
+    const node = await render(<LarkChangeTable change={change} creating={false} />);
+    const table = q(node, "lark-change-table")!;
+    expect(table.getAttribute("data-layout")).toBe("stacked");
+    expect(table.tagName).toBe("DL");
+    expect(table.textContent).toContain("验收标准");
+    expect(q(node, "lark-change-appended")?.textContent).toContain("带 BOM 头");
+
+    await act(async () => root?.unmount());
+    container?.remove();
+    stubTier("desktop");
+    const desktop = await render(<LarkChangeTable change={change} creating={false} />);
+    expect(q(desktop, "lark-change-table")?.tagName).toBe("TABLE");
   });
 });
 

@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 1691,
+  "total": 1693,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -1025,7 +1025,8 @@
     "web/src/features/rooms/components/MentionPicker.tsx": [
       "mention-group",
       "mention-option",
-      "mention-picker"
+      "mention-picker",
+      "mention-picker-close"
     ],
     "web/src/features/rooms/components/MessageItem.tsx": [
       "room-message",
@@ -1122,6 +1123,7 @@
       "my-agent-no-mapping",
       "my-agent-not-shareable",
       "my-agent-remove",
+      "my-agent-risk-tip",
       "my-agent-row",
       "my-agent-section",
       "my-agent-session-share-in-use",

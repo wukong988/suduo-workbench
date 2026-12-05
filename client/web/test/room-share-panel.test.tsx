@@ -27,6 +27,7 @@ vi.mock("../src/api/client.js", () => ({ api: apiMocks, ApiClientError: class Ap
 
 const { TooltipProvider } = await import("@/components/ui/tooltip");
 const { ShareAgentPanel } = await import("../src/features/rooms/components/ShareAgentPanel.js");
+const { PHONE_QUERY } = await import("../src/ui/layout-tier.js");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -416,5 +417,70 @@ describe("共享 Agent 面板：多 Agent（S6）", () => {
 
     // codex 不在 sessionShareKinds 里：不显示正在使用说明。
     expect(node.querySelector('[data-agent-kind="codex"] [data-testid="my-agent-session-share-in-use"]')).toBeNull();
+  });
+});
+
+describe("共享 Agent 面板：手机端对等修复 F5", () => {
+  function stubPhone(): void {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      media: query,
+      matches: query === PHONE_QUERY,
+      onchange: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      dispatchEvent: () => true,
+    }));
+  }
+
+  async function renderWith(onBeforeProjectSettings?: () => void) {
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () =>
+      root?.render(
+        <QueryClientProvider client={client}>
+          <TooltipProvider>
+            <ShareAgentPanel room={room()} meId={ME.id} {...(onBeforeProjectSettings === undefined ? {} : { onBeforeProjectSettings })} />
+          </TooltipProvider>
+        </QueryClientProvider>,
+      ),
+    );
+    await settle();
+    return container;
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("手机上开关旁的风险说明直接显示成文字（没有悬停），电脑上只给读屏", async () => {
+    stubPhone();
+    const node = await renderWith();
+    const tip = q(node, "my-agent-risk-tip");
+    expect(tip?.className).not.toContain("sr-only");
+    expect(tip?.textContent).toContain("能读到你电脑上的文件");
+    await act(async () => root?.unmount());
+    container?.remove();
+    vi.unstubAllGlobals();
+
+    const desktop = await renderWith();
+    expect(q(desktop, "my-agent-risk-tip")?.className).toContain("sr-only");
+  });
+
+  it("「关联代码目录」先通知外层关掉共享面板，再去项目设置", async () => {
+    stubPhone();
+    apiMocks.listRequirementsMappings.mockResolvedValue({ items: [] });
+    const onBefore = vi.fn();
+    const shellActions = await import("../src/app/shell/shell-actions.js");
+    const request = vi.spyOn(shellActions, "requestProjectAction");
+    const node = await renderWith(onBefore);
+    const link = q(node, "my-agent-no-mapping")?.querySelector("button");
+    expect(link?.className).toContain("max-md:h-11");
+    await act(async () => link?.click());
+    expect(onBefore).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith("manage");
+    expect(onBefore.mock.invocationCallOrder[0]!).toBeLessThan(request.mock.invocationCallOrder[0]!);
   });
 });

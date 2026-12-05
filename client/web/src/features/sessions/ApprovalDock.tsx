@@ -1428,6 +1428,48 @@ export function LarkChangeTable({ change, creating }: { change: LarkChangePrevie
   const lark = t.conversation.approval.lark;
   const cell = "px-2 py-1.5 align-top break-words whitespace-pre-wrap";
   const clipped = change.fields.some((field) => field.clipped === true);
+  // 手机卡片只有 300px 左右，三列表格每格太窄：改成每个字段一块，「当前」「写入后」上下排（手机端对等修复 F5）。
+  const phone = useLayoutTier() === "phone";
+  const nextValue = (field: LarkChangePreviewDto["fields"][number]) =>
+    field.appended === undefined ? (
+      field.next === "" ? lark.empty : field.next
+    ) : (
+      <>
+        {field.current === null || field.current === "" ? null : <span className="text-muted-foreground">{field.current}</span>}
+        <span className="block text-diff-add-fg" data-testid="lark-change-appended">+ {field.appended}</span>
+      </>
+    );
+  const clippedNote = clipped ? (
+    <p className="m-0 border-t border-border px-2 py-1 text-caption text-subtle-foreground" role="note" data-testid="lark-change-clipped">
+      {lark.clipped(LARK_CHANGE_PREVIEW_TEXT_MAX)}
+    </p>
+  ) : null;
+  if (phone) {
+    return (
+      <div className="overflow-hidden rounded-sm border border-border">
+        <dl className="m-0 flex flex-col text-small" aria-label={lark.tableLabel} data-testid="lark-change-table" data-layout="stacked">
+          {change.fields.map((field, index) => (
+            <div key={field.name} className={cn("flex flex-col gap-1 px-3 py-2", index > 0 && "border-t border-border")} data-testid="lark-change-row">
+              <dt className="font-medium text-foreground">{field.name}</dt>
+              {creating ? null : (
+                <dd className="m-0 flex flex-col gap-0.5">
+                  <span className="text-caption text-subtle-foreground">{lark.current}</span>
+                  <div className="max-h-40 overflow-auto break-words whitespace-pre-wrap text-muted-foreground">
+                    {field.current === null || field.current === "" ? lark.empty : field.current}
+                  </div>
+                </dd>
+              )}
+              <dd className="m-0 flex flex-col gap-0.5">
+                <span className="text-caption text-subtle-foreground">{lark.next}</span>
+                <div className="max-h-40 overflow-auto break-words whitespace-pre-wrap text-foreground">{nextValue(field)}</div>
+              </dd>
+            </div>
+          ))}
+        </dl>
+        {clippedNote}
+      </div>
+    );
+  }
   return (
     <div className="overflow-hidden rounded-sm border border-border">
       <table className="w-full table-fixed border-collapse text-small" aria-label={lark.tableLabel} data-testid="lark-change-table">
@@ -1448,26 +1490,13 @@ export function LarkChangeTable({ change, creating }: { change: LarkChangePrevie
                 </td>
               )}
               <td className={cn(cell, "text-foreground")}>
-                <div className="max-h-24 overflow-auto">
-                  {field.appended === undefined ? (
-                    field.next === "" ? lark.empty : field.next
-                  ) : (
-                    <>
-                      {field.current === null || field.current === "" ? null : <span className="text-muted-foreground">{field.current}</span>}
-                      <span className="block text-diff-add-fg" data-testid="lark-change-appended">+ {field.appended}</span>
-                    </>
-                  )}
-                </div>
+                <div className="max-h-24 overflow-auto">{nextValue(field)}</div>
               </td>
             </tr>
           ))}
         </tbody>
       </table>
-      {clipped ? (
-        <p className="m-0 border-t border-border px-2 py-1 text-caption text-subtle-foreground" role="note" data-testid="lark-change-clipped">
-          {lark.clipped(LARK_CHANGE_PREVIEW_TEXT_MAX)}
-        </p>
-      ) : null}
+      {clippedNote}
     </div>
   );
 }

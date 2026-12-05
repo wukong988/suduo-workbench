@@ -201,7 +201,7 @@ export function LarkRooms({ row }: { row: LarkRowRef }) {
         <h2 id={headingId} className="m-0 text-section font-semibold">{text.title}</h2>
         {all.length > 0 ? <span className="text-caption text-subtle-foreground">{all.length}</span> : null}
         <div className="flex-1" />
-        <Button size="sm" variant="ghost" onClick={() => setCreating(true)} data-testid="new-lark-room">
+        <Button size="sm" variant="ghost" className="max-md:min-h-11" onClick={() => setCreating(true)} data-testid="new-lark-room">
           <PlusIcon />
           {text.create}
         </Button>

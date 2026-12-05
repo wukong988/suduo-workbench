@@ -63,6 +63,7 @@ export const rooms = {
     },
     membersItem: (count: number) => `Members (${String(count)})`,
     sharedAgentsItem: (count: number) => (count > 0 ? `Shared agents (${String(count)})` : "Shared agents"),
+    pendingShareRequests: (count: number) => (count === 1 ? "1 share request" : `${String(count)} share requests`),
     viewRequirement: (code: string) => `View ${code}`,
     viewLarkRow: "View Lark row details",
   },

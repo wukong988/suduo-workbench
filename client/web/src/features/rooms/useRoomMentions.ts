@@ -88,6 +88,8 @@ export interface MentionPickerBinding {
   loading: boolean;
   onPick(candidate: MentionCandidate): void;
   onHover(index: number): void;
+  /** 手机上候选面板的关闭键。 */
+  onClose?(): void;
 }
 
 export interface MentionTextareaBinding {
@@ -385,6 +387,7 @@ export function useRoomMentions({
           loading: members.isPending || agents.isPending,
           onPick: pick,
           onHover: (index) => setPicker({ ...picker, index }),
+          onClose: () => setPicker(null),
         };
 
   return {
