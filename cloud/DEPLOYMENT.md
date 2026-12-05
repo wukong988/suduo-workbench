@@ -184,7 +184,7 @@ Setting it before `sudo` (`SUDUO_LOCALE=en sudo …`) or with `export` has no ef
 
 ```bash
 git fetch --tags
-git checkout v0.18.0           # the release you want
+git checkout v0.19.0           # the release you want
 sudo ./scripts/suduo-cloud.sh upgrade
 ```
 

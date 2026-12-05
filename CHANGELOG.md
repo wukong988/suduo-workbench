@@ -2,7 +2,9 @@
 
 [中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
+## 0.19.0 — 2026-12-05
+
+This release connects **rooms and sessions**: share a session into a room and @ it to get work done, bring room content into your own session, and share session content to a room as a card after previewing it. **Remote access** lets you use SuDuo on your Mac from an iPad or iPhone through your own Cloudflare tunnel, and the web app now **fits phones**, can be added to the Home Screen, and pushes what needs you to your phone. Lead + workers gets **work mode presets**, and the lead now actually delegates. Upgrade both the server and the clients, starting with the server (new server database migrations `024` and `025`).
 
 ### Added
 
@@ -11,11 +13,40 @@
   - **Bring room content into your own session**: the session composer's @ picker has a **Rooms** group (rooms and recent threads); the room message menu has **Send to my session…** (prefilled, not sent); select text in a room message to **Quote to session**. The agent reads the room on demand with the new `suduo_room_read` tool (rooms of the same project only).
   - **Share session content to a room**: select text in a session, use **Share to room** under an answer, or **Share rounds to room…** in the session header. Preview first (local paths become relative, suspected secrets are flagged but not blocked, choose whether to include the execution process), then it shows up in the room as a card that any project member can retract (people who already saw it can't unsee it). The note can @ people, shared agents or sessions, just like a regular message.
   - Upgrade the server first: new server database migrations `024_session_shares.sql` and `025_room_share_cards.sql`, and local migration `039` on the client. Until the server is upgraded, the client hides these entry points.
+- **Remote access: use SuDuo on your Mac from an iPad or iPhone**:
+  - In **Settings → Remote access**, sign in with your own Cloudflare account and enter a subdomain (the domain must be on Cloudflare). SuDuo uses the `cloudflared` already installed on your computer (`brew install cloudflared`; SuDuo doesn't install it for you) to create a tunnel that reaches only your local SuDuo. If it was on, it comes back on after a restart. See [ADR-0034](docs/06_决策记录/ADR-0034-远程访问经用户自己的Cloudflare隧道-守卫只多认该域名-远程只认扫码配对的设备.md) for the boundary: the local guard accepts just that one extra hostname, and requests through the tunnel are only accepted from paired devices.
+  - To connect a device the first time, click **Pair new device** on the Mac and scan the code (valid for 5 minutes, single use, and you confirm with **Pair** on the device), or enter the **access key** (6 characters by default; you can regenerate it or set your own; repeated wrong attempts are rate-limited, and too many pause key sign-in and notify the Mac). The device list shows every device, and you can remove any of them; turning remote access off removes all pairings.
+  - Paired devices have full access; when a remote device turns remote access on or off, pairs a device or changes the hostname, the Mac shows a notification. Remotely, buttons that only act on the Mac (open in Finder / VS Code and so on) are hidden, and files are previewed in the browser and can be downloaded. Local images referenced in session answers now show on the Mac too. While remote access is on, the desktop app keeps the Mac from idle sleep (closing the lid still sleeps it, and it can't be reached while asleep).
+- **Phone layout**: the same web app adapts to the screen width — on phones it is one column with two-level pages, a drawer for navigation and bottom sheets; the desktop layout is unchanged. Sessions, requirements and the Lark board, rooms, My work, Settings, project settings and the first-run setup all have phone layouts. A new **Needs attention** page gathers approvals waiting for you, failed rounds, delegations awaiting acceptance and room @mentions, and approvals can be granted or declined right on the card (My work on the desktop has this too). Add it to the Home Screen to use it like an app; turn on **Settings → Notifications → Push to this device** to get these pushed to your phone (the push is encrypted and sent straight from SuDuo on your Mac, only to devices signed in via remote access; on iOS, add it to the Home Screen first).
 - **Work mode presets.** In **Settings → AI agents**, save the lead + workers combinations you use most (for example `Claude Code + Antigravity CLI` or `Claude Code + Antigravity CLI + Codex`; the name is optional) and pick a **default work mode** (solo or one of the presets). After choosing lead + workers in the start dialog, pick a preset from the "Preset" menu — choosing one with a different lead switches the agent above to match — or choose "Custom" to tick workers by hand and save them as a preset on the spot. The dialog opens with the default work mode preselected; agents in a preset that are not installed or are disabled are skipped with a note and never block starting. The work mode popover in the session header offers presets too (only those led by the session's agent). Presets are stored on this computer only. The "Make this the project's default" checkbox in the start dialog is gone, and per-project defaults saved earlier no longer apply — set up your presets once in Settings after upgrading. Client only; no database migration.
 
 ### Changed
 
 - **Lead + workers: the lead now actually delegates execution work.** The lead instructions state that the roles chosen in the session take precedence over "do it yourself" / "don't delegate" wording in the repository's `CLAUDE.md` / `AGENTS.md` (the lead mentions the conflict once in its first report and suggests updating the file); execution work — code, styling, matching design files, tests, checks — is delegated by default, and only a fix that takes minutes is done in place; every report says how the work was split, and a round with no delegation must say why; read-only reviews go through `suduo_review_request` rather than the agent's built-in subagents. The first message of a lead + workers session carries a one-line roles reminder, and when a round ends with the lead editing files itself without ever delegating, SuDuo nudges the agent once on your next message (agent-only, once per session). Client only; no database migration.
+- **Members panel for lead sessions; subsessions fold into the session that started them**: delegation and review subsessions no longer pile up in the session list one by one. They fold into the row of the session that started them (with a summary such as "running · awaiting acceptance"; search still finds them). The session side panel has a new **Members** tab listing the lead and each worker with status, current and past tasks and context usage; click one to switch to that task's subsession.
+- **Only ticked agents take part**: in a lead + workers session, the lead can only delegate to or ask a read-only review from the workers ticked in the roles; in a solo session, the agent can't bring in other agents on its own (it tells you how to tick one). Delegations and reviews you start yourself in the interface aren't affected.
+- **Messages SuDuo sends on your behalf no longer look like yours**: delegation hand-backs, acceptance reminders and review results that SuDuo sends to the agent now show as a one-line event in the session (click it to jump to the card) rather than a whole message from you; task briefs and review instructions in subsessions are collapsed cards; the session list preview and the composer's up-arrow history skip them.
+- Antigravity CLI permission cards are clearer, and the read-only constraints in collaboration prompts are stated more explicitly.
+
+### Fixed
+
+- For Claude Code sessions that follow the default model, the "default" marked in the model list now follows Claude Code's own settings (the one terminal `/model` changes) instead of always marking the account's recommended model.
+- With several SuDuo tabs open, background tabs pause their live connection after 10 seconds and catch up when brought back, so they no longer use up the local connections and freeze the page.
+
+### Upgrading
+
+- Upgrade the server first: `sudo ./scripts/suduo-cloud.sh upgrade` backs up, then rebuilds and restarts. This release adds server database migrations `024_session_shares.sql` and `025_room_share_cards.sql` (applied automatically on start; the schema becomes `025_room_share_cards.sql`). Until the server is upgraded, the client hides the session sharing and share card entry points; everything else works as before.
+- Then upgrade the clients:
+  - Desktop app: 0.11.0 and later tell you about this version. On Windows, install it in the app. On macOS, download it from the Releases page, quit SuDuo from the menu bar, then replace SuDuo in Applications. Your data is kept.
+  - Client run from source: `git fetch --tags && git checkout v0.19.0`, `pnpm install`, then `pnpm start`. The new local database migration `039` runs automatically on start.
+- Per-project default roles saved in the start dialog no longer apply; set up your work mode presets once in **Settings → AI agents** after upgrading.
+
+### Known limitations
+
+- Remote access has been tested on macOS through a real Cloudflare tunnel (creating the tunnel, pairing, live updates not being buffered, coming back on after the local service restarts); the phone layout has been run through the main requirement, room, session and settings flows at iPhone size in automated tests. A full walkthrough on a real iPad and iPhone (keeping the cookie, paging through PDFs, the Home Screen app, opening a push from the lock screen, the on-screen keyboard) hasn't been done yet, and Android hasn't been tested. Remote access hasn't been verified on Windows.
+- Remotely, sign-ins that need a browser on the Mac (Codex or Claude Code account sign-in and so on) aren't guaranteed to work — do them on the Mac. Files uploaded through Cloudflare are limited to about 100 MiB each (the Cloudflare free plan's request limit); upload larger ones on the Mac.
+- The Windows installer hasn't been tested on a real machine for this release.
+- The other known limitations of 0.18.0 still apply.
 
 ## 0.18.0 — 2026-11-27
 
