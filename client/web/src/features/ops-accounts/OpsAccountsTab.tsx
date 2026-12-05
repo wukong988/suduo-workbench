@@ -8,6 +8,8 @@ import { classifyFailure } from "../../feedback/classify.js";
 import { ConfirmDialog, InlineError, RegionError } from "../../feedback/components/index.js";
 import type { Failure } from "../../feedback/types.js";
 import { useT } from "../../i18n/provider.js";
+import { useTouchDevice } from "../../app/touch.js";
+import { useLayoutTier } from "../../ui/layout-tier.js";
 import { formatDateTime } from "../../ui/format.js";
 import { showMessage } from "../../ui/message.js";
 import { isNotFound, projectAccessOf } from "../project-members/access.js";
@@ -479,6 +481,10 @@ function AccountRow({
 /** 被分配者（管理员视角）：名字；当前这版密码到过他电脑上的，悬停可见查看 / 取用次数。 */
 function Assignees({ account }: { account: OpsAccountDto }) {
   const text = useT().opsAccounts.row;
+  // 触屏没有悬停：查看 / 取用次数直接写在名字后面（手机端对等修复 F6）。
+  const touchDevice = useTouchDevice();
+  const phone = useLayoutTier() === "phone";
+  const touch = touchDevice || phone;
   const assignees = account.assignees ?? [];
   if (assignees.length === 0) return <span className="text-subtle-foreground" data-testid="ops-account-assignees" data-count="0">{text.noAssignees}</span>;
   return (
@@ -495,6 +501,11 @@ function Assignees({ account }: { account: OpsAccountDto }) {
         >
           <UserAvatar user={assignee.user} size="sm" />
           {assignee.user.displayName}
+          {touch ? (
+            <span className="text-caption text-subtle-foreground" data-testid="ops-account-assignee-stats">
+              {text.assigneeStats(assignee.revealCount, assignee.useCount)}
+            </span>
+          ) : null}
         </span>
       ))}
     </span>

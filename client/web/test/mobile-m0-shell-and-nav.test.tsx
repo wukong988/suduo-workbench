@@ -385,4 +385,53 @@ describe("手机外壳、抽屉、/settings 列表页与 /search 全屏搜索页
     expect(pageText).toContain("跳转");
     expect(pageText).toContain("命令");
   });
+
+  it("手机端对等修复 F6：/search 的讨论按 @ 我 > 未读排序并标 @；换主题这类原地命令执行完离开搜索页", async () => {
+    stubViewportWidth(393);
+    apiMocks.listProjectRooms.mockResolvedValue({
+      items: [
+        {
+          id: "room-quiet",
+          projectId: "p1",
+          name: "安静的房间",
+          kind: "requirement",
+          archivedAt: null,
+          createdAt: "2026-12-04T00:00:00.000Z",
+          lastMessage: null,
+          viewer: { unreadCount: 0, mentionCount: 0, lastReadAt: null },
+        },
+        {
+          id: "room-1",
+          projectId: "p1",
+          name: "订单中心讨论",
+          kind: "project_default",
+          archivedAt: null,
+          createdAt: "2026-12-01T00:00:00.000Z",
+          lastMessage: null,
+          viewer: { unreadCount: 3, mentionCount: 1, lastReadAt: null },
+        },
+      ],
+    });
+    window.history.replaceState(null, "", "/search");
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(<AppRoot queryClient={createQueryClient()} />);
+    });
+    await flush();
+
+    const page = document.querySelector('[data-testid="mobile-search-page"]')!;
+    const text = page.textContent ?? "";
+    expect(text.indexOf("订单中心讨论")).toBeLessThan(text.indexOf("安静的房间"));
+    expect(page.querySelectorAll('[data-testid="search-room-mention"]')).toHaveLength(1);
+
+    const light = [...page.querySelectorAll<HTMLElement>("[cmdk-item]")].find((item) => item.textContent?.includes("浅色"));
+    expect(light).not.toBeUndefined();
+    await act(async () => {
+      light?.click();
+    });
+    await flush();
+    expect(window.location.pathname).not.toBe("/search");
+  });
 });

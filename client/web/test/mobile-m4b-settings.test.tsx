@@ -33,6 +33,7 @@ const apiMocks = vi.hoisted(() => ({
   listRequirementsProjects: vi.fn(),
   listWorkModePresets: vi.fn(),
   modelProvider: vi.fn(),
+  profileEntryHistory: vi.fn(),
   requirementsSettings: vi.fn(),
   runDoctor: vi.fn(),
   testRequirementsSettings: vi.fn(),
@@ -399,6 +400,78 @@ describe("M4b 手机端设置分组页与 Agent 详情页", () => {
       await settle(4);
       expect(document.querySelector('[data-testid="profile-record-add-issue"]')).not.toBeNull();
       expect(document.querySelector('[data-testid="profile-record-exclude"]')).not.toBeNull();
+    } finally {
+      await app.unmount();
+    }
+  });
+
+  it("手机端对等修复 F6：画像条目的钉住 / 编辑 / 停用收进「⋯」，历史从底部面板弹出；委派记录卡列出问题描述", async () => {
+    stubViewport(393);
+    apiMocks.agentProfile.mockResolvedValue({
+      ...SAMPLE_PROFILE,
+      entries: [
+        {
+          id: "entry-1",
+          kind: "notice",
+          taskType: null,
+          tier: null,
+          content: "改样式前先读 tokens.css",
+          projectId: null,
+          projectName: null,
+          source: "user",
+          status: "active",
+          pinned: false,
+          evidence: [],
+          owner: "user",
+          categories: [],
+          trialAt: null,
+          suggestions: [],
+          createdAt: 1_700_000_000_000,
+          updatedAt: 1_700_000_000_000,
+        },
+      ],
+    });
+    apiMocks.listDelegationRecords.mockResolvedValue({
+      items: [
+        {
+          ...SAMPLE_RECORD,
+          issues: [{ id: "issue-1", category: "out_of_scope", file: null, line: null, problem: "顺手改了无关的 README", suggestion: null }],
+        },
+      ],
+    });
+    apiMocks.profileEntryHistory.mockResolvedValue({ items: [] });
+    const app = await mountSettings("/settings/agents/codex", true);
+    try {
+      const profileTab = [...app.container.querySelectorAll<HTMLButtonElement>('[data-testid="agent-detail-tab"]')].find((el) => el.dataset["tab"] === "profile");
+      await act(async () => {
+        profileTab?.click();
+      });
+      await settle(4);
+      const entry = app.container.querySelector('[data-testid="profile-entry"]');
+      expect(entry).not.toBeNull();
+      // 行内不再平铺停用按钮，收进「⋯」
+      expect(entry?.querySelector('[data-testid="profile-entry-retire"]')).toBeNull();
+      await act(async () => {
+        entry?.querySelector<HTMLButtonElement>('[data-testid="profile-entry-more"]')?.click();
+      });
+      await settle(4);
+      expect(document.querySelector('[data-testid="profile-entry-retire"]')).not.toBeNull();
+      await act(async () => {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      await settle(4);
+
+      const history = entry?.querySelector<HTMLButtonElement>('[data-testid="profile-entry-history"]');
+      expect(history?.className).toContain("max-md:size-11");
+      await act(async () => {
+        history?.click();
+      });
+      await settle(4);
+      expect(apiMocks.profileEntryHistory).toHaveBeenCalledWith("entry-1");
+      expect(document.querySelector('[data-testid="profile-entry-history-list"]')).not.toBeNull();
+
+      const issues = app.container.querySelector('[data-testid="profile-record-issues"]');
+      expect(issues?.textContent).toContain("顺手改了无关的 README");
     } finally {
       await app.unmount();
     }

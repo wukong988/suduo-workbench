@@ -15,7 +15,7 @@ import {
   SparklesIcon,
   XIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../../api/client.js";
 import { invalidateMappingCaches } from "../../app/mapping-cache.js";
 import { useCurrentProject, useProjects, useRemoteProjectName } from "../../app/project-context.js";
@@ -105,7 +105,6 @@ export function MyWorkPage() {
   const t = useT();
   const text = t.myWork;
   const phone = useLayoutTier() === "phone";
-  usePageChrome({ title: t.shell.nav.myWork });
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -171,6 +170,18 @@ export function MyWorkPage() {
     }
   }, [data.projects, queryClient]);
   const pull = usePullToRefresh({ enabled: phone, scrollRef, onRefresh: refreshAll });
+  // 手机顶栏右上角也放「刷新」：下拉刷新只是加速，不是唯一入口（手机端对等修复 F6）。
+  const refreshAction = useMemo(
+    () => ({
+      label: text.header.refresh,
+      icon: <RefreshCwIcon className={cn("size-4", refreshing && "animate-spin motion-reduce:animate-none")} aria-hidden="true" />,
+      onClick: () => {
+        void refreshAll();
+      },
+    }),
+    [refreshAll, refreshing, text.header.refresh],
+  );
+  usePageChrome({ title: t.shell.nav.myWork, primaryAction: refreshAction });
   const openUrl = (url: string) => void navigate({ href: url });
   const openSession = (sessionId: string) => void navigate({ to: "/sessions/$sessionId", params: { sessionId } });
   const openRequirement = (remoteProjectId: string, ref: string) =>
@@ -785,10 +796,11 @@ function RequirementGroups({ items, onOpen }: { items: MyRequirement[]; onOpen(i
           <ul className="m-0 flex list-none flex-col p-0">
             {group.items.map((item) => (
               <li key={item.id} data-testid={item.working === null ? undefined : `workbench-requirement-${item.id}`}>
-                <div className="flex min-h-10 items-center gap-2 rounded-md px-2 hover:bg-muted">
+                {/* 手机两行：编号 + 标题一行，项目名与状态标记换到第二行（跨项目看时项目名不能丢；手机端对等修复 F6）。 */}
+                <div className="flex min-h-10 items-center gap-2 rounded-md px-2 hover:bg-muted max-md:min-h-12 max-md:flex-wrap max-md:gap-y-0.5 max-md:py-1.5">
                   <button
                     type="button"
-                    className="flex min-w-0 flex-1 items-center gap-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="flex min-w-0 flex-1 items-center gap-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:basis-full max-md:py-0"
                     onClick={() => onOpen(item)}
                   >
                     <span className="w-16 shrink-0 font-mono text-caption text-subtle-foreground">
@@ -796,6 +808,11 @@ function RequirementGroups({ items, onOpen }: { items: MyRequirement[]; onOpen(i
                     </span>
                     <span className="min-w-0 flex-1 truncate text-small text-foreground">{item.title ?? t.myWork.fallback.requirementUnavailable}</span>
                   </button>
+                  {item.projectName === null || item.projectName === "" ? null : (
+                    <span className="min-w-0 truncate text-caption text-subtle-foreground md:hidden" data-testid="my-requirement-project">
+                      {item.projectName}
+                    </span>
+                  )}
                   {item.working?.drift === true ? (
                     <button
                       type="button"

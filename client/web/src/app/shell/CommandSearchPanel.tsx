@@ -45,6 +45,8 @@ import { rememberProjectId, useCurrentProject } from "../project-context.js";
 import { ProjectMark } from "./ProjectSwitcher.js";
 import { requirementCode } from "../../features/requirements/format.js";
 import { requirementKeys } from "../../features/requirements/keys.js";
+import { quickAccessRooms } from "../../features/rooms/model.js";
+import { useTouchDevice } from "../touch.js";
 import { useSessionLauncher } from "./SessionLauncher.js";
 import { keyLabel } from "../shortcuts.js";
 import {
@@ -114,6 +116,7 @@ export function CommandSearchPanel({
   };
   const deferred = useDeferredValue(query.trim());
   const isPage = variant === "page";
+  const touch = useTouchDevice();
 
   const search = useQuery({
     queryKey: requirementKeys.search(project?.id ?? "", deferred),
@@ -154,7 +157,8 @@ export function CommandSearchPanel({
 
   const matchedRooms = useMemo(() => {
     if (!isPage) return [];
-    const items = (roomsQuery.data?.items ?? []).filter((room) => room.archivedAt === null);
+    // 和电脑上的悬浮入口同一个顺序：@ 我的 > 有未读的 > 其余（手机端对等修复 F6）。
+    const items = quickAccessRooms(roomsQuery.data?.items ?? []);
     const term = deferred.toLowerCase();
     const filtered =
       term === ""
@@ -303,6 +307,14 @@ export function CommandSearchPanel({
               >
                 <MessageCircleIcon />
                 <span className="flex-1 truncate">{room.name}</span>
+                {room.viewer.mentionCount > 0 ? (
+                  <span
+                    className="inline-flex shrink-0 items-center rounded-xs bg-primary-soft px-1.5 py-0.5 text-caption leading-none font-semibold text-primary-text"
+                    data-testid="search-room-mention"
+                  >
+                    {t.rooms.list.mentionMe}
+                  </span>
+                ) : null}
                 {room.viewer.unreadCount > 0 ? (
                   <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary-soft px-1.5 text-caption font-semibold text-primary-text">
                     {room.viewer.unreadCount > 99 ? "99+" : room.viewer.unreadCount}
@@ -445,8 +457,9 @@ export function CommandSearchPanel({
               <CommandShortcut>{keyLabel("mod")}B</CommandShortcut>
             </CommandItem>
           ) : null}
-          {!isPage ? (
-            <CommandItem value={actionSearch("shortcuts")} onSelect={run(() => setShortcutsOpen(true))}>
+          {/* 快捷键一览：手机档里只有窄窗口的电脑（有键盘、非触屏）才列出来。 */}
+          {!isPage || !touch ? (
+            <CommandItem value={actionSearch("shortcuts")} className={itemClass} onSelect={run(() => setShortcutsOpen(true))}>
               <KeyboardIcon />
               {text.actions.shortcuts}
               <CommandShortcut>?</CommandShortcut>

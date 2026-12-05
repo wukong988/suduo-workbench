@@ -428,6 +428,39 @@ describe("我的工作：手机档形态与下拉刷新", () => {
     expect(sessionsSpy.mock.calls.length).toBeGreaterThan(sessionsBefore);
   });
 
+  it("手机端对等修复 F6：顶栏右上角有「刷新」（下拉刷新之外的入口）；跨项目看需求时行里写项目名", async () => {
+    stubViewportWidth(393);
+    const { attentionSpy } = stubShell([], {
+      requirements: {
+        status: "ready",
+        data: [
+          {
+            requirementId: "r1", remoteProjectId: "p1", title: "订单导出", projectName: "订单中心", status: "in_development",
+            availability: "available", sessionIds: ["s1"], sessionCount: 1, running: false, pendingApprovals: 0,
+            lastActivityAt: 1, drift: false, snapshotStatus: "available",
+          },
+        ],
+      } as MyWorkbenchResponse["requirements"],
+    });
+    const node = await renderApp("/my");
+
+    const refresh = node.querySelector<HTMLButtonElement>('[data-testid="mobile-topbar-primary-action"]');
+    expect(refresh).not.toBeNull();
+    const before = attentionSpy.mock.calls.length;
+    await act(async () => {
+      refresh?.click();
+    });
+    await settle();
+    expect(attentionSpy.mock.calls.length).toBeGreaterThan(before);
+
+    const toggle = [...node.querySelectorAll<HTMLButtonElement>('[data-testid="my-work-section-toggle"]')].find((button) => button.dataset["section"] === "requirements");
+    await act(async () => {
+      toggle?.click();
+    });
+    await settle(2);
+    expect(node.querySelector('[data-testid="my-requirement-project"]')?.textContent).toBe("订单中心");
+  });
+
   it("电脑档：直接处理按钮照常显示，其余区块保持展开不变", async () => {
     stubViewportWidth(1440);
     stubShell([directApprovalItem, highRiskApprovalItem]);

@@ -58,7 +58,7 @@ export function ProjectKnowledgeSetting({ projectId }: { projectId: string }) {
           <h3 className="m-0 text-small font-semibold">{text.title}</h3>
           <p className="m-0 text-caption text-muted-foreground">{text.description}</p>
         </div>
-        <Button size="icon-sm" variant="ghost" aria-label={text.refresh} title={text.refresh} loading={knowledge.isFetching} onClick={() => void refresh()} data-testid="project-knowledge-refresh">
+        <Button size="icon-sm" variant="ghost" className="max-md:size-11" aria-label={text.refresh} title={text.refresh} loading={knowledge.isFetching} onClick={() => void refresh()} data-testid="project-knowledge-refresh">
           <RefreshCwIcon />
         </Button>
       </div>
@@ -174,11 +174,11 @@ function LocationRow({ projectId, data, onSaved }: { projectId: string; data: Pr
               {data.settings.docsPath}
             </code>
             <span className="flex-1" />
-            <Button size="sm" variant="ghost" onClick={() => setDraft(data.settings.docsPath)} data-testid="project-knowledge-change">
+            <Button size="sm" variant="ghost" className="max-md:min-h-11" onClick={() => setDraft(data.settings.docsPath)} data-testid="project-knowledge-change">
               {text.change}
             </Button>
             {/* 生成文档结构（4.3.3）：人点了才生成；先列出要建的，确认后才写，已有的不动。 */}
-            <Button size="sm" variant="ghost" onClick={() => setScaffolding(true)} title={t.projectKnowledge.scaffold.hint} data-testid="project-knowledge-scaffold">
+            <Button size="sm" variant="ghost" className="max-md:min-h-11" onClick={() => setScaffolding(true)} title={t.projectKnowledge.scaffold.hint} data-testid="project-knowledge-scaffold">
               {t.projectKnowledge.scaffold.action}
             </Button>
             <ScaffoldDialog projectId={projectId} open={scaffolding} onOpenChange={setScaffolding} onDone={onSaved} />

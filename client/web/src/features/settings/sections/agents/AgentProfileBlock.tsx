@@ -281,7 +281,10 @@ function Entries({
   onUpdate(id: string, change: { content?: string; pinned?: boolean; status?: "active" | "retired" }): Promise<boolean>;
   extras: EntryActions;
 }) {
-  const text = useT().acceptance.profile;
+  const t = useT();
+  const text = t.acceptance.profile;
+  // 手机：钉住 / 编辑 / 停用收进行尾「⋯」，免得一行五个小按钮（手机端对等修复 F6）。
+  const phone = useLayoutTier() === "phone";
   const [draft, setDraft] = useState("");
   const [editing, setEditing] = useState<{ id: string; content: string } | null>(null);
   const mine = entries.filter((entry) => entry.kind === kind);
@@ -338,15 +341,37 @@ function Entries({
                   </div>
                   <TrialButton entry={entry} onTrial={extras.onTrial} />
                   <HistoryButton entry={entry} onRestore={extras.onRestore} />
-                  <Button size="icon-sm" variant="ghost" aria-label={entry.pinned ? text.unpin : text.pin} title={entry.pinned ? text.unpin : text.pin} aria-pressed={entry.pinned} onClick={() => void onUpdate(entry.id, { pinned: !entry.pinned })}>
-                    {entry.pinned ? <PinOffIcon /> : <PinIcon />}
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setEditing({ id: entry.id, content: entry.content })}>
-                    {text.edit}
-                  </Button>
-                  <Button size="sm" variant="ghost" data-testid="profile-entry-retire" onClick={() => void onUpdate(entry.id, { status: "retired" })}>
-                    {text.retire}
-                  </Button>
+                  {phone ? (
+                    <AdaptiveMenu>
+                      <AdaptiveMenuTrigger asChild>
+                        <Button size="icon" variant="ghost" className="size-11 shrink-0" aria-label={t.shell.mobile.moreActions} data-testid="profile-entry-more">
+                          <MoreHorizontalIcon />
+                        </Button>
+                      </AdaptiveMenuTrigger>
+                      <AdaptiveMenuContent align="end" title={entry.content}>
+                        <AdaptiveMenuItem onSelect={() => void onUpdate(entry.id, { pinned: !entry.pinned })}>
+                          {entry.pinned ? <PinOffIcon /> : <PinIcon />}
+                          {entry.pinned ? text.unpin : text.pin}
+                        </AdaptiveMenuItem>
+                        <AdaptiveMenuItem onSelect={() => setEditing({ id: entry.id, content: entry.content })}>{text.edit}</AdaptiveMenuItem>
+                        <AdaptiveMenuItem data-testid="profile-entry-retire" onSelect={() => void onUpdate(entry.id, { status: "retired" })}>
+                          {text.retire}
+                        </AdaptiveMenuItem>
+                      </AdaptiveMenuContent>
+                    </AdaptiveMenu>
+                  ) : (
+                    <>
+                      <Button size="icon-sm" variant="ghost" aria-label={entry.pinned ? text.unpin : text.pin} title={entry.pinned ? text.unpin : text.pin} aria-pressed={entry.pinned} onClick={() => void onUpdate(entry.id, { pinned: !entry.pinned })}>
+                        {entry.pinned ? <PinOffIcon /> : <PinIcon />}
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => setEditing({ id: entry.id, content: entry.content })}>
+                        {text.edit}
+                      </Button>
+                      <Button size="sm" variant="ghost" data-testid="profile-entry-retire" onClick={() => void onUpdate(entry.id, { status: "retired" })}>
+                        {text.retire}
+                      </Button>
+                    </>
+                  )}
                   <Suggestions entry={entry} onDecide={extras.onDecide} />
                 </>
               )}
@@ -560,6 +585,16 @@ function RecordCard({
           {flags.length === 0 ? text.factsClean : flags.join(" / ")}
         </span>
       </div>
+      {/* 电脑上悬停「问题」列能看到每条问题的具体描述，手机没有悬停，直接列出来（手机端对等修复 F6）。 */}
+      {record.issues.length === 0 ? null : (
+        <ul className="m-0 flex list-none flex-col gap-0.5 p-0 text-caption text-muted-foreground" data-testid="profile-record-issues">
+          {record.issues.map((issue, index) => (
+            <li key={index} className="break-words">
+              <span className="text-foreground">{t.acceptance.category[issue.category]}</span> · {issue.problem}
+            </li>
+          ))}
+        </ul>
+      )}
       <AdaptiveDialog open={issueOpen} onOpenChange={setIssueOpen}>
         <AdaptiveDialogContent size="sm">
           <AdaptiveDialogHeader>

@@ -184,30 +184,32 @@ export function MemoryImportDialog({
               </ul>
             )}
             {failure === null ? null : <InlineError kind={failure.kind}>{text.runFailed(failure.message)}</InlineError>}
-            <div className="flex items-center gap-2">
-              <Button type="button" size="sm" variant="ghost" disabled={!dirty} onClick={() => setChoices(suggested)} data-testid="memory-import-reset">
+            {/* 手机上两行：「恢复建议 / 都不导入」一行，提示与「取消 / 导入」一行（手机端对等修复 F6）。 */}
+            <div className="flex items-center gap-2 max-md:flex-wrap" data-testid="memory-import-footer">
+              <Button type="button" size="sm" variant="ghost" className="max-md:min-h-11" disabled={!dirty} onClick={() => setChoices(suggested)} data-testid="memory-import-reset">
                 {text.reset}
               </Button>
               <Button
                 type="button"
                 size="sm"
                 variant="ghost"
+                className="max-md:min-h-11"
                 disabled={selected === 0}
                 onClick={() => setChoices((current) => Object.fromEntries(items.map((item) => [item.file, { destination: "skip" as const, requirementKey: current[item.file]?.requirementKey ?? "" }])))}
                 data-testid="memory-import-skip-all"
               >
                 {text.skipAll}
               </Button>
-              <span className="flex-1" />
+              <span className="flex-1 max-md:basis-full max-md:h-0" />
               {invalid ? (
-                <span className="text-caption text-danger" data-testid="memory-import-invalid">
+                <span className="text-caption text-danger max-md:basis-full" data-testid="memory-import-invalid">
                   {text.invalidCount(invalidCount)}
                 </span>
               ) : null}
-              <Button type="button" variant="secondary" disabled={running} onClick={() => onOpenChange(false)} data-testid="memory-import-cancel">
+              <Button type="button" variant="secondary" className="max-md:min-h-11 max-md:flex-1" disabled={running} onClick={() => onOpenChange(false)} data-testid="memory-import-cancel">
                 {text.cancel}
               </Button>
-              <Button type="button" loading={running} disabled={invalid || selected === 0} onClick={() => void run()} data-testid="memory-import-run">
+              <Button type="button" className="max-md:min-h-11 max-md:flex-1" loading={running} disabled={invalid || selected === 0} onClick={() => void run()} data-testid="memory-import-run">
                 {text.run(selected)}
               </Button>
             </div>
@@ -234,7 +236,8 @@ function ImportRow({ item, choice, onChange }: { item: MemoryImportCandidateDto;
           : text.reason[item.reason];
   return (
     <li className="flex flex-col gap-1 border-b border-border px-3 py-2.5 last:border-b-0" data-testid="memory-import-item" data-file={item.file} data-destination={choice.destination}>
-      <div className="flex items-center gap-2">
+      {/* 手机上去向选择独占一行全宽，名字、类型、字数在上一行（手机端对等修复 F6）。 */}
+      <div className="flex items-center gap-2 max-md:flex-wrap" data-testid="memory-import-item-head">
         <span className="min-w-0 flex-1 truncate text-small font-medium" title={item.file}>
           {item.name}
         </span>
@@ -246,7 +249,7 @@ function ImportRow({ item, choice, onChange }: { item: MemoryImportCandidateDto;
           value={choice.destination}
           onValueChange={(destination) => onChange({ destination })}
           options={(["memory", "notes", "skip"] as const).map((destination) => ({ value: destination, label: text.destination[destination], disabled: !allowed[destination] }))}
-          className="shrink-0"
+          className="shrink-0 max-md:w-full max-md:basis-full"
           data-testid="memory-import-destination"
         />
       </div>

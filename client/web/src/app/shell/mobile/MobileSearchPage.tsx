@@ -30,6 +30,14 @@ export function MobileSearchPage() {
     });
   };
 
+  // 电脑上命令面板执行完任何命令都会关掉。这里跳转类命令自己离开了 /search；
+  // 换主题、新建项目这类原地命令执行完还停在这里时，回到进搜索前的页面（手机端对等修复 F6）。
+  const done = () => {
+    window.setTimeout(() => {
+      if (window.location.pathname === "/search") cancel();
+    }, 0);
+  };
+
   return (
     <div
       className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
@@ -41,7 +49,7 @@ export function MobileSearchPage() {
         query={query}
         onQueryChange={setQuery}
         onCancel={cancel}
-        onDone={() => undefined}
+        onDone={done}
       />
     </div>
   );

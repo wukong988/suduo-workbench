@@ -149,19 +149,20 @@ function RunRow({ item, busy, onNavigate, onAct }: { item: SchedulerItemDto; bus
           {running && item.startedAt !== null ? ` · ${formatElapsed(Date.now() - item.startedAt)}` : ""}
         </span>
       </div>
-      <Button asChild size="icon-sm" variant="ghost" title={text.open} aria-label={text.open}>
+      <Button asChild size="icon-sm" variant="ghost" className="max-md:size-11" title={text.open} aria-label={text.open}>
         <Link to="/sessions/$sessionId" params={{ sessionId: item.sessionId }} onClick={onNavigate}>
           <ExternalLinkIcon />
         </Link>
       </Button>
       {running ? null : (
-        <Button size="icon-sm" variant="ghost" title={text.promote} aria-label={text.promote} disabled={busy || item.position === 1} data-testid="run-panel-promote" onClick={() => onAct("promote")}>
+        <Button size="icon-sm" variant="ghost" className="max-md:size-11" title={text.promote} aria-label={text.promote} disabled={busy || item.position === 1} data-testid="run-panel-promote" onClick={() => onAct("promote")}>
           <ArrowUpToLineIcon />
         </Button>
       )}
       <Button
         size="icon-sm"
         variant="ghost"
+        className="max-md:size-11"
         title={running ? text.stop : text.cancel}
         aria-label={running ? text.stop : text.cancel}
         loading={busy}

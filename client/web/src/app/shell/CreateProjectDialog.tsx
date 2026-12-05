@@ -91,7 +91,7 @@ export function CreateProjectDialog({ open, onOpenChange }: { open: boolean; onO
               {text.cancel}
             </Button>
             <Button type="submit" variant="primary" loading={submitting}>
-              {text.submit}<Kbd>⏎</Kbd>
+              {text.submit}<Kbd className="max-md:hidden">⏎</Kbd>
             </Button>
           </AdaptiveDialogFooter>
         </form>

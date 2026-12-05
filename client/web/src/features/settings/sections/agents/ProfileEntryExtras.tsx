@@ -4,10 +4,12 @@ import { HistoryIcon } from "lucide-react";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { AdaptiveDialog, AdaptiveDialogContent, AdaptiveDialogHeader, AdaptiveDialogTitle } from "@/components/ui/adaptive-dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { api } from "../../../../api/client.js";
 import { useT } from "../../../../i18n/provider.js";
 import { formatDateTime } from "../../../../ui/format.js";
+import { useLayoutTier } from "../../../../ui/layout-tier.js";
 
 /**
  * 画像条目上第三步加的几样（主理与执行 4.9–4.11，技术设计 8b）：状态标记、依据、主理 Agent 留的修改建议、
@@ -89,53 +91,74 @@ export function Suggestions({ entry, onDecide }: { entry: AgentProfileEntryDto; 
 export function HistoryButton({ entry, onRestore }: { entry: AgentProfileEntryDto; onRestore(entryId: string, historyId: string): Promise<boolean> }) {
   const t = useT();
   const text = t.acceptance.profile;
+  const phone = useLayoutTier() === "phone";
   const [open, setOpen] = useState(false);
   const history = useQuery({ queryKey: ["agent-profile-entry-history", entry.id, entry.updatedAt], queryFn: () => api.profileEntryHistory(entry.id), enabled: open });
   const describe = (row: ProfileEntryHistoryDto): string =>
     entry.kind === "tier" ? text.historyTier(row.after.tier === null ? "" : t.acceptance.tier[row.after.tier]) : row.after.content;
+  const list = (
+    <div className="max-h-80 overflow-y-auto p-2" data-testid="profile-entry-history-list">
+      {history.isError ? (
+        <p className="m-0 px-1 py-2 text-small text-destructive">{text.historyLoadFailed}</p>
+      ) : history.data === undefined ? null : history.data.items.length === 0 ? (
+        <p className="m-0 px-1 py-2 text-small text-subtle-foreground">{text.historyEmpty}</p>
+      ) : (
+        <ul className="m-0 flex list-none flex-col p-0">
+          {history.data.items.map((row, index) => (
+            <li key={row.id} className="flex items-start gap-2 border-b border-border px-1 py-1.5 last:border-b-0" data-testid="profile-entry-history-row">
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="text-caption text-subtle-foreground">
+                  {formatDateTime(row.createdAt)} · {text.historyActor[row.actor]} · {text.historyAction[row.action]}
+                  {row.action === "status" || row.after.status !== "active" ? ` · ${text.historyStatus[row.after.status]}` : ""}
+                </span>
+                <span className="break-words text-small text-foreground">{describe(row)}</span>
+                {row.note === null || row.action === "status" || row.action === "inherit" ? null : <span className="break-words text-caption text-muted-foreground">{row.note}</span>}
+              </div>
+              {index === 0 ? (
+                <span className="shrink-0 text-caption text-subtle-foreground">{text.current}</span>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="shrink-0 max-md:min-h-11"
+                  data-testid="profile-entry-restore"
+                  onClick={() => void onRestore(entry.id, row.id).then((done) => done && setOpen(false))}
+                >
+                  {text.restoreVersion}
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+  const trigger = (
+    <Button size="icon-sm" variant="ghost" className="max-md:size-11" aria-label={text.history} title={text.history} data-testid="profile-entry-history" onClick={phone ? () => setOpen(true) : undefined}>
+      <HistoryIcon />
+    </Button>
+  );
+  // 手机没有悬停浮层的位置：历史从底部面板弹出（手机端对等修复 F6）。
+  if (phone) {
+    return (
+      <>
+        {trigger}
+        <AdaptiveDialog open={open} onOpenChange={setOpen}>
+          <AdaptiveDialogContent size="sm">
+            <AdaptiveDialogHeader>
+              <AdaptiveDialogTitle>{text.history}</AdaptiveDialogTitle>
+            </AdaptiveDialogHeader>
+            {list}
+          </AdaptiveDialogContent>
+        </AdaptiveDialog>
+      </>
+    );
+  }
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button size="icon-sm" variant="ghost" aria-label={text.history} title={text.history} data-testid="profile-entry-history">
-          <HistoryIcon />
-        </Button>
-      </PopoverTrigger>
+      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
       <PopoverContent align="end" className="w-96 max-w-[90vw] p-0">
-        <div className="max-h-80 overflow-y-auto p-2" data-testid="profile-entry-history-list">
-          {history.isError ? (
-            <p className="m-0 px-1 py-2 text-small text-destructive">{text.historyLoadFailed}</p>
-          ) : history.data === undefined ? null : history.data.items.length === 0 ? (
-            <p className="m-0 px-1 py-2 text-small text-subtle-foreground">{text.historyEmpty}</p>
-          ) : (
-            <ul className="m-0 flex list-none flex-col p-0">
-              {history.data.items.map((row, index) => (
-                <li key={row.id} className="flex items-start gap-2 border-b border-border px-1 py-1.5 last:border-b-0" data-testid="profile-entry-history-row">
-                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="text-caption text-subtle-foreground">
-                      {formatDateTime(row.createdAt)} · {text.historyActor[row.actor]} · {text.historyAction[row.action]}
-                      {row.action === "status" || row.after.status !== "active" ? ` · ${text.historyStatus[row.after.status]}` : ""}
-                    </span>
-                    <span className="break-words text-small text-foreground">{describe(row)}</span>
-                    {row.note === null || row.action === "status" || row.action === "inherit" ? null : <span className="break-words text-caption text-muted-foreground">{row.note}</span>}
-                  </div>
-                  {index === 0 ? (
-                    <span className="shrink-0 text-caption text-subtle-foreground">{text.current}</span>
-                  ) : (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="shrink-0"
-                      data-testid="profile-entry-restore"
-                      onClick={() => void onRestore(entry.id, row.id).then((done) => done && setOpen(false))}
-                    >
-                      {text.restoreVersion}
-                    </Button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+        {list}
       </PopoverContent>
     </Popover>
   );

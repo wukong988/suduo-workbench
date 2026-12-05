@@ -233,6 +233,17 @@ describe("导入对话框", () => {
     expect($$("memory-import-item").map((item) => item.dataset["file"])).toEqual(["reference-prod-server.md", "plain.md"]);
   });
 
+  it("手机端对等修复 F6：手机上每条的去向选择换行占满一行，底栏两行且按钮 ≥ 44 高", async () => {
+    apiMocks.previewMemoryImport.mockResolvedValue(preview());
+    await openDialog();
+    expect($("memory-import-item-head", row("feedback-commit.md")!)?.className).toContain("max-md:flex-wrap");
+    expect($("memory-import-destination", row("feedback-commit.md")!)?.className).toContain("max-md:basis-full");
+    expect($("memory-import-footer")?.className).toContain("max-md:flex-wrap");
+    for (const id of ["memory-import-reset", "memory-import-skip-all", "memory-import-cancel", "memory-import-run"]) {
+      expect($(id)?.className).toContain("max-md:min-h-11");
+    }
+  });
+
   it("改去向：进结论笔记没填需求编号时标出来、不能导入；填好就可以；「全部按建议」改回去", async () => {
     apiMocks.previewMemoryImport.mockResolvedValue(preview());
     await openDialog();

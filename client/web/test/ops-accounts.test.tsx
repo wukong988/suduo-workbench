@@ -329,6 +329,35 @@ describe("运维账号页（管理员视角）", () => {
     expect($("ops-account-secret", ssh)?.textContent).toBe("密码读不出：服务器密钥已更换，请重新填写");
   });
 
+  it("手机端对等修复 F6：手机 / 触屏没有悬停，被分配者的查看 / 取用次数直接写在名字后；电脑仍只在悬停提示里", async () => {
+    apiMocks.listOpsAccounts.mockResolvedValue({ items: [orderReadOnly()] });
+    await render(<OpsAccountsTab project={project()} meId={ME} />);
+    expect($$("ops-account-assignee-stats")).toHaveLength(0);
+    await act(async () => root!.unmount());
+    root = null;
+    node?.remove();
+    node = null;
+    document.body.innerHTML = "";
+
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      media: query,
+      matches: query === "(max-width: 767px)",
+      onchange: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      dispatchEvent: () => true,
+    }));
+    try {
+      await render(<OpsAccountsTab project={project()} meId={ME} />);
+      const stats = $$("ops-account-assignee-stats", accountRow("acc-ro")!).map((item) => item.textContent);
+      expect(stats).toContain("查看 2 次 · 取用 1 次");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("没有账号时说明怎么用；目标里非默认端口与 IPv6 照写", async () => {
     apiMocks.listOpsAccounts.mockResolvedValue({ items: [] });
     await render(<OpsAccountsTab project={project()} meId={ME} />);

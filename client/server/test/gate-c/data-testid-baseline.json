@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 1693,
+  "total": 1700,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -55,7 +55,8 @@
     "web/src/app/shell/CommandSearchPanel.tsx": [
       "mobile-search-cancel",
       "mobile-search-clear",
-      "mobile-search-input"
+      "mobile-search-input",
+      "search-room-mention"
     ],
     "web/src/app/shell/ConnectionBanner.tsx": [
       "connection-banner",
@@ -560,6 +561,7 @@
       "install-hint-dismiss"
     ],
     "web/src/features/my-work/MyWorkPage.tsx": [
+      "my-requirement-project",
       "my-work-pull-refresh",
       "my-work-scroll",
       "my-work-section-body",
@@ -612,6 +614,7 @@
       "ops-account-actions",
       "ops-account-assign",
       "ops-account-assignee",
+      "ops-account-assignee-stats",
       "ops-account-assignees",
       "ops-account-create",
       "ops-account-edit",
@@ -840,9 +843,11 @@
       "memory-import-existing",
       "memory-import-failed",
       "memory-import-filter",
+      "memory-import-footer",
       "memory-import-found",
       "memory-import-invalid",
       "memory-import-item",
+      "memory-import-item-head",
       "memory-import-list",
       "memory-import-missing",
       "memory-import-note-files",
@@ -1694,6 +1699,7 @@
       "profile-entry",
       "profile-entry-add",
       "profile-entry-input",
+      "profile-entry-more",
       "profile-entry-retire",
       "profile-export",
       "profile-inherited",
@@ -1702,6 +1708,7 @@
       "profile-record",
       "profile-record-add-issue",
       "profile-record-exclude",
+      "profile-record-issues",
       "profile-records",
       "profile-stats",
       "profile-tier",
