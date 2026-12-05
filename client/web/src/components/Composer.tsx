@@ -20,8 +20,10 @@ import {
   ChevronDownIcon,
   FileIcon,
   FileTextIcon,
+  HistoryIcon,
   HashIcon,
   ImageIcon,
+  ListPlusIcon,
   ListOrderedIcon,
   MessageSquareTextIcon,
   MessagesSquareIcon,
@@ -1050,7 +1052,10 @@ export function Composer(props: {
 
   if (phone) {
     const hasQueue = props.queue !== undefined && (props.queue.items.length > 0 || props.queue.status === "paused");
-    const showStopPrimary = props.runState !== undefined && isActiveRun(props.runState.status) && !canSend;
+    // 对齐电脑（R2）：运行中停止一直在；有草稿时停止旁边还有发送（立即发出，含 @Agent 委派），排队另给一个按钮。
+    const runActive = props.runState !== undefined && isActiveRun(props.runState.status);
+    const showSendButton = !runActive || canSend;
+    const canRecallLast = text.trim() === "" && props.lastUserText !== undefined && props.lastUserText !== null && props.lastUserText !== "";
     const usageWindow = props.usage?.contextWindow ?? null;
     const usagePercent =
       props.usage !== undefined && props.usage !== null && usageWindow !== null && usageWindow > 0
@@ -1144,16 +1149,32 @@ export function Composer(props: {
                     "flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-small text-foreground active:bg-popover-hover [&_svg]:shrink-0 [&_svg]:text-subtle-foreground",
                     itemIndex === palette.index && "bg-popover-hover",
                   )}
-                  onMouseDown={(event) => {
-                    event.preventDefault();
-                    item.apply();
-                  }}
+                  // 触屏：按下时不让输入框失焦（失焦会收起候选），抬起后的 click 才选中。
+                  onPointerDown={(event) => event.preventDefault()}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => item.apply()}
                 >
                   {item.node}
                 </button>
               </Fragment>
             ))}
             {palette.kind === "file" && fileIndex?.truncated ? <PaletteNote>{copy.palette.truncated}</PaletteNote> : null}
+          </div>
+        ) : null}
+
+        {/* 运行中有草稿：可以加入排队（这一轮结束后再发），发送键则立即发出（同电脑的「排队」与「发送」） */}
+        {runActive && canSend && props.queue !== undefined ? (
+          <div className="mb-2 flex items-center justify-between gap-2 px-1 text-caption text-muted-foreground" data-testid="mobile-composer-run-actions">
+            <span className="min-w-0 truncate">{mobileCopy.runningHint}</span>
+            <button
+              type="button"
+              data-testid="mobile-composer-enqueue"
+              onClick={enqueue}
+              className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-small font-medium text-foreground outline-none active:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <ListPlusIcon className="size-4" aria-hidden="true" />
+              {copy.queue}
+            </button>
           </div>
         ) : null}
 
@@ -1258,7 +1279,7 @@ export function Composer(props: {
             />
           </div>
 
-          {showStopPrimary && props.runState !== undefined ? (
+          {runActive && props.runState !== undefined ? (
             <button
               type="button"
               data-testid="interrupt-turn"
@@ -1269,21 +1290,19 @@ export function Composer(props: {
             >
               {props.runState.stopping ? <Spinner size="sm" /> : <SquareIcon className="size-4 fill-current" aria-hidden="true" />}
             </button>
-          ) : (
+          ) : null}
+          {showSendButton ? (
             <button
               type="button"
               data-testid="send-message"
               disabled={!canSend}
               aria-label={copy.send}
-              onClick={() => {
-                if (queueActive && props.queue !== undefined) enqueue();
-                else void send();
-              }}
+              onClick={() => void send()}
               className="inline-flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground outline-none transition-colors active:bg-primary-hover focus-visible:ring-2 focus-visible:ring-ring disabled:bg-muted-strong disabled:text-disabled-foreground"
             >
               {sending ? <Spinner size="sm" /> : <ArrowUpIcon className="size-5" aria-hidden="true" />}
             </button>
-          )}
+          ) : null}
         </div>
 
         {/* 下面一行：模型 · 档位 · 上下文（键盘弹起时隐藏，对照原型 08 / 11） */}
@@ -1379,6 +1398,24 @@ export function Composer(props: {
                 <ZapIcon className="size-5 text-foreground" aria-hidden="true" />
                 <span>{mobileCopy.skills}</span>
               </button>
+              {canRecallLast ? (
+                <button
+                  type="button"
+                  data-testid="mobile-plus-recall"
+                  onClick={() => {
+                    // 同电脑上空输入框按 ↑：取回上一条发出的消息再改。
+                    setPlusOpen(false);
+                    const last = props.lastUserText ?? "";
+                    setText(last);
+                    pendingCaret.current = last.length;
+                    window.requestAnimationFrame(() => textareaRef.current?.focus());
+                  }}
+                  className="flex min-h-[76px] flex-col items-center justify-center gap-1.5 rounded-xl border border-border bg-card px-2 py-3 text-small font-medium text-foreground active:bg-muted"
+                >
+                  <HistoryIcon className="size-5 text-foreground" aria-hidden="true" />
+                  <span>{mobileCopy.recallLast}</span>
+                </button>
+              ) : null}
             </div>
           </BottomSheetContent>
         </BottomSheet>

@@ -59,8 +59,10 @@ vi.mock("../src/features/project-members/queries.js", () => ({
   useLeftProjectCheck: () => () => false,
 }));
 
+const launchSpy = vi.hoisted(() => vi.fn());
+
 vi.mock("../src/app/shell/SessionLauncher.js", () => ({
-  useSessionLauncher: () => ({ launch: vi.fn(), launching: false }),
+  useSessionLauncher: () => ({ launch: launchSpy, launching: false }),
 }));
 
 vi.mock("../src/features/requirements/cloud-features.js", () => ({
@@ -70,7 +72,6 @@ vi.mock("../src/features/requirements/cloud-features.js", () => ({
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { PageChromeProvider, useCurrentPageChrome } from "../src/app/shell/mobile/page-chrome.js";
-import { MobileNewSessionSheet } from "../src/features/sessions/MobileNewSessionSheet.js";
 import { SessionList } from "../src/features/sessions/SessionList.js";
 import { SessionsPage } from "../src/features/sessions/SessionsPage.js";
 import { LocaleBoundary } from "../src/i18n/provider.js";
@@ -264,12 +265,15 @@ afterEach(async () => {
 
 function ChromeProbe() {
   const chrome = useCurrentPageChrome();
+  const primary = chrome?.primaryAction as { onClick?: () => void } | undefined;
   return (
     <div
       data-testid="chrome-probe"
       data-hide-top-bar={chrome?.hideTopBar === true ? "true" : "false"}
       data-has-primary={chrome?.primaryAction !== undefined ? "true" : "false"}
-    />
+    >
+      <button type="button" data-testid="chrome-primary" onClick={() => primary?.onClick?.()} />
+    </div>
   );
 }
 
@@ -522,58 +526,11 @@ describe("M1a 手机端会话页拆分与列表交互", () => {
     expect(row2.getAttribute("data-swipe-open")).toBe("false");
   });
 
-  it("新建会话底部面板复用 StartOptions 并能创建会话与发送第一句话", async () => {
+  it("手机顶栏「＋」走与电脑相同的开工流程（含选目录、并行试做、默认分工）", async () => {
     stubViewport(393, true);
-    const onCreated = vi.fn();
-    container = document.createElement("div");
-    document.body.append(container);
-    root = createRoot(container);
-    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-
-    const rootRoute = createRootRoute({
-      component: () => (
-        <MobileNewSessionSheet
-          open
-          onOpenChange={vi.fn()}
-          remoteProjectId="rp-1"
-          projectName="订单中心"
-          onCreated={onCreated}
-        />
-      ),
-    });
-    const router = createRouter({ routeTree: rootRoute, history: createMemoryHistory({ initialEntries: ["/"] }) });
-
-    await act(async () => {
-      root?.render(
-        <QueryClientProvider client={queryClient!}>
-          <LocaleBoundary>
-            <RouterProvider router={router} />
-          </LocaleBoundary>
-        </QueryClientProvider>,
-      );
-    });
-    await flush();
-
-    const sheet = document.body.querySelector('[data-testid="mobile-new-session-sheet"]');
-    expect(sheet).not.toBeNull();
-    expect(document.body.querySelector('[data-testid="start-options"]')).not.toBeNull();
-
-    const msgInput = document.body.querySelector<HTMLTextAreaElement>('[data-testid="mobile-new-session-message"]')!;
-    act(() => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
-      setter?.call(msgInput, "请帮我写一个导出脚本");
-      msgInput.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-
-    const submit = document.body.querySelector<HTMLButtonElement>('[data-testid="mobile-new-session-submit"]')!;
-    expect(submit.disabled).toBe(false);
-    await act(async () => submit.click());
-    await flush();
-
-    expect(apiMocks.createRequirementsProjectSession).toHaveBeenCalledTimes(1);
-    expect(apiMocks.sendMessage).toHaveBeenCalledWith("s-new", {
-      content: [{ type: "text", text: "请帮我写一个导出脚本" }],
-    });
-    expect(onCreated).toHaveBeenCalledTimes(1);
+    const listRoot = await mountSessionsRoute("/sessions", null);
+    const primary = listRoot.querySelector<HTMLButtonElement>('[data-testid="chrome-primary"]')!;
+    act(() => primary.click());
+    expect(launchSpy).toHaveBeenCalledWith(expect.objectContaining({ kind: "project" }));
   });
 });

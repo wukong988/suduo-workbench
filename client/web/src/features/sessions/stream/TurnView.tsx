@@ -570,20 +570,20 @@ function ErrorCard({
   // 点过一次就不能再点：避免连点把同一句话排进队列好几份。
   const [retried, setRetried] = useState(false);
   return (
-    <div className="flex items-start gap-2.5 rounded-md border border-danger/30 bg-danger-soft px-3 py-2.5" role="alert" data-testid="turn-error">
+    <div className="flex items-start gap-2.5 rounded-md border border-danger/30 bg-danger-soft px-3 py-2.5 max-md:flex-wrap" role="alert" data-testid="turn-error">
       <AlertTriangleIcon className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden="true" />
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
+      <div className="flex min-w-0 flex-1 flex-col gap-1 max-md:basis-[calc(100%-1.75rem)]">
         <p className="m-0 text-small font-medium text-foreground">{text.title}</p>
         <p className="m-0 text-small break-words text-muted-foreground">{message}</p>
       </div>
       {onSwitchModel === undefined ? null : (
-        <Button size="sm" variant="secondary" onClick={onSwitchModel} data-testid="turn-error-switch-model">
+        <Button size="sm" variant="secondary" className="max-md:h-11 max-md:flex-1" onClick={onSwitchModel} data-testid="turn-error-switch-model">
           <CpuIcon />
           {text.switchModel}
         </Button>
       )}
       {onOpenAccess === undefined ? null : (
-        <Button size="sm" variant="secondary" onClick={onOpenAccess} data-testid="turn-error-open-access">
+        <Button size="sm" variant="secondary" className="max-md:h-11 max-md:flex-1" onClick={onOpenAccess} data-testid="turn-error-open-access">
           <KeyRoundIcon />
           {text.openAccess}
         </Button>
@@ -592,6 +592,7 @@ function ErrorCard({
         <Button
           size="sm"
           variant="secondary"
+          className="max-md:h-11 max-md:flex-1"
           disabled={retried}
           onClick={() => {
             setRetried(true);

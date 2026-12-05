@@ -2266,6 +2266,7 @@ export function SessionRuntime(props: {
               usage={projection.usage}
               onSessionChange={setSession}
               onError={(cause) => reportError(cause, "action")}
+              onOpenSettings={openSettingsPage}
             />
           ) : null}
           </>

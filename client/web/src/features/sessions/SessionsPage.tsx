@@ -1,7 +1,7 @@
 import type { ListSessionPinsResponse, SessionDto, SessionListItemDto, SessionMarkDto, SessionPinDto, SessionPinKind } from "@suduo/client-contracts";
 import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { InfoIcon, MessagesSquareIcon, PanelLeftOpenIcon, PlusIcon, SlidersHorizontalIcon } from "lucide-react";
+import { InfoIcon, MessagesSquareIcon, PanelLeftOpenIcon, PlusIcon, RotateCcwIcon, SlidersHorizontalIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Group as PanelGroup, Panel, Separator as PanelSeparator, useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import { api } from "../../api/client.js";
@@ -10,7 +10,6 @@ import { registerSessionListToggle } from "../../app/shell/shell-actions.js";
 import { usePageChrome, type PageChrome } from "../../app/shell/mobile/page-chrome.js";
 import { useTouchDevice } from "../../app/touch.js";
 import { useLayoutTier } from "../../ui/layout-tier.js";
-import { MobileNewSessionSheet } from "./MobileNewSessionSheet.js";
 import { MobileSessionFilterSheet } from "./MobileSessionSwipeRow.js";
 import { useLeftProjectCheck } from "../project-members/queries.js";
 import { SessionRuntime } from "../../app/SessionRuntime.js";
@@ -49,7 +48,7 @@ import {
   type SourceGroup,
 } from "./session-list.js";
 import { useSessionMarks } from "./session-marks.js";
-import { PINNED_CONTAINER, useSessionListOrder } from "./session-order.js";
+import { groupContainer, PINNED_CONTAINER, useSessionListOrder } from "./session-order.js";
 
 /** 老会话缺需求编号或标题时最多替几条需求查详情（需求 4.9）。 */
 const FALLBACK_LOOKUP_MAX = 20;
@@ -69,32 +68,8 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
   const queryClient = useQueryClient();
   const launcher = useSessionLauncher();
   const { project, isLoading: projectLoading } = useCurrentProject();
-  const [mobileNewOpen, setMobileNewOpen] = useState(false);
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const canCreate = project !== null && !project.isArchived;
-  const mobileChrome = useMemo<PageChrome>(() => {
-    if (!phone) return { title: t.shell.nav.sessions };
-    if (session !== null) return { hideTopBar: true };
-    return {
-      title: t.shell.nav.sessions,
-      back: false,
-      primaryAction: {
-        label: t.conversation.list.create,
-        icon: <PlusIcon className="size-5" aria-hidden="true" />,
-        disabled: !canCreate,
-        onClick: () => setMobileNewOpen(true),
-      },
-      menu: [
-        {
-          id: "filter-search",
-          label: t.conversation.mobile.list.filterAndSearch,
-          icon: <SlidersHorizontalIcon className="size-4.5" aria-hidden="true" />,
-          onSelect: () => setMobileFilterOpen(true),
-        },
-      ],
-    };
-  }, [phone, session, canCreate, t]);
-  usePageChrome(mobileChrome);
   const remoteProjectName = useRemoteProjectName();
   const leftProject = useLeftProjectCheck();
   const sessionSharesEnabled = useCloudFeature("session_shares_v1");
@@ -146,6 +121,53 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
 
   // 顺序（会话列表拖动排序）：按项目记在本机服务；拖动、移动、恢复都先改界面，失败提示「顺序没保存上」并按本机服务重读。
   const { order, write: writeOrder, ready: orderReady } = useSessionListOrder(projectId, text.orderSaveFailed);
+  const mobileChrome = useMemo<PageChrome>(() => {
+    if (!phone) return { title: t.shell.nav.sessions };
+    if (session !== null) return { hideTopBar: true };
+    return {
+      title: t.shell.nav.sessions,
+      back: false,
+      primaryAction: {
+        label: t.conversation.list.create,
+        icon: <PlusIcon className="size-5" aria-hidden="true" />,
+        disabled: !canCreate,
+        // 与电脑同一个开工流程（选目录、并行试做、默认分工都在里面；手机端对等修复 F2）。
+        onClick: () => {
+          if (project !== null) launcher.launch({ kind: "project", remoteProjectId: project.id });
+        },
+      },
+      menu: [
+        {
+          id: "filter-search",
+          label: t.conversation.mobile.list.filterAndSearch,
+          icon: <SlidersHorizontalIcon className="size-4.5" aria-hidden="true" />,
+          onSelect: () => setMobileFilterOpen(true),
+        },
+        // 电脑列表头「排序」菜单里的恢复默认顺序（拖过或「移动」过才有；手机端对等修复 F2）。
+        ...(orderReady && source === "general" && (order?.get(groupContainer("general"))?.length ?? 0) > 0
+          ? [
+              {
+                id: "reset-order-general",
+                label: t.conversation.list.order.resetGeneral,
+                icon: <RotateCcwIcon className="size-4.5" aria-hidden="true" />,
+                onSelect: () => void writeOrder(groupContainer("general"), []),
+              },
+            ]
+          : []),
+        ...(orderReady && [...(order?.values() ?? [])].some((keys) => keys.length > 0)
+          ? [
+              {
+                id: "reset-order-all",
+                label: t.conversation.list.order.resetAll,
+                icon: <RotateCcwIcon className="size-4.5" aria-hidden="true" />,
+                onSelect: () => void writeOrder(undefined, []),
+              },
+            ]
+          : []),
+      ],
+    };
+  }, [phone, session, canCreate, t, project, launcher, orderReady, order, source, writeOrder]);
+  usePageChrome(mobileChrome);
 
   // 置顶（R8）：普通会话按会话、需求会话按整条需求；先改界面，失败回滚并提示。
   const pins = useQuery(sessionPinsQuery()).data?.items ?? [];
@@ -502,10 +524,6 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
         void navigate({ to: "/sessions/$sessionId", params: { sessionId: item.id }, search: listSearch({ filter, source }) })
       }
       onCreate={() => {
-        if (phone) {
-          setMobileNewOpen(true);
-          return;
-        }
         if (project !== null) launcher.launch({ kind: "project", remoteProjectId: project.id });
       }}
       onRename={(item, title) => void rename(item, title)}
@@ -631,17 +649,6 @@ export function SessionsPage({ session }: { session: SessionDto | null }) {
         </Panel>
       </PanelGroup>
       )}
-      {phone && project !== null ? (
-        <MobileNewSessionSheet
-          open={mobileNewOpen}
-          onOpenChange={setMobileNewOpen}
-          remoteProjectId={project.id}
-          projectName={project.name}
-          onCreated={(created) =>
-            void navigate({ to: "/sessions/$sessionId", params: { sessionId: created.id }, search: listSearch({ filter, source }) })
-          }
-        />
-      ) : null}
       {phone ? (
         <MobileSessionFilterSheet
           open={mobileFilterOpen}

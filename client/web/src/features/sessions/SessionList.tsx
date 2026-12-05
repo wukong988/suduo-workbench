@@ -810,7 +810,7 @@ export function SessionList({
                 className={cn(
                   "flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   // 悬停时右边浮出 [+] [⋯]：让出它们的位置，标题与标记小标签往左缩，不被压住（会话列表标记与备注卡片 4.2）。
-                  hasActions && "group-focus-within/header:pr-14 group-hover/header:pr-14 group-has-[[data-state=open]]/header:pr-14 touch:pr-14",
+                  hasActions && "group-focus-within/header:pr-14 group-hover/header:pr-14 group-has-[[data-state=open]]/header:pr-14 touch:pr-14 max-md:min-h-11 max-md:pr-24",
                 )}
                 aria-expanded={!isCollapsed}
                 onClick={() => toggleGroup(group.key)}
@@ -830,7 +830,7 @@ export function SessionList({
                   className={cn(
                     "ml-auto shrink-0 pl-1 text-caption text-subtle-foreground",
                     // 菜单开着时（鼠标移进了子菜单）「⋯」还显示着，数量也要让开（位置由上面的右内边距让出）。
-                    hasActions && "group-focus-within/header:hidden group-hover/header:hidden group-has-[[data-state=open]]/header:hidden touch:hidden",
+                    hasActions && "group-focus-within/header:hidden group-hover/header:hidden group-has-[[data-state=open]]/header:hidden touch:hidden max-md:hidden",
                   )}
                   aria-hidden="true"
                 >
@@ -839,11 +839,12 @@ export function SessionList({
                 <span className="sr-only">{text.group.count(group.items.length)}</span>
               </button>
               {hasActions ? (
-                <div className="absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-0.5 opacity-0 group-focus-within/header:opacity-100 group-hover/header:opacity-100 has-[[data-state=open]]:opacity-100 touch:opacity-100">
+                <div className="absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-0.5 opacity-0 group-focus-within/header:opacity-100 group-hover/header:opacity-100 has-[[data-state=open]]:opacity-100 touch:opacity-100 max-md:opacity-100">
                   {!requirementGroup || onNewSessionInGroup === undefined ? null : (
                     <Button
                       size="icon-sm"
                       variant="ghost"
+                      className="max-md:size-11"
                       aria-label={text.group.newSession(name)}
                       title={text.group.newSession(name)}
                       disabled={!canCreate}
@@ -860,7 +861,7 @@ export function SessionList({
                         <button
                           ref={card?.triggerRef}
                           type="button"
-                          className="inline-flex size-6 items-center justify-center rounded-sm text-subtle-foreground outline-none hover:bg-background hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-md:size-9"
+                          className="inline-flex size-6 items-center justify-center rounded-sm text-subtle-foreground outline-none hover:bg-background hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-md:size-11"
                           aria-label={text.group.moreActions(name)}
                         >
                           <MoreHorizontalIcon className="size-4" />
@@ -1983,6 +1984,38 @@ function SessionRow({
           onArchive={onArchive}
           renaming={renaming}
           renameInput={renderRenameInput()}
+          nested={nested}
+          details={
+            delegationSummary !== undefined || leftProject || (parentLabel !== null && !nested) || (!hasDelegationText && previewText) ? (
+              <>
+                {delegationSummary !== undefined ? <MemberDelegationBadge item={item} summary={delegationSummary} agentNames={agentNames} /> : null}
+                {leftProject ? (
+                  <span className="shrink-0 rounded-xs bg-muted px-1 text-muted-foreground" data-testid="session-row-left-project">
+                    {t.projectMembers.leftProject}
+                  </span>
+                ) : null}
+                {parentLabel === null || nested ? null : (
+                  <span className="shrink-0 truncate text-muted-foreground" data-testid="session-row-continued-from">
+                    {parentLabel}
+                  </span>
+                )}
+                {hasDelegationText || !previewText ? null : <span className="min-w-0 flex-1 truncate">{previewText}</span>}
+              </>
+            ) : undefined
+          }
+          searchHit={
+            searchHit === undefined || searchHitLabel === null ? undefined : (
+              <button
+                type="button"
+                className="mx-3 mb-2 ml-8.5 flex min-h-11 w-[calc(100%-2.875rem)] min-w-0 items-center rounded-sm border-l-2 border-primary bg-muted/60 px-3 text-left text-small text-muted-foreground outline-none active:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={onOpenHit}
+                data-testid="session-row-search-hit"
+                data-hit-session-id={searchHit.id}
+              >
+                <span className="truncate">{searchHitLabel}</span>
+              </button>
+            )
+          }
           menu={
             <AdaptiveMenu open={menuOpen} onOpenChange={setMenuOpen}>
               <AdaptiveMenuTrigger asChild>

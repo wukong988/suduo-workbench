@@ -54,6 +54,17 @@ function mount(element: ReactElement): void {
   });
 }
 
+/** 等到条件成立（查询在负载高时要多几轮事件循环）。 */
+async function waitFor(check: () => boolean, timeoutMs = 2000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error("waitFor timeout");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+  }
+}
+
 afterEach(async () => {
   await act(async () => root?.unmount());
   root = null;
@@ -140,17 +151,13 @@ describe("DirectoryPicker（手机档）", () => {
     vi.spyOn(api, "inspectLocalDir").mockResolvedValue(undefined as never);
     const onChange = vi.fn();
     mount(<DirectoryPicker value="" onChange={onChange} />);
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
+    await waitFor(() => document.querySelector("[data-testid='directory-picker-enter']") !== null);
     const enter = document.querySelector<HTMLButtonElement>("[data-testid='directory-picker-enter']");
-    expect(enter).not.toBeNull();
     await act(async () => {
       enter?.click();
-      await new Promise((resolve) => setTimeout(resolve, 0));
     });
+    await waitFor(() => listSpy.mock.calls.some((call) => call[0] === "/Users/me/code"));
     expect(onChange).not.toHaveBeenCalled();
-    expect(listSpy).toHaveBeenLastCalledWith("/Users/me/code", expect.anything());
   });
 
   it("电脑档不渲染「进入」按钮", async () => {

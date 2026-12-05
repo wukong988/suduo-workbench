@@ -595,3 +595,102 @@ describe("M1a 会话头、时间线、审批坞与输入框", () => {
     expect(host.querySelector('[data-testid="message-input"]')).not.toBeNull();
   });
 });
+
+function typeInto(textarea: HTMLTextAreaElement, value: string): void {
+  act(() => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+    setter?.call(textarea, value);
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+describe("手机端对等修复 F2（会话一）", () => {
+  const runState = (onStop = vi.fn()) => ({
+    status: "running" as const,
+    stepText: null,
+    elapsedMs: null,
+    pendingApprovals: 0,
+    stopping: false,
+    onStop,
+    onJumpToApproval: vi.fn(),
+  });
+
+  it("运行中：停止常在；有草稿时发送立即发出（同电脑），另有「排队」", async () => {
+    stubViewport(393, true);
+    const onEnqueue = vi.fn();
+    const host = mount(
+      <Composer
+        disabled={false}
+        projectId="p-1"
+        projectRoot="/repo"
+        sessionId="run-sess"
+        skills={[]}
+        skillPath=""
+        onSkillPath={vi.fn()}
+        onError={vi.fn()}
+        runState={runState()}
+        queue={{ items: [], status: "idle", pausedReason: null, onEnqueue, onRemove: vi.fn(), onUpdate: vi.fn(), onTake: vi.fn(() => null), onResume: vi.fn() }}
+      />,
+    );
+    expect(host.querySelector('[data-testid="interrupt-turn"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="send-message"]')).toBeNull();
+
+    const input = host.querySelector<HTMLTextAreaElement>('[data-testid="message-input"]')!;
+    typeInto(input, "补一句");
+    expect(host.querySelector('[data-testid="interrupt-turn"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="send-message"]')).not.toBeNull();
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="mobile-composer-enqueue"]')!.click());
+    expect(onEnqueue).toHaveBeenCalledWith(expect.objectContaining({ text: "补一句" }));
+    expect(apiMocks.sendMessage).not.toHaveBeenCalled();
+
+    typeInto(input, "现在就说");
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="send-message"]')!.click());
+    expect(apiMocks.sendMessage).toHaveBeenCalledWith("run-sess", expect.objectContaining({ content: [{ type: "text", text: "现在就说" }] }));
+  });
+
+  it("空输入框时「＋」面板里能取回上一条消息", () => {
+    stubViewport(393, true);
+    const host = mount(
+      <Composer
+        disabled={false}
+        projectId="p-1"
+        projectRoot="/repo"
+        sessionId="recall-sess"
+        skills={[]}
+        skillPath=""
+        lastUserText="上次发的那句"
+        onSkillPath={vi.fn()}
+        onError={vi.fn()}
+      />,
+    );
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="mobile-composer-plus"]')!.click());
+    const recall = document.body.querySelector<HTMLButtonElement>('[data-testid="mobile-plus-recall"]');
+    expect(recall).not.toBeNull();
+    act(() => recall!.click());
+    expect(host.querySelector<HTMLTextAreaElement>('[data-testid="message-input"]')!.value).toBe("上次发的那句");
+  });
+
+  it("会话设置面板：模型读不到时有提示，底部能去这家 Agent 的设置", async () => {
+    stubViewport(393, true);
+    apiMocks.agentModels.mockResolvedValueOnce({ items: [], models: [], source: "agent" });
+    const onOpenSettings = vi.fn();
+    mount(
+      <MobileSessionSettingsSheet
+        open
+        onOpenChange={vi.fn()}
+        session={makeSession()}
+        provider={null}
+        canSwitchModel
+        onSessionChange={vi.fn()}
+        onError={vi.fn()}
+        onOpenSettings={onOpenSettings}
+      />,
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(document.body.querySelector('[data-testid="mobile-model-load-failed"]')).not.toBeNull();
+    act(() => document.body.querySelector<HTMLButtonElement>('[data-testid="mobile-settings-open-agent"]')!.click());
+    expect(onOpenSettings).toHaveBeenCalledWith(makeSession().agentId);
+  });
+});

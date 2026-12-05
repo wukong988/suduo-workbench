@@ -57,6 +57,9 @@ export function MobileSessionSwipeRow({
   menu,
   renaming,
   renameInput,
+  nested = false,
+  details,
+  searchHit,
 }: {
   item: SessionListItemDto;
   status: SessionUiStatus;
@@ -79,6 +82,12 @@ export function MobileSessionSwipeRow({
   menu: ReactNode;
   renaming: boolean;
   renameInput: ReactNode;
+  /** 接着做 / 委派出来、排在父会话后面的会话：缩进一级（同电脑行）。 */
+  nested?: boolean;
+  /** 电脑行第二行上的其余信息（协作成员、接续来源、已不在项目、最后一句），手机放在第三行。 */
+  details?: ReactNode;
+  /** 搜索命中的是它折叠着的子会话时，行下面的直达条。 */
+  searchHit?: ReactNode;
 }) {
   const t = useT();
   const rowText = t.conversation.list.row;
@@ -183,7 +192,7 @@ export function MobileSessionSwipeRow({
 
   return (
     <li
-      className="relative overflow-hidden bg-card select-none"
+      className={cn("relative overflow-hidden bg-card select-none", nested && "border-l-2 border-border pl-3")}
       data-testid="session-row"
       data-session-id={item.id}
       data-active={active ? "true" : "false"}
@@ -298,6 +307,11 @@ export function MobileSessionSwipeRow({
                 {isPinned ? <PinIcon className="size-3 shrink-0 text-primary-text" aria-hidden="true" /> : null}
                 <MarkBadges mark={mark} showDone={showEnded} />
               </span>
+              {details === undefined || details === null ? null : (
+                <span className="flex w-full min-w-0 flex-wrap items-center gap-1.5 pl-5 text-caption text-subtle-foreground" data-testid="session-row-details">
+                  {details}
+                </span>
+              )}
             </button>
 
             <div className="shrink-0 pr-1" data-swipe-ignore="true">
@@ -306,6 +320,7 @@ export function MobileSessionSwipeRow({
           </>
         )}
       </div>
+      {searchHit === undefined || searchHit === null ? null : <div data-swipe-ignore="true">{searchHit}</div>}
     </li>
   );
 }

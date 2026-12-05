@@ -843,10 +843,12 @@ function ToolCallCard({
         <Button variant="secondary" size={phone ? "md" : "sm"} className={phone ? "h-11 flex-1" : undefined} loading={deciding === "decline"} disabled={busy} data-testid="approval-decline" onClick={() => onDecide("decline")}>
           {text.decline}
         </Button>
-        {allowForSession && !phone ? (
+        {allowForSession ? (
           <Button
             variant="secondary"
-            size="sm"
+            size={phone ? "md" : "sm"}
+            // 手机上做成拒绝 / 批准下面的一整行（对齐电脑的「完全同意」，手机端对等修复 F2）。
+            className={phone ? "order-last h-11 basis-full" : undefined}
             loading={deciding === "acceptForSession"}
             disabled={busy}
             title={text.acceptForSessionHint}
@@ -998,10 +1000,12 @@ function LarkChangeCard({
         <Button variant="secondary" size={phone ? "md" : "sm"} className={phone ? "h-11 flex-1" : undefined} loading={deciding === "decline"} disabled={busy} data-testid="approval-decline" onClick={() => onDecide("decline")}>
           {text.decline}
         </Button>
-        {!deleting && allowForSession && !phone ? (
+        {!deleting && allowForSession ? (
           <Button
             variant="secondary"
-            size="sm"
+            size={phone ? "md" : "sm"}
+            // 手机上做成拒绝 / 批准下面的一整行（对齐电脑的「完全同意」，手机端对等修复 F2）。
+            className={phone ? "order-last h-11 basis-full" : undefined}
             loading={deciding === "acceptForSession"}
             disabled={busy}
             title={text.acceptForSessionHint}
@@ -1177,10 +1181,12 @@ function RequirementCreateCard({
         <Button variant="secondary" size={phone ? "md" : "sm"} className={phone ? "h-11 flex-1" : undefined} loading={deciding === "decline"} disabled={busy} data-testid="approval-decline" onClick={() => onDecide("decline")}>
           {text.decline}
         </Button>
-        {allowForSession && !phone ? (
+        {allowForSession ? (
           <Button
             variant="secondary"
-            size="sm"
+            size={phone ? "md" : "sm"}
+            // 手机上做成拒绝 / 批准下面的一整行（对齐电脑的「完全同意」，手机端对等修复 F2）。
+            className={phone ? "order-last h-11 basis-full" : undefined}
             loading={deciding === "acceptForSession"}
             disabled={busy}
             title={text.acceptForSessionHint}
@@ -1340,10 +1346,12 @@ function LarkCommentCard({
         <Button variant="secondary" size={phone ? "md" : "sm"} className={phone ? "h-11 flex-1" : undefined} loading={deciding === "decline"} disabled={busy} data-testid="approval-decline" onClick={() => onDecide("decline")}>
           {text.decline}
         </Button>
-        {allowForSession && !phone ? (
+        {allowForSession ? (
           <Button
             variant="secondary"
-            size="sm"
+            size={phone ? "md" : "sm"}
+            // 手机上做成拒绝 / 批准下面的一整行（对齐电脑的「完全同意」，手机端对等修复 F2）。
+            className={phone ? "order-last h-11 basis-full" : undefined}
             loading={deciding === "acceptForSession"}
             disabled={busy}
             title={text.acceptForSessionHint}

@@ -642,14 +642,6 @@ export const conversation = {
       filterAndSearch: "Search & filter",
       activeFilterClear: "Clear filters",
       projectSession: "Project session",
-      newSessionTitle: "New session",
-      newSessionScope: "Scope",
-      newSessionProjectOnly: "Project session (no requirement)",
-      newSessionFirstMessage: "First message (optional)",
-      newSessionFirstMessagePlaceholder: "Describe what you want the agent to do…",
-      newSessionStart: "Start session",
-      newSessionNeedDir: "This project isn't linked to a local folder yet. Link it on your Mac first.",
-      newSessionFailed: "Couldn't start session",
     },
     header: {
       back: "Back",
@@ -702,6 +694,8 @@ export const conversation = {
       queueManage: "Manage",
       queueTitle: "Queued messages",
       placeholder: "Message…",
+      runningHint: "Running: Send goes out now",
+      recallLast: "Last message",
     },
   },
 } satisfies Messages["conversation"];

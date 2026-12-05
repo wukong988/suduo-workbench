@@ -116,7 +116,16 @@ export function MobileSessionHeader({
     status === "running" && backgroundTaskCount !== undefined && backgroundTaskCount > 0
       ? headerText.backgroundRunning(backgroundTaskCount)
       : sessionStatusLabel(status);
-  const folder = projectRoot.split(/[\\/]/).filter(Boolean).at(-1) ?? projectRoot;
+  const currentWorkMode: WorkModeValue = {
+    workMode: session.workMode === "lead" ? "lead" : "solo",
+    workerAgentIds: session.workerAgentIds ?? [],
+  };
+  // 和电脑分工浮层一样：没改动时「保存」置灰。
+  const workModeUnchanged =
+    workModeDraft.workMode === currentWorkMode.workMode &&
+    workModeDraft.workerAgentIds.length === currentWorkMode.workerAgentIds.length &&
+    workModeDraft.workerAgentIds.every((id) => currentWorkMode.workerAgentIds.includes(id));
+  const workerNames = currentWorkMode.workerAgentIds.map((id) => knownAgentName(id) ?? id);
 
   const handleBack = () => {
     if (onBack !== undefined) {
@@ -188,8 +197,12 @@ export function MobileSessionHeader({
             data-testid="mobile-session-title-trigger"
             className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-sm px-1 text-left outline-none active:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <span className="shrink-0" data-testid="session-status" data-status={status}>
+            <span className="relative shrink-0" data-testid="session-status" data-status={status}>
               <SessionStatusDot status={status} />
+              {/* 有会话提醒时同电脑「会话信息」按钮上的小圆点，点标题打开信息面板就能看到。 */}
+              {notices.length === 0 ? null : (
+                <span className="absolute -top-1 -right-1.5 size-1.5 rounded-full bg-warning" aria-hidden="true" data-testid="mobile-session-notice-dot" />
+              )}
             </span>
             <span className="flex min-w-0 flex-1 flex-col">
               <span className="truncate text-section font-semibold leading-tight text-foreground" data-testid="session-title">
@@ -370,9 +383,19 @@ export function MobileSessionHeader({
             {projectRoot === "" ? null : (
               <>
                 <dt className="text-subtle-foreground">{mobile.directory}</dt>
-                <dd className="m-0 flex min-w-0 items-center gap-1.5 font-mono text-caption text-muted-foreground" title={projectRoot}>
-                  <FolderGit2Icon className="size-3.5 shrink-0" aria-hidden="true" />
-                  <span className="truncate">{folder}</span>
+                <dd className="m-0 flex min-w-0 items-start gap-1.5 font-mono text-caption text-muted-foreground" data-testid="mobile-session-directory">
+                  <FolderGit2Icon className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                  {/* 手机上没有悬停看全路径：直接显示完整路径并换行。 */}
+                  <span className="min-w-0 [overflow-wrap:anywhere]">{projectRoot}</span>
+                </dd>
+              </>
+            )}
+
+            {onWorkMode === undefined ? null : (
+              <>
+                <dt className="text-subtle-foreground">{mobile.workMode}</dt>
+                <dd className="m-0 min-w-0 text-caption text-muted-foreground" data-testid="mobile-session-work-mode-current">
+                  {currentWorkMode.workMode === "lead" ? t.acceptance.workMode.chip(workerNames) : t.acceptance.workMode.solo}
                 </dd>
               </>
             )}
@@ -428,11 +451,12 @@ export function MobileSessionHeader({
                 onNavigate={() => setWorkModeOpen(false)}
               />
             ) : null}
+            <p className="m-0 text-caption text-subtle-foreground" data-testid="mobile-work-mode-next-turn">{t.acceptance.workMode.nextTurn}</p>
             <BottomSheetFooter>
               <Button type="button" variant="secondary" className="h-11 flex-1" onClick={() => setWorkModeOpen(false)}>
                 {t.feedback.dialog.cancel}
               </Button>
-              <Button type="button" variant="primary" className="h-11 flex-1" loading={savingWorkMode} onClick={() => void saveWorkMode()}>
+              <Button type="button" variant="primary" className="h-11 flex-1" loading={savingWorkMode} disabled={workModeUnchanged} data-testid="mobile-work-mode-save" onClick={() => void saveWorkMode()}>
                 {mobile.renameSave}
               </Button>
             </BottomSheetFooter>

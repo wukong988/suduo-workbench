@@ -5,7 +5,7 @@ import type {
   RuntimeApprovalMode,
   SessionDto,
 } from "@suduo/client-contracts";
-import { CheckIcon } from "lucide-react";
+import { CheckIcon, Settings2Icon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../api/client.js";
 import type { ThreadSettings } from "../../event-projection/reducer.js";
@@ -80,6 +80,7 @@ export function MobileSessionSettingsSheet({
   usage = null,
   onSessionChange,
   onError,
+  onOpenSettings,
 }: {
   open: boolean;
   onOpenChange(open: boolean): void;
@@ -92,6 +93,8 @@ export function MobileSessionSettingsSheet({
   usage?: ContextUsage | null;
   onSessionChange(next: SessionDto): void;
   onError(cause: unknown): void;
+  /** 去这家 Agent 的设置页（同电脑模型菜单底部的「Codex 设置 / Agent 设置」）。 */
+  onOpenSettings?(agentId: string): void;
 }) {
   const t = useT();
   const text = t.conversation.mobile.composer;
@@ -176,6 +179,26 @@ export function MobileSessionSettingsSheet({
       : suDuoDefault !== null
         ? findModel(suDuoDefault)?.displayName || prettifyAgentModel(suDuoDefault, t)
         : modelText.followAgentDefault(agentName);
+  // 推理强度「跟随默认」后面的说明，同电脑模型菜单。
+  // SuDuo 的默认推理强度是配着默认模型设的：换了别的模型时，只在确知它支持这一档时才套用（同电脑与服务端规则）。
+  const defaultEffort =
+    agentDefaults?.effort != null &&
+    (sessionModel === null ||
+      sessionModel === agentDefaults.model ||
+      (findModel(sessionModel)?.supportedReasoningEfforts.includes(agentDefaults.effort) ?? false))
+      ? agentDefaults.effort
+      : null;
+  const followEffortNote = isCodex
+    ? defaultEffort !== null
+      ? effortLabel(defaultEffort, t)
+      : provider?.reasoningEffort
+        ? effortLabel(provider.reasoningEffort, t)
+        : ""
+    : agentDefaults === null
+      ? ""
+      : defaultEffort !== null
+        ? effortLabel(defaultEffort, t)
+        : modelText.followAgentDefault(agentName);
 
   const permissionChoices: readonly RuntimeApprovalMode[] =
     session.agent?.readOnlyCapable === true || session.approvalMode === "readonly" ? ["readonly", ...MODES] : MODES;
@@ -237,6 +260,11 @@ export function MobileSessionSettingsSheet({
                         <span>{modelText.loading}</span>
                       </div>
                     ) : null}
+                    {items !== null && modelOptions.length === 0 ? (
+                      <div className="flex min-h-11 items-center px-3.5 text-caption text-subtle-foreground" data-testid="mobile-model-load-failed">
+                        {modelText.loadFailed}
+                      </div>
+                    ) : null}
                     {modelOptions.map((option) => {
                       const active = sessionModel === option.model;
                       return (
@@ -285,7 +313,14 @@ export function MobileSessionSettingsSheet({
                             : "text-muted-foreground active:text-foreground",
                         )}
                       >
-                        {modelText.defaultEffort}
+                        <span className="flex flex-col items-center leading-tight">
+                          <span>{modelText.defaultEffort}</span>
+                          {followEffortNote === "" ? null : (
+                            <span className="max-w-full truncate text-caption font-normal text-subtle-foreground" data-testid="mobile-effort-follow-note">
+                              {followEffortNote}
+                            </span>
+                          )}
+                        </span>
                       </button>
                       {efforts.map((value) => {
                         const active = sessionEffort === value;
@@ -362,6 +397,21 @@ export function MobileSessionSettingsSheet({
                 </span>
               </div>
             ) : null}
+
+            {onOpenSettings === undefined ? null : (
+              <button
+                type="button"
+                data-testid="mobile-settings-open-agent"
+                onClick={() => {
+                  onOpenChange(false);
+                  onOpenSettings(session.agentId);
+                }}
+                className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-border bg-card px-3.5 text-left text-body text-foreground outline-none active:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Settings2Icon className="size-4.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate">{isCodex ? modelText.openSettings : modelText.openAgentSettings}</span>
+              </button>
+            )}
           </div>
         </BottomSheetContent>
       </BottomSheet>

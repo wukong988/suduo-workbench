@@ -314,3 +314,36 @@ describe("会话信息里的运维账号", () => {
     expect($("session-ops-accounts")?.textContent).toContain("运维账号：暂时查不到可用的个数");
   });
 });
+
+describe("手机端对等修复 F2：工具确认卡的「完全同意」", () => {
+  it("手机上非生产写的卡片也有「完全同意」，按危险操作先二次确认", async () => {
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      media: query,
+      matches: query === "(max-width: 767px)",
+      onchange: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      dispatchEvent: () => true,
+    })) as typeof window.matchMedia;
+    try {
+      const onDecide = vi.fn().mockResolvedValue(undefined);
+      await render(<ApprovalDock approvals={[card(preview())]} onDecide={onDecide} />);
+      const fullConsent = $("approval-accept-session");
+      expect(fullConsent).not.toBeNull();
+      await act(async () => fullConsent?.click());
+      // 手机上运维卡按危险操作处理：先二次确认，确认后才提交「完全同意」。
+      expect(onDecide).not.toHaveBeenCalled();
+      const confirm = document.querySelector('[data-testid="confirm-dialog"]');
+      expect(confirm).not.toBeNull();
+      const confirmButtons = confirm!.querySelectorAll<HTMLButtonElement>("button");
+      await act(async () => confirmButtons[confirmButtons.length - 1]!.click());
+      expect(onDecide).toHaveBeenCalledWith(expect.objectContaining({ id: "ap-ops" }), "acceptForSession", "acceptForSession");
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+});
+

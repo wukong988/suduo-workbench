@@ -717,14 +717,6 @@ export const conversation = {
       filterAndSearch: "搜索与筛选",
       activeFilterClear: "清除筛选",
       projectSession: "项目会话",
-      newSessionTitle: "新建会话",
-      newSessionScope: "关联范围",
-      newSessionProjectOnly: "项目会话（不关联需求）",
-      newSessionFirstMessage: "第一句话（可选）",
-      newSessionFirstMessagePlaceholder: "说说要让 Agent 做什么…",
-      newSessionStart: "开始会话",
-      newSessionNeedDir: "该项目尚未关联本机代码目录，请在 Mac 端完成目录关联。",
-      newSessionFailed: "没能新建会话",
     },
     header: {
       back: "返回",
@@ -775,6 +767,8 @@ export const conversation = {
       queueManage: "管理",
       queueTitle: "排队中的消息",
       placeholder: "发消息…",
+      runningHint: "正在运行：发送会立即发出",
+      recallLast: "取回上一条",
     },
   },
 };

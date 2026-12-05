@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 1673,
+  "total": 1681,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -140,10 +140,12 @@
       "message-input",
       "mobile-camera-input",
       "mobile-composer",
+      "mobile-composer-enqueue",
       "mobile-composer-fallback-settings",
       "mobile-composer-palette",
       "mobile-composer-plus",
       "mobile-composer-row",
+      "mobile-composer-run-actions",
       "mobile-composer-settings-bar",
       "mobile-file-input",
       "mobile-gallery-input",
@@ -151,6 +153,7 @@
       "mobile-plus-file",
       "mobile-plus-gallery",
       "mobile-plus-mention",
+      "mobile-plus-recall",
       "mobile-plus-sheet",
       "mobile-plus-skills",
       "mobile-queue-bar",
@@ -1240,25 +1243,24 @@
       "session-end-stale-days",
       "session-end-stale-dialog"
     ],
-    "web/src/features/sessions/MobileNewSessionSheet.tsx": [
-      "mobile-new-session-message",
-      "mobile-new-session-scope",
-      "mobile-new-session-sheet",
-      "mobile-new-session-submit"
-    ],
     "web/src/features/sessions/MobileSessionHeader.tsx": [
       "continue-session",
       "mobile-session-back",
+      "mobile-session-directory",
       "mobile-session-header",
       "mobile-session-info-action",
       "mobile-session-info-sheet",
       "mobile-session-inspector",
       "mobile-session-more",
+      "mobile-session-notice-dot",
       "mobile-session-rename-sheet",
       "mobile-session-subtitle",
       "mobile-session-title-trigger",
       "mobile-session-work-mode",
+      "mobile-session-work-mode-current",
       "mobile-session-work-mode-sheet",
+      "mobile-work-mode-next-turn",
+      "mobile-work-mode-save",
       "open-trial",
       "rename-session",
       "review-session",
@@ -1274,11 +1276,14 @@
       "side-requirement-entry"
     ],
     "web/src/features/sessions/MobileSessionSettingsSheet.tsx": [
+      "mobile-effort-follow-note",
       "mobile-effort-option",
+      "mobile-model-load-failed",
       "mobile-model-option",
       "mobile-permission-option",
       "mobile-session-settings-sheet",
-      "mobile-settings-context"
+      "mobile-settings-context",
+      "mobile-settings-open-agent"
     ],
     "web/src/features/sessions/MobileSessionSwipeRow.tsx": [
       "mobile-session-filter-sheet",
@@ -1287,6 +1292,7 @@
       "mobile-session-source-option",
       "session-row",
       "session-row-agent",
+      "session-row-details",
       "session-row-title",
       "session-swipe-archive",
       "session-swipe-content",
