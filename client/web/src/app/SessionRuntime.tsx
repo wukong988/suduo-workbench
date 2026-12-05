@@ -447,12 +447,14 @@ export function SessionRuntime(props: {
     }, "replace");
   }, []);
 
+  /** 组内会话打开检查面板默认看「成员」，其余看「改动」（同电脑右栏的默认标签）；组内判定在下面算出后写进来。 */
+  const groupSessionRef = useRef(false);
   const toggleInspector = useCallback(() => {
     if (phone) {
       if (mobileUrl.panel !== null || drawerOpen) {
         closeMobileInspector();
       } else {
-        openMobilePanel("changes");
+        openMobilePanel(groupSessionRef.current ? "members" : "changes");
       }
       return;
     }
@@ -627,6 +629,7 @@ export function SessionRuntime(props: {
     canQueryMembers &&
     (session.workMode === "lead" || session.relation === "delegate" || (membersData?.delegationCount ?? 0) > 0);
   const membersCount = membersData === null ? undefined : 1 + membersData.workers.length;
+  groupSessionRef.current = isGroupSession;
 
   /**
    * 空闲执行成员空状态的信息（R5.6）：
@@ -1471,6 +1474,8 @@ export function SessionRuntime(props: {
   // 手机档 URL 与文件查看器同步：`&file=` 出现时加载对应 diff / preview，消失时关闭文件页。
   const openPreviewSyncRef = useRef(openPreview);
   openPreviewSyncRef.current = openPreview;
+  const drawerRef = useRef(drawer);
+  drawerRef.current = drawer;
   const openDiffSyncRef = useRef(openDiff);
   openDiffSyncRef.current = openDiff;
   useEffect(() => {
@@ -1485,7 +1490,13 @@ export function SessionRuntime(props: {
       return;
     }
     if (mobileUrl.view === "patch") {
-      // patch 内容在内存里由审批坞直接写入 drawer，无需按路径拉接口。
+      // patch 内容在内存里由审批坞直接写入 drawer，无需按路径拉接口；刷新后内存里没有了，就退回检查面板列表，不停在空白页。
+      if (drawerRef.current?.mode !== "patch") {
+        writeMobileInspectorUrl((params) => {
+          params.delete("file");
+          params.delete("fileView");
+        }, "replace");
+      }
       return;
     }
     const desiredMode: "diff" | "preview" =
@@ -2301,7 +2312,7 @@ export function SessionRuntime(props: {
               notices={infoNotices}
               onRename={(title) => void renameSession(title)}
               onOpenRequirement={() => openMobilePanel("requirement")}
-              onOpenInspector={() => openMobilePanel("changes")}
+              onOpenInspector={() => openMobilePanel(isGroupSession ? "members" : "changes")}
               onNavigate={navigateInApp}
               {...(session.kind === "normal" && session.state !== "deleted" && referencesSessions ? { onContinue: () => setContinueOpen(true) } : {})}
               {...(session.kind === "normal" && session.state !== "deleted" && session.relation !== "review" && referencesSessions ? { onReview: () => setReviewOpen(true) } : {})}

@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 1681,
+  "total": 1686,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -308,6 +308,7 @@
       "members-current-task",
       "members-error",
       "members-footer",
+      "members-history-actions",
       "members-history-block",
       "members-history-diff",
       "members-history-item",
@@ -392,7 +393,11 @@
       "verdict-file",
       "verdict-issue",
       "verdict-issue-problem",
-      "verdict-sheet"
+      "verdict-phone-tabs",
+      "verdict-sheet",
+      "verdict-tab-diff",
+      "verdict-tab-files",
+      "verdict-tab-verdict"
     ],
     "web/src/features/collab/WorkModeChoice.tsx": [
       "work-mode",

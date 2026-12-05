@@ -121,6 +121,8 @@ export const acceptance = {
     title: "Verdict",
     description: (agent: string) => `Changes by ${agent}. Your verdict overrides the lead's.`,
     files: "Files",
+    diffTab: "Diff",
+    verdictTab: "Verdict",
     noFiles: "No file changes seen.",
     noDiff: "There's no change content to show for this file.",
     diffTruncated: (shown: number, total: number) => `Showing the first ${shown} of ${total} lines. See the child session or the file for the rest.`,

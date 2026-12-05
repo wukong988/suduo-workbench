@@ -92,6 +92,7 @@ const {
 const { MembersPanel, resetMembersPanelViewState } = await import("../src/features/collab/MembersPanel.js");
 const { MemberEmptyState } = await import("../src/features/collab/MemberEmptyState.js");
 const { DelegatedBar } = await import("../src/features/collab/DelegatedBar.js");
+const { VerdictSheet } = await import("../src/features/collab/VerdictSheet.js");
 const { SessionRuntime } = await import("../src/app/SessionRuntime.js");
 const { TooltipProvider } = await import("@/components/ui/tooltip");
 const { applyLocalePreference } = await import("../src/i18n/locale.js");
@@ -927,3 +928,58 @@ describe("空闲成员空状态、输入框不可用与 DelegatedBar 文案", ()
     expect(elEn.querySelector('[data-testid="delegated-back"]')?.textContent).toContain("Back to main thread");
   });
 });
+
+describe("手机端对等修复 F3：验收面板与历史任务行", () => {
+  const phoneMatchMedia = ((query: string) => ({
+    media: query,
+    matches: query === "(max-width: 767px)",
+    onchange: null,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    addListener: () => undefined,
+    removeListener: () => undefined,
+    dispatchEvent: () => true,
+  })) as typeof window.matchMedia;
+
+  it("验收面板手机上全屏单栏：「文件 / 差异 / 结论」标签，点文件切到差异，差异用手机差异视图", async () => {
+    const original = window.matchMedia;
+    window.matchMedia = phoneMatchMedia;
+    try {
+      apiMocks.delegationChanges.mockResolvedValue({
+        files: [
+          { path: "src/a.ts", kind: "update", additions: 1, deletions: 1, outOfScope: false, dependency: false, issues: [], diff: "@@ -1 +1 @@\n-old\n+new\n" },
+        ],
+      });
+      await render(<VerdictSheet delegation={makeDelegation({ status: "completed" })} onClose={vi.fn()} />);
+      expect(document.querySelector('[data-testid="verdict-phone-tabs"]')).not.toBeNull();
+      const file = document.querySelector<HTMLButtonElement>('[data-testid="verdict-file"]');
+      expect(file).not.toBeNull();
+      await act(async () => file?.click());
+      expect(document.querySelector('[data-testid="verdict-tab-diff"]')?.getAttribute("aria-selected")).toBe("true");
+      expect(document.querySelector('[data-testid="mobile-diff-view"]')).not.toBeNull();
+      await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="verdict-tab-verdict"]')?.click());
+      const confirm = document.querySelector<HTMLButtonElement>('[data-testid="verdict-confirm"]');
+      expect(confirm?.closest(".hidden")).toBeNull();
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+
+  it("历史任务行手机上状态常显，「打开 / 看改动」放在行下面一排", async () => {
+    const original = window.matchMedia;
+    window.matchMedia = phoneMatchMedia;
+    try {
+      const el = await render(<MembersPanel sessionId="lead-1" activeSessionId="lead-1" />);
+      const toggle = el.querySelector<HTMLButtonElement>('[data-testid="members-history-toggle"]');
+      if (toggle === null) return;
+      await act(async () => toggle.click());
+      const actions = el.querySelector<HTMLElement>('[data-testid="members-history-actions"]');
+      expect(actions).not.toBeNull();
+      expect(actions?.className).not.toContain("absolute");
+      expect(actions?.className).not.toContain("opacity-0");
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+});
+

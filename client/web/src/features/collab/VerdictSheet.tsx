@@ -16,6 +16,8 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import { MobileDiffView } from "../../components/MobileDiffView.js";
+import { useLayoutTier } from "../../ui/layout-tier.js";
 
 interface IssueDraft {
   key: number;
@@ -49,6 +51,9 @@ export function VerdictSheet({ delegation, onClose }: { delegation: DelegationDt
   const [saving, setSaving] = useState(false);
   const [invalid, setInvalid] = useState(false);
   const childGone = delegation.childSessionId === null;
+  // 手机：全屏单栏，顶部「文件 / 差异 / 结论」三个标签一次看一个（手机端对等修复 F3）。
+  const phone = useLayoutTier() === "phone";
+  const [phoneTab, setPhoneTab] = useState<"files" | "diff" | "verdict">("files");
 
   const submit = async () => {
     const list: DelegationIssueInput[] = issues
@@ -78,7 +83,7 @@ export function VerdictSheet({ delegation, onClose }: { delegation: DelegationDt
 
   return (
     <Sheet open onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="w-[min(980px,96vw)]" data-testid="verdict-sheet">
+      <SheetContent className={phone ? "w-screen max-w-none" : "w-[min(980px,96vw)]"} data-testid="verdict-sheet">
         <div className="flex flex-col gap-0.5 border-b border-border px-5 py-3 pr-12">
           <SheetTitle className="m-0 truncate text-h3 font-semibold">
             {text.title} · {delegation.task}
@@ -86,8 +91,27 @@ export function VerdictSheet({ delegation, onClose }: { delegation: DelegationDt
           <SheetDescription className="m-0 text-small text-muted-foreground">{text.description(delegation.agentName)}</SheetDescription>
         </div>
 
-        <div className="grid min-h-0 flex-1 grid-cols-[minmax(200px,260px)_minmax(0,1fr)]">
-          <div className="min-h-0 overflow-y-auto border-r border-border py-2" aria-label={text.files}>
+        {phone ? (
+          <div className="flex shrink-0 border-b border-border" role="tablist" data-testid="verdict-phone-tabs">
+            <button type="button" role="tab" aria-selected={phoneTab === "files"} data-testid="verdict-tab-files" onClick={() => setPhoneTab("files")} className={phoneTabClass(phoneTab === "files")}>
+              {text.files}
+            </button>
+            <button type="button" role="tab" aria-selected={phoneTab === "diff"} data-testid="verdict-tab-diff" onClick={() => setPhoneTab("diff")} className={phoneTabClass(phoneTab === "diff")}>
+              {text.diffTab}
+            </button>
+            <button type="button" role="tab" aria-selected={phoneTab === "verdict"} data-testid="verdict-tab-verdict" onClick={() => setPhoneTab("verdict")} className={phoneTabClass(phoneTab === "verdict")}>
+              {text.verdictTab}
+            </button>
+          </div>
+        ) : null}
+
+        <div
+          className={cn(
+            "grid min-h-0 flex-1",
+            phone ? (phoneTab === "verdict" ? "hidden" : "grid-cols-1") : "grid-cols-[minmax(200px,260px)_minmax(0,1fr)]",
+          )}
+        >
+          <div className={cn("min-h-0 overflow-y-auto py-2", phone ? (phoneTab === "files" ? "" : "hidden") : "border-r border-border")} aria-label={text.files}>
             {changes.isPending ? (
               <div className="flex flex-col gap-2 px-3">
                 <Skeleton className="h-6" />
@@ -107,12 +131,15 @@ export function VerdictSheet({ delegation, onClose }: { delegation: DelegationDt
                       <button
                         type="button"
                         className={cn(
-                          "flex w-full flex-col gap-1 px-3 py-1.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                          "flex w-full flex-col gap-1 px-3 py-1.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset max-md:min-h-11 max-md:py-2.5",
                           current?.path === file.path && "bg-muted",
                         )}
                         aria-current={current?.path === file.path}
                         data-testid="verdict-file"
-                        onClick={() => setPicked(file.path)}
+                        onClick={() => {
+                          setPicked(file.path);
+                          if (phone) setPhoneTab("diff");
+                        }}
                       >
                         <span className="flex min-w-0 items-baseline gap-2">
                           <span className="min-w-0 truncate font-mono text-caption text-foreground" title={file.path}>
@@ -138,7 +165,7 @@ export function VerdictSheet({ delegation, onClose }: { delegation: DelegationDt
               </ul>
             )}
           </div>
-          <div className="min-h-0 overflow-auto bg-card" data-testid="verdict-diff">
+          <div className={cn("min-h-0 overflow-auto bg-card", phone && phoneTab !== "diff" && "hidden")} data-testid="verdict-diff">
             {current === null ? null : (
               <>
                 {current.issues.map((issue) => (
@@ -148,13 +175,24 @@ export function VerdictSheet({ delegation, onClose }: { delegation: DelegationDt
                     <span className="min-w-0 break-words">{issue.problem}</span>
                   </p>
                 ))}
-                {current.diff.trim() === "" ? <p className="m-0 p-4 text-small text-subtle-foreground">{text.noDiff}</p> : <DiffLines diff={current.diff} />}
+                {current.diff.trim() === "" ? (
+                  <p className="m-0 p-4 text-small text-subtle-foreground">{text.noDiff}</p>
+                ) : phone ? (
+                  <MobileDiffView mode="patch" patch={current.diff} path={current.path} />
+                ) : (
+                  <DiffLines diff={current.diff} />
+                )}
               </>
             )}
           </div>
         </div>
 
-        <div className="flex max-h-[46%] flex-col gap-3 overflow-y-auto border-t border-border px-5 py-3">
+        <div
+          className={cn(
+            "flex flex-col gap-3 overflow-y-auto border-t border-border px-5 py-3",
+            phone ? (phoneTab === "verdict" ? "min-h-0 flex-1 px-4" : "hidden") : "max-h-[46%]",
+          )}
+        >
           <div className="flex flex-wrap items-center gap-3">
             <span className="text-small font-medium text-foreground" id="verdict-label">
               {text.yours}
@@ -303,5 +341,13 @@ function DiffLines({ diff }: { diff: string }) {
         </div>
       ))}
     </pre>
+  );
+}
+
+/** 手机验收面板顶部标签的样式（选中时主色下划线）。 */
+function phoneTabClass(selected: boolean): string {
+  return cn(
+    "min-h-11 flex-1 border-b-2 text-small font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+    selected ? "border-primary text-primary-text" : "border-transparent text-muted-foreground",
   );
 }

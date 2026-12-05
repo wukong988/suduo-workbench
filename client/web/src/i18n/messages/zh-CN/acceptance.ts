@@ -122,6 +122,8 @@ export const acceptance = {
     title: "验收",
     description: (agent: string) => `${agent} 的改动。你的结论会盖过主理 Agent 的。`,
     files: "文件",
+    diffTab: "差异",
+    verdictTab: "结论",
     noFiles: "没有看到文件改动。",
     noDiff: "这个文件没有可显示的改动内容。",
     diffTruncated: (shown: number, total: number) => `只显示前 ${shown} 行，共 ${total} 行。完整内容在子会话或文件里看。`,
