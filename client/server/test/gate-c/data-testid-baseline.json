@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 1671,
+  "total": 1673,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -95,7 +95,8 @@
       "project-settings-tab"
     ],
     "web/src/app/shell/ProjectSwitcher.tsx": [
-      "project-switcher"
+      "project-switcher",
+      "project-switcher-inline"
     ],
     "web/src/app/shell/ShortcutsDialog.tsx": [
       "shortcuts-dialog"
@@ -874,6 +875,9 @@
       "create-requirement-dialog",
       "form-dialog-discard",
       "mobile-create-requirement-submit"
+    ],
+    "web/src/features/requirements/components/DirectoryPicker.tsx": [
+      "directory-picker-enter"
     ],
     "web/src/features/requirements/components/ListView.tsx": [
       "requirement-action-assignee",

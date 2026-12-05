@@ -7,7 +7,14 @@ import { useT } from "../../i18n/provider.js";
 import { isUsable, localAgentsQuery } from "../agents/queries.js";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  AdaptiveDialog as Dialog,
+  AdaptiveDialogContent as DialogContent,
+  AdaptiveDialogDescription as DialogDescription,
+  AdaptiveDialogFooter as DialogFooter,
+  AdaptiveDialogHeader as DialogHeader,
+  AdaptiveDialogTitle as DialogTitle,
+} from "@/components/ui/adaptive-dialog";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";

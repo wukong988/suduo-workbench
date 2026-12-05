@@ -75,6 +75,8 @@ export function SelectionToolbar({
   const actionsRef = useRef(actions);
   const resolveRef = useRef(resolve);
   const toolbarRef = useRef<HTMLDivElement>(null);
+  /** 手指 / 指针正按在浮条上：触屏点按钮时选区会先收起，这期间保留浮条与快照，点击才落得到按钮上。 */
+  const pressingRef = useRef(false);
   actionsRef.current = actions;
   resolveRef.current = resolve;
 
@@ -94,6 +96,7 @@ export function SelectionToolbar({
       if (toolbarRef.current !== null && toolbarRef.current.contains(document.activeElement)) {
         return;
       }
+      if (pressingRef.current) return;
       setState(null);
       return;
     }
@@ -199,6 +202,19 @@ export function SelectionToolbar({
           : { top: state.top, left: state.left }
       }
       onKeyDown={onToolbarKeyDown}
+      onPointerDown={() => {
+        pressingRef.current = true;
+        const release = () => {
+          window.removeEventListener("pointerup", release, true);
+          window.removeEventListener("pointercancel", release, true);
+          // 等这次点按的 click 处理完再放开。
+          window.setTimeout(() => {
+            pressingRef.current = false;
+          }, 0);
+        };
+        window.addEventListener("pointerup", release, true);
+        window.addEventListener("pointercancel", release, true);
+      }}
       onBlur={(event) => {
         if (toolbarRef.current?.contains(event.relatedTarget as Node | null)) return;
         const selection = window.getSelection();
@@ -233,6 +249,7 @@ export function SelectionToolbar({
                 : "inline-flex h-7 items-center gap-1.5 rounded-sm px-2 text-caption font-medium text-foreground outline-none hover:bg-popover-hover focus-visible:ring-2 focus-visible:ring-ring",
             )}
             onMouseDown={(event) => event.preventDefault()}
+            onPointerDown={(event) => event.preventDefault()}
             onClick={() => {
               const snapshot = state.snapshot;
               setState(null);

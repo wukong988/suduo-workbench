@@ -5,7 +5,14 @@ import { reportFailure } from "../../feedback/report.js";
 import { useT } from "../../i18n/provider.js";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  AdaptiveDialog as Dialog,
+  AdaptiveDialogContent as DialogContent,
+  AdaptiveDialogDescription as DialogDescription,
+  AdaptiveDialogFooter as DialogFooter,
+  AdaptiveDialogHeader as DialogHeader,
+  AdaptiveDialogTitle as DialogTitle,
+} from "@/components/ui/adaptive-dialog";
 import { Spinner } from "@/components/ui/spinner";
 
 /** 拉取会话已完成的回合列表并维护勾选状态（会话快照与分享回合到讨论共用）。 */

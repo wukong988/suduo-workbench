@@ -4,7 +4,14 @@ import { CheckCircle2Icon, ExternalLinkIcon, LogInIcon, ShieldAlertIcon } from "
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  AdaptiveDialog as Dialog,
+  AdaptiveDialogContent as DialogContent,
+  AdaptiveDialogDescription as DialogDescription,
+  AdaptiveDialogFooter as DialogFooter,
+  AdaptiveDialogHeader as DialogHeader,
+  AdaptiveDialogTitle as DialogTitle,
+} from "@/components/ui/adaptive-dialog";
 import { Spinner } from "@/components/ui/spinner";
 import { useT } from "../../i18n/provider.js";
 import { invalidateLarkData } from "./connection.js";

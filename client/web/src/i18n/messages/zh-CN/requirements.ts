@@ -219,6 +219,7 @@ export const requirements = {
     listLabel: "目录",
     listLabelIn: (path: string) => `${path} 下的目录`,
     gitRepo: "Git 仓库",
+    enterFolder: (name: string) => `进入 ${name}`,
     truncated: "目录较多，只显示前 500 个。可以直接输入路径。",
     recent: "最近使用",
     checking: "正在检查…",

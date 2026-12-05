@@ -3,6 +3,7 @@ import {
   AlertTriangleIcon,
   CheckCircle2Icon,
   ChevronLeftIcon,
+  ChevronRightIcon,
   FolderGit2Icon,
   FolderIcon,
   HistoryIcon,
@@ -19,6 +20,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
+import { useLayoutTier } from "../../../ui/layout-tier.js";
 import { useT } from "../../../i18n/provider.js";
 import type { Messages } from "../../../i18n/messages/index.js";
 
@@ -47,6 +49,8 @@ export function DirectoryPicker({
 }) {
   const t = useT();
   const text = t.requirements.directoryPicker;
+  // 手机上没有双击和方向键：每行右侧给「进入」按钮逐层进子目录（手机端对等修复 F1）。
+  const phone = useLayoutTier() === "phone";
   // 已有选择时从它的上一级开始浏览，当前目录在列表里可见；否则从主目录开始。
   const [browsePath, setBrowsePath] = useState<string | undefined>(() => parentOf(value));
   const [manual, setManual] = useState(false);
@@ -149,7 +153,7 @@ export function DirectoryPicker({
           <Input
             id="directory-manual"
             autoFocus
-            className="font-mono"
+            className="font-mono max-md:text-[16px]"
             placeholder={purpose === "read" ? "/Users/you/skills/commit-style" : "/Users/you/code/order-center"}
             value={value}
             onChange={(event) => onChange(event.target.value)}
@@ -157,10 +161,11 @@ export function DirectoryPicker({
         </div>
       ) : (
         <div className="overflow-hidden rounded-md border border-border-strong">
-          <div className="flex h-9 items-center gap-1 border-b border-border bg-muted px-1.5">
+          <div className="flex h-9 items-center gap-1 border-b border-border bg-muted px-1.5 max-md:h-12">
             <Button
               size="icon-sm"
               variant="ghost"
+              className="max-md:size-11"
               aria-label={text.up}
               disabled={listing.data?.parent === null || listing.data === undefined}
               onClick={() => listing.data?.parent != null && browse(listing.data.parent, false)}
@@ -182,7 +187,7 @@ export function DirectoryPicker({
               ))}
             </nav>
           </div>
-          <div className="flex max-h-60 min-h-40 flex-col overflow-y-auto p-1">
+          <div className="flex max-h-60 min-h-40 flex-col overflow-y-auto p-1 max-md:max-h-[45dvh]">
             {listing.isPending ? (
               <div className="flex flex-col gap-2 p-2" aria-busy="true" aria-label={text.loading}>
                 <Skeleton className="h-3.5 w-1/2" />
@@ -220,7 +225,7 @@ export function DirectoryPicker({
                     aria-selected={selected}
                     tabIndex={index === active ? 0 : -1}
                     className={cn(
-                      "flex h-8 w-full shrink-0 cursor-default items-center gap-2 rounded-[5px] px-2 text-left text-small outline-none",
+                      "flex h-8 w-full shrink-0 cursor-default items-center gap-2 rounded-[5px] px-2 text-left text-small outline-none max-md:h-auto max-md:min-h-11 max-md:pr-0 max-md:text-body",
                       "hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring",
                       selected && "bg-primary-soft text-primary-text hover:bg-primary-soft",
                     )}
@@ -235,6 +240,20 @@ export function DirectoryPicker({
                     )}
                     <span className="flex-1 truncate">{entry.name}</span>
                     {entry.isGitRepo ? <span className="text-caption text-subtle-foreground">{text.gitRepo}</span> : null}
+                    {phone ? (
+                      <button
+                        type="button"
+                        aria-label={text.enterFolder(entry.name)}
+                        data-testid="directory-picker-enter"
+                        className="inline-flex size-11 shrink-0 items-center justify-center rounded-sm text-subtle-foreground outline-none active:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          browse(entry.path, false);
+                        }}
+                      >
+                        <ChevronRightIcon className="size-4.5" aria-hidden="true" />
+                      </button>
+                    ) : null}
                   </div>
                 );
               })}

@@ -10,7 +10,14 @@ import { useT } from "../../i18n/provider.js";
 import { showMessage } from "../../ui/message.js";
 import { SharedContentView } from "./SharedContentView.js";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  AdaptiveDialog as Dialog,
+  AdaptiveDialogContent as DialogContent,
+  AdaptiveDialogDescription as DialogDescription,
+  AdaptiveDialogFooter as DialogFooter,
+  AdaptiveDialogHeader as DialogHeader,
+  AdaptiveDialogTitle as DialogTitle,
+} from "@/components/ui/adaptive-dialog";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
@@ -150,7 +157,7 @@ export function SharedDraftDialog({ draftId, onClose }: { draftId: string; onClo
   const hits = draft?.secretHits ?? [];
   return (
     <Dialog open onOpenChange={(open) => (!open && busy === null ? onClose() : undefined)}>
-      <DialogContent size="lg" data-testid="shared-draft-dialog">
+      <DialogContent size="lg" mobileSize="full" data-testid="shared-draft-dialog">
         <DialogHeader>
           <DialogTitle>{text.dialog.title(kind)}</DialogTitle>
           <DialogDescription>{text.dialog.description}</DialogDescription>

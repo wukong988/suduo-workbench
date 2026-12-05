@@ -212,6 +212,7 @@ export const requirements = {
     listLabel: "Folders",
     listLabelIn: (path: string) => `Folders in ${path}`,
     gitRepo: "Git repository",
+    enterFolder: (name: string) => `Open ${name}`,
     truncated: "There are many folders, so only the first 500 are shown. You can enter a path instead.",
     recent: "Recent",
     checking: "Checking…",

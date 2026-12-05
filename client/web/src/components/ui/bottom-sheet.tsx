@@ -3,6 +3,7 @@ import { XIcon } from "lucide-react";
 import type { ComponentProps } from "react";
 import { cn } from "@/lib/utils";
 import { useT } from "@/i18n/provider";
+import { SheetLayerContext, sheetLayerZIndex, useSheetLayer } from "./sheet-layer";
 
 /**
  * 底部面板（手机端适配技术设计 §2.3，基于 vaul）：
@@ -13,6 +14,8 @@ function BottomSheet({
   shouldScaleBackground = false,
   ...props
 }: ComponentProps<typeof Drawer.Root>) {
+  // 已经在别的底部面板里时用 NestedRoot：里层打开、拖动都和外层协调，点里层不会关掉外层。
+  if (useSheetLayer() > 0) return <Drawer.NestedRoot {...props} />;
   return <Drawer.Root shouldScaleBackground={shouldScaleBackground} {...props} />;
 }
 
@@ -20,11 +23,13 @@ const BottomSheetTrigger = Drawer.Trigger;
 const BottomSheetPortal = Drawer.Portal;
 const BottomSheetClose = Drawer.Close;
 
-function BottomSheetOverlay({ className, ...props }: ComponentProps<typeof Drawer.Overlay>) {
+function BottomSheetOverlay({ className, style, ...props }: ComponentProps<typeof Drawer.Overlay>) {
+  const depth = useSheetLayer();
   return (
     <Drawer.Overlay
       data-slot="bottom-sheet-overlay"
       className={cn("fixed inset-0 z-60 bg-scrim", className)}
+      {...(depth > 0 ? { style: { ...style, zIndex: sheetLayerZIndex(depth) } } : style === undefined ? {} : { style })}
       {...props}
     />
   );
@@ -36,6 +41,7 @@ function BottomSheetContent({
   size = "auto",
   showHandle = true,
   showCloseButton = false,
+  style,
   ...props
 }: ComponentProps<typeof Drawer.Content> & {
   size?: "auto" | "full";
@@ -43,12 +49,14 @@ function BottomSheetContent({
   showCloseButton?: boolean;
 }) {
   const t = useT();
+  const depth = useSheetLayer();
   return (
     <BottomSheetPortal>
       <BottomSheetOverlay />
       <Drawer.Content
         data-slot="bottom-sheet-content"
         data-sheet-size={size}
+        {...(depth > 0 ? { style: { ...style, zIndex: sheetLayerZIndex(depth) } } : style === undefined ? {} : { style })}
         className={cn(
           "fixed inset-x-0 bottom-0 z-60 flex flex-col border-t border-border bg-popover text-popover-foreground shadow-dialog outline-none",
           "pb-(--safe-bottom)",
@@ -73,7 +81,7 @@ function BottomSheetContent({
           </Drawer.Close>
         ) : null}
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-4 pt-2 pb-4">
-          {children}
+          <SheetLayerContext.Provider value={depth + 1}>{children}</SheetLayerContext.Provider>
         </div>
       </Drawer.Content>
     </BottomSheetPortal>

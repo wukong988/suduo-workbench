@@ -15,6 +15,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useT } from "../../i18n/provider.js";
+import { useLayoutTier } from "../../ui/layout-tier.js";
 import { sessionFilterParam, sessionSourceParam, type SessionFilter } from "../../features/sessions/session-list.js";
 import { rememberProjectId, useCurrentProject } from "../project-context.js";
 import { requestProjectAction } from "./shell-actions.js";
@@ -95,6 +96,52 @@ export function ProjectSwitcher({ collapsed, onSelect }: { collapsed: boolean; o
   };
 
   const label = project === null ? (isLoading ? text.loading : text.empty) : project.name;
+  // 手机抽屉里不弹桌面浮层：就地展开项目列表（手机端对等修复 F1，审计 4-外壳 #2）。
+  const phone = useLayoutTier() === "phone";
+
+  const list = (
+    <Command>
+      <CommandInput placeholder={text.searchPlaceholder} className={phone ? "text-[16px]" : undefined} />
+      <CommandList className={phone ? "max-h-[50dvh]" : undefined}>
+        <CommandEmpty>{text.noMatch}</CommandEmpty>
+        {active.length === 0 ? null : (
+          <CommandGroup heading={text.projects}>
+            {active.map((item) => (
+              <CommandItem key={item.id} value={`${item.name} ${item.id}`} onSelect={() => select(item)} className={phone ? "min-h-11" : undefined}>
+                <ProjectMark project={item} size={20} />
+                <span className="flex-1 truncate">{item.name}</span>
+                {item.id === project?.id ? <CheckIcon className="size-4 text-primary-text!" /> : null}
+              </CommandItem>
+            ))}
+          </CommandGroup>
+        )}
+        {archived.length === 0 ? null : (
+          <CommandGroup heading={text.archived(archived.length)}>
+            {archived.map((item) => (
+              <CommandItem key={item.id} value={`${item.name} ${item.id}`} onSelect={() => select(item)} className={phone ? "min-h-11" : undefined}>
+                <ArchiveIcon />
+                <span className="flex-1 truncate text-muted-foreground">{item.name}</span>
+                {item.id === project?.id ? <CheckIcon className="size-4 text-primary-text!" /> : null}
+              </CommandItem>
+            ))}
+          </CommandGroup>
+        )}
+        <CommandSeparator />
+        <CommandGroup>
+          <CommandItem value={text.newProject} onSelect={() => runAction("create")} className={phone ? "min-h-11" : undefined}>
+            <PlusIcon />
+            {text.newProject}
+          </CommandItem>
+          {project === null ? null : (
+            <CommandItem value={text.manage} onSelect={() => runAction("manage")} className={phone ? "min-h-11" : undefined}>
+              <FolderCogIcon />
+              {text.manage}
+            </CommandItem>
+          )}
+        </CommandGroup>
+      </CommandList>
+    </Command>
+  );
 
   const trigger = (
     <button
@@ -120,6 +167,29 @@ export function ProjectSwitcher({ collapsed, onSelect }: { collapsed: boolean; o
     </button>
   );
 
+  if (phone) {
+    return (
+      <div className="flex flex-col" data-testid="project-switcher-inline">
+        <button
+          type="button"
+          aria-label={text.trigger(label)}
+          aria-expanded={open}
+          data-testid="project-switcher"
+          onClick={() => setOpen((value) => !value)}
+          className="flex min-h-12 w-full items-center gap-2.5 rounded-sm px-2 text-left text-foreground outline-none transition-colors active:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted"
+        >
+          <ProjectMark project={project} />
+          <span className="flex min-w-0 flex-1 flex-col leading-[18px]">
+            <span className="truncate text-body font-semibold">{label}</span>
+            <span className="text-caption text-subtle-foreground">SuDuo</span>
+          </span>
+          <ChevronsUpDownIcon className="size-4 shrink-0 text-subtle-foreground" />
+        </button>
+        {open ? <div className="mt-1 overflow-hidden rounded-md border border-border bg-card">{list}</div> : null}
+      </div>
+    );
+  }
+
   return (
     <Popover open={open} onOpenChange={setOpen}>
       {collapsed ? (
@@ -133,47 +203,7 @@ export function ProjectSwitcher({ collapsed, onSelect }: { collapsed: boolean; o
         <PopoverTrigger asChild>{trigger}</PopoverTrigger>
       )}
       <PopoverContent align="start" className="w-[280px] p-0" side={collapsed ? "right" : "bottom"}>
-        <Command>
-          <CommandInput placeholder={text.searchPlaceholder} />
-          <CommandList>
-            <CommandEmpty>{text.noMatch}</CommandEmpty>
-            {active.length === 0 ? null : (
-              <CommandGroup heading={text.projects}>
-                {active.map((item) => (
-                  <CommandItem key={item.id} value={`${item.name} ${item.id}`} onSelect={() => select(item)}>
-                    <ProjectMark project={item} size={20} />
-                    <span className="flex-1 truncate">{item.name}</span>
-                    {item.id === project?.id ? <CheckIcon className="size-4 text-primary-text!" /> : null}
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            )}
-            {archived.length === 0 ? null : (
-              <CommandGroup heading={text.archived(archived.length)}>
-                {archived.map((item) => (
-                  <CommandItem key={item.id} value={`${item.name} ${item.id}`} onSelect={() => select(item)}>
-                    <ArchiveIcon />
-                    <span className="flex-1 truncate text-muted-foreground">{item.name}</span>
-                    {item.id === project?.id ? <CheckIcon className="size-4 text-primary-text!" /> : null}
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            )}
-            <CommandSeparator />
-            <CommandGroup>
-              <CommandItem value={text.newProject} onSelect={() => runAction("create")}>
-                <PlusIcon />
-                {text.newProject}
-              </CommandItem>
-              {project === null ? null : (
-                <CommandItem value={text.manage} onSelect={() => runAction("manage")}>
-                  <FolderCogIcon />
-                  {text.manage}
-                </CommandItem>
-              )}
-            </CommandGroup>
-          </CommandList>
-        </Command>
+        {list}
       </PopoverContent>
     </Popover>
   );

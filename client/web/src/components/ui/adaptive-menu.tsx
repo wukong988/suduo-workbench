@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { Slot } from "@radix-ui/react-slot";
 import { Drawer } from "vaul";
 import { cn } from "@/lib/utils";
 import { useT } from "@/i18n/provider";
@@ -30,6 +31,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "./dropdown-menu";
+import { SheetLayerContext, sheetLayerZIndex, useSheetLayer } from "./sheet-layer";
 
 /**
  * 自适应菜单（手机端适配技术设计 §2.3）：
@@ -63,6 +65,7 @@ function AdaptiveMenu({
   ...rest
 }: ComponentProps<typeof DropdownMenu>) {
   const phone = useLayoutTier() === "phone";
+  const depth = useSheetLayer();
   const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen);
   const [activeSub, setActiveSub] = useState<{ id: string; title: ReactNode } | null>(null);
   const [submenuHost, setSubmenuHost] = useState<HTMLDivElement | null>(null);
@@ -98,11 +101,19 @@ function AdaptiveMenu({
     );
   }
 
+  // 手机上的菜单一律是模态底部面板（带遮罩、不点穿）：调用方为电脑下拉菜单传的 modal={false} 不适用。
+  // 已在别的底部面板里时用 NestedRoot，点菜单项不会把外层面板当成「点到外面」关掉。
   return (
     <PhoneMenuContext.Provider value={ctx}>
-      <Drawer.Root open={open} onOpenChange={setOpen} shouldScaleBackground={false} modal={modal ?? true}>
-        {children}
-      </Drawer.Root>
+      {depth > 0 ? (
+        <Drawer.NestedRoot open={open} onOpenChange={setOpen}>
+          {children}
+        </Drawer.NestedRoot>
+      ) : (
+        <Drawer.Root open={open} onOpenChange={setOpen} shouldScaleBackground={false} modal>
+          {children}
+        </Drawer.Root>
+      )}
     </PhoneMenuContext.Provider>
   );
 }
@@ -146,6 +157,7 @@ function AdaptiveMenuContent({
 }) {
   const phone = useLayoutTier() === "phone";
   const menu = useContext(PhoneMenuContext);
+  const depth = useSheetLayer();
   const t = useT();
 
   if (!phone) {
@@ -163,12 +175,14 @@ function AdaptiveMenuContent({
   }
 
   const activeSub = menu?.activeSub ?? null;
+  const layerStyle = depth > 0 ? { zIndex: sheetLayerZIndex(depth) } : undefined;
 
   return (
     <Drawer.Portal>
-      <Drawer.Overlay className="fixed inset-0 z-60 bg-scrim" />
+      <Drawer.Overlay className="fixed inset-0 z-60 bg-scrim" {...(layerStyle === undefined ? {} : { style: layerStyle })} />
       <Drawer.Content
         data-slot="adaptive-menu-sheet"
+        {...(layerStyle === undefined ? {} : { style: layerStyle })}
         className={cn(
           "fixed inset-x-0 bottom-0 z-60 flex max-h-[90dvh] flex-col rounded-t-[16px] border-t border-border bg-popover text-popover-foreground shadow-dialog outline-none",
           "pb-(--safe-bottom)",
@@ -216,12 +230,14 @@ function AdaptiveMenuContent({
         )}
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1.5">
-          <div role="menu" className={cn("flex flex-col", activeSub !== null && "hidden")}>
-            {children}
-          </div>
-          {activeSub !== null ? (
-            <div ref={(el) => menu?.setSubmenuHost(el)} role="menu" className="flex flex-col" />
-          ) : null}
+          <SheetLayerContext.Provider value={depth + 1}>
+            <div role="menu" className={cn("flex flex-col", activeSub !== null && "hidden")}>
+              {children}
+            </div>
+            {activeSub !== null ? (
+              <div ref={(el) => menu?.setSubmenuHost(el)} role="menu" className="flex flex-col" />
+            ) : null}
+          </SheetLayerContext.Provider>
         </div>
       </Drawer.Content>
     </Drawer.Portal>
@@ -234,6 +250,7 @@ function AdaptiveMenuItem({
   disabled,
   onSelect,
   onClick,
+  asChild,
   children,
   ...props
 }: ComponentProps<typeof DropdownMenuItem>) {
@@ -248,6 +265,7 @@ function AdaptiveMenuItem({
         {...(disabled === undefined ? {} : { disabled })}
         {...(onSelect === undefined ? {} : { onSelect })}
         {...(onClick === undefined ? {} : { onClick })}
+        {...(asChild === undefined ? {} : { asChild })}
         {...props}
       >
         {children}
@@ -257,18 +275,23 @@ function AdaptiveMenuItem({
 
   const forwardedTestId = (props as Record<string, unknown>)["data-testid"];
   const testIdSpread = typeof forwardedTestId === "string" ? { "data-testid": forwardedTestId } : {};
+  // asChild（菜单项本身是链接）时把行的样式与点击合到子元素上，不再渲染 <button><a> 嵌套。
+  const Comp = asChild === true ? Slot : "button";
 
   return (
-    <button
-      type="button"
+    <Comp
+      {...(asChild === true ? {} : { type: "button" as const, disabled })}
+      {...(asChild === true && disabled === true ? { "aria-disabled": true } : {})}
       role="menuitem"
-      disabled={disabled}
       data-variant={variant}
       data-slot="adaptive-menu-item"
       title={props.title}
       {...testIdSpread}
       onClick={(event) => {
-        if (disabled) return;
+        if (disabled) {
+          event.preventDefault();
+          return;
+        }
         onClick?.(event as unknown as Parameters<NonNullable<typeof onClick>>[0]);
         const synthetic = new Event("select", { cancelable: true });
         onSelect?.(synthetic);
@@ -284,7 +307,7 @@ function AdaptiveMenuItem({
       )}
     >
       {children}
-    </button>
+    </Comp>
   );
 }
 

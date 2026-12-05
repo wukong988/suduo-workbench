@@ -4,7 +4,14 @@ import { useState } from "react";
 import { useT } from "../../i18n/provider.js";
 import { formatDateTime } from "../../ui/format.js";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  AdaptiveDialog as Dialog,
+  AdaptiveDialogContent as DialogContent,
+  AdaptiveDialogDescription as DialogDescription,
+  AdaptiveDialogFooter as DialogFooter,
+  AdaptiveDialogHeader as DialogHeader,
+  AdaptiveDialogTitle as DialogTitle,
+} from "@/components/ui/adaptive-dialog";
 
 /**
  * 项目 AI 规范有新版本（多 Agent 协作 S11，需求 4.8）：会话用的版本比项目当前的旧（或开工时还没有）时提示。
