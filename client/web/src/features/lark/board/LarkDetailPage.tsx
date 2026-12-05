@@ -52,6 +52,7 @@ export function LarkDetailPage({ projectId, recordId, search }: { projectId: str
   const phone = useLayoutTier() === "phone";
   const navigate = useNavigate();
   const [moreOpen, setMoreOpen] = useState(false);
+  const [sessionsOpen, setSessionsOpen] = useState(true);
   const fromList = useRouterState({ select: (state) => state.location.state.fromList === true });
   const connection = useLarkConnection();
   const ready = connection.data?.kind === "signed_in";
@@ -179,6 +180,27 @@ export function LarkDetailPage({ projectId, recordId, search }: { projectId: str
               <LarkRooms row={row} />
             </div>
 
+            {/* 本机会话单独一张卡、默认展开（同 SuDuo 需求详情；电脑详情右栏里它是常显的；手机端对等修复 F4） */}
+            <section className="overflow-hidden rounded-lg border border-border bg-card" data-testid="lark-mobile-sessions-section">
+              <button
+                type="button"
+                aria-expanded={sessionsOpen}
+                onClick={() => setSessionsOpen((current) => !current)}
+                className="flex min-h-12 w-full items-center gap-2 px-4 py-2.5 text-left outline-none active:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <span className="text-section font-semibold text-foreground">{t.larkBoard.session.rail.sessions}</span>
+                <ChevronDownIcon
+                  className={cn("ml-auto size-4 text-subtle-foreground transition-transform", sessionsOpen && "rotate-180")}
+                  aria-hidden="true"
+                />
+              </button>
+              {sessionsOpen ? (
+                <div className="border-t border-border px-4 py-3">
+                  <LocalSessions projectId={projectId} larkRow={{ recordId, tableId: search.table }} />
+                </div>
+              ) : null}
+            </section>
+
             <section className="overflow-hidden rounded-lg border border-border bg-card">
               <button
                 type="button"
@@ -196,10 +218,6 @@ export function LarkDetailPage({ projectId, recordId, search }: { projectId: str
                 <div className="flex flex-col gap-5 border-t border-border px-4 py-3.5">
                   <LocalDirectory projectId={projectId} />
                   {anchor === null ? null : <RelatedDocs projectId={projectId} requirementKey={anchorCode(anchor)} headingLevel={2} />}
-                  <section className="flex flex-col gap-2">
-                    <h2 className="m-0 text-small font-semibold">{t.larkBoard.session.rail.sessions}</h2>
-                    <LocalSessions projectId={projectId} larkRow={{ recordId, tableId: search.table }} />
-                  </section>
                   {anchor === null ? null : <AiCollabSection target={{ kind: "external", externalItemId: anchor.id }} />}
                 </div>
               ) : null}

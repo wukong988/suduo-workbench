@@ -219,6 +219,16 @@ export function LarkRequirementsPage({ projectId, config }: { projectId: string;
     [navigate, projectId],
   );
 
+  // 手机上没有速览：带 ?lark= 的分享链接直接换成这条记录的详情页（手机端对等修复 F4）。
+  useEffect(() => {
+    if (!phone || search.lark === undefined) return;
+    void navigate({
+      to: "/p/$projectId/requirements/lark/$recordId",
+      params: { projectId, recordId: search.lark },
+      replace: true,
+    });
+  }, [phone, search.lark, navigate, projectId]);
+
   const elements = () => Array.from(viewRef.current?.querySelectorAll<HTMLElement>("[data-lark-record-id]") ?? []);
   const neighbour = (id: string | null, delta: 1 | -1): HTMLElement | null => {
     const list = elements();
@@ -323,13 +333,30 @@ export function LarkRequirementsPage({ projectId, config }: { projectId: string;
                 window.open(tableUrl, "_blank", "noopener,noreferrer");
               },
             },
+            // 同电脑顶栏的「在 Lark 里新建」与「⋯ › 项目设置」（手机端对等修复 F4）。
+            {
+              id: "lark-create",
+              label: text.page.createInLark,
+              icon: <PlusIcon className="size-4" aria-hidden="true" />,
+              onSelect: () => {
+                window.open(tableUrl, "_blank", "noopener,noreferrer");
+              },
+            },
+            {
+              id: "lark-project-settings",
+              label: t.requirements.page.projectSettings,
+              icon: <SettingsIcon className="size-4" aria-hidden="true" />,
+              onSelect: () => requestProjectAction("manage", { tab: "board" }),
+            },
           ]
         : undefined,
-    [phone, ready, refresh, refreshing, tableUrl, text.page.openInLark, text.page.refresh],
+    [phone, ready, refresh, refreshing, tableUrl, text.page.openInLark, text.page.refresh, text.page.createInLark, t.requirements.page.projectSettings],
   );
 
   usePageChrome({
     title: t.shell.nav.requirements,
+    // 电脑顶栏右侧的「来源表 · 更新于」在手机上放副标题。
+    ...(phone ? { subtitle: `${text.page.sourceLine(data?.source.tableName ?? config.tableName)}${data === undefined ? "" : ` · ${updatedLabel(data.fetchedAt, now, t)}`}` } : {}),
     ...(mobileMenu === undefined ? {} : { menu: mobileMenu }),
   });
 
@@ -415,6 +442,33 @@ export function LarkRequirementsPage({ projectId, config }: { projectId: string;
         <LarkGate connection={connection.data} purpose="board">
           {phone ? (
             <>
+              {/* 页内搜索（同电脑的搜索框，写进 ?q=；手机端对等修复 F4） */}
+              <div className="shrink-0 border-b border-border bg-card px-4 py-2">
+                <label className="relative flex w-full items-center">
+                  <span className="sr-only">{text.page.searchLabel}</span>
+                  <SearchIcon className="pointer-events-none absolute left-3 size-4 text-subtle-foreground" aria-hidden="true" />
+                  <Input
+                    type="search"
+                    className="h-11 pr-11 pl-9 text-[16px]"
+                    placeholder={text.page.searchPlaceholder}
+                    value={query}
+                    data-testid="lark-mobile-search"
+                    onChange={(event) => setQuery(event.target.value)}
+                    onCompositionStart={() => setComposing(true)}
+                    onCompositionEnd={() => setComposing(false)}
+                  />
+                  {query === "" ? null : (
+                    <button
+                      type="button"
+                      aria-label={t.requirements.page.clearSearch}
+                      className="absolute right-0 inline-flex size-11 items-center justify-center rounded-sm text-subtle-foreground active:bg-muted"
+                      onClick={() => setQuery("")}
+                    >
+                      <XIcon className="size-4" />
+                    </button>
+                  )}
+                </label>
+              </div>
               {data === undefined ? null : (
                 <div
                   role="tablist"

@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 1686,
+  "total": 1691,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -473,6 +473,7 @@
       "lark-detail",
       "lark-detail-rail",
       "lark-detail-start",
+      "lark-mobile-sessions-section",
       "lark-open-in-lark",
       "lark-rail-code",
       "lark-rail-column"
@@ -513,6 +514,7 @@
       "lark-mapping-issues",
       "lark-mobile-column-tabs",
       "lark-mobile-filters",
+      "lark-mobile-search",
       "lark-open-table",
       "lark-refresh",
       "lark-refresh-failed",
@@ -894,6 +896,7 @@
       "requirement-action-start-session",
       "requirement-action-status",
       "requirement-row",
+      "requirement-row-counts",
       "requirement-row-more",
       "requirements-list",
       "requirements-mobile-hint"
@@ -955,6 +958,7 @@
       "create-requirement",
       "requirements-mobile-assignee-filter",
       "requirements-mobile-filters",
+      "requirements-mobile-search",
       "requirements-mobile-status-tabs",
       "requirements-page",
       "requirements-priority-filter",
@@ -985,6 +989,7 @@
       "attachment-option-file",
       "attachment-option-gallery",
       "historical-versions",
+      "material-file-row",
       "materials-panel",
       "mobile-attachment-add",
       "upload-row"

@@ -322,6 +322,16 @@ export function RequirementsPage({ projectId }: { projectId: string }) {
     [navigate, projectId],
   );
 
+  // 手机上没有速览：带 ?peek= 的分享链接直接换成这条需求的详情页（编号或旧链接里的 id 详情路由都认；手机端对等修复 F4）。
+  useEffect(() => {
+    if (!phone || search.peek === undefined) return;
+    void navigate({
+      to: "/p/$projectId/requirements/$number",
+      params: { projectId, number: String(search.peek) },
+      replace: true,
+    });
+  }, [phone, search.peek, navigate, projectId]);
+
   // ---------- 新建 ----------
   const [creating, setCreating] = useState<{ status: RequirementStatus } | null>(null);
   const createIn = useCallback((status: RequirementStatus) => setCreating({ status }), []);
@@ -450,6 +460,33 @@ export function RequirementsPage({ projectId }: { projectId: string }) {
               {t.requirements.page.reconnecting}
             </div>
           ) : null}
+          {/* 页内搜索（同电脑的搜索框，写进 ?q=，和状态 / 负责人 / 优先级 / 排序一起筛；手机端对等修复 F4）。 */}
+          <div className="shrink-0 border-b border-border bg-card px-4 py-2">
+            <label className="relative flex w-full items-center">
+              <span className="sr-only">{t.requirements.page.searchLabel}</span>
+              <SearchIcon className="pointer-events-none absolute left-3 size-4 text-subtle-foreground" aria-hidden="true" />
+              <Input
+                type="search"
+                className="h-11 pr-11 pl-9 text-[16px]"
+                placeholder={t.requirements.page.searchPlaceholder}
+                value={query}
+                data-testid="requirements-mobile-search"
+                onChange={(event) => setQuery(event.target.value)}
+                onCompositionStart={() => setComposing(true)}
+                onCompositionEnd={() => setComposing(false)}
+              />
+              {query === "" ? null : (
+                <button
+                  type="button"
+                  aria-label={t.requirements.page.clearSearch}
+                  className="absolute right-0 inline-flex size-11 items-center justify-center rounded-sm text-subtle-foreground active:bg-muted"
+                  onClick={() => clearSearch()}
+                >
+                  <XIcon className="size-4" />
+                </button>
+              )}
+            </label>
+          </div>
           <div
             role="tablist"
             aria-label={t.requirements.mobile.statusTabsLabel}

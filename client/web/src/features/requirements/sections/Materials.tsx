@@ -361,7 +361,7 @@ function ImagePreviewDialog({ preview, onClose }: { preview: FilePreview | null;
   const text = useT().requirementDetail.materials;
   return (
     <AdaptiveDialog open={preview !== null} onOpenChange={(open) => !open && onClose()}>
-      <AdaptiveDialogContent size="lg" className="max-w-[min(1100px,calc(100vw-32px))]">
+      <AdaptiveDialogContent size="lg" className="md:max-w-[min(1100px,calc(100vw-32px))]">
         <AdaptiveDialogHeader>
           <AdaptiveDialogTitle className="truncate">{preview?.name}</AdaptiveDialogTitle>
           <AdaptiveDialogDescription className="sr-only">{text.imagePreview}</AdaptiveDialogDescription>
@@ -511,6 +511,8 @@ function FileRow({
   const text = useT().requirementDetail.materials;
   const kind = previewKind(name);
   const Icon = fileIconFor(name);
+  // 手机：两行（文件名；上传人 · 时间 · 大小），点文件名预览；右侧只留下载与额外操作，按钮够大（手机端对等修复 F4）。
+  const phone = useLayoutTier() === "phone";
   // 能预览的文件，点文件名本身也能预览（图片在当前页放大，PDF 等在新标签页打开），不只靠右边的小眼睛。
   const nameClass = "min-w-0 flex-1 truncate text-left text-small";
   // PDF 等用 <a>：继承文字颜色、平时不加下划线，和图片的按钮看起来一样（没有全局的链接样式重置）。
@@ -518,6 +520,35 @@ function FileRow({
     nameClass,
     "cursor-pointer rounded-xs text-inherit no-underline outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring",
   );
+  if (phone) {
+    const subline = [meta, formatBytes(size)].filter((part) => part !== undefined && part !== "").join(" · ");
+    return (
+      <div className="flex min-h-14 items-center gap-2.5 rounded-sm border border-border py-1.5 pr-1 pl-2.5" data-testid="material-file-row">
+        <Icon className="size-4.5 shrink-0 text-subtle-foreground" aria-hidden="true" />
+        <div className="flex min-w-0 flex-1 flex-col">
+          {onPreview === undefined || kind === null ? (
+            <span className="truncate text-body" title={name}>{name}</span>
+          ) : kind === "image" ? (
+            <button type="button" className="min-h-6 truncate text-left text-body text-foreground outline-none" onClick={() => onPreview({ name, url: inlineUrl(downloadUrl) })}>
+              {name}
+            </button>
+          ) : (
+            <a href={inlineUrl(downloadUrl)} target="_blank" rel="noreferrer" className="min-h-6 truncate text-body text-inherit no-underline outline-none">
+              {name}
+            </a>
+          )}
+          <span className="truncate text-caption text-subtle-foreground">{subline}</span>
+        </div>
+        <Button asChild size="icon" variant="ghost" className="size-11">
+          <a href={downloadUrl} download aria-label={text.downloadFile(name)}>
+            <DownloadIcon />
+          </a>
+        </Button>
+        {extra === undefined ? null : <span className="contents [&>button]:size-11">{extra}</span>}
+      </div>
+    );
+  }
+
   return (
     <div className="group/file flex h-9 items-center gap-2.5 rounded-sm border border-border px-2.5 hover:bg-muted">
       <Icon className="size-4 shrink-0 text-subtle-foreground" aria-hidden="true" />

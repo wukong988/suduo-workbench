@@ -31,7 +31,7 @@ export function ImageLightboxDialog({
   const t = useT();
   return (
     <AdaptiveDialog open={open} onOpenChange={onOpenChange}>
-      <AdaptiveDialogContent size="lg" className="max-w-[min(1100px,calc(100vw-32px))]" data-testid="image-lightbox">
+      <AdaptiveDialogContent size="lg" className="md:max-w-[min(1100px,calc(100vw-32px))]" data-testid="image-lightbox">
         <AdaptiveDialogHeader>
           <AdaptiveDialogTitle className="truncate">{title}</AdaptiveDialogTitle>
           <AdaptiveDialogDescription className="sr-only">{t.rooms.files.imagePreview}</AdaptiveDialogDescription>

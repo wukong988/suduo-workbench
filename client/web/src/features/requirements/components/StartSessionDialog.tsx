@@ -420,7 +420,7 @@ export function StartSessionDialog({
                 />
               </>
             )}
-            <AdaptiveDialogFooter>
+            <AdaptiveDialogFooter className="max-md:flex-wrap max-md:[&>button]:h-11 max-md:[&>button]:flex-1">
               {onTrialStarted === undefined ? null : (
                 <Button variant="ghost" className="mr-auto" title={t.collab.trial.entryHint} data-testid="start-trial" onClick={() => update({ name: "trial" })}>
                   <GitForkIcon />
@@ -476,7 +476,7 @@ export function StartSessionDialog({
               kind={step.failure.kind}
               message={t.requirements.startSession.failed(step.failure.message)}
             />
-            <AdaptiveDialogFooter>
+            <AdaptiveDialogFooter className="max-md:flex-wrap max-md:[&>button]:h-11 max-md:[&>button]:flex-1">
               <Button variant="secondary" onClick={close}>{t.feedback.dialog.close}</Button>
               <Button variant="primary" onClick={() => void (step.retry === "check" ? check() : create())}>
                 <RotateCwIcon />
@@ -539,7 +539,7 @@ function LarkGateBody({ kind: initial, onClose, onContinue }: { kind: Exclude<La
       <Banner tone="warning" title={title} data-testid="start-lark-gate" data-state={kind}>
         {text.description}
       </Banner>
-      <AdaptiveDialogFooter>
+      <AdaptiveDialogFooter className="max-md:flex-wrap max-md:[&>button]:h-11 max-md:[&>button]:flex-1">
         <Button variant="secondary" onClick={proceed} data-testid="start-lark-anyway">
           {text.startAnyway}
         </Button>
@@ -617,7 +617,7 @@ function ChooseBody({
       {existing.length > shown.length ? (
         <p className="m-0 text-caption text-subtle-foreground">{text.more(existing.length - shown.length)}</p>
       ) : null}
-      <AdaptiveDialogFooter>
+      <AdaptiveDialogFooter className="max-md:flex-wrap max-md:[&>button]:h-11 max-md:[&>button]:flex-1">
         <Button variant="ghost" onClick={onCancel}>{t.feedback.dialog.cancel}</Button>
         <Button variant="secondary" onClick={onCreate}>
           <MessageSquarePlusIcon />
@@ -676,7 +676,7 @@ function DirectoryBody({
       </p>
       <DirectoryPicker value={path} onChange={setPath} onValidityChange={setValid} remoteProjectId={remoteProjectId} />
       {error === null ? null : <InlineError kind={error.kind}>{error.message}</InlineError>}
-      <AdaptiveDialogFooter>
+      <AdaptiveDialogFooter className="max-md:flex-wrap max-md:[&>button]:h-11 max-md:[&>button]:flex-1">
         <Button variant="ghost" onClick={onCancel}>{t.feedback.dialog.cancel}</Button>
         <Button
           variant="primary"
@@ -725,7 +725,7 @@ function PreparingBody({
           {text.slow}
         </p>
       ) : null}
-      <AdaptiveDialogFooter>
+      <AdaptiveDialogFooter className="max-md:flex-wrap max-md:[&>button]:h-11 max-md:[&>button]:flex-1">
         <Button variant="ghost" onClick={onHide}>{text.background}</Button>
       </AdaptiveDialogFooter>
     </>

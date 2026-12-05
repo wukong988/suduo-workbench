@@ -211,7 +211,7 @@ describe("backTargetOf 与 navigateMobileBack", () => {
     expect(backTargetOf({ pathname: "/p/p1/requirements/12", search: { edit: "description" } })).toBe(
       "/p/p1/requirements/12",
     );
-    expect(backTargetOf({ pathname: "/p/p1/requirements/lark/rec1" })).toBe("/p/p1/requirements");
+    expect(backTargetOf({ pathname: "/p/p1/requirements/lark/rec1" })).toBe("/p/p1/requirements?board=lark");
 
     // 房间、话题、运行详情
     expect(backTargetOf({ pathname: "/p/p1/rooms/r1" })).toBe("/p/p1/rooms");

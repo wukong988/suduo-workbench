@@ -371,7 +371,7 @@ export function CreateLarkRoomDialog({
               const id = `new-lark-room-member-${row.recordId}-${user.id}`;
               const checked = memberIds.includes(user.id);
               return (
-                <li key={user.id} className="flex h-8 items-center gap-2 rounded-sm px-1.5 hover:bg-muted">
+                <li key={user.id} className="flex h-8 items-center gap-2 rounded-sm px-1.5 hover:bg-muted max-md:h-11">
                   <Checkbox
                     id={id}
                     checked={checked}
@@ -389,7 +389,7 @@ export function CreateLarkRoomDialog({
           </ul>
         </fieldset>
         {error === null ? null : <InlineError kind={error.kind}>{text.failed(error.message)}</InlineError>}
-        <div className="flex justify-end gap-2">
+        <div className="flex justify-end gap-2 max-md:[&>button]:h-11 max-md:[&>button]:flex-1">
           <Button
             type="button"
             variant="ghost"

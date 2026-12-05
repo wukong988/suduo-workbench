@@ -35,7 +35,7 @@ function readSearchParam(location: MobileLocation, key: string): string | null {
  * - 会话详情（`/sessions/:id`）→ 会话列表（`/sessions`）
  * - 并行试做（`/trials/:id`）→ 会话列表（`/sessions`）
  * - 需求描述编辑（`/p/:pid/requirements/:number?edit=description`）→ 需求详情
- * - 需求详情 / Lark 详情 → 需求列表（`/p/:pid/requirements`）
+ * - 需求详情 → 需求列表（`/p/:pid/requirements`）；Lark 详情 → Lark 看板（`/p/:pid/requirements?board=lark`）
  * - 话题 / 运行详情（`/p/:pid/rooms/:roomId?thread=...` 或 `?run=...`）→ 房间（`/p/:pid/rooms/:roomId`）
  * - 房间（`/p/:pid/rooms/:roomId`）→ 讨论列表（`/p/:pid/rooms`）
  * - 设置 Agent 详情（`/settings/agents/:agentId`）→ AI Agent 设置分组（`/settings/agents`）
@@ -70,7 +70,8 @@ export function backTargetOf(location: MobileLocation): string | null {
   // 3. 需求详情（含描述编辑与 Lark 详情）
   const larkDetailMatch = /^\/p\/([^/]+)\/requirements\/lark\/[^/]+$/.exec(pathname);
   if (larkDetailMatch !== null) {
-    return `/p/${larkDetailMatch[1]!}/requirements`;
+    // 回到 Lark 看板（不带 ?board=lark 会落到 SuDuo 看板；深链直达时没有上一页可退）。
+    return `/p/${larkDetailMatch[1]!}/requirements?board=lark`;
   }
   const reqDetailMatch = /^\/p\/([^/]+)\/requirements\/([^/]+)$/.exec(pathname);
   if (reqDetailMatch !== null) {

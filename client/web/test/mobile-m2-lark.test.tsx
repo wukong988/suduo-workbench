@@ -359,3 +359,31 @@ describe("M2 Lark 看板与详情（手机档只读）", () => {
     expect(document.querySelector('[data-testid="lark-mobile-column-tabs"]')).toBeNull();
   });
 });
+
+describe("手机端对等修复 F4：Lark 看板", () => {
+  it("手机上能搜索 Lark 记录，按标题过滤", async () => {
+    stubViewport(393);
+    await renderLark("/p/proj-1/requirements?board=lark");
+    const input = document.querySelector<HTMLInputElement>('[data-testid="lark-mobile-search"]');
+    expect(input).not.toBeNull();
+    expect(document.querySelectorAll('[data-testid="lark-row"]')).toHaveLength(2);
+    const keyword = "退款";
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(input, keyword);
+      input!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await settle();
+    const rows = Array.from(document.querySelectorAll('[data-testid="lark-row"]'));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.textContent).toContain("退款消息通知");
+  });
+
+  it("带 ?lark= 的分享链接在手机上直接换成 Lark 详情", async () => {
+    stubViewport(393);
+    const { router } = await renderLark("/p/proj-1/requirements?board=lark&lark=rec-1");
+    await settle();
+    expect(router.state.location.pathname).toBe("/p/proj-1/requirements/lark/rec-1");
+  });
+});
+

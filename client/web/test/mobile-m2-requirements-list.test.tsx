@@ -445,3 +445,33 @@ describe("M2 需求列表与新建（手机档）", () => {
     expect(document.querySelector('[data-testid="requirements-mobile-status-tabs"]')).toBeNull();
   });
 });
+
+describe("手机端对等修复 F4：需求列表", () => {
+  it("手机上有页内搜索，输入后写进 ?q= 并按关键词查", async () => {
+    stubViewport(393);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { router } = await renderRequirements();
+    const input = document.querySelector<HTMLInputElement>('[data-testid="requirements-mobile-search"]');
+    expect(input).not.toBeNull();
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(input, "导出");
+      input!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(800);
+    });
+    await settle();
+    expect((router.state.location.search as { q?: string }).q).toBe("导出");
+    expect(apiMocks.listRequirements.mock.calls.some((call) => JSON.stringify(call[1]).includes("导出"))).toBe(true);
+  });
+
+  it("带 ?peek= 的分享链接在手机上直接换成详情页", async () => {
+    stubViewport(393);
+    const { router } = await renderRequirements("/p/proj-1/requirements?peek=12");
+    await settle();
+    expect(router.state.location.pathname).toBe("/p/proj-1/requirements/12");
+    expect(document.querySelector('[data-testid="requirement-peek"]')).toBeNull();
+  });
+});
+

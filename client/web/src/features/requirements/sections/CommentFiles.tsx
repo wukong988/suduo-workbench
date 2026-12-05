@@ -158,7 +158,7 @@ export function PendingCommentFiles({
           <li
             key={item.localId}
             className={cn(
-              "flex w-[210px] flex-col gap-1 rounded-sm px-2 py-1.5 text-caption",
+              "flex w-[210px] flex-col gap-1 rounded-sm px-2 py-1.5 text-caption max-md:w-full max-md:text-small",
               item.state === "failed" ? "bg-danger-soft" : "bg-muted",
             )}
             data-state={item.state}
@@ -172,7 +172,7 @@ export function PendingCommentFiles({
               <button
                 type="button"
                 disabled={busy}
-                className="inline-flex size-5 items-center justify-center rounded-xs text-muted-foreground hover:bg-background hover:text-foreground disabled:opacity-50"
+                className="inline-flex size-5 items-center justify-center rounded-xs text-muted-foreground hover:bg-background hover:text-foreground disabled:opacity-50 max-md:size-11"
                 aria-label={text.removeFile(item.file.name)}
                 onClick={() => onRemove(item.localId)}
               >

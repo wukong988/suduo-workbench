@@ -174,7 +174,7 @@ function FileCard({
     contentType === "application/xml";
   const Icon = document ? FileTextIcon : FileIcon;
   return (
-    <div className="flex h-12 max-w-[360px] min-w-[220px] items-center gap-2.5 rounded-md border border-border bg-card pr-1.5 pl-3" data-testid="room-file-card">
+    <div className="flex h-12 max-w-[360px] min-w-[220px] items-center gap-2.5 rounded-md border border-border bg-card pr-1.5 pl-3 max-md:h-14 max-md:w-full max-md:max-w-full max-md:min-w-0 max-md:pr-0.5" data-testid="room-file-card">
       <Icon className="size-5 shrink-0 text-subtle-foreground" aria-hidden="true" />
       <div className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-small font-medium text-foreground" title={file.fileName}>{file.fileName}</span>
@@ -183,13 +183,13 @@ function FileCard({
       {extra}
       {/* 文本/代码/JSON 按纯文本内联、html 与 svg 不内联（云端规则），这里给可安全内联的文档开预览。 */}
       {previewDocuments && document ? (
-        <Button asChild size="icon-sm" variant="ghost">
+        <Button asChild size="icon-sm" variant="ghost" className="max-md:size-11">
           <a href={urlFor(file.id, "inline")} target="_blank" rel="noreferrer" aria-label={t.rooms.files.preview(file.fileName)}>
             <EyeIcon />
           </a>
         </Button>
       ) : null}
-      <Button asChild size="icon-sm" variant="ghost">
+      <Button asChild size="icon-sm" variant="ghost" className="max-md:size-11">
         <a href={urlFor(file.id)} download={file.fileName} aria-label={t.rooms.files.download(file.fileName)}>
           <DownloadIcon />
         </a>

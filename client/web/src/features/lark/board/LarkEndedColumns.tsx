@@ -114,7 +114,7 @@ export function LarkEndedColumns({ projectId, board, columns, canManage }: { pro
         <div className="flex flex-col gap-1.5">
           <ul className="m-0 flex list-none flex-col gap-1 p-0">
             {columns.map((name) => (
-              <li key={name} className="flex items-center gap-2" data-testid="lark-ended-column" data-name={name} data-kind={draft[name] ?? "open"}>
+              <li key={name} className="flex items-center gap-2 max-md:flex-col max-md:items-stretch max-md:gap-1.5 max-md:py-1" data-testid="lark-ended-column" data-name={name} data-kind={draft[name] ?? "open"}>
                 <span className="min-w-0 flex-1 truncate text-small">{name}</span>
                 <SegmentedControl
                   aria-label={name}
