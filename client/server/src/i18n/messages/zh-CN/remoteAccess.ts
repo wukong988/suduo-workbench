@@ -6,6 +6,7 @@ export const remoteAccess = {
   hostnameInvalid: "域名格式无效：请填写有效的域名（例如 su.example.com）。",
   overwriteInvalid: "overwrite 只能是 true 或 false。",
   enabledInvalid: "enabled 只能是 true 或 false。",
+  installUnavailable: "这台机器上的 SuDuo 不提供一键安装 cloudflared，请手动安装后再检测。",
   cloudflaredPathInvalid: "cloudflared 路径必须是字符串或 null。",
   loginFailed: (detail: string) => `Cloudflare 登录失败：${detail}`,
   createTunnelFailed: (detail: string) => `创建隧道失败：${detail}`,

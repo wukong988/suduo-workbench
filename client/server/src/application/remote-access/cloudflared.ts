@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import type { RemoteAccessCloudflaredInfo } from "@suduo/client-contracts";
 import { execAgentCommand, type AgentExec, type AgentExecResult } from "../agents/agent-exec.js";
-import { resolveExecutable } from "../agents/resolver.js";
+import { defaultIsExecutable, resolveExecutable } from "../agents/resolver.js";
 
 const VERSION_TIMEOUT_MS = 10_000;
 const SUBCOMMAND_TIMEOUT_MS = 30_000;
@@ -64,17 +64,24 @@ export type CloudflaredRouteDnsResult =
   | { ok: true; output: string }
   | { ok: false; alreadyExists: true; message: string };
 
-/** 找 cloudflared 可执行文件：设置了手动路径时只认它，否则按 PATH 与常见安装目录查找。 */
+/**
+ * 找 cloudflared 可执行文件：设置了手动路径时只认它，否则按 PATH 与常见安装目录查找，
+ * 都没有时再看 SuDuo 一键安装放在数据目录里的那一份（managedPath）。
+ */
 export function resolveCloudflaredExecutable(
   overridePath: string | null,
   env: NodeJS.ProcessEnv = process.env,
   isExecutable?: (candidate: string) => boolean,
+  managedPath?: string | null,
 ): string | null {
-  return resolveExecutable(["cloudflared"], {
+  const found = resolveExecutable(["cloudflared"], {
     override: overridePath,
     env,
     ...(isExecutable === undefined ? {} : { isExecutable }),
   });
+  if (found !== null || (overridePath !== null && overridePath.trim() !== "")) return found;
+  if (managedPath === undefined || managedPath === null) return null;
+  return (isExecutable ?? defaultIsExecutable(process.platform))(managedPath) ? managedPath : null;
 }
 
 /** 检测本机 cloudflared 路径与版本（解析 `cloudflared version X`）。 */
@@ -85,10 +92,12 @@ export async function detectCloudflared(
     exec?: AgentExec;
     timeoutMs?: number;
     isExecutable?: (candidate: string) => boolean;
+    /** SuDuo 一键安装的位置。 */
+    managedPath?: string | null;
   } = {},
 ): Promise<RemoteAccessCloudflaredInfo | null> {
   const env = options.env ?? process.env;
-  const executablePath = resolveCloudflaredExecutable(overridePath, env, options.isExecutable);
+  const executablePath = resolveCloudflaredExecutable(overridePath, env, options.isExecutable, options.managedPath);
   if (executablePath === null) {
     return null;
   }

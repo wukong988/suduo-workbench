@@ -2142,6 +2142,9 @@ function matchRemoteAdminAction(
   if (method === "PUT" && route === "/api/v1/remote-access/cloudflared") {
     return { action: "set_cloudflared_path", detail: null };
   }
+  if (method === "POST" && route === "/api/v1/remote-access/cloudflared/install") {
+    return { action: "install_cloudflared", detail: null };
+  }
   if (method === "POST" && route === REMOTE_ACCESS_KEY_PATH) {
     const obj = body !== null && typeof body === "object" && !Array.isArray(body)
       ? (body as Record<string, unknown>)

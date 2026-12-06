@@ -1,5 +1,6 @@
 import {
   LOCALE_HEADER,
+  REMOTE_ACCESS_CLOUDFLARED_INSTALL_PATH,
   REMOTE_ACCESS_CLOUDFLARED_PATH,
   REMOTE_ACCESS_CLOUDFLARE_LOGIN_PATH,
   REMOTE_ACCESS_CLOUDFLARE_PATH,
@@ -1224,6 +1225,8 @@ export const api = {
   // ── 远程访问（经 Cloudflare 具名隧道）：隧道状态与开关、cloudflared 路径、登录与域名、设备配对与操作记录。
   getRemoteAccess: () => request<RemoteAccessState>(REMOTE_ACCESS_PATH),
   remoteAccessEventsUrl: () => withLocaleParam(REMOTE_ACCESS_EVENTS_PATH),
+  installRemoteAccessCloudflared: () =>
+    request<RemoteAccessState>(REMOTE_ACCESS_CLOUDFLARED_INSTALL_PATH, { method: "POST", body: {} }),
   setRemoteAccessCloudflared: (body: RemoteAccessCloudflaredRequest) =>
     request<RemoteAccessState>(REMOTE_ACCESS_CLOUDFLARED_PATH, { method: "PUT", body }),
   startRemoteAccessLogin: () =>

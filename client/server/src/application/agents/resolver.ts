@@ -91,7 +91,7 @@ function uniqueDirs(dirs: string[]): string[] {
   return [...new Set(dirs.map((dir) => dir.trim()).filter((dir) => dir !== ""))];
 }
 
-function defaultIsExecutable(platform: NodeJS.Platform): (candidate: string) => boolean {
+export function defaultIsExecutable(platform: NodeJS.Platform): (candidate: string) => boolean {
   return (candidate) => {
     try {
       if (!statSync(candidate).isFile()) {

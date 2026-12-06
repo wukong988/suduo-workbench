@@ -8,6 +8,7 @@ export const remoteAccess: typeof zh = {
   hostnameInvalid: "Invalid hostname. Enter a valid domain name such as su.example.com.",
   overwriteInvalid: "overwrite must be true or false.",
   enabledInvalid: "enabled must be true or false.",
+  installUnavailable: "One-click cloudflared install is not available here. Install cloudflared manually, then detect again.",
   cloudflaredPathInvalid: "cloudflared path must be a string or null.",
   loginFailed: (detail: string) => `Cloudflare sign-in failed: ${detail}`,
   createTunnelFailed: (detail: string) => `Failed to create tunnel: ${detail}`,

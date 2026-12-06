@@ -31,11 +31,27 @@ export interface RemoteAccessErrorInfo {
   recentOutput: string[];
 }
 
+/** 一键安装 cloudflared 失败的原因（界面按原因写说明，detail 是原始报错）。 */
+export type RemoteAccessInstallFailure =
+  | "unsupported_platform"
+  | "network"
+  | "no_checksum"
+  | "checksum_mismatch"
+  | "extract_failed"
+  | "verify_failed";
+
+/** 一键安装 cloudflared 的进度：没在装、也没失败过为 null。 */
+export type RemoteAccessInstallInfo =
+  | { status: "installing" }
+  | { status: "failed"; reason: RemoteAccessInstallFailure; detail: string };
+
 export interface RemoteAccessState {
   status: RemoteAccessStatus;
   enabled: boolean;
   hostname: string | null;
   cloudflared: RemoteAccessCloudflaredInfo | null;
+  /** 一键安装 cloudflared 的进度；旧版本服务不带这个字段。 */
+  install?: RemoteAccessInstallInfo | null;
   /** 登录进行中；无进行中的登录为 null。 */
   login: RemoteAccessLoginInfo | null;
   error: RemoteAccessErrorInfo | null;
@@ -91,6 +107,8 @@ export type RemoteAccessErrorCode = (typeof REMOTE_ACCESS_ERROR_CODES)[number];
 export const REMOTE_ACCESS_PATH = "/api/v1/remote-access";
 export const REMOTE_ACCESS_EVENTS_PATH = "/api/v1/remote-access/events";
 export const REMOTE_ACCESS_CLOUDFLARED_PATH = "/api/v1/remote-access/cloudflared";
+/** 一键安装 cloudflared（从 GitHub 下载官方发布、按发布附带的 SHA256 核对后放进 SuDuo 数据目录）。 */
+export const REMOTE_ACCESS_CLOUDFLARED_INSTALL_PATH = "/api/v1/remote-access/cloudflared/install";
 export const REMOTE_ACCESS_CLOUDFLARE_LOGIN_PATH = "/api/v1/remote-access/cloudflare/login";
 export const REMOTE_ACCESS_TUNNEL_PATH = "/api/v1/remote-access/tunnel";
 export const REMOTE_ACCESS_ENABLED_PATH = "/api/v1/remote-access/enabled";

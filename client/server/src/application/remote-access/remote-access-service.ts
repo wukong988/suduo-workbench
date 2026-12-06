@@ -15,6 +15,7 @@ import type {
   RemoteAccessCloudflaredInfo,
   RemoteAccessConflict,
   RemoteAccessDnsRecord,
+  RemoteAccessInstallInfo,
   RemoteAccessLoginResponse,
   RemoteAccessState,
   RemoteAccessStatus,
@@ -35,6 +36,8 @@ import {
   type CloudflaredLoginHandle,
 } from "./cloudflared.js";
 import { TunnelSupervisor, type TunnelSupervisorOptions } from "./tunnel-supervisor.js";
+import { CloudflaredInstallError, MANAGED_CLOUDFLARED_NAME, installCloudflared } from "./cloudflared-install.js";
+import type { ProxyFetch } from "../../infrastructure/http/proxy-fetch.js";
 
 /** cloudflared tunnel login 默认约 8 分钟过期。 */
 const LOGIN_TTL_MS = 8 * 60_000;
@@ -83,6 +86,12 @@ export interface RemoteAccessServiceOptions {
   settings: SettingsService;
   /** 本机 secrets 目录；会在其下创建 `cloudflared/` 存放证书与隧道凭据。 */
   secretsDir: string;
+  /** 一键安装 cloudflared 放在这里（数据目录下的 tools/cloudflared）；不给就不提供一键安装。 */
+  toolsDir?: string;
+  /** 一键安装下载用的出网 fetch（跟随「网络代理」设置）。 */
+  downloadFetch?: () => ProxyFetch;
+  /** 测试可替换安装过程。 */
+  installCloudflared?: typeof installCloudflared;
   /** 启动 cloudflared 子进程所用的基础环境变量。 */
   env?: () => NodeJS.ProcessEnv;
   /** 测试可注入假命令执行器。 */
@@ -127,6 +136,10 @@ export class RemoteAccessService {
   private readonly loginUrlTimeoutMs: number | undefined;
   private readonly loginProcessTimeoutMs: number | undefined;
   private readonly supervisor: TunnelSupervisor;
+  private readonly toolsDir: string | null;
+  private readonly downloadFetch: (() => ProxyFetch) | null;
+  private readonly install: typeof installCloudflared;
+  private installState: RemoteAccessInstallInfo | null = null;
 
   private detected = false;
   private cloudflared: RemoteAccessCloudflaredInfo | null = null;
@@ -153,6 +166,9 @@ export class RemoteAccessService {
     this.credentialsPath = resolve(this.cloudflaredDir, "tunnel.json");
     this.loginHomeDir = resolve(this.cloudflaredDir, "home");
     this.envProvider = options.env ?? (() => process.env);
+    this.toolsDir = options.toolsDir ?? null;
+    this.downloadFetch = options.downloadFetch ?? null;
+    this.install = options.installCloudflared ?? installCloudflared;
     this.exec = options.exec;
     this.isExecutable = options.isExecutable;
     this.fetchImpl = options.fetch ?? globalThis.fetch;
@@ -214,6 +230,7 @@ export class RemoteAccessService {
       enabled,
       hostname,
       cloudflared: this.cloudflared === null ? null : { ...this.cloudflared },
+      install: this.installState === null ? null : { ...this.installState },
       login:
         this.activeLogin === null
           ? null
@@ -289,6 +306,41 @@ export class RemoteAccessService {
       await this.syncSupervisor();
     }
     this.notifyStateChange();
+    return this.snapshot();
+  }
+
+  /**
+   * 一键安装 cloudflared：在后台下载官方发布、核对 SHA256、放进数据目录，进度经状态推送；
+   * 立即返回当前状态（下载要一会儿，不让请求一直挂着）。已经在装时不重复开始。
+   */
+  async installCloudflaredTool(): Promise<RemoteAccessState> {
+    if (this.toolsDir === null || this.downloadFetch === null) {
+      throw new ApiError(400, "VALIDATION_ERROR", (t) => t.remoteAccess.installUnavailable);
+    }
+    if (this.installState?.status !== "installing") {
+      this.installState = { status: "installing" };
+      this.notifyStateChange();
+      const toolsDir = this.toolsDir;
+      const fetchImpl = this.downloadFetch();
+      void (async () => {
+        try {
+          await this.install({ installDir: toolsDir, fetch: fetchImpl });
+          this.installState = null;
+          await this.detectCloudflared();
+          if (!this.closed) await this.syncSupervisor();
+        } catch (cause) {
+          this.installState =
+            cause instanceof CloudflaredInstallError
+              ? { status: "failed", reason: cause.reason, detail: cause.message }
+              : { status: "failed", reason: "extract_failed", detail: cause instanceof Error ? cause.message : String(cause) };
+        }
+        // 装上了但跑不起来（版本命令失败）也算失败，免得界面停在「没找到」又没有原因。
+        if (this.installState === null && this.cloudflared === null) {
+          this.installState = { status: "failed", reason: "verify_failed", detail: join(toolsDir, MANAGED_CLOUDFLARED_NAME) };
+        }
+        this.notifyStateChange();
+      })();
+    }
     return this.snapshot();
   }
 
@@ -703,6 +755,7 @@ export class RemoteAccessService {
     const overridePath = this.settings.remoteAccess()?.cloudflaredPath ?? null;
     this.cloudflared = await detectCloudflared(overridePath, {
       env: this.envProvider(),
+      managedPath: this.toolsDir === null ? null : join(this.toolsDir, MANAGED_CLOUDFLARED_NAME),
       ...(this.exec === undefined ? {} : { exec: this.exec }),
       ...(this.isExecutable === undefined ? {} : { isExecutable: this.isExecutable }),
     });

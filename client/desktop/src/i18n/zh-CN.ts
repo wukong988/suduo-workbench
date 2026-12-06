@@ -118,6 +118,7 @@ export const zhCN = {
         detail ? `${device} 创建了远程访问隧道 ${detail}` : `${device} 创建了远程访问隧道`,
       unbind: (device: string, detail: string | null) =>
         detail ? `${device} 解绑了 Cloudflare 账号（${detail}）` : `${device} 解绑了 Cloudflare 账号`,
+      install_cloudflared: (device: string) => `${device} 一键安装了 cloudflared`,
       set_cloudflared_path: (device: string, detail: string | null) =>
         detail ? `${device} 修改了 cloudflared 路径（${detail}）` : `${device} 修改了 cloudflared 路径`,
       key_login: (device: string, detail: string | null) =>

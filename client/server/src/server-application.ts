@@ -8,7 +8,7 @@ import { SharedDraftRepository } from "./infrastructure/db/repositories/shared-d
 import type { FastifyInstance } from "fastify";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   DEFAULT_CODEX_RUNTIME_ID,
@@ -233,7 +233,7 @@ export interface SuDuoApplicationOptions {
   /** 测试可注入假 DoH fetch / 环境变量 / 看护参数；生产不传。 */
   remoteAccess?: Pick<
     RemoteAccessServiceOptions,
-    "env" | "exec" | "fetch" | "isExecutable" | "loginUrlTimeoutMs" | "loginProcessTimeoutMs" | "supervisorOptions"
+    "env" | "exec" | "fetch" | "isExecutable" | "loginUrlTimeoutMs" | "loginProcessTimeoutMs" | "supervisorOptions" | "installCloudflared"
   >;
   /** 测试注入隧道域名；不传时取隧道管理服务的 remoteHost()。 */
   remoteHost?: () => string | null;
@@ -477,6 +477,12 @@ export function createSuDuoApplication(
   const remoteAccessService = new RemoteAccessService({
     settings: settingsService,
     secretsDir,
+    // 一键安装的 cloudflared 放数据目录（不放 secrets：它不是凭据）；下载跟随「网络代理」设置。
+    toolsDir: join(dataDirectory, "tools", "cloudflared"),
+    downloadFetch: () => proxyFetchClient.fetch,
+    ...(options.remoteAccess?.installCloudflared === undefined
+      ? {}
+      : { installCloudflared: options.remoteAccess.installCloudflared }),
     env:
       options.remoteAccess?.env ??
       (() => withLoopbackNoProxy(agentChildEnv(agentEnvironment) as Record<string, string>)),

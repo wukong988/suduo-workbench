@@ -41,6 +41,7 @@ const apiMocks = vi.hoisted(() => ({
   getRemoteAccess: vi.fn(),
   remoteAccessEventsUrl: vi.fn(),
   setRemoteAccessCloudflared: vi.fn(),
+  installRemoteAccessCloudflared: vi.fn(),
   startRemoteAccessLogin: vi.fn(),
   createRemoteAccessTunnel: vi.fn(),
   setRemoteAccessEnabled: vi.fn(),
@@ -442,6 +443,39 @@ describe("cloudflared 与 Cloudflare 登录", () => {
     expect(apiMocks.setRemoteAccessCloudflared).toHaveBeenCalledWith({ path: "/usr/local/bin/cloudflared" });
     expect(group().querySelector('[data-testid="remote-access-status"]')?.getAttribute("data-status")).toBe("signed_out");
     expect(group().querySelector('[data-testid="remote-access-cloudflared-info"]')?.textContent).toContain("/usr/local/bin/cloudflared");
+  });
+
+  it("一键安装：点了开始安装并显示安装中（3 秒轮询）", async () => {
+    apiMocks.getRemoteAccess.mockResolvedValue(makeState({ status: "not_installed", enabled: false, hostname: null, cloudflared: null }));
+    apiMocks.installRemoteAccessCloudflared.mockResolvedValue(
+      makeState({ status: "not_installed", enabled: false, hostname: null, cloudflared: null, install: { status: "installing" } }),
+    );
+    await openSection();
+    const button = group().querySelector<HTMLButtonElement>('[data-testid="remote-access-install-cloudflared"]');
+    expect(button?.textContent).toContain("一键安装");
+    await click(button);
+    expect(apiMocks.installRemoteAccessCloudflared).toHaveBeenCalledTimes(1);
+    expect(group().querySelector('[data-testid="remote-access-install-cloudflared"]')?.textContent).toContain("正在下载并安装");
+    expect(
+      remoteAccessPollIntervalMs(false, makeState({ status: "not_installed", cloudflared: null, install: { status: "installing" } })),
+    ).toBe(3_000);
+  });
+
+  it("一键安装失败：按原因说明并给原始报错", async () => {
+    apiMocks.getRemoteAccess.mockResolvedValue(
+      makeState({
+        status: "not_installed",
+        enabled: false,
+        hostname: null,
+        cloudflared: null,
+        install: { status: "failed", reason: "checksum_mismatch", detail: "cloudflared-darwin-arm64.tgz: aaa ≠ bbb" },
+      }),
+    );
+    await openSection();
+    const failed = group().querySelector('[data-testid="remote-access-install-failed"]');
+    expect(failed?.getAttribute("data-reason")).toBe("checksum_mismatch");
+    expect(failed?.textContent).toContain("和官方校验值对不上");
+    expect(failed?.textContent).toContain("aaa ≠ bbb");
   });
 
   it("Cloudflare 登录显示授权链接（新标签页打开）与倒计时", async () => {

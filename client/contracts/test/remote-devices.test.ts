@@ -51,6 +51,7 @@ describe("远程访问设备契约", () => {
       | "create_tunnel"
       | "unbind"
       | "set_cloudflared_path"
+      | "install_cloudflared"
       | "key_login"
       | "key_regenerate"
       | "key_set"

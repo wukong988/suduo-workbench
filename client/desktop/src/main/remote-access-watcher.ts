@@ -24,6 +24,7 @@ const KNOWN_ACTIONS: ReadonlySet<string> = new Set(
     create_tunnel: true,
     unbind: true,
     set_cloudflared_path: true,
+    install_cloudflared: true,
     key_login: true,
     key_regenerate: true,
     key_set: true,

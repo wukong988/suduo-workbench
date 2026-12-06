@@ -114,6 +114,7 @@ export const en: DesktopMessages = {
         detail ? `${device} created remote access tunnel ${detail}` : `${device} created a remote access tunnel`,
       unbind: (device, detail) =>
         detail ? `${device} unbound the Cloudflare account (${detail})` : `${device} unbound the Cloudflare account`,
+      install_cloudflared: (device) => `${device} installed cloudflared`,
       set_cloudflared_path: (device, detail) =>
         detail ? `${device} updated the cloudflared path (${detail})` : `${device} updated the cloudflared path`,
       key_login: (device, detail) =>

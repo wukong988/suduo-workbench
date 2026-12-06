@@ -2,6 +2,7 @@ import { once } from "node:events";
 import type { ServerResponse } from "node:http";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
+  REMOTE_ACCESS_CLOUDFLARED_INSTALL_PATH,
   REMOTE_ACCESS_CLOUDFLARED_PATH,
   REMOTE_ACCESS_CLOUDFLARE_LOGIN_PATH,
   REMOTE_ACCESS_CLOUDFLARE_PATH,
@@ -74,6 +75,8 @@ export function registerRemoteAccessRoutes(
     }
     return remoteAccess.setCloudflaredPath(pathValue);
   });
+
+  server.post(REMOTE_ACCESS_CLOUDFLARED_INSTALL_PATH, async (): Promise<RemoteAccessState> => remoteAccess.installCloudflaredTool());
 
   server.post(
     REMOTE_ACCESS_CLOUDFLARE_LOGIN_PATH,

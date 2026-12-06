@@ -13,6 +13,7 @@ import {
 import {
   ChevronDownIcon,
   CopyIcon,
+  DownloadIcon,
   ExternalLinkIcon,
   EyeIcon,
   EyeOffIcon,
@@ -79,7 +80,11 @@ export function remoteAccessPollIntervalMs(
   if (
     pairDialogOpen ||
     (state !== undefined &&
-      (state.login !== null || state.status === "connecting" || state.status === "error"))
+      (state.login !== null ||
+        state.status === "connecting" ||
+        state.status === "error" ||
+        // 一键安装在后台下载，装完要尽快看到结果。
+        state.install?.status === "installing"))
   ) {
     return REMOTE_ACCESS_FAST_POLL_MS;
   }
@@ -232,6 +237,28 @@ export function RemoteAccessSection() {
     }
     void applyEnabled(nextEnabled);
   };
+
+  const [startingInstall, setStartingInstall] = useState(false);
+  const installCloudflared = async () => {
+    setStartingInstall(true);
+    try {
+      const next = await api.installRemoteAccessCloudflared();
+      queryClient.setQueryData<RemoteAccessState>(settingsKeys.remoteAccess, next);
+    } catch (cause) {
+      reportFailure(cause, { surface: "action", title: text.cloudflared.installStartFailed });
+    } finally {
+      setStartingInstall(false);
+    }
+  };
+  // 一键安装在后台跑，结果经状态推送回来：从「安装中」变成找到了 cloudflared 时提示一句。
+  const wasInstallingRef = useRef(false);
+  useEffect(() => {
+    const installing = state?.install?.status === "installing";
+    if (wasInstallingRef.current && !installing && state?.cloudflared != null && state.install == null) {
+      showMessage(text.cloudflared.installed(state.cloudflared.version), "success");
+    }
+    wasInstallingRef.current = installing;
+  }, [state, text.cloudflared]);
 
   const detectCloudflared = async () => {
     setDetecting(true);
@@ -515,6 +542,28 @@ export function RemoteAccessSection() {
           {state.status === "not_installed" || state.cloudflared === null ? (
             <div className="flex flex-col gap-2.5" data-testid="remote-access-not-installed">
               <p className="m-0 text-small font-medium text-warning">{text.cloudflared.notInstalled}</p>
+              <div className="flex flex-col gap-1.5" data-testid="remote-access-install">
+                <Button
+                  type="button"
+                  className="w-fit max-md:min-h-11"
+                  loading={startingInstall || state.install?.status === "installing"}
+                  onClick={() => void installCloudflared()}
+                  data-testid="remote-access-install-cloudflared"
+                >
+                  <DownloadIcon aria-hidden="true" />
+                  {state.install?.status === "installing" ? text.cloudflared.installing : text.cloudflared.oneClick}
+                </Button>
+                <span className="text-caption text-muted-foreground">{text.cloudflared.oneClickHint}</span>
+                {state.install?.status === "failed" ? (
+                  <Banner tone="warning" data-testid="remote-access-install-failed" data-reason={state.install.reason}>
+                    <div className="flex flex-col gap-1">
+                      <span className="font-medium">{text.cloudflared.installFailedTitle}</span>
+                      <span>{text.cloudflared.installFailed[state.install.reason]}</span>
+                      <code className="font-mono text-caption break-all text-muted-foreground">{state.install.detail}</code>
+                    </div>
+                  </Banner>
+                ) : null}
+              </div>
               <div className="flex flex-col gap-1.5 text-caption text-muted-foreground">
                 <span>{text.cloudflared.installIntro}</span>
                 <code className="w-fit rounded-sm bg-code-bg px-2 py-1 font-mono text-caption text-foreground">

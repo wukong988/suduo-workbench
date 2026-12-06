@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 1701,
+  "total": 1704,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -1965,6 +1965,9 @@
       "remote-access-error-toggle",
       "remote-access-hostname-cancel",
       "remote-access-hostname-input",
+      "remote-access-install",
+      "remote-access-install-cloudflared",
+      "remote-access-install-failed",
       "remote-access-key-cancel",
       "remote-access-key-copy",
       "remote-access-key-custom",
