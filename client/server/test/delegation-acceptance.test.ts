@@ -569,8 +569,10 @@ describe("工具", () => {
     });
   });
 
-  it("列 Agent：每家带画像摘要（数字、档位、派工须知条数、近期问题）；读画像全文", async () => {
-    const context = setup();
+  it("列 Agent：主理 + 执行会话里勾选的每家带画像摘要（数字、档位、派工须知条数、近期问题）；单独做的会话不带；读画像全文", async () => {
+    const solo = setup();
+    expect(solo.textOf(solo.tools.agentList(solo.ctx(solo.parent.id)))).not.toContain("还没有委派记录");
+    const context = setup({ lead: true });
     expect(context.textOf(context.tools.agentList(context.ctx(context.parent.id)))).toContain("模型 model-b · 还没有委派记录");
     const { id } = await delegated(context);
     await context.service.verdict(id, { verdict: "takeover", by: "agent", issues: [{ category: "over_defensive", problem: "多余的校验" }] });

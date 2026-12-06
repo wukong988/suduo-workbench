@@ -380,6 +380,12 @@ export class SessionService {
 
   /** 会话里挂了哪些能力（能力层一期，需求 4.4）：只有单个会话的详情带；没接时不带。 */
   private capabilities: ((session: SessionRecord) => SessionCapabilitiesDto) | null = null;
+  /** 子会话这会儿还在干活（委派没结束或有回合在跑）：归档上级时不带它（成员栏二期 R7.2）。 */
+  private childBusy: ((sessionId: string) => boolean) | null = null;
+
+  setChildBusy(check: (sessionId: string) => boolean): void {
+    this.childBusy = check;
+  }
 
   setCapabilities(provider: (session: SessionRecord) => SessionCapabilitiesDto): void {
     this.capabilities = provider;
@@ -396,13 +402,12 @@ export class SessionService {
       session.relation === "continue" && session.parentSessionId
         ? this.sessions.getById(session.parentSessionId)
         : null;
+    const children = this.sessions.listChildren(session.id);
     return {
       continuedFrom: parent === null ? null : sessionLink(parent),
-      continuedBy: this.sessions
-        .listChildren(session.id)
-        .filter((child) => child.relation === "continue")
-        .map(sessionLink),
+      continuedBy: children.filter((child) => child.relation === "continue").map(sessionLink),
       descendantCount: this.sessions.listDescendantIds(session.id).length,
+      delegateCount: children.filter((child) => child.relation === "delegate").length,
     };
   }
 
@@ -527,8 +532,29 @@ export class SessionService {
     }
     if (input.state !== undefined) {
       this.notifyStateChanged(session.state, id);
+      if (input.state !== session.state) await this.cascadeState(id, session.state, input.state, session.archivedAt);
     }
     return this.get(id);
+  }
+
+  /**
+   * 归档 / 取消归档时带上它派出去的委派与评审子会话（成员栏二期 R7.2）：子会话收在上级那一行里，
+   * 上级归档了它们就该跟着离开列表，恢复时一起回来。只动和上级原来同一状态的子会话；取消归档时只带回
+   * 和上级一起归档的（归档时间不早于上级的），人之前单独归档的留着。
+   * 某个子会话恢复不了（比如独立目录已清理）就留在原状态，不影响上级，人可以单独处理。
+   */
+  private async cascadeState(parentId: string, from: SessionRecord["state"], to: "active" | "archived", parentArchivedAt: number | null): Promise<void> {
+    for (const child of this.sessions.listChildren(parentId)) {
+      if ((child.relation !== "delegate" && child.relation !== "review") || child.state !== from) continue;
+      if (to === "active" && (parentArchivedAt === null || child.archivedAt === null || child.archivedAt < parentArchivedAt)) continue;
+      // 还在干活的不跟着归档：归档会撤掉它排着的回合，委派就断了。它会照旧单独显示，干完后人再归档。
+      if (to === "archived" && this.childBusy?.(child.id) === true) continue;
+      try {
+        await this.update(child.id, null, { state: to });
+      } catch {
+        // 见上：留在原状态。
+      }
+    }
   }
 
   /** 要删的会话：它自己，连带时再加上往下的全部会话（多 Agent 协作 S8，需求 R11：会话是软删除，询问只为方便）。 */

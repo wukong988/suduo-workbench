@@ -42,6 +42,7 @@ function setup(options: { model?: string } = {}) {
       agentId?: string;
       projectId?: string | null;
       trial?: boolean;
+      humanJoined?: boolean;
     } = {},
   ): string => {
     const id = `d-${String((state.seq += 1))}`;
@@ -74,7 +75,7 @@ function setup(options: { model?: string } = {}) {
         createdAt: at,
         decidedAt: at,
       },
-      { trial: input.trial === true },
+      { trial: input.trial === true, humanJoined: input.humanJoined === true },
     );
     return id;
   };
@@ -421,5 +422,19 @@ describe("第三步独立复核后的加固", () => {
     expect(context.service.profile("codex").entries[0]).toMatchObject({ status: "stale" });
     context.service.updateRecord(late, { addIssue: { category: "over_defensive", problem: "又加了没要求的兜底" } });
     expect(context.service.profile("codex").entries[0]).toMatchObject({ status: "active" });
+  });
+});
+
+describe("人在子会话里插过话（成员栏二期 R8）", () => {
+  it("第一次写记录时默认不计入画像；人改回计入后，再下结论也不被改回去；没插话的照常计入", () => {
+    const context = setup();
+    const joined = context.record({ humanJoined: true });
+    expect(context.repository.getRecord(joined)?.excluded).toBe(true);
+    context.service.updateRecord(joined, { excluded: false });
+    // 同一次委派再下结论（返工后）：覆盖这一行，但不再动人改过的「计入」。
+    context.service.writeRecord({ ...context.repository.getRecord(joined)!, verdict: "adopt" }, { humanJoined: true });
+    expect(context.repository.getRecord(joined)?.excluded).toBe(false);
+    const plain = context.record();
+    expect(context.repository.getRecord(plain)?.excluded).toBe(false);
   });
 });

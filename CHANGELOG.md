@@ -2,6 +2,12 @@
 
 [中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+
+### Changed
+
+- **Members panel, phase 2**: delegation and review subsessions now follow the session that started them — when you mark the lead session ended they move to **Ended** with it instead of reappearing one by one in **All**, and archiving the lead archives them too (undo brings them back; subsessions still working are left alone). A subsession shown on its own still says where it came from even if its lead is archived or deleted. **End old sessions** skips sessions with delegations still running or awaiting acceptance. My work, the local sessions list in requirement / Lark row details, and command search (with no keyword) no longer list subsessions separately. If you send messages yourself in a delegated subsession, the result handed back to the lead says so, and that delegation is left out of the worker's profile by default (you can count it back in). Client only; no database migration.
+
 ## 0.19.0 — 2026-12-05
 
 This release connects **rooms and sessions**: share a session into a room and @ it to get work done, bring room content into your own session, and share session content to a room as a card after previewing it. **Remote access** lets you use SuDuo on your Mac from an iPad or iPhone through your own Cloudflare tunnel, and the web app now **fits phones**, can be added to the Home Screen, and pushes what needs you to your phone. Lead + workers gets **work mode presets**, and the lead now actually delegates. Upgrade both the server and the clients, starting with the server (new server database migrations `024` and `025`).

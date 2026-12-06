@@ -13,6 +13,7 @@ import type {
   SessionListEntry,
   SessionListRepository,
 } from "../infrastructure/db/repositories/session-list-repository.js";
+import type { SessionRepository } from "../infrastructure/db/repositories/session-repository.js";
 import type { SessionThreadRepository } from "../infrastructure/db/repositories/session-thread-repository.js";
 import { messagesFor } from "../i18n/messages/index.js";
 import { ApiError } from "./api-error.js";
@@ -33,6 +34,8 @@ export interface SessionListServiceDependencies {
   delegations?: Pick<DelegationRepository, "summarizeByParents">;
   /** 未读水位（迁移 040，进行中看板与会话完成提醒）；optional 保持旧测试工厂兼容。 */
   reads?: Pick<SessionReadRepository, "getMany">;
+  /** 上级会话的标题（成员栏二期 R7.3）；optional 保持旧测试工厂兼容。 */
+  sessions?: Pick<SessionRepository, "getById">;
 }
 
 /**
@@ -86,6 +89,9 @@ export class SessionListService {
       const delegationSummary = delegationSummaries?.get(entry.session.id);
       const folded = entry.session.relation === "delegate" || entry.session.relation === "review";
       const readState = folded || reads === undefined ? undefined : (reads.get(entry.session.id) ?? EMPTY_READ_STATE);
+      // 上级已归档 / 删除时前端列表里找不到它，标题由这里带（软删除的记录还在）。
+      const parentId = entry.session.parentSessionId ?? null;
+      const parentTitle = parentId === null ? undefined : this.dependencies.sessions?.getById(parentId)?.title;
       const previewText =
         entry.lastMessage === null ? "" : normalizePreviewText(entry.lastMessage.text);
       return {
@@ -117,6 +123,7 @@ export class SessionListService {
         },
         ...(delegationSummary === undefined ? {} : { delegationSummary }),
         ...(readState === undefined ? {} : { readState }),
+        ...(parentTitle === undefined ? {} : { parentTitle }),
       };
     });
   }

@@ -1383,6 +1383,8 @@ describe("Gate B HTTP", () => {
         continuedFrom: null,
         continuedBy: [{ id: next.id, title: source.title, agentId: "codex", agentName: "Codex", state: "active" }],
         descendantCount: 1,
+        // 接着做的不算委派（成员栏二期）。
+        delegateCount: 0,
       });
       expect((await get(`/api/v1/sessions/${next.id}`)).json<{ links: { continuedFrom: { id: string } } }>().links.continuedFrom.id).toBe(source.id);
       // 再接着做一次：根会话仍是最早那个。

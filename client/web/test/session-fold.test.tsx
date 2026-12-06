@@ -14,7 +14,9 @@ import {
   groupByDay,
   memberAgentIds,
   nestByParent,
+  staleGeneralSessions,
   toSessionMarks,
+  withoutFoldedChildren,
 } from "../src/features/sessions/session-list.js";
 import type { ListOrder } from "../src/features/sessions/session-order.js";
 import { applyLocalePreference } from "../src/i18n/locale.js";
@@ -131,6 +133,9 @@ describe("子会话收拢与成员徽标 · 纯逻辑", () => {
     });
     expect(needsMe.groups.map((group) => group.items.map((entry) => entry.id))).toEqual([["lead"]]);
     expect(attentionCount([lead, child1, child2, other], null)).toBe(1);
+    // 侧栏只有第一页：上级排在后面的页时，同一上级的子会话只算一次（成员栏二期）。
+    const child2Waiting = { ...child2, runStatus: { running: false, pendingApprovals: 1, lastTurnOutcome: null } };
+    expect(attentionCount([child1, child2Waiting, other], null)).toBe(1);
 
     // 搜索命中子会话标题：祖先行出现并记录第一条命中的子会话。
     const byChildTitle = buildSourceList([lead, child1, child2, other], {
@@ -166,7 +171,7 @@ describe("子会话收拢与成员徽标 · 纯逻辑", () => {
     expect(ended.searchHits.get("lead")?.id).toBe("c1");
   });
 
-  it("R1.2 先按来源与分栏筛再收拢：跨来源、只有父结束、只有子结束三种情况子会话都单独显示（含 groupByDay）", () => {
+  it("R1.2 / R7.1 先按来源收拢、再按分栏筛：跨来源时子会话单独显示；子会话的已结束跟着上级走（含 groupByDay）", () => {
     // 1. 跨来源：需求父 + 普通委派子
     const reqLead = requirementItem("req-lead", { title: "需求主理", lastActivityAt: NOW - DAY });
     const generalChild = item("gen-child", { title: "普通委派子任务", parentSessionId: "req-lead", relation: "delegate", lastActivityAt: NOW });
@@ -178,55 +183,52 @@ describe("子会话收拢与成员徽标 · 纯逻辑", () => {
       groupByDay([reqLead, generalChild], messagesFor("zh-CN"), { source: "general", view: "active" }).map((g) => [g.label, g.items.map((e) => e.id)]),
     ).toEqual([["今天", ["gen-child"]]]);
 
-    // 2. 只有父会话标已结束：子会话在「全部」里单独显示，「已结束」里只有父会话
+    // 2. 只有父会话标已结束：子会话跟着上级进「已结束」，不单独回到「全部」（成员栏二期 R7.1）
     const lead = item("lead", { title: "主理", lastActivityAt: NOW - DAY });
-    const child = item("child", { title: "还在跑的子任务", parentSessionId: "lead", relation: "delegate", lastActivityAt: NOW });
+    const child = item("child", {
+      title: "还在跑的子任务",
+      parentSessionId: "lead",
+      relation: "delegate",
+      lastActivityAt: NOW,
+      runStatus: { running: true, pendingApprovals: 0, lastTurnOutcome: null },
+    });
     const onlyParentEnded = toSessionMarks([doneMark("lead", NOW)]);
-    const activeWhenParentEnded = buildSourceList([lead, child], {
-      source: "all",
-      pins: [],
-      statusMatches: keep,
-      keyword: "",
-      marks: onlyParentEnded,
-      view: "active",
-    });
-    expect(activeWhenParentEnded.groups.map((group) => group.items.map((entry) => entry.id))).toEqual([["child"]]);
-    const endedWhenParentEnded = buildSourceList([lead, child], {
-      source: "all",
-      pins: [],
-      statusMatches: keep,
-      keyword: "",
-      marks: onlyParentEnded,
-      view: "ended",
-    });
-    expect(endedWhenParentEnded.groups.map((group) => group.items.map((entry) => entry.id))).toEqual([["lead"]]);
-    expect(
-      groupByDay([lead, child], messagesFor("zh-CN"), { view: "active", marks: onlyParentEnded }).map((g) => [g.label, g.items.map((e) => e.id)]),
-    ).toEqual([["今天", ["child"]]]);
+    const list = (marks: ReturnType<typeof toSessionMarks>, view: "active" | "ended" | "both", statusMatches: (entry: SessionListItemDto) => boolean = keep) =>
+      buildSourceList([lead, child], { source: "all", pins: [], statusMatches, keyword: "", marks, view }).groups.map((group) =>
+        group.items.map((entry) => entry.id),
+      );
+    expect(list(onlyParentEnded, "active")).toEqual([]);
+    expect(list(onlyParentEnded, "ended")).toEqual([["lead"]]);
+    // 还在跑的子会话照样能在「运行中」里靠上级行找到。
+    expect(list(onlyParentEnded, "both", (entry) => entry.runStatus.running)).toEqual([["lead"]]);
+    expect(groupByDay([lead, child], messagesFor("zh-CN"), { view: "active", marks: onlyParentEnded })).toEqual([]);
 
-    // 3. 只有子会话标已结束：子会话在「已结束」里单独显示，「全部」里只有父会话
+    // 3. 只有子会话标已结束：它仍收在上级里，跟着上级留在「全部」
     const onlyChildEnded = toSessionMarks([doneMark("child", NOW)]);
-    const endedWhenChildEnded = buildSourceList([lead, child], {
-      source: "all",
-      pins: [],
-      statusMatches: keep,
-      keyword: "",
-      marks: onlyChildEnded,
-      view: "ended",
-    });
-    expect(endedWhenChildEnded.groups.map((group) => group.items.map((entry) => entry.id))).toEqual([["child"]]);
-    const activeWhenChildEnded = buildSourceList([lead, child], {
-      source: "all",
-      pins: [],
-      statusMatches: keep,
-      keyword: "",
-      marks: onlyChildEnded,
-      view: "active",
-    });
-    expect(activeWhenChildEnded.groups.map((group) => group.items.map((entry) => entry.id))).toEqual([["lead"]]);
-    expect(
-      groupByDay([lead, child], messagesFor("zh-CN"), { view: "ended", marks: onlyChildEnded }).map((g) => [g.label, g.items.map((e) => e.id)]),
-    ).toEqual([["今天", ["child"]]]);
+    expect(list(onlyChildEnded, "ended")).toEqual([]);
+    expect(list(onlyChildEnded, "active")).toEqual([["lead"]]);
+    expect(groupByDay([lead, child], messagesFor("zh-CN"), { view: "ended", marks: onlyChildEnded })).toEqual([]);
+  });
+
+  it("R7.5 列表以外的入口只留最上层：上级在这一批里时去掉委派 / 评审子会话，上级不在时照旧列出，接着做不动", () => {
+    const lead = item("lead");
+    const delegate = item("d", { parentSessionId: "lead", relation: "delegate" });
+    const review = item("r", { parentSessionId: "lead", relation: "review" });
+    const orphan = item("o", { parentSessionId: "gone", relation: "delegate" });
+    const continued = item("c", { parentSessionId: "lead", relation: "continue" });
+    expect(withoutFoldedChildren([lead, delegate, review, orphan, continued], (entry) => entry).map((entry) => entry.id)).toEqual(["lead", "o", "c"]);
+    // 包了一层的（需求详情的本机会话列表）也能用。
+    expect(withoutFoldedChildren([{ session: lead }, { session: delegate }], (entry) => entry.session).map((entry) => entry.session.id)).toEqual(["lead"]);
+  });
+
+  it("R7.4 结束旧会话不动还有委派在执行或待验收的主理会话", () => {
+    const old = NOW - 30 * DAY;
+    const idle = item("idle", { lastActivityAt: old });
+    const running = item("running", { lastActivityAt: old, delegationSummary: { agentIds: ["agy"], running: 1, awaiting: 0 } });
+    const awaiting = item("awaiting", { lastActivityAt: old, delegationSummary: { agentIds: ["agy"], running: 0, awaiting: 1 } });
+    const settled = item("settled", { lastActivityAt: old, delegationSummary: { agentIds: ["agy"], running: 0, awaiting: 0 } });
+    const stale = staleGeneralSessions([idle, running, awaiting, settled], { days: 7, now: NOW, marks: undefined, pins: [], statusOf: () => "idle" });
+    expect(stale.map((entry) => entry.id)).toEqual(["idle", "settled"]);
   });
 
   it("搜索命中需求组名或项目名时与子任务提示分开算：同时命中组标题和子标题出提示，只命中组标题或项目名不出提示", () => {
@@ -486,7 +488,7 @@ describe("子会话收拢与成员徽标 · 界面", () => {
     expect(active?.querySelector('button[aria-current="page"]')).not.toBeNull();
   });
 
-  it("子会话单独显示（跨来源、仅父结束、仅子结束）：可见、点它能打开、打开后高亮自己这一行", async () => {
+  it("子会话单独显示与跟随上级：跨来源单独显示；上级已结束时跟着进「已结束」；上级已归档时单独显示并写来源", async () => {
     const assertStandalone = async (node: HTMLElement, childId: string, onOpen: ReturnType<typeof vi.fn>) => {
       expect(rowIds(node)).toEqual([childId]);
       const row = node.querySelector<HTMLElement>(`[data-testid="session-row"][data-session-id="${childId}"]`);
@@ -512,8 +514,7 @@ describe("子会话收拢与成员徽标 · 界面", () => {
     await assertStandalone(crossNode, "gen-child", onOpenCross);
     expect(crossNode.textContent).toContain("需要我 1");
 
-    // 2. 只有父会话标已结束：在「全部」里子会话单独显示、可点击、高亮自己
-    const onOpenParentEnded = vi.fn();
+    // 2. 只有父会话标已结束：「全部」里看不到子会话，「已结束」里高亮上级那一行（成员栏二期 R7.1）
     const lead = item("lead", { title: "主理会话", lastActivityAt: NOW - DAY });
     const runningChild = item("c-active", {
       title: "还在跑的子任务",
@@ -522,36 +523,25 @@ describe("子会话收拢与成员徽标 · 界面", () => {
       lastActivityAt: NOW,
       runStatus: { running: true, pendingApprovals: 0, lastTurnOutcome: null },
     });
-    const parentEndedNode = await render(
-      <SessionList
-        {...baseProps}
-        items={[lead, runningChild]}
-        filter="all"
-        source="all"
-        marks={toSessionMarks([doneMark("lead", NOW)])}
-        activeSessionId="c-active"
-        onOpen={onOpenParentEnded}
-      />,
+    const parentEnded = toSessionMarks([doneMark("lead", NOW)]);
+    const activeNode = await render(
+      <SessionList {...baseProps} items={[lead, runningChild]} filter="all" source="all" marks={parentEnded} activeSessionId="c-active" onOpen={vi.fn()} />,
     );
-    await assertStandalone(parentEndedNode, "c-active", onOpenParentEnded);
-    // 单独显示的委派子会话写明它从哪来（R1.2）。
-    expect(parentEndedNode.querySelector('[data-session-id="c-active"] [data-testid="session-row-continued-from"]')?.textContent).toBe("委派自「主理会话」");
+    expect(rowIds(activeNode)).toEqual([]);
+    const endedNode = await render(
+      <SessionList {...baseProps} items={[lead, runningChild]} filter="ended" source="all" marks={parentEnded} activeSessionId="c-active" onOpen={vi.fn()} />,
+    );
+    expect(rowIds(endedNode)).toEqual(["lead"]);
+    expect(endedNode.querySelector('[data-session-id="lead"]')?.getAttribute("data-active")).toBe("true");
 
-    // 3. 只有子会话标已结束：在「已结束」里子会话单独显示、可点击、高亮自己
-    const onOpenChildEnded = vi.fn();
-    const endedChild = item("c-ended", { title: "已结束子任务", parentSessionId: "lead", relation: "delegate", lastActivityAt: NOW });
-    const childEndedNode = await render(
-      <SessionList
-        {...baseProps}
-        items={[lead, endedChild]}
-        filter="ended"
-        source="all"
-        marks={toSessionMarks([doneMark("c-ended", NOW)])}
-        activeSessionId="c-ended"
-        onOpen={onOpenChildEnded}
-      />,
+    // 3. 上级已归档（不在列表里）：子会话单独显示，行上用接口带来的上级标题写「委派自」（R7.3）
+    const onOpenOrphan = vi.fn();
+    const orphan = item("c-orphan", { title: "上级已归档的子任务", parentSessionId: "gone", parentTitle: "已归档的主理", relation: "delegate", lastActivityAt: NOW });
+    const orphanNode = await render(
+      <SessionList {...baseProps} items={[orphan]} filter="all" source="all" activeSessionId="c-orphan" onOpen={onOpenOrphan} />,
     );
-    await assertStandalone(childEndedNode, "c-ended", onOpenChildEnded);
+    await assertStandalone(orphanNode, "c-orphan", onOpenOrphan);
+    expect(orphanNode.querySelector('[data-session-id="c-orphan"] [data-testid="session-row-continued-from"]')?.textContent).toBe("委派自「已归档的主理」");
   });
 
   it("搜索同时命中需求组标题和子任务标题时显示提示，只命中组标题或项目名时不显示提示", async () => {

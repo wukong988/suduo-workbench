@@ -62,6 +62,8 @@ export const delegation = {
     fileLine: (path: string, kind: string) => `- ${path}（${kind}）`,
     fileKind: { add: "新增", delete: "删除", update: "修改" } as Record<string, string>,
     error: (message: string) => `原因：${message}`,
+    humanJoined: (count: number) =>
+      `注意：这次委派期间，用户在子会话里自己发过 ${count} 条消息。下面的改动与最终回答里可能有用户插话之后的部分，验收和更新画像时请区分；这次委派默认不计入画像。`,
     delegationIdMissing: "缺少参数 delegationId。",
     agentIdMissing: "缺少参数 agentId（suduo_agent_list 返回的 id）。",
     taskMissing: "缺少参数 task（任务说明）。",

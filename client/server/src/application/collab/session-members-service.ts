@@ -8,6 +8,7 @@ import type { ApprovalRepository } from "../../infrastructure/db/repositories/ap
 import type { EventRepository } from "../../infrastructure/db/repositories/event-repository.js";
 import type { SessionRepository } from "../../infrastructure/db/repositories/session-repository.js";
 import { messagesFor } from "../../i18n/messages/index.js";
+import { findAgentDescriptor } from "../agents/catalog.js";
 import { ApiError } from "../api-error.js";
 import { describeActivity } from "../session-activity.js";
 import { reduceSessionRunStatuses } from "../session-run-status-reducer.js";
@@ -76,7 +77,8 @@ export class SessionMembersService {
       workerOrder.push(agentId);
     };
     if (leadSession.workMode === "lead") {
-      for (const agentId of leadSession.workerAgentIds ?? []) addWorker(agentId);
+      // 分工里勾过、但这家 Agent 后来被拿掉了（如 Gemini CLI）：没派过任务就不占卡片（成员栏二期）。
+      for (const agentId of leadSession.workerAgentIds ?? []) if (findAgentDescriptor(agentId) !== undefined) addWorker(agentId);
     }
     const tasksByAgent = new Map<string, SessionMemberTaskDto[]>();
     for (const delegation of delegations) {

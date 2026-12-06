@@ -72,7 +72,7 @@ import { doctorQuery } from "../settings/queries.js";
 import { agentAccessTarget } from "../settings/sections.js";
 import { SessionStatusDot } from "../sessions/SessionStatusDot.js";
 import { formatElapsed } from "../sessions/stream/describe.js";
-import { flattenSessions, sessionListQuery } from "../sessions/session-list.js";
+import { flattenSessions, foldDelegated, groupAttention, rowStatus, sessionListQuery } from "../sessions/session-list.js";
 import {
   groupByStatus,
   recentChanges,
@@ -143,8 +143,13 @@ export function MyWorkPage() {
   const actionsPending =
     (serverAttention.isPending && serverAttention.data === undefined) ||
     (workbench.isPending && workbench.data === undefined);
-  const sessions = flattenSessions(sessionList.data);
-  const shownSessions = sessionsToShow(sessions);
+  // 委派 / 评审子会话收在发起会话里，不单独占卡片、不重复算进行中（成员栏二期 R7.5）；
+  // 子会话在跑、等你确认或出了问题时，算到上级那张卡上。
+  const fold = foldDelegated(flattenSessions(sessionList.data));
+  const shownSessions = sessionsToShow(fold.visible, undefined, (session) => {
+    const own = rowStatus(session, null);
+    return groupAttention([own, ...(fold.folded.get(session.id) ?? []).map((child) => rowStatus(child, null))]) ?? own;
+  });
   // 「进行中」只数在跑和等你确认的；出了问题的排在前面，但不算进行中。
   const activeSessions = shownSessions.filter((row) => row.status === "running" || row.status === "approval").length;
   const mine =
@@ -335,7 +340,7 @@ export function MyWorkPage() {
                 <RowsSkeleton rows={2} />
               ) : sessionList.isError && sessionList.data === undefined ? (
                 <Unavailable label={text.sessions.unavailableLabel} message={classifyFailure(sessionList.error).message} onRetry={() => void sessionList.refetch()} />
-              ) : sessions.length === 0 ? (
+              ) : fold.visible.length === 0 ? (
                 <p className="m-0 py-2 text-small text-muted-foreground">{text.sessions.empty}</p>
               ) : (
                 <ul className="m-0 grid list-none grid-cols-1 gap-2 p-0 md:grid-cols-2">

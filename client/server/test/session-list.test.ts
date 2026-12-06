@@ -44,7 +44,7 @@ function createContext() {
   const mappings = new WorkspaceMappingRepository(database);
   const projectRefs = new ProjectSessionRefRepository(database);
   const ledger = new EventLedger(database, events, approvals, { publish: () => undefined });
-  const service = new SessionListService({ list: new SessionListRepository(database), threads, events, approvals, delegations });
+  const service = new SessionListService({ list: new SessionListRepository(database), threads, events, approvals, delegations, sessions });
   let ordinal = 0;
   const append = (sessionId: string, type: string, payload: JsonValue, options: { turnId?: string; ts?: number } = {}) => {
     ordinal += 1;
@@ -618,3 +618,24 @@ describe("GET /api/v1/sessions", () => {
     expect(legacyItem).toMatchObject({ id: session.json().id, model: null, reasoningEffort: null });
   });
 });
+
+describe("列表行带上级会话标题（成员栏二期 R7.3）", () => {
+  it("委派子会话带上级标题，上级已归档也带；没有上级的不带", () => {
+    const context = createContext();
+    const project = context.projects.create({ name: "p", rootPath: "/tmp/suduo-parent-title", rootPathKey: "/tmp/suduo-parent-title" });
+    const lead = context.sessions.create({ projectId: project.id, title: "主理会话", state: "active" });
+    const child = context.sessions.create({
+      projectId: project.id,
+      title: "子任务",
+      state: "active",
+      graph: { parentSessionId: lead.id, rootSessionId: lead.id, relation: "delegate" },
+    });
+    context.sessions.updateState(lead.id, lead.version, "archived");
+    const items = collectAll(context.service, "active", 50);
+    expect(items.find((item) => item.id === child.id)?.parentTitle).toBe("主理会话");
+    const archived = collectAll(context.service, "archived", 50);
+    expect(archived.find((item) => item.id === lead.id)).not.toHaveProperty("parentTitle");
+    context.database.close();
+  });
+});
+

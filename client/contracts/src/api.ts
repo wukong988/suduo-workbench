@@ -179,6 +179,11 @@ export interface SessionLinksDto {
   continuedBy: SessionLinkDto[];
   /** 往下的会话（委派、接着做……含孙辈，不含已删除）有几个；删除时据此询问是否连带。旧服务端不返回。 */
   descendantCount?: number;
+  /**
+   * 派出去的委派子会话有几个（不含已删除）：大于 0 时会话页一打开就按组内会话默认显示「成员」，
+   * 不必等成员数据回来再切（成员栏二期）。旧服务端不返回。
+   */
+  delegateCount?: number;
 }
 
 export interface SessionAgentDto {
@@ -368,6 +373,11 @@ export interface SessionListItemDto extends SessionDto {
   delegationSummary?: SessionDelegationSummaryDto;
   /** 未读（进行中看板与会话完成提醒）：一轮结束后还没看过；委派 / 评审子会话不带（结束记在上级上）。 */
   readState?: SessionReadStateDto;
+  /**
+   * 上级会话的标题（成员栏二期 R7.3）：只有接着做 / 委派 / 评审出来的会话带；上级已归档或删除也照样带，
+   * 子会话单独显示时行上据此写「委派自 / 评审 / 接续自」。上级一条记录都没有时不带。
+   */
+  parentTitle?: string;
 }
 
 /** 一轮结束的结果（用户自己停止的不算结束）。 */

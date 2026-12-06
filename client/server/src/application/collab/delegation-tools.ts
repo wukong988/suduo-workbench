@@ -47,14 +47,15 @@ export class DelegationTools {
     if (usable.length === 0 && leadWorkerIds === null) return textResult([t.acceptance.lead.soloAgentsNotice, "", r.noAgents].join("\n"));
 
     const projectId = this.deps.projectOf?.(ctx.sessionId) ?? null;
-    const renderAgentDetail = (agent: AgentDto): string[] => {
+    // profile：单独做的会话不能派工，不附画像摘要（里面可能有「下次派一次试试」，和开头的说明矛盾）。
+    const renderAgentDetail = (agent: AgentDto, profile = true): string[] => {
       const usage = this.deps.usage(agent.id);
       const statusText = r.agentStatus[agent.status] ?? r.agentStatus["unknown"]!;
       const out = [r.agentLine(agent.id, agent.displayName, statusText, usage.running, usage.queued)];
       const models = (this.deps.modelsOf?.(agent.id) ?? []).slice(0, 12);
       if (models.length > 0) out.push(t.acceptance.lead.modelsLine(models));
       // 画像摘要（每次给最新的，不写进开场）：统计、档位、派工须知条数、近期问题。
-      if (this.deps.profiles !== undefined) out.push(...this.deps.profiles.summaryLines(agent.id, ctx.locale, projectId));
+      if (profile && this.deps.profiles !== undefined) out.push(...this.deps.profiles.summaryLines(agent.id, ctx.locale, projectId));
       return out;
     };
 
@@ -93,9 +94,8 @@ export class DelegationTools {
 
     const lines = [t.acceptance.lead.soloAgentsNotice, "", r.agentsHeader];
     for (const agent of usable) {
-      lines.push(...renderAgentDetail(agent));
+      lines.push(...renderAgentDetail(agent, false));
     }
-    if (this.deps.profiles !== undefined) lines.push("", t.acceptance.profile.listHint);
     return textResult(lines.join("\n"));
   }
 

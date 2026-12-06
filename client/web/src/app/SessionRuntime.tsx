@@ -624,11 +624,17 @@ export function SessionRuntime(props: {
         .join("|"),
     [projection.timeline],
   );
-  /** 组内会话（R4.1）：主理 + 执行分工、本身是委派子会话，或已有过委派记录。 */
+  /**
+   * 组内会话（R4.1）：主理 + 执行分工、本身是委派子会话，或已有过委派记录。
+   * 「有过委派」先看会话详情里带的委派子会话数，成员数据还没回来时也能判断，右栏不会先显示别的标签再跳（成员栏二期）。
+   */
   const isGroupSession =
     session !== null &&
     canQueryMembers &&
-    (session.workMode === "lead" || session.relation === "delegate" || (membersData?.delegationCount ?? 0) > 0);
+    (session.workMode === "lead" ||
+      session.relation === "delegate" ||
+      (session.links?.delegateCount ?? 0) > 0 ||
+      (membersData?.delegationCount ?? 0) > 0);
   const membersCount = membersData === null ? undefined : 1 + membersData.workers.length;
   groupSessionRef.current = isGroupSession;
 
@@ -1910,7 +1916,9 @@ export function SessionRuntime(props: {
   const lastUserText = lastManualUserText(projection.messages);
   const leadAgentName =
     session === null ? null : (session.agent?.displayName ?? knownAgentName(session.agentId) ?? session.agentId);
-  const delegatedFromAgent = delegatedParentAgent ?? (isDelegate ? (membersData?.lead.agentName ?? null) : null);
+  // 上级被删时成员服务拿子会话自己当「总对话」，那时 lead 是它自己，不能当发起方（成员栏二期）。
+  const delegatedFromAgent =
+    delegatedParentAgent ?? (isDelegate && membersData != null && membersData.lead.sessionId !== props.sessionId ? membersData.lead.agentName : null);
   // 房间任务会话（ADR-0009）：由房间里的 @ 触发、回答发回房间，会话页只读（只是不给输入入口，服务端不拒绝）。
   const roomTaskSession = session?.kind === "room_task";
   // 会话所属 Agent 的就绪状态（A3，需求 4.5）：没就绪时输入框的位置换成提示卡（原因 + 唯一主动作 + 「仍然开工」）。

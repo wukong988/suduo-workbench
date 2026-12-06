@@ -743,6 +743,13 @@ describe("空闲成员空状态、输入框不可用与 DelegatedBar 文案", ()
     return baseSession;
   }
 
+  it("成员栏二期：单独做但派过工的会话，成员数据还没回来时右侧栏就默认「成员」，不先显示别的标签", async () => {
+    setupRuntimeMocks({ workMode: undefined, workerAgentIds: undefined, links: { continuedFrom: null, continuedBy: [], descendantCount: 1, delegateCount: 1 } });
+    apiMocks.sessionMembers.mockReturnValue(new Promise(() => undefined));
+    const el = await render(<SessionRuntime projectId="p-1" sessionId="lead-1" routeSearch={{}} />);
+    expect(el.querySelector('[data-testid="side-tab-members"]')?.getAttribute("data-state")).toBe("active");
+  });
+
   it("问题 2：数据未到时不闪空状态；成员已有任务、不在组里、普通会话、子会话被删均正常显示对话", async () => {
     // 1. 成员数据尚未返回时，不先闪空状态
     setupRuntimeMocks();

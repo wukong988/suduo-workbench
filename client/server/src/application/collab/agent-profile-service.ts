@@ -137,12 +137,14 @@ export class AgentProfileService {
   /**
    * 写一行委派记录（下结论时）。同一次委派再下结论会覆盖这一行，但事后补记的问题（「采用后发现」，只记在记录上）要留着。
    */
-  writeRecord(input: Omit<DelegationRecordRow, "excluded">, options: { trial?: boolean } = {}): void {
+  writeRecord(input: Omit<DelegationRecordRow, "excluded">, options: { trial?: boolean; humanJoined?: boolean } = {}): void {
     const existing = this.deps.repository.getRecord(input.id);
     const late = existing === null ? [] : existing.issues.filter((issue) => issue.phase === "late" && !input.issues.some((item) => item.id === issue.id));
     // 这个模型第一次有记录：先把上一个模型的条目带过来（时间记在这次结论之前），再按这条记录看它们。
     this.inherited(input.agentId, input.modelKey, input.decidedAt);
     this.deps.repository.upsertRecord({ ...input, issues: [...input.issues, ...late] }, this.now());
+    // 人在子会话里插过话（成员栏二期 R8）：第一次写记录时默认不计入画像；之后人改过就以人的为准。
+    if (existing === null && options.humanJoined === true) this.deps.repository.setRecordExcluded(input.id, true, this.now());
     if (options.trial === true) this.trialDone(input.agentId, input.taskType);
     this.reassess(input.agentId, input.modelKey);
   }

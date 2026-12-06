@@ -132,7 +132,10 @@ describe("删除会话连带往下的会话（需求 R11）", () => {
     const grandchild = make("孙", child.id);
     const other = make("另一个根");
     const otherChild = make("另一个的子", other.id);
-    expect((await context.server.inject({ method: "GET", url: `/api/v1/sessions/${root.id}`, headers: { host: "127.0.0.1:8787" } })).json().links.descendantCount).toBe(2);
+    const rootLinks = (await context.server.inject({ method: "GET", url: `/api/v1/sessions/${root.id}`, headers: { host: "127.0.0.1:8787" } })).json().links;
+    expect(rootLinks.descendantCount).toBe(2);
+    // 派出去的委派子会话数只数直接的（成员栏二期：会话页据此一打开就显示「成员」）。
+    expect(rootLinks.delegateCount).toBe(1);
 
     expect((await context.server.inject({ method: "DELETE", url: `/api/v1/sessions/${other.id}`, headers: { ...headers, "idempotency-key": "00000000-0000-4000-8000-0000000000d1" } })).statusCode).toBe(204);
     expect(sessions.getById(otherChild.id)?.state).toBe("active");

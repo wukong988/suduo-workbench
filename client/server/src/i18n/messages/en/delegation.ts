@@ -66,6 +66,8 @@ export const delegation = {
       `[Changed files: ${plural("en", count, { one: "1 file", other: `${count} files` })}, +${additions} −${deletions}]`,
     fileLine: (path: string, kind: string) => `- ${path} (${kind})`,
     fileKind: { add: "added", delete: "deleted", update: "modified" } as Record<string, string>,
+    humanJoined: (count: number) =>
+      `Note: during this delegation the user sent ${count} message${count === 1 ? "" : "s"} directly in the child session. The changes and final answer below may include work done after the user stepped in — tell them apart when you accept and when you update the profile. This delegation is left out of the profile by default.`,
     error: (message: string) => `Reason: ${message}`,
     delegationIdMissing: "Missing delegationId.",
     agentIdMissing: "Missing agentId (an id from suduo_agent_list).",

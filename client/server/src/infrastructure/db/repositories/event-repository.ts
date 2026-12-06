@@ -247,6 +247,17 @@ export class EventRepository {
   }
 
   /**
+   * 人自己发的消息条数：SuDuo 代发的消息在 payload.notice 上记了种类（代发消息的展示 R1），人发的没有。
+   * 讨论里 @ 共享会话转进来的请求也不带 notice，算人（队友）发的。
+   */
+  countHumanMessages(sessionId: string): number {
+    const row = this.database
+      .prepare("SELECT COUNT(*) AS n FROM events WHERE session_id = @sessionId AND type = 'message.submitted' AND json_extract(payload_json, '$.notice') IS NULL")
+      .get<{ n: number }>({ sessionId });
+    return row?.n ?? 0;
+  }
+
+  /**
    * 会话里最早几条用户消息的内容（message.submitted 的 content），按先后；会话自动命名取第一条带文字的用。
    * 只看前几条：第一条可能只有图片。
    */

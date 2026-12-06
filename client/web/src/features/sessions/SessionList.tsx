@@ -133,7 +133,8 @@ const NO_AGENT_NAMES: ReadonlyMap<string, string> = new Map();
  * 写「委派自 / 评审」；父会话一个都找不到、或是试做会话时不写。
  */
 function parentLabelOf(item: SessionListItemDto, titles: ReadonlyMap<string, string>, t: Messages): string | null {
-  const title = item.parentSessionId == null ? undefined : titles.get(item.parentSessionId);
+  // 上级已归档 / 删除时列表里找不到它，用接口带来的标题（成员栏二期 R7.3）。
+  const title = item.parentSessionId == null ? undefined : (titles.get(item.parentSessionId) ?? item.parentTitle);
   if (title === undefined) return null;
   if (item.relation === "continue") return t.sessionLinks.list.continuedFrom(title);
   if (item.relation === "delegate") return t.sessionLinks.list.delegatedFrom(title);

@@ -7,6 +7,7 @@ import type {
 } from "@suduo/client-contracts";
 import { describe, expect, it } from "vitest";
 import { attentionItems, groupByStatus, mergeMyRequirements, recentChanges, sessionsToShow } from "../src/features/my-work/model.js";
+import { foldDelegated, groupAttention, rowStatus } from "../src/features/sessions/session-list.js";
 
 const serverItem = (
   kind: AttentionItemDto["kind"],
@@ -189,5 +190,14 @@ describe("我的工作 · 会话", () => {
       session(`busy-${index}`, { runStatus: { running: true, pendingApprovals: 0, lastTurnOutcome: null }, lastActivityAt: index }),
     );
     expect(sessionsToShow([...busy, session("idle", { lastActivityAt: 99 })], 2)).toHaveLength(4);
+  });
+
+  it("收起子会话后，上级那张卡按子会话里最需要处理的状态排（成员栏二期 R7.5）", () => {
+    const lead = session("lead", { lastActivityAt: 1 });
+    const child = session("child", { parentSessionId: "lead", relation: "delegate", runStatus: { running: false, pendingApprovals: 1, lastTurnOutcome: null } });
+    const other = session("other", { lastActivityAt: 9 });
+    const fold = foldDelegated([lead, child, other]);
+    const shown = sessionsToShow(fold.visible, 1, (item) => groupAttention([rowStatus(item, null), ...(fold.folded.get(item.id) ?? []).map((entry) => rowStatus(entry, null))]) ?? rowStatus(item, null));
+    expect(shown.map((row) => [row.session.id, row.status])).toEqual([["lead", "approval"]]);
   });
 });

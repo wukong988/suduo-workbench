@@ -255,6 +255,21 @@ export function foldDelegated(items: readonly SessionListItemDto[]): FoldedSessi
   return { visible, folded, ancestorOf };
 }
 
+/**
+ * 列表以外列会话的地方（我的工作、需求 / Lark 行详情、命令搜索）只留最上层的行（成员栏二期 R7.5）：
+ * 委派 / 评审子会话的上级也在这一批里时去掉；上级不在时照旧列出，不会丢。委派不能再往下派，只看直接上级就够。
+ */
+export function withoutFoldedChildren<T>(
+  items: readonly T[],
+  sessionOf: (item: T) => Pick<SessionListItemDto, "id" | "parentSessionId" | "relation">,
+): T[] {
+  const ids = new Set(items.map((item) => sessionOf(item).id));
+  return items.filter((item) => {
+    const session = sessionOf(item);
+    return !(isFoldableRelation(session.relation) && session.parentSessionId != null && ids.has(session.parentSessionId));
+  });
+}
+
 /** 状态筛选含被收起的子会话：祖先自己命中，或者任一被收起的子会话命中，祖先行就出现。 */
 export function matchesStatusWithFolded(
   item: SessionListItemDto,
@@ -298,8 +313,9 @@ export function matchesView(item: Pick<SessionListItemDto, "id" | "requirement" 
 }
 
 /**
- * 先按当前来源与分栏筛出有资格显示的会话，再做委派 / 评审收拢（主理会话成员栏 R1.2）：
- * 上级不在当前来源或分栏里时，子会话照旧单独显示，不会凭空消失。
+ * 先按当前来源筛，在里面做委派 / 评审收拢，再按分栏筛最上层的行（主理会话成员栏 R1.2、成员栏二期 R7.1）：
+ * - 上级不在当前来源里时，子会话照旧单独显示，不会凭空消失；
+ * - 收起的子会话跟着它的上级进出分栏：上级标了已结束，子会话一起去「已结束」，不会单独回到「全部」。
  */
 export function foldEligibleSessions(
   items: readonly SessionListItemDto[],
@@ -307,8 +323,15 @@ export function foldEligibleSessions(
 ): FoldedSessions {
   const source = options.source ?? "all";
   const view = options.view ?? "both";
-  const eligible = items.filter((item) => matchesSource(item, source) && matchesView(item, view, options.marks));
-  return foldDelegated(eligible);
+  const all = foldDelegated(items.filter((item) => matchesSource(item, source)));
+  if (view === "both") return all;
+  const visible = all.visible.filter((item) => matchesView(item, view, options.marks));
+  const kept = new Set(visible.map((item) => item.id));
+  return {
+    visible,
+    folded: new Map([...all.folded].filter(([ancestorId]) => kept.has(ancestorId))),
+    ancestorOf: new Map([...all.ancestorOf].filter(([, ancestorId]) => kept.has(ancestorId))),
+  };
 }
 
 /** 列表行成员徽标的参与 Agent 顺序（R2）：发起会话自己的 Agent 在前，然后是 delegationSummary.agentIds 里不同的。 */
@@ -388,10 +411,20 @@ export function nestByParent(items: readonly SessionListItemDto[]): Array<{ item
   return result;
 }
 
-/** 侧栏「会话」旁的数字：需要你处理的会话数（等你确认或上一轮失败）；被收起的子会话归到可见祖先上只算一次。 */
+/**
+ * 侧栏「会话」旁的数字：需要你处理的会话数（等你确认或上一轮失败）；被收起的子会话归到可见祖先上只算一次。
+ * 侧栏只取列表第一页：子会话在这一页、上级排在后面的页时，子会话按上级算（成员栏二期），
+ * 同一个上级的几个子会话只算一次，和会话页收拢后的数一致。上级已归档或删除、子会话单独显示的（少见）
+ * 这里也按上级算一次，不另区分。
+ */
 export function attentionCount(items: readonly SessionListItemDto[], live: SessionLiveRunState | null): number {
   const { visible, folded } = foldDelegated(items);
-  return visible.filter((item) => matchesStatusWithFolded(item, folded, (entry) => matchesFilter(rowStatus(entry, live), "needs-me"))).length;
+  const counted = new Set<string>();
+  for (const item of visible) {
+    if (!matchesStatusWithFolded(item, folded, (entry) => matchesFilter(rowStatus(entry, live), "needs-me"))) continue;
+    counted.add(isFoldableRelation(item.relation) && item.parentSessionId != null ? item.parentSessionId : item.id);
+  }
+  return counted.size;
 }
 
 /** 等你确认的数量（行上「等你确认（n 项）」）：选中会话用实时通道的值。 */
@@ -789,6 +822,7 @@ export function groupMarkCounts(
 /**
  * 批量结束的候选（会话列表已结束分栏 4.3、R6）：「普通会话」组里最后活动在 days 天前、没有标记、没置顶、
  * 不在运行 / 等你确认 / 上一轮失败的会话。卡住 / 搁置记着原因、置顶是你特意放上面的、需要处理的还没完，都不动。
+ * 还有委派在执行或待验收的会话也不动（成员栏二期 R7.4）：主理自己很久没动，活还在它的执行方手里。
  */
 export function staleGeneralSessions(
   items: readonly SessionListItemDto[],
@@ -800,6 +834,8 @@ export function staleGeneralSessions(
     if (sourceGroupOf(item).kind !== "general" || lastActivity(item) > before) return false;
     const key = sessionItemKey(item.id);
     if (pinned.has(key) || (options.marks?.get(key)?.mark ?? null) !== null) return false;
+    const delegations = item.delegationSummary;
+    if (delegations !== undefined && (delegations.running > 0 || delegations.awaiting > 0)) return false;
     const status = options.statusOf(item);
     return status !== "running" && status !== "approval" && status !== "error";
   });

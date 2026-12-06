@@ -113,10 +113,12 @@ export interface DelegationDependencies {
     notices(agentId: string, modelKey: string, projectId: string | null): string[];
     /** 子会话实际用的模型（运行时报过的）；没报过为 null。 */
     observedModel?(sessionId: string): { modelKey: string; effort: string | null } | null;
-    writeRecord(record: Omit<DelegationRecordRow, "excluded">, options?: { trial?: boolean }): void;
+    writeRecord(record: Omit<DelegationRecordRow, "excluded">, options?: { trial?: boolean; humanJoined?: boolean }): void;
     /** 这类任务上用户有没有点「让它试一次」（需求 4.11）。 */
     trialPending?(agentId: string, modelKey: string, taskType: string): boolean;
   };
+  /** 子会话里人自己发的消息条数（成员栏二期 R8）：交回时告诉主理，记录默认不计入画像。没接时按 0。 */
+  humanMessages?(sessionId: string): number;
   /** 指向委派的评审（需求 4.14）：委派卡上显示，评审还在进行时不催主理 Agent 下结论。 */
   reviews?: { listByDelegation(delegationId: string): ReviewDto[] };
   /** 会话干活的目录（把运行时上报的绝对路径换成项目内的相对路径；独立目录从这里建、合回到这里）。 */
@@ -1237,8 +1239,14 @@ export class DelegationService {
       createdAt: record.createdAt,
       decidedAt: record.verdictAt ?? this.now(),
     },
-      { trial: record.brief?.trial === true },
+      { trial: record.brief?.trial === true, humanJoined: this.humanJoined(record) > 0 },
     );
+  }
+
+  /** 子会话里人自己发过几条消息（成员栏二期 R8）；子会话没了或没接时为 0。 */
+  private humanJoined(record: DelegationRecord): number {
+    if (record.childSessionId === null) return 0;
+    return this.deps.humanMessages?.(record.childSessionId) ?? 0;
   }
 
   /** 核实结果的几行（SuDuo 量的）：改了哪些文件、超没超范围、依赖、核实命令、自述对不上的。没量过为空。 */
@@ -1342,6 +1350,9 @@ export class DelegationService {
     const a = t.acceptance.reply;
     const lines: string[] = [];
     if (record.error !== null) lines.push(r.error(record.error));
+    // 人在子会话里插过话（成员栏二期 R8）：只告知，放在最前，主理验收时据此区分。
+    const joined = this.humanJoined(record);
+    if (joined > 0) lines.push(r.humanJoined(joined), "");
     // 人已经下了结论：写在最前，发起 Agent 以它为准（R6）。
     if (record.verdict !== null && record.verdictBy === "user") lines.push(a.userVerdict(t.acceptance.verdict[record.verdict] ?? record.verdict, record.verdictNote), "");
     const apart = isolated(record);

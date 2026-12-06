@@ -35,7 +35,7 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import { StatusIcon } from "@/components/ui/status-icon";
 import { cn } from "@/lib/utils";
-import { allSessionsQuery, flattenSessions } from "../../features/sessions/session-list.js";
+import { allSessionsQuery, flattenSessions, withoutFoldedChildren } from "../../features/sessions/session-list.js";
 import { projectRoomsQuery } from "../../features/rooms/queries.js";
 import { SessionStatusDot } from "../../features/sessions/SessionStatusDot.js";
 import { sessionUiStatus } from "../../ui/session-status.js";
@@ -141,9 +141,10 @@ export function CommandSearchPanel({
     if (!isPage) return [];
     const items = flattenSessions(sessionsQuery.data);
     const term = deferred.toLowerCase();
+    // 没输关键字时只列最上层的会话，子会话收在发起会话里（成员栏二期 R7.5）；搜的时候照样能搜到子会话。
     const filtered =
       term === ""
-        ? items
+        ? withoutFoldedChildren(items, (item) => item)
         : items.filter((item) => {
             const title = (item.title ?? "").toLowerCase();
             const reqTitle = (item.requirement?.title ?? "").toLowerCase();

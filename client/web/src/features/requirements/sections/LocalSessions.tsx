@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { MessageSquareIcon } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useT } from "../../../i18n/provider.js";
+import { withoutFoldedChildren } from "../../sessions/session-list.js";
 import { localSessionsQuery } from "../queries.js";
 import { formatDateTime, formatRelativeTime } from "../../../ui/format.js";
 
@@ -32,7 +33,8 @@ export function LocalSessions({
   if (sessions.isError) {
     return <p className="m-0 text-caption text-subtle-foreground">{text.loadFailed}</p>;
   }
-  const items = sessions.data
+  // 委派 / 评审子会话沿用上级的需求，收在发起会话里，不单独列（成员栏二期 R7.5）。
+  const items = withoutFoldedChildren(sessions.data, (item) => item.session)
     .filter((item) =>
       larkRow !== undefined
         ? item.externalItem != null && item.externalItem.recordId === larkRow.recordId && (larkRow.tableId === undefined || item.externalItem.tableId === larkRow.tableId)

@@ -13,6 +13,7 @@ import type {
 import { DelegationService } from "../src/application/collab/delegation-service.js";
 import { SessionMembersService } from "../src/application/collab/session-members-service.js";
 import { EventBroker } from "../src/application/event-broker.js";
+import { messagesFor } from "../src/i18n/messages/index.js";
 import { EventLedger } from "../src/application/event-ledger.js";
 import { stableClientTurnId } from "../src/application/message-service.js";
 import { openBetterSqlite3Database } from "../src/infrastructure/db/better-sqlite3-database.js";
@@ -85,6 +86,7 @@ function setup() {
     interrupt: async () => undefined,
     scheduler: { sessionRunning: () => false, cancel: () => true, queuePosition: () => null },
     rounds: () => [],
+    humanMessages: (sessionId) => events.countHumanMessages(sessionId),
     createChild: async ({ parent, agentId, task }) => {
       const child = sessions.create({
         projectId: parent.projectId,
@@ -295,6 +297,39 @@ describe("SessionMembersService", () => {
     expect(members.delegationCount).toBe(0);
   });
 
+  it("分工里勾过、后来被拿掉的 Agent（如 Gemini CLI）：没派过任务不占卡片，派过的照旧列出（成员栏二期）", () => {
+    const context = setup();
+    const lead = context.sessions.create({ projectId: context.project.id, title: "主理", state: "active", agentId: "claude-code" });
+    context.sessions.setWorkMode(lead.id, "lead", ["gemini", "agy"]);
+    expect(context.members.get(lead.id, "zh-CN").workers.map((worker) => worker.agentId)).toEqual(["agy"]);
+    context.delegations.create({ parentSessionId: lead.id, agentId: "gemini", task: "老任务", origin: "agent", autoHandback: true, now: 100 });
+    expect(context.members.get(lead.id, "zh-CN").workers.map((worker) => worker.agentId)).toEqual(["agy", "gemini"]);
+  });
+
+  it("countHumanMessages 只数人自己发的消息，SuDuo 代发的（带 notice）不算（成员栏二期 R8）", () => {
+    const context = setup();
+    const child = context.sessions.create({ projectId: context.project.id, title: "子", state: "active", agentId: "agy" });
+    context.append(child.id, "message.submitted", { content: [], notice: { kind: "delegation_message", delegationId: "d1", first: true } });
+    expect(context.events.countHumanMessages(child.id)).toBe(0);
+    context.append(child.id, "message.submitted", { content: [] });
+    context.append(child.id, "message.submitted", { content: [] });
+    expect(context.events.countHumanMessages(child.id)).toBe(2);
+  });
+
+  it("交回正文：人在子会话里插过话时最前面写明条数，没插话时不写（成员栏二期 R8）", () => {
+    const context = setup();
+    const lead = context.sessions.create({ projectId: context.project.id, title: "主理", state: "active", agentId: "claude-code" });
+    const child = context.sessions.create({ projectId: context.project.id, title: "子", state: "active", agentId: "agy", graph: { parentSessionId: lead.id, rootSessionId: lead.id, relation: "delegate" } });
+    const created = context.delegations.create({ parentSessionId: lead.id, agentId: "agy", task: "改样式", origin: "agent", autoHandback: true, now: 100 });
+    const record = context.delegations.update(created.id, { childSessionId: child.id, status: "completed", finishedAt: 200 }, 200);
+    const zh = messagesFor("zh-CN");
+    context.append(child.id, "message.submitted", { content: [], notice: { kind: "delegation_message", delegationId: record.id, first: true } });
+    expect(context.delegationService.resultText(record, zh)).not.toContain("用户在子会话里自己发过");
+    context.append(child.id, "message.submitted", { content: [] });
+    expect(context.delegationService.resultText(record, zh).split("\n")[0]).toContain("用户在子会话里自己发过 1 条消息");
+    expect(context.delegationService.resultText(record, messagesFor("en")).split("\n")[0]).toContain("the user sent 1 message directly");
+  });
+
   it("没派过任务的执行 Agent 用 profiles 当前在用模型兜底；取不到或为 unknown / cli: 时照旧返回 null", () => {
     const context = setup();
     const lead = context.sessions.create({
@@ -304,7 +339,7 @@ describe("SessionMembersService", () => {
       agentId: "claude-code",
       model: "claude-opus-4-6",
     });
-    context.sessions.setWorkMode(lead.id, "lead", ["agy", "codex", "gemini"]);
+    context.sessions.setWorkMode(lead.id, "lead", ["agy", "codex", "cursor"]);
 
     const d1 = context.delegations.create({
       parentSessionId: lead.id,
@@ -320,7 +355,7 @@ describe("SessionMembersService", () => {
     const modelByAgent: Record<string, { modelKey: string; effort: string | null; version: string | null }> = {
       agy: { modelKey: "gemini-other", effort: null, version: null },
       codex: { modelKey: "gpt-5.3-codex", effort: "high", version: "0.159.2" },
-      gemini: { modelKey: "cli:1.2.3", effort: null, version: "1.2.3" },
+      cursor: { modelKey: "cli:1.2.3", effort: null, version: "1.2.3" },
     };
     const membersWithProfiles = new SessionMembersService({
       sessions: context.sessions,
@@ -339,7 +374,7 @@ describe("SessionMembersService", () => {
     // 没派过任务的 codex 用 profiles 当前模型兜底。
     expect(result.workers[1]).toEqual({ agentId: "codex", agentName: "Codex", modelKey: "gpt-5.3-codex", tasks: [] });
     // profiles 返回 cli: 版本占位时视为未取到，返回 null。
-    expect(result.workers[2]).toEqual({ agentId: "gemini", agentName: "Gemini CLI", modelKey: null, tasks: [] });
+    expect(result.workers[2]).toEqual({ agentId: "cursor", agentName: "cursor", modelKey: null, tasks: [] });
 
     // profiles 返回 unknown 时也返回 null。
     modelByAgent["codex"] = { modelKey: "unknown", effort: null, version: null };

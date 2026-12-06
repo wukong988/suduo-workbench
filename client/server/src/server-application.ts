@@ -696,6 +696,7 @@ export function createSuDuoApplication(
     approvals,
     delegations: delegationRepository,
     reads: sessionReads,
+    sessions,
   });
   const sessionPins = new SessionPinRepository(database);
   const sessionListOrder = new SessionListOrderRepository(database);
@@ -1173,6 +1174,7 @@ export function createSuDuoApplication(
       queuePosition: (sessionId) => turnScheduler.sessionPosition(sessionId),
     },
     rounds: (sessionId) => sessionReader.rounds(sessionId),
+    humanMessages: (sessionId) => events.countHumanMessages(sessionId),
     createChild: ({ parent, agentId, approvalMode, locale, task, model, reasoningEffort, workspacePath }) =>
       requirementsV2.createRelatedSession(parent, locale, { agentId, approvalMode, ...(model === undefined ? {} : { model }), ...(reasoningEffort === undefined ? {} : { reasoningEffort: reasoningEffort as ReasoningEffort }) }, "delegate", {
         title: oneLine(task, 60),
@@ -1221,6 +1223,14 @@ export function createSuDuoApplication(
   );
   // 交叉评审（多 Agent 协作 S9，需求 4.4）：评审会话与被评会话同一需求 / 项目、同一目录，固定只读。
   const reviewRepository = new ReviewRepository(database);
+  // 归档主理会话时，还在干活的子会话不跟着归档（成员栏二期 R7.2）：委派 / 评审没结束，或本机队列里有它在跑、排着的回合。
+  sessionService.setChildBusy((childId) => {
+    const delegation = delegationRepository.getByChild(childId);
+    if (delegation !== null && !["completed", "failed", "cancelled", "interrupted"].includes(delegation.status)) return true;
+    const review = reviewRepository.getByReviewer(childId);
+    if (review !== null && (review.status === "queued" || review.status === "running")) return true;
+    return turnScheduler.sessionRunning(childId) || turnScheduler.sessionQueued(childId);
+  });
   const reviewService = new ReviewService({
     reviews: reviewRepository,
     approvals,

@@ -112,8 +112,10 @@ function recency(item: AttentionItem): number {
 export function sessionsToShow(
   sessions: readonly SessionListItemDto[],
   limit = 6,
+  /** 行的状态；缺省看会话自己。收起了子会话时由调用方把子会话的状态算进上级（成员栏二期 R7.5）。 */
+  statusOf: (session: SessionListItemDto) => SessionUiStatus = (session) => rowStatus(session, null),
 ): { session: SessionListItemDto; status: SessionUiStatus }[] {
-  const rows = sessions.map((session) => ({ session, status: rowStatus(session, null) }));
+  const rows = sessions.map((session) => ({ session, status: statusOf(session) }));
   const active = (row: (typeof rows)[number]) => row.status === "running" || row.status === "approval" || row.status === "error";
   const byActivity = (left: (typeof rows)[number], right: (typeof rows)[number]) => lastActivity(right.session) - lastActivity(left.session);
   const inProgress = rows.filter(active).sort(byActivity);
