@@ -149,10 +149,10 @@ describe("设置分组与搜索", () => {
     ]);
     // 旧叫法也搜得到：「模型服务」这几个字落在 Codex、Claude Code 的「接入」上，不再有单独的分组。
     expect(searchSettings("模型服务").every((item) => item.agentId === "codex" || item.agentId === "claude-code")).toBe(true);
-    expect(searchSettings("Gemini").find((item) => item.agentId === "gemini")).toMatchObject({
+    expect(searchSettings("Qwen").find((item) => item.agentId === "qwen-code")).toMatchObject({
       section: "agents",
       anchor: "agent-status",
-      title: "Gemini CLI",
+      title: "Qwen Code",
       where: "AI Agent",
     });
     expect(searchSettings("OpenCode 路径").map((item) => item.agentId ?? item.anchor)).toEqual(["agents-list", "opencode"]);

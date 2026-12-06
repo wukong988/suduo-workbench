@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type {
@@ -70,7 +71,9 @@ export interface ClaudeSdk {
   /** 会话记录里的标题信息（SDK getSessionInfo，会话自动命名用）；没有记录为 undefined。 */
   sessionInfo?(sessionId: string, cwd: string): Promise<ClaudeSessionTitleInfo | undefined>;
   /** Claude Code 合并后的设置（SDK resolveSettings，与 CLI 同一套合并规则，不起进程）；只用到 model 与 env。 */
-  resolveSettings?(options: { settingSources: Array<"user" | "project" | "local"> }): Promise<{ effective: { model?: string; env?: Record<string, string> } }>;
+  resolveSettings?(options: { settingSources: Array<"user" | "project" | "local"> }): Promise<{
+    effective: { model?: string; env?: Record<string, string>; autoUpdatesChannel?: string };
+  }>;
 }
 
 /** SDK getSessionInfo 里与标题有关的字段：customTitle = 人在 Claude 里改的名，否则 Claude 起的名（ai-title）。 */
@@ -1093,6 +1096,13 @@ export class ClaudeRuntime implements AgentRuntime {
     });
   }
 
+  /** 还活着的 Claude 进程数（Agent 升级后它们仍是旧版本，ADR-0035）。 */
+  liveProcessCount(): number {
+    let count = 0;
+    for (const session of this.sessions.values()) if (session.query !== null) count += 1;
+    return count;
+  }
+
   /**
    * 账本里看不出在跑、其实 Claude 在干活的会话数：闲着只剩后台任务在跑的，和 Claude 刚说开始自己干、还没报出回合的
    * （桌面应用退出、更新前的确认把它们也算作在运行）。
@@ -1232,6 +1242,64 @@ export class ClaudeRuntime implements AgentRuntime {
     } catch (error) {
       this.log({ event: "claude.default_model_failed", message: messageOf(error) });
       return null;
+    }
+  }
+
+  /** Claude Code 的更新渠道（它设置里的 autoUpdatesChannel）：stable 或 latest；读不到按 latest（查最新版本用，ADR-0035）。 */
+  async updateChannel(): Promise<"latest" | "stable"> {
+    try {
+      const sdk = await this.sdk();
+      const settings = sdk.resolveSettings === undefined ? null : (await sdk.resolveSettings({ settingSources: ["user"] })).effective;
+      return settings?.autoUpdatesChannel === "stable" ? "stable" : "latest";
+    } catch {
+      return "latest";
+    }
+  }
+
+  /**
+   * 升级后主动问一次可用模型（需求「Agent 版本检查与一键升级」R12）：起一次查询但不发消息（不花额度），
+   * persistSession: false 不留会话记录，不读用户与项目设置（不触发它们的 hooks），不挂 MCP；拿到 supportedModels 就关掉，
+   * 结果照常经 onSupportedModels 写进模型缓存。接入方式同真会话（SuDuo 保管的 Key 走 flag 层设置文件）。拿不到返回 false。
+   */
+  async probeModels(timeoutMs = 30_000): Promise<boolean> {
+    const executable = this.options.resolveExecutable();
+    const listener = this.options.onSupportedModels;
+    if (executable === null || listener === undefined) return false;
+    const sdk = await this.sdk();
+    const launch = this.options.launch?.(true, undefined) ?? null;
+    // 不读用户设置（免得触发它的 hooks），但它 env 里配的中转地址、令牌要带上，否则问到的是另一种接入下的模型。
+    const userEnv = await (sdk.resolveSettings?.({ settingSources: ["user"] }) ?? Promise.resolve(null))
+      .then((settings) => settings?.effective.env ?? {})
+      .catch(() => ({}));
+    const query = sdk.query({
+      prompt: new InputQueue(),
+      options: {
+        cwd: tmpdir(),
+        pathToClaudeCodeExecutable: executable,
+        env: withLoopbackNoProxy({ ...userEnv, ...this.options.env(), CLAUDE_AGENT_SDK_CLIENT_APP: "suduo" }),
+        persistSession: false,
+        settingSources: [],
+        strictMcpConfig: true,
+        mcpServers: {},
+        ...(launch === null ? {} : { settings: launch.settingsPath }),
+      },
+    });
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      if (typeof query.supportedModels !== "function") return false;
+      const models = await Promise.race([
+        query.supportedModels(),
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), timeoutMs);
+          timer.unref?.();
+        }),
+      ]);
+      if (!Array.isArray(models)) return false;
+      listener(models);
+      return true;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      query.close();
     }
   }
 

@@ -296,6 +296,8 @@ export interface AgentRuntime {
   stopBackgroundTasks?(input: { sessionId: string; threadRef: ThreadRef }): Promise<void>;
   /** 当前只有后台任务在跑（无活跃前台回合）的会话数，供桌面应用退出/更新前提示。 */
   backgroundOnlySessions?(): number;
+  /** 还活着的 Agent 进程数（Agent 升级后它们仍是旧版本；自动升级要等它为 0，ADR-0035）。 */
+  liveProcessCount?(): number;
   subscribe(options: RuntimeSubscribeOptions): AsyncIterable<RuntimeEventDraft>;
   /**
    * 回复一次客户端自定义工具调用。调用引用已失效（连接换代、Codex 已撤回）时返回

@@ -354,13 +354,10 @@ export function ContinueSessionDialog({
   session,
   open,
   onOpenChange,
-  projectRoot = null,
 }: {
   session: SessionDto;
   open: boolean;
   onOpenChange(open: boolean): void;
-  /** 会话干活的目录（提示卡查 Gemini 的目录信任用；普通会话没有 workspacePath，用项目目录）。 */
-  projectRoot?: string | null;
 }) {
   const t = useT();
   const text = t.sessionLinks.continue;
@@ -407,7 +404,6 @@ export function ContinueSessionDialog({
             onChange={setOptions}
             onNavigate={() => onOpenChange(false)}
             avoidAgentId={session.agentId}
-            projectPath={session.workspacePath ?? projectRoot}
             starting={creating}
             // 提示卡的「仍然开工」（A3）：选中的 Agent 没就绪也照样开。
             onStartAnyway={(chosen) => void start(chosen)}

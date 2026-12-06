@@ -78,7 +78,7 @@ describe("AgentSettingsStore 分工组合存储与加载", () => {
     const second = agents.createWorkModePreset({
       name: "轻量协作",
       leadAgentId: "codex",
-      workerAgentIds: ["gemini"],
+      workerAgentIds: ["qwen-code"],
     });
     expect(second.presets).toHaveLength(2);
     agents.setDefaultWorkMode({ presetId: firstId });
@@ -91,7 +91,7 @@ describe("AgentSettingsStore 分工组合存储与加载", () => {
     expect(reloaded).toEqual({
       presets: [
         { id: firstId, name: "日常开发", leadAgentId: "claude-code", workerAgentIds: ["agy", "codex"] },
-        { id: second.presets[1]!.id, name: "轻量协作", leadAgentId: "codex", workerAgentIds: ["gemini"] },
+        { id: second.presets[1]!.id, name: "轻量协作", leadAgentId: "codex", workerAgentIds: ["qwen-code"] },
       ],
       defaultPresetId: firstId,
     } satisfies WorkModePresetsDto);
@@ -104,7 +104,7 @@ describe("AgentSettingsStore 分工组合存储与加载", () => {
       JSON.stringify({
         schemaVersion: 1,
         defaultAgentId: "codex",
-        agents: { gemini: { enabled: false } },
+        agents: { "qwen-code": { enabled: false } },
       }),
     );
 
@@ -225,7 +225,7 @@ describe("分工组合 HTTP 接口与校验", () => {
     // 不传 name 时存空串
     const created2 = await req("POST", "/api/v1/settings/work-mode-presets", {
       leadAgentId: "codex",
-      workerAgentIds: ["gemini"],
+      workerAgentIds: ["qwen-code"],
     });
     expect(created2.statusCode).toBe(200);
     const body2 = created2.json() as WorkModePresetsDto;
@@ -237,13 +237,13 @@ describe("分工组合 HTTP 接口与校验", () => {
     const updated = await req("PUT", `/api/v1/settings/work-mode-presets/${preset1.id}`, {
       name: "  前端主力  ",
       leadAgentId: "claude-code",
-      workerAgentIds: ["gemini", "agy", "gemini"],
+      workerAgentIds: ["qwen-code", "agy", "qwen-code"],
     });
     expect(updated.statusCode).toBe(200);
     const updatedBody = updated.json() as WorkModePresetsDto;
     expect(updatedBody.presets).toEqual([
-      { id: preset1.id, name: "前端主力", leadAgentId: "claude-code", workerAgentIds: ["gemini", "agy"] },
-      { id: preset2.id, name: "", leadAgentId: "codex", workerAgentIds: ["gemini"] },
+      { id: preset1.id, name: "前端主力", leadAgentId: "claude-code", workerAgentIds: ["qwen-code", "agy"] },
+      { id: preset2.id, name: "", leadAgentId: "codex", workerAgentIds: ["qwen-code"] },
     ]);
 
     // 设默认组合为 preset1
@@ -256,7 +256,7 @@ describe("分工组合 HTTP 接口与校验", () => {
     const deletedOther = await req("DELETE", `/api/v1/settings/work-mode-presets/${preset2.id}`);
     expect(deletedOther.statusCode).toBe(200);
     expect(deletedOther.json()).toEqual({
-      presets: [{ id: preset1.id, name: "前端主力", leadAgentId: "claude-code", workerAgentIds: ["gemini", "agy"] }],
+      presets: [{ id: preset1.id, name: "前端主力", leadAgentId: "claude-code", workerAgentIds: ["qwen-code", "agy"] }],
       defaultPresetId: preset1.id,
     });
 

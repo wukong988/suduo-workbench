@@ -2138,7 +2138,6 @@ export function SessionRuntime(props: {
               onAgentChange={setSessionAgent}
               onNavigate={(target) => navigateInApp(settingsHref(target))}
               onProceed={() => setDismissedReadiness(readinessKey)}
-              projectPath={workRoot === "" ? null : workRoot}
             />
           )}
           <Composer
@@ -2380,7 +2379,7 @@ export function SessionRuntime(props: {
         {session ? <SessionLinksBar links={session.links} /> : null}
         <RulesNotice status={rulesStatus} onApply={applyRules} />
         {session ? (
-          <ContinueSessionDialog session={session} open={continueOpen} onOpenChange={setContinueOpen} projectRoot={projectRoot === "" ? null : projectRoot} />
+          <ContinueSessionDialog session={session} open={continueOpen} onOpenChange={setContinueOpen} />
         ) : null}
         {session ? <ReviewDialog session={session} open={reviewOpen} onOpenChange={setReviewOpen} /> : null}
         {session && canShareToRoom ? (

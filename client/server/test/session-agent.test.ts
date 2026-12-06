@@ -170,9 +170,9 @@ describe("开会话时选审批档与模型；只读档（多 Agent S5）", () =
     expect((await patch({ approvalMode: "nope" }, "p3")).status).toBe(400);
 
     const sessions = new SessionRepository(context.database);
-    const gemini = sessions.create({ projectId, title: "g", agentId: "gemini" });
-    const refused = await fetch(`${base}/api/v1/sessions/${gemini.id}`, { method: "PATCH", headers: { origin: base, "idempotency-key": "p4", "content-type": "application/json" }, body: JSON.stringify({ approvalMode: "readonly" }) });
+    const qwen = sessions.create({ projectId, title: "q", agentId: "qwen-code" });
+    const refused = await fetch(`${base}/api/v1/sessions/${qwen.id}`, { method: "PATCH", headers: { origin: base, "idempotency-key": "p4", "content-type": "application/json" }, body: JSON.stringify({ approvalMode: "readonly" }) });
     expect(refused.status).toBe(400);
-    expect(((await refused.json()) as { error: { message: string } }).error.message).toContain("Gemini CLI");
+    expect(((await refused.json()) as { error: { message: string } }).error.message).toContain("Qwen Code");
   });
 });

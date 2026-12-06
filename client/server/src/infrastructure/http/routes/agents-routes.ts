@@ -12,6 +12,7 @@ import type {
 import type { AgentAccessChecker } from "../../../application/agents/agent-access-check.js";
 import type { AgentCatalogService } from "../../../application/agents/agent-catalog-service.js";
 import type { AgentModelCache } from "../../../application/agents/agent-model-cache.js";
+import type { AgentUpdateService } from "../../../application/agents/agent-update-service.js";
 import { agentModelList } from "../../../application/agents/agent-models.js";
 import type { OpenTerminal } from "../../../application/agents/terminal-login.js";
 import { ApiError } from "../../../application/api-error.js";
@@ -28,6 +29,8 @@ export interface AgentsRouteDependencies {
   agentModels?: AgentModelCache;
   /** Claude Code 跟随默认时实际会用的模型（它自己的设置）；模型列表据此标「默认」。 */
   claudeDefaultModel?: () => Promise<string | null>;
+  /** Agent 版本检查与升级（ADR-0035）；不给时不注册这几个接口。 */
+  agentUpdates?: AgentUpdateService;
 }
 
 export function registerAgentsRoutes(server: FastifyInstance, dependencies: AgentsRouteDependencies): void {
@@ -40,17 +43,21 @@ export function registerAgentsRoutes(server: FastifyInstance, dependencies: Agen
     request.query.wait === "false" ? agents.listNow() : agents.list(),
   );
 
+  const updates = dependencies.agentUpdates;
+  if (updates !== undefined) {
+    // 版本与升级状态（ADR-0035）：?refresh=true 在后台重查最新版本（打开设置页时），这次先回缓存。
+    server.get<{ Querystring: { refresh?: string } }>("/api/v1/agents/updates", async (request) => updates.overview(request.query.refresh === "true"));
+    // 开始升级：立即返回（job 为 running），界面轮询下面的 GET；正在升级就回进行中的那一次。
+    server.post<{ Params: { agentId: string } }>("/api/v1/agents/:agentId/upgrade", async (request) => updates.upgrade(request.params.agentId));
+    server.get<{ Params: { agentId: string } }>("/api/v1/agents/:agentId/upgrade", async (request) => updates.status(request.params.agentId));
+  }
+
   server.post<{ Params: { agentId: string } }>("/api/v1/agents/:agentId/recheck", async (request) =>
     agents.recheck(request.params.agentId),
   );
 
   // 一家的状态（有没过期的缓存就用缓存，没有就检测一次；A3 复核：Codex 登录成功后取一次，不强制重测）。
   server.get<{ Params: { agentId: string } }>("/api/v1/agents/:agentId", async (request) => agents.agentStatus(request.params.agentId));
-
-  // 目录信任（A3，只有 Gemini 查）：只读 Agent 自己的信任清单，不替用户信任。
-  server.get<{ Params: { agentId: string }; Querystring: { path?: string } }>("/api/v1/agents/:agentId/folder-trust", async (request) =>
-    agents.folderTrust(request.params.agentId, request.query.path),
-  );
 
   server.post<{ Params: { agentId: string } }>("/api/v1/agents/:agentId/login", async (request): Promise<AgentLoginResultDto> => {
     const command = agents.loginCommand(request.params.agentId);

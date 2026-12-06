@@ -664,6 +664,22 @@ describe("Claude 运行时", () => {
     expect(old.reportedModels).toEqual([]);
   });
 
+  it("升级后探测模型（Agent 升级 R12）：不发消息、不留会话记录、不读用户设置，拿到就关；进程数按活着的查询算", async () => {
+    const models: ModelInfo[] = [{ value: "claude-fable-5-2", displayName: "Fable 5.2", description: "" }];
+    const context = setup({ models });
+    expect(await context.runtime.probeModels()).toBe(true);
+    expect(context.reportedModels).toEqual([models]);
+    const probe = context.queries[0]!;
+    expect(probe.options).toMatchObject({ persistSession: false, settingSources: [], strictMcpConfig: true, mcpServers: {} });
+    expect(probe.calls).toEqual(["supportedModels", "close"]);
+    expect(probe.received).toEqual([]);
+    expect(context.runtime.liveProcessCount()).toBe(0);
+
+    const missing = setup({ executable: null, models });
+    expect(await missing.runtime.probeModels()).toBe(false);
+    expect(missing.queries).toEqual([]);
+  });
+
   it("推理强度：启动时带上，回合间改了就实时下发；SuDuo 的档位换算成 Claude 的（多 Agent S5）", async () => {
     expect([claudeEffort("minimal"), claudeEffort("medium"), claudeEffort("ultra"), claudeEffort(null), claudeEffort(undefined)]).toEqual(["low", "medium", "max", null, null]);
     const context = setup();

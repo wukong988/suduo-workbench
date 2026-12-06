@@ -119,7 +119,7 @@ describe("接入设置（agent-settings.json 加字段，不升版本）", () =>
     const file = join(dir, "agent-settings.json");
     writeFileSync(file, JSON.stringify({ schemaVersion: 1, defaultAgentId: "claude-code", agents: { codex: { enabled: false, concurrency: 3 } } }));
     const store = new AgentSettingsStore(file);
-    expect(store.entry("codex")).toEqual({ enabled: false, binOverride: null, access: "agent", baseUrl: null, model: null, contextWindow: null });
+    expect(store.entry("codex")).toEqual({ enabled: false, binOverride: null, access: "agent", baseUrl: null, model: null, contextWindow: null, autoUpgrade: false });
     store.update({ agents: [{ id: "codex", access: "suduo_key", baseUrl: "https://llm.example.com/v1", model: "gpt-x", contextWindow: 200_000 }] });
     const saved = JSON.parse(readFileSync(file, "utf8")) as { schemaVersion: number; defaultAgentId: string; agents: Record<string, Record<string, unknown>> };
     expect(saved.schemaVersion).toBe(1);
@@ -886,7 +886,7 @@ describe("检测（拉模型列表，不发对话请求）", () => {
       status,
       recheck,
       check: new AgentAccessChecker({
-        entry: () => ({ enabled: true, binOverride: null, concurrency: null, model: null, contextWindow: null, ...entry }),
+        entry: () => ({ enabled: true, binOverride: null, concurrency: null, model: null, contextWindow: null, autoUpgrade: false, ...entry }),
         key: () => key,
         status,
         recheck,
@@ -982,7 +982,7 @@ describe("Key 与接入的接口（HTTP，经 createSuDuoApplication 装配）",
       expect(readFileSync(join(root, "secrets", "access.json"), "utf8")).toContain(KEY);
       const listed = await application.server.inject({ method: "GET", url: "/api/v1/settings/agents", headers: { host: headers.host, authorization: headers.authorization } });
       expect(listed.body).not.toContain(KEY);
-      expect((await call("PUT", "/api/v1/settings/agents/gemini/key", { key: KEY })).statusCode).toBe(400);
+      expect((await call("PUT", "/api/v1/settings/agents/qwen-code/key", { key: KEY })).statusCode).toBe(400);
       // Codex 的接入变了不由本机服务另起重连（换 app-server 在 CodexRuntime 下一次用到连接时串行做，A2 第二轮复核）。
       const restarts = vi.spyOn(application.runtime, "restartConnection");
       await call("PUT", "/api/v1/settings/agents/codex/key", { key: KEY });

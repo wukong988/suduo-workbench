@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { AgentDto } from "@suduo/client-contracts";
 import { ChevronRightIcon, RotateCwIcon } from "lucide-react";
@@ -7,6 +8,7 @@ import { Switch } from "@/components/ui/switch";
 import { RegionError } from "../../../../feedback/components/index.js";
 import { useT } from "../../../../i18n/provider.js";
 import { isUsable } from "../../../agents/queries.js";
+import { agentUpdatesQuery } from "../../../agents/updates.js";
 import { ItemList, ItemRow, rowLabelId, SaveStatus, SectionSkeleton, SettingsRow, SettingsSection, StatusPill } from "../../components/kit.js";
 import { useToggleAgentEnabled } from "../../queries.js";
 import { MODEL_SERVICE_TARGET } from "../../sections.js";
@@ -14,6 +16,7 @@ import { useQueryFailure } from "../../use-query-failure.js";
 import { agentStatusDetail, STATUS_TONE, useAgentControls } from "../AgentsSection.js";
 import { useCodexAccessAlert } from "../DiagnosticsSection.js";
 import { DelegationBranchesBlock } from "./DelegationBranchesBlock.js";
+import { UpdateBadge } from "./AgentUpgradeRows.js";
 import { WorkModePresetsBlock } from "./WorkModePresetsBlock.js";
 
 /**
@@ -25,6 +28,11 @@ export function AgentsOverview() {
   const text = t.agents.section;
   const { agents, defaultSaved, rechecking, recheck, setDefault } = useAgentControls();
   const failure = useQueryFailure(agents);
+  // 有新版本的标记（需求「Agent 版本检查与一键升级」R3）：打开这页时让本机服务重查最新版本。
+  const updates = useQuery(agentUpdatesQuery(true));
+  const newVersions = new Map(
+    (updates.data?.agents ?? []).flatMap((item) => (item.updateAvailable === true && item.latestVersion !== null ? [[item.agentId, item.latestVersion] as const] : [])),
+  );
 
   if (agents.isPending) {
     return (
@@ -73,7 +81,12 @@ export function AgentsOverview() {
       <SettingsRow anchor="agents-list" title={text.listTitle} description={text.listDescription} stacked>
         <ItemList label={text.listLabel} data-testid="agents-list">
           {list.map((agent) => (
-            <AgentOverviewRow key={agent.id} agent={agent} isDefault={agent.id === agents.data.defaultAgentId} />
+            <AgentOverviewRow
+              key={agent.id}
+              agent={agent}
+              isDefault={agent.id === agents.data.defaultAgentId}
+              newVersion={newVersions.get(agent.id) ?? null}
+            />
           ))}
         </ItemList>
         <p className="m-0 text-caption text-subtle-foreground">{text.termsNote}</p>
@@ -89,7 +102,7 @@ export function AgentsOverview() {
  * 总览里的一行：整行点进详情（链接铺满整行），启用开关单独可点、不触发跳转。
  * 停用的照常显示检测状态，另注「已停用」。Codex 一行另有「接入」的提示（与「AI Agent」导航上的提示点同一判定）。
  */
-function AgentOverviewRow({ agent, isDefault }: { agent: AgentDto; isDefault: boolean }) {
+function AgentOverviewRow({ agent, isDefault, newVersion }: { agent: AgentDto; isDefault: boolean; newVersion: string | null }) {
   const t = useT();
   const text = t.agents.section;
   const toggle = useToggleAgentEnabled();
@@ -114,6 +127,7 @@ function AgentOverviewRow({ agent, isDefault }: { agent: AgentDto; isDefault: bo
           </Link>
           <StatusPill tone={STATUS_TONE[agent.status]}>{text.status[agent.status]}</StatusPill>
           {isDefault ? <StatusPill tone="neutral">{text.defaultBadge}</StatusPill> : null}
+          {newVersion === null ? null : <UpdateBadge version={newVersion} />}
           {agent.id === MODEL_SERVICE_TARGET.agentId ? <CodexAccessAlertPill /> : null}
         </div>
         {meta.length === 0 ? null : <span className="text-caption text-subtle-foreground">{meta.join(" · ")}</span>}

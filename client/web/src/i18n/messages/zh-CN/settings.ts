@@ -97,10 +97,10 @@ export const settings = {
     version: { title: "版本", keywords: "版本 关于 codex version" },
     license: { title: "许可", keywords: "许可 许可证 授权 商用 登记 源码 license commercial" },
     configFile: { title: "直接编辑 Codex 配置文件", keywords: "Codex 配置文件 config toml 高级" },
-    agentsDefault: { title: "新会话默认用", keywords: "默认 Agent AI Agent Codex Claude Code OpenCode Gemini Copilot Cursor Qwen Kimi 开工 agent default" },
+    agentsDefault: { title: "新会话默认用", keywords: "默认 Agent AI Agent Codex Claude Code OpenCode Antigravity agy Copilot Cursor Qwen Kimi 开工 agent default" },
     workModeDefault: { title: "默认分工", keywords: "分工 组合 主理 执行 默认分工 预设 单独做 work mode preset lead worker" },
     workModePresets: { title: "分工组合", keywords: "分工 组合 主理 执行 默认分工 预设 work mode preset lead worker" },
-    agentsList: { title: "本机的 Agent", keywords: "AI Agent 安装 登录 状态 版本 启用 停用 可执行文件 路径 Claude Code Codex OpenCode Gemini Copilot Cursor Qwen Kimi 未登录 agents login install" },
+    agentsList: { title: "本机的 Agent", keywords: "AI Agent 安装 登录 状态 版本 启用 停用 可执行文件 路径 Claude Code Codex OpenCode Antigravity agy Copilot Cursor Qwen Kimi 未登录 agents login install" },
     /** 各家 Agent 的详情页：标题是 Agent 的名字（产品名，见 known-agents），这里只放关键词；搜到 Agent 名字时才出现。 */
     agentDetail: { keywords: "AI Agent 详情 状态 安装 安装命令 登录 版本 启用 停用 可执行文件 路径 权限 诊断" },
     desktopOpenAtLogin: { title: "开机自启", keywords: "开机 启动 自启动 登录时打开 桌面应用 open at login startup" },

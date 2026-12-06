@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 1722,
+  "total": 1729,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -277,12 +277,12 @@
       "readiness-proceed",
       "readiness-recheck",
       "readiness-source",
-      "readiness-trust",
       "readiness-use-key",
       "readiness-view-reason"
     ],
     "web/src/features/agents/StartOptions.tsx": [
       "start-agent",
+      "start-agent-update-hint",
       "start-effort",
       "start-model",
       "start-model-fallback",
@@ -1689,7 +1689,6 @@
       "agent-path-input",
       "agent-path-reset",
       "agent-recheck",
-      "agent-trust-note",
       "agent-unverified",
       "agent-version",
       "settings-agent-detail",
@@ -1701,7 +1700,8 @@
       "agent-default-model",
       "agent-model-block",
       "agent-model-empty",
-      "agent-model-source"
+      "agent-model-source",
+      "agent-model-stale"
     ],
     "web/src/features/settings/sections/agents/AgentPermissionTable.tsx": [
       "agent-permission-table",
@@ -1738,6 +1738,15 @@
       "agents-default",
       "agents-list",
       "agents-recheck-all"
+    ],
+    "web/src/features/settings/sections/agents/AgentUpgradeRows.tsx": [
+      "agent-auto-upgrade-toggle",
+      "agent-update-badge",
+      "agent-upgrade-button",
+      "agent-upgrade-latest",
+      "agent-upgrade-manual-command",
+      "agent-upgrade-output",
+      "agent-upgrade-result"
     ],
     "web/src/features/settings/sections/agents/DelegationBranchesBlock.tsx": [
       "delegation-branch",

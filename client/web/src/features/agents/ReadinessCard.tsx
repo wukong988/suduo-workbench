@@ -1,6 +1,6 @@
-import type { AgentDto, AgentFolderTrustDto } from "@suduo/client-contracts";
+import type { AgentDto } from "@suduo/client-contracts";
 import { SUDUO_KEY_AGENT_IDS } from "@suduo/client-contracts";
-import { AlertTriangleIcon, CopyIcon, ExternalLinkIcon, KeyRoundIcon, LogInIcon, RotateCwIcon, ShieldAlertIcon } from "lucide-react";
+import { AlertTriangleIcon, CopyIcon, ExternalLinkIcon, KeyRoundIcon, LogInIcon, RotateCwIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
@@ -23,7 +23,6 @@ import { terminalLoginWatch, useLoginWatch } from "./use-login-watch.js";
  * - 需要登录：登录（Codex 走应用内的 ChatGPT 登录，其他家打开系统终端跑官方登录命令），之后停留期间自动检测；
  *   Codex、Claude Code 另可「使用 SuDuo 保管的 Key」（去详情页的接入块）；
  * - 检测出错：重新检测 / 查看原因。
- * 另外：Gemini CLI 没信任这个项目目录时，SuDuo 的工具连不上——有把握时提示并说明在 Gemini 里信任的方法，没把握时只给静态说明。
  * 不依赖 QueryClient 与路由（会话页的部分外壳没有）：检测结果交给 onAgentChange，去设置交给 onNavigate。
  */
 export function ReadinessCard({
@@ -32,7 +31,6 @@ export function ReadinessCard({
   onNavigate,
   onProceed,
   proceedDisabled = false,
-  projectPath = null,
   className,
 }: {
   agent: AgentDto;
@@ -44,8 +42,6 @@ export function ReadinessCard({
   onProceed?: () => void;
   /** 正在开工（建会话）时「仍然开工」不可点，免得连点建出两个。 */
   proceedDisabled?: boolean;
-  /** 项目目录（查 Gemini 的目录信任用）；不知道时为 null。 */
-  projectPath?: string | null;
   className?: string;
 }) {
   const t = useT();
@@ -57,14 +53,13 @@ export function ReadinessCard({
   });
   const [busy, setBusy] = useState<"login" | "recheck" | null>(null);
   const [authUrl, setAuthUrl] = useState<string | null>(null);
-  const trust = useFolderTrust(agent, projectPath);
   // 卡上的状态以 Agent 现在的状态为准：经别的途径变就绪了（如列表重取），等待中的检测也一并收起。
   const attention = needsAttention(agent);
   const stopWatch = watch.stop;
   useEffect(() => {
     if (!attention) stopWatch();
   }, [attention, stopWatch]);
-  if (!attention && (trust === null || trust === "trusted" || trust === "not_applicable")) return null;
+  if (!attention) return null;
 
   const install = agent.actions.find((action) => action.kind === "copy_install_command")?.command ?? null;
   const goAccess = () => onNavigate(agentAccessTarget(agent.id));
@@ -252,35 +247,8 @@ export function ReadinessCard({
           {actions.length === 0 ? null : <div className="flex flex-wrap items-center gap-1.5 pl-6">{actions}</div>}
         </>
       ) : null}
-      {trust === "untrusted" || trust === "unknown" ? (
-        <p className={cn("m-0 flex items-start gap-2 text-muted-foreground", attention && "border-t border-warning/30 pt-2")} data-testid="readiness-trust" data-trust={trust}>
-          <ShieldAlertIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning" />
-          <span>{trust === "untrusted" ? `${text.geminiTrust.untrusted} ${text.geminiTrust.how}` : text.geminiTrust.unknown}</span>
-        </p>
-      ) : null}
     </section>
   );
-}
-
-/** 这个项目目录有没有被这家 Agent 信任（只有 Gemini 查，别家回 not_applicable）；还没拿到、拿不到为 null。 */
-function useFolderTrust(agent: AgentDto, projectPath: string | null): AgentFolderTrustDto["state"] | null {
-  const key = projectPath === null || agent.status === "not_installed" ? null : `${agent.id}\n${projectPath}`;
-  const [result, setResult] = useState<{ key: string; state: AgentFolderTrustDto["state"] } | null>(null);
-  useEffect(() => {
-    if (key === null || projectPath === null) return;
-    let cancelled = false;
-    void Promise.resolve()
-      .then(() => api.agentFolderTrust(agent.id, projectPath))
-      .then((trust) => {
-        if (!cancelled) setResult({ key, state: trust.state });
-      })
-      // 查不到就不提示（只是提醒）。
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [agent.id, key, projectPath]);
-  return result !== null && result.key === key ? result.state : null;
 }
 
 type ReadinessText = Messages["agents"]["readiness"];

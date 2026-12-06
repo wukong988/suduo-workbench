@@ -13,6 +13,7 @@ import { effortName, menuEfforts, offeredEfforts } from "../sessions/SessionMode
 import { agentSettingsQuery, localSettingsQuery } from "../settings/queries.js";
 import { agentModelsQuery, isUsable, localAgentsQuery, needsAttention, preferredAgent, putLocalAgent } from "./queries.js";
 import { openSettings, ReadinessCard } from "./ReadinessCard.js";
+import { useAgentUpdate } from "./updates.js";
 
 const MODES: readonly ApprovalMode[] = ["ask", "auto", "full"];
 const RANK: Record<ApprovalMode, number> = { ask: 0, auto: 1, full: 2 };
@@ -31,7 +32,6 @@ export function StartOptions({
   onNavigate,
   avoidAgentId,
   onStartAnyway,
-  projectPath = null,
   initialAgentId = null,
   agentRequest = null,
   starting = false,
@@ -43,8 +43,6 @@ export function StartOptions({
   avoidAgentId?: string;
   /** 提示卡的「仍然开工」：带上这时的选项直接开工；不给就不显示这个按钮。 */
   onStartAnyway?: (options: SessionStartOptions & { agentId: string }) => void;
-  /** 项目目录（提示卡查 Gemini 的目录信任用）。 */
-  projectPath?: string | null;
   /** 一开始选哪家（开工被 Agent 自己拒绝后回到这一步时，仍停在刚才选的那家）；不给按 R10 选。 */
   initialAgentId?: string | null;
   /** 外部请求切换 Agent（如选了主理不同的分工组合）：seq 变了且与当前不同时，按手动换 Agent 处理。 */
@@ -197,9 +195,17 @@ export function StartOptions({
               onNavigate();
               openSettings(target);
             }}
-            projectPath={projectPath}
             proceedDisabled={starting}
             {...(onStartAnyway === undefined || chosenOptions === null ? {} : { onProceed: () => onStartAnyway(chosenOptions) })}
+          />
+        )}
+        {agent === null ? null : (
+          <UpdateHint
+            agent={agent}
+            onNavigate={() => {
+              onNavigate();
+              openSettings({ section: "agents", agentId: agent.id, anchor: "agent-upgrade" });
+            }}
           />
         )}
       </div>
@@ -331,4 +337,19 @@ function AgentOption({ agent }: { agent: AgentDto }) {
 export function needsAgentChoice(agents: readonly AgentDto[]): boolean {
   const candidates = agents.filter((agent) => agent.runtimeAvailable && (isUsable(agent) || agent.status === "checking"));
   return candidates.length !== 1 || needsAttention(candidates[0]!);
+}
+
+/** 选中的 Agent 有新版本时的一行提示（需求「Agent 版本检查与一键升级」R3）：只提示，不挡开工；点「去升级」到详情页。 */
+function UpdateHint({ agent, onNavigate }: { agent: AgentDto; onNavigate(): void }) {
+  const t = useT();
+  const update = useAgentUpdate(agent.id);
+  if (update?.updateAvailable !== true || update.latestVersion === null) return null;
+  return (
+    <p className="m-0 flex flex-wrap items-center gap-1.5 text-caption text-muted-foreground" data-testid="start-agent-update-hint">
+      <span>{t.agents.upgrade.startHint(agent.displayName, update.latestVersion)}</span>
+      <button type="button" className="text-primary-text hover:underline" onClick={onNavigate}>
+        {t.agents.upgrade.startHintAction}
+      </button>
+    </p>
+  );
 }

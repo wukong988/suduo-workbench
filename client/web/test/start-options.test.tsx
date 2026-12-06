@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** 开工选项（多 Agent S5 / S7）：交给另一个 Agent 接着做时，默认尽量不选原会话的那一家。 */
 
-const apiMocks = vi.hoisted(() => ({ listLocalAgents: vi.fn(), agentModels: vi.fn(), getSettings: vi.fn(), agentSettings: vi.fn() }));
+const apiMocks = vi.hoisted(() => ({ listLocalAgents: vi.fn(), agentModels: vi.fn(), getSettings: vi.fn(), agentSettings: vi.fn(), agentUpdates: vi.fn() }));
 vi.mock("../src/api/client.js", () => ({ api: apiMocks, ApiClientError: class ApiClientError extends Error {} }));
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children, ...rest }: { children?: ReactNode } & Record<string, unknown>) => <a {...(rest as object)}>{children}</a>,
@@ -63,6 +63,7 @@ beforeEach(() => {
   apiMocks.agentModels.mockResolvedValue({ items: [] });
   apiMocks.getSettings.mockResolvedValue({ defaultApprovalMode: "ask", approvalModeLocked: false, maxApprovalMode: null });
   apiMocks.agentSettings.mockResolvedValue(settingsWith({}));
+  apiMocks.agentUpdates.mockResolvedValue({ agents: [] });
 });
 
 /** 设置里各家的默认模型与推理强度（A4）。 */
@@ -183,5 +184,38 @@ describe("默认 Agent 规则与提示卡（A3，R10 / 需求 4.5）", () => {
     expect(card?.getAttribute("data-agent-id")).toBe("claude-code");
     await act(async () => container?.querySelector<HTMLButtonElement>('[data-testid="readiness-proceed"]')?.click());
     expect(anyway).toEqual([{ agentId: "claude-code", model: null, reasoningEffort: null }]);
+  });
+});
+
+describe("开工选项里的新版本提示（Agent 版本检查与一键升级 R3）", () => {
+  it("选中的 Agent 有新版本：一行提示带「去升级」，不挡开工；没有新版本不提示", async () => {
+    apiMocks.listLocalAgents.mockResolvedValue({ defaultAgentId: "claude-code", agents: [agent("codex", "Codex"), agent("claude-code", "Claude Code")] });
+    apiMocks.agentUpdates.mockResolvedValue({
+      agents: [
+        {
+          agentId: "claude-code",
+          currentVersion: "2.1.284",
+          latestVersion: "2.1.337",
+          latestCheckedAt: 1,
+          updateAvailable: true,
+          latestKnownSource: true,
+          command: "claude update",
+          autoUpgrade: false,
+          job: null,
+          lastUpgradedAt: null,
+        },
+      ],
+    });
+    const chosen: Array<SessionStartOptions & { agentId: string }> = [];
+    await render(<StartOptions onChange={(options) => (options === null ? undefined : chosen.push(options))} onNavigate={() => undefined} />);
+    const hint = container?.querySelector('[data-testid="start-agent-update-hint"]');
+    expect(hint?.textContent).toBe("Claude Code 有新版本 2.1.337去升级");
+    expect(chosen.at(-1)?.agentId).toBe("claude-code");
+
+    apiMocks.agentUpdates.mockResolvedValue({ agents: [] });
+    root?.unmount();
+    container?.remove();
+    await render(<StartOptions onChange={() => undefined} onNavigate={() => undefined} />);
+    expect(container?.querySelector('[data-testid="start-agent-update-hint"]')).toBeNull();
   });
 });

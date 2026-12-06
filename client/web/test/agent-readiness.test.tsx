@@ -13,7 +13,6 @@ const apiMocks = vi.hoisted(() => ({
   startCodexLogin: vi.fn(),
   codexLoginStatus: vi.fn(),
   agentStatus: vi.fn(),
-  agentFolderTrust: vi.fn(),
 }));
 vi.mock("../src/api/client.js", () => ({ api: apiMocks, ApiClientError: class ApiClientError extends Error {} }));
 
@@ -74,7 +73,6 @@ const q = (testId: string) => container?.querySelector<HTMLElement>(`[data-testi
 
 beforeEach(() => {
   applyLocalePreference("zh-CN");
-  apiMocks.agentFolderTrust.mockResolvedValue({ state: "not_applicable" });
 });
 afterEach(async () => {
   await act(async () => root?.unmount());
@@ -138,25 +136,6 @@ describe("未就绪提示卡：原因 + 唯一主动作 + 「仍然开工」", (
     expect(q("readiness-view-reason")).not.toBeNull();
     expect(q("readiness-source")?.textContent).toBe("当前生效：订阅登录");
     expect(q("readiness-proceed")).not.toBeNull();
-  });
-
-  it("Gemini 目录信任：有把握没信任时提示与信任方法，没把握时只给静态说明，信任了不提示", async () => {
-    apiMocks.agentFolderTrust.mockResolvedValue({ state: "untrusted" });
-    await render(<ReadinessCard agent={agent("gemini", "installed")} onAgentChange={() => undefined} onNavigate={() => undefined} projectPath="/work/app" />);
-    expect(apiMocks.agentFolderTrust).toHaveBeenCalledWith("gemini", "/work/app");
-    expect(q("readiness-trust")?.getAttribute("data-trust")).toBe("untrusted");
-    expect(q("readiness-trust")?.textContent).toContain("这个项目目录还没被 Gemini 信任，SuDuo 的工具会连不上");
-    expect(q("readiness-trust")?.textContent).toContain("/permissions trust");
-
-    apiMocks.agentFolderTrust.mockResolvedValue({ state: "unknown" });
-    await act(async () => root?.render(<ReadinessCard agent={agent("gemini", "installed")} onAgentChange={() => undefined} onNavigate={() => undefined} projectPath="/work/other" />));
-    await flush();
-    expect(q("readiness-trust")?.getAttribute("data-trust")).toBe("unknown");
-
-    apiMocks.agentFolderTrust.mockResolvedValue({ state: "trusted" });
-    await act(async () => root?.render(<ReadinessCard agent={agent("gemini", "installed")} onAgentChange={() => undefined} onNavigate={() => undefined} projectPath="/work/trusted" />));
-    await flush();
-    expect(q("readiness-card")).toBeNull();
   });
 });
 

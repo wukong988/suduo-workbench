@@ -119,6 +119,7 @@ import { ProxyFetchClient } from "./infrastructure/http/proxy-fetch.js";
 import { AttentionService } from "./application/attention/attention-service.js";
 import { PUSH_STORE_FILE, PushService } from "./application/push/push-service.js";
 import { AgentModelCache, agentModelsPathFor } from "./application/agents/agent-model-cache.js";
+import { AgentUpdateService, agentUpdatesPathFor } from "./application/agents/agent-update-service.js";
 import { acpModelOptions, claudeModelOptions, turnModelResolver } from "./application/agents/agent-models.js";
 import { terminalOpener } from "./application/agents/terminal-login.js";
 import { MCP_ENDPOINT_PATH } from "./infrastructure/mcp/mcp-endpoint.js";
@@ -606,6 +607,20 @@ export function createSuDuoApplication(
   });
   // 出网代理 fetch（Lark 与网页推送共用）：按「网络代理」设置建 undici ProxyAgent。
   const proxyFetchClient = new ProxyFetchClient(() => settingsService.proxySettings());
+  // Agent 版本检查与升级（ADR-0035）：查最新版本跟随「网络代理」设置；升级命令的环境同 Agent 会话。
+  const agentUpdates = new AgentUpdateService({
+    agents: agentCatalog,
+    fetch: proxyFetchClient.fetch,
+    env: () => agentChildEnv(agentEnvironment),
+    filePath: agentUpdatesPathFor(settingsFile),
+    liveProcesses: (agentId) => registry.findByAgent(agentId)?.liveProcessCount?.() ?? 0,
+    // Claude 升级后主动问一次模型列表（R12）；ACP 拿模型要真开会话，不探测。
+    afterUpgrade: async (agentId) => {
+      if (agentId === CLAUDE_AGENT_ID) await claudeRuntime.probeModels();
+    },
+    claudeChannel: () => claudeRuntime.updateChannel(),
+    log: (line) => console.info(JSON.stringify(line)),
+  });
   // Lark 账号（需求看板接入 Lark X2，ADR-0023）：成员本人登录，令牌存本机密钥目录的 lark-session.json；
   // Lark 请求按「网络代理」设置走 undici 的 ProxyAgent（本机服务自己的其他请求仍不走代理）。
   const larkDispatchers = new LarkDispatchers(() => settingsService.proxySettings(), proxyFetchClient);
@@ -1621,6 +1636,7 @@ export function createSuDuoApplication(
     agentAccessCheck,
     agentModels,
     claudeDefaultModel: () => claudeRuntime.defaultModel(),
+    agentUpdates,
     scheduler: schedulerService,
     delegations: delegationService,
     sessionMembers: sessionMembersService,
@@ -1727,6 +1743,7 @@ export function createSuDuoApplication(
   });
   idleMonitor.start();
   runner.start();
+  agentUpdates.start();
   remoteConnectionChanged();
 
   let closed = false;
@@ -1746,6 +1763,7 @@ export function createSuDuoApplication(
       closed = true;
       idleMonitor.stop();
       runner.stop();
+      agentUpdates.stop();
       presence.stop();
       tokenRefresher.stop();
       pushService.dispose();

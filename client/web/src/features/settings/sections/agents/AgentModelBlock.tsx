@@ -8,6 +8,7 @@ import { reportFailure } from "../../../../feedback/report.js";
 import { useT } from "../../../../i18n/provider.js";
 import { showMessage } from "../../../../ui/message.js";
 import { agentModelsQuery } from "../../../agents/queries.js";
+import { useAgentUpdate } from "../../../agents/updates.js";
 import { effortName, menuEfforts } from "../../../sessions/SessionModelSwitcher.js";
 import { SectionSkeleton, SettingsBlock, SettingsRow, StatusPill, rowDescId } from "../../components/kit.js";
 import { agentSettingsQuery } from "../../queries.js";
@@ -44,6 +45,9 @@ export function AgentModelBlock({ agentId, name }: { agentId: string; name: stri
   const source = models.data?.source ?? "agent";
   const listed = defaults.model === null ? null : (items.find((item) => item.model === defaults.model) ?? null);
   const efforts = defaultEffortOptions(items, defaults.model);
+  // 列表早于最近一次升级（ACP 拿模型要真开会话，升级后不探测；Claude 升级后服务端已刷新，需求 R12）。
+  const lastUpgradedAt = useAgentUpdate(agentId)?.lastUpgradedAt ?? null;
+  const staleAfterUpgrade = lastUpgradedAt !== null && models.data?.updatedAt != null && models.data.updatedAt < lastUpgradedAt;
 
   const save = async (change: UpdateAgentModelDefaults) => {
     setSaving(true);
@@ -106,6 +110,11 @@ export function AgentModelBlock({ agentId, name }: { agentId: string; name: stri
             <p className="m-0 text-caption text-subtle-foreground" data-testid="agent-model-source">
               {source === "fallback" ? text.source.fallback(name) : source === "cached" ? text.source.cached(name) : text.source.agent(name)}
             </p>
+            {staleAfterUpgrade ? (
+              <p className="m-0 text-caption text-warning" data-testid="agent-model-stale">
+                {t.agents.upgrade.modelsStale}
+              </p>
+            ) : null}
           </SettingsRow>
           <SettingsRow anchor="agent-default-effort" title={text.defaultEffort} description={text.defaultEffortDescription} htmlFor="agent-default-effort">
             {efforts.length === 0 ? (

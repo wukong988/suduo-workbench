@@ -57,7 +57,6 @@ const apiMocks = vi.hoisted(() => ({
   codexLogout: vi.fn(),
   loginAgent: vi.fn(),
   recheckAgent: vi.fn(),
-  agentFolderTrust: vi.fn(),
 }));
 
 const toastMocks = vi.hoisted(() => ({
@@ -302,7 +301,6 @@ beforeEach(() => {
   apiMocks.getRemoteAccessKey.mockResolvedValue(makeKeyState());
   apiMocks.updateRemoteAccessKey.mockResolvedValue(makeKeyState());
   apiMocks.codexAccount.mockResolvedValue({ mode: "none", email: null, plan: null, requiresOpenaiAuth: true });
-  apiMocks.agentFolderTrust.mockResolvedValue({ state: "not_applicable" });
 });
 
 afterEach(async () => {

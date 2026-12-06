@@ -287,7 +287,7 @@ export const settingsAgent = {
     },
     otherAgentsTitle: "Other agents",
     otherAgents:
-      "Gemini CLI, GitHub Copilot CLI, Cursor CLI, Qwen Code, Kimi Code, and others: SuDuo picks each agent's own closest mode (Read-only → a plan-like mode, Ask every step → default, Ask when out of bounds → auto-edit / accept-edits, Full access → yolo / auto), and each agent decides what that mode allows.",
+      "Antigravity CLI, GitHub Copilot CLI, Cursor CLI, Qwen Code, Kimi Code, and others: SuDuo picks each agent's own closest mode (Read-only → a plan-like mode, Ask every step → default, Ask when out of bounds → auto-edit / accept-edits, Full access → yolo / auto), and each agent decides what that mode allows.",
   },
   desktop: {
     description: "Settings for the SuDuo desktop app itself.",

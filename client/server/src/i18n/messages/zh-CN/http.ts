@@ -41,8 +41,9 @@ export const http = {
   agentAccessInvalid: "access 只能是 agent 或 suduo_key",
   agentSuDuoKeyUnsupported: (name: string) => `${name} 暂不支持使用 SuDuo 保管的 Key，请用它自己的登录或配置`,
   agentModelCodexOnly: "模型名与上下文上限只对 Codex 生效",
+  agentUpgradeUnsupported: (name: string) => `SuDuo 不能替 ${name} 升级，请按你安装它的方式升级`,
+  agentAutoUpgradeUnsupported: (name: string) => `SuDuo 查不到 ${name} 的最新版本，不能替它自动升级`,
   agentLoginUnsupported: (name: string) => `${name} 的登录在它自己的设置里管理，SuDuo 不提供登录入口`,
-  agentTrustPathInvalid: "目录要写完整路径（从根目录或盘符写起）",
   /** 分工组合（分工组合需求 R1）。 */
   workModePresetLeadInvalid: "主理 Agent 不认识，请选列表里已有的 Agent",
   workModePresetWorkersInvalid: "请至少选一个认识的执行 Agent（不能只选主理自己）",

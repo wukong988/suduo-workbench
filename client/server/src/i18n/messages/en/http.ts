@@ -38,8 +38,9 @@ export const http = {
   agentAccessInvalid: "access must be agent or suduo_key",
   agentSuDuoKeyUnsupported: (name: string) => `${name} can't use a key kept by SuDuo yet; use its own sign-in or config`,
   agentModelCodexOnly: "Model name and context limit apply to Codex only",
+  agentUpgradeUnsupported: (name: string) => `SuDuo can't upgrade ${name}; update it the way you installed it`,
+  agentAutoUpgradeUnsupported: (name: string) => `SuDuo can't look up ${name}'s latest version, so it can't upgrade it automatically`,
   agentLoginUnsupported: (name: string) => `${name} manages its own sign-in; SuDuo doesn't provide one`,
-  agentTrustPathInvalid: "The folder must be a full path (starting from the root or a drive letter)",
   /** Work mode presets (R1). */
   workModePresetLeadInvalid: "Unrecognized lead agent; pick an agent from the list",
   workModePresetWorkersInvalid: "Pick at least one recognized execution agent (excluding the lead agent)",

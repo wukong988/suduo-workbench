@@ -23,10 +23,11 @@ import { markRequestNetworkFailure, markRequestReachedServer, noteHttpErrorRespo
 import { noteUnauthorized } from "./local-auth.js";
 import type {
   AgentDto,
-  AgentFolderTrustDto,
   AgentListDto,
   AgentLoginResultDto,
   AgentSettingsDto,
+  AgentUpdateDto,
+  AgentUpdatesDto,
   ApprovalDecision,
   SessionStartOptions,
   SchedulerSnapshotDto,
@@ -1333,9 +1334,12 @@ export const api = {
     request<AgentLoginResultDto>(`/api/v1/agents/${encodeURIComponent(agentId)}/login`, { method: "POST", body: {} }),
   /** 一家的状态（有缓存用缓存，没有就检测一次；不强制重测）。 */
   agentStatus: (agentId: string) => request<AgentDto>(`/api/v1/agents/${encodeURIComponent(agentId)}`),
-  /** 这个目录有没有被这家 Agent 信任（A3，目前只有 Gemini 查）。 */
-  agentFolderTrust: (agentId: string, path: string) =>
-    request<AgentFolderTrustDto>(`/api/v1/agents/${encodeURIComponent(agentId)}/folder-trust?path=${encodeURIComponent(path)}`),
+  /** 各家 Agent 的版本与升级状态（ADR-0035）；refresh = 在后台重查最新版本（打开设置页时）。 */
+  agentUpdates: (refresh = false) => request<AgentUpdatesDto>(`/api/v1/agents/updates${refresh ? "?refresh=true" : ""}`),
+  /** 开始升级（立即返回，job 为 running）；正在升级时回进行中的那一次。 */
+  upgradeAgent: (agentId: string) =>
+    request<AgentUpdateDto>(`/api/v1/agents/${encodeURIComponent(agentId)}/upgrade`, { method: "POST", body: {} }),
+  agentUpgradeStatus: (agentId: string) => request<AgentUpdateDto>(`/api/v1/agents/${encodeURIComponent(agentId)}/upgrade`),
   agentSettings: () => request<AgentSettingsDto>("/api/v1/settings/agents"),
   updateAgentSettings: (body: UpdateAgentSettingsRequest) =>
     request<AgentSettingsDto>("/api/v1/settings/agents", { method: "PUT", body }),

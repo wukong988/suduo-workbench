@@ -33,7 +33,6 @@ const apiMocks = vi.hoisted(() => ({
   gitCheckpoints: vi.fn(),
   listLocalAgentsDetected: vi.fn(),
   recheckAgent: vi.fn(),
-  agentFolderTrust: vi.fn(),
 }));
 
 const cacheMocks = vi.hoisted(() => ({
@@ -463,7 +462,6 @@ describe("SessionRuntime 未就绪提示卡（Agent 接入整合 A3）", () => {
 
   it("卡放在输入框上方、不替换它：正在写的草稿、运行中的「停止」都还在；「仍然开工」只收起这张卡，状态变了再出", async () => {
     apiMocks.getSession.mockResolvedValue({ ...session(), agentId: "claude-code" });
-    apiMocks.agentFolderTrust.mockResolvedValue({ state: "not_applicable" });
     let resolveAgents: (value: unknown) => void = () => undefined;
     apiMocks.listLocalAgentsDetected.mockImplementationOnce(() => new Promise((resolve) => (resolveAgents = resolve)));
     const node = await render(<SessionRuntime projectId="p1" sessionId="s1" />);

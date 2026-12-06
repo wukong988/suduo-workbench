@@ -392,7 +392,6 @@ export function StartSessionDialog({
             <StartOptions
               onChange={setStartOptions}
               onNavigate={close}
-              projectPath={rootPath.current}
               initialAgentId={chosen.current?.agentId ?? defaultPrefill.leadAgentId ?? null}
               agentRequest={agentRequest}
               onStartAnyway={(options) => {

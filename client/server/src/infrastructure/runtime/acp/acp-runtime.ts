@@ -349,6 +349,12 @@ export class AcpRuntime implements AgentRuntime {
     }
   }
 
+  liveProcessCount(): number {
+    let count = 0;
+    for (const session of this.sessions.values()) if (session.process !== null && !session.process.closed) count += 1;
+    return count;
+  }
+
   backgroundOnlySessions(): number {
     let count = 0;
     for (const session of this.sessions.values()) {

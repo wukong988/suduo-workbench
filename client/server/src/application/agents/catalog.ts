@@ -14,6 +14,26 @@ export interface AgentInstallCommands {
   windows: string | null;
 }
 
+/**
+ * 最新版本从哪里查（ADR-0035 第 5 条：只读公开的发布信息）：
+ * - claude-releases：Claude Code 官方安装脚本用的发布地址（按它的更新渠道查 latest / stable），返回纯文本版本号；
+ * - npm：npm 仓库里这个包的 latest。
+ */
+export type AgentLatestSource = { kind: "claude-releases" } | { kind: "npm"; packageName: string };
+
+/**
+ * 升级命令（ADR-0035 第 2 条：只运行官方的命令）：
+ * - self：用这家 Agent 自己的可执行文件跑它自带的升级子命令，怎么装的由它自己判断；
+ * - npm-global：用装它的那个 npm 跑 `npm install -g <包>@latest`。
+ */
+export type AgentUpgradeCommand = { kind: "self"; args: string[] } | { kind: "npm-global"; packageName: string };
+
+export interface AgentUpdateSpec {
+  /** 没有公开的版本接口时为 null：不提示「有新版本」，只给「检查并升级」，也没有自动升级。 */
+  latest: AgentLatestSource | null;
+  command: AgentUpgradeCommand;
+}
+
 /** SuDuo 内置的 Agent 配置表条目（ADR-0014 第 2 条）。新增一家 ACP Agent 原则上只加一条。 */
 export interface AgentDescriptor {
   id: string;
@@ -41,10 +61,10 @@ export interface AgentDescriptor {
   homepageUrl: string;
   termsUrl: string | null;
   capabilities: AgentCapability[];
+  /** SuDuo 能不能替它升级（ADR-0035）；没有这一项的不给升级（Codex 随 SuDuo 走，Kimi 还没核实装法）。 */
+  update?: AgentUpdateSpec;
   /** 能做到只读；做不到或尚未实测的为 false（不能共享进讨论，ADR-0014 第 9 条）。 */
   readOnlyCapable: boolean;
-  /** 目录信任检查（A3）：gemini = 没被 Gemini CLI 信任的目录里它不连 SuDuo 的工具，开工处提示（SuDuo 不替用户信任）。 */
-  trustCheck?: "gemini";
 }
 
 const COMMON_ACP: Pick<AgentDescriptor, "channel" | "bundled" | "runtimeAvailable" | "versionArgs" | "auth"> = {
@@ -81,6 +101,7 @@ export const AGENT_CATALOG: readonly AgentDescriptor[] = [
     },
     homepageUrl: "https://code.claude.com/docs",
     termsUrl: "https://code.claude.com/docs/en/legal-and-compliance",
+    update: { latest: { kind: "claude-releases" }, command: { kind: "self", args: ["update"] } },
     capabilities: ["image_input", "plan", "token_usage", "skills", "model_switch", "reasoning_effort", "session_resume", "mcp_http"],
     readOnlyCapable: true,
   },
@@ -117,23 +138,7 @@ export const AGENT_CATALOG: readonly AgentDescriptor[] = [
     install: { unix: "npm install -g @github/copilot", windows: "npm install -g @github/copilot" },
     homepageUrl: "https://github.com/features/copilot/cli",
     termsUrl: "https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features",
-    capabilities: ["image_input", "session_resume", "mcp_http"],
-    readOnlyCapable: false,
-  },
-  {
-    ...COMMON_ACP,
-    id: "gemini",
-    displayName: "Gemini CLI",
-    vendor: "Google",
-    binaryNames: ["gemini"],
-    launchArgs: ["--acp"],
-    minVersion: null,
-    verifiedVersions: ["0.63.0"],
-    loginCommand: "gemini",
-    trustCheck: "gemini",
-    install: { unix: "npm install -g @google/gemini-cli", windows: "npm install -g @google/gemini-cli" },
-    homepageUrl: "https://github.com/google-gemini/gemini-cli",
-    termsUrl: "https://github.com/google-gemini/gemini-cli/blob/main/docs/resources/tos-privacy.md",
+    update: { latest: { kind: "npm", packageName: "@github/copilot" }, command: { kind: "npm-global", packageName: "@github/copilot" } },
     capabilities: ["image_input", "session_resume", "mcp_http"],
     readOnlyCapable: false,
   },
@@ -150,6 +155,8 @@ export const AGENT_CATALOG: readonly AgentDescriptor[] = [
     install: { unix: null, windows: null },
     homepageUrl: "https://antigravity.google",
     termsUrl: "https://antigravity.google/terms",
+    // 没有公开的版本接口；`agy update` 自己会查。
+    update: { latest: null, command: { kind: "self", args: ["update"] } },
     capabilities: ["image_input", "plan", "reasoning_summary", "model_switch", "reasoning_effort", "session_resume", "mcp_http"],
     // 权限换算见 acp-profiles.ts：ask / auto / readonly 带 `--sandbox` 启动（其中 auto 切 ACP auto 模式，full 摘除 `--sandbox`）；
     // 多人房间任务（roomTask）另附加 `--agent research --include-default-customizations=false` 做硬只读隔离。
@@ -168,6 +175,8 @@ export const AGENT_CATALOG: readonly AgentDescriptor[] = [
     install: { unix: "curl https://cursor.com/install -fsS | bash", windows: null },
     homepageUrl: "https://cursor.com/cli",
     termsUrl: null,
+    // 本机没装、没实测；没有公开的版本接口。
+    update: { latest: null, command: { kind: "self", args: ["update"] } },
     capabilities: ["image_input", "mcp_http"],
     readOnlyCapable: false,
   },
@@ -187,6 +196,7 @@ export const AGENT_CATALOG: readonly AgentDescriptor[] = [
     homepageUrl: "https://opencode.ai",
     termsUrl: null,
     // 模型在 ACP 会话的配置项里，SuDuo 还没接切换（S5 之后）：先不声明 model_switch，界面不出现模型选择。
+    update: { latest: { kind: "npm", packageName: "opencode-ai" }, command: { kind: "self", args: ["upgrade"] } },
     capabilities: ["image_input", "plan", "token_usage", "session_resume", "mcp_http"],
     // 只读实测（S6）：启动时注入工具白名单（acp-profiles.ts），其余工具——包括所有者自己配的 MCP、自定义工具——
     // 都从 OpenCode 手上拿掉（所有者配置里显式放行也压得住），再加 plan 模式与 SuDuo 的权限请求策略；
@@ -206,6 +216,7 @@ export const AGENT_CATALOG: readonly AgentDescriptor[] = [
     install: { unix: "npm install -g @qwen-code/qwen-code", windows: "npm install -g @qwen-code/qwen-code" },
     homepageUrl: "https://github.com/QwenLM/qwen-code",
     termsUrl: null,
+    update: { latest: { kind: "npm", packageName: "@qwen-code/qwen-code" }, command: { kind: "npm-global", packageName: "@qwen-code/qwen-code" } },
     capabilities: ["image_input", "session_resume", "mcp_http"],
     readOnlyCapable: false,
   },

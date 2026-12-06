@@ -1,10 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { isAbsolute } from "node:path";
 import type {
   AgentActionDto,
   AgentDto,
   AgentEffectiveSource,
-  AgentFolderTrustDto,
   AgentListDto,
   AgentSettingsDto,
   AgentStatus,
@@ -21,7 +19,6 @@ import type { ServerMessages } from "../../i18n/messages/index.js";
 import { agentKeyRef, maskSecret } from "../secrets/local-secret-store.js";
 import { AGENT_CATALOG, type AgentDescriptor, isVerifiedVersion, validateAgentCatalog } from "./catalog.js";
 import { agentChildEnv, execAgentCommand, type AgentExec } from "./agent-exec.js";
-import { geminiFolderTrust } from "./folder-trust.js";
 import type { AgentSettingsStore } from "./agent-settings-store.js";
 import { isModelName } from "./agent-models.js";
 import { resolveExecutable, type ResolveExecutableOptions } from "./resolver.js";
@@ -51,8 +48,6 @@ export interface AgentCatalogServiceOptions {
    * 不给时（旧的测试工厂）Codex 视为就绪、来源 unknown。
    */
   codexAccount?: () => Promise<Pick<CodexAccountDto, "mode" | "requiresOpenaiAuth">>;
-  /** Gemini 目录信任的读取（测试注入；默认读 Gemini 自己的 trustedFolders.json）。 */
-  folderTrust?: (agentId: string, path: string) => AgentFolderTrustDto["state"];
 }
 
 /** 本机 Key 存储里这里用到的几个方法（application/secrets/local-secret-store.ts）。 */
@@ -108,6 +103,16 @@ export class AgentCatalogService {
       throw new ApiError(404, "NOT_FOUND", (t) => t.http.agentNotFound(agentId));
     }
     return descriptor;
+  }
+
+  /** 配置表里的全部 Agent（版本检查与升级按它逐家看）。 */
+  descriptors(): readonly AgentDescriptor[] {
+    return this.catalog;
+  }
+
+  /** 这家打开了自动升级没有（ADR-0035）。 */
+  autoUpgradeEnabled(agentId: string): boolean {
+    return this.options.store.entry(agentId).autoUpgrade;
   }
 
   async list(): Promise<AgentListDto> {
@@ -228,6 +233,7 @@ export class AgentCatalogService {
           model: entry.model,
           contextWindow: entry.contextWindow,
           defaults: this.options.store.defaults(agent.id),
+          autoUpgrade: entry.autoUpgrade,
         };
       }),
     };
@@ -271,20 +277,6 @@ export class AgentCatalogService {
     return this.epochs.get(agentId) ?? 0;
   }
 
-  /**
-   * 这个目录有没有被这家 Agent 信任（A3，需求 4.5 额外检查）：目前只有 Gemini CLI 查（没信任的目录里它不连 SuDuo 的工具）。
-   * 只读 Gemini 自己的信任清单，SuDuo 不替用户信任。不查的 Agent 为 not_applicable。
-   */
-  folderTrust(agentId: string, path: unknown): AgentFolderTrustDto {
-    const descriptor = this.descriptor(agentId);
-    if (typeof path !== "string" || !isAbsolute(path)) {
-      throw new ApiError(400, "VALIDATION_ERROR", (t) => t.http.agentTrustPathInvalid);
-    }
-    if (descriptor.trustCheck !== "gemini") return { state: "not_applicable" };
-    const read = this.options.folderTrust ?? (() => geminiFolderTrust(path, { env: agentChildEnv(this.env), platform: this.platform }));
-    return { state: read(agentId, path) };
-  }
-
   private accessChanged(agentId: string): void {
     this.forget(agentId);
     for (const listener of this.settingsListeners) listener();
@@ -308,6 +300,7 @@ export class AgentCatalogService {
         throw new ApiError(400, "VALIDATION_ERROR", (t) => t.http.agentBinOverrideInvalid);
       }
       validateModelDefaults(change.defaults);
+      validateAutoUpgrade(this.descriptor(change.id), change.autoUpgrade);
     }
     // 接入方式与地址（A2）：只做输入校验，整理成要存的值（空串 = 不设）。
     const agents = input.agents?.map((change) => normalizeAccessChange(this.descriptor(change.id), change));
@@ -795,6 +788,15 @@ function normalizeContextWindow(value: unknown): number | null {
 function firstLine(text: string): string | null {
   const line = text.split(/\r?\n/).find((part) => part.trim() !== "");
   return line === undefined ? null : line.trim().slice(0, 200);
+}
+
+/** 自动升级（ADR-0035）：只有查得到最新版本的 Agent 能打开；关掉总是可以。 */
+function validateAutoUpgrade(descriptor: AgentDescriptor, value: unknown): void {
+  if (value === undefined) return;
+  if (typeof value !== "boolean") throw new ApiError(400, "VALIDATION_ERROR", (t) => t.http.mustBeBoolean("autoUpgrade"));
+  if (value && descriptor.update?.latest == null) {
+    throw new ApiError(400, "VALIDATION_ERROR", (t) => t.http.agentAutoUpgradeUnsupported(descriptor.displayName));
+  }
 }
 
 /** 默认模型 / 推理强度（A4）：格式合规即可（这家 Agent 认不认以它自己为准，不在这里拦），null 清掉。 */

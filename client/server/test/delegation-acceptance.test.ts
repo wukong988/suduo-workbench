@@ -1072,11 +1072,11 @@ describe("主理与执行支持 Antigravity CLI（Claude + agy 协作）", () =>
     expect(firstMsg).toContain("任务类型：只读复核");
     expect(firstMsg).toContain("只读约束：本次任务仅做只读排查、对稿或复核");
 
-    // 父会话本身为手动 readonly 且派给不支持硬只读的 gemini 时：回退为常规最低档 ask，不抛 400
+    // 父会话本身为手动 readonly 且派给不支持硬只读的 qwen-code 时：回退为常规最低档 ask，不抛 400
     context.sessions.update(context.parent.id, null, { approvalMode: "readonly" });
     await context.service.start({
       parentSessionId: context.parent.id,
-      agentId: "gemini",
+      agentId: "qwen-code",
       task: "读一下前端结构",
       origin: "agent",
       brief: { taskType: "investigate" },

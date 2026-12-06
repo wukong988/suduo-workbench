@@ -16,6 +16,8 @@ interface StoredAgentSetting {
   model?: string | null;
   contextWindow?: number | null;
   defaults?: StoredModelDefaults;
+  /** 自动升级（ADR-0035），默认关。 */
+  autoUpgrade?: boolean;
 }
 
 /** 本机保存的分工组合（分工组合需求 R1）；只加字段不升 schemaVersion，旧版本忽略。 */
@@ -61,6 +63,8 @@ export interface AgentSettingEntry {
   model: string | null;
   /** Codex 用 SuDuo 保管的 Key 时的上下文窗口；没设为 null。 */
   contextWindow: number | null;
+  /** 自动升级；没设为 false。 */
+  autoUpgrade: boolean;
 }
 
 const nonEmpty = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value : null);
@@ -85,6 +89,7 @@ export class AgentSettingsStore {
       baseUrl: nonEmpty(raw.baseUrl),
       model: nonEmpty(raw.model),
       contextWindow: typeof raw.contextWindow === "number" && Number.isSafeInteger(raw.contextWindow) ? raw.contextWindow : null,
+      autoUpgrade: raw.autoUpgrade === true,
     };
   }
 
@@ -114,6 +119,7 @@ export class AgentSettingsStore {
         ...(change.model === undefined ? {} : { model: change.model }),
         ...(change.contextWindow === undefined ? {} : { contextWindow: change.contextWindow }),
         ...(change.defaults === undefined ? {} : { defaults: mergedDefaults(current.defaults, change.defaults) }),
+        ...(change.autoUpgrade === undefined ? {} : { autoUpgrade: change.autoUpgrade }),
       };
     }
     this.write(next);

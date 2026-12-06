@@ -166,12 +166,12 @@ describe("接入（SuDuo 保管的 Key，A2）", () => {
 
   it("只有 Codex 与 Claude Code 能用 SuDuo 保管的 Key；模型名只对 Codex", () => {
     const agents = catalog();
-    expect(messages(() => agents.updateSettings({ agents: [{ id: "gemini", access: "suduo_key" }] }))).toEqual({
-      zh: "Gemini CLI 暂不支持使用 SuDuo 保管的 Key，请用它自己的登录或配置",
-      en: "Gemini CLI can't use a key kept by SuDuo yet; use its own sign-in or config",
+    expect(messages(() => agents.updateSettings({ agents: [{ id: "qwen-code", access: "suduo_key" }] }))).toEqual({
+      zh: "Qwen Code 暂不支持使用 SuDuo 保管的 Key，请用它自己的登录或配置",
+      en: "Qwen Code can't use a key kept by SuDuo yet; use its own sign-in or config",
     });
-    expect(messages(() => agents.setKey("gemini", "sk-test-0123456789")).en).toBe(
-      "Gemini CLI can't use a key kept by SuDuo yet; use its own sign-in or config",
+    expect(messages(() => agents.setKey("qwen-code", "sk-test-0123456789")).en).toBe(
+      "Qwen Code can't use a key kept by SuDuo yet; use its own sign-in or config",
     );
     expect(messages(() => agents.updateSettings({ agents: [{ id: "claude-code", model: "claude-x" }] }))).toEqual({
       zh: "模型名与上下文上限只对 Codex 生效",

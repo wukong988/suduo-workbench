@@ -34,11 +34,10 @@ vi.mock("@tanstack/react-router", () => ({
   },
   useNavigate: () => navigateMock,
 }));
-// 开工选项另有测试：这里直接给一个选好的结果，并记下对话框交给它的参数（A3：提示卡的「仍然开工」、项目目录）。
+// 开工选项另有测试：这里直接给一个选好的结果，并记下对话框交给它的参数（A3：提示卡的「仍然开工」）。
 type StartOptionsProps = {
   onChange(options: SessionStartOptions & { agentId: string }): void;
   onStartAnyway?: (options: SessionStartOptions & { agentId: string }) => void;
-  projectPath?: string | null;
   starting?: boolean;
 };
 const startOptionsProps = vi.hoisted(() => ({ current: null as unknown }));
@@ -224,10 +223,9 @@ describe("接续关系", () => {
     expect(navigateMock).not.toHaveBeenCalled();
   });
 
-  it("接着做被拒（AGENT_NOT_READY）：重取 Agent 列表，提示卡按最新状态说；Gemini 信任按项目目录查（A3 复核）", async () => {
+  it("接着做被拒（AGENT_NOT_READY）：重取 Agent 列表，提示卡按最新状态说（A3 复核）", async () => {
     apiMocks.continueSession.mockRejectedValue(new ApiClientErrorMock(400, "AGENT_NOT_READY", "Gemini CLI 还没登录"));
-    await render(<ContinueSessionDialog session={sessionFixture()} open onOpenChange={vi.fn()} projectRoot="/code/p1" />);
-    expect(lastStartOptions().projectPath).toBe("/code/p1");
+    await render(<ContinueSessionDialog session={sessionFixture()} open onOpenChange={vi.fn()} />);
     client?.setQueryData(["local-agents"], { defaultAgentId: "codex", agents: [] });
     await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="continue-session-start"]')?.click());
     expect(client?.getQueryState(["local-agents"])?.isInvalidated).toBe(true);

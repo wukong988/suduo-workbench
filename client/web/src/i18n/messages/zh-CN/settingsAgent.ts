@@ -261,7 +261,7 @@ export const settingsAgent = {
     },
     otherAgentsTitle: "其他 Agent",
     otherAgents:
-      "Gemini CLI、GitHub Copilot CLI、Cursor CLI、Qwen Code、Kimi Code 等：SuDuo 按档位选它们自己最接近的模式（只读 → plan 一类，每步确认 → default 一类，越界时确认 → auto-edit / accept-edits 一类，完全访问 → yolo / auto 一类），实际效果以各家为准。",
+      "Antigravity CLI、GitHub Copilot CLI、Cursor CLI、Qwen Code、Kimi Code 等：SuDuo 按档位选它们自己最接近的模式（只读 → plan 一类，每步确认 → default 一类，越界时确认 → auto-edit / accept-edits 一类，完全访问 → yolo / auto 一类），实际效果以各家为准。",
   },
   /** 设置 → 桌面应用（桌面应用 D2）。 */
   desktop: {

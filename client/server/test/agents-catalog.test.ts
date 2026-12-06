@@ -77,7 +77,6 @@ describe("Agent 配置表", () => {
       "claude-code",
       "codex",
       "copilot",
-      "gemini",
       "agy",
       "cursor",
       "opencode",
@@ -89,7 +88,7 @@ describe("Agent 配置表", () => {
   });
 
   it("重复 id、ACP 缺启动参数都启动失败", () => {
-    const base = AGENT_CATALOG.find((agent) => agent.id === "gemini")!;
+    const base = AGENT_CATALOG.find((agent) => agent.id === "qwen-code")!;
     expect(() => validateAgentCatalog([base, base])).toThrow(/duplicate/);
     expect(() => validateAgentCatalog([{ ...base, launchArgs: [] }])).toThrow(/launch args/);
     expect(() => validateAgentCatalog([{ ...base, id: "Bad Id" }])).toThrow(/invalid id/);
@@ -193,10 +192,10 @@ describe("Agent 状态检测", () => {
     expect(defaultAgentId).toBe("codex");
     const codex = byId(agents, "codex");
     expect(codex).toMatchObject({ status: "ready", version: "0.159.2", bundled: true, runtimeAvailable: true });
-    const gemini = byId(agents, "gemini");
-    expect(gemini).toMatchObject({ status: "not_installed", reasonCode: "binary_not_found", runtimeAvailable: true });
-    expect(gemini.actions.map((action) => action.kind)).toEqual(["copy_install_command", "recheck", "open_homepage"]);
-    expect(gemini.actions[0]!.command).toBe("npm install -g @google/gemini-cli");
+    const qwen = byId(agents, "qwen-code");
+    expect(qwen).toMatchObject({ status: "not_installed", reasonCode: "binary_not_found", runtimeAvailable: true });
+    expect(qwen.actions.map((action) => action.kind)).toEqual(["copy_install_command", "recheck", "open_homepage"]);
+    expect(qwen.actions[0]!.command).toBe("npm install -g @qwen-code/qwen-code");
     // Kimi 没有核实过的安装命令：只给官网
     expect(byId(agents, "kimi-code").actions.map((action) => action.kind)).toEqual(["recheck", "open_homepage"]);
   });
@@ -269,28 +268,28 @@ describe("Agent 状态检测", () => {
   it("ACP Agent 的登录失败一直记着（检测命令看不出），直到正常开出会话或用户重新检测（多 Agent S4）", async () => {
     let now = 1_000_000;
     const agents = service({
-      exec: fakeExec({ "/g/gemini --version": { exitCode: 0, stdout: "0.63.0\n", stderr: "", timedOut: false, spawnError: null } }),
-      found: { gemini: "/g/gemini" },
+      exec: fakeExec({ "/g/qwen --version": { exitCode: 0, stdout: "0.63.0\n", stderr: "", timedOut: false, spawnError: null } }),
+      found: { qwen: "/g/qwen" },
       now: () => now,
     });
-    expect(byId((await agents.list()).agents, "gemini").status).toBe("installed");
-    agents.markAuthRequired("gemini");
+    expect(byId((await agents.list()).agents, "qwen-code").status).toBe("installed");
+    agents.markAuthRequired("qwen-code");
     now += 11 * 60_000;
-    expect(byId((await agents.list()).agents, "gemini").status).toBe("auth_required");
-    agents.markAuthOk("gemini");
-    expect(byId((await agents.list()).agents, "gemini").status).toBe("installed");
-    agents.markAuthRequired("gemini");
-    expect((await agents.recheck("gemini")).status).toBe("installed");
+    expect(byId((await agents.list()).agents, "qwen-code").status).toBe("auth_required");
+    agents.markAuthOk("qwen-code");
+    expect(byId((await agents.list()).agents, "qwen-code").status).toBe("installed");
+    agents.markAuthRequired("qwen-code");
+    expect((await agents.recheck("qwen-code")).status).toBe("installed");
   });
 
   it("设置：默认 Agent 与开关、路径覆盖；未知 Agent 报 404", async () => {
     const agents = service({ exec: fakeExec({}) });
-    const updated = agents.updateSettings({ defaultAgentId: "claude-code", agents: [{ id: "gemini", enabled: false, binOverride: "/opt/gemini" }] });
+    const updated = agents.updateSettings({ defaultAgentId: "claude-code", agents: [{ id: "qwen-code", enabled: false, binOverride: "/opt/qwen" }] });
     expect(updated.defaultAgentId).toBe("claude-code");
-    expect(updated.agents.find((agent) => agent.id === "gemini")).toEqual({
-      id: "gemini",
+    expect(updated.agents.find((agent) => agent.id === "qwen-code")).toEqual({
+      id: "qwen-code",
       enabled: false,
-      binOverride: "/opt/gemini",
+      binOverride: "/opt/qwen",
       // 接入（A2）：没设时用这家 Agent 自己的登录或配置。
       access: "agent",
       baseUrl: null,
@@ -298,6 +297,7 @@ describe("Agent 状态检测", () => {
       model: null,
       contextWindow: null,
       defaults: { model: null, effort: null },
+      autoUpgrade: false,
     });
     // 不限同时运行的数量（2026-10-23）：设置里没有上限了。
     const listed = agents.settings();
@@ -326,15 +326,15 @@ describe("Agent 状态检测", () => {
       "claude-code": true,
       opencode: false,
       agy: false,
-      gemini: false,
+      "qwen-code": false,
     });
     expect(text("agy")).toBe(
       "Antigravity CLI 还不能保证「讨论里的任务读不到 SuDuo 数据目录与 Agent 的登录文件」，不能共享进讨论、不执行讨论里的任务。请改用 Codex 或 Claude Code",
     );
-    expect(text("gemini")).toBe("Gemini CLI 做不到只读（可能不经询问就写文件），不能共享进讨论、不执行讨论里的任务");
+    expect(text("qwen-code")).toBe("Qwen Code 做不到只读（可能不经询问就写文件），不能共享进讨论、不执行讨论里的任务");
     expect(text("nope")).toBe("这个版本的 SuDuo 不能在讨论里使用 nope");
     // 本机交叉评审不再受房间硬只读白名单限制：所有启用且已接入的 Agent 都能参与评审，停用的仍拦截。
-    expect(agents.reviewProblem("gemini")).toBeNull();
+    expect(agents.reviewProblem("qwen-code")).toBeNull();
     expect(agents.reviewProblem("agy")).toBeNull();
     agents.updateSettings({ agents: [{ id: "claude-code", enabled: false }] });
     expect(text("claude-code")).toBe("Claude Code 在这台电脑的 AI Agent 设置里停用了，不执行讨论里的任务");
@@ -385,15 +385,15 @@ describe("Agent 接口", () => {
     expect(recheck.statusCode, recheck.body).toBe(200);
     expect((recheck.json() as AgentDto).status).toBe("ready");
 
-    const login = await context.server.inject({ method: "POST", url: "/api/v1/agents/gemini/login", headers: { ...writeHeaders, "idempotency-key": randomUUID() }, payload: {} });
-    expect(login.json()).toEqual({ opened: true, command: "gemini" });
-    expect(opened).toEqual(["gemini"]);
+    const login = await context.server.inject({ method: "POST", url: "/api/v1/agents/qwen-code/login", headers: { ...writeHeaders, "idempotency-key": randomUUID() }, payload: {} });
+    expect(login.json()).toEqual({ opened: true, command: "qwen" });
+    expect(opened).toEqual(["qwen"]);
 
     // 会话级模型选择器按 Agent 取选项：Claude 没报过时用兜底别名，ACP 还不知道（开工后可选），不认识的 Agent 404（多 Agent S5、A4）
     const claudeModels = await context.server.inject({ method: "GET", url: "/api/v1/agents/claude-code/models", headers: { host: HOST } });
     expect(claudeModels.json()).toMatchObject({ models: ["opus", "sonnet", "haiku"], source: "fallback", updatedAt: null });
-    const geminiModels = await context.server.inject({ method: "GET", url: "/api/v1/agents/gemini/models", headers: { host: HOST } });
-    expect(geminiModels.json()).toEqual({ models: [], items: [], source: "none", updatedAt: null });
+    const qwenModels = await context.server.inject({ method: "GET", url: "/api/v1/agents/qwen-code/models", headers: { host: HOST } });
+    expect(qwenModels.json()).toEqual({ models: [], items: [], source: "none", updatedAt: null });
     expect((await context.server.inject({ method: "GET", url: "/api/v1/agents/nope/models", headers: { host: HOST } })).statusCode).toBe(404);
 
     const missing = await context.server.inject({ method: "POST", url: "/api/v1/agents/nope/recheck", headers: { ...writeHeaders, "idempotency-key": randomUUID() }, payload: {} });

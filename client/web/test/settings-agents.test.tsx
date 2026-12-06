@@ -3,10 +3,13 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentProfileDto, AgentProfileEntryDto, DelegationRecordDto } from "@suduo/client-contracts";
-import type { AgentDto, AgentListDto, AgentModelDefaultsDto, AgentModelsResponse, AgentSettingDto, AgentSettingsDto, CodexModelOptionDto } from "@suduo/client-contracts";
+import type { AgentDto, AgentListDto, AgentUpdateDto, AgentUpgradeJobDto, AgentModelDefaultsDto, AgentModelsResponse, AgentSettingDto, AgentSettingsDto, CodexModelOptionDto } from "@suduo/client-contracts";
 
 const apiMocks = vi.hoisted(() => ({
   agentModels: vi.fn(),
+  agentUpdates: vi.fn(),
+  upgradeAgent: vi.fn(),
+  agentUpgradeStatus: vi.fn(),
   agentProfile: vi.fn(),
   profileEntryHistory: vi.fn(),
   restoreProfileEntry: vi.fn(),
@@ -224,6 +227,7 @@ beforeEach(() => {
   apiMocks.codexStatusUrl.mockReturnValue("/api/v1/codex/status");
   apiMocks.getSettings.mockResolvedValue(localSettings());
   apiMocks.listLocalAgents.mockResolvedValue(agentList());
+  apiMocks.agentUpdates.mockResolvedValue({ agents: [] });
   apiMocks.listMcpServers.mockResolvedValue({ items: [], statusAvailable: true });
   apiMocks.listRequirementsMappingsVerified.mockResolvedValue({ items: [] });
   apiMocks.loginAgent.mockResolvedValue({ opened: true, command: "claude auth login" });
@@ -693,10 +697,10 @@ describe("设置搜索落到 Agent 详情页", () => {
   it("搜 Agent 名字进它的详情；搜原「模型服务」的行落到 Codex 详情页那一行", async () => {
     const h = await open("/settings/appearance");
     const search = h.node.querySelector<HTMLInputElement>('input[aria-label="搜索设置"]');
-    await act(async () => setInputValue(search, "Gemini"));
+    await act(async () => setInputValue(search, "Qwen"));
     const nav = h.node.querySelector('nav[aria-label="设置分组"]');
-    const result = [...(nav?.querySelectorAll<HTMLAnchorElement>("a[data-settings-nav]") ?? [])].find((link) => link.textContent === "Gemini CLIAI Agent");
-    expect(result?.getAttribute("href")).toBe("/settings/agents/gemini#agent-status");
+    const result = [...(nav?.querySelectorAll<HTMLAnchorElement>("a[data-settings-nav]") ?? [])].find((link) => link.textContent === "Qwen CodeAI Agent");
+    expect(result?.getAttribute("href")).toBe("/settings/agents/qwen-code#agent-status");
 
     // 原「模型服务地址」现在是「自定义 API 地址」（Codex 与 Claude Code 各一条）；Codex 在前。
     await act(async () => setInputValue(search, "模型服务地址"));
@@ -965,5 +969,122 @@ describe("远程访问：隐藏本机打开配置文件入口", () => {
     } finally {
       Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
     }
+  });
+});
+
+describe("Agent 版本检查与升级（ADR-0035）", () => {
+  function update(overrides: Partial<AgentUpdateDto> & Pick<AgentUpdateDto, "agentId">): AgentUpdateDto {
+    return {
+      currentVersion: "2.1.284",
+      latestVersion: "2.1.337",
+      latestCheckedAt: 1,
+      updateAvailable: true,
+      latestKnownSource: true,
+      command: "claude update",
+      autoUpgrade: false,
+      job: null,
+      lastUpgradedAt: null,
+      ...overrides,
+    };
+  }
+  function job(overrides: Partial<AgentUpgradeJobDto>): AgentUpgradeJobDto {
+    return {
+      id: "job-1",
+      origin: "user",
+      state: "running",
+      startedAt: 1,
+      finishedAt: null,
+      fromVersion: "2.1.284",
+      toVersion: null,
+      output: "$ claude update\n",
+      reasonCode: null,
+      staleProcesses: 0,
+      manualCommand: null,
+      ...overrides,
+    };
+  }
+
+  it("总览标「有新版本」；打开时让本机服务重查最新版本", async () => {
+    apiMocks.agentUpdates.mockResolvedValue({ agents: [update({ agentId: "claude-code" })] });
+    const { node } = await open("/settings/agents");
+    await settle(3);
+    expect(apiMocks.agentUpdates).toHaveBeenCalledWith(true);
+    const row = node.querySelector<HTMLElement>('[data-testid="agent-overview-row"][data-agent-id="claude-code"]');
+    expect(q(row!, "agent-update-badge")?.textContent).toBe("有新版本 2.1.337");
+    expect(node.querySelector('[data-testid="agent-overview-row"][data-agent-id="opencode"] [data-testid="agent-update-badge"]')).toBeNull();
+  });
+
+  it("详情页点「升级」：显示输出，结束后显示结果、还在用旧版本的会话数，并重取 Agent 列表与模型列表", async () => {
+    apiMocks.agentUpdates.mockResolvedValue({ agents: [update({ agentId: "claude-code" })] });
+    const { node } = await open("/settings/agents/claude-code");
+    await settle(3);
+    expect(q(node, "agent-upgrade-latest")?.textContent).toBe("最新版本 2.1.337");
+    const running = update({ agentId: "claude-code", job: job({ output: "$ claude update\nChecking for updates\n" }) });
+    apiMocks.upgradeAgent.mockResolvedValue(running);
+    apiMocks.agentUpdates.mockResolvedValue({ agents: [running] });
+    await click(q(node, "agent-upgrade-button"));
+    await settle(3);
+    expect(apiMocks.upgradeAgent).toHaveBeenCalledWith("claude-code");
+    expect(q(node, "agent-upgrade-output")?.textContent).toContain("Checking for updates");
+    expect(q(node, "agent-upgrade-button")?.hasAttribute("disabled")).toBe(true);
+
+    const listCalls = apiMocks.listLocalAgents.mock.calls.length;
+    const modelCalls = apiMocks.agentModels.mock.calls.length;
+    apiMocks.agentUpdates.mockResolvedValue({
+      agents: [
+        update({
+          agentId: "claude-code",
+          currentVersion: "2.1.337",
+          updateAvailable: false,
+          lastUpgradedAt: 5,
+          job: job({ state: "succeeded", finishedAt: 5, toVersion: "2.1.337", staleProcesses: 2, output: "$ claude update\nSuccessfully updated\n" }),
+        }),
+      ],
+    });
+    await act(async () => {
+      await harness!.queryClient.invalidateQueries({ queryKey: ["agent-updates"] });
+    });
+    await settle(4);
+    const result = q(node, "agent-upgrade-result");
+    expect(result?.dataset["state"]).toBe("succeeded");
+    expect(result?.textContent).toContain("已升级到 2.1.337");
+    expect(result?.textContent).toContain("还有 2 个会话在用旧版本的进程");
+    expect(q(node, "agent-upgrade-button")).toBeNull();
+    expect(apiMocks.listLocalAgents.mock.calls.length).toBeGreaterThan(listCalls);
+    expect(apiMocks.agentModels.mock.calls.length).toBeGreaterThan(modelCalls);
+    expect(toasted(toastMocks.success)).toContain("Claude Code 已升级到 2.1.337");
+  });
+
+  it("要提权时：说明原因、给可复制的命令；查不到最新版本的只给「检查并升级」、没有自动升级开关", async () => {
+    apiMocks.agentUpdates.mockResolvedValue({
+      agents: [
+        update({
+          agentId: "claude-code",
+          job: job({ state: "failed", finishedAt: 5, reasonCode: "needs_elevation", output: "", manualCommand: "npm install -g @anthropic-ai/claude-code@latest" }),
+        }),
+        update({ agentId: "opencode", latestKnownSource: false, latestVersion: null, latestCheckedAt: null, updateAvailable: null, command: "opencode upgrade" }),
+      ],
+    });
+    const claude = await open("/settings/agents/claude-code");
+    await settle(3);
+    expect(q(claude.node, "agent-upgrade-result")?.textContent).toContain("升级要管理员权限，SuDuo 不替你提权");
+    expect(q(claude.node, "agent-upgrade-manual-command")?.textContent).toBe("npm install -g @anthropic-ai/claude-code@latest");
+    expect(q(claude.node, "agent-auto-upgrade-toggle")).not.toBeNull();
+    await harness?.unmount();
+
+    const opencode = await open("/settings/agents/opencode");
+    await settle(3);
+    expect(q(opencode.node, "agent-upgrade-button")?.textContent).toBe("检查并升级");
+    expect(q(opencode.node, "agent-update-badge")).toBeNull();
+    expect(q(opencode.node, "agent-auto-upgrade-toggle")).toBeNull();
+  });
+
+  it("自动升级开关：存进设置", async () => {
+    apiMocks.agentUpdates.mockResolvedValue({ agents: [update({ agentId: "claude-code" })] });
+    const { node } = await open("/settings/agents/claude-code");
+    await settle(3);
+    await click(q(node, "agent-auto-upgrade-toggle"));
+    await settle(2);
+    expect(apiMocks.updateAgentSettings).toHaveBeenCalledWith({ agents: [{ id: "claude-code", autoUpgrade: true }] });
   });
 });

@@ -12,7 +12,6 @@ export const KNOWN_AGENTS: readonly KnownAgent[] = [
   { id: "codex", name: "Codex" },
   { id: "claude-code", name: "Claude Code" },
   { id: "opencode", name: "OpenCode" },
-  { id: "gemini", name: "Gemini CLI" },
   { id: "agy", name: "Antigravity CLI" },
   { id: "copilot", name: "GitHub Copilot CLI" },
   { id: "cursor", name: "Cursor CLI" },
@@ -20,6 +19,9 @@ export const KNOWN_AGENTS: readonly KnownAgent[] = [
   { id: "kimi-code", name: "Kimi Code" },
 ];
 
+/** 已从配置表拿掉的 Agent：只为老会话、委派记录显示名字（Gemini CLI 官方停用，2026-12-06 拿掉）。 */
+const RETIRED_AGENTS: readonly KnownAgent[] = [{ id: "gemini", name: "Gemini CLI" }];
+
 export function knownAgentName(agentId: string): string | null {
-  return KNOWN_AGENTS.find((agent) => agent.id === agentId)?.name ?? null;
+  return (KNOWN_AGENTS.find((agent) => agent.id === agentId) ?? RETIRED_AGENTS.find((agent) => agent.id === agentId))?.name ?? null;
 }

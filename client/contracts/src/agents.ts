@@ -124,6 +124,8 @@ export interface AgentSettingDto {
   contextWindow: number | null;
   /** 开工时预选的模型与推理强度（A4）；旧服务端不返回。 */
   defaults?: AgentModelDefaultsDto;
+  /** 自动升级（ADR-0035）；默认关，旧服务端不返回。 */
+  autoUpgrade?: boolean;
 }
 
 export interface AgentSettingsDto {
@@ -143,6 +145,8 @@ export interface UpdateAgentSettingsRequest {
     model?: string | null;
     contextWindow?: number | null;
     defaults?: UpdateAgentModelDefaults;
+    /** 只有查得到最新版本的 Agent 能打开（Claude Code、Copilot、OpenCode、Qwen Code）。 */
+    autoUpgrade?: boolean;
   }>;
 }
 
@@ -210,19 +214,69 @@ export interface UpdateAgentModelDefaults {
   effort?: string | null;
 }
 
-/**
- * GET /api/v1/agents/:id/folder-trust?path=<绝对路径>（A3）：这个目录有没有被这家 Agent 信任。目前只有 Gemini CLI 查——
- * 没信任的目录里它不连 MCP 服务，SuDuo 的工具用不上；SuDuo 不替用户信任。
- * trusted / untrusted = 按 Agent 自己的信任清单有把握的结论；unknown = 没把握（界面只给静态说明）；not_applicable = 这家不查。
- */
-export interface AgentFolderTrustDto {
-  state: "trusted" | "untrusted" | "unknown" | "not_applicable";
-}
-
 /** POST /api/v1/agents/:id/login 的结果：桌面环境打开了终端，或者返回命令让用户自己执行。 */
 export interface AgentLoginResultDto {
   opened: boolean;
   command: string;
+}
+
+/**
+ * Agent 版本检查与升级（ADR-0035）：SuDuo 只运行这家 Agent 官方的升级命令，不下载替换、不提权。
+ * - exit_nonzero / timeout / spawn_failed：命令跑了但没成功；
+ * - needs_elevation：要管理员权限才能升级（如 npm 全局目录不可写），没有运行，给可复制的命令；
+ * - unknown_install：看不出是怎么装的（npm 包却不在 npm 的全局目录里），没有运行，给可复制的命令；
+ * - not_installed：没找到可执行文件；
+ * - not_updated：命令说成功了，但重新检测的版本仍低于查到的最新版本（如被 Homebrew 等管着的安装，命令只给了提示）。
+ */
+export type AgentUpgradeReasonCode =
+  | "exit_nonzero"
+  | "timeout"
+  | "spawn_failed"
+  | "needs_elevation"
+  | "unknown_install"
+  | "not_installed"
+  | "not_updated";
+
+export interface AgentUpgradeJobDto {
+  id: string;
+  /** user = 用户点的；auto = 自动升级。 */
+  origin: "user" | "auto";
+  state: "running" | "succeeded" | "failed";
+  startedAt: number;
+  finishedAt: number | null;
+  fromVersion: string | null;
+  toVersion: string | null;
+  /** 命令输出（stdout 与 stderr 合在一起，只留最后 64 KB）；上次运行留下的结果没有输出。 */
+  output: string;
+  reasonCode: AgentUpgradeReasonCode | null;
+  /** 结束时还在用旧版本的进程数（之后再开的会话才用新版）。 */
+  staleProcesses: number;
+  /** 没有运行时（needs_elevation / unknown_install）给用户复制到终端的命令。 */
+  manualCommand: string | null;
+}
+
+export interface AgentUpdateDto {
+  agentId: string;
+  currentVersion: string | null;
+  /** 查到的最新版本；没有公开接口（agy、Cursor）或没查到为 null。 */
+  latestVersion: string | null;
+  latestCheckedAt: number | null;
+  /** 有新版本：true / false；不知道为 null。 */
+  updateAvailable: boolean | null;
+  /** 能不能查最新版本：决定按钮叫「升级」还是「检查并升级」，以及有没有自动升级开关。 */
+  latestKnownSource: boolean;
+  /** 升级时运行的命令（展示用）。 */
+  command: string;
+  autoUpgrade: boolean;
+  /** 正在进行或最近一次的升级；从没升级过为 null。 */
+  job: AgentUpgradeJobDto | null;
+  /** 最近一次升级成功的时间（ACP 的模型列表早于它时标「升级前的列表」）。 */
+  lastUpgradedAt: number | null;
+}
+
+/** GET /api/v1/agents/updates：已安装、且 SuDuo 能替它升级的 Agent（Codex 随 SuDuo 走，不在里面）。 */
+export interface AgentUpdatesDto {
+  agents: AgentUpdateDto[];
 }
 
 /** 默认 Agent（老会话也视为 Codex）。 */

@@ -6,13 +6,12 @@ import type { AgentRuntime, CodexAccountDto, JsonValue, StartThreadResult, Start
 import { AgentCatalogService, codexSource, parseClaudeAuthMethod, parseClaudeLoggedIn } from "../src/application/agents/agent-catalog-service.js";
 import type { AgentExec, AgentExecResult } from "../src/application/agents/agent-exec.js";
 import { AgentSettingsStore } from "../src/application/agents/agent-settings-store.js";
-import { geminiFolderTrust } from "../src/application/agents/folder-trust.js";
 import { ModelProviderService, type ModelProviderControlPlane } from "../src/application/model-provider-service.js";
 import { agentKeyRef, LocalSecretStore } from "../src/application/secrets/local-secret-store.js";
 import { AgentNotReadyError } from "../src/infrastructure/runtime/agent-not-ready.js";
 import { createMinimalHttpContext, postJson } from "./helpers/minimal-http-context.js";
 
-/** Agent 接入整合 A3：Codex 真实就绪、Claude 状态解析、目录信任、未就绪不拒绝（需求 D4 / 4.5 / R6，技术设计 D-T2 / D-T8）。 */
+/** Agent 接入整合 A3：Codex 真实就绪、Claude 状态解析、未就绪不拒绝（需求 D4 / R6，技术设计 D-T2 / D-T8）。 */
 
 const dirs: string[] = [];
 function tempDir(prefix: string): string {
@@ -120,64 +119,6 @@ describe("Claude 状态解析更稳（A3）", () => {
     expect(parseClaudeLoggedIn("{ not json }")).toBeNull();
     expect(parseClaudeLoggedIn("[1, 2]")).toBeNull();
     expect(parseClaudeLoggedIn("} {")).toBeNull();
-  });
-});
-
-describe("Gemini 目录信任（A3，需求 4.5）", () => {
-  const files = (table: Record<string, string>) => ({
-    exists: (file: string) => file in table,
-    read: (file: string) => {
-      const content = table[file];
-      if (content === undefined) throw new Error("ENOENT");
-      return content;
-    },
-    realpath: (file: string) => file,
-  });
-  const LIST = "/home/u/.gemini/trustedFolders.json";
-  const trust = (dir: string, table: Record<string, string>, env: NodeJS.ProcessEnv = {}) =>
-    geminiFolderTrust(dir, { env, platform: "linux", home: "/home/u", ...files(table) });
-
-  it("按 trustedFolders.json 最长匹配：TRUST_FOLDER 信任子目录，TRUST_PARENT 信任上一级，DO_NOT_TRUST 不信任，不匹配为不信任", () => {
-    const table = { [LIST]: JSON.stringify({ "/work": "TRUST_FOLDER", "/work/secret": "DO_NOT_TRUST", "/repos/a/marker": "TRUST_PARENT" }) };
-    expect(trust("/work/app", table)).toBe("trusted");
-    expect(trust("/work/secret/x", table)).toBe("untrusted");
-    expect(trust("/repos/a", table)).toBe("trusted");
-    expect(trust("/repos/b", table)).toBe("untrusted");
-    expect(trust("/workspace", table)).toBe("untrusted");
-  });
-
-  it("没把握就不下结论：清单不存在、读不懂、有系统级设置时为 unknown；环境变量优先", () => {
-    expect(trust("/work", {})).toBe("unknown");
-    expect(trust("/work", { [LIST]: "// 注释\n{}" })).toBe("unknown");
-    expect(trust("/work", { [LIST]: JSON.stringify({ "/work": "MAYBE" }) })).toBe("unknown");
-    expect(trust("/work", { [LIST]: "{}", "/etc/gemini-cli/settings.json": "{}" })).toBe("unknown");
-    expect(trust("/work", { [LIST]: "{}" }, { GEMINI_CLI_TRUST_WORKSPACE: "true" })).toBe("trusted");
-    expect(trust("/work", { [LIST]: JSON.stringify({ "/work": "TRUST_FOLDER" }) }, { GEMINI_RESTRICTED_MODE: "true" })).toBe("untrusted");
-    expect(trust("/work", { "/x/list.json": JSON.stringify({ "/work": "TRUST_FOLDER" }) }, { GEMINI_CLI_TRUSTED_FOLDERS_PATH: "/x/list.json" })).toBe("trusted");
-  });
-
-  it("macOS 上不分大小写", () => {
-    const table = { "/Users/u/.gemini/trustedFolders.json": JSON.stringify({ "/Users/U/Code": "TRUST_FOLDER" }) };
-    expect(geminiFolderTrust("/users/u/code/app", { env: {}, platform: "darwin", home: "/Users/u", ...files(table) })).toBe("trusted");
-  });
-
-  it("接口：只有 Gemini 查，别家为 not_applicable；路径要是绝对路径", async () => {
-    const dir = tempDir("suduo-a3-trust-");
-    const agents = new AgentCatalogService({
-      store: new AgentSettingsStore(join(dir, "agent-settings.json")),
-      codexBin: "/bundled/codex",
-      exec: (async () => ok("1.0.0")) as unknown as AgentExec,
-      resolve: () => null,
-      folderTrust: () => "untrusted",
-    });
-    const context = createMinimalHttpContext(new IdleRuntime(), { agents });
-    contexts.push(context);
-    const get = (url: string) => context.server.inject({ method: "GET", url, headers: { host: "127.0.0.1:8790" } });
-    expect((await get("/api/v1/agents/gemini/folder-trust?path=%2Fwork%2Fapp")).json()).toEqual({ state: "untrusted" });
-    expect((await get("/api/v1/agents/codex/folder-trust?path=%2Fwork%2Fapp")).json()).toEqual({ state: "not_applicable" });
-    expect((await get("/api/v1/agents/gemini/folder-trust?path=work")).statusCode).toBe(400);
-    expect((await get("/api/v1/agents/gemini/folder-trust")).statusCode).toBe(400);
-    expect((await get("/api/v1/agents/nope/folder-trust?path=%2Fwork")).statusCode).toBe(404);
   });
 });
 

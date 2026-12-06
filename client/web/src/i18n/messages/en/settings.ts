@@ -87,10 +87,10 @@ export const settings = {
     version: { title: "Version", keywords: "about codex version" },
     license: { title: "License", keywords: "license licensing commercial registration source" },
     configFile: { title: "Edit the Codex config file directly", keywords: "Codex config file toml advanced" },
-    agentsDefault: { title: "Default for new sessions", keywords: "default agent AI agents Codex Claude Code OpenCode Gemini Copilot Cursor Qwen Kimi start" },
+    agentsDefault: { title: "Default for new sessions", keywords: "default agent AI agents Codex Claude Code OpenCode Antigravity agy Copilot Cursor Qwen Kimi start" },
     workModeDefault: { title: "Default roles", keywords: "work mode preset lead worker default solo roles" },
     workModePresets: { title: "Role presets", keywords: "work mode preset lead worker combination roles" },
-    agentsList: { title: "Agents on this computer", keywords: "AI agents install sign in login status version enable disable turn off executable path Claude Code Codex OpenCode Gemini Copilot Cursor Qwen Kimi" },
+    agentsList: { title: "Agents on this computer", keywords: "AI agents install sign in login status version enable disable turn off executable path Claude Code Codex OpenCode Antigravity agy Copilot Cursor Qwen Kimi" },
     agentDetail: {
       keywords: "AI agents details status install command sign in login version enable disable turn off executable path permissions diagnostics",
     },
