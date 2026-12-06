@@ -147,6 +147,11 @@ const PUBLISH_MATERIAL_NAME = "发布材料.txt";
 /** 确认版停用前那一版的发布说明（人写的内容，英文界面原样显示）。 */
 export const GATE_C_HISTORY_PUBLISH_NOTE = "历史发布说明";
 const DELETABLE_MATERIAL_NAME = "待删除材料.txt";
+/** 两份预置文本附件的内容（字节数与附件记录里的 sizeBytes 一致）。 */
+const FIXTURE_ATTACHMENT_BODIES: Readonly<Record<string, string>> = {
+  [GATE_C_FIXTURE_IDS.attachment1]: "release material 1",
+  [GATE_C_FIXTURE_IDS.attachment2]: "delete me later.",
+};
 const ORDINARY_COMMENT_BODY = "这是一条普通评论，应继续按普通评论显示。";
 const ROOM_WELCOME_BODY = "欢迎来到项目讨论：这条消息是 Gate C 夹具预置的。";
 const ROOM_WELCOME_AT = "2026-08-23T08:00:00.000Z";
@@ -819,6 +824,15 @@ export async function startRequirementsServiceFixture(): Promise<RequirementsSer
     const attachmentDeleteMatch = /^\/v2\/attachments\/([^/]+)\/content$/u.exec(
       url.pathname,
     );
+    // 取附件内容（文件查看器在手机上点附件名直接看文本）：两份预置的文本附件按声明的大小给内容。
+    if (request.method === "GET" && attachmentDeleteMatch?.[1]) {
+      const attachment = attachments.get(decodeURIComponent(attachmentDeleteMatch[1]));
+      const body = attachment === undefined ? undefined : FIXTURE_ATTACHMENT_BODIES[attachment.id];
+      if (attachment === undefined || body === undefined) return notFound(response);
+      response.writeHead(200, { "content-type": "text/plain; charset=utf-8", "content-length": String(Buffer.byteLength(body)) });
+      response.end(body);
+      return;
+    }
     if (request.method === "DELETE" && attachmentDeleteMatch?.[1]) {
       const attachment = attachments.get(decodeURIComponent(attachmentDeleteMatch[1]));
       const requirement = attachment ? requirements.get(attachment.requirementId) : undefined;

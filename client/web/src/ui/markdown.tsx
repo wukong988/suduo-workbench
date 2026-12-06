@@ -4,7 +4,8 @@ import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { api } from "../api/client.js";
-import { ImageLightboxDialog } from "../components/ImageLightbox.js";
+import { MediaGallery, useMediaItems } from "../components/media-viewer/gallery.js";
+import type { MediaItem } from "../components/media-viewer/model.js";
 import { useT } from "../i18n/provider.js";
 import { useFileExistence, type FileExistence } from "./file-existence.js";
 import { MarkdownLinkContext, type MarkdownLinkHandlers } from "./markdown-link-context.js";
@@ -19,19 +20,11 @@ import {
 import { remarkMentions } from "./markdown-mentions.js";
 import { remarkFilePaths } from "./markdown-paths.js";
 
-interface LightboxImage {
-  title: string;
-  src: string;
-  downloadUrl: string;
-  downloadName: string;
-}
-
 interface MarkdownRenderContextValue {
   projectId: string | undefined;
   sessionId: string | undefined;
   workRoot: string;
   remote: boolean;
-  openLightbox(image: LightboxImage): void;
 }
 
 const MarkdownRenderContext = createContext<MarkdownRenderContextValue>({
@@ -39,7 +32,6 @@ const MarkdownRenderContext = createContext<MarkdownRenderContextValue>({
   sessionId: undefined,
   workRoot: "",
   remote: false,
-  openLightbox: () => undefined,
 });
 
 /**
@@ -74,7 +66,6 @@ export const Markdown = memo(function Markdown({
   const linkContext = useContext(MarkdownLinkContext);
   const { files } = linkContext;
   const detectPaths = files !== undefined;
-  const [lightbox, setLightbox] = useState<LightboxImage | null>(null);
   const resolvedProjectId = projectId ?? linkContext.projectId;
   const resolvedSessionId = sessionId ?? linkContext.sessionId;
   const resolvedWorkRoot = workRoot ?? linkContext.projectRoot ?? "";
@@ -85,7 +76,6 @@ export const Markdown = memo(function Markdown({
       sessionId: resolvedSessionId,
       workRoot: resolvedWorkRoot,
       remote: resolvedRemote,
-      openLightbox: setLightbox,
     }),
     [resolvedProjectId, resolvedSessionId, resolvedWorkRoot, resolvedRemote],
   );
@@ -99,6 +89,8 @@ export const Markdown = memo(function Markdown({
   );
   return (
     <MarkdownRenderContext.Provider value={renderContext}>
+      {/* 同一段内容里的图片在文件查看器里左右切换（需求：文件查看器 R2）。 */}
+      <MediaGallery>
       <div className="md">
         <ReactMarkdown
           skipHtml
@@ -125,18 +117,7 @@ export const Markdown = memo(function Markdown({
           {text}
         </ReactMarkdown>
       </div>
-      {lightbox === null ? null : (
-        <ImageLightboxDialog
-          open
-          onOpenChange={(open) => {
-            if (!open) setLightbox(null);
-          }}
-          title={lightbox.title}
-          src={lightbox.src}
-          downloadUrl={lightbox.downloadUrl}
-          downloadName={lightbox.downloadName}
-        />
-      )}
+      </MediaGallery>
     </MarkdownRenderContext.Provider>
   );
 });
@@ -156,7 +137,7 @@ function MarkdownImage(props: ComponentProps<"img"> & { node?: unknown }) {
   const { node, src, alt, ...rest } = props;
   void node;
   const t = useT();
-  const { projectId, sessionId, workRoot, openLightbox } = useContext(MarkdownRenderContext);
+  const { projectId, sessionId, workRoot } = useContext(MarkdownRenderContext);
   // 只在本机工作区里（会话回答、文件预览，带着项目）把本机路径换成 raw 地址；讨论、需求评论这类别人写的内容照原样，
   // 免得一打开页面就按别人写的路径去读这台电脑上的文件。站内地址（/api/、/assets/）本来就能显示，也不换。
   if (projectId === undefined || projectId === "" || isSiteWebPath(src)) {
@@ -187,18 +168,42 @@ function MarkdownImage(props: ComponentProps<"img"> & { node?: unknown }) {
 
   const label = alt !== undefined && alt.trim() !== "" ? alt : downloadName;
   return (
-    <button
-      type="button"
-      className="inline-block max-w-full cursor-zoom-in rounded-md border-0 bg-transparent p-0 align-middle outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      aria-label={t.feedback.markdown.imageZoomHint(label)}
-      onClick={() => openLightbox({ title: label, src: resolvedSrc, downloadUrl, downloadName })}
-    >
+    <ZoomableImage src={resolvedSrc} name={label} downloadUrl={downloadUrl} label={t.feedback.markdown.imageZoomHint(label)}>
       <img
         {...rest}
         src={resolvedSrc}
         alt={alt ?? ""}
         className="max-h-[420px] max-w-full rounded-md border border-border bg-muted object-contain"
       />
+    </ZoomableImage>
+  );
+}
+
+/** 可点开的 Markdown 图片：登记进本段内容的文件查看器范围。 */
+function ZoomableImage({
+  src,
+  name,
+  downloadUrl,
+  label,
+  children,
+}: {
+  src: string;
+  name: string;
+  downloadUrl: string;
+  label: string;
+  children: ReactNode;
+}) {
+  const items = useMemo<MediaItem[]>(() => [{ key: src, name, kind: "image", src, downloadUrl }], [src, name, downloadUrl]);
+  const { anchorRef, open } = useMediaItems(items);
+  return (
+    <button
+      ref={anchorRef}
+      type="button"
+      className="inline-block max-w-full cursor-zoom-in rounded-md border-0 bg-transparent p-0 align-middle outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      aria-label={label}
+      onClick={() => open(src)}
+    >
+      {children}
     </button>
   );
 }

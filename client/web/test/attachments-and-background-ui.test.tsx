@@ -95,10 +95,14 @@ describe("Slice 1 & 3: 会话图片灯箱预览与非图片文件上传/抽屉�
     await act(async () => {
       imgBtn?.click();
     });
-    // Radix Dialog Portal 渲染在 document.body
-    const lightboxImg = document.body.querySelector<HTMLImageElement>("[data-testid='image-lightbox-img']");
+    // 文件查看器渲染在 document.body
+    await waitForMediaViewer();
+    const lightboxImg = document.body.querySelector<HTMLImageElement>(".yarl__slide_image");
     expect(lightboxImg).not.toBeNull();
     expect(lightboxImg?.getAttribute("src")).toContain(encodeURIComponent(".suduo/attachments/u1/screen.png"));
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
 
     const fileCard = node.querySelector<HTMLButtonElement>("[data-testid='attachment-file-card']");
     expect(fileCard?.textContent).toContain("spec.pdf");
@@ -277,3 +281,12 @@ describe("Slice 2: 前端后台任务状态、跨轮步骤保活与队列门控"
     expect(canDispatch(q, p)).toBe(true);
   });
 });
+
+/** 文件查看器是按需加载的：等它挂上来。 */
+async function waitForMediaViewer(): Promise<void> {
+  for (let round = 0; round < 50 && document.body.querySelector(".yarl__root") === null; round += 1) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+  }
+}

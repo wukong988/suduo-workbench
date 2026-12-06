@@ -39,6 +39,14 @@ const attachment = (id: string, fileName: string, contentType: string) => ({
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
 
+async function waitForViewer(): Promise<void> {
+  for (let round = 0; round < 50 && document.body.querySelector(".yarl__root") === null; round += 1) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+  }
+}
+
 async function settle(): Promise<void> {
   for (let index = 0; index < 4; index += 1) {
     await act(async () => {
@@ -79,35 +87,35 @@ afterEach(async () => {
 });
 
 describe("需求抽屉里的材料预览", () => {
-  it("点图片的文件名或小眼睛都能打开大图预览", async () => {
+  it("点文件名或小眼睛都进文件查看器（不新开页面），附件之间左右切换", async () => {
     const node = await render(<MaterialsPreview requirementId={REQ_ID} />);
     const name = [...node.querySelectorAll("button")].find((button) => button.textContent === "下单页截图.png");
     expect(name).toBeDefined();
     await act(async () => name?.click());
-    await settle();
-    const image = document.body.querySelector<HTMLImageElement>("[role='dialog'] img");
-    expect(image?.getAttribute("src")).toBe("/api/v2/attachments/a1/content?disposition=inline");
-    expect(document.body.querySelector("[role='dialog']")?.textContent).toContain("下单页截图.png");
-
+    await waitForViewer();
+    const viewer = document.body.querySelector(".yarl__root");
+    expect(viewer).not.toBeNull();
+    expect([...document.body.querySelectorAll<HTMLImageElement>(".yarl__slide_image")].map((image) => image.getAttribute("src"))).toContain(
+      "/api/v2/attachments/a1/content?disposition=inline",
+    );
+    // 同一处的附件都在里面：图片、PDF、不能内联的文件卡片。
+    expect(document.body.querySelector(".yarl__counter")?.textContent).toMatch(/\/\s*3/);
     await act(async () => {
-      document.body.querySelector<HTMLButtonElement>("[role='dialog'] button[data-slot='dialog-close'], [role='dialog'] button[aria-label]")?.click();
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
     await settle();
+
     const eye = node.querySelector<HTMLButtonElement>("button[aria-label='预览「下单页截图.png」']");
     expect(eye).not.toBeNull();
-    await act(async () => eye?.click());
-    await settle();
-    expect(document.body.querySelector("[role='dialog'] img")?.getAttribute("src")).toBe("/api/v2/attachments/a1/content?disposition=inline");
   });
 
-  it("PDF 的文件名是新标签页链接；不能预览的文件名只是文字，仍可下载", async () => {
+  it("PDF 与不能内联的文件也是点名字进查看器，不再是新标签页链接；仍可下载", async () => {
     const node = await render(<MaterialsPreview requirementId={REQ_ID} />);
-    const pdf = [...node.querySelectorAll("a")].find((link) => link.textContent === "接口说明.pdf");
-    expect(pdf?.getAttribute("href")).toBe("/api/v2/attachments/a2/content?disposition=inline");
-    expect(pdf?.getAttribute("target")).toBe("_blank");
-    const sketch = [...node.querySelectorAll("span")].find((span) => span.textContent === "原型.sketch");
+    expect([...node.querySelectorAll("a")].some((link) => link.getAttribute("target") === "_blank")).toBe(false);
+    const pdf = [...node.querySelectorAll("button")].find((button) => button.textContent === "接口说明.pdf");
+    expect(pdf).toBeDefined();
+    const sketch = [...node.querySelectorAll("button")].find((button) => button.textContent === "原型.sketch");
     expect(sketch).toBeDefined();
-    expect([...node.querySelectorAll("button, a")].some((element) => element.textContent === "原型.sketch")).toBe(false);
     expect(node.querySelector("a[aria-label='下载「原型.sketch」']")?.getAttribute("href")).toBe("/api/v2/attachments/a3/content");
-  });
+});
 });

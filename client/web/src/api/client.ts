@@ -1,6 +1,11 @@
 import {
   LOCALE_HEADER,
   REMOTE_ACCESS_CLOUDFLARED_INSTALL_PATH,
+  VOICE_STATUS_PATH,
+  VOICE_TRANSCRIBE_PATH,
+  type VoiceStatusDto,
+  type VoiceTranscribeMode,
+  type VoiceTranscribeResponse,
   REMOTE_ACCESS_CLOUDFLARED_PATH,
   REMOTE_ACCESS_CLOUDFLARE_LOGIN_PATH,
   REMOTE_ACCESS_CLOUDFLARE_PATH,
@@ -1501,6 +1506,17 @@ export const api = {
         },
       },
     ),
+
+  /** 语音输入能不能用（本机有没有可用的 agy）。 */
+  voiceStatus: () => request<VoiceStatusDto>(VOICE_STATUS_PATH),
+  /** 语音转写：录音原样上传，方式与词表放请求头（需求：语音输入）。 */
+  transcribeVoice: (audio: Blob, options: { mode: VoiceTranscribeMode; terms: readonly string[] }) =>
+    requestBinary<VoiceTranscribeResponse>(VOICE_TRANSCRIBE_PATH, audio, {
+      "Content-Type": "application/octet-stream",
+      "X-SuDuo-Media-Type": audio.type || "audio/mp4",
+      "X-SuDuo-Voice-Mode": options.mode,
+      "X-SuDuo-Voice-Terms": encodeURIComponent(JSON.stringify(options.terms)),
+    }),
 
   uploadFileAttachment: (projectId: string, file: File) =>
     requestBinary<AttachmentDto>(

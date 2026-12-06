@@ -35,5 +35,6 @@ import { roomRead } from "./roomRead.js";
 import { roomShare } from "./roomShare.js";
 import { remoteAccess } from "./remoteAccess.js";
 import { attention } from "./attention.js";
+import { voice } from "./voice.js";
 
-export const en = { common, checkpoint, session, activity, remote, workspace, config, doctor, http, room, toolText, prompt, toolSpec, roomPrompt, toolReply, cli, sessionContext, delegation, acceptance, review, trial, sharedDraft, codexAccount, capability, skillMount, lark, larkTools, opsTools, memory, knowledge, playbook, roomSession, roomRead, roomShare, remoteAccess, attention } satisfies ServerMessages;
+export const en = { common, checkpoint, session, activity, remote, workspace, config, doctor, http, room, toolText, prompt, toolSpec, roomPrompt, toolReply, cli, sessionContext, delegation, acceptance, review, trial, sharedDraft, codexAccount, capability, skillMount, lark, larkTools, opsTools, memory, knowledge, playbook, roomSession, roomRead, roomShare, remoteAccess, attention, voice } satisfies ServerMessages;

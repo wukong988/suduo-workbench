@@ -238,7 +238,7 @@ export const rooms = {
     imagePreview: "Image preview",
     viewImage: (name: string) => `View image ${name}`,
     download: (name: string) => `Download ${name}`,
-    preview: (name: string) => `Preview ${name} in a new tab`,
+    preview: (name: string) => `Preview ${name}`,
     previewUnavailable: "This image can't be previewed here. Download it to view.",
     downloadAction: "Download",
     downloadOriginal: "Download original",

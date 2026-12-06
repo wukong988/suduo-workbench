@@ -96,6 +96,45 @@ export const phoneRequirementsStep: GateCStep = {
     await assertNoHorizontalOverflow(page, "需求详情");
     await capturePhone(context, "21-需求详情.png");
 
+    // 文件查看器：点附件名不新开页面，在查看器里看（文本直接显示）；左滑到下一个；返回键关掉、仍在详情页。
+    const detailUrl = page.url();
+    await tap(page.getByTestId("material-file-row").getByRole("button", { name: "发布材料.txt", exact: true }));
+    const viewer = page.locator(".yarl__root");
+    await viewer.waitFor({ timeout: 15_000 });
+    await viewer
+      .locator("[data-testid='media-viewer-text'] pre")
+      .first()
+      .waitFor({ timeout: 15_000 })
+      .catch(async (error: unknown) => {
+        // 失败时留下现场：截图与查看器里实际画了什么。
+        await capturePhone(context, "24-文件查看器-失败.png");
+        console.error("[phone-requirements] 文件查看器内容：", (await viewer.innerHTML()).slice(0, 3000));
+        throw error;
+      });
+    const counter = viewer.locator(".yarl__counter");
+    const firstCount = (await counter.textContent())?.replace(/\s/gu, "") ?? "";
+    await capturePhone(context, "24-文件查看器.png");
+    const box = await viewer.boundingBox();
+    if (box === null) throw new Error("文件查看器不可见");
+    // 停在最后一个时往右滑回上一个，否则往左滑到下一个（列表不循环）。
+    const [position, total] = firstCount.split("/").map(Number);
+    const towardPrevious = position !== undefined && total !== undefined && position >= total;
+    const y = box.y + box.height / 2;
+    const [from, to] = towardPrevious ? [0.15, 0.85] : [0.85, 0.15];
+    await page.mouse.move(box.x + box.width * from, y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.5, y, { steps: 6 });
+    await page.mouse.move(box.x + box.width * to, y, { steps: 6 });
+    await page.mouse.up();
+    await page.waitForFunction(
+      (before) => (document.querySelector(".yarl__counter")?.textContent ?? "").replace(/\s/gu, "") !== before,
+      firstCount,
+      { timeout: 10_000 },
+    );
+    await page.goBack();
+    await viewer.waitFor({ state: "detached", timeout: 10_000 });
+    if (page.url() !== detailUrl) throw new Error(`返回键应只关掉文件查看器，实际到了 ${page.url()}`);
+
     // 属性面板改状态：草稿 → 细化中（PATCH 到云端）。
     await tap(page.getByTestId("mobile-properties-summary"));
     const sheet = page.getByTestId("mobile-properties-sheet");

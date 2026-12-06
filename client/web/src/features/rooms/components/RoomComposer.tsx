@@ -43,6 +43,9 @@ import {
 } from "../drafts.js";
 import { newClientId, sendRoomMessage } from "../pending.js";
 import { useRoomMentions } from "../useRoomMentions.js";
+import { VoiceInputButton } from "../../voice/VoiceInputButton.js";
+import { appendDictation } from "../../voice/append-dictation.js";
+import { useVoiceTerms } from "../../voice/voice-terms.js";
 import { RoomMentionTextarea } from "./RoomMentionTextarea.js";
 
 /**
@@ -166,6 +169,16 @@ export function RoomComposer({
   const takeFiles = (files: readonly File[]) => {
     if (files.length > 0 && !archived) addDraftFiles(key, room.id, files);
   };
+
+  // 语音输入：转写出的文字接到草稿后面，不自动发（需求：语音输入）。
+  const voiceTerms = useVoiceTerms(room.projectId, [room.name]);
+  const voiceInput = (
+    <VoiceInputButton
+      terms={voiceTerms}
+      disabled={archived}
+      onText={(dictated) => updateDraft(key, (current) => ({ ...current, text: appendDictation(current.text, dictated) }))}
+    />
+  );
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     const files = [...event.clipboardData.files];
@@ -316,6 +329,8 @@ export function RoomComposer({
             onPaste={onPaste}
           />
 
+          {voiceInput}
+
           <button
             type="button"
             className="inline-flex size-11 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground outline-none transition-colors active:bg-primary-hover focus-visible:ring-2 focus-visible:ring-ring disabled:bg-muted-strong disabled:text-disabled-foreground"
@@ -433,6 +448,7 @@ export function RoomComposer({
           >
             @
           </button>
+          {voiceInput}
           {/* 话题面板里的输入框较窄：提示放不下时省略，不换成两行。 */}
           <span
             className="ml-1 hidden min-w-0 truncate text-caption text-subtle-foreground sm:inline"

@@ -1,8 +1,9 @@
 import type { RoomFileDto, RoomFileKind } from "@suduo/cloud-contracts";
 import { DownloadIcon, EyeIcon, FileIcon, FileTextIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { api } from "../../../api/client.js";
-import { ImageLightboxDialog } from "../../../components/ImageLightbox.js";
+import { MediaGallery, useMediaItems } from "../../../components/media-viewer/gallery.js";
+import { mediaKindOf, type MediaItem } from "../../../components/media-viewer/model.js";
 import { Button } from "@/components/ui/button";
 import { formatBytes } from "../../requirements/format.js";
 import { useT } from "../../../i18n/provider.js";
@@ -43,11 +44,33 @@ export function RoomFiles({ files }: { files: readonly RoomFileDto[] }) {
   );
 }
 
+/** 文件陈列里的文件对应到查看器里的一项。 */
+export function mediaItemsOf(files: readonly DisplayFile[], urlFor: FileUrl): MediaItem[] {
+  return files.map((file) => ({
+    key: file.id,
+    name: file.fileName,
+    kind: mediaKindOf(file.contentType, file.fileName),
+    src: urlFor(file.id, "inline"),
+    downloadUrl: urlFor(file.id),
+    sizeBytes: file.sizeBytes,
+  }));
+}
+
 /**
- * 文件陈列（房间消息与需求评论共用）：缩略图 / 视频 / 文件卡片 + 大图预览。
+ * 文件陈列（房间消息与需求评论共用）：缩略图 / 视频 / 文件卡片；点开进文件查看器，
+ * 在所在范围（讨论房间、话题、需求详情）的文件之间左右切换（需求：文件查看器）。
  * `actions` 给每个文件追加操作（如评论文件的「存为附件」）：卡片上排在下载前，缩略图与视频下方单独一行。
  */
-export function FileGallery({
+export function FileGallery(props: Parameters<typeof FileGalleryInner>[0]) {
+  if (props.files.length === 0) return null;
+  return (
+    <MediaGallery inherit>
+      <FileGalleryInner {...props} />
+    </MediaGallery>
+  );
+}
+
+function FileGalleryInner({
   files,
   urlFor,
   actions,
@@ -60,8 +83,8 @@ export function FileGallery({
   previewDocuments?: boolean;
 }) {
   const t = useT();
-  const [preview, setPreview] = useState<DisplayFile | null>(null);
-  if (files.length === 0) return null;
+  const items = useMemo(() => mediaItemsOf(files, urlFor), [files, urlFor]);
+  const { anchorRef, open } = useMediaItems(items);
   const withActions = (file: DisplayFile, node: ReactNode) =>
     actions === undefined ? (
       node
@@ -72,12 +95,12 @@ export function FileGallery({
       </div>
     );
   return (
-    <div className="flex flex-wrap gap-2">
+    <div ref={anchorRef} className="flex flex-wrap gap-2">
       {files.map((file) => {
         if (canShowThumbnail(file)) {
           return withActions(
             file,
-            <ImageThumbnail key={file.id} file={file} urlFor={urlFor} onOpen={() => setPreview(file)} />,
+            <ImageThumbnail key={file.id} file={file} urlFor={urlFor} onOpen={() => open(file.id)} />,
           );
         }
         if (file.kind === "video") {
@@ -108,15 +131,17 @@ export function FileGallery({
             />,
           );
         }
-        return <FileCard key={file.id} file={file} urlFor={urlFor} extra={actions?.(file)} previewDocuments={previewDocuments} />;
+        return (
+          <FileCard
+            key={file.id}
+            file={file}
+            urlFor={urlFor}
+            extra={actions?.(file)}
+            previewDocuments={previewDocuments}
+            onOpen={() => open(file.id)}
+          />
+        );
       })}
-      <ImageLightboxDialog
-        open={preview !== null}
-        onOpenChange={(open) => !open && setPreview(null)}
-        title={preview?.fileName ?? ""}
-        src={preview === null ? "" : urlFor(preview.id, "inline")}
-        {...(preview === null ? {} : { downloadUrl: urlFor(preview.id), downloadName: preview.fileName })}
-      />
     </div>
   );
 }
@@ -134,7 +159,7 @@ function ImageThumbnail({
   const t = useT();
   const [broken, setBroken] = useState(false);
   // 退回文件卡片时不再带操作：外层（withActions）已经在下方给过一次。
-  if (broken) return <FileCard file={file} urlFor={urlFor} />;
+  if (broken) return <FileCard file={file} urlFor={urlFor} onOpen={onOpen} />;
   return (
     <button
       type="button"
@@ -158,11 +183,14 @@ function FileCard({
   urlFor,
   extra,
   previewDocuments = false,
+  onOpen,
 }: {
   file: DisplayFile;
   urlFor: FileUrl;
   extra?: ReactNode;
   previewDocuments?: boolean;
+  /** 点名字（与预览按钮）进文件查看器。 */
+  onOpen(): void;
 }) {
   const t = useT();
   const contentType = file.contentType.split(";")[0]?.trim().toLowerCase() ?? "";
@@ -175,18 +203,24 @@ function FileCard({
   const Icon = document ? FileTextIcon : FileIcon;
   return (
     <div className="flex h-12 max-w-[360px] min-w-[220px] items-center gap-2.5 rounded-md border border-border bg-card pr-1.5 pl-3 max-md:h-14 max-md:w-full max-md:max-w-full max-md:min-w-0 max-md:pr-0.5" data-testid="room-file-card">
-      <Icon className="size-5 shrink-0 text-subtle-foreground" aria-hidden="true" />
-      <div className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-small font-medium text-foreground" title={file.fileName}>{file.fileName}</span>
-        <span className="text-caption text-subtle-foreground">{formatBytes(file.sizeBytes)}</span>
-      </div>
+      <button
+        type="button"
+        className="flex min-w-0 flex-1 items-center gap-2.5 self-stretch text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        aria-label={t.common.mediaViewer.open(file.fileName)}
+        onClick={onOpen}
+        data-testid="room-file-open"
+      >
+        <Icon className="size-5 shrink-0 text-subtle-foreground" aria-hidden="true" />
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-small font-medium text-foreground" title={file.fileName}>{file.fileName}</span>
+          <span className="text-caption text-subtle-foreground">{formatBytes(file.sizeBytes)}</span>
+        </span>
+      </button>
       {extra}
-      {/* 文本/代码/JSON 按纯文本内联、html 与 svg 不内联（云端规则），这里给可安全内联的文档开预览。 */}
+      {/* PDF 与文本类在查看器里能直接看，给一个显眼的预览按钮（点名字也一样）。 */}
       {previewDocuments && document ? (
-        <Button asChild size="icon-sm" variant="ghost" className="max-md:size-11">
-          <a href={urlFor(file.id, "inline")} target="_blank" rel="noreferrer" aria-label={t.rooms.files.preview(file.fileName)}>
-            <EyeIcon />
-          </a>
+        <Button size="icon-sm" variant="ghost" className="max-md:size-11" aria-label={t.rooms.files.preview(file.fileName)} onClick={onOpen}>
+          <EyeIcon />
         </Button>
       ) : null}
       <Button asChild size="icon-sm" variant="ghost" className="max-md:size-11">

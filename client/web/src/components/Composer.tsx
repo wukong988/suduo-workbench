@@ -48,6 +48,9 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { ImageLightboxDialog } from "./ImageLightbox.js";
+import { VoiceInputButton } from "../features/voice/VoiceInputButton.js";
+import { appendDictation } from "../features/voice/append-dictation.js";
+import { useVoiceTerms } from "../features/voice/voice-terms.js";
 import { useCarried, useCarrySource, useLossCheck, useT } from "../i18n/provider.js";
 import {
   buildMessageContent,
@@ -240,6 +243,13 @@ export function Composer(props: {
   /** 切走前存下的草稿（composer-drafts.ts）：挂上时读一次；切语言带过来的那份优先。 */
   const [stored] = useState(() => loadComposerDraft(props.sessionId));
   const [text, setText] = useState(carried?.text ?? stored?.text ?? "");
+  // 语音输入（需求：语音输入）：转写出的文字接到输入框已有内容后面，不自动发。
+  const voiceTerms = useVoiceTerms(
+    props.roomReferences === undefined || props.roomReferences.remoteProjectId === "" ? null : props.roomReferences.remoteProjectId,
+  );
+  const voiceInput = (
+    <VoiceInputButton terms={voiceTerms} disabled={props.disabled} onText={(dictated) => setText((current) => appendDictation(current, dictated))} />
+  );
   const [attachments, setAttachments] = useState<DraftAttachment[]>(carried?.attachments ?? stored?.attachments ?? []);
   const [maybeSent, setMaybeSent] = useState<string | null>(carried?.maybeSent ?? null);
   /** 正在直接发送的那一段（结果回来前）。 */
@@ -1279,6 +1289,8 @@ export function Composer(props: {
             />
           </div>
 
+          {voiceInput}
+
           {runActive && props.runState !== undefined ? (
             <button
               type="button"
@@ -1640,6 +1652,7 @@ export function Composer(props: {
             {copy.attach}
           </button>
           <input ref={fileInputRef} type="file" multiple hidden disabled={props.disabled} onChange={onPickFiles} />
+          {voiceInput}
           {props.settingsSlot}
           {props.modelSlot}
           <div className="flex-1" />

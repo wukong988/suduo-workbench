@@ -20,18 +20,13 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { api } from "../../../api/client.js";
+import { MediaGallery, useMediaItems } from "../../../components/media-viewer/gallery.js";
+import { mediaKindOf, type MediaItem } from "../../../components/media-viewer/model.js";
 import { classifyFailure } from "../../../feedback/classify.js";
 import { ConfirmDialog, RegionError } from "../../../feedback/components/index.js";
 import { reportFailure } from "../../../feedback/report.js";
 import { useT } from "../../../i18n/provider.js";
 import type { Messages } from "../../../i18n/messages/index.js";
-import {
-  AdaptiveDialog,
-  AdaptiveDialogContent,
-  AdaptiveDialogDescription,
-  AdaptiveDialogHeader,
-  AdaptiveDialogTitle,
-} from "@/components/ui/adaptive-dialog";
 import {
   AdaptiveMenu,
   AdaptiveMenuContent,
@@ -73,8 +68,8 @@ function useAttachments(requirementId: string) {
 export function MaterialsPreview({ requirementId }: { requirementId: string }) {
   const text = useT().requirementDetail.materials;
   const { attachments, items } = useAttachments(requirementId);
-  const [preview, setPreview] = useState<FilePreview | null>(null);
   return (
+    <MediaGallery inherit>
     <section className="flex flex-col gap-2" aria-labelledby={`peek-materials-${requirementId}`}>
       <div className="flex items-center gap-2">
         <h3 id={`peek-materials-${requirementId}`} className="m-0 text-small font-semibold">{text.heading}</h3>
@@ -93,12 +88,12 @@ export function MaterialsPreview({ requirementId }: { requirementId: string }) {
           name={attachment.fileName}
           size={attachment.sizeBytes}
           downloadUrl={api.requirementAttachmentDownloadUrl(attachment.id)}
-          onPreview={setPreview}
+          preview
         />
       ))}
       {items.length > 5 ? <p className="m-0 text-caption text-subtle-foreground">{text.more(items.length - 5)}</p> : null}
-      <ImagePreviewDialog preview={preview} onClose={() => setPreview(null)} />
     </section>
+    </MediaGallery>
   );
 }
 
@@ -117,7 +112,6 @@ export function MaterialsPanel({ requirementId }: { requirementId: string }) {
   const galleryRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<RequirementsAttachmentDto | null>(null);
-  const [preview, setPreview] = useState<FilePreview | null>(null);
   const existingCount = attachments.data?.items.length ?? 0;
 
   const upload = (files: readonly File[]) => {
@@ -304,7 +298,7 @@ export function MaterialsPanel({ requirementId }: { requirementId: string }) {
                 size={attachment.sizeBytes}
                 meta={`${attachment.uploadedBy.displayName} · ${formatRelativeTime(attachment.createdAt)}`}
                 downloadUrl={api.requirementAttachmentDownloadUrl(attachment.id)}
-                onPreview={setPreview}
+                preview
                 extra={
                   <Button
                     size="icon-sm"
@@ -345,57 +339,8 @@ export function MaterialsPanel({ requirementId }: { requirementId: string }) {
           if (pendingDelete !== null) void remove(pendingDelete);
         }}
       />
-      <HistoricalVersions requirementId={requirementId} onPreview={setPreview} />
-      <ImagePreviewDialog preview={preview} onClose={() => setPreview(null)} />
+      <HistoricalVersions requirementId={requirementId} />
     </section>
-  );
-}
-
-interface FilePreview {
-  name: string;
-  url: string;
-}
-
-/** 图片附件的大图预览（详情页「材料」与需求抽屉共用）。 */
-function ImagePreviewDialog({ preview, onClose }: { preview: FilePreview | null; onClose(): void }) {
-  const text = useT().requirementDetail.materials;
-  return (
-    <AdaptiveDialog open={preview !== null} onOpenChange={(open) => !open && onClose()}>
-      <AdaptiveDialogContent size="lg" className="md:max-w-[min(1100px,calc(100vw-32px))]">
-        <AdaptiveDialogHeader>
-          <AdaptiveDialogTitle className="truncate">{preview?.name}</AdaptiveDialogTitle>
-          <AdaptiveDialogDescription className="sr-only">{text.imagePreview}</AdaptiveDialogDescription>
-        </AdaptiveDialogHeader>
-        {preview === null ? null : <ImagePreview key={preview.url} name={preview.name} url={preview.url} />}
-      </AdaptiveDialogContent>
-    </AdaptiveDialog>
-  );
-}
-
-/** 本机服务确认不了图片类型时按下载返回，<img> 会加载失败：这时说明原因并给下载。 */
-function ImagePreview({ name, url }: { name: string; url: string }) {
-  const text = useT().requirementDetail.materials;
-  const [broken, setBroken] = useState(false);
-  if (broken) {
-    return (
-      <div className="flex flex-col items-center gap-3 rounded-md bg-muted px-6 py-10 text-center">
-        <p className="m-0 text-small text-muted-foreground">{text.imageUnavailable}</p>
-        <Button asChild variant="secondary">
-          <a href={url.replace(/[?&]disposition=inline/, "")} download>
-            <DownloadIcon />
-            {text.download}
-          </a>
-        </Button>
-      </div>
-    );
-  }
-  return (
-    <img
-      src={url}
-      alt={name}
-      className="max-h-[70vh] w-full rounded-md bg-muted object-contain"
-      onError={() => setBroken(true)}
-    />
   );
 }
 
@@ -403,13 +348,7 @@ function ImagePreview({ name, url }: { name: string; url: string }) {
  * 历史确认版：确认版停用前发布过的版本，收起放在附件区底部，只能查看与下载。
  * 从没发布过（或读不到版本列表）时整块不显示；展开后才去取各版的文件清单。
  */
-function HistoricalVersions({
-  requirementId,
-  onPreview,
-}: {
-  requirementId: string;
-  onPreview(preview: FilePreview): void;
-}) {
+function HistoricalVersions({ requirementId }: { requirementId: string }) {
   const text = useT().requirementDetail.materials;
   const versions = useQuery(artifactsQuery(requirementId));
   const [open, setOpen] = useState(false);
@@ -433,7 +372,7 @@ function HistoricalVersions({
         <div className="flex flex-col gap-3 rounded-md border border-border bg-card p-3">
           <p className="m-0 text-caption text-subtle-foreground">{text.historyHint}</p>
           {ordered.map((version) => (
-            <HistoricalVersion key={version.id} requirementId={requirementId} version={version} onPreview={onPreview} />
+            <HistoricalVersion key={version.id} requirementId={requirementId} version={version} />
           ))}
         </div>
       ) : null}
@@ -444,11 +383,9 @@ function HistoricalVersions({
 function HistoricalVersion({
   requirementId,
   version,
-  onPreview,
 }: {
   requirementId: string;
   version: ArtifactVersionDto;
-  onPreview(preview: FilePreview): void;
 }) {
   const text = useT().requirementDetail.materials;
   const detail = useQuery(artifactVersionQuery(requirementId, version.id));
@@ -483,7 +420,7 @@ function HistoricalVersion({
                 name={file.fileName}
                 size={file.sizeBytes}
                 downloadUrl={api.artifactVersionFileDownloadUrl(version.id, file.id)}
-                onPreview={onPreview}
+                preview
               />
             </li>
           ))}
@@ -498,22 +435,42 @@ function FileRow({
   size,
   meta,
   downloadUrl,
-  onPreview,
+  preview = false,
   extra,
 }: {
   name: string;
   size: number;
   meta?: string;
   downloadUrl: string;
-  onPreview?(preview: FilePreview): void;
+  /** 点名字（与眼睛）进文件查看器，在本页的附件与评论文件之间左右切换（需求：文件查看器）。 */
+  preview?: boolean;
   extra?: ReactNode;
 }) {
   const text = useT().requirementDetail.materials;
-  const kind = previewKind(name);
   const Icon = fileIconFor(name);
+  // 能内联的按类型看（图片、PDF、文本）；不能内联的在查看器里是文件卡片，照样能左右滑过去。
+  const inlineType = previewKind(name) !== null;
+  const items = useMemo<MediaItem[]>(
+    () =>
+      preview
+        ? [
+            {
+              key: downloadUrl,
+              name,
+              kind: inlineType ? mediaKindOf("", name) : "file",
+              src: inlineType ? inlineUrl(downloadUrl) : downloadUrl,
+              downloadUrl,
+              sizeBytes: size,
+            },
+          ]
+        : [],
+    [preview, inlineType, downloadUrl, name, size],
+  );
+  const { anchorRef, open } = useMediaItems(items);
+  const openViewer = () => open(downloadUrl);
   // 手机：两行（文件名；上传人 · 时间 · 大小），点文件名预览；右侧只留下载与额外操作，按钮够大（手机端对等修复 F4）。
   const phone = useLayoutTier() === "phone";
-  // 能预览的文件，点文件名本身也能预览（图片在当前页放大，PDF 等在新标签页打开），不只靠右边的小眼睛。
+  // 点文件名本身也进查看器，不只靠右边的小眼睛。
   const nameClass = "min-w-0 flex-1 truncate text-left text-small";
   // PDF 等用 <a>：继承文字颜色、平时不加下划线，和图片的按钮看起来一样（没有全局的链接样式重置）。
   const nameLinkClass = cn(
@@ -523,19 +480,15 @@ function FileRow({
   if (phone) {
     const subline = [meta, formatBytes(size)].filter((part) => part !== undefined && part !== "").join(" · ");
     return (
-      <div className="flex min-h-14 items-center gap-2.5 rounded-sm border border-border py-1.5 pr-1 pl-2.5" data-testid="material-file-row">
+      <div ref={anchorRef} className="flex min-h-14 items-center gap-2.5 rounded-sm border border-border py-1.5 pr-1 pl-2.5" data-testid="material-file-row">
         <Icon className="size-4.5 shrink-0 text-subtle-foreground" aria-hidden="true" />
         <div className="flex min-w-0 flex-1 flex-col">
-          {onPreview === undefined || kind === null ? (
+          {!preview ? (
             <span className="truncate text-body" title={name}>{name}</span>
-          ) : kind === "image" ? (
-            <button type="button" className="min-h-6 truncate text-left text-body text-foreground outline-none" onClick={() => onPreview({ name, url: inlineUrl(downloadUrl) })}>
+          ) : (
+            <button type="button" className="min-h-6 truncate text-left text-body text-foreground outline-none" onClick={openViewer}>
               {name}
             </button>
-          ) : (
-            <a href={inlineUrl(downloadUrl)} target="_blank" rel="noreferrer" className="min-h-6 truncate text-body text-inherit no-underline outline-none">
-              {name}
-            </a>
           )}
           <span className="truncate text-caption text-subtle-foreground">{subline}</span>
         </div>
@@ -550,30 +503,20 @@ function FileRow({
   }
 
   return (
-    <div className="group/file flex h-9 items-center gap-2.5 rounded-sm border border-border px-2.5 hover:bg-muted">
+    <div ref={anchorRef} className="group/file flex h-9 items-center gap-2.5 rounded-sm border border-border px-2.5 hover:bg-muted">
       <Icon className="size-4 shrink-0 text-subtle-foreground" aria-hidden="true" />
-      {onPreview === undefined || kind === null ? (
+      {!preview ? (
         <span className={nameClass} title={name}>{name}</span>
-      ) : kind === "image" ? (
-        <button type="button" className={nameLinkClass} title={name} onClick={() => onPreview({ name, url: inlineUrl(downloadUrl) })}>
+      ) : (
+        <button type="button" className={nameLinkClass} title={name} onClick={openViewer}>
           {name}
         </button>
-      ) : (
-        <a href={inlineUrl(downloadUrl)} target="_blank" rel="noreferrer" className={nameLinkClass} title={name}>
-          {name}
-        </a>
       )}
       {meta === undefined ? null : <span className="hidden shrink-0 text-caption text-subtle-foreground sm:inline">{meta}</span>}
       <span className="shrink-0 text-caption text-subtle-foreground">{formatBytes(size)}</span>
-      {onPreview === undefined || kind === null ? null : kind === "image" ? (
-        <Button size="icon-sm" variant="ghost" aria-label={text.previewFile(name)} onClick={() => onPreview({ name, url: inlineUrl(downloadUrl) })}>
+      {!preview || !inlineType ? null : (
+        <Button size="icon-sm" variant="ghost" aria-label={text.previewFile(name)} onClick={openViewer}>
           <EyeIcon />
-        </Button>
-      ) : (
-        <Button asChild size="icon-sm" variant="ghost">
-          <a href={inlineUrl(downloadUrl)} target="_blank" rel="noreferrer" aria-label={text.previewInNewTab(name)}>
-            <EyeIcon />
-          </a>
         </Button>
       )}
       <Button asChild size="icon-sm" variant="ghost">

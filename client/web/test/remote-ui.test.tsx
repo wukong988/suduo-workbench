@@ -225,11 +225,12 @@ describe("Markdown 本机图片地址映射与 Lightbox", () => {
     // 非法协议不渲染进 img src，只保留 alt 文字。
     expect(node.textContent).toContain("非法协议");
 
-    // 点击第一张图打开 ImageLightbox，并带上 download=1 的下载链接。
+    // 点击第一张图打开文件查看器，并带上 download=1 的下载链接。
     await act(async () => imgs[0]?.closest("button")?.click());
-    const lightboxImg = document.querySelector<HTMLImageElement>('[data-testid="image-lightbox-img"]');
+    await waitForMediaViewer();
+    const lightboxImg = document.querySelector<HTMLImageElement>(".yarl__slide_image");
     expect(lightboxImg?.getAttribute("src")).toBe("/api/v1/projects/proj-1/files/raw?path=.suduo%2Fout%2F1.png&sessionId=sess-wt");
-    const download = document.querySelector<HTMLAnchorElement>('[data-testid="lightbox-download"]');
+    const download = document.querySelector<HTMLAnchorElement>('[data-testid="media-viewer-download"]');
     expect(download?.getAttribute("href")).toBe(
       "/api/v1/projects/proj-1/files/raw?path=.suduo%2Fout%2F1.png&sessionId=sess-wt&download=1",
     );
@@ -439,3 +440,12 @@ describe("远程上传超限提示（> 100 MB 不发请求；本机不受影响�
     expect(xhrSpy).not.toHaveBeenCalled();
   });
 });
+
+/** 文件查看器是按需加载的：等它挂上来。 */
+async function waitForMediaViewer(): Promise<void> {
+  for (let round = 0; round < 50 && document.body.querySelector(".yarl__root") === null; round += 1) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+  }
+}

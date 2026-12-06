@@ -31,6 +31,10 @@ export type ErrorCode =
   | "RUNTIME_REQUEST_FAILED"
   /** 这家 Agent 没装或没登录（多 Agent，ADR-0014 / ADR-0016）；details 带 agentId 与 reason。 */
   | "AGENT_NOT_READY"
+  /** 语音输入不可用（本机没装 agy 或 agy 不可用）；details 带 reason。 */
+  | "VOICE_UNAVAILABLE"
+  /** 语音转写失败（agy 报错、超时或没给出文字）；录音不丢，可以重试。 */
+  | "VOICE_TRANSCRIBE_FAILED"
   | "SHUTDOWN_UNAVAILABLE"
   /** 本机接口要口令（ADR-0026）：没带会话 Cookie 或脚本口令。页面据此显示「请从 SuDuo 启动入口打开」。 */
   | "LOCAL_AUTH_REQUIRED"

@@ -23,6 +23,7 @@ import { quoteMessageIntoDraft } from "./PhoneCardActions.js";
 import { RoomComposer } from "./RoomComposer.js";
 import { quoteToSessionPrefill, SendToSessionDialog, sendToSessionPrefill } from "./SendToSessionDialog.js";
 import { ThreadPanel } from "./ThreadPanel.js";
+import { MediaGallery } from "../../../components/media-viewer/gallery.js";
 
 /**
  * 房间的对话区：消息流 + 输入框 + 右侧话题 / 运行详情。讨论页与悬浮窗口共用这一份（不含房间头部）。
@@ -96,6 +97,8 @@ export function RoomBody({
 
   const thread =
     threadId === null ? null : (
+      // 话题里的文件自成一个查看范围（需求：文件查看器 R2）。
+      <MediaGallery>
       <ThreadPanel
         room={room}
         rootId={threadId}
@@ -107,6 +110,7 @@ export function RoomBody({
         onSendToSession={sendMessageToSession}
         onQuoteToSession={quoteMessageToSession}
       />
+      </MediaGallery>
     );
 
   const main = (
@@ -126,6 +130,8 @@ export function RoomBody({
           />
         </div>
       ) : (
+        // 房间主消息流里已加载的文件一起左右切换（需求：文件查看器 R2）。
+        <MediaGallery>
         <MessageStream
           data={data}
           pending={shownPending}
@@ -146,6 +152,7 @@ export function RoomBody({
             </div>
           }
         />
+        </MediaGallery>
       )}
       <div className={cn("shrink-0 pt-1", layout === "window" ? "px-3 pb-3" : "px-5 pb-4 max-md:px-0 max-md:pt-0 max-md:pb-0")}>
         <RoomComposer

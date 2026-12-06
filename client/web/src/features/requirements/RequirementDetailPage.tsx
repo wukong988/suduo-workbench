@@ -31,6 +31,10 @@ import { useCloudFeature } from "./cloud-features.js";
 import { AssigneeMenu } from "./components/AssigneeMenu.js";
 import { DepartedMark } from "../project-members/DepartedMark.js";
 import { MobileRequirementDetail } from "./components/MobileRequirementDetail.js";
+import { MediaGallery } from "../../components/media-viewer/gallery.js";
+import { VoiceInputButton } from "../voice/VoiceInputButton.js";
+import { appendDictation } from "../voice/append-dictation.js";
+import { useVoiceTerms } from "../voice/voice-terms.js";
 import { PriorityMenu } from "./components/PriorityMenu.js";
 import { StatusMenu } from "./components/StatusMenu.js";
 import { UserAvatar } from "./components/UserAvatar.js";
@@ -155,17 +159,21 @@ function DetailBody({ projectId, requirement }: { projectId: string; requirement
 
   if (phone) {
     return (
-      <MobileRequirementDetail
-        projectId={projectId}
-        requirement={requirement}
-        me={me}
-        onStartSession={startSession}
-        onShownComments={onShownComments}
-      />
+      // 附件与评论里的文件在文件查看器里一起左右切换（需求：文件查看器 R2）。
+      <MediaGallery>
+        <MobileRequirementDetail
+          projectId={projectId}
+          requirement={requirement}
+          me={me}
+          onStartSession={startSession}
+          onShownComments={onShownComments}
+        />
+      </MediaGallery>
     );
   }
 
   return (
+    <MediaGallery>
     <div className="flex min-w-0 flex-1 flex-col overflow-hidden" data-testid="requirement-detail">
       <header className="flex h-[52px] shrink-0 items-center gap-2 border-b border-border pr-4 pl-5">
         <nav aria-label={text.page.breadcrumb} className="flex min-w-0 items-center gap-1.5 text-small">
@@ -236,6 +244,7 @@ function DetailBody({ projectId, requirement }: { projectId: string; requirement
         </div>
       </div>
     </div>
+    </MediaGallery>
   );
 }
 
@@ -556,6 +565,7 @@ function CommentThread({
   const addFiles = (files: readonly File[]) => {
     if (files.length > 0) attachments.add(files);
   };
+  const voiceTerms = useVoiceTerms(null);
 
   const pending =
     comment.isPending && comment.variables !== undefined ? (
@@ -661,6 +671,8 @@ function CommentThread({
               </>
             ) : null}
             {uploading ? <span className="text-caption text-subtle-foreground" role="status">{text.uploading}</span> : null}
+            {/* 语音输入：转写出的文字接到评论后面，不自动发（需求：语音输入）。 */}
+            <VoiceInputButton terms={voiceTerms} onText={(dictated) => setDraft((current) => appendDictation(current, dictated))} />
             <Button size="sm" variant="primary" disabled={!canSend} loading={busy} onClick={() => void send()}>
               {text.submit}
               <Kbd className="ml-1">⌘⏎</Kbd>

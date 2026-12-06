@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 1704,
+  "total": 1722,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -203,6 +203,19 @@
       "image-lightbox-img",
       "lightbox-download",
       "lightbox-reveal"
+    ],
+    "web/src/components/media-viewer/MediaViewer.tsx": [
+      "media-viewer-audio",
+      "media-viewer-caption",
+      "media-viewer-download",
+      "media-viewer-file",
+      "media-viewer-pdf",
+      "media-viewer-reveal",
+      "media-viewer-text",
+      "media-viewer-video"
+    ],
+    "web/src/components/media-viewer/TextView.tsx": [
+      "media-viewer-text-truncated"
     ],
     "web/src/components/MobileCodeView.tsx": [
       "mobile-code-font-dec",
@@ -1075,6 +1088,7 @@
     "web/src/features/rooms/components/RoomFile.tsx": [
       "room-audio",
       "room-file-card",
+      "room-file-open",
       "room-files",
       "room-video"
     ],
@@ -2072,6 +2086,16 @@
       "trial-version-tab",
       "trial-version-tabs",
       "trial-waiting"
+    ],
+    "web/src/features/voice/VoiceInputButton.tsx": [
+      "voice-input",
+      "voice-input-cancel",
+      "voice-input-cancel-transcribe",
+      "voice-input-retry",
+      "voice-input-show-verbatim",
+      "voice-input-start",
+      "voice-input-stop",
+      "voice-input-verbatim"
     ],
     "web/src/feedback/components/index.tsx": [
       "confirm-dialog",

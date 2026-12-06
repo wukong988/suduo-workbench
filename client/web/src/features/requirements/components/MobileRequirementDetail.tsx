@@ -48,6 +48,9 @@ import { RequirementRooms } from "../../rooms/sections/RequirementRooms.js";
 import { useCloudFeature } from "../cloud-features.js";
 import { requirementCode } from "../format.js";
 import { requirementKeys } from "../keys.js";
+import { VoiceInputButton } from "../../voice/VoiceInputButton.js";
+import { appendDictation } from "../../voice/append-dictation.js";
+import { useVoiceTerms } from "../../voice/voice-terms.js";
 import { useCreateComment, useUpdateRequirement } from "../queries.js";
 import { LocalDirectory } from "../RequirementDetailPage.js";
 import { ActivityFeed, type ActivityFilter } from "../sections/ActivityFeed.js";
@@ -156,6 +159,7 @@ export function MobileRequirementDetail({
   const activityEndRef = useRef<HTMLDivElement>(null);
   const [mentionOpen, setMentionOpen] = useState(false);
   const [draft, setDraft] = useState("");
+  const voiceTerms = useVoiceTerms(requirement.projectId, [requirement.title]);
   const [error, setError] = useState<Failure | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadFailed, setUploadFailed] = useState(false);
@@ -516,6 +520,9 @@ export function MobileRequirementDetail({
               >
                 <AtSignIcon className="size-5" aria-hidden="true" />
               </button>
+
+              {/* 语音输入：转写出的文字接到评论后面，不自动发（需求：语音输入）。 */}
+              <VoiceInputButton terms={voiceTerms} onText={(dictated) => setDraft((current) => appendDictation(current, dictated))} />
 
               {filesEnabled ? (
                 <>

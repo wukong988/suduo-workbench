@@ -1,7 +1,8 @@
 import { FileIcon, FileTextIcon, ImageIcon, MessagesSquareIcon, ZapIcon } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { api } from "../../../api/client.js";
-import { ImageLightboxDialog } from "../../../components/ImageLightbox.js";
+import { MediaGallery, useMediaItems } from "../../../components/media-viewer/gallery.js";
+import type { MediaItem } from "../../../components/media-viewer/model.js";
 import type { ConversationAttachment, ConversationMessage } from "../../../event-projection/reducer.js";
 import { useT } from "../../../i18n/provider.js";
 import { formatBytes, formatClock } from "../../../ui/format.js";
@@ -58,14 +59,6 @@ export function UserBubble({
       : notice?.kind === "rules_apply"
         ? noticeText.rulesApplyFallback
         : firstNonEmptyLine(message.text) ?? "");
-  const [lightbox, setLightbox] = useState<{
-    title: string;
-    src: string;
-    downloadUrl: string;
-    downloadName: string;
-    revealPath?: string;
-  } | null>(null);
-
   const items: ConversationAttachment[] =
     message.attachmentItems ??
     message.attachments.map((attachmentId) => ({
@@ -170,17 +163,20 @@ export function UserBubble({
               </button>
             ) : null}
             {images.length > 0 ? (
-              <div className={cn("flex flex-wrap gap-1.5", message.text !== "" && "mt-1.5")}>
-                {images.map((item, index) => (
-                  <BubbleImageItem
-                    key={item.kind === "local-image" ? `img:${item.attachmentId}:${String(index)}` : `url:${item.url}:${String(index)}`}
-                    item={item}
-                    projectId={actions?.projectId}
-                    fallbackLabel={text.imageAttachment}
-                    onOpen={(target) => setLightbox(target)}
-                  />
-                ))}
-              </div>
+              // 同一条消息里的图片在文件查看器里左右切换（需求：文件查看器 R2）。
+              <MediaGallery>
+                <div className={cn("flex flex-wrap gap-1.5", message.text !== "" && "mt-1.5")}>
+                  {images.map((item, index) => (
+                    <BubbleImageItem
+                      key={item.kind === "local-image" ? `img:${item.attachmentId}:${String(index)}` : `url:${item.url}:${String(index)}`}
+                      item={item}
+                      projectId={actions?.projectId}
+                      fallbackLabel={text.imageAttachment}
+                      {...(actions?.onRevealAttachment === undefined ? {} : { onReveal: actions.onRevealAttachment })}
+                    />
+                  ))}
+                </div>
+              </MediaGallery>
             ) : null}
             {files.length > 0 ? (
               <div className={cn("flex flex-wrap gap-1.5", (message.text !== "" || images.length > 0) && "mt-1.5")}>
@@ -230,16 +226,6 @@ export function UserBubble({
         </span>
         {message.interruptedNote ? <span data-testid="message-interrupted-note"> · {text.interruptedNote}</span> : null}
       </p>
-      <ImageLightboxDialog
-        open={lightbox !== null}
-        onOpenChange={(open) => !open && setLightbox(null)}
-        title={lightbox?.title ?? ""}
-        src={lightbox?.src ?? ""}
-        {...(lightbox === null ? {} : { downloadUrl: lightbox.downloadUrl, downloadName: lightbox.downloadName })}
-        {...(lightbox?.revealPath !== undefined && actions?.onRevealAttachment !== undefined
-          ? { onReveal: () => actions.onRevealAttachment?.(lightbox.revealPath!) }
-          : {})}
-      />
     </article>
   );
 }
@@ -248,17 +234,38 @@ function BubbleImageItem({
   item,
   projectId,
   fallbackLabel,
-  onOpen,
+  onReveal,
 }: {
   item: Extract<ConversationAttachment, { kind: "local-image" | "image-url" }>;
   projectId: string | undefined;
   fallbackLabel: string;
-  onOpen(target: { title: string; src: string; downloadUrl: string; downloadName: string; revealPath?: string }): void;
+  /** 只在 Mac 本机有效的「在访达中显示」。 */
+  onReveal?: (relativePath: string) => void;
 }) {
   const t = useT();
   const [broken, setBroken] = useState(false);
+  const unavailable = item.kind === "local-image" && (projectId === undefined || projectId === "" || typeof api.fileRawUrl !== "function");
+  const relativePath = item.kind === "local-image" ? `.suduo/attachments/${item.attachmentId}` : undefined;
+  const src = unavailable ? "" : item.kind === "local-image" ? api.fileRawUrl(projectId!, relativePath!) : item.url;
+  const title = item.fileName || fallbackLabel;
+  const mediaItems = useMemo<MediaItem[]>(
+    () =>
+      unavailable
+        ? []
+        : [
+            {
+              key: src,
+              name: title,
+              kind: "image",
+              src,
+              ...(relativePath === undefined || onReveal === undefined ? {} : { onReveal: () => onReveal(relativePath) }),
+            },
+          ],
+    [unavailable, src, title, relativePath, onReveal],
+  );
+  const { anchorRef, open: openViewer } = useMediaItems(mediaItems);
 
-  if (item.kind === "local-image" && (projectId === undefined || projectId === "" || typeof api.fileRawUrl !== "function")) {
+  if (unavailable) {
     return (
       <span className="inline-flex items-center gap-1 rounded-xs bg-card px-1.5 text-caption text-muted-foreground" data-testid="attachment-chip">
         <ImageIcon className="size-3" aria-hidden="true" />
@@ -267,21 +274,12 @@ function BubbleImageItem({
     );
   }
 
-  const relativePath = item.kind === "local-image" ? `.suduo/attachments/${item.attachmentId}` : undefined;
-  const src = item.kind === "local-image" ? api.fileRawUrl(projectId!, relativePath!) : item.url;
-  const title = item.fileName || fallbackLabel;
-  const open = () =>
-    onOpen({
-      title,
-      src,
-      downloadUrl: src,
-      downloadName: title,
-      ...(relativePath === undefined ? {} : { revealPath: relativePath }),
-    });
+  const open = () => openViewer(src);
 
   if (broken) {
     return (
       <button
+        ref={anchorRef}
         type="button"
         className="inline-flex items-center gap-1 rounded-xs border border-border bg-card px-2 py-0.5 text-caption text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         data-testid="attachment-chip"
@@ -296,6 +294,7 @@ function BubbleImageItem({
 
   return (
     <button
+      ref={anchorRef}
       type="button"
       className="group overflow-hidden rounded-md border border-border bg-card outline-none transition-opacity hover:opacity-95 focus-visible:ring-2 focus-visible:ring-ring"
       data-testid="attachment-chip"

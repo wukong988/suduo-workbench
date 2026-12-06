@@ -26,3 +26,4 @@ export * from "./project-playbook.js";
 export * from "./remote-access.js";
 export * from "./remote-devices.js";
 export * from "./attention.js";
+export * from "./voice.js";

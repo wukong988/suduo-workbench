@@ -183,6 +183,7 @@ import {
   RemoteAccessService,
   type RemoteAccessServiceOptions,
 } from "./application/remote-access/remote-access-service.js";
+import { VoiceService } from "./application/voice/voice-service.js";
 
 export interface SuDuoApplicationOptions {
   databasePath: string;
@@ -508,6 +509,22 @@ export function createSuDuoApplication(
       return;
     }
     remoteDevices.clearAll();
+  });
+  // 语音输入（需求「语音输入-用Gemini转写并整理」）：调用本机 agy CLI 转写，临时目录放数据目录下 tmp/voice。
+  const voiceService = new VoiceService({
+    agentStatus: async () => {
+      // 有缓存用缓存，没有就等这一家检测完（listNow() 刚启动时给的是「检测中」的占位，没有路径）。
+      const agy = await agentCatalog.agentStatus("agy").catch(() => undefined);
+      return agy === undefined
+        ? null
+        : {
+            status: agy.status,
+            executablePath: agy.executablePath,
+            reasonDetail: agy.reasonDetail,
+          };
+    },
+    env: () => withLoopbackNoProxy(agentChildEnv(agentEnvironment) as Record<string, string>),
+    tmpRoot: join(dataDirectory, "tmp", "voice"),
   });
   const skillInstaller = new SkillInstaller({ rootDir: capabilitiesDir });
   // 「我的 MCP」的工具表与转发（C1-2）：会话挂哪些能力在签令牌时定；工具清单去上游列，调用经连接池转发（凭据在那里注入）。
@@ -1640,6 +1657,7 @@ export function createSuDuoApplication(
     remoteAccess: remoteAccessService,
     attention: attentionService,
     push: pushService,
+    voice: voiceService,
     remoteEvents,
     // 只有后台任务在跑（回合已结束）的各家 Agent 会话也算：退出、更新会把这些任务一起结束。
     systemActivity: {
