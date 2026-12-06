@@ -7,6 +7,7 @@ export const IPC = {
   setPreferences: "suduo-desktop:set-preferences",
   openDirectory: "suduo-desktop:open-directory",
   showWindow: "suduo-desktop:show-window",
+  setBadgeCount: "suduo-desktop:set-badge-count",
   reopen: "suduo-desktop:reopen",
   getUpdateState: "suduo-desktop:get-update-state",
   checkForUpdates: "suduo-desktop:check-for-updates",

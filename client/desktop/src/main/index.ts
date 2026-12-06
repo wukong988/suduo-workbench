@@ -31,6 +31,7 @@ import {
 import { chooseDesktopLocale, desktopMessages, parseStoredLocale, type DesktopLocale, type DesktopMessages } from "../i18n/index.js";
 import { IPC, STARTUP_ACTIONS, type StartupActionId, type StartupView } from "../shared/ipc.js";
 import { buildServerEnvironment } from "./environment.js";
+import { BadgeController } from "./badge.js";
 import { createLogger } from "./logger.js";
 import { applyLoginItem, loginItemStatus, openedAtLogin, type LoginItemHost } from "./login-item.js";
 import { helpUrl } from "./help.js";
@@ -112,6 +113,14 @@ class DesktopController {
   private prefs: DesktopPreferences = loadPreferences(paths.preferencesFile);
   private announcedLocale: string | null = null;
   private window: BrowserWindow | null = null;
+  private readonly badge = new BadgeController({
+    platform: process.platform,
+    setBadgeCount: (count) => app.setBadgeCount(count),
+    windowFocused: () => (this.window === null || this.window.isDestroyed() ? null : this.window.isFocused()),
+    flashFrame: (flag) => {
+      if (this.window !== null && !this.window.isDestroyed()) this.window.flashFrame(flag);
+    },
+  });
   private tray: SuDuoTray | null = null;
   private server: ServerProcess | null = null;
   /** 登录 shell 的环境：undefined 还没读，null 读不到或不需要读。 */
@@ -763,6 +772,11 @@ class DesktopController {
     });
     // 关窗只是隐藏；万一窗口真被销毁了也不退出，SuDuo 留在托盘里。
     app.on("window-all-closed", () => undefined);
+    app.on("will-quit", () => this.badge.clear());
+    // Windows：任务栏按钮闪过之后，回到窗口就停。
+    app.on("browser-window-focus", (_event, window) => {
+      if (process.platform === "win32") window.flashFrame(false);
+    });
     app.on("activate", () => this.showWindow());
     // 类型声明里监听函数不带参数，但文档写明会传事件、可以 preventDefault 请系统稍等。
     powerMonitor.on("shutdown", (event?: Electron.Event) => {
@@ -973,6 +987,9 @@ class DesktopController {
     });
     ipcMain.on(IPC.showWindow, (event) => {
       if (fromApp(event)) this.showWindow();
+    });
+    ipcMain.on(IPC.setBadgeCount, (event, count: unknown) => {
+      if (fromApp(event)) this.badge.set(count);
     });
     ipcMain.on(IPC.startupReady, (event) => {
       if (fromStartup(event)) event.sender.send(IPC.startupView, this.renderView());

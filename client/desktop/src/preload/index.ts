@@ -25,6 +25,7 @@ if (window.location.protocol === "file:") {
     setPreferences: (patch) => ipcRenderer.invoke(IPC.setPreferences, patch),
     openDirectory: (kind) => ipcRenderer.invoke(IPC.openDirectory, kind),
     showWindow: () => ipcRenderer.send(IPC.showWindow),
+    setBadgeCount: (count) => ipcRenderer.send(IPC.setBadgeCount, count),
     reopen: () => ipcRenderer.send(IPC.reopen),
     getUpdateState: () => ipcRenderer.invoke(IPC.getUpdateState),
     checkForUpdates: () => ipcRenderer.invoke(IPC.checkForUpdates),
