@@ -26,6 +26,8 @@ import {
   ChevronRightIcon,
   ExternalLinkIcon,
   HashIcon,
+  MailIcon,
+  MailOpenIcon,
   MessageCircleIcon,
   MessagesSquareIcon,
   MoreHorizontalIcon,
@@ -45,6 +47,8 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useLossCheck, useT } from "../../i18n/provider.js";
+import { api } from "../../api/client.js";
+import { reportFailure } from "../../feedback/report.js";
 import { useTouchDevice } from "../../app/touch.js";
 import { useDragSensors } from "../../lib/dnd-sensors.js";
 import type { Messages } from "../../i18n/messages/index.js";
@@ -1871,6 +1875,15 @@ function SessionRow({
   const agentName = item.agent?.displayName ?? item.agentId ?? "";
   const previewText = item.preview === null ? null : `${item.preview.role === "user" ? text.previewFromYou : ""}${item.preview.text}`;
   const title = item.title || t.conversation.untitled;
+  // 一轮结束后还没看过（进行中看板与会话完成提醒 B5）：标题加粗、加一个点；正开着的不算。委派 / 评审子会话不带 readState。
+  const unread = !active && !preview && item.readState?.unread === true;
+  const toggleUnread = async () => {
+    try {
+      await api.setSessionUnread(item.id, !unread);
+    } catch (cause) {
+      reportFailure(cause, { surface: "action", title: t.desk.card.unreadFailed });
+    }
+  };
   const delegationSummary = item.delegationSummary;
   const hasDelegationText = delegationSummary !== undefined && (delegationSummary.running > 0 || delegationSummary.awaiting > 0);
   const searchHitLabel =
@@ -1905,6 +1918,12 @@ function SessionRow({
         <AdaptiveMenuItem onSelect={handle.openFromMenu} data-testid="session-open-card">
           <StickyNoteIcon />
           {text.openCard}
+        </AdaptiveMenuItem>
+      )}
+      {item.readState === undefined ? null : (
+        <AdaptiveMenuItem onSelect={() => void toggleUnread()} data-testid="session-toggle-read">
+          {unread ? <MailOpenIcon /> : <MailIcon />}
+          {unread ? t.desk.list.markRead : t.desk.list.markUnread}
         </AdaptiveMenuItem>
       )}
       {move === undefined ? null : <MoveSubmenu move={move} />}
@@ -2060,12 +2079,13 @@ function SessionRow({
             <span className="flex w-full items-center gap-2">
               <SessionStatusDot status={status} />
               <span
-                className={cn("min-w-0 flex-1 truncate text-small text-foreground", active ? "font-semibold" : "font-medium")}
+                className={cn("min-w-0 flex-1 truncate text-small text-foreground", active || unread ? "font-semibold" : "font-medium")}
               >
                 <span {...handle?.hoverProps} data-testid="session-row-title">
                   {title}
                 </span>
               </span>
+              {unread ? <span className="size-2 shrink-0 rounded-full bg-primary" data-testid="session-row-unread" aria-label={t.desk.list.unread} role="img" /> : null}
               {preview ? null : <MarkBadges mark={mark} showDone={showEnded} />}
               <time
                 className={cn("shrink-0 text-caption text-subtle-foreground group-hover/row:invisible", !preview && "touch:invisible")}

@@ -73,7 +73,7 @@ import {
   mobileComposerSettingsSummary,
   MobileSessionSettingsSheet,
 } from "../features/sessions/MobileSessionSettingsSheet.js";
-import { useAttentionSignals } from "../features/sessions/attention.js";
+import { useSeenMarker } from "../features/desk/use-seen-marker.js";
 import { ApprovalDock, type ApprovalDecisionInput } from "../features/sessions/ApprovalDock.js";
 import { ConversationStream } from "../features/sessions/stream/ConversationStream.js";
 import type { FileChangeEntry, TurnTimeline } from "../event-projection/timeline.js";
@@ -606,6 +606,7 @@ export function SessionRuntime(props: {
         ? null
         : { title: linkedRequirement.title };
   const queryClient = useContext(QueryClientContext);
+  useSeenMarker(props.sessionId);
   const selectedMember = props.selectedMember ?? null;
   const routeSearch = props.routeSearch ?? {};
   const [membersData, setMembersData] = useState<SessionMembersDto | null>(
@@ -687,7 +688,6 @@ export function SessionRuntime(props: {
   const headStatus = session
     ? sessionUiStatus(session, running, pendingApprovals, { lastTurnOutcome })
     : "idle";
-  useAttentionSignals(headStatus, session?.title ?? null);
   const activeTurnId = projection.runningTurnIds.at(-1) ?? null;
   const activeMeta = activeTurnId === null ? undefined : projection.turnMeta.get(activeTurnId);
   const elapsedMs = elapsedFor(timing, activeTurnId, now);

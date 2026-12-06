@@ -29,6 +29,8 @@ export interface MessageOptions {
   feedbackKind?: FailureKind;
   /** 提示里的一个跟进动作（如「会话已就绪 · 进入」）。 */
   action?: { label: string; onClick(): void };
+  /** 停留多久（毫秒）；Infinity 不自动消失（要人处理的提醒）。缺省按类型。 */
+  duration?: number;
 }
 
 export function showMessage(
@@ -51,19 +53,20 @@ export function showMessage(
     ...(options.id === undefined ? {} : { id: options.id }),
     ...(options.action === undefined ? {} : { action: options.action }),
   };
+  const duration = (fallback: number) => options.duration ?? fallback;
   if (type === "success") {
-    toast.success(content, { ...shared, duration: MESSAGE_DURATION_MS });
+    toast.success(content, { ...shared, duration: duration(MESSAGE_DURATION_MS) });
     return;
   }
   if (type === "error") {
-    toast.error(content, { ...shared, duration: GLOBAL_ERROR_TOAST_DURATION_MS });
+    toast.error(content, { ...shared, duration: duration(GLOBAL_ERROR_TOAST_DURATION_MS) });
     return;
   }
   if (type === "warning") {
-    toast.warning(content, { ...shared, duration: MESSAGE_DURATION_MS, icon: <AlertTriangleIcon /> });
+    toast.warning(content, { ...shared, duration: duration(MESSAGE_DURATION_MS), icon: <AlertTriangleIcon /> });
     return;
   }
-  toast(content, { ...shared, duration: MESSAGE_DURATION_MS });
+  toast(content, { ...shared, duration: duration(MESSAGE_DURATION_MS) });
 }
 
 /** 页面级失败的展示参数（去登录 / 重试）；外壳用它把失败页放进内容区，而不是叠在页面之外。 */

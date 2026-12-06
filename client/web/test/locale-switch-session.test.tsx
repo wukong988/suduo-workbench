@@ -390,10 +390,9 @@ describe("会话页：切换语言后输入与排队的消息都还在", () => {
     });
   });
 
-  it("后台标签页被别的标签页切了语言：状态不经过「空闲」，不重复提醒「等你确认」；回到页面标题前缀照常去掉", async () => {
-    const notify = vi.fn();
-    vi.stubGlobal("Notification", Object.assign(notify, { permission: "granted" }));
-    window.localStorage.setItem("suduo.notify.system", "on");
+  // 后台提醒（系统通知、标题前缀）已移到全局提醒器（features/desk/notifier.ts）：按本机服务给的事件 key 去重，
+  // 和会话页重建无关；这里只验证会话页在后台被切语言时状态不经过「空闲」。
+  it("后台标签页被别的标签页切了语言：状态不经过「空闲」", async () => {
     apiMocks.listApprovals.mockResolvedValue({
       items: [{
         id: "ap-1", sessionId: "s1", threadRef: { runtimeId: "codex", runtimeKind: "codex", threadId: "t1" }, turnRef: { threadId: "t1", turnId: "T1" },
@@ -402,19 +401,15 @@ describe("会话页：切换语言后输入与排队的消息都还在", () => {
     });
     const hidden = { value: false };
     Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden.value });
-    document.title = "SuDuo";
     try {
       const node = await render(<SessionRuntime projectId="p1" sessionId="s1" />);
       await settle();
       expect(q(node, "session-status")?.getAttribute("data-status")).toBe("approval");
 
-      // 切到别的标签页去改语言：这里在后台重建，审批还是那一条，不再提醒一次。
       hidden.value = true;
       await otherTabSwitchesTo("en");
       expect(q(node, "session-status")?.getAttribute("data-status")).toBe("approval");
-      expect(notify).not.toHaveBeenCalled();
 
-      // 审批处理掉、回合失败：真实的后台提醒照常（系统通知 + 标题前缀）。
       const stream = eventStreams().at(-1);
       apiMocks.listApprovals.mockResolvedValue({ items: [] });
       await act(async () => stream?.emit("approval.resolved", envelope(4, "approval.resolved", "T1", { approvalId: "ap-1", decision: "accept" })));
@@ -422,15 +417,8 @@ describe("会话页：切换语言后输入与排队的消息都还在", () => {
       expect(q(node, "session-status")?.getAttribute("data-status")).toBe("running");
       await act(async () => stream?.emit("turn.completed", envelope(5, "turn.completed", "T1", { turn: { id: "T1", status: "failed" } })));
       await settle();
-      expect(notify).toHaveBeenCalledTimes(1);
-      expect(document.title).toMatch(/^✕ .+ · SuDuo$/);
-
-      // 再被切回中文：还是那个失败，不再提醒；回到页面时前缀照常去掉（加前缀前的标题带过了重建）。
       await otherTabSwitchesTo("zh-CN");
-      expect(notify).toHaveBeenCalledTimes(1);
-      hidden.value = false;
-      await act(async () => document.dispatchEvent(new Event("visibilitychange")));
-      expect(document.title).toBe("SuDuo");
+      expect(q(node, "session-status")?.getAttribute("data-status")).toBe("error");
     } finally {
       Reflect.deleteProperty(document, "hidden");
     }

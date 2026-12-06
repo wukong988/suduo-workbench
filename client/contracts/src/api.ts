@@ -11,7 +11,7 @@ import type { CheckpointKind, Locale } from "./i18n.js";
 import type { AgentCapability } from "./agents.js";
 import type { SessionCapabilitiesDto } from "./capabilities.js";
 import type { RemoteAccessErrorCode } from "./remote-access.js";
-import type { PushErrorCode } from "./attention.js";
+import type { AttentionItemKind, PushErrorCode } from "./attention.js";
 
 export type ErrorCode =
   | "VALIDATION_ERROR"
@@ -366,6 +366,78 @@ export interface SessionListItemDto extends SessionDto {
   };
   /** 列表行上的委派摘要（主理会话成员栏 R2）：只有派过工的会话带。 */
   delegationSummary?: SessionDelegationSummaryDto;
+  /** 未读（进行中看板与会话完成提醒）：一轮结束后还没看过；委派 / 评审子会话不带（结束记在上级上）。 */
+  readState?: SessionReadStateDto;
+}
+
+/** 一轮结束的结果（用户自己停止的不算结束）。 */
+export type SessionFinishOutcome = "completed" | "failed";
+
+export interface SessionReadStateDto {
+  /** 一轮结束后还没在前台打开看过，或被手动标为未读。 */
+  unread: boolean;
+  /** 最近一次一轮结束（整棵树都停下）的时刻（毫秒）；从没有过为 null。 */
+  finishedAt: number | null;
+  outcome: SessionFinishOutcome | null;
+}
+
+/** 看板卡片上的一条「需要我」（取自 GET /api/v1/attention 的同一份，归到看板会话）。 */
+export interface DeskNeedDto {
+  id: string;
+  kind: AttentionItemKind;
+  summary: string;
+  createdAt: number;
+  /** 这一条所在的会话（可能是子会话）。 */
+  sessionId: string;
+}
+
+/** 「进行中」看板的一项：一个看板会话（委派 / 评审子会话收进上级）。分到哪一列由前端按「今天」算。 */
+export interface DeskItemDto {
+  /** 复用会话列表项（含 runStatus、delegationSummary、readState）。 */
+  session: SessionListItemDto;
+  /** 整棵树（自己 + 委派 / 评审子会话）有没有在跑的（含后台任务）。 */
+  treeRunning: boolean;
+  /** 整棵树里最早开始在跑的时刻（毫秒）；没在跑为 null。 */
+  treeRunningSince: number | null;
+  /** 整棵树的「需要我」，最早的在前。 */
+  needs: DeskNeedDto[];
+  /** 会话列表的标记与备注（只存本机）：备注只给第一行。 */
+  mark: { mark: SessionMarkValue | null; noteFirstLine: string | null; noteHasMore: boolean };
+}
+
+/** GET /api/v1/desk：看板候选（在跑、需要我、未读、48 小时内有动静的看板会话）。 */
+export interface ListDeskResponse {
+  items: DeskItemDto[];
+}
+
+/** 提醒的原因：一轮完成 / 失败，或者等你确认。 */
+export type DeskAlertKind = SessionFinishOutcome | "approval";
+
+/**
+ * GET /api/v1/desk/events（SSE，event 名即 type）：连上先发 snapshot，之后发单项更新、移除、「该提醒了」，
+ * 以及「需要我」有变化（前端据此刷新 GET /api/v1/attention，不必再等轮询）。
+ * 不做 Last-Event-ID 回放：重连靠快照对齐，断线期间的提醒不补（未读照样在快照里）。
+ */
+export type DeskStreamEvent =
+  | { type: "desk.snapshot"; items: DeskItemDto[] }
+  | { type: "desk.item"; item: DeskItemDto }
+  | { type: "desk.removed"; sessionId: string }
+  | {
+      type: "desk.alert";
+      /** 看板会话（子会话的提醒归到上级）。 */
+      sessionId: string;
+      kind: DeskAlertKind;
+      /** 事件实际发生在哪个会话（子会话时与 sessionId 不同）：正看着它的也算「看着」。 */
+      sourceSessionId: string;
+      /** 去重用：同一个 key 只提醒一次。 */
+      key: string;
+      at: number;
+    }
+  | { type: "attention.changed" };
+
+/** PUT /api/v1/sessions/:sessionId/unread */
+export interface UpdateSessionUnreadRequest {
+  unread: boolean;
 }
 
 /**

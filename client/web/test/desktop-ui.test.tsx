@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { DesktopPreferencesDto, DesktopUpdateState, SuDuoDesktopBridge } from "@suduo/client-contracts";
-import { act, useState, type ReactNode } from "react";
+import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -32,7 +32,6 @@ const { settingsSections } = await import("../src/features/settings/sections.js"
 const { DesktopSection } = await import("../src/features/settings/sections/DesktopSection.js");
 const { ChatGptAccountRow } = await import("../src/features/settings/sections/ChatGptAccount.js");
 const { TooltipProvider } = await import("@/components/ui/tooltip");
-const { useAttentionSignals } = await import("../src/features/sessions/attention.js");
 const { UpdateBanner } = await import("../src/app/shell/UpdateBanner.js");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -188,43 +187,6 @@ describe("用 ChatGPT 账号登录 Codex", () => {
     await act(async () => q("model-chatgpt-sign-out")?.click());
     await settle();
     expect(apiMocks.codexLogout).toHaveBeenCalled();
-  });
-});
-
-describe("系统通知", () => {
-  it("会话在后台等你确认时发通知；点通知请外壳把窗口带到前面", async () => {
-    const bridge = installBridge({ openAtLogin: false, openAtLoginStatus: "disabled" });
-    window.localStorage.setItem("suduo.notify.system", "on");
-    const created: Array<{ title: string; onclick: (() => void) | null; close: () => void }> = [];
-    class FakeNotification {
-      static permission = "granted";
-      onclick: (() => void) | null = null;
-      constructor(readonly title: string) {
-        created.push(this as never);
-      }
-      close() {}
-    }
-    vi.stubGlobal("Notification", FakeNotification);
-    let hidden = false;
-    Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
-    let setStatus: (status: "running" | "approval") => void = () => undefined;
-    function Probe() {
-      const [status, set] = useState<"running" | "approval">("running");
-      setStatus = set;
-      useAttentionSignals(status, "导出订单");
-      return null;
-    }
-    try {
-      await render(<Probe />);
-      hidden = true;
-      await act(async () => setStatus("approval"));
-      expect(created).toHaveLength(1);
-      created[0]!.onclick?.();
-      expect(bridge.calls).toContainEqual(["showWindow"]);
-    } finally {
-      vi.unstubAllGlobals();
-      window.localStorage.removeItem("suduo.notify.system");
-    }
   });
 });
 

@@ -120,6 +120,7 @@ describe("应用外壳：英文界面", () => {
     expect(nav?.getAttribute("aria-label")).toBe("Main navigation");
     expect([...(nav?.querySelectorAll("a") ?? [])].map((link) => link.textContent)).toEqual([
       "My work",
+      "In progress",
       "Requirements",
       "Rooms",
       "Sessions",

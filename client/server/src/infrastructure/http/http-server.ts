@@ -146,6 +146,7 @@ import {
 } from "./routes/local-directory-routes.js";
 import { registerLocalFileRoutes, type LocalFileRouteDependencies } from "./routes/local-file-routes.js";
 import { registerSessionListRoutes } from "./routes/session-list-routes.js";
+import { registerDeskRoutes, type DeskRouteDependencies } from "./routes/desk-routes.js";
 import { registerProjectMemoryRoutes } from "./routes/project-memory-routes.js";
 import { registerProjectKnowledgeRoutes } from "./routes/project-knowledge-routes.js";
 import type { SessionPinRepository } from "../db/repositories/session-pin-repository.js";
@@ -246,6 +247,8 @@ export interface HttpServerDependencies
   myWorkbench?: MyWorkbenchService;
   /** 跨项目会话列表 GET /api/v1/sessions；optional 保持旧 HTTP 测试工厂兼容。 */
   sessionList?: SessionListService;
+  /** 「进行中」看板、未读与全局状态流 /api/v1/desk（迁移 040）；optional 保持旧 HTTP 测试工厂兼容。 */
+  desk?: Pick<DeskRouteDependencies, "desk" | "reads" | "hub">;
   /** 会话列表的置顶 /api/v1/session-pins（迁移 030）；optional 保持旧 HTTP 测试工厂兼容。 */
   sessionPins?: SessionPinRepository;
   /** 会话列表的拖动排序 /api/v1/session-list-order（迁移 031）；optional 保持旧 HTTP 测试工厂兼容。 */
@@ -538,6 +541,13 @@ export function buildHttpServer(
   registerCodexConfigFileRoutes(server, dependencies);
   registerRemoteAccessRoutes(server, dependencies);
   registerAttentionRoutes(server, dependencies);
+  if (dependencies.desk) {
+    registerDeskRoutes(server, {
+      ...dependencies.desk,
+      ...(dependencies.activity === undefined ? {} : { activity: dependencies.activity }),
+      ...(dependencies.sseHeartbeatMs === undefined ? {} : { sseHeartbeatMs: dependencies.sseHeartbeatMs }),
+    });
+  }
   registerPushRoutes(server, dependencies);
   registerVoiceRoutes(server, dependencies);
   registerProxySettingsRoutes(server, dependencies);

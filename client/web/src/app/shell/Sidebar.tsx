@@ -1,5 +1,7 @@
 import { useMyWorkData } from "../../features/my-work/queries.js";
 import { attentionCount, flattenSessions, sessionListQuery } from "../../features/sessions/session-list.js";
+import { useDesk } from "../../features/desk/DeskProvider.js";
+import { deskBadgeCount } from "../../features/desk/model.js";
 import { totalUnread } from "../../features/rooms/model.js";
 import { projectRoomsQuery } from "../../features/rooms/queries.js";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
@@ -8,6 +10,7 @@ import {
   ActivityIcon,
   ChartColumnIcon,
   InboxIcon,
+  LayoutDashboardIcon,
   KanbanSquareIcon,
   LogOutIcon,
   MessageCircleIcon,
@@ -56,10 +59,11 @@ import { ProjectSwitcher } from "./ProjectSwitcher.js";
 import { setCommandPaletteOpen } from "./shell-actions.js";
 import { useLogout } from "./use-logout.js";
 
-type Section = "my" | "requirements" | "rooms" | "sessions" | "overview" | "settings" | null;
+type Section = "my" | "desk" | "requirements" | "rooms" | "sessions" | "overview" | "settings" | null;
 
 export function sectionOf(pathname: string): Section {
   if (pathname.startsWith("/my")) return "my";
+  if (pathname.startsWith("/desk")) return "desk";
   if (/^\/p\/[^/]+\/requirements/.test(pathname)) return "requirements";
   if (/^\/p\/[^/]+\/overview/.test(pathname)) return "overview";
   if (/^\/p\/[^/]+\/rooms/.test(pathname)) return "rooms";
@@ -117,6 +121,9 @@ export function Sidebar({
     enabled: user !== null && project !== null,
   });
   const attention = attentionCount(flattenSessions(sessions.data), null);
+  // 「进行中」看板：需要我 + 完成没看（跨项目，与看板页同一份数据）。
+  const deskColumns = useDesk().columns;
+  const deskCount = deskColumns === undefined ? 0 : deskBadgeCount(deskColumns);
   // 与我的工作页同一批查询、同一套判定，数字与「需要你处理」一致；侧栏只放宽刷新间隔。
   const onMyWork = section === "my";
   const todo = useMyWorkData({
@@ -239,6 +246,30 @@ export function Sidebar({
               data-testid="my-work-attention"
             >
               {todo}
+            </span>
+          )}
+        </Link>
+      </NavTip>
+      <NavTip collapsed={collapsed} label={deskCount > 0 ? nav.withNote(nav.desk, nav.deskCount(deskCount)) : nav.desk}>
+        <Link
+          to="/desk"
+          aria-label={collapsed || deskCount > 0 ? (deskCount > 0 ? nav.withCount(nav.desk, nav.deskCount(deskCount)) : nav.desk) : undefined}
+          aria-current={section === "desk" ? "page" : undefined}
+          onClick={onNavigate}
+          className={cn(itemClass(section === "desk", collapsed, mobileDrawer), "relative")}
+          data-testid="nav-desk"
+        >
+          <LayoutDashboardIcon />
+          {collapsed ? null : <span className="flex-1">{nav.desk}</span>}
+          {deskCount === 0 ? null : collapsed ? (
+            <span className="absolute top-1 right-1 size-2 rounded-full bg-primary" aria-hidden="true" />
+          ) : (
+            <span
+              className="inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-primary px-1 text-caption leading-none font-semibold text-primary-foreground"
+              aria-hidden="true"
+              data-testid="desk-count"
+            >
+              {deskCount > 99 ? "99+" : deskCount}
             </span>
           )}
         </Link>

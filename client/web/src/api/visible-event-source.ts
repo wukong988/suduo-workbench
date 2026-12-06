@@ -27,6 +27,11 @@ export interface VisibleEventSourceOptions {
   onDisconnect?: () => void;
   /** 隐藏多久后断开，默认 10 秒。 */
   hideDelayMs?: number;
+  /**
+   * 返回 true 时页面在后台也不断开（「进行中」看板的状态流：窗口在后台时才最需要提醒）。
+   * 每次切到后台、到点断开前都会再问一次；由 false 变 true 时调用方 reconnect()。
+   */
+  keepInBackground?: () => boolean;
 }
 
 export interface VisibleEventSourceHandle {
@@ -98,12 +103,12 @@ export function openVisibleEventSource(
       return;
     }
     if (isDocumentHidden()) {
-      if (paused || hideTimer !== null) {
+      if (paused || hideTimer !== null || options.keepInBackground?.() === true) {
         return;
       }
       hideTimer = globalThis.setTimeout(() => {
         hideTimer = null;
-        if (closed || !isDocumentHidden()) {
+        if (closed || !isDocumentHidden() || options.keepInBackground?.() === true) {
           return;
         }
         paused = true;
@@ -123,7 +128,7 @@ export function openVisibleEventSource(
     document.addEventListener("visibilitychange", onVisibilityChange);
   }
 
-  if (isDocumentHidden()) {
+  if (isDocumentHidden() && options.keepInBackground?.() !== true) {
     paused = true;
   } else {
     connect(false);
@@ -143,9 +148,10 @@ export function openVisibleEventSource(
     },
     disconnectCurrent,
     reconnect() {
-      if (closed || paused) {
+      if (closed || (paused && options.keepInBackground?.() !== true)) {
         return;
       }
+      paused = false;
       connect(hasConnectedOnce);
     },
     current() {

@@ -188,6 +188,9 @@ export function MobileSessionSwipeRow({
   };
 
   const title = item.title || t.conversation.untitled;
+  // 一轮结束后还没看过（进行中看板与会话完成提醒 B5）：标题加粗、加一个点；正开着的不算。
+  const unread = !active && item.readState?.unread === true;
+  const unreadLabel = t.desk.list.unread;
   const statusChip = mobileStatusChip(item, status, pending, t);
 
   return (
@@ -266,9 +269,13 @@ export function MobileSessionSwipeRow({
             >
               <span className="flex w-full items-center gap-2">
                 <SessionStatusDot status={status} />
-                <span className="min-w-0 flex-1 truncate text-body font-medium text-foreground" data-testid="session-row-title">
+                <span
+                  className={cn("min-w-0 flex-1 truncate text-body text-foreground", unread ? "font-semibold" : "font-medium")}
+                  data-testid="session-row-title"
+                >
                   {title}
                 </span>
+                {unread ? <span className="size-2 shrink-0 rounded-full bg-primary" data-testid="session-row-unread" aria-label={unreadLabel} role="img" /> : null}
                 {statusChip === null ? null : (
                   <span className={cn("shrink-0 rounded-xs px-1.5 py-0.5 text-caption font-medium", statusChip.tone)}>
                     {statusChip.label}

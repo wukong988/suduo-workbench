@@ -109,52 +109,111 @@ export class SessionListRepository {
       ...(remoteProjectId === null ? {} : { remoteProjectId }),
       ...(input.after === null ? {} : { afterKey: input.after.sortKey, afterId: input.after.id }),
     });
-    return rows.map((row) => ({
-      session: mapSession(row),
-      sortKey: row.sort_key,
-      project: {
-        id: row.project_id,
-        name: row.project_name,
-        rootPath: row.project_root_path,
-        state: row.project_state,
-        remoteProjectId: row.ref_remote_project_id ?? row.project_ref_remote_project_id,
-      },
-      requirement:
-        row.ref_remote_requirement_id === null
-          ? null
-          : {
-              remoteRequirementId: row.ref_remote_requirement_id,
-              number: row.ref_requirement_number,
-              title: row.ref_requirement_title,
-            },
-      externalItem:
-        row.ext_external_item_id === null
-          ? null
-          : {
-              externalItemId: row.ext_external_item_id,
-              number: row.ext_number,
-              title: row.ext_title === null || row.ext_title === "" ? null : row.ext_title,
-              recordId: row.ext_record_id ?? "",
-              baseToken: row.ext_base_token ?? "",
-              tableId: row.ext_table_id ?? "",
-            },
-      lastMessage:
-        row.last_message_role === null || row.last_message_text === null
-          ? null
-          : { role: row.last_message_role, text: row.last_message_text },
-      roomTask:
-        row.room_id === null || row.room_thread_root_id === null
-          ? null
-          : {
-              remoteProjectId: row.room_remote_project_id ?? "",
-              roomId: row.room_id,
-              roomName: row.room_name ?? "",
-              threadRootId: row.room_thread_root_id,
-              lastRunId: row.room_last_run_id,
-            },
-    }));
+    return rows.map(toEntry);
+  }
+
+  /**
+   * 看板候选（进行中看板与会话完成提醒）：未归档的普通会话里，最近活动不早于 since 的，加上 ids 里指定的（在跑 / 等你确认 / 未读）。
+   * 不分页，最多 limit 条，最近活动的在前。
+   */
+  listDeskCandidates(input: { since: number; ids: readonly string[]; limit: number }): SessionListEntry[] {
+    const rows = this.database
+      .prepare(
+        [
+          SESSION_LIST_SELECT,
+          "WHERE s.state IN ('starting', 'active', 'error') AND s.kind = 'normal'",
+          "AND (COALESCE(s.last_activity_at, s.created_at) >= @since OR s.id IN (SELECT value FROM json_each(@ids)))",
+          "ORDER BY COALESCE(s.last_activity_at, s.created_at) DESC, s.id ASC",
+          "LIMIT @limit",
+        ].join(" "),
+      )
+      .all<SessionListRow>({ since: input.since, ids: JSON.stringify(input.ids), limit: input.limit });
+    return rows.map(toEntry);
+  }
+
+  /** 按 id 取（看板单项更新用）；归档、删除的、房间任务会话不返回。 */
+  listActiveByIds(ids: readonly string[]): SessionListEntry[] {
+    if (ids.length === 0) return [];
+    const rows = this.database
+      .prepare(
+        [
+          SESSION_LIST_SELECT,
+          "WHERE s.state IN ('starting', 'active', 'error') AND s.kind = 'normal'",
+          "AND s.id IN (SELECT value FROM json_each(@ids))",
+        ].join(" "),
+      )
+      .all<SessionListRow>({ ids: JSON.stringify(ids) });
+    return rows.map(toEntry);
   }
 }
+
+function toEntry(row: SessionListRow): SessionListEntry {
+  return {
+    session: mapSession(row),
+    sortKey: row.sort_key,
+    project: {
+      id: row.project_id,
+      name: row.project_name,
+      rootPath: row.project_root_path,
+      state: row.project_state,
+      remoteProjectId: row.ref_remote_project_id ?? row.project_ref_remote_project_id,
+    },
+    requirement:
+      row.ref_remote_requirement_id === null
+        ? null
+        : {
+            remoteRequirementId: row.ref_remote_requirement_id,
+            number: row.ref_requirement_number,
+            title: row.ref_requirement_title,
+          },
+    externalItem:
+      row.ext_external_item_id === null
+        ? null
+        : {
+            externalItemId: row.ext_external_item_id,
+            number: row.ext_number,
+            title: row.ext_title === null || row.ext_title === "" ? null : row.ext_title,
+            recordId: row.ext_record_id ?? "",
+            baseToken: row.ext_base_token ?? "",
+            tableId: row.ext_table_id ?? "",
+          },
+    lastMessage:
+      row.last_message_role === null || row.last_message_text === null
+        ? null
+        : { role: row.last_message_role, text: row.last_message_text },
+    roomTask:
+      row.room_id === null || row.room_thread_root_id === null
+        ? null
+        : {
+            remoteProjectId: row.room_remote_project_id ?? "",
+            roomId: row.room_id,
+            roomName: row.room_name ?? "",
+            threadRootId: row.room_thread_root_id,
+            lastRunId: row.room_last_run_id,
+          },
+  };
+}
+
+/** 列表与看板共用的 SELECT（会话、项目、需求 / 外部条目快照、所属项目、房间任务）。 */
+const SESSION_LIST_SELECT = [
+  "SELECT s.*, COALESCE(s.last_activity_at, s.created_at) AS sort_key,",
+  "p.name AS project_name, p.root_path AS project_root_path, p.state AS project_state,",
+  "r.remote_project_id AS ref_remote_project_id,",
+  "r.remote_requirement_id AS ref_remote_requirement_id,",
+  "r.requirement_number AS ref_requirement_number,",
+  "r.requirement_title AS ref_requirement_title,",
+  "ps.remote_project_id AS project_ref_remote_project_id,",
+  "ex.external_item_id AS ext_external_item_id, ex.external_item_number AS ext_number, ex.title_snapshot AS ext_title,",
+  "ex.record_id AS ext_record_id, ex.base_token AS ext_base_token, ex.table_id AS ext_table_id,",
+  "rt.remote_project_id AS room_remote_project_id, rt.room_id AS room_id, rt.room_name AS room_name,",
+  "rt.thread_root_id AS room_thread_root_id, rt.last_run_id AS room_last_run_id",
+  "FROM sessions s",
+  "JOIN projects p ON p.id = s.project_id",
+  "LEFT JOIN v2_requirement_session_refs r ON r.session_id = s.id",
+  "LEFT JOIN v2_project_session_refs ps ON ps.session_id = s.id",
+  "LEFT JOIN v2_external_session_refs ex ON ex.session_id = s.id",
+  "LEFT JOIN room_task_sessions rt ON rt.session_id = s.id",
+].join(" ");
 
 /**
  * 列表 SQL。有游标时先用范围条件让 idx_sessions_list_recent 直接定位到游标处
@@ -164,23 +223,7 @@ export class SessionListRepository {
  */
 export function sessionListSql(withCursor: boolean, withRemoteProject = false): string {
   return [
-    "SELECT s.*, COALESCE(s.last_activity_at, s.created_at) AS sort_key,",
-    "p.name AS project_name, p.root_path AS project_root_path, p.state AS project_state,",
-    "r.remote_project_id AS ref_remote_project_id,",
-    "r.remote_requirement_id AS ref_remote_requirement_id,",
-    "r.requirement_number AS ref_requirement_number,",
-    "r.requirement_title AS ref_requirement_title,",
-    "ps.remote_project_id AS project_ref_remote_project_id,",
-    "ex.external_item_id AS ext_external_item_id, ex.external_item_number AS ext_number, ex.title_snapshot AS ext_title,",
-    "ex.record_id AS ext_record_id, ex.base_token AS ext_base_token, ex.table_id AS ext_table_id,",
-    "rt.remote_project_id AS room_remote_project_id, rt.room_id AS room_id, rt.room_name AS room_name,",
-    "rt.thread_root_id AS room_thread_root_id, rt.last_run_id AS room_last_run_id",
-    "FROM sessions s",
-    "JOIN projects p ON p.id = s.project_id",
-    "LEFT JOIN v2_requirement_session_refs r ON r.session_id = s.id",
-    "LEFT JOIN v2_project_session_refs ps ON ps.session_id = s.id",
-    "LEFT JOIN v2_external_session_refs ex ON ex.session_id = s.id",
-    "LEFT JOIN room_task_sessions rt ON rt.session_id = s.id",
+    SESSION_LIST_SELECT,
     "WHERE s.state IN (SELECT value FROM json_each(@states))",
     "AND s.kind = @kind",
     ...(withRemoteProject

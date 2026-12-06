@@ -73,7 +73,7 @@ describe("018 目录关联按服务器区分、会话记住所属项目", () => 
         )
         .run();
 
-      expect(runMigrations(database, undefined, () => 2).appliedVersions).toEqual([18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39]);
+      expect(runMigrations(database, undefined, () => 2).appliedVersions).toEqual([18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40]);
 
       const refs = new ProjectSessionRefRepository(database);
       expect(refs.getBySessionId("plain-mapped")).toEqual({ sessionId: "plain-mapped", remoteProjectId: "proj-a", createdAt: 5 });
@@ -114,7 +114,7 @@ describe("017 会话语言迁移", () => {
   it("v16 本机库升级后存量会话的语言为 zh-CN（它们都是中文说明建的）", () => {
     const { database } = upgradeFrom(16);
     try {
-      expect(runMigrations(database, undefined, () => 2).appliedVersions).toEqual([17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39]);
+      expect(runMigrations(database, undefined, () => 2).appliedVersions).toEqual([17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40]);
       expect(new SessionRepository(database).getById("legacy-session")?.locale).toBe("zh-CN");
     } finally {
       database.close();
@@ -238,7 +238,7 @@ describe("014 会话列表元数据迁移", () => {
           sha: "a".repeat(64),
         });
 
-      expect(runMigrations(database, undefined, () => 2).appliedVersions).toEqual([14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39]);
+      expect(runMigrations(database, undefined, () => 2).appliedVersions).toEqual([14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40]);
 
       const row = (id: string) =>
         database
@@ -311,7 +311,7 @@ describe("028 外部条目（需求看板接入 Lark X4）", () => {
           ].join(" "),
         )
         .run();
-      expect(runMigrations(database, undefined, () => 2).appliedVersions).toEqual([28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39]);
+      expect(runMigrations(database, undefined, () => 2).appliedVersions).toEqual([28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40]);
       const draft = database.prepare("SELECT * FROM shared_drafts WHERE id = 'draft-1'").get<Record<string, unknown>>();
       expect(draft).toMatchObject({
         id: "draft-1",
@@ -423,7 +423,7 @@ describe("039_room_session_shares 迁移（讨论与会话互通 S1b）", () => 
           "INSERT INTO sessions (id, project_id, title, state, created_at, updated_at, last_activity_at, version) VALUES ('s-1', @projectId, 'main', 'active', 1, 1, 1, 1)",
         )
         .run({ projectId: project.id });
-      const result = runMigrations(database, all, () => 2);
+      const result = runMigrations(database, all.filter((migration) => migration.version <= 39), () => 2);
       expect(result.appliedVersions).toEqual([39]);
       expect(result.currentVersion).toBe(39);
 
@@ -451,6 +451,31 @@ describe("039_room_session_shares 迁移（讨论与会话互通 S1b）", () => 
       database.prepare("DELETE FROM sessions WHERE id = 's-1'").run();
       expect(database.prepare("SELECT COUNT(*) AS c FROM room_session_shares").get<{ c: number }>()?.c).toBe(0);
       expect(database.prepare("SELECT COUNT(*) AS c FROM room_session_threads").get<{ c: number }>()?.c).toBe(0);
+    } finally {
+      database.close();
+    }
+  });
+});
+
+describe("040_session_reads 迁移（进行中看板与会话完成提醒）", () => {
+  it("从 039 升级到 040：建 session_reads，结果与手动未读的取值受约束", () => {
+    const database = openBetterSqlite3Database(":memory:");
+    try {
+      const all = loadM1Migrations();
+      runMigrations(database, all.filter((migration) => migration.version <= 39), () => 1);
+      const result = runMigrations(database, all, () => 2);
+      expect(result.appliedVersions).toEqual([40]);
+      expect(result.currentVersion).toBe(40);
+
+      database
+        .prepare("INSERT INTO session_reads (session_id, finished_at, finish_outcome, finish_seq, seen_at, unread_forced, updated_at) VALUES ('s-1', 10, 'failed', 3, NULL, 0, 10)")
+        .run();
+      expect(() =>
+        database.prepare("INSERT INTO session_reads (session_id, finish_outcome, updated_at) VALUES ('s-2', 'approval', 1)").run(),
+      ).toThrow();
+      expect(() =>
+        database.prepare("INSERT INTO session_reads (session_id, unread_forced, updated_at) VALUES ('s-3', 2, 1)").run(),
+      ).toThrow();
     } finally {
       database.close();
     }

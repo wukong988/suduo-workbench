@@ -1,7 +1,7 @@
 {
   "scope": "web/src/**/*.tsx",
   "attribute": "data-testid",
-  "total": 1729,
+  "total": 1752,
   "files": {
     "web/src/app/LocalAuthRequiredPage.tsx": [
       "local-auth-required"
@@ -104,7 +104,9 @@
     ],
     "web/src/app/shell/Sidebar.tsx": [
       "app-nav",
+      "desk-count",
       "my-work-attention",
+      "nav-desk",
       "rooms-unread",
       "run-panel-button",
       "run-panel-count",
@@ -425,6 +427,25 @@
       "work-mode-preset-select",
       "work-mode-solo",
       "work-mode-worker"
+    ],
+    "web/src/features/desk/DeskPage.tsx": [
+      "desk-card",
+      "desk-card-menu",
+      "desk-card-note",
+      "desk-card-note-edit",
+      "desk-card-open",
+      "desk-card-stop",
+      "desk-card-toggle-read",
+      "desk-card-unread",
+      "desk-column",
+      "desk-column-more",
+      "desk-empty",
+      "desk-load-failed",
+      "desk-mark-all-read",
+      "desk-notify-hint",
+      "desk-offline",
+      "desk-page",
+      "desk-scope"
     ],
     "web/src/features/lark/board/BoardSourceSwitch.tsx": [
       "board-source-switch"
@@ -1326,6 +1347,7 @@
       "session-row-agent",
       "session-row-details",
       "session-row-title",
+      "session-row-unread",
       "session-swipe-archive",
       "session-swipe-content",
       "session-swipe-pin"
@@ -1449,7 +1471,9 @@
       "session-row-members",
       "session-row-search-hit",
       "session-row-title",
+      "session-row-unread",
       "session-search",
+      "session-toggle-read",
       "sessions-empty",
       "sessions-rail"
     ],
@@ -1946,6 +1970,7 @@
     ],
     "web/src/features/settings/sections/NotificationsSection.tsx": [
       "settings-notify-blocked",
+      "settings-notify-switch",
       "settings-push-block",
       "settings-push-denied",
       "settings-push-disable",

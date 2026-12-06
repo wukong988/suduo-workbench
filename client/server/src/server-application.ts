@@ -76,6 +76,10 @@ import { SessionListRepository } from "./infrastructure/db/repositories/session-
 import { SessionPinRepository } from "./infrastructure/db/repositories/session-pin-repository.js";
 import { SessionListOrderRepository } from "./infrastructure/db/repositories/session-list-order-repository.js";
 import { SessionMarkRepository } from "./infrastructure/db/repositories/session-mark-repository.js";
+import { SessionReadRepository } from "./infrastructure/db/repositories/session-read-repository.js";
+import { DeskHub } from "./application/desk/desk-hub.js";
+import { DeskService } from "./application/desk/desk-service.js";
+import { SessionReadTracker } from "./application/desk/session-read-tracker.js";
 import { ProjectMemoryRepository } from "./infrastructure/db/repositories/project-memory-repository.js";
 import { ProjectMemoryService } from "./application/memory/project-memory-service.js";
 import { MemoryImportService } from "./application/memory/memory-import-service.js";
@@ -681,12 +685,17 @@ export function createSuDuoApplication(
     approvals,
   );
   const delegationRepository = new DelegationRepository(database);
+  const sessionListRepository = new SessionListRepository(database);
+  // 未读水位与看板的进程内信号（迁移 040，进行中看板与会话完成提醒）。
+  const sessionReads = new SessionReadRepository(database);
+  const deskHub = new DeskHub();
   const sessionListService = new SessionListService({
-    list: new SessionListRepository(database),
+    list: sessionListRepository,
     threads,
     events,
     approvals,
     delegations: delegationRepository,
+    reads: sessionReads,
   });
   const sessionPins = new SessionPinRepository(database);
   const sessionListOrder = new SessionListOrderRepository(database);
@@ -825,10 +834,15 @@ export function createSuDuoApplication(
           // 删不掉只记日志：不能让它把后面的置顶清理、撤队列跳过去。
           try {
             sessionMarks.removeForSession(session.id);
+            sessionReads.removeForSession(session.id);
           } catch (error) {
             console.warn(JSON.stringify({ event: "session_marks.remove_failed", sessionId: session.id, message: error instanceof Error ? error.message : String(error) }));
           }
           memoryTools.forgetSession(session.id);
+        }
+        // 删除或归档的会话离开「进行中」看板（子会话的变化归到上级那一项）。
+        if (session.state === "deleted" || session.state === "archived") {
+          deskHub.publish({ type: "changed", sessionId: sessionReads.deskRootOf(session.id) });
         }
         // 删除或归档的会话不再开回合：撤掉它在本机队列里排着的（多 Agent 协作 S8）。
         if (session.state === "deleted" || session.state === "archived") {
@@ -1526,6 +1540,23 @@ export function createSuDuoApplication(
     agentName: agentDisplayName,
     ownerLocale: () => settingsService.locale() ?? "zh-CN",
   });
+  // 「进行中」看板（进行中看板与会话完成提醒）：一轮结束记未读、发提醒；「需要我」有变化时让看板与铃铛跟着变。
+  // 排在 AttentionService 之后订阅账本：看板现取「需要我」时它已经处理过这条事件。
+  const deskService = new DeskService({
+    list: sessionListRepository,
+    sessionList: sessionListService,
+    events,
+    reads: sessionReads,
+    attention: attentionService,
+    marks: sessionMarks,
+  });
+  const readTracker = new SessionReadTracker({ reads: sessionReads, events, sessions, hub: deskHub });
+  const releaseReadTracker = broker.subscribeAll((event) => readTracker.onEvent(event));
+  const releaseDeskAttention = attentionService.subscribe((change) => {
+    deskHub.publish({ type: "attention" });
+    const sessionId = change.type === "added" ? change.item.sessionId : change.sessionId;
+    if (sessionId !== undefined) deskHub.publish({ type: "changed", sessionId: sessionReads.deskRootOf(sessionId) });
+  });
   const pushService = new PushService({
     filePath: resolve(secretsDir, PUSH_STORE_FILE),
     fetch: proxyFetchClient.fetch,
@@ -1672,6 +1703,7 @@ export function createSuDuoApplication(
     roomShare: roomShareService,
     remoteAccess: remoteAccessService,
     attention: attentionService,
+    desk: { desk: deskService, reads: sessionReads, hub: deskHub },
     push: pushService,
     voice: voiceService,
     remoteEvents,
@@ -1767,6 +1799,8 @@ export function createSuDuoApplication(
       presence.stop();
       tokenRefresher.stop();
       pushService.dispose();
+      releaseDeskAttention();
+      releaseReadTracker();
       attentionService.dispose();
       remoteEvents.stop();
       remoteAccessService.closeStreams();

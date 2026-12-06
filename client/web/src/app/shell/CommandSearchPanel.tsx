@@ -9,6 +9,7 @@ import {
   InboxIcon,
   KanbanSquareIcon,
   KeyboardIcon,
+  LayoutDashboardIcon,
   MessageCircleIcon,
   MessageSquarePlusIcon,
   MessagesSquareIcon,
@@ -67,7 +68,7 @@ function searchText(pick: (messages: Messages) => string): string {
     .trim();
 }
 
-type NavCommand = "myWork" | "requirements" | "rooms" | "sessions" | "overview" | "settings";
+type NavCommand = "myWork" | "desk" | "requirements" | "rooms" | "sessions" | "overview" | "settings";
 type ActionCommand = keyof Messages["shell"]["commandPalette"]["actions"];
 
 const navSearch = (key: NavCommand) =>
@@ -332,6 +333,10 @@ export function CommandSearchPanel({
           <CommandItem value={navSearch("myWork")} className={itemClass} onSelect={run(() => void navigate({ to: "/my" }))}>
             <InboxIcon />
             {nav.myWork}
+          </CommandItem>
+          <CommandItem value={navSearch("desk")} className={itemClass} onSelect={run(() => void navigate({ to: "/desk" }))}>
+            <LayoutDashboardIcon />
+            {nav.desk}
           </CommandItem>
           {project === null ? null : (
             <CommandItem

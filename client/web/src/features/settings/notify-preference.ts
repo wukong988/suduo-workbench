@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 
 /**
  * 系统通知偏好（本机）：会话在后台完成 / 失败 / 等你确认时发系统通知。
- * 会话页按同一个键读取（features/sessions/attention.ts）。
+ * 完成提醒按同一个键读取（features/desk/notifier.ts）。
  *
  * 偏好与浏览器授权是两件事：开关只代表「我想要系统通知」，授权由浏览器决定。
  * 偏好开着而浏览器阻止时，界面照实说明并允许关掉偏好（不会卡在关不掉的状态）。
@@ -87,4 +87,33 @@ const SERVER_SNAPSHOT: NotifyState = { enabled: false, permission: "unsupported"
 
 export function useNotifyState(): NotifyState {
   return useSyncExternalStore(subscribe, read, () => SERVER_SNAPSHOT);
+}
+
+/**
+ * 另外两个开关（进行中看板与会话完成提醒 N7）：应用内提示条、应用图标上的数字。都默认开，只存本机（UI 偏好）。
+ * 与系统通知共用同一套订阅：任一处改了，各处立即同步。
+ */
+export const NOTIFY_IN_APP_KEY = "suduo.notify.inApp";
+export const NOTIFY_BADGE_KEY = "suduo.notify.badge";
+export type NotifySwitchKey = typeof NOTIFY_IN_APP_KEY | typeof NOTIFY_BADGE_KEY;
+
+export function readNotifySwitch(key: NotifySwitchKey): boolean {
+  try {
+    return window.localStorage.getItem(key) !== "off";
+  } catch {
+    return true;
+  }
+}
+
+export function writeNotifySwitch(key: NotifySwitchKey, on: boolean): void {
+  try {
+    window.localStorage.setItem(key, on ? "on" : "off");
+  } catch {
+    // 同上：本次记不住。
+  }
+  publish();
+}
+
+export function useNotifySwitch(key: NotifySwitchKey): boolean {
+  return useSyncExternalStore(subscribe, () => readNotifySwitch(key), () => true);
 }

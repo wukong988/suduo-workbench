@@ -77,6 +77,8 @@ import type {
   ApprovalDto,
   AttachmentDto,
   AttentionResponse,
+  ListDeskResponse,
+  UpdateSessionUnreadRequest,
   CreateSessionRequest,
   EventEnvelope,
   FileContentDto,
@@ -621,6 +623,23 @@ export const api = {
 
   /** 服务端「需要我」统一汇总（待批准、失败回合、待验收委派、待处理评审、讨论 @ 我、改动提案）。 */
   attention: () => request<AttentionResponse>("/api/v1/attention"),
+
+  /** 「进行中」看板（进行中看板与会话完成提醒）：候选会话与它们的在跑、需要我、未读、标记与备注。 */
+  desk: () => request<ListDeskResponse>("/api/v1/desk"),
+  /** 看板的全局状态流（SSE）：快照、单项更新、提醒、「需要我」变化。 */
+  deskEventsUrl: () => withLocaleParam("/api/v1/desk/events"),
+  /** 窗口在前台、这个会话开着：记为看过。 */
+  markSessionSeen: (sessionId: string) =>
+    request<void>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/seen`, { method: "POST", expectedStatus: 204 }),
+  /** 手动标为未读 / 已读。 */
+  setSessionUnread: (sessionId: string, unread: boolean) =>
+    request<void>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/unread`, {
+      method: "PUT",
+      body: { unread } satisfies UpdateSessionUnreadRequest,
+      expectedStatus: 204,
+    }),
+  /** 全部标为已读。 */
+  markAllSessionsSeen: () => request<{ sessionIds: string[] }>("/api/v1/desk/seen-all", { method: "POST" }),
 
   /** 网页推送（只对远程配对设备开放）：获取 VAPID 公钥、登记/更新订阅、关闭推送、测试推送。 */
   pushVapidPublicKey: () => request<PushVapidPublicKeyResponse>("/api/v1/push/vapid-public-key"),

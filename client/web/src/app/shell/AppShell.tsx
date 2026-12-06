@@ -7,11 +7,11 @@ import { PageFailure } from "../../feedback/components/index.js";
 import { useLayoutTier } from "../../ui/layout-tier.js";
 import { usePageFailureProps } from "../../ui/message.js";
 import { useCurrentProject, useProjects } from "../project-context.js";
-import { syncAppBadge } from "../push.js";
 import { RequirementsRealtimeProvider } from "../../features/requirements/realtime.js";
 import { RoomLauncher } from "../../features/rooms/window/RoomLauncher.js";
 import { RoomWindow } from "../../features/rooms/window/RoomWindow.js";
 import { LarkReminder } from "../../features/lark/LarkReminder.js";
+import { DeskProvider } from "../../features/desk/DeskProvider.js";
 import { usePersistentState } from "../../ui/use-persistent-state.js";
 import { CommandPalette } from "./CommandPalette.js";
 import { ConnectionBanner } from "./ConnectionBanner.js";
@@ -85,13 +85,9 @@ export function AppShell() {
   }, [projects.isError, projects.data, projects.error, projects.errorUpdatedAt, refetchProjects]);
 
   const pageFailure = usePageFailureProps();
-  // 与顶栏铃铛、/attention 页、「我的工作」共用同一份汇总查询，并在前台同步 App 图标角标。
+  // 与顶栏铃铛、/attention 页、「我的工作」共用同一份汇总查询；App 图标角标由 DeskProvider 统一同步（加上完成没看）。
   const attention = useQuery(attentionQuery);
   const attentionCount = attention.data?.count;
-  useEffect(() => {
-    if (attentionCount === undefined) return;
-    syncAppBadge(attentionCount);
-  }, [attentionCount]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -167,6 +163,8 @@ export function AppShell() {
       <RoomLauncher />
       {/* Lark 登录过期时提醒一次（需求看板接入 Lark X2，需求 11.2）。 */}
       <LarkReminder />
+      {/* 进行中看板的实时流、完成提醒与 App 图标角标（进行中看板与会话完成提醒）。 */}
+      <DeskProvider />
       {phone ? null : <CommandPalette onToggleSidebar={toggleSidebar} />}
       <ShortcutsDialog />
       <CreateProjectDialog open={creatingProject} onOpenChange={setCreatingProject} />

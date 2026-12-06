@@ -625,21 +625,6 @@ export const conversation = {
     tool: (title: string) => `正在调用 ${title}`,
     toolWith: (title: string, detail: string) => `正在调用 ${title} · ${detail}`,
   },
-  /** 会话在后台完成、失败或等你确认时：标题前缀与系统通知。 */
-  attention: {
-    title: {
-      completed: "已完成",
-      approval: "等你确认",
-      error: "没能完成",
-    },
-    /** 会话还没取到标题时，通知里用的名字。 */
-    fallbackSession: "会话",
-    body: {
-      completed: "这一轮已经完成。",
-      approval: "Agent 在等你确认后继续。",
-      error: "这一轮没能完成，回到会话看看原因。",
-    },
-  },
   /** 会话画布（SessionRuntime）：提示、还原确认、检查面板、旧版与房间任务会话的说明、空会话。 */
   runtime: {
     conversationLabel: "对话",

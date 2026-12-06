@@ -22,6 +22,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { MessageHost, showMessage } from "../ui/message.js";
 import { MyWorkPage, validateMyWorkSearch } from "../features/my-work/MyWorkPage.js";
 import { AttentionPage } from "../features/attention/AttentionPage.js";
+import { DeskPage } from "../features/desk/DeskPage.js";
 import { OverviewPage, validateOverviewSearch } from "../features/overview/OverviewPage.js";
 import { RoomsPage, validateRoomsSearch, type RoomsSearch } from "../features/rooms/RoomsPage.js";
 import { SessionsPage } from "../features/sessions/SessionsPage.js";
@@ -158,6 +159,13 @@ const myRoute = createRoute({
   path: "/my",
   validateSearch: validateMyWorkSearch,
   component: MyRoute,
+});
+
+/** 「进行中」看板（进行中看板与会话完成提醒 §4.3）：跨项目的会话总览。 */
+const deskRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/desk",
+  component: DeskPage,
 });
 
 /** 手机端全屏全局搜索页（手机端适配技术设计 §2.7）。 */
@@ -543,6 +551,7 @@ const routeTree = rootRoute.addChildren([
   shellRoute.addChildren([
     indexRoute,
     myRoute,
+    deskRoute,
     searchRoute,
     attentionRoute,
     projectRoute.addChildren([projectIndexRoute, requirementsRoute, requirementDetailRoute, larkRecordRoute, overviewRoute, roomsRoute, roomRoute]),

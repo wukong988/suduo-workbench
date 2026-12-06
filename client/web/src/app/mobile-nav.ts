@@ -109,7 +109,7 @@ export function backTargetOf(location: MobileLocation): string | null {
   }
 
   // 6. 全局搜索页与「需要我」页
-  if (pathname === "/search" || pathname === "/attention") {
+  if (pathname === "/search" || pathname === "/attention" || pathname === "/desk") {
     return "/my";
   }
 

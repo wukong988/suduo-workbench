@@ -5,6 +5,7 @@ export const shell = {
   nav: {
     label: "Main navigation",
     myWork: "My work",
+    desk: "In progress",
     requirements: "Requirements",
     rooms: "Rooms",
     sessions: "Sessions",
@@ -18,6 +19,8 @@ export const shell = {
     roomsUnread: (count: number) => `${String(count)} unread`,
     sessionsAttention: (count: number) =>
       plural("en", count, { one: "1 needs your attention", other: `${String(count)} need your attention` }),
+    deskCount: (count: number) =>
+      plural("en", count, { one: "1 needs you or is unread", other: `${String(count)} need you or are unread` }),
   },
   sidebar: {
     accountMenu: "Account menu",
@@ -73,6 +76,7 @@ export const shell = {
     },
     keywords: {
       myWork: "inbox to do",
+      desk: "kanban board running unread",
       requirements: "board list",
       rooms: "chat discussion",
       sessions: "",

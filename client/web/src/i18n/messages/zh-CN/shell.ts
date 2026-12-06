@@ -3,6 +3,7 @@ export const shell = {
   nav: {
     label: "主导航",
     myWork: "我的工作",
+    desk: "进行中",
     requirements: "需求",
     rooms: "讨论",
     sessions: "会话",
@@ -16,6 +17,7 @@ export const shell = {
     myWorkTodo: (count: number) => `${String(count)} 件待处理`,
     roomsUnread: (count: number) => `${String(count)} 条未读`,
     sessionsAttention: (count: number) => `${String(count)} 个需要你处理`,
+    deskCount: (count: number) => `${String(count)} 个要你处理或没看`,
   },
   sidebar: {
     accountMenu: "账号菜单",
@@ -76,6 +78,7 @@ export const shell = {
      */
     keywords: {
       myWork: "",
+      desk: "看板 未读 在跑",
       requirements: "看板",
       rooms: "房间 群聊",
       sessions: "",

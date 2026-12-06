@@ -555,19 +555,6 @@ export const conversation = {
     tool: (title: string) => `Calling ${title}`,
     toolWith: (title: string, detail: string) => `Calling ${title} · ${detail}`,
   },
-  attention: {
-    title: {
-      completed: "Done",
-      approval: "Waiting for you",
-      error: "Didn't finish",
-    },
-    fallbackSession: "Session",
-    body: {
-      completed: "This turn is done.",
-      approval: "The agent is waiting for your approval to continue.",
-      error: "This turn didn't finish. Go back to the session to see why.",
-    },
-  },
   runtime: {
     conversationLabel: "Conversation",
     inspectorLabel: "Inspector panel",

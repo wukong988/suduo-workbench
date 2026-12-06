@@ -50,6 +50,11 @@ export interface SuDuoDesktopBridge {
    * 旧版外壳没有。
    */
   reopen?(): void;
+  /**
+   * 应用图标上的数字（进行中看板与会话完成提醒）：需要你处理 + 没看的会话数，0 清掉。
+   * Mac 的 Dock 显示数字；Windows 没有数字角标，数字变大且窗口不在前台时闪任务栏按钮。旧版外壳没有。
+   */
+  setBadgeCount?(count: number): void;
 }
 
 /** 桌面应用的偏好（存在外壳的 desktop.json）。 */

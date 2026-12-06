@@ -8,7 +8,6 @@ import { TooltipProvider } from "../src/components/ui/tooltip.js";
 import type { ConversationMessage } from "../src/event-projection/reducer.js";
 import type { TimelineStep, TurnTimeline } from "../src/event-projection/timeline.js";
 import { ApprovalDock, approvalQuestion } from "../src/features/sessions/ApprovalDock.js";
-import { useAttentionSignals } from "../src/features/sessions/attention.js";
 import { SessionHeader } from "../src/features/sessions/SessionHeader.js";
 import { SessionList } from "../src/features/sessions/SessionList.js";
 import { effortLabel, prettifyModel, SessionModelSwitcher } from "../src/features/sessions/SessionModelSwitcher.js";
@@ -397,22 +396,5 @@ describe("会话区英文界面", () => {
     expect(stepText({ kind: "command", title: "Run command", detail: "pnpm test" })).toBe("Running pnpm test");
     expect(stepText({ kind: "file", title: "Edit files", detail: "" })).toBe("Updating files");
     expect(stepText({ kind: "tool", title: "Search", detail: "README" })).toBe("Calling Search · README");
-  });
-
-  it("后台提醒：标题前缀按英文", async () => {
-    let hidden = false;
-    Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
-    document.title = "SuDuo";
-    function Probe({ status }: { status: "running" | "approval" }) {
-      useAttentionSignals(status, "Export orders");
-      return null;
-    }
-    await render(<Probe status="running" />);
-    hidden = true;
-    await act(async () => root?.render(<TooltipProvider><Probe status="approval" /></TooltipProvider>));
-    expect(document.title).toBe("● Waiting for you · SuDuo");
-    hidden = false;
-    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
-    expect(document.title).toBe("SuDuo");
   });
 });

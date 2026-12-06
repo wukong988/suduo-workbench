@@ -40,7 +40,16 @@ import {
   SettingsSection,
   useSaveIndicator,
 } from "../components/kit.js";
-import { refreshNotifyState, useNotifyState, writeNotifyPreference } from "../notify-preference.js";
+import {
+  NOTIFY_BADGE_KEY,
+  NOTIFY_IN_APP_KEY,
+  refreshNotifyState,
+  useNotifyState,
+  useNotifySwitch,
+  writeNotifyPreference,
+  writeNotifySwitch,
+  type NotifySwitchKey,
+} from "../notify-preference.js";
 
 function defaultPushPrefs(): PushPreferences {
   return {
@@ -154,8 +163,29 @@ export function NotificationsSection() {
         ) : null}
       </SettingsRow>
 
+      <NotifySwitchRow anchor="in-app-notify" switchKey={NOTIFY_IN_APP_KEY} kind="inApp" />
+      <NotifySwitchRow anchor="app-badge" switchKey={NOTIFY_BADGE_KEY} kind="badge" />
+
       <DevicePushBlock />
     </SettingsSection>
+  );
+}
+
+/** 应用内提示、应用图标上的数字（进行中看板与会话完成提醒 §4.2）：本机浏览器偏好，默认开。 */
+function NotifySwitchRow({ anchor, switchKey, kind }: { anchor: string; switchKey: NotifySwitchKey; kind: "inApp" | "badge" }) {
+  const text = useT().desk.settings[kind];
+  const on = useNotifySwitch(switchKey);
+  const [saved, track] = useSaveIndicator();
+  return (
+    <SettingsRow anchor={anchor} title={text.title} description={text.description} status={<SaveStatus state={saved} />}>
+      <Switch
+        aria-labelledby={rowLabelId(anchor)}
+        aria-describedby={rowDescId(anchor)}
+        checked={on}
+        onCheckedChange={(checked) => track(() => writeNotifySwitch(switchKey, checked))}
+        data-testid="settings-notify-switch"
+      />
+    </SettingsRow>
   );
 }
 

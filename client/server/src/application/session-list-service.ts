@@ -5,10 +5,12 @@ import type {
   SessionListItemDto,
 } from "@suduo/client-contracts";
 import type { ApprovalRepository } from "../infrastructure/db/repositories/approval-repository.js";
+import type { SessionReadRepository } from "../infrastructure/db/repositories/session-read-repository.js";
 import type { DelegationRepository } from "../infrastructure/db/repositories/delegation-repository.js";
 import type { EventRepository } from "../infrastructure/db/repositories/event-repository.js";
 import type {
   SessionListCursor,
+  SessionListEntry,
   SessionListRepository,
 } from "../infrastructure/db/repositories/session-list-repository.js";
 import type { SessionThreadRepository } from "../infrastructure/db/repositories/session-thread-repository.js";
@@ -16,7 +18,7 @@ import { messagesFor } from "../i18n/messages/index.js";
 import { ApiError } from "./api-error.js";
 import { sessionDto } from "./dto.js";
 import { describeActivity } from "./session-activity.js";
-import { reduceSessionRunStatuses } from "./session-run-status-reducer.js";
+import { reduceSessionRunStatuses, type SessionRunStatusSummary } from "./session-run-status-reducer.js";
 import { normalizePreviewText } from "./session-preview.js";
 
 const DEFAULT_LIMIT = 50;
@@ -29,6 +31,8 @@ export interface SessionListServiceDependencies {
   approvals: Pick<ApprovalRepository, "countPendingGroupedBySession">;
   /** 列表行上的委派摘要（主理会话成员栏 R2）；optional 保持旧测试工厂兼容。 */
   delegations?: Pick<DelegationRepository, "summarizeByParents">;
+  /** 未读水位（迁移 040，进行中看板与会话完成提醒）；optional 保持旧测试工厂兼容。 */
+  reads?: Pick<SessionReadRepository, "getMany">;
 }
 
 /**
@@ -40,7 +44,6 @@ export class SessionListService {
 
   /** locale：「正在做什么」那一行（runStatus.activity）用的语言，即请求的语言。 */
   list(query: ListAllSessionsQuery, locale: Locale): ListAllSessionsResponse {
-    const t = messagesFor(locale);
     const limit = normalizeLimit(query.limit);
     const after = decodeCursor(query.cursor);
     // 多取一条判断是否还有下一页。
@@ -52,16 +55,37 @@ export class SessionListService {
       limit: limit + 1,
     });
     const page = entries.slice(0, limit);
+    const items = this.buildItems(page, locale);
+    const last = page.at(-1);
+    return {
+      items,
+      nextCursor:
+        entries.length > limit && last !== undefined
+          ? encodeCursor({ sortKey: last.sortKey, id: last.session.id })
+          : null,
+    };
+  }
+
+  /**
+   * 把列表行拼成列表项（看板也用）：运行态只对这些会话读回合事件；runStatuses 可由调用方先算好传进来。
+   */
+  buildItems(
+    page: readonly SessionListEntry[],
+    locale: Locale,
+    precomputed?: Map<string, SessionRunStatusSummary>,
+  ): SessionListItemDto[] {
+    const t = messagesFor(locale);
     const ids = page.map((entry) => entry.session.id);
-    const runStatuses = reduceSessionRunStatuses(
-      ids,
-      this.dependencies.events.listRunStatusEventsForSessions(ids),
-    );
+    const runStatuses =
+      precomputed ?? reduceSessionRunStatuses(ids, this.dependencies.events.listRunStatusEventsForSessions(ids));
     const pending = this.dependencies.approvals.countPendingGroupedBySession();
     const delegationSummaries = this.dependencies.delegations?.summarizeByParents(ids);
-    const items: SessionListItemDto[] = page.map((entry) => {
+    const reads = this.dependencies.reads?.getMany(ids);
+    return page.map((entry) => {
       const run = runStatuses.get(entry.session.id);
       const delegationSummary = delegationSummaries?.get(entry.session.id);
+      const folded = entry.session.relation === "delegate" || entry.session.relation === "review";
+      const readState = folded || reads === undefined ? undefined : (reads.get(entry.session.id) ?? EMPTY_READ_STATE);
       const previewText =
         entry.lastMessage === null ? "" : normalizePreviewText(entry.lastMessage.text);
       return {
@@ -92,18 +116,13 @@ export class SessionListService {
                 : null,
         },
         ...(delegationSummary === undefined ? {} : { delegationSummary }),
+        ...(readState === undefined ? {} : { readState }),
       };
     });
-    const last = page.at(-1);
-    return {
-      items,
-      nextCursor:
-        entries.length > limit && last !== undefined
-          ? encodeCursor({ sortKey: last.sortKey, id: last.session.id })
-          : null,
-    };
   }
 }
+
+const EMPTY_READ_STATE = { unread: false, finishedAt: null, outcome: null } as const;
 
 function normalizeLimit(limit: number | undefined): number {
   if (limit === undefined) {

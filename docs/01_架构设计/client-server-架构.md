@@ -157,6 +157,7 @@ client/server/
 | ⭐ `TokenRefresher` / `AgentPresence` | 登录过期前 1 小时续期；登记本机 Agent、30 秒心跳（含「有打开的页面」），共享期间保持常驻 | 远程客户端、`IdleMonitor` |
 | ⭐ `RoomAgentRunner` (`application/room-agent/`) | 房间共享 Agent 在所有者本机执行：串行取任务 → 房间任务会话（隐藏，只读 + 联网 + 不审批）→ 组装房间上下文 → 回写进度、执行过程与回答 | 会话运行时、会话工具层（房间工具） |
 | ⭐ `WorkspaceMappingRepository` / `RequirementSessionRefRepository` | V2 本机状态：远程项目→本机项目映射、会话的开工版本与水位线（`context_mode` 区分新版 / 旧版） | SQLite（迁移 010、015） |
+| `SessionReadTracker` / `DeskService` / `DeskHub`（`application/desk/`，2026-12） | 「进行中」看板与完成提醒：`subscribeAll` 监听回合结束（整棵委派 / 评审树停下才算，用户自己停的不算）记未读；看板项 = 未读 + 有「需要我」（取 `AttentionService`）+ 48 小时内有动静的会话；`GET /api/v1/desk`、SSE `/api/v1/desk/events`（快照 → 单项 / 移除 / 提醒 / 汇总变化）、看过 / 标未读 / 全部已读 | `SessionReadRepository`（迁移 040 `session_reads`）、`SessionListService`、`AttentionService` |
 | `LoopbackGuard` | 拒绝非本机来源请求 | — |
 | `LocalAuth`（`infrastructure/http/local-auth.ts`，2026-10-25 起） | 本机接口凭口令：启动时生成口令写 `secrets/local-api.key`，换一次性启动码、发会话 Cookie；`/api/*`、`/doctor` 不通过回 401 `LOCAL_AUTH_REQUIRED`（ADR-0026） | — |
 | `runDoctor` | 环境自检 | `platform/` |
